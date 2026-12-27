@@ -1,0 +1,62 @@
+/// How the Mac app and Blood talk.
+///
+/// Numbers and texts cross as they are. Everything with fields crosses as JSON, which `std.Json`
+/// writes from the type here and `Codable` reads from the type in Swift: a list, an optional list
+/// (`null`) or a list in a list needs no code of its own on either side. Blood frees what a call
+/// allocated when the call returns, so an answer is handed to a function of the caller, `reply`,
+/// that copies it before the call ends.
+namespace onset.ffi.host
+
+/// Every call that can fail returns one of these. A call that trapped returns 0, whatever it is,
+/// and `onset_last_trap_msg` has the reason.
+pub const ANSWERED: i32 = 1
+pub const FAILED: i32 = 2
+
+/// The app's side: `context` comes back with every call. The functions are called from a thread of
+/// Blood, never two at a time, and must not block.
+@derive(Copy) @repr(C)
+pub struct Observer {
+    context: std.ffi.MutPtr<()>
+    /// 30 times a second while the microphone runs, so not as JSON.
+    level: std.ffi.CFn<fn(std.ffi.MutPtr<()>, f32, f32)>
+    /// Everything else, as the JSON of an event.
+    event: std.ffi.CFn<fn(std.ffi.MutPtr<()>, std.ffi.Ptr<u8>, std.ffi.CSize)>
+    /// A thread of the engine trapped, and the engine does nothing any more. Called on that thread,
+    /// so `onset_last_trap_msg` says there what happened. It may come beside another call.
+    ended: std.ffi.CFn<fn(std.ffi.MutPtr<()>)>
+}
+
+pub shareable extern service Host {
+    @indirect fn level(f: u64, context: Option<std.ffi.MutPtr<()>>, rms: f32, peak: f32)
+    @indirect fn ended(f: u64, context: Option<std.ffi.MutPtr<()>>)
+    @indirect fn text(f: u64, context: Option<std.ffi.MutPtr<()>>, json: [u8])
+}
+
+pub fn Observer.send_level(o: Observer, rms: f32, peak: f32) needs { Host } {
+    Host.level(o.level.raw(), .Some(o.context), rms, peak)
+}
+
+pub fn Observer.send(o: Observer, json: str) needs { Host } { Host.text(o.event.raw(), .Some(o.context), json) }
+
+pub fn Observer.send_ended(o: Observer) needs { Host } { Host.ended(o.ended.raw(), .Some(o.context)) }
+
+/// Where an answer goes: a function of the caller and its context.
+@derive(Copy) @repr(C)
+pub struct Reply {
+    context: std.ffi.MutPtr<()>
+    call: std.ffi.CFn<fn(std.ffi.MutPtr<()>, std.ffi.Ptr<u8>, std.ffi.CSize)>
+}
+
+/// Hands over `answer`, or why there is none.
+pub fn Reply.give<T: std.Json, E: std.Json>(to: Reply, answer: std.Result<T, E>) -> i32 needs { Host } {
+    match answer {
+        .Ok(value) => {
+            Host.text(to.call.raw(), .Some(to.context), std.json.encode<T>(value))
+            ANSWERED
+        }
+        .Err(error) => {
+            Host.text(to.call.raw(), .Some(to.context), std.json.encode<E>(error))
+            FAILED
+        }
+    }
+}

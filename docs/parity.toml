@@ -444,6 +444,15 @@ windows = { status = "partial", note = "a right click on the tray icon opens a m
 ios = { status = "not-applicable", note = "an iPhone has no menu bar", checked = "" }
 
 [[features]]
+id = "t3-code-alerts"
+group = "ui"
+title = "Alerts when a T3 Code thread waits, has finished or has failed"
+settings = ["helper.waiting", "helper.finished", "helper.failed"]
+mac = { status = "partial", note = ", off until a T3 Code is connected in Settings > General. A thread that waits shows its question for 12 seconds, with Open and Later, and stays in the menu until it is answered. Finished and failed threads show one line. Several are one alert. Never during a dictation, while the Mac is locked or while its screen is recorded or shared. macOS does not tell Onset about a Focus, so an alert also comes during one. Needs macOS 14.4", checked = "Engine tests of the rules (`inflect-engine/src/helper/tests.rs`). Behavior check (`apps/macos/Checks/Behavior.swift`)" }
+windows = { status = "not-started", note = "the rules are in the engine already. The helper is only built for the Mac", checked = "" }
+ios = { status = "not-started", note = "", checked = "" }
+
+[[features]]
 id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"

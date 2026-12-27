@@ -1,0 +1,76 @@
+namespace compare.core.strings
+
+@derive(std.Json)
+priv struct Cut { text: str, set: str }
+
+@derive(std.Json)
+priv struct Lent {
+    start: str
+    end: str
+    both: str
+    has: bool
+    starts: bool
+    ends: bool
+    after: Option<str>
+    before: Option<str>
+    find: Option<u64>
+    rfind: Option<u64>
+}
+
+@derive(std.Json)
+priv struct Shape { bare: str, first: str, starts_upper: bool, starts_lower: bool, inner_upper: bool, any: bool, all: bool }
+
+@derive(std.Json)
+priv struct Line { lines: Vec<str>, word: str }
+
+priv fn owned(part: Option<view str>) -> Option<str> { if part is .Some(s) { .Some(s.to_owned()) } else { .None } }
+
+priv fn all_owned(parts: Vec<view str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for part in parts { out.push(part.to_owned()) }
+    out
+}
+
+priv fn lent(cut: Cut) -> Lent {
+    Lent {
+        start: onset.core.strings.trim_start_set(cut.text, cut.set).to_owned()
+        end: onset.core.strings.trim_end_set(cut.text, cut.set).to_owned()
+        both: onset.core.strings.trim_set(cut.text, cut.set).to_owned()
+        has: onset.core.strings.has_any(cut.text, cut.set)
+        starts: onset.core.strings.starts_with_any(cut.text, cut.set)
+        ends: onset.core.strings.ends_with_any(cut.text, cut.set)
+        after: owned(onset.core.strings.after(cut.text, cut.set))
+        before: owned(onset.core.strings.before(cut.text, cut.set))
+        find: onset.core.strings.find(cut.text, onset.core.chars.is_uppercase)
+        rfind: onset.core.strings.rfind(cut.text, onset.core.chars.is_uppercase)
+    }
+}
+
+priv fn shape(text: str) -> Shape {
+    Shape {
+        bare: onset.core.strings.bare(text).to_owned()
+        first: onset.core.strings.first_word(text).to_owned()
+        starts_upper: onset.core.strings.starts_upper(text)
+        starts_lower: onset.core.strings.starts_lower(text)
+        inner_upper: onset.core.strings.has_inner_upper(text)
+        any: onset.core.strings.any(text, onset.core.chars.is_numeric)
+        all: onset.core.strings.all(text, std.text.is_alphanumeric)
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "lent" => c.run(lent)
+        "shape" => c.run(shape)
+        "straight" => c.run(onset.core.strings.straight)
+        "words" => c.run<str, Vec<str>> { text => all_owned(onset.core.strings.words(text)) }
+        "whole_lines" => c.run<str, Vec<str>> { text => all_owned(onset.core.strings.whole_lines(text)) }
+        "has_line" => c.run<Line, bool> { list => onset.core.strings.has_line(std.text.join(list.lines, "\n"), list.word) }
+        _ => {}
+    }
+}
+
+@export("compare_core_strings")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

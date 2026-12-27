@@ -1,0 +1,14 @@
+namespace compare.core.error
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.error.InflectError>()
+        "show" => c.run<onset.core.error.InflectError, str> { e => "$e" }
+        _ => {}
+    }
+}
+
+@export("compare_core_error")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

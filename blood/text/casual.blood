@@ -1,0 +1,37 @@
+namespace onset.text.casual
+
+// The Casual mode: the speaker's own words with relaxed punctuation. The port of
+// `crates/inflect-text/src/casual.rs`, so far only what other modules use.
+
+/// Casual's text for `clean`, the Clean text of a dictation. Text in another language comes out as
+/// Clean wrote it, and so does any text these rules would empty or change in more than they may.
+pub fn write(_clean: str, _vocabulary: onset.text.vocab.VocabMatcher) -> str { onset.text.not_ported.yet() }
+
+/// A word whose full stop is its own: the "etc" of "etc.", the "a.m" of "a.m.".
+pub fn is_abbreviation(core: str) -> bool { keep_stop_after(onset.core.chars.ascii_lowercase(core)) || is_dotted(core) }
+
+/// "e.g", "U.S", "p.m", "Ph.D": letters in groups of one or two between dots.
+priv fn is_dotted(core: str) -> bool {
+    let dots: u64 = 0
+    let letters: u64 = 0
+    for c in core.chars() {
+        if c == '.' {
+            if letters == 0 { return false }
+            dots += 1
+            letters = 0
+        } else {
+            letters += 1
+            if letters > 2 || !std.text.is_alphabetic(c) { return false }
+        }
+    }
+    dots > 0 && letters > 0
+}
+
+/// Abbreviations whose full stop stays.
+priv fn keep_stop_after(word: str) -> bool {
+    match word {
+        "etc" | "mr" | "mrs" | "ms" | "dr" | "prof" | "st" | "jr" | "sr" | "vs" | "inc" | "ltd" | "co" | "approx"
+            | "ave" | "blvd" | "rd" | "apt" | "ste" | "dept" | "oz" | "lb" | "lbs" | "ft" => true
+        _ => false
+    }
+}

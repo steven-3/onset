@@ -1,0 +1,47 @@
+/// Ed25519 signatures of update manifests, checked by the system.
+///
+/// Apple offers Ed25519 to Swift only (CryptoKit). The C functions here know it too, by names that
+/// are in no public header, so they are written out: a system that no longer knows them refuses
+/// every signature, and an update that cannot be checked is not installed.
+namespace onset.os.mac.signature
+
+const KEY_TYPE: str = "105"
+const ALGORITHM: str = "algid:sign:EdDSA:message-Curve25519:SHA512"
+
+@target(os: "macos")
+pub shareable extern service Keys {
+    fn key_new(data: onset.os.mac.cf.Ref, attributes: onset.os.mac.cf.Ref, error: Option<std.ffi.MutPtr<u8>>) -> Option<onset.os.mac.cf.Owned> = "SecKeyCreateWithData"
+    fn verify(key: onset.os.mac.cf.Ref, algorithm: onset.os.mac.cf.Ref, signed: onset.os.mac.cf.Ref, signature: onset.os.mac.cf.Ref, error: Option<std.ffi.MutPtr<u8>>) -> bool = "SecKeyVerifySignature"
+    @c_symbol("kSecAttrKeyType") fn type_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecAttrKeyClass") fn class_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecAttrKeyClassPublic") fn public() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Keys }
+
+/// Whether `signature` is the one that the owner of `key` made over exactly `signed`.
+pub fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool needs { System, std.Unsafe } {
+    if key.len() != 32 || signature.len() != 64 { return false }
+    let key_type = onset.os.mac.cf.string(KEY_TYPE)
+    defer onset.os.mac.cf.release(move key_type)
+    let attributes = onset.os.mac.cf.dictionary(
+        [onset.os.mac.cf.constant(Keys.type_key()), onset.os.mac.cf.constant(Keys.class_key())],
+        [key_type.as_ref(), onset.os.mac.cf.constant(Keys.public())],
+    )
+    defer onset.os.mac.cf.release(move attributes)
+    let raw = onset.os.mac.cf.data(key)
+    defer onset.os.mac.cf.release(move raw)
+    match move Keys.key_new(raw.as_ref(), attributes.as_ref(), .None) {
+        .Some(owner) => {
+            defer onset.os.mac.cf.release(move owner)
+            let algorithm = onset.os.mac.cf.string(ALGORITHM)
+            defer onset.os.mac.cf.release(move algorithm)
+            let message = onset.os.mac.cf.data(signed)
+            defer onset.os.mac.cf.release(move message)
+            let proof = onset.os.mac.cf.data(signature)
+            defer onset.os.mac.cf.release(move proof)
+            Keys.verify(owner.as_ref(), algorithm.as_ref(), message.as_ref(), proof.as_ref(), .None)
+        }
+        .None => false
+    }
+}

@@ -1,0 +1,136 @@
+namespace onset.os.mac.http
+
+/// Serves one connection after the other, as many as asked for, and says in `x-connection` which
+/// one it is.
+priv struct Server { listener: std.os.Fd, connections: u64 }
+
+priv fn serve(move server: Server) needs { std.sys.Net, std.sys.Clock } {
+    let Server { listener, connections } = move server
+    for number in 1..connections + 1 { let _: Option<()> = try connection(listener, number) }
+    std.sys.Net.close_quiet(move listener)
+}
+
+priv fn connection(listener: std.os.Fd, number: u64) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let peer = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move peer)
+    let came = std.bytes.Bytes.new()
+    let head = "x-connection: ${number}\r\n"
+    loop {
+        came.clear()
+        while !came.view_of().ends_with(b"\r\n\r\n") || (came.view_of().starts_with(b"POST") && !came.view_of().ends_with(b"the body")) {
+            if came.view_of().ends_with(b"the body") { break }
+            if std.sys.Net.recv(peer, mut came)? == 0 { return }
+        }
+        let path = std.text.from_utf8_lossy(came.view_of()).split(" ")[1]
+        if path == "/stream" {
+            std.sys.Net.send(peer, "HTTP/1.1 200 OK\r\n${head}content-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")?
+            for i in 0u64..3 {
+                std.sys.Net.send(peer, "9\r\ndata: ${i}\n\n\r\n")?
+                std.time.sleep(std.time.millis(100))
+            }
+            std.sys.Net.send(peer, b"0\r\n\r\n")?
+        } else if path == "/moved" {
+            std.sys.Net.send(peer, "HTTP/1.1 302 Found\r\n${head}location: /stream\r\ncontent-length: 0\r\n\r\n")?
+        } else if path != "/silent" {
+            std.sys.Net.send(peer, "HTTP/1.1 429 Slow down\r\n${head}retry-after: 7\r\ncontent-length: ${came.len()}\r\n\r\n")?
+            std.sys.Net.send(peer, came.view_of())?
+        }
+    }
+}
+
+priv fn poke(port: u16) needs { std.sys.Net } {
+    match move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) {
+        .Ok(peer) => std.sys.Net.close_quiet(move peer)
+        .Err(_) => ()
+    }
+}
+
+priv fn soon() -> u64 { std.perf.now_ns() + 5_000_000_000 }
+
+priv fn streams(client: Client, base: str) needs { System } fails { Failure, onset.net.sse.Failure } {
+    // The events come one by one, not all at the end.
+    let answer = client.send(Request { url: "${base}/stream" }, soon())?
+    defer close(move answer)
+    assert answer.status == 200
+    let reader = onset.net.sse.Reader.new()
+    let events: Vec<onset.net.sse.Event> = []
+    let came: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    while answer.read(mut bytes, soon())? {
+        reader.feed(bytes, mut events)?
+        bytes.clear()
+        while came.len() < events.len() { came.push(std.perf.now_ns()) }
+    }
+    assert events.len() == 3 && events[2].data == "2"
+    assert came[2] - came[0] > 150_000_000
+}
+
+priv fn answers(client: Client, base: str) needs { System } fails { Failure } {
+    let bytes: Vec<u8> = []
+    // The same connection, with what was sent and what the service says about waiting.
+    let answer = client.send(Request { url: "${base}/echo", headers: [("authorization", "Bearer key")], body: .Some(std.bytes.of_str("the body")) }, soon())?
+    defer close(move answer)
+    while answer.read(mut bytes, soon())? {}
+    let echo = std.text.from_utf8_lossy(bytes)
+    assert answer.status == 429
+    assert (answer.header("Retry-After") ?? "") == "7"
+    assert (answer.header("x-connection") ?? "") == "1"
+    assert echo.starts_with("POST /echo ") && echo.contains("Bearer key") && echo.ends_with("the body")
+}
+
+priv fn talk(client: Client, base: str) needs { System } fails { Failure, onset.net.sse.Failure } {
+    streams(client, base)?
+    answers(client, base)?
+    let answer = client.send(Request { url: "${base}/moved" }, soon())?
+    assert answer.status == 302 && (answer.header("x-connection") ?? "") == "1"
+    close(move answer)
+
+    let began = std.perf.now_ns()
+    match move (try client.send(Request { url: "${base}/silent" }, began + 200_000_000)) {
+        .Ok(answer) => {
+            close(move answer)
+            assert false
+        }
+        .Err(why) => { assert why == .TimedOut }
+    }
+    let waited = std.perf.now_ns() - began
+    assert waited >= 200_000_000 && waited < 400_000_000
+
+    // The one that was given up is closed, and the next request opens another.
+    let answer = client.send(Request { url: "${base}/echo" }, soon())?
+    assert (answer.header("x-connection") ?? "") == "2"
+    close(move answer)
+}
+
+test "streams, keeps the connection, does not follow, and stops at the deadline" {
+    provide { System, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Threads.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 16 })?
+        let port = std.sys.Net.local_port(listener) ?? 0
+        let started = std.sys.Thread.spawn(Server { listener, connections: 2 }, std.sys.Thread.Options {}, { move server => serve(move server) })
+        let client = Client.new()
+        let talked: Option<()> = try talk(client, "http://127.0.0.1:${port}")
+        client.end()
+        // A server that still waits, because the talk ended early, gets its connections here.
+        for _ in 0..2 { poke(port) }
+        match move started {
+            .Ok(server) => std.sys.Thread.join(move server)
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+                let Server { listener, connections: _ } = move arg
+                std.sys.Net.close_quiet(move listener)
+                assert false
+            }
+        }
+        assert talked is .Some(_)
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a key goes only over https or stays on this Mac" {
+    provide { System } {
+        for good in ["https://example.com/v1", "http://localhost:11434", "http://127.0.0.1:1/x", "http://[::1]:1"] { let _ = address(good)? }
+        for bad in ["http://example.com", "http://127.0.0.1.example.com", "http://127.0.0.300", "ftp://localhost", "https://name:word@example.com", "https://", "words"] {
+            assert (try address(bad)) is .Err(_)
+        }
+    }
+}

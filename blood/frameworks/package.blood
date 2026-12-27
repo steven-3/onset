@@ -1,0 +1,12 @@
+/// The system frameworks that `onset.os.mac` calls. A package that names frameworks cannot become a
+/// static library, so `onset` names none: its tests link them through this package, and the Swift
+/// app links them itself.
+Package {
+    name: "mac_frameworks"
+    ffi: Ffi {
+        symbols: []
+        macos: Link {
+            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreAudio", "CoreFoundation", "Foundation", "Security"]
+        }
+    }
+}

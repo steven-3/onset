@@ -1,0 +1,98 @@
+/// The keys of language model services, each an item of its own in the login Keychain: the same
+/// items that `security-framework` made for the Rust app, so nobody has to type a key again.
+namespace onset.os.mac.keychain
+
+/// What the system said no with, such as -25293 for a Keychain that stays locked.
+@derive(Copy, Eq, Show) pub struct Refused { pub status: i32 }
+
+const NOT_FOUND: i32 = -25300
+const DUPLICATE: i32 = -25299
+
+@target(os: "macos")
+pub shareable extern service Items {
+    fn add(attributes: onset.os.mac.cf.Ref, result: Option<std.ffi.MutPtr<u8>>) -> i32 = "SecItemAdd"
+    fn update(query: onset.os.mac.cf.Ref, attributes: onset.os.mac.cf.Ref) -> i32 = "SecItemUpdate"
+    fn copy(query: onset.os.mac.cf.Ref, mut result: u64) -> i32 = "SecItemCopyMatching"
+    fn delete(query: onset.os.mac.cf.Ref) -> i32 = "SecItemDelete"
+    @c_symbol("kSecClass") fn class_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecClassGenericPassword") fn password() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecAttrService") fn service_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecAttrAccount") fn account_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecValueData") fn data_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecReturnData") fn return_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Items }
+
+/// The secret saved for `account`, or none.
+pub fn get(service: str, account: str) -> Option<str> needs { System, std.Unsafe } fails { Refused, std.Malformed } {
+    let query = item(service, account, .Some((Items.return_key(), onset.os.mac.cf.yes())))
+    defer onset.os.mac.cf.release(move query)
+    let found: u64 = 0
+    let status = Items.copy(query.as_ref(), mut found)
+    match move onset.os.mac.cf.given(found) {
+        .Some(data) => {
+            defer onset.os.mac.cf.release(move data)
+            .Some(std.text.from_utf8(onset.os.mac.cf.bytes_of(data.as_ref()))?)
+        }
+        .None => {
+            allow_missing(status)?
+            .None
+        }
+    }
+}
+
+pub fn set(service: str, account: str, secret: str) needs { System, std.Unsafe } fails { Refused } {
+    let data = onset.os.mac.cf.data(secret)
+    defer onset.os.mac.cf.release(move data)
+    let whole = item(service, account, .Some((Items.data_key(), data.as_ref())))
+    defer onset.os.mac.cf.release(move whole)
+    let status = Items.add(whole.as_ref(), .None)
+    if status != DUPLICATE {
+        check(status)?
+        return
+    }
+    let query = item(service, account, .None)
+    defer onset.os.mac.cf.release(move query)
+    let change = onset.os.mac.cf.dictionary([onset.os.mac.cf.constant(Items.data_key())], [data.as_ref()])
+    defer onset.os.mac.cf.release(move change)
+    check(Items.update(query.as_ref(), change.as_ref()))?
+}
+
+/// Nothing to delete is no failure.
+pub fn delete(service: str, account: str) needs { System, std.Unsafe } fails { Refused } {
+    let query = item(service, account, .None)
+    defer onset.os.mac.cf.release(move query)
+    allow_missing(Items.delete(query.as_ref()))?
+}
+
+/// The dictionary that names one item, with one more entry if given.
+priv fn item(
+    service: str,
+    account: str,
+    more: Option<(std.ffi.Ptr<onset.os.mac.cf.Ref>, onset.os.mac.cf.Ref)>,
+) -> onset.os.mac.cf.Owned needs { System, std.Unsafe } {
+    let service_name = onset.os.mac.cf.string(service)
+    defer onset.os.mac.cf.release(move service_name)
+    let account_name = onset.os.mac.cf.string(account)
+    defer onset.os.mac.cf.release(move account_name)
+    let keys: Vec<onset.os.mac.cf.Ref> = [
+        onset.os.mac.cf.constant(Items.class_key())
+        onset.os.mac.cf.constant(Items.service_key())
+        onset.os.mac.cf.constant(Items.account_key())
+    ]
+    let values: Vec<onset.os.mac.cf.Ref> = [onset.os.mac.cf.constant(Items.password()), service_name.as_ref(), account_name.as_ref()]
+    if more is .Some(entry) {
+        keys.push(onset.os.mac.cf.constant(entry.0))
+        values.push(entry.1)
+    }
+    onset.os.mac.cf.dictionary(keys, values)
+}
+
+priv fn check(status: i32) fails { Refused } {
+    if status != 0 { fail Refused { status } }
+}
+
+priv fn allow_missing(status: i32) fails { Refused } {
+    if status != NOT_FOUND { check(status)? }
+}

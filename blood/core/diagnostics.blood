@@ -1,0 +1,165 @@
+namespace onset.core.diagnostics
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum DiagnosticsProcess {
+    App
+    Cli
+}
+
+pub fn DiagnosticsProcess.as_str(p: DiagnosticsProcess) -> str { if p is .App { "app" } else { "cli" } }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum HotkeyTimestampUnit {
+    Nanoseconds
+    MachTicks
+    CallbackTime
+}
+
+pub fn HotkeyTimestampUnit.as_str(u: HotkeyTimestampUnit) -> str {
+    match u {
+        .Nanoseconds => "nanoseconds"
+        .MachTicks => "mach_ticks"
+        .CallbackTime => "callback_time"
+    }
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum HotkeyTapKind {
+    ListenOnly
+    Active
+}
+
+pub fn HotkeyTapKind.as_str(k: HotkeyTapKind) -> str { if k is .ListenOnly { "listen_only" } else { "active" } }
+
+@derive(std.Json, Eq)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum HotkeyState {
+    NotStarted
+    Active { tap_kind: HotkeyTapKind }
+    Failed { reason: onset.core.failure.FailureReason }
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct HotkeyTapStats {
+    pub tap_kind: Option<HotkeyTapKind> = .None
+    pub received_event: bool = false
+    pub reenable_count: u64 = 0
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum HotkeyTapCheck {
+    NotRunning
+    AlreadyEnabled
+    Reenabled { count: u64 }
+    Recreated { tap_kind: HotkeyTapKind }
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum HotkeyArmState {
+    WaitingForPermission
+    Armed
+    Paused
+    Suspended
+    Failed
+}
+
+pub fn HotkeyArmState.as_str(s: HotkeyArmState) -> str {
+    match s {
+        .WaitingForPermission => "waiting_for_permission"
+        .Armed => "armed"
+        .Paused => "paused"
+        .Suspended => "suspended"
+        .Failed => "failed"
+    }
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum DictationOutcome {
+    Completed
+    Cancelled
+    Empty
+    Failed
+}
+
+pub fn DictationOutcome.as_str(o: DictationOutcome) -> str {
+    match o {
+        .Completed => "completed"
+        .Cancelled => "cancelled"
+        .Empty => "empty"
+        .Failed => "failed"
+    }
+}
+
+@derive(std.Json, Eq)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum LastDelivery {
+    Pasted
+    Clipboard {
+        @std.Json(omit_empty)
+        reason: Option<onset.core.failure.FailureReason>
+    }
+    Failed { reason: onset.core.failure.FailureReason }
+    None
+}
+
+pub fn LastDelivery.kind_str(d: LastDelivery) -> str {
+    match d {
+        .Pasted => "pasted"
+        .Clipboard { .. } => "clipboard"
+        .Failed { .. } => "failed"
+        .None => "none"
+    }
+}
+
+pub fn LastDelivery.reason(d: LastDelivery) -> Option<onset.core.failure.FailureReason> {
+    match d {
+        .Clipboard { reason } => reason.clone()
+        .Failed { reason } => .Some(reason.clone())
+        .Pasted | .None => .None
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct LastDictation {
+    pub at_ms: u64
+    pub outcome: DictationOutcome
+    pub audio_ms: u32
+    pub stt_ms: Option<u32>
+    pub polish_ms: Option<u32>
+    pub deliver_ms: Option<u32>
+    pub release_to_insert_ms: Option<u32>
+    pub char_count: u32
+    pub delivery: LastDelivery
+    @std.Json(omit_empty)
+    pub error_reason: Option<onset.core.failure.FailureReason>
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct ReadinessSnapshot {
+    pub microphone: onset.core.ports.PermissionState
+    pub accessibility_trusted: bool
+    pub listen_event_access: bool
+    pub post_event_access: bool
+    pub secure_keyboard_input: bool
+}
+
+@derive(std.Json, Eq)
+pub struct DiagnosticsSnapshot {
+    pub process: DiagnosticsProcess = .Cli
+    pub microphone: onset.core.ports.PermissionState
+    pub accessibility_trusted: bool
+    pub listen_event_access: bool
+    pub post_event_access: bool
+    pub secure_keyboard_input: bool
+    pub hotkey: HotkeyState
+    pub tap_received_event: bool
+    pub tap_reenable_count: u64
+    pub speech_model: Option<onset.core.ids.ModelId>
+    pub speech_model_loaded: bool
+    pub last_dictation: Option<LastDictation>
+}

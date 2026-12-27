@@ -1,0 +1,26 @@
+namespace onset.text.learn.teach
+
+// Puts a correction into the vocabulary and takes it out again. The port of
+// `crates/inflect-text/src/learn/teach.rs`, so far only what other modules use.
+
+/// What stands before and behind a word in a phrase that starts or ends with it.
+@derive(Copy)
+pub struct Edge {
+    pub before: view str
+    pub behind: view str
+}
+
+/// What stands before and behind `word` in `phrase`, which starts or ends with it: "rock four".
+pub fn edge_of(phrase: str, word: str) -> Option<Edge> from { phrase } {
+    if word.len() == 0 || phrase.len() <= word.len() { return .None }
+    let cut = phrase.len() - word.len()
+    if phrase.is_char_boundary(word.len()) && same(phrase[..word.len()], word) && phrase.byte(word.len()) == ' ' {
+        return .Some(Edge { before: "", behind: phrase[onset.core.chars.skip_spaces(phrase, word.len())..] })
+    }
+    if phrase.is_char_boundary(cut) && same(phrase[cut..], word) && phrase.byte(cut - 1) == ' ' {
+        return .Some(Edge { before: phrase[..onset.core.chars.skip_spaces_back(phrase, 0, cut)], behind: "" })
+    }
+    .None
+}
+
+priv fn same(a: str, b: str) -> bool { a.eq_ignore_ascii_case(b) || onset.core.chars.lowercase(a) == onset.core.chars.lowercase(b) }

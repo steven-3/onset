@@ -1,0 +1,106 @@
+namespace onset.text.smart.english
+
+// The rules read English cues, so they run only on a dictation that shows it is English: it holds
+// at least one common English word, and no fewer of them than other words. Names do not count
+// either way, so "Conozco New Line Cinema desde niño" is not English and "Please ask 李 about the
+// twenty five dollars" is: a word capitalized inside a sentence, a word in another script and a
+// single letter are left out of the count. The port of `crates/inflect-text/src/smart/english.rs`.
+
+/// `word`, in lower case, is a function word of Spanish, French, German, Italian, Portuguese or
+/// Dutch, and not also an English word.
+pub fn is_foreign_word(word: str) -> bool {
+    match word {
+        "aber" | "anche" | "auch" | "auf" | "aux" | "avec" | "ce" | "cette" | "che" | "como" | "dans" | "das"
+            | "della" | "der" | "des" | "dos" | "du" | "een" | "ein" | "eine" | "el" | "elle" | "es" | "est" | "está"
+            | "et" | "für" | "het" | "ich" | "ik" | "il" | "ils" | "ist" | "je" | "las" | "le" | "les" | "los" | "maar"
+            | "mais" | "mi" | "mis" | "mit" | "muy" | "nicht" | "niet" | "nous" | "não" | "oder" | "ou" | "para"
+            | "pas" | "pero" | "porque" | "pour" | "que" | "qui" | "se" | "sie" | "sind" | "sono" | "su" | "sus"
+            | "très" | "tu" | "uma" | "un" | "una" | "und" | "une" | "você" | "vous" | "wij" | "wir" | "y"
+            | "zijn" | "zu" | "è" => true
+        _ => false
+    }
+}
+
+/// Function words that no other language above has. One of them, and no word of another language,
+/// is enough for a short sentence of rarer words: "The box weighs six pounds."
+priv fn is_only_english(word: str) -> bool {
+    match word {
+        "are" | "from" | "have" | "that" | "the" | "they" | "this" | "with" | "you" | "your" => true
+        _ => false
+    }
+}
+
+/// `word`, in lower case, is an English word the rules read that the common word list leaves out:
+/// numbers, units and months.
+pub fn is_spoken_english_word(word: str) -> bool {
+    match word {
+        "am" | "april" | "august" | "billion" | "bullet" | "cents" | "december" | "dollar" | "dollars" | "eight"
+            | "eighteen" | "eighth" | "eighty" | "eleven" | "february" | "fifteen" | "fifth" | "fifty" | "finally"
+            | "firstly" | "five" | "forty" | "four" | "fourteen" | "fourth" | "hundred" | "january" | "july" | "june"
+            | "lastly" | "march" | "may" | "million" | "nine" | "nineteen" | "ninety" | "ninth" | "november" | "october"
+            | "one" | "paragraph" | "percent" | "pm" | "quote" | "secondly" | "september" | "seven" | "seventeen"
+            | "seventh" | "seventy" | "six" | "sixteen" | "sixth" | "sixty" | "spelled" | "ten" | "tenth" | "third"
+            | "thirdly" | "thirteen" | "thirty" | "thousand" | "three" | "twelve" | "twenty" | "two" | "unquote" | "zero" => true
+        _ => false
+    }
+}
+
+/// Words of greetings, thanks and goodnights in Spanish, French, Italian, German and Portuguese
+/// that are not English words. A short message in another language may hold one of these and no
+/// function word: "Merci beaucoup, bonne nuit."
+priv fn is_message_word(word: str) -> bool {
+    match word {
+        "adios" | "amigo" | "amigos" | "beaucoup" | "bitte" | "bonjour" | "bonne" | "bonsoir" | "buena" | "buenas"
+            | "buenos" | "buona" | "buongiorno" | "ciao" | "danke" | "dias" | "gracias" | "grazie" | "gute" | "guten"
+            | "hola" | "merci" | "nacht" | "noche" | "notte" | "nuit" | "obrigada" | "obrigado" | "salut" | "schlaf"
+            | "tchau" | "vemos" => true
+        _ => false
+    }
+}
+
+/// "Priya's" is about Priya.
+priv fn without_s(word: str) -> view str {
+    if word.ends_with("'s") { word[..word.len() - 2] } else if word.ends_with("’s") { word[..word.len() - 4] } else { word }
+}
+
+pub fn looks_english(text: str) -> bool {
+    let english: u64 = 0
+    let other: u64 = 0
+    let only_english = false
+    let foreign = false
+    let sentence_start = true
+    for chunk in onset.core.strings.words(text) {
+        let starts_sentence = sentence_start
+        sentence_start = chunk.ends_with(".") || chunk.ends_with("!") || chunk.ends_with("?")
+        let whole = onset.core.strings.bare(chunk)
+        if whole.eq_ignore_ascii_case("it's") || whole.eq_ignore_ascii_case("it’s") { only_english = true }
+        let word = without_s(whole)
+        if word.len() < 2 || !onset.core.strings.all(word, std.text.is_alphabetic) { continue }
+        let name = !starts_sentence && onset.core.strings.starts_upper(word)
+        if name || !onset.core.strings.all(word, is_latin) { continue }
+        let base = onset.core.chars.lowercase(word)
+        let known_foreign = !base.is_ascii() || is_foreign_word(base)
+        if known_foreign { foreign = true }
+        if is_only_english(base) { only_english = true }
+        if !known_foreign && (onset.text.common_words.is_common_english_word(base) || is_spoken_english_word(base)) { english += 1 } else { other += 1 }
+    }
+    (english > 0 && english >= other) || (only_english && !foreign)
+}
+
+/// Whether a dictation shows another language: it does not read as English, and it holds a function
+/// word or a message word of another language, or a letter outside ASCII. A short message of words
+/// the common word list leaves out ("Cool.", "Lol.") shows none of them, and neither do letters:
+/// "ES Lint complains".
+pub fn looks_foreign(text: str) -> bool {
+    if looks_english(text) { return false }
+    for chunk in onset.core.strings.words(text) {
+        let word = onset.core.strings.bare(chunk)
+        if onset.core.strings.any(word, { c => c >= 128 && std.text.is_alphabetic(c) }) { return true }
+        let lower = onset.core.chars.ascii_lowercase(word)
+        if is_message_word(lower) { return true }
+        if is_foreign_word(lower) && !std.bytes.of_str(word).all(std.text.is_ascii_upper) { return true }
+    }
+    false
+}
+
+priv fn is_latin(c: std.text.Char) -> bool { c < 128 || (c >= 0xc0 && c <= 0x24f) }

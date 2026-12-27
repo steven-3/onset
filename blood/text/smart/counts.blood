@@ -1,0 +1,16 @@
+namespace onset.text.smart.counts
+
+// When a number under ten is a figure. The port of `crates/inflect-text/src/smart/counts.rs`, so far
+// only what other modules use.
+
+/// How far a mode goes towards figures.
+@derive(Copy, Eq)
+pub enum Figures {
+    /// Professional: a lone count of something stays a word ("I wrote five tests"), and so does a
+    /// number that starts a sentence.
+    Formal
+    /// Clean: counts are figures, but for people and for words such as "things" and "reasons".
+    Plain
+    /// Prompt and Casual: every count is a figure.
+    Terse
+}

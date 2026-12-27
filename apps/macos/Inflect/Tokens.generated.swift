@@ -137,6 +137,8 @@ enum DesignTokens {
         static let hint: Int = 3000
         static let notice: Int = 4000
         static let notPasted: Int = 8000
+        static let helperWaiting: Int = 12000
+        static let helperNews: Int = 5000
     }
 
     enum DurationSeconds {
@@ -153,6 +155,8 @@ enum DesignTokens {
         static let hint: Double = 3
         static let notice: Double = 4
         static let notPasted: Double = 8
+        static let helperWaiting: Double = 12
+        static let helperNews: Double = 5
     }
 
     enum Motion {
@@ -206,6 +210,10 @@ enum DesignTokens {
         static let notchStopGlyph: CGFloat = 8
         static let notchWave: CGFloat = 20
         static let notchWide: CGFloat = 420
+        static let alertWidth: CGFloat = 420
+        static let alertRow: CGFloat = 18
+        static let alertButton: CGFloat = 28
+        static let alertPad: CGFloat = 14
         static let shadowDrop: CGFloat = 6
         static let shadowBlur: CGFloat = 18
         static let shadowAlpha: CGFloat = 0.32
@@ -233,6 +241,7 @@ enum DesignTokens {
         static let keyHeight: CGFloat = 24
         static let badge: CGFloat = 22
         static let dot: CGFloat = 7
+        static let waitingDot: CGFloat = 5
         static let search: CGFloat = 230
         static let header: CGFloat = 78
         static let empty: CGFloat = 350

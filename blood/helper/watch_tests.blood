@@ -1,0 +1,84 @@
+namespace onset_helper.watch
+
+const SECOND: u64 = 1_000_000_000
+
+priv fn limits() -> onset_helper.limits.Limits { onset_helper.limits.Limits {} }
+
+priv fn ended(run: str) -> Event { .Ended { thread: "a", run: run.clone(), failed: false, time: 5 } }
+
+priv fn done() -> Thread { Thread { ended: true, last_run: "1", turn_ms: .Some(60_000) } }
+
+/// What becomes of a turn that ended, when the thread then looks like `thread`.
+priv fn verdict(thread: Thread) -> Verdict {
+    let w = Watch {}
+    let _ = w.note(ended("1"), 0, limits())
+    let .Some(held) = w.due(8 * SECOND) else { return .NoLongerWaits }
+    w.judge(held, thread, limits())
+}
+
+test "a turn that ended is news when it stays ended" {
+    let w = Watch {}
+    assert !w.note(ended("1"), 0, limits())
+    assert w.next_due() == .Some(8 * SECOND)
+    assert w.due(7 * SECOND) is .None
+    assert verdict(done()) == .Tell { state: .Finished }
+    assert verdict(Thread { failed: true, ..done() }) == .Tell { state: .Failed }
+}
+
+test "what the user sees anyway is no news" {
+    assert verdict(Thread { turn_ms: .Some(3_000), ..done() }) == .Nothing
+    assert verdict(Thread { last_run: "2", ..done() }) == .Nothing
+    assert verdict(Thread { ended: false, ..done() }) == .Nothing
+    assert verdict(Thread { goes_on: true, ..done() }) == .Nothing
+    assert verdict(Thread { of_no_interest: true, ..done() }) == .Nothing
+    // The next turn already ended too: only that one counts.
+    let w = Watch {}
+    let _ = w.note(ended("1"), 0, limits())
+    let _ = w.note(ended("2"), SECOND, limits())
+    assert w.due(8 * SECOND) is .None
+    assert w.due(9 * SECOND) is .Some(_)
+    assert w.next_due() is .None
+}
+
+test "a question is told once, and its end too" {
+    let w = Watch {}
+    let asks = Event.Asks { thread: "a", time: 5 }
+    let open = Thread { waits: true, line: "Red or blue?" }
+    let _ = w.note(asks, 0, limits())
+    let .Some(first) = w.due(6 * SECOND) else { fail std.NotFound {} }
+    assert w.judge(first, open, limits()) == .Tell { state: .Waiting }
+    // The same one again, after a gap.
+    let _ = w.note(asks, 0, limits())
+    let .Some(again) = w.due(6 * SECOND) else { fail std.NotFound {} }
+    assert w.judge(again, open, limits()) == .Nothing
+    // One of two answers came: the other question is news.
+    assert !w.note(.Answered { thread: "a" }, 9 * SECOND, limits())
+    let .Some(second) = w.due(9 * SECOND) else { fail std.NotFound {} }
+    assert w.judge(second, Thread { waits: true, line: "How many?" }, limits()) == .Tell { state: .Waiting }
+    let _ = w.note(.Answered { thread: "a" }, 9 * SECOND, limits())
+    let .Some(last) = w.due(9 * SECOND) else { fail std.NotFound {} }
+    assert w.judge(last, Thread {}, limits()) == .NoLongerWaits
+    assert !w.note(.Stopped { thread: "a" }, 0, limits())
+}
+
+test "a question answered at once is never told" {
+    let w = Watch {}
+    let _ = w.note(.Asks { thread: "a", time: 5 }, 0, limits())
+    let _ = w.note(.Answered { thread: "a" }, SECOND, limits())
+    let .Some(held) = w.due(6 * SECOND) else { fail std.NotFound {} }
+    assert w.judge(held, Thread {}, limits()) == .Nothing
+}
+
+test "after a gap the list says what waits" {
+    let w = Watch {}
+    assert w.listed(["a", "b"], [1, 2], 0).len() == 0
+    for _ in 0..2 {
+        let .Some(held) = w.due(0) else { fail std.NotFound {} }
+        assert w.judge(held, Thread { waits: true, line: held.thread.clone() }, limits()) == .Tell { state: .Waiting }
+    }
+    assert w.listed(["b"], [2], 0) == ["a"]
+    assert w.next_due() is .None
+    // The turn that asked ended without an answer.
+    assert w.note(.Stopped { thread: "b" }, 0, limits())
+    assert w.end().len() == 0
+}

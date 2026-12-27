@@ -13,7 +13,7 @@ BENCH_COLD_REPEATS ?= 3
 # check-windows-wine runs the Windows executables under Wine inside a Linux Lima VM.
 WINE_BIN_DIR ?=
 GATE_TAG ?=
-.PHONY: gate check check-lint check-tests check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple ios-core check-ios doctor tokens parity parity-gen
+.PHONY: gate blood check check-lint check-tests check-helpers check-windows check-windows-helpers check-windows-tests check-windows-wine windows-cross windows-installer build stt-worker llm-worker fixtures bench bench-quick bench-full apple ios-core check-ios doctor tokens parity parity-gen
 
 tokens:
 	python3 scripts/generate-tokens.py
@@ -23,6 +23,11 @@ parity:
 
 parity-gen:
 	python3 scripts/parity.py --generate
+
+# The port to Blood, held against the Rust it replaces. Not part of `check`: the app uses
+# only its helper (docs/HELPER.md) yet. `make blood MODULE=core.settings` compares one module, or all that start with a name.
+blood:
+	./scripts/check-blood.sh $(MODULE)
 
 check: check-lint check-tests
 

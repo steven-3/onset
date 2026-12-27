@@ -1,0 +1,72 @@
+namespace onset.text.vocab
+
+// The user's words, found in what was heard. The port of `crates/inflect-text/src/vocab.rs`, so far
+// only what other modules use. Without a word in it a matcher answers as the Rust one does, so that
+// whoever takes one can be compared with `VocabMatcher.empty()`. Anything else is not ported yet.
+
+pub struct VocabMatchResult {
+    pub text: str
+    pub matched_ids: Vec<onset.core.ids.VocabId>
+}
+
+pub struct VocabMatcher {
+    apps: onset.text.known_names.AppNames
+    /// Words the window in front shows, in lower case and sorted.
+    shown: Vec<str>
+}
+
+pub fn VocabMatcher.empty() -> VocabMatcher { VocabMatcher { apps: onset.text.known_names.AppNames.new([]), shown: [] } }
+
+pub fn VocabMatcher.compile(entries: [onset.core.vocab.VocabEntry]) -> VocabMatcher {
+    if entries.len() == 0 { VocabMatcher.empty() } else { onset.text.not_ported.yet() }
+}
+
+/// `compile` without the hints for a language model.
+pub fn VocabMatcher.compile_for_apply(entries: [onset.core.vocab.VocabEntry]) -> VocabMatcher { VocabMatcher.compile(entries) }
+
+/// This vocabulary for a dictation that may name `apps`, the running apps by name with the one its
+/// words go to first.
+pub fn VocabMatcher.with_apps(move matcher: VocabMatcher, apps: [str]) -> VocabMatcher {
+    VocabMatcher { apps: onset.text.known_names.AppNames.new(apps), ..matcher }
+}
+
+/// This vocabulary for a dictation into a window with the words of `nearby`.
+pub fn VocabMatcher.with_words_shown(move matcher: VocabMatcher, nearby: onset.text.nearby.Nearby) -> VocabMatcher {
+    VocabMatcher { shown: nearby.shown_words(), ..matcher }
+}
+
+pub fn VocabMatcher.is_shown(matcher: VocabMatcher, word: str) -> bool {
+    matcher.shown.len() > 0 && matcher.shown.contains(onset.core.chars.lowercase(word))
+}
+
+pub fn VocabMatcher.apps(matcher: VocabMatcher) -> view onset.text.known_names.AppNames { matcher.apps }
+
+pub fn VocabMatcher.is_empty(_matcher: VocabMatcher) -> bool { true }
+
+/// Whether `word` is a word of an enabled term or of a built-in name, spelled as it is there: "Face"
+/// of "Hugging Face".
+pub fn VocabMatcher.has_term_word(matcher: VocabMatcher, word: str) -> bool {
+    matcher.has_own_word(word) || onset.text.known_names.is_word_of_a_name(word)
+}
+
+/// Whether `word` is a word of an enabled term, spelled as the term spells it.
+pub fn VocabMatcher.has_own_word(_matcher: VocabMatcher, _word: str) -> bool { false }
+
+/// Whether `word`, in any case, is a word of an enabled term or of what it is heard as.
+pub fn VocabMatcher.reads(_matcher: VocabMatcher, _word: str) -> bool { false }
+
+pub fn VocabMatcher.apply(_matcher: VocabMatcher, text: str) -> str { text.clone() }
+
+pub fn VocabMatcher.apply_with_hits(matcher: VocabMatcher, text: str) -> VocabMatchResult { matcher.apply_with_hits_keeping(text, []) }
+
+/// `apply_with_hits`, except that a word in `kept` (lower case) is never replaced by a term spelled
+/// with other letters: the speaker spelled that word out.
+pub fn VocabMatcher.apply_with_hits_keeping(_matcher: VocabMatcher, text: str, _kept: [str]) -> VocabMatchResult {
+    VocabMatchResult { text: text.clone(), matched_ids: [] }
+}
+
+/// `apply_with_hits` for a text that stays as the recognizer wrote it: the terms and what they are
+/// heard as, and not what only sounds like them.
+pub fn VocabMatcher.apply_as_written(_matcher: VocabMatcher, text: str) -> VocabMatchResult {
+    VocabMatchResult { text: text.clone(), matched_ids: [] }
+}

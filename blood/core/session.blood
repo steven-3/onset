@@ -1,0 +1,421 @@
+namespace onset.core.session
+
+// One dictation from key down to the text in the app, as a table of states and events. It does nothing
+// itself: `transition` says what the engine has to do.
+
+@derive(std.Json, Copy, Eq)
+pub enum RecordingTrigger {
+    Hold
+    HandsFree
+}
+
+/// When the parts of a dictation began, in milliseconds of one clock.
+@derive(std.Json, Copy, Eq)
+pub struct Begun {
+    pub started_at_ms: u64
+    pub first_sample_at_ms: Option<u64>
+    /// 0 while it is still recording.
+    pub released_at_ms: u64 = 0
+}
+
+@derive(Eq)
+pub enum SessionState {
+    Idle
+    Recording {
+        session: onset.core.ids.SessionId
+        trigger: RecordingTrigger
+        begun: Begun
+    }
+    Transcribing {
+        session: onset.core.ids.SessionId
+        begun: Begun
+    }
+    Polishing {
+        session: onset.core.ids.SessionId
+        transcript: onset.core.transcript.Transcript
+        begun: Begun
+    }
+    Delivering {
+        session: onset.core.ids.SessionId
+        text: ReadyText
+        begun: Begun
+    }
+}
+
+/// The text of a dictation that is about to be pasted, and what it took.
+@derive(Eq)
+pub struct ReadyText {
+    pub raw_text: str
+    pub final_text: str
+    pub audio_ms: u32
+    pub stt_ms: u32
+    pub polish_ms: u32
+}
+
+pub fn SessionState.phase(s: SessionState) -> SessionPhase {
+    match s {
+        .Idle => .Idle
+        .Recording { trigger, .. } => .Recording { trigger }
+        .Transcribing { .. } => .Transcribing
+        .Polishing { .. } => .Polishing
+        .Delivering { .. } => .Delivering
+    }
+}
+
+pub fn SessionState.session_id(s: SessionState) -> Option<onset.core.ids.SessionId> {
+    match s {
+        .Idle => .None
+        .Recording { session, .. } | .Transcribing { session, .. } | .Polishing { session, .. } | .Delivering { session, .. } => .Some(session)
+    }
+}
+
+@derive(std.Json, Eq)
+pub enum SessionEvent {
+    HotkeyDown {
+        session: onset.core.ids.SessionId
+        at_ms: u64
+        activation: onset.core.settings.Activation
+    }
+    HotkeyUp { at_ms: u64 }
+    HotkeyDoubleTap {
+        session: onset.core.ids.SessionId
+        at_ms: u64
+        activation: onset.core.settings.Activation
+    }
+    FirstAudioSample {
+        session: onset.core.ids.SessionId
+        at_ms: u64
+    }
+    /// The user cancelled. `keep` is whether History is on, so that what the dictation produced goes there.
+    Cancel { keep: bool }
+    TranscriptReady {
+        session: onset.core.ids.SessionId
+        transcript: onset.core.transcript.Transcript
+    }
+    Polished {
+        session: onset.core.ids.SessionId
+        text: str
+        polish_ms: u32
+    }
+    /// The style a rule chose was set aside at the paste: `text`, written in the selected mode, is what goes
+    /// out and what History keeps.
+    Restyled {
+        session: onset.core.ids.SessionId
+        text: str
+    }
+    /// The words go to another app than the one they were written for, and nothing was pasted yet. They are
+    /// written once more, for that app.
+    WriteAgain {
+        session: onset.core.ids.SessionId
+        transcript: onset.core.transcript.Transcript
+    }
+    Delivered {
+        session: onset.core.ids.SessionId
+        at_ms: u64
+        deliver_ms: u32
+    }
+    Failed {
+        session: onset.core.ids.SessionId
+        error: onset.core.error.InflectError
+    }
+    /// The text was ready and delivery did not get it into the app.
+    NotDelivered {
+        session: onset.core.ids.SessionId
+        reason: onset.core.history.NotPastedReason
+        error: onset.core.error.InflectError
+    }
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum CancelReason {
+    UserCancelled
+    NoAudio
+    EmptyTranscript
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum SessionPhase {
+    Idle
+    Recording { trigger: RecordingTrigger }
+    Transcribing
+    Polishing
+    Delivering
+}
+
+@derive(std.Json, Eq)
+pub enum SessionNotification {
+    PhaseChanged(SessionPhase)
+    Completed {
+        session: onset.core.ids.SessionId
+        text: str
+        timings: onset.core.history.Timings
+    }
+    Cancelled {
+        session: onset.core.ids.SessionId
+        reason: CancelReason
+    }
+    Failed {
+        session: onset.core.ids.SessionId
+        error: onset.core.error.InflectError
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct PendingHistory {
+    pub session: onset.core.ids.SessionId
+    pub raw_text: str
+    pub final_text: str
+    pub audio_ms: u32
+    pub timings: onset.core.history.Timings
+    pub status: onset.core.history.HistoryStatus
+}
+
+/// A cancelled dictation on its way to History, with how far it got.
+@derive(std.Json, Eq)
+pub struct CancelledDictation {
+    pub session: onset.core.ids.SessionId
+    pub stage: CancelledStage
+    /// What was measured before the cancel.
+    pub timings: onset.core.history.Timings
+}
+
+@derive(std.Json, Eq)
+pub enum CancelledStage {
+    /// Its text is still to come from the audio that the `StopCapture` before this kept.
+    Recording
+    /// Its text is still to come from the transcription already running.
+    Transcribing
+    /// The transcript was ready. The rewrite, if any, was not.
+    Polishing { transcript: onset.core.transcript.Transcript }
+    /// The text was about to be pasted.
+    Delivering {
+        raw_text: str
+        final_text: str
+        audio_ms: u32
+    }
+}
+
+@derive(std.Json, Eq)
+pub enum Effect {
+    StartCapture { session: onset.core.ids.SessionId }
+    StopCapture {
+        session: onset.core.ids.SessionId
+        discard: bool
+    }
+    WarmModel
+    Transcribe { session: onset.core.ids.SessionId }
+    Polish {
+        session: onset.core.ids.SessionId
+        transcript: onset.core.transcript.Transcript
+    }
+    Deliver {
+        session: onset.core.ids.SessionId
+        text: str
+    }
+    RecordHistory(PendingHistory)
+    KeepCancelled(CancelledDictation)
+    Notify(SessionNotification)
+}
+
+@derive(std.Json, Eq)
+pub enum EngineStatus {
+    NeedsPermission(onset.core.error.PermissionKind)
+    NoModel
+    LoadingModel(onset.core.ids.ModelId)
+    Ready
+    Recording { trigger: RecordingTrigger }
+    Transcribing
+    Polishing
+    Delivering
+}
+
+/// The next state, and what the engine has to do for it, in order. `.None` when the event changes nothing.
+pub struct Step {
+    pub state: SessionState
+    pub effects: Vec<Effect>
+}
+
+pub fn transition(state: SessionState, event: SessionEvent) -> Option<Step> {
+    match state {
+        .Idle => from_idle(event)
+        .Recording { session, trigger, begun } => from_recording(session, trigger, begun, event)
+        .Transcribing { session, begun } => from_transcribing(session, begun, event)
+        .Polishing { session, transcript, begun } => from_polishing(session, transcript, begun, event)
+        .Delivering { session, text, begun } => from_delivering(session, text, begun, event)
+    }
+}
+
+priv fn from_idle(event: SessionEvent) -> Option<Step> {
+    match event {
+        .HotkeyDown { session, at_ms, activation } => .Some(start_recording(session, if activation is .Toggle { .HandsFree } else { .Hold }, at_ms))
+        .HotkeyDoubleTap { session, at_ms, activation } => .Some(start_recording(session, if activation is .Hold { .Hold } else { .HandsFree }, at_ms))
+        _ => .None
+    }
+}
+
+priv fn from_recording(session: onset.core.ids.SessionId, trigger: RecordingTrigger, begun: Begun, event: SessionEvent) -> Option<Step> {
+    match event {
+        .FirstAudioSample { session: of, at_ms } => {
+            if of != session || begun.first_sample_at_ms.is_some() { return .None }
+            let heard = Begun { first_sample_at_ms: .Some(at_ms), ..begun }
+            .Some(Step { state: .Recording { session, trigger, begun: heard }, effects: [] })
+        }
+        .HotkeyUp { at_ms } => if trigger is .Hold { .Some(finish_recording(session, begun, at_ms)) } else { .None }
+        .HotkeyDown { at_ms, .. } => if trigger is .HandsFree { .Some(finish_recording(session, begun, at_ms)) } else { .None }
+        .HotkeyDoubleTap { at_ms, activation, .. } => {
+            if trigger is .HandsFree { return .Some(finish_recording(session, begun, at_ms)) }
+            if activation is .Hold { return .None }
+            .Some(Step { state: .Recording { session, trigger: .HandsFree, begun }, effects: [phase_changed(.Recording { trigger: .HandsFree })] })
+        }
+        .Cancel { keep } => {
+            // What the microphone hands over when it stops can hold speech even before the first audio
+            // arrived. The engine keeps the recording only if it does.
+            let effects: Vec<Effect> = [.StopCapture { session, discard: !keep }]
+            if keep { effects.push(.KeepCancelled(CancelledDictation { session, stage: .Recording, timings: measured(begun, .None, .None) })) }
+            push_cancelled(mut effects, session, .UserCancelled)
+            .Some(Step { state: .Idle, effects })
+        }
+        .Failed { session: of, error } => {
+            if of != session { return .None }
+            .Some(Step { state: .Idle, effects: [.StopCapture { session, discard: true }, failed(session, error), phase_changed(.Idle)] })
+        }
+        _ => .None
+    }
+}
+
+priv fn from_transcribing(session: onset.core.ids.SessionId, begun: Begun, event: SessionEvent) -> Option<Step> {
+    match event {
+        .TranscriptReady { session: of, transcript } => {
+            if of != session { return .None }
+            if is_blank(transcript.text) { .Some(cancelled(session, .EmptyTranscript)) } else { .Some(polish(session, transcript, begun)) }
+        }
+        .Cancel { keep } => .Some(if keep { keep_cancelled(session, .Transcribing, measured(begun, .None, .None)) } else { cancelled(session, .UserCancelled) })
+        .Failed { session: of, error } => if of == session { .Some(give_up(session, error)) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn from_polishing(
+    session: onset.core.ids.SessionId,
+    transcript: onset.core.transcript.Transcript,
+    begun: Begun,
+    event: SessionEvent,
+) -> Option<Step> {
+    match event {
+        .Polished { session: of, text, polish_ms } => {
+            if of != session { return .None }
+            if is_blank(text) { return .Some(cancelled(session, .EmptyTranscript)) }
+            let ready = ReadyText {
+                raw_text: transcript.text.clone()
+                final_text: text.clone()
+                audio_ms: transcript.audio_ms
+                stt_ms: transcript.infer_ms
+                polish_ms
+            }
+            .Some(Step { state: .Delivering { session, text: ready, begun }, effects: [.Deliver { session, text: text.clone() }, phase_changed(.Delivering)] })
+        }
+        .WriteAgain { session: of, transcript: again } => if of == session { .Some(polish(session, again, begun)) } else { .None }
+        .Cancel { keep } => {
+            if !keep { return .Some(cancelled(session, .UserCancelled)) }
+            .Some(keep_cancelled(session, .Polishing { transcript: transcript.clone() }, measured(begun, .Some(transcript.infer_ms), .None)))
+        }
+        .Failed { session: of, error } => if of == session { .Some(give_up(session, error)) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn from_delivering(session: onset.core.ids.SessionId, text: ReadyText, begun: Begun, event: SessionEvent) -> Option<Step> {
+    let timings = measured(begun, .Some(text.stt_ms), .Some(text.polish_ms))
+    match event {
+        .Delivered { session: of, at_ms, deliver_ms } => {
+            if of != session { return .None }
+            timings.deliver_ms = .Some(deliver_ms)
+            timings.release_to_insert_ms = onset.core.history.checked_latency_ms(at_ms, begun.released_at_ms)
+            let done: SessionNotification = .Completed { session, text: text.final_text.clone(), timings }
+            .Some(Step { state: .Idle, effects: [record(session, text, timings, .Delivered), .Notify(done), phase_changed(.Idle)] })
+        }
+        .NotDelivered { session: of, reason, error } => {
+            if of != session { return .None }
+            .Some(Step { state: .Idle, effects: [failed(session, error), record(session, text, timings, .NotPasted(reason)), phase_changed(.Idle)] })
+        }
+        .Restyled { session: of, text: restyled } => {
+            if of != session { return .None }
+            let ready = text.clone()
+            ready.final_text = restyled.clone()
+            .Some(Step { state: .Delivering { session, text: ready, begun }, effects: [] })
+        }
+        .WriteAgain { session: of, transcript } => if of == session { .Some(polish(session, transcript, begun)) } else { .None }
+        .Cancel { keep } => {
+            if !keep { return .Some(cancelled(session, .UserCancelled)) }
+            let stage: CancelledStage = .Delivering { raw_text: text.raw_text.clone(), final_text: text.final_text.clone(), audio_ms: text.audio_ms }
+            .Some(keep_cancelled(session, stage, timings))
+        }
+        .Failed { session: of, error } => if of == session { .Some(give_up(session, error)) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn is_blank(text: str) -> bool { onset.core.chars.trim(text).len() == 0 }
+
+priv fn phase_changed(phase: SessionPhase) -> Effect { .Notify(.PhaseChanged(phase)) }
+
+priv fn failed(session: onset.core.ids.SessionId, error: onset.core.error.InflectError) -> Effect { .Notify(.Failed { session, error: error.clone() }) }
+
+priv fn give_up(session: onset.core.ids.SessionId, error: onset.core.error.InflectError) -> Step {
+    Step { state: .Idle, effects: [failed(session, error), phase_changed(.Idle)] }
+}
+
+priv fn record(session: onset.core.ids.SessionId, text: ReadyText, timings: onset.core.history.Timings, status: onset.core.history.HistoryStatus) -> Effect {
+    .RecordHistory(PendingHistory { session, raw_text: text.raw_text.clone(), final_text: text.final_text.clone(), audio_ms: text.audio_ms, timings, status })
+}
+
+priv fn start_recording(session: onset.core.ids.SessionId, trigger: RecordingTrigger, at_ms: u64) -> Step {
+    Step {
+        state: .Recording { session, trigger, begun: Begun { started_at_ms: at_ms, first_sample_at_ms: .None } }
+        effects: [.WarmModel, .StartCapture { session }, phase_changed(.Recording { trigger })]
+    }
+}
+
+priv fn finish_recording(session: onset.core.ids.SessionId, begun: Begun, at_ms: u64) -> Step {
+    if begun.first_sample_at_ms is .None {
+        let effects: Vec<Effect> = [.StopCapture { session, discard: true }]
+        push_cancelled(mut effects, session, .NoAudio)
+        return Step { state: .Idle, effects }
+    }
+    Step {
+        state: .Transcribing { session, begun: Begun { released_at_ms: at_ms, ..begun } }
+        effects: [.StopCapture { session, discard: false }, .Transcribe { session }, phase_changed(.Transcribing)]
+    }
+}
+
+priv fn polish(session: onset.core.ids.SessionId, transcript: onset.core.transcript.Transcript, begun: Begun) -> Step {
+    Step {
+        state: .Polishing { session, transcript: transcript.clone(), begun }
+        effects: [.Polish { session, transcript: transcript.clone() }, phase_changed(.Polishing)]
+    }
+}
+
+priv fn cancelled(session: onset.core.ids.SessionId, reason: CancelReason) -> Step {
+    let effects: Vec<Effect> = []
+    push_cancelled(mut effects, session, reason)
+    Step { state: .Idle, effects }
+}
+
+priv fn keep_cancelled(session: onset.core.ids.SessionId, move stage: CancelledStage, timings: onset.core.history.Timings) -> Step {
+    let effects: Vec<Effect> = [.KeepCancelled(CancelledDictation { session, stage, timings })]
+    push_cancelled(mut effects, session, .UserCancelled)
+    Step { state: .Idle, effects }
+}
+
+priv fn push_cancelled(mut effects: Vec<Effect>, session: onset.core.ids.SessionId, reason: CancelReason) {
+    effects.push(.Notify(.Cancelled { session, reason }))
+    effects.push(phase_changed(.Idle))
+}
+
+priv fn measured(begun: Begun, stt_ms: Option<u32>, polish_ms: Option<u32>) -> onset.core.history.Timings {
+    onset.core.history.Timings {
+        key_down_to_first_sample_ms: if begun.first_sample_at_ms is .Some(first) { onset.core.history.checked_latency_ms(first, begun.started_at_ms) } else { .None }
+        stt_ms
+        polish_ms
+    }
+}

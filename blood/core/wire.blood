@@ -1,0 +1,71 @@
+namespace onset.core.wire
+
+// The shapes serde writes and `@derive(std.Json)` does not: an enum variant with one value in
+// parentheses, which serde writes as `{"Name":value}`, and an object that leaves out a `false`.
+
+/// `{"name":value}`.
+pub fn put_variant<T: std.Json>(mut out: [u8], mut at: u64, name: str, value: T) {
+    std.json.put(mut out, mut at, "{\"$name\":")
+    std.Json.to_json(value, mut out, mut at)
+    std.json.put(mut out, mut at, "}")
+}
+
+/// A variant without a value: `"name"`.
+pub fn put_name(mut out: [u8], mut at: u64, name: str) { std.json.put_str(mut out, mut at, name) }
+
+pub struct Variant {
+    pub name: str
+    /// Its value is next in the text, and `close_variant` comes after that.
+    pub has_value: bool
+}
+
+pub fn open_variant(bytes: [u8], mut at: u64, depth: u64) -> Variant fails { std.json.Bad } {
+    let start = at
+    let first: std.json.Token = std.Json.from_json_at(bytes, mut at, depth)?
+    if !(first is .Open) {
+        at = start
+        return Variant { name: std.Json.from_json_at(bytes, mut at, depth)?, has_value: false }
+    }
+    let name: str = std.Json.from_json_at(bytes, mut at, depth)?
+    expect(bytes, mut at, .Colon, "`:`")?
+    Variant { name, has_value: true }
+}
+
+pub fn close_variant(bytes: [u8], mut at: u64) fails { std.json.Bad } { expect(bytes, mut at, .Close, "`}`")? }
+
+priv fn expect(bytes: [u8], mut at: u64, want: std.json.Token, name: str) fails { std.json.Bad } {
+    let from = at
+    let found: std.json.Token = std.Json.from_json_at(bytes, mut at, 0)?
+    if found != want { fail std.json.Bad { at: from, expected: name.clone(), found } }
+}
+
+/// For a name that is no variant of `kind`, and for a type that is not there at all.
+pub fn unknown(at: u64, kind: str) -> std.json.Bad { std.json.Bad { at, expected: kind.clone(), found: .Str } }
+
+pub fn missing(kind: str) -> std.json.Bad { std.json.Bad { at: 0, expected: kind.clone(), found: .Missing } }
+
+/// An object that is written key by key.
+@derive(Copy)
+pub struct Object { priv any: bool = false }
+
+pub fn Object.new() -> Object { Object {} }
+
+pub fn Object.put<T: std.Json>(mut o: Object, mut out: [u8], mut at: u64, name: str, value: T) {
+    std.json.put(mut out, mut at, if o.any { ",\"" } else { "{\"" })
+    std.json.put(mut out, mut at, name)
+    std.json.put(mut out, mut at, "\":")
+    std.Json.to_json(value, mut out, mut at)
+    o.any = true
+}
+
+/// Leaves the key out where there is nothing to say.
+pub fn Object.put_some<T: std.Json>(mut o: Object, mut out: [u8], mut at: u64, name: str, value: Option<T>) {
+    if value is .Some(v) { o.put(mut out, mut at, name, v) }
+}
+
+/// Leaves out a `false`.
+pub fn Object.put_true(mut o: Object, mut out: [u8], mut at: u64, name: str, value: bool) {
+    if value { o.put(mut out, mut at, name, true) }
+}
+
+pub fn Object.close(o: Object, mut out: [u8], mut at: u64) { std.json.put(mut out, mut at, if o.any { "}" } else { "{}" }) }

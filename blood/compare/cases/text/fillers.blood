@@ -1,0 +1,47 @@
+namespace compare.text.fillers
+
+@derive(std.Json)
+pub struct Beside { pub word: str, pub next: str, pub after: str }
+
+priv fn one(word: str) -> Vec<bool> {
+    [
+        onset.text.fillers.is_hesitation_word(word)
+        onset.text.fillers.is_mention_word(word)
+        onset.text.fillers.is_plain_action(word)
+        onset.text.fillers.is_function_stutter_word(word)
+        onset.text.fillers.is_leading_discourse_opener(word)
+        onset.text.fillers.is_safe_comma_content_opener(word)
+        onset.text.fillers.is_subordinate_opener_word(word)
+        onset.text.fillers.waits_for_a_clause(word)
+        onset.text.fillers.is_number_word(word)
+    ]
+}
+
+priv fn depths() -> Vec<u8> {
+    let kinds: Vec<onset.core.mode.ModeKind> = [.Raw, .Clean, .Professional, .Custom { instructions: "" }, .Casual, .Prompt]
+    let out: Vec<u8> = []
+    for kind in kinds {
+        out.push(match onset.text.fillers.Depth.of(kind) {
+            .Tone => 0
+            .Light => 1
+            .Deep => 2
+        })
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "one" => c.run(one)
+        "two" => c.run<Beside, Vec<bool>> { i =>
+            [onset.text.fillers.opens_with_a_verb(i.word, i.next), onset.text.fillers.starts_subordinate_clause(i.word, i.next)]
+        }
+        "depth" => c.run<u8, Vec<u8>> { _i => depths() }
+        _ => {}
+    }
+}
+
+@export("compare_text_fillers")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

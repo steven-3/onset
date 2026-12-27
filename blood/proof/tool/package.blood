@@ -1,0 +1,9 @@
+/// The small Blood program of step 0. It uses the same code as the Swift one, without Swift.
+Package {
+    name: "onset_tool"
+    entry: "onset_tool.main"
+    deps: [
+        Dep { name: "onset", allow_ffi: true }
+        Dep { name: "mac_frameworks", allow_ffi: true }
+    ]
+}

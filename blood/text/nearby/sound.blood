@@ -1,0 +1,30 @@
+namespace onset.text.nearby.sound
+
+// How words and numbers are said. The port of `crates/inflect-text/src/nearby/sound.rs`, so far only
+// what other modules use.
+
+const ONES: [str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen"
+    "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+]
+
+const TENS: [str; 8] = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+/// A number of up to three digits as people say it: "five", "forty two".
+pub fn number_words(number: str) -> Vec<str> {
+    let bytes: [u8] = number
+    let words: Vec<str> = Vec.new()
+    let first: u8 = if bytes.len() > 0 { bytes[0] } else { 0 }
+    if bytes.len() == 2 && first >= '1' && first <= '9' && std.text.is_ascii_digit(bytes[1]) {
+        let ones = (bytes[1] - '0').to_u64()
+        if first == '1' {
+            words.push(ONES[10 + ones].clone())
+        } else {
+            words.push(TENS[(first - '2').to_u64()].clone())
+            if ones > 0 { words.push(ONES[ones].clone()) }
+        }
+        return words
+    }
+    for b in bytes { if std.text.is_ascii_digit(b) { words.push(ONES[(b - '0').to_u64()].clone()) } }
+    words
+}

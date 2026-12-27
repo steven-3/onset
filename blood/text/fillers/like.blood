@@ -1,0 +1,43 @@
+namespace onset.text.fillers.like
+
+// "Like" as a filler and as a word. The port of `crates/inflect-text/src/fillers/like.rs`, so far
+// only what other modules use.
+
+/// A verb in its plain form that is no noun.
+pub fn is_plain_verb(word: str) -> bool {
+    onset.text.fillers.plain_verbs(word)
+        || more_plain_verbs(word)
+        // "Optimize", "simplify".
+        || (word.len() > 6 && (word.ends_with("ize") || word.ends_with("ify")))
+}
+
+/// A verb nobody stops after: "we need", "want to buy".
+pub fn names_what_it_takes(word: str) -> bool { needs_an_object(word) || takes_a_thing(word) }
+
+priv fn more_plain_verbs(word: str) -> bool {
+    match word {
+        "allow" | "arrive" | "ask" | "avoid" | "begin" | "borrow" | "buy" | "choose" | "consider" | "continue"
+            | "convert" | "create" | "decide" | "delete" | "describe" | "enable" | "ensure" | "explain" | "extract"
+            | "follow" | "forget" | "generate" | "happen" | "hear" | "implement" | "improve" | "include" | "install"
+            | "learn" | "listen" | "lose" | "maintain" | "pick" | "prevent" | "provide" | "receive" | "recommend"
+            | "remember" | "remind" | "remove" | "replace" | "say" | "select" | "send" | "speak" | "spend" | "suggest"
+            | "teach" | "throw" | "write" => true
+        _ => false
+    }
+}
+
+priv fn needs_an_object(word: str) -> bool {
+    match word {
+        "add" | "added" | "adding" | "adds" | "create" | "created" | "creates" | "creating" | "find" | "gave" | "get"
+            | "gets" | "getting" | "give" | "gives" | "giving" | "got" | "had" | "has" | "have" | "having" | "include"
+            | "included" | "includes" | "need" | "needed" | "needs" | "want" | "wanted" | "wants" => true
+        _ => false
+    }
+}
+
+priv fn takes_a_thing(word: str) -> bool {
+    match word {
+        "bring" | "buy" | "include" | "make" | "making" | "take" | "taking" | "understand" | "use" | "using" => true
+        _ => false
+    }
+}

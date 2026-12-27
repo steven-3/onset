@@ -1,0 +1,20 @@
+namespace compare.text.learn.teach
+
+@derive(std.Json)
+priv struct Within { phrase: str, word: str }
+
+priv fn edge_of(i: Within) -> Option<Vec<str>> {
+    if onset.text.learn.teach.edge_of(i.phrase, i.word) is .Some(edge) { .Some([edge.before.to_owned(), edge.behind.to_owned()]) } else { .None }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "edge_of" => c.run(edge_of)
+        _ => {}
+    }
+}
+
+@export("compare_text_learn_teach")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

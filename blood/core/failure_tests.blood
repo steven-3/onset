@@ -1,0 +1,39 @@
+namespace onset.core.failure
+
+priv fn network(detail: str) -> str { FailureReason.new(.Network, detail, []).detail() }
+
+test "only the scheme and the host of an address are kept" {
+    assert network("HTTP 403 downloading 'http://127.0.0.1:54321/models/nano.gguf?sig=SECRET123&x=1#frag'") == "HTTP 403 downloading 'http://127.0.0.1'"
+    assert network("request failed for https://user:pw@cdn-lfs.hf.co:443/a/b?token=TOPSECRET: reset") == "request failed for https://cdn-lfs.hf.co: reset"
+    assert network("failed for http://[::1]:8080/dl?sig=SECRET123") == "failed for http://[::1]"
+    let relative = network("cannot resolve relative redirect '/signed/file.gguf?sig=SECRET123' against 'https://hf.co/r?k=1'")
+    assert !relative.contains("SECRET123") && relative.contains("https://hf.co")
+    assert network("moved to\u{a0}/signed?sig=SECRET123") == "moved to\u{a0}/signed"
+}
+
+test "a home folder is a tilde and a longer name beside it stays" {
+    let homes = home_prefixes(["/var/folders/ab/T/home", "/Users/alice", "/Users/Jo  Li"], { _ => .None })
+    let cases: Vec<(str, str)> = [
+        ("failed opening '/var/folders/ab/T/home/models/a.gguf'", "failed opening '~/models/a.gguf'"),
+        ("failed opening '/private/var/folders/ab/T/home/models/a.gguf'", "failed opening '~/models/a.gguf'"),
+        ("missing /Users/alicex/file.bin and /Users/alice/file.bin", "missing /Users/alicex/file.bin and ~/file.bin"),
+        ("missing /Users/Jo  Li/a.gguf", "missing ~/a.gguf"),
+    ]
+    for case in cases { std.test.assert_eq(case.0, FailureReason.new(.Io, case.0, homes).detail(), case.1) }
+}
+
+test "what a server answered is left out" {
+    let err: onset.core.error.InflectError = .Llm("OpenAI authentication failed (HTTP 401): {\"error\":{\"message\":\"Bad key sk-SECRET\"}}")
+    let reason = FailureReason.from_error(err, [])
+    assert reason.kind() is .Llm && reason.detail() == "OpenAI authentication failed (HTTP 401)"
+    assert network("Anthropic rate limited (HTTP 429, retry-after 12s): raw prompt echo") == "Anthropic rate limited (HTTP 429, retry-after 12s)"
+    assert network("HTTP 502: <html><body>secret</body></html>") == "HTTP 502"
+    assert network("{\"error\":\"echoed transcript secret\"}") == "response body omitted"
+}
+
+test "a reason stays short, and one that is read is cleaned again" {
+    let long = network("é".repeat(500))
+    assert std.text.char_count(long) == MAX_FAILURE_DETAIL_CHARS && long.ends_with("...")
+    let read: FailureReason = std.json.decode("{\"kind\":\"network\",\"detail\":\"HTTP 403 downloading 'https://cdn.hf.co/x?sig=SECRET123'\"}")?
+    assert read.detail() == "HTTP 403 downloading 'https://cdn.hf.co'"
+}

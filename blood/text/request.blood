@@ -1,0 +1,20 @@
+namespace onset.text.request
+
+// A dictation as the lines of a prompt. The port of `crates/inflect-text/src/request/mod.rs`, so far
+// only what other modules use.
+
+/// A dictation as the rules turn it into a prompt, and what a model is asked about it.
+pub struct PromptDraft {
+    /// The words themselves, for a dictation with no line that says something, and for one the
+    /// speaker laid out as a list.
+    words: str
+}
+
+/// `words` is the dictation after the word rules, in the speaker's sentences.
+pub fn PromptDraft.new(_words: str, _formatting: onset.text.smart.Formatting) -> PromptDraft { onset.text.not_ported.yet() }
+
+/// A text that is finished as it is, such as a command for a terminal.
+pub fn PromptDraft.as_typed(_text: str) -> PromptDraft { onset.text.not_ported.yet() }
+
+/// The prompt as the rules write it.
+pub fn PromptDraft.text(_draft: PromptDraft) -> str { onset.text.not_ported.yet() }

@@ -1,0 +1,338 @@
+/// The office: the one thread that talks to the app, keeps the sign-ins and decides what goes out.
+/// The frames are in docs/HELPER.md.
+namespace onset_helper
+
+/// What the app sends.
+@derive(std.Json)
+@std.Json(tag: "do", rename_all: "snake_case")
+pub enum Command {
+    Connect { server: str }
+    Disconnect { server: str }
+    State
+    /// The Mac woke up or is on another network: try now and do not wait for the next pause.
+    Retry
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Standing { Connecting, SigningIn, Connected, SignInNeeded, Unreachable, TooOld }
+
+@derive(std.Json)
+pub struct ServerState { pub server: str, pub name: str, pub state: Standing }
+
+/// What the app gets.
+@derive(std.Json)
+@std.Json(tag: "event", rename_all: "snake_case")
+pub enum Frame {
+    State { servers: Vec<ServerState>, waiting: Vec<onset_helper.item.Item> }
+    SignIn { server: str, url: str }
+    Connected { server: str, name: str }
+    SignInNeeded { server: str }
+    Unreachable { server: str }
+    TooOld { server: str }
+    Refused { server: str, why: onset_helper.sign_in.Refusal }
+    Disconnected { server: str, revoked: bool }
+    Waiting { item: onset_helper.item.Item }
+    Finished { item: onset_helper.item.Item }
+    Failed { item: onset_helper.item.Item }
+    Summary { items: Vec<onset_helper.item.Item>, more: u64 }
+    NoLongerWaiting { ids: Vec<str> }
+}
+
+/// What reaches the office.
+pub enum Word { Command { bytes: Vec<u8> }, Report { server: str, report: onset_helper.server.Report } }
+
+/// One sign-in, as the Keychain keeps it. Without a token the server asks for a new one.
+@derive(std.Json)
+struct Kept { server: str, name: str, token: str }
+
+@derive(std.Json)
+struct Keeping { servers: Vec<Kept> }
+
+const KEYCHAIN: str = "${onset.core.paths.APP_BUNDLE_ID}.helper"
+const ACCOUNT: str = "t3code"
+
+struct Known { server: str, name: str, token: str, state: Standing }
+
+/// The way to the thread of a server, which stays for the next sign-in when this one ends.
+linear struct Way { orders: Shared<std.sync.Mutex<Vec<onset_helper.server.Order>>>, door: std.sync.Sink<onset.os.mac.http.Arrival>, thread: std.sys.Thread<()> }
+
+struct Office {
+    limits: onset_helper.limits.Limits
+    keychain: str
+    /// False when the Keychain could not be read. Writing then would replace sign-ins that are in it.
+    may_save: bool = true
+    servers: Vec<Known> = []
+    /// The servers of the ways, in their order.
+    ways_to: Vec<str> = []
+    gather: onset_helper.gather.Gather
+    waiting: Vec<onset_helper.item.Item> = []
+}
+
+bundle System = { onset_helper.server.System, onset.os.mac.keychain.Items, std.Unsafe, std.sys.Stdio, std.sys.Threads }
+
+/// `--limits JSON` and `--keychain NAME` are for the tests.
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, onset.os.mac.cf.Cf, onset.os.mac.http.Http, onset.os.mac.keychain.Items } {
+        assert mac_frameworks.linked()
+        let office = Office { limits: onset_helper.limits.Limits {}, keychain: KEYCHAIN.clone(), gather: onset_helper.gather.Gather.new() }
+        let args = std.os.args()
+        for i in 1..args.len() {
+            if args[i - 1] == "--keychain" { office.keychain = args[i].clone() }
+            if args[i - 1] == "--limits" { office.limits = std.json.decode<onset_helper.limits.Limits>(args[i]) ?? onset_helper.limits.Limits {} }
+        }
+        let inbox: std.sync.Channel<Word> = std.sync.Channel.unbounded()
+        match move std.sys.Thread.spawn(inbox.sink(), std.sys.Thread.Options { name: .Some("commands"), stack_bytes: .Some(262_144) }, { move door => listen(move door) }) {
+            .Ok(thread) => {
+                office.run(inbox)
+                std.sys.Thread.join(move thread)
+            }
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+                std.sync.Sink.release(move arg)
+            }
+        }
+        std.sync.Channel.release(move inbox)
+        1
+    } }
+}
+
+/// Hands on the frames of the app. When the app closes the pipe or is gone, the whole helper ends
+/// here, whatever the other threads do: everything worth keeping is in the Keychain already.
+fn listen(move door: std.sync.Sink<Word>) needs { std.sys.Stdio, std.os.Libc } {
+    let left = std.bytes.Bytes.new()
+    loop {
+        let frame: Option<Option<Vec<u8>>> = try onset.os.helper.next(mut left)
+        if frame is .Some(.Some(bytes)) { let _ = door.try_send(.Command { bytes: bytes.clone() }) } else { break }
+    }
+    std.sync.Sink.release(move door)
+    std.os.exit(0)
+}
+
+fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
+    let door = inbox.sink()
+    let ways: Vec<Way> = Vec.new_linear()
+    let saved = o.kept()
+    if saved is .None {
+        o.may_save = false
+        o.send(.Refused { server: "", why: .Keychain })
+    }
+    for kept in saved ?? [] {
+        o.servers.push(Known { server: kept.server.clone(), name: kept.name.clone(), token: kept.token.clone(), state: if kept.token == "" { .SignInNeeded } else { .Connecting } })
+        if kept.token != "" { o.order(mut ways, door, kept.server, .Follow { token: kept.token.clone() }) }
+    }
+    loop {
+        let wait = (o.gather.next_due() ?? std.u64.MAX).saturating_sub(std.perf.now_ns())
+        match inbox.recv_timeout(wait) {
+            .Ok(.Command { bytes }) => o.command(bytes, mut ways, door)
+            .Ok(.Report { server, report }) => o.report(server, report)
+            .Err(why) => if why is .Closed { break }
+        }
+        if o.gather.take(std.perf.now_ns(), o.limits) is .Some(news) { o.publish(news) }
+    }
+    std.sync.Sink.release(move door)
+    Vec.drain_with(move ways, { move way =>
+        let Way { orders, door, thread } = move way
+        std.sync.Sink.release(move door)
+        std.sys.Thread.join(move thread)
+        Shared.release_mutex(move orders)
+    })
+}
+
+fn Office.send(o: Office, frame: Frame) needs { std.sys.Stdio } {
+    let _ = o
+    // When nobody reads any more, stdin ends too.
+    onset.os.helper.answer(std.json.encode(frame)) ?? ()
+}
+
+fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.sync.Sink<Word>) needs { System } {
+    let read: Option<Command> = try { std.json.Cursor.new(bytes).decode<Command>()? }.ok()
+    let .Some(command) = read else {
+        o.send(.Refused { server: "", why: .BadCommand })
+        return
+    }
+    match command {
+        .State => {
+            let servers: Vec<ServerState> = []
+            for s in o.servers { servers.push(ServerState { server: s.server.clone(), name: s.name.clone(), state: s.state }) }
+            o.send(.State { servers, waiting: o.waiting.clone() })
+        }
+        .Retry => for s in o.servers.clone() { if s.token != "" { o.order(mut ways, door, s.server, .Retry) } }
+        .Connect { server } => {
+            let .Some(origin) = onset_helper.sign_in.origin(server) else {
+                o.send(.Refused { server: server.clone(), why: .BadAddress })
+                return
+            }
+            // Without https the token could be read on the way, and T3 Code gives none.
+            if !onset.os.mac.http.is_safe(origin) {
+                o.send(.Refused { server: origin, why: .BadAddress })
+                return
+            }
+            let at = o.place_of(origin)
+            if at is .None && o.servers.len() >= o.limits.servers {
+                o.send(.Refused { server: origin, why: .TooManyServers })
+                return
+            }
+            match at {
+                .Some(i) => { o.servers[i].state = .SigningIn }
+                .None => o.servers.push(Known { server: origin.clone(), name: "", token: "", state: .SigningIn })
+            }
+            o.order(mut ways, door, origin, .SignIn)
+        }
+        .Disconnect { server } => {
+            let origin = onset_helper.sign_in.origin(server) ?? ""
+            let .Some(at) = o.place_of(origin) else {
+                o.send(.Disconnected { server: server.clone(), revoked: false })
+                return
+            }
+            // Gone from this Mac at once, whether or not the server can be reached.
+            let known = (try o.servers.remove(at)).ok()
+            o.keep()
+            o.forget(origin)
+            if known is .Some(k) && k.token == "" && k.state != .SigningIn { o.send(.Disconnected { server: origin, revoked: false }) } else { o.order(mut ways, door, origin, .SignOut) }
+        }
+    }
+}
+
+fn Office.place_of(o: Office, server: str) -> Option<u64> { o.servers.find_index({ known => known.server == server }) }
+
+/// Drops what `server` said, and tells the app that nothing waits there any more.
+fn Office.forget(mut o: Office, server: str) needs { std.sys.Stdio } {
+    o.gather.forget(server)
+    let ids: Vec<str> = []
+    for item in o.waiting { if item.server == server { ids.push(item.id.clone()) } }
+    o.waiting.retain({ item => item.server != server })
+    if ids.len() > 0 { o.send(.NoLongerWaiting { ids }) }
+}
+
+/// Hands `order` to the thread of `server`, and starts it if there is none.
+fn Office.order(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, server: str, move order: onset_helper.server.Order) needs { onset_helper.server.System, std.sys.Threads } {
+    let at = match o.ways_to.find_index({ to => to == server }) {
+        .Some(there) => there
+        .None => {
+            let inbox: std.sync.Channel<onset.os.mac.http.Arrival> = std.sync.Channel.unbounded()
+            let to_thread = inbox.sink()
+            let orders = Shared.new_mutex<Vec<onset_helper.server.Order>>([])
+            let job = onset_helper.server.job(server, o.limits, move orders.share(), move inbox, move door.share())
+            match move std.sys.Thread.spawn(job, std.sys.Thread.Options { name: .Some("server"), stack_bytes: .Some(1_048_576) }, { move job => onset_helper.server.run(move job) }) {
+                .Ok(thread) => ways.push_linear(Way { orders, door: to_thread, thread })
+                // The system has no thread left. The app starts the helper again.
+                .Err(refused) => {
+                    let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+                    onset_helper.server.drop_job(move arg)
+                    std.sync.Sink.release(move to_thread)
+                    Shared.release_mutex(move orders)
+                    assert false
+                    return
+                }
+            }
+            o.ways_to.push(server.clone())
+            o.ways_to.len() - 1
+        }
+    }
+    Shared.with_mutex(ways[at].orders, { mut waiting => waiting.push(order) })
+    let _ = ways[at].door.try_send(onset.os.mac.http.Arrival { request: 0, step: .Called })
+}
+
+fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report) needs { System } {
+    if report is .SignedOut { revoked } {
+        o.send(.Disconnected { server: server.clone(), revoked })
+        return
+    }
+    // Anything else that was under way when the user disconnected is of no interest.
+    let .Some(at) = o.place_of(server) else { return }
+    match report {
+        .SignedOut { .. } => {}
+        .Page { url } => o.send(.SignIn { server: server.clone(), url: url.clone() })
+        .SignedIn { token } => {
+            o.servers[at].token = token.clone()
+            o.servers[at].state = .Connecting
+            if !o.keep() { o.send(.Refused { server: server.clone(), why: .Keychain }) }
+        }
+        .NotSignedIn { why } => {
+            if o.servers[at].token != "" {
+                o.servers[at].state = .Connecting
+            } else if o.servers[at].name == "" {
+                o.servers.retain({ known => known.server != server })
+            } else {
+                o.servers[at].state = .SignInNeeded
+            }
+            o.send(.Refused { server: server.clone(), why })
+        }
+        .Connected { name } => {
+            o.servers[at].state = .Connected
+            if o.servers[at].name != name {
+                o.servers[at].name = name.clone()
+                let _ = o.keep()
+            }
+            o.send(.Connected { server: server.clone(), name: name.clone() })
+        }
+        .SignInNeeded => {
+            o.servers[at].token = ""
+            o.servers[at].state = .SignInNeeded
+            let _ = o.keep()
+            o.forget(server)
+            o.send(.SignInNeeded { server: server.clone() })
+        }
+        .Unreachable => {
+            o.servers[at].state = .Unreachable
+            o.send(.Unreachable { server: server.clone() })
+        }
+        .TooOld => {
+            o.servers[at].state = .TooOld
+            o.send(.TooOld { server: server.clone() })
+        }
+        .News { item } => o.gather.add(item, std.perf.now_ns(), o.limits)
+        .NoLongerWaiting { ids } => {
+            let known: Vec<str> = []
+            for id in ids {
+                // Nobody was told yet, so there is nothing to take back.
+                let _ = o.gather.take_back(id)
+                if o.waiting.any({ item => item.id == id }) { known.push(id.clone()) }
+            }
+            o.waiting.retain({ item => !known.contains(item.id) })
+            if known.len() > 0 { o.send(.NoLongerWaiting { ids: known }) }
+        }
+    }
+}
+
+fn Office.publish(mut o: Office, news: onset_helper.gather.News) needs { std.sys.Stdio } {
+    match news {
+        .One { item } => {
+            o.remember(item)
+            o.send(match item.state {
+                .Waiting => .Waiting { item: item.clone() }
+                .Finished => .Finished { item: item.clone() }
+                .Failed => .Failed { item: item.clone() }
+            })
+        }
+        .Many { items, more } => {
+            for item in items { o.remember(item) }
+            o.send(.Summary { items: items.clone(), more })
+        }
+    }
+}
+
+fn Office.remember(mut o: Office, item: onset_helper.item.Item) {
+    o.waiting.retain({ there => there.id != item.id })
+    if item.state == .Waiting { o.waiting.push(item.clone()) }
+}
+
+/// The saved sign-ins. None when the Keychain refuses, such as while it is locked.
+fn Office.kept(o: Office) -> Option<Vec<Kept>> needs { onset.os.mac.keychain.System, std.Unsafe } {
+    let read: Option<Option<str>> = try { onset.os.mac.keychain.get(o.keychain, ACCOUNT)? }.ok()
+    let .Some(saved) = read else { return .None }
+    let .Some(text) = saved else { return .Some([]) }
+    let all: Option<Keeping> = try std.json.decode<Keeping>(text)
+    // What nobody can read any more is replaced by the next sign-in.
+    if all is .Some(there) { .Some(there.servers.clone()) } else { .Some([]) }
+}
+
+/// Saves the sign-ins. False when the Keychain refuses.
+fn Office.keep(o: Office) -> bool needs { onset.os.mac.keychain.System, std.Unsafe } {
+    if !o.may_save { return false }
+    let servers: Vec<Kept> = []
+    for s in o.servers { if s.token != "" || s.name != "" { servers.push(Kept { server: s.server.clone(), name: s.name.clone(), token: s.token.clone() }) } }
+    let saved: Option<()> = if servers.len() == 0 { try onset.os.mac.keychain.delete(o.keychain, ACCOUNT) } else { try onset.os.mac.keychain.set(o.keychain, ACCOUNT, std.json.encode(Keeping { servers })) }
+    saved is .Some(_)
+}

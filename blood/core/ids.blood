@@ -1,0 +1,61 @@
+namespace onset.core.ids
+
+// Each id is a type of its own around its text, so that no other id goes in its place.
+
+/// `prefix-ms-process-seq`, for something the engine saves. No other process may make the same one:
+/// the caller draws `process` once, at random, and counts `seq` up from 1.
+pub fn unique_id(prefix: str, ms: u64, process: u64, seq: u64) -> str {
+    "$prefix-$ms-${std.text.fmt_hex_u64(process, 16)}-$seq"
+}
+
+@derive(std.Json, Eq, Hash)
+@std.Json(transparent)
+pub struct ModeId { pub text: str }
+
+impl Show for ModeId { fn show(x: ModeId, mut s: str) { s.push(x.text) } }
+
+@derive(std.Json, Eq, Hash)
+@std.Json(transparent)
+pub struct ModelId { pub text: str }
+
+impl Show for ModelId { fn show(x: ModelId, mut s: str) { s.push(x.text) } }
+
+@derive(std.Json, Eq, Hash)
+@std.Json(transparent)
+pub struct ProviderId { pub text: str }
+
+impl Show for ProviderId { fn show(x: ProviderId, mut s: str) { s.push(x.text) } }
+
+@derive(std.Json, Eq, Hash)
+@std.Json(transparent)
+pub struct VocabId { pub text: str }
+
+impl Show for VocabId { fn show(x: VocabId, mut s: str) { s.push(x.text) } }
+
+@derive(std.Json, Eq, Hash)
+@std.Json(transparent)
+pub struct HistoryId { pub text: str }
+
+impl Show for HistoryId { fn show(x: HistoryId, mut s: str) { s.push(x.text) } }
+
+@derive(std.Json, Eq, Hash)
+@std.Json(transparent)
+pub struct SecretRef { pub text: str }
+
+impl Show for SecretRef { fn show(x: SecretRef, mut s: str) { s.push(x.text) } }
+
+pub fn ModeId.raw() -> ModeId { ModeId { text: "raw" } }
+pub fn ModeId.clean() -> ModeId { ModeId { text: "clean" } }
+pub fn ModeId.professional() -> ModeId { ModeId { text: "professional" } }
+pub fn ModeId.casual() -> ModeId { ModeId { text: "casual" } }
+pub fn ModeId.prompt() -> ModeId { ModeId { text: "prompt" } }
+
+pub fn ProviderId.local() -> ProviderId { ProviderId { text: "local" } }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(transparent)
+pub struct SessionId { pub number: u64 = 0 }
+
+pub fn SessionId.next(id: SessionId) -> SessionId { SessionId { number: id.number.wrapping_add(1) } }
+
+impl Show for SessionId { fn show(x: SessionId, mut s: str) { s.push_u64(x.number) } }

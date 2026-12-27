@@ -1,0 +1,26 @@
+/// One question to a server and its whole answer.
+namespace onset_helper.web
+
+const MAX_ANSWER: u64 = 4 * 1024 * 1024
+
+pub struct Answer { pub status: i64, pub body: Vec<u8> }
+
+pub fn ask(
+    client: onset.os.mac.http.Client,
+    request: onset.os.mac.http.Request,
+    limits: onset_helper.limits.Limits,
+) -> Answer needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let deadline = std.perf.now_ns() + limits.answer_ms * 1_000_000
+    try {
+        let answer = client.send(request, deadline)?
+        defer onset.os.mac.http.close(move answer)
+        let body: Vec<u8> = []
+        while answer.read(mut body, deadline)? {
+            if body.len() > MAX_ANSWER { fail onset_helper.t3.Trouble.BadData }
+        }
+        Answer { status: answer.status, body }
+    } catch {
+        onset_helper.t3.Trouble.BadData => fail onset_helper.t3.Trouble.BadData
+        _ => fail onset_helper.t3.Trouble.Unreachable
+    }
+}

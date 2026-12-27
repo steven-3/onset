@@ -1,0 +1,387 @@
+namespace compare.core.copy
+
+priv struct Word {
+    name: str
+    text: str
+}
+
+/// Every constant, under its name.
+priv fn words() -> Vec<Word> {
+    [
+        Word { name: "STATUS_READY", text: onset.core.copy.STATUS_READY.clone() },
+        Word { name: "STATUS_PAUSED", text: onset.core.copy.STATUS_PAUSED.clone() },
+        Word { name: "STATUS_LISTENING", text: onset.core.copy.STATUS_LISTENING.clone() },
+        Word { name: "STATUS_LISTENING_ELLIPSIS", text: onset.core.copy.STATUS_LISTENING_ELLIPSIS.clone() },
+        Word { name: "STATUS_TRANSCRIBING", text: onset.core.copy.STATUS_TRANSCRIBING.clone() },
+        Word { name: "STATUS_REWRITING", text: onset.core.copy.STATUS_REWRITING.clone() },
+        Word { name: "STATUS_INSERTING", text: onset.core.copy.STATUS_INSERTING.clone() },
+        Word { name: "STATUS_COPYING", text: onset.core.copy.STATUS_COPYING.clone() },
+        Word { name: "STATUS_NO_SPEECH_MODEL", text: onset.core.copy.STATUS_NO_SPEECH_MODEL.clone() },
+        Word { name: "STATUS_NO_SPEECH_MODEL_SELECTED", text: onset.core.copy.STATUS_NO_SPEECH_MODEL_SELECTED.clone() },
+        Word { name: "MICROPHONE_ACCESS_OFF", text: onset.core.copy.MICROPHONE_ACCESS_OFF.clone() },
+        Word { name: "OPEN_SETTINGS", text: onset.core.copy.OPEN_SETTINGS.clone() },
+        Word { name: "DOWNLOAD", text: onset.core.copy.DOWNLOAD.clone() },
+        Word { name: "CONFIRM_TEXT_INSERTED", text: onset.core.copy.CONFIRM_TEXT_INSERTED.clone() },
+        Word { name: "CONFIRM_COPIED_TO_CLIPBOARD", text: onset.core.copy.CONFIRM_COPIED_TO_CLIPBOARD.clone() },
+        Word { name: "HISTORY_STATUS_NOT_PASTED", text: onset.core.copy.HISTORY_STATUS_NOT_PASTED.clone() },
+        Word { name: "BLOCKED_BY_SYSTEM", text: onset.core.copy.BLOCKED_BY_SYSTEM.clone() },
+        Word { name: "BLOCKED_BY_UNKNOWN", text: onset.core.copy.BLOCKED_BY_UNKNOWN.clone() },
+        Word { name: "HISTORY_STATUS_CANCELLED", text: onset.core.copy.HISTORY_STATUS_CANCELLED.clone() },
+        Word { name: "HISTORY_OFF", text: onset.core.copy.HISTORY_OFF.clone() },
+        Word { name: "HISTORY_EMPTY_PASTE", text: onset.core.copy.HISTORY_EMPTY_PASTE.clone() },
+        Word { name: "HISTORY_EMPTY_COPY", text: onset.core.copy.HISTORY_EMPTY_COPY.clone() },
+        Word { name: "HISTORY_UNREADABLE", text: onset.core.copy.HISTORY_UNREADABLE.clone() },
+        Word { name: "HISTORY_NO_MATCH", text: onset.core.copy.HISTORY_NO_MATCH.clone() },
+        Word { name: "HISTORY_SEARCH", text: onset.core.copy.HISTORY_SEARCH.clone() },
+        Word { name: "HISTORY_OLDER", text: onset.core.copy.HISTORY_OLDER.clone() },
+        Word { name: "HISTORY_FIX", text: onset.core.copy.HISTORY_FIX.clone() },
+        Word { name: "HISTORY_FIX_HEARD", text: onset.core.copy.HISTORY_FIX_HEARD.clone() },
+        Word { name: "HISTORY_FIX_MEANT", text: onset.core.copy.HISTORY_FIX_MEANT.clone() },
+        Word { name: "HISTORY_FIX_ABOUT", text: onset.core.copy.HISTORY_FIX_ABOUT.clone() },
+        Word { name: "HISTORY_FIX_NOT_FOUND", text: onset.core.copy.HISTORY_FIX_NOT_FOUND.clone() },
+        Word { name: "HISTORY_FIX_TOO_LONG", text: onset.core.copy.HISTORY_FIX_TOO_LONG.clone() },
+        Word { name: "UNDO", text: onset.core.copy.UNDO.clone() },
+        Word { name: "OWN_VOICE_ABOUT", text: onset.core.copy.OWN_VOICE_ABOUT.clone() },
+        Word { name: "OWN_VOICE_MODEL", text: onset.core.copy.OWN_VOICE_MODEL.clone() },
+        Word { name: "FIX_SLIPS_ABOUT", text: onset.core.copy.FIX_SLIPS_ABOUT.clone() },
+        Word { name: "FIX_SLIPS_OFF", text: onset.core.copy.FIX_SLIPS_OFF.clone() },
+        Word { name: "FIX_SLIPS_ON", text: onset.core.copy.FIX_SLIPS_ON.clone() },
+        Word { name: "FIX_SLIPS_PAUSED", text: onset.core.copy.FIX_SLIPS_PAUSED.clone() },
+        Word { name: "FIX_SLIPS_CONNECT", text: onset.core.copy.FIX_SLIPS_CONNECT.clone() },
+        Word { name: "FIX_SLIPS_SAY", text: onset.core.copy.FIX_SLIPS_SAY.clone() },
+        Word { name: "FIX_SLIPS_TYPE", text: onset.core.copy.FIX_SLIPS_TYPE.clone() },
+        Word { name: "FIX_SLIPS_SPOKEN", text: onset.core.copy.FIX_SLIPS_SPOKEN.clone() },
+        Word { name: "FIX_SLIPS_WRITTEN", text: onset.core.copy.FIX_SLIPS_WRITTEN.clone() },
+        Word { name: "FIX_SLIPS_ACTIVE", text: onset.core.copy.FIX_SLIPS_ACTIVE.clone() },
+        Word { name: "FIX_SLIPS_INACTIVE", text: onset.core.copy.FIX_SLIPS_INACTIVE.clone() },
+        Word { name: "LEARN_NEEDS_HISTORY", text: onset.core.copy.LEARN_NEEDS_HISTORY.clone() },
+        Word { name: "ANY_LANGUAGE_LABEL", text: onset.core.copy.ANY_LANGUAGE_LABEL.clone() },
+        Word { name: "HISTORY_RAW", text: onset.core.copy.HISTORY_RAW.clone() },
+        Word { name: "HISTORY_HIDDEN", text: onset.core.copy.HISTORY_HIDDEN.clone() },
+        Word { name: "PAGE_HISTORY", text: onset.core.copy.PAGE_HISTORY.clone() },
+        Word { name: "PAGE_MODES", text: onset.core.copy.PAGE_MODES.clone() },
+        Word { name: "PAGE_VOCABULARY", text: onset.core.copy.PAGE_VOCABULARY.clone() },
+        Word { name: "PAGE_MODELS", text: onset.core.copy.PAGE_MODELS.clone() },
+        Word { name: "PAGE_SETTINGS", text: onset.core.copy.PAGE_SETTINGS.clone() },
+        Word { name: "SETTINGS_GENERAL", text: onset.core.copy.SETTINGS_GENERAL.clone() },
+        Word { name: "SETTINGS_PRIVACY", text: onset.core.copy.SETTINGS_PRIVACY.clone() },
+        Word { name: "SETTINGS_ABOUT", text: onset.core.copy.SETTINGS_ABOUT.clone() },
+        Word { name: "DAY_TODAY", text: onset.core.copy.DAY_TODAY.clone() },
+        Word { name: "DAY_YESTERDAY", text: onset.core.copy.DAY_YESTERDAY.clone() },
+        Word { name: "SEARCH", text: onset.core.copy.SEARCH.clone() },
+        Word { name: "COPY", text: onset.core.copy.COPY.clone() },
+        Word { name: "COPIED", text: onset.core.copy.COPIED.clone() },
+        Word { name: "DELETE", text: onset.core.copy.DELETE.clone() },
+        Word { name: "CANCEL", text: onset.core.copy.CANCEL.clone() },
+        Word { name: "REMEMBER", text: onset.core.copy.REMEMBER.clone() },
+        Word { name: "MORE", text: onset.core.copy.MORE.clone() },
+        Word { name: "SAVE", text: onset.core.copy.SAVE.clone() },
+        Word { name: "DONE", text: onset.core.copy.DONE.clone() },
+        Word { name: "EDIT", text: onset.core.copy.EDIT.clone() },
+        Word { name: "TRY_AGAIN", text: onset.core.copy.TRY_AGAIN.clone() },
+        Word { name: "WAIT_FOR_DICTATION", text: onset.core.copy.WAIT_FOR_DICTATION.clone() },
+        Word { name: "MODE_NEW", text: onset.core.copy.MODE_NEW.clone() },
+        Word { name: "MODE_EDIT", text: onset.core.copy.MODE_EDIT.clone() },
+        Word { name: "MODE_CREATE", text: onset.core.copy.MODE_CREATE.clone() },
+        Word { name: "MODE_DELETE", text: onset.core.copy.MODE_DELETE.clone() },
+        Word { name: "MODE_DELETE_ABOUT", text: onset.core.copy.MODE_DELETE_ABOUT.clone() },
+        Word { name: "MODE_NAME", text: onset.core.copy.MODE_NAME.clone() },
+        Word { name: "MODE_INSTRUCTIONS", text: onset.core.copy.MODE_INSTRUCTIONS.clone() },
+        Word { name: "MODE_REWRITE_WITH", text: onset.core.copy.MODE_REWRITE_WITH.clone() },
+        Word { name: "MODE_WORD_RULES", text: onset.core.copy.MODE_WORD_RULES.clone() },
+        Word { name: "MODE_BUILT_IN_MODEL", text: onset.core.copy.MODE_BUILT_IN_MODEL.clone() },
+        Word { name: "MODE_TRY", text: onset.core.copy.MODE_TRY.clone() },
+        Word { name: "MODE_TRYING", text: onset.core.copy.MODE_TRYING.clone() },
+        Word { name: "MODE_TRY_FIELD", text: onset.core.copy.MODE_TRY_FIELD.clone() },
+        Word { name: "MODE_TRY_SAMPLE", text: onset.core.copy.MODE_TRY_SAMPLE.clone() },
+        Word { name: "MODE_TRY_RULES_ONLY", text: onset.core.copy.MODE_TRY_RULES_ONLY.clone() },
+        Word { name: "MODE_AUTO", text: onset.core.copy.MODE_AUTO.clone() },
+        Word { name: "MODE_AUTO_ABOUT", text: onset.core.copy.MODE_AUTO_ABOUT.clone() },
+        Word { name: "AUTO_APPS", text: onset.core.copy.AUTO_APPS.clone() },
+        Word { name: "AUTO_APPS_SHOW", text: onset.core.copy.AUTO_APPS_SHOW.clone() },
+        Word { name: "AUTO_APPS_HIDE", text: onset.core.copy.AUTO_APPS_HIDE.clone() },
+        Word { name: "AUTO_OTHER_APPS", text: onset.core.copy.AUTO_OTHER_APPS.clone() },
+        Word { name: "AUTO_AS_OTHER_APPS", text: onset.core.copy.AUTO_AS_OTHER_APPS.clone() },
+        Word { name: "AUTO_ADD_APP_ABOUT", text: onset.core.copy.AUTO_ADD_APP_ABOUT.clone() },
+        Word { name: "STYLE_SELECTED_MODE", text: onset.core.copy.STYLE_SELECTED_MODE.clone() },
+        Word { name: "STYLE_ADD_APP", text: onset.core.copy.STYLE_ADD_APP.clone() },
+        Word { name: "STYLE_ADD_APP_ABOUT", text: onset.core.copy.STYLE_ADD_APP_ABOUT.clone() },
+        Word { name: "STYLE_CHOOSE_APP", text: onset.core.copy.STYLE_CHOOSE_APP.clone() },
+        Word { name: "STYLE_NO_APPS", text: onset.core.copy.STYLE_NO_APPS.clone() },
+        Word { name: "WORD_ADD", text: onset.core.copy.WORD_ADD.clone() },
+        Word { name: "WORD_EDIT", text: onset.core.copy.WORD_EDIT.clone() },
+        Word { name: "WORD_DELETE", text: onset.core.copy.WORD_DELETE.clone() },
+        Word { name: "WORD_FIND", text: onset.core.copy.WORD_FIND.clone() },
+        Word { name: "WORD_NONE_FOUND", text: onset.core.copy.WORD_NONE_FOUND.clone() },
+        Word { name: "WORD_UNREADABLE", text: onset.core.copy.WORD_UNREADABLE.clone() },
+        Word { name: "WORD_FIRST", text: onset.core.copy.WORD_FIRST.clone() },
+        Word { name: "WORD_FIRST_ABOUT", text: onset.core.copy.WORD_FIRST_ABOUT.clone() },
+        Word { name: "WORD_SPELLING", text: onset.core.copy.WORD_SPELLING.clone() },
+        Word { name: "WORD_HEARD_AS", text: onset.core.copy.WORD_HEARD_AS.clone() },
+        Word { name: "WORD_HEARD_AS_ABOUT", text: onset.core.copy.WORD_HEARD_AS_ABOUT.clone() },
+        Word { name: "WORD_LEARNED", text: onset.core.copy.WORD_LEARNED.clone() },
+        Word { name: "MODELS_SPEECH", text: onset.core.copy.MODELS_SPEECH.clone() },
+        Word { name: "MODELS_REWRITING", text: onset.core.copy.MODELS_REWRITING.clone() },
+        Word { name: "MODELS_SERVICES", text: onset.core.copy.MODELS_SERVICES.clone() },
+        Word { name: "MODEL_DOWNLOAD", text: onset.core.copy.MODEL_DOWNLOAD.clone() },
+        Word { name: "MODEL_USE", text: onset.core.copy.MODEL_USE.clone() },
+        Word { name: "MODEL_IN_USE", text: onset.core.copy.MODEL_IN_USE.clone() },
+        Word { name: "MODEL_NEXT", text: onset.core.copy.MODEL_NEXT.clone() },
+        Word { name: "MODEL_CONNECTING", text: onset.core.copy.MODEL_CONNECTING.clone() },
+        Word { name: "MODEL_CHECKING", text: onset.core.copy.MODEL_CHECKING.clone() },
+        Word { name: "MODEL_DELETE", text: onset.core.copy.MODEL_DELETE.clone() },
+        Word { name: "MODEL_DELETE_ABOUT", text: onset.core.copy.MODEL_DELETE_ABOUT.clone() },
+        Word { name: "REWRITING_TIMES", text: onset.core.copy.REWRITING_TIMES.clone() },
+        Word { name: "MODEL_CHANGE", text: onset.core.copy.MODEL_CHANGE.clone() },
+        Word { name: "MODEL_SHOW_LESS", text: onset.core.copy.MODEL_SHOW_LESS.clone() },
+        Word { name: "SERVICE_CONNECTED", text: onset.core.copy.SERVICE_CONNECTED.clone() },
+        Word { name: "SERVICE_SETTINGS", text: onset.core.copy.SERVICE_SETTINGS.clone() },
+        Word { name: "SERVICE_MANAGE", text: onset.core.copy.SERVICE_MANAGE.clone() },
+        Word { name: "SERVICE_SETUP", text: onset.core.copy.SERVICE_SETUP.clone() },
+        Word { name: "SERVICE_KEY_ABOUT", text: onset.core.copy.SERVICE_KEY_ABOUT.clone() },
+        Word { name: "SERVICE_ADVANCED", text: onset.core.copy.SERVICE_ADVANCED.clone() },
+        Word { name: "SERVICE_CONNECT_ONE", text: onset.core.copy.SERVICE_CONNECT_ONE.clone() },
+        Word { name: "SERVICE_CONNECT_ANOTHER", text: onset.core.copy.SERVICE_CONNECT_ANOTHER.clone() },
+        Word { name: "SERVICE_CHOOSE", text: onset.core.copy.SERVICE_CHOOSE.clone() },
+        Word { name: "SERVICE_CONNECT", text: onset.core.copy.SERVICE_CONNECT.clone() },
+        Word { name: "SERVICE_DISCONNECT", text: onset.core.copy.SERVICE_DISCONNECT.clone() },
+        Word { name: "SERVICE_DISCONNECT_ABOUT", text: onset.core.copy.SERVICE_DISCONNECT_ABOUT.clone() },
+        Word { name: "SERVICE_NOT_USED", text: onset.core.copy.SERVICE_NOT_USED.clone() },
+        Word { name: "SERVICE_URL", text: onset.core.copy.SERVICE_URL.clone() },
+        Word { name: "SERVICE_KEY", text: onset.core.copy.SERVICE_KEY.clone() },
+        Word { name: "SERVICE_KEEP_KEY", text: onset.core.copy.SERVICE_KEEP_KEY.clone() },
+        Word { name: "SERVICE_MODEL", text: onset.core.copy.SERVICE_MODEL.clone() },
+        Word { name: "SERVICE_NEEDS_URL", text: onset.core.copy.SERVICE_NEEDS_URL.clone() },
+        Word { name: "SERVICE_NEEDS_KEY", text: onset.core.copy.SERVICE_NEEDS_KEY.clone() },
+        Word { name: "SERVICE_NEEDS_MODEL", text: onset.core.copy.SERVICE_NEEDS_MODEL.clone() },
+        Word { name: "SERVICE_TEST", text: onset.core.copy.SERVICE_TEST.clone() },
+        Word { name: "SERVICE_TESTING", text: onset.core.copy.SERVICE_TESTING.clone() },
+        Word { name: "SERVICE_TEST_NAME", text: onset.core.copy.SERVICE_TEST_NAME.clone() },
+        Word { name: "SERVICE_TEST_ABOUT", text: onset.core.copy.SERVICE_TEST_ABOUT.clone() },
+        Word { name: "SERVICE_TEST_SAVE_FIRST", text: onset.core.copy.SERVICE_TEST_SAVE_FIRST.clone() },
+        Word { name: "SERVICE_TEST_PASSED", text: onset.core.copy.SERVICE_TEST_PASSED.clone() },
+        Word { name: "SERVICE_BAD_KEY", text: onset.core.copy.SERVICE_BAD_KEY.clone() },
+        Word { name: "SERVICE_WRONG_MODEL", text: onset.core.copy.SERVICE_WRONG_MODEL.clone() },
+        Word { name: "SERVICE_UNREACHABLE", text: onset.core.copy.SERVICE_UNREACHABLE.clone() },
+        Word { name: "SERVICE_NOT_AVAILABLE", text: onset.core.copy.SERVICE_NOT_AVAILABLE.clone() },
+        Word { name: "CHATGPT_CONTINUE", text: onset.core.copy.CHATGPT_CONTINUE.clone() },
+        Word { name: "CHATGPT_ABOUT", text: onset.core.copy.CHATGPT_ABOUT.clone() },
+        Word { name: "CHATGPT_SIGNED_OUT", text: onset.core.copy.CHATGPT_SIGNED_OUT.clone() },
+        Word { name: "CHATGPT_WAITING", text: onset.core.copy.CHATGPT_WAITING.clone() },
+        Word { name: "CHATGPT_WAITING_ABOUT", text: onset.core.copy.CHATGPT_WAITING_ABOUT.clone() },
+        Word { name: "CHATGPT_PLAN_OFF", text: onset.core.copy.CHATGPT_PLAN_OFF.clone() },
+        Word { name: "CHATGPT_PLAN_OFF_ABOUT", text: onset.core.copy.CHATGPT_PLAN_OFF_ABOUT.clone() },
+        Word { name: "CHATGPT_ALLOW_PLAN", text: onset.core.copy.CHATGPT_ALLOW_PLAN.clone() },
+        Word { name: "CHATGPT_SIGN_IN_AGAIN", text: onset.core.copy.CHATGPT_SIGN_IN_AGAIN.clone() },
+        Word { name: "CHATGPT_SIGN_IN_AGAIN_ABOUT", text: onset.core.copy.CHATGPT_SIGN_IN_AGAIN_ABOUT.clone() },
+        Word { name: "CHATGPT_OTHER_ACCOUNT", text: onset.core.copy.CHATGPT_OTHER_ACCOUNT.clone() },
+        Word { name: "CHATGPT_MANAGE_USAGE", text: onset.core.copy.CHATGPT_MANAGE_USAGE.clone() },
+        Word { name: "CHATGPT_USAGE_PAGE", text: onset.core.copy.CHATGPT_USAGE_PAGE.clone() },
+        Word { name: "CHATGPT_LIMIT", text: onset.core.copy.CHATGPT_LIMIT.clone() },
+        Word { name: "CHATGPT_LIMIT_ABOUT", text: onset.core.copy.CHATGPT_LIMIT_ABOUT.clone() },
+        Word { name: "CHATGPT_NOT_ELIGIBLE", text: onset.core.copy.CHATGPT_NOT_ELIGIBLE.clone() },
+        Word { name: "CHATGPT_PLAN_LIMITS", text: onset.core.copy.CHATGPT_PLAN_LIMITS.clone() },
+        Word { name: "CHATGPT_SLIPS_COST", text: onset.core.copy.CHATGPT_SLIPS_COST.clone() },
+        Word { name: "CHATGPT_TEST_ABOUT", text: onset.core.copy.CHATGPT_TEST_ABOUT.clone() },
+        Word { name: "CHATGPT_NOT_REVOKED", text: onset.core.copy.CHATGPT_NOT_REVOKED.clone() },
+        Word { name: "CHATGPT_DECLINED", text: onset.core.copy.CHATGPT_DECLINED.clone() },
+        Word { name: "CHATGPT_TIMED_OUT", text: onset.core.copy.CHATGPT_TIMED_OUT.clone() },
+        Word { name: "CHATGPT_WRONG_ACCOUNT", text: onset.core.copy.CHATGPT_WRONG_ACCOUNT.clone() },
+        Word { name: "CHATGPT_SIGN_IN_FAILED", text: onset.core.copy.CHATGPT_SIGN_IN_FAILED.clone() },
+        Word { name: "CHATGPT_SIGN_IN_OFFLINE", text: onset.core.copy.CHATGPT_SIGN_IN_OFFLINE.clone() },
+        Word { name: "CHATGPT_NOT_KEPT", text: onset.core.copy.CHATGPT_NOT_KEPT.clone() },
+        Word { name: "CHATGPT_PAGE_DONE", text: onset.core.copy.CHATGPT_PAGE_DONE.clone() },
+        Word { name: "CHATGPT_PAGE_FAILED", text: onset.core.copy.CHATGPT_PAGE_FAILED.clone() },
+        Word { name: "CHATGPT_PAGE_OLD", text: onset.core.copy.CHATGPT_PAGE_OLD.clone() },
+        Word { name: "MODEL_CANCEL_DOWNLOAD", text: onset.core.copy.MODEL_CANCEL_DOWNLOAD.clone() },
+        Word { name: "MODEL_SPEECH_CONNECTING", text: onset.core.copy.MODEL_SPEECH_CONNECTING.clone() },
+        Word { name: "MODEL_SPEECH_CHECKING", text: onset.core.copy.MODEL_SPEECH_CHECKING.clone() },
+        Word { name: "MODEL_REWRITE_CONNECTING", text: onset.core.copy.MODEL_REWRITE_CONNECTING.clone() },
+        Word { name: "MODEL_REWRITE_CHECKING", text: onset.core.copy.MODEL_REWRITE_CHECKING.clone() },
+        Word { name: "MODEL_SPEECH_QUEUED", text: onset.core.copy.MODEL_SPEECH_QUEUED.clone() },
+        Word { name: "MODEL_REWRITE_QUEUED", text: onset.core.copy.MODEL_REWRITE_QUEUED.clone() },
+        Word { name: "MODEL_NOT_CHOSEN", text: onset.core.copy.MODEL_NOT_CHOSEN.clone() },
+        Word { name: "LANGUAGE_MODEL_OFFER", text: onset.core.copy.LANGUAGE_MODEL_OFFER.clone() },
+        Word { name: "LANGUAGE_MODEL_WITHOUT", text: onset.core.copy.LANGUAGE_MODEL_WITHOUT.clone() },
+        Word { name: "MIC_NONE", text: onset.core.copy.MIC_NONE.clone() },
+        Word { name: "MIC_NOT_CONNECTED", text: onset.core.copy.MIC_NOT_CONNECTED.clone() },
+        Word { name: "MIC_CHOSEN_GONE", text: onset.core.copy.MIC_CHOSEN_GONE.clone() },
+        Word { name: "MIC_DISCONNECTED", text: onset.core.copy.MIC_DISCONNECTED.clone() },
+        Word { name: "MIC_CHANGED", text: onset.core.copy.MIC_CHANGED.clone() },
+        Word { name: "MIC_BUSY", text: onset.core.copy.MIC_BUSY.clone() },
+        Word { name: "MIC_FAILED", text: onset.core.copy.MIC_FAILED.clone() },
+        Word { name: "DICTATION_KEPT", text: onset.core.copy.DICTATION_KEPT.clone() },
+        Word { name: "DICTATION_LOST", text: onset.core.copy.DICTATION_LOST.clone() },
+        Word { name: "DICTATION_LOST_HISTORY_OFF", text: onset.core.copy.DICTATION_LOST_HISTORY_OFF.clone() },
+        Word { name: "SPEECH_MODEL_NOT_LOADED", text: onset.core.copy.SPEECH_MODEL_NOT_LOADED.clone() },
+        Word { name: "SPEECH_MODEL_NOT_LOADED_KEPT", text: onset.core.copy.SPEECH_MODEL_NOT_LOADED_KEPT.clone() },
+        Word { name: "MIC_WORDS_KEPT", text: onset.core.copy.MIC_WORDS_KEPT.clone() },
+        Word { name: "NET_NOT_TRUSTED", text: onset.core.copy.NET_NOT_TRUSTED.clone() },
+        Word { name: "NET_REFUSED", text: onset.core.copy.NET_REFUSED.clone() },
+        Word { name: "UPDATE_CHECK", text: onset.core.copy.UPDATE_CHECK.clone() },
+        Word { name: "UPDATE_CHECKING", text: onset.core.copy.UPDATE_CHECKING.clone() },
+        Word { name: "UPDATE_UP_TO_DATE", text: onset.core.copy.UPDATE_UP_TO_DATE.clone() },
+        Word { name: "UPDATE_READY", text: onset.core.copy.UPDATE_READY.clone() },
+        Word { name: "UPDATE_NOW", text: onset.core.copy.UPDATE_NOW.clone() },
+        Word { name: "UPDATE_RESTART", text: onset.core.copy.UPDATE_RESTART.clone() },
+        Word { name: "UPDATE_NEWER_FORMAT", text: onset.core.copy.UPDATE_NEWER_FORMAT.clone() },
+        Word { name: "UPDATE_OPEN_RELEASES", text: onset.core.copy.UPDATE_OPEN_RELEASES.clone() },
+        Word { name: "UPDATE_CURRENT", text: onset.core.copy.UPDATE_CURRENT.clone() },
+        Word { name: "UPDATE_STUCK", text: onset.core.copy.UPDATE_STUCK.clone() },
+        Word { name: "UPDATE_GOES_ON", text: onset.core.copy.UPDATE_GOES_ON.clone() },
+        Word { name: "UPDATE_RESTARTS", text: onset.core.copy.UPDATE_RESTARTS.clone() },
+        Word { name: "UPDATE_LATER", text: onset.core.copy.UPDATE_LATER.clone() },
+        Word { name: "UPDATE_CLOSE", text: onset.core.copy.UPDATE_CLOSE.clone() },
+        Word { name: "HELPER_WAITS", text: onset.core.copy.HELPER_WAITS.clone() },
+        Word { name: "HELPER_FINISHED", text: onset.core.copy.HELPER_FINISHED.clone() },
+        Word { name: "HELPER_FAILED", text: onset.core.copy.HELPER_FAILED.clone() },
+        Word { name: "HELPER_UNTITLED", text: onset.core.copy.HELPER_UNTITLED.clone() },
+        Word { name: "HELPER_OPEN", text: onset.core.copy.HELPER_OPEN.clone() },
+        Word { name: "HELPER_SHOW", text: onset.core.copy.HELPER_SHOW.clone() },
+        Word { name: "HELPER_LATER", text: onset.core.copy.HELPER_LATER.clone() },
+        Word { name: "HELPER_WAITING", text: onset.core.copy.HELPER_WAITING.clone() },
+        Word { name: "HELPER_ABOUT", text: onset.core.copy.HELPER_ABOUT.clone() },
+        Word { name: "HELPER_CONNECT", text: onset.core.copy.HELPER_CONNECT.clone() },
+        Word { name: "HELPER_CONNECT_TITLE", text: onset.core.copy.HELPER_CONNECT_TITLE.clone() },
+        Word { name: "HELPER_CONNECT_ANOTHER", text: onset.core.copy.HELPER_CONNECT_ANOTHER.clone() },
+        Word { name: "HELPER_ADDRESS", text: onset.core.copy.HELPER_ADDRESS.clone() },
+        Word { name: "HELPER_ADDRESS_EXAMPLE", text: onset.core.copy.HELPER_ADDRESS_EXAMPLE.clone() },
+        Word { name: "HELPER_ADDRESS_ABOUT", text: onset.core.copy.HELPER_ADDRESS_ABOUT.clone() },
+        Word { name: "HELPER_ASKING", text: onset.core.copy.HELPER_ASKING.clone() },
+        Word { name: "HELPER_IN_BROWSER", text: onset.core.copy.HELPER_IN_BROWSER.clone() },
+        Word { name: "HELPER_IN_BROWSER_ABOUT", text: onset.core.copy.HELPER_IN_BROWSER_ABOUT.clone() },
+        Word { name: "HELPER_SIGN_IN_AGAIN", text: onset.core.copy.HELPER_SIGN_IN_AGAIN.clone() },
+        Word { name: "HELPER_DISCONNECT_ABOUT", text: onset.core.copy.HELPER_DISCONNECT_ABOUT.clone() },
+        Word { name: "HELPER_NOT_REVOKED", text: onset.core.copy.HELPER_NOT_REVOKED.clone() },
+        Word { name: "HELPER_OLD_SYSTEM", text: onset.core.copy.HELPER_OLD_SYSTEM.clone() },
+        Word { name: "HELPER_NOT_BUILT", text: onset.core.copy.HELPER_NOT_BUILT.clone() },
+        Word { name: "HELPER_CONNECTING", text: onset.core.copy.HELPER_CONNECTING.clone() },
+        Word { name: "HELPER_SIGN_IN_NEEDED", text: onset.core.copy.HELPER_SIGN_IN_NEEDED.clone() },
+        Word { name: "HELPER_UNREACHABLE", text: onset.core.copy.HELPER_UNREACHABLE.clone() },
+        Word { name: "HELPER_TOO_OLD", text: onset.core.copy.HELPER_TOO_OLD.clone() },
+        Word { name: "HELPER_LOCKED", text: onset.core.copy.HELPER_LOCKED.clone() },
+        Word { name: "HELPER_BAD_ADDRESS", text: onset.core.copy.HELPER_BAD_ADDRESS.clone() },
+        Word { name: "HELPER_NOT_FOUND", text: onset.core.copy.HELPER_NOT_FOUND.clone() },
+        Word { name: "HELPER_DENIED", text: onset.core.copy.HELPER_DENIED.clone() },
+        Word { name: "HELPER_TIMED_OUT", text: onset.core.copy.HELPER_TIMED_OUT.clone() },
+        Word { name: "HELPER_NO_TOKEN", text: onset.core.copy.HELPER_NO_TOKEN.clone() },
+        Word { name: "HELPER_TOO_MANY", text: onset.core.copy.HELPER_TOO_MANY.clone() },
+        Word { name: "HELPER_KEYCHAIN", text: onset.core.copy.HELPER_KEYCHAIN.clone() },
+        Word { name: "HELPER_BAD_COMMAND", text: onset.core.copy.HELPER_BAD_COMMAND.clone() },
+        Word { name: "UPDATE_REPLACE_BY_HAND", text: onset.core.copy.UPDATE_REPLACE_BY_HAND.clone() },
+        Word { name: "UPDATE_REOPEN", text: onset.core.copy.UPDATE_REOPEN.clone() },
+        Word { name: "UPDATE_CHECK_WAITS", text: onset.core.copy.UPDATE_CHECK_WAITS.clone() },
+        Word { name: "UPDATE_DICTATION_UNSAVED", text: onset.core.copy.UPDATE_DICTATION_UNSAVED.clone() },
+    ]
+}
+
+priv fn word(name: str) -> Option<str> {
+    for w in words() { if w.name == name { return .Some(w.text.clone()) } }
+    .None
+}
+
+/// The twin of `Say` in `copy.rs`.
+@derive(std.Json)
+priv struct Say {
+    line: str
+    text: str
+    other: Option<str>
+    list: Vec<str>
+    number: u64
+    small: u32
+    on: bool
+    also: bool
+    activation: onset.core.settings.Activation
+    reason: onset.core.history.NotPastedReason
+    status: onset.core.history.HistoryStatus
+    rewrite: onset.core.history.Rewrite
+    style: Option<onset.core.style.Style>
+    kind: onset.core.mode.ModeKind
+    models: onset.core.model.LanguageModels
+    speech: onset.core.copy.SpeechModels
+    abilities: onset.core.model.ModelCapabilities
+}
+
+priv fn say(s: Say) -> Option<str> {
+    let percent = std.num.min(s.small, 100).to_u8()
+    match s.line {
+        "learned_word" => .Some(onset.core.copy.learned_word(s.text))
+        "only_language" => .Some(onset.core.copy.only_language(s.text))
+        "mode_try_title" => .Some(onset.core.copy.mode_try_title(s.text))
+        "mode_sends_text" => .Some(onset.core.copy.mode_sends_text(s.text))
+        "mode_try_sends_text" => .Some(onset.core.copy.mode_try_sends_text(s.text))
+        "auto_mode_in" => .Some(onset.core.copy.auto_mode_in(s.text))
+        "auto_apps_not_in_use" => .Some(onset.core.copy.auto_apps_not_in_use(s.text))
+        "style_rule_name" => .Some(onset.core.copy.style_rule_name(s.text))
+        "style_remove_app" => .Some(onset.core.copy.style_remove_app(s.text))
+        "delete_question" => .Some(onset.core.copy.delete_question(s.text))
+        "service_disconnect_question" => .Some(onset.core.copy.service_disconnect_question(s.text))
+        "service_used_for" => .Some(onset.core.copy.service_used_for(s.text))
+        "update_downloading" => .Some(onset.core.copy.update_downloading(s.text))
+        "update_ready" => .Some(onset.core.copy.update_ready(s.text))
+        "update_installing" => .Some(onset.core.copy.update_installing(s.text))
+        "update_install_waits" => .Some(onset.core.copy.update_install_waits(s.text))
+        "update_check_failed" => .Some(onset.core.copy.update_check_failed(s.text))
+        "update_download_failed" => .Some(onset.core.copy.update_download_failed(s.text))
+        "update_install_failed" => .Some(onset.core.copy.update_install_failed(s.text))
+        "update_done" => .Some(onset.core.copy.update_done(s.text))
+        "model_speech_download" => .Some(onset.core.copy.model_speech_download(s.number))
+        "model_speech_download_again" => .Some(onset.core.copy.model_speech_download_again(s.number))
+        "model_speech_question" => .Some(onset.core.copy.model_speech_question(s.number))
+        "size_label" => .Some(onset.core.copy.size_label(s.number))
+        "model_speech_downloading" => .Some(onset.core.copy.model_speech_downloading(percent))
+        "model_rewrite_downloading" => .Some(onset.core.copy.model_rewrite_downloading(percent))
+        "net_refused" => .Some(onset.core.copy.net_refused(if s.small < 65_536 { s.small.to_u16() } else { 0 }))
+        "language_model_keeps_text" => .Some(onset.core.copy.language_model_keeps_text())
+        "shortcut_hint" => .Some(onset.core.copy.shortcut_hint(s.text, s.activation))
+        "talk_hint" => .Some(onset.core.copy.talk_hint(s.text, s.activation))
+        "not_pasted_reason" => .Some(onset.core.copy.not_pasted_reason(s.reason, s.other))
+        "not_pasted_line" => .Some(onset.core.copy.not_pasted_line(s.reason, s.other, s.on))
+        "own_voice_about" => {
+            let about = onset.core.copy.own_voice_about(onset.core.copy.OwnVoiceNow { on: s.on, model: s.other.clone(), abilities: s.abilities, downloaded: s.also })
+            .Some("${about.text} ${about.works}")
+        }
+        "mode_in_use" => .Some(onset.core.copy.mode_in_use(s.on, s.text, s.other))
+        "style_origin" => .Some(onset.core.copy.style_origin(s.style ?? .Casual, s.text, s.on))
+        "style_examples_on_windows" => onset.core.copy.style_examples_on_windows(s.text)
+        "word_heard_as" => .Some(onset.core.copy.word_heard_as(s.list))
+        "word_delete_about" => .Some(onset.core.copy.word_delete_about(s.text, s.list))
+        "models_speech_about" => .Some(onset.core.copy.models_speech_about(s.speech))
+        "models_rewriting_about" => .Some(onset.core.copy.models_rewriting_about(s.models))
+        "model_license" => {
+            let .Some(it) = onset.core.copy.model_license(s.text) else { return .None }
+            .Some("${it.about} ${it.read} ${it.page}")
+        }
+        "models_services_about" => .Some(onset.core.copy.models_services_about(s.on))
+        "model_about" => .Some(onset.core.copy.model_about(s.text, s.small.to_u64(), s.number))
+        "service_rewrites" => .Some(onset.core.copy.service_rewrites(s.list))
+        "model_best_for" => onset.core.copy.model_best_for(s.text)
+        "rewriting_model_about" => onset.core.copy.rewriting_model_about(s.text, s.other.clone() ?? "528 MB")
+        "service_usage" => .Some(onset.core.copy.service_usage(s.list, s.on))
+        "fix_slips_consent" => .Some(onset.core.copy.fix_slips_consent(s.text, s.other))
+        "language_model_needed" => onset.core.copy.language_model_needed(s.models)
+        "rewrite_label" => .Some(onset.core.copy.rewrite_label(s.rewrite))
+        "helper_count" => .Some(onset.core.copy.helper_count(s.number % 4, (s.number >> 2) % 4, (s.number >> 4) % 4, (s.number >> 6) % 4))
+        "helper_more" => .Some(onset.core.copy.helper_more(s.number))
+        "helper_waiting_count" => .Some(onset.core.copy.helper_waiting_count(s.number))
+        "helper_connected" => .Some(onset.core.copy.helper_connected(s.text))
+        "mode_summary" => .Some(onset.core.copy.mode_summary(s.kind))
+        "mode_example" => onset.core.copy.mode_example(s.kind)
+        "history_status_label" => onset.core.copy.history_status_label(s.status)
+        "format_delivery_confirmation" => .Some(onset.core.copy.format_delivery_confirmation(s.on, s.other, s.style))
+        _ => .Some("not ported")
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "word" => c.run(word)
+        "say" => c.run(say)
+        _ => {}
+    }
+}
+
+@export("compare_core_copy")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

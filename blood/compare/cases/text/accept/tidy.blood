@@ -1,0 +1,16 @@
+namespace compare.text.accept.tidy
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "split_sentences" => c.run<str, Vec<Vec<str>>> { text =>
+            onset.text.accept.tidy.split_sentences(text).map({ s => [s.marker.to_owned(), s.text.to_owned(), s.gap.to_owned()] })
+        }
+        "capitalized" => c.run(onset.text.accept.tidy.capitalized)
+        _ => {}
+    }
+}
+
+@export("compare_text_accept_tidy")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

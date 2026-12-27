@@ -1,0 +1,183 @@
+namespace onset.core.provider
+
+@derive(std.Json, Eq)
+pub enum ProviderKind {
+    LocalLlama { model: onset.core.ids.ModelId }
+    OpenAiCompatible {
+        base_url: str
+        model: str
+        key: Option<onset.core.ids.SecretRef>
+    }
+    Anthropic {
+        model: str
+        key: onset.core.ids.SecretRef
+    }
+    Gemini {
+        model: str
+        key: onset.core.ids.SecretRef
+    }
+    /// The user's own ChatGPT plan. `key` names the record of the sign-in, not an API key.
+    ChatGpt {
+        model: str
+        key: onset.core.ids.SecretRef
+    }
+}
+
+/// Where its API key, or its sign-in, is kept.
+pub fn ProviderKind.key(k: ProviderKind) -> Option<onset.core.ids.SecretRef> {
+    match k {
+        .LocalLlama { .. } => .None
+        .OpenAiCompatible { key, .. } => key.clone()
+        .Anthropic { key, .. } | .Gemini { key, .. } | .ChatGpt { key, .. } => .Some(key.clone())
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct ProviderConfig {
+    pub id: onset.core.ids.ProviderId
+    pub name: str
+    pub kind: ProviderKind
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum ProviderProtocol {
+    OpenAiCompatible
+    Anthropic
+    Gemini
+    /// Signed in to in the browser instead of with a key.
+    ChatGpt
+}
+
+@derive(std.Json, Eq)
+pub struct ProviderPreset {
+    pub id: str
+    pub name: str
+    pub base_url: str
+    pub default_model: str
+    pub requires_api_key: bool
+}
+
+/// The preset, the provider and the secret of the ChatGPT plan. There is one of each.
+pub const CHATGPT_ID: str = "chatgpt"
+
+pub const PROVIDER_PRESETS: [ProviderPreset; 10] = [
+    ProviderPreset {
+        id: "chatgpt"
+        name: "ChatGPT"
+        base_url: "https://api.openai.com/v1"
+        default_model: "gpt-6-luna"
+        requires_api_key: false
+    },
+    ProviderPreset {
+        id: "openai"
+        name: "OpenAI"
+        base_url: "https://api.openai.com/v1"
+        default_model: "gpt-4.1-mini"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "anthropic"
+        name: "Anthropic"
+        base_url: "https://api.anthropic.com"
+        default_model: "claude-haiku-5-5"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "gemini"
+        name: "Google Gemini"
+        base_url: "https://generativelanguage.googleapis.com"
+        default_model: "gemini-3.5-flash-lite"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "groq"
+        name: "Groq"
+        base_url: "https://api.groq.com/openai/v1"
+        default_model: "llama-3.3-70b-versatile"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "openrouter"
+        name: "OpenRouter"
+        base_url: "https://openrouter.ai/api/v1"
+        default_model: "deepseek/deepseek-v4.1-flash-1214"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "cerebras"
+        name: "Cerebras"
+        base_url: "https://api.cerebras.ai/v1"
+        default_model: "qwen-3.8-27b"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "together"
+        name: "Together"
+        base_url: "https://api.together.ai/v1"
+        default_model: "Qwen/Qwen3.5-9B"
+        requires_api_key: true
+    },
+    ProviderPreset {
+        id: "ollama"
+        name: "Ollama"
+        base_url: "http://127.0.0.1:11434/v1"
+        default_model: "llama3.2"
+        requires_api_key: false
+    },
+    ProviderPreset {
+        id: "lmstudio"
+        name: "LM Studio"
+        base_url: "http://127.0.0.1:1234/v1"
+        default_model: "local-model"
+        requires_api_key: false
+    },
+]
+
+pub fn ProviderPreset.protocol(p: ProviderPreset) -> ProviderProtocol {
+    match p.id {
+        "anthropic" => .Anthropic
+        "gemini" => .Gemini
+        "chatgpt" => .ChatGpt
+        _ => .OpenAiCompatible
+    }
+}
+
+pub fn ProviderPreset.to_config(p: ProviderPreset, move model: Option<str>, move key: Option<onset.core.ids.SecretRef>) -> ProviderConfig {
+    let model_name = model ?? p.default_model.clone()
+    let own_key = onset.core.ids.SecretRef { text: "provider.${p.id}" }
+    let kind: ProviderKind = match p.protocol() {
+        .Anthropic => .Anthropic { model: model_name, key: key ?? own_key }
+        .Gemini => .Gemini { model: model_name, key: key ?? own_key }
+        .ChatGpt => .ChatGpt { model: model_name, key: chatgpt_secret() }
+        .OpenAiCompatible => .OpenAiCompatible { base_url: p.base_url.clone(), model: model_name, key }
+    }
+    ProviderConfig { id: onset.core.ids.ProviderId { text: p.id.clone() }, name: p.name.clone(), kind }
+}
+
+/// Where the sign-in to ChatGPT is kept.
+pub fn chatgpt_secret() -> onset.core.ids.SecretRef { onset.core.ids.SecretRef { text: "provider.$CHATGPT_ID" } }
+
+pub fn find_provider_preset(id: str) -> Option<ProviderPreset> {
+    for preset in PROVIDER_PRESETS { if preset.id == id { return .Some(preset.clone()) } }
+    .None
+}
+
+test "every service speaks its own protocol" {
+    for id in ["chatgpt", "openai", "anthropic", "gemini", "groq", "openrouter", "cerebras", "together", "ollama", "lmstudio"] {
+        let .Some(preset) = find_provider_preset(id) else { fail std.NotFound {} }
+        let kind = preset.to_config(.None, .Some(onset.core.ids.SecretRef { text: "test-key" })).kind
+        assert (kind is .Anthropic { .. }) == (id == "anthropic") && (kind is .Gemini { .. }) == (id == "gemini")
+        assert (kind is .ChatGpt { model, .. } && model == "gpt-6-luna") == (id == "chatgpt")
+        assert !(kind is .LocalLlama { .. })
+    }
+}
+
+test "a service saved before ChatGPT still loads" {
+    let old: ProviderConfig = std.json.decode("""
+        {"id":"gemini","name":"Google Gemini","kind":{"Gemini":{"model":"gemini-3.5-flash-lite","key":"provider.gemini"}}}
+        """)?
+    assert old.kind is .Gemini { .. }
+    let .Some(preset) = find_provider_preset(CHATGPT_ID) else { fail std.NotFound {} }
+    let chatgpt = preset.to_config(.None, .None)
+    assert std.json.decode<ProviderConfig>(std.json.encode(chatgpt))? == chatgpt
+}

@@ -1,0 +1,155 @@
+# Onset in Blood
+
+All of Onset moves from Rust to [Blood](https://github.com/anomalyco/blood), decided on 2026-12-27, to make the app smaller and use less memory. The end state has no Rust in it. The Swift interface and the C++ model runtimes (transcribe.cpp, llama.cpp) stay.
+
+## What has to get better
+
+Measured on Nightly 0.1.0-nightly.20261226. A step that makes one of these worse says so in its commit.
+
+| | Now | Where it comes from |
+|---|---|---|
+| Main program | 22.4 MB | at least 7.3 MB of code from Rust, of it about 2.2 MB network encryption (`rustls`, `aws-lc`, `ring`, `ureq`) that macOS has built in. 3 MB of symbol names that `strip -x` removes |
+| Speech helper | 10.0 MB | mostly C++ and Metal programs |
+| Language helper | 9.6 MB | the same `ggml` a second time |
+| Download | 15.2 MB | |
+| App, idle | 13.4 MB of memory | |
+| Speech helper, at its peak | about 260 MB of memory | mostly the model. The language does not change that, how the runtime is used does |
+
+The same small JSON program is 253 KB in Blood and 425 KB in Rust, with the same memory (1.2 MB).
+
+## How a module moves
+
+1. Port it to `blood/`, with the same input and output. Read `blood/AGENTS.md` first.
+2. Compare it with the Rust source through `make blood`, on every text in the Rust tests and fixtures and on changed copies of them. No difference is allowed. A fault found in the Rust is fixed there first, in its own commit.
+3. Measure it. Slower is fine where nobody waits for it, not between key release and text.
+4. Nothing in Blood is linked into the app halfway. Whole programs change over, one at a time: the command line tool, the iPhone library, the two helpers, the Mac app, Windows. The Rust for a program goes in the same change.
+
+## Order
+
+| Step | What | Rust source lines | Proves or needs |
+|---|---|---|---|
+| 0 | A small Mac program: shortcut, microphone, reading the focused field, paste, Keychain, a helper over pipes, HTTPS through the system, called from Swift | | That Blood can do every risky part |
+| 1 | `core` | 14,000 | The way of comparing |
+| 2 | `text`, many agents side by side | 50,000 | step 1 |
+| 3 | `mobile`: the iPhone library changes over | 500 | steps 1 and 2 |
+| 4 | `audio`, `llm`, `models`, `update` | 17,000 | step 0 |
+| 5 | The helpers change over, with one `ggml` for both | 6,000 | C calls to both runtimes |
+| 6 | `platform` for the Mac, `engine`, `cli` | 34,000 with the Windows part | steps 1 to 4 |
+| 7 | `ffi`: the Mac app changes over | 3,000 | everything above |
+| 8 | The Windows app and its part of `platform` | 29,000 for the app | a Windows build of Blood that has run on a real PC |
+
+## Limits of Blood 0.0.25
+
+- It is pre-alpha, and any version may break the code. `blood/package.blood` pins the version.
+- Its authors say the ownership checker still accepts some unsafe programs.
+- Its TLS and cryptography are unaudited. Onset uses the system's for downloads, updates and services, which is also smaller.
+- It builds for macOS 14.4 at the lowest, with `MACOSX_DEPLOYMENT_TARGET=14.4`; without that, for 15. Onset runs on 14.0 today, so step 7 ends 14.0 to 14.3.
+- Windows is experimental and has no static libraries. Windows releases stay on Rust until step 8.
+
+## What the Mac proof showed
+
+Step 0, measured on 2026-12-27 on an M4 with macOS 27.2. Nothing stops the port on the Mac. The code is in `blood/os`, `blood/audio`, `blood/net`, `blood/ffi` and `blood/llama`, and `blood/proof/run.sh rust` builds, runs and measures it beside the same programs from the Rust crates.
+
+| | | |
+|---|---|---|
+| Swift calls Blood and is called back | works, with a detour | A package that names a framework cannot become a static library, so `onset` names none and the app links them |
+| Engine thread with a deadline, quit that joins all | works | 0 turns of the engine and 1 wakeup of the process in 60 s, which is the measuring itself |
+| Microphone | works with a generated tone | The real-time callback asks for no memory. **No real microphone was heard**: this Mac has none |
+| Shortcut, focused field, paste | works as far as it could be tried | See "Not proven" |
+| Keychain | works | |
+| Helper over pipes | works | One that hangs is killed, one that dies is noticed, and one whose parent is killed ends, at its next read |
+| HTTPS, streamed events, deadline, open connection | works, with a detour | URLSession wants an Objective-C object, so `http.blood` makes its class at run time |
+| Ed25519 by the system | works, with a detour | Apple documents it for Swift only. The C functions take it by names that are in no header. If one goes, every signature is refused. The safe way is CryptoKit, called back in Swift |
+| llama.cpp | works | A Blood helper links the libraries that Cargo builds and lists the M4 as a device. No model was run |
+
+### Smaller, but not lighter
+
+| | Blood | Rust |
+|---|---|---|
+| Swift app with all parts above, stripped | 0.74 MB, 0.54 with `--opt z` | 4.55 MB |
+| Program that asks over HTTPS | 0.50 MB | 3.54 MB |
+| That Swift app, idle | 1.7 MB of memory, 3 threads | 1.8 MB, 3 threads |
+| Memory that one HTTPS request adds | 3.6 MB | 2.0 MB |
+| Question from Swift and its answer, as JSON | 24 µs, 50 to 56 while other work ran | 22 µs, 42 to 69 |
+
+- The Rust crates do more than the Blood parts so far, such as choosing a microphone by name and reading Chromium pages. The gap gets smaller, but most of it is network encryption, which Blood leaves to the system.
+- **Idle memory does not come from the language.** URLSession takes more than `ureq` does. Network.framework took about 1 MB less in a small C program, but would need an HTTP reader of our own.
+- The runtime costs 34 KB in a library that only computes. Threads, channels and JSON bring about 400 KB, most of it once. `--opt z` is the way to lower it. `--opt 3` changes nothing, and `--lto full` ignores `--rt-prefix` (`blood/compiler-bugs/`).
+- The static library installs no signal handler in the app.
+- `blood build <namespace>` exports only what that namespace exports. The iPhone library has to be built from `onset.mobile` in step 3, or it carries the Mac code.
+
+### How Swift and Blood talk
+
+`blood/ffi/host.blood` has the Blood side and `blood/proof/swift/Core.swift` the Swift side. Numbers and texts cross as they are. Everything with fields crosses as JSON: `std.Json` writes it from the Blood type and `Codable` reads it, so an optional list of structs needs no code of its own. An answer goes to a function that Swift passes in, so nobody frees the other's memory. The ten callbacks become three: level, event, and ended. Blood has a generator for Swift, but it takes no callbacks and returns no lists.
+
+A trap ends the call and not the app. The call returns 0 and Swift reads the reason, such as `bounds_check in onset.proof.engine.trap at proof/engine.blood:309: index 7 out of bounds for len 3`. What the call held is lost. A trap in the engine thread reaches the app through `ended`, and that engine does nothing any more. This holds only for functions marked `@export` or `@c_fn`: a trap in a plain function that C calls ends the app.
+
+### Not proven
+
+This Mac was locked, has no microphone, and gave the process no permission for keys or Accessibility.
+
+- Sound from a real microphone, one that is unplugged, and Bluetooth.
+- A live event tap, holding a key back from the app in front, and Cmd-V arriving there. The callback was tested with made-up events.
+- Reading a text field. `app field` does it on its own window and needs an unlocked screen, but no permission. The time limit on an app that hangs needs the permission too.
+- Not written yet: a shortcut of one modifier such as Right Option, choosing a microphone, the sound kept from before the key press, and what Electron and Chromium need before they show their text.
+- An app with App Transport Security. URLSession obeys it and `ureq` does not, so a model at `http://127.0.0.1` may need an entry in `Info.plist`.
+
+### What Windows would need
+
+On paper, from Blood's `windows-bootstrap.md` and our sources.
+
+- No static library is needed: the Windows app is one program, and Blood builds programs there.
+- A PC with Visual Studio Build Tools, the Windows SDK and Clang 16. Blood links for MSVC, and our releases are cross-built with MinGW, so llama.cpp and transcribe.cpp have to be built again. From the Mac, Blood compiled a small program for Windows and stopped only at the missing `lld-link`.
+- `BLOOD_CPU=x86-64`, or PCs without AVX2 cannot start it.
+- The interface is the large part. Its 37,000 lines with `platform` use Direct2D, DirectWrite, UI Automation and AccessKit through COM. Blood calls COM only through raw function addresses, or through C files as its own `pkg/ui` does, which our rule against C forbids. Either write COM bindings, or build on `pkg/ui`, which has windows that take no focus, text and accessibility on Windows but its own look.
+- HTTPS through WinHTTP, and Ed25519 from somewhere. We know of no documented Windows function for it, and Blood's own is unaudited. Check this first.
+- Blood calls Windows experimental, and its tests of windows and of C calls have not run since the compiler's store was rewritten. Run a small program with a tray icon, the keyboard hook and one Direct2D window on a real PC before step 8.
+
+`blood/helper` is the first program for Onset that exists in Blood only. It follows T3 Code over HTTPS and is described in [HELPER.md](HELPER.md).
+
+## Step 2, who ports what
+
+`text` calls itself in circles, so what nearly everything calls was ported first, and every other call across a module border has its signature (see "Texts between functions" in `blood/AGENTS.md`). Four parts can go side by side now. Nobody writes in a file of another part. Lines are those of the Rust without its tests, less what is ported.
+
+| Part | Files under `crates/inflect-text/src` | Lines | Order |
+|---|---|---|---|
+| A | `smart` | 9,200 | `numbers` with `counts`, `runs`, `halves` → `lists`, `commands`, `spelling` → `code` (`tables`, `signs`, `command`) → `names`, `sound_alikes` → `mod` |
+| B | `fillers` | 12,500 | the tokens in `fillers.rs` → `like`, `restarts`, `commas` with `joins_with_a_comma`, the three `drops_…` → `marks`, `asides`, `repeats` → `second_try` → `taken_back` → `from_speech` |
+| C | `accept`, `request` | 11,700 | `accept/prompt`, `own_words`, `mail` → `request/words`, `points`, `lines`, `layout`, `ask` → `accept/cuts`, `tidy`, `dictation`, `mod` → `request/check`, `mod` |
+| D | `known_names`, `vocab_support`, `vocab`, `nearby`, the rest of `learn`, `false_starts`, `format`, `casual` | 8,900 | `known_names` → `false_starts` → `vocab_support`, `vocab` → `learn` → `nearby` → `format`, `casual` |
+
+Who waits for whom:
+
+- A waits for D only with `names`, `sound_alikes/software` and `repair`, which ask `known_names`. That is why both have it where it is in their order.
+- B waits for nobody.
+- C waits for B and D with `accept/cuts`, `tidy`, `dictation`, `mod` and a part of `prompt`: they call `remove_fillers`, `drops_…`, `joins_with_a_comma` and `without_what_was_taken_back`, and the two functions of `false_starts`.
+- D waits for A with `learn/said_again`, which reads `spelled_words`.
+- Join often: a part that is green goes to the shared branch when others wait for it, not at the end.
+
+After them comes one agent with what stands on all four, 3,700 lines: `letter`, `own_name`, `run_ons`, `said_words`, `prompts`, `pieces`, `meant`, `pipeline`. Then `blood/text/not_ported.blood` goes.
+
+## Ported
+
+| Module | Comparisons | Speed against Rust |
+|---|---|---|
+| `core/chars` (what Rust's `char` and `str` know about letters) | every character, no difference | up to 18 ns more a call |
+| `core`: ids, error, secret_field, audio, transcript, vocab, provider, mode, model, paths, build_info, page, language, copy, history, diagnostics, failure, settings, settings_schema, pick, style, session, recording_sounds, ports, tokens | 1.3 million, no difference | mostly 1 to 5 times faster. Slower: finding the language model (0.2 µs more), `is_browser` and `is_terminal` (0.1 µs more) |
+| `core/fix_word`, `core/spacing` | 95,000 and 888,000, no difference | as fast, and 30 ns more |
+| `core/voice` | 704 sounds, a part of them from the voices of a Mac, no difference to the last bit | as fast to 20 % slower: about 1 ms for a whole recording |
+| `core/own_voice` | 860 sounds. The same people are left out at the same places. The sound given to the speaker model is the same to one part in ten million, because `pow` and `exp` are other functions | looking 10 % slower. Cutting parts out takes two to four times as long, 10 to 30 µs for a recording |
+| `core/strings` (what Rust's `str` does with a closure or a set of characters) | 72,000 texts, no difference | 5 to 80 ns more a call |
+| `text`: common_words, sounds, phonetic, learn/sound, learn/ordinary, smart/words, smart/english, smart/cues | 9 million, no difference | Word lists 3 to 8 times faster. Reading a text as English 25 % faster, how a word sounds the same, splitting into words 20 to 40 % slower, distance 32 % slower |
+| `text`, so far only what other modules call: accept, casual, fillers, known_names, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
+
+Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
+
+Waits for step 8, the Windows app:
+
+- `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
+- In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.
+- The shortcut on Windows is the right Control key, and the words say "this PC".
+
+Waits for the step that needs it:
+
+- Leaving a process at once (`end_process.rs`) and replacing files with a second try (`fs_ops.rs`) go to `onset.os`.
+- A release build has to write `blood/core/build_values.blood` as it sets `ONSET_VERSION`, `ONSET_BUILD` and `ONSET_CHANNEL` for Rust.

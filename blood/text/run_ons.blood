@@ -1,0 +1,10 @@
+namespace onset.text.run_ons
+
+// Commas that should be full stops. The port of `crates/inflect-text/src/run_ons.rs`, so far only
+// what other modules use.
+
+/// Where the commas of `sentence` stand that could be full stops.
+pub fn breaks(_sentence: str) -> Vec<u64> { onset.text.not_ported.yet() }
+
+/// `text` with an end mark at each such comma, or `None` without any.
+pub fn end_run_ons(_text: str) -> Option<str> { onset.text.not_ported.yet() }

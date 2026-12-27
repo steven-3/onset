@@ -1,0 +1,55 @@
+/// `onset_tool get URL` asks over HTTPS. `echo` is a helper that sends back what it gets. `parent
+/// PROGRAM...` starts such helpers and then does nothing, so that somebody can kill it.
+namespace onset_tool
+
+pub fn main() -> u8 fails { onset.os.mac.http.Failure, onset.os.helper.Failure } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, onset.os.mac.http.System } {
+        assert mac_frameworks.linked()
+        let args = std.os.args()
+        match args.get(0) ?? "" {
+            "get" => get(args[1])?
+            "echo" => echo()?
+            "parent" => parent(args.slice(1, args.len()))?
+            _ => return 2
+        }
+        0
+    }
+}
+
+fn get(url: str) needs { std.sys.Stdio, onset.os.mac.http.System } fails { onset.os.mac.http.Failure } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    for _ in 0..2 {
+        let began = std.perf.now_ns()
+        let deadline = began + 10_000_000_000
+        let answer = client.send(onset.os.mac.http.Request { url: url.clone() }, deadline)?
+        defer onset.os.mac.http.close(move answer)
+        let bytes: Vec<u8> = []
+        while answer.read(mut bytes, deadline)? {}
+        say("${answer.status}, ${bytes.len()} bytes, ${(std.perf.now_ns() - began) / 1_000_000} ms")
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("${line}\n") ?? ()
+}
+
+fn echo() needs { std.sys.Stdio } fails { onset.os.helper.Failure } {
+    let left = std.bytes.Bytes.new()
+    while onset.os.helper.next(mut left)? is .Some(frame) { onset.os.helper.answer(frame)? }
+}
+
+/// Starts each program twice, so that the second could hold the pipe of the first open.
+fn parent(command: Vec<str>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { onset.os.helper.Failure } {
+    let first = onset.os.helper.start(command[0], command.slice(1, command.len()))?
+    errdefer onset.os.helper.kill(move first)
+    let second = onset.os.helper.start(command[0], command.slice(1, command.len()))?
+    errdefer onset.os.helper.kill(move second)
+    let deadline = std.perf.now_ns() + 10_000_000_000
+    second.send(b"hello", deadline)?
+    say(std.text.from_utf8_lossy(second.receive(deadline)?))
+    say("helpers ${first.pid()} ${second.pid()}")
+    std.time.sleep(std.time.seconds(60))
+    let _ = onset.os.helper.stop(move first, 1_000_000_000)
+    let _ = onset.os.helper.stop(move second, 1_000_000_000)
+}

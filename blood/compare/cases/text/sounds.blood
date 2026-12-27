@@ -1,0 +1,38 @@
+namespace compare.text.sounds
+
+@derive(std.Json)
+priv struct Heard { text: str, weight: u32, consonants: u64 }
+
+@derive(std.Json)
+priv struct Apart { a: str, b: str, limit: u32 }
+
+priv fn heard(s: onset.text.sounds.Sounds) -> Heard {
+    Heard { text: s.text(), weight: s.weight(), consonants: s.consonants() }
+}
+
+priv fn of(phrase: str) -> onset.text.sounds.Sounds { onset.text.sounds.Sounds.of(phrase) }
+
+priv fn extend(pair: Apart) -> Heard {
+    let one = of(pair.a)
+    one.extend(of(pair.b))
+    heard(one)
+}
+
+priv fn least(pair: Apart) -> u32 {
+    onset.text.sounds.Tally.of(of(pair.a)).least(onset.text.sounds.Tally.of(of(pair.b)))
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "of" => c.run<str, Heard> { phrase => heard(of(phrase)) }
+        "extend" => c.run(extend)
+        "least" => c.run(least)
+        "apart" => c.run<Apart, u32> { pair => onset.text.sounds.apart(of(pair.a), of(pair.b), pair.limit) }
+        _ => {}
+    }
+}
+
+@export("compare_text_sounds")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

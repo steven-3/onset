@@ -84,8 +84,8 @@ pub use session::{
     SessionState, transition,
 };
 pub use settings::{
-    Activation, HistoryPolicy, HotkeyBinding, HotkeyParseError, Modifier, PasteBehavior, PasteLast,
-    Settings, UpdateSettings, WarmPolicy,
+    Activation, HelperServer, HelperSettings, HistoryPolicy, HotkeyBinding, HotkeyParseError,
+    Modifier, PasteBehavior, PasteLast, Settings, UpdateSettings, WarmPolicy,
 };
 pub use settings_schema::{
     IOS_SETTINGS, IosSetting, NON_USER_FACING_SETTINGS, NonUserFacingSetting, SettingChoice,

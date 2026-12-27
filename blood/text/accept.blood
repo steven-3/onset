@@ -1,0 +1,74 @@
+namespace onset.text.accept
+
+// Decides whether what a language model made of a dictation may replace the rules text. The port
+// of `crates/inflect-text/src/accept/mod.rs`, so far only what other modules use.
+
+@derive(Copy, Eq)
+pub enum RejectReason {
+    Empty
+    PreambleOrMeta
+    AnsweredInput
+    LengthDrift
+    ChangedNumbers
+    ChangedNegation
+    ChangedLiteral
+    /// Dropped a line break or numbered line that smart formatting wrote.
+    LostLayout
+    /// Moved, merged, dropped or reworded an item of a list that smart formatting wrote.
+    ChangedListItem
+    DroppedName
+    /// A Prompt edit left out a word of the request that is not fluff.
+    DroppedContent
+    AddedContent
+    AddedMarkup
+    /// A Prompt edit stated a claim the speaker hedged ("I think", "maybe") as fact.
+    ChangedCertainty
+    /// A Prompt or Professional edit gave the speaker's words to another person ("I" for "you").
+    ChangedActor
+    /// A Prompt edit moved a word, traded it for another, or split or joined sentences so that a
+    /// part holds for something else.
+    ChangedOrder
+    /// The dictation corrects itself ("90, no wait, 19"), and a Prompt edit of it is not used.
+    SelfCorrection
+}
+
+/// A name for logs and scores.
+pub fn RejectReason.as_str(reason: RejectReason) -> str {
+    match reason {
+        .Empty => "empty"
+        .PreambleOrMeta => "preamble_or_meta"
+        .AnsweredInput => "answered_input"
+        .LengthDrift => "length_drift"
+        .ChangedNumbers => "changed_numbers"
+        .ChangedNegation => "changed_negation"
+        .ChangedLiteral => "changed_literal"
+        .LostLayout => "lost_layout"
+        .ChangedListItem => "changed_list_item"
+        .DroppedName => "dropped_name"
+        .DroppedContent => "dropped_content"
+        .AddedContent => "added_content"
+        .AddedMarkup => "added_markup"
+        .ChangedCertainty => "changed_certainty"
+        .ChangedActor => "changed_actor"
+        .ChangedOrder => "changed_order"
+        .SelfCorrection => "self_correction"
+    }
+}
+
+/// The same name for a rewrite that was used in part, so a log tells the two apart.
+pub fn RejectReason.as_str_for_part(reason: RejectReason) -> str {
+    let whole = reason.as_str()
+    "partly_$whole"
+}
+
+pub enum AcceptanceDecision {
+    Accept(str)
+    Reject(RejectReason)
+}
+
+pub fn has_added_markup(raw: str, wrote: str) -> bool {
+    for marker in ["```", "**", "<strong>", "</strong>"] { if wrote.contains(marker) && !raw.contains(marker) { return true } }
+    false
+}
+
+pub fn has_preamble_or_meta(_raw: str, _wrote: str) -> bool { onset.text.not_ported.yet() }

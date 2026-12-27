@@ -1,0 +1,89 @@
+/// The way from the microphone's real-time callback to a normal thread: one thread writes, one reads,
+/// and neither ever waits, locks or asks for memory.
+namespace onset.audio.ring
+
+pub struct Ring {
+    // The bits of an `f32`, because an `Atomic` holds whole numbers only.
+    priv slots: Vec<Atomic<u32>>
+    /// How many samples were ever written, and read. Each side changes only its own.
+    priv written: std.sync.CachePadded<Atomic<u64>>
+    priv read: std.sync.CachePadded<Atomic<u64>>
+    /// Samples that found the ring full.
+    priv lost: Atomic<u64>
+}
+
+pub fn Ring.new(capacity: u64) -> Ring requires capacity > 0 {
+    let slots = Vec.with_capacity<Atomic<u32>>(capacity)
+    for _ in 0..capacity { slots.push(Atomic.new(0)) }
+    Ring {
+        slots
+        written: std.sync.CachePadded.new(Atomic.new(0))
+        read: std.sync.CachePadded.new(Atomic.new(0))
+        lost: Atomic.new(0)
+    }
+}
+
+/// Adds one sample, for the writing thread only.
+@budget(max_heap_allocs: 0)
+pub fn Ring.push(r: Ring, sample: f32) {
+    let at = r.written.value.load(.Relaxed)
+    if at - r.read.value.load(.Acquire) == r.slots.len() {
+        let _ = r.lost.fetch_add(1, .Relaxed)
+        return
+    }
+    r.slots[at % r.slots.len()].store(sample.to_bits(), .Relaxed)
+    r.written.value.store(at + 1, .Release)
+}
+
+/// Moves all that is there to the end of `out`, for the reading thread only.
+pub fn Ring.drain(r: Ring, mut out: Vec<f32>) -> u64 {
+    let from = r.read.value.load(.Relaxed)
+    let to = r.written.value.load(.Acquire)
+    out.reserve(to - from)
+    for at in from..to { out.push(std.f32.from_bits(r.slots[at % r.slots.len()].load(.Relaxed))) }
+    r.read.value.store(to, .Release)
+    to - from
+}
+
+pub fn Ring.lost(r: Ring) -> u64 { r.lost.load(.Relaxed) }
+
+test "what does not fit is counted and the rest keeps its order" {
+    let ring = Ring.new(3)
+    for i in 1u64..=5 { ring.push(i.to_f32()) }
+    assert ring.lost() == 2
+    let out: Vec<f32> = []
+    assert ring.drain(mut out) == 3
+    ring.push(6.0)
+    assert ring.drain(mut out) == 1
+    assert out == [1.0, 2.0, 3.0, 6.0]
+}
+
+test "another thread reads every sample in order" {
+    let total: u64 = 65_536
+    let ring = Shared.new(Ring.new(4_096))
+    defer Shared.release(move ring)
+    let writing = provide { std.sys.Threads.Live } {
+        match move std.sys.Thread.spawn(ring.share(), { move ring =>
+            let sent: u64 = 0
+            while sent < 65_536 {
+                if ring.with({ r => r.written.value.load(.Relaxed) - r.read.value.load(.Acquire) < 4_096 }) {
+                    ring.with({ r => r.push(sent.to_f32()) })
+                    sent += 1
+                }
+            }
+            Shared.release(move ring)
+        }) {
+            .Ok(thread) => thread
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error } = move refused
+                Shared.release(move arg)
+                fail error
+            }
+        }
+    }
+    let out: Vec<f32> = []
+    while out.len() < total { let _ = ring.with({ r => r.drain(mut out) }) }
+    std.sys.Thread.join(move writing)
+    for i in 0..total { assert out[i] == i.to_f32() }
+    assert ring.with({ r => r.lost() }) == 0
+}

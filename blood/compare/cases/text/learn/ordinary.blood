@@ -1,0 +1,19 @@
+namespace compare.text.learn.ordinary
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "is_ordinary" => c.run(onset.text.learn.ordinary.is_ordinary)
+        "is_everyday" => c.run(onset.text.learn.ordinary.is_everyday)
+        "is_known_name" => c.run(onset.text.learn.ordinary.is_known_name)
+        "is_somebodys_name" => c.run(onset.text.learn.ordinary.is_somebodys_name)
+        "is_function_word" => c.run(onset.text.learn.ordinary.is_function_word)
+        "plain_words" => c.run(onset.text.learn.ordinary.plain_words)
+        "is_ordinary_phrase" => c.run(onset.text.learn.ordinary.is_ordinary_phrase)
+        _ => {}
+    }
+}
+
+@export("compare_text_learn_ordinary")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

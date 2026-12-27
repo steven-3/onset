@@ -1,0 +1,52 @@
+/// The context pointer of C callbacks. C gets a number instead of an address: `std.hot` checks it at
+/// every call, so a callback that comes too late finds nothing instead of freed memory. One callback
+/// at a time can use a number, so give each callback its own.
+namespace onset.os.context
+
+pub fn lend<T: ?Discard + std.Portable + std.Storable + std.Shareable>(move value: Shared<T>) -> u64 {
+    match move std.hot.try_box_new_shared<Shared<T>>(move value) {
+        .Ok(number) => number
+        // 65,535 are lent at once, which only a leak can reach. This traps when the stack is full.
+        .Err(back) => lend<T>(move back)
+    }
+}
+
+/// Runs `use` with what was lent, unless it was taken back.
+@inline
+pub fn with<T: ?Discard + std.Portable + std.Storable + std.Shareable>(context: Option<std.ffi.Ptr<()>>, use_it: T -> () from { use_it }) {
+    if context is .Some(at) {
+        let _ = std.hot.try_with_box<Shared<T>, ()>(at.raw(), { shared => shared.with(use_it) })
+    }
+}
+
+/// A share of what was lent, for a thread that needs it for longer than a callback.
+pub fn share_of<T: ?Discard + std.Portable + std.Storable + std.Shareable>(number: u64) -> Option<Shared<T>> {
+    loop {
+        match move std.hot.try_box_claim<Shared<T>>(number) {
+            .Claimed(value) => {
+                let own = value.share()
+                std.hot.box_put(number, move value)
+                return .Some(own)
+            }
+            // Somebody else takes a share right now, which is a matter of nanoseconds.
+            .Busy => ()
+            .Invalid => return .None
+        }
+    }
+}
+
+/// Takes back what was lent. Waits for the callback that may still run with it, so call it after
+/// the system was told to stop calling.
+pub fn take_back<T: std.Portable + std.Storable + std.Shareable>(number: u64) {
+    take_back_with<T>(number, { move value => { let _ = value } })
+}
+
+/// The same for what cannot simply be dropped.
+pub fn take_back_with<T: ?Discard + std.Portable + std.Storable + std.Shareable>(number: u64, drop: (move T) -> () from { drop }) {
+    loop {
+        if move std.hot.try_box_into_inner<Shared<T>>(number) is .Some(value) {
+            Shared.release_with(move value, drop)
+            break
+        }
+    }
+}

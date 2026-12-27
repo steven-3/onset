@@ -1,0 +1,8 @@
+namespace onset.core.build_values
+
+// What `ONSET_VERSION`, `ONSET_BUILD` and `ONSET_CHANNEL` are for the Rust build. A release build
+// writes this file; these are the values of a build on somebody's own computer.
+
+pub const VERSION: str = "0.1.0"
+pub const BUILD: u64 = 0
+pub const CHANNEL: str = "dev"

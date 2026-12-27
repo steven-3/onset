@@ -54,6 +54,7 @@ nonisolated enum EngineOperation: Codable {
     case updateState
     case checkForUpdates
     case applyUpdate
+    case helper, askHelper(HelperRequest)
 
     @MainActor func execute(on engine: any EngineClient) async throws -> Data {
         let encoder = JSONEncoder()
@@ -110,6 +111,8 @@ nonisolated enum EngineOperation: Codable {
         case .updateState: return try encoder.encode(engine.updateState)
         case .checkForUpdates: try engine.checkForUpdates()
         case .applyUpdate: try engine.applyUpdate()
+        case .helper: return try encoder.encode(engine.helper)
+        case let .askHelper(request): try engine.askHelper(request)
         }
         return try encoder.encode(true)
     }
@@ -177,4 +180,6 @@ final class PanelClient: EngineClient {
     var updateState: UpdateState { (try? connection.call(.updateState)) ?? .idle }
     func checkForUpdates() throws { try connection.perform(.checkForUpdates) }
     func applyUpdate() throws { try connection.perform(.applyUpdate) }
+    var helper: HelperState { (try? connection.call(.helper)) ?? HelperState() }
+    func askHelper(_ request: HelperRequest) throws { try connection.perform(.askHelper(request)) }
 }

@@ -1,0 +1,11 @@
+/// `onset-helper` follows what the user already has, so far T3 Code, and tells Onset when something
+/// waits for them, has finished or has failed. A program of its own, without a screen.
+Package {
+    name: "onset_helper"
+    entry: "onset_helper.main"
+    deps: [
+        Dep { name: "onset", allow_ffi: true }
+        Dep { name: "mac_frameworks", allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

@@ -1,0 +1,203 @@
+namespace onset.core.style
+
+// Two of these read `fixtures/styles`, which the Rust tests read too.
+
+priv fn at(id: str, title: Option<str>) -> onset.core.history.AppContext {
+    onset.core.history.AppContext { bundle_id: .Some(id.clone()), app_name: id.clone(), window_title: title.clone() }
+}
+
+priv fn on_page(id: str, in_browser: bool, addresses: [str]) -> onset.core.history.AppContext {
+    onset.core.history.AppContext { page: .Some(onset.core.page.WebPage.from_addresses(in_browser, addresses)), ..at(id, .None) }
+}
+
+/// The rule that chooses the style beside Clean, or `-`.
+priv fn rule_at(styles: AppStyles, app: onset.core.history.AppContext) -> str {
+    if styles.style_for(.Clean, .Some(app.clone())) is .Some(applied) { applied.rule.clone() } else { "-" }
+}
+
+priv fn rule_for(styles: AppStyles, id: str, title: Option<str>) -> str { rule_at(styles, at(id, title)) }
+
+/// The rows of a file with columns between tabs, without its comments.
+priv fn rows(name: str) -> Vec<Vec<str>> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<Vec<str>> = []
+    for line in std.text.lines(std.sys.Fs.read_text("../fixtures/styles/$name")?) {
+        if onset.core.chars.trim(line).len() > 0 && !line.starts_with("#") { all.push(std.text.split(line, "\t")) }
+    }
+    all
+}
+
+priv fn told(cell: str) -> Option<str> { if cell == "-" { .None } else { .Some(cell.clone()) } }
+
+test "every app and page title reaches its rule" {
+    provide { std.sys.Host } {
+        let all = rows("routing.tsv")?
+        assert all.len() >= 60
+        for row in all { std.test.assert_eq("${row[0]} | ${row[1]}", rule_for(AppStyles {}, row[0], told(row[1])), row[2]) }
+    }
+}
+
+test "every page reaches its rule in every browser" {
+    provide { std.sys.Host } {
+        let all = rows("pages.tsv")?
+        assert all.len() >= 80
+        for row in all {
+            let app = at(row[0], told(row[3]))
+            app.app_name = row[1].clone()
+            if row[2] != "-" {
+                let addresses = if row[4] == "-" { [] } else { std.text.split(row[4], " ") }
+                app.page = .Some(onset.core.page.WebPage.from_addresses(row[2] == "browser", addresses))
+            }
+            std.test.assert_eq("${row[1]} | ${row[3]} | ${row[4]}", rule_at(AppStyles {}, app), row[5])
+        }
+    }
+}
+
+test "a site counts only where the site itself puts its name" {
+    provide { std.sys.Host } {
+        let all = rows("review/routing.tsv")?
+        assert all.len() == 38
+        for row in all {
+            let applied = AppStyles {}.style_for(.Clean, .Some(at(row[0], .Some(row[1].clone()))))
+            let style = if applied is .Some(a) { a.style.as_str() } else { "clean" }
+            std.test.assert_eq("${row[0]} | ${row[1]}", style, row[2])
+        }
+    }
+}
+
+test "a browser with a style of its own still shows mail as mail" {
+    let styles = AppStyles {}
+    styles.added.push(AddedRule { id: "app:surf", name: "Surf", style: .Prompt, apps: ["org.unknown.Surf"] })
+    assert rule_at(styles, on_page("org.unknown.Surf", true, ["https://mail.google.com/"])) == "mail"
+    assert rule_at(styles, on_page("org.unknown.Surf", true, ["https://docs.google.com/"])) == "app:surf"
+    // An app that only shows a page is what the user says it is.
+    assert rule_at(styles, on_page("org.unknown.Surf", false, ["https://mail.google.com/"])) == "app:surf"
+}
+
+test "the app or else the mode says how much code is written" {
+    assert CodePlace.of(.Some(at("com.apple.Terminal", .None)), .Clean) is .Terminal
+    assert CodePlace.of(.Some(at("dev.zed.Zed", .None)), .Clean) is .Code
+    assert CodePlace.of(.Some(at("com.t3tools.t3code", .None)), .Clean) is .Code
+    assert CodePlace.of(.Some(at("com.apple.mail", .None)), .Clean) is .Prose
+    assert CodePlace.of(.None, .Prompt) is .Code
+    assert CodePlace.of(.None, .Clean) is .Prose
+}
+
+test "only a mode of their own wants the language model" {
+    let off = AppStyles { enabled: false }
+    let own = onset.core.mode.Mode {
+        kind: .Custom { instructions: "Write it as a haiku." }
+        polish: .Llm(onset.core.ids.ProviderId.local())
+        ..onset.core.mode.Mode.professional()
+    }
+    let service = onset.core.mode.Mode { polish: .Llm(onset.core.ids.ProviderId { text: "service" }), ..onset.core.mode.Mode.professional() }
+    assert !off.want_local_model(onset.core.mode.Mode.professional())
+    assert !off.want_local_model(onset.core.mode.Mode.prompt())
+    assert !AppStyles {}.want_local_model(onset.core.mode.Mode.clean())
+    assert !off.want_local_model(service)
+    assert off.want_local_model(own) && AppStyles {}.want_local_model(own)
+}
+
+test "a personal assistant gets no prompt unless the user says so" {
+    let styles = AppStyles {}
+    let assistant = "com.anysphere.sand"
+    assert rule_for(styles, assistant, .Some("Grok Bot")) == "-"
+    assert CodePlace.of(.Some(at(assistant, .None)), .Clean) is .Prose
+    // Its maker's code editor stays what it was.
+    assert rule_for(styles, "com.anysphere.next", .None) == "assistants"
+    styles.added.push(AddedRule { id: "app:grok-bot", name: "Grok Bot", style: .Casual, apps: [assistant.clone()] })
+    assert rule_for(styles, assistant, .None) == "app:grok-bot"
+}
+
+test "raw keeps every word whatever the app" {
+    assert AppStyles {}.style_for(.Raw, .Some(at("com.apple.mail", .None))) is .None
+    assert AppStyles {}.style_for(.Custom { instructions: "Pirate" }, .Some(at("com.apple.mail", .None))).is_some()
+}
+
+test "a rule the user turned off or restyled does as told" {
+    let styles = AppStyles {}
+    styles.changed.push(RuleChange { id: "terminals", style: .Casual, enabled: true })
+    styles.changed.push(RuleChange { id: "mail", style: .Professional, enabled: false })
+    assert styles.style_for(.Clean, .Some(at("com.apple.Terminal", .None))) is .Some(applied) && applied.style is .Casual
+    assert rule_for(styles, "com.apple.mail", .None) == "-"
+    assert rule_for(styles, "com.google.Chrome", .Some("Inbox - a@b.com - Gmail")) == "-"
+}
+
+test "an added rule comes before the table and a page before an app" {
+    let styles = AppStyles {}
+    styles.added.push(AddedRule { id: "app:slack", name: "Slack", style: .Professional, apps: ["com.tinyspeck.slackmacgap"] })
+    styles.added.push(AddedRule { id: "app:chrome", name: "Chrome", style: .Prompt, apps: ["com.google.Chrome"] })
+    assert rule_for(styles, "com.tinyspeck.slackmacgap", .None) == "app:slack"
+    assert rule_for(styles, "com.google.Chrome", .Some("Docs - Google Docs")) == "app:chrome"
+    assert rule_for(styles, "com.google.Chrome", .Some("Inbox - a@b.com - Gmail")) == "mail"
+}
+
+test "rules come back from what Settings shows" {
+    let rules = AppStyles {}.rules()
+    for rule in rules { assert rule.built_in && rule.enabled }
+    rules[0].style = .Casual
+    rules[1].enabled = false
+    rules.push(StyleRule {
+        id: "app:notes"
+        name: "Notes"
+        style: .Casual
+        enabled: true
+        apps: [" com.apple.Notes "]
+        sites: ["ignored"]
+        built_in: false
+    })
+    let saved = AppStyles.with_rules(true, rules)
+    assert saved.changed.len() == 2 && saved.added.len() == 1
+    assert saved.added[0].apps[0] == "com.apple.Notes"
+    let shown = saved.rules()
+    assert shown[0].style is .Casual && !shown[1].enabled
+    assert shown[shown.len() - 1].sites.len() == 0
+    assert rule_for(saved, "com.apple.notes", .None) == "app:notes"
+    // Putting a built-in rule back the way the table has it saves nothing for it.
+    assert AppStyles.with_rules(true, AppStyles {}.rules()) == AppStyles {}
+}
+
+test "a settings file without styles has them on" {
+    let none: AppStyles = std.json.decode("{}")?
+    assert none == AppStyles {} && none.enabled
+    let some: AppStyles = std.json.decode("""
+        {"enabled":true,"added":[{"id":"x","name":"X","style":"prompt","apps":["x.app"]}]}
+        """)?
+    assert some.added[0].enabled && some.added[0].style is .Prompt
+}
+
+test "a prefix ends at a dot or an underscore" {
+    assert app_matches("Microsoft.WindowsTerminal_*", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App")
+    assert app_matches("com.google.Chrome.app.*", "com.google.Chrome.app.abcdef")
+    assert app_matches("com.example.app*", "com.example.app.helper")
+    assert app_matches("com.example.app*", "COM.EXAMPLE.APP")
+    assert !app_matches("com.example.app*", "com.example.appfake")
+    assert !app_matches("Microsoft.WindowsTerminal_*", "Microsoft.WindowsTerminalPreview_x")
+    assert !app_matches("com.t3tools.t3code", "com.t3tools.t3codefake")
+    for rule in BUILT_IN_RULES {
+        for app in std.text.lines(rule.apps) { assert !app.ends_with("*") || app.ends_with(".*") || app.ends_with("_*") }
+    }
+}
+
+test "an app that cannot be read well enough chooses nothing" {
+    let styles = AppStyles {}
+    assert styles.can_choose_for(at("com.apple.Terminal", .None))
+    assert !styles.can_choose_for(at(" ", .Some("Notes")))
+    assert styles.can_choose_for(at("com.google.Chrome", .Some("Inbox")))
+    assert !styles.can_choose_for(at("com.google.Chrome", .None))
+    assert !styles.can_choose_for(at("com.google.Chrome", .Some(" ")))
+    // The address says it without a title. One host with mail and notes on it leaves it to the title, and a
+    // new tab is no page.
+    assert styles.can_choose_for(on_page("org.unknown.Surf", true, ["https://mail.google.com/"]))
+    assert !styles.can_choose_for(on_page("org.unknown.Surf", true, []))
+    assert !styles.can_choose_for(on_page("org.unknown.Surf", true, ["https://www.icloud.com/"]))
+    assert styles.can_choose_for(on_page("org.unknown.Surf", true, ["chrome://newtab/"]))
+}
+
+test "every built-in rule has an id of its own and names a mode" {
+    for i in 0..BUILT_IN_RULES.len() {
+        let rule = BUILT_IN_RULES[i]
+        for j in 0..i { assert BUILT_IN_RULES[j].id != rule.id }
+        assert Style.from_mode_id(rule.style.mode_id()) == .Some(rule.style)
+        assert rule.style.mode().id == rule.style.mode_id()
+    }
+}

@@ -1,0 +1,12 @@
+# `inflect-text` with its private modules open, so that a case can call what the crate keeps to itself.
+[package]
+name = "open-text"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+inflect-core = { path = "../../../crates/inflect-core" }

@@ -31,6 +31,8 @@ enum PillState: Equatable {
     /// Words that were not pasted, who kept typing private, and whether History has them yet.
     case notPasted(NotPastedReason, blockedBy: String? = nil, saved: Bool = true)
     case permission(PermissionKind), noModel, error(String)
+    /// News of a T3 Code thread. It gives way to everything else.
+    case alert(HelperAlert)
 
     var completed: Bool {
         if case .inserted = self { true } else { false }
@@ -49,8 +51,13 @@ enum PillState: Equatable {
         case .permission(let kind): "\(kind.rawValue) is off"
         case .noModel: CoreCopy.statusNoSpeechModel
         case .error(let error): error
+        case .alert(let alert): [alert.headline, alert.line].filter { !$0.isEmpty }.joined(separator: ". ")
         }
     }
+}
+
+extension HelperAlert {
+    var headline: String { what.isEmpty ? title : title + " " + what }
 }
 
 final class RecordingPill {
@@ -72,6 +79,17 @@ final class RecordingPill {
     private enum Delivery { case pending, delivering, fallback }
     private var delivery = Delivery.pending
     private(set) var state: PillState?
+    /// The bar shows a dictation or a message about one.
+    var busy: Bool {
+        switch state {
+        case nil, .alert: false
+        default: true
+        }
+    }
+    /// `busy` changed, or may have.
+    var onBusyChange: (() -> Void)?
+    var onAlertHover: ((Bool) -> Void)?
+    var onAlertAction: ((PillView.Action) -> Void)?
     /// The dictation the bar offers to copy, only while it does.
     private var notPasted: HistoryEntry?
     /// Learned words the bar has not told yet, because it was showing something else.
@@ -86,6 +104,7 @@ final class RecordingPill {
         let view = PillView(state, initial: .opening(.init(state: state)))
         self.view = view
         view.action = { [weak self] action in self?.perform(action) }
+        view.onHover = { [weak self] over in self?.onAlertHover?(over) }
         view.wantsLayer = true
         panel.setContentSize(view.intrinsicContentSize)
         panel.contentView = view
@@ -101,6 +120,23 @@ final class RecordingPill {
     func hint() {
         guard state == nil || state?.completed == true else { return }
         show(.hint(engine.settings.hotkey.display, engine.settings.pickedName, engine.settings.activation), for: .milliseconds(DesignTokens.DurationMs.hint))
+    }
+
+    /// Shows this alert, or none any more. While the bar is busy nothing happens: `onBusyChange` asks again.
+    func tell(_ alert: HelperAlert?) {
+        guard let alert else {
+            if case .alert = state { hide() }
+            return
+        }
+        guard !busy, state != .alert(alert) else { return }
+        show(.alert(alert))
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: PillState.alert(alert).message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
+    }
+
+    func shows(_ thread: String) -> Bool {
+        if case .alert(let alert) = state { alert.opens == thread } else { false }
     }
 
     func updated(to version: String) {
@@ -215,6 +251,7 @@ final class RecordingPill {
         pending = nil
         dismissal?.cancel()
         let wasComplete = state?.completed == true
+        let wasBusy = busy
         state = value
         notPasted = nil
         switch value {
@@ -234,6 +271,7 @@ final class RecordingPill {
                 if !Task.isCancelled { self?.hide() }
             }
         }
+        if busy && !wasBusy { onBusyChange?() }
     }
 
     private func notch(on display: NSScreen?) -> CGSize? {
@@ -250,6 +288,7 @@ final class RecordingPill {
         pending = nil
         dismissal?.cancel()
         let wasComplete = state?.completed == true
+        let wasAlert = if case .alert = state { true } else { false }
         state = nil
         notPasted = nil
         delivery = .pending
@@ -260,8 +299,10 @@ final class RecordingPill {
             guard let self else { return }
             panel.hide()
             // A popup change during the fade missed the hidden panel's pre-sizing.
-            if menuFrame != self.menuFrame { panel.menuFrame = self.menuFrame }
+            // An alert left it at another size than a dictation needs.
+            if menuFrame != self.menuFrame || wasAlert { panel.menuFrame = self.menuFrame }
             tellLearned()
+            onBusyChange?()
         }
         if wasComplete { onCompletionChange?() }
     }
@@ -269,6 +310,7 @@ final class RecordingPill {
     private func perform(_ action: PillView.Action) {
         do {
             switch action {
+            case .open, .later, .showWaiting: onAlertAction?(action)
             case .dismiss: hide()
             case .undo:
                 if case .learned(let word) = state { try engine.undoLearned(word) }

@@ -1,0 +1,14 @@
+namespace compare.core.vocab
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "entry" => c.saved<onset.core.vocab.VocabEntry>()
+        "learned" => c.saved<onset.core.vocab.LearnedWord>()
+        _ => {}
+    }
+}
+
+@export("compare_core_vocab")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

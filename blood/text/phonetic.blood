@@ -1,0 +1,227 @@
+namespace onset.text.phonetic
+
+// How words sound, to find a name in what was heard. The port of
+// `crates/inflect-text/src/phonetic.rs`, compared with it by `make blood`.
+
+const CODE_CAP: u64 = 16
+const LETTERS_CAP: u64 = 64
+
+priv fn vowel(b: u8) -> bool {
+    b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y'
+}
+
+priv fn soft(b: u8) -> bool { b == 'e' || b == 'i' || b == 'y' }
+
+/// The letter at `i`, or 0 past the end. No letter is 0.
+priv fn at(letters: [u8], i: u64) -> u8 {
+    if i < letters.len() { letters[i] } else { 0 }
+}
+
+/// Adds `b` unless it repeats the last one.
+priv fn put(mut out: [u8], len: u64, b: u8, cap: u64) -> u64 {
+    if len >= cap || len >= out.len() { return len }
+    if len > 0 && out[len - 1] == b { return len }
+    out[len] = b
+    len + 1
+}
+
+priv fn code_into(letters: [u8], fold: bool, mut out: [u8]) -> u64 {
+    let n = letters.len()
+    if n == 0 { return 0 }
+    let len: u64 = 0
+    let c0 = letters[0]
+    let c1 = at(letters, 1)
+    if vowel(c0) { len = put(mut out, len, 'A', CODE_CAP) }
+    let i: u64 = 0
+    let silent = (c1 == 'n' && (c0 == 'k' || c0 == 'g' || c0 == 'p')) || (c0 == 'p' && c1 == 's') || (c0 == 'w' && c1 == 'r')
+    if silent { i = 1 }
+    while i < n {
+        let cur = letters[i]
+        let next = at(letters, i + 1)
+        let next2 = at(letters, i + 2)
+        let first: u8 = 0
+        let second: u8 = 0
+        let step: u64 = 1
+        if cur == 'g' && next == 'h' {
+            if i == 0 || !vowel(letters[i - 1]) { first = if fold { 'K' } else { 'G' } }
+            step = 2
+        } else if cur == 'p' && next == 'h' {
+            first = 'F'
+            step = 2
+        } else if cur == 'c' && next == 'k' {
+            first = 'K'
+            step = 2
+        } else if cur == 'q' && next == 'u' {
+            first = 'K'
+            second = 'W'
+            step = 2
+        } else if cur == 's' && next == 'c' && next2 == 'h' {
+            first = 'S'
+            second = 'K'
+            step = 3
+        } else if cur == 's' && next == 'h' {
+            first = 'X'
+            step = 2
+        } else if cur == 't' && next == 'c' && next2 == 'h' {
+            first = 'X'
+            step = 3
+        } else if cur == 'c' && next == 'h' {
+            first = 'X'
+            step = 2
+        } else if cur == 't' && next == 'h' {
+            first = 'T'
+            step = 2
+        } else if cur == 'w' && next == 'h' {
+            first = 'W'
+            step = 2
+        } else if cur == 'd' && next == 'g' && soft(next2) {
+            first = 'J'
+            step = 2
+        } else {
+            match cur {
+                'b' => { if !(i == n - 1 && i > 0 && letters[i - 1] == 'm') { first = if fold { 'P' } else { 'B' } } }
+                'p' => { first = 'P' }
+                'c' => { first = if soft(next) { 'S' } else { 'K' } }
+                'd' => { first = if fold { 'T' } else { 'D' } }
+                't' => { first = 'T' }
+                'f' => { first = 'F' }
+                'v' => { first = if fold { 'F' } else { 'V' } }
+                'g' => { first = if fold { 'K' } else { 'G' } }
+                'k' => { first = 'K' }
+                'q' => { first = 'K' }
+                'j' => { first = 'J' }
+                'l' => { first = 'L' }
+                'm' => { first = 'M' }
+                'n' => { first = 'N' }
+                'r' => { first = 'R' }
+                's' => { first = 'S' }
+                'z' => { first = if fold { 'S' } else { 'Z' } }
+                'w' => { if vowel(next) { first = 'W' } }
+                'x' => {
+                    first = 'K'
+                    second = 'S'
+                }
+                _ => {}
+            }
+        }
+        if first != 0 { len = put(mut out, len, first, CODE_CAP) }
+        if second != 0 { len = put(mut out, len, second, CODE_CAP) }
+        i += step
+    }
+    let last = letters[n - 1]
+    if n >= 3 && vowel(last) && last != 'e' { len = put(mut out, len, last - 32, CODE_CAP) }
+    len
+}
+
+priv fn normalize_into(letters: [u8], mut out: [u8]) -> u64 {
+    let n = letters.len()
+    let len: u64 = 0
+    let i: u64 = 0
+    if n >= 2 {
+        let c0 = letters[0]
+        let c1 = letters[1]
+        if (c0 == 'k' && c1 == 'n') || (c0 == 'w' && c1 == 'r') || (c0 == 'p' && c1 == 's') { i = 1 }
+    }
+    while i < n {
+        let cur = letters[i]
+        let next = at(letters, i + 1)
+        let b = cur
+        let step: u64 = 1
+        if cur == 'i' && next == 'g' && at(letters, i + 2) == 'h' {
+            step = 3
+        } else if cur == 'p' && next == 'h' {
+            b = 'f'
+            step = 2
+        } else if cur == 'c' && next == 'k' {
+            b = 'k'
+            step = 2
+        } else if cur == 'c' {
+            b = if soft(next) { 's' } else { 'k' }
+        }
+        len = put(mut out, len, b, LETTERS_CAP)
+        i += step
+    }
+    len
+}
+
+/// How many letters are missing, added, other or swapped (`damerau_levenshtein` in Rust). Takes a `str`.
+pub fn distance(a: [u8], b: [u8]) -> u64 {
+    let m = a.len()
+    let n = b.len()
+    if m == 0 { return n }
+    if n == 0 { return m }
+    if m >= 64 || n >= 64 { return (if m > n { m - n } else { n - m }) + 16 }
+    let prev2: [u8; 65] = [0; 65]
+    let prev1: [u8; 65] = [0; 65]
+    let curr: [u8; 65] = [0; 65]
+    for j in 0..n + 1 { prev1[j] = j.to_u8() }
+    for i in 1..m + 1 {
+        curr[0] = i.to_u8()
+        for j in 1..n + 1 {
+            let cost: u8 = if a[i - 1] == b[j - 1] { 0 } else { 1 }
+            let best = std.num.min(std.num.min(prev1[j] + 1, curr[j - 1] + 1), prev1[j - 1] + cost)
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = std.num.min(best, prev2[j - 2] + 1)
+            }
+            curr[j] = best
+        }
+        prev2 = prev1
+        prev1 = curr
+    }
+    prev1[n].to_u64()
+}
+
+/// ASCII letters as a text. Up to 23 of them ask for no memory.
+priv fn text_of(letters: [u8]) -> str {
+    let out = ""
+    for b in letters { if b < 128 { out.push_byte(b) } }
+    out
+}
+
+/// The letters a to z of `s` in lower case, the first 64 of them (`ascii_letters_lower`).
+pub fn letters(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s) {
+        if out.len() == LETTERS_CAP { break }
+        if std.text.is_ascii_alpha(b) { out.push_byte(std.text.ascii_lower(b)) }
+    }
+    out
+}
+
+/// How `letters` sound, as up to 16 capitals: what is a `PhoneticCode` in Rust. With `fold`, voiced
+/// and unvoiced consonants are the same. Takes a `str` of small ASCII letters.
+pub fn code(letters: [u8], fold: bool) -> str {
+    let out: [u8; 16] = [0; 16]
+    let n = code_into(letters, fold, mut out)
+    text_of(out[..n])
+}
+
+/// `letters` with one spelling for what is said the same (`normalize_spelling`), 64 at most.
+/// Takes a `str` of small ASCII letters.
+pub fn normalize(letters: [u8]) -> str {
+    let out: [u8; 64] = [0; 64]
+    let n = normalize_into(letters, mut out)
+    text_of(out[..n])
+}
+
+@export("onset_phonetic_code")
+pub fn c_code(letters: [u8], fold: bool, mut out: [u8]) -> u64 { code_into(letters, fold, mut out) }
+
+@export("onset_phonetic_normalize")
+pub fn c_normalize(letters: [u8], mut out: [u8]) -> u64 { normalize_into(letters, mut out) }
+
+@export("onset_phonetic_distance")
+pub fn c_distance(a: [u8], b: [u8]) -> u64 { distance(a, b) }
+
+test "a misheard name differs from the name by the one sound that was heard" {
+    assert code("claude", true) == "KLT"
+    assert code("clawed", true) == "KLWT"
+}
+
+test "swapped letters are one step apart" {
+    assert distance("kaitlyn", "kaitlny") == 1
+}
+
+test "accents and marks are no letters" {
+    assert letters("Zoë-2's") == "zos"
+}

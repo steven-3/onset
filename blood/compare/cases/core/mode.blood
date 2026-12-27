@@ -1,0 +1,22 @@
+namespace compare.core.mode
+
+@derive(std.Json, Copy)
+priv struct Needs {
+    instructions: bool
+    model: bool
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.mode.Mode>()
+        "needs" => c.run<onset.core.mode.Mode, Needs> { m => Needs { instructions: m.needs_instructions_followed(), model: m.needs_local_model() } }
+        "built_in" => c.run<bool, Vec<onset.core.mode.Mode>> { _ => onset.core.mode.Mode.built_in() }
+        "by_id" => c.run<onset.core.ids.ModeId, Option<onset.core.mode.Mode>>(onset.core.mode.Mode.built_in_by_id)
+        _ => {}
+    }
+}
+
+@export("compare_core_mode")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

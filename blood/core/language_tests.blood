@@ -1,0 +1,65 @@
+namespace onset.core.language
+
+test "without a choice the computer's first language is spoken" {
+    assert wanted_language(.None, .Some("en-US")) == .Some("en")
+    assert wanted_language(.None, .Some("de_DE.UTF-8")) == .Some("de")
+    assert wanted_language(.None, .Some("nb-NO")) == .Some("no")
+    assert wanted_language(.None, .Some("tlh")) == .Some("en")
+    assert wanted_language(.None, .None) == .Some("en")
+    assert wanted_language(.Some("es"), .Some("en-US")) == .Some("es")
+    assert wanted_language(.Some(ANY_LANGUAGE.clone()), .Some("en-US")) is .None
+}
+
+test "a model is told only a language it lists" {
+    assert model_language("fr", ["en", "fr", "zh"]) == .Some("fr")
+    assert model_language("zh-Hans-CN", ["en", "fr", "zh"]) == .Some("zh")
+    assert model_language("fi", ["en", "fr", "zh"]) == .Some("en")
+    assert model_language("fi", ["fr", "de"]) is .None
+    assert model_language("en", []) is .None
+    // A model that lists regions is told the one it lists.
+    assert model_language("en", ["de-DE", "en-US"]) == .Some("en-US")
+}
+
+test "the menu shows the languages of the model and marks the one in use" {
+    let nano = ["en", "fr", "de"]
+    let menu = language_menu(.None, .Some("fr-FR"), nano)
+    let codes: Vec<str> = []
+    for choice in menu.choices { codes.push(choice.code.clone()) }
+    assert codes == ["en", "fr", "de", "any"] && menu.current == "fr" && menu.note is .None
+    assert language_menu(.Some("fi"), .None, nano).current == "en"
+    assert language_menu(.Some("any"), .None, nano).current == "any"
+    let english = language_menu(.Some("fr"), .None, ["en"])
+    assert english.choices.len() == 1 && english.choices[0].name == "English"
+    assert english.current == "en" && english.note.is_some()
+    let unknown = language_menu(.Some("fi"), .None, [])
+    assert unknown.choices.len() == LANGUAGES.len() + 1 && unknown.current == "fi"
+}
+
+test "languages are named once and sorted by name" {
+    for i in 0..LANGUAGES.len() {
+        assert i == 0 || std.text.cmp(LANGUAGES[i - 1].1, LANGUAGES[i].1) is .Less
+        for j in 0..i { assert LANGUAGES[j].0 != LANGUAGES[i].0 }
+    }
+    assert language_name("de-AT") == "German" && language_name("tlh") == "tlh"
+}
+
+test "a text in another script is told from one that holds a name" {
+    for (text, language) in [("合并。", "en"), ("Спасибо.", "de"), ("OK 合并。", "fr"), ("こんにちは", "ko")] {
+        assert ForeignScript.in_text(text, language).is_most()
+    }
+    for (text, language) in [
+        ("Please ask 李 about the invoice.", "en"),
+        ("The Greek letter π is close to three.", "en"),
+        ("That is such a déjà vu.", "en"),
+        ("Meet me at Straße des 17. Juni 135, Berlin.", "en"),
+        ("Zażółć gęślą jaźń", "en"),
+        ("Merge it.", "zh"),
+        ("GitHubのPRを開いて", "ja"),
+        ("5.6, 12:30!", "en"),
+    ] {
+        assert !ForeignScript.in_text(text, language).is_most()
+    }
+    let mixed = ForeignScript.in_text("Merge it. 合并", "en")
+    assert mixed.is_any() && !mixed.is_most()
+    assert ForeignScript.in_text("Merge it.", "en").is_less_than(mixed) && !mixed.is_less_than(mixed)
+}

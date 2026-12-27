@@ -1,0 +1,30 @@
+namespace onset.text.learn.ordinary
+
+test "the lists are sorted, or a word in them is not found" {
+    let lists = [
+        onset.text.data.ordinary_words.WORDS
+        onset.text.data.everyday_words.WORDS
+        onset.text.data.known_names.WORDS
+        onset.text.data.peoples_names.WORDS
+    ]
+    for list in lists {
+        let words = std.text.lines_views(list)
+        assert words.len() > 1_000
+        for i in 1..words.len() { assert std.text.cmp(words[i - 1], words[i]) is .Less }
+    }
+}
+
+test "words are ordinary and names are not" {
+    for word in ["mark", "name", "cloud", "rice", "receive", "colour", "walked", "servers", "clumsily", "tidiness", "baking"] {
+        std.test.assert_eq(word, is_ordinary(word), true)
+    }
+    for word in ["kaitlyn", "katelyn", "marc", "priya", "john", "kubectl", "recieve", "ripgrep"] {
+        std.test.assert_eq(word, is_ordinary(word), false)
+    }
+    assert is_everyday("cloud") && !is_everyday("clawed")
+    assert is_known_name("travis") && !is_known_name("rock") && !is_known_name("vercel")
+    assert is_somebodys_name("quinn") && is_somebodys_name("travis")
+    assert !is_somebodys_name("vercel") && !is_known_name("quinn")
+    assert is_ordinary_phrase("every day") && is_ordinary_phrase("e-mail")
+    assert is_ordinary_phrase("it's") && !is_ordinary_phrase("cube netties")
+}

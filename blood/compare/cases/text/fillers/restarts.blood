@@ -1,0 +1,15 @@
+namespace compare.text.fillers.restarts
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "beside" => c.run<compare.text.fillers.Beside, Vec<bool>> { i =>
+            [onset.text.fillers.restarts.collide(i.word, i.next), onset.text.fillers.restarts.two_subjects(i.word, i.next)]
+        }
+        _ => {}
+    }
+}
+
+@export("compare_text_fillers_restarts")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

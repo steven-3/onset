@@ -1,0 +1,126 @@
+/// One call for each thing that Onset needs from macOS, for the Swift program of step 0 in
+/// `docs/BLOOD.md`.
+namespace onset.proof.parts
+
+@derive(std.Json) pub struct Part { name: str, result: str }
+
+/// Tries every part and answers a list of `Part`. `listen` is false where a question of the system
+/// about the microphone would disturb somebody.
+@export("onset_proof_parts")
+pub fn parts(url: [u8], listen: bool, reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide {
+        onset.ffi.host.Host, std.sys.Threads.Live, onset.os.mac.cf.Cf, onset.os.mac.ax.Access
+        onset.os.mac.shortcut.Events, onset.os.mac.http.Http, onset.os.mac.paste.Pasteboard
+        onset.os.mac.keychain.Items, onset.os.mac.signature.Keys, onset.os.mac.mic.Audio
+    } {
+        let done: Vec<Part> = [
+            Part { name: "microphone", result: microphone(listen) }
+            Part { name: "shortcut", result: shortcut() }
+            Part { name: "pasteboard", result: pasteboard() }
+            Part { name: "keychain", result: keychain() }
+            Part { name: "signature", result: signature() }
+            Part { name: "https", result: https(std.text.from_utf8_lossy(url)) }
+        ]
+        reply.give<Vec<Part>, onset.proof.engine.Failure>(.Ok(done))
+    } }
+}
+
+fn microphone(listen: bool) -> str needs { onset.os.mac.mic.Audio } {
+    let device = match try onset.os.mac.mic.default_device() { .Ok(device) => device, .Err(why) => return "$why" }
+    if !listen { return "there is one, not opened" }
+    match move (try onset.os.mac.mic.start(device)) {
+        .Ok(mic) => {
+            let heard: Vec<f32> = []
+            let until = std.perf.now_ns() + 500_000_000
+            while std.perf.now_ns() < until && heard.len() < 4_000 { mic.read(mut heard) }
+            onset.os.mac.mic.stop(move mic)
+            "${heard.len()} samples"
+        }
+        .Err(why) => "$why"
+    }
+}
+
+fn shortcut() -> str needs { onset.os.mac.shortcut.System, std.sys.Threads, std.Unsafe } {
+    let presses: std.sync.Channel<onset.os.mac.shortcut.Press> = std.sync.Channel.unbounded()
+    let door = presses.sink()
+    // F20, which few keyboards have.
+    let result = match move (try onset.os.mac.shortcut.start(onset.os.mac.shortcut.Binding { key: 90, modifiers: 0 }, door)) {
+        .Ok(shortcut) => {
+            onset.os.mac.shortcut.stop(move shortcut)
+            "listened and stopped"
+        }
+        .Err(why) => "$why"
+    }
+    std.sync.Sink.release(move door)
+    std.sync.Channel.release(move presses)
+    result
+}
+
+fn pasteboard() -> str needs { onset.os.mac.paste.System } {
+    let board = onset.os.mac.paste.Board.Named("onset.proof.${std.perf.now_ns()}")
+    let went: Option<bool> = try {
+        onset.os.mac.paste.copy(board, "before")?
+        let kept = onset.os.mac.paste.lend(board, "dictated")?
+        let lent = onset.os.mac.paste.text(board) ?? ""
+        onset.os.mac.paste.restore(board, kept) && lent == "dictated" && (onset.os.mac.paste.text(board) ?? "") == "before"
+    }
+    onset.os.mac.paste.forget(board)
+    if went ?? false { "lent and restored" } else { "failed" }
+}
+
+fn keychain() -> str needs { onset.os.mac.keychain.System, std.Unsafe } {
+    let found: Option<Option<str>> = try onset.os.mac.keychain.get("onset.proof", "none")
+    if found is .Some(.None) { "no such key" } else { "failed" }
+}
+
+fn signature() -> str needs { onset.os.mac.signature.System, std.Unsafe } {
+    let key: Vec<u8> = Vec.filled(32, 1)
+    let signature: Vec<u8> = Vec.filled(64, 0)
+    if onset.os.mac.signature.fits(key, b"words", signature) { "a wrong one was accepted" } else { "a wrong one is refused" }
+}
+
+fn https(url: str) -> str needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let deadline = std.perf.now_ns() + 10_000_000_000
+    match move (try client.send(onset.os.mac.http.Request { url: url.clone() }, deadline)) {
+        .Ok(answer) => {
+            let status = answer.status
+            onset.os.mac.http.close(move answer)
+            "$status"
+        }
+        .Err(why) => "$why"
+    }
+}
+
+@derive(std.Json) pub struct Field { role: str, before_cursor: Option<str>, secure: bool, micros: u64 }
+
+/// Reads the first text field in the windows of the app `pid`, or `null` when it finds none.
+@export("onset_proof_field")
+pub fn field(pid: i32, reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host, onset.os.mac.ax.System } {
+        let app = onset.os.mac.ax.app(pid)
+        let found = read_field(app.as_ref(), std.perf.now_ns())
+        onset.os.mac.cf.release(move app)
+        reply.give<Option<Field>, onset.proof.engine.Failure>(.Ok(found))
+    } }
+}
+
+fn read_field(within: onset.os.mac.cf.Ref, began: u64) -> Option<Field> needs { onset.os.mac.ax.System, std.Unsafe } {
+    let found: Option<Field> = .None
+    Vec.drain_with(move onset.os.mac.ax.elements(within, "AXChildren"), { move child =>
+        if found is .None {
+            let role = onset.os.mac.ax.text(child.as_ref(), "AXRole") ?? ""
+            if role == "AXTextArea" || role == "AXTextField" {
+                let before_cursor = onset.os.mac.ax.before_cursor(child.as_ref(), 120_000_000)
+                let secure = onset.os.mac.ax.is_secure(child.as_ref())
+                found = .Some(Field { role, before_cursor, secure, micros: (std.perf.now_ns() - began) / 1000 })
+            } else if role != "AXApplication" {
+                // While the display is asleep, an app has no window and is its own child.
+                found = read_field(child.as_ref(), began)
+            }
+        }
+        onset.os.mac.cf.release(move child)
+    })
+    found
+}

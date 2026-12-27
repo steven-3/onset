@@ -1,0 +1,310 @@
+namespace onset.core.voice
+
+// The sounds are made here: steady rooms, syllables of a tone, keys, breath. The comparison with the Rust
+// also hears what the voices of a Mac say.
+
+const MS: u64 = 16
+const RATE: f32 = 16_000.0
+
+priv fn db(level: f32) -> f32 { std.f32.pow(10.0, level / 20.0) }
+
+priv fn tone(hz: f32, i: u64) -> f32 { std.f32.sin(std.f32.TAU * hz * i.to_f32() / RATE) }
+
+/// The curve that falls to a third in every `ms`.
+priv fn fades(i: u64, ms: f32) -> f32 { std.f32.exp(-i.to_f32() / (ms * 16.0)) }
+
+priv fn silence(ms: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for _ in 0..ms * MS { out.push(0.0) }
+    out
+}
+
+/// Steady noise at `rms`, the same every time.
+priv fn room(ms: u64, rms: f32) -> Vec<f32> {
+    let state: u64 = 0x2545_f491_4f6c_dd1d
+    let out: Vec<f32> = []
+    for _ in 0..ms * MS {
+        state = state ^ (state << 13)
+        state = state ^ (state >> 7)
+        state = state ^ (state << 17)
+        let even = (state >> 40).to_f32() / 16_777_216.0 - 0.5
+        out.push(even * std.f32.sqrt(12.0) * rms)
+    }
+    out
+}
+
+/// A room whose sound comes from `hz` and below, never quite even.
+priv fn low_room(ms: u64, rms: f32, hz: f32) -> Vec<f32> {
+    let keep = std.f32.exp(-std.f32.TAU * hz / RATE)
+    let low: f32 = 0.0
+    let out: Vec<f32> = []
+    for s in room(ms, 1.0) {
+        low = low * keep + s * (1.0 - keep)
+        out.push(low)
+    }
+    leveled(out, rms)
+}
+
+priv fn leveled(sound: [f32], rms: f32) -> Vec<f32> {
+    let own = std.f32.sqrt(energy(sound) / sound.len().to_f32())
+    let out: Vec<f32> = []
+    for s in sound { out.push(s * rms / own) }
+    out
+}
+
+/// Syllables of 160 ms with 60 ms between them, at `rms` while they last.
+priv fn talk(ms: u64, rms: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..ms * MS {
+        out.push(if i % (220 * MS) < 160 * MS { rms * std.f32.sqrt(2.0) * (0.8 * tone(220.0, i) + 0.6 * tone(660.0, i)) } else { 0.0 })
+    }
+    out
+}
+
+priv fn joined(parts: [Vec<f32>]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for part in parts { for s in part { out.push(s) } }
+    out
+}
+
+/// `sound` in a steady room at `level` dBFS.
+priv fn in_room(sound: [f32], level: f32) -> Vec<f32> {
+    let out = room(sound.len() / MS, db(level))
+    add(mut out, sound, 0)
+    out
+}
+
+priv fn add(mut to: Vec<f32>, sound: [f32], at: u64) {
+    for i in 0..std.num.min(sound.len(), to.len() - at) { to[at + i] = to[at + i] + sound[i] }
+}
+
+/// Whether `sample` is within 70 ms of `ms`.
+priv fn near(sample: u64, ms: u64) -> bool { sample + 70 * MS >= ms * MS && sample <= (ms + 70) * MS }
+
+priv fn is_near(sample: Option<u64>, ms: u64) -> bool { if sample is .Some(s) { near(s, ms) } else { false } }
+
+priv fn is_from_to(found: Option<Span>, from_ms: u64, to_ms: u64) -> bool {
+    if found is .Some(f) { near(f.start, from_ms) && near(f.end, to_ms) } else { false }
+}
+
+priv fn heard(sound: [f32]) -> VoiceTracker {
+    let voice = VoiceTracker.new()
+    let _ = voice.push(sound)
+    voice
+}
+
+test "a steady room is not speech however loud" {
+    for level in [-90.0f32, -75.0, -65.0, -55.0, -45.0, -20.0] { assert speech_range(room(6_000, db(level))) is .None }
+    assert speech_range(silence(2_000)) is .None && speech_range([]) is .None
+}
+
+test "a soft voice is speech from its first word to its last" {
+    for level in [-20.0f32, -35.0, -45.0, -55.0] {
+        let sound = in_room(joined([silence(600), talk(1_980, db(level)), silence(700)]), -68.0)
+        assert is_from_to(speech_range(sound), 600, 2_520)
+    }
+}
+
+/// Loud speech that ends at 1,780 ms, then `after`, in a quiet room.
+priv fn after_loud_speech(after: Vec<f32>) -> VoiceTracker {
+    heard(in_room(joined([silence(300), talk(1_480, db(-26.0)), after.clone()]), -75.0))
+}
+
+test "a breath after the last word is kept but nobody waits for it" {
+    let voice = after_loud_speech(room(350, db(-62.0)))
+    assert is_near(voice.end(), 2_130) && is_near(voice.since_talk(), 350) && is_near(voice.words_end(), 1_830)
+}
+
+test "a whisper and a soft word after loud speech count to their end" {
+    assert is_near(after_loud_speech(room(700, db(-62.0))).words_end(), 2_480)
+    let word = after_loud_speech(joined([silence(60), talk(160, db(-57.0)), silence(60), talk(160, db(-57.0)), silence(200)]))
+    assert is_near(word.words_end(), 2_220) && is_near(word.since_talk(), 200)
+}
+
+test "somebody who talks from the first moment on is heard from there" {
+    for level in [-25.0f32, -50.0] {
+        assert speech_range(in_room(joined([talk(1_100, db(level)), silence(400)]), -70.0)) is .Some(found) && found.start == 0
+    }
+}
+
+test "a microphone that starts with nothing at all does not make the room speech" {
+    let found = speech_range(joined([silence(300), room(4_000, db(-60.0))]))
+    assert found is .None || (found is .Some(f) && f.end <= 1_400 * MS)
+}
+
+test "a click is not speech and a loud voice is without a quiet moment" {
+    let sound = room(1_000, db(-68.0))
+    for i in 0..2 * MS { sound[500 * MS + i] = sound[500 * MS + i] + (if i % 8 < 4 { 0.5 } else { -0.5 }) }
+    assert speech_range(sound) is .None
+    let steady: Vec<f32> = []
+    for i in 0..1_000 * MS { steady.push(0.1 * tone(220.0, i)) }
+    assert speech_range(steady) == .Some(Span { start: 0, end: 1_000 * MS })
+}
+
+test "what is found does not depend on how the sound arrives" {
+    let sound = in_room(joined([silence(300), talk(1_100, db(-50.0)), silence(900)]), -68.0)
+    let .Some(whole) = speech_range(sound) else { fail std.NotFound {} }
+    let at_once = heard(sound)
+    for size in [1u64, 159, 240, 4_096] {
+        let voice = VoiceTracker.new()
+        let start: Option<u64> = .None
+        let at: u64 = 0
+        while at < sound.len() {
+            let to = std.num.min(at + size, sound.len())
+            if voice.push(sound[at..to]) is .Some(found) && start is .None { start = .Some(found.start) }
+            at = to
+        }
+        assert start == .Some(whole.start) && voice.end() == .Some(whole.end)
+        assert voice.quiet() == .Some(voice.heard() - whole.end)
+        assert voice.words_end() == at_once.words_end() && voice.since_talk() == at_once.since_talk()
+    }
+}
+
+/// The end of "veils" in a quiet room: a vowel that fades away over 600 ms, 260 ms in which hardly anything
+/// sounds, then `after`, which begins at 2,040 ms, and 300 ms more.
+priv fn after_a_fading_vowel(after: Vec<f32>) -> VoiceTracker {
+    let vowel: Vec<f32> = []
+    for i in 0..600 * MS { vowel.push(db(-26.0 - 32.0 * i.to_f32() / 9_600.0) * (tone(190.0, i) + 0.6 * tone(570.0, i))) }
+    let said = joined([silence(300), talk(880, db(-26.0)), vowel, silence(260), after.clone(), silence(300)])
+    let sound = low_room(said.len() / MS, db(-68.0), 300.0)
+    add(mut sound, said, 0)
+    heard(sound)
+}
+
+test "a soft s after a vowel that fades away is a part of the word and a breath is not" {
+    // Two differences leave the top of the sound.
+    let hiss = room(50, 1.0)
+    for _ in 0..2 {
+        let before: f32 = 0.0
+        for i in 0..hiss.len() {
+            let now = hiss[i]
+            hiss[i] = now - before
+            before = now
+        }
+    }
+    let voice = after_a_fading_vowel(leveled(hiss, db(-46.0)))
+    assert is_near(voice.words_end(), 2_090) && (voice.words_end() ?? 0) >= 2_090 * MS
+    assert (voice.since_talk() ?? 99_999) <= 310 * MS
+
+    let breath = after_a_fading_vowel(low_room(300, db(-56.0), 1_500.0))
+    assert (breath.end() ?? 0) >= 2_340 * MS && (breath.words_end() ?? 99_999) <= 2_040 * MS
+}
+
+/// How much of `sound`, in percent, somebody seemed to talk while it came.
+priv fn talking(sound: [f32]) -> u64 {
+    let voice = VoiceTracker.new()
+    let samples: u64 = 0
+    let at: u64 = 0
+    while at < sound.len() {
+        let to = std.num.min(at + 240, sound.len())
+        let _ = voice.push(sound[at..to])
+        if voice.since_talk() is .Some(quiet) && quiet < 100 * MS { samples += 240 }
+        at = to
+    }
+    samples * 100 / sound.len()
+}
+
+/// Nine seconds in which nobody speaks, at `rms`.
+priv fn noise(name: str, rms: f32) -> Vec<f32> {
+    let long: u64 = 9_000
+    match name {
+        "air" => low_room(long, rms, 200.0)
+        "hiss" => room(long, rms)
+        "breath" => swelling(low_room(long, rms, 1_200.0), 1_600)
+        "cars" => swelling(low_room(long, rms, 500.0), 7_000)
+        "fan" => {
+            let out = low_room(long, rms, 300.0)
+            for i in 0..out.len() { out[i] = out[i] + 0.4 * rms * tone(118.0, i) }
+            out
+        }
+        "hum" => {
+            let out = silence(long)
+            for i in 0..out.len() { out[i] = rms * (tone(50.0, i) + 0.6 * tone(150.0, i)) }
+            out
+        }
+        _ => {
+            // Keys of a keyboard.
+            let out = silence(long)
+            let press = low_room(45, 3.0 * rms, 1_500.0)
+            for i in 0..press.len() { press[i] = press[i] * fades(i, 8.0) }
+            for key in 0..52 { add(mut out, press, (100 + key * 163 + (key * key * 37) % 90) * MS) }
+            out
+        }
+    }
+}
+
+priv fn swelling(sound: [f32], every_ms: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..sound.len() {
+        let turn = std.f32.sin(std.f32.PI * i.to_f32() / (every_ms * MS).to_f32())
+        out.push(sound[i] * turn * turn)
+    }
+    out
+}
+
+test "a room in which nobody speaks holds no speech" {
+    for level in [-68.0f32, -52.0, -36.0] {
+        for name in ["air", "hiss", "fan", "hum", "breath", "cars", "keys"] {
+            let sound = low_room(9_000, db(-80.0), 400.0)
+            add(mut sound, noise(name, db(level)), 0)
+            std.test.assert_eq("$name at $level dBFS", speech_range(sound), .None)
+            std.test.assert_eq("$name at $level dBFS, talking", talking(sound), 0)
+        }
+    }
+}
+
+test "the room after the last word is not speech" {
+    let sound = low_room(14_700, db(-52.0), 300.0)
+    add(mut sound, joined([silence(500), talk(2_200, db(-30.0)), silence(12_000)]), 0)
+    assert speech_range(sound) is .Some(found) && found.end <= 3_500 * MS
+    assert talking(sound) <= 100 * 2_600 / 14_700
+    assert is_near(heard(sound).words_end(), 2_700)
+}
+
+test "a whisper that comes in syllables is speech from its first word on" {
+    let whisper = room(2_200, db(-42.0))
+    for i in 0..whisper.len() { if i % (220 * MS) >= 150 * MS { whisper[i] = 0.0 } }
+    assert is_from_to(speech_range(in_room(joined([silence(800), whisper, silence(900)]), -68.0)), 800, 2_940)
+}
+
+/// One syllable with a vowel of 85 ms between two breathy consonants: "six".
+priv fn short_word(hz: f32, rms: f32) -> Vec<f32> {
+    let vowel: Vec<f32> = []
+    for i in 0..85 * MS { vowel.push(rms * std.f32.sqrt(2.0) * (0.6 * tone(hz, i) + 0.6 * tone(hz * 2.0, i) + 0.5 * tone(hz * 5.0, i))) }
+    joined([room(90, rms * 0.5), vowel, silence(30), room(80, rms * 0.5)])
+}
+
+test "a word with a short vowel is speech also after a long pause" {
+    for hz in [85.0f32, 120.0, 210.0] {
+        for level in [-20.0f32, -32.0] {
+            let word = short_word(hz, db(level))
+            let found = speech_range(in_room(joined([silence(500), word.clone(), silence(400)]), -68.0))
+            assert found is .Some(f) && near(f.start, 500)
+            let later = heard(in_room(joined([talk(880, db(-26.0)), silence(4_000), word, silence(400)]), -68.0))
+            assert (later.end() ?? 0) > 4_900 * MS
+        }
+    }
+}
+
+test "a word that is all breath is a loud sound and a click is none" {
+    let voice = heard(in_room(joined([silence(500), room(180, db(-30.0)), silence(400)]), -68.0))
+    assert voice.end() is .None && is_from_to(voice.loud_sound(), 500, 680)
+    assert heard(in_room(joined([silence(500), room(30, db(-20.0)), silence(400)]), -68.0)).loud_sound() is .None
+    assert heard([]).loud_sound() is .None
+}
+
+test "a guess for a noise is told from a word" {
+    for guess in ["Yeah.", "Thank you.", "", "Okay", "Mm-hmm.", "Yeah, yeah."] { assert is_guess_for_a_noise(guess) }
+    for word in ["Thanks.", "Stop.", "Six.", "No.", "Thank him.", "Ja."] { assert !is_guess_for_a_noise(word) }
+}
+
+test "a soft voice and a loud whisper hold a voice and the noises of a desk do not" {
+    for level in [-26.0f32, -45.0, -58.0] { assert holds_voice(in_room(joined([silence(400), talk(660, db(level)), silence(400)]), -68.0)) }
+    let whisper = room(1_500, db(-68.0))
+    add(mut whisper, room(400, db(-36.0)), 500 * MS)
+    assert holds_voice(whisper)
+    let typing = room(2_000, db(-68.0))
+    for key in 0..12 { add(mut typing, room(20, db(-30.0)), (100 + key * 150) * MS) }
+    let breath = in_room(room(2_000, db(-46.0)), -68.0)
+    for quiet in [typing, breath, room(2_000, db(-60.0)), room(2_000, db(-36.0)), silence(500), []] { assert !holds_voice(quiet) }
+}

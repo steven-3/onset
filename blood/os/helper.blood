@@ -1,0 +1,175 @@
+/// A model helper: a process of its own that is spoken to in frames over its stdin and stdout, a
+/// length in four bytes, little end first, and that many bytes after it. One that crashes or hangs
+/// takes nothing with it. It ends by itself when its stdin does, so also when Onset is killed.
+namespace onset.os.helper
+
+pub const MAX_FRAME: u64 = 64 * 1024 * 1024
+
+@derive(Eq, Show)
+pub enum Failure {
+    CannotStart { kind: str }
+    /// It ended, on its own or by a crash.
+    Died
+    TimedOut
+    TooLong { bytes: u64 }
+}
+
+pub linear struct Helper {
+    priv child: std.sys.IoChild
+    // What came after the last whole frame.
+    priv left: std.bytes.Bytes
+}
+
+/// What it writes to stderr goes to the log of Onset.
+pub fn start(program: str, args: Vec<str>) -> Helper needs { std.sys.Process } fails { Failure } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Inherit
+    let child = try { std.sys.spawn_io(command, options)? } catch { std.sys.IoError { kind, .. } => fail Failure.CannotStart { kind: "$kind" } }
+    Helper { child, left: std.bytes.Bytes.new() }
+}
+
+/// Zero once it has ended.
+pub fn Helper.pid(h: Helper) -> u32 { h.child.pid() }
+
+/// `deadline` is a time of `std.perf.now_ns`. After any failure the helper is of no more use,
+/// because half a frame may be under way: `kill` it.
+pub fn Helper.send(mut h: Helper, payload: [u8], deadline: u64) fails { Failure } {
+    if payload.len() > MAX_FRAME { fail .TooLong { bytes: payload.len() } }
+    let length = std.bytes.Bytes.new()
+    length.push_u32_le(payload.len().to_u32())
+    h.write(length, deadline)?
+    h.write(payload, deadline)?
+}
+
+fn Helper.write(mut h: Helper, bytes: [u8], deadline: u64) fails { Failure } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        try {
+            sent += h.child.write_some(bytes[sent..])?
+        } catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => {
+                if std.perf.now_ns() >= deadline { fail Failure.TimedOut }
+                // Full: it is busy with what it has. This also takes in what it says meanwhile.
+                let ended = try { h.child.wait_within(2_000_000)? } catch { std.sys.IoError { .. } => fail Failure.Died }
+                if ended is .Some(_) { fail Failure.Died }
+            }
+            std.sys.IoError { .. } => fail Failure.Died
+        }
+    }
+}
+
+/// The next frame it sends.
+pub fn Helper.receive(mut h: Helper, deadline: u64) -> Vec<u8> fails { Failure } {
+    loop {
+        if whole(h.left)? is .Some(length) {
+            return cut(mut h.left, length)
+        }
+        let now = std.perf.now_ns()
+        if now >= deadline { fail .TimedOut }
+        let read = try { h.child.read_stdout_within(mut h.left, deadline - now)? } catch {
+            std.sys.IoError { kind, .. } if kind is .TimedOut => fail Failure.TimedOut
+            std.sys.IoError { .. } => fail Failure.Died
+        }
+        if read == 0 { fail .Died }
+    }
+}
+
+fn cut(mut left: std.bytes.Bytes, length: u64) -> Vec<u8> {
+    let bytes = std.mem.replace(mut left, std.bytes.Bytes.new()).into_vec()
+    left.push_bytes(bytes.view_of()[4 + length..])
+    bytes.slice(4, 4 + length)
+}
+
+/// The length of the first frame in `bytes`, once all of it is there.
+fn whole(bytes: [u8]) -> Option<u64> fails { Failure } {
+    if bytes.len() < 4 { return .None }
+    let length = std.bytes.load_u32_le(bytes, 0).to_u64()
+    if length > MAX_FRAME { fail .TooLong { bytes: length } }
+    if bytes.len() < 4 + length { .None } else { .Some(length) }
+}
+
+/// Closes its stdin, which asks it to end, and kills it if it has not after `grace` nanoseconds.
+/// Returns whether it ended by itself with code 0.
+pub fn stop(move h: Helper, grace: u64) -> bool needs { std.sys.Process } {
+    let Helper { child, left } = move h
+    let _ = left
+    child.close_stdin()
+    let ended = (try child.wait_within(grace)).ok() ?? .None
+    std.sys.IoChild.abort(move child)
+    ended is .Some(exit) && exit == std.sys.Exit.Code { code: 0 }
+}
+
+pub fn kill(move h: Helper) needs { std.sys.Process } {
+    let _ = stop(move h, 0)
+}
+
+/// The helper's side: the next frame of Onset, or none once Onset has closed the pipe or is gone.
+pub fn next(mut left: std.bytes.Bytes) -> Option<Vec<u8>> needs { std.sys.Stdio } fails { Failure } {
+    loop {
+        if whole(left)? is .Some(length) { return .Some(cut(mut left, length)) }
+        let read: Option<u64> = try std.sys.Stdio.read_in(mut left)
+        if (read ?? 0) == 0 { return .None }
+    }
+}
+
+/// The helper's side: answers with a frame. Nothing else may go to stdout.
+pub fn answer(payload: [u8]) needs { std.sys.Stdio } fails { Failure } {
+    if payload.len() > MAX_FRAME { fail .TooLong { bytes: payload.len() } }
+    let frame = std.bytes.Bytes.new()
+    frame.push_u32_le(payload.len().to_u32())
+    frame.push_bytes(payload)
+    try { std.sys.Stdio.write_out(frame)? } catch { std.sys.IoError { .. } => fail Failure.Died }
+}
+
+test "frames go there and back, also long ones and several at once" {
+    provide { std.sys.SystemProcess } {
+        // It sends back what it gets, and ends with its stdin.
+        let cat = start("/bin/cat", [])?
+        errdefer kill(move cat)
+        let deadline = std.perf.now_ns() + 5_000_000_000
+        let long: Vec<u8> = [(i % 251).to_u8() for i in 0u64..300_000]
+        cat.send(b"one", deadline)?
+        cat.send(b"", deadline)?
+        cat.send(long, deadline)?
+        assert cat.receive(deadline)?.view_of() == b"one"
+        assert cat.receive(deadline)?.len() == 0
+        assert cat.receive(deadline)? == long
+        // One that was started later does not hold its pipe open.
+        let other = start("/bin/cat", [])?
+        assert stop(move cat, 2_000_000_000)
+        assert stop(move other, 2_000_000_000)
+    }
+}
+
+test "one that says nothing is killed at the deadline" {
+    provide { std.sys.SystemProcess } {
+        let silent = start("/bin/sleep", ["60"])?
+        let began = std.perf.now_ns()
+        assert (try silent.receive(began + 100_000_000)) == .Err(.TimedOut)
+        // It never reads either, so a pipe that is full does not hold the caller.
+        let much: Vec<u8> = Vec.filled(1_000_000, 0)
+        assert (try silent.send(much, began + 200_000_000)) == .Err(.TimedOut)
+        kill(move silent)
+        assert std.perf.now_ns() - began < 2_000_000_000
+    }
+}
+
+test "one that dies is noticed at once" {
+    provide { std.sys.SystemProcess } {
+        let gone = start("/usr/bin/false", [])?
+        let began = std.perf.now_ns()
+        assert (try gone.receive(began + 5_000_000_000)) == .Err(.Died)
+        assert std.perf.now_ns() - began < 2_000_000_000
+        assert !stop(move gone, 0)
+        assert !starts("/no/such/helper")
+    }
+}
+
+priv fn starts(program: str) -> bool needs { std.sys.Process } {
+    try {
+        kill(move start(program, [])?)
+        true
+    } catch { Failure.CannotStart { .. } | Failure.Died | Failure.TimedOut | Failure.TooLong { .. } => false }
+}

@@ -1,0 +1,285 @@
+namespace onset.text.learn.sound
+
+// Whether two spellings are one spoken name: "Katelyn" and "Kaitlyn", "Marc" and "Mark". A name
+// put in on purpose for another one ("Dana" to "Priya", "Tim" to "Tom", "Mike" to "Michael")
+// sounds different, and must not be taken for a spelling. The port of
+// `crates/inflect-text/src/learn/sound.rs`.
+
+/// How `name`, in lower case, would be spelled if it were spelled as it is said, for names whose
+/// spelling says little about that.
+pub fn said_as(name: str) -> Option<str> {
+    match name {
+        "aoife" => .Some("eefa")
+        "chloe" => .Some("kloey")
+        "cian" => .Some("keean")
+        "ciara" => .Some("keera")
+        "eoin" => .Some("owen")
+        "geoff" => .Some("jeff")
+        "joaquin" => .Some("wakeen")
+        "jorge" => .Some("horhay")
+        "jose" => .Some("hosay")
+        "juan" => .Some("wan")
+        "khloe" => .Some("kloey")
+        "lewis" => .Some("louis")
+        "mohamad" => .Some("muhammad")
+        "mohamed" => .Some("muhammad")
+        "mohammad" => .Some("muhammad")
+        "mohammed" => .Some("muhammad")
+        "nguyen" => .Some("win")
+        "niamh" => .Some("neev")
+        "reese" => .Some("reece")
+        "rhys" => .Some("reece")
+        "saoirse" => .Some("seersha")
+        "sean" => .Some("shawn")
+        "siobhan" => .Some("shivawn")
+        "wynn" => .Some("win")
+        "xavier" => .Some("zavier")
+        "yvonne" => .Some("evonne")
+        "zoe" => .Some("zoey")
+        _ => .None
+    }
+}
+
+/// Whether `a` and `b`, one name each in any case, sound alike.
+pub fn names_sound_alike(a: str, b: str) -> bool {
+    let one = plain_letters(a)
+    let other = plain_letters(b)
+    if one.len() == 0 || other.len() == 0 || other_form(one, other) || other_form(other, one) || turned(one, other) { return false }
+    let ways: Vec<Sound> = ways_to_say(other).map({ way => Sound.of(way) })
+    for way in ways_to_say(one) {
+        let sound = Sound.of(way)
+        for heard in ways { if sound.matches(heard) { return true } }
+    }
+    false
+}
+
+priv struct Accents {
+    letters: str
+    plain: str
+}
+
+const ACCENTS: [Accents; 20] = [
+    Accents { letters: "àáâãäåāăą", plain: "a" }
+    Accents { letters: "æ", plain: "ae" }
+    Accents { letters: "çćč", plain: "c" }
+    Accents { letters: "ďđð", plain: "d" }
+    Accents { letters: "èéêëēėęě", plain: "e" }
+    Accents { letters: "ğģ", plain: "g" }
+    Accents { letters: "ìíîïīįı", plain: "i" }
+    Accents { letters: "ķ", plain: "k" }
+    Accents { letters: "łļľ", plain: "l" }
+    Accents { letters: "ñńņň", plain: "n" }
+    Accents { letters: "òóôõöøōő", plain: "o" }
+    Accents { letters: "œ", plain: "oe" }
+    Accents { letters: "ř", plain: "r" }
+    Accents { letters: "śşšș", plain: "s" }
+    Accents { letters: "ß", plain: "ss" }
+    Accents { letters: "ţťț", plain: "t" }
+    Accents { letters: "þ", plain: "th" }
+    Accents { letters: "ùúûüūůűų", plain: "u" }
+    Accents { letters: "ýÿ", plain: "y" }
+    Accents { letters: "źżž", plain: "z" }
+]
+
+/// The letters of `word` in lower case without accents. Letters of other scripts are left out.
+pub fn plain_letters(word: str) -> str {
+    let out = ""
+    if word.is_ascii() {
+        for b in std.bytes.of_str(word) { if std.text.is_ascii_alpha(b) { out.push_byte(std.text.ascii_lower(b)) } }
+        return out
+    }
+    let small = onset.core.chars.lowercase(word)
+    for c in small.chars() {
+        if c < 128 {
+            if c >= 'a' && c <= 'z' { out.push_char(c) }
+            continue
+        }
+        for known in ACCENTS {
+            if onset.core.strings.in_set(known.letters, c) {
+                out.push(known.plain)
+                break
+            }
+        }
+    }
+    out
+}
+
+/// `b` is the other form of the name `a`, for another person: "Daniel" and "Danielle".
+priv fn other_form(a: str, b: str) -> bool {
+    for end in ["elle", "enne", "ette"] { if b.ends_with(end) && !a.ends_with(end) { return true } }
+    // "Louis" and "Louise"
+    (a.ends_with("ian") && b.ends_with("ine")) || (a.ends_with("is") && b.len() == a.len() + 1 && b.starts_with(a) && b.ends_with("e"))
+}
+
+/// A vowel and the consonant beside it changed places: "Kristen" and "Kirsten".
+priv fn turned(one: str, other: str) -> bool {
+    let a: [u8] = one
+    let b: [u8] = other
+    if a.len() != b.len() { return false }
+    let from: u64 = 0
+    while from < a.len() && a[from] == b[from] { from += 1 }
+    if from + 1 >= a.len() || a[from] != b[from + 1] || a[from + 1] != b[from] || vowel(a[from]) == vowel(a[from + 1]) { return false }
+    for i in from + 2..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// `name` as spelled, and as it may be said: "ch" like k, a soft g like j.
+priv fn ways_to_say(name: str) -> Vec<str> {
+    let ways = [name.clone()]
+    if said_as(name) is .Some(said) { ways.push(said.clone()) }
+    if name.contains("sch") { ways.push(name.replace("sch", "sh")) } else if name.contains("ch") { ways.push(name.replace("ch", "k")) }
+    if name.starts_with("rh") {
+        let rest: view str = name[2..]
+        ways.push("r$rest")
+    }
+    if name.contains("ge") || name.contains("gi") || name.contains("gy") {
+        ways.push(name.replace("ge", "je").replace("gi", "ji").replace("gy", "jy"))
+    }
+    ways
+}
+
+@derive(Copy, Eq)
+priv enum Vowel {
+    /// "a", "ai", "ay"
+    A
+    /// "e", "i", "ee", "y"
+    E
+    /// "o", "u", "au", "ou"
+    O
+    /// "oi", "oy"
+    Oi
+}
+
+priv struct Sound {
+    /// The consonants, voiced and unvoiced apart, and folded together.
+    exact: str
+    folded: str
+    starts_with_h: bool
+    first_vowel: Option<Vowel>
+    /// The first vowel when it is written as one letter, with y as i: "Kelly" is not "Kylie", and
+    /// "Robbie" is not "Ruby". Otherwise 0.
+    first_letter: u8
+    /// How many vowels between the first and the last are an i: "Elsa" is not "Elisa".
+    inner_i: u64
+    /// The last vowel of a name that ends in a consonant: "Jake" is long, "Jack" is not, and
+    /// neither is "Dennis" when "Denise" is. `None` when the spelling does not tell.
+    long: Option<bool>
+    ending: Option<Vowel>
+}
+
+priv fn vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' }
+
+/// Where the vowels at the end of the first `to` letters start.
+priv fn last_vowels(said: [u8], to: u64) -> u64 {
+    let at = to
+    while at > 0 && vowel(said[at - 1]) { at -= 1 }
+    at
+}
+
+priv fn Sound.of(name: str) -> Sound {
+    // An h at the end is silent, "eigh" and "igh" are a vowel, and so is a lone e.
+    let said = if name.ends_with("igh") { name[..name.len() - 2].clone() } else { name.clone() }
+    if said.len() > 2 && said.ends_with("h") && vowel(said.byte(said.len() - 2)) { said = said[..said.len() - 1].clone() }
+    let magic_e = ends_in_magic_e(said)
+    if said.len() > 2 && said.ends_with("e") && !vowel(said.byte(said.len() - 2)) { said = said[..said.len() - 1].clone() }
+    let bytes: [u8] = said
+    let glides = said.ends_with("ow") || said.ends_with("ew") || said.ends_with("aw")
+    let core_len = last_vowels(bytes, if glides { bytes.len() - 1 } else { bytes.len() })
+    let core = said[..core_len].clone()
+    // The e that is gone keeps the c of "Grace" and the g of "Sage" soft.
+    if core_len > 0 && core_len < name.len() && (name.byte(core_len) == 'e' || name.byte(core_len) == 'i' || name.byte(core_len) == 'y') {
+        let last = bytes[core_len - 1]
+        if last == 'c' || last == 'g' { core = said[..core_len - 1].concat(if last == 'c' { "s" } else { "j" }) }
+    }
+    let groups = vowel_groups(bytes)
+    let ending: Option<Vowel> = .None
+    if core_len < bytes.len() {
+        let last = bytes[bytes.len() - 1]
+        ending = .Some(if last == 'a' {
+            .A
+        } else if last == 'o' || last == 'u' || last == 'w' || said.ends_with("oe") || said.ends_with("ue") {
+            .O
+        } else {
+            .E
+        })
+    }
+    let long: Option<bool> = .None
+    if groups.len() > 0 && ending is .None {
+        let last: view str = groups[groups.len() - 1]
+        if groups.len() == 1 {
+            long = .Some(magic_e || last.len() > 1 || last == "u")
+        } else if !name.ends_with("line") && !name.ends_with("rine") {
+            // "Madeline" and "Catherine" are said both ways.
+            long = match last {
+                "ee" | "ea" | "ai" | "ay" | "ei" | "ey" | "ie" | "oo" => .Some(true)
+                _ => if last.len() == 1 { .Some(magic_e) } else { .None }
+            }
+        }
+    }
+    let inner_i: u64 = 0
+    for i in 1..std.num.max(groups.len(), 2) - 1 {
+        let first = groups[i].byte(0)
+        if first == 'i' || first == 'y' { inner_i += 1 }
+    }
+    let first_vowel: Option<Vowel> = .None
+    let first_letter: u8 = 0
+    if groups.len() > 0 {
+        first_vowel = .Some(class(groups[0]))
+        if groups[0].len() == 1 { first_letter = if groups[0] == "y" { 'i' } else { groups[0].byte(0) } }
+    }
+    Sound {
+        exact: onset.text.phonetic.code(core, false)
+        folded: onset.text.phonetic.code(core, true)
+        starts_with_h: said.starts_with("h")
+        first_vowel, first_letter, inner_i, long, ending
+    }
+}
+
+priv fn Sound.matches(a: Sound, b: Sound) -> bool {
+    // "Steven" and "Stephen" are one name, "Dina" and "Tina" are two.
+    let consonants = a.exact == b.exact || (a.folded == b.folded && (a.exact.len() == 0) == (b.exact.len() == 0)
+        && (a.exact.len() == 0 || a.exact.byte(0) == b.exact.byte(0)))
+    consonants
+        && !(a.exact.len() == 0 && a.first_vowel is .None)
+        && a.starts_with_h == b.starts_with_h
+        && a.first_vowel == b.first_vowel
+        && a.ending == b.ending
+        && a.inner_i == b.inner_i
+        && (a.first_letter == 0 || b.first_letter == 0 || a.first_letter == b.first_letter)
+        && (a.long is .None || b.long is .None || a.long == b.long)
+}
+
+/// One vowel, one consonant and an e, as in "Jake".
+priv fn ends_in_magic_e(name: [u8]) -> bool {
+    let n = name.len()
+    n >= 3 && name[n - 1] == 'e' && !vowel(name[n - 2]) && vowel(name[n - 3]) && (n == 3 || !vowel(name[n - 4]))
+}
+
+priv fn vowel_groups(name: [u8]) -> Vec<str> {
+    let groups: Vec<str> = Vec.new()
+    let group = ""
+    for i in 0..name.len() {
+        let b = name[i]
+        // The y of "Yara" and the w of "Wendy" are consonants, those of "Shawn" and "Kay" are not.
+        let consonant_y = b == 'y' && i == 0 && name.len() > 1 && vowel(name[1])
+        if b < 128 && ((vowel(b) && !consonant_y) || (b == 'w' && group.len() > 0)) {
+            group.push_byte(b)
+        } else if group.len() > 0 {
+            groups.push(std.mem.take(mut group))
+        }
+    }
+    if group.len() > 0 { groups.push(group) }
+    groups
+}
+
+priv fn class(group: str) -> Vowel {
+    let first = group.byte(0)
+    let second: u8 = if group.len() > 1 { group.byte(1) } else { 0 }
+    if first == 'a' { return if second == 'u' || second == 'w' { .O } else { .A } }
+    if first == 'e' {
+        if group.starts_with("eau") || second == 'u' || second == 'w' { return .O }
+        return if second == 'i' || second == 'y' { .A } else { .E }
+    }
+    if first == 'o' && (second == 'i' || second == 'y') { return .Oi }
+    if first == 'o' || first == 'u' { .O } else { .E }
+}

@@ -1,0 +1,372 @@
+namespace onset.core.language
+
+// The languages people dictate in: their names, which one a dictation is in, and whether a text can
+// be in it.
+//
+// A speech model that is not told the language guesses it from the sound, and a short or fast phrase
+// is too little to guess from: "Merge it." came out in Chinese. So the recognizer is always told,
+// unless the user chose `ANY_LANGUAGE`.
+
+/// The value of `Settings.spoken_language` for people who mix languages.
+pub const ANY_LANGUAGE: str = "any"
+
+const ENGLISH: str = "en"
+
+/// Every language a speech model of ours may list, by its code, sorted by name.
+const LANGUAGES: [(str, str); 100] = [
+    ("af", "Afrikaans"),
+    ("sq", "Albanian"),
+    ("am", "Amharic"),
+    ("ar", "Arabic"),
+    ("hy", "Armenian"),
+    ("as", "Assamese"),
+    ("az", "Azerbaijani"),
+    ("ba", "Bashkir"),
+    ("eu", "Basque"),
+    ("be", "Belarusian"),
+    ("bn", "Bengali"),
+    ("bs", "Bosnian"),
+    ("br", "Breton"),
+    ("bg", "Bulgarian"),
+    ("my", "Burmese"),
+    ("yue", "Cantonese"),
+    ("ca", "Catalan"),
+    ("zh", "Chinese"),
+    ("hr", "Croatian"),
+    ("cs", "Czech"),
+    ("da", "Danish"),
+    ("nl", "Dutch"),
+    ("en", "English"),
+    ("et", "Estonian"),
+    ("fo", "Faroese"),
+    ("fi", "Finnish"),
+    ("fr", "French"),
+    ("gl", "Galician"),
+    ("ka", "Georgian"),
+    ("de", "German"),
+    ("el", "Greek"),
+    ("gu", "Gujarati"),
+    ("ht", "Haitian Creole"),
+    ("ha", "Hausa"),
+    ("haw", "Hawaiian"),
+    ("he", "Hebrew"),
+    ("hi", "Hindi"),
+    ("hu", "Hungarian"),
+    ("is", "Icelandic"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("jw", "Javanese"),
+    ("kn", "Kannada"),
+    ("kk", "Kazakh"),
+    ("km", "Khmer"),
+    ("ko", "Korean"),
+    ("lo", "Lao"),
+    ("la", "Latin"),
+    ("lv", "Latvian"),
+    ("ln", "Lingala"),
+    ("lt", "Lithuanian"),
+    ("lb", "Luxembourgish"),
+    ("mk", "Macedonian"),
+    ("mg", "Malagasy"),
+    ("ms", "Malay"),
+    ("ml", "Malayalam"),
+    ("mt", "Maltese"),
+    ("mi", "Maori"),
+    ("mr", "Marathi"),
+    ("mn", "Mongolian"),
+    ("ne", "Nepali"),
+    ("no", "Norwegian"),
+    ("nn", "Norwegian Nynorsk"),
+    ("oc", "Occitan"),
+    ("ps", "Pashto"),
+    ("fa", "Persian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("pa", "Punjabi"),
+    ("ro", "Romanian"),
+    ("ru", "Russian"),
+    ("sa", "Sanskrit"),
+    ("sr", "Serbian"),
+    ("sn", "Shona"),
+    ("sd", "Sindhi"),
+    ("si", "Sinhala"),
+    ("sk", "Slovak"),
+    ("sl", "Slovenian"),
+    ("so", "Somali"),
+    ("es", "Spanish"),
+    ("su", "Sundanese"),
+    ("sw", "Swahili"),
+    ("sv", "Swedish"),
+    ("tl", "Tagalog"),
+    ("tg", "Tajik"),
+    ("ta", "Tamil"),
+    ("tt", "Tatar"),
+    ("te", "Telugu"),
+    ("th", "Thai"),
+    ("bo", "Tibetan"),
+    ("tr", "Turkish"),
+    ("tk", "Turkmen"),
+    ("uk", "Ukrainian"),
+    ("ur", "Urdu"),
+    ("uz", "Uzbek"),
+    ("vi", "Vietnamese"),
+    ("cy", "Welsh"),
+    ("yi", "Yiddish"),
+    ("yo", "Yoruba"),
+]
+
+/// Codes a system uses for a language that a speech model knows by another one.
+const OTHER_CODES: [(str, str); 5] = [
+    ("nb", "no"),
+    ("iw", "he"),
+    ("in", "id"),
+    ("fil", "tl"),
+    ("jv", "jw"),
+]
+
+/// The code of the language a tag such as `en-US`, `zh_Hans_CN` or `de_DE.UTF-8` names.
+priv fn code_of(tag: str) -> str {
+    let trimmed = onset.core.chars.trimmed(tag)
+    let bytes: [u8] = trimmed
+    let end: u64 = 0
+    while end < bytes.len() && bytes[end] != '-' && bytes[end] != '_' && bytes[end] != '.' && bytes[end] != '@' { end += 1 }
+    let code = onset.core.chars.ascii_lowercase(trimmed[..end])
+    for pair in OTHER_CODES { if pair.0 == code { return pair.1.clone() } }
+    code
+}
+
+/// The name of the language of `tag`, or the tag itself when we have no name for it.
+pub fn language_name(tag: str) -> str {
+    let code = code_of(tag)
+    for pair in LANGUAGES { if pair.0 == code { return pair.1.clone() } }
+    tag.clone()
+}
+
+/// Whether `Settings.spoken_language` may hold `value`.
+pub fn is_language_choice(value: str) -> bool {
+    if value == ANY_LANGUAGE { return true }
+    for pair in LANGUAGES { if pair.0 == value { return true } }
+    false
+}
+
+/// The language a dictation is in: the user's choice, or this computer's first language when the
+/// user chose none. `None` when any language may be spoken.
+pub fn wanted_language(choice: Option<str>, computer: Option<str>) -> Option<str> {
+    if choice is .Some(chosen) { return if chosen == ANY_LANGUAGE { .None } else { .Some(chosen.clone()) } }
+    if computer is .Some(tag) {
+        let code = code_of(tag)
+        if is_language_choice(code) { return .Some(code) }
+    }
+    .Some(ENGLISH.clone())
+}
+
+priv fn listed(code: str, model_languages: [str]) -> Option<str> {
+    for tag in model_languages { if tag == code { return .Some(tag.clone()) } }
+    for tag in model_languages { if code_of(tag) == code { return .Some(tag.clone()) } }
+    .None
+}
+
+/// `wanted` as a model that lists `model_languages` names it. English when the model does not know
+/// the language, and `None` when it does not know English either or lists nothing.
+pub fn model_language(wanted: str, model_languages: [str]) -> Option<str> {
+    let found = listed(code_of(wanted), model_languages)
+    if found is .None { listed(ENGLISH, model_languages) } else { found }
+}
+
+@derive(std.Json, Eq)
+pub struct LanguageChoice {
+    /// The value of `Settings.spoken_language`.
+    pub code: str
+    pub name: str
+}
+
+/// What a menu of languages shows for one speech model.
+@derive(std.Json, Eq)
+pub struct LanguageMenu {
+    pub choices: Vec<LanguageChoice>
+    /// The choice in use, whether or not the user made it. It is what the model is told, so it is
+    /// English for a language the model does not know.
+    pub current: str
+    /// In place of the help line, when there is nothing to choose.
+    pub note: Option<str>
+}
+
+/// The menu for a model that lists `model_languages`. A list that is empty, as without a model,
+/// offers every language.
+pub fn language_menu(choice: Option<str>, computer: Option<str>, model_languages: [str]) -> LanguageMenu {
+    let codes: Vec<str> = []
+    for tag in model_languages { codes.push(code_of(tag)) }
+    let choices: Vec<LanguageChoice> = []
+    for pair in LANGUAGES {
+        if codes.len() == 0 || codes.contains(pair.0) { choices.push(LanguageChoice { code: pair.0.clone(), name: pair.1.clone() }) }
+    }
+    if choices.len() == 1 && codes.len() == 1 {
+        let current = choices[0].code.clone()
+        let note = onset.core.copy.only_language(choices[0].name)
+        return LanguageMenu { choices, current, note: .Some(note) }
+    }
+    choices.push(LanguageChoice { code: ANY_LANGUAGE.clone(), name: onset.core.copy.ANY_LANGUAGE_LABEL.clone() })
+    let current = ANY_LANGUAGE.clone()
+    if wanted_language(choice, computer) is .Some(wanted) {
+        current = if model_language(wanted, model_languages) is .Some(tag) { code_of(tag) } else { wanted.clone() }
+    }
+    LanguageMenu { choices, current, note: .None }
+}
+
+@derive(Copy, Eq)
+enum Script {
+    Latin
+    Greek
+    Cyrillic
+    Armenian
+    Hebrew
+    Arabic
+    Devanagari
+    Bengali
+    Gurmukhi
+    Gujarati
+    Tamil
+    Telugu
+    Kannada
+    Malayalam
+    Sinhala
+    Thai
+    Lao
+    Tibetan
+    Myanmar
+    Georgian
+    Ethiopic
+    Khmer
+    Hangul
+    Kana
+    Han
+    /// A letter of a script none of our languages is written in.
+    Other
+}
+
+@derive(Copy)
+struct Range { first: u32, last: u32, script: Script }
+
+/// The first one that holds a letter counts.
+const RANGES: [Range; 49] = [
+    Range { first: 0x0, last: 0x24f, script: .Latin },
+    Range { first: 0x250, last: 0x36f, script: .Latin },
+    Range { first: 0x1d00, last: 0x1eff, script: .Latin },
+    Range { first: 0x2c60, last: 0x2c7f, script: .Latin },
+    Range { first: 0xa720, last: 0xa7ff, script: .Latin },
+    Range { first: 0xfb00, last: 0xfb06, script: .Latin },
+    Range { first: 0xff21, last: 0xff5a, script: .Latin },
+    Range { first: 0x370, last: 0x3ff, script: .Greek },
+    Range { first: 0x1f00, last: 0x1fff, script: .Greek },
+    Range { first: 0x400, last: 0x52f, script: .Cyrillic },
+    Range { first: 0x1c80, last: 0x1c8f, script: .Cyrillic },
+    Range { first: 0x2de0, last: 0x2dff, script: .Cyrillic },
+    Range { first: 0x530, last: 0x58f, script: .Armenian },
+    Range { first: 0x590, last: 0x5ff, script: .Hebrew },
+    Range { first: 0xfb1d, last: 0xfb4f, script: .Hebrew },
+    Range { first: 0x600, last: 0x6ff, script: .Arabic },
+    Range { first: 0x750, last: 0x77f, script: .Arabic },
+    Range { first: 0x8a0, last: 0x8ff, script: .Arabic },
+    Range { first: 0xfb50, last: 0xfdff, script: .Arabic },
+    Range { first: 0xfe70, last: 0xfeff, script: .Arabic },
+    Range { first: 0x900, last: 0x97f, script: .Devanagari },
+    Range { first: 0x980, last: 0x9ff, script: .Bengali },
+    Range { first: 0xa00, last: 0xa7f, script: .Gurmukhi },
+    Range { first: 0xa80, last: 0xaff, script: .Gujarati },
+    Range { first: 0xb80, last: 0xbff, script: .Tamil },
+    Range { first: 0xc00, last: 0xc7f, script: .Telugu },
+    Range { first: 0xc80, last: 0xcff, script: .Kannada },
+    Range { first: 0xd00, last: 0xd7f, script: .Malayalam },
+    Range { first: 0xd80, last: 0xdff, script: .Sinhala },
+    Range { first: 0xe00, last: 0xe7f, script: .Thai },
+    Range { first: 0xe80, last: 0xeff, script: .Lao },
+    Range { first: 0xf00, last: 0xfff, script: .Tibetan },
+    Range { first: 0x1000, last: 0x109f, script: .Myanmar },
+    Range { first: 0x10a0, last: 0x10ff, script: .Georgian },
+    Range { first: 0x1c90, last: 0x1cbf, script: .Georgian },
+    Range { first: 0x1100, last: 0x11ff, script: .Hangul },
+    Range { first: 0x3130, last: 0x318f, script: .Hangul },
+    Range { first: 0xac00, last: 0xd7ff, script: .Hangul },
+    Range { first: 0x1200, last: 0x139f, script: .Ethiopic },
+    Range { first: 0x1780, last: 0x17ff, script: .Khmer },
+    Range { first: 0x3005, last: 0x3005, script: .Han },
+    Range { first: 0x3007, last: 0x3007, script: .Han },
+    Range { first: 0x3400, last: 0x4dbf, script: .Han },
+    Range { first: 0x4e00, last: 0x9fff, script: .Han },
+    Range { first: 0xf900, last: 0xfaff, script: .Han },
+    Range { first: 0x20000, last: 0x3ffff, script: .Han },
+    Range { first: 0x3040, last: 0x30ff, script: .Kana },
+    Range { first: 0x31f0, last: 0x31ff, script: .Kana },
+    Range { first: 0xff66, last: 0xff9f, script: .Kana },
+]
+
+priv fn script_of(c: std.text.Char) -> Script {
+    for r in RANGES { if c >= r.first && c <= r.last { return r.script } }
+    .Other
+}
+
+/// Whether a language is written in `script` besides the Latin one, which names and technical words
+/// have in every language.
+priv fn writes(code: str, script: Script) -> bool {
+    match code {
+        "el" => script is .Greek
+        "ru" | "uk" | "be" | "bg" | "mk" | "sr" | "bs" | "kk" | "mn" | "tg" | "tt" | "ba" | "uz" | "az" | "tk" => script is .Cyrillic
+        "hy" => script is .Armenian
+        "he" | "yi" => script is .Hebrew
+        "ar" | "fa" | "ur" | "ps" | "sd" => script is .Arabic
+        "hi" | "mr" | "ne" | "sa" => script is .Devanagari
+        "bn" | "as" => script is .Bengali
+        "pa" => script is .Gurmukhi | .Arabic
+        "gu" => script is .Gujarati
+        "ta" => script is .Tamil
+        "te" => script is .Telugu
+        "kn" => script is .Kannada
+        "ml" => script is .Malayalam
+        "si" => script is .Sinhala
+        "th" => script is .Thai
+        "lo" => script is .Lao
+        "bo" => script is .Tibetan
+        "my" => script is .Myanmar
+        "ka" => script is .Georgian
+        "am" => script is .Ethiopic
+        "km" => script is .Khmer
+        "ko" => script is .Hangul | .Han
+        "ja" => script is .Kana | .Han
+        "zh" | "yue" => script is .Han
+        _ => false
+    }
+}
+
+/// How much of a text is written in a script its language does not use.
+@derive(std.Json, Copy, Eq)
+pub struct ForeignScript {
+    pub foreign: u64
+    pub own: u64
+}
+
+/// Counts the letters of `text`, a dictation in `language`. A Chinese character or a kana says as
+/// much as two letters.
+pub fn ForeignScript.in_text(text: str, language: str) -> ForeignScript {
+    let code = code_of(language)
+    let foreign: u64 = 0
+    let own: u64 = 0
+    for c in text.chars() {
+        if !std.text.is_alphabetic(c) { continue }
+        let script = script_of(c)
+        let weight: u64 = if script is .Han | .Kana | .Hangul { 2 } else { 1 }
+        if script is .Latin || writes(code, script) { own += weight } else { foreign += weight }
+    }
+    ForeignScript { foreign, own }
+}
+
+pub fn ForeignScript.is_any(s: ForeignScript) -> bool { s.foreign > 0 }
+
+/// Whether the text as a whole is in another language. A name in its own script inside a sentence is
+/// not.
+pub fn ForeignScript.is_most(s: ForeignScript) -> bool { s.foreign > 0 && s.foreign >= s.own }
+
+/// Whether this text has less of another script than `other`.
+pub fn ForeignScript.is_less_than(s: ForeignScript, other: ForeignScript) -> bool {
+    s.foreign * (other.foreign + other.own) < other.foreign * (s.foreign + s.own)
+}

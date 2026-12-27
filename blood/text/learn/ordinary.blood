@@ -1,0 +1,93 @@
+namespace onset.text.learn.ordinary
+
+// Which words are ordinary English. A name learned for one of them must not replace it everywhere:
+// "mark the date" stays, whoever Marc is. The port of `crates/inflect-text/src/learn/ordinary.rs`.
+// All of these take a word in lower case.
+
+/// Whether people say `word` every day. "clawed" is ordinary too, but whoever has once written
+/// "Claude" for it means that nearly every time.
+pub fn is_everyday(word: str) -> bool {
+    onset.text.common_words.is_common_english_word(word) || onset.core.strings.has_line(onset.text.data.everyday_words.WORDS, word)
+}
+
+/// Whether `word` is a name every recognizer knows, so one it wrote was said.
+pub fn is_known_name(word: str) -> bool { onset.core.strings.has_line(onset.text.data.known_names.WORDS, word) }
+
+/// Whether people are called `word`, or it is a name everybody knows.
+pub fn is_somebodys_name(word: str) -> bool {
+    onset.core.strings.has_line(onset.text.data.peoples_names.WORDS, word) || is_known_name(word)
+}
+
+/// Whether `word` is an ordinary English word or a common form of one.
+pub fn is_ordinary(word: str) -> bool {
+    listed(word)
+        || is_form(word, "s", "")
+        || is_form(word, "es", "")
+        || is_form(word, "ies", "y")
+        || is_form(word, "ed", "")
+        || is_form(word, "ed", "e")
+        || is_form(word, "ing", "")
+        || is_form(word, "ing", "e")
+        || is_form(word, "ly", "")
+        || is_form(word, "ily", "y")
+        || is_form(word, "ness", "")
+        || is_form(word, "iness", "y")
+}
+
+/// Whether `word` ends in `ending`, which a word list leaves out for the rarer words, and `before`
+/// stood there.
+priv fn is_form(word: str, ending: str, before: str) -> bool {
+    if word.len() < ending.len() + 3 || !word.ends_with(ending) { return false }
+    let stem: view str = word[..word.len() - ending.len()]
+    if before.len() == 0 { return listed(stem) }
+    listed("$stem$before")
+}
+
+priv fn listed(word: str) -> bool {
+    onset.text.common_words.is_common_english_word(word) || onset.core.strings.has_line(onset.text.data.ordinary_words.WORDS, word)
+}
+
+/// Words that hold a sentence together. No name is ever learned for one, because no context tells
+/// "will" from "Will" often enough.
+pub fn is_function_word(word: str) -> bool {
+    word.len() == 1 || match word {
+        "about" | "after" | "again" | "all" | "also" | "am" | "an" | "and" | "another" | "any" | "are" | "as" | "at"
+            | "be" | "because" | "been" | "before" | "being" | "both" | "but" | "by" | "can" | "could" | "did" | "do"
+            | "does" | "done" | "down" | "each" | "either" | "else" | "ever" | "every" | "few" | "for" | "from" | "get"
+            | "go" | "got" | "had" | "has" | "have" | "he" | "hello" | "her" | "here" | "hers" | "hey" | "hi" | "him"
+            | "his" | "how" | "if" | "in" | "into" | "is" | "it" | "its" | "just" | "less" | "like" | "many" | "may"
+            | "maybe" | "me" | "might" | "mine" | "more" | "most" | "much" | "must" | "my" | "never" | "new" | "no" | "nor"
+            | "not" | "now" | "of" | "off" | "oh" | "ok" | "okay" | "on" | "once" | "one" | "only" | "or" | "other" | "our"
+            | "out" | "over" | "own" | "please" | "right" | "same" | "shall" | "she" | "should" | "so" | "some" | "still"
+            | "such" | "sure" | "than" | "thanks" | "that" | "the" | "their" | "them" | "then" | "there" | "these" | "they"
+            | "this" | "those" | "to" | "today" | "tomorrow" | "too" | "two" | "under" | "until" | "up" | "us" | "very"
+            | "was" | "we" | "well" | "were" | "what" | "when" | "where" | "which" | "while" | "who" | "whom" | "whose"
+            | "why" | "will" | "with" | "without" | "would" | "yes" | "yesterday" | "yet" | "you" | "your" | "yours" => true
+        _ => false
+    }
+}
+
+/// The words of `phrase` in lower case, without apostrophes: "Hal's co-op" is "hals", "co", "op".
+pub fn plain_words(phrase: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let word = ""
+    for c in phrase.chars() {
+        if c == '-' || std.text.is_whitespace(c) {
+            if word.len() > 0 { out.push(std.mem.take(mut word)) }
+        } else if std.text.is_alphanumeric(c) {
+            onset.core.chars.push_lowercase(mut word, c)
+        }
+    }
+    if word.len() > 0 { out.push(word) }
+    out
+}
+
+/// Whether every word of `phrase` is ordinary, or its letters are one ordinary word written apart
+/// or with a hyphen ("every day", "e-mail").
+pub fn is_ordinary_phrase(phrase: str) -> bool {
+    let words = plain_words(phrase)
+    if words.len() == 0 { return false }
+    let all = true
+    for word in words { if word.len() != 1 && !is_ordinary(word) { all = false } }
+    all || is_ordinary(std.text.join(words, ""))
+}

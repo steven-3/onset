@@ -1,0 +1,55 @@
+namespace onset.text.accept.tidy
+
+// The Prompt style's own cuts, for a dictation no model rewrites. The port of
+// `crates/inflect-text/src/accept/tidy.rs`, so far only what other modules use.
+
+/// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the
+/// check a model's edit of the same text must pass.
+pub fn cut_spoken_fluff(_rules: str, _formatting: onset.text.smart.Formatting) -> Option<str> { onset.text.not_ported.yet() }
+
+/// One sentence of a text and what stands around it, lent by the text. The pieces of a text, put
+/// back together, are the text.
+@derive(Copy)
+pub struct Sentence {
+    /// The marker of a list line ("- ", "2. ") the sentence opens.
+    pub marker: view str
+    pub text: view str
+    /// The spaces or line break after it.
+    pub gap: view str
+}
+
+pub fn split_sentences(text: str) -> Vec<Sentence> {
+    let out: Vec<Sentence> = Vec.new()
+    let line: u64 = 0
+    while line < text.len() {
+        let end = std.num.min(text.find_byte_in(line, text.len(), '\n') + 1, text.len())
+        let mark = line
+        let at = line + onset.text.accept.prompt.list_marker_len(text[line..end])
+        while at < end {
+            let next = at + onset.text.accept.prompt.sentence_len(text[at..end])
+            let body = onset.core.chars.skip_spaces_back(text, at, next)
+            out.push(Sentence { marker: text[mark..if mark == line { at } else { mark }], text: text[at..body], gap: text[body..next] })
+            mark = next
+            at = next
+        }
+        line = end
+    }
+    out
+}
+
+/// `text` with a capital first letter, unless its first word is code ("useEffect", "src/app.ts",
+/// "npm").
+pub fn capitalized(text: str) -> str {
+    let from = onset.core.chars.skip_spaces(text, 0)
+    let to = onset.core.strings.word_end(text, from)
+    let word: view str = text[from..to]
+    let is_code = onset.text.smart.code.keeps_its_case(word, text[to..])
+        || onset.core.strings.has_inner_upper(word)
+        || onset.core.strings.any(onset.core.strings.trim_end_set(word, ".,?!:;"), { c => !std.text.is_alphanumeric(c) && c != '\'' && c != 0x2019 && c != '-' })
+    if is_code || text.len() == 0 { return text.clone() }
+    let first = std.text.decode_char(text, 0)
+    let out = std.text.with_capacity(text.len() + 2)
+    onset.core.chars.push_uppercase(mut out, first.c)
+    out.push(text[first.len..])
+    out
+}

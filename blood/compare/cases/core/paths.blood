@@ -1,0 +1,74 @@
+namespace compare.core.paths
+
+@derive(std.Json)
+priv struct Places {
+    root: str
+    local_root: str
+    models_dir: str
+    settings: str
+    history: str
+    legacy_history: str
+    vocab: str
+    logs: str
+    log: str
+    updates: str
+}
+
+priv fn places(p: onset.core.paths.DataPaths) -> Places {
+    Places {
+        root: p.root.clone()
+        local_root: p.local_root.clone()
+        models_dir: p.models_dir()
+        settings: p.settings_path()
+        history: p.history_path()
+        legacy_history: p.legacy_history_path()
+        vocab: p.vocab_path()
+        logs: p.logs_dir()
+        log: p.log_path()
+        updates: p.updates_dir()
+    }
+}
+
+@derive(std.Json)
+priv struct Env {
+    home: Option<str>
+    inflect_home: Option<str>
+    models_dir: Option<str>
+}
+
+priv fn Env.read(env: Env, name: str) -> Option<str> {
+    match name {
+        "HOME" => env.home.clone()
+        "INFLECT_HOME" => env.inflect_home.clone()
+        "INFLECT_MODELS_DIR" => env.models_dir.clone()
+        _ => .None
+    }
+}
+
+@derive(std.Json)
+priv enum Resolved {
+    Ok { places: Places }
+    Err { error: onset.core.error.InflectError }
+}
+
+priv fn resolve(env: Env) -> Resolved {
+    match try onset.core.paths.DataPaths.resolve({ name => env.read(name) }) {
+        .Ok(p) => .Ok { places: places(p) }
+        .Err(error) => .Err { error }
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "resolve" => c.run(resolve)
+        "roots" => c.run<Vec<str>, Places> { r => places(onset.core.paths.DataPaths.from_roots(r[0], r[1]).with_models_dir(r[2])) }
+        "join" => c.run<Vec<str>, str> { p => onset.core.paths.join(p[0], p[1]) }
+        "file_name" => c.run(onset.core.paths.file_name)
+        _ => {}
+    }
+}
+
+@export("compare_core_paths")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,10 @@
+namespace onset.text.prompts
+
+// What a language model is asked. The port of `crates/inflect-text/src/prompts.rs`, so far only what
+// other modules use.
+
+@derive(Eq)
+pub struct PromptPair {
+    pub system: str
+    pub user: str
+}

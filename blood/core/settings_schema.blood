@@ -1,0 +1,664 @@
+namespace onset.core.settings_schema
+
+// The settings a user sees: one catalog of labels, help lines, types, defaults, platforms, and reading and
+// writing by id, for every app and the CLI.
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum SettingPlatform {
+    MacOs
+    Windows
+    Linux
+    Ios
+}
+
+priv fn desktop() -> Vec<SettingPlatform> { [.MacOs, .Windows, .Linux] }
+priv fn all_platforms() -> Vec<SettingPlatform> { [.MacOs, .Windows, .Linux, .Ios] }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum SettingGroup {
+    Dictation
+    AppStyles
+    TextInsertion
+    StartupAndSound
+    Updates
+    History
+    Memory
+    Helper
+}
+
+pub fn SettingGroup.label(g: SettingGroup) -> str {
+    match g {
+        .Dictation => "Dictation"
+        .AppStyles => "App styles"
+        .TextInsertion => "Text insertion"
+        .StartupAndSound => "Startup and sound"
+        .Updates => "Updates"
+        .History => "History"
+        .Memory => "Memory"
+        .Helper => "T3 Code"
+    }
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum SettingListSource {
+    Microphones
+    SpeechModels
+    Languages
+    Modes
+    /// The connected language model services.
+    Services
+}
+
+pub fn SettingListSource.as_str(s: SettingListSource) -> str {
+    match s {
+        .Microphones => "microphones"
+        .SpeechModels => "speech_models"
+        .Languages => "languages"
+        .Modes => "modes"
+        .Services => "services"
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct SettingChoice {
+    pub id: str
+    pub label: str
+}
+
+@derive(std.Json, Eq)
+pub enum SettingKind {
+    Switch
+    Choice(Vec<SettingChoice>)
+    Number {
+        min: u32
+        max: u32
+        unit: str
+        nullable: bool
+        none_label: Option<str>
+        /// What the choice that leaves it to Onset is called, when there is one. Its value is
+        /// `WARM_AUTOMATIC`, outside `min` and `max`.
+        automatic_label: Option<str>
+    }
+    Shortcut
+    PlatformList {
+        source: SettingListSource
+        nullable: bool
+    }
+}
+
+pub fn SettingKind.cli_label(k: SettingKind) -> str {
+    match k {
+        .Switch => "switch"
+        .Choice(_) => "choice"
+        .Number { unit, .. } => "number($unit)"
+        .Shortcut => "shortcut"
+        .PlatformList { source, .. } => "list(${source.as_str()})"
+    }
+}
+
+@derive(std.Json, Eq)
+pub enum SettingValue {
+    Bool(bool)
+    Choice(str)
+    Number(Option<u32>)
+    Shortcut(onset.core.settings.HotkeyBinding)
+    ListItem(Option<str>)
+}
+
+pub fn SettingValue.format_cli(v: SettingValue) -> str {
+    match v {
+        .Bool(on) => "$on"
+        .Choice(id) => id.clone()
+        .Number(number) => {
+            let .Some(n) = number else { return "none" }
+            if n == onset.core.settings.WARM_AUTOMATIC { "automatic" } else { "$n" }
+        }
+        .Shortcut(binding) => "$binding"
+        .ListItem(item) => if item is .Some(id) { id.clone() } else { "none" }
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct SettingDescriptor {
+    pub id: str
+    pub group: SettingGroup
+    pub label: str
+    pub help: str
+    pub kind: SettingKind
+    @std.Json(rename: "default")
+    pub default_value: SettingValue
+    pub platforms: Vec<SettingPlatform>
+}
+
+/// The help line as `platform` words it. `help` names the Mac and its app styles.
+pub fn SettingDescriptor.help_on(d: SettingDescriptor, platform: SettingPlatform) -> str {
+    let about_history = d.id == "history.enabled" || d.id == "history.retention_days"
+    if platform is .Ios {
+        if d.id == "mode" { return "How Onset writes what you say." }
+        if about_history { return "Your history is stored on this iPhone." }
+    }
+    if platform is .Windows {
+        if d.id == "mode" { return "The mode for every app that has no style of its own." }
+        if about_history { return "Your history is stored on this PC." }
+        if d.id == "app_styles.enabled" { return "Mail, chat and code apps get their own style. Other apps use your selected mode." }
+    }
+    d.help.clone()
+}
+
+/// Whether the label says it all, so that a row shows no help line. The line is still read out by a screen
+/// reader.
+pub fn SettingDescriptor.label_is_enough(d: SettingDescriptor) -> bool {
+    match d.id {
+        "mic_device" | "speech_model" | "mode" | "paste.paste_at_cursor" => true
+        "paste.restore_clipboard" | "launch_at_login" | "sounds" | "history.enabled" => true
+        _ => false
+    }
+}
+
+/// The words of a setting that only the iPhone has. `id` is the key the app keeps its value under, where the
+/// keyboard can read it. `Settings` is the desktop's settings file, so it has no field for it, and
+/// `inflect config` does not list it.
+@derive(std.Json, Eq)
+pub struct IosSetting {
+    pub id: str
+    pub label: str
+    pub help: str
+}
+
+pub const IOS_SETTINGS: [IosSetting; 10] = [
+    IosSetting {
+        id: "keyboard_opens_as"
+        label: "Size when it opens"
+        help: "Compact is the talk bar and a few keys. Full adds the letters."
+    },
+    IosSetting {
+        id: "live_words_in_field"
+        label: "Words appear while you talk"
+        help: "They show in the text field and are cleaned up when you stop. Off, they show in the bar."
+    },
+    IosSetting {
+        id: "auto_correction"
+        label: "Auto-correction"
+        help: "Space and punctuation correct the word you typed. Off, it stays as typed and corrections are only suggested."
+    },
+    IosSetting {
+        id: "auto_capitalization"
+        label: "Auto-capitalization"
+        help: "Turns on Shift when the keyboard opens and at the start of each sentence."
+    },
+    IosSetting {
+        id: "key_clicks"
+        label: "Key clicks"
+        help: "Apple's sounds for the keys. They are silent while your iPhone's own keyboard sounds are off."
+    },
+    IosSetting {
+        id: "haptics"
+        label: "Haptics"
+        help: "A tap in your hand for each key, when Onset starts listening and when your text is in."
+    },
+    IosSetting {
+        id: "swipe_to_type"
+        label: "Swipe to type"
+        help: "Slide from letter to letter to write a word."
+    },
+    IosSetting {
+        id: "stay_ready_minutes"
+        label: "Stay ready after a dictation"
+        help: "While it is ready, iOS shows the orange dot. Nothing is recorded until you tap Dictate."
+    },
+    IosSetting {
+        id: "language"
+        label: "Language"
+        help: "The language you speak."
+    },
+    IosSetting {
+        id: "rewrite_with_apple_intelligence"
+        label: "Rewrite with Apple Intelligence"
+        help: "Improves Professional. Your words stay on this iPhone."
+    },
+]
+
+/// A field on `Settings` that is left out of the catalog on purpose.
+@derive(std.Json, Eq)
+pub struct NonUserFacingSetting {
+    pub id: str
+    pub reason: str
+}
+
+pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 9] = [
+    NonUserFacingSetting {
+        id: "modes"
+        reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`."
+    },
+    NonUserFacingSetting {
+        id: "providers"
+        reason: "List of language-model providers managed on the Models screen."
+    },
+    NonUserFacingSetting {
+        id: "mode_for_other_apps"
+        reason: "The mode Auto had for all other apps, kept while one mode is picked for every app."
+    },
+    NonUserFacingSetting {
+        id: "app_styles.changed"
+        reason: "Per-rule overrides for built-in app style groups, edited in the list of apps in Modes."
+    },
+    NonUserFacingSetting {
+        id: "app_styles.added"
+        reason: "User-added per-app style rules, edited via Add an app."
+    },
+    NonUserFacingSetting {
+        id: "llm_timeout_ms"
+        reason: "Advanced language-model deadline tuning knob, exposed only through `inflect config`."
+    },
+    NonUserFacingSetting {
+        id: "warm.preroll_ms"
+        reason: "Advanced audio pre-roll buffer, exposed only through `inflect config`; non-zero holds the microphone open."
+    },
+    NonUserFacingSetting {
+        id: "history.max_entries"
+        reason: "Advanced history entry cap, exposed only through `inflect config`; History defaults to no limit."
+    },
+    NonUserFacingSetting {
+        id: "helper.servers"
+        reason: "The connected T3 Code machines, added and removed under T3 Code in Settings."
+    },
+]
+
+priv fn activation_choices() -> Vec<SettingChoice> { [SettingChoice { id: "hold", label: "Hold to talk" }, SettingChoice { id: "toggle", label: "Toggle" }, SettingChoice { id: "hold_and_double_tap", label: "Hold and double-tap" }] }
+priv fn delivery_choices() -> Vec<SettingChoice> { [SettingChoice { id: "true", label: "Paste at cursor" }, SettingChoice { id: "false", label: "Clipboard only" }] }
+priv fn update_channel_choices() -> Vec<SettingChoice> { [SettingChoice { id: "stable", label: "Stable" }, SettingChoice { id: "nightly", label: "Nightly" }] }
+
+/// Every setting of `Settings` that a user sees, in display order. Labels and help lines match the Mac
+/// Settings page.
+pub fn setting_descriptors() -> Vec<SettingDescriptor> {
+    let defaults = onset.core.settings.Settings {}
+    [
+        SettingDescriptor {
+            id: "hotkey"
+            group: .Dictation
+            label: "Hold to talk"
+            help: "Release to insert text. Esc cancels."
+            kind: .Shortcut
+            default_value: .Shortcut(defaults.hotkey.clone())
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "activation"
+            group: .Dictation
+            label: "Double-tap for hands-free"
+            help: "Press the shortcut again to finish."
+            kind: .Choice(activation_choices())
+            default_value: .Choice(activation_id(defaults.activation))
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "smart_formatting"
+            group: .Dictation
+            label: "Smart formatting"
+            help: "Writes spoken lists line by line and numbers as figures, and quotes and spelled-out words the way you meant them."
+            kind: .Switch
+            default_value: .Bool(defaults.smart_formatting)
+            platforms: all_platforms()
+        },
+        SettingDescriptor {
+            id: "fix_slips"
+            group: .Dictation
+            label: "Fix my slips"
+            help: onset.core.copy.FIX_SLIPS_ABOUT.clone()
+            kind: .PlatformList { source: .Services, nullable: true }
+            default_value: .ListItem(if defaults.fix_slips is .Some(id) { .Some(id.text.clone()) } else { .None })
+            // The engine does it on every desktop. Only the Mac has the control so far.
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "learn_from_edits"
+            group: .Dictation
+            label: "Learn from your corrections"
+            help: "Fix a name right after Onset types it, and Onset spells it your way from then on."
+            kind: .Switch
+            default_value: .Bool(defaults.learn_from_edits)
+            // The others follow once they read the text field after a paste.
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "read_screen"
+            group: .Dictation
+            label: "Use names from your screen"
+            help: "Spells names, files and versions the way the window you dictate into shows them. What Onset reads stays on this Mac and is forgotten after each dictation."
+            kind: .Switch
+            default_value: .Bool(defaults.read_screen)
+            // The others follow once they read windows.
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "live_words"
+            group: .Dictation
+            label: "Show words as you talk"
+            help: "The bar shows each word right away. Turned off, words appear when you pause, and pasting can be a moment faster."
+            kind: .Switch
+            default_value: .Bool(defaults.live_words)
+            // The Windows bar shows no words yet, so there the switch would do nothing.
+            platforms: [.MacOs, .Linux]
+        },
+        SettingDescriptor {
+            id: "own_voice"
+            group: .Dictation
+            label: "Write only my voice"
+            help: onset.core.copy.OWN_VOICE_ABOUT.clone()
+            kind: .Switch
+            default_value: .Bool(defaults.own_voice)
+            // The speech helper can do it on Windows too, where nobody has tried it yet.
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "mic_device"
+            group: .Dictation
+            label: "Microphone"
+            help: "Input device used while dictating."
+            kind: .PlatformList { source: .Microphones, nullable: true }
+            default_value: .ListItem(defaults.mic_device.clone())
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "speech_model"
+            group: .Dictation
+            label: "Speech model"
+            help: "Local speech recognition model used for dictation."
+            kind: .PlatformList { source: .SpeechModels, nullable: true }
+            default_value: .ListItem(.None)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "spoken_language"
+            group: .Dictation
+            label: "Language"
+            help: "The language you speak, so Onset does not have to guess it."
+            kind: .PlatformList { source: .Languages, nullable: true }
+            default_value: .ListItem(defaults.spoken_language.clone())
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "mode"
+            group: .Dictation
+            label: "Mode"
+            help: "The mode for every app. On Auto, the mode for all other apps."
+            kind: .PlatformList { source: .Modes, nullable: false }
+            default_value: .ListItem(.Some(defaults.mode.text.clone()))
+            platforms: all_platforms()
+        },
+        SettingDescriptor {
+            id: "app_styles.enabled"
+            group: .AppStyles
+            label: "Write for the app"
+            help: onset.core.copy.MODE_AUTO_ABOUT.clone()
+            kind: .Switch
+            default_value: .Bool(defaults.app_styles.enabled)
+            // On the Mac this is the mode Auto. Windows still has a switch.
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "paste.paste_at_cursor"
+            group: .TextInsertion
+            label: "After dictation"
+            help: "Paste dictated text at the cursor or copy it to the clipboard."
+            kind: .Choice(delivery_choices())
+            default_value: .Choice("${defaults.paste.paste_at_cursor}")
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "paste.restore_clipboard"
+            group: .TextInsertion
+            label: "Restore previous clipboard"
+            help: "Put the previous clipboard back after pasting."
+            kind: .Switch
+            default_value: .Bool(defaults.paste.restore_clipboard)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "launch_at_login"
+            group: .StartupAndSound
+            label: "Launch at login"
+            help: "Start Onset automatically when you sign in."
+            kind: .Switch
+            default_value: .Bool(defaults.launch_at_login)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "sounds"
+            group: .StartupAndSound
+            label: "Play sounds when recording starts and stops"
+            help: "Play a short tone when recording begins and ends."
+            kind: .Switch
+            default_value: .Bool(defaults.sounds)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "updates.channel"
+            group: .Updates
+            label: "Release channel"
+            help: "Stable is tested. Nightly gets new features first and may have bugs."
+            kind: .Choice(update_channel_choices())
+            default_value: .Choice(defaults.updates.channel.as_str())
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "updates.auto_check"
+            group: .Updates
+            label: "Check automatically"
+            help: "Looks for a new version in the background: every 15 minutes on Nightly, once a day on Stable."
+            kind: .Switch
+            default_value: .Bool(defaults.updates.auto_check)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "history.enabled"
+            group: .History
+            label: "Save history"
+            help: "Your history is stored on this Mac."
+            kind: .Switch
+            default_value: .Bool(defaults.history.enabled)
+            platforms: all_platforms()
+        },
+        SettingDescriptor {
+            id: "history.retention_days"
+            group: .History
+            label: "Keep dictations for"
+            help: "Your history is stored on this Mac."
+            kind: .Number { min: 0, max: 3650, unit: "days", nullable: true, none_label: .Some("Forever"), automatic_label: .None }
+            default_value: .Number(defaults.history.retention_days)
+            platforms: all_platforms()
+        },
+        SettingDescriptor {
+            id: "warm.unload_after_idle_secs"
+            group: .Memory
+            label: "Unload after"
+            help: "Automatic keeps models ready while your computer has memory to spare."
+            kind: .Number { min: 0, max: 86_400, unit: "seconds", nullable: true, none_label: .Some("Keep loaded"), automatic_label: .Some("Automatic") }
+            default_value: .Number(defaults.warm.unload_after_idle_secs)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "helper.waiting"
+            group: .Helper
+            label: "When a thread waits for me"
+            help: "Shows its question. The menu keeps it until it is answered."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.waiting)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.finished"
+            group: .Helper
+            label: "When a thread has finished"
+            help: "Shows its name for a moment."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.finished)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.failed"
+            group: .Helper
+            label: "When a thread has failed"
+            help: "Shows its name for a moment."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.failed)
+            platforms: [.MacOs]
+        },
+    ]
+}
+
+pub fn setting_descriptor(id: str) -> Option<SettingDescriptor> {
+    for desc in setting_descriptors() { if desc.id == id { return .Some(desc.clone()) } }
+    .None
+}
+
+pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fails { onset.core.error.InflectError } {
+    match id {
+        "hotkey" => .Shortcut(s.hotkey.clone())
+        "activation" => .Choice(activation_id(s.activation))
+        "smart_formatting" => .Bool(s.smart_formatting)
+        "fix_slips" => .ListItem(if s.fix_slips is .Some(service) { .Some(service.text.clone()) } else { .None })
+        "learn_from_edits" => .Bool(s.learn_from_edits)
+        "read_screen" => .Bool(s.read_screen)
+        "live_words" => .Bool(s.live_words)
+        "own_voice" => .Bool(s.own_voice)
+        "mic_device" => .ListItem(s.mic_device.clone())
+        "speech_model" => .ListItem(if s.speech_model is .Some(model) { .Some(model.text.clone()) } else { .None })
+        "spoken_language" => .ListItem(s.spoken_language.clone())
+        "mode" => .ListItem(.Some(s.mode.text.clone()))
+        "app_styles.enabled" => .Bool(s.app_styles.enabled)
+        "paste.paste_at_cursor" => .Choice("${s.paste.paste_at_cursor}")
+        "paste.restore_clipboard" => .Bool(s.paste.restore_clipboard)
+        "launch_at_login" => .Bool(s.launch_at_login)
+        "sounds" => .Bool(s.sounds)
+        "updates.channel" => .Choice(s.updates.channel.as_str())
+        "updates.auto_check" => .Bool(s.updates.auto_check)
+        "history.enabled" => .Bool(s.history.enabled)
+        "history.retention_days" => .Number(s.history.retention_days)
+        "warm.unload_after_idle_secs" => .Number(s.warm.unload_after_idle_secs)
+        "helper.waiting" => .Bool(s.helper.waiting)
+        "helper.finished" => .Bool(s.helper.finished)
+        "helper.failed" => .Bool(s.helper.failed)
+        _ => fail .Io("unknown setting id: $id")
+    }
+}
+
+/// Says why `value` does not go with the setting `desc`.
+priv fn check_value(desc: SettingDescriptor, value: SettingValue) fails { onset.core.error.InflectError } {
+    let id = desc.id.clone()
+    match desc.kind {
+        .Switch => { if value is .Bool(_) { return } }
+        .Choice(choices) => {
+            if value is .Choice(chosen) {
+                let allowed: Vec<str> = []
+                for choice in choices {
+                    if choice.id == chosen { return }
+                    allowed.push(choice.id.clone())
+                }
+                fail .Io("invalid choice '$chosen' for $id (expected one of: ${std.text.join(allowed, ", ")})")
+            }
+        }
+        .Number { min, max, nullable, automatic_label, .. } => {
+            if value is .Number(number) {
+                let .Some(n) = number else {
+                    if nullable { return }
+                    fail .Io("setting $id requires a number")
+                }
+                if n == onset.core.settings.WARM_AUTOMATIC && automatic_label.is_some() { return }
+                if n < min || n > max { fail .Io("value $n out of range for $id ($min..=$max)") }
+                return
+            }
+        }
+        .Shortcut => {
+            if value is .Shortcut(binding) {
+                try { binding.validate()? } catch { why => fail .Io("invalid hotkey '$binding': $why") }
+                return
+            }
+        }
+        .PlatformList { nullable, .. } => {
+            if value is .ListItem(item) {
+                let blank = if item is .Some(text) { onset.core.chars.trim(text).len() == 0 } else { true }
+                if !nullable && blank { fail .Io("setting $id requires a value") }
+                return
+            }
+        }
+    }
+    fail .Io("wrong value type for setting $id (expected ${desc.kind.cli_label()})")
+}
+
+pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingValue) fails { onset.core.error.InflectError } {
+    let .Some(desc) = setting_descriptor(id) else { fail .Io("unknown setting id: $id") }
+    check_value(desc, value)?
+    match value {
+        .Shortcut(binding) => { s.hotkey = binding.clone() }
+        .Choice(chosen) => {
+            match id {
+                "activation" => {
+                    s.activation = match chosen {
+                        "hold" => .Hold
+                        "toggle" => .Toggle
+                        _ => .HoldAndDoubleTap
+                    }
+                }
+                "paste.paste_at_cursor" => { s.paste.paste_at_cursor = chosen == "true" }
+                _ => { s.updates.channel = onset.core.build_info.UpdateChannel.parse(chosen) ?? .Stable }
+            }
+        }
+        .Number(number) => { if id == "history.retention_days" { s.history.retention_days = number } else { s.warm.unload_after_idle_secs = number } }
+        .ListItem(item) => {
+            match id {
+                "mic_device" => { s.mic_device = item.clone() }
+                "speech_model" => { s.speech_model = if item is .Some(text) { .Some(onset.core.ids.ModelId { text: text.clone() }) } else { .None } }
+                "fix_slips" => {
+                    let service: Option<onset.core.ids.ProviderId> = .None
+                    if item is .Some(text) {
+                        let chosen = onset.core.ids.ProviderId { text: text.clone() }
+                        if !s.is_a_service(chosen) { fail .Io("$text is not a connected service. Connect one in Models first") }
+                        service = .Some(chosen)
+                    }
+                    s.fix_slips = service
+                }
+                "spoken_language" => {
+                    if item is .Some(code) && !onset.core.language.is_language_choice(code) {
+                        fail .Io("unknown language '$code' (expected a code such as en, or ${onset.core.language.ANY_LANGUAGE})")
+                    }
+                    s.spoken_language = item.clone()
+                }
+                _ => {
+                    let mode = onset.core.ids.ModeId { text: item.clone() ?? "" }
+                    if s.find_mode(mode) is .None { fail .Io("unknown mode: $mode") }
+                    s.mode = mode
+                }
+            }
+        }
+        .Bool(on) => {
+            match id {
+                "smart_formatting" => { s.smart_formatting = on }
+                "learn_from_edits" => { s.learn_from_edits = on }
+                "read_screen" => { s.read_screen = on }
+                "live_words" => { s.live_words = on }
+                "own_voice" => { s.own_voice = on }
+                "app_styles.enabled" => { s.app_styles.enabled = on }
+                "paste.restore_clipboard" => { s.paste.restore_clipboard = on }
+                "launch_at_login" => { s.launch_at_login = on }
+                "sounds" => { s.sounds = on }
+                "updates.auto_check" => { s.updates.auto_check = on }
+                "helper.waiting" => { s.helper.waiting = on }
+                "helper.finished" => { s.helper.finished = on }
+                "helper.failed" => { s.helper.failed = on }
+                _ => { s.history.enabled = on }
+            }
+        }
+    }
+}
+
+priv fn activation_id(activation: onset.core.settings.Activation) -> str {
+    match activation {
+        .Hold => "hold"
+        .Toggle => "toggle"
+        .HoldAndDoubleTap => "hold_and_double_tap"
+    }
+}

@@ -1,0 +1,41 @@
+/// When the helper speaks and how often it asks, all in one place. The tests set shorter times.
+namespace onset_helper.limits
+
+@derive(std.Json)
+pub struct Limits {
+    /// A turn that took less is no news: whoever sent it is still looking.
+    pub shortest_turn_ms: u64 = 8_000
+    /// How long a turn has to stay ended, and a question open, before anybody is told. Whoever has
+    /// the thread open goes on in this time, and then it is no news.
+    pub ended_for_ms: u64 = 8_000
+    pub waits_for_ms: u64 = 6_000
+    /// What comes within this time of each other is one summary, of at most `summary_items`.
+    pub gather_ms: u64 = 2_000
+    pub summary_items: u64 = 8
+
+    /// How often T3 Code says that a quiet stream is still there. Longer means fewer wake-ups, but
+    /// proxies on the way close a stream that is silent for 100 seconds.
+    pub heartbeat_ms: u64 = 90_000
+    /// How much later than that a stream counts as lost.
+    pub heartbeat_late_ms: u64 = 30_000
+    /// One question to a server.
+    pub answer_ms: u64 = 20_000
+    /// The pause before the first new try. Each next one is twice as long, up to the longest.
+    pub first_pause_ms: u64 = 1_000
+    pub longest_pause_ms: u64 = 60_000
+    /// A connection that held for this long starts the pauses from the first again.
+    pub steady_ms: u64 = 30_000
+    /// How long a server may be gone before the app hears of it.
+    pub gone_for_ms: u64 = 60_000
+    /// The pause for a T3 Code that is too old for this, until somebody updates it.
+    pub too_old_pause_ms: u64 = 3_600_000
+    /// What happened longer ago, while this Mac slept, is no news any more.
+    pub oldest_news_ms: u64 = 43_200_000
+    /// How long the page in the browser may stay open.
+    pub sign_in_ms: u64 = 600_000
+
+    pub title_chars: u64 = 80
+    pub place_chars: u64 = 40
+    pub line_chars: u64 = 200
+    pub servers: u64 = 16
+}

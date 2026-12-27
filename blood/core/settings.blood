@@ -1,0 +1,404 @@
+namespace onset.core.settings
+
+@derive(std.Json, Copy, Eq)
+pub enum Modifier {
+    Control
+    LeftControl
+    RightControl
+    Option
+    LeftOption
+    RightOption
+    Shift
+    LeftShift
+    RightShift
+    Command
+    LeftCommand
+    RightCommand
+    Fn
+}
+
+/// The keys that do the same, in the order they are shown.
+@derive(Copy, Eq)
+enum Family {
+    Control
+    Option
+    Shift
+    Command
+    Fn
+}
+
+priv fn Modifier.family(m: Modifier) -> Family {
+    match m {
+        .Control | .LeftControl | .RightControl => .Control
+        .Option | .LeftOption | .RightOption => .Option
+        .Shift | .LeftShift | .RightShift => .Shift
+        .Command | .LeftCommand | .RightCommand => .Command
+        .Fn => .Fn
+    }
+}
+
+const FAMILIES: [Family; 5] = [.Control, .Option, .Shift, .Command, .Fn]
+
+pub fn Modifier.is_side_specific(m: Modifier) -> bool { !(m is .Control | .Option | .Shift | .Command | .Fn) }
+
+pub fn Modifier.symbol(m: Modifier) -> str {
+    match m {
+        .Control => "⌃"
+        .LeftControl => "Left ⌃"
+        .RightControl => "Right ⌃"
+        .Option => "⌥"
+        .LeftOption => "Left ⌥"
+        .RightOption => "Right ⌥"
+        .Shift => "⇧"
+        .LeftShift => "Left ⇧"
+        .RightShift => "Right ⇧"
+        .Command => "⌘"
+        .LeftCommand => "Left ⌘"
+        .RightCommand => "Right ⌘"
+        .Fn => "Fn"
+    }
+}
+
+impl Show for Modifier {
+    fn show(x: Modifier, mut s: str) {
+        s.push(match x {
+            .Control => "Control"
+            .LeftControl => "Left Control"
+            .RightControl => "Right Control"
+            .Option => "Option"
+            .LeftOption => "Left Option"
+            .RightOption => "Right Option"
+            .Shift => "Shift"
+            .LeftShift => "Left Shift"
+            .RightShift => "Right Shift"
+            .Command => "Command"
+            .LeftCommand => "Left Command"
+            .RightCommand => "Right Command"
+            .Fn => "Fn"
+        })
+    }
+}
+
+/// The modifier that a word without spaces, `-` and `_` and in small letters names.
+priv fn modifier_named(token: str) -> Option<Modifier> {
+    match token {
+        "ctrl" | "control" | "⌃" => .Some(.Control)
+        "lctrl" | "leftctrl" | "leftcontrol" => .Some(.LeftControl)
+        "rctrl" | "rightctrl" | "rightcontrol" => .Some(.RightControl)
+        "opt" | "option" | "alt" | "⌥" => .Some(.Option)
+        "lopt" | "lalt" | "leftopt" | "leftoption" | "leftalt" => .Some(.LeftOption)
+        "ropt" | "ralt" | "rightopt" | "rightoption" | "rightalt" => .Some(.RightOption)
+        "shift" | "⇧" => .Some(.Shift)
+        "lshift" | "leftshift" => .Some(.LeftShift)
+        "rshift" | "rightshift" => .Some(.RightShift)
+        "cmd" | "command" | "meta" | "super" | "⌘" => .Some(.Command)
+        "lcmd" | "leftcmd" | "leftcommand" => .Some(.LeftCommand)
+        "rcmd" | "rightcmd" | "rightcommand" => .Some(.RightCommand)
+        "fn" | "globe" | "function" | "🌐" => .Some(.Fn)
+        _ => .None
+    }
+}
+
+pub fn Modifier.parse(input: str) -> Modifier fails { HotkeyParseError } {
+    let trimmed = onset.core.chars.trimmed(input)
+    if trimmed.len() == 0 { fail .EmptyToken }
+    if modifier_named(normalize_token(trimmed)) is .Some(m) { m } else { fail .UnknownToken(trimmed) }
+}
+
+priv fn normalize_token(raw: str) -> str {
+    let out = ""
+    for c in raw.chars() {
+        if !std.text.is_whitespace(c) && c != '-' && c != '_' { onset.core.chars.push_lowercase(mut out, c) }
+    }
+    out
+}
+
+struct Key {
+    name: str
+    is_function: bool = false
+}
+
+/// The number of a function key from its lower-case name: 1 to 20, or 0.
+priv fn function_key(name: str) -> u64 {
+    let bytes: [u8] = name
+    if bytes.len() < 2 || bytes[0] != 'f' { return 0 }
+    let n: u64 = 0
+    for b in bytes[1..] {
+        if !std.text.is_ascii_digit(b) { return 0 }
+        n = n * 10 + (b - '0').to_u64()
+        if n > 20 { return 0 }
+    }
+    n
+}
+
+priv fn canonicalize_key(raw: str) -> Key fails { HotkeyParseError } {
+    let trimmed = onset.core.chars.trim(raw)
+    if trimmed.len() == 0 { fail .EmptyToken }
+    let token = normalize_token(trimmed)
+    if token is "esc" | "escape" | "capslock" | "caps" { fail .ReservedKey(trimmed.to_owned()) }
+    let number = function_key(token)
+    if number > 0 { return Key { name: "F$number", is_function: true } }
+    if trimmed.len() == 1 && std.text.is_ascii_alnum(trimmed.byte(0)) { return Key { name: onset.core.chars.ascii_uppercase(trimmed) } }
+    let name = match token {
+        "space" | "spacebar" => "Space"
+        "return" | "enter" => "Return"
+        "tab" => "Tab"
+        "delete" | "backspace" => "Delete"
+        "forwarddelete" | "del" => "ForwardDelete"
+        "left" | "leftarrow" => "Left"
+        "right" | "rightarrow" => "Right"
+        "up" | "uparrow" => "Up"
+        "down" | "downarrow" => "Down"
+        "home" => "Home"
+        "end" => "End"
+        "pageup" | "pgup" => "PageUp"
+        "pagedown" | "pgdn" => "PageDown"
+        "minus" => "Minus"
+        "equal" | "equals" | "=" => "Equal"
+        "leftbracket" | "[" => "LeftBracket"
+        "rightbracket" | "]" => "RightBracket"
+        "backslash" | "\\" => "Backslash"
+        "semicolon" | ";" => "Semicolon"
+        "quote" | "apostrophe" | "'" => "Quote"
+        "comma" | "," => "Comma"
+        "period" | "dot" | "." => "Period"
+        "slash" | "/" => "Slash"
+        "grave" | "backtick" | "`" => "Grave"
+        _ => if trimmed == "-" { "Minus" } else { fail .UnknownToken(trimmed.to_owned()) }
+    }
+    Key { name }
+}
+
+@derive(Eq)
+pub enum HotkeyParseError {
+    Empty
+    EmptyToken
+    UnknownToken(str)
+    DuplicateModifier(Modifier)
+    MultipleKeys(str)
+    ReservedKey(str)
+    MultipleStandaloneModifiers
+    MissingModifier(str)
+}
+
+impl Show for HotkeyParseError {
+    fn show(x: HotkeyParseError, mut s: str) {
+        match x {
+            .Empty => s.push("hotkey binding cannot be empty")
+            .EmptyToken => s.push("empty token in hotkey binding")
+            .UnknownToken(token) => s.push("unknown key or modifier: $token")
+            .DuplicateModifier(m) => s.push("duplicate or conflicting modifier: $m")
+            .MultipleKeys(key) => s.push("multiple non-modifier keys in one binding: $key")
+            .ReservedKey(key) => s.push("key '$key' cannot be used in a global hotkey")
+            .MultipleStandaloneModifiers => s.push("modifier-only hotkey must use a single modifier")
+            .MissingModifier(key) => s.push("key '$key' requires at least one non-shift modifier")
+        }
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct HotkeyBinding {
+    /// The right Option key by itself, on a Mac.
+    pub modifiers: Vec<Modifier> = [.RightOption]
+    pub key: Option<str> = .None
+}
+
+pub fn HotkeyBinding.modifier_only(m: Modifier) -> HotkeyBinding { HotkeyBinding { modifiers: [m] } }
+
+pub fn HotkeyBinding.is_modifier_only(b: HotkeyBinding) -> bool { b.key is .None && b.modifiers.len() == 1 }
+
+pub fn HotkeyBinding.validate(b: HotkeyBinding) fails { HotkeyParseError } {
+    if b.modifiers.len() == 0 && b.key is .None { fail .Empty }
+    for i in 0..b.modifiers.len() {
+        for before in 0..i { if b.modifiers[before].family() == b.modifiers[i].family() { fail .DuplicateModifier(b.modifiers[i]) } }
+    }
+    let .Some(raw) = b.key else {
+        if b.modifiers.len() != 1 { fail .MultipleStandaloneModifiers }
+        return
+    }
+    let key = canonicalize_key(raw)?
+    if !key.is_function && !b.modifiers.any({ m => m.family() != Family.Shift }) { fail .MissingModifier(key.name.clone()) }
+}
+
+pub fn HotkeyBinding.parse(input: str) -> HotkeyBinding fails { HotkeyParseError } {
+    let trimmed = onset.core.chars.trimmed(input)
+    if trimmed.len() == 0 { fail .Empty }
+    let found: Vec<Modifier> = []
+    let key: Option<str> = .None
+    for part in std.text.split(trimmed, "+") {
+        let token = onset.core.chars.trim(part)
+        if token.len() == 0 { fail .EmptyToken }
+        if modifier_named(normalize_token(token)) is .Some(m) {
+            if found.any({ f => f.family() == m.family() }) { fail .DuplicateModifier(m) }
+            found.push(m)
+            continue
+        }
+        let canonical = canonicalize_key(token)?
+        if key.is_some() { fail .MultipleKeys(canonical.name.clone()) }
+        key = .Some(canonical.name.clone())
+    }
+    let modifiers: Vec<Modifier> = []
+    for family in FAMILIES { for m in found { if m.family() == family { modifiers.push(m) } } }
+    let binding = HotkeyBinding { modifiers, key }
+    binding.validate()?
+    binding
+}
+
+pub fn HotkeyBinding.display_symbols(b: HotkeyBinding) -> str {
+    if b.is_modifier_only() { return b.modifiers[0].symbol() }
+    let out = ""
+    for i in 0..b.modifiers.len() {
+        let m = b.modifiers[i]
+        let apart = m.is_side_specific() || m is .Fn
+        if i > 0 && apart && !out.ends_with(" ") { out.push(" ") }
+        out.push(m.symbol())
+        if apart { out.push(" ") }
+    }
+    if b.key is .Some(key) { out.push(key) }
+    out
+}
+
+impl Show for HotkeyBinding {
+    fn show(x: HotkeyBinding, mut s: str) {
+        for i in 0..x.modifiers.len() {
+            if i > 0 { s.push("+") }
+            s.push("${x.modifiers[i]}")
+        }
+        if x.key is .Some(key) {
+            if x.modifiers.len() > 0 { s.push("+") }
+            s.push(key)
+        }
+    }
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Activation {
+    Hold
+    Toggle
+    HoldAndDoubleTap
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct PasteBehavior {
+    pub paste_at_cursor: bool = true
+    pub restore_clipboard: bool = true
+}
+
+/// `WarmPolicy.unload_after_idle_secs` when the computer's memory decides. A number, and not a word,
+/// so that an older version still reads the settings file. It then keeps the models loaded.
+pub const WARM_AUTOMATIC: u32 = 4_294_967_295
+/// What automatic means where memory is short or its size is not known, and what every version before
+/// it did.
+pub const WARM_IDLE_SECS: u32 = 300
+
+@derive(std.Json, Copy, Eq)
+pub struct WarmPolicy {
+    /// Seconds without a dictation after which the models leave memory. `None` keeps them, and
+    /// `WARM_AUTOMATIC` lets the computer's memory decide.
+    pub unload_after_idle_secs: Option<u32> = .Some(WARM_AUTOMATIC)
+    /// Audio kept from before the key press. Above zero the microphone stays open between dictations
+    /// while the speech model is loaded, and the system shows it as in use.
+    pub preroll_ms: u32 = 0
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct HistoryPolicy {
+    pub enabled: bool = true
+    pub max_entries: Option<u32> = .None
+    pub retention_days: Option<u32> = .None
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct UpdateSettings {
+    pub channel: onset.core.build_info.UpdateChannel = onset.core.build_info.default_channel()
+    pub auto_check: bool = true
+}
+
+/// Alerts about the threads of T3 Code (docs/HELPER.md). They need a connected machine, so without one
+/// nothing here does anything.
+@derive(std.Json, Eq)
+pub struct HelperSettings {
+    pub waiting: bool = true
+    pub finished: bool = true
+    pub failed: bool = true
+    /// The connected machines. Their sign-ins are in the Keychain and not here.
+    pub servers: Vec<HelperServer> = []
+}
+
+@derive(std.Json, Eq)
+pub struct HelperServer {
+    /// Its address without a path.
+    pub server: str
+    pub name: str
+}
+
+pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500
+
+/// `Settings {}` is what a new user has, and what each field is that a saved file does not name.
+@derive(std.Json, Eq)
+pub struct Settings {
+    pub hotkey: HotkeyBinding = HotkeyBinding {}
+    pub activation: Activation = .HoldAndDoubleTap
+    pub mic_device: Option<str> = .None
+    pub speech_model: Option<onset.core.ids.ModelId> = .None
+    /// The language the user speaks: a code such as `en`, or `ANY_LANGUAGE`. `None` is this computer's
+    /// first language, or English when the speech model does not know it. A file written before this
+    /// existed loads with `None`.
+    pub spoken_language: Option<str> = .None
+    /// The mode picked for every app, or on Auto the mode of the apps no rule names. Read it with
+    /// `picked` and change it with `pick` (`pick.blood`).
+    pub mode: onset.core.ids.ModeId = onset.core.ids.ModeId.clean()
+    /// While one mode is picked for every app: the mode Auto had for the apps no rule names, so that
+    /// Auto comes back as it was. A file written before Auto existed has none.
+    pub mode_for_other_apps: Option<onset.core.ids.ModeId> = .None
+    pub modes: Vec<onset.core.mode.Mode> = onset.core.mode.Mode.built_in()
+    pub providers: Vec<onset.core.provider.ProviderConfig> = []
+    pub paste: PasteBehavior = PasteBehavior {}
+    pub warm: WarmPolicy = WarmPolicy {}
+    pub history: HistoryPolicy = HistoryPolicy {}
+    pub llm_timeout_ms: u32 = DEFAULT_LLM_TIMEOUT_MS
+    pub sounds: bool = true
+    pub launch_at_login: bool = false
+    /// The user corrects a name in the text field, and Onset writes it that way from then on. Files
+    /// written before it worked have a `learn_from_corrections` that did nothing and was always false.
+    /// It has another name so that they load with it on.
+    pub learn_from_edits: bool = true
+    /// Writes spoken lists, numbers, formatting commands and spelled-out words the way the speaker
+    /// meant them. Every mode but Raw, which the list no longer shows. On by default, and a file from
+    /// before settings version 7, when it was off by default, loads with it on.
+    pub smart_formatting: bool = true
+    /// The names in the window in front help with a dictation into it. What is read lives in memory for
+    /// that dictation and goes nowhere. On unless the user turns it off.
+    pub read_screen: bool = true
+    /// The app a dictation goes to picks its style: the mode Auto. A file written before this existed
+    /// loads with the built-in rules enabled. An explicit opt-out stays off.
+    pub app_styles: onset.core.style.AppStyles = onset.core.style.AppStyles {}
+    /// Words in the recording bar keep up while the user talks: the speech helper decodes short previews
+    /// between pauses. On unless the user turns it off: words that wait for a pause look as if Onset had
+    /// stopped listening. Off, the bar gets its words at pauses, and a release in the middle of a sentence
+    /// never waits for a preview's last few milliseconds.
+    pub live_words: bool = true
+    /// The connected service that reads a dictation after release, when a slip may be announced in it, and
+    /// applies the slip ("no wait, I meant Wednesday"). `None` until the user picks one, which is their
+    /// consent that the words go there, also where an app picked the style.
+    pub fix_slips: Option<onset.core.ids.ProviderId> = .None
+    /// Dictations leave out what other people in the room and a television say. Off until the user turns
+    /// it on, because it needs a download (`SPEAKER_MODEL`).
+    pub own_voice: bool = false
+    /// Release channel and background update check switch. Defaults to the channel the installed build
+    /// came from and `auto_check` on.
+    pub updates: UpdateSettings = UpdateSettings {}
+    pub helper: HelperSettings = HelperSettings {}
+}
+
+/// Whether `id` is a connected service, and not the model on this computer.
+pub fn Settings.is_a_service(s: Settings, id: onset.core.ids.ProviderId) -> bool {
+    for provider in s.providers { if provider.id == id && !(provider.kind is .LocalLlama { .. }) { return true } }
+    false
+}
+
+/// The mode with this id: one from the list, else a built-in one the list does not show.
+pub fn Settings.find_mode(s: Settings, id: onset.core.ids.ModeId) -> Option<onset.core.mode.Mode> {
+    for mode in s.modes { if mode.id == id { return .Some(mode.clone()) } }
+    onset.core.mode.Mode.built_in_by_id(id)
+}

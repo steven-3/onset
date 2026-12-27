@@ -1,0 +1,283 @@
+/// What T3 Code's server is asked and what it answers: MCP over HTTP of 2026-07-28 with its events
+/// extension. Texts only, no network. Written after T3 Code 0.1.19, see docs/HELPER.md.
+namespace onset_helper.t3
+
+const PROTOCOL: str = "2026-07-28"
+/// Where T3 Code opens a thread of any machine.
+const HOSTED_APP: str = "https://app.t3.codes"
+
+/// The kinds of event the helper follows. T3 Code has one stream for each.
+pub const STREAMS: [str; 3] = ["thread.run_settled", "thread.needs_input", "thread.input_resolved"]
+
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// No answer, or one of something in between.
+    Unreachable
+    /// The sign-in ended or was revoked.
+    SignIn
+    /// This T3 Code has no events yet.
+    TooOld
+    /// An answer that makes no sense.
+    BadData
+}
+
+// Requests
+
+/// A server with the token it gave.
+pub struct Access { pub server: str, pub token: str }
+
+/// A POST to `/mcp`. `name` is that of the tool or the event, and `params` the inside of an object.
+pub fn request(to: Access, method: str, name: str, params: str) -> onset.os.mac.http.Request {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":{\"name\":${std.json.encode(name)},$params,\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"$PROTOCOL\",\"io.modelcontextprotocol/clientCapabilities\":{\"extensions\":{\"io.modelcontextprotocol/events\":{}}},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"Onset\",\"version\":\"1\"}}}}"
+    onset.os.mac.http.Request {
+        url: "${to.server}/mcp"
+        body: .Some(std.bytes.of_str(body))
+        headers: [
+            ("authorization", "Bearer ${to.token}")
+            ("content-type", "application/json")
+            ("accept", "application/json, text/event-stream")
+            ("mcp-method", method.clone())
+            ("mcp-name", name.clone())
+            ("mcp-protocol-version", PROTOCOL.clone())
+        ]
+    }
+}
+
+pub fn tool(to: Access, name: str, arguments: str) -> onset.os.mac.http.Request {
+    request(to, "tools/call", name, "\"arguments\":{$arguments}")
+}
+
+/// Everything after `cursor`, or from now on without one.
+pub fn stream(to: Access, name: str, cursor: Option<str>, limits: onset_helper.limits.Limits) -> onset.os.mac.http.Request {
+    request(to, "events/stream", name, "\"cursor\":${std.json.encode(cursor)},\"maxAgeMs\":${limits.oldest_news_ms},\"heartbeatMs\":${limits.heartbeat_ms}")
+}
+
+pub fn environment(to: Access) -> onset.os.mac.http.Request { tool(to, "t3_environment_read", "") }
+
+pub fn projects(to: Access) -> onset.os.mac.http.Request { tool(to, "t3_project_list", "") }
+
+/// The threads at work, of which those that wait say so.
+pub fn busy_threads(to: Access, from: u64) -> onset.os.mac.http.Request {
+    tool(to, "t3_thread_list", "\"allProjects\":true,\"statuses\":[\"running\",\"waiting\"],\"limit\":100,\"cursor\":$from")
+}
+
+/// The state of a thread with the last few things in it. Never call it for the thread of an agent:
+/// reading that marks its result as delivered.
+pub fn thread(to: Access, id: str) -> onset.os.mac.http.Request {
+    tool(to, "t3_thread_read", "\"threadId\":${std.json.encode(id)},\"view\":\"activity\",\"limit\":8,\"runLimit\":1,\"maxCharsPerItem\":600")
+}
+
+pub fn questions(to: Access, thread: str) -> onset.os.mac.http.Request {
+    tool(to, "t3_pending_request", "\"action\":\"list\",\"threadId\":${std.json.encode(thread)}")
+}
+
+pub fn question(to: Access, thread: str, id: str) -> onset.os.mac.http.Request {
+    tool(to, "t3_pending_request", "\"action\":\"read\",\"threadId\":${std.json.encode(thread)},\"requestId\":${std.json.encode(id)}")
+}
+
+// Answers
+
+/// What the head of an answer says, before anybody reads the rest.
+pub fn check_status(status: i64) fails { Trouble } {
+    if status == 200 { return }
+    if status == 401 || status == 403 { fail .SignIn }
+    if status == 400 || status == 404 || status == 405 { fail .TooOld }
+    fail .Unreachable
+}
+
+/// The structured result of a tool. None when the tool said no, such as for a thread that is gone.
+pub fn result<T: std.Json>(body: [u8]) -> Option<T> fails { Trouble } {
+    try {
+        let answer = std.json.Cursor.new(body).field("result")?
+        if answer.bool_or("isError", false)? { return .None }
+        .Some(answer.field("structuredContent")?.decode<T>()?)
+    } catch { std.json.Bad { .. } => fail Trouble.BadData }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Environment { pub environment_id: str, pub label: str = "" }
+
+@derive(std.Json)
+pub struct Project { pub id: str, pub title: str = "" }
+
+@derive(std.Json)
+pub struct Projects { pub projects: Vec<Project> }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Row {
+    pub thread_id: str
+    pub waiting_for_input: bool = false
+    pub relationship_to_parent: Option<str> = .None
+    pub delegated_from: Option<std.json.Value> = .None
+    pub updated_at: str = ""
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Rows { pub threads: Vec<Row>, pub next_cursor: Option<u64> = .None }
+
+/// Whether an agent or another machine started it, and not the user.
+pub fn Row.of_an_agent(r: Row) -> bool { (r.relationship_to_parent ?? "") == "subagent" || r.delegated_from is .Some(_) }
+
+@derive(std.Json)
+struct Background { kind: str = "", awaited: bool = false }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Detail {
+    title: str = ""
+    link: Option<str> = .None
+    project_id: str = ""
+    status: str = ""
+    latest_run_id: Option<str> = .None
+    relationship_to_parent: Option<str> = .None
+    delegated_from: Option<std.json.Value> = .None
+    pending_request_count: u64 = 0
+    archived: bool = false
+    settled: bool = false
+    snoozed: bool = false
+    blocked_on_thread_wait: bool = false
+    pending_background_tasks: Vec<Background> = []
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Run { run_id: str = "", started_at: Option<str> = .None, completed_at: Option<str> = .None }
+
+@derive(std.Json)
+struct Entry { r#type: str = "", status: str = "", text: Option<str> = .None }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Reading { priv thread: Detail, priv recent_runs: Vec<Run> = [], priv items: Vec<Entry> = [] }
+
+pub fn Reading.title(r: Reading) -> str { r.thread.title.clone() }
+
+pub fn Reading.project(r: Reading) -> str { r.thread.project_id.clone() }
+
+pub fn Reading.link(r: Reading) -> Option<str> { r.thread.link.clone() }
+
+/// `for_run` is the turn whose end this is about, or empty.
+pub fn Reading.state(r: Reading, for_run: str) -> onset_helper.watch.Thread {
+    let t = r.thread
+    let failed = t.status == "failed"
+    let turn_ms: Option<u64> = .None
+    for run in r.recent_runs {
+        if run.run_id == for_run {
+            let from = millis(run.started_at ?? "") ?? 0
+            let to = millis(run.completed_at ?? "") ?? 0
+            if from > 0 && to >= from { turn_ms = .Some((to - from).to_u64()) }
+        }
+    }
+    let waits = t.pending_request_count > 0
+    onset_helper.watch.Thread {
+        of_no_interest: (t.relationship_to_parent ?? "") == "subagent" || t.delegated_from is .Some(_) || t.archived || t.settled || t.snoozed
+        // Its other commands, such as a server that it left running, hold nobody up.
+        goes_on: t.blocked_on_thread_wait || t.pending_background_tasks.any({ task => task.awaited || (task.kind != "command" && task.kind != "monitor") })
+        ended: t.status == "completed" || failed
+        failed
+        last_run: (t.latest_run_id ?? "").clone()
+        turn_ms
+        waits
+        line: if waits { r.last("approval_request", true) } else if failed { r.last("error", false) } else { r.last("assistant_message", false) }
+    }
+}
+
+fn Reading.last(r: Reading, kind: str, open: bool) -> str {
+    let text = ""
+    for item in r.items { if item.r#type == kind && (!open || item.status == "waiting") { text = (item.text ?? "").clone() } }
+    text
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Requests { pub request_ids: Vec<str> }
+
+@derive(std.Json)
+struct Question { question: str = "", header: str = "" }
+
+@derive(std.Json)
+pub struct Questions { priv questions: Vec<Question> }
+
+/// The first question. The others come after it in T3 Code too.
+pub fn Questions.line(q: Questions) -> str {
+    let .Some(first) = q.questions.get_view(0) else { return "" }
+    if first.question != "" { first.question.clone() } else { first.header.clone() }
+}
+
+// Events
+
+@derive(Eq, Show)
+pub enum Said {
+    /// The stream is open. `gap` when T3 Code no longer has all that happened since the cursor.
+    Open { cursor: Option<str>, gap: bool }
+    Beat { cursor: Option<str> }
+    /// Without an event when it is of no interest, or not understood.
+    Happened { cursor: Option<str>, event: Option<onset_helper.watch.Event> }
+    /// The server ends the stream, and says why when it was because of the sign-in.
+    Over { signed_out: bool }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Milestone {
+    r#type: str
+    thread_id: Option<str> = .None
+    run_id: str = ""
+    outcome: str = ""
+    occurred_at: str = ""
+    is_subagent_child: bool = false
+    workflow_run_id: Option<str> = .None
+}
+
+@derive(std.Json, Copy)
+struct Reason { code: i64 = 0 }
+
+/// One message of a stream.
+pub fn said(data: str) -> Said fails { Trouble } {
+    try {
+        let message = std.json.Cursor.new(data)
+        let method = message.str_or("method", "")?
+        if method == "" { return .Over { signed_out: false } }
+        let params = message.field("params")?
+        let cursor = params.opt_str("cursor")?
+        match method {
+            "notifications/events/active" => .Open { cursor, gap: params.bool_or("truncated", false)? }
+            "notifications/events/event" => .Happened { cursor, event: happened(params) }
+            "notifications/events/terminated" => {
+                let why = params.field("error")?.decode<Reason>()?
+                .Over { signed_out: why.code == -32024 }
+            }
+            _ => .Beat { cursor }
+        }
+    } catch { std.json.Bad { .. } => fail Trouble.BadData }
+}
+
+fn happened(params: std.json.Cursor) -> Option<onset_helper.watch.Event> {
+    let read: Option<Milestone> = try { params.field("data")?.decode<Milestone>()? }.ok()
+    let .Some(m) = read else { return .None }
+    let .Some(thread) = m.thread_id else { return .None }
+    if m.is_subagent_child || m.workflow_run_id is .Some(_) { return .None }
+    let time = millis(m.occurred_at) ?? 0
+    match m.r#type {
+        "thread.run_settled" => match m.outcome {
+            "completed" | "failed" => .Some(.Ended { thread, run: m.run_id.clone(), failed: m.outcome == "failed", time })
+            _ => .Some(.Stopped { thread })
+        }
+        "thread.needs_input" => .Some(.Asks { thread, time })
+        "thread.input_resolved" => .Some(.Answered { thread })
+        _ => .None
+    }
+}
+
+/// Milliseconds since 1970 of a time as T3 Code writes it.
+pub fn millis(time: str) -> Option<i64> {
+    let at: Option<std.time.Timestamp> = try std.time.parse_rfc3339(time)
+    if at is .Some(t) { .Some(t.ns / 1_000_000) } else { .None }
+}
+
+/// A thread, by the names that a link to it needs.
+pub struct Target { pub server: str, pub environment: str, pub thread: str }
+
+/// `given` when it opens exactly `target`, on its server or in T3 Code's own web app.
+pub fn checked_link(given: str, target: Target) -> Option<str> {
+    let path = "/threads/"
+    std.enc.push_percent(mut path, target.environment, .Component)
+    path.push("/")
+    std.enc.push_percent(mut path, target.thread, .Component)
+    if given == "$HOSTED_APP$path" || given == "${target.server}$path" { .Some(given.clone()) } else { .None }
+}

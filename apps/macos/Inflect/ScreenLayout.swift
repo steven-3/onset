@@ -9,13 +9,13 @@ struct ScreenLayout {
         self.notch = notch
     }
 
-    #if BEHAVIOR
+    #if BEHAVIOR || WALKTHROUGH
     /// Lets the checks see the bar around a notch on a Mac without one.
     static var pretendNotch: CGSize?
     #endif
 
     init(_ screen: NSScreen) {
-        #if BEHAVIOR
+        #if BEHAVIOR || WALKTHROUGH
         if let size = Self.pretendNotch {
             let bottom = screen.frame.maxY - size.height
             notch = CGRect(x: screen.frame.midX - size.width / 2, y: bottom, width: size.width, height: size.height)
@@ -56,19 +56,20 @@ struct ScreenLayout {
     }
 
     /// Where the panel of the bar goes: around the notch, or below the menu bar.
-    func barFrame(avoiding menu: CGRect?, width: CGFloat = 0) -> CGRect {
-        guard let notch, let size = hold(avoiding: menu) else { return recordingFrame(avoiding: menu) }
-        return around(notch, width: max(width, NotchLayout.width(size)))
+    /// `height` is that of a bar that takes more than usual.
+    func barFrame(avoiding menu: CGRect?, width: CGFloat = 0, height: CGFloat = 0) -> CGRect {
+        guard let notch, let size = hold(avoiding: menu) else { return recordingFrame(avoiding: menu, height: height) }
+        return around(notch, width: max(width, NotchLayout.width(size)), height: height)
     }
 
-    private func around(_ notch: CGRect, width: CGFloat) -> CGRect {
+    private func around(_ notch: CGRect, width: CGFloat, height: CGFloat = 0) -> CGRect {
         let whole = width + 2 * NotchLayout.flare
-        let height = notch.height + NotchLayout.drop(2)
+        let height = max(height, notch.height + NotchLayout.drop(2))
         return CGRect(x: round(notch.midX - whole / 2), y: notch.maxY - height, width: whole, height: height)
     }
 
-    func recordingFrame(avoiding menu: CGRect?) -> CGRect {
-        let size = LayoutSize.strip
+    func recordingFrame(avoiding menu: CGRect?, height: CGFloat = 0) -> CGRect {
+        let size = CGSize(width: LayoutSize.strip.width, height: max(height, LayoutSize.strip.height))
         let center = notch?.midX ?? usable.midX
         let area = usable.insetBy(dx: Space.small, dy: 0)
         let width = min(size.width, area.width)

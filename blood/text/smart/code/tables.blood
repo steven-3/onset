@@ -1,0 +1,131 @@
+namespace onset.text.smart.code.tables
+
+// What is known about code: file endings, web endings, programs. The port of
+// `crates/inflect-text/src/smart/code/tables.rs`, so far only what `keeps_its_case` reads.
+
+/// File endings that are no English word: "dot py" is a file ending and nothing else.
+pub fn is_file_ending(word: str) -> bool {
+    match word {
+        "bash" | "bat" | "bmp" | "cjs" | "conf" | "cpp" | "cs" | "css" | "csv" | "cts" | "db" | "doc" | "docx" | "ejs"
+            | "epub" | "exe" | "gif" | "gz" | "heic" | "hpp" | "htm" | "html" | "ico" | "ini" | "ipynb" | "jpeg" | "jpg"
+            | "js" | "json" | "jsonl" | "jsx" | "kt" | "less" | "md" | "mdx" | "mjs" | "mov" | "mp3" | "mp4" | "mts" | "otf"
+            | "pdf" | "php" | "plist" | "png" | "ppt" | "pptx" | "prisma" | "proto" | "ps1" | "psd" | "py" | "pyc" | "rb"
+            | "rs" | "rtf" | "sass" | "scss" | "sql" | "sqlite" | "srt" | "svelte" | "svg" | "tf" | "toml" | "ts" | "tsv"
+            | "tsx" | "ttf" | "txt" | "vue" | "wasm" | "wav" | "webm" | "webp" | "woff" | "woff2" | "xcodeproj" | "xls"
+            | "xlsx" | "xml" | "yaml" | "yml" | "zip" | "zsh" => true
+        _ => false
+    }
+}
+
+/// The last part of a web address, where it is no word of its own.
+pub fn is_domain_ending(word: str) -> bool {
+    match word {
+        "ai" | "com" | "dev" | "edu" | "gov" | "io" | "net" | "org" => true
+        _ => false
+    }
+}
+
+/// Any number of plain words may follow.
+pub const MANY: u64 = 5
+
+/// How many plain words may follow the command `word` of `program`, both in lower case. `None` when
+/// the program has no such command.
+pub fn words_after(program: str, word: str) -> Option<u64> {
+    match program {
+        "bun" | "npm" | "pnpm" | "yarn" => node_words_after(word)
+        "brew" => match word {
+            "cleanup" | "doctor" | "list" | "update" => .Some(0)
+            "info" | "search" | "tap" => .Some(1)
+            "install" | "uninstall" | "upgrade" => .Some(MANY)
+            "services" => .Some(2)
+            _ => .None
+        }
+        "cargo" => match word {
+            "add" => .Some(MANY)
+            "bench" | "build" | "check" | "clean" | "clippy" | "doc" | "fix" | "fmt" | "init" | "publish"
+                | "run" | "tree" | "update" => .Some(0)
+            "install" | "new" | "test" => .Some(1)
+            _ => .None
+        }
+        "docker" => match word {
+            "build" | "images" | "login" | "ps" => .Some(0)
+            "compose" | "network" | "run" | "volume" => .Some(2)
+            "exec" => .Some(3)
+            "inspect" | "kill" | "logs" | "pull" | "push" | "rm" | "rmi" | "start" | "stop" | "system" => .Some(1)
+            _ => .None
+        }
+        "gh" => match word {
+            "auth" => .Some(1)
+            "issue" | "pr" | "release" | "repo" | "run" | "workflow" => .Some(2)
+            _ => .None
+        }
+        "git" => match word {
+            "add" => .Some(MANY)
+            "bisect" | "blame" | "branch" | "cherry-pick" | "clone" | "log" | "merge" | "rebase" | "reset"
+                | "restore" | "revert" | "rm" | "show" | "stash" | "switch" | "tag" => .Some(1)
+            "checkout" | "config" | "diff" | "fetch" | "mv" | "pull" | "push" | "remote" | "worktree" => .Some(2)
+            "clean" | "commit" | "init" | "reflog" | "status" => .Some(0)
+            _ => .None
+        }
+        "go" => match word {
+            "build" | "fmt" | "generate" | "run" | "test" | "vet" => .Some(0)
+            "mod" => .Some(1)
+            _ => .None
+        }
+        "kubectl" => match word {
+            "apply" => .Some(0)
+            "config" | "delete" | "describe" | "exec" | "get" | "rollout" => .Some(2)
+            "logs" | "scale" | "top" => .Some(1)
+            _ => .None
+        }
+        "make" => match word {
+            "all" | "build" | "check" | "clean" | "deploy" | "dev" | "docs" | "fmt" | "format" | "install"
+                | "lint" | "release" | "run" | "setup" | "test" => .Some(0)
+            _ => .None
+        }
+        "pip" => match word {
+            "freeze" | "list" => .Some(0)
+            "install" | "uninstall" => .Some(MANY)
+            "show" => .Some(1)
+            _ => .None
+        }
+        "supabase" => match word {
+            "db" | "functions" => .Some(2)
+            "init" | "link" | "login" | "start" | "status" | "stop" => .Some(0)
+            _ => .None
+        }
+        "swift" => match word {
+            "build" | "run" | "test" => .Some(0)
+            "package" => .Some(1)
+            _ => .None
+        }
+        "terraform" => match word {
+            "apply" | "destroy" | "init" | "plan" => .Some(0)
+            _ => .None
+        }
+        "vercel" => match word {
+            "deploy" | "link" | "login" | "logs" => .Some(0)
+            "env" => .Some(1)
+            _ => .None
+        }
+        "wrangler" => match word {
+            "deploy" | "dev" | "login" | "tail" => .Some(0)
+            _ => .None
+        }
+        "ps" => match word {
+            "aux" | "ef" => .Some(0)
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+priv fn node_words_after(word: str) -> Option<u64> {
+    match word {
+        "add" | "i" | "install" | "remove" | "uninstall" | "update" | "upgrade" => .Some(MANY)
+        "audit" | "init" | "link" | "run" | "view" | "why" => .Some(1)
+        "build" | "ci" | "dev" | "lint" | "login" | "outdated" | "publish" | "start" | "test" | "typecheck" => .Some(0)
+        "create" | "dlx" | "exec" | "x" => .Some(2)
+        _ => .None
+    }
+}

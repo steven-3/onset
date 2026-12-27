@@ -1,0 +1,7 @@
+namespace onset.text.fillers.taken_back
+
+// What the speaker took back: "at nine, no wait, at ten". The port of
+// `crates/inflect-text/src/fillers/taken_back.rs`, so far only what other modules use.
+
+/// `text` without what the speaker took back, or `None` when nothing was.
+pub fn without_what_was_taken_back(_text: str) -> Option<str> { onset.text.not_ported.yet() }

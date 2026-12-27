@@ -1,0 +1,65 @@
+namespace compare.core.voice
+
+/// 16 kHz sound, and in parts of how many samples it comes.
+@derive(std.Json)
+priv struct Sound {
+    sound: Vec<i16>
+    part: u64
+}
+
+pub fn samples(sound: [i16]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(sound.len())
+    for s in sound { out.push(s.to_f32() / 32768.0) }
+    out
+}
+
+@derive(std.Json)
+priv struct After {
+    found: Option<onset.core.voice.Span>
+    heard: u64
+    until_frame: u64
+    end: Option<u64>
+    quiet: Option<u64>
+    since_talk: Option<u64>
+    words_end: Option<u64>
+    loud_sound: Option<onset.core.voice.Span>
+}
+
+priv fn follow(s: Sound) -> Vec<After> {
+    let sound = samples(s.sound)
+    let voice = onset.core.voice.VoiceTracker.new()
+    let out: Vec<After> = []
+    let at: u64 = 0
+    while at < sound.len() {
+        let to = std.num.min(at + s.part, sound.len())
+        let found = voice.push(sound[at..to])
+        out.push(After {
+            found
+            heard: voice.heard()
+            until_frame: voice.until_frame()
+            end: voice.end()
+            quiet: voice.quiet()
+            since_talk: voice.since_talk()
+            words_end: voice.words_end()
+            loud_sound: voice.loud_sound()
+        })
+        at = to
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "follow" => c.run(follow)
+        "speech_range" => c.run<Sound, Option<onset.core.voice.Span>> { s => onset.core.voice.speech_range(samples(s.sound)) }
+        "sound_range" => c.run<Sound, Option<onset.core.voice.Span>> { s => onset.core.voice.sound_range(samples(s.sound)) }
+        "holds_voice" => c.run<Sound, bool> { s => onset.core.voice.holds_voice(samples(s.sound)) }
+        "guess" => c.run(onset.core.voice.is_guess_for_a_noise)
+        _ => {}
+    }
+}
+
+@export("compare_core_voice")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

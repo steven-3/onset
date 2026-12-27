@@ -1,0 +1,25 @@
+namespace onset.text.learn.judge
+
+// What an edit somebody made by hand teaches, when nobody said it is a correction. The port of
+// `crates/inflect-text/src/learn/judge.rs`, so far only what other modules use.
+
+/// `term` with its parts as words of their own: "NoteSector" is said as two.
+pub fn said_apart(term: str) -> str {
+    let out = std.text.with_capacity(term.len() + 4)
+    let was_lower = false
+    for c in term.chars() {
+        if was_lower && onset.core.chars.is_uppercase(c) { out.push(" ") }
+        was_lower = onset.core.chars.is_lowercase(c)
+        out.push_char(c)
+    }
+    out
+}
+
+/// Written with a capital without being a name.
+pub fn is_calendar_word(word: str) -> bool {
+    match word {
+        "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "january" | "february"
+            | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december" => true
+        _ => false
+    }
+}

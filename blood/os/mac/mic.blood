@@ -1,0 +1,192 @@
+/// The microphone through CoreAudio, without the AudioUnit that cpal puts in between: the device
+/// calls `input` on its real-time thread, which mixes the channels into one and writes to a ring.
+namespace onset.os.mac.mic
+
+/// Enough for a normal thread that is held up for a while.
+const RING_SECONDS: u64 = 15
+const FRAMES_AT_ONCE: u32 = 256
+
+const SYSTEM: u32 = 1
+const GLOBAL: u32 = 0x676c_6f62 // 'glob'
+const INPUT: u32 = 0x696e_7074 // 'inpt'
+const DEFAULT_INPUT: u32 = 0x6449_6e20 // 'dIn '
+const SAMPLE_RATE: u32 = 0x6e73_7274 // 'nsrt'
+const BUFFER_FRAMES: u32 = 0x6673_697a // 'fsiz'
+const IS_ALIVE: u32 = 0x6c69_766e // 'livn'
+
+@derive(Copy) @repr(C)
+struct Address { selector: u32, scope: u32, element: u32 }
+
+/// One of the buffers of an `AudioBufferList`. A device with several streams has several.
+@derive(Copy) @repr(C)
+struct Buffer { channels: u32, bytes: u32, data: std.ffi.Ptr<f32> }
+
+@target(os: "macos")
+pub shareable extern service Audio {
+    fn get_u32(object: u32, address: Address, about_size: u32, about: Option<std.ffi.Ptr<u8>>, mut size: u32, mut value: u32) -> i32 = "AudioObjectGetPropertyData"
+    fn get_f64(object: u32, address: Address, about_size: u32, about: Option<std.ffi.Ptr<u8>>, mut size: u32, mut value: f64) -> i32 = "AudioObjectGetPropertyData"
+    fn set_u32(object: u32, address: Address, about_size: u32, about: Option<std.ffi.Ptr<u8>>, size: u32, @ptr value: [u32]) -> i32 = "AudioObjectSetPropertyData"
+    fn listen(object: u32, address: Address, call: std.ffi.CFn<fn(u32, u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>, context: u64) -> i32 = "AudioObjectAddPropertyListener"
+    fn unlisten(object: u32, address: Address, call: std.ffi.CFn<fn(u32, u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>, context: u64) -> i32 = "AudioObjectRemovePropertyListener"
+    fn input_new(device: u32, call: std.ffi.CFn<fn(u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u32>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>, context: u64, mut id: u64) -> i32 = "AudioDeviceCreateIOProcID"
+    fn input_drop(device: u32, id: u64) -> i32 = "AudioDeviceDestroyIOProcID"
+    fn start(device: u32, id: u64) -> i32 = "AudioDeviceStart"
+    fn stop(device: u32, id: u64) -> i32 = "AudioDeviceStop"
+    @c_symbol("onset_mic_input") fn input_call() -> std.ffi.CFn<fn(u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u32>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>
+    @c_symbol("onset_mic_changed") fn changed_call() -> std.ffi.CFn<fn(u32, u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    NoMicrophone
+    /// What the system said no with.
+    Refused { status: i32 }
+}
+
+/// What the real-time thread and the reading thread share.
+pub struct Capture {
+    ring: onset.audio.ring.Ring
+    /// The loudest sample since somebody asked, as the bits of an `f32`.
+    peak: Atomic<u32>
+    /// The device is gone or has a new sample rate, so this stream says nothing any more.
+    changed: Atomic<bool>
+}
+
+pub fn Capture.new(sample_rate: u32) -> Shared<Capture> {
+    Shared.new(Capture {
+        ring: onset.audio.ring.Ring.new(sample_rate.to_u64() * RING_SECONDS)
+        peak: Atomic.new(0)
+        changed: Atomic.new(false)
+    })
+}
+
+/// What the device calls with each piece of sound. It waits for nothing and asks for no memory.
+@c_fn("onset_mic_input")
+fn input(
+    _device: u32,
+    _now: Option<std.ffi.Ptr<u8>>,
+    buffers: Option<std.ffi.Ptr<u32>>,
+    _input_time: Option<std.ffi.Ptr<u8>>,
+    _output: Option<std.ffi.Ptr<u8>>,
+    _output_time: Option<std.ffi.Ptr<u8>>,
+    context: Option<std.ffi.Ptr<()>>,
+) -> i32 {
+    if buffers is .Some(list) {
+        provide { std.Unsafe } { onset.os.context.with<Capture>(context, { capture => take(capture, list) }) }
+    }
+    0
+}
+
+/// Mixes the channels of all buffers into one.
+@budget(max_heap_allocs: 0)
+fn take(capture: Capture, list: std.ffi.Ptr<u32>) needs { std.Unsafe } {
+    let count = list.read().to_u64()
+    if count == 0 { return }
+    let buffers = std.ffi.Ptr.from_raw<Buffer>(list.byte_add(8).raw())
+    let channels: u32 = 0
+    let frames: u64 = std.u64.MAX
+    for b in 0..count {
+        let buffer = buffers.read_at(b)
+        if buffer.channels == 0 || buffer.data.is_null() { return }
+        channels += buffer.channels
+        frames = std.num.min(frames, (buffer.bytes / (4 * buffer.channels)).to_u64())
+    }
+    let share = 1.0 / channels.to_f32()
+    let peak = std.f32.from_bits(capture.peak.load(.Relaxed))
+    for frame in 0..frames {
+        let sum: f32 = 0.0
+        for b in 0..count {
+            let buffer = buffers.read_at(b)
+            let width = buffer.channels.to_u64()
+            for c in 0..width { sum += buffer.data.read_at(frame * width + c) }
+        }
+        let mixed = sum * share
+        let sample: f32 = if mixed.is_finite() { mixed } else { 0.0 }
+        peak = std.f32.max(peak, sample.abs())
+        capture.ring.push(sample)
+    }
+    capture.peak.store(peak.to_bits(), .Relaxed)
+}
+
+/// What the system calls when the device goes or changes its rate.
+@c_fn("onset_mic_changed")
+fn changed(_object: u32, _count: u32, _addresses: Option<std.ffi.Ptr<u8>>, context: Option<std.ffi.Ptr<()>>) -> i32 {
+    onset.os.context.with<Capture>(context, { capture => capture.changed.store(true, .Release) })
+    0
+}
+
+/// A running microphone. `stop` ends it.
+pub linear struct Mic {
+    priv device: u32
+    priv id: u64
+    priv for_input: u64
+    priv for_changes: u64
+    priv capture: Shared<Capture>
+    priv resampler: onset.audio.resample.Resampler
+}
+
+fn global(selector: u32) -> Address { Address { selector, scope: GLOBAL, element: 0 } }
+
+pub fn default_device() -> u32 needs { Audio } fails { Failure } {
+    let device: u32 = 0
+    let size: u32 = 4
+    let status = Audio.get_u32(SYSTEM, global(DEFAULT_INPUT), 0, .None, mut size, mut device)
+    if status != 0 { fail .Refused { status } }
+    if device == 0 { fail .NoMicrophone }
+    device
+}
+
+/// The system asks the user for the microphone at the first start, if nobody answered that yet.
+pub fn start(device: u32) -> Mic needs { Audio } fails { Failure } {
+    let rate: f64 = 0.0
+    let size: u32 = 8
+    check(Audio.get_f64(device, global(SAMPLE_RATE), 0, .None, mut size, mut rate))?
+    if rate < 1.0 { fail .NoMicrophone }
+    // A device that wants another size keeps its own.
+    let _ = Audio.set_u32(device, Address { selector: BUFFER_FRAMES, scope: INPUT, element: 0 }, 0, .None, 4, [FRAMES_AT_ONCE])
+    let capture = Capture.new(rate.to_u32())
+    let mic = Mic {
+        device
+        id: 0
+        for_input: onset.os.context.lend(capture.share())
+        for_changes: onset.os.context.lend(capture.share())
+        capture
+        resampler: onset.audio.resample.Resampler.new(rate.to_u32())
+    }
+    errdefer stop(move mic)
+    for selector in [IS_ALIVE, SAMPLE_RATE] {
+        check(Audio.listen(device, global(selector), Audio.changed_call(), mic.for_changes))?
+    }
+    check(Audio.input_new(device, Audio.input_call(), mic.for_input, mut mic.id))?
+    check(Audio.start(device, mic.id))?
+    mic
+}
+
+/// Adds what was heard since the last call to `out`, as 16 kHz.
+pub fn Mic.read(mut mic: Mic, mut out: Vec<f32>) {
+    let heard: Vec<f32> = []
+    let _ = mic.capture.with({ capture => capture.ring.drain(mut heard) })
+    mic.resampler.process(heard, mut out)
+}
+
+pub fn Mic.changed(mic: Mic) -> bool { mic.capture.with({ capture => capture.changed.load(.Acquire) }) }
+
+/// Ends the stream. No callback uses the capture afterwards.
+pub fn stop(move mic: Mic) needs { Audio } {
+    let Mic { device, id, for_input, for_changes, capture, resampler } = move mic
+    let _ = resampler
+    if id != 0 {
+        let _ = Audio.stop(device, id)
+        let _ = Audio.input_drop(device, id)
+    }
+    for selector in [IS_ALIVE, SAMPLE_RATE] {
+        let _ = Audio.unlisten(device, global(selector), Audio.changed_call(), for_changes)
+    }
+    onset.os.context.take_back<Capture>(for_input)
+    onset.os.context.take_back<Capture>(for_changes)
+    Shared.release(move capture)
+}
+
+fn check(status: i32) fails { Failure } {
+    if status != 0 { fail .Refused { status } }
+}

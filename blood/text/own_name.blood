@@ -1,0 +1,21 @@
+namespace onset.text.own_name
+
+// The name of who dictates. The port of `crates/inflect-text/src/own_name.rs`, so far only what
+// other modules use.
+
+/// The first and last name on the account. It never leaves this computer, is never logged, and is no
+/// word of the vocabulary. No `Show` and no `std.Json` for it, so that no log can hold it.
+pub struct OwnName {
+    first: str
+    last: Option<str>
+}
+
+/// Reads the full name of an account, "Robin Hale" or "Robin J. Hale". `None` for one that is not
+/// written like a name, such as "admin" or "front-desk 2".
+pub fn OwnName.from_account(_full_name: str) -> Option<OwnName> { onset.text.not_ported.yet() }
+
+/// `word` is the first or the last name.
+pub fn OwnName.is(name: OwnName, word: str) -> bool {
+    if word == name.first { return true }
+    if name.last is .Some(last) { word == last } else { false }
+}

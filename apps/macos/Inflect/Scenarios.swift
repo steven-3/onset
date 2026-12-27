@@ -137,6 +137,7 @@ extension SnapshotRenderer {
 
     static func scenarios(to directory: URL) throws {
         let fixtures = try RenderFixtures(in: directory)
+        try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
 
         for scenario in Scenario.allCases {
             let folder = directory.appending(path: scenario.rawValue, directoryHint: .isDirectory)
@@ -409,5 +410,147 @@ extension SnapshotRenderer {
                 try workspace("clipboard-settings", .settings)
             }
         }
+    }
+}
+
+/// News of T3 Code for pictures and checks, sent through the engine the way the helper sends it.
+final class HelperSample {
+    static let server = "https://studio-mac.example.ts.net"
+    static let laptop = "https://laptop.example.ts.net"
+    static let threads = [
+        ("Fix the login page", "Should the reset link stay valid for one hour, or for a whole day as it does now? The help page says a day."),
+        ("Move the invoices to the new API", "npm install stripe"),
+        ("Rename the exported settings", "Which of the two names should the file keep?"),
+        ("Write the release notes for version 4, with everything customers asked for since the summer", "Are these highlights right?"),
+        ("Check why the nightly build is slow", "May I delete the old build folder?"),
+    ]
+    private let desk: FfiHelperDesk
+    var choice = FfiHelperSettings(waiting: true, finished: true, failed: true, servers: [])
+    var now: UInt64 = 1_798_360_920_000
+
+    /// Nothing is connected without `name`.
+    init(_ name: String? = "Studio Mac") {
+        desk = FfiHelperDesk(servers: [])
+        if let name { send(["event": "connected", "server": Self.server, "name": name]) }
+    }
+
+    @discardableResult func send(_ event: [String: Any]) -> FfiHelperOrders {
+        let body = (try? JSONSerialization.data(withJSONObject: event)) ?? Data()
+        let length = withUnsafeBytes(of: UInt32(body.count).littleEndian) { Data($0) }
+        return desk.receive(bytes: length + body, now: now)
+    }
+
+    private func item(_ state: String, _ thread: Int) -> [String: Any] {
+        let (title, line) = Self.threads[thread]
+        return ["id": "t3_code:mini:\(thread)", "source": "t3_code", "server": Self.server, "state": state, "place": "Website",
+                "title": title, "line": line, "time": now - UInt64(thread) * 420_000, "link": NSNull()]
+    }
+
+    func news(_ state: String, _ thread: Int = 0) { send(["event": state, "item": item(state, thread)]) }
+    func answered(_ thread: Int) { send(["event": "no_longer_waiting", "ids": ["t3_code:mini:\(thread)"]]) }
+    func connect() { _ = desk.connect(address: Self.server) }
+    func later() { desk.later(now: now) }
+
+    func view(free: Bool = true) -> FfiHelperView { desk.view(choice: choice, free: free, menuOpen: false, now: now) }
+}
+
+extension SnapshotRenderer {
+    /// Everything the app shows about the threads of T3 Code.
+    private static func helperScenes(to folder: URL, _ store: Store) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let client = store.engine as? MockEngineClient else { return }
+        func shows(_ sample: HelperSample, _ support: HelperState.Support = .ready) {
+            client.helper = HelperState(support: support, view: sample.view())
+        }
+        func picture(_ name: String, @ViewBuilder _ view: () -> some View) throws {
+            try writePair(to: folder, name: name) {
+                ZStack { Onset.desktop; view().windowSurface() }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+
+        // The alerts, below the menu bar and around a notch.
+        var alerts: [HelperAlert] = []
+        for told in [[("waiting", 0)], [("waiting", 1)], [("waiting", 3)], [("finished", 0)], [("failed", 3)],
+                     [("waiting", 0), ("waiting", 1), ("finished", 2)], [("finished", 0), ("failed", 1)]] {
+            let sample = HelperSample()
+            for (state, thread) in told { sample.news(state, thread) }
+            alerts += [sample.view().alert].compactMap(\.self)
+        }
+        for (name, notch) in [("alerts", nil), ("alerts-notch", CGSize(width: 200, height: 38))] as [(String, CGSize?)] {
+            try writePair(to: folder, name: name, size: CGSize(width: 1160, height: 640)) {
+                ZStack {
+                    Onset.desktop
+                    HStack(alignment: .top, spacing: Space.section) {
+                        ForEach(0..<2, id: \.self) { column in
+                            VStack(spacing: Space.section) {
+                                ForEach(alerts.indices.filter { $0 % 2 == column }, id: \.self) { index in
+                                    let bar = BarPicture(.alert(alerts[index]))
+                                    if let notch { bar.around(notch).fixedSize() } else { bar.floating }
+                                }
+                            }
+                        }
+                    }
+                }.onset(store)
+            }
+        }
+
+        // The menu, and its icon in the menu bar.
+        for count in [1, 3, 5] {
+            let sample = HelperSample()
+            for thread in 0..<count { sample.news("waiting", thread) }
+            shows(sample)
+            try picture("menu-\(count)") { MenuPopover(open: { _ in }, setup: {}, demo: {}) }
+        }
+        try writePair(to: folder, name: "icon", size: CGSize(width: 480, height: 96)) {
+            ZStack {
+                Onset.canvas
+                HStack(spacing: Space.gap) {
+                    ForEach(Glyph.allCases, id: \.self) { glyph in
+                        ForEach([false, true], id: \.self) { Image(nsImage: glyph.image(waiting: $0)) }
+                    }
+                }
+            }
+        }
+
+        // Settings, without a machine and with one or two in every standing.
+        store.section = .settings
+        store.tab = .general
+        func settings(_ name: String) throws {
+            let size = CGSize(width: LayoutSize.window.width, height: 1960)
+            try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        let nothing = HelperSample(nil)
+        for (name, support) in [("none", .ready), ("old-system", .oldSystem), ("not-built", .notBuilt)] as [(String, HelperState.Support)] {
+            shows(nothing, support)
+            try settings(name)
+        }
+        for event in ["connected", "sign_in_needed", "unreachable", "too_old"] {
+            let sample = HelperSample()
+            if event != "connected" {
+                sample.send(["event": "connected", "server": HelperSample.laptop, "name": "Laptop"])
+                sample.send(["event": event, "server": HelperSample.laptop])
+            }
+            shows(sample)
+            try settings(event.replacingOccurrences(of: "_", with: "-"))
+        }
+
+        // The sheet from the address to the name.
+        for (name, events) in [
+            ("address", []),
+            ("asking", [["asks": true]]),
+            ("browser", [["asks": true], ["event": "sign_in", "server": HelperSample.server, "url": HelperSample.server + "/oauth"]]),
+            ("refused", [["asks": true], ["event": "refused", "server": HelperSample.server, "why": "not_found"]]),
+            ("bad-address", [["asks": true], ["event": "refused", "server": "", "why": "bad_address"]]),
+            ("done", [["asks": true], ["event": "sign_in", "server": HelperSample.server, "url": HelperSample.server + "/oauth"],
+                      ["event": "connected", "server": HelperSample.server, "name": "Studio Mac"]]),
+        ] as [(String, [[String: Any]])] {
+            let sample = HelperSample(nil)
+            for event in events { if event["asks"] != nil { sample.connect() } else { sample.send(event) } }
+            shows(sample)
+            try picture("connect-" + name) { HelperSheet(address: events.isEmpty ? "" : HelperSample.server + "/mcp") }
+        }
+        shows(nothing)
     }
 }

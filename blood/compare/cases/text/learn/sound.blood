@@ -1,0 +1,18 @@
+namespace compare.text.learn.sound
+
+@derive(std.Json)
+pub struct Pair { pub a: str, pub b: str }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "plain_letters" => c.run(onset.text.learn.sound.plain_letters)
+        "said_as" => c.run(onset.text.learn.sound.said_as)
+        "names_sound_alike" => c.run<Pair, bool> { pair => onset.text.learn.sound.names_sound_alike(pair.a, pair.b) }
+        _ => {}
+    }
+}
+
+@export("compare_text_learn_sound")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

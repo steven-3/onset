@@ -26,7 +26,7 @@ To promote a Nightly commit to Stable:
 
 Start from a clean working tree. `scripts/release.sh` refuses to run on a dirty checkout.
 
-The Mac app holds three helpers in `Contents/Helpers`. `apps/macos/build.sh` compiles the one for Apple's on-device model (`inflect-apple-worker`) with the macOS 26 SDK: from the chosen Xcode, or from another one in `/Applications` when the chosen one is older. A release build stops when no Xcode has that SDK, and before it zips the app `scripts/release.sh` checks that all three helpers are in it and signed.
+The Mac app holds four helpers in `Contents/Helpers`. The one that follows T3 Code (`onset-helper`) needs Blood: `scripts/install-blood.sh` installs the version that `blood/workspace.blood` names, and a release build stops without it. `apps/macos/build.sh` compiles the one for Apple's on-device model (`inflect-apple-worker`) with the macOS 26 SDK: from the chosen Xcode, or from another one in `/Applications` when the chosen one is older. A release build stops when no Xcode has that SDK, and before it zips the app `scripts/release.sh` checks that all four helpers are in it and signed.
 
 Dry run a Nightly build into a local folder without uploading:
 

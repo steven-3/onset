@@ -1,0 +1,11 @@
+namespace onset.text.false_starts
+
+// Restarts that the rules alone cannot tell from what was meant. The port of
+// `crates/inflect-text/src/false_starts.rs`, so far only what other modules use.
+
+/// Whether `rules_text` has a false start worth asking the local language model about.
+pub fn has_false_start_candidate(_rules_text: str) -> bool { onset.text.not_ported.yet() }
+
+/// Accepts `candidate` only when its words are those of `rules_text` less one abandoned stretch at
+/// a false start. What comes back is made of `rules_text`, so nothing outside the cut changes.
+pub fn accept_clean_false_start_output(_rules_text: str, _candidate: str) -> Option<str> { onset.text.not_ported.yet() }

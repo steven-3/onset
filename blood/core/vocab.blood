@@ -1,0 +1,36 @@
+namespace onset.core.vocab
+
+@derive(std.Json, Copy, Eq)
+pub enum VocabSource {
+    Manual
+    Learned
+}
+
+@derive(std.Json, Eq)
+pub struct VocabEntry {
+    pub id: onset.core.ids.VocabId
+    pub term: str
+    pub heard_as: Vec<str>
+    pub source: VocabSource
+    pub enabled: bool
+    pub hits: u32
+    /// The words of `heard_as`, or the term itself, that are ordinary words too ("mark" for
+    /// "Marc"). They become the term only where the text around them shows a name. One with the
+    /// words beside it ("rock four" for "Grok") says where it was the term once, and is it again.
+    /// Set by Onset for what it learned by itself; a word the user typed in is replaced everywhere.
+    @std.Json(omit_empty)
+    pub in_names: Vec<str>
+}
+
+/// What Onset added to the vocabulary after somebody corrected a word in the text field, for
+/// telling them and for Undo.
+@derive(std.Json, Eq)
+pub struct LearnedWord {
+    pub entry_id: onset.core.ids.VocabId
+    /// The word as it is written from now on.
+    pub term: str
+    /// What Onset had written.
+    pub heard: str
+    /// The entry is new. Otherwise only `heard` was added to it.
+    pub created: bool
+}

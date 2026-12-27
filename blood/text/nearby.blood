@@ -1,0 +1,11 @@
+namespace onset.text.nearby
+
+// Words of the window in front that the recognizer wrote as something that sounds like them. The
+// port of `crates/inflect-text/src/nearby/mod.rs`, so far only what other modules use.
+
+/// The words worth knowing of a window, and the names that are likely without one.
+pub struct Nearby { words: Vec<str> }
+
+/// The words the window shows that are no ordinary ones, in lower case and sorted. No rule may take
+/// one of them for another name.
+pub fn Nearby.shown_words(_nearby: Nearby) -> Vec<str> { onset.text.not_ported.yet() }

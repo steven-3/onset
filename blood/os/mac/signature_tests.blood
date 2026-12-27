@@ -1,0 +1,29 @@
+namespace onset.os.mac.signature
+
+// The second example of RFC 8032, section 7.1.
+priv const KEY: str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+priv const SIGNATURE: str = "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+
+test "only the signature of this key over these bytes fits" {
+    provide { System, std.Unsafe } {
+        let key = std.enc.hex_decode_vec(KEY)?
+        let signature = std.enc.hex_decode_vec(SIGNATURE)?
+        assert fits(key, b"\x72", signature)
+        assert !fits(key, b"\x73", signature)
+        assert !fits(key, b"", signature)
+        assert !fits(key, b"\x72", signature.view_of()[..63])
+        let other = std.enc.hex_decode_vec("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025")?
+        assert !fits(other, b"\x72", signature)
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a signature that inflect-update made fits, and not over a changed byte" {
+    provide { System, std.Unsafe } {
+        // `sign_bytes` of crates/inflect-update, with the bytes 1 to 32 as the signing key.
+        let key = std.enc.base64_decode_vec("ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=", .Standard)?
+        let signature = std.enc.base64_decode_vec("TIlKsIwwIzCP7Lm/L5n23QjuAnQRlTtIUdBVw+010i9khw3gDPyOtDctbJ6yxfSOvHTBoO4laXlKIGEDRyOgDg==", .Standard)?
+        assert fits(key, b"{\"schema\":1,\"version\":\"0.2.0\"}", signature)
+        assert !fits(key, b"{\"schema\":1,\"version\":\"0.2.1\"}", signature)
+    }
+}

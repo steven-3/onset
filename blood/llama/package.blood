@@ -1,0 +1,15 @@
+/// The language helper, a program of its own because of the C++ in it. `LIBRARY_PATH` has to name
+/// the folder with the static libraries that the build of llama.cpp leaves.
+Package {
+    name: "llama"
+    entry: "llama.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "onset", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["llama_*", "ggml_*"]
+        macos: Link {
+            libs: ["llama", "ggml", "ggml-metal", "ggml-cpu", "ggml-base", "c++"]
+            frameworks: ["Foundation", "Metal", "MetalKit", "Accelerate"]
+        }
+    }
+}

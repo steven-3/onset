@@ -33,6 +33,7 @@ pub enum SettingGroup {
     Updates,
     History,
     Memory,
+    Helper,
 }
 
 impl SettingGroup {
@@ -45,6 +46,7 @@ impl SettingGroup {
             Self::Updates => "Updates",
             Self::History => "History",
             Self::Memory => "Memory",
+            Self::Helper => "T3 Code",
         }
     }
 }
@@ -288,6 +290,10 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
     NonUserFacingSetting {
         id: "history.max_entries",
         reason: "Advanced history entry cap, exposed only through `inflect config`; History defaults to no limit.",
+    },
+    NonUserFacingSetting {
+        id: "helper.servers",
+        reason: "The connected T3 Code machines, added and removed under T3 Code in Settings.",
     },
 ];
 
@@ -590,6 +596,34 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::Number(defaults.warm.unload_after_idle_secs),
             platforms: SettingPlatform::DESKTOP,
         },
+        SettingDescriptor {
+            id: "helper.waiting",
+            group: SettingGroup::Helper,
+            label: "When a thread waits for me",
+            help: "Shows its question. The menu keeps it until it is answered.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.waiting),
+            // Windows gets them with its own part of the helper.
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.finished",
+            group: SettingGroup::Helper,
+            label: "When a thread has finished",
+            help: "Shows its name for a moment.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.finished),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.failed",
+            group: SettingGroup::Helper,
+            label: "When a thread has failed",
+            help: "Shows its name for a moment.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.failed),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -625,6 +659,9 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "history.enabled" => SettingValue::Bool(settings.history.enabled),
         "history.retention_days" => SettingValue::Number(settings.history.retention_days),
         "warm.unload_after_idle_secs" => SettingValue::Number(settings.warm.unload_after_idle_secs),
+        "helper.waiting" => SettingValue::Bool(settings.helper.waiting),
+        "helper.finished" => SettingValue::Bool(settings.helper.finished),
+        "helper.failed" => SettingValue::Bool(settings.helper.failed),
         _ => return Err(InflectError::Io(format!("unknown setting id: {id}"))),
     };
     Ok(value)
@@ -752,6 +789,9 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("warm.unload_after_idle_secs", SettingValue::Number(v)) => {
             settings.warm.unload_after_idle_secs = v;
         }
+        ("helper.waiting", SettingValue::Bool(v)) => settings.helper.waiting = v,
+        ("helper.finished", SettingValue::Bool(v)) => settings.helper.finished = v,
+        ("helper.failed", SettingValue::Bool(v)) => settings.helper.failed = v,
         _ => unreachable!("all described ids handled"),
     }
     Ok(())

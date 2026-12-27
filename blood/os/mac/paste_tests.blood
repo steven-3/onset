@@ -1,0 +1,64 @@
+namespace onset.os.mac.paste
+
+/// A pasteboard that only this test knows. The clipboard of whoever sits here stays as it is.
+priv fn own() -> Board { .Named("onset.blood.test.${std.perf.now_ns()}") }
+
+test "what was copied comes back, also what is no text" {
+    provide { System } {
+        let board = own()
+        defer forget(board)
+        copy(board, "copied before 🎙")?
+        let open = open(board)
+        defer close(move open)
+        assert set(open.at, "onset.test.bytes", b"\xde\xad\x00")
+        let kept = lend(board, "dictated")?
+        assert (text(board) ?? "") == "dictated"
+        assert read(open.at).len() == 1
+        assert restore(board, kept)
+        assert (text(board) ?? "") == "copied before 🎙"
+        let after = read(open.at)
+        let same = false
+        for (kind, bytes) in after[0] { if kind == "onset.test.bytes" { same = bytes.view_of() == b"\xde\xad\x00" } }
+        assert same
+        assert mac_frameworks.linked()
+    }
+}
+
+test "what the user copies meanwhile stays" {
+    provide { System } {
+        let board = own()
+        defer forget(board)
+        copy(board, "before")?
+        let kept = lend(board, "dictated")?
+        copy(board, "copied by the user")?
+        assert !restore(board, kept)
+        assert (text(board) ?? "") == "copied by the user"
+    }
+}
+
+test "an empty clipboard is empty again" {
+    provide { System } {
+        let board = own()
+        defer forget(board)
+        let kept = lend(board, "dictated")?
+        assert restore(board, kept)
+        assert text(board) is .None
+    }
+}
+
+test "the key is Cmd-V with the mark of Onset, and is not sent without permission" {
+    provide { System, onset.os.mac.shortcut.Events } {
+        match move paste_key(9, true) {
+            .Some(event) => {
+                defer onset.os.mac.cf.release(move event)
+                assert onset.os.mac.shortcut.Events.flags(event.as_ref()) == COMMAND
+                assert onset.os.mac.shortcut.Events.field(event.as_ref(), 9) == 9
+                assert onset.os.mac.shortcut.Events.field(event.as_ref(), 42) == onset.os.mac.shortcut.OWN_EVENT
+            }
+            .None => { assert false }
+        }
+        // With permission this would press keys in the app of whoever sits here.
+        if onset.os.mac.ax.trusted() || Pasteboard.may_post() { return }
+        assert (try press(9)) == .Err(.NotAllowed)
+    }
+}

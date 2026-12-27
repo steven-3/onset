@@ -20,6 +20,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var quitting = false
     private var failures: [Date] = []
     private lazy var pill = RecordingPill(engine: engine) { [weak self] in self?.show(.chooseModel) }
+    private lazy var helper = HelperAgent(engine: engine, pill: pill)
     private var sounds: RecordingSounds
     private var paused = false
     private var shortcutSuspended = false
@@ -85,7 +86,14 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         }
         pill.onUndo = { [weak self] in self?.send(.event(.learnedWordUndone)) }
         engine.observer = { [weak self] event in self?.receive(event) }
+        helper.onChange = { [weak self] state in
+            guard let self else { return }
+            update(lastStatus)
+            send(.event(.helperChanged(state)))
+        }
+        helper.openMenu = { [weak self] in self?.menu() }
         #if WALKTHROUGH
+        if arguments.contains("--pretend-notch") { ScreenLayout.pretendNotch = CGSize(width: 185, height: 32) }
         if arguments.contains("--verify-live") && !(engine is LiveEngineClient) { exit(1) }
         if arguments.contains("--verify-demo") && !engine.isDemo { exit(1) }
         #endif
@@ -104,6 +112,14 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         #endif
         if shouldRunAutoUpdater, let version = updater.noteFirstStartAfterUpdate() { pill.updated(to: version) }
         updater.startScheduling(enabled: shouldRunAutoUpdater)
+        helper.start()
+        #if WALKTHROUGH
+        if arguments.contains("--helper-trial") {
+            helper.obeyInput { [weak self] on in
+                self?.pill.receive(.statusChanged(on ? .recording(.hold) : .ready))
+            }
+        }
+        #endif
         if arguments.contains("--record") { engine.playDemo() }
         #if WALKTHROUGH
         if arguments.contains("--verify-live"),
@@ -337,6 +353,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
 
     private func update(_ status: EngineStatus) {
         let label: String
+        let waiting = helper.state.view.waiting.count
         if case .inserted(let destination, let style) = pill.state {
             label = destination.title(style: style)
             let image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: label)
@@ -344,10 +361,11 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             item?.button?.image = image
         } else {
             label = paused ? "Paused" : status.label
-            item?.button?.image = Glyph(status, paused: paused).image
+            item?.button?.image = Glyph(status, paused: paused).image(waiting: waiting > 0)
         }
-        item?.button?.toolTip = "Onset · " + label
-        item?.button?.setAccessibilityValue(label)
+        let whole = waiting > 0 ? label + " · " + helperWaitingCount(count: UInt64(waiting)) : label
+        item?.button?.toolTip = "Onset · " + whole
+        item?.button?.setAccessibilityValue(whole)
     }
 
     private func receive(_ event: EngineEvent) {
@@ -412,6 +430,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         removeWakeObservers()
         stopHotkeyArmTimer()
         updater.stop()
+        helper.stop()
         if let panels, panels.isRunning { panels.terminate() }
         do { try engine.shutdown() }
         catch { NSLog("Onset shutdown failed: %@", error.userMessage) }
@@ -478,6 +497,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 case .menuFrame(let frame):
                     if frame != nil { updater.lookNow() }
                     pill.menuFrame = frame
+                    helper.menuOpen = frame != nil
                     return
                 case .windowOpen(let open):
                     windowOpen = open
@@ -525,6 +545,11 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     response = try JSONEncoder().encode(updater.buildInfo)
                 case .updateState:
                     response = try JSONEncoder().encode(updater.state)
+                case .helper:
+                    response = try JSONEncoder().encode(helper.state)
+                case .askHelper(let request):
+                    helper.request(request)
+                    response = try JSONEncoder().encode(true)
                 case .checkForUpdates:
                     updater.checkNow()
                     response = try JSONEncoder().encode(true)
@@ -590,6 +615,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     if case .updateSettings(let value) = request.operation {
                         sounds.enabled = value.sounds
                         updater.settingsChanged(value.updates, allowAutoSchedule: shouldRunAutoUpdater)
+                        helper.refresh()
                     }
                 }
                 writer.send(PanelMessage.result(request.id, response))
@@ -603,6 +629,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         guard panels === child else { return }
         panels = nil
         pill.menuFrame = nil
+        helper.menuOpen = false
         writer = nil
         held = nil
         windowOpen = false

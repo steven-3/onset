@@ -1,0 +1,58 @@
+/// Makes one summary of what comes at once, from all servers.
+namespace onset_helper.gather
+
+pub struct Gather { priv items: Vec<onset_helper.item.Item> = [], priv until: u64 = 0 }
+
+@derive(Eq, Show)
+pub enum News {
+    One { item: onset_helper.item.Item }
+    /// The newest are first, and `more` were left out.
+    Many { items: Vec<onset_helper.item.Item>, more: u64 }
+}
+
+pub fn Gather.new() -> Gather { Gather {} }
+
+pub fn Gather.add(mut g: Gather, item: onset_helper.item.Item, now: u64, limits: onset_helper.limits.Limits) {
+    if g.items.len() == 0 { g.until = now + limits.gather_ms * 1_000_000 }
+    g.items.retain({ there => there.id != item.id })
+    g.items.push(item.clone())
+}
+
+/// True when it was still here, so nobody was told.
+pub fn Gather.take_back(mut g: Gather, id: str) -> bool {
+    let before = g.items.len()
+    g.items.retain({ item => item.id != id })
+    g.items.len() < before
+}
+
+/// Forgets what `server` said.
+pub fn Gather.forget(mut g: Gather, server: str) { g.items.retain({ item => item.server != server }) }
+
+pub fn Gather.next_due(g: Gather) -> Option<u64> { if g.items.len() == 0 { .None } else { .Some(g.until) } }
+
+pub fn Gather.take(mut g: Gather, now: u64, limits: onset_helper.limits.Limits) -> Option<News> {
+    if g.items.len() == 0 || now < g.until { return .None }
+    let items = std.mem.replace(mut g.items, [])
+    if items.len() == 1 { return .Some(.One { item: items[0].clone() }) }
+    items.sort_by { a, b => b.time.cmp(a.time) }
+    let more = items.len().saturating_sub(limits.summary_items)
+    items.truncate(limits.summary_items)
+    .Some(.Many { items, more })
+}
+
+priv fn item(n: i64) -> onset_helper.item.Item {
+    onset_helper.item.Item { id: "$n", source: .T3Code, server: "s", state: .Finished, place: "", title: "", line: "", time: n, link: .None }
+}
+
+test "one alone, several together, the newest first" {
+    let limits = onset_helper.limits.Limits { summary_items: 2 }
+    let g = Gather {}
+    g.add(item(1), 0, limits)
+    assert g.take(1_999_999_999, limits) is .None
+    assert g.take(2_000_000_000, limits) == .Some(.One { item: item(1) })
+    assert g.next_due() is .None
+    for n in 1i64..5 { g.add(item(n), 0, limits) }
+    assert g.take_back("4") && !g.take_back("4")
+    g.add(item(2), 0, limits)
+    assert g.take(2_000_000_000, limits) == .Some(.Many { items: [item(3), item(2)], more: 1 })
+}

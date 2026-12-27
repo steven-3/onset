@@ -1,0 +1,44 @@
+namespace onset.text.known_names
+
+// Names of the tools, models and apps that people who work with software say, written right without
+// anybody teaching them. The port of `crates/inflect-text/src/known_names/mod.rs`, so far only what
+// other modules use.
+
+/// The apps a dictation may name: the one its words go to and the others that run.
+pub struct AppNames {
+    /// The letters of every app, the one the words go to first.
+    running: Vec<str>
+}
+
+/// `names` as the system gives them, the app the words go to first.
+pub fn AppNames.new(names: [str]) -> AppNames { if names.len() == 0 { AppNames { running: [] } } else { onset.text.not_ported.yet() } }
+
+/// The names a dictation is likely to have whatever its window shows: the built-in ones that mean
+/// nothing else, and `apps`, the running apps as the system names them.
+pub fn names_to_know(_apps: [str]) -> Vec<str> { onset.text.not_ported.yet() }
+
+/// `text` with the names in it written right, or `None` when there is none to write.
+pub fn write_names(_text: str, _own: onset.text.vocab.VocabMatcher) -> Option<str> { onset.text.not_ported.yet() }
+
+/// Whether `word` is a word of a built-in name and no ordinary word, spelled as the name is.
+pub fn is_word_of_a_name(_word: str) -> bool { onset.text.not_ported.yet() }
+
+/// Whether `word` is a built-in name in some sentences and none in others: `write_names` knows from
+/// the words around it when "quinn" is "Qwen" and when it is somebody.
+pub fn may_be_a_name(_word: str) -> bool { onset.text.not_ported.yet() }
+
+/// Whether `word` is one of somebody who works with software, or always a built-in name.
+pub fn is_about_software(_word: str) -> bool { onset.text.not_ported.yet() }
+
+/// Whether `word`, in any case, is a verb that a "to" and a place follow: "push it to GitHub".
+pub fn leads_to_a_place(word: str) -> bool { leads_to(onset.core.chars.ascii_lowercase(word)) }
+
+priv fn leads_to(word: str) -> bool {
+    match word {
+        "add" | "added" | "back" | "connect" | "deploy" | "export" | "forward" | "import" | "log" | "migrate"
+            | "migrated" | "move" | "moved" | "moving" | "port" | "ported" | "post" | "posted" | "publish" | "push"
+            | "pushed" | "send" | "sent" | "set" | "ship" | "switch" | "switched" | "switching" | "sync" | "upload"
+            | "uploaded" => true
+        _ => false
+    }
+}

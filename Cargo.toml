@@ -16,7 +16,7 @@ members = [
     "crates/inflect-bindgen",
     "crates/inflect-cli",
 ]
-exclude = ["vendor"]
+exclude = ["vendor", "blood/compare"]
 
 [workspace.package]
 version = "0.1.0"

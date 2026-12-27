@@ -1,0 +1,40 @@
+namespace compare.core.failure
+
+@derive(std.Json)
+priv struct Raw {
+    kind: onset.core.failure.FailureKind
+    detail: str
+    homes: Vec<str>
+}
+
+priv fn reason(r: Raw) -> onset.core.failure.FailureReason {
+    onset.core.failure.FailureReason.new(r.kind, r.detail, onset.core.failure.home_prefixes(r.homes, { _ => .None }))
+}
+
+@derive(std.Json)
+priv struct OfError {
+    reason: onset.core.failure.FailureReason
+    text: str
+}
+
+priv fn of_error(e: onset.core.error.InflectError) -> OfError {
+    let reason = onset.core.failure.FailureReason.from_error(e, [])
+    let text = "$reason"
+    OfError { reason, text }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.failure.FailureReason>()
+        "reason" => c.run(reason)
+        "from_error" => c.run(of_error)
+        "web_fault" => c.run<str, onset.core.failure.WebFault>(onset.core.failure.WebFault.of)
+        "web_request" => c.run<Vec<str>, str> { w => onset.core.failure.web_request_failure(w[0], w[1]) }
+        _ => {}
+    }
+}
+
+@export("compare_core_failure")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

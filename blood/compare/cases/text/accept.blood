@@ -1,0 +1,40 @@
+namespace compare.text.accept
+
+@derive(std.Json)
+priv struct Edit { raw: str, wrote: str }
+
+priv fn reasons() -> Vec<Vec<str>> {
+    let all: Vec<onset.text.accept.RejectReason> = [
+        .Empty
+        .PreambleOrMeta
+        .AnsweredInput
+        .LengthDrift
+        .ChangedNumbers
+        .ChangedNegation
+        .ChangedLiteral
+        .LostLayout
+        .ChangedListItem
+        .DroppedName
+        .DroppedContent
+        .AddedContent
+        .AddedMarkup
+        .ChangedCertainty
+        .ChangedActor
+        .ChangedOrder
+        .SelfCorrection
+    ]
+    all.map({ reason => [reason.as_str(), reason.as_str_for_part()] })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "reasons" => c.run<u8, Vec<Vec<str>>> { _i => reasons() }
+        "has_added_markup" => c.run<Edit, bool> { edit => onset.text.accept.has_added_markup(edit.raw, edit.wrote) }
+        _ => {}
+    }
+}
+
+@export("compare_text_accept")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

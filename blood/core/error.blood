@@ -1,0 +1,91 @@
+namespace onset.core.error
+
+@derive(std.Json, Copy, Eq)
+pub enum PermissionKind {
+    Microphone
+    Accessibility
+    InputMonitoring
+}
+
+impl Show for PermissionKind {
+    fn show(x: PermissionKind, mut s: str) {
+        s.push(match x {
+            .Microphone => "microphone"
+            .Accessibility => "accessibility"
+            .InputMonitoring => "input monitoring"
+        })
+    }
+}
+
+/// What a function `fails` with wherever Rust returned `inflect_core::Result`.
+@derive(Eq)
+pub enum InflectError {
+    Permission(PermissionKind)
+    NoModel
+    Audio(str)
+    Stt(str)
+    Llm(str)
+    Deliver(str)
+    Io(str)
+    Network(str)
+    NotImplemented(str)
+}
+
+impl Show for InflectError {
+    fn show(x: InflectError, mut s: str) {
+        match x {
+            .Permission(kind) => s.push("missing $kind permission")
+            .NoModel => s.push("no speech model configured or installed")
+            .Audio(why) => s.push("audio error: $why")
+            .Stt(why) => s.push("speech-to-text error: $why")
+            .Llm(why) => s.push("language model error: $why")
+            .Deliver(why) => s.push("delivery error: $why")
+            .Io(why) => s.push("i/o error: $why")
+            .Network(why) => s.push("network error: $why")
+            .NotImplemented(what) => s.push("not implemented: $what")
+        }
+    }
+}
+
+impl std.Json for InflectError {
+    fn to_json(x: InflectError, mut out: [u8], mut at: u64) {
+        match x {
+            .Permission(kind) => onset.core.wire.put_variant(mut out, mut at, "Permission", kind)
+            .NoModel => onset.core.wire.put_name(mut out, mut at, "NoModel")
+            .Audio(why) => onset.core.wire.put_variant(mut out, mut at, "Audio", why)
+            .Stt(why) => onset.core.wire.put_variant(mut out, mut at, "Stt", why)
+            .Llm(why) => onset.core.wire.put_variant(mut out, mut at, "Llm", why)
+            .Deliver(why) => onset.core.wire.put_variant(mut out, mut at, "Deliver", why)
+            .Io(why) => onset.core.wire.put_variant(mut out, mut at, "Io", why)
+            .Network(why) => onset.core.wire.put_variant(mut out, mut at, "Network", why)
+            .NotImplemented(what) => onset.core.wire.put_variant(mut out, mut at, "NotImplemented", what)
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> InflectError fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> InflectError fails { std.json.Bad } {
+        let from = at
+        let it = onset.core.wire.open_variant(bytes, mut at, depth)?
+        if !it.has_value {
+            if it.name == "NoModel" { return .NoModel }
+            fail onset.core.wire.unknown(from, "InflectError")
+        }
+        if it.name == "Permission" {
+            let kind: PermissionKind = std.Json.from_json_at(bytes, mut at, depth + 1)?
+            onset.core.wire.close_variant(bytes, mut at)?
+            return .Permission(kind)
+        }
+        let why: str = std.Json.from_json_at(bytes, mut at, depth + 1)?
+        onset.core.wire.close_variant(bytes, mut at)?
+        match it.name {
+            "Audio" => .Audio(why)
+            "Stt" => .Stt(why)
+            "Llm" => .Llm(why)
+            "Deliver" => .Deliver(why)
+            "Io" => .Io(why)
+            "Network" => .Network(why)
+            "NotImplemented" => .NotImplemented(why)
+            _ => fail onset.core.wire.unknown(from, "InflectError")
+        }
+    }
+    fn absent() -> InflectError fails { std.json.Bad } { fail onset.core.wire.missing("InflectError") }
+}
