@@ -241,6 +241,7 @@ impl Module {
         } else {
             (String::new(), String::new())
         };
+        now_at("", "");
         println!("{full:<48} {asked:>9} {wrong:>7} {ours:>10} {theirs:>10}");
         for difference in shown {
             println!("  input {}", short(&difference.input));
@@ -470,7 +471,8 @@ pub fn report_crashes() {
         loop {
             std::thread::sleep(STUCK);
             let asked = ASKED.load(Relaxed);
-            if asked == last {
+            // Between two cases the inputs of the next one are made, which may take longer.
+            if asked == last && NAME_LEN.load(Relaxed) > 0 {
                 end_at_input(b"no answer for 20 seconds in ");
             }
             last = asked;
