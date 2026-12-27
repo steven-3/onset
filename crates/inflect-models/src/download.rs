@@ -460,6 +460,10 @@ impl ModelDownloader {
             part_file.write_all(&buf[..n])?;
             hasher.update(&buf[..n]);
             downloaded = downloaded.saturating_add(n as u64);
+            // Nothing that comes now can make it right, and it could fill the disk.
+            if spec.size_bytes > 0 && downloaded > spec.size_bytes {
+                break;
+            }
 
             if last_emit.elapsed() >= self.progress_interval {
                 emit_progress(
@@ -510,7 +514,7 @@ impl ModelDownloader {
                 Some(spec.size_bytes),
                 on_progress,
                 InflectError::Network(format!(
-                    "size mismatch for '{}': expected {} bytes, got {downloaded} bytes",
+                    "size mismatch for '{}': expected {} bytes, got more",
                     spec.id, spec.size_bytes
                 )),
             ));
@@ -1551,6 +1555,34 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         let _ = done.send(());
         server.join().expect("server");
+    }
+
+    #[test]
+    fn a_server_that_sends_more_than_the_model_holds_does_not_fill_the_disk() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = read_http_request(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            // Ends early when the download hangs up.
+            for _ in 0..1_000 {
+                if stream.write_all(&[7; 64 * 1024]).is_err() {
+                    return true;
+                }
+            }
+            false
+        });
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("endless.gguf");
+        let spec = url_spec("endless", format!("http://{addr}/endless.gguf"), 4096, None);
+
+        let err = ModelDownloader::new()
+            .download(&spec, &dest, &mut |_| {})
+            .expect_err("more than the model holds");
+        assert!(err.to_string().contains("size mismatch"), "got {err}");
+        assert!(!dest.exists() && !part_path_for(&dest).exists());
+        assert!(server.join().expect("server"), "all 64 MB were taken");
     }
 
     #[test]
