@@ -1,149 +1,94 @@
-//! Gives the Rust modules and their Blood ports the same input and fails on the first kind of
-//! difference. The Rust side is the file the app is built from, not a copy.
+//! Gives the Rust modules and their Blood ports the same input, names every kind of difference with
+//! its shortest input, and ends with an error when there is one. The Rust side is the crates the
+//! app is built from, not a copy. `blood/AGENTS.md` says how to add a case.
+//!
+//! `onset-blood-compare [MODULE...]`: all modules, or those whose name starts with one of these.
+//! One alone gives the best times.
 
-#[allow(dead_code, unused_imports)]
-#[path = "../../../crates/inflect-text/src/phonetic.rs"]
-mod phonetic;
+// Not every kind of case is in use at any time.
+#[allow(dead_code)]
+mod table;
+#[allow(dead_code)]
+mod texts;
 
-/// `phonetic.rs` passes this on, and nothing here calls it.
-mod common_words {
-    pub(crate) fn is_common_english_word(_: &str) -> bool {
-        false
-    }
-}
+use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use phonetic::{ascii_letters_lower, damerau_levenshtein, normalize_spelling, phonetic_code};
-use std::hint::black_box;
-use std::process::ExitCode;
-use std::time::Instant;
+include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 
-unsafe extern "C" {
-    fn onset_phonetic_code(
-        letters: *const u8,
-        len: usize,
-        fold: bool,
-        out: *mut u8,
-        cap: usize,
-    ) -> u64;
-    fn onset_phonetic_normalize(letters: *const u8, len: usize, out: *mut u8, cap: usize) -> u64;
-    fn onset_phonetic_distance(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> u64;
-}
+/// This Mac has other work to do beside this.
+const AT_ONCE: usize = 4;
 
-fn blood_code(letters: &[u8], fold: bool) -> ([u8; 16], usize) {
-    let mut out = [0; 16];
-    let len =
-        unsafe { onset_phonetic_code(letters.as_ptr(), letters.len(), fold, out.as_mut_ptr(), 16) };
-    (out, len as usize)
-}
-
-fn blood_normalize(letters: &[u8]) -> ([u8; 64], usize) {
-    let mut out = [0; 64];
-    let len =
-        unsafe { onset_phonetic_normalize(letters.as_ptr(), letters.len(), out.as_mut_ptr(), 64) };
-    (out, len as usize)
-}
-
-fn blood_distance(a: &[u8], b: &[u8]) -> usize {
-    unsafe { onset_phonetic_distance(a.as_ptr(), a.len(), b.as_ptr(), b.len()) as usize }
-}
-
-/// The dictionary, then made-up words of the letters the rules look at, then any bytes at all.
-fn words() -> (Vec<Vec<u8>>, usize) {
-    let dictionary = std::fs::read_to_string("/usr/share/dict/words").expect("a word list");
-    let mut words: Vec<Vec<u8>> = dictionary
-        .lines()
-        .map(|line| ascii_letters_lower(line).as_bytes().to_vec())
-        .collect();
-    let real = words.len();
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
-    let letters = b"aeiouyhkngpswrctdqxzbmvfjl";
-    for made in 0..1_200_000 {
-        let len = next() % 70;
-        words.push(
-            (0..len)
-                .map(|_| {
-                    if made < 1_000_000 {
-                        letters[(next() % 26) as usize]
-                    } else {
-                        (next() % 255 + 1) as u8
-                    }
-                })
-                .collect(),
-        );
-    }
-    (words, real)
-}
-
-fn time(name: &str, words: &[Vec<u8>], work: impl Fn(&[u8])) {
-    let mut runs: Vec<f64> = (0..15)
-        .map(|_| {
-            let started = Instant::now();
-            words.iter().for_each(|word| work(black_box(word)));
-            started.elapsed().as_secs_f64() * 1e9 / words.len() as f64
-        })
-        .collect();
-    runs.sort_by(f64::total_cmp);
-    println!("{name:<16} {:>6.1} ns a word", runs[runs.len() / 2]);
-}
-
-fn main() -> ExitCode {
-    let (words, real) = words();
-    let (mut checks, mut wrong) = (0_u64, 0_u64);
-    let mut check = |what: &str, word: &[u8], same: bool| {
-        checks += 1;
-        if !same {
-            wrong += 1;
-            if wrong <= 10 {
-                eprintln!("{what} differs for {:?}", String::from_utf8_lossy(word));
-            }
-        }
-    };
-    for (at, word) in words.iter().enumerate() {
-        for fold in [true, false] {
-            let (out, len) = blood_code(word, fold);
-            check(
-                "code",
-                word,
-                phonetic_code(word, fold).as_bytes() == &out[..len],
-            );
-        }
-        let (out, len) = blood_normalize(word);
-        check(
-            "normalize",
-            word,
-            normalize_spelling(word).as_bytes() == &out[..len],
-        );
-        let other = &words[(at * 7919 + 1) % words.len()];
-        check(
-            "distance",
-            word,
-            damerau_levenshtein(word, other) == blood_distance(word, other),
-        );
-    }
-    println!("{checks} comparisons, {wrong} differences");
-
-    let real = &words[..real];
-    time("code, Rust", real, |w| {
-        black_box(phonetic_code(w, true));
-    });
-    time("code, Blood", real, |w| {
-        black_box(blood_code(w, true));
-    });
-    time("distance, Rust", real, |w| {
-        black_box(damerau_levenshtein(w, black_box(b"kaitlyn")));
-    });
-    time("distance, Blood", real, |w| {
-        black_box(blood_distance(w, black_box(b"kaitlyn")));
-    });
-    if wrong == 0 {
+/// One module, in this process.
+fn run_one(name: &str) -> ExitCode {
+    let (name, cases, blood) = MODULES.iter().find(|module| module.0 == name).unwrap();
+    table::report_crashes();
+    let mut module = table::Module::new(name, *blood);
+    cases(&mut module);
+    if module.wrong == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn main() -> ExitCode {
+    let wanted: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, name] = &wanted[..]
+        && flag == "--one"
+    {
+        return run_one(name);
+    }
+    let names: Vec<&str> = MODULES
+        .iter()
+        .map(|module| module.0)
+        .filter(|name| wanted.is_empty() || wanted.iter().any(|start| name.starts_with(start)))
+        .collect();
+    println!(
+        "{:<48} {:>9} {:>7} {:>10} {:>10}",
+        "case", "inputs", "differ", "Rust", "Blood"
+    );
+    // Each in a process of its own, so that a crash ends one module and not the others.
+    let next = AtomicUsize::new(0);
+    let failed: Vec<&str> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut failed = Vec::new();
+                    while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let ran = Command::new(std::env::current_exe().unwrap())
+                            .args(["--one", name])
+                            .output()
+                            .unwrap();
+                        print!(
+                            "{}{}",
+                            String::from_utf8_lossy(&ran.stdout),
+                            String::from_utf8_lossy(&ran.stderr)
+                        );
+                        if !ran.status.success() {
+                            failed.push(*name);
+                        }
+                    }
+                    failed
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect()
+    });
+    if names.is_empty() {
+        println!("no module has such a name");
+    } else if failed.is_empty() {
+        println!("{} modules, no difference", names.len());
+        return ExitCode::SUCCESS;
+    } else {
+        println!(
+            "{} modules, these differ: {}",
+            names.len(),
+            failed.join(", ")
+        );
+    }
+    ExitCode::FAILURE
 }

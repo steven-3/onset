@@ -1,0 +1,79 @@
+namespace compare
+
+// The Blood side of the comparison. A module of cases hands its table to `answer`, and the table
+// calls `run` or `saved` for the case that Rust asks for. Rust reads the same texts for refusals in
+// `src/table.rs`.
+
+priv const REFUSED: str = "\"refused\""
+
+/// One question from Rust.
+pub struct Call {
+    priv input: std.bytes.Bytes
+    /// Rust wants to know how long it takes, for many lines of input.
+    priv time: bool
+    priv answer: str = "\"no such case\""
+}
+
+priv fn read_into<I: std.Json>(line: str, mut all: Vec<I>) -> bool {
+    try {
+        all.push(std.json.decode<I>(line)?)
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+}
+
+priv fn again<T: std.Json>(text: str) -> str {
+    match try std.json.decode<T>(text) {
+        .Ok(x) => std.json.encode_pretty(x)
+        .Err(_) => REFUSED
+    }
+}
+
+/// The case `f`, from its input to its result.
+pub fn Call.run<I: std.Json, O: std.Json>(mut c: Call, f: I -> O) {
+    if !c.time {
+        c.answer = match try std.json.decode_bytes<I>(c.input.view_of()) {
+            .Ok(i) => std.json.encode(f(i))
+            .Err(_) => REFUSED
+        }
+        return
+    }
+    let inputs: Vec<I> = []
+    for line in std.text.lines(c.input.to_str() ?? "") {
+        let _ = read_into(line, mut inputs)
+    }
+    // Kept, so that the compiler cannot leave the work out.
+    let answers: Vec<O> = Vec.with_capacity(inputs.len())
+    let from = std.perf.now_ns()
+    for i in inputs { answers.push(f(i)) }
+    let took = std.perf.now_ns() - from
+    let any = took % std.num.max(answers.len(), 1)
+    if any < answers.len() { let _ = std.json.encode(answers[any]).len().black_box() }
+    c.answer = std.json.encode(took)
+}
+
+/// A type that is saved: the text of a file, read and written again the way files are written.
+pub fn Call.saved<T: std.Json>(mut c: Call) {
+    if !c.time {
+        c.answer = again<T>(c.input.to_str() ?? "")
+        return
+    }
+    let lines = std.text.lines(c.input.to_str() ?? "")
+    let from = std.perf.now_ns()
+    for line in lines {
+        let _ = again<T>(line).len().black_box()
+    }
+    c.answer = std.json.encode(std.perf.now_ns() - from)
+}
+
+/// Writes the answer to `out` as far as it fits, and gives the length of all of it.
+pub fn answer(name: [u8], input: [u8], time: bool, mut out: [u8], table: (str, mut Call) -> ()) -> u64 {
+    let c = Call { input: std.bytes.Bytes.new(), time: time }
+    c.input.push_bytes(input)
+    table(std.text.from_utf8_lossy(name), mut c)
+    let bytes: [u8] = c.answer
+    let n = std.num.min(bytes.len(), out.len())
+    for i in 0..n { out[i] = bytes[i] }
+    bytes.len()
+}

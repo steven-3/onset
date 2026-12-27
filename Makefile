@@ -25,9 +25,9 @@ parity-gen:
 	python3 scripts/parity.py --generate
 
 # The port to Blood, held against the Rust it replaces. Not part of `check`: the app does not use
-# it yet.
+# it yet. `make blood MODULE=core.settings` compares one module, or all that start with a name.
 blood:
-	./scripts/check-blood.sh
+	./scripts/check-blood.sh $(MODULE)
 
 check: check-lint check-tests
 

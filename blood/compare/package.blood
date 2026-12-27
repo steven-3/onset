@@ -1,0 +1,5 @@
+Package {
+    name: "compare"
+    deps: [Dep { name: "onset", source: .Path { path: ".." } }]
+    ffi: Ffi { symbols: ["compare_*"] }
+}
