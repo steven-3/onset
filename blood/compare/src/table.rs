@@ -248,6 +248,7 @@ impl Module {
             println!("  Rust  {}", short(&rust));
             println!("  Blood {}", short(&blood));
         }
+        nowhere();
         self.wrong += wrong;
         if asked == 0 {
             println!("  no input");
@@ -270,6 +271,7 @@ impl Module {
         while ours.len() < ROUNDS && (ours.len() < 3 || started.elapsed().as_secs() < 1) {
             now_at(full, "all the timed ones");
             ours.push(rust(lines).as_nanos() as f64);
+            now_at(full, "all the timed ones");
             theirs.push(self.ask(name, &joined, true).parse().unwrap_or(f64::NAN));
         }
         let middle = |mut runs: Vec<f64>| {
@@ -424,6 +426,11 @@ fn now_at(name: &str, input: &str) {
     ASKED.fetch_add(1, Relaxed);
 }
 
+/// No case is running: the next one makes its inputs, which may take longer than an answer.
+fn nowhere() {
+    now_at("", "");
+}
+
 /// Says which input it was, with nothing but `write`, and ends the run.
 fn end_at_input(what: &[u8]) -> ! {
     let say = |start: *const u8, len: usize| {
@@ -470,7 +477,7 @@ pub fn report_crashes() {
         loop {
             std::thread::sleep(STUCK);
             let asked = ASKED.load(Relaxed);
-            if asked == last {
+            if asked == last && NAME_LEN.load(Relaxed) > 0 {
                 end_at_input(b"no answer for 20 seconds in ");
             }
             last = asked;
