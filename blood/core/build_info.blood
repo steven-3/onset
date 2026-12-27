@@ -82,3 +82,10 @@ pub fn BuildInfo.default_update_channel(i: BuildInfo) -> UpdateChannel { if i.ch
 pub fn format_cf_bundle_version(build: u64) -> str {
     "${build / 100_000_000}.${build / 10_000 % 10_000}.${build % 10_000}"
 }
+
+test "a build of somebody's own is Dev and a Nightly stays on Nightly" {
+    let own = BuildInfo.current()
+    assert own.channel is .Dev && own.build == 0 && own.is_dev() && own.default_update_channel() is .Stable
+    let nightly = BuildInfo { version: "0.2.0-nightly.20261221", build: 202_612_212_230, channel: .Nightly }
+    assert !nightly.is_dev() && nightly.default_update_channel() is .Nightly
+}

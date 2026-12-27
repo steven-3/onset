@@ -75,3 +75,11 @@ pub struct Microphone {
     pub kind: MicrophoneKind
     pub sample_rate: u32
 }
+
+priv fn shown(rms: f32) -> f32 { AudioLevel { rms, peak: rms }.shown_while_talking().rms }
+
+test "a soft voice moves the bar and an ordinary one looks as loud as it is" {
+    assert shown(0.005) > 0.02 && shown(0.0016) > 0.013
+    assert shown(0.0016) < shown(0.005) && shown(0.005) < shown(0.03)
+    for rms in [0.05f32, 0.1, 0.4, 0.0] { assert shown(rms) == rms }
+}

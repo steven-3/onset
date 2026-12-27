@@ -600,16 +600,3 @@ priv fn activation_id(activation: onset.core.settings.Activation) -> str {
         .HoldAndDoubleTap => "hold_and_double_tap"
     }
 }
-
-test "every switch that is described can be read and changed" {
-    let switches: u64 = 0
-    for desc in setting_descriptors() {
-        if desc.kind is .Switch && desc.default_value is .Bool(on) {
-            switches += 1
-            let settings = onset.core.settings.Settings {}
-            set_setting(mut settings, desc.id, .Bool(!on))?
-            assert get_setting(settings, desc.id)? == SettingValue.Bool(!on)
-        }
-    }
-    assert switches > 8
-}

@@ -1,0 +1,211 @@
+namespace onset.core.session
+
+const ONE: onset.core.ids.SessionId = onset.core.ids.SessionId { number: 1 }
+const TWO: onset.core.ids.SessionId = onset.core.ids.SessionId { number: 2 }
+const BEGUN: Begun = Begun { started_at_ms: 100, first_sample_at_ms: .Some(125), released_at_ms: 1_100 }
+
+priv fn said(text: str) -> onset.core.transcript.Transcript {
+    onset.core.transcript.Transcript { text: text.clone(), segments: [], language: .Some("en"), audio_ms: 975, infer_ms: 67 }
+}
+
+priv fn recording(trigger: RecordingTrigger) -> SessionState { .Recording { session: ONE, trigger, begun: Begun { released_at_ms: 0, ..BEGUN } } }
+priv fn silent(trigger: RecordingTrigger) -> SessionState { .Recording { session: ONE, trigger, begun: Begun { started_at_ms: 100, first_sample_at_ms: .None } } }
+priv fn transcribing() -> SessionState { .Transcribing { session: ONE, begun: BEGUN } }
+priv fn polishing() -> SessionState { .Polishing { session: ONE, transcript: said("um hello world"), begun: BEGUN } }
+
+priv fn delivering() -> SessionState {
+    let text = ReadyText { raw_text: "um hello world", final_text: "Hello world.", audio_ms: 975, stt_ms: 67, polish_ms: 4 }
+    .Delivering { session: ONE, text, begun: BEGUN }
+}
+
+/// Every state but `Idle` and `Recording`.
+priv fn working() -> Vec<SessionState> { [transcribing(), polishing(), delivering()] }
+
+/// Moves `state` on, and tells what the engine has to do.
+priv fn go(mut state: SessionState, event: SessionEvent) -> Vec<Effect> {
+    let .Some(step) = transition(state, event) else { return [] }
+    state = step.state.clone()
+    step.effects.clone()
+}
+
+priv fn is_ignored(state: SessionState, event: SessionEvent) -> bool { transition(state, event) is .None }
+
+priv fn phase(phase: SessionPhase) -> Effect { .Notify(.PhaseChanged(phase)) }
+
+priv fn gone(reason: CancelReason) -> Vec<Effect> { [.Notify(.Cancelled { session: ONE, reason }), phase(.Idle)] }
+
+/// The effects of a cancel or a failure behind the first one.
+priv fn after(move first: Effect, rest: Vec<Effect>) -> Vec<Effect> {
+    let all: Vec<Effect> = [first]
+    for effect in rest { all.push(effect.clone()) }
+    all
+}
+
+test "a held key takes a dictation from the first sound to History" {
+    let state: SessionState = .Idle
+    assert go(mut state, .HotkeyDown { session: ONE, at_ms: 100, activation: .HoldAndDoubleTap }) == [.WarmModel, .StartCapture { session: ONE }, phase(.Recording { trigger: .Hold })]
+    assert state == silent(.Hold)
+    assert go(mut state, .FirstAudioSample { session: ONE, at_ms: 125 }).len() == 0
+    assert state == recording(.Hold)
+    assert go(mut state, .HotkeyUp { at_ms: 1_100 }) == [.StopCapture { session: ONE, discard: false }, .Transcribe { session: ONE }, phase(.Transcribing)]
+    assert state == transcribing()
+    let heard = said("um hello world")
+    assert go(mut state, .TranscriptReady { session: ONE, transcript: heard.clone() }) == [.Polish { session: ONE, transcript: heard }, phase(.Polishing)]
+    assert state == polishing()
+    assert go(mut state, .Polished { session: ONE, text: "Hello world.", polish_ms: 4 }) == [.Deliver { session: ONE, text: "Hello world." }, phase(.Delivering)]
+    assert state == delivering()
+    let timings = onset.core.history.Timings {
+        key_down_to_first_sample_ms: .Some(25)
+        stt_ms: .Some(67)
+        polish_ms: .Some(4)
+        deliver_ms: .Some(15)
+        release_to_insert_ms: .Some(90)
+    }
+    let kept = PendingHistory { session: ONE, raw_text: "um hello world", final_text: "Hello world.", audio_ms: 975, timings, status: .Delivered }
+    assert go(mut state, .Delivered { session: ONE, at_ms: 1_190, deliver_ms: 15 }) == [.RecordHistory(kept), .Notify(.Completed { session: ONE, text: "Hello world.", timings }), phase(.Idle)]
+    assert state is .Idle
+}
+
+test "a restyled text is the one that History keeps and the app hears of" {
+    let state = delivering()
+    assert is_ignored(state, .Restyled { session: TWO, text: "Other." })
+    assert go(mut state, .Restyled { session: ONE, text: "Hello, world." }).len() == 0
+    let effects = go(mut state, .Delivered { session: ONE, at_ms: 1_300, deliver_ms: 5 })
+    assert effects[0] is .RecordHistory(kept) && kept.final_text == "Hello, world."
+    assert effects[1] is .Notify(.Completed { text, .. }) && text == "Hello, world."
+}
+
+test "words for another app are written again before they go out" {
+    let again: SessionEvent = .WriteAgain { session: ONE, transcript: said("hello world") }
+    let state = delivering()
+    let effects = go(mut state, again)
+    assert state is .Polishing { transcript, .. } && transcript.text == "hello world"
+    assert effects[0] is .Polish { transcript, .. } && transcript.text == "hello world"
+    // While it is being written it can start over too.
+    let once = state.clone()
+    assert go(mut state, again) == effects && state == once
+    assert is_ignored(delivering(), .WriteAgain { session: TWO, transcript: said("hello world") })
+    assert is_ignored(.Idle, again)
+}
+
+test "a key let go before any sound came throws the recording away" {
+    let state = silent(.Hold)
+    assert go(mut state, .HotkeyUp { at_ms: 130 }) == after(.StopCapture { session: ONE, discard: true }, gone(.NoAudio))
+    assert state is .Idle
+}
+
+test "a cancel ends every stage and what comes late changes nothing" {
+    let state = recording(.Hold)
+    assert go(mut state, .Cancel { keep: false }) == after(.StopCapture { session: ONE, discard: true }, gone(.UserCancelled))
+    assert state is .Idle
+    for before in working() {
+        let now = before.clone()
+        assert go(mut now, .Cancel { keep: false }) == gone(.UserCancelled)
+        assert now is .Idle
+    }
+    let late: SessionEvent = .TranscriptReady { session: ONE, transcript: said("late") }
+    assert is_ignored(.Idle, late)
+    assert is_ignored(.Idle, .Polished { session: ONE, text: "late", polish_ms: 3 })
+    assert is_ignored(.Idle, .Delivered { session: ONE, at_ms: 2_000, deliver_ms: 10 })
+    assert is_ignored(.Idle, .Cancel { keep: false }) && is_ignored(.Idle, .Cancel { keep: true })
+    assert is_ignored(.Recording { session: TWO, trigger: .Hold, begun: Begun { started_at_ms: 2_000, first_sample_at_ms: .None } }, late)
+}
+
+test "a cancel with History on keeps how far the dictation got" {
+    let before = onset.core.history.Timings { key_down_to_first_sample_ms: .Some(25) }
+    let keep: SessionEvent = .Cancel { keep: true }
+    let state = recording(.Hold)
+    let effects = go(mut state, keep)
+    assert effects[0] == Effect.StopCapture { session: ONE, discard: false }
+    assert effects[1] == Effect.KeepCancelled(CancelledDictation { session: ONE, stage: .Recording, timings: before })
+    assert effects[2..] == gone(.UserCancelled)
+    // What the microphone hands over when it stops can hold speech before the first sound was reported.
+    let early = silent(.Hold)
+    let effects = go(mut early, keep)
+    assert effects[0] == Effect.StopCapture { session: ONE, discard: false }
+    assert effects[1] == Effect.KeepCancelled(CancelledDictation { session: ONE, stage: .Recording, timings: onset.core.history.Timings {} })
+
+    let state = transcribing()
+    assert go(mut state, keep) == after(.KeepCancelled(CancelledDictation { session: ONE, stage: .Transcribing, timings: before }), gone(.UserCancelled))
+    before.stt_ms = .Some(67)
+    let state = polishing()
+    let stage: CancelledStage = .Polishing { transcript: said("um hello world") }
+    assert go(mut state, keep) == after(.KeepCancelled(CancelledDictation { session: ONE, stage, timings: before }), gone(.UserCancelled))
+    before.polish_ms = .Some(4)
+    let state = delivering()
+    let stage: CancelledStage = .Delivering { raw_text: "um hello world", final_text: "Hello world.", audio_ms: 975 }
+    assert go(mut state, keep) == after(.KeepCancelled(CancelledDictation { session: ONE, stage, timings: before }), gone(.UserCancelled))
+}
+
+test "a key pressed while the words are worked on is ignored" {
+    for busy in working() {
+        assert is_ignored(busy, .HotkeyDown { session: TWO, at_ms: 2_000, activation: .HoldAndDoubleTap })
+        assert is_ignored(busy, .HotkeyDoubleTap { session: TWO, at_ms: 2_050, activation: .HoldAndDoubleTap })
+    }
+    assert is_ignored(recording(.Hold), .HotkeyDown { session: TWO, at_ms: 300, activation: .Hold })
+}
+
+test "a double tap records hands-free until the next press" {
+    let state: SessionState = .Idle
+    assert go(mut state, .HotkeyDoubleTap { session: ONE, at_ms: 100, activation: .HoldAndDoubleTap }) == [.WarmModel, .StartCapture { session: ONE }, phase(.Recording { trigger: .HandsFree })]
+    assert is_ignored(state, .HotkeyUp { at_ms: 140 })
+    let _ = go(mut state, .FirstAudioSample { session: ONE, at_ms: 180 })
+    let effects = go(mut state, .HotkeyDown { session: TWO, at_ms: 1_500, activation: .HoldAndDoubleTap })
+    assert effects == [.StopCapture { session: ONE, discard: false }, .Transcribe { session: ONE }, phase(.Transcribing)]
+    assert state == SessionState.Transcribing { session: ONE, begun: Begun { started_at_ms: 100, first_sample_at_ms: .Some(180), released_at_ms: 1_500 } }
+    assert is_ignored(state, .HotkeyUp { at_ms: 2_100 })
+}
+
+test "a double tap while holding goes on hands-free only where that is on" {
+    let state = recording(.Hold)
+    assert is_ignored(state, .HotkeyDoubleTap { session: TWO, at_ms: 200, activation: .Hold })
+    assert go(mut state, .HotkeyDoubleTap { session: TWO, at_ms: 200, activation: .HoldAndDoubleTap }) == [phase(.Recording { trigger: .HandsFree })]
+    assert state == recording(.HandsFree)
+}
+
+test "a shortcut that toggles starts hands-free and stops at the next press" {
+    let state: SessionState = .Idle
+    let _ = go(mut state, .HotkeyDown { session: ONE, at_ms: 100, activation: .Toggle })
+    assert state == silent(.HandsFree)
+    assert is_ignored(state, .HotkeyUp { at_ms: 150 })
+    assert go(mut state, .HotkeyDown { session: TWO, at_ms: 500, activation: .Toggle }) == after(.StopCapture { session: ONE, discard: true }, gone(.NoAudio))
+    assert state is .Idle
+}
+
+test "text that was not pasted goes to History with the reason" {
+    let reasons: Vec<onset.core.history.NotPastedReason> = [.DeliveryFailed, .SecureField]
+    for reason in reasons {
+        let state = delivering()
+        let effects = go(mut state, .NotDelivered { session: ONE, reason, error: .Deliver("not pasted") })
+        assert state is .Idle && effects.len() == 3
+        assert effects[0] == Effect.Notify(.Failed { session: ONE, error: .Deliver("not pasted") })
+        assert effects[1] is .RecordHistory(kept) && kept.status == onset.core.history.HistoryStatus.NotPasted(reason) && kept.final_text == "Hello world."
+        assert effects[2] == phase(.Idle)
+    }
+    let stale: SessionEvent = .NotDelivered { session: TWO, reason: .DeliveryFailed, error: .Deliver("late") }
+    assert is_ignored(delivering(), stale) && is_ignored(.Idle, stale)
+}
+
+test "a failure ends every stage and only of its own dictation" {
+    let lost: SessionEvent = .Failed { session: ONE, error: .Audio("device lost") }
+    let told: Vec<Effect> = [.Notify(.Failed { session: ONE, error: .Audio("device lost") }), phase(.Idle)]
+    let state = recording(.Hold)
+    assert go(mut state, lost) == after(.StopCapture { session: ONE, discard: true }, told)
+    assert state is .Idle
+    for before in working() {
+        let now = before.clone()
+        assert go(mut now, lost) == told
+        assert now is .Idle
+        assert is_ignored(before, .Failed { session: TWO, error: .NoModel })
+    }
+    assert is_ignored(.Idle, lost)
+}
+
+test "nothing said and nothing left are not pasted" {
+    let state = transcribing()
+    assert go(mut state, .TranscriptReady { session: ONE, transcript: said("   \n ") }) == gone(.EmptyTranscript)
+    assert state is .Idle
+    let state = polishing()
+    assert go(mut state, .Polished { session: ONE, text: " \t ", polish_ms: 2 }) == gone(.EmptyTranscript)
+    assert state is .Idle
+}

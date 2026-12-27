@@ -1,0 +1,36 @@
+namespace onset.core.history
+
+test "a time that a clock made up is left out" {
+    assert checked_latency_ms(1_000, 1_000) == .Some(0)
+    assert checked_latency_ms(1_125, 1_000) == .Some(125)
+    assert checked_latency_ms(1_000 + MAX_VALID_LATENCY_MS, 1_000) == .Some(600_000)
+    assert checked_latency_ms(1_001 + MAX_VALID_LATENCY_MS, 1_000) is .None
+    assert checked_latency_ms(999, 1_000) is .None
+    // The time of day less the time since the start of the computer.
+    assert checked_latency_ms(1_766_142_485_000, 120_000) is .None
+}
+
+priv fn load(extra: str) -> HistoryEntry fails { std.json.Bad } {
+    std.json.decode("{\"id\":\"h1\",\"created_at\":1,\"raw_text\":\"um hi\",\"final_text\":\"Hi\",\"mode\":\"prompt\",\"model\":\"nano\",\"app\":null,\"audio_ms\":900,\"timings\":{}$extra}")?
+}
+
+test "an entry loads whatever it says about its rewrite" {
+    // Written before the field existed, and by a later version that knows more outcomes.
+    for extra in ["", ",\"rewrite\":{\"outcome\":\"asked_twice\"}", ",\"rewrite\":7"] {
+        let entry = load(extra)?
+        assert entry.final_text == "Hi" && entry.rewrite is .None
+    }
+    assert load(",\"rewrite\":{\"outcome\":\"no_model\",\"later\":true}")?.rewrite == .Some(Rewrite.here(.NoModel))
+}
+
+test "an entry keeps how its rewrite went" {
+    let entry = load("")?
+    assert !std.json.encode(entry).contains("rewrite")
+    let outcomes: Vec<RewriteOutcome> = [.Used, .PartlyUsed, .NoModel, .Refused("dropped_content"), .TooSlow, .ModelError, .StillLoading]
+    for outcome in outcomes {
+        for service in [false, true] {
+            entry.rewrite = .Some(Rewrite { outcome: outcome.clone(), service })
+            assert std.json.decode<HistoryEntry>(std.json.encode(entry))? == entry
+        }
+    }
+}

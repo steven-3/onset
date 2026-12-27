@@ -17,9 +17,3 @@ pub fn ColorPair.rgb(c: ColorPair, dark: bool) -> [u8; 3] {
     let hex = c.hex(dark)
     [(hex >> 16 & 0xff).to_u8(), (hex >> 8 & 0xff).to_u8(), (hex & 0xff).to_u8()]
 }
-
-test "a colour splits into its three bytes" {
-    let pair = ColorPair { light: 0x102030, dark: 0xbeb1db }
-    assert pair.hex(false) == 0x102030
-    assert pair.rgb(true) == [0xbe, 0xb1, 0xdb]
-}

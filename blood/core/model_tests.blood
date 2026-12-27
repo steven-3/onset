@@ -1,0 +1,47 @@
+namespace onset.core.model
+
+priv fn installed(id: str, kind: ModelKind, recommended: bool) -> InstalledModel {
+    let spec = ModelSpec {
+        id: onset.core.ids.ModelId { text: id.clone() }
+        kind
+        name: id.clone()
+        source: .Url { url: "" }
+        sha256: .None
+        size_bytes: 1
+        license: ""
+        languages: []
+        capabilities: NO_CAPABILITIES
+        description: .None
+        recommended
+        benchmarks: .None
+    }
+    InstalledModel { spec, path: "/models/$id.gguf", size_bytes: 1, sha256: .None, installed_at: 0 }
+}
+
+/// The ids of the models for a rewrite and for a mode with instructions.
+priv fn picks(models: [InstalledModel], chosen: str) -> str {
+    let id: Option<onset.core.ids.ModelId> = if chosen == "" { .None } else { .Some(onset.core.ids.ModelId { text: chosen.clone() }) }
+    let out = ""
+    for instructions in [false, true] {
+        out.push(if language_model(models, id, instructions) is .Some(at) { models[at].spec.id.text } else { "-" })
+        out.push(" ")
+    }
+    out
+}
+
+test "a model made for dictation never stands in for one that follows instructions" {
+    let speech = installed("a-speech-model", .Speech, true)
+    let dictation = installed("openwhispr-text-edit-1", .Llm, false)
+    let large = installed("z-large", .Llm, false)
+    let small = installed("z-small", .Llm, true)
+    let two = [speech.clone(), dictation.clone(), large.clone()]
+    assert picks(two, "") == "z-large z-large " && picks(two, "gone") == "z-large z-large "
+    assert picks(two, "openwhispr-text-edit-1") == "openwhispr-text-edit-1 z-large "
+    let all = [dictation.clone(), large.clone(), small]
+    assert picks(all, "") == "z-small z-small " && picks(all, "z-large") == "z-large z-large "
+    assert picks([speech.clone(), dictation.clone()], "") == "openwhispr-text-edit-1 - "
+    assert picks([speech.clone()], "") == "- - "
+    assert LanguageModels.of([]) is .None && LanguageModels.of([speech]) is .None
+    assert LanguageModels.of([dictation.clone()]) is .ForDictation
+    assert LanguageModels.of([dictation, large]) is .FollowInstructions
+}

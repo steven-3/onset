@@ -300,12 +300,6 @@ const BROWSERS: str = """
     TheBrowserCompany.Arc_*
     """
 
-test "a host is what is left of a web address" {
-    assert web_host("https://www.Example.com:443/a?b") == .Some("example.com")
-    assert web_host("https://me@mail.example.com./") == .Some("mail.example.com")
-    assert web_host("file:///Users/me/a.html") is .None
-}
-
 test "a site counts where it names the page and not inside another name" {
     assert PageTitle.read("(3) Inbox - me@x.com - Gmail - Pinned - Google Chrome - Work", "Google Chrome").names("Gmail")
     assert !PageTitle.read("Gmail notes - Google Docs - Google Chrome", "Google Chrome").names("Gmail")

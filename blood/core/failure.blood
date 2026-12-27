@@ -359,11 +359,3 @@ priv fn cap_chars(input: str) -> str {
     }
     input.clone()
 }
-
-test "a reason holds no address, no body and no home folder" {
-    let homes = home_prefixes(["/Users/somebody/"], { _ => .None })
-    let network = FailureReason.new(.Network, "GET https://me:key@api.example.com:8443/v1?token=SECRET (HTTP 401): {\"a\":1}", homes)
-    assert network.detail() == "GET https://api.example.com (HTTP 401)"
-    let io = FailureReason.new(.Io, "no such file: /Users/somebody/Library/a.json\nnot /Users/somebodyelse", homes)
-    assert "$io" == "io: no such file: ~/Library/a.json not /Users/somebodyelse"
-}

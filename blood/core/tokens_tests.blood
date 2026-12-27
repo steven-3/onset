@@ -1,0 +1,59 @@
+namespace onset.core.tokens
+
+test "a colour splits into its three bytes" {
+    let pair = ColorPair { light: 0x102030, dark: 0xbeb1db }
+    assert pair.hex(false) == 0x102030 && pair.hex(true) == 0xbeb1db
+    assert pair.rgb(true) == [0xbe, 0xb1, 0xdb]
+}
+
+priv fn light(pair: ColorPair, dark: bool) -> f64 {
+    let shares: [f64; 3] = [0.2126, 0.7152, 0.0722]
+    let bytes = pair.rgb(dark)
+    let sum = 0.05f64
+    for i in 0..3 {
+        let c = bytes[i].to_f64() / 255.0
+        sum += shares[i] * (if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+
+/// WCAG 2 contrast of two opaque colours, the lower one of light and dark.
+priv fn contrast(a: ColorPair, b: ColorPair) -> f64 {
+    let least = 21.0f64
+    for dark in [false, true] {
+        let x = light(a, dark)
+        let y = light(b, dark)
+        least = std.f64.min(least, std.f64.max(x, y) / std.f64.min(x, y))
+    }
+    least
+}
+
+test "text reads on every surface it is put on" {
+    let surfaces = [onset.core.tokens.colors.RAIL, onset.core.tokens.colors.CANVAS, onset.core.tokens.colors.PANEL, onset.core.tokens.colors.INSET]
+    for ink in [onset.core.tokens.colors.TEXT, onset.core.tokens.colors.SECONDARY, onset.core.tokens.colors.MUTED, onset.core.tokens.colors.LINK, onset.core.tokens.colors.DANGER, onset.core.tokens.colors.WARNING, onset.core.tokens.colors.SUCCESS] {
+        for surface in surfaces { assert contrast(ink, surface) >= 4.5 }
+    }
+    for (ink, surface) in [
+        (onset.core.tokens.colors.ON_ACTION, onset.core.tokens.colors.ACTION),
+        (onset.core.tokens.colors.ON_ACTION, onset.core.tokens.colors.ACTION_HOVER),
+        (onset.core.tokens.colors.ON_ACTION, onset.core.tokens.colors.ACTION_PRESSED),
+        (onset.core.tokens.colors.TEXT, onset.core.tokens.colors.SELECTION),
+        (onset.core.tokens.colors.TEXT, onset.core.tokens.colors.SEGMENT),
+        (onset.core.tokens.colors.SECONDARY, onset.core.tokens.colors.TRACK),
+        (onset.core.tokens.colors.BAR_TEXT, onset.core.tokens.colors.BAR_SURFACE),
+        (onset.core.tokens.colors.BAR_MUTED, onset.core.tokens.colors.BAR_SURFACE),
+        (onset.core.tokens.colors.BAR_TEXT, onset.core.tokens.colors.BAR_CONTROL),
+    ] {
+        assert contrast(ink, surface) >= 4.5
+    }
+    // A mark is no text.
+    for (mark, surface) in [
+        (onset.core.tokens.colors.BAR_RECORDING, onset.core.tokens.colors.BAR_SURFACE),
+        (onset.core.tokens.colors.BAR_SUCCESS, onset.core.tokens.colors.BAR_SURFACE),
+        (onset.core.tokens.colors.BAR_WARNING, onset.core.tokens.colors.BAR_SURFACE),
+        (onset.core.tokens.colors.ACCENT, onset.core.tokens.colors.PANEL),
+        (onset.core.tokens.colors.FOCUS, onset.core.tokens.colors.CANVAS),
+    ] {
+        assert contrast(mark, surface) >= 3.0
+    }
+}

@@ -419,12 +419,3 @@ priv fn measured(begun: Begun, stt_ms: Option<u32>, polish_ms: Option<u32>) -> o
         polish_ms
     }
 }
-
-test "a held key records, and a late event of another dictation changes nothing" {
-    let one = onset.core.ids.SessionId { number: 1 }
-    let .Some(started) = transition(.Idle, .HotkeyDown { session: one, at_ms: 10, activation: .Hold }) else { fail std.NotFound {} }
-    assert started.effects.len() == 3
-    assert transition(started.state, .Failed { session: one.next(), error: .NoModel }) is .None
-    let .Some(ended) = transition(started.state, .HotkeyUp { at_ms: 20 }) else { fail std.NotFound {} }
-    assert ended.state == SessionState.Idle
-}

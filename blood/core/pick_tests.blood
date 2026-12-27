@@ -1,0 +1,70 @@
+namespace onset.core.pick
+
+priv fn at(id: str) -> onset.core.history.AppContext { onset.core.history.AppContext { bundle_id: .Some(id.clone()), app_name: id.clone() } }
+
+priv fn mode(id: str) -> onset.core.ids.ModeId { onset.core.ids.ModeId { text: id.clone() } }
+
+priv fn choose(mut s: onset.core.settings.Settings, id: str) { pick(mut s, .Mode { id: mode(id) }) }
+
+test "a new install is on Auto with Clean for all other apps" {
+    let s = onset.core.settings.Settings {}
+    assert picked(s) is .Auto && other_apps_mode(s) == mode("clean")
+    assert auto_choice(s, .Some(at("com.apple.mail"))).mode == mode("professional")
+    assert auto_choice(s, .Some(at("com.apple.Terminal"))).mode == mode("prompt")
+    assert auto_choice(s, .Some(at("com.apple.Notes"))).mode == mode("clean")
+    assert auto_choice(s, .None).mode == mode("clean")
+}
+
+test "a picked mode counts until Auto is picked, which comes back as it was" {
+    let s = onset.core.settings.Settings {}
+    set_other_apps_mode(mut s, mode("professional"))
+    let auto = s.clone()
+    for id in ["casual", "prompt"] {
+        choose(mut s, id)
+        assert picked(s) == ModePick.Mode { id: mode(id) } && !s.app_styles.enabled
+        assert other_apps_mode(s) == mode("professional")
+        // What Auto would do does not depend on the mode picked for now.
+        assert auto_choice(s, .Some(at("com.apple.mail"))).style is .Some(applied) && applied.rule == "mail"
+        assert auto_choice(s, .None).mode == mode("professional")
+    }
+    pick(mut s, .Auto)
+    assert s == auto
+    pick(mut s, .Auto)
+    assert s == auto
+}
+
+test "the mode for other apps can change while another mode is picked" {
+    let s = onset.core.settings.Settings {}
+    choose(mut s, "casual")
+    set_other_apps_mode(mut s, mode("prompt"))
+    assert picked(s) == ModePick.Mode { id: mode("casual") }
+    pick(mut s, .Auto)
+    assert s.mode == mode("prompt")
+}
+
+test "settings from before Auto land where they were" {
+    let on: onset.core.settings.Settings = std.json.decode("{\"mode\":\"casual\",\"app_styles\":{\"enabled\":true}}")?
+    assert picked(on) is .Auto && other_apps_mode(on) == mode("casual")
+    let off: onset.core.settings.Settings = std.json.decode("{\"mode\":\"casual\",\"app_styles\":{\"enabled\":false}}")?
+    assert picked(off) == ModePick.Mode { id: mode("casual") }
+    pick(mut off, .Auto)
+    assert other_apps_mode(off) == mode("casual")
+}
+
+test "Raw and a deleted mode are never a part of Auto" {
+    let raw = onset.core.settings.Settings { mode: mode("raw") }
+    assert raw.app_styles.enabled && picked(raw) == ModePick.Mode { id: mode("raw") }
+    pick(mut raw, .Auto)
+    assert picked(raw) is .Auto && raw.mode == mode("clean")
+    let s = onset.core.settings.Settings {}
+    set_other_apps_mode(mut s, mode("gone"))
+    choose(mut s, "casual")
+    pick(mut s, .Auto)
+    assert s.mode == mode("casual")
+}
+
+test "over a password field Auto uses the mode for other apps" {
+    let terminal = onset.core.history.AppContext { is_secure_field: true, ..at("com.apple.Terminal") }
+    let choice = auto_choice(onset.core.settings.Settings {}, .Some(terminal))
+    assert choice.style is .None && choice.mode == mode("clean")
+}

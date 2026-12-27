@@ -139,3 +139,12 @@ pub fn find_provider_preset(id: str) -> Option<ProviderPreset> {
     for preset in PROVIDER_PRESETS { if preset.id == id { return .Some(preset.clone()) } }
     .None
 }
+
+test "every service speaks its own protocol" {
+    for id in ["openai", "anthropic", "gemini", "groq", "openrouter", "cerebras", "together", "ollama", "lmstudio"] {
+        let .Some(preset) = find_provider_preset(id) else { fail std.NotFound {} }
+        let kind = preset.to_config(.None, .Some(onset.core.ids.SecretRef { text: "test-key" })).kind
+        assert (kind is .Anthropic { .. }) == (id == "anthropic") && (kind is .Gemini { .. }) == (id == "gemini")
+        assert !(kind is .LocalLlama { .. })
+    }
+}

@@ -1,0 +1,63 @@
+namespace onset.core.page
+
+test "only the host of a web address is kept" {
+    let cases: Vec<(str, Option<str>)> = [
+        ("https://mail.google.com/mail/u/0/#inbox", .Some("mail.google.com")),
+        ("https://www.Example.com:8443/a?b=https://x.test", .Some("example.com")),
+        ("HTTP://sam:secret@Notes.example.org./x", .Some("notes.example.org")),
+        ("https://mail.google.com@evil.test/", .Some("evil.test")),
+        ("https://evil.test\\@mail.google.com/", .Some("evil.test")),
+        ("https://evil.test?u=@mail.google.com", .Some("evil.test")),
+        ("file:///Users/me/mail.google.com", .None),
+        ("chrome://newtab/", .None),
+        ("about:blank", .None),
+        ("https://", .None),
+        ("mail.google.com", .None),
+        ("", .None),
+    ]
+    for case in cases { std.test.assert_eq(case.0, web_host(case.0), case.1.clone()) }
+}
+
+test "a pattern names whole parts of a host only" {
+    let cases: Vec<(str, str, bool)> = [
+        ("claude.ai", "claude.ai", true),
+        ("claude.ai", "docs.claude.ai", false),
+        ("claude.ai", "notclaude.ai", false),
+        ("*.slack.com", "app.slack.com", true),
+        ("*.slack.com", "acme.enterprise.slack.com", true),
+        ("*.slack.com", "slack.com", true),
+        ("*.slack.com", "notslack.com", false),
+        ("*.slack.com", "slack.com.example.org", false),
+        ("mail.*", "mail.example.com", true),
+        ("mail.*", "mail.com", false),
+        ("mail.*", "mailbox.example.com", false),
+        ("mail.*", "about-mail.example.com", false),
+    ]
+    for case in cases { std.test.assert_eq("${case.0} ${case.1}", host_matches(case.0, case.1), case.2) }
+}
+
+priv fn page(addresses: [str]) -> WebPage { WebPage.from_addresses(true, addresses) }
+
+test "a page keeps the hosts of its frames and shows none" {
+    let framed = page(["about:srcdoc", "https://chat.google.com/x", "https://mail.google.com/y"])
+    assert framed.hosts is .Some(hosts) && hosts == ["chat.google.com", "mail.google.com"]
+    assert !"$framed".contains("google")
+    assert page([]).hosts is .None
+    assert page(["chrome://newtab/"]).hosts is .Some(hosts) && hosts.len() == 0
+}
+
+test "a page told in part may be the one told before" {
+    let gmail = page(["https://chat.google.com/", "https://mail.google.com/"])
+    assert page([]).may_be(gmail) && page(["https://mail.google.com/"]).may_be(gmail)
+    assert !page(["https://chat.google.com/"]).may_be(gmail)
+    assert !page(["https://docs.google.com/"]).may_be(gmail)
+    assert !page(["chrome://newtab/"]).may_be(gmail)
+    assert !page(["https://mail.google.com/"]).may_be(page([]))
+}
+
+test "web apps of any Chromium browser are browsers" {
+    let app = "abcdefghijklmnopabcdefghijklmnop"
+    assert is_browser("at.studio.AsideBrowser.app.$app") && is_browser("org.unknown.Surf.app.$app")
+    assert !is_browser("org.unknown.Surf.$app") && !is_browser("org.unknown.app.editor")
+    assert is_browser("com.apple.Safari.WebApp.0A1B") && !is_browser("com.apple.SafariFake")
+}

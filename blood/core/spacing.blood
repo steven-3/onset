@@ -34,10 +34,3 @@ priv fn is_written_without_spaces(c: std.text.Char) -> bool {
         || (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef)
         || (c >= 0x20000 && c <= 0x3ffff)
 }
-
-test "a space goes between two words and not before a mark or after a bracket" {
-    assert needs_space_before(onset.core.chars.first("a"), "word")
-    assert !needs_space_before(onset.core.chars.first("a"), ", word")
-    assert !needs_space_before(onset.core.chars.first("("), "word")
-    assert !needs_space_before(.None, "word")
-}

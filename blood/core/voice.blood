@@ -675,22 +675,3 @@ priv fn HighPass.pass(mut f: HighPass, x: f64) -> f64 {
     f.z2 = f.b0 * x - f.a2 * y
     y
 }
-
-test "a steady room is no speech and a tone that comes and goes is" {
-    let quiet: Vec<f32> = []
-    for i in 0..32_000 { quiet.push(if i % 2 == 0 { 0.001 } else { -0.001 }) }
-    assert speech_range(quiet) is .None
-    let talk: Vec<f32> = []
-    for i in 0..32_000 {
-        let on = i % 3_520 < 2_560
-        talk.push(if on { (std.f32.TAU * 200.0 * i.to_f32() / 16_000.0).sin() * 0.1 } else { 0.0 })
-    }
-    let found = speech_range(talk) ?? Span { start: 0, end: 0 }
-    assert found.end > 0 && found.start < 1_600 && found.end > 30_000
-    assert holds_voice(talk) && !holds_voice(quiet)
-}
-
-test "a recognizer guesses these words for a noise" {
-    assert is_guess_for_a_noise(" Thank you. ") && is_guess_for_a_noise("Mm-hmm…") && is_guess_for_a_noise("")
-    assert !is_guess_for_a_noise("Thank Marc.")
-}

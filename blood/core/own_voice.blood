@@ -586,13 +586,3 @@ priv fn widened(frames: [bool], by: u64) -> Vec<bool> {
     }
     wide
 }
-
-test "a part of another voice turns into a short pause" {
-    let sound: Vec<f32> = []
-    for _ in 0..32_000 { sound.push(0.5) }
-    let parts = [onset.core.voice.Span { start: 108_000, end: 124_000 }]
-    let quiet = silenced(sound, 100_000, parts)
-    assert quiet.len() == 32_000 && quiet[7_999] == 0.5 && quiet[16_000] == 0.0 && quiet[24_000] == 0.5
-    assert without(sound, 100_000, parts).len() == 32_000 - 16_000 + PAUSE_SAMPLES
-    assert without(sound, 0, parts) == sound
-}

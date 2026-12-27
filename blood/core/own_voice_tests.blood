@@ -1,0 +1,316 @@
+namespace onset.core.own_voice
+
+// Two people who differ in the pitch of their voice alone: the user and somebody else. `ear` stands in for
+// the speaker model, which tells people apart like this in a sound where everybody is as loud.
+
+const MS: u64 = 16
+const USER: f32 = 120.0
+const OTHER: f32 = 210.0
+
+/// Syllables that sound at `hz`, `level` dBFS while they last.
+priv fn talk(ms: u64, hz: f32, level: f32) -> Vec<f32> {
+    let loud = std.f32.pow(10.0, level / 20.0) * std.f32.sqrt(2.0)
+    let out: Vec<f32> = []
+    for i in 0..ms * MS {
+        let at = std.f32.TAU * hz * i.to_f32() / 16_000.0
+        out.push(if i % (220 * MS) < 180 * MS { loud * (0.8 * std.f32.sin(at) + 0.6 * std.f32.sin(3.0 * at)) } else { 0.0 })
+    }
+    out
+}
+
+priv fn silence(ms: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for _ in 0..ms * MS { out.push(0.0) }
+    out
+}
+
+priv fn joined(parts: [Vec<f32>]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for part in parts { push_all(mut out, part) }
+    out
+}
+
+priv fn turn(voice: u32, from_ms: u64, to_ms: u64) -> Turn { Turn { voice, start: from_ms * MS, end: to_ms * MS } }
+
+priv fn span(from_ms: u64, to_ms: u64) -> onset.core.voice.Span { onset.core.voice.Span { start: from_ms * MS, end: to_ms * MS } }
+
+priv fn strength(part: [f32], hz: f32) -> f32 {
+    let along: f32 = 0.0
+    let across: f32 = 0.0
+    for i in 0..part.len() {
+        let at = std.f32.TAU * hz * i.to_f32() / 16_000.0
+        along += part[i] * std.f32.sin(at)
+        across += part[i] * std.f32.cos(at)
+    }
+    along * along + across * across
+}
+
+priv fn ear(sound: [f32]) -> Vec<Turn> {
+    let part = 50 * MS
+    let turns: Vec<Turn> = []
+    let start: u64 = 0
+    while start < sound.len() {
+        let end = std.num.min(start + part, sound.len())
+        let here = sound[start..end]
+        let sum: f32 = 0.0
+        for s in here { sum += s * s }
+        if sum / here.len().to_f32() >= COMPARED_POWER / 20.0 {
+            let voice: u32 = if strength(here, OTHER) > strength(here, USER) { 1 } else { 0 }
+            let n = turns.len()
+            if n > 0 && turns[n - 1].voice == voice && start - turns[n - 1].end <= 2 * part {
+                turns[n - 1].end = end
+            } else {
+                turns.push(Turn { voice, start, end })
+            }
+        }
+        start = end
+    }
+    turns
+}
+
+/// What is known after dictations by the people with these voices.
+priv fn known(people: [f32]) -> Vec<f32> {
+    let all: Vec<f32> = []
+    for hz in people { remember(mut all, talk(3_000, hz, -31.0)) }
+    all
+}
+
+/// The parts left out when `turns` are heard in `sound`, and in later looks what the `ear` hears.
+priv fn others_beside(people: [f32], sound: [f32], turns: Vec<Turn>) -> Vec<onset.core.voice.Span> {
+    let looks: u64 = 0
+    let found = voices(sound, known(people), [], { heard =>
+        looks += 1
+        // The most one look can hear.
+        assert heard.len() <= 27_000 * MS
+        .Some(if looks == 1 { turns.clone() } else { ear(heard) })
+    })
+    if found is .Some(f) { f.others.clone() } else { [] }
+}
+
+priv fn others(sound: [f32], turns: Vec<Turn>) -> Vec<onset.core.voice.Span> { others_beside([USER, USER], sound, turns) }
+
+/// The user from 0 to 2 s and from 4.5 to 6.5 s, and 1.5 s of `other` from 2.5 s on.
+priv fn between(other: Vec<f32>) -> Vec<f32> {
+    joined([talk(2_000, USER, -26.0), silence(500), other.clone(), silence(500), talk(2_000, USER, -26.0)])
+}
+
+priv fn between_turns() -> Vec<Turn> { [turn(1, 0, 2_000), turn(2, 2_500, 4_000), turn(1, 4_500, 6_500)] }
+
+/// Whether `sample` is within 30 ms of `ms`.
+priv fn near(sample: u64, ms: u64) -> bool { sample + 30 * MS >= ms * MS && sample <= (ms + 30) * MS }
+
+test "a voice across the room is left out with its echo, whoever speaks first" {
+    let found = others(between(talk(1_500, OTHER, -40.0)), between_turns())
+    assert found.len() == 1 && near(found[0].start, 2_300) && near(found[0].end, 4_200)
+    let first = joined([talk(1_500, OTHER, -40.0), silence(500), talk(2_000, USER, -26.0)])
+    let found = others(first, [turn(1, 0, 1_500), turn(2, 2_000, 4_000)])
+    assert found.len() == 1 && found[0].start == 0 && near(found[0].end, 1_700)
+}
+
+test "two people at the microphone both stay and so does one however soft" {
+    for level in [-20.0f32, -26.0, -32.0] { assert others(between(talk(1_500, OTHER, level)), between_turns()).len() == 0 }
+    let sound = between(talk(1_500, USER, -55.0))
+    let turns = between_turns()
+    turns[1].voice = 1
+    assert others(sound, turns).len() == 0 && others(sound, []).len() == 0 && others([], turns).len() == 0
+}
+
+// A telephone on speaker, a video, a colleague who leans in: the user is the softer one. Also when somebody
+// else once dictated, or before the user ever did.
+test "a user beside a louder voice loses nothing" {
+    let everybody: Vec<Vec<f32>> = [[USER, USER], [OTHER, USER], [USER, OTHER], [USER], []]
+    let user = talk(2_000, USER, -30.0)
+    let gap = silence(500)
+    for louder in [8.0f32, 10.0, 15.0] {
+        let other = talk(2_500, OTHER, -30.0 + louder)
+        let middle = joined([user.clone(), gap.clone(), other.clone(), gap.clone(), user.clone()])
+        let before = joined([other.clone(), gap.clone(), user.clone()])
+        let after = joined([user.clone(), gap.clone(), other])
+        for people in everybody {
+            assert others_beside(people, middle, [turn(1, 0, 2_000), turn(2, 2_500, 5_000), turn(1, 5_500, 7_500)]).len() == 0
+            assert others_beside(people, before, [turn(2, 0, 2_500), turn(1, 3_000, 5_000)]).len() == 0
+            assert others_beside(people, after, [turn(1, 0, 2_000), turn(2, 2_500, 5_000)]).len() == 0
+        }
+    }
+}
+
+test "nobody is left out before the user is known" {
+    let sound = between(talk(1_500, OTHER, -40.0))
+    let unsure: Vec<Vec<f32>> = [[], [USER], [OTHER, OTHER], [USER, OTHER], [OTHER, USER]]
+    for people in unsure { assert others_beside(people, sound, between_turns()).len() == 0 }
+    // Two dictations later the one of somebody else is forgotten.
+    assert others_beside([OTHER, USER, USER], sound, between_turns()).len() == 1
+}
+
+test "who dictates alone is remembered" {
+    let sound = joined([silence(300), talk(4_000, USER, -30.0)])
+    let .Some(found) = voices(sound, [], [], { _ => .Some([turn(1, 300, 4_300)]) }) else { fail std.NotFound {} }
+    assert found.alone is .Some(alone) && alone == sound[300 * MS..3_300 * MS]
+    assert voices(sound, [], [], { _ => .Some([turn(1, 300, 800)]) }) is .Some(word) && word.alone is .None
+    assert voices(sound, [], [], { _ => .Some([turn(1, 300, 2_000), turn(2, 2_000, 4_300)]) }) is .Some(two) && two.alone is .None
+    assert voices(sound, [], [], { _ => .Some([]) }) == .Some(Voices {})
+    let newest = known([USER, OTHER, USER])
+    assert newest.len() == KNOWN_FRAMES * FRAME
+    let heard = ear(newest)
+    assert heard.len() == 2 && heard[0].voice == 1 && heard[1].voice == 0
+}
+
+// The speaker model takes a user who leans back for the person across the room.
+test "a softer sentence and a soft word of the user stay beside somebody far" {
+    let sentence = joined([talk(9_000, OTHER, -40.0), silence(500), talk(2_000, USER, -26.0), silence(500), talk(2_000, USER, -39.0)])
+    let found = others(sentence, [turn(2, 0, 9_000), turn(1, 9_500, 11_500), turn(2, 12_000, 14_000)])
+    assert found.len() > 0
+    for part in found { assert part.end < 9_500 * MS }
+
+    let word = joined([talk(2_000, USER, -26.0), silence(500), talk(5_000, OTHER, -40.0), talk(600, USER, -40.0), talk(5_000, OTHER, -40.0)])
+    let found = others(word, [turn(1, 0, 2_000), turn(2, 2_500, 13_100)])
+    assert found.len() > 0
+    for part in found { assert part.end <= 7_500 * MS || part.start >= 8_100 * MS }
+}
+
+test "a television is left out however long it talks" {
+    let sound = joined([talk(2_000, USER, -26.0), talk(25_000, OTHER, -40.0)])
+    let left_out: u64 = 0
+    for part in others(sound, [turn(1, 0, 2_000), turn(2, 2_100, 27_000)]) { left_out += part.len() }
+    assert left_out > 24_000 * MS
+}
+
+@derive(Copy)
+enum Doubt {
+    None
+    Fails
+    Everybody
+    /// Only this voice is heard.
+    Only { voice: u32 }
+}
+
+/// How many parts are left out when look `at` goes like `doubt`, or `None` when nothing is known.
+priv fn left_out(sound: [f32], people: [f32], at: u64, doubt: Doubt) -> Option<u64> {
+    let look: u64 = 0
+    let found = voices(sound, people, [], { heard =>
+        look += 1
+        // Three looks more than the first.
+        assert look <= 4
+        let turns = if look == 1 { between_turns() } else { ear(heard) }
+        if look != at { return .Some(turns) }
+        match doubt {
+            .None => .Some(turns)
+            .Fails => .None
+            .Everybody => {
+                for i in 0..turns.len() { turns[i].voice = 7 }
+                .Some(turns)
+            }
+            .Only { voice } => {
+                let kept: Vec<Turn> = []
+                for it in turns { if it.voice == voice { kept.push(it) } }
+                .Some(kept)
+            }
+        }
+    })
+    if found is .Some(f) { .Some(f.others.len()) } else { .None }
+}
+
+test "a soft voice that may be the user stays" {
+    let sound = between(talk(1_500, OTHER, -40.0))
+    let people = known([USER, USER])
+    assert left_out(sound, people, 0, .None) == .Some(1)
+    for look in 2..5 {
+        assert left_out(sound, people, look, .Everybody) == .Some(0)
+        assert left_out(sound, people, look, .Only { voice: 0 }) == .Some(0)
+        assert left_out(sound, people, look, .Only { voice: 1 }) == .Some(0)
+    }
+    for look in 1..5 { assert left_out(sound, people, look, .Fails) is .None }
+}
+
+struct Looked {
+    looks: u64
+    others: Vec<onset.core.voice.Span>
+}
+
+priv fn look_again(sound: [f32], people: [f32], settled: [onset.core.voice.Span]) -> Looked {
+    let looks: u64 = 0
+    let found = voices(sound, people, settled, { heard =>
+        looks += 1
+        .Some(if looks == 1 { between_turns() } else { ear(heard) })
+    })
+    Looked { looks, others: if found is .Some(f) { f.others.clone() } else { [] } }
+}
+
+test "a stretch is compared by itself only once" {
+    let sound = between(talk(1_500, OTHER, -40.0))
+    let people = known([USER, USER])
+    let first = look_again(sound, people, [])
+    assert first.looks == 4 && first.others.len() == 1
+    let second = look_again(sound, people, first.others)
+    assert second.looks == 2 && second.others == first.others
+    // It went on for a syllable since.
+    let longer = look_again(sound, people, [onset.core.voice.Span { start: first.others[0].start, end: 3_700 * MS }])
+    assert longer.looks == 4 && longer.others == first.others
+}
+
+test "voices are compared equally loud" {
+    let look: u64 = 0
+    let _ = voices(between(talk(1_500, OTHER, -44.0)), known([USER, USER]), [], { heard =>
+        look += 1
+        if look == 1 { return .Some(between_turns()) }
+        let turns = ear(heard)
+        for it in turns {
+            let loud = loud_half(powers(heard[it.start..it.end]))
+            assert std.f32.abs(std.f32.log10(loud / COMPARED_POWER)) < 0.1
+        }
+        .Some(turns)
+    })
+    assert look == 4
+}
+
+test "a moment of another voice stays" {
+    let sound = between(talk(1_500, OTHER, -40.0))
+    for ms in [250u64, 900] {
+        let turns = between_turns()
+        turns[1].end = turns[1].start + ms * MS
+        assert others(sound, turns).len() == 0
+    }
+}
+
+test "everything stays where the user speaks too or something is as loud" {
+    let sound = joined([talk(2_000, USER, -26.0), silence(500), talk(4_000, OTHER, -40.0)])
+    let found = others(sound, [turn(1, 0, 2_000), turn(2, 2_500, 6_500), turn(1, 4_000, 4_300)])
+    assert found.len() == 2 && near(found[0].end, 3_800) && near(found[1].start, 4_500)
+
+    let word = joined([talk(2_000, USER, -26.0), silence(500), talk(2_400, OTHER, -42.0), talk(200, USER, -27.0), talk(2_400, OTHER, -42.0)])
+    let found = others(word, [turn(1, 0, 2_000), turn(2, 2_500, 7_500)])
+    assert found.len() == 2 && found[0].end <= 4_900 * MS && found[1].start >= 5_080 * MS
+}
+
+const START: u64 = 5_000 * MS
+
+test "silence takes the place of others and nothing else changes" {
+    let sound: Vec<f32> = []
+    for _ in 0..1_000 * MS { sound.push(0.5) }
+    let quiet = silenced(sound, START, [span(5_200, 5_600)])
+    assert quiet.len() == sound.len()
+    assert quiet[..200 * MS] == sound[..200 * MS] && quiet[600 * MS..] == sound[600 * MS..]
+    for s in quiet[210 * MS..590 * MS] { assert s == 0.0 }
+    for i in 1..quiet.len() { assert std.f32.abs(quiet[i] - quiet[i - 1]) < 0.01 }
+    assert silenced(sound, START, []) == sound && silenced(sound, START, [span(0, 5_000)]) == sound
+    assert silenced(sound, START, [span(6_000, 10_000)]) == sound
+    // What lies half outside is silenced up to the edge.
+    let edge = silenced(sound, START, [span(4_900, 5_050)])
+    assert edge[0] == 0.0 && edge[50 * MS] == 0.5
+}
+
+test "a long silence in place of others becomes a pause" {
+    let sound: Vec<f32> = []
+    for i in 0..3_000 * MS { sound.push(0.5 + (i % 7).to_f32() / 100.0) }
+    // A short part and one reaching over the end are silenced.
+    let parts = [span(5_200, 5_500), span(6_000, 7_000), span(7_800, 14_000)]
+    let short = without(sound, START, parts)
+    let quiet = silenced(sound, START, parts)
+    assert short.len() == 2_400 * MS
+    assert short[..1_200 * MS] == quiet[..1_200 * MS] && short[1_200 * MS..] == quiet[1_800 * MS..]
+    // At both ends, and nothing else in it.
+    let ends = without(sound, START, [span(5_000, 6_000), span(6_500, 8_000)])
+    assert ends.len() == 1_300 * MS && ends[400 * MS..900 * MS] == sound[1_000 * MS..1_500 * MS]
+    assert without(sound, START, [span(5_000, 8_000)]).len() == 400 * MS
+    assert without(sound, START, []) == sound
+}
