@@ -44,7 +44,7 @@ The same small JSON program is 253 KB in Blood and 425 KB in Rust, with the same
 - Its authors say the ownership checker still accepts some unsafe programs.
 - Its TLS and cryptography are unaudited. Onset uses the system's for downloads, updates and services, which is also smaller.
 - It needs macOS 15. Onset runs on macOS 14 today, so step 7 ends that.
-- Windows is experimental and has no static libraries. Windows releases stay on Rust until step 6.
+- Windows is experimental and has no static libraries. Windows releases stay on Rust until step 8.
 
 ## Ported
 
