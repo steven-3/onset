@@ -1,0 +1,17 @@
+namespace compare.text.smart.sound_alikes
+
+priv fn right_words(said: compare.text.smart.code.Dictation) -> Option<str> {
+    onset.text.smart.sound_alikes.right_words(said.text, said.place, { word => word.eq_ignore_ascii_case("tale") })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "right_words" => c.run(right_words)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_sound_alikes")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

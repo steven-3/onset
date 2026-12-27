@@ -1,0 +1,266 @@
+namespace onset.text.smart.sound_alikes.pairs
+
+// Ordinary words that a recognizer writes for a word of software, and what stands around them then: the
+// tables of `crates/inflect-text/src/smart/sound_alikes/software.rs`, which says where each comes from.
+//
+// A pattern is a line: the words around the word, which stands as `_`. `a|b` is either, `?` after a word
+// means it may be missing, `*` is any word, "," a pause, and `@name` one of `set`.
+
+pub struct Pair {
+    pub meant: str
+    /// Patterns that decide alone.
+    pub sure: str
+    /// Patterns that decide when another word of the sentence is about software, or when the words go
+    /// to a code editor, a coding assistant or a terminal.
+    pub likely: str
+    /// A sentence with one of these is about the ordinary word.
+    pub unless: str
+}
+
+/// What a recognizer writes for a word of software now and then. `heard` is in lower case.
+pub fn pair(heard: str) -> Option<Pair> {
+    match heard {
+        "bill" => .Some(Pair { meant: "build", sure: BILL_SURE, likely: BILL_LIKELY, unless: MONEY })
+        "bills" => .Some(Pair { meant: "builds", sure: BILLS_SURE, likely: BILLS_LIKELY, unless: MONEY })
+        "bush" => .Some(Pair { meant: "push", sure: BUSH_SURE, likely: "", unless: "garden|tree|trees|berries|president|rose|plant|plants" })
+        "colonel" => .Some(Pair { meant: "kernel", sure: COLONEL_SURE, likely: COLONEL_LIKELY, unless: "army|general|major|captain|soldiers|troops|military|regiment|officer|officers|war|game|movie" })
+        "comet" => .Some(Pair { meant: "commit", sure: COMET_SURE, likely: COMET_LIKELY, unless: SKY })
+        "comets" => .Some(Pair { meant: "commits", sure: COMETS_SURE, likely: COMETS_LIKELY, unless: SKY })
+        "depths" => .Some(Pair { meant: "deps", sure: DEPTHS_SURE, likely: DEPTHS_LIKELY, unless: "ocean|sea|water|lake|pool|river|despair|winter|hell|deep|metres|meters|feet|scene|map|chart" })
+        "jit" => .Some(Pair { meant: "git", sure: JIT_SURE, likely: "", unless: "" })
+        "lock" => .Some(Pair { meant: "log", sure: LOCK_SURE, likely: LOCK_LIKELY, unless: "npm|yarn|pnpm|bun|cargo|poetry|gem|package|packages|dependency|dependencies|deps|install|reinstall|merge|conflict|conflicts|version|versions|regenerate|delete|deleted|remove|commit|committed|stale|process|pid|unlock|locked|mutex|door|key" })
+        "many" => .Some(Pair { meant: "menu", sure: MANY_SURE, likely: "", unless: "owner|owners|drinks|beer|town|pub" })
+        "pace" => .Some(Pair { meant: "paste", sure: PACE_SURE, likely: PACE_LIKELY, unless: WALKS })
+        "paced" => .Some(Pair { meant: "pasted", sure: PACED_SURE, likely: PACED_LIKELY, unless: WALKS })
+        "paces" => .Some(Pair { meant: "pastes", sure: PACES_SURE, likely: PACES_LIKELY, unless: WALKS })
+        "pacing" => .Some(Pair { meant: "pasting", sure: PACING_SURE, likely: "", unless: WALKS })
+        "passer" => .Some(Pair { meant: "parser", sure: PASSER_SURE, likely: PASSER_LIKELY, unless: "by|ball|football|soccer|quarterback|yards|touchdown|team|game|season|league|player|receiver|street" })
+        "rejects" => .Some(Pair { meant: "regex", sure: REJECTS_SURE, likely: "", unless: "she|he|they|who|it" })
+        "root" => .Some(Pair { meant: "route", sure: ROOT_SURE, likely: "", unless: "" })
+        "roots" => .Some(Pair { meant: "routes", sure: ROOTS_SURE, likely: ROOTS_LIKELY, unless: "tree|trees|plant|plants|family|teeth|tooth|hair|soil|garden" })
+        "toddle" => .Some(Pair { meant: "toggle", sure: TODDLE_SURE, likely: TODDLE_LIKELY, unless: "child|children|baby|toddler|kid|kids" })
+        _ => .None
+    }
+}
+
+/// The words a pattern calls by one name.
+pub fn set(name: str) -> str {
+    match name {
+        "@the" => "a|an|the|this|that|these|those|my|our|your|their|his|her|its|every|each|another"
+        "@end" => ".|,|again|and|but|then|because|when|if|before|after|now|please|first|yet|twice|instead|correctly|properly|once"
+        "@it" => "it|this|that|them|these|those|everything"
+        "@text" => "text|texts|transcript|dictation|link|links|url|code|error|errors|screenshot|snippet|image|json|clipboard|output|stacktrace"
+        "@field" => "app|chat|terminal|editor|field|box|input|prompt|window|document|doc|file|browser|slack|cursor|codex|claude|console|form|textbox|search"
+        "@main" => "main|master|develop|origin|staging|production|github"
+        "@place" => "branch|repo|repository|remote"
+        "@work" => "change|changes|file|files|fix|fixes|code|work|branch|feature|refactor|update|updates|tests"
+        "@verb" => "to|and|then|please|just|also|now|i|you|we|can|could|should|let's|don't|.|,"
+        _ => ""
+    }
+}
+
+/// Who paces, and where.
+const WALKS: str = "around|room|floor|hall|hallway|corridor|cage|forth|himself|herself|myself|yourself|themselves|tiger|lion|horse|dog|cat|bear|wolf|animal|runner|runners|race|marathon|lap|laps|walk|walks|coach|nervous|nervously|track|gym|breath|breathing|reader|readers|video|film|story"
+
+const SKY: str = "sky|telescope|telescopes|orbit|orbits|astronomer|astronomers|nasa|space|asteroid|asteroids|planet|planets|earth|sun|moon|star|stars|meteor|meteors|tail|halley's|visible|spacecraft|probe|bright|brighter|night|map|century"
+
+const MONEY: str = "pay|pays|paid|paying|payment|due|owe|owed|money|dollars|dollar|euros|euro|cost|costs|price|invoice|invoices|billing|subscription|client|clients|customer|customers|hour|hours|hourly|charge|charged|electricity|electric|gas|water|phone|restaurant|waiter|dinner|lunch|table|bank|insurance|tax|utility|hosting|amount|expensive|cheaper|monthly|month|order|orders|senate|senator|senators|congress|house|parliament|vote|votes|voted|law|lawmakers|republicans|democrats|president|veto|committee|amendment|mail|mailbox|letter|lawyer|lawyers"
+const BILL_SURE: str = """
+@the nightly|release|debug|app|failed|broken|last|latest|new|xcode? _ script|scripts|pipeline|artifact|artifacts|step|cache @end|is|was|are|were|for|fails|failed|does|doesn't|takes
+to|in|from|with|by @the _ script|scripts|pipeline|artifacts @end
+@the _ compiles|compiled
+ship|install|publish @the? new|latest|last? nightly|debug|release _
+xcode|cargo|gradle|incremental _ @end|failed|fails|is|takes|for|with|on
+to|and|then|please _ @the binary|installer|dmg|executable|frontend|backend|codebase
+"""
+
+const BILL_LIKELY: str = """
+run|rerun|restart|trigger|break|breaks|broke @the nightly|release|debug|new|latest|last? _ @end|on|locally
+@the nightly|release|debug|new|latest|last? _ failed|fails|failing|broke|breaks|finishes|finished|crashed|crashes|succeeds|succeeded
+@the nightly|release|debug|new|latest|last? _ is|was broken|failing|green|red|passing|slow|running|stuck @end|on|for|in|since
+@the nightly|debug _ @end|has|for|with|from
+to|and|then|please|can|let's _ @the app|binary|extension|helper|component|package|plugin|library|prototype
+"""
+
+const BILLS_SURE: str = """
+nightly|debug|xcode|cargo|gradle|incremental _ @end|fail|failed|are|take|for|on|with
+"""
+
+const BILLS_LIKELY: str = """
+@the? new|latest|last|old|release|both? _ fail|failed|broke|break|crash|crashed|pass|passed
+@the? new|latest|last|old|release? _ are|were broken|failing|green|red|passing|slow|slower|faster|stuck @end|on|for|in|since|than
+@the? new|latest|last|old|release? _ are|were too|very|really|so slow
+"""
+
+const BUSH_SURE: str = """
+git|get _ .|,|origin|again|and|to|force
+@verb _ @it to @the? @main|@place @end|branch
+@verb _ @the? @work|commit|commits to @the? @main|@place @end|branch
+@verb _ to @main @end
+"""
+
+const COLONEL_SURE: str = """
+linux|unix|mach|jupyter _
+@the? _ panic|modules|extension|extensions|driver|drivers
+"""
+
+const COLONEL_LIKELY: str = """
+@the _ panics|panicked on|at|during|after|when boot|startup|wake|launch|login
+"""
+
+const COMET_SURE: str = """
+git _
+push|pushed|pushing|revert|reverted|reverting|amend|amended|squash|squashed|rebase|rebased|cherry-pick|cherry-picked @the|last|latest last|latest|new|previous|first? _ @end|on|onto|from|that|i|we|you
+cherry pick|picked @the|last|latest last|latest|new|previous|first? _ @end|on|onto|from|that|i|we|you
+_ message|messages|hash|hashes|history
+_ ,? and|then then? push|merge|deploy|open
+@verb _ @it ,? @end|to|on|with
+@verb _ @the|all @the? @work
+@verb _ and|or push|merge
+_ to|on|onto @the? @main @end|branch
+_ to|on|onto @the @place @end|that|which|is|are
+"""
+
+const COMET_LIKELY: str = """
+make|create|do a|one|another|separate separate|small|new|single? _ @end
+make|create|do a|one|another|separate separate|small|new|single? _ for each|every
+in|since|from|after|before|undo @the last|latest|previous _ @end|that|where|on
+@the last|latest|previous _ broke|breaks|fixed|fixes|added|adds|removed|removes
+"""
+
+const COMETS_SURE: str = """
+push|pushed|revert|reverted|squash|squashed|rebase|rebased|cherry-pick|cherry-picked @the? last|latest|new|#|two|three|four|five? #|two|three|four|five|few? _
+git|unpushed|unsigned|unmerged _
+_ ahead|behind
+_ to|on|onto|into @the? @main @end|branch
+_ to|on|onto|in|into @the @place @end|that|which|is|are
+"""
+
+const COMETS_LIKELY: str = """
+@the last|latest|previous|new #|two|three|four|five|few? _
+"""
+
+const DEPTHS_SURE: str = """
+install|reinstall|bump|bumped|pin @the? dev|outdated|missing? _ @end|to|with|for
+dev|npm|cargo|pnpm|outdated _
+"""
+
+const DEPTHS_LIKELY: str = """
+update|upgrade|updated|upgraded @the? _ @end
+update|upgrade|updated|upgraded @the _ in @the repo|project|package|app
+"""
+
+const JIT_SURE: str = """
+run|do|then|and|type|a _ status
+_ push|pull|commit|rebase|stash|checkout|clone|fetch|diff|merge|blame|bisect|worktree
+"""
+
+const LOCK_SURE: str = """
+_ file|files for @the? errors|error|crash|crashes|warning|warnings
+crash|debug|error|access _ file|files
+tail|grep @the _ file|files
+print|prints|printed|logged to|in|into @the _ file|files
+"""
+
+const LOCK_LIKELY: str = """
+look|looked|looking at|in|into|through @the _ file|files @end
+check|read|send|show|attach me? @the _ files @end
+"""
+
+const MANY_SURE: str = """
+the|a|my|your|our|this|mac|macos|top _ bar .|,|again|now|icon|icons|app|item|items|is|shows|looks|on|at|does|doesn't|should|disappears|disappeared
+the|a|this|that|first|last|each|every|new _ item .|,|is|does|doesn't|for|that|to|should
+"""
+
+const PACE_SURE: str = """
+copy|cut ,? and|then|or then? _ @it|@the|into|in|from|here|again|.|,
+copy|cut @it ,? and|then|or then? _
+copy|cut @the * *? ,? and|then|or then? _ it|them|into
+copy _ it|this|that|them|from|into|the
+@verb _ @it into|in|to @the? @field
+@verb _ @the? @text into|here
+@verb _ @the? @text in|to @the? @field
+@verb _ from @the? clipboard
+"""
+
+const PACE_LIKELY: str = """
+to|and|then|please|just|can|can't|cannot|i|you _ @the @text .|,|again|and|here
+to|and|then|please|just|can|i|you _ @it here .|,|and|instead
+"""
+
+const PACED_SURE: str = """
+copy|cut|copied ,? and|then then? i|it|he|she|they|we? _
+copy|cut|copied @it ,? and|then then? i|it|he|she|they|we? _
+copy|copied|cut @the * *? ,? and|then then? i|it|he|she|they|we? _ it|them|into
+_ @it into|in @the? @field
+_ @the? @text into|here
+_ @the? @text in|to @the? @field
+@text is|was|gets|got|were|are|be|been|being not|only|always|never? _ into|twice|here
+@text is|was|gets|got|were|are|be|been|being not|only|always|never? _ in @the? @field
+nothing|it|text gets|got|is|was|be _ into
+nothing gets|got _
+"""
+
+const PACED_LIKELY: str = """
+@text is|was|gets|got|were|are|be|been not|only|always|never? _ @end
+i|you|just|already _ @the @text .|,|again|and
+"""
+
+const PACES_SURE: str = """
+until|till|til it|onset _ @end|the|into|in
+until|till|til the app _ @end|the|into|in
+it|app|onset|shortcut|button _ @the? @text
+it|app|onset|shortcut|button _ it|them|that .|,|into|twice|again|in|to
+it|app|onset|shortcut|button just|only|always|never? _ into|in @the? @field
+copies|transcribes|records|cuts it|them|that? ,? and|then then? it? _
+copies|transcribes|records|cuts @the @text ,? and|then then? it? _ it|them|into
+seconds|milliseconds|long|time|while|second before|when it _ @end
+"""
+
+const PACES_LIKELY: str = """
+it|app|onset just|only|always|never|still|finally _ @end
+it|app|onset just|only|always|never|still|finally? _ again|twice|correctly|properly|nothing|slowly|late
+"""
+
+const PACING_SURE: str = """
+copying|copy|cutting ,? and|or then? _
+copy _ .|,|it|this|that|them|from|into|the
+_ @it into|in @the? @field
+_ @the? @text into|here
+_ @the? @text in|to @the? @field
+_ from @the? clipboard
+"""
+
+const PASSER_SURE: str = """
+json|xml|yaml|toml|markdown|csv|html|css|date|command|argument _
+"""
+
+const PASSER_LIKELY: str = """
+@the _ @end|fails|failed|breaks|broke|crashes|crashed|returns|for|is|can't
+"""
+
+const REJECTS_SURE: str = """
+a|this|that new|simple|single|better? _ .|,|for|to|that|which|pattern
+"""
+
+const ROOT_SURE: str = """
+a|another|new new|separate|second|api? _ for @the *? *? page|endpoint|screen|dashboard|webhook
+"""
+
+const ROOTS_SURE: str = """
+api|backend|express _
+"""
+
+const ROOTS_LIKELY: str = """
+add|define|register|protect|test @the? new|missing|protected? _ @end|for|to|in
+"""
+
+const TODDLE_SURE: str = """
+_ button|buttons|switch
+to|and|then|please|.|you|we|i|can _ @the setting|switch|option|button|sidebar|panel|flag|mode|feature|menu
+setting|settings|switch|button|dark-mode|mode _
+"""
+
+const TODDLE_LIKELY: str = """
+@the _ @end|for|in|on|is|does|doesn't|should|button|switch
+"""

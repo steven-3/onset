@@ -1,0 +1,224 @@
+namespace onset.text.smart.sound_alikes
+
+// Words that sound the same ("sell", "cell"). A recognizer sometimes writes the wrong one, most often
+// the common one for the rare one and at the start of a sentence, before it heard what would have told
+// them apart. The words around it often do tell them apart, and then the right one is written. The port
+// of `crates/inflect-text/src/smart/sound_alikes.rs`.
+//
+// A small network reads the words around the place, six on each side by their place and ten more on each
+// side as a heap, and says how well each word of the group fits. The word changes only when another one
+// fits better by `SURE`. In doubt it stays. The network is made by `scripts/sound-alikes`.
+//
+// Words of software that sound nearly like an ordinary one ("commit", "comet") are decided by the
+// patterns in `sound_alikes.pairs`, under the same conditions.
+
+/// How much better another word must fit, as the logarithm of the odds. For a word that is more common
+/// than the other one it is more, by half the logarithm of how much more common. At 4 it broke nearly
+/// four times as many right words in ordinary text and fixed a quarter more wrong ones.
+const SURE: f32 = 6.0
+
+/// In a sentence with one of these, the speaker may be talking about the words themselves.
+priv fn is_about_words(word: str) -> bool {
+    match word {
+        "homophone" | "homophones" | "letter" | "letters" | "pronounced" | "pun" | "rhyme" | "rhymes" | "spell"
+            | "spelled" | "spelling" | "spells" | "spelt" | "typo" | "word" | "words" => true
+        _ => false
+    }
+}
+
+/// Words beside a name in code, a file name or an address that is read out: "sell dot txt".
+priv fn is_part_of_a_name(word: str) -> bool { word is "backslash" | "colon" | "dot" | "hashtag" | "hyphen" | "slash" | "underscore" }
+
+/// What stands between two words that are set against each other: "cell or sell".
+priv fn sets_against(word: str) -> bool {
+    match word {
+        "," | "and" | "as" | "in" | "instead" | "is" | "not" | "of" | "or" | "than" | "the" | "to" | "versus" | "vs" | "with" => true
+        _ => false
+    }
+}
+
+/// A word in lower case, or a pause (",") or sentence end (".") after one.
+pub struct Token {
+    pub text: str
+    /// Which word it is, and `MARK` for a pause or an end.
+    word: u64
+    /// Written with a capital inside a sentence.
+    pub name: bool
+}
+
+const MARK: u64 = 0xffff_ffff
+
+/// `text` with each word that sounds like the one meant written as the one meant, or `None` when all
+/// stay. A word `keep` names stays, whatever stands around it.
+pub fn right_words(text: str, place: onset.core.style.CodePlace, keep: str -> bool) -> Option<str> {
+    if !onset.core.strings.words(text).any({ chunk => may_be_another(onset.core.strings.bare(chunk)) }) { return .None }
+    let words = onset.text.smart.words.split(text)
+    let tokens = tokens_of(words, false)
+    // Nobody has decided yet whether a "like" is filler, so a word changes only if it would with the
+    // "like" and without.
+    let has_like = words.any({ word => word.is("like") })
+    let without_like: Vec<Token> = if has_like { tokens_of(words, true) } else { [] }
+    let out = ""
+    let written: u64 = 0
+    let in_quote = false
+    // Where word `next` starts in `text`, with the gap before it.
+    let next: u64 = 0
+    let start: u64 = 0
+    for at in 0..tokens.len() {
+        let index = tokens[at].word
+        if index == MARK { continue }
+        while next < index {
+            start += words[next].gap.len() + words[next].lead.len() + words[next].core.len() + words[next].trail.len()
+            next += 1
+        }
+        let word = words[index]
+        let quoted = in_quote
+        if (quotes(word.lead) + quotes(word.trail)) % 2 == 1 { in_quote = !in_quote }
+        if quoted || !may_be_another(word.core) || !may_change(words, tokens, at) || keep(word.core.to_owned()) { continue }
+        let right = meant(tokens, at, place)
+        if right.len() == 0 { continue }
+        // "The difference between a tale and a tail": both were said, so both were heard right.
+        let around = sentence(tokens, at)
+        if tokens[around.from..around.to].any({ token => token.text == right }) { continue }
+        if has_like {
+            let other = at
+            while other >= without_like.len() || without_like[other].word != index {
+                if other == 0 { break }
+                other -= 1
+            }
+            if without_like[other].word != index || meant(without_like, other, place) != right { continue }
+        }
+        let from = start + word.gap.len() + word.lead.len()
+        out.push(text[written..from])
+        if word.starts_upper() { onset.text.smart.words.push_capitalized(mut out, right) } else { out.push(right) }
+        written = from + word.core.len()
+    }
+    if written == 0 { return .None }
+    out.push(text[written..])
+    .Some(out)
+}
+
+/// `word` is one that a recognizer writes for another, in any case.
+priv fn may_be_another(word: str) -> bool {
+    // The longest of them has eleven letters.
+    if word.len() > 11 { return false }
+    let lower = onset.core.chars.ascii_lowercase(word)
+    onset.text.smart.sound_alikes.swaps.swaps(lower).len() > 0 || onset.text.smart.sound_alikes.pairs.pair(lower).is_some()
+}
+
+/// What the words say. Filler says nothing about the words beside it.
+priv fn tokens_of(words: [onset.text.smart.words.Word], like_is_filler: bool) -> Vec<Token> {
+    let tokens: Vec<Token> = Vec.with_capacity(words.len() + words.len() / 4)
+    // A sentence starts at the next word.
+    let starts = true
+    for at in 0..words.len() {
+        let word = words[at]
+        if word.starts_line() && !starts {
+            tokens.push(Token { text: ".", word: MARK, name: false })
+            starts = true
+        }
+        if !onset.core.strings.any(word.core, std.text.is_alphanumeric) { continue }
+        let filler = word.lower() is "um" | "uh" || (like_is_filler && word.is("like"))
+        if filler { continue }
+        let text = if onset.core.strings.any(word.core, onset.core.chars.is_numeric) { "#" } else { onset.core.strings.straight(onset.core.chars.lowercase(word.core)) }
+        tokens.push(Token { text, word: at, name: !starts && word.starts_upper() })
+        starts = word.ends_sentence()
+        if starts {
+            tokens.push(Token { text: ".", word: MARK, name: false })
+        } else if word.ends_clause() {
+            tokens.push(Token { text: ",", word: MARK, name: false })
+        }
+    }
+    tokens
+}
+
+priv fn quotes(marks: str) -> u64 {
+    let count: u64 = 0
+    for c in marks.chars() { if onset.core.strings.in_set("\"“”`", c) { count += 1 } }
+    count
+}
+
+priv fn is_made_of(marks: str, allowed: str) -> bool { onset.core.strings.all(marks, { c => onset.core.strings.in_set(allowed, c) }) }
+
+/// Whether the word is an ordinary word of the sentence: no name, nothing quoted, no part of code or a
+/// file name, and no word somebody talks about.
+priv fn may_change(words: [onset.text.smart.words.Word], tokens: [Token], at: u64) -> bool {
+    let index = tokens[at].word
+    let word = words[index]
+    if !is_made_of(word.lead, "(") || !is_made_of(word.trail, ".,?!;:)…") { return false }
+    if word.starts_upper() {
+        // "Cash App", and "Mark Sell" too.
+        let starts = at == 0 || tokens[at - 1].text == "."
+        let before_a_name = index + 1 < words.len() && !word.ends_clause() && words[index + 1].starts_upper() && !is_i(words[index + 1].core)
+        if !starts || before_a_name || onset.core.strings.has_inner_upper(word.core) { return false }
+    }
+    if (at > 0 && is_part_of_a_name(tokens[at - 1].text)) || (at + 1 < tokens.len() && is_part_of_a_name(tokens[at + 1].text)) { return false }
+    let around = sentence(tokens, at)
+    let letters: u64 = 0
+    for k in around.from..around.to {
+        let text = tokens[k].text
+        if text.len() == 1 && !(text is "a" | "i" | "," | "#") { letters += 1 }
+        if letters > 2 || is_about_words(text) || (text == "as" && k + 1 < tokens.len() && tokens[k + 1].text == "in") { return false }
+    }
+    true
+}
+
+priv fn is_i(word: str) -> bool { word == "I" || word.starts_with("I'") || word.starts_with("I’") }
+
+/// The tokens of a sentence, without its end.
+@derive(Copy)
+pub struct Sentence { pub from: u64, pub to: u64 }
+
+/// The sentence around `at`.
+pub fn sentence(tokens: [Token], at: u64) -> Sentence {
+    let from = at
+    while from > 0 && tokens[from - 1].text != "." { from -= 1 }
+    let to = at
+    while to < tokens.len() && tokens[to].text != "." { to += 1 }
+    Sentence { from, to }
+}
+
+priv fn is_one_of(words: [u64], text: str) -> bool { words.any({ word => onset.text.smart.sound_alikes.words.WORDS[word] == text }) }
+
+/// Another word of the group stands near, set against this one: "cell or sell", "their, not there".
+priv fn set_against(tokens: [Token], at: u64, others: [u64]) -> bool {
+    for k in 1..std.num.min(at, 4) + 1 {
+        if is_one_of(others, tokens[at - k].text) { return true }
+        if !sets_against(tokens[at - k].text) { break }
+    }
+    for k in at + 1..std.num.min(at + 5, tokens.len()) {
+        if is_one_of(others, tokens[k].text) { return true }
+        if !sets_against(tokens[k].text) { break }
+    }
+    false
+}
+
+/// The word that was meant, when it is another one than the word at `at`, and "" otherwise.
+priv fn meant(tokens: [Token], at: u64, place: onset.core.style.CodePlace) -> str {
+    let same = sounds_the_same(tokens, at)
+    if same.len() > 0 { same } else { onset.text.smart.sound_alikes.software.meant(tokens, at, place) }
+}
+
+/// The word that sounds the same and fits better, and "" for none.
+priv fn sounds_the_same(tokens: [Token], at: u64) -> str {
+    let may_be = onset.text.smart.sound_alikes.swaps.swaps(tokens[at].text)
+    if may_be.len() == 0 { return "" }
+    let word = onset.text.smart.sound_alikes.words.find(tokens[at].text)
+    let others = onset.text.smart.sound_alikes.words.others(word)
+    if set_against(tokens, at, others) { return "" }
+    let fits = onset.text.smart.sound_alikes.network.Fits.at(tokens, at)
+    let best = others[0]
+    let fit = fits.word(best)
+    for other in others[1..] {
+        let its = fits.word(other)
+        if its >= fit {
+            best = other
+            fit = its
+        }
+    }
+    let right = onset.text.smart.sound_alikes.words.WORDS[best].clone()
+    if !onset.text.smart.sound_alikes.software.is_one(may_be, right) { return "" }
+    let counts = onset.text.smart.sound_alikes.words.COUNTS
+    let advantage = std.num.max((counts[word].to_f32() / counts[best].to_f32()).ln(), 0.0) / 2.0
+    if fit - fits.word(word) >= SURE + advantage { right } else { "" }
+}

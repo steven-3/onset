@@ -1,0 +1,117 @@
+namespace onset.text.smart.sound_alikes.network
+
+// The network: how well each word of a group fits a place. The numbers are in `onset.text.data.network`,
+// which `scripts/blood-data.py` writes. The port of
+// `crates/inflect-text/src/smart/sound_alikes/network.rs`.
+
+/// How many words have a vector, and how many numbers a vector has.
+const KNOWN: u64 = 20_000
+const WIDTH: u64 = 64
+/// How many words the first half of the vectors is for.
+const HALF: u64 = 10_000
+/// Words that are read by their place on each side, and how far the rest reaches.
+const NEAR: u64 = 6
+const FAR: u64 = 16
+/// The near words by their place, then a heap of the far ones before and one of those after.
+const INPUTS: u64 = 896
+const HIDDEN: u64 = 256
+/// How many words have a row in the second layer.
+const WORDS: u64 = 127
+
+/// `LAYERS` holds the two layers: weights, what one step of a row's weights is worth, and what a row
+/// starts from.
+const FIRST_STEPS: u64 = 229_376
+const FIRST_START: u64 = 230_400
+const SECOND: u64 = 231_424
+const SECOND_STEPS: u64 = 263_936
+const SECOND_START: u64 = 264_444
+
+/// What the network makes of one place.
+pub struct Fits { hidden: [f32; 256] }
+
+/// Reads the words around `at`, but not the word there.
+pub fn Fits.at(tokens: [onset.text.smart.sound_alikes.Token], at: u64) -> Fits {
+    let inputs: [i16; 896] = [0; 896]
+    for away in 1..FAR + 1 {
+        add(before(tokens, at, away), mut inputs, if away <= NEAR { (NEAR - away) * WIDTH } else { 2 * NEAR * WIDTH })
+        add(after(tokens, at + away), mut inputs, if away <= NEAR { (NEAR + away - 1) * WIDTH } else { (2 * NEAR + 1) * WIDTH })
+    }
+    let hidden: [f32; 256] = [0.0; 256]
+    for row in 0..HIDDEN {
+        let sum = weigh(onset.text.data.network.LAYERS, row * INPUTS, inputs)
+        hidden[row] = std.num.max(sum.to_f32() * float(FIRST_STEPS, row) + float(FIRST_START, row), 0.0)
+    }
+    Fits { hidden }
+}
+
+/// How well the word at `word` in `words.WORDS` fits. Only the distance to another word counts.
+pub fn Fits.word(fits: Fits, word: u64) -> f32 {
+    let sum: f32 = 0.0
+    for k in 0..HIDDEN { sum += onset.text.data.network.LAYERS[SECOND + word * HIDDEN + k].to_i8().to_f32() * fits.hidden[k] }
+    sum * float(SECOND_STEPS, word) + float(SECOND_START, word)
+}
+
+/// The sum of `inputs`, each times its weight. The weights start at `from`.
+@overflow(wrap)
+priv fn weigh(layers: [u8], from: u64, inputs: [i16]) -> i32 {
+    let weights: view [u8] = layers[from..from + inputs.len()]
+    let sum: i32 = 0
+    for k in 0..inputs.len() { sum += weights[k].to_i8().to_i32() * inputs[k].to_i32() }
+    sum
+}
+
+/// No word: none is there, or it has no vector.
+const NONE: u64 = 0xffff_ffff
+
+/// The vector of the word `away` words before `at`. A text opens with "<".
+priv fn before(tokens: [onset.text.smart.sound_alikes.Token], at: u64, away: u64) -> u64 {
+    if away <= at { return known_as(tokens[at - away]) }
+    if away == at + 1 { look_up("<") } else { NONE }
+}
+
+/// The vector of the word at `at`, which may lie past the end of the text. A text closes with "." and "<".
+priv fn after(tokens: [onset.text.smart.sound_alikes.Token], at: u64) -> u64 {
+    if at < tokens.len() { return known_as(tokens[at]) }
+    let end = if tokens[tokens.len() - 1].text == "." { tokens.len() } else { tokens.len() + 1 }
+    if at < end { return look_up(".") }
+    if at == end { look_up("<") } else { NONE }
+}
+
+/// Adds the vector `known` to the inputs from `to` on.
+priv fn add(known: u64, mut inputs: [i16], to: u64) {
+    if known == NONE { return }
+    if known < HALF { add_from(onset.text.data.network.VECTORS_1, known, mut inputs, to) } else { add_from(onset.text.data.network.VECTORS_2, known - HALF, mut inputs, to) }
+}
+
+@overflow(wrap)
+priv fn add_from(vectors: [u8], known: u64, mut inputs: [i16], to: u64) {
+    let vector: view [u8] = vectors[known * WIDTH..(known + 1) * WIDTH]
+    for k in 0..WIDTH { inputs[to + k] += vector[k].to_i8().to_i16() }
+}
+
+/// Which vector stands for a word: its own, or that of a name or of a word with its ending.
+priv fn known_as(token: onset.text.smart.sound_alikes.Token) -> u64 {
+    let known = look_up(token.text)
+    if known != NONE { return known }
+    if token.name { return look_up("\u{1}name") }
+    for ending in ["ing", "ed", "s", "ly", "er", "tion", "y"] { if token.text.ends_with(ending) { return look_up("\u{1}$ending") } }
+    look_up("\u{1}")
+}
+
+priv fn look_up(word: str) -> u64 {
+    let key: u32 = 0x811c_9dc5
+    for byte in std.bytes.of_str(word) { key = (key ^ byte.to_u32()).wrapping_mul(0x0100_0193) }
+    let low: u64 = 0
+    let high = KNOWN
+    while low < high {
+        let middle = (low + high) / 2
+        if four(onset.text.data.network.HASHES, middle * 4) < key { low = middle + 1 } else { high = middle }
+    }
+    if low < KNOWN && four(onset.text.data.network.HASHES, low * 4) == key { low } else { NONE }
+}
+
+priv fn float(from: u64, at: u64) -> f32 { std.f32.from_bits(four(onset.text.data.network.LAYERS, from + at * 4)) }
+
+priv fn four(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)
+}
