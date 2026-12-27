@@ -2,9 +2,8 @@ namespace compare.text.fillers.restarts
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {
-        "beside" => c.run<compare.text.fillers.Beside, Vec<bool>> { i =>
-            [onset.text.fillers.restarts.collide(i.word, i.next), onset.text.fillers.restarts.two_subjects(i.word, i.next)]
-        }
+        "collide" => c.run<compare.text.fillers.Beside, bool> { i => onset.text.fillers.restarts.collide(i.word, i.next) }
+        "two_subjects" => c.run<compare.text.fillers.Beside, bool> { i => onset.text.fillers.restarts.two_subjects(i.word, i.next) }
         _ => {}
     }
 }

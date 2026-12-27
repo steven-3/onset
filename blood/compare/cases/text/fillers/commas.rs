@@ -17,8 +17,8 @@ pub fn cases(module: &mut Module) {
     // The few words the rule reads, each beside each other one.
     let mut inputs = crate::text_fillers::beside(module, 400_000);
     let first = [
-        "when", "if", "is", "was", "it's", "i'm", "they're", "that's", "i'll", "to", "the", "being",
-        "without", "be", "have", "wants", "you", "we", "we've", "go",
+        "when", "if", "is", "was", "it's", "i'm", "they're", "that's", "i'll", "to", "the",
+        "being", "without", "be", "have", "wants", "you", "we", "we've", "go",
     ];
     let next = [
         "with", "that's", "do", "is", "can", "how", "who", "it", "you", "i", "we", "maybe", "also",
