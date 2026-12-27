@@ -69,6 +69,20 @@ fn in_a_pattern(asked: &[String], random: &mut Random) -> String {
     text
 }
 
+/// Numbers beside a word that decides how they are written. Each word the source asks for stands in turn
+/// where `~` is.
+const DECIDED: &[&str] = &[
+    "We have ~ twenty five today", "We have twenty five ~ today", "It is five ~", "~ five", "~ 5 people came",
+    "We saw ~ nineteen ninety", "in nineteen ninety ~ it was", "~ twenty twenty four ~", "at nine thirty ~ we left",
+    "It costs fourteen dollars and fifty cents ~", "It costs $14 50 cents ~", "It costs $3 ~", "add 50 ~ to it",
+    "one point five ~", "one ~ two ~ three", "between two ~ three people", "call five five five one two one two ~",
+    "~ one two three four", "one two three four ~", "~ double seven", "two hundred ~ five", "3 ~ 4", "~ two fifty five",
+    "two fifty five ~", "20 five ~", "3 hundred ~", "3 ~ hundred", "the first ~ second", "~ twentieth of March",
+    "March ~ five", "one in three ~", "one ~ of them", "two ~ a half", "a ~ thousand", "9 ~ 30", "nine ~ thirty",
+    "~ seven. ~ eight", "twenty five percent ~", "~ twenty five percent", "five dollars ~", "ten cents ~", "five ~ cents",
+    "one hundred and ~", "it was 3 30 ~", "it was three ~ and", "version ~ two point one", "~ 1 2 3", "ten to twelve ~",
+];
+
 /// Made-up sentences of number words, of what the source of `counts`, `numbers`, `runs` and `halves`
 /// asks for, and of a few other words.
 pub fn number_texts(module: &Module, n: usize) -> Vec<String> {
@@ -118,6 +132,11 @@ pub fn number_texts(module: &Module, n: usize) -> Vec<String> {
             text
         })
         .collect();
+    asked.sort_unstable();
+    asked.dedup();
+    for pattern in DECIDED {
+        made.extend(asked.iter().map(|word| pattern.replace('~', word)));
+    }
     made.extend(module.texts());
     made
 }

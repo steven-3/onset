@@ -141,10 +141,10 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/known_names` with its list and signs | 470,000, no difference. With a vocabulary: see `text/vocab` | 2 to 4 times faster: a dictation takes 2.2 instead of 4.3 µs, and nothing is built at the first one |
 | `text/false_starts` | 257,000, no difference | looking for one 20 % faster, checking what a model cut 40 % faster |
 | `text/vocab`, `text/vocab_support` | 239,000, no difference, with `known_names` beside words of the user | Finding words 10 % faster to 20 % slower. A text with 1,000 terms takes 0.46 ms, 10 % more, nearly all of it in `sounds.apart`. Building 1,000 terms takes 1.35 ms, a third more, and they hold 0.50 MB instead of 0.60 |
-| `text/smart/spelling`, and `spelled_words` of `smart` | 185,000, no difference | 15 % slower and 15 % faster: 0.4 µs and 1 µs for a dictation |
-| `text/smart/counts`, `text/smart/numbers` | 1.1 million, no difference | twice as fast, and 5 to 50 % faster |
-| `text/smart/runs` | 152,000, no difference | 15 % faster |
-| `text/smart/halves` | 182,000, no difference | 40 % faster |
+| `text/smart/spelling`, and `spelled_words` of `smart` | 188,000, no difference | 10 to 15 % slower and 20 % faster: 0.4 µs and 1 µs for a dictation |
+| `text/smart/counts`, `text/smart/numbers` | 1.2 million, no difference | twice as fast, and 5 to 50 % faster |
+| `text/smart/runs` | 184,000, no difference | 15 % faster |
+| `text/smart/halves` | 214,000, no difference | 40 % faster |
 | `text/smart/lists` | 571,000, no difference | 5 to 10 % slower: 2 µs for a dictation |
 | `text/smart/commands` | 245,000, no difference | twice as fast |
 | `text/smart/code` with `tables`, `signs`, `command` | 1.1 million, no difference | 10 to 20 % faster: 0.8 µs for a dictation. `is_code` 20 ns more a word |

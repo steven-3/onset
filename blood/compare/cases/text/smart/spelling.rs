@@ -85,8 +85,39 @@ fn spelled(module: &Module) -> Vec<String> {
         .collect()
 }
 
+/// Each word the source asks for, spelled out right after it with and without a slip, beside a word that is
+/// spelled, and as what sets the spelling off.
+fn each_word(module: &Module) -> Vec<String> {
+    let letters = |word: &str| -> String {
+        let letters: Vec<String> = word.to_uppercase().chars().filter(|c| c.is_alphanumeric()).map(String::from).collect();
+        letters.join(" ")
+    };
+    let mut texts = Vec::new();
+    for word in module.literals().iter().filter(|word| !word.is_empty() && word.len() < 14) {
+        let right = letters(word);
+        let slip = letters(&format!("{word}e"));
+        texts.extend([
+            format!("I wrote {word}, {right}, today."),
+            format!("I wrote {word}, {slip}, today."),
+            format!("I wrote {word} {right} today."),
+            format!("I wrote {word} {slip}"),
+            format!("I wrote {word} spelled {slip}."),
+            format!("I met {word} apple, {} today", letters(&format!("{word} apple"))),
+            format!("I met {word} apple, {}.", letters(&format!("{word} appel"))),
+            format!("I met Kate {word} K A Y T E."),
+            format!("I met Kate {word} is K A Y T E."),
+            format!("I met Kate that {word} K A Y T E."),
+            format!("I met Kate, K A {word} T E."),
+            format!("I met Kate, {word} K A Y T E, {word}"),
+            format!("I met Kate, K A Y T E {word}"),
+            format!("I met Kate, K A Y T E, {word} we left"),
+        ]);
+    }
+    texts
+}
+
 pub fn cases(module: &mut Module) {
-    let texts = [module.texts(), spelled(module)].concat();
+    let texts = [module.texts(), spelled(module), each_word(module)].concat();
     module.case("respell", texts.iter().cloned(), |text| {
         respell(text).map(|found| Seen {
             pairs: pairs(found.pairs),
