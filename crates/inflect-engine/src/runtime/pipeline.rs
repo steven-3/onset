@@ -257,6 +257,7 @@ impl EngineActor {
             .map(|m| m.cancel_flag.clone())
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
         let stt = self.stt.clone();
+        let tx = self.self_tx.clone();
         let _ = thread::Builder::new()
             .name("inflect-stream-init".to_owned())
             .spawn(move || {
@@ -264,7 +265,13 @@ impl EngineActor {
                     return;
                 }
                 if let Ok(mut engine) = stt.lock() {
-                    if cancel_flag.load(Ordering::SeqCst) || !engine.is_loaded() {
+                    if !engine.is_loaded() {
+                        drop(engine);
+                        // While this had the recognizer, the engine took it for one that lives.
+                        let _ = tx.send(EngineMsg::KeptNeedsModel);
+                        return;
+                    }
+                    if cancel_flag.load(Ordering::SeqCst) {
                         return;
                     }
                     engine.set_own_voice(own_voice.as_deref());
