@@ -1,0 +1,71 @@
+namespace onset.core.pick
+
+// What the user picked in a list of modes: Auto, which chooses by the app the words go to, or one mode
+// for every app. The one place that says what the two settings behind it mean together:
+// `app_styles.enabled` is Auto, and `mode` is the picked mode, or on Auto the mode of the apps no rule
+// names. Every list of modes shows `picked` and calls `pick`.
+
+@derive(std.Json, Eq)
+pub enum ModePick {
+    /// The app and the web page choose the mode (`AppStyles`).
+    Auto
+    /// This mode, in every app.
+    Mode { id: onset.core.ids.ModeId }
+}
+
+/// Raw promises every word in every app, so it is never a part of Auto, also in a settings file that has
+/// both.
+pub fn is_auto(s: onset.core.settings.Settings) -> bool { s.app_styles.enabled && !is_raw(s, s.mode) }
+
+/// What a list of modes marks as picked.
+pub fn picked(s: onset.core.settings.Settings) -> ModePick { if is_auto(s) { .Auto } else { .Mode { id: s.mode.clone() } } }
+
+/// Picks Auto, or one mode for every app until Auto is picked again. Auto comes back with the rules and
+/// the mode for all other apps it had.
+pub fn pick(mut s: onset.core.settings.Settings, choice: ModePick) {
+    let was_auto = is_auto(s)
+    if choice is .Mode { id } {
+        if was_auto { s.mode_for_other_apps = .Some(s.mode.clone()) }
+        s.mode = id.clone()
+        s.app_styles.enabled = false
+    } else if !was_auto {
+        s.mode = other_apps_mode(s)
+        s.mode_for_other_apps = .None
+        s.app_styles.enabled = true
+    }
+}
+
+/// The mode Auto uses, or would use, in an app no rule names.
+pub fn other_apps_mode(s: onset.core.settings.Settings) -> onset.core.ids.ModeId {
+    if is_auto(s) { return s.mode.clone() }
+    if s.mode_for_other_apps is .Some(id) && s.find_mode(id).is_some() && !is_raw(s, id) { return id.clone() }
+    // Someone who had app styles off before Auto existed has only the picked mode.
+    if s.find_mode(s.mode).is_some() && !is_raw(s, s.mode) { s.mode.clone() } else { onset.core.ids.ModeId.clean() }
+}
+
+/// Changes the mode for all other apps, and not what is picked.
+pub fn set_other_apps_mode(mut s: onset.core.settings.Settings, id: onset.core.ids.ModeId) {
+    if is_auto(s) { s.mode = id.clone() } else { s.mode_for_other_apps = .Some(id.clone()) }
+}
+
+/// The mode Auto uses, or would use, for a dictation into `app`.
+pub fn auto_choice(s: onset.core.settings.Settings, app: Option<onset.core.history.AppContext>) -> onset.core.style.StyleChoice {
+    let mode = other_apps_mode(s)
+    let kind: onset.core.mode.ModeKind = if s.find_mode(mode) is .Some(m) { m.kind.clone() } else { .Clean }
+    let known = app.clone()
+    let app_name: Option<str> = .None
+    if app is .Some(a) {
+        // As for a dictation: over a password field no rule applies.
+        if a.secret_field() is .Some(field) && field.certain { known = .None }
+        let name = onset.core.chars.trim(a.app_name)
+        if name.len() > 0 { app_name = .Some(name.to_owned()) }
+    }
+    // Auto is on for this question, whether or not it is for the user, and `style_for` does not ask.
+    let style = s.app_styles.style_for(kind, known)
+    let chosen = if style is .Some(applied) { applied.style.mode_id() } else { mode }
+    onset.core.style.StyleChoice { app_name, style, mode: chosen }
+}
+
+priv fn is_raw(s: onset.core.settings.Settings, id: onset.core.ids.ModeId) -> bool {
+    if s.find_mode(id) is .Some(mode) { mode.kind is .Raw } else { false }
+}

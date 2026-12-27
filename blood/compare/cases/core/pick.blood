@@ -1,0 +1,59 @@
+namespace compare.core.pick
+
+@derive(std.Json)
+priv enum Step {
+    Pick { pick: onset.core.pick.ModePick }
+    Other { id: onset.core.ids.ModeId }
+}
+
+@derive(std.Json)
+priv struct Picked {
+    settings: onset.core.settings.Settings
+    steps: Vec<Step>
+    app: Option<compare.core.style.App>
+}
+
+@derive(std.Json)
+priv struct Told {
+    picked: onset.core.pick.ModePick
+    other: onset.core.ids.ModeId
+    choice: onset.core.style.StyleChoice
+    settings: onset.core.settings.Settings
+}
+
+/// What is told before the first step and after each one.
+priv fn run_steps(p: Picked) -> Vec<Told> {
+    let s = p.settings.clone()
+    let app: Option<onset.core.history.AppContext> = .None
+    if p.app is .Some(a) { app = .Some(a.context()) }
+    let out: Vec<Told> = [tell(s, app)]
+    for step in p.steps {
+        match step {
+            .Pick { pick } => onset.core.pick.pick(mut s, pick)
+            .Other { id } => onset.core.pick.set_other_apps_mode(mut s, id)
+        }
+        out.push(tell(s, app))
+    }
+    out
+}
+
+priv fn tell(s: onset.core.settings.Settings, app: Option<onset.core.history.AppContext>) -> Told {
+    Told {
+        picked: onset.core.pick.picked(s)
+        other: onset.core.pick.other_apps_mode(s)
+        choice: onset.core.pick.auto_choice(s, app)
+        settings: s.clone()
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "steps" => c.run(run_steps)
+        _ => {}
+    }
+}
+
+@export("compare_core_pick")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
