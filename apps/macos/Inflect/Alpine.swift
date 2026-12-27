@@ -303,6 +303,21 @@ enum StripLayout {
     static let symbol: CGFloat = DesignTokens.Bar.symbol
 }
 
+/// The bar while it says that a thread waits for the user.
+enum AlertLayout {
+    static let width: CGFloat = DesignTokens.Bar.alertWidth
+    static let row: CGFloat = DesignTokens.Bar.alertRow
+    static let button: CGFloat = DesignTokens.Bar.alertButton
+    static let pad: CGFloat = DesignTokens.Bar.alertPad
+    static let title: CGFloat = DesignTokens.TypeSize.lineLabel
+    static let gap: CGFloat = Space.gap
+
+    /// From the top of the title to the end of the buttons.
+    static func content(_ lines: Int) -> CGFloat {
+        title + (lines == 0 ? 0 : Space.optical + CGFloat(lines) * row) + gap + button
+    }
+}
+
 /// The bar around the notch of a MacBook.
 enum NotchLayout {
     static let ear: CGFloat = DesignTokens.Bar.notchEar

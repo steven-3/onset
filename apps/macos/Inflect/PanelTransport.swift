@@ -31,6 +31,11 @@ extension FfiAppStyles: BindingRecord, @retroactive Codable {
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAppStyles.write }
 }
 
+extension FfiHelperView: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiHelperView.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiHelperView.write }
+}
+
 extension FfiAppliedStyle: BindingRecord, @retroactive Codable {
     nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiAppliedStyle.read }
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAppliedStyle.write }

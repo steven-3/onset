@@ -276,6 +276,7 @@ struct SettingsPage: View {
         }
         memory
         updates
+        HelperGroup()
     }
 
     private var memory: some View {

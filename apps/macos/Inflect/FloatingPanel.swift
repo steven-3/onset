@@ -41,7 +41,8 @@ final class FloatingPanel: NSPanel {
         }
         let target: CGRect
         if let bar = view as? PillView {
-            target = ScreenLayout(display).barFrame(avoiding: menuFrame, width: bar.notch == nil ? 0 : size.width - 2 * NotchLayout.flare)
+            target = ScreenLayout(display).barFrame(avoiding: menuFrame, width: bar.notch == nil ? 0 : size.width - 2 * NotchLayout.flare,
+                                                    height: size.height)
             // Around the notch it is a part of the edge of the screen: over the menu bar, without a shadow.
             level = bar.notch == nil ? .floating : NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
             hasShadow = bar.notch == nil

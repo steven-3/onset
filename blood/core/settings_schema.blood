@@ -25,6 +25,7 @@ pub enum SettingGroup {
     Updates
     History
     Memory
+    Helper
 }
 
 pub fn SettingGroup.label(g: SettingGroup) -> str {
@@ -36,6 +37,7 @@ pub fn SettingGroup.label(g: SettingGroup) -> str {
         .Updates => "Updates"
         .History => "History"
         .Memory => "Memory"
+        .Helper => "T3 Code"
     }
 }
 
@@ -226,7 +228,7 @@ pub struct NonUserFacingSetting {
     pub reason: str
 }
 
-pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 8] = [
+pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 9] = [
     NonUserFacingSetting {
         id: "modes"
         reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`."
@@ -258,6 +260,10 @@ pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 8] = [
     NonUserFacingSetting {
         id: "history.max_entries"
         reason: "Advanced history entry cap, exposed only through `inflect config`; History defaults to no limit."
+    },
+    NonUserFacingSetting {
+        id: "helper.servers"
+        reason: "The connected T3 Code machines, added and removed under T3 Code in Settings."
     },
 ]
 
@@ -442,7 +448,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "updates.auto_check"
             group: .Updates
             label: "Check automatically"
-            help: "Looks for a new version in the background: every 30 minutes on Nightly, once a day on Stable."
+            help: "Looks for a new version in the background: every 15 minutes on Nightly, once a day on Stable."
             kind: .Switch
             default_value: .Bool(defaults.updates.auto_check)
             platforms: desktop()
@@ -473,6 +479,33 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             kind: .Number { min: 0, max: 86_400, unit: "seconds", nullable: true, none_label: .Some("Keep loaded"), automatic_label: .Some("Automatic") }
             default_value: .Number(defaults.warm.unload_after_idle_secs)
             platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "helper.waiting"
+            group: .Helper
+            label: "When a thread waits for me"
+            help: "Shows its question. The menu keeps it until it is answered."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.waiting)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.finished"
+            group: .Helper
+            label: "When a thread has finished"
+            help: "Shows its name for a moment."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.finished)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.failed"
+            group: .Helper
+            label: "When a thread has failed"
+            help: "Shows its name for a moment."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.failed)
+            platforms: [.MacOs]
         },
     ]
 }
@@ -506,6 +539,9 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "history.enabled" => .Bool(s.history.enabled)
         "history.retention_days" => .Number(s.history.retention_days)
         "warm.unload_after_idle_secs" => .Number(s.warm.unload_after_idle_secs)
+        "helper.waiting" => .Bool(s.helper.waiting)
+        "helper.finished" => .Bool(s.helper.finished)
+        "helper.failed" => .Bool(s.helper.failed)
         _ => fail .Io("unknown setting id: $id")
     }
 }
@@ -610,6 +646,9 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "launch_at_login" => { s.launch_at_login = on }
                 "sounds" => { s.sounds = on }
                 "updates.auto_check" => { s.updates.auto_check = on }
+                "helper.waiting" => { s.helper.waiting = on }
+                "helper.finished" => { s.helper.finished = on }
+                "helper.failed" => { s.helper.failed = on }
                 _ => { s.history.enabled = on }
             }
         }

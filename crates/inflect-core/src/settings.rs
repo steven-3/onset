@@ -482,6 +482,36 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Alerts about the threads of T3 Code (docs/HELPER.md). They need a connected machine, so without
+/// one nothing here does anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HelperSettings {
+    pub waiting: bool,
+    pub finished: bool,
+    pub failed: bool,
+    /// The connected machines. Their sign-ins are in the Keychain and not here.
+    pub servers: Vec<HelperServer>,
+}
+
+impl Default for HelperSettings {
+    fn default() -> Self {
+        Self {
+            waiting: true,
+            finished: true,
+            failed: true,
+            servers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperServer {
+    /// Its address without a path.
+    pub server: String,
+    pub name: String,
+}
+
 pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -538,6 +568,7 @@ pub struct Settings {
     /// Release channel and background update check switch. Defaults to the channel the
     /// installed build came from and `auto_check` on.
     pub updates: UpdateSettings,
+    pub helper: HelperSettings,
 }
 
 impl Default for Settings {
@@ -566,6 +597,7 @@ impl Default for Settings {
             fix_slips: None,
             own_voice: false,
             updates: UpdateSettings::default(),
+            helper: HelperSettings::default(),
         }
     }
 }

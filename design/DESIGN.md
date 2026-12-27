@@ -50,6 +50,7 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 - **Menu button.** An other button with the chosen value and a small up and down chevron.
 - **Field.** 34 high, `inset` with `edge`, the focus ring replaces the edge.
 - **Sidebar.** 212 wide: logo and name, then History, Modes, Vocabulary, Models, Settings, 34 high each. At the bottom the state (a dot and a word) and the shortcut. Providers is a part of Models, not a page. On Mac it shrinks to symbols, 96 wide, in a window narrower than 1040 and with View > Hide Sidebar.
+- **Machine row** (Mac). For a connected T3 Code: its name, and under it in `muted` how it stands, with the triangle in `warning` before a line that asks for something. Disconnect is a quiet button at the end, with Sign in again before it when that is what helps. The switches for its alerts come after the machines, and only once there is one. Connecting is a sheet that goes from the address to the browser to the name.
 - **Empty page.** One symbol, one line that says what will be here, one line that says how, at most one button.
 - **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait. In the popover the button of a failed update stands under its sentence.
 - **Sheet.** `canvas`, 480 wide with 24 around: a title of 20 semibold, the content 16 apart, then the buttons at the right with the main one last.
@@ -70,6 +71,8 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 376 wide, 16 around, 16 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. Under it, only while there is an update, one card: "Update ready", the version in `muted`, and Update as the main button of the popover. The mode as a segmented control that starts with Auto, with all modes in a menu at its end. It has five parts here, because they fit and one click is worth it. Under it one line in `muted` says what a dictation started now becomes: "Prompt in Terminal" on Auto, "Casual in every app" with a mode chosen. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
 
+While threads of T3 Code wait, a card stands above the mode under "Waiting for you": at most three, 48 a row, the newest first, the title with the question in `muted` under it and the time at the right. A click opens the thread. "and 2 more" stands beside the group name. The logo in the menu bar gets a dot of 5 at its top right, in the colour of the logo, unless another state has its mark there. No number and no colour.
+
 ## Recording bar
 
 A dark capsule, 48 high, the same in light and dark, wherever it shows.
@@ -84,6 +87,9 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Not pasted:** a lock for a field that must stay private, a tray otherwise, one line that says why and where the words are ("1Password is blocking typing. Your words are in History."), and Copy as the button. It stays for 8 s, and "Copied to clipboard" takes its place after a click. The Windows bar shows it only for words that are not in History, with the sign for trouble.
 - **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. On the Mac the five bars stand between them. While the shortcut is held, Cancel shows when the pointer comes to the right end.
 - **Live words (Mac):** the badge grows into a bar as the first words come, and its five bars glide to the right end. The words are 14/20 regular. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
+- **Waiting thread (Mac):** the only thing here with more than two lines. A card, 420 wide with 14 around: the symbol, the title and "waits for you" in one line, the question on up to two lines of 13 in `bar_muted`, then Open and Later at the left, 28 high. Open is the white one. A long title is cut before "waits for you". It stays for 12 s, and as long as the pointer is on it. Several at once are one card with their number, their names, and Show in place of Open, which opens the menu.
+- **Finished or failed thread (Mac):** one line like any message, with Open, for 5 s.
+- These two never cover a dictation or a message about one. They wait until the bar is free, and they never take the focus.
 - On a Mac without a notch it hangs 8 below the menu bar.
 
 ### Around the notch (Mac)
@@ -93,6 +99,7 @@ On a screen with a notch the bar is the notch, made wider and longer. It is `bar
 - **Listening:** the five bars at the left of the notch, up to 20 high, and Stop at the right, 22 wide, held or hands-free. Escape cancels, so there is no Cancel.
 - **Words:** it opens downward and gets no wider: 34 for one line, 56 for two. The newest two lines stay. When the microphone closes the words turn `bar_muted`, the bars lie still and Stop goes.
 - **Messages:** the symbol at the left of the notch, the words below it on one line or two, with the button beside them. Only a message that does not fit makes it wider.
+- **Waiting thread:** the symbol at the left of the notch, and the card below it.
 - **Coming and going:** it grows out of the notch and goes back into it. The black stays, what stands on it fades.
 - While the menu bar popover is open where it would be, it is the capsule beside the popover instead.
 

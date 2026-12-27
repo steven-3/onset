@@ -813,6 +813,144 @@ struct Behavior {
         print("PASS the bar around the notch: size, words, messages, Stop, popup and closing")
     }
 
+    /// News of T3 Code in the bar: around the notch and below the menu bar, never in the way of a
+    /// dictation, and answered with a click that takes no focus.
+    private static func checkAlerts() async throws {
+        defer { ScreenLayout.pretendNotch = nil }
+        for notch in [nil, CGSize(width: 220, height: 38)] as [CGSize?] {
+            ScreenLayout.pretendNotch = notch
+            let engine = MockEngineClient(), sample = HelperSample()
+            let pill = RecordingPill(engine: engine, chooseModel: {})
+            engine.observer = { pill.receive($0) }
+            var asked: [PillView.Action] = []
+            pill.onAlertAction = { asked.append($0) }
+            // As the agent does.
+            pill.onBusyChange = { pill.tell(sample.view(free: !pill.busy).alert) }
+            sample.news("waiting", 0)
+            pill.tell(sample.view().alert)
+            try await Task.sleep(for: .milliseconds(300))
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }), let screen = window.screen,
+                  let view = window.contentView as? PillView else { throw EngineFailure(message: "Missing alert") }
+            let (title, line) = HelperSample.threads[0]
+            guard view.accessibilityLabel() == "\(title) \(CoreCopy.helperWaits). \(line)", !window.canBecomeKey, NSApp.keyWindow !== window else {
+                throw EngineFailure(message: "The bar says \(view.accessibilityLabel() ?? "nothing")")
+            }
+            precondition(view.bounds.width >= view.displayed.width && view.bounds.height >= view.displayed.height
+                         && view.displayed.height > 100 && view.subviews.allSatisfy { view.bounds.contains($0.frame) },
+                         "the alert does not fit its panel: \(view.displayed.height) in \(view.bounds)")
+            precondition(screen.frame.contains(window.frame) || notch != nil)
+            try press(CoreCopy.helperLater)
+            try press(CoreCopy.helperOpen)
+            precondition(asked == [.later, .open("t3_code:mini:0")], "the buttons asked for \(asked)")
+
+            // A dictation takes its place at once, and it comes back when the bar is free.
+            try engine.beginDictation(.hold)
+            precondition(pill.state == .listening(.hold, "Clean"))
+            sample.news("waiting", 1)
+            pill.tell(sample.view(free: !pill.busy).alert)
+            precondition(pill.state == .listening(.hold, "Clean"), "an alert covered a dictation")
+            engine.cancelDictation()
+            try await Task.sleep(for: .milliseconds(500))
+            guard case .alert(let both) = pill.state, both.title == helperWaitingCount(count: 2), both.opens == nil else {
+                throw EngineFailure(message: "The alert did not come back with both threads: \(String(describing: pill.state))")
+            }
+            try press(CoreCopy.helperShow)
+            precondition(asked.last == .showWaiting)
+            for thread in [0, 1] { sample.answered(thread) }
+            pill.tell(sample.view().alert)
+            try await Task.sleep(for: .milliseconds(300))
+            precondition(pill.state == nil && !window.isVisible, "an answered thread stayed on the screen")
+
+            // The next dictation finds the bar as it always was.
+            let layout = ScreenLayout(screen)
+            precondition(window.frame.size == layout.barFrame(avoiding: nil).size, "the alert left the panel at \(window.frame.size)")
+            sample.news("finished", 2)
+            pill.tell(sample.view().alert)
+            precondition(view.accessibilityLabel() == HelperSample.threads[2].0 + " has finished")
+            sample.now += UInt64(DesignTokens.DurationMs.helperNews)
+            pill.tell(sample.view().alert)
+            try await Task.sleep(for: .milliseconds(300))
+            precondition(pill.state == nil && !window.isVisible, "news of a finished thread stayed")
+        }
+        for thread in HelperSample.threads.indices {
+            for notch in [nil, CGSize(width: 220, height: 38)] as [CGSize?] {
+                for state in ["waiting", "finished", "failed"] {
+                    let sample = HelperSample()
+                    sample.news(state, thread)
+                    let face = PillView.Face(state: .alert(sample.view().alert!), notch: notch)
+                    let bar = CGRect(x: 0, y: 0, width: face.width, height: face.height)
+                    precondition(face.width <= LayoutSize.strip.width && face.message.count <= 2
+                                 && face.controls(in: bar).allSatisfy { bar.contains($0.frame) }, "\(state) \(thread) does not fit")
+                }
+            }
+        }
+        print("PASS alerts of T3 Code: notch and capsule, buttons without focus, giving way to a dictation, coming back, answered elsewhere")
+    }
+
+    /// What waits in the menu, the dot of the icon, and what a click asks.
+    private static func checkWaitingThreads() async throws {
+        let engine = MockEngineClient(), sample = HelperSample(), store = Store(engine)
+        let screen = NSScreen.screens[0]
+        let visible = ScreenLayout(screen).usable
+        let popover = StatusPopover()
+        popover.present(MenuPopover(open: { _ in }, setup: {}, demo: {}).onset(store),
+                        for: CGRect(x: visible.midX - 16, y: visible.maxY + 4, width: 32, height: 22), on: screen)
+        defer { popover.close() }
+        guard let host = popover.contentViewController?.view, let window = host.window else { throw EngineFailure(message: "Menu did not open") }
+        func rows() async throws -> [NSObject] {
+            await Task.detached {
+                var windows: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            }.value
+            try await Task.sleep(for: .milliseconds(400))
+            let all = elements(host)
+            return HelperSample.threads.compactMap { title, _ in
+                all.first { ($0.value(forKey: "accessibilityLabel") as? String)?.hasPrefix("\(title) \(CoreCopy.helperWaits)") == true }
+            }
+        }
+        var count = try await rows().count
+        guard count == 0 else { throw EngineFailure(message: "Rows without news") }
+        for thread in 0..<5 { sample.news("waiting", thread) }
+        engine.helper.view = sample.view()
+        let shown = try await rows()
+        guard shown.count == 3, let frame = shown[1].value(forKey: "accessibilityFrame") as? CGRect else {
+            throw EngineFailure(message: "The menu shows \(shown.count) of 5 waiting threads")
+        }
+        click(window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: window)
+        try await Task.sleep(for: .milliseconds(100))
+        guard case .open("t3_code:mini:1") = engine.helperRequests.last else { throw EngineFailure(message: "The row opened \(engine.helperRequests)") }
+        for thread in 0..<4 { sample.answered(thread) }
+        engine.helper.view = sample.view()
+        count = try await rows().count
+        guard count == 1 else { throw EngineFailure(message: "Answered threads stayed in the menu: \(count)") }
+
+        // The sheet asks for the address in it, and forgets the sign-in when it is cancelled.
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 480, height: 400), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        let sheet = NSHostingView(rootView: HelperSheet(address: " \(HelperSample.server)/mcp ").onset(store))
+        panel.contentView = sheet
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        func clickButton(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(300))
+            guard let frame = elements(sheet).first(where: { $0.value(forKey: "accessibilityLabel") as? String == name
+                && $0.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.button.rawValue })?
+                .value(forKey: "accessibilityFrame") as? CGRect else { throw EngineFailure(message: "The sheet has no " + name) }
+            click(panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: panel)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await clickButton("Connect")
+        guard case .connect(HelperSample.server + "/mcp") = engine.helperRequests.last else { throw EngineFailure(message: "Connect asked \(engine.helperRequests)") }
+        sample.connect()
+        engine.helper.view = sample.view()
+        try await clickButton("Cancel")
+        guard case .stopConnecting = engine.helperRequests.last else { throw EngineFailure(message: "Cancel asked \(engine.helperRequests)") }
+
+        let plain = Glyph.allCases[0].image(waiting: false), dotted = Glyph.allCases[0].image(waiting: true)
+        precondition(dotted.isTemplate && dotted.size.width > plain.size.width && dotted.size.height == plain.size.height)
+        print("PASS the menu lists what waits, three at most, opens a thread and lets go of answered ones, and the sheet connects")
+    }
+
     /// The bar tells what was learned after the confirmation, and never in the place of a dictation.
     private static func checkLearned() async throws {
         let engine = MockEngineClient()
@@ -1823,6 +1961,8 @@ struct Behavior {
         precondition(updatedSounds == .bool(value: false))
 
         let engine = MockEngineClient()
+        // The switches for alerts are there once a machine is connected.
+        engine.helper = HelperState(view: HelperSample().view())
         let store = Store(engine)
 
         func collectIds(in root: NSObject) -> Set<String> {
@@ -1952,6 +2092,8 @@ struct Behavior {
             checkTranscript()
             try await checkBarChanges()
             try await checkNotch()
+            try await checkAlerts()
+            try await checkWaitingThreads()
             try await checkLearned()
             return
         }
@@ -1988,6 +2130,8 @@ struct Behavior {
         try checkModeBar()
         try await checkBarChanges()
         try await checkNotch()
+        try await checkAlerts()
+        try await checkWaitingThreads()
         try await checkLearned()
         let pill = RecordingPill(engine: engine, chooseModel: {})
         let receive = engine.observer

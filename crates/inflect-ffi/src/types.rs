@@ -1,14 +1,14 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
-    BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
-    HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LanguageMenu,
-    LearnedWord, Mode, ModeId, ModeKind, ModePick, ModelBenchmarks, ModelCapabilities, ModelId,
-    ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind,
-    PermissionState, PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset,
-    ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup,
-    SettingKind, SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice,
-    StyleRule, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource,
-    WarmPolicy, copy,
+    BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HelperServer, HelperSettings,
+    HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError,
+    InstalledModel, LanguageMenu, LearnedWord, Mode, ModeId, ModeKind, ModePick, ModelBenchmarks,
+    ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason,
+    PasteBehavior, PermissionKind, PermissionState, PolishBackend, ProviderConfig, ProviderId,
+    ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice,
+    SettingDescriptor, SettingGroup, SettingKind, SettingListSource, SettingPlatform, SettingValue,
+    Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel, UpdateSettings, VocabEntry,
+    VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ChatGptState, ChatGptStatus, ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate,
@@ -798,6 +798,44 @@ mirror! { sent ChatGptStatus:
     }
 }
 
+mirror! { both HelperServer:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHelperServer {
+        pub server: String,
+        pub name: String,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiHelperSettings {
+    pub waiting: bool,
+    pub finished: bool,
+    pub failed: bool,
+    pub servers: Vec<FfiHelperServer>,
+}
+
+impl From<HelperSettings> for FfiHelperSettings {
+    fn from(value: HelperSettings) -> Self {
+        Self {
+            waiting: value.waiting,
+            finished: value.finished,
+            failed: value.failed,
+            servers: value.servers.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiHelperSettings> for HelperSettings {
+    fn from(value: FfiHelperSettings) -> Self {
+        Self {
+            waiting: value.waiting,
+            finished: value.finished,
+            failed: value.failed,
+            servers: value.servers.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSettings {
     pub hotkey: FfiHotkeyBinding,
@@ -823,6 +861,7 @@ pub struct FfiSettings {
     pub fix_slips: Option<String>,
     pub own_voice: bool,
     pub updates: FfiUpdateSettings,
+    pub helper: FfiHelperSettings,
 }
 
 impl From<Settings> for FfiSettings {
@@ -851,6 +890,7 @@ impl From<Settings> for FfiSettings {
             fix_slips: value.fix_slips.map(|id| id.0),
             own_voice: value.own_voice,
             updates: value.updates.into(),
+            helper: value.helper.into(),
         }
     }
 }
@@ -881,6 +921,7 @@ impl From<FfiSettings> for Settings {
             fix_slips: value.fix_slips.map(ProviderId::new),
             own_voice: value.own_voice,
             updates: value.updates.into(),
+            helper: value.helper.into(),
         }
     }
 }
@@ -1355,6 +1396,7 @@ mirror! { sent SettingGroup:
         Updates,
         History,
         Memory,
+        Helper,
     }
 }
 
@@ -1620,6 +1662,26 @@ pub struct FfiSharedCopy {
     pub update_restarts: String,
     pub update_later: String,
     pub update_close: String,
+    pub helper_waits: String,
+    pub helper_open: String,
+    pub helper_show: String,
+    pub helper_later: String,
+    pub helper_waiting: String,
+    pub helper_about: String,
+    pub helper_connect: String,
+    pub helper_connect_title: String,
+    pub helper_connect_another: String,
+    pub helper_address: String,
+    pub helper_address_example: String,
+    pub helper_address_about: String,
+    pub helper_asking: String,
+    pub helper_in_browser: String,
+    pub helper_in_browser_about: String,
+    pub helper_sign_in_again: String,
+    pub helper_disconnect_about: String,
+    pub helper_not_revoked: String,
+    pub helper_old_system: String,
+    pub helper_not_built: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.

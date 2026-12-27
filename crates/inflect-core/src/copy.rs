@@ -821,9 +821,122 @@ pub fn format_delivery_confirmation(
     }
 }
 
+// The threads of T3 Code (docs/HELPER.md). `HELPER_WAITS` and its two companions follow the name of
+// the thread.
+pub const HELPER_WAITS: &str = "waits for you";
+pub const HELPER_FINISHED: &str = "has finished";
+pub const HELPER_FAILED: &str = "has failed";
+pub const HELPER_UNTITLED: &str = "A thread";
+pub const HELPER_OPEN: &str = "Open";
+/// Opens the menu, which lists what waits.
+pub const HELPER_SHOW: &str = "Show";
+pub const HELPER_LATER: &str = "Later";
+/// Above the threads in the menu.
+pub const HELPER_WAITING: &str = "Waiting for you";
+
+/// Several threads in one alert: "2 threads wait for you, 1 has finished". `more` are those the
+/// helper only counted.
+pub fn helper_count(waiting: u64, finished: u64, failed: u64, more: u64) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (count, one, many) in [
+        (waiting, "waits for you", "wait for you"),
+        (failed, HELPER_FAILED, "have failed"),
+        (finished, HELPER_FINISHED, "have finished"),
+    ] {
+        if count == 0 {
+            continue;
+        }
+        let what = if count == 1 { one } else { many };
+        parts.push(match (parts.is_empty(), count) {
+            (true, 1) => format!("1 thread {what}"),
+            (true, _) => format!("{count} threads {what}"),
+            _ => format!("{count} {what}"),
+        });
+    }
+    if more > 0 {
+        parts.push(format!("{more} more"));
+    }
+    parts.join(", ")
+}
+
+/// Under the threads in the menu that have a row.
+pub fn helper_more(count: u64) -> String {
+    format!("and {count} more")
+}
+
+/// Beside the menu bar icon, for its tooltip and for VoiceOver.
+pub fn helper_waiting_count(count: u64) -> String {
+    helper_count(count, 0, 0, 0)
+}
+
+pub const HELPER_ABOUT: &str = "Onset tells you when a thread waits for you, has finished or has \
+     failed. It only reads, and never answers for you.";
+pub const HELPER_CONNECT: &str = "Connect…";
+pub const HELPER_CONNECT_TITLE: &str = "Connect T3 Code";
+pub const HELPER_CONNECT_ANOTHER: &str = "Another machine";
+pub const HELPER_ADDRESS: &str = "Address";
+pub const HELPER_ADDRESS_EXAMPLE: &str = "https://my-mac.example.ts.net/mcp";
+pub const HELPER_ADDRESS_ABOUT: &str = "In T3 Code, open Settings > Sharing & access and copy the \
+     MCP URL. T3 Code on another machine needs Tailscale HTTPS or T3 Connect, in the same place.";
+pub const HELPER_ASKING: &str = "Looking for T3 Code…";
+pub const HELPER_IN_BROWSER: &str = "Finish in your browser";
+pub const HELPER_IN_BROWSER_ABOUT: &str = "Allow Onset to read your threads, then return here. A code it may ask for is in T3 Code, under \
+     Settings > Sharing & access.";
+pub const HELPER_SIGN_IN_AGAIN: &str = "Sign in again";
+pub const HELPER_DISCONNECT_ABOUT: &str = "Onset stops telling you about its threads.";
+pub const HELPER_NOT_REVOKED: &str = "Onset forgot the sign-in, but could not tell T3 Code. It ends \
+     there within 30 days.";
+/// In place of Connect where the helper cannot run.
+pub const HELPER_OLD_SYSTEM: &str = "Needs macOS 14.4 or newer.";
+pub const HELPER_NOT_BUILT: &str = "This development build has no helper for T3 Code. Install \
+     Blood, then build Onset again.";
+
+// How a connected machine stands, on its row.
+pub const HELPER_CONNECTING: &str = "Connecting…";
+pub const HELPER_SIGN_IN_NEEDED: &str = "Sign in again. T3 Code asks for this every 30 days.";
+pub const HELPER_UNREACHABLE: &str = "Cannot be reached. Check that this machine is awake and \
+     that T3 Code runs on it. Onset keeps trying.";
+pub const HELPER_TOO_OLD: &str = "Its T3 Code is too old for this. Update T3 Code there. Onset \
+     looks again every hour.";
+pub const HELPER_LOCKED: &str =
+    "The Keychain does not give Onset the sign-in. Unlock it, and Onset connects by itself.";
+
+// Why a machine was not connected.
+pub const HELPER_BAD_ADDRESS: &str = "This address does not work. Copy the MCP URL from T3 Code. \
+     It starts with https://, or with http://localhost for T3 Code on this Mac.";
+pub const HELPER_NOT_FOUND: &str =
+    "No T3 Code answers at this address. Check the address, and that T3 Code runs there.";
+pub const HELPER_DENIED: &str = "The sign-in was declined in the browser.";
+pub const HELPER_TIMED_OUT: &str = "The browser did not come back. Try again.";
+pub const HELPER_NO_TOKEN: &str = "T3 Code did not finish the sign-in. Try again.";
+pub const HELPER_TOO_MANY: &str = "Onset follows at most 16 machines. Disconnect one first.";
+pub const HELPER_KEYCHAIN: &str =
+    "The sign-in could not be saved in the Keychain. Unlock it, then try again.";
+pub const HELPER_BAD_COMMAND: &str = "Something went wrong in Onset. Try again.";
+
+pub fn helper_connected(name: &str) -> String {
+    format!("Connected to {name}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_threads_are_counted_in_one_line() {
+        for (counts, line) in [
+            ((1, 0, 0, 0), "1 thread waits for you"),
+            ((3, 0, 0, 0), "3 threads wait for you"),
+            (
+                (2, 1, 1, 0),
+                "2 threads wait for you, 1 has failed, 1 has finished",
+            ),
+            ((0, 8, 0, 4), "8 threads have finished, 4 more"),
+        ] {
+            let (waiting, finished, failed, more) = counts;
+            assert_eq!(helper_count(waiting, finished, failed, more), line);
+        }
+    }
 
     #[test]
     fn a_model_made_for_dictation_is_not_said_to_follow_instructions() {

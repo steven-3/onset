@@ -26,6 +26,7 @@ extension Settings {
         ownVoice = value.ownVoice
         fixSlips = value.fixSlips.map { ProviderId($0) }
         updates = value.updates
+        helper = HelperChoice(waiting: value.helper.waiting, finished: value.helper.finished, failed: value.helper.failed)
     }
 
     // The core also owns fields without a UI, including the LLM timeout.
@@ -51,6 +52,7 @@ extension Settings {
         value.ownVoice = ownVoice
         value.fixSlips = fixSlips?.value
         value.updates = updates
+        (value.helper.waiting, value.helper.finished, value.helper.failed) = (helper.waiting, helper.finished, helper.failed)
     }
 
     private static let start = defaultSettings()

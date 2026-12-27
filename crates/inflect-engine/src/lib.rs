@@ -1,5 +1,6 @@
 pub mod adapters;
 pub mod engine;
+pub mod helper;
 pub mod history_store;
 pub mod log;
 pub mod runtime;
@@ -12,6 +13,11 @@ pub use adapters::{
     RealModelRepository,
 };
 pub use engine::{Engine, HelperPids, ModelList, PolishRun, TranscriptionRun};
+pub use helper::{
+    HelperAlert, HelperAttempt, HelperDesk, HelperItem, HelperLink, HelperNews, HelperOrders,
+    HelperRefusal, HelperServerView, HelperStanding, HelperView, helper_refusal_line,
+    helper_restart_pause_ms, helper_standing_line,
+};
 pub use history_store::{HistoryQuery, HistoryStore};
 pub use inflect_llm::{ChatGptEndpoints, ChatGptState, ChatGptStatus, ConnectionVerdict};
 pub use inflect_models::{

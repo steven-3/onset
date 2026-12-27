@@ -132,6 +132,8 @@ confirmation = 900
 hint = 3000
 notice = 4000
 not_pasted = 8000       # words that are nowhere else on the screen, with Copy
+helper_waiting = 12000  # a thread that waits for the user, and after it the menu has it
+helper_news = 5000      # one that has finished or failed
 
 [motion]
 pressed_scale = 0.97
@@ -184,6 +186,10 @@ notch_stop = 22.0
 notch_stop_glyph = 8.0
 notch_wave = 20.0          # the tallest bar of the waveform
 notch_wide = 420.0         # for a message that needs more room
+alert_width = 420.0        # a thread that waits: its name, the question, two buttons
+alert_row = 18.0           # a line of the question
+alert_button = 28.0
+alert_pad = 14.0           # above and below, without a notch
 shadow_drop = 6.0
 shadow_blur = 18.0
 shadow_alpha = 0.32
@@ -210,6 +216,7 @@ target = 28.0
 key_height = 24.0
 badge = 22.0
 dot = 7.0
+waiting_dot = 5.0       # on the menu bar icon, while a thread waits
 search = 230.0
 header = 78.0
 empty = 350.0

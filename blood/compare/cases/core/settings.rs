@@ -20,11 +20,14 @@ pub fn files() -> Vec<String> {
     mine["warm"] = json!({"unload_after_idle_secs": null, "preroll_ms": 250});
     mine["history"] = json!({"enabled": false, "max_entries": 500, "retention_days": 30});
     mine["updates"] = json!({"channel": "nightly", "auto_check": false});
+    mine["helper"] = json!({"waiting": true, "finished": false, "failed": true,
+        "servers": [{"server": "https://mini.example.ts.net", "name": "Mini"}]});
     // What the first version wrote, with the switch that did nothing.
     let mut first = new.clone();
     for later in [
         "spoken_language", "mode_for_other_apps", "llm_timeout_ms", "learn_from_edits", "smart_formatting",
         "read_screen", "app_styles", "live_words", "fix_slips", "own_voice", "updates",
+        "helper",
     ] {
         first.as_object_mut().unwrap().remove(later);
     }

@@ -237,6 +237,42 @@ const WORDS: &[(&str, &str)] = words![
     UPDATE_RESTARTS
     UPDATE_LATER
     UPDATE_CLOSE
+    HELPER_WAITS
+    HELPER_FINISHED
+    HELPER_FAILED
+    HELPER_UNTITLED
+    HELPER_OPEN
+    HELPER_SHOW
+    HELPER_LATER
+    HELPER_WAITING
+    HELPER_ABOUT
+    HELPER_CONNECT
+    HELPER_CONNECT_TITLE
+    HELPER_CONNECT_ANOTHER
+    HELPER_ADDRESS
+    HELPER_ADDRESS_EXAMPLE
+    HELPER_ADDRESS_ABOUT
+    HELPER_ASKING
+    HELPER_IN_BROWSER
+    HELPER_IN_BROWSER_ABOUT
+    HELPER_SIGN_IN_AGAIN
+    HELPER_DISCONNECT_ABOUT
+    HELPER_NOT_REVOKED
+    HELPER_OLD_SYSTEM
+    HELPER_NOT_BUILT
+    HELPER_CONNECTING
+    HELPER_SIGN_IN_NEEDED
+    HELPER_UNREACHABLE
+    HELPER_TOO_OLD
+    HELPER_LOCKED
+    HELPER_BAD_ADDRESS
+    HELPER_NOT_FOUND
+    HELPER_DENIED
+    HELPER_TIMED_OUT
+    HELPER_NO_TOKEN
+    HELPER_TOO_MANY
+    HELPER_KEYCHAIN
+    HELPER_BAD_COMMAND
     UPDATE_REPLACE_BY_HAND
     UPDATE_REOPEN
     UPDATE_CHECK_WAITS
@@ -351,6 +387,10 @@ fn say(s: &Say) -> Option<String> {
         "fix_slips_consent" => copy::fix_slips_consent(text, other),
         "language_model_needed" => copy::language_model_needed(models)?.to_owned(),
         "rewrite_label" => copy::rewrite_label(&s.rewrite),
+        "helper_count" => copy::helper_count(s.number % 4, (s.number >> 2) % 4, (s.number >> 4) % 4, (s.number >> 6) % 4),
+        "helper_more" => copy::helper_more(s.number),
+        "helper_waiting_count" => copy::helper_waiting_count(s.number),
+        "helper_connected" => copy::helper_connected(&s.text),
         "mode_summary" => copy::mode_summary(&s.kind).to_owned(),
         "mode_example" => copy::mode_example(&s.kind)?.to_owned(),
         "history_status_label" => copy::history_status_label(s.status)?.to_owned(),

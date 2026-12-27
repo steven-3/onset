@@ -241,7 +241,7 @@ stage_build() {
         exit 1
     fi
     local helper
-    for helper in inflect-stt-worker inflect-llm-worker inflect-apple-worker; do
+    for helper in inflect-stt-worker inflect-llm-worker inflect-apple-worker onset-helper; do
         if ! codesign --verify --strict "$app_path/Contents/Helpers/$helper" >/dev/null 2>&1; then
             echo "release.sh: $helper is missing from Onset.app or not signed" >&2
             exit 1
