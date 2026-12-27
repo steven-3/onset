@@ -190,7 +190,7 @@ fn fields(module: &mut Module, stage: &Stage, name: &str, one_line: bool) {
         for cursor in 0..=length {
             states.push((*words, cursor, 0));
         }
-        states.push((*words, 0, length));
+        states.extend([(*words, 0, length), (*words, length / 2, length - length / 2)]);
     }
     let show = |&(words, cursor, selected): &(&str, usize, usize)| {
         editor.setString(&text(words));
@@ -336,6 +336,12 @@ fn window(module: &mut Module, stage: &Stage) {
         found
     });
     let asked = Asked { budget_ms: 5_000, ..the_field(Some(34)).expect("the reply is there") };
+    // More text on both sides of the cursor than is taken.
+    let sentence = "Aoife keeps the keys 💡 in the drawer. ".repeat(40);
+    reply.setString(&text(&sentence));
+    reply.setSelectedRange(NSRange::new(900, 3));
+    let long = the_field(Some(sentence.encode_utf16().count() as i32)).expect("the reply is there");
+    module.case("read_window, long reply", [Asked { budget_ms: 5_000, ..long }], |asked| read(asked, Some(at(asked.field))));
     module.case("read_window without a field", [asked.clone()], |asked| read(asked, None));
     module.case("read_window without time", [Asked { budget_ms: 0, ..asked }], |asked| read(asked, Some(at(asked.field))));
 }
