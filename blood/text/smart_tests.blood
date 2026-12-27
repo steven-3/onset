@@ -1,0 +1,56 @@
+namespace onset.text.smart
+
+const PLACES: [onset.core.style.CodePlace; 3] = [.Prose, .Code, .Terminal]
+
+test "only smart formatting writes code" {
+    let said = "Git checkout dash b feature slash login."
+    std.test.assert_eq(said, command_line(said, .Smart, .Terminal) ?? "no command", "git checkout -b feature/login")
+    assert command_line(said, .Plain, .Terminal).is_none()
+    assert command_line(said, .Smart, .Prose).is_none()
+    std.test.assert_eq("a file", write_code("Look at config dot py.", .Smart, .Prose) ?? "no code", "Look at config.py.")
+    assert write_code("Look at config dot py.", .Plain, .Code).is_none()
+}
+
+test "another language is left alone" {
+    let said = "Der Punkt slash steht at main dot rs"
+    for place in PLACES {
+        assert write_code(said, .Smart, place).is_none()
+        assert write_code(said, .Foreign, place).is_none()
+        assert command_line("git status", .Foreign, place).is_none()
+    }
+    let fired: Vec<str> = []
+    assert repair("Wir haben die bill und den cell gesehen", onset.text.vocab.VocabMatcher.empty(), .Code, mut fired).is_none()
+}
+
+test "each rule says that it changed the text" {
+    let fired: Vec<str> = []
+    let shaped = shape("Dear Sam, new line, thanks for the twenty five eggs. She wrote quote see you soon unquote.", .Smart, .Plain, mut fired)
+    std.test.assert_eq("shaped", shaped ?? "as it was", "Dear Sam,\nThanks for the 25 eggs. She wrote \"see you soon\".")
+    std.test.assert_eq("fired", std.text.join(fired, " "), "breaks quotes numbers")
+    assert shape("Buy twenty five eggs", .Plain, .Plain, mut fired).is_none()
+    assert fired.len() == 3
+}
+
+test "a spelled word is written and kept" {
+    let fired: Vec<str> = []
+    let found = respell("The app is called Seek, S E E Q, and it ships in twenty twenty six.", .Smart, mut fired)
+    std.test.assert_eq("respelled", found.text ?? "as it was", "The app is called Seeq and it ships in 2026.")
+    std.test.assert_eq("spelled", std.text.join(found.spelled, " "), "seeq")
+    std.test.assert_eq("fired", std.text.join(fired, " "), "spelling years")
+}
+
+test "a list for a model has full stops" {
+    let said = "Three things. First, fix the page. Second, send it. Third, call Ann"
+    let plain = shape_for_model(said, .Smart, .Plain, false) ?? "no list"
+    let ended = shape_for_model(said, .Smart, .Plain, true) ?? "no list"
+    assert plain.contains("\n1. Fix the page\n") && plain.ends_with("Call Ann")
+    assert ended.contains("\n1. Fix the page.\n") && ended.ends_with("Call Ann.")
+}
+
+test "the user's own words win over the word that was meant" {
+    let said = "We should cell the old laptops before the end of the quarter."
+    let fired: Vec<str> = []
+    std.test.assert_eq("no words", repair(said, onset.text.vocab.VocabMatcher.empty(), .Prose, mut fired) ?? "as it was", "We should sell the old laptops before the end of the quarter.")
+    let own = onset.text.vocab.VocabMatcher.compile([onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: "cell" }, term: "cell", heard_as: [], source: .Manual, enabled: true, hits: 0, in_names: [] }])
+    assert repair(said, own, .Prose, mut fired).is_none()
+}

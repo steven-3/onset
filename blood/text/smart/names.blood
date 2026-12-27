@@ -1,0 +1,150 @@
+namespace onset.text.smart.names
+
+// Product names the speech models write as ordinary words: "post hog", "clawed code". A pair is changed
+// only where the words that were written make no sense, or where the words around them rule out the
+// ordinary meaning. The port of `crates/inflect-text/src/smart/names.rs`.
+
+/// What must hold for a written pair to be the product.
+@derive(Copy)
+priv enum When {
+    /// The words mean nothing else.
+    Always
+    /// Two words of a command or of a place where code is ("type script into the box").
+    Language
+    /// "Cloud code" may be code in a cloud.
+    CodingTool
+    /// "Get hub" after a word that a place follows: "push it to get hub".
+    Place
+}
+
+priv struct Name { name: str, needs_a: When }
+
+/// The product that `first` and `second` are, both in lower case.
+priv fn name_of(first: str, second: str) -> Option<Name> {
+    match first {
+        "chat" if second == "gpt" => .Some(Name { name: "ChatGPT", needs_a: .Always })
+        "claud" | "clawed" if second == "code" => .Some(Name { name: "Claude Code", needs_a: .Always })
+        "cloud" if second == "code" => .Some(Name { name: "Claude Code", needs_a: .CodingTool })
+        "get" if second == "hub" => .Some(Name { name: "GitHub", needs_a: .Place })
+        "git" if second == "hub" => .Some(Name { name: "GitHub", needs_a: .Always })
+        "java" if second == "script" => .Some(Name { name: "JavaScript", needs_a: .Language })
+        "post" if second == "hog" => .Some(Name { name: "PostHog", needs_a: .Always })
+        "type" if second == "script" => .Some(Name { name: "TypeScript", needs_a: .Language })
+        _ => .None
+    }
+}
+
+/// `text` with the products in it by their names, or `None` when there are none.
+pub fn fix_names(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let first: u64 = 0
+    while first < words.len() && name_at(words, first).len() == 0 { first += 1 }
+    if first == words.len() { return .None }
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    for i in 0..first { out.word(words[i]) }
+    let i = first
+    while i < words.len() {
+        let name = name_at(words, i)
+        if name.len() == 0 {
+            out.word(words[i])
+            i += 1
+            continue
+        }
+        out.gap(words[i].gap)
+        out.push(words[i].lead)
+        out.push(name)
+        out.push(words[i + 1].trail)
+        i += 2
+    }
+    .Some(out.finish())
+}
+
+/// The product at word `i`, and "" for none.
+priv fn name_at(words: [onset.text.smart.words.Word], i: u64) -> str {
+    // Nearly every word is told apart by its length and the next one's.
+    if words[i].core.len() < 3 || words[i].core.len() > 6 || i + 1 >= words.len() || !(words[i + 1].core.len() is 3 | 4 | 6) { return "" }
+    if words[i].trail.len() > 0 || words[i + 1].lead.len() > 0 || words[i + 1].starts_line() { return "" }
+    let .Some(found) = name_of(words[i].lower(), words[i + 1].lower()) else { return "" }
+    let before = if i > 0 && !words[i - 1].ends_clause() && !words[i].starts_line() { words[i - 1].lower() } else { "" }
+    let after = if i + 2 < words.len() && !words[i + 1].ends_clause() { words[i + 2].lower() } else { "" }
+    let fits = match found.needs_a {
+        .Always => true
+        // "React and type script", but "open it and type script tags".
+        .Language => leads_to_a_language(before) || follows_a_language(after)
+            || (before is "and" | "or" && i > 1 && is_a_name_or_code(words[i - 2].core))
+            || (before == "to" && is_near(words, i - 1, words.len(), { w => turns_into(w.lower()) }))
+        .Place => before is "on" | "from" | "in" | "my" | "our" || (before == "to" && is_near(words, i - 1, 6, leads_to_a_product))
+        .CodingTool => leads_to_a_tool(before) && !(after is "that" | "which" | "base" | "review" | "reviews")
+            && words.any({ w => is_about_coding(w.lower()) }) && !words.any({ w => is_about_a_cloud(w.lower()) })
+    }
+    if fits { found.name.clone() } else { "" }
+}
+
+/// One of the last `most` words before word `end` in its clause is `wanted`.
+priv fn is_near(words: [onset.text.smart.words.Word], end: u64, most: u64, wanted: onset.text.smart.words.Word -> bool) -> bool {
+    let k = end
+    while k > end.saturating_sub(most) {
+        k -= 1
+        if words[k].ends_clause() { return false }
+        if wanted(words[k]) { return true }
+    }
+    false
+}
+
+priv fn leads_to_a_product(word: onset.text.smart.words.Word) -> bool {
+    word.lower() is "access" | "commit" | "committed" | "link" | "linked" || onset.text.known_names.leads_to_a_place(word.core)
+}
+
+priv fn is_a_name_or_code(word: str) -> bool { onset.text.known_names.is_about_software(word) || onset.text.known_names.may_be_a_name(word) }
+
+priv fn leads_to_a_language(word: str) -> bool {
+    match word {
+        "in" | "into" | "of" | "our" | "strict" | "use" | "uses" | "using" | "with" => true
+        _ => false
+    }
+}
+
+/// Verbs that change what something is written in, so "to" after them leads to a language.
+priv fn turns_into(word: str) -> bool {
+    match word {
+        "change" | "convert" | "converted" | "converting" | "migrate" | "migrated" | "migrating" | "move" | "moved"
+            | "moving" | "port" | "ported" | "porting" | "rewrite" | "switch" | "switched" | "switching" => true
+        _ => false
+    }
+}
+
+priv fn follows_a_language(word: str) -> bool {
+    match word {
+        "code" | "compiler" | "config" | "error" | "errors" | "file" | "files" | "module" | "modules" | "project"
+            | "projects" | "types" | "version" => true
+        _ => false
+    }
+}
+
+/// Words before a program one works in.
+priv fn leads_to_a_tool(word: str) -> bool {
+    match word {
+        "and" | "ask" | "asked" | "from" | "in" | "inside" | "into" | "launch" | "like" | "open" | "or" | "run"
+            | "tell" | "through" | "to" | "told" | "use" | "using" | "via" | "with" => true
+        _ => false
+    }
+}
+
+/// Words of someone who works with a coding agent.
+priv fn is_about_coding(word: str) -> bool {
+    match word {
+        "agent" | "agents" | "anthropic" | "claude" | "codex" | "cursor" | "haiku" | "mcp" | "opus" | "prompt"
+            | "prompts" | "repo" | "session" | "sessions" | "skill" | "skills" | "sonnet" | "subagent" | "subagents"
+            | "terminal" => true
+        _ => false
+    }
+}
+
+/// Words of someone who means a cloud.
+priv fn is_about_a_cloud(word: str) -> bool {
+    match word {
+        "aws" | "azure" | "cluster" | "deploy" | "deployed" | "gcp" | "google" | "infrastructure" | "lambda"
+            | "server" | "serverless" | "servers" => true
+        _ => false
+    }
+}

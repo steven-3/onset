@@ -147,15 +147,18 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/false_starts` | 257,000, no difference | looking for one 20 % faster, checking what a model cut 40 % faster |
 | `text/fillers`: tokens, like, restarts, commas, marks, asides, repeats, second_try, taken_back (things, cues, doubt) and `from_speech` | 1.4 million, no difference. 60,000 of the 336,000 texts for `taken_back` hold something that is taken back | A whole dictation 40 % faster (3.9 µs where Rust takes 6.3), taking back 10 % faster. Slower: `drops_a_hesitation_word` 1.25 times (0.2 µs), `restarts.two_subjects` and `is_auxiliary` (4 and 2 ns) |
 | `text/vocab`, `text/vocab_support` | 239,000, no difference, with `known_names` beside words of the user | Finding words 10 % faster to 20 % slower. A text with 1,000 terms takes 0.46 ms, 10 % more, nearly all of it in `sounds.apart`. Building 1,000 terms takes 1.35 ms, a third more, and they hold 0.50 MB instead of 0.60 |
-| `text/smart/spelling`, and `spelled_words` of `smart` | 185,000, no difference | 15 % slower and 15 % faster: 0.4 µs and 1 µs for a dictation |
-| `text/smart/counts`, `text/smart/numbers` | 1.1 million, no difference | twice as fast, and 5 to 50 % faster |
-| `text/smart/runs` | 152,000, no difference | 15 % faster |
-| `text/smart/halves` | 182,000, no difference | 40 % faster |
+| `text/smart/spelling`, and `spelled_words` of `smart` | 188,000, no difference | 10 to 15 % slower and 20 % faster: 0.4 µs and 1 µs for a dictation |
+| `text/smart/counts`, `text/smart/numbers` | 1.2 million, no difference | twice as fast, and 5 to 50 % faster |
+| `text/smart/runs` | 184,000, no difference | 15 % faster |
+| `text/smart/halves` | 214,000, no difference | 40 % faster |
 | `text/smart/lists` | 571,000, no difference | 5 to 10 % slower: 2 µs for a dictation |
 | `text/smart/commands` | 245,000, no difference | twice as fast |
 | `text/smart/code` with `tables`, `signs`, `command` | 1.1 million, no difference | 10 to 20 % faster: 0.8 µs for a dictation. `is_code` 20 ns more a word |
 | `text`: learn, learn/judge, learn/teach, learn/watch, learn/said_again | 0.48 million, no difference | A correction judged, looked for in a field and taught in 1.5 to 7 µs, 5 to 50 % faster than the Rust. Splitting a text into words 15 % slower (0.31 to 0.36 µs), looking for one corrected word 8 % slower |
-| `text`, so far only what other modules call: casual, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
+| `text`, so far only what other modules call: casual, nearby/sound | 3 million, no difference | 40 % faster to 30 ns slower a call |
+| `text/smart/names` | 92,000, no difference | 20 % slower: 0.3 µs for a dictation |
+| `text/smart/sound_alikes` with `network`, `software`, `swaps`, `words` | 76,000, no difference | 5 to 10 % slower: 1.5 µs for a dictation |
+| `text/smart`, all its rules together | 456,000, no difference, `repair` also with words of the user | 10 to 30 % faster: `repair` 4.6 µs, `respell` 1.3, `shape` 1.4 |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for.
 

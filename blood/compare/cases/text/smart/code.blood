@@ -4,7 +4,7 @@ namespace compare.text.smart.code
 priv struct Word { word: str, rest: str }
 
 @derive(std.Json)
-priv struct Dictation { text: str, place: onset.core.style.CodePlace }
+pub struct Dictation { pub text: str, pub place: onset.core.style.CodePlace }
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {

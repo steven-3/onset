@@ -1,0 +1,86 @@
+namespace onset.text.smart.sound_alikes.software
+
+// Ordinary words a recognizer writes for a word of software that sounds nearly the same: "push the
+// comet", "until it paces". The network learned from text that holds few such sentences, so here
+// patterns of the words beside the word decide (`sound_alikes.pairs`). The port of
+// `crates/inflect-text/src/smart/sound_alikes/software.rs`.
+
+/// The word of software meant at `at`, when the words beside it say so, and "" otherwise.
+pub fn meant(tokens: [onset.text.smart.sound_alikes.Token], at: u64, place: onset.core.style.CodePlace) -> str {
+    let .Some(pair) = onset.text.smart.sound_alikes.pairs.pair(tokens[at].text) else { return "" }
+    let around = onset.text.smart.sound_alikes.sentence(tokens, at)
+    let says = any_fits(pair.sure, tokens, at) || (any_fits(pair.likely, tokens, at) && (!(place is .Prose) || is_about_software(tokens, around, at)))
+    if !says { return "" }
+    for other in around.from..around.to { if other != at && is_one(pair.unless, tokens[other].text) { return "" } }
+    pair.meant.clone()
+}
+
+priv fn is_about_software(tokens: [onset.text.smart.sound_alikes.Token], around: onset.text.smart.sound_alikes.Sentence, at: u64) -> bool {
+    for other in around.from..around.to { if other != at && onset.text.known_names.is_about_software(tokens[other].text) { return true } }
+    false
+}
+
+/// The words around `at` are those of one of `patterns`, which are lines.
+priv fn any_fits(patterns: str, tokens: [onset.text.smart.sound_alikes.Token], at: u64) -> bool {
+    let from: u64 = 0
+    while from < patterns.len() {
+        let end = patterns.find_byte_in(from, patterns.len(), '\n')
+        let word = patterns.find_byte_in(from, end, '_')
+        if reads_back(patterns, from, word, tokens, at, 1) && reads_on(patterns, word + 1, end, tokens, at + 1) { return true }
+        from = end + 1
+    }
+    false
+}
+
+/// The word at `at`. A text starts and ends like a sentence.
+priv fn word_at(tokens: [onset.text.smart.sound_alikes.Token], at: u64) -> view str from { tokens } { if at < tokens.len() { tokens[at].text } else { "." } }
+
+/// The words from `at` on are the slots of `pattern` between `from` and `to`.
+priv fn reads_on(pattern: str, from: u64, to: u64, tokens: [onset.text.smart.sound_alikes.Token], at: u64) -> bool {
+    let start = from
+    while start < to && pattern.byte(start) == ' ' { start += 1 }
+    if start == to { return true }
+    let end = pattern.find_byte_in(start, to, ' ')
+    let may_miss = pattern.byte(end - 1) == '?'
+    if is_slot(pattern[start..if may_miss { end - 1 } else { end }], word_at(tokens, at)) && reads_on(pattern, end, to, tokens, at + 1) { return true }
+    may_miss && reads_on(pattern, end, to, tokens, at)
+}
+
+/// The words before `at`, from the one `away` words before it on, are the slots of `pattern` between
+/// `from` and `to`, read from the last to the first.
+priv fn reads_back(pattern: str, from: u64, to: u64, tokens: [onset.text.smart.sound_alikes.Token], at: u64, away: u64) -> bool {
+    let end = to
+    while end > from && pattern.byte(end - 1) == ' ' { end -= 1 }
+    if end == from { return true }
+    let start = end
+    while start > from && pattern.byte(start - 1) != ' ' { start -= 1 }
+    let may_miss = pattern.byte(end - 1) == '?'
+    // Before the first word lies as little as behind the last one.
+    let word = word_at(tokens, if away <= at { at - away } else { tokens.len() })
+    if is_slot(pattern[start..if may_miss { end - 1 } else { end }], word) && reads_back(pattern, from, start, tokens, at, away + 1) { return true }
+    may_miss && reads_back(pattern, from, start, tokens, at, away)
+}
+
+/// `word` is one that `slot` names.
+priv fn is_slot(slot: str, word: str) -> bool {
+    if slot == "*" { return !(word is "." | ",") }
+    let from: u64 = 0
+    while from <= slot.len() {
+        let end = slot.find_byte_in(from, slot.len(), '|')
+        let one: view str = slot[from..end]
+        if one == word || (one.starts_with("@") && is_one(onset.text.smart.sound_alikes.pairs.set(one), word)) { return true }
+        from = end + 1
+    }
+    false
+}
+
+/// `word` is one of `words`, which have a `|` between them.
+pub fn is_one(words: str, word: str) -> bool {
+    let from: u64 = 0
+    while from + word.len() <= words.len() {
+        let end = words.find_byte_in(from, words.len(), '|')
+        if words[from..end] == word { return true }
+        from = end + 1
+    }
+    false
+}

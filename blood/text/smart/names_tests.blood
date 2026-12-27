@@ -1,0 +1,21 @@
+namespace onset.text.smart.names
+
+test "a product is written by its name" {
+    for pair in [
+        ["Ask chat GPT about it", "Ask ChatGPT about it"]
+        ["Clawed code wrote this.", "Claude Code wrote this."]
+        ["Push it to get hub.", "Push it to GitHub."]
+        ["We rewrite it to type script", "We rewrite it to TypeScript"]
+        ["Tell cloud code to end the session", "Tell Claude Code to end the session"]
+    ] { std.test.assert_eq(pair[0], fix_names(pair[0]) ?? "as it was", pair[1]) }
+}
+
+test "ordinary words stay" {
+    for said in [
+        "Our agent runs in cloud code on the server."
+        "I read the post. Hog farms are loud."
+        "They chat. GPT writes."
+        "Get hub caps for the car"
+        "Type script into the box"
+    ] { std.test.assert_eq(said, fix_names(said) ?? "as it was", "as it was") }
+}

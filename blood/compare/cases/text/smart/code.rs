@@ -12,14 +12,14 @@ struct Word {
     rest: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Dictation {
-    text: String,
-    place: String,
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Dictation {
+    pub text: String,
+    pub place: String,
 }
 
 impl Dictation {
-    fn place(&self) -> CodePlace {
+    pub fn place(&self) -> CodePlace {
         match self.place.as_str() {
             "Prose" => CodePlace::Prose,
             "Code" => CodePlace::Code,
@@ -28,7 +28,7 @@ impl Dictation {
     }
 }
 
-const PLACES: [&str; 3] = ["Prose", "Code", "Terminal"];
+pub const PLACES: [&str; 3] = ["Prose", "Code", "Terminal"];
 const PROGRAMS: &[&str] = &[
     "git", "Git", "get", "kit", "npm", "NPM", "npx", "pnpm", "yarn", "bun", "bunx", "cargo", "docker",
     "gh", "kubectl", "pip", "python", "python three", "node", "curl", "chmod", "rm", "cp", "mv", "cd",
@@ -126,13 +126,16 @@ fn dictation(asked: &[String], random: &mut Random) -> String {
     text
 }
 
-/// Sentences in which one word decides, with the signs around it: `W` is any word the source asks for,
-/// `P` a part of a name, `G` a program, `C` a command.
+/// Sentences in which one word decides, with the signs around it: `W` is each word the source asks for in
+/// turn, `P` a part of a name, `G` a program, `C` a command.
 const PATTERNS: &[&str] = &[
     "W dot P", "W dot P W", "the P dot W W", "W P dot W", "W P dot W files", "W dot W W",
     "W slash P", "W slash P W", "W P slash P W", "P slash W W", "W slash W", "look at slash W W",
     "W slash P and slash W", "W P underscore W", "W underscore P", "the environment P underscore W",
     "W dash dash P", "run it W dash dash W P", "G C dash dash W", "G C dash dash W W", "G dash dash no W",
+    "G C dash dash show W", "G C dash dash save W", "G C dash dash set W", "G C dash dash name W", "G C dash dash dry W",
+    "G C dash dash legacy W deps", "G C dash dash force W lease", "G C dash dash W level", "G C dash dash all W",
+    "G C dash dash frozen W", "G C dash dash remove W", "G C dash dash ignore W", "G C dash dash log W",
     "G C dash W", "G C dash W W", "G W dash P three", "G C dash capital W", "G C dash capital",
     "G dash dash W equals P", "G C dash dash W three", "the flag W dash v", "G W dash dash W slash P dot ts",
     "W use P effect hook", "W use W effect hook", "the function W called W P", "a class W named Date Picker W",
@@ -153,18 +156,26 @@ const PATTERNS: &[&str] = &[
     "G P dot", "G C slash", "cd W slash", "ls slash", "G P slash W", "slash W", "slash W P", "slash W P. W", "W", "W.",
     "G C W slash dark mode W", "W branch W slash P P P", "scp P at example dot com colon slash P", "sudo W P", "G dot W",
     "https colon slash slash W dot P slash W", "W colon slash slash P dot com", "npm run W colon W", "NPM W", "W npm W dash dash W",
+    "the page dot tsx W", "pip W install app", "python W main dot py", "mail W robin at example dot com",
+    "ls star W and git status", "curl dash x W example dot com slash app", "W example dot app", "to W notes dot app and", "the W dot tsx", "in W dot tsx", "main W dot tsx", "W W dot tsx",
+    "say W dot W dot com", "get W pop", "git W dash dash source slash app dot ts", "kit W", "get W origin main",
     "P P P P P P P P P P W dot P", "W P P P P P P P P P P dash dash P", "W W dot P", "W W slash P", "W W underscore P",
 ];
 
-fn in_a_pattern(asked: &[String], random: &mut Random) -> String {
+/// `pattern` with `word` where its `W` number `turn` is.
+fn in_a_pattern(pattern: &str, turn: usize, decides: &str, asked: &[String], random: &mut Random) -> String {
     let mut text = String::new();
-    for word in random.pick(PATTERNS).split(' ') {
+    let mut asks = 0;
+    for word in pattern.split(' ') {
         if !text.is_empty() {
             text.push(' ');
         }
         let (slot, end) = word.split_at(word.len() - usize::from(word.len() > 1 && word.ends_with('.')));
         text.push_str(match slot {
-            "W" => random.pick(asked),
+            "W" => {
+                asks += 1;
+                if asks == turn + 1 { decides } else { random.pick(asked) }
+            }
             "P" => random.pick(PARTS),
             "G" => random.pick(PROGRAMS),
             "C" => random.pick(COMMANDS),
@@ -226,8 +237,19 @@ pub fn cases(module: &mut Module) {
     });
     let asked = asked(module);
     let mut said = module.texts();
-    said.extend((0..40_000).map(|_| dictation(&asked, &mut random)));
-    said.extend((0..80_000).map(|_| in_a_pattern(&asked, &mut random)));
+    said.extend((0..60_000).map(|_| dictation(&asked, &mut random)));
+    let mut patterns = Vec::new();
+    let short = ["a", "i", "o", "k"].map(str::to_owned);
+    for pattern in PATTERNS {
+        for turn in 0..pattern.split([' ', '.']).filter(|slot| *slot == "W").count() {
+            for word in asked.iter().chain(&short).filter(|word| !word.contains(' ')) {
+                patterns.push(Dictation {
+                    text: in_a_pattern(pattern, turn, word, &asked, &mut random),
+                    place: (*random.mostly(&["Code", "Terminal"], &["Prose"])).to_owned(),
+                });
+            }
+        }
+    }
     let everywhere = |text: &String| {
         PLACES.map(|place| Dictation {
             text: text.clone(),
@@ -235,10 +257,9 @@ pub fn cases(module: &mut Module) {
         })
     };
     // The place changes what most sentences with a sign become, so each is written for all three.
-    let dictations: Vec<Dictation> = said.iter().flat_map(everywhere).collect();
-    module.case("write", dictations, |said| write(&said.text, said.place()));
-    let commands: Vec<Dictation> = said.iter().flat_map(everywhere).collect();
-    module.case("command_line", commands, |said| {
+    let dictations = || said.iter().flat_map(everywhere).chain(patterns.iter().cloned());
+    module.case("write", dictations(), |said| write(&said.text, said.place()));
+    module.case("command_line", dictations(), |said| {
         command_line(&said.text, said.place())
     });
 }

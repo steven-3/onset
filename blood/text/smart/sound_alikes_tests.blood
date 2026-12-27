@@ -1,0 +1,31 @@
+namespace onset.text.smart.sound_alikes
+
+priv fn assert_right(said: str, place: onset.core.style.CodePlace, want: str) needs { std.test.Asserts } {
+    std.test.assert_eq(said, right_words(said, place, { _ => false }) ?? said.clone(), want)
+}
+
+test "the word that was meant is written" {
+    assert_right("We should cell the old laptops before the end of the quarter.", .Prose, "We should sell the old laptops before the end of the quarter.")
+    assert_right("It is slow, it takes a while until it paces.", .Prose, "It is slow, it takes a while until it pastes.")
+    assert_right("Push the comet to main.", .Prose, "Push the commit to main.")
+}
+
+test "a word stays when it is set against the other, quoted, or part of a name" {
+    for said in ["Do you spell it cell or sell?", "We should \"cell\" the old laptops.", "We should cell dot txt the old laptops.", "Cell Phone Shop"] {
+        assert_right(said, .Prose, said)
+    }
+}
+
+test "a coding app settles only what the words hint at" {
+    assert_right("The bill failed again.", .Prose, "The bill failed again.")
+    assert_right("The bill failed again.", .Code, "The build failed again.")
+    for plain in ["He paces around the room.", "The bill for the server is due.", "We saw a comet.", "Lock the file.", "How many bar charts are there?", "The colonel gave the order."] {
+        assert_right(plain, .Code, plain)
+        assert_right(plain, .Terminal, plain)
+    }
+}
+
+test "the user's own word stays" {
+    let said = "We should cell the old laptops before the end of the quarter."
+    assert right_words(said, .Prose, { word => word == "cell" }).is_none()
+}
