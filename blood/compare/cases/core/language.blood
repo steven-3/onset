@@ -7,7 +7,7 @@ priv struct Asked {
     model: Vec<str>
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct Told {
     foreign: onset.core.language.ForeignScript
     is_any: bool

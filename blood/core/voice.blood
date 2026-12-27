@@ -136,6 +136,7 @@ struct Frame {
 }
 
 /// The quietest 60 ms of each block.
+@derive(Copy)
 struct Floor {
     blocks: [f32; 6] = [std.f32.INFINITY; 6]
     newest: u64 = 0
@@ -194,6 +195,7 @@ struct Voiced {
 }
 
 /// The newest sound far above the room.
+@derive(Copy)
 struct Loud {
     at: Span = Span { start: 0, end: 0 }
     frames: u64 = 0

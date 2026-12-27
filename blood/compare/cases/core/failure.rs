@@ -50,9 +50,7 @@ pub fn cases(module: &mut Module) {
             };
             Raw { kind: *random.pick(&kinds), detail, homes }
         })
-        // The Rust panics on a `?` some way behind a space that takes more than one byte, such as
-        // a no-break space: `strip_relative_path_queries` goes one byte on from it.
-        .filter(|raw| !raw.detail.contains('?') || !raw.detail.contains(|c: char| c.is_whitespace() && !c.is_ascii()))
+
         .collect();
     module.case("reason", raws, |raw| {
         let homes: Vec<&Path> = raw.homes.iter().map(Path::new).collect();

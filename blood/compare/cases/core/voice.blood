@@ -13,7 +13,7 @@ pub fn samples(sound: [i16]) -> Vec<f32> {
     out
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json)
 priv struct After {
     found: Option<onset.core.voice.Span>
     heard: u64
