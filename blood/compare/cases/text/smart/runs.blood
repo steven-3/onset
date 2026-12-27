@@ -1,0 +1,13 @@
+namespace compare.text.smart.runs
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "join_runs" => c.run(onset.text.smart.runs.join_runs)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_runs")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

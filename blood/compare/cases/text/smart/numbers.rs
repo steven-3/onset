@@ -26,6 +26,13 @@ const MARKS: &[&str] = &[
     "", "", "", "", "", "", "", "", "", "", ",", ",", ".", ".", "?", ":", "!", ";", ")", "\n", ",\n",
 ];
 
+/// The words that the source of the module asks for.
+pub fn asked(module: &Module) -> Vec<String> {
+    let mut words = module.literals().to_vec();
+    words.retain(|word| word.len() > 1 && word.len() < 14 && !word.contains(['{', '\n']));
+    words
+}
+
 /// "Before one or two tests after": two numbers with a word between them, which words picked one by one
 /// seldom make.
 fn in_a_pattern(asked: &[String], random: &mut Random) -> String {

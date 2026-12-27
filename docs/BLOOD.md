@@ -140,6 +140,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text`, so far only what other modules call: accept, casual, fillers, known_names, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
 | `text/smart/spelling`, and `spelled_words` of `smart` | 185,000, no difference | 15 % slower and 15 % faster: 0.4 µs and 1 µs for a dictation |
 | `text/smart/counts`, `text/smart/numbers` | 1.1 million, no difference | twice as fast, and 5 to 50 % faster |
+| `text/smart/runs` | 152,000, no difference | 15 % faster |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 
