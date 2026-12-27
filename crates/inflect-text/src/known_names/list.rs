@@ -253,6 +253,7 @@ pub(super) const NAMES: &[Name] = &[
     ("ElevenLabs", App, Always, &[("eleven labs", LOOSE), ("11 labs", LOOSE), ("11 laps", LOOSE)]),
     ("Gemini", Model, THING, &[]),
     ("Grok", Model, LOOSE, &[]),
+    ("Grok Bot", App, Always, &[("grok pot", Always), ("rock bot", Running), ("rock pot", Running), ("grok boss", Running)]),
     ("Haiku", Model, THING, &[("high coo", Always), ("hi coo", Always)]),
     ("Hugging Face", App, Always, &[("hugging face", Always), ("ugging face", Always)]),
     ("LangChain", Code, Always, &[("lang chain", Always)]),

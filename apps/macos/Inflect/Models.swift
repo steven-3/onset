@@ -116,7 +116,7 @@ struct ModelsPage: View {
         return CardGroup(CoreCopy.modelsRewriting, about: timed ? "\(about) \(CoreCopy.rewritingTimes)" : about) {
             ForEach(models) { model in
                 if model.id != models.first?.id { Rule() }
-                ModelRow(model: model, recommend: model.recommended)
+                ModelRow(model: model, recommend: false)
             }
             if let active = store.languageModel {
                 Rule()

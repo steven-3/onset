@@ -220,7 +220,7 @@ ios = { status = "partial", note = "the same shared rules, through `inflect-mobi
 [[features]]
 id = "app-styles"
 group = "dictation"
-title = "Auto (app styles): the app the words go to picks Professional (mail), Casual (messages, team chat) or Prompt (terminals, code editors, AI assistants). On by default. A mode you pick yourself counts in every app"
+title = "Auto (app styles): the app the words go to picks Professional (mail), Casual (messages, team chat) or Prompt (terminals, code editors, AI assistants). Personal assistants (Grok Bot, Gemini, Perplexity) get the mode of all other apps. On by default. A mode you pick yourself counts in every app"
 settings = ["app_styles.enabled"]
 modes = ["casual", "professional", "prompt"]
 style_groups = ["mail", "messages", "chat", "terminals", "code", "assistants"]

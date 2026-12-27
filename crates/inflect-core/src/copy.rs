@@ -285,7 +285,7 @@ pub fn style_examples_on_windows(id: &str) -> Option<&'static str> {
         "chat" => "Slack, Discord, Microsoft Teams",
         "terminals" => "Windows Terminal, PowerShell, Command Prompt",
         "code" => "VS Code, Cursor, Visual Studio",
-        "assistants" => "ChatGPT, Claude, Perplexity",
+        "assistants" => "ChatGPT, Claude, Codex",
         _ => return None,
     })
 }
@@ -370,16 +370,14 @@ pub const REWRITING_TIMES: &str = "Typical times for one sentence on an M4.";
 /// Only the three downloads measured on the M4 have a time. Imported models keep their own details.
 pub fn rewriting_model_about(id: &str, size: &str) -> Option<String> {
     let (time, modes) = match id {
-        "qwen2.5-1.5b-instruct-q4_k_m" => {
-            ("0.2 s", "For simple custom modes, Clean and Professional.")
-        }
+        "qwen2.5-1.5b-instruct-q4_k_m" => ("0.2 s", "For simple modes you write yourself."),
         "qwen3.5-4b-q4_k_m" => (
             "0.6 s",
-            "Better for complex custom modes. Also works in Clean and Professional.",
+            "For longer instructions in modes you write yourself.",
         ),
         "openwhispr-text-edit-0.8b-v1-q4_k_m" => (
             "0.2 s",
-            "Smallest download. English edits in Clean and Professional only.",
+            "Best for Clean and Professional. English only, and not for modes you write yourself.",
         ),
         _ => return None,
     };

@@ -91,14 +91,11 @@ explorer.exe	Downloads	-
 outlook.exe.bak	-	-
 Microsoft.WindowsNotepad_8wekyb3d8bbwe!App	Untitled - Notepad	-
 # Every app of a maker of assistants and coding tools, also one that is not known yet.
-com.anysphere.sand	-	assistants
 com.anysphere.next	-	assistants
 com.anthropic.next	-	assistants
 com.openai.next	-	assistants
 com.t3tools.next	-	assistants
-ai.perplexity.macv3	-	assistants
 com.google.antigravity	-	assistants
-com.google.GeminiMacOS	-	assistants
 com.google.antigravity-ide	-	code
 com.exafunction.next	-	code
 dev.zed.Zed-Preview	-	code
@@ -144,8 +141,6 @@ OpenAI.Codex_2p2nqsd0c76g0!App	-	assistants
 OpenAI.CodexTools_2p2nqsd0c76g0!App	-	-
 Claude_pzs8sxrjxfjjc!Claude	-	assistants
 AnthropicPBC.Claude_fnn82j28hfe8t!Claude	-	assistants
-PerplexityAI.PerplexityApp_3jh4kjrg4dzr2!ai.perplexity.PerplexityPersonalComputer.Electron	-	assistants
-PerplexityAI.PerplexityAppHelper_3jh4kjrg4dzr2!App	-	-
 mailclient.exe	-	mail
 mailclientbackup.exe	-	-
 spark desktop.exe	-	mail
@@ -162,3 +157,8 @@ Mozilla.MozillaFirefox_jag0gd4e3s9p2!App	Inbox (1) - someone@example.com - Gmail
 Mozilla.MozillaFirefoxBeta_jag0gd4e3s9p2!App	Inbox (1) - someone@example.com - Gmail — Mozilla Firefox	mail
 Mozilla.MozillaFirefoxDevedition_jag0gd4e3s9p2!App	(2) WhatsApp — Firefox Developer Edition	messages
 Mozilla.FirefoxNotes_n80bbvh6b1yt2!App	Inbox (1) - someone@example.com - Gmail — Mozilla Firefox	-
+# Personal assistants get the mode of all other apps, whoever makes them.
+com.anysphere.sand	-	-
+ai.perplexity.macv3	-	-
+com.google.GeminiMacOS	-	-
+PerplexityAI.PerplexityApp_3jh4kjrg4dzr2!ai.perplexity.PerplexityPersonalComputer.Electron	-	-

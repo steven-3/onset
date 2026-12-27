@@ -81,14 +81,14 @@ com.google.Chrome	Google Chrome	browser	-	https://discord.com/channels/1/2	chat
 com.google.Chrome	Google Chrome	browser	-	https://teams.microsoft.com/v2/	chat
 # Prompts.
 com.google.Chrome	Google Chrome	browser	-	https://chatgpt.com/c/1	assistants
-com.google.Chrome	Google Chrome	browser	-	https://gemini.google.com/app	assistants
-com.google.Chrome	Google Chrome	browser	-	https://www.perplexity.ai/	assistants
+com.google.Chrome	Google Chrome	browser	-	https://gemini.google.com/app	-
+com.google.Chrome	Google Chrome	browser	-	https://www.perplexity.ai/	-
 com.google.Chrome	Google Chrome	browser	-	https://lovable.dev/projects/1	assistants
 com.google.Chrome	Google Chrome	browser	-	https://v0.app/chat/1	assistants
 com.google.Chrome	Google Chrome	browser	-	https://replit.com/@kim/app	assistants
 com.google.Chrome	Google Chrome	browser	-	https://vscode.dev/	code
 com.electron.replit	Replit	web	Replit	https://replit.com/@kim/app	assistants
-ai.perplexity.macv3	Perplexity	-	Perplexity	-	assistants
+ai.perplexity.macv3	Perplexity	-	Perplexity	-	-
 # Pages that hold every kind of writing keep the selected mode.
 com.google.Chrome	Google Chrome	browser	Plan - Google Docs	https://docs.google.com/document/d/1/edit	-
 com.google.Chrome	Google Chrome	browser	Plan	https://www.notion.so/plan	-
@@ -104,3 +104,4 @@ com.apple.mail	Mail	web	New Message	none	mail
 org.unknown.Workspace	Workspace	web	Workspace	https://mail.google.com/mail/u/0/	mail
 org.unknown.Workspace	Workspace	web	Workspace	https://app.example.com/	-
 org.unknown.Vault	Vault	web	Gmail	none	-
+com.google.Chrome	Google Chrome	browser	-	https://grok.com/	-

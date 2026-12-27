@@ -373,7 +373,7 @@ struct Behavior {
         guard let another = alone.needed, another != needed, alone.about != none.about else {
             throw EngineFailure(message: "A model made for dictation passes for one that follows instructions, or for none")
         }
-        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model", "Recommended"],
+        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model", "Best for Clean and Professional"],
                    "Models with a model made for dictation alone")
         try expect(await words(ModesPage()), shows: [another], "Modes with a model made for dictation alone")
         try expect(await words(ModeEditor(mode: custom)), shows: [another, download], hides: [keepsText],

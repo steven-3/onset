@@ -179,6 +179,19 @@ fn enabled_by_default() -> bool {
     true
 }
 
+/// Assistants for everyday things. People talk to them as they talk to a person, so they get the
+/// mode of all other apps and no prompt, also where the maker's other apps are for code. A page of
+/// theirs is simply not in the table. A rule of the user's own still counts.
+const PERSONAL_ASSISTANTS: &[&str] = &[
+    "com.anysphere.sand", // Grok Bot
+];
+
+fn is_personal_assistant(id: &str) -> bool {
+    PERSONAL_ASSISTANTS
+        .iter()
+        .any(|pattern| app_matches(pattern, id))
+}
+
 /// Whether the app `id` is a terminal this list knows.
 pub fn is_terminal(id: &str) -> bool {
     BUILT_IN_RULES
@@ -330,7 +343,8 @@ impl AppStyles {
         } else {
             by_app().or_else(|| app.page.as_ref().and_then(|_| by_page()))
         };
-        rule.map(StyleRule::applied)
+        rule.filter(|rule| !rule.built_in || !is_personal_assistant(id))
+            .map(StyleRule::applied)
     }
 }
 
@@ -665,9 +679,7 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "com.openai.*",
             "com.anysphere.*",
             "com.t3tools.*",
-            "ai.perplexity.*",
             "com.google.antigravity",
-            "com.google.GeminiMacOS",
             "com.conductor.app",
             "com.electron.replit",
             "com.emdash.*",
@@ -682,21 +694,14 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
             "OpenAI.Codex_*",
             "t3 code.exe",
             "t3code.exe",
-            "perplexity.exe",
-            "PerplexityAI.PerplexityApp_*",
         ],
         hosts: &[
             "claude.ai",
             "chatgpt.com",
             "chat.openai.com",
-            "gemini.google.com",
             "aistudio.google.com",
             "notebooklm.google.com",
             "jules.google.com",
-            "perplexity.ai",
-            "copilot.microsoft.com",
-            "m365.cloud.microsoft",
-            "grok.com",
             "chat.deepseek.com",
             "chat.mistral.ai",
             "chat.qwen.ai",
@@ -714,9 +719,6 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
         sites: &[
             "Claude",
             "ChatGPT",
-            "Gemini",
-            "Google Gemini",
-            "Perplexity",
             "Google AI Studio",
             "Lovable",
             "v0 by Vercel",
@@ -922,6 +924,33 @@ mod tests {
             "{} of {rows} wrong:\n{}",
             wrong.len(),
             wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_personal_assistant_gets_no_prompt_unless_the_user_says_so() {
+        let mut styles = AppStyles::default();
+        let assistant = "com.anysphere.sand";
+        assert_eq!(rule_for(&styles, assistant, Some("Grok Bot")), None);
+        assert_eq!(
+            CodePlace::of(Some(&app(assistant, None)), &ModeKind::Clean),
+            CodePlace::Prose
+        );
+        // Its maker's code editor and the pages of that editor stay what they were.
+        assert_eq!(
+            rule_for(&styles, "com.anysphere.next", None).as_deref(),
+            Some("assistants")
+        );
+        styles.added.push(AddedRule {
+            id: "app:grok-bot".to_owned(),
+            name: "Grok Bot".to_owned(),
+            style: Style::Casual,
+            enabled: true,
+            apps: vec![assistant.to_owned()],
+        });
+        assert_eq!(
+            rule_for(&styles, assistant, None).as_deref(),
+            Some("app:grok-bot")
         );
     }
 

@@ -3874,6 +3874,23 @@ fn dictate_again(rig: &Rig, count: usize) {
     )));
 }
 
+/// "Rockbot" is also the name of something else, so only the running app explains it.
+#[test]
+fn a_name_heard_as_another_is_the_app_that_runs() {
+    for (running, written) in [
+        ("Grok Bot", "Ask Grok Bot about the rent."),
+        ("Notes", "Ask rockbot about the rent."),
+    ] {
+        let rig = Rig::logged("app-misheard", "Ask rockbot about the rent.");
+        *rig.front_app.running.lock().unwrap() = vec![running.to_owned()];
+        press(&rig, speech_samples(3_200));
+        std::thread::sleep(Duration::from_millis(200));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, 1, is_finished));
+        assert_eq!(pasted(&rig), [written], "{running}");
+    }
+}
+
 #[test]
 fn a_running_app_is_written_by_its_name_and_the_log_does_not_name_it() {
     let rig = Rig::logged(
