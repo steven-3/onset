@@ -361,6 +361,8 @@ pub struct CompiledShortcuts {
     pub hold: CompiledBinding,
     /// Pastes the last dictation, while that is on.
     pub paste_last: Option<CompiledBinding>,
+    /// Held to talk to Onset, while that is on.
+    pub talk: Option<CompiledBinding>,
 }
 
 impl From<CompiledBinding> for CompiledShortcuts {
@@ -368,6 +370,7 @@ impl From<CompiledBinding> for CompiledShortcuts {
         Self {
             hold,
             paste_last: None,
+            talk: None,
         }
     }
 }
@@ -375,7 +378,9 @@ impl From<CompiledBinding> for CompiledShortcuts {
 impl CompiledShortcuts {
     /// Whether one of them has a key that the app in front must not get.
     pub fn may_swallow(&self) -> bool {
-        !self.hold.is_modifier_only() || self.paste_last.is_some()
+        !self.hold.is_modifier_only()
+            || self.paste_last.is_some()
+            || self.talk.is_some_and(|talk| !talk.is_modifier_only())
     }
 }
 
@@ -469,6 +474,8 @@ pub struct HotkeyStateMachine {
     state: HoldState,
     last_tap_up_monotonic_ms: Option<u64>,
     held_keys: HeldKeys,
+    /// The same for the shortcut that talks to Onset. Only one of the two is held at a time.
+    talk: Option<Box<Self>>,
 }
 
 impl HotkeyStateMachine {
@@ -485,6 +492,7 @@ impl HotkeyStateMachine {
             state: HoldState::Idle,
             last_tap_up_monotonic_ms: None,
             held_keys: HeldKeys::default(),
+            talk: None,
         })
     }
 
@@ -498,15 +506,31 @@ impl HotkeyStateMachine {
             state: HoldState::Idle,
             last_tap_up_monotonic_ms: None,
             held_keys: HeldKeys::default(),
+            talk: Self::for_talk(shortcuts.talk, config),
         }
+    }
+
+    fn for_talk(binding: Option<CompiledBinding>, config: HotkeyConfig) -> Option<Box<Self>> {
+        binding.map(|binding| Box::new(Self::from_compiled(binding, config)))
     }
 
     pub fn is_modifier_only(&self) -> bool {
         self.binding.is_modifier_only()
     }
 
+    /// Hold to talk is held, or the shortcut that talks to Onset.
     pub fn is_active(&self) -> bool {
+        self.is_held() || self.talk.as_ref().is_some_and(|talk| talk.is_held())
+    }
+
+    fn is_held(&self) -> bool {
         matches!(self.state, HoldState::Active { .. })
+    }
+
+    /// Another shortcut is held already, so this one waits for its release.
+    fn suppress(&mut self) {
+        self.state = HoldState::Suppressed;
+        self.last_tap_up_monotonic_ms = None;
     }
 
     pub fn apply_compiled(&mut self, shortcuts: impl Into<CompiledShortcuts>) {
@@ -517,6 +541,7 @@ impl HotkeyStateMachine {
         self.state = HoldState::Idle;
         self.last_tap_up_monotonic_ms = None;
         self.held_keys.clear();
+        self.talk = Self::for_talk(shortcuts.talk, self.config);
     }
 
     pub fn update_binding(
@@ -537,6 +562,9 @@ impl HotkeyStateMachine {
         at_ms: u64,
         mut is_key_down: impl FnMut(PhysicalKey) -> bool,
     ) -> Option<HotkeyEvent> {
+        let talk_released = self.talk.as_mut().and_then(|talk| {
+            talk.reconcile_keyboard_state(at_ms, &mut is_key_down as &mut dyn FnMut(_) -> _)
+        });
         self.held_keys.forget_released(&mut is_key_down);
         if let Some(CompiledBinding::Combo { key, .. }) = self.paste_last {
             self.paste_last_key_down &= is_key_down(key);
@@ -562,9 +590,9 @@ impl HotkeyStateMachine {
             }
             HoldState::Suppressed if !key_still_down => {
                 self.state = HoldState::Idle;
-                None
+                talk_released
             }
-            _ => None,
+            _ => talk_released,
         }
     }
 
@@ -574,15 +602,46 @@ impl HotkeyStateMachine {
     pub fn handle_checked(
         &mut self,
         input: KeyInput,
-        is_key_down: impl FnMut(PhysicalKey) -> bool,
+        mut is_key_down: impl FnMut(PhysicalKey) -> bool,
     ) -> DispatchDecision {
         if matches!(input.kind, KeyEventKind::ModifierChanged { pressed: true }) {
-            self.held_keys.forget_released(is_key_down);
+            self.held_keys.forget_released(&mut is_key_down);
+            if let Some(talk) = &mut self.talk {
+                talk.held_keys.forget_released(is_key_down);
+            }
         }
         self.handle(input)
     }
 
     pub fn handle(&mut self, input: KeyInput) -> DispatchDecision {
+        let Some(mut talk) = self.talk.take() else {
+            return self.handle_own(input);
+        };
+        let (held, talked) = (self.is_held(), talk.is_held());
+        let mut hold = self.handle_own(input);
+        let mut other = talk.handle_own(input);
+        if talk.is_held() && !talked && self.is_held() {
+            talk.suppress();
+            other.event = None;
+        } else if self.is_held() && !held && talk.is_held() {
+            self.suppress();
+            hold.event = None;
+        }
+        self.talk = Some(talk);
+        let of_talk = |event: HotkeyEvent| HotkeyEvent {
+            kind: match event.kind {
+                HotkeyEventKind::Down | HotkeyEventKind::DoubleTap => HotkeyEventKind::TalkDown,
+                other => other,
+            },
+            ..event
+        };
+        DispatchDecision {
+            event: hold.event.or(other.event.map(of_talk)),
+            swallow: hold.swallow || other.swallow,
+        }
+    }
+
+    fn handle_own(&mut self, input: KeyInput) -> DispatchDecision {
         match input.kind {
             KeyEventKind::KeyDown => self.handle_key_down(input),
             KeyEventKind::KeyUp => self.handle_key_up(input),
@@ -755,7 +814,7 @@ impl HotkeyStateMachine {
             KeyEventKind::KeyDown if input.is_repeat && self.paste_last_key_down => swallow(None),
             KeyEventKind::KeyDown
                 if !input.is_repeat
-                    && !self.is_active()
+                    && !self.is_held()
                     && shortcut.combo_modifiers_match(input.modifiers) =>
             {
                 self.paste_last_key_down = true;

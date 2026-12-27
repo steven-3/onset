@@ -67,6 +67,11 @@ extension HelperMark {
         case .evening: "moon"
         case .reminder: "bell"
         case .off: "bell.slash"
+        case .asking: "ellipsis.bubble"
+        case .answer: "text.bubble"
+        case .shot: "camera.viewfinder"
+        case .list: "list.bullet"
+        case .hint: "info.circle"
         }
     }
 }
@@ -193,6 +198,48 @@ private extension AgendaKind {
 
     var systemSettings: URL? {
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + (self == .calendar ? "Calendars" : "Reminders"))
+    }
+}
+
+/// Talking to Onset in Settings: its shortcut, and which service answers what is no command.
+struct TalkGroup: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        CardGroup(SettingMeta.groupLabel("helper.talk")) {
+            SettingToggle("helper.talk", store.binding(\.helper.talk))
+            Rule()
+            // Also while it is off, so that keys another shortcut has can be changed first.
+            ShortcutRow(use: .talk)
+            Rule()
+            answers
+        }
+    }
+
+    @ViewBuilder private var answers: some View {
+        let id = "helper.answers"
+        let services = store.settings.providers.filter(\.isAService)
+        let chosen = services.first { $0.id == store.settings.helper.answers }
+        // With one service the switch names it. With several the menu does.
+        let named = chosen ?? (services.count == 1 ? services[0] : nil)
+        let consent = named.map { answersConsent(service: $0.name) + ($0.id == .chatgpt ? " " + CoreCopy.chatgptPlanLimits : "") }
+        SettingRow(named.map { answersWith(service: $0.name) } ?? SettingMeta.label(id),
+                   help: consent ?? (services.isEmpty ? CoreCopy.answersAbout : SettingMeta.help(id))) {
+            if services.isEmpty {
+                Button(CoreCopy.answersConnect) { store.openLanguageModels() }.accessibilityIdentifier(id)
+            } else if services.count == 1, let only = named {
+                Toggle(answersWith(service: only.name), isOn: Binding(
+                    get: { chosen != nil }, set: { on in store.update { $0.helper.answers = on ? only.id : nil } }))
+                    .disabled(!store.settings.helper.talk).accessibilityIdentifier(id)
+            } else {
+                MenuButton(SettingMeta.label(id), value: chosen?.name ?? CoreCopy.fixSlipsOff) {
+                    Picker(SettingMeta.label(id), selection: store.binding(\.helper.answers)) {
+                        Text(CoreCopy.fixSlipsOff).tag(ProviderId?.none)
+                        ForEach(services) { Text($0.name).tag(Optional($0.id)) }
+                    }.pickerStyle(.inline)
+                }.disabled(!store.settings.helper.talk).accessibilityIdentifier(id)
+            }
+        }
     }
 }
 

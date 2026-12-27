@@ -1980,7 +1980,7 @@ struct Behavior {
         defer { panel.orderOut(nil) }
 
         var settingsIds = Set<String>()
-        for tab in [SettingsTab.general, .privacy] {
+        for tab in [SettingsTab.general, .helper, .privacy] {
             store.tab = tab
             await Task.detached {
                 var windows: CFTypeRef?
@@ -2040,7 +2040,7 @@ struct Behavior {
         func scrollViews(_ view: NSView) -> [NSScrollView] {
             (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
         }
-        let pages = SectionName.allCases.map { ($0, SettingsTab.general) } + [(.settings, .privacy), (.settings, .about)]
+        let pages = SectionName.allCases.map { ($0, SettingsTab.general) } + [(.settings, .helper), (.settings, .privacy), (.settings, .about)]
         let controls: Set<String> = ["AXButton", "AXCheckBox", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXTextField", "AXSwitch"]
         var checked = 0
         for (section, tab) in pages {
@@ -2098,6 +2098,7 @@ struct Behavior {
             try await checkWaitingThreads()
             try await checkAgenda()
             try await checkAgendaSource()
+            try await checkTalk()
             try await checkLearned()
             return
         }
@@ -2138,6 +2139,7 @@ struct Behavior {
         try await checkWaitingThreads()
         try await checkAgenda()
         try await checkAgendaSource()
+        try await checkTalk()
         try await checkLearned()
         let pill = RecordingPill(engine: engine, chooseModel: {})
         let receive = engine.observer

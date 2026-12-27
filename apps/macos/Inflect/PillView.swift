@@ -72,14 +72,14 @@ final class PillView: NSView {
                 hover = previous?.hover
                 press = previous?.press
             }
-            if case .alert(let alert) = state, alert.canWait || alert.canStop || !alert.line.isEmpty {
+            if case .alert(let alert) = state, alert.canWait || alert.canStop || !alert.line.isEmpty || !alert.rows.isEmpty {
                 card = alert
                 (self.words, visibleLines, parts) = ("", [], [])
                 symbol = Self.symbol(alert)
                 width = min(limit, max(AlertLayout.width, notch.map(NotchLayout.width) ?? 0))
-                message = Self.lines(alert.line, room: width - 2 * NotchLayout.inset, font: Self.lineFont)
+                message = Self.lines(alert.line, most: alert.mark == .answer ? 4 : 2, room: width - 2 * NotchLayout.inset, font: Self.lineFont)
                 (leading, trailing) = (NotchLayout.inset, NotchLayout.inset)
-                height = AlertLayout.content(message.count) + AlertLayout.pad + (notch.map { $0.height + Space.unit } ?? AlertLayout.pad)
+                height = AlertLayout.content(message.count + alert.rows.count, buttons: !alert.button.isEmpty) + AlertLayout.pad + (notch.map { $0.height + Space.unit } ?? AlertLayout.pad)
                 return
             }
             let shown = Self.shown(state, room: limit - 2 * StripLayout.inset - StripLayout.symbol)
@@ -191,7 +191,8 @@ final class PillView: NSView {
 
         private static func recovers(_ state: PillState) -> Bool {
             switch state {
-            case .learned, .permission, .noModel, .error, .notPasted, .alert: true
+            case .learned, .permission, .noModel, .error, .notPasted: true
+            case .alert(let alert): !alert.button.isEmpty
             default: false
             }
         }
@@ -201,14 +202,17 @@ final class PillView: NSView {
             return shown.lazy.compactMap { if case .text(let words) = $0 { words } else { nil } }.first ?? ""
         }
 
-        /// `text` on two lines at most. The second ends in an ellipsis when it is drawn too long.
-        private static func lines(_ text: String, room: CGFloat, font: NSFont) -> [String] {
-            guard !text.isEmpty else { return [] }
-            guard measure(text, font) > room else { return [text] }
+        /// `text` on as many lines at most. The last ends in an ellipsis when it is drawn too long.
+        private static func lines(_ text: String, most: Int, room: CGFloat, font: NSFont) -> [String] {
             let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
             let whole = text as NSString
-            let first = CTTypesetterSuggestLineBreak(typesetter, 0, room)
-            return [whole.substring(to: first), whole.substring(from: first)].map { $0.trimmingCharacters(in: .whitespaces) }
+            var lines: [String] = [], start = 0
+            while start < whole.length {
+                let count = lines.count + 1 < most ? max(1, CTTypesetterSuggestLineBreak(typesetter, start, room)) : whole.length - start
+                lines.append(whole.substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespaces))
+                start += count
+            }
+            return lines
         }
 
         /// A message on one line or two, in the narrowest bar that has room for it.
@@ -320,13 +324,15 @@ final class PillView: NSView {
 
         private static func buttonWidth(_ state: PillState) -> CGFloat {
             let (name, action) = recovery(state)
+            guard !name.isEmpty else { return 0 }
             return action == .dismiss ? StripLayout.control : ceil(measure(name, buttonFont)) + 2 * StripLayout.gap
         }
 
         func controls(in rect: CGRect) -> [Control] {
             if let card {
+                guard !card.button.isEmpty else { return [] }
                 var x = rect.minX + NotchLayout.inset
-                let y = rect.maxY - top - AlertLayout.content(message.count)
+                let y = rect.maxY - top - AlertLayout.content(message.count + card.rows.count)
                 func button(_ name: String, _ action: Action) -> Control {
                     let width = ceil(measure(name, buttonFont)) + 2 * StripLayout.gap
                     defer { x += width + Space.small }
@@ -365,6 +371,7 @@ final class PillView: NSView {
                 let cancel = button("Cancel", .cancel, left: locked)
                 return locked ? [cancel, button("Stop", .stop)] : [cancel]
             case .learned, .permission, .noModel, .error, .notPasted, .alert:
+                guard Self.recovers(state) else { return [] }
                 let (name, action) = Self.recovery(state)
                 return [button(name, action, width: Self.buttonWidth(state))]
             default: return []
@@ -720,10 +727,17 @@ final class PillView: NSView {
             x += StripLayout.symbol + Space.small
         }
         label(Face.headline(card, room: end - x), x: x, width: end - x, middle: title)
+        let left = rect.minX + NotchLayout.inset
+        func middle(_ index: Int) -> CGFloat { title - AlertLayout.title / 2 - Space.optical - (CGFloat(index) + 0.5) * AlertLayout.row }
         for (index, line) in face.message.enumerated() {
-            let middle = title - AlertLayout.title / 2 - Space.optical - (CGFloat(index) + 0.5) * AlertLayout.row
-            label(line, x: rect.minX + NotchLayout.inset, width: rect.width - 2 * NotchLayout.inset, font: Face.lineFont,
-                  color: Ink.barMuted, middle: middle)
+            // An answer is what the card is for, and not only more about its title.
+            label(line, x: left, width: end - left, font: Face.lineFont, color: card.mark == .answer ? Ink.barText : Ink.barMuted, middle: middle(index))
+        }
+        let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
+        for (index, row) in card.rows.enumerated() {
+            let start = left + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
+            label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.barMuted, middle: middle)
+            label(row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
         }
         for control in face.controls(in: rect) {
             PillButton.paint(control, hovered: self.face.hover == control.action, pressed: self.face.press == control.action, context: context)
@@ -823,7 +837,7 @@ final class PillView: NSView {
 /// Symbols of the bar. The bar draws up to twenty times a second, so each is made once.
 private enum Glyphs {
     private static var made: [String: NSImage] = [:]
-    private static let calm = Set([HelperMark.event, .flight, .evening, .reminder, .off].map(\.symbol))
+    private static let calm = Set([HelperMark.event, .flight, .evening, .reminder, .off, .asking, .answer, .shot, .list, .hint].map(\.symbol))
 
     /// What is only coming up asks for no attention with a colour.
     static func ink(_ name: String) -> NSColor {

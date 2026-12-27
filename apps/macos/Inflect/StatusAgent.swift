@@ -20,7 +20,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var quitting = false
     private var failures: [Date] = []
     private lazy var pill = RecordingPill(engine: engine) { [weak self] in self?.show(.chooseModel) }
-    private lazy var helper = HelperAgent(engine: engine, pill: pill, agenda: agenda)
+    private lazy var helper = HelperAgent(engine: engine, pill: pill, agenda: agenda, shots: engine.isDemo ? ScreenshotSample() : SystemScreenshots())
     /// The demo, and a trial with `--made-up-agenda`, leave the calendars of this Mac alone.
     private var agenda: any AgendaSource {
         #if WALKTHROUGH
@@ -99,6 +99,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             send(.event(.helperChanged(state)))
         }
         helper.openMenu = { [weak self] in self?.menu() }
+        helper.openSettings = { [weak self] in self?.show(.helperSettings) }
         #if WALKTHROUGH
         if arguments.contains("--pretend-notch") { ScreenLayout.pretendNotch = CGSize(width: 185, height: 32) }
         if arguments.contains("--verify-live") && !(engine is LiveEngineClient) { exit(1) }
@@ -389,6 +390,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             default: progress[value.modelId] = value
             }
         case .partialText: return
+        case .talkStarted, .talk, .escape: return helper.receive(event)
         default: break
         }
         send(.event(event))

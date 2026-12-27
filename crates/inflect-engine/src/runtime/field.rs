@@ -395,7 +395,7 @@ impl EngineActor {
     /// Starts the look at release on its own thread. It reads the app too where that counts: the
     /// words go where the cursor is now.
     pub(super) fn look_at_field_on_release(&self, session: SessionId) {
-        if !self.words_go_into_the_field() {
+        if self.is_talk() || !self.words_go_into_the_field() {
             return;
         }
         let Some(field) = self.field_of(session) else {

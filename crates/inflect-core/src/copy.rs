@@ -176,6 +176,7 @@ pub const PAGE_VOCABULARY: &str = "Vocabulary";
 pub const PAGE_MODELS: &str = "Models";
 pub const PAGE_SETTINGS: &str = "Settings";
 pub const SETTINGS_GENERAL: &str = "General";
+pub const SETTINGS_HELPER: &str = "Helper";
 pub const SETTINGS_PRIVACY: &str = "Privacy";
 pub const SETTINGS_ABOUT: &str = "About";
 
@@ -623,7 +624,8 @@ pub fn language_model_needed(installed: LanguageModels) -> Option<&'static str> 
 pub fn service_used_for(name: &str) -> String {
     format!(
         "Onset sends text to {name} in the modes you choose. If you turn on Fix my slips, \
-         it also sends dictations that sound like corrections. Never audio or text from password fields."
+         it also sends dictations that sound like corrections. If it answers your questions, it \
+         gets those too. Never audio or text from password fields."
     )
 }
 
@@ -1019,7 +1021,8 @@ pub fn agenda_several(events: u64, reminders: u64) -> String {
 
 // The switches for both, in Settings.
 pub const AGENDA_ABOUT: &str = "Tells you at the right moment, beside the apps you use. Google \
-     calendars count too, once they are added to this Mac. Nothing leaves this Mac.";
+     calendars count too, once they are added to this Mac. Nothing leaves this Mac, unless you let \
+     a service answer your questions.";
 pub const AGENDA_ALLOW: &str = "Allow…";
 pub const AGENDA_SYSTEM_SETTINGS: &str = "System Settings…";
 pub const AGENDA_ASKING: &str = "macOS asks you now whether Onset may read it.";
@@ -1033,6 +1036,114 @@ pub const AGENDA_REMINDERS_REFUSED: &str = "macOS does not let Onset read your r
      it for Onset in System Settings.";
 pub const AGENDA_NOT_DONE: &str = "The reminder could not be marked as done. Open Reminders and \
      try there.";
+
+// Talking to Onset (docs/HELPER.md): its settings, and the cards that answer.
+pub const TALK_TO_ONSET: &str = "Talk to Onset";
+pub const TALK_ABOUT: &str = "Say “remind me at 5 to call the bank”, “what’s next” or “screenshot this window”. \
+     It is never typed and never kept.";
+pub const TALK_RECORD: &str = "Press the keys you want to hold while you talk to Onset.";
+pub const TALK_SAME_AS_HOLD: &str =
+    "Hold to talk and Talk to Onset would share keys. Choose other ones.";
+pub const TALK_SAME_AS_PASTE_LAST: &str =
+    "Paste last dictation and Talk to Onset would share keys. Choose other ones.";
+/// Under "Answer questions" while no service is chosen.
+pub const ANSWERS_ABOUT: &str = "A connected service answers what is not one of these. Without it, \
+     nothing you say to Onset leaves this Mac.";
+pub const ANSWERS_CONNECT: &str = "Connect a service…";
+
+pub fn answers_with(service: &str) -> String {
+    format!("Answer questions with {service}")
+}
+
+/// All that a question sends, before and after the switch is on.
+pub fn answers_consent(service: &str) -> String {
+    format!(
+        "{service} gets the words of your question and the time. Only when the question is about \
+         your day, it also gets the titles and times of today’s events, reminders and waiting threads."
+    )
+}
+
+pub const ASK_NOT_HEARD: &str = "Onset did not get that. Please say it again.";
+pub const ASK_NOTHING_WAITS: &str = "No thread waits for you";
+pub const ASK_NOTHING_NEXT: &str = "Nothing is coming up";
+pub const ASK_NOTHING_TODAY: &str = "Nothing more today";
+pub const ASK_NOTHING_TOMORROW: &str = "Nothing tomorrow";
+pub const ASK_NOTHING_OPEN: &str = "Nothing is open";
+pub const ASK_NOTHING_FORGOTTEN: &str = "Nothing that Onset knows of";
+pub const ASK_NEXT: &str = "Coming up";
+pub const ASK_TODAY: &str = "Today";
+pub const ASK_TOMORROW: &str = "Tomorrow";
+pub const ASK_OPEN: &str = "Still open";
+pub const ASK_FORGOTTEN: &str = "Don’t forget";
+/// In place of a time, before a thread and before a reminder of an earlier day.
+pub const ASK_WAITS: &str = "Waits";
+pub const ASK_YESTERDAY: &str = "Yesterday";
+/// Before anything can be listed.
+pub const ASK_NO_SOURCES: &str = "Onset does not know your day yet";
+pub const ASK_NO_SOURCES_ABOUT: &str =
+    "Turn on your calendar or reminders in Settings, under Helper.";
+pub const ASK_SETTINGS: &str = "Open Settings";
+
+pub const ASK_REMINDER_UNTITLED: &str = "Reminder";
+pub const ASK_REMINDER_ADDED: &str = "Added to Reminders.";
+pub const ASK_REMINDER_NO_TIME: &str =
+    "Added to Reminders without a time. Say “at 5” or “in 20 minutes” to get one.";
+pub const ASK_REMINDER_EMPTY: &str = "What should Onset remind you of?";
+pub const ASK_REMINDER_EMPTY_ABOUT: &str = "Say “remind me at 5 to call the bank”.";
+pub const ASK_REMINDER_REPEATS: &str = "Onset sets a reminder for one time only";
+pub const ASK_REMINDER_REPEATS_ABOUT: &str = "Add one that repeats in Reminders.";
+pub const ASK_REMINDER_REFUSED: &str = "macOS does not let Onset add reminders";
+pub const ASK_REMINDER_REFUSED_ABOUT: &str = "Allow it in System Settings, then say it again.";
+pub const ASK_REMINDER_FAILED: &str = "The reminder could not be added";
+pub const ASK_REMINDER_REMOVED: &str = "Reminder removed";
+pub const ASK_REMINDER_NOT_REMOVED: &str = "The reminder could not be removed";
+pub const ASK_NOTHING_TO_UNDO: &str = "Nothing to undo";
+
+pub const ASK_SHOT_SAVED: &str = "Screenshot saved";
+pub const ASK_SHOT_COPIED: &str = "Screenshot copied to clipboard";
+pub const ASK_SHOT_FAILED: &str = "The screenshot did not work";
+pub const ASK_SHOT_REFUSED: &str = "macOS does not let Onset take screenshots";
+pub const ASK_SHOT_REFUSED_ABOUT: &str =
+    "Allow Onset under Screen Recording in System Settings, then say it again.";
+
+/// A question without a service that may answer it.
+pub const ASK_NO_SERVICE: &str = "Onset cannot answer this yet";
+pub const ASK_NO_SERVICE_ABOUT: &str =
+    "Turn on “Answer questions” in Settings, under Helper. Your question was not sent.";
+pub fn ask_service(service: &str) -> String {
+    format!("Asking {service}…")
+}
+pub fn ask_too_slow(service: &str) -> String {
+    format!("{service} took too long")
+}
+pub fn ask_failed(service: &str) -> String {
+    format!("{service} could not answer")
+}
+pub const ASK_OFFLINE: &str = "No connection";
+pub fn ask_offline_about(service: &str) -> String {
+    format!("{service} could not be reached. Reminders, screenshots and lists work without it.")
+}
+pub const ASK_TRY_AGAIN: &str = "Try again in a moment.";
+
+/// What stands behind the title of a new reminder: "Call the bank at 17:00 tomorrow".
+pub fn ask_reminder_when(day: &AskDay, clock: Option<&str>) -> String {
+    match (day, clock) {
+        (AskDay::Today, Some(clock)) => agenda_at(clock, false),
+        (AskDay::Tomorrow, Some(clock)) => agenda_at(clock, true),
+        (AskDay::Other(day), Some(clock)) => format!("on {day} at {clock}"),
+        (AskDay::Today, None) => "for today".to_owned(),
+        (AskDay::Tomorrow, None) => "for tomorrow".to_owned(),
+        (AskDay::Other(day), None) => format!("for {day}"),
+    }
+}
+
+/// The day of a new reminder. `Other` is "Monday" or "January 5".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskDay {
+    Today,
+    Tomorrow,
+    Other(String),
+}
 
 #[cfg(test)]
 mod tests {

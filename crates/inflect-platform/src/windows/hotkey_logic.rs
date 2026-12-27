@@ -1966,16 +1966,17 @@ impl CallbackDeliveryGate {
     pub fn should_deliver(&self, kind: HotkeyEventKind, stopping: bool) -> bool {
         if stopping {
             match kind {
-                HotkeyEventKind::Down | HotkeyEventKind::DoubleTap | HotkeyEventKind::PasteLast => {
-                    false
-                }
+                HotkeyEventKind::Down
+                | HotkeyEventKind::DoubleTap
+                | HotkeyEventKind::TalkDown
+                | HotkeyEventKind::PasteLast => false,
                 HotkeyEventKind::Up | HotkeyEventKind::Cancel => {
                     self.hold_active.swap(false, Ordering::AcqRel)
                 }
             }
         } else {
             match kind {
-                HotkeyEventKind::Down | HotkeyEventKind::DoubleTap => {
+                HotkeyEventKind::Down | HotkeyEventKind::DoubleTap | HotkeyEventKind::TalkDown => {
                     self.hold_active.store(true, Ordering::Release);
                 }
                 HotkeyEventKind::Up | HotkeyEventKind::Cancel => {

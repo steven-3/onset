@@ -29,6 +29,9 @@ private nonisolated final class LiveObserver: FfiEngineObserver {
     func onDictationSaved(entry: FfiHistoryEntry) {
         DispatchQueue.main.async { [receive] in receive(.dictationSaved(HistoryEntry(entry))) }
     }
+    func onTalkStarted() { DispatchQueue.main.async { [receive] in receive(.talkStarted) } }
+    func onTalk(words: String) { DispatchQueue.main.async { [receive] in receive(.talk(words)) } }
+    func onEscape() { DispatchQueue.main.async { [receive] in receive(.escape) } }
     func onStyleChosen(choice: FfiStyleChoice) {
         DispatchQueue.main.async { [receive] in receive(.styleChosen(choice)) }
     }
@@ -233,6 +236,9 @@ final class LiveEngineClient: EngineClient {
         var record = handle.settings()
         edit(&record.helper)
         do { try handle.updateSettings(settings: record) } catch { observer?(.error(error.userMessage)) }
+    }
+    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone {
+        (try? await run { $0.answer(id: id, system: system, user: user) }) ?? .notAnswered(id: id, why: .failed)
     }
     func turn(_ setting: String, on: Bool) {
         do { try handle.setSetting(id: setting, value: .bool(value: on)) } catch { observer?(.error(error.userMessage)) }

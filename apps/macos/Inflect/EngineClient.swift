@@ -170,11 +170,16 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var reminders = false
     var due = true
     var today = true
+    var talk = false
+    var talkShortcut = HotkeyBinding(modifiers: [.rightCommand], key: nil)
+    /// The connected service that may answer questions.
+    var answers: ProviderId?
 
     var record: FfiHelperSettings {
         FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
                           calendar: calendar, events: events, flights: flights, evening: evening,
-                          reminders: reminders, due: due, today: today, told: [])
+                          reminders: reminders, due: due, today: today, told: [],
+                          talk: talk, talkShortcut: talkShortcut, answers: answers?.value)
     }
 }
 
@@ -305,6 +310,9 @@ nonisolated enum EngineEvent: Codable {
     case learnedWordUndone
     /// The style of the dictation under way, once the app it goes to is known.
     case styleChosen(StyleChoice)
+    /// The words under way are for Onset itself, the words once they are recognized, and Escape while
+    /// nothing is recorded. The resident process keeps all three to itself.
+    case talkStarted, talk(String), escape
     /// The answer to `refreshAccess`, by its number. In order with the status events around it.
     case accessRead(Int, Access)
     /// The app updater state changed in the owner process.
@@ -396,6 +404,8 @@ nonisolated enum EngineEvent: Codable {
     /// What was told from the calendar and the reminders, for the resident process.
     var helperTold: [HelperTold] { get }
     func saveHelperTold(_ told: [HelperTold])
+    /// Asks the service that may answer questions. `id` comes back with the answer.
+    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone
     /// Turns the setting with this id on or off.
     func turn(_ setting: String, on: Bool)
 }
@@ -428,5 +438,6 @@ extension EngineClient {
     func saveHelperServers(_ servers: [HelperServer]) {}
     var helperTold: [HelperTold] { [] }
     func saveHelperTold(_ told: [HelperTold]) {}
+    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone { .notAnswered(id: id, why: .off) }
     func turn(_ setting: String, on: Bool) {}
 }

@@ -87,6 +87,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let app = NSApp.delegate as? Application
                     app?.store.modelKind = .speech
                     app?.open(.models)
+                case .helperSettings:
+                    let app = NSApp.delegate as? Application
+                    app?.store.tab = .helper
+                    app?.open(.settings)
                 case .openWindow: (NSApp.delegate as? Application)?.reopen()
                 case .result, .failure: break
                 }

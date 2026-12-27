@@ -423,7 +423,7 @@ import ServiceManagement
             helper = next
             // A card can turn off its kind.
             if let choice = next.choice, choice != settings.helper { settings.helper = choice }
-        case .error, .styleChosen: break
+        case .error, .styleChosen, .talkStarted, .talk, .escape: break
         }
     }
 }

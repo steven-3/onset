@@ -3,8 +3,8 @@
 use crate::types::{FfiHelperServer, FfiHelperSettings, FfiHelperTold};
 use inflect_engine::{
     AgendaEvent, AgendaItem, AgendaLink, AgendaOffset, AgendaReminder, AgendaZone, HelperAlert,
-    HelperAttempt, HelperDesk, HelperItem, HelperLink, HelperMark, HelperScreen, HelperServerView,
-    HelperStanding, HelperStep,
+    HelperAttempt, HelperDesk, HelperItem, HelperLink, HelperMark, HelperRow, HelperScreen,
+    HelperServerView, HelperStanding, HelperStep, NoAnswer, ShotOf, TalkDone, TalkOrder,
 };
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,6 +19,11 @@ mirror! { sent HelperMark:
         Evening,
         Reminder,
         Off,
+        Asking,
+        Answer,
+        Shot,
+        List,
+        Hint,
     }
 }
 
@@ -32,6 +37,13 @@ mirror! { sent HelperStep:
         Event { id: String },
         Done { id: String },
         Undo,
+        Unmake { id: String },
+        Copy { text: String },
+        Reveal { path: String },
+        Settings,
+        AllowReminders,
+        AllowScreen,
+        Nothing,
     }
 }
 
@@ -40,6 +52,7 @@ mirror! { received HelperScreen:
     #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
     pub struct FfiHelperScreen {
         pub free: bool,
+        pub bar_free: bool,
         pub away: bool,
         pub menu_open: bool,
         pub idle_ms: u64,
@@ -170,18 +183,91 @@ pub enum FfiHelperAttempt {
     Done { name: String },
 }
 
-mirror! { sent HelperAlert:
-    /// See `HelperAlert`.
+mirror! { sent HelperRow:
     #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-    pub struct FfiHelperAlert {
-        pub mark: FfiHelperMark,
+    pub struct FfiHelperRow {
+        pub when: String,
         pub title: String,
-        pub what: String,
-        pub line: String,
-        pub button: String,
-        pub step: FfiHelperStep,
-        pub can_wait: bool,
-        pub can_stop: bool,
+    }
+}
+
+/// See `HelperAlert`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiHelperAlert {
+    pub mark: FfiHelperMark,
+    pub title: String,
+    pub what: String,
+    pub line: String,
+    pub rows: Vec<FfiHelperRow>,
+    pub button: String,
+    pub step: FfiHelperStep,
+    pub can_wait: bool,
+    pub can_stop: bool,
+}
+
+impl From<HelperAlert> for FfiHelperAlert {
+    fn from(value: HelperAlert) -> Self {
+        Self {
+            mark: value.mark.into(),
+            title: value.title,
+            what: value.what,
+            line: value.line,
+            rows: value.rows.into_iter().map(Into::into).collect(),
+            button: value.button,
+            step: value.step.into(),
+            can_wait: value.can_wait,
+            can_stop: value.can_stop,
+        }
+    }
+}
+
+mirror! { sent ShotOf:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiShotOf {
+        Window,
+        Part,
+        Screen,
+    }
+}
+
+mirror! { sent TalkOrder:
+    /// See `TalkOrder`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiTalkOrder {
+        Nothing,
+        Shot { of: FfiShotOf, copies: bool },
+        Remind { title: String, due: u64, whole_day: bool },
+        Unmake { id: String },
+        Open { id: String },
+        Ask { id: u64, system: String, user: String },
+    }
+}
+
+mirror! { both NoAnswer:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiNoAnswer {
+        Off,
+        TooSlow,
+        Offline,
+        Failed,
+    }
+}
+
+mirror! { both TalkDone:
+    /// See `TalkDone`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiTalkDone {
+        Reminded { id: String },
+        RemindersRefused,
+        ReminderFailed,
+        Unmade { removed: bool },
+        ShotSaved { path: String },
+        ShotCopied,
+        ShotCancelled,
+        ShotRefused,
+        ShotFailed,
+        Answered { id: u64, answer: String },
+        NotAnswered { id: u64, why: FfiNoAnswer },
     }
 }
 
@@ -286,6 +372,34 @@ impl FfiHelperDesk {
                 .told
                 .map(|told| told.into_iter().map(Into::into).collect()),
         }
+    }
+
+    /// See `HelperDesk::talked`. `zone` covers the next 400 days here.
+    pub fn talked(
+        &self,
+        words: String,
+        choice: FfiHelperSettings,
+        service: Option<String>,
+        zone: FfiAgendaZone,
+        now: u64,
+    ) -> FfiTalkOrder {
+        self.desk()
+            .talked(
+                &words,
+                &choice.into(),
+                service.as_deref(),
+                &zone.into(),
+                now,
+            )
+            .into()
+    }
+
+    pub fn talk_done(&self, done: FfiTalkDone, now: u64) {
+        self.desk().talk_done(done.into(), now);
+    }
+
+    pub fn escape(&self) -> bool {
+        self.desk().escape()
     }
 
     pub fn pointed(&self, over: bool, now: u64) {

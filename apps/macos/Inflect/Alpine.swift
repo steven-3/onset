@@ -312,9 +312,12 @@ enum AlertLayout {
     static let title: CGFloat = DesignTokens.TypeSize.lineLabel
     static let gap: CGFloat = Space.gap
 
-    /// From the top of the title to the end of the buttons.
-    static func content(_ lines: Int) -> CGFloat {
-        title + (lines == 0 ? 0 : Space.optical + CGFloat(lines) * row) + gap + button
+    /// Between the times of a list and its titles.
+    static let whenGap: CGFloat = DesignTokens.Bar.alertWhenGap
+
+    /// From the top of the title to the end of the buttons, where it has any.
+    static func content(_ lines: Int, buttons: Bool = true) -> CGFloat {
+        title + (lines == 0 ? 0 : Space.optical + CGFloat(lines) * row) + (buttons ? gap + button : 0)
     }
 }
 

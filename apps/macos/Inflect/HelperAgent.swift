@@ -32,6 +32,9 @@ final class HelperAgent {
     private let pill: RecordingPill
     private let desk: FfiHelperDesk
     private let agenda: any AgendaSource
+    private let shots: any ScreenshotTaker
+    /// Nothing of Onset may be in the picture.
+    private var shooting = false
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -43,6 +46,7 @@ final class HelperAgent {
     private(set) var state = HelperState()
     var onChange: ((HelperState) -> Void)?
     var openMenu: (() -> Void)?
+    var openSettings: (() -> Void)?
     var menuOpen = false { didSet { if menuOpen != oldValue { refresh() } } }
 
     private var process: Process?
@@ -56,10 +60,11 @@ final class HelperAgent {
     /// Nobody says when a recording of the screen ends, so this asks, only while something is held back.
     private static let watchedAgain: UInt64 = 10_000
 
-    init(engine: any EngineClient, pill: RecordingPill, agenda: any AgendaSource) {
+    init(engine: any EngineClient, pill: RecordingPill, agenda: any AgendaSource, shots: any ScreenshotTaker) {
         self.engine = engine
         self.pill = pill
         self.agenda = agenda
+        self.shots = shots
         desk = FfiHelperDesk(servers: engine.helperServers, told: engine.helperTold)
         state.support = if !ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 14, minorVersion: 4, patchVersion: 0)) {
             .oldSystem
@@ -127,6 +132,7 @@ final class HelperAgent {
 
     func settingsChanged() {
         let choice = engine.settings.helper
+        if !choice.talk { _ = desk.escape() }
         if (choice.calendar, choice.reminders) != (state.calendar != nil, state.reminders != nil) { look() }
         refresh()
     }
@@ -334,8 +340,8 @@ final class HelperAgent {
         let now = Self.now
         let away = Self.isAway
         let watched = !away && Self.isWatched
-        let choice = engine.settings.helper
-        let screen = FfiHelperScreen(free: !pill.busy && !away && !watched, away: away, menuOpen: menuOpen, idleMs: Self.idle)
+        let choice = engine.settings.helper, barFree = !pill.busy && !shooting
+        let screen = FfiHelperScreen(free: barFree && !away && !watched, barFree: barFree, away: away, menuOpen: menuOpen, idleMs: Self.idle)
         var view = desk.view(choice: choice.record, screen: screen, now: now)
         if let told = view.told { engine.saveHelperTold(told) }
         listenForSomebody(view.wantsSomebody)
@@ -388,6 +394,83 @@ final class HelperAgent {
     }()
     private static var isWatched: Bool { isWatchedNow?() ?? false }
 
+    // MARK: What the user says
+
+    /// What the resident process hears of the talk shortcut.
+    func receive(_ event: EngineEvent) {
+        switch event {
+        case .talk(let words): talked(words)
+        case .escape: if desk.escape() { refresh() }
+        default: break
+        }
+    }
+
+    private func talked(_ words: String) {
+        let settings = engine.settings
+        guard settings.helper.talk else { return }
+        let service = settings.providers.first { $0.id == settings.helper.answers && $0.isAService }?.name
+        // A reminder can be for a day of next year.
+        let order = desk.talked(words: words, choice: settings.helper.record, service: service, zone: FfiAgendaZone(days: 400), now: Self.now)
+        switch order {
+        case .nothing: break
+        case .open(let id): open(id)
+        case .unmake(let id): unmake(id)
+        case .shot(let of, let copies): shoot(of, copies: copies)
+        case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
+        case .ask(let id, let system, let user):
+            Task { [weak self, engine] in self?.did(await engine.answer(id, system: system, user: user)) }
+        }
+        refresh()
+    }
+
+    private func did(_ done: FfiTalkDone) {
+        desk.talkDone(done: done, now: Self.now)
+        refresh()
+    }
+
+    private func shoot(_ of: FfiShotOf, copies: Bool) {
+        guard !shooting else { return }
+        shooting = true
+        Task { [weak self, pill, shots] in
+            // The bar is on its way out, and the window server has to have drawn the screen without it.
+            for _ in 0..<100 where !pill.isGone { try? await Task.sleep(for: .milliseconds(20)) }
+            try? await Task.sleep(for: .milliseconds(50))
+            let done = await shots.take(of, copies: copies)
+            self?.shooting = false
+            self?.did(done)
+        }
+    }
+
+    /// macOS asks at the first reminder, and not before.
+    private func remind(_ title: String, due: UInt64, wholeDay: Bool) {
+        Task { [weak self, agenda] in
+            if agenda.access(.reminders) == .unasked {
+                self?.asking.insert(.reminders)
+                await agenda.ask(.reminders)
+                self?.asking.remove(.reminders)
+            }
+            guard agenda.access(.reminders) == .granted else {
+                self?.did(.remindersRefused)
+                return
+            }
+            let id = await agenda.add(title, due: due, wholeDay: wholeDay)
+            self?.did(id.map { .reminded(id: $0) } ?? .reminderFailed)
+            self?.look()
+        }
+    }
+
+    private func unmake(_ id: String) {
+        Task { [weak self, agenda] in
+            self?.did(.unmade(removed: await agenda.remove(id)))
+            self?.look()
+        }
+    }
+
+    private func allow(in pane: String) {
+        desk.opened()
+        if let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane) { Self.go(to: page) }
+    }
+
     // MARK: What the user does
 
     private func perform(_ action: PillView.Action) {
@@ -402,6 +485,19 @@ final class HelperAgent {
             case .show:
                 desk.opened()
                 openMenu?()
+            case .unmake(let id): return unmake(id)
+            case .copy(let text):
+                desk.opened()
+                if copyText(text) { return pill.copied() }
+            case .reveal(let path):
+                desk.opened()
+                NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+            case .settings:
+                desk.opened()
+                openSettings?()
+            case .allowReminders: allow(in: "Reminders")
+            case .allowScreen: allow(in: "ScreenCapture")
+            case .nothing: break
             }
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }

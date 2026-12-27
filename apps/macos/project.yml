@@ -48,6 +48,7 @@ targets:
       - Checks/Walkthrough.swift
       - Checks/Behavior.swift
       - Checks/AgendaCheck.swift
+      - Checks/TalkCheck.swift
       - Checks/Permissions.swift
       - Checks/Live.swift
       - Checks/HelperTrial.swift

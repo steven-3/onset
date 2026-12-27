@@ -1,4 +1,4 @@
-use HotkeyEventKind::{Cancel, DoubleTap, Down, PasteLast, Up};
+use HotkeyEventKind::{Cancel, DoubleTap, Down, PasteLast, TalkDown, Up};
 use PhysicalKey::{
     Escape, Fn, Function, LeftControl, LeftOption, LeftShift, Letter, RightOption, Space,
 };
@@ -542,6 +542,7 @@ fn with_paste_last(hold: &str, paste: &str) -> HotkeyStateMachine {
     let shortcuts = CompiledShortcuts {
         hold: compile(hold).unwrap(),
         paste_last: Some(compile(paste).unwrap()),
+        talk: None,
     };
     assert!(shortcuts.may_swallow());
     HotkeyStateMachine::from_compiled(shortcuts, HotkeyConfig::default())
@@ -599,4 +600,85 @@ fn the_paste_shortcut_and_hold_to_talk_stay_out_of_each_others_way() {
     // The key of the paste does not count as held, so the next dictation starts.
     let next = sm.handle(press(RightOption, RIGHT_OPTION, 1_300));
     assert_eq!(next.event, Some(event(Down, 1_300)));
+}
+
+fn with_talk(hold: &str, talk: &str) -> HotkeyStateMachine {
+    let compile = |keys: &str| CompiledBinding::compile(&HotkeyBinding::parse(keys).unwrap());
+    let shortcuts = CompiledShortcuts {
+        talk: Some(compile(talk).unwrap()),
+        ..compile(hold).unwrap().into()
+    };
+    assert_eq!(shortcuts.may_swallow(), talk.contains('+'));
+    HotkeyStateMachine::from_compiled(shortcuts, HotkeyConfig::default())
+}
+
+#[test]
+fn the_talk_shortcut_is_held_like_hold_to_talk_and_beside_it() {
+    const RIGHT_COMMAND: ModifierState = ModifierState::RIGHT_COMMAND;
+    let command = PhysicalKey::RightCommand;
+    let mut sm = with_talk("Right Option", "Right Command");
+    // Twice in a row it is no double tap: it has no hands-free mode.
+    for at in [0, 100] {
+        let down = sm.handle(press(command, RIGHT_COMMAND, at));
+        assert_eq!(down, passed_on(Some(event(TalkDown, at))));
+        assert!(sm.is_active());
+        let up = sm.handle(lift(command, NONE, at + 50));
+        assert_eq!(up, passed_on(Some(event(Up, at + 50))));
+        assert!(!sm.is_active());
+    }
+    // Right Command and C is a copy.
+    sm.handle(press(command, RIGHT_COMMAND, 1_000));
+    let copy = sm.handle(key_down(Letter('C'), RIGHT_COMMAND, 1_050));
+    assert_eq!(copy, passed_on(Some(event(Cancel, 1_050))));
+    sm.handle(key_up(Letter('C'), RIGHT_COMMAND, 1_100));
+    let let_go = sm.handle(lift(command, NONE, 1_150));
+    assert_eq!(let_go, passed_on(None));
+
+    // Hold to talk works as ever, and the other key ends it without starting anything.
+    let down = sm.handle(press(RightOption, RIGHT_OPTION, 2_000));
+    assert_eq!(down.event, Some(event(Down, 2_000)));
+    let both = RIGHT_OPTION.union(RIGHT_COMMAND);
+    let other = sm.handle(press(command, both, 2_100));
+    assert_eq!(other.event, Some(event(Cancel, 2_100)));
+    assert_eq!(sm.handle(lift(command, RIGHT_OPTION, 2_200)).event, None);
+    assert_eq!(sm.handle(lift(RightOption, NONE, 2_300)).event, None);
+    // And the other way round.
+    sm.handle(press(command, RIGHT_COMMAND, 3_000));
+    let other = sm.handle(press(RightOption, both, 3_100));
+    assert_eq!(other.event, Some(event(Cancel, 3_100)));
+    sm.handle(lift(RightOption, RIGHT_COMMAND, 3_200));
+    sm.handle(lift(command, NONE, 3_300));
+
+    // The release was missed while the listener was off.
+    sm.handle(press(command, RIGHT_COMMAND, 4_000));
+    let missed = sm.reconcile_keyboard_state(4_500, |_| false);
+    assert_eq!(missed, Some(event(Up, 4_500)));
+    assert!(!sm.is_active());
+}
+
+#[test]
+fn of_two_shortcuts_with_a_key_only_the_first_is_held() {
+    let mut sm = with_talk("F9", "Control+Space");
+    let (f9, space) = (Function(9), Space);
+    let talk = sm.handle(key_down(space, LEFT_CONTROL, 0));
+    assert_eq!(talk, swallowed(Some(event(TalkDown, 0))));
+    assert_eq!(sm.handle(key_down(f9, NONE, 100)), swallowed(None));
+    assert_eq!(sm.handle(key_up(f9, NONE, 200)), swallowed(None));
+    let up = sm.handle(key_up(space, LEFT_CONTROL, 300));
+    assert_eq!(up, swallowed(Some(event(Up, 300))));
+
+    let down = sm.handle(key_down(f9, NONE, 1_000));
+    assert_eq!(down.event, Some(event(Down, 1_000)));
+    let talk = sm.handle(key_down(space, LEFT_CONTROL, 1_100));
+    assert_eq!(talk, swallowed(None));
+    assert_eq!(
+        sm.handle(key_up(space, LEFT_CONTROL, 1_200)),
+        swallowed(None)
+    );
+    assert_eq!(
+        sm.handle(key_up(f9, NONE, 1_300)).event,
+        Some(event(Up, 1_300))
+    );
+    let again = sm.handle(key_down(space, LEFT_CONTROL, 2_000));
+    assert_eq!(again.event, Some(event(TalkDown, 2_000)));
 }

@@ -96,6 +96,12 @@ impl EngineActor {
     pub(super) fn apply_settings(&mut self, settings: Settings, save: bool) -> Result<()> {
         let hotkey_changed = settings.hotkey != self.settings.hotkey;
         let paste_last_changed = hotkey_changed || settings.paste_last != self.settings.paste_last;
+        let shortcuts_changed = paste_last_changed
+            || (settings.helper.talk, &settings.helper.talk_shortcut)
+                != (
+                    self.settings.helper.talk,
+                    &self.settings.helper.talk_shortcut,
+                );
         let model_changed = settings.speech_model != self.settings.speech_model;
         let history_policy_changed = settings.history != self.settings.history;
         let warm_changed = settings.warm != self.settings.warm;
@@ -107,10 +113,17 @@ impl EngineActor {
             || settings.mode != self.settings.mode
             || settings.app_styles != self.settings.app_styles;
 
-        if paste_last_changed {
+        if shortcuts_changed {
             settings
-                .check_paste_last()
+                .check_shortcuts()
                 .map_err(|why| InflectError::Deliver(why.to_owned()))?;
+            // Off, it may be keys that this system does not take, as Right Command on Windows.
+            if settings.helper.talk {
+                self.hotkey
+                    .validate_binding(&settings.helper.talk_shortcut)?;
+            }
+        }
+        if paste_last_changed {
             self.hotkey
                 .validate_binding(&settings.paste_last.shortcut)?;
         }
@@ -130,6 +143,9 @@ impl EngineActor {
         if paste_last_changed
             && let Err(err) = self.hotkey.set_paste_last(settings.paste_last_shortcut())
         {
+            self.log_observer_error(&err);
+        }
+        if shortcuts_changed && let Err(err) = self.hotkey.set_talk(settings.talk_shortcut()) {
             self.log_observer_error(&err);
         }
         if hotkey_changed && self.hotkey_started {
@@ -840,6 +856,7 @@ impl EngineActor {
             self.secrets.delete(key)?;
         }
         next.fix_slips.take_if(|service| service == id);
+        next.helper.answers.take_if(|service| service == id);
         for mode in &mut next.modes {
             if matches!(&mode.polish, PolishBackend::Llm(pid) if pid == id) {
                 mode.polish = PolishBackend::Rules;
