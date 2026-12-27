@@ -141,6 +141,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/smart/spelling`, and `spelled_words` of `smart` | 185,000, no difference | 15 % slower and 15 % faster: 0.4 µs and 1 µs for a dictation |
 | `text/smart/counts`, `text/smart/numbers` | 1.1 million, no difference | twice as fast, and 5 to 50 % faster |
 | `text/smart/runs` | 152,000, no difference | 15 % faster |
+| `text/smart/halves` | 182,000, no difference | 40 % faster |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 
