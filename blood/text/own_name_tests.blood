@@ -1,0 +1,68 @@
+namespace onset.text.own_name
+
+priv fn right(account: str, heard: str, to_mail: bool) -> str {
+    let .Some(name) = OwnName.from_account(account) else { return heard.clone() }
+    name.put_right(heard, to_mail) ?? "$heard"
+}
+
+test "a name is spelled as the account spells it where its owner gives it" {
+    for case in [
+        ["Sofia Marsh", "It is done. Best, Sophia.", "It is done. Best, Sofia."]
+        ["Sofia Marsh", "It is done. Best, uh, Sophia", "It is done. Best, uh, Sofia"]
+        ["Sophia Marsh", "It is done. Best, Sofia.", "It is done. Best, Sophia."]
+        ["Robin Hale", "Thanks, Robyn Hail.", "Thanks, Robin Hale."]
+        ["Catherine Moss", "Hi, my name is Katherine and I bake.", "Hi, my name is Catherine and I bake."]
+        ["Kathryn Moss", "Hi, I'm Catherine.", "Hi, I'm Kathryn."]
+        ["Sean Duffy", "Hi Bea, this is Shawn from Duffy Roofing.", "Hi Bea, this is Sean from Duffy Roofing."]
+        ["Jon A. Reid", "This is John Reed.", "This is Jon Reid."]
+        ["Sara Holm", "Kind regards, Sarah", "Kind regards, Sara"]
+        ["Sofia Marsh", "It is done. See you on Monday. Sophia.", "It is done. See you on Monday. Sofia."]
+        ["Tomas Lindqvist", "See you there. Cheers, Thomas", "See you there. Cheers, Tomas"]
+    ] { std.test.assert_eq(case[1], right(case[0], case[1], false), case[2]) }
+}
+
+test "a mail is signed with thanks too" {
+    for case in [
+        ["It is done. Thanks, Sophia.", "It is done. Thanks, Sofia."]
+        ["Hi Bea, it is done. Thanks for all your help, Sophia.", "Hi Bea, it is done. Thanks for all your help, Sofia."]
+        ["That works for me, Sophia.", "That works for me, Sophia."]
+    ] { std.test.assert_eq(case[0], right("Sofia Hale", case[0], true), case[1]) }
+}
+
+test "nobody else gets the name" {
+    for case in [
+        ["Sofia Marsh", "Hi Sophia, that works. Thanks, Sophia."]
+        ["Sofia Marsh", "Hi Sophia, thanks for the file. Best, Dana."]
+        ["Sofia Marsh", "Ask Sophia about the van."]
+        ["Sofia Marsh", "This is Sophia King's best book."]
+        ["Sofia Marsh", "This is Sophia, she runs the shop."]
+        ["Sofia Marsh", "This is Sophia Boyd."]
+        ["Dana Hale", "It is done. Best, Donna."]
+        ["Dana Hale", "It is done. Best, Dan."]
+        ["Joan Hale", "It is done. Best, John."]
+        ["Will Shore", "I'm sure we will."]
+        ["Robert Hale", "It is done. Best, Rob."]
+        ["admin", "It is done. Best, Adam."]
+        ["Mark Hale", "This is Mark's desk."]
+        ["Sofia Hale", "That works for me, Sophia."]
+        ["Sofia Hale", "Can you send me the file, Sophia?"]
+        ["Sofia Hale", "It is done. sophia"]
+        ["Sofia Hale", "That works. Thanks, Sophia."]
+        ["Bill Hale", "You still have to pay the gas, bill."]
+        ["Sofia Marsh", "This is March."]
+        ["Dana Reid", "This is Read only."]
+        ["June Hale", "I'm Hail."]
+    ] { std.test.assert_eq(case[0], right(case[0], case[1], false), case[1]) }
+}
+
+test "an account that names nobody gives no name" {
+    for account in ["", "admin", "Administrator", "front-desk 2", "J"] { assert OwnName.from_account(account).is_none() }
+}
+
+test "a name is the owner's only when it is theirs" {
+    for case in [
+        ["Дмитрий Волков", "It is done. Best, Анна.", "It is done. Best, Анна."]
+        ["Dana Reed", "Read.", "Read."]
+        ["Dana Reed", "It is done. Best, Read.", "It is done. Best, Reed."]
+    ] { std.test.assert_eq(case[1], right(case[0], case[1], false), case[2]) }
+}

@@ -1,0 +1,26 @@
+namespace onset.text.said_words
+
+test "words for someone to say get quotation marks" {
+    for case in [
+        ["Just say, Hey, the gate is stuck. Can you open it from inside? They know me.", "Just say, \"Hey, the gate is stuck. Can you open it from inside?\" They know me."]
+        ["Just say, hey, we are closed.", "Just say, \"Hey, we are closed.\""]
+        ["He said, Please wait outside.", "He said, \"Please wait outside.\""]
+        ["Tell them, We are closed on Monday.", "Tell them, \"We are closed on Monday.\""]
+        ["Reply and say, Please ship now, or say, Please wait.", "Reply and say, \"Please ship now,\" or say, \"Please wait.\""]
+    ] { std.test.assert_eq(case[0], quote_said_words(case[0]) ?? "as it was", case[1]) }
+}
+
+test "a capital that is a name or an aside opens no quotation" {
+    for said in [
+        "She said, I can come at ten."
+        "I must say, The garden looks good."
+        "They say Friday works."
+        "He said, Marcus is late."
+        "He told me the van is full. Can you help?"
+        "As I said, the van is full."
+        "He said, \"Please wait.\""
+        "Tell her Hanna called."
+        "Say hello, say hello to Rosa."
+        "Say hi, and then sit down with us."
+    ] { std.test.assert_eq(said, quote_said_words(said) ?? "as it was", "as it was") }
+}

@@ -1,0 +1,188 @@
+namespace onset.text.meant.cues
+
+// The words with which a speaker tells the dictation that something was wrong. The rules have their own list for
+// cutting by themselves. Here a model has already understood the text, and an announcement only says how much of it
+// the model may have taken out. The port of `crates/inflect-text/src/meant/cues.rs`.
+
+@derive(Copy, Eq)
+pub enum Force {
+    /// "Sorry", "no", "actually": mostly said about something else.
+    Bare
+    /// "I messed that up", "I meant".
+    Slip
+    /// "Change Friday to Monday in what I just said": tells what to do, wherever it was.
+    Addressed
+    /// "Scratch that".
+    Erases
+    /// "Let me start over".
+    StartsOver
+}
+
+/// The higher, the stronger.
+pub fn Force.rank(force: Force) -> u8 {
+    match force {
+        .Bare => 0
+        .Slip => 1
+        .Addressed => 2
+        .Erases => 3
+        .StartsOver => 4
+    }
+}
+
+/// How many words before the announcement it can be about.
+pub fn Force.reach(force: Force) -> u64 {
+    match force {
+        .Bare => 12
+        .Slip => 20
+        .Erases => 60
+        .Addressed | .StartsOver => std.u64.MAX
+    }
+}
+
+/// How many words that say something may go for it.
+pub fn Force.most_lost(force: Force) -> u64 {
+    match force {
+        .Bare => 6
+        .Slip => 12
+        .Addressed => 10
+        .Erases => 60
+        .StartsOver => std.u64.MAX
+    }
+}
+
+/// How many words after the announcement may still belong to it.
+pub fn Force.explains(force: Force) -> u64 { if force is .Addressed { 12 } else { 0 } }
+
+/// An announcement: the words from `start` to `end`.
+@derive(Copy)
+pub struct Cue {
+    pub start: u64
+    pub end: u64
+    pub force: Force
+    /// The letters of a word, one by one.
+    pub is_spelled: bool
+}
+
+pub fn Cue.contains(cue: Cue, at: u64) -> bool { at >= cue.start && at < cue.end }
+
+/// Announce a slip however they are said.
+const SLIPS: [str; 37] = [
+    "i meant", "i mean", "i fucked", "i messed", "i screwed", "i botched", "i misspoke", "fucked that up"
+    "messed that up", "screwed that up", "fucked it up", "messed it up", "screwed it up", "no wait", "wait no"
+    "no no", "no sorry", "sorry no", "oh no", "or rather", "make that", "my bad", "my mistake", "hold on"
+    "hang on", "i said that wrong", "said that wrong", "that's wrong", "that is wrong", "that was wrong"
+    "that's not right", "not what i meant", "i should have said", "i should say", "take that back"
+    "correct that", "fix that"
+]
+
+/// Announce one only when the speaker stopped before or after them.
+const BARE: [str; 16] = [
+    "no", "nope", "wait", "sorry", "actually", "rather", "oops", "whoops", "correction", "wrong", "instead"
+    "shit", "fuck", "damn", "crap", "excuse me"
+]
+
+const ERASERS: [str; 29] = [
+    "scratch that", "scratch the", "scrap that", "scrap the", "strike that", "strike the", "forget it"
+    "forget that", "forget what i", "fuck that", "screw that", "ignore that", "ignore what i", "disregard that"
+    "delete that", "delete the", "remove that", "remove the", "drop that", "undo that", "skip that"
+    "cross that out", "take that out", "leave that out", "never mind", "nevermind", "do not say that"
+    "do not write that", "do not type that"
+]
+
+const STARTS_OVER: [str; 15] = [
+    "start over", "start again", "start that over", "start that again", "begin again", "try again"
+    "try that again", "do that again", "say that again", "say it again", "redo that", "rephrase", "rephrase that"
+    "reword that", "restart"
+]
+
+/// Say that the dictation is meant.
+const ADDRESSED: [str; 13] = [
+    "what i just said", "what i said", "i just said", "in the last sentence", "in that sentence"
+    "in the first sentence", "in the previous sentence", "is spelled", "it's spelled", "that's spelled"
+    "is spelt", "it's spelt", "spelled with"
+]
+
+/// Words about the slip itself, which go with the announcement.
+pub fn is_a_remark(word: str) -> bool {
+    match word {
+        "that" | "this" | "it" | "up" | "the" | "last" | "whole" | "previous" | "sentence" | "part" | "bit" | "line"
+            | "thing" | "one" | "word" | "name" | "number" | "day" | "wrong" | "again" | "all" | "of" | "out" | "just"
+            | "said" | "i" | "me" | "let" | "about" | "everything" | "fix" | "sorry" | "my" | "mistake" | "bad" | "oh"
+            | "so" | "and" | "no" | "wait" | "fuck" | "fucking" | "shit" | "damn" | "god" | "actually" | "please" | "is"
+            | "was" | "it's" | "that's" => true
+        _ => false
+    }
+}
+
+/// After "scratch that" without a pause a new sentence opens, and no thing to scratch.
+priv fn opens(word: str) -> bool {
+    match word {
+        "just" | "i" | "we" | "it" | "he" | "she" | "they" | "you" | "let's" | "make" | "please" | "can" | "could"
+            | "instead" | "actually" | "so" => true
+        _ => false
+    }
+}
+
+/// How many words the longest of `phrases` that stands at `at` has, or 0.
+priv fn longest(said: [onset.text.meant.Word], at: u64, phrases: [str]) -> u64 {
+    let most: u64 = 0
+    for phrase in phrases {
+        // Few phrases start with the same letter, and most words start none.
+        if said[at].text.len() == 0 || said[at].text.byte(0) != phrase.byte(0) { continue }
+        most = std.num.max(most, onset.core.strings.phrase_len(phrase, { n, word => at + n < said.len() && said[at + n].text == word }))
+    }
+    most
+}
+
+priv fn paused(said: [onset.text.meant.Word], at: u64) -> bool { at == 0 || said[at - 1].stops }
+
+/// Somebody says that they start over, and tells nobody to: "let me", "I'll".
+priv fn asks_before(said: [onset.text.meant.Word], at: u64) -> bool {
+    said[at.saturating_sub(2)..at].any { word => word.text is "let" | "me" | "i'll" | "let's" | "gonna" }
+}
+
+/// The announcements in `said`, in order. Nothing stands before the first word that could be wrong.
+pub fn cues(said: [onset.text.meant.Word]) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    for at in 1..said.len() {
+        let erases = longest(said, at, ERASERS)
+        if erases > 0 && names_the_dictation(said, at + erases) { add(said, at, erases, .Erases, mut out) }
+        let starts_over = longest(said, at, STARTS_OVER)
+        if starts_over > 0 && (asks_before(said, at) || (paused(said, at) && said[at + starts_over - 1].stops)) { add(said, at, starts_over, .StartsOver, mut out) }
+        let addressed = longest(said, at, ADDRESSED)
+        if addressed > 0 { add(said, at, addressed, .Addressed, mut out) }
+        if said[at].text == "dictation" && (said[at].stops || paused(said, at)) { add(said, at, 1, .Addressed, mut out) }
+        // "Sara without an h".
+        let one_letter = said[at].text is "with" | "without" && at + 2 < said.len() && said[at + 1].text is "a" | "an" && is_a_letter(said[at + 2])
+        if one_letter { add(said, at, 3, .Addressed, mut out) }
+        if is_a_letter(said[at]) && (paused(said, at) || !is_a_letter(said[at - 1])) {
+            let end = at
+            while end < said.len() && is_a_letter(said[end]) {
+                end += 1
+                if said[end - 1].stops { break }
+            }
+            if end - at > 1 { add(said, at, end - at, .Addressed, mut out) }
+        }
+        let slip = longest(said, at, SLIPS)
+        if slip > 0 { add(said, at, slip, .Slip, mut out) }
+        let bare = longest(said, at, BARE)
+        if bare > 0 && (paused(said, at) || said[at + bare - 1].stops) { add(said, at, bare, .Bare, mut out) }
+    }
+    out
+}
+
+priv fn add(said: [onset.text.meant.Word], start: u64, len: u64, force: Force, mut out: Vec<Cue>) {
+    out.push(Cue { start, end: start + len, force, is_spelled: len > 1 && said[start..start + len].all({ word => is_a_letter(word) }) })
+}
+
+priv fn is_a_letter(word: onset.text.meant.Word) -> bool { word.text.len() == 1 && std.text.is_ascii_alpha(word.text.byte(0)) }
+
+/// "Delete that last sentence" and "scratch that, make it", but not "delete that last function".
+priv fn names_the_dictation(said: [onset.text.meant.Word], after: u64) -> bool {
+    let at = after
+    while at < said.len() && !said[at - 1].stops {
+        if !is_a_remark(said[at].text) { return at == after && opens(said[at].text) }
+        at += 1
+    }
+    true
+}

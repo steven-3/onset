@@ -126,7 +126,24 @@ Who waits for whom:
 - D waits for A with `learn/said_again`, which reads `spelled_words`.
 - Join often: a part that is green goes to the shared branch when others wait for it, not at the end.
 
-After them comes one agent with what stands on all four, 3,700 lines: `letter`, `own_name`, `run_ons`, `said_words`, `prompts`, `pieces`, `meant`, `pipeline`. Then `blood/text/not_ported.blood` goes.
+After them came what stands on all four, 3,700 lines: `letter`, `own_name`, `run_ons`, `said_words`, `prompts`, `pieces`, `meant`, `pipeline`. With that, step 2 is done: `blood/text` has everything that `crates/inflect-text` gives to others, and nothing in it is a placeholder. Only the list of false starts (`detect_false_start_candidates`) stays private, because nobody outside asks for it.
+
+### A whole dictation
+
+By the rules, on 10,807 texts from the tests and fixtures in each mode, without words of the user. The last two rows are made-up dictations.
+
+| | Rust | Blood |
+|---|---|---|
+| Clean | 29.2 µs | 22.6 µs |
+| Professional | 32.2 µs | 24.4 µs |
+| Casual | 28.0 µs | 21.9 µs |
+| Prompt | 83.8 µs | 32.4 µs |
+| A mode of the user's | 25.0 µs | 18.5 µs |
+| Raw | 0.10 µs | 0.07 µs |
+| Any mode, with words of the user and of the window | 263 µs | 205 µs |
+| The whole way through the engine: window, own name, letter, a model's answers | 435 µs | 237 µs |
+
+A single module that is slower than the Rust does not make a dictation slower, so none was worked on. One slow spot was in both languages: `accept/cuts` looked for a start of any length that the speaker dropped, so 2,720 words that a service left out took 9 s. A start is now at most 30 words long.
 
 ## Ported
 
@@ -159,7 +176,10 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/smart`, all its rules together | 456,000, no difference, `repair` also with words of the user | 10 to 30 % faster: `repair` 4.6 µs, `respell` 1.3, `shape` 1.4 |
 | `text/vocab`, `text/vocab_support` | 255,000, no difference, with `known_names` beside words of the user and of a window | Finding words 10 % faster to 20 % slower. A text with 1,000 terms takes 0.46 ms, 10 % more, nearly all of it in `sounds.apart`. Building 1,000 terms takes 1.35 ms, a third more, and they hold 0.50 MB instead of 0.60 |
 | `text`: nearby, nearby/pick, nearby/place, nearby/sound, nearby/go_on | 0.36 million, no difference | A window read and a dictation put right 15 to 50 % faster: 60 µs and 27 µs. How a word sounds 5 times faster. `go_on` 30 ns slower (0.12 to 0.16 µs) |
-| `text/format`, `text/casual` | 0.67 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 3.2 µs for Casual. Looking for a question 35 % faster |
+| `text/format`, `text/casual` | 0.67 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 4.0 µs for Casual, which writes "wtf" and "omg" as the Rust does since. Looking for a question 35 % faster |
+| `text`: letter, own_name, run_ons, said_words | 0.57 million, no difference | A letter 10 % slower (6.4 µs), and looking for its signed name or its sign-off 0.5 and 0.7 µs more. The user's name put right as fast, run-on sentences 30 % faster, said words 8 % slower |
+| `text`: prompts, pieces, meant with its cues | 0.32 million, no difference | What a model says was meant is checked in 8 instead of 13 µs. The request for a piece 5 times faster, the others within 10 %. Cutting into pieces 20 % slower: 0.05 µs |
+| `text/pipeline` | 0.35 million, no difference: every fixture and every text of the Rust tests in every mode, and dictations with a vocabulary, a window and a model's answers | see "A whole dictation" |
 | `update`: address, manifest, check, download | 0.7 million, no difference but for the stricter cases below. 30,000 are feeds: good, damaged, cut short, signed again by another key, of another channel, older, from a later schema | reading an address as fast to 6 times faster, a whole check (signature, manifest, policy) in 25 instead of 101 µs. Staged files read and cleaned 0.15 ms slower. A download of 150 MB from this Mac takes 0.13 instead of 0.11 s, see "Updates" |
 | `audio`: ring, meter, resample, vad, wav | 43,000 sounds and files, no difference to the last bit | resampling as fast, mixing channels 40 % faster, leaving silence out 10 % slower (2.1 instead of 1.9 ms for a recording). A level takes 0.2 µs more, reading a WAVE file twice as long (0.18 ms) |
 | `audio/mic` | 6,000 made-up courses of dictations with devices that go, change, refuse and deliver odd sound, no difference after any step | as fast |

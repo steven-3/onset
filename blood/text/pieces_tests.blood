@@ -1,0 +1,60 @@
+namespace onset.text.pieces
+
+const LONG: str = "The import page takes a minute to open. It reads every row before it shows one.\n\nWe could show the first page and load the rest while the user reads it. When a row is broken it says so at the very end, which is too late to be of any use to the person who has to fix it, and then the whole import has to start again from the first row, so most people give up and send the file to support, and support does it by hand on Mondays. 1. Show a count.\n2. Show the broken rows. Is that much work?"
+
+test "the pieces of a text put together are the text" {
+    for end in 0..LONG.len() {
+        let text = LONG[..end].clone()
+        let joined = ""
+        for piece in pieces(text) {
+            joined.push(piece.text)
+            joined.push(piece.gap)
+        }
+        std.test.assert_eq(text, joined, text[onset.core.chars.skip_spaces(text, 0)..].clone())
+    }
+    let all = pieces(LONG)
+    assert all.len() > 3
+    for piece in all { assert count_words(piece.text) <= 40 }
+}
+
+/// Only the last piece or two of a growing text may change, so what was edited while the user spoke is still there at
+/// release.
+test "the first pieces stay the same while the text grows" {
+    let whole = pieces(LONG)
+    for end in 1..LONG.len() {
+        if !(LONG.byte(end - 1) == '.' || LONG.byte(end - 1) == '?') || !(LONG.byte(end) == ' ' || LONG.byte(end) == '\n') { continue }
+        let text = LONG[..end].clone()
+        let so_far = pieces(text)
+        let same: u64 = 0
+        while same < so_far.len() && so_far[same].text == whole[same].text { same += 1 }
+        assert same + 1 >= so_far.len()
+    }
+}
+
+test "an edit ends and starts as its piece did" {
+    for case in [
+        ["It is slow.", "It is slow", "It is slow."]
+        ["Is it slow?", " Is it slow? ", "Is it slow?"]
+        ["When it opens,", "When it opens.", "When it opens,"]
+        ["and it stops there,", "And it stops there.", "and it stops there,"]
+        ["No mark at all", "No mark at all", "No mark at all"]
+        ["straße is wet", "Straẞe is wet", "straße is wet"]
+        ["Is it slow?", "It is slow", "It is slow."]
+        ["", " anything ", "anything"]
+    ] { std.test.assert_eq(case[0], fit_between(case[0], case[1]), case[2]) }
+}
+
+/// The rules' own text is what the pieces are cut from, so nothing the rules did is undone.
+test "a model that copies its pieces changes nothing" {
+    let rules = onset.text.pipeline.polish_with_rules(LONG, .Clean, [], .Smart)
+    let out = ""
+    for piece in pieces(rules) {
+        let text = piece.text.to_owned()
+        match move onset.text.accept.cuts.cuts_from_model(text, text, .Clean) {
+            .Whole(edit) => out.push(fit_between(text, edit))
+            _ => out.push(text)
+        }
+        out.push(piece.gap)
+    }
+    std.test.assert_eq("copied", out, rules)
+}

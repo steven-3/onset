@@ -1,0 +1,168 @@
+namespace onset.text.pipeline
+
+// A dictation from what the recognizer heard to what is written, by rules. The port of
+// `crates/inflect-text/src/pipeline.rs`.
+
+/// What the words of a dictation are. Rust has it in one with the text (`Spoken`), which Blood does not lend on.
+@derive(Copy, Eq)
+pub enum Spoken {
+    /// As the recognizer heard them. The rules leave out what the speaker took back.
+    Heard
+    /// As they were meant: a language model has left that out already. What still reads like a correction is none.
+    Meant
+}
+
+/// `text` without what was taken back, or `None` when nothing was.
+priv fn without_what_was_taken_back(text: str, spoken: Spoken) -> Option<str> {
+    if spoken is .Meant { .None } else { onset.text.fillers.taken_back.without_what_was_taken_back(text) }
+}
+
+priv fn is_blank(text: str) -> bool { onset.core.chars.skip_spaces(text, 0) == text.len() }
+
+priv fn unmatched(move text: str) -> onset.text.vocab.VocabMatchResult { onset.text.vocab.VocabMatchResult { text, matched_ids: [] } }
+
+pub fn polish_with_rules(text: str, mode: onset.core.mode.ModeKind, vocab: [onset.core.vocab.VocabEntry], formatting: onset.text.smart.Formatting) -> str {
+    if is_blank(text) { return if mode is .Raw { text.clone() } else { "" } }
+    polish_with_matcher(text, mode, onset.text.vocab.VocabMatcher.compile_for_apply(vocab), formatting).text
+}
+
+pub fn polish_with_matcher(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting) -> onset.text.vocab.VocabMatchResult {
+    polish_for_place(text, .Heard, mode, matcher, formatting, onset.text.smart.code.place_of(mode))
+}
+
+/// `polish_with_matcher` for a dictation into `place`, which decides how much of the code said out loud is written as
+/// code.
+pub fn polish_for_place(text: str, spoken: Spoken, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace) -> onset.text.vocab.VocabMatchResult {
+    if mode is .Prompt {
+        let made = prompt_draft_for_place(text, spoken, mode, matcher, formatting, place)
+        return onset.text.vocab.VocabMatchResult { text: made.draft.text(), matched_ids: made.matched_ids }
+    }
+    let fired: Vec<str> = []
+    polish_traced(text, spoken, mode, matcher, formatting, place, mut fired)
+}
+
+/// A dictation as the lines of a prompt, and the words of the vocabulary in it.
+pub struct Drafted {
+    pub draft: onset.text.request.PromptDraft
+    pub matched_ids: Vec<onset.core.ids.VocabId>
+}
+
+/// A dictation in the Prompt mode as the lines of a prompt, from the words every other step has left. A command is
+/// written as it is typed and has none.
+pub fn prompt_draft_for_place(text: str, spoken: Spoken, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace) -> Drafted {
+    let fired: Vec<str> = []
+    let words = polish_traced(text, spoken, mode, matcher, formatting, place, mut fired)
+    let is_command = fired.any { rule => rule == "command" }
+    Drafted {
+        draft: if is_command { onset.text.request.PromptDraft.as_typed(words.text) } else { onset.text.request.PromptDraft.new(words.text, formatting) }
+        matched_ids: words.matched_ids
+    }
+}
+
+/// The command a dictation into `place` is from its first word to its last. The rules write it as it is typed, and
+/// there is nothing to ask a language model about it.
+pub fn is_command_line(text: str, spoken: Spoken, mode: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace) -> bool {
+    if mode is .Raw { return false }
+    if without_what_was_taken_back(text, spoken) is .Some(meant) { return onset.text.smart.command_line(meant, formatting, place).is_some() }
+    onset.text.smart.command_line(text, formatting, place).is_some()
+}
+
+/// The names of the smart formatting rules that changed `text` on its way through the Clean or Professional rules, in
+/// the order they ran. For the formatting scorer.
+pub fn smart_rules_fired(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher) -> Vec<str> {
+    let fired: Vec<str> = []
+    let _ = polish_traced(text, .Heard, mode, matcher, .Smart, onset.text.smart.code.place_of(mode), mut fired)
+    fired
+}
+
+priv fn polish_traced(text: str, spoken: Spoken, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace, mut fired: Vec<str>) -> onset.text.vocab.VocabMatchResult {
+    if is_blank(text) { return unmatched(if mode is .Raw { text.clone() } else { "" }) }
+    if mode is .Raw { return matcher.apply_as_written(text) }
+    // Every other rule reads English words, and other languages have the same ones for something else.
+    if formatting is .Foreign {
+        let matched = matcher.apply_with_hits(text)
+        return onset.text.vocab.VocabMatchResult { text: onset.text.format.format_for(matched.text, mode, formatting, matcher), matched_ids: matched.matched_ids }
+    }
+    // First of all steps: every other one reads only what is still meant, so nothing is written as code, as a figure or
+    // as an item of a list and then taken back. And "I mean" and "actually" are fillers further on.
+    if without_what_was_taken_back(text, spoken) is .Some(meant) { return polish_meant(meant, mode, matcher, formatting, place, mut fired) }
+    polish_meant(text, mode, matcher, formatting, place, mut fired)
+}
+
+/// The rules for a text without what was taken back.
+priv fn polish_meant(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace, mut fired: Vec<str>) -> onset.text.vocab.VocabMatchResult {
+    if onset.text.smart.command_line(text, formatting, place) is .Some(command) {
+        fired.push("command")
+        // A taught name may be in it, as long as it stays a command.
+        let taught = matcher.apply_with_hits(text)
+        if onset.text.smart.command_line(taught.text, formatting, place) is .Some(typed) { return onset.text.vocab.VocabMatchResult { text: typed, matched_ids: taught.matched_ids } }
+        return unmatched(command)
+    }
+    let settled = onset.text.smart.for_text(text, formatting)
+    if onset.text.smart.write_code(text, formatting, place) is .Some(code) {
+        fired.push("code")
+        return polish_words(code, mode, matcher, settled, place, mut fired)
+    }
+    polish_words(text, mode, matcher, settled, place, mut fired)
+}
+
+/// The rules for a text whose code is written as code.
+priv fn polish_words(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace, mut fired: Vec<str>) -> onset.text.vocab.VocabMatchResult {
+    let words = onset.text.smart.repair(text, matcher, place, mut fired) ?? "$text"
+    let respelled = onset.text.smart.respell(words, formatting, mut fired)
+    if respelled.text is .Some(changed) { words = changed.clone() }
+    let cleaned = onset.text.fillers.from_speech(words, onset.text.fillers.Depth.of(mode))
+    if is_blank(cleaned) {
+        if !(mode is .Clean | .Casual) { return unmatched("") }
+        cleaned = words
+    }
+    let matched = matcher.apply_with_hits_keeping(cleaned, respelled.spelled)
+    let shaped = onset.text.smart.shape(matched.text, formatting, figures_for(mode), mut fired) ?? matched.text
+    let formatted = onset.text.format.format_for(shaped, mode, formatting, matcher)
+    if mode is .Clean | .Professional && onset.text.smart.english.looks_english(formatted) {
+        if mode is .Professional && onset.text.run_ons.end_run_ons(formatted) is .Some(ended) { formatted = ended }
+        if onset.text.said_words.quote_said_words(formatted) is .Some(quoted) { formatted = quoted }
+    }
+    if mode is .Prompt && onset.text.accept.tidy.cut_spoken_fluff(formatted, formatting) is .Some(cut) { formatted = cut }
+    onset.text.vocab.VocabMatchResult { text: formatted, matched_ids: matched.matched_ids }
+}
+
+/// How far a mode goes towards figures.
+priv fn figures_for(mode: onset.core.mode.ModeKind) -> onset.text.smart.counts.Figures {
+    match mode {
+        .Professional => .Formal
+        .Raw | .Clean | .Custom { .. } => .Plain
+        .Prompt | .Casual => .Terse
+    }
+}
+
+/// The text a language model rewrites: the transcript with the vocabulary applied and, unless the mode is Raw, the same
+/// smart formatting the rules apply. The model starts from that formatting instead of rediscovering it, and its edit is
+/// checked against this text.
+pub fn prepare_for_model(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting) -> onset.text.vocab.VocabMatchResult {
+    prepare_for_place(text, .Heard, mode, matcher, formatting, onset.text.smart.code.place_of(mode))
+}
+
+/// `prepare_for_model` for a dictation into `place`.
+pub fn prepare_for_place(text: str, spoken: Spoken, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace) -> onset.text.vocab.VocabMatchResult {
+    if mode is .Raw { return matcher.apply_as_written(text) }
+    if formatting is .Foreign { return matcher.apply_with_hits(text) }
+    // The model gets the right version only, so it cannot bring the other one back.
+    if without_what_was_taken_back(text, spoken) is .Some(meant) { return prepare_meant(meant, mode, matcher, formatting, place) }
+    prepare_meant(text, mode, matcher, formatting, place)
+}
+
+priv fn prepare_meant(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, place: onset.core.style.CodePlace) -> onset.text.vocab.VocabMatchResult {
+    let fired: Vec<str> = []
+    let settled = onset.text.smart.for_text(text, formatting)
+    let words = onset.text.smart.command_line(text, formatting, place) ?? onset.text.smart.write_code(text, formatting, place) ?? "$text"
+    if onset.text.smart.repair(words, matcher, place, mut fired) is .Some(repaired) { words = repaired }
+    let respelled = onset.text.smart.respell(words, settled, mut fired)
+    if respelled.text is .Some(changed) { words = changed.clone() }
+    let matched = matcher.apply_with_hits_keeping(words, respelled.spelled)
+    // A Professional rewrite ends each list item with a full stop, and given the items ended the local model copies them
+    // in one pass. The Clean prompt asks for basic punctuation only, and given ended items the 1.5B model dropped the
+    // numbers and wrote one paragraph.
+    let .Some(shaped) = onset.text.smart.shape_for_model(matched.text, settled, figures_for(mode), mode is .Professional) else { return matched }
+    onset.text.vocab.VocabMatchResult { text: shaped, matched_ids: matched.matched_ids }
+}

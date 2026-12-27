@@ -1,0 +1,22 @@
+namespace compare.text.meant
+
+priv fn judged(edit: compare.text.accept.Edit) -> compare.text.accept.Judged {
+    match move onset.text.meant.meant_by_model(edit.raw, edit.wrote) {
+        .Text(text) => compare.text.accept.Judged { text: .Some(text), reason: .None }
+        .Refused(reason) => compare.text.accept.Judged { text: .None, reason: .Some(reason.as_str()) }
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "announces_a_slip" => c.run(onset.text.meant.announces_a_slip)
+        "prompt" => c.run<str, compare.text.prompts.Pair> { text => compare.text.prompts.pair(onset.text.meant.build_correction_prompt(text)) }
+        "meant_by_model" => c.run(judged)
+        _ => {}
+    }
+}
+
+@export("compare_text_meant")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

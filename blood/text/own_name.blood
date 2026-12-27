@@ -1,7 +1,9 @@
 namespace onset.text.own_name
 
-// The name of who dictates. The port of `crates/inflect-text/src/own_name.rs`, so far only what
-// other modules use.
+// The name of who is dictating, spelled as their account on this computer spells it. Speech cannot tell "Sofia"
+// from "Sophia", and the owner of the account should never have to put their own name right. It is written only
+// where someone names themselves: under a sign-off, and after "my name is", "this is" and "I'm". The port of
+// `crates/inflect-text/src/own_name.rs`.
 
 /// The first and last name on the account. It never leaves this computer, is never logged, and is no
 /// word of the vocabulary. No `Show` and no `std.Json` for it, so that no log can hold it.
@@ -10,12 +12,202 @@ pub struct OwnName {
     last: Option<str>
 }
 
+/// Account names that name nobody.
+priv fn names_nobody(word: str) -> bool { word is "admin" | "administrator" | "guest" | "owner" | "root" | "test" | "user" }
+
+priv fn is_a_name(part: str) -> bool {
+    part.len() > 0
+        && part.len() > std.text.decode_char(part, 0).len
+        && onset.core.strings.starts_upper(part)
+        && onset.core.strings.all(part, { c => std.text.is_alphabetic(c) || c == '-' || c == '\'' || c == 0x2019 })
+        && !names_nobody(onset.core.chars.lowercase(part))
+}
+
 /// Reads the full name of an account, "Robin Hale" or "Robin J. Hale". `None` for one that is not
 /// written like a name, such as "admin" or "front-desk 2".
-pub fn OwnName.from_account(_full_name: str) -> Option<OwnName> { onset.text.not_ported.yet() }
+pub fn OwnName.from_account(full_name: str) -> Option<OwnName> {
+    let parts = onset.core.strings.words(full_name)
+    if parts.len() == 0 || !is_a_name(parts[0]) { return .None }
+    let last = parts[parts.len() - 1]
+    .Some(OwnName { first: parts[0].to_owned(), last: if parts.len() > 1 && is_a_name(last) { .Some(last.to_owned()) } else { .None } })
+}
 
 /// `word` is the first or the last name.
 pub fn OwnName.is(name: OwnName, word: str) -> bool {
     if word == name.first { return true }
     if name.last is .Some(last) { word == last } else { false }
+}
+
+/// A word of the text that is to be the first or the last name.
+@derive(Copy, Eq)
+priv struct Place { at: onset.core.voice.Span, is_last: bool }
+
+/// `text` with the name put right wherever its owner gives it, or `None` when nothing changes. `text`
+/// is what the recognizer heard, and `to_mail` says that it goes to a mail.
+pub fn OwnName.put_right(name: OwnName, text: str, to_mail: bool) -> Option<str> {
+    let found: Vec<Place> = []
+    let words = spans(text)
+    for at in 0..words.len() {
+        let len = gives_a_name(text, words, at)
+        if len > 0 && at + len < words.len() { name.look(text, words[at + len..], false, mut found) }
+    }
+    if onset.text.letter.signed_name(text, to_mail) is .Some(signed) {
+        let from: u64 = 0
+        while from < words.len() && words[from].start < signed.start { from += 1 }
+        name.look(text, words[from..], true, mut found)
+    }
+    found.retain { place => text[place.at.start..place.at.end] != name.written(place.is_last) }
+    if found.len() == 0 { return .None }
+    found.sort_by { a, b => a.at.start.cmp(b.at.start) }
+    let out = ""
+    let done: u64 = 0
+    for place in found {
+        // The same word was found twice.
+        if place.at.start < done { continue }
+        out.push(text[done..place.at.start])
+        out.push(name.written(place.is_last))
+        done = place.at.end
+    }
+    out.push(text[done..])
+    .Some(out)
+}
+
+priv fn OwnName.written(name: OwnName, is_last: bool) -> view str from { name } {
+    if !is_last { return name.first }
+    if name.last is .Some(last) { last } else { name.first }
+}
+
+priv fn OwnName.is_last(name: OwnName, word: str) -> bool { if name.last is .Some(last) { sounds_like(word, last) } else { false } }
+
+/// Adds the words of `words`, which start with a name, that are this one's.
+priv fn OwnName.look(name: OwnName, text: str, words: [onset.core.voice.Span], signed: bool, mut found: Vec<Place>) {
+    if words.len() == 0 { return }
+    let first = core(text, words[0])
+    let given: view str = text[first.start..first.end]
+    if !signed && !onset.core.strings.starts_upper(given) { return }
+    // "This is Sophia King": another word of a name follows, and it is not this last name.
+    let second: Option<onset.core.voice.Span> = .None
+    if words.len() > 1 && first.end == words[0].end {
+        let word = core(text, words[1])
+        if onset.core.strings.starts_upper(text[word.start..word.end]) { second = .Some(word) }
+    }
+    if sounds_like(given, name.first) {
+        if second is .Some(word) {
+            if !name.is_last(text[word.start..word.end]) { return }
+            found.push(Place { at: word, is_last: true })
+        } else if !signed && tells_of_another(text, words) {
+            return
+        }
+        found.push(Place { at: first, is_last: false })
+        return
+    }
+    // "This is March" gives no last name, and "Read." alone answers something.
+    if second.is_none() && name.is_last(given) && !tells_of_another(text, words)
+        && ((signed && words[0].start > 0) || !onset.text.learn.ordinary.is_ordinary(onset.core.chars.lowercase(given))) {
+        found.push(Place { at: first, is_last: true })
+    }
+}
+
+/// "This is Sophia, she runs the shop."
+priv fn tells_of_another(text: str, words: [onset.core.voice.Span]) -> bool {
+    if words.len() < 2 { return false }
+    let next = core(text, words[1])
+    onset.core.chars.lowercase(text[next.start..next.end]) is "he" | "he's" | "she" | "she's" | "they" | "who" | "whom" | "my" | "our" | "your"
+}
+
+priv fn spans(text: str) -> Vec<onset.core.voice.Span> {
+    let out: Vec<onset.core.voice.Span> = Vec.with_capacity(text.len() / 5 + 1)
+    let start = onset.core.chars.skip_spaces(text, 0)
+    while start < text.len() {
+        let end = onset.core.strings.word_end(text, start)
+        out.push(onset.core.voice.Span { start, end })
+        start = onset.core.chars.skip_spaces(text, end)
+    }
+    out
+}
+
+/// The letters of a word, without the marks around it. All of a word that has none.
+priv fn core(text: str, word: onset.core.voice.Span) -> onset.core.voice.Span {
+    let raw: view str = text[word.start..word.end]
+    let .Some(from) = onset.core.strings.find(raw, std.text.is_alphanumeric) else { return word }
+    onset.core.voice.Span { start: word.start + from, end: word.start + from + onset.core.strings.bare(raw).len() }
+}
+
+/// How many words at `at` say that a name follows: "I'm", "this is", "my name is". 0 when they do not.
+priv fn gives_a_name(text: str, words: [onset.core.voice.Span], at: u64) -> u64 {
+    // Only these open one, and most words are none of them.
+    match text.byte(words[at].start) {
+        'i' | 'I' | 't' | 'T' | 'm' | 'M' => {}
+        _ => { return 0 }
+    }
+    if says(text, words, at, "I'm") { return 1 }
+    if (says(text, words, at, "this") && says(text, words, at + 1, "is")) || (says(text, words, at, "I") && says(text, words, at + 1, "am")) { return 2 }
+    if !says(text, words, at, "my") { return 0 }
+    if says(text, words, at + 1, "name's") { return 2 }
+    if says(text, words, at + 1, "name") && says(text, words, at + 2, "is") { 3 } else { 0 }
+}
+
+priv fn says(text: str, words: [onset.core.voice.Span], at: u64, said: str) -> bool {
+    at < words.len() && onset.core.strings.straight(text[words[at].start..words[at].end]).eq_ignore_ascii_case(said)
+}
+
+/// Names that sound the same and share too few letters to tell: the number of their group, or 0.
+priv fn said_the_same(name: str) -> u8 {
+    match name {
+        "sean" | "shaun" | "shawn" => 1
+        "geoff" | "jeff" => 2
+        "ian" | "iain" | "eian" => 3
+        "zoe" | "zoey" | "zooey" => 4
+        "hugh" | "hew" => 5
+        "leigh" | "lee" => 6
+        "caitlin" | "kaitlin" | "kaitlyn" | "katelyn" | "caitlyn" => 7
+        "gail" | "gayle" | "gale" => 8
+        "neil" | "neal" | "niall" => 9
+        _ => 0
+    }
+}
+
+/// `heard` is another spelling of `name`: the same consonants, the same first vowel, and a vowel at the
+/// end in both or in neither. "Sophia" is "Sofia"; "Donna" is not "Dana".
+priv fn sounds_like(heard: str, name: str) -> bool {
+    if onset.core.chars.lowercase(heard) == onset.core.chars.lowercase(name) { return true }
+    let one = onset.text.phonetic.letters(heard)
+    let other = onset.text.phonetic.letters(name)
+    // "Дмитрий" has no letter that could be compared.
+    if one.len() < 3 || other.len() < 3 { return one == other && other.len() > 0 }
+    if one == other { return true }
+    let group = said_the_same(one)
+    if group > 0 && group == said_the_same(other) { return true }
+    first_vowel(one) == first_vowel(other) && ends_in_a_vowel(one) == ends_in_a_vowel(other) && consonants(one) == consonants(other)
+}
+
+/// The consonants of a word as they sound. A vowel the code keeps at the end is left out.
+priv fn consonants(word: str) -> str {
+    let out = ""
+    for c in onset.text.phonetic.code(word, true).chars() {
+        if !(c == 'A' || c == 'I' || c == 'O' || c == 'U' || c == 'Y') { out.push_char(c) }
+    }
+    out
+}
+
+priv fn is_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' }
+
+/// The sound of the first vowels: "ph-e", "t-ea".
+priv fn first_vowel(word: str) -> u8 {
+    for at in 0..word.len() {
+        let first = word.byte(at)
+        if !is_vowel(first) { continue }
+        let next: u8 = if at + 1 < word.len() { word.byte(at + 1) } else { 0 }
+        if first == 'o' && (next == 'a' || next == 'w') { return 'O' }
+        if first == 'o' && (next == 'o' || next == 'u') { return 'u' }
+        if first == 'a' && (next == 'u' || next == 'w') { return 'W' }
+        return if first == 'y' { 'i' } else { first }
+    }
+    0
+}
+
+/// "Marie" and "Mary" do, "Jane" does not.
+priv fn ends_in_a_vowel(word: str) -> bool {
+    let last = word.byte(word.len() - 1)
+    if last == 'e' || last == 'h' { is_vowel(word.byte(word.len() - 2)) } else { is_vowel(last) }
 }

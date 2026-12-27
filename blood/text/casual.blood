@@ -5,7 +5,8 @@ namespace onset.text.casual
 // after it, so sentences run on with one space between them, and a sentence starts in lower case
 // unless its first word keeps a capital for its own sake. Any other word (an emoticon, a `:name:`
 // code, a URL, a path, a file name, code, an emoji) stays as Clean wrote it, case included, but for
-// the full stop that ends its sentence. The port of `crates/inflect-text/src/casual.rs`.
+// the full stop that ends its sentence. Last, a phrase that people type as letters is written that way
+// (`shorthand`). The port of `crates/inflect-text/src/casual.rs`.
 
 /// The marks Casual takes off the end of an ordinary word.
 const MARKS: str = ".,;:"
@@ -23,7 +24,68 @@ pub fn write(clean: str, vocabulary: onset.text.vocab.VocabMatcher) -> str {
     if onset.text.smart.english.looks_foreign(clean) { return clean.clone() }
     let words = split(clean)
     let casual = relax(words, clean.len(), vocabulary)
-    if casual.len() == 0 || !keeps_what_was_said(words, casual) { clean.clone() } else { casual }
+    if casual.len() == 0 || !keeps_what_was_said(words, casual) { return clean.clone() }
+    for i in 0..words.len() { if shorthand(words, i).len > 0 { return shorten(words, casual) } }
+    casual
+}
+
+/// The letters for a phrase, and how many words they stand for.
+@derive(Copy)
+priv struct Short { len: u64 = 0, letters: view str = "" }
+
+/// What people say in full and type as letters, always in lower case. Only exclamations that have one
+/// short form everybody reads.
+priv fn shorthand(words: [Word], i: u64) -> Short {
+    if says(words, i, "what the fuck") { return Short { len: 3, letters: "wtf" } }
+    if says(words, i, "what the hell") { return Short { len: 3, letters: "wth" } }
+    if says(words, i, "shut the fuck up") { return Short { len: 4, letters: "stfu" } }
+    if says(words, i, "oh my god") { return Short { len: 3, letters: "omg" } }
+    Short {}
+}
+
+/// Whether `phrase` stands at `i`, on one line and with nothing but a comma between its words.
+priv fn says(words: [Word], i: u64, phrase: str) -> bool {
+    let len = onset.core.strings.phrase_len(phrase, { n, wanted => i + n < words.len() && core_is(words[i + n], wanted, n == 0) })
+    if len == 0 { return false }
+    for word in words[i..i + len - 1] {
+        let end = core_of(word.text).end
+        if end < word.text.len() && word.text[end..] != "," { return false }
+    }
+    true
+}
+
+priv fn core_is(word: Word, wanted: str, is_first: bool) -> bool {
+    let core = core_of(word.text)
+    !word.is_code && word.text[core.start..core.end].eq_ignore_ascii_case(wanted) && (is_first || (core.start == 0 && !word.gap.contains("\n")))
+}
+
+/// `casual` with each phrase of `shorthand` as its letters. `words` are those of the Clean text: the same,
+/// and they still say where a sentence ends, which a phrase never runs over.
+priv fn shorten(words: [Word], casual: str) -> str {
+    let out = std.text.with_capacity(casual.len())
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < words.len() {
+        let short = shorthand(words, i)
+        let start = onset.core.chars.skip_spaces(casual, at)
+        out.push(casual[at..start])
+        at = onset.core.strings.word_end(casual, start)
+        if short.len == 0 {
+            out.push(casual[start..at])
+            i += 1
+            continue
+        }
+        out.push(casual[start..start + core_of(casual[start..at]).start])
+        out.push(short.letters)
+        let last = start
+        for _ in 1..short.len {
+            last = onset.core.chars.skip_spaces(casual, at)
+            at = onset.core.strings.word_end(casual, last)
+        }
+        out.push(casual[last + core_of(casual[last..at]).end..at])
+        i += short.len
+    }
+    out
 }
 
 /// A word of the text and the whitespace before it.

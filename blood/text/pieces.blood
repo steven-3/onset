@@ -1,0 +1,113 @@
+namespace onset.text.pieces
+
+// Splits a text into the pieces a language model edits one at a time. A small model does well on a few sentences; a
+// long text it copies back or squeezes. The port of `crates/inflect-text/src/pieces.rs`.
+
+/// A piece ends at the first sentence end past this many words.
+const ENOUGH: u64 = 15
+/// A sentence that would take a piece past this many words starts the next one.
+const MOST: u64 = 40
+
+/// One piece of a text and the spaces or line breaks after it. The pieces of a text, put back together, are the text.
+/// Where a piece ends depends only on what is before it and on the sentence after it, so the first pieces stay the
+/// same while the text grows.
+@derive(Copy)
+pub struct Piece {
+    pub text: view str
+    pub gap: view str
+}
+
+pub fn pieces(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let from = onset.core.chars.skip_spaces(text, 0)
+    for end in ends_of(text) {
+        let start = std.num.min(from, end)
+        let to = onset.core.chars.skip_spaces_back(text, start, end)
+        // The spaces after a piece reach to the next word.
+        let next = onset.core.chars.skip_spaces(text, end)
+        if to > start { out.push(Piece { text: text[start..to], gap: text[to..next] }) }
+        from = next
+    }
+    out
+}
+
+priv fn count_words(text: str) -> u64 {
+    let count: u64 = 0
+    let at = onset.core.chars.skip_spaces(text, 0)
+    while at < text.len() {
+        count += 1
+        at = onset.core.chars.skip_spaces(text, onset.core.strings.word_end(text, at))
+    }
+    count
+}
+
+priv fn ends_of(text: str) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let from: u64 = 0
+    let end: u64 = 0
+    let words: u64 = 0
+    for sentence in onset.text.accept.tidy.split_sentences(text) {
+        let count = count_words(sentence.text)
+        if words > 0 && (words >= ENOUGH || words + count > MOST) {
+            ends.push(end)
+            from = end
+            words = 0
+        }
+        let start = end
+        end += sentence.marker.len() + sentence.text.len() + sentence.gap.len()
+        words += count
+        // Speech without a full stop goes on for a hundred words.
+        while words > MOST {
+            let last = std.num.max(from, start)
+            let .Some(pause) = pause_after(text[last..end]) else { break }
+            from = last + pause
+            ends.push(from)
+            words = count_words(text[from..end])
+        }
+    }
+    // Not `end`: a list marker alone at the end of a text is no sentence.
+    ends.push(text.len())
+    ends
+}
+
+/// Where to split a long sentence: after the last comma among its words from `ENOUGH` to `MOST`.
+priv fn pause_after(sentence: str) -> Option<u64> {
+    let at: u64 = 0
+    let found: u64 = 0
+    for count in 1..=MOST {
+        if at == sentence.len() { break }
+        let start = at
+        at = std.num.min(sentence.find_byte_in(at, sentence.len(), ' ') + 1, sentence.len())
+        if count >= ENOUGH && sentence[start..onset.core.chars.skip_spaces_back(sentence, start, at)].ends_with(",") { found = at }
+    }
+    if found > 0 && found < sentence.len() { .Some(found) } else { .None }
+}
+
+/// The marks a piece may end with.
+const MARKS: str = ".?!…:;\"”)"
+
+/// `edit`, what became of `piece`, so that the piece after it reads on: a piece that ended a sentence still does, and
+/// one cut inside a sentence does not start or end one now.
+pub fn fit_between(piece: str, edit: str) -> str {
+    let wrote = onset.core.chars.trim(edit)
+    let out = std.text.with_capacity(wrote.len() + 2)
+    let .Some(last) = onset.core.chars.last(piece) else {
+        out.push(wrote)
+        return out
+    }
+    if last == ',' {
+        out.push(onset.core.strings.trim_end_set(wrote, ".,"))
+        out.push(",")
+    } else {
+        out.push(wrote)
+    }
+    // A question that lost its mark and was still accepted is an instruction now.
+    if onset.core.strings.in_set(MARKS, last) && !onset.core.strings.ends_with_any(out, MARKS) {
+        if last == '?' { out.push(".") } else { out.push_char(last) }
+    }
+    if !onset.core.strings.starts_lower(piece) { return out }
+    let first = onset.core.strings.first_word(piece)
+    let end = onset.core.strings.word_end(out, 0)
+    if onset.core.chars.lowercase(first) != onset.core.chars.lowercase(out[..end]) { return out }
+    "$first${out[end..]}"
+}

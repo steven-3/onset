@@ -1,0 +1,128 @@
+namespace compare.text.pipeline
+
+@derive(std.Json)
+priv struct Said {
+    text: str
+    meant: bool
+    mode: str
+    formatting: u8
+    place: u8
+    entries: Vec<onset.core.vocab.VocabEntry>
+    apps: Vec<str>
+    shown: Vec<str>
+    account: str
+    to_mail: bool
+    model: u8
+    answers: Vec<str>
+}
+
+@derive(std.Json)
+priv struct Polished { text: str, ids: Vec<str>, prepared: str, prepared_ids: Vec<str>, command: bool }
+
+priv fn ids(found: onset.text.vocab.VocabMatchResult) -> Vec<str> { found.matched_ids.map({ id => id.text.clone() }) }
+
+priv fn place(said: Said) -> onset.core.style.CodePlace { if said.place == 0 { .Prose } else if said.place == 1 { .Code } else { .Terminal } }
+
+priv fn spoken(said: Said) -> onset.text.pipeline.Spoken { if said.meant { .Meant } else { .Heard } }
+
+priv fn polished(said: Said) -> Polished {
+    let mode = compare.text.accept.mode(said.mode)
+    let formatting = compare.text.accept.formatting(said.formatting)
+    let matcher = onset.text.vocab.VocabMatcher.compile(said.entries)
+    let polished = onset.text.pipeline.polish_for_place(said.text, spoken(said), mode, matcher, formatting, place(said))
+    let prepared = onset.text.pipeline.prepare_for_place(said.text, spoken(said), mode, matcher, formatting, place(said))
+    Polished {
+        text: polished.text.clone()
+        ids: ids(polished)
+        prepared: prepared.text.clone()
+        prepared_ids: ids(prepared)
+        command: onset.text.pipeline.is_command_line(said.text, spoken(said), mode, formatting, place(said))
+    }
+}
+
+priv fn taken(move edit: onset.text.accept.cuts.ModelRewrite, rules: str) -> str {
+    match move edit {
+        .Whole(text) => text
+        .Part { text, .. } => text
+        .Refused(_) => rules.clone()
+    }
+}
+
+/// See `Said::written` in `pipeline.rs`.
+priv fn written(said: Said) -> Vec<str> {
+    let mode = compare.text.accept.mode(said.mode)
+    let screen: Option<onset.core.ports.ScreenText> = if said.shown.len() == 0 { .None } else { .Some(onset.core.ports.ScreenText { pieces: said.shown.clone() }) }
+    let nearby = onset.text.nearby.Nearby.new(screen, onset.text.known_names.names_to_know(said.apps))
+    let matcher = onset.text.vocab.VocabMatcher.compile(said.entries).with_apps(said.apps).with_words_shown(nearby)
+    let own = onset.text.own_name.OwnName.from_account(said.account)
+    let text = said.text.clone()
+    if !(mode is .Raw) {
+        if said.formatting != 2 && nearby.put_right(text, { word => matcher.reads(word) }) is .Some(named) { text = named }
+        if own is .Some(name) && name.put_right(text, said.to_mail) is .Some(right) { text = right }
+    }
+    let formatting = compare.text.accept.formatting(said.formatting)
+    if mode is .Prompt {
+        let made = onset.text.pipeline.prompt_draft_for_place(text, spoken(said), mode, matcher, formatting, place(said))
+        let rules = made.draft.text()
+        if said.model == 0 { return [rules, ""] }
+        let model = onset.text.request.Model { leads: said.model > 1, whole: said.model == 3 }
+        return [rules, made.draft.with_answers(model, { _ => Option.Some(said.answers[0].clone()) }).text]
+    }
+    let rules = onset.text.pipeline.polish_for_place(text, spoken(said), mode, matcher, formatting, place(said)).text
+    let is_letter = mode is .Professional && said.formatting != 2
+    let letter = onset.text.letter.Letter.read(rules, said.to_mail, own)
+    if is_letter { rules = letter.write(letter.body()) }
+    if said.model == 0 { return [rules, ""] }
+    if said.model == 3 {
+        let source = onset.text.pipeline.prepare_for_place(text, spoken(said), mode, matcher, formatting, place(said)).text
+        let edit = onset.text.accept.cuts.rewrite_from_model(onset.text.accept.cuts.Texts { raw: source, wrote: said.answers[0], rules }, mode, formatting)
+        let after = matcher.apply_with_hits(taken(edit, rules)).text
+        return [rules, onset.text.letter.lay_out(after, said.to_mail, own)]
+    }
+    let body = if is_letter { letter.body().to_owned() } else { rules.clone() }
+    let out = ""
+    let at: u64 = 0
+    for piece in onset.text.pieces.pieces(body) {
+        let own_text = piece.text.to_owned()
+        let edit = if said.model == 2 {
+            onset.text.accept.dictation.edit_from_dictation_model(own_text, said.answers[at], said.shown)
+        } else {
+            onset.text.accept.cuts.cuts_from_model(own_text, said.answers[at], mode)
+        }
+        out.push(onset.text.pieces.fit_between(own_text, taken(edit, own_text)))
+        out.push(piece.gap)
+        at += 1
+    }
+    let after = matcher.apply_with_hits(out).text
+    [rules, if is_letter { letter.write(after) } else { after }]
+}
+
+priv fn rules_fired(said: Said) -> Vec<str> {
+    onset.text.pipeline.smart_rules_fired(said.text, compare.text.accept.mode(said.mode), onset.text.vocab.VocabMatcher.compile(said.entries))
+}
+
+priv fn by_mode(said: Said) -> Vec<str> {
+    let mode = compare.text.accept.mode(said.mode)
+    let matcher = onset.text.vocab.VocabMatcher.compile(said.entries)
+    let formatting = compare.text.accept.formatting(said.formatting)
+    [onset.text.pipeline.polish_with_matcher(said.text, mode, matcher, formatting).text, onset.text.pipeline.prepare_for_model(said.text, mode, matcher, formatting).text]
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "raw" | "clean" | "professional" | "casual" | "prompt" | "custom" => {
+            let mode = compare.text.accept.mode(name)
+            c.run<str, str> { text => onset.text.pipeline.polish_with_rules(text, mode, [], .Smart) }
+        }
+        "fixtures" | "made" => c.run(polished)
+        "fired" => c.run(rules_fired)
+        "by_mode" => c.run(by_mode)
+        "engine" => c.run(written)
+        _ => {}
+    }
+}
+
+@export("compare_text_pipeline")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

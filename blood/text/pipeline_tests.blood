@@ -1,0 +1,581 @@
+namespace onset.text.pipeline
+
+priv fn entry(term: str, heard_as: [str]) -> onset.core.vocab.VocabEntry {
+    onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: term.clone() }, term: term.clone(), heard_as: heard_as.to_vec(), source: .Manual, enabled: true, hits: 0, in_names: [] }
+}
+
+priv fn rules(text: str, mode: onset.core.mode.ModeKind) -> str { polish_with_rules(text, mode, [], .Smart) }
+
+priv fn plain(text: str, mode: onset.core.mode.ModeKind) -> str { polish_with_rules(text, mode, [], .Plain) }
+
+priv fn in_place(text: str, mode: onset.core.mode.ModeKind, place: onset.core.style.CodePlace) -> str {
+    polish_for_place(text, .Heard, mode, onset.text.vocab.VocabMatcher.empty(), .Smart, place).text
+}
+
+/// The modes that edit words, by their names.
+priv fn mode_of(name: str) -> onset.core.mode.ModeKind {
+    match name {
+        "clean" => .Clean
+        "professional" => .Professional
+        "casual" => .Casual
+        "prompt" => .Prompt
+        "raw" => .Raw
+        _ => .Custom { instructions: "Be concise." }
+    }
+}
+
+/// The cells of the rows of a table in `fixtures/`, without its notes and the row that names the columns.
+priv fn table(file: str) -> Vec<Vec<str>> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<Vec<str>> = []
+    let has_names = false
+    for line in std.sys.Fs.read_text("../fixtures/$file")?.lines() {
+        if line.len() == 0 || line.starts_with("#") { continue }
+        if has_names { all.push(line.split("\t").map({ cell => cell.replace("\\n", "\n") })) }
+        has_names = true
+    }
+    all
+}
+
+test "raw, Clean, Professional and a mode of the user's" {
+    let vocab = [entry("NoteSector", ["note secret"]), entry("Claude", ["cloud"]), entry("Kubernetes", []), entry("Rust", [])]
+    let said = "um so like open note secret and check note secret's crawl errors, you know"
+    for case in [
+        ["raw", "um so like open NoteSector and check NoteSector's crawl errors, you know"]
+        ["clean", "So open NoteSector and check NoteSector's crawl errors"]
+        ["professional", "So open NoteSector and check NoteSector's crawl errors."]
+        ["custom", "So open NoteSector and check NoteSector's crawl errors."]
+    ] { std.test.assert_eq(case[0], polish_with_rules(said, mode_of(case[0]), vocab, .Smart), case[1]) }
+    let fast = "um we we should refa- refactor notesector and check note sektor's crawl report period new paragraph i dont think notes sector finished on kuberneties yet comma but keep the note secret until cloud storage is ready"
+    let polished = polish_with_rules(fast, .Professional, vocab, .Smart)
+    std.test.assert_eq("fast speech", polished, "We should refactor NoteSector and check NoteSector's crawl report.\n\nI don't think NoteSector finished on Kubernetes yet, but keep the note secret until cloud storage is ready.")
+    std.test.assert_eq("again", polish_with_rules(polished, .Professional, vocab, .Smart), polished)
+    std.test.assert_eq("blank", polish_with_rules("   ", .Raw, vocab, .Smart), "   ")
+    std.test.assert_eq("blank in Clean", polish_with_rules("   ", .Clean, vocab, .Smart), "")
+}
+
+test "a word the speaker spelled out wins over the vocabulary" {
+    let vocab = [entry("John", ["jon"])]
+    for case in [
+        ["Contact Jon J O N today.", "Contact Jon today."]
+        ["Contact Jon J O N today. Jon will call.", "Contact Jon today. Jon will call."]
+        ["Contact Jon today.", "Contact John today."]
+    ] { std.test.assert_eq(case[0], polish_with_rules(case[0], .Clean, vocab, .Smart), case[1]) }
+    std.test.assert_eq("without the setting", polish_with_rules("Contact Jon J O N today.", .Clean, vocab, .Plain), "Contact John J O N today.")
+    for case in [
+        ["Tell John J. O. N. to call me.", "Tell Jon to call me."]
+        ["Call John J. O. N. He will call back.", "Call Jon. He will call back."]
+        ["We should cell, C E L L, the old laptops.", "We should cell the old laptops."]
+    ] { std.test.assert_eq(case[0], rules(case[0], .Clean), case[1]) }
+}
+
+test "smart formatting reads a dictation as English only on English evidence" {
+    for said in ["Compra veinte cosas, new line, gracias.", "Metti tutto in ordine, new line, e premi continua.", "我们有三个选项。一，开会。二，写代码。"] {
+        std.test.assert_eq(said, rules(said, .Clean), plain(said, .Clean))
+    }
+    std.test.assert_eq("a name", rules("Please ask 李 about the twenty five dollars.", .Clean), "Please ask 李 about the $$25.")
+    std.test.assert_eq("a list", rules("First, call José. Second, email 李.", .Clean), "1. Call José\n2. Email 李")
+}
+
+test "a list reaches a Professional rewrite with every item ended" {
+    let none = onset.text.vocab.VocabMatcher.empty()
+    let said = "First, check the release checklist. Second, run the benchmark. Finally, paste the table into the note"
+    let open = "1. Check the release checklist\n2. Run the benchmark\n3. Paste the table into the note"
+    std.test.assert_eq("Professional", prepare_for_model(said, .Professional, none, .Smart).text, "1. Check the release checklist.\n2. Run the benchmark.\n3. Paste the table into the note.")
+    std.test.assert_eq("by rules", polish_with_matcher(said, .Clean, none, .Smart).text, open)
+    std.test.assert_eq("Clean", prepare_for_model(said, .Clean, none, .Smart).text, open)
+    std.test.assert_eq("without the setting", prepare_for_model(said, .Professional, none, .Plain).text, said)
+    std.test.assert_eq("questions", prepare_for_model("First, who owns the release? Second, when do we ship", .Professional, none, .Smart).text, "1. Who owns the release?\n2. When do we ship.")
+}
+
+test "names of tools are written right in every mode but raw" {
+    let said = "quen is slow today so open T three code and ask clawed code to check it"
+    let named = "Qwen is slow today so open T3 Code and ask Claude Code to check it"
+    std.test.assert_eq("raw", rules(said, .Raw), said)
+    std.test.assert_eq("Clean", rules(said, .Clean), named)
+    std.test.assert_eq("Casual", rules(said, .Casual), named)
+    std.test.assert_eq("Professional", rules(said, .Professional), "$named.")
+    std.test.assert_eq("for a model", prepare_for_model(said, .Professional, onset.text.vocab.VocabMatcher.empty(), .Smart).text, named)
+    std.test.assert_eq("a sentence full of names", plain("ES Lint complains about unused variables", .Clean), "ESLint complains about unused variables")
+}
+
+test "a dictation in another language keeps its words" {
+    for said in ["Ich trage das in die api ein.", "El cursor no se mueve en linear.", "We should cell the old laptops before the end of the quarter."] {
+        std.test.assert_eq(said, polish_with_rules(said, .Clean, [], .Foreign), said)
+    }
+    for said in [
+        "Ich war in dem Garten, in dem alten Garten."
+        "Die Lampe, die Lampe war an. So kann es bleiben."
+        "In de tuin, in de oude tuin was het stil."
+        "A mi me gusta la sopa, la sopa de mi madre."
+        "Il est dans la maison, dans la grande maison."
+    ] { for mode in ["clean", "prompt", "professional"] { std.test.assert_eq("$mode $said", plain(said, mode_of(mode)), said) } }
+}
+
+/// What the steps together make of `said`, in a mail, in notes, in an editor and in a terminal.
+priv fn steps(place: str, said: str) -> str {
+    match place {
+        "Mail" => onset.text.letter.lay_out(in_place(said, .Professional, .Prose), true, .None)
+        "Notes" => in_place(said, .Clean, .Prose)
+        "Editor" => in_place(said, .Prompt, .Code)
+        _ => in_place(said, .Prompt, .Terminal)
+    }
+}
+
+test "a correction reaches into lists, mails, commands and numbers" {
+    for case in [
+        ["Notes", "We need three things. One, a ladder, no, a step stool. Two, white paint. Three, two brushes.", "We need three things:\n1. A step stool\n2. White paint\n3. Two brushes"]
+        ["Notes", "One, open the file. Two, delete line four. Actually, two, delete line five. Three, save it.", "1. Open the file\n2. Delete line 5\n3. Save it"]
+        ["Mail", "Hi Nora, can we move the call to Thursday, no wait, Friday at three? The slides are ready. Best, Emil.", "Hi Nora,\n\nCan we move the call to Friday at 3? The slides are ready.\n\nBest,\nEmil"]
+        ["Mail", "Hi Jonas, I mean, hi Jonah, the keys are at the front desk. Thanks, Ina.", "Hi Jonah,\n\nThe keys are at the front desk.\n\nThanks,\nIna"]
+        ["Mail", "Hi Ruth, here is what I need. One, the file invoice dot pdf, no, receipt dot pdf. Two, your address. Best, Tim.", "Hi Ruth,\n\nHere is what I need:\n1. The file receipt.pdf\n2. Your address\n\nBest,\nTim"]
+        ["Terminal", "git reset dash dash hard, no wait, dash dash soft", "git reset --soft"]
+        ["Terminal", "git commit dash m fix the login, no, fix the logout", "git commit -m \"fix the logout\""]
+        ["Editor", "Open source slash server slash routes dot ts, no, index dot ts and add a check.", "Open src/server/index.ts and add a check."]
+        ["Notes", "Dinner is at three thirty, no, four.", "Dinner is at 4."]
+        ["Mail", "Hello Mr. Falk, the total is four hundred and ten, sorry, four hundred and twenty euros. Please pay by Monday. Kind regards, Ilse Brandt.", "Hello Mr. Falk,\n\nThe total is 420 euros. Please pay by Monday.\n\nKind regards,\nIlse Brandt"]
+    ] { std.test.assert_eq(case[1], steps(case[0], case[1]), case[2]) }
+}
+
+test "a no and a wait that are meant stay in every place" {
+    for case in [
+        ["Notes", "No, wait for me at the gate.", "No, wait for me at the gate."]
+        ["Notes", "Is the shop open? No, it closed at six.", "Is the shop open? No, it closed at 6."]
+        ["Mail", "Hi Ada, no, I don't need a ticket. I'll wait until Friday. Best, Finn.", "Hi Ada,\n\nNo, I don't need a ticket. I'll wait until Friday.\n\nBest,\nFinn"]
+        ["Editor", "If the answer is no, wait five seconds and try again.", "If the answer is no, wait 5 seconds and try again."]
+        ["Terminal", "git log dash dash no dash merges", "git log --no-merges"]
+        ["Terminal", "No, wait, that's the wrong branch.", "No, wait, that's the wrong branch."]
+    ] { std.test.assert_eq(case[1], steps(case[0], case[1]), case[2]) }
+}
+
+test "nothing is formatted twice" {
+    for case in [
+        ["Notes", "Two things. First, call Ben at nine, no, ten. Second, buy thirty tiles."]
+        ["Editor", "Run it with dash dash verbose, no, dash dash debug and read config dot py."]
+        ["Terminal", "git checkout dash b feature slash login, no, feature slash signup"]
+        ["Mail", "Hi Lena, the numbers are in budget dot xlsx, no, costs dot xlsx. Best, Karl."]
+    ] {
+        let once = steps(case[0], case[1])
+        std.test.assert_eq(case[1], steps(case[0], once), once)
+    }
+}
+
+test "a model reads what is still meant" {
+    let none = onset.text.vocab.VocabMatcher.empty()
+    let said = "Rename config dot py to settings dot py, no, to options dot py at three thirty, no, four."
+    std.test.assert_eq("code", prepare_for_place(said, .Heard, .Prompt, none, .Smart, .Code).text, "Rename config.py to options.py at 4.")
+    let limit = "Set the limit to ninety, no wait, nineteen seconds."
+    for mode in ["prompt", "professional", "clean"] { std.test.assert_eq(mode, prepare_for_model(limit, mode_of(mode), none, .Plain).text, "Set the limit to nineteen seconds.") }
+    std.test.assert_eq("raw", prepare_for_model(limit, .Raw, none, .Plain).text, limit)
+}
+
+test "the rules take nothing back from what was meant" {
+    let none = onset.text.vocab.VocabMatcher.empty()
+    let said = "We meet on Monday, no wait, on Tuesday."
+    std.test.assert_eq("heard", polish_for_place(said, .Heard, .Clean, none, .Smart, .Prose).text, "We meet on Tuesday.")
+    std.test.assert_eq("meant", polish_for_place(said, .Meant, .Clean, none, .Smart, .Prose).text, said)
+}
+
+test "every mode but raw corrects" {
+    let said = "We meet on Monday, no wait, on Tuesday at the harbor."
+    for mode in ["clean", "prompt", "professional"] { std.test.assert_eq(mode, plain(said, mode_of(mode)), "We meet on Tuesday at the harbor.") }
+    std.test.assert_eq("casual", plain(said, .Casual), "we meet on Tuesday at the harbor")
+    std.test.assert_eq("raw", plain(said, .Raw), said)
+}
+
+test "the right version stays, and what was meant does too, in Clean" {
+    provide { std.sys.Host } {
+        let corrected: u64 = 0
+        for row in table("cleanup/taken-back.tsv")? {
+            if row[2] == "fix" { corrected += 1 }
+            std.test.assert_eq(row[0], plain(row[4], .Clean), if row[5] == "=" { row[4] } else { row[5] })
+        }
+        assert corrected >= 140
+    }
+}
+
+test "word rules cut what must go and leave what must stay" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for row in table("cleanup/word-rules.tsv")? {
+            let got = rules(row[2], .Clean)
+            std.test.assert_eq(row[0], got, if row[3] == "=" { row[2] } else { row[3] })
+            std.test.assert_eq("${row[0]} again", rules(got, .Clean), got)
+            count += 1
+        }
+        assert count > 150
+    }
+}
+
+priv fn prompt_words(said: str, formatting: onset.text.smart.Formatting) -> str {
+    prompt_draft_for_place(said, .Heard, .Prompt, onset.text.vocab.VocabMatcher.empty(), formatting, .Code).draft.words()
+}
+
+/// Sentences the speaker joined with a comma. Professional ends them.
+priv fn ended(id: str) -> str {
+    match id {
+        "s129" => "We went in. The door was open."
+        "s134" => "We have to stop. We have no more paint."
+        "s137" => "The bus is full. Is that the last one?"
+        "s163" => "You can take the car. You can take the bike. I don't mind."
+        _ => ""
+    }
+}
+
+/// The ideal texts were written before the rules, so not every one is reached. What was meant stays in every mode, and
+/// most of what was not goes.
+test "speech becomes what a person would write" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        let missed: u64 = 0
+        for row in table("cleanup/spoken.tsv")? {
+            count += 1
+            let said = row[3]
+            let clean: view str = if row[4] == "=" { said } else { row[4] }
+            let deep: view str = if row[5] == "=" { clean } else { row[5] }
+            let split = ended(row[0])
+            let full: view str = if split.len() > 0 { split } else { deep }
+            for mode in ["clean", "prompt", "professional"] {
+                let got = if mode == "prompt" && row[2] != "keep" { prompt_words(said, .Plain) } else { plain(said, mode_of(mode)) }
+                let want: view str = if mode == "clean" { clean } else if mode == "professional" { full } else { deep }
+                if got != want {
+                    if row[2] == "keep" && !(said.starts_with("So ") && got.len() + 3 == want.len()) { std.test.assert_eq("${row[0]} $mode", got, want.to_owned()) }
+                    missed += 1
+                }
+                let once = plain(said, mode_of(mode))
+                std.test.assert_eq("${row[0]} $mode again", plain(once, mode_of(mode)), once)
+            }
+        }
+        assert count == 204
+        assert missed <= 60
+    }
+}
+
+test "Casual keeps the tone" {
+    for case in [
+        ["It was, honestly, the best soup I ever had, right? And we basically ate all of it.", "it was honestly the best soup I ever had right? and we basically ate all of it"]
+        ["It's kind of a mess, we ran into boxes, into smaller boxes with it.", "it's kind of a mess we ran into smaller boxes with it"]
+    ] { std.test.assert_eq(case[0], plain(case[0], .Casual), case[1]) }
+}
+
+/// Only the letters: Professional may end a sentence where the speaker went on.
+priv fn letters_of(text: str) -> str { onset.core.chars.lowercase(text.replace(".", "").replace(",", "").replace("?", "")) }
+
+test "what is said twice on purpose stays" {
+    for said in [
+        "I just said it again and it happened again."
+        "The bee stung him and he left."
+        "I wrote to her and to him."
+        "They looked for this and this and this."
+        "That does not do what you mean when you say it."
+        "There is no road by that name, a street with that name was closed."
+        "I know where the key is, it is gone."
+        "Is it Monday, is it Tuesday?"
+        "The food they like, the food they eat every day."
+        "We need nails, we need wood and we need time."
+        "She plays in the A team and in the B team."
+        "He told me what it is, what it does and what it costs."
+        "I would never sell it, I would only lend it."
+        "If only I had known, if only you had told me."
+        "He turned it on, the radio played."
+        "It was a big, bright room."
+        "I think so. That is what she said."
+        "It was. We checked twice."
+        "I don't have to. Move it if you like."
+    ] {
+        std.test.assert_eq("clean", plain(said, .Clean), said)
+        std.test.assert_eq("prompt", plain(said, .Prompt), said)
+        std.test.assert_eq("professional", letters_of(plain(said, .Professional)), letters_of(said))
+    }
+}
+
+test "a rewrite keeps the words that carry the logic" {
+    for said in ["It's late, so we should close the shop.", "So it doesn't just hold one box. We need the wide shelf."] { std.test.assert_eq(said, rules(said, .Prompt), said) }
+}
+
+test "code said out loud is code, and ordinary words stay" {
+    provide { std.sys.Host } {
+        for row in table("spoken-code/open.tsv")? {
+            let got = match row[0] {
+                "term" => in_place(row[1], .Prompt, .Terminal)
+                "code" => in_place(row[1], .Prompt, .Code)
+                _ => in_place(row[1], .Clean, .Prose)
+            }
+            // A trap: no word may become a sign.
+            if row[2] == "=" { std.test.assert_eq(row[1], signs(got), signs(row[1])) } else { std.test.assert_eq(row[1], got, row[2]) }
+        }
+        for row in table("formatting/halves.tsv")? { std.test.assert_eq(row[0], rules(row[0], .Clean), if row[1] == "=" { row[0] } else { row[1] }) }
+    }
+}
+
+/// The words of a text that may stand for a sign, and its signs.
+priv fn signs(text: str) -> str {
+    let out = ""
+    for word in std.text.split(onset.core.chars.lowercase(text), " ") {
+        let bare = onset.core.strings.bare(word)
+        if bare is "dot" | "dash" | "slash" | "at" | "underscore" | "camel" | "snake" | "kebab" | "host" { out.push("$bare ") }
+    }
+    for c in text.chars() { if c == '/' || c == '_' || c == '@' { out.push_char(c) } }
+    out
+}
+
+test "raw and the setting off write no command" {
+    let said = "Git checkout dash b feature slash login."
+    std.test.assert_eq("raw", in_place(said, .Raw, .Terminal), said)
+    assert !is_command_line(said, .Heard, .Raw, .Smart, .Terminal)
+    assert is_command_line(said, .Heard, .Prompt, .Smart, .Terminal)
+    std.test.assert_eq("off", polish_for_place(said, .Heard, .Prompt, onset.text.vocab.VocabMatcher.empty(), .Plain, .Terminal).text, said)
+    assert !is_command_line("git status", .Heard, .Prompt, .Foreign, .Terminal)
+}
+
+test "a taught word stands in a command and renames no file" {
+    for case in [
+        ["claude", "clawed", "Put it into claude dot md.", "Put it into CLAUDE.md."]
+        ["quillmark", "quill mark", "cd source slash quill mark", "cd src/quillmark"]
+        ["Gitte", "git", "git status", "git status"]
+    ] {
+        let matcher = onset.text.vocab.VocabMatcher.compile([entry(case[0], [case[1].clone()])])
+        let place: onset.core.style.CodePlace = if case[0] == "claude" { .Code } else { .Terminal }
+        std.test.assert_eq(case[2], polish_for_place(case[2], .Heard, .Prompt, matcher, .Smart, place).text, case[3])
+    }
+}
+
+test "every mode keeps the code the rules wrote" {
+    for mode in ["clean", "professional", "casual"] {
+        let got = in_place("The file is in docs slash setup dot md, and dot env dot local is missing.", mode_of(mode), .Code)
+        assert got.contains("docs/setup.md") && got.contains(" .env.local ")
+    }
+    let said = "Please open source slash main dot rs, run it with dash dash verbose and mail robin at example dot com."
+    let source = prepare_for_place(said, .Heard, .Professional, onset.text.vocab.VocabMatcher.empty(), .Smart, .Code).text
+    std.test.assert_eq("for a model", source, "Please open src/main.rs, run it with --verbose and mail robin@example.com.")
+}
+
+/// The figures, number words and line breaks of a text. Prompt cuts words that ask for nothing and Casual drops marks
+/// and capitals, so only these are compared there.
+priv fn figures(text: str) -> str {
+    let out = ""
+    for line in std.text.split(text, "\n") {
+        for word in onset.core.strings.words(line) {
+            let bare = onset.core.chars.lowercase(onset.core.strings.trim_where(word, { c => !std.text.is_alphanumeric(c) && c != '$' && c != '%' }))
+            let counts = match bare {
+                "zero" | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" | "first" | "second" | "third" | "hundred"
+                    | "thousand" | "million" | "percent" | "dollars" => true
+                _ => std.bytes.of_str(bare).any({ b => std.text.is_ascii_digit(b) })
+            }
+            if counts { out.push("$bare ") }
+        }
+        out.push("/ ")
+    }
+    out
+}
+
+/// "Okay so" stays above a list in Casual and goes in Prompt.
+priv fn below_okay(text: str) -> str { figures(onset.core.strings.after(text, "okay so\n") ?? text) }
+
+priv fn check_figures(file: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    for row in table("formatting/$file")? {
+        for mode in ["clean", "professional", "casual", "prompt"] {
+            let own = if mode == "clean" { row[3].clone() } else if mode == "professional" { row[4].clone() } else { row[5].clone() }
+            if own.len() == 0 { own = row[3].clone() }
+            let want = if own == "=" { plain(row[2], mode_of(mode)) } else { own }
+            let got = rules(row[2], mode_of(mode))
+            let label = "${row[0]} $mode"
+            match mode {
+                "clean" => std.test.assert_eq(label, got, want)
+                "professional" => std.test.assert_eq(label, onset.core.strings.trim_end_set(got, ".").to_owned(), onset.core.strings.trim_end_set(want, ".").to_owned())
+                "casual" => std.test.assert_eq(label, below_okay(got), below_okay(want))
+                _ => std.test.assert_eq(label, figures(got), figures(want))
+            }
+        }
+    }
+}
+
+test "a spoken list becomes numbered lines in every mode" { provide { std.sys.Host } { check_figures("lists.tsv")? } }
+
+test "spoken numbers are figures where people type figures" { provide { std.sys.Host } { check_figures("digits.tsv")? } }
+
+test "ordinary dictations keep their words" { provide { std.sys.Host } { check_figures("ordinary.tsv")? } }
+
+test "restarts go, and the list, the figures and the names stay" {
+    let names = [entry("Zedler", ["zed ler"])]
+    for case in [
+        ["One, order the, order the blue paint. Two, like, call zed ler. Three, a new, a newer rope.", "1. Order the blue paint\n2. Call Zedler\n3. A newer rope"]
+        ["Can you, can you tell zed ler, um, that I need the, the twenty five boxes?", "Can you tell Zedler that I need the 25 boxes?"]
+        ["It costs twenty dollars, it costs thirty dollars with the lid.", "It costs $$20, it costs $$30 with the lid."]
+        ["$$20. It", "$$20, it"]
+    ] {
+        for mode in ["clean", "professional", "prompt"] {
+            // Professional ends the first sentence there.
+            let got = polish_with_rules(case[0], mode_of(mode), names, .Smart).replace("$$20. It", "$$20, it")
+            std.test.assert_eq("$mode ${case[0]}", onset.core.strings.trim_end_set(got, ".").to_owned(), onset.core.strings.trim_end_set(case[1], ".").to_owned())
+        }
+    }
+}
+
+test "the user's own words win over the word that was meant" {
+    let heard = "We should cell the old laptops before the end of the quarter."
+    let meant = heard.replace("cell", "sell")
+    std.test.assert_eq("for a model", prepare_for_model(heard, .Clean, onset.text.vocab.VocabMatcher.empty(), .Plain).text, meant)
+    std.test.assert_eq("raw", prepare_for_model(heard, .Raw, onset.text.vocab.VocabMatcher.empty(), .Plain).text, heard)
+    std.test.assert_eq("cell", polish_with_rules(heard, .Clean, [entry("cell", [])], .Plain), heard)
+    std.test.assert_eq("CellCo", polish_with_rules(heard, .Clean, [entry("CellCo", ["cell"])], .Plain), heard.replace("cell", "CellCo"))
+    std.test.assert_eq("another word", polish_with_rules(heard, .Clean, [entry("Kubernetes", [])], .Plain), meant)
+}
+
+test "a coding app settles only what the words hint at" {
+    std.test.assert_eq("prose", in_place("The bill failed again.", .Clean, .Prose), "The bill failed again.")
+    std.test.assert_eq("code", in_place("The bill failed again.", .Clean, .Code), "The build failed again.")
+    for said in [
+        "He paces around the room."
+        "The bill for the server is due."
+        "We saw a comet."
+        "Lock the file."
+        "How many bar charts are there?"
+        "The colonel gave the order."
+    ] {
+        std.test.assert_eq("code", in_place(said, .Clean, .Code), said)
+        std.test.assert_eq("terminal", in_place(said, .Clean, .Terminal), said)
+    }
+    for mode in ["clean", "casual", "professional", "prompt"] { assert rules("It is slow, it takes a while until it paces.", mode_of(mode)).contains("until it pastes") }
+}
+
+test "Clean writes what was said" {
+    for case in [
+        ["It is at three thirty. Am I late?", "It is at 3:30. Am I late?"]
+        ["There were 25. 15 more came.", "There were 25. 15 more came."]
+        ["That was the point. Twenty people came.", "That was the point. 20 people came."]
+        ["Ask me, um. 15 people came.", "Ask me. 15 people came."]
+        ["We have one hundred five-star reviews.", "We have 100 five-star reviews."]
+        ["We sold two hundred and second prize went to Ana.", "We sold 200 and second prize went to Ana."]
+        ["Add ten mm of padding.", "Add 10 mm of padding."]
+        ["It is a few mm too wide.", "It is a few mm too wide."]
+        ["I know what it is, I know what it does.", "I know what it is, I know what it does."]
+        ["The meeting is over, the meeting notes are out.", "The meeting is over, the meeting notes are out."]
+        ["He, um, I think, is late.", "He, I think, is late."]
+        ["She was like, \"really, you did that?\"", "She was like, \"really, you did that?\""]
+        ["The sign was like \"closed\".", "The sign was like \"closed\"."]
+        ["I only shop if I have to.", "I only shop if I have to."]
+        ["He speeds up spot checks.", "He speeds up spot checks."]
+        ["We need fast API calls.", "We need fast API calls."]
+        ["The open AI question remains.", "The open AI question remains."]
+        ["Open it and type script tags by hand.", "Open it and type script tags by hand."]
+        ["I drove to get hub caps.", "I drove to get hub caps."]
+        ["Push it to get hub.", "Push it to GitHub."]
+        ["We use React and type script.", "We use React and TypeScript."]
+        ["Bring cups, etc. and a cloth.", "Bring cups, etc. and a cloth."]
+        ["Bring a jacket, e.g. the blue one.", "Bring a jacket, e.g. the blue one."]
+        ["We toured the. Louvre last week.", "We toured the Louvre last week."]
+        ["Meet at 3:30 am, no, 3:30 pm.", "Meet at 3:30 PM."]
+        ["Turn the lights off, no, on.", "Turn the lights on."]
+        ["I bought milk, let me correct that, I bought bread.", "I bought bread."]
+    ] { std.test.assert_eq(case[0], rules(case[0], .Clean), case[1]) }
+}
+
+test "Professional takes no word for a command when the recognizer writes marks" {
+    for said in [
+        "We launched new line items for the budget."
+        "The training period next week is full."
+        "My comma key is broken."
+    ] { std.test.assert_eq(said, rules(said, .Professional), said) }
+}
+
+test "a term that differs from a word by its signs needs them" {
+    for case in [
+        ["C++", "Plan C is ready.", "Plan C is ready."]
+        ["C++", "I write C++ and c plus plus.", "I write C++ and C++."]
+        [".NET", "The net result is good.", "The net result is good."]
+        [".NET", "Use dot net here.", "Use .NET here."]
+        ["Ian", "So I an hour ago left.", "So I an hour ago left."]
+    ] {
+        std.test.assert_eq(case[1], polish_with_rules(case[1], .Raw, [entry(case[0], [])], .Smart), case[2])
+        std.test.assert_eq(case[1], polish_with_rules(case[1], .Clean, [entry(case[0], [])], .Smart), case[2])
+    }
+    let said = "The kuberneties cluster is down."
+    std.test.assert_eq("raw", polish_with_rules(said, .Raw, [entry("Kubernetes", [])], .Smart), said)
+}
+
+test "spoken code leaves other words alone" {
+    for case in [
+        ["Echo equals.", "Echo equals."]
+        ["So .env must stay.", ".env must stay."]
+        ["So --force is needed.", "--force is needed."]
+        ["The dash-cam saves to config dot json.", "The dash-cam saves to config.json."]
+        ["bunx prettier dash dash write", "bunx prettier --write"]
+    ] { std.test.assert_eq(case[0], in_place(case[0], .Prompt, .Code), case[1]) }
+}
+
+test "the rules of a prompt cut greetings, openers and empty softeners" {
+    for case in [
+        ["Okay so the build fails on Linux.", "The build fails on Linux."]
+        ["So yeah, the menu is done.", "The menu is done."]
+        ["The menu is done. Oh yeah, the footer is missing a link.", "The menu is done. The footer is missing a link."]
+        ["Alright, open the second tab.", "Open the second tab."]
+        ["Okay, yeah, I closed the ticket.", "I closed the ticket."]
+        ["Hey Claude, quick question. Why does the job run twice?", "Why does the job run twice?"]
+        ["Honestly, the form is too long. If it stays, honestly, we should cut it in half.", "The form is too long. If it stays, we should cut it in half."]
+        ["We're gonna like basically leave it open.", "We're gonna leave it open."]
+        ["The header is you know broken.", "The header is broken."]
+        ["Rename the file. Thanks.", "Rename the file."]
+        ["Rename the file, thanks.", "Rename the file."]
+        ["The thing is, the list is empty.", "The list is empty."]
+        ["Okay so first, run the linter.", "First, run the linter."]
+        ["So yeah, basically the log is empty.", "The log is empty."]
+        ["Yo, the build is red.", "The build is red."]
+        ["Okay so useEffect runs twice.", "useEffect runs twice."]
+        ["Honestly, the chair is broken.", "The chair is broken."]
+        ["Basically, users can't log in.", "Users can't log in."]
+        ["Honestly, we should wait.", "We should wait."]
+        ["The yard is big. And yeah, you know what I mean?", "The yard is big."]
+        ["Yeah, you know what I mean?", "Yeah."]
+        ["The yard is big. And yeah.", "The yard is big. And yeah."]
+        ["And yeah, the yard is big, you know what I mean?", "And the yard is big."]
+        ["Hello. Hi there.", "Hello. Hi there."]
+        ["Hey Claude. Thank you.", "Hey Claude. Thank you."]
+        ["Hello. Open the tab.", "Open the tab."]
+        ["Okay so use port 80, no wait, 81. Honestly, the log is empty.", "Use port 81. The log is empty."]
+    ] { std.test.assert_eq(case[0], prompt_words(case[0], .Smart), case[1]) }
+}
+
+test "the rules of a prompt keep what only looks like fluff" {
+    for said in [
+        "So far the tests pass."
+        "So that is why it fails."
+        "So good."
+        "So basically the same."
+        "Hi Sarah, the build is done."
+        "So does the client."
+        "Yeah, the second one."
+        "Yeah, but only on Fridays."
+        "Okay."
+        "Thanks."
+        "Hello, world should print first."
+        "The two pages are basically the same."
+        "The migration is basically done."
+        "What kind of error is it?"
+        "The page looks kind of empty."
+        "Use the same sort of button."
+        "Do you know where it lives?"
+        "Is it okay to delete the branch?"
+        "I think the cache is stale."
+        "Maybe the lock is never released."
+        "Take the word basically out of the notes."
+        "The fillers are honestly, basically, and you know."
+        "The label says \"Okay so we start\" and nothing else."
+        "The endpoint is gone. So the client must stop calling it."
+        "Can you check the log?"
+        "Honestly, bring another chair, but I still like this one."
+        "Basically, paint it red."
+        "Honestly, move the chair that is broken."
+        "Basically, wash what was left outside."
+        "Obviously, bring up a different chair, but I still like this one."
+        "Obviously, the chair is broken."
+        "Use the proxy, no wait, the cache is what fails. Honestly, the log is empty."
+    ] { std.test.assert_eq(said, prompt_words(said, .Smart), said) }
+    // Only a prompt cuts openers.
+    let said = "Okay so the build fails. Honestly, the log looks kind of empty."
+    std.test.assert_eq("clean", rules(said, .Clean), said)
+}
+
+test "the scorer is told which rules changed a text" {
+    let fired = smart_rules_fired("Dear Sam, new line, thanks for the twenty five eggs.", .Clean, onset.text.vocab.VocabMatcher.empty())
+    std.test.assert_eq("fired", std.text.join(fired, " "), "breaks numbers")
+}
