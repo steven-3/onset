@@ -1,0 +1,106 @@
+/// The signed list of what a channel offers.
+namespace onset.update.manifest
+
+pub const SUPPORTED_SCHEMA: u32 = 1
+
+@derive(std.Json, Eq)
+pub struct Asset {
+    pub url: str
+    pub size: u64
+    pub sha256: str
+}
+
+@derive(std.Json, Eq)
+pub struct Manifest {
+    pub schema: u32
+    pub channel: onset.core.build_info.UpdateChannel
+    pub version: str
+    pub build: u64
+    pub commit: str
+    pub published: str
+    pub notes_url: str
+    pub min_os: Map<str, str> = Map.new()
+    pub assets: Map<str, Asset> = Map.new()
+}
+
+@derive(std.Json, Copy)
+priv struct SchemaOnly { schema: u32 }
+
+pub enum Verified {
+    V1(Manifest)
+    /// From a later Onset, which this one cannot read.
+    UnsupportedSchema { schema: u32 }
+}
+
+/// Looks at `text` only after `signature` (base64) proves that the owner of `key` (base64) made it.
+pub fn verified(key: str, text: [u8], signature: [u8]) -> Verified needs { onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+    let .Some(owner) = decoded(key) else { fail .InvalidSignature }
+    let .Ok(written) = try std.text.from_utf8_slice(signature) else { fail .InvalidSignature }
+    let .Some(proof) = decoded(written) else { fail .InvalidSignature }
+    if !onset.os.mac.signature.fits(owner, text, proof) { fail .InvalidSignature }
+
+    let only: SchemaOnly = parsed(text, "schema")?
+    if only.schema == 0 { fail .InvalidManifest("manifest schema must be >= 1") }
+    if only.schema > SUPPORTED_SCHEMA { return .UnsupportedSchema { schema: only.schema } }
+    if has_half_character(text) { fail .InvalidManifest("parse manifest: half a character") }
+    let manifest: Manifest = parsed(text, "manifest")?
+    if onset.core.chars.trim(manifest.version).len() == 0 { fail .InvalidManifest("manifest version cannot be empty") }
+    .V1(manifest)
+}
+
+priv fn parsed<T: std.Json>(text: [u8], what: str) -> T fails { onset.update.UpdateError } {
+    try { std.json.decode_bytes<T>(text)? } catch {
+        std.json.Bad { at, expected, .. } => fail onset.update.UpdateError.InvalidManifest("parse $what: expected $expected at byte $at")
+    }
+}
+
+/// Whether JSON names half of a pair of UTF-16 alone, such as `\ud800`. `std.json` reads that as
+/// U+FFFD, and so would show the user something that nobody signed.
+priv fn has_half_character(text: [u8]) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        // A backslash.
+        if text[at] != 0x5c {
+            at += 1
+            continue
+        }
+        match utf16(text, at) {
+            .Some(first) if first >= 0xd800 && first < 0xdc00 => {
+                let pair = utf16(text, at + 6) is .Some(second) && second >= 0xdc00 && second < 0xe000
+                if !pair { return true }
+                at += 12
+            }
+            .Some(first) if first >= 0xdc00 && first < 0xe000 => return true
+            .Some(_) => at += 6
+            .None => at += 2
+        }
+    }
+    false
+}
+
+/// The number in the `\uXXXX` at `at`.
+priv fn utf16(text: [u8], at: u64) -> Option<u32> {
+    if at + 6 > text.len() || text[at] != 0x5c || text[at + 1] != 0x75 { return .None }
+    let number: u32 = 0
+    for i in at + 2..at + 6 {
+        let .Some(digit) = std.enc.hex_nibble(text[i]) else { return .None }
+        number = number * 16 + digit.to_u32()
+    }
+    .Some(number)
+}
+
+priv fn decoded(base64: str) -> Option<Vec<u8>> {
+    (try std.enc.base64_decode_vec(onset.core.chars.trimmed(base64), .Standard)).ok()
+}
+
+/// `text` as 64 small hexadecimal digits.
+pub fn checked_sha256(text: str) -> str fails { onset.update.UpdateError } {
+    let digest = onset.core.chars.trimmed(text)
+    let bytes: [u8] = digest
+    let good = bytes.len() == 64
+    for b in bytes {
+        if std.enc.hex_nibble(b) is .None { good = false }
+    }
+    if !good { fail .InvalidManifest("asset sha256 must be 64 hex characters, got '$digest'") }
+    onset.core.chars.ascii_lowercase(digest)
+}

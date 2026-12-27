@@ -1,0 +1,231 @@
+namespace onset.update.check
+
+// Feeds signed with a key made here, served by a small server on this Mac or read from a folder.
+
+priv const BUILD: u64 = 202_612_212_230
+
+priv const APP: str = "https://github.com/steven-3/onset/releases/download/nightly/Onset.zip"
+
+pub fn test_seed() -> Vec<u8> { [i.to_u8() for i in 1u64..=32] }
+
+pub fn test_policy(feed: str) -> Policy needs { onset.os.mac.signature.System, std.Unsafe } {
+    Policy { key: std.enc.base64_str(onset.os.mac.signature.public_key(test_seed()) ?? [], .Standard), feed: .Some(feed.clone()) }
+}
+
+pub fn test_build(build: u64) -> onset.core.build_info.BuildInfo {
+    onset.core.build_info.BuildInfo { version: "0.1.0", build, channel: .Nightly }
+}
+
+pub fn test_client() -> onset.os.mac.http.Client needs { onset.os.mac.http.System } { onset.os.mac.http.Client.new() }
+
+pub fn sha256(bytes: [u8]) -> str needs { onset.os.mac.digest.Digest } {
+    let sum = onset.os.mac.digest.Sha256.new()
+    sum.add(bytes)
+    sum.hex()
+}
+
+/// The feed and its signature, by the address where they are asked for. `url` is that of the app.
+pub fn test_feed(channel: str, url: str, size: u64, digest: str) -> Vec<Page> needs { onset.os.mac.signature.System, std.Unsafe } {
+    let text = "{\"schema\":1,\"channel\":\"$channel\",\"version\":\"0.2.0\",\"build\":${BUILD},\"commit\":\"0123\",\"published\":\"2026-12-21T22:30:00Z\",\"notes_url\":\"https://github.com/steven-3/onset/releases/tag/nightly\",\"min_os\":{\"macos\":\"14.0\"},\"later\":{\"kept\":false},\"assets\":{\"macos-arm64\":{\"url\":\"$url\",\"size\":$size,\"sha256\":\"$digest\"}}}"
+    let proof = std.enc.base64_str(onset.os.mac.signature.sign(test_seed(), std.bytes.of_str(text)) ?? [], .Standard)
+    [Page { path: "/onset-nightly.json", body: text }, Page { path: "/onset-nightly.json.sig", body: "$proof\n" }]
+}
+
+/// What the server answers for `path`.
+pub struct Page {
+    pub path: str
+    pub body: str = ""
+    pub status: u64 = 200
+    pub location: str = ""
+    /// What `content-length` says, when that is not the truth.
+    pub length: Option<u64> = .None
+    /// A pause before each of so many pieces of the body.
+    pub pieces: u64 = 1
+    pub pause_ms: u64 = 0
+    /// How long the connection stays open after that.
+    pub hold_ms: u64 = 0
+}
+
+priv struct Serving { listener: std.os.Fd, pages: Vec<Page>, asked: Shared<Mutex<Vec<str>>> }
+
+/// Runs `use_it` with the address of a server that has `pages`, and gives the requests that came. It
+/// is asked `/stop` at the end.
+pub fn with_server(pages: Vec<Page>, use_it: str -> () from { use_it }) -> Vec<str> needs { std.sys.Net, std.sys.Clock, std.sys.Threads } fails { std.sys.IoError } {
+    let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    defer Shared.release_mutex(move asked)
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 16 })?
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let serving = Serving { listener, pages: pages.clone(), asked: asked.share() }
+    match move std.sys.Thread.spawn(move serving, std.sys.Thread.Options {}, { move s => serve(move s) }) {
+        .Ok(server) => {
+            use_it("http://127.0.0.1:$port")
+            let _: Option<()> = try stop(port)
+            std.sys.Thread.join(move server)
+        }
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            let Serving { listener, pages: _, asked } = move arg
+            std.sys.Net.close_quiet(move listener)
+            Shared.release_mutex(move asked)
+            assert false
+            let _ = error
+        }
+    }
+    asked.with_mutex({ mut all => all.clone() })
+}
+
+priv fn stop(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let line = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move line)
+    std.sys.Net.send(line, "GET /stop HTTP/1.1\r\n\r\n")?
+}
+
+priv fn serve(move s: Serving) needs { std.sys.Net, std.sys.Clock } {
+    let Serving { listener, pages, asked } = move s
+    while try { answer_one(listener, pages, asked)? } catch { std.sys.IoError { .. } => true } {}
+    std.sys.Net.close_quiet(move listener)
+    Shared.release_mutex(move asked)
+}
+
+priv fn answer_one(listener: std.os.Fd, pages: Vec<Page>, asked: Shared<Mutex<Vec<str>>>) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let peer = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move peer)
+    let came = std.bytes.Bytes.new()
+    while !came.view_of().ends_with(b"\r\n\r\n") {
+        if std.sys.Net.recv(peer, mut came)? == 0 { return true }
+    }
+    let request = std.text.from_utf8_lossy(came.view_of())
+    let path = request.split(" ")[1].clone()
+    if path == "/stop" { return false }
+    asked.with_mutex({ mut all => all.push(request) })
+    for page in pages {
+        if page.path != path { continue }
+        let moved = if page.location == "" { "" } else { "location: ${page.location}\r\n" }
+        // Without a type the system keeps back the head until 512 bytes came, to guess one.
+        std.sys.Net.send(peer, "HTTP/1.1 ${page.status} Said\r\n${moved}content-type: application/octet-stream\r\ncontent-length: ${page.length ?? page.body.len()}\r\nconnection: close\r\n\r\n")?
+        let body: [u8] = page.body
+        for i in 0..page.pieces {
+            if page.pause_ms > 0 { std.time.sleep(std.time.millis(page.pause_ms.to_i64())) }
+            std.sys.Net.send(peer, body[body.len() * i / page.pieces..body.len() * (i + 1) / page.pieces])?
+        }
+        if page.hold_ms > 0 { std.time.sleep(std.time.millis(page.hold_ms.to_i64())) }
+        return true
+    }
+    std.sys.Net.send(peer, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")?
+    true
+}
+
+priv fn asked_of(pages: Vec<Page>, build: u64) -> Result<CheckOutcome, onset.update.UpdateError> needs { std.sys.Net, std.sys.Clock, std.sys.Threads, std.sys.Fs, onset.os.mac.http.System, onset.os.mac.signature.System, std.Unsafe } {
+    let client = test_client()
+    let told: Result<CheckOutcome, onset.update.UpdateError> = .Err(.InvalidSignature)
+    let _ = with_server(pages, { base => told = try check(client, .Nightly, test_build(build), test_policy(base)) }) ?? []
+    client.end()
+    told
+}
+
+test "a good feed is an update for an older build, and the requests say only which Onset asks" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.signature.Keys, std.Unsafe } {
+        let client = test_client()
+        defer client.end()
+        let feed = test_feed("nightly", APP, 10, "A".repeat(64))
+        let asked = with_server(feed, { base =>
+            let found = try check(client, .Nightly, test_build(BUILD - 1), test_policy(base))
+            assert found is .Ok(.Available(update)) && update.build == BUILD && update.asset_filename == "Onset.zip" && update.asset.sha256 == "a".repeat(64)
+            for build in [BUILD, BUILD + 70] {
+                assert (try check(client, .Nightly, test_build(build), test_policy(base))) is .Ok(.UpToDate)
+            }
+        })?
+        assert asked.len() == 6
+        for request in asked {
+            let text = onset.core.chars.ascii_lowercase(request)
+            assert text.contains("user-agent: onset/0.1.0\r\n") && text.contains("accept-language: *\r\n") && !text.contains("cookie")
+        }
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a feed is refused when its signature does not fit, it is of another channel, or too long" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.signature.Keys, std.Unsafe } {
+        let changed = test_feed("nightly", APP, 10, "a".repeat(64))
+        changed[0].body = changed[0].body.replace("0.2.0", "0.3.0")
+        assert asked_of(changed, 1) is .Err(.InvalidSignature)
+        let unsigned = test_feed("nightly", APP, 10, "a".repeat(64))
+        unsigned[1].body = "not base64!!!"
+        assert asked_of(unsigned, 1) is .Err(.InvalidSignature)
+        assert asked_of(test_feed("stable", APP, 10, "a".repeat(64)), 1) is .Err(.ChannelMismatch { expected: .Nightly, found: .Stable })
+        assert asked_of([Page { path: "/onset-nightly.json", body: "a".repeat(262_145) }], 1) is .Err(.InvalidManifest(_))
+        assert asked_of([], 1) is .Err(.Network(why)) && why == onset.core.copy.net_refused(404)
+        // The app has to be a release on GitHub, whoever signed the feed and wherever it lies.
+        assert asked_of(test_feed("nightly", "http://127.0.0.1:1/Onset.zip", 10, "a".repeat(64)), 1) is .Err(.DisallowedAssetUrl(_))
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a redirect leads to the same server and nowhere else, and not round and round" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.signature.Keys, std.Unsafe } {
+        let feed = test_feed("nightly", APP, 10, "a".repeat(64))
+        feed[0].path = "/there"
+        feed.push(Page { path: "/onset-nightly.json", status: 302, location: "/there" })
+        assert asked_of(feed, 1) is .Ok(.Available(_))
+        for away in ["http://localhost:1/x", "https://github.com/steven-3/onset/releases/x/y", "/a/../b", "/a/%2e%2e/b", "http://user@127.0.0.1/x"] {
+            assert asked_of([Page { path: "/onset-nightly.json", status: 302, location: away.clone() }], 1) is .Err(.RedirectDisallowed { .. })
+        }
+        assert asked_of([Page { path: "/onset-nightly.json", status: 302, location: "/onset-nightly.json" }], 1) is .Err(.Network(why)) && why.starts_with("too many redirects")
+        assert asked_of([Page { path: "/onset-nightly.json", status: 302 }], 1) is .Err(.Network(why)) && why.contains("missing Location")
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a feed in a folder is read like one from the network" {
+    provide { std.sys.Host, onset.os.mac.http.System, onset.os.mac.signature.Keys, std.Unsafe } {
+        let folder = std.r#test.TempDir.with_prefix("onset feed ")?
+        defer { let _: Option<()> = try folder.close() }
+        let client = test_client()
+        defer client.end()
+        let policy = test_policy("file://${folder.path().replace(" ", "%20")}")
+        assert (try check(client, .Nightly, test_build(1), policy)) is .Err(.Io(_))
+        for page in test_feed("nightly", APP, 10, "a".repeat(64)) { std.sys.write_text("${folder.path()}${page.path}", page.body)? }
+        assert (try check(client, .Nightly, test_build(1), policy)) is .Ok(.Available(_))
+        std.sys.write_text("${folder.path()}/onset-nightly.json.sig", "a".repeat(1_025))?
+        assert (try check(client, .Nightly, test_build(1), policy)) is .Err(.InvalidManifest(_))
+        assert mac_frameworks.linked()
+    }
+}
+
+test "the policy of the app has the key of the releases, whatever the environment says" {
+    let policy = Policy.production({ name => if name == "ONSET_UPDATE_FEED_URL" { .Some(" http://127.0.0.1:8080/ ") } else { .None } })?
+    assert policy.key == onset.update.RELEASE_PUBLIC_KEY && policy.feed_url(.Stable) == "http://127.0.0.1:8080/onset-stable.json"
+    assert (try Policy.production({ _ => .Some("https://evil.example/feed") })) is .Err(.DisallowedAssetUrl(_))
+    let github = Policy.production({ _ => .Some("  ") })?
+    assert github.feed_url(.Nightly) == onset.update.NIGHTLY_FEED_URL && github.feed_url(.Stable) == onset.update.STABLE_FEED_URL
+}
+
+test "a server that nothing on this Mac vouches for is named as that" {
+    provide { std.sys.Host, onset.os.mac.http.System } {
+        let folder = std.r#test.TempDir.with_prefix("onset-tls-")?
+        defer { let _: Option<()> = try folder.close() }
+        let (key, made) = ("${folder.path()}/key", "${folder.path()}/made")
+        let command = std.sys.command("/usr/bin/openssl")
+        command.args = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-keyout", key.clone(), "-out", made.clone()]
+        let _ = std.sys.Process.run(command)?
+        let free = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let port = std.sys.Net.local_port(free) ?? 0
+        std.sys.Net.close_quiet(move free)
+        let server = onset.os.helper.start("/usr/bin/openssl", ["s_server", "-quiet", "-accept", "$port", "-key", key, "-cert", made])?
+        defer onset.os.helper.kill(move server)
+        let client = test_client()
+        defer client.end()
+        let said = ""
+        // Until it listens there is no answer at all.
+        let give_up = std.perf.now_ns() + 10_000_000_000
+        while std.perf.now_ns() < give_up {
+            match move (try follow(client, "https://localhost:$port/file", "0.1.0")) {
+                .Ok(answer) => onset.os.mac.http.close(move answer)
+                .Err(why) => { said = "$why" }
+            }
+            if !said.contains("connect") { break }
+        }
+        std.test.assert_eq("said", said, "network error: ${onset.core.copy.NET_NOT_TRUSTED}")
+        assert mac_frameworks.linked()
+    }
+}

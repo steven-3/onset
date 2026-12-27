@@ -1,0 +1,117 @@
+namespace onset.update.download
+
+priv const APP: str = "https://github.com/steven-3/onset/releases/download/nightly/Onset.zip"
+
+priv fn update_of(app: str) -> onset.update.check.AvailableUpdate needs { onset.os.mac.digest.Digest } {
+    onset.update.check.AvailableUpdate {
+        channel: .Nightly
+        version: "0.2.0"
+        build: 7
+        commit: "0123"
+        published: ""
+        notes_url: ""
+        asset: onset.update.manifest.Asset { url: APP, size: app.len(), sha256: onset.update.check.sha256(std.bytes.of_str(app)) }
+        asset_filename: "Onset.zip"
+    }
+}
+
+priv struct Got { result: Result<StagedUpdate, onset.update.UpdateError>, left: Vec<str>, app: str, asked: u64 }
+
+/// Downloads `app` twice from a server that has `pages`, and says what lies in the folder then.
+priv fn got(app: str, pages: Vec<onset.update.check.Page>, stall_ms: u64) -> Got needs { std.sys.Host, std.sys.Threads, onset.os.mac.http.System, onset.os.mac.signature.System, onset.os.mac.digest.Digest, std.Unsafe } fails { std.sys.IoError } {
+    let folder = std.r#test.TempDir.with_prefix("onset-staging-")?
+    defer { let _: Option<()> = try folder.close() }
+    let staging = "${folder.path()}/updates"
+    std.sys.Fs.make_dir_all(staging)?
+    std.sys.write_text("$staging/6-Onset.zip", "old")?
+    let client = onset.update.check.test_client()
+    defer client.end()
+    let result: Result<StagedUpdate, onset.update.UpdateError> = .Err(.InvalidSignature)
+    let asked = onset.update.check.with_server(pages, { base =>
+        let policy = onset.update.check.test_policy(base)
+        result = try within(client, update_of(app), staging, onset.update.check.test_build(1), policy, stall_ms * 1_000_000)
+        if result is .Ok(_) { result = try within(client, update_of(app), staging, onset.update.check.test_build(1), policy, stall_ms * 1_000_000) }
+    })?
+    let left: Vec<str> = []
+    let there = ""
+    for entry in std.sys.Fs.list(staging)? {
+        left.push(entry.name.clone())
+        if entry.name.starts_with("7-") { there = std.sys.Fs.read_text("$staging/${entry.name}") ?? "" }
+    }
+    Got { result, left, app: there, asked: asked.len() }
+}
+
+test "a good app is staged once, and the older one goes" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.signature.Keys, onset.os.mac.digest.Digest, std.Unsafe } {
+        let app = "app ".repeat(100_000)
+        let it = got(app, [onset.update.check.Page { path: "/Onset.zip", body: app.clone() }], 5_000)?
+        assert it.result is .Ok(staged) && staged.size == 400_000 && staged.asset_path.ends_with("/7-Onset.zip")
+        assert it.left == ["7-Onset.zip"] && it.app == app && it.asked == 1
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a damaged app leaves nothing behind" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.signature.Keys, onset.os.mac.digest.Digest, std.Unsafe } {
+        let app = "0123456789abcdef"
+        let other = got(app, [onset.update.check.Page { path: "/Onset.zip", body: "0123456789abcdeF" }], 5_000)?
+        assert other.result is .Err(.Sha256Mismatch { .. })
+        let longer = got(app, [onset.update.check.Page { path: "/Onset.zip", body: "0123456789abcdef!" }], 5_000)?
+        assert longer.result is .Err(.SizeMismatch { expected: 16, actual: 17 })
+        let cut = got(app, [onset.update.check.Page { path: "/Onset.zip", body: "0123", length: .Some(16) }], 5_000)?
+        assert cut.result is .Err(.TruncatedDownload { expected: 16, .. })
+        let away = got(app, [onset.update.check.Page { path: "/Onset.zip", status: 302, location: "http://127.0.0.1:1/Onset.zip" }], 5_000)?
+        assert away.result is .Err(.RedirectDisallowed { .. })
+        let gone = got(app, [], 5_000)?
+        assert gone.result is .Err(.Network(_))
+        for it in [other, longer, cut, away, gone] { assert it.left == ["6-Onset.zip"] }
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a slow app arrives, and one that stands still is given up" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.signature.Keys, onset.os.mac.digest.Digest, std.Unsafe } {
+        let app = "abcdef".repeat(4_096)
+        // 1.5 seconds in all, and never more than one without anything.
+        let slow = got(app, [onset.update.check.Page { path: "/Onset.zip", body: app.clone(), pieces: 6, pause_ms: 250 }], 1_000)?
+        assert slow.result is .Ok(_) && slow.app == app
+        let from = std.perf.now_ns()
+        let still = got(app, [onset.update.check.Page { path: "/Onset.zip", body: "abcd", length: .Some(app.len()), hold_ms: 1_000 }], 150)?
+        assert still.result is .Err(.Network(why)) && why.contains("stalled after 4 of")
+        assert std.perf.now_ns() - from < 2_000_000_000 && still.left == ["6-Onset.zip"]
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a staged app that was changed, made longer, or is a link now is refused" {
+    provide { std.sys.Host, onset.os.mac.digest.Digest } {
+        let folder = std.r#test.TempDir.with_prefix("onset-staged-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/7-Onset.zip"
+        let update = staged(update_of("the app"), path, Measured { size: 7, sha256: onset.update.check.sha256(b"the app") })
+        assert (try verify_staged(update)) is .Err(.Io(_))
+        std.sys.write_text(path, "the app")?
+        verify_staged(update)?
+        std.sys.write_text(path, "The app")?
+        assert (try verify_staged(update)) is .Err(.Sha256Mismatch { .. })
+        std.sys.write_text(path, "the app!")?
+        assert (try verify_staged(update)) is .Err(.SizeMismatch { .. })
+        std.sys.write_text("${folder.path()}/real", "the app")?
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.symlink("${folder.path()}/real", path)?
+        assert (try verify_staged(update)) is .Err(.Io(why)) && why.contains("not a regular file")
+    }
+}
+
+test "stale staged files go, and a newer update and what is not ours stay" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("onset-stale-")?
+        defer { let _: Option<()> = try folder.close() }
+        for name in ["10-a.exe", "15-b.exe", "20-c.exe", "20-c.exe.part.4711.0", "notes.txt", "x-1"] { std.sys.write_text("${folder.path()}/$name", name)? }
+        std.sys.Fs.make_dir_all("${folder.path()}/10-folder")?
+        remove_stale(folder.path(), onset.update.check.test_build(15))
+        remove_stale("${folder.path()}/none", onset.update.check.test_build(15))
+        assert std.sys.Fs.list(folder.path())?.len() == 4
+        for name in ["10-folder", "20-c.exe", "notes.txt", "x-1"] { assert std.sys.Fs.exists("${folder.path()}/$name")? }
+    }
+}

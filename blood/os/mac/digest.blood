@@ -1,0 +1,53 @@
+/// SHA-256 by the system (CommonCrypto), because Blood's own is unaudited.
+namespace onset.os.mac.digest
+
+/// `CC_SHA256_CTX`: how much came, the state, and the block that is not full yet.
+@repr(C) struct Context { count: [u32; 2], hash: [u32; 8], block: [u32; 16] }
+
+@target(os: "macos")
+pub shareable extern service Digest {
+    fn start(mut context: Context) -> i32 = "CC_SHA256_Init"
+    fn add(mut context: Context, @ptr bytes: [u8], length: u32) -> i32 = "CC_SHA256_Update"
+    fn finish(@ptr mut out: [u8], mut context: Context) -> i32 = "CC_SHA256_Final"
+}
+
+pub struct Sha256 { priv context: Context }
+
+pub fn Sha256.new() -> Sha256 needs { Digest } {
+    let context = Context { count: [0; 2], hash: [0; 8], block: [0; 16] }
+    let _ = Digest.start(mut context)
+    Sha256 { context }
+}
+
+pub fn Sha256.add(mut s: Sha256, bytes: [u8]) needs { Digest } {
+    // The system takes the length in 32 bits.
+    let most: u64 = 1024 * 1024 * 1024
+    let at: u64 = 0
+    while at < bytes.len() {
+        let to = std.num.min(at + most, bytes.len())
+        let _ = Digest.add(mut s.context, bytes[at..to], (to - at).to_u32())
+        at = to
+    }
+}
+
+/// The sum in small hexadecimal digits. Nothing can be added afterwards.
+pub fn Sha256.hex(mut s: Sha256) -> str needs { Digest } {
+    let out: [u8; 32] = [0; 32]
+    let _ = Digest.finish(mut out, mut s.context)
+    std.enc.hex_32(out)
+}
+
+test "the sums of FIPS 180-4, in one piece and in many" {
+    provide { Digest } {
+        let none = Sha256.new()
+        std.test.assert_eq("nothing", none.hex(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        let abc = Sha256.new()
+        abc.add(b"a")
+        abc.add(b"bc")
+        std.test.assert_eq("abc", abc.hex(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let long = Sha256.new()
+        let piece: Vec<u8> = Vec.filled(1_000, 'a')
+        for _ in 0..1_000 { long.add(piece) }
+        std.test.assert_eq("a million", long.hex(), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+    }
+}

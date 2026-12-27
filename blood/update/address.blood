@@ -1,0 +1,225 @@
+/// Which web addresses the updater trusts. An address is read twice: as it was written, where a
+/// port, a name before `@` and `..` are still visible, and as the WHATWG standard reads it, which
+/// leaves them out.
+namespace onset.update.address
+
+const OWNER_AND_REPO: [str; 2] = ["steven-3", "onset"]
+
+/// `raw` as the standard reads it. None for one with a user name or password, a backslash, a control
+/// character, or a part of the path that leads out of its folder, also when that is written as
+/// `%2e%2e`, `%2f` or `%5c`, once or twice encoded.
+pub fn strict(raw: str) -> Option<std.url.Url> {
+    if raw.len() == 0 || has_control(raw) || climbs(raw) { return .None }
+    if authority(raw) is .Some(named) && named.contains("@") { return .None }
+    let .Ok(url) = try std.url.parse(raw) else { return .None }
+    if url.userinfo.len() > 0 { return .None }
+    for part in segments(url) {
+        if is_forbidden(part) { return .None }
+    }
+    .Some(url)
+}
+
+/// The parts of the path, also the empty ones. None at all for an address such as `mailto:a`.
+pub fn segments(url: std.url.Url) -> Vec<str> {
+    if !url.path.starts_with("/") { return [] }
+    let path = url.path[1..].clone()
+    [part.clone() for part in path.split("/")]
+}
+
+/// What a redirect from `base` to `location` leads to. None when that is no address, or leads out of
+/// its folder. A port or user name in `location` stays in it, so that `may_redirect` sees it.
+pub fn redirected(base: str, location: str) -> Option<str> {
+    let to = onset.core.chars.trimmed(location)
+    if to.len() == 0 || climbs(to) { return .None }
+    let .Ok(from) = try std.url.parse(base) else { return .None }
+    // The standard overlooks more than two slashes, and the Rust refuses them.
+    if to.starts_with("///") && (from.scheme == "https" || from.scheme == "http") { return .None }
+    let .Ok(joined) = try from.resolve(to) else { return .None }
+    if to.contains("://") { return .Some(to) }
+    if to.starts_with("//") { return .Some("${from.scheme}:$to") }
+    .Some(joined.href())
+}
+
+/// Whether what was asked for at `first` may come from `target`: a release on GitHub from the same
+/// place there or from where GitHub keeps its files, and anything else only from the same server.
+pub fn may_redirect(first: str, target: str) -> bool {
+    let .Some(from) = strict(first) else { return false }
+    let .Some(to) = strict(target) else { return false }
+    if is_on_github(first, from) && is_release(from) {
+        if to.scheme != "https" || names_port(target) || to.port is .Some(_) { return false }
+        return match to.host {
+            "github.com" => is_release(to)
+            "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true
+            _ => false
+        }
+    }
+    to.scheme == from.scheme && to.host == from.host && port_of(to) == port_of(from)
+}
+
+/// Whether `raw` is a page of the repository, for a link that the user is shown.
+pub fn is_repo_page(raw: str) -> bool {
+    let .Some(url) = strict(raw) else { return false }
+    is_on_github(raw, url) && starts_with(filled(url), OWNER_AND_REPO)
+}
+
+/// The file name of the app at `raw`, which has to be a file of a release:
+/// `https://github.com/steven-3/onset/releases/download/<tag>/<name>`.
+pub fn asset_name(raw: str) -> str fails { onset.update.UpdateError } {
+    let text = onset.core.chars.trimmed(raw)
+    let refused = onset.update.UpdateError.DisallowedAssetUrl(text.clone())
+    let .Some(url) = strict(text) else { fail refused }
+    if url.query is .Some(_) || url.fragment is .Some(_) || !is_on_github(text, url) { fail refused }
+    let parts = segments(url)
+    if parts.len() < 6 || parts.contains("") || !starts_with(parts, OWNER_AND_REPO) || parts[2] != "releases" || parts[3] != "download" {
+        fail refused
+    }
+    parts[parts.len() - 1].clone()
+}
+
+/// The path of a `file:` address on this Mac. None for any other address.
+pub fn file_path(raw: str) -> Option<str> {
+    let .Ok(url) = try std.url.parse(raw) else { return .None }
+    if url.scheme != "file" || url.host != "" || !url.path.starts_with("/") { return .None }
+    let path = percent_decoded(url.path)
+    if path is .Some(text) && text.contains("\0") { return .None }
+    path
+}
+
+/// Refuses a feed in `FEED_OVERRIDE_ENV` that is not on this Mac.
+pub fn check_local_feed(feed: str) fails { onset.update.UpdateError } {
+    let text = onset.core.chars.trimmed(feed)
+    let .Some(url) = strict(text) else { fail not_local("is not a valid local feed URL", feed) }
+    if url.query is .Some(_) || url.fragment is .Some(_) { fail not_local("must not contain a query or fragment", feed) }
+    match url.scheme {
+        "file" => {
+            if url.host != "" { fail not_local("file URL must be local", feed) }
+            if file_path(text) is .None { fail not_local("file URL is not a valid local path", feed) }
+        }
+        "http" => {
+            if url.host != "127.0.0.1" && url.host != "[::1]" && url.host != "localhost" {
+                fail not_local("http host must be 127.0.0.1, [::1], or localhost", feed)
+            }
+        }
+        _ => fail not_local("must use file:// or http:// loopback", feed)
+    }
+}
+
+priv fn not_local(why: str, feed: str) -> onset.update.UpdateError {
+    .DisallowedAssetUrl("${onset.update.FEED_OVERRIDE_ENV} $why: '$feed'")
+}
+
+priv fn is_on_github(raw: str, url: std.url.Url) -> bool {
+    url.scheme == "https" && url.host == "github.com" && url.port is .None && !names_port(raw)
+}
+
+/// `/steven-3/onset/releases/` and at least one part more.
+priv fn is_release(url: std.url.Url) -> bool {
+    let parts = filled(url)
+    parts.len() >= 4 && starts_with(parts, OWNER_AND_REPO) && parts[2] == "releases"
+}
+
+priv fn starts_with(parts: Vec<str>, first: [str]) -> bool {
+    if parts.len() < first.len() { return false }
+    for i in 0..first.len() {
+        if parts[i] != first[i] { return false }
+    }
+    true
+}
+
+priv fn filled(url: std.url.Url) -> Vec<str> { segments(url).filter { part => part.len() > 0 } }
+
+priv fn port_of(url: std.url.Url) -> Option<u16> {
+    if url.port is .Some(port) { return .Some(port) }
+    match url.scheme {
+        "http" | "ws" => .Some(80)
+        "https" | "wss" => .Some(443)
+        "ftp" => .Some(21)
+        _ => .None
+    }
+}
+
+/// Where the path, query or fragment of `raw` starts after its `://`, and where that is.
+priv fn after_scheme(raw: str) -> Option<u64> {
+    let .Some(at) = std.text.find_sub_in(raw, 0, raw.len(), "://") else { return .None }
+    .Some(at + 3)
+}
+
+/// What stands between `://` and the path, as it was written.
+priv fn authority(raw: str) -> Option<str> {
+    let .Some(from) = after_scheme(raw) else { return .None }
+    let to = from
+    while to < raw.len() && raw.byte(to) != '/' && raw.byte(to) != '?' && raw.byte(to) != '#' { to += 1 }
+    .Some(raw[from..to].clone())
+}
+
+/// Whether a port is written there, also the usual one.
+priv fn names_port(raw: str) -> bool {
+    let .Some(named) = authority(raw) else { return false }
+    let bytes: [u8] = named
+    let from: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == '@' { from = i + 1 }
+    }
+    if from < bytes.len() && bytes[from] == '[' {
+        while from < bytes.len() && bytes[from] != ']' { from += 1 }
+        if from == bytes.len() { return true }
+    }
+    named[from..].contains(":")
+}
+
+priv fn has_control(text: str) -> bool {
+    let bytes: [u8] = text
+    for b in bytes {
+        if b < 32 || b == 127 { return true }
+    }
+    false
+}
+
+/// Whether the path in `raw`, as it was written, has a part that `is_forbidden`.
+priv fn climbs(raw: str) -> bool {
+    if raw.contains("\\") { return true }
+    let end: u64 = 0
+    while end < raw.len() && raw.byte(end) != '?' && raw.byte(end) != '#' { end += 1 }
+    let path = raw[..end].clone()
+    let from: u64 = 0
+    if after_scheme(path) is .Some(host) {
+        from = host
+        while from < path.len() && path.byte(from) != '/' { from += 1 }
+    }
+    let parts = path[from..].clone()
+    for part in parts.split("/") {
+        if is_forbidden(part) { return true }
+    }
+    false
+}
+
+priv fn is_forbidden(part: str) -> bool {
+    if part == "." || part == ".." { return true }
+    let .Some(once) = percent_decoded(part) else { return true }
+    let .Some(twice) = percent_decoded(once) else { return true }
+    leads_away(once) || leads_away(twice)
+}
+
+priv fn leads_away(part: str) -> bool {
+    part == "." || part == ".." || part.contains("/") || part.contains("\\") || has_control(part)
+}
+
+/// None when a `%` is not followed by two hexadecimal digits, or what comes out is not UTF-8.
+priv fn percent_decoded(text: str) -> Option<str> {
+    let bytes: [u8] = text
+    let out: Vec<u8> = Vec.with_capacity(bytes.len())
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] != '%' {
+            out.push(bytes[at])
+            at += 1
+            continue
+        }
+        if at + 2 >= bytes.len() { return .None }
+        let .Some(high) = std.enc.hex_nibble(bytes[at + 1]) else { return .None }
+        let .Some(low) = std.enc.hex_nibble(bytes[at + 2]) else { return .None }
+        out.push(high * 16 + low)
+        at += 3
+    }
+    (try std.text.from_utf8(out)).ok()
+}

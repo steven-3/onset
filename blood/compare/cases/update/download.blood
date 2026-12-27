@@ -1,0 +1,117 @@
+namespace compare.update.download
+
+@derive(std.Json)
+priv struct File { name: str, text: str }
+
+@derive(std.Json)
+priv struct Work {
+    folder: str
+    served: Option<str>
+    url: str
+    name: str
+    size: u64
+    sha256: str
+    build: u64
+    staged: Vec<File>
+}
+
+@derive(std.Json)
+priv struct Staged {
+    version: str
+    build: u64
+    commit: str
+    notes_url: str
+    channel: onset.core.build_info.UpdateChannel
+    size: u64
+    sha256: str
+}
+
+@derive(std.Json)
+priv struct Told { staged: Option<Staged>, said: str, left: Vec<File> }
+
+priv bundle Mac = { onset.os.mac.http.System, onset.os.mac.digest.Digest }
+
+priv fn sha(text: str) -> str needs { onset.os.mac.digest.Digest } {
+    let sum = onset.os.mac.digest.Sha256.new()
+    sum.add(text)
+    sum.hex()
+}
+
+priv fn fresh(w: Work) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = "${w.folder}/blood"
+    std.sys.Fs.remove_tree(root)?
+    std.sys.Fs.make_dir_all("$root/staging")?
+    for file in w.staged { std.sys.Fs.write_atomic("$root/staging/${file.name}", file.text)? }
+    if w.served is .Some(text) { std.sys.Fs.write_atomic("$root/Onset.zip", text)? }
+    root
+}
+
+priv fn left(folder: str) -> Vec<File> needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<File> = []
+    for entry in std.sys.Fs.list(folder)? { all.push(File { name: entry.name.clone(), text: sha(std.sys.Fs.read_text("$folder/${entry.name}")?) }) }
+    all
+}
+
+priv fn running(build: u64) -> onset.core.build_info.BuildInfo { onset.core.build_info.BuildInfo { version: "0.1.0", build, channel: .Stable } }
+
+priv fn download(w: Work) -> Told needs { std.sys.Fs, Mac } fails { std.sys.IoError, std.Malformed, onset.update.UpdateError } {
+    let root = fresh(w)?
+    let update = onset.update.check.AvailableUpdate {
+        channel: .Nightly
+        version: "0.2.0"
+        build: 7
+        commit: "c"
+        published: "p"
+        notes_url: "n"
+        asset: onset.update.manifest.Asset { url: w.url.clone(), size: w.size, sha256: w.sha256.clone() }
+        asset_filename: w.name.clone()
+    }
+    let policy = onset.update.check.Policy.with_feed(.Some("file://$root/"))?
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let staging = "$root/staging"
+    match try onset.update.download.download(client, update, staging, running(1), policy) {
+        .Ok(s) => {
+            assert s.asset_path == "$staging/7-Onset.zip"
+            let staged = Staged { version: s.version.clone(), build: s.build, commit: s.commit.clone(), notes_url: s.notes_url.clone(), channel: s.channel, size: s.size, sha256: s.sha256.clone() }
+            Told { staged: .Some(staged), said: "", left: left(staging)? }
+        }
+        .Err(why) => Told { staged: .None, said: compare.update.check.plain(why), left: left(staging)? }
+    }
+}
+
+priv fn verify_staged(w: Work) -> str needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { std.sys.IoError } {
+    let staged = onset.update.download.StagedUpdate {
+        channel: .Nightly
+        version: "0.2.0"
+        build: 7
+        commit: "c"
+        notes_url: "n"
+        asset_path: "${fresh(w)?}/Onset.zip"
+        size: w.size
+        sha256: w.sha256.clone()
+    }
+    match try onset.update.download.verify_staged(staged) { .Ok(_) => "", .Err(why) => compare.update.check.plain(why) }
+}
+
+priv fn remove_stale(w: Work) -> Vec<File> needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { std.sys.IoError, std.Malformed } {
+    let staging = "${fresh(w)?}/staging"
+    std.sys.Fs.make_dir_all("$staging/3-folder")?
+    onset.update.download.remove_stale(staging, running(w.build))
+    std.sys.Fs.remove("$staging/3-folder")?
+    left(staging)?
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { std.sys.Fs, Mac } {
+    match name {
+        "download" => c.run<Work, Option<Told>> { w => (try download(w)).ok() }
+        "verify_staged" => c.run<Work, Option<str>> { w => (try verify_staged(w)).ok() }
+        "remove_stale" => c.run<Work, Option<Vec<File>>> { w => (try remove_stale(w)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_update_download")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, Mac } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

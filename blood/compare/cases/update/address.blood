@@ -1,0 +1,65 @@
+namespace compare.update.address
+
+@derive(std.Json)
+priv struct Redirect { first: str, base: str, location: str }
+
+@derive(std.Json)
+priv struct Named { ok: Option<str>, said: str }
+
+@derive(std.Json)
+priv struct Checked { ok: Option<bool>, said: str }
+
+priv fn asset_name(url: str) -> Named {
+    match try onset.update.address.asset_name(url) {
+        .Ok(name) => Named { ok: .Some(name.clone()), said: "" }
+        .Err(why) => Named { ok: .None, said: "$why" }
+    }
+}
+
+priv fn check_local_feed(url: str) -> Checked {
+    match try onset.update.address.check_local_feed(url) {
+        .Ok(_) => Checked { ok: .Some(true), said: "" }
+        .Err(why) => Checked { ok: .None, said: "$why" }
+    }
+}
+
+/// Where it leads, when it may lead there.
+priv fn redirected(r: Redirect) -> Option<str> {
+    let .Some(to) = onset.update.address.redirected(r.base, r.location) else { return .None }
+    if onset.update.address.may_redirect(r.first, to) { .Some(one_slash(to)) } else { .None }
+}
+
+/// See `one_slash` in the Rust.
+priv fn one_slash(url: str) -> str {
+    if !url.starts_with("file://") { return url.clone() }
+    let .Ok(at) = try url[7..].find("/") else { return url.clone() }
+    "${url[..7 + at]}/${without_slashes(url[7 + at..])}"
+}
+
+priv fn without_slashes(path: str) -> str {
+    let at: u64 = 0
+    let bytes: [u8] = path
+    while at < bytes.len() && bytes[at] == 0x2f { at += 1 }
+    path[at..].clone()
+}
+
+priv fn file_path(url: str) -> Option<str> {
+    let .Some(path) = onset.update.address.file_path(url) else { return .None }
+    .Some("/${without_slashes(path)}")
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "asset_name" => c.run(asset_name)
+        "is_repo_page" => c.run<str, bool>(onset.update.address.is_repo_page)
+        "check_local_feed" => c.run(check_local_feed)
+        "file_path" => c.run(file_path)
+        "redirected" => c.run(redirected)
+        _ => {}
+    }
+}
+
+@export("compare_update_address")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

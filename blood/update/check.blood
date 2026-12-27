@@ -1,0 +1,179 @@
+/// Looks for an update: reads the feed of a channel and its signature, and says what they offer.
+namespace onset.update.check
+
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024
+const MAX_SIGNATURE_BYTES: u64 = 1024
+const MAX_REDIRECTS: u64 = 5
+const SECOND: u64 = 1_000_000_000
+/// To connect in 15 seconds, and 30 until the answer starts.
+const HEAD_NS: u64 = 45 * SECOND
+/// The whole of a small file.
+const BODY_NS: u64 = 30 * SECOND
+
+@derive(std.Json, Eq)
+pub struct AvailableUpdate {
+    pub channel: onset.core.build_info.UpdateChannel
+    pub version: str
+    pub build: u64
+    pub commit: str
+    pub published: str
+    pub notes_url: str
+    pub asset: onset.update.manifest.Asset
+    pub asset_filename: str
+}
+
+@derive(std.Json, Eq)
+pub enum CheckOutcome {
+    UpToDate
+    NoAssetForPlatform { version: str, build: u64, notes_url: str }
+    UnsupportedSchema { schema: u32, releases_url: str }
+    Available(AvailableUpdate)
+}
+
+/// Whom to trust and where to ask. Its key is always that of the releases: only a test in this
+/// namespace can make one with another.
+pub struct Policy {
+    priv key: str
+    /// Where the feed and the app are instead of on GitHub, on this Mac.
+    priv feed: Option<str>
+}
+
+/// `env` reads an environment variable, for `FEED_OVERRIDE_ENV`.
+pub fn Policy.production(env: str -> Option<str>) -> Policy fails { onset.update.UpdateError } {
+    let feed: Option<str> = .None
+    if env(onset.update.FEED_OVERRIDE_ENV) is .Some(set) {
+        let text = onset.core.chars.trimmed(set)
+        if text.len() > 0 { feed = .Some(text) }
+    }
+    Policy.with_feed(feed)?
+}
+
+pub fn Policy.with_feed(feed: Option<str>) -> Policy fails { onset.update.UpdateError } {
+    if feed is .Some(local) { onset.update.address.check_local_feed(local)? }
+    Policy { key: onset.update.RELEASE_PUBLIC_KEY.clone(), feed: feed.clone() }
+}
+
+pub fn Policy.feed_url(p: Policy, channel: onset.core.build_info.UpdateChannel) -> str {
+    if p.feed is .Some(base) { return "${without_slashes(base)}/onset-${channel.as_str()}.json" }
+    match channel {
+        .Stable => onset.update.STABLE_FEED_URL.clone()
+        .Nightly => onset.update.NIGHTLY_FEED_URL.clone()
+    }
+}
+
+/// Where to get the app of `update`. Beside a feed on this Mac lies the app too. The address in the
+/// manifest has to be one of the releases all the same.
+pub fn Policy.asset_url(p: Policy, update: AvailableUpdate) -> str fails { onset.update.UpdateError } {
+    let name = onset.update.address.asset_name(update.asset.url)?
+    if name != update.asset_filename { fail .DisallowedAssetUrl(update.asset.url.clone()) }
+    if p.feed is .Some(base) { "${without_slashes(base)}/$name" } else { update.asset.url.clone() }
+}
+
+priv fn without_slashes(base: str) -> str {
+    let end = base.len()
+    while end > 0 && base.byte(end - 1) == '/' { end -= 1 }
+    base[..end].clone()
+}
+
+/// The name of this computer in the feed.
+pub fn current_platform() -> str { "macos-arm64" }
+
+pub fn check(
+    client: onset.os.mac.http.Client,
+    channel: onset.core.build_info.UpdateChannel,
+    current: onset.core.build_info.BuildInfo,
+    policy: Policy,
+) -> CheckOutcome needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+    let url = policy.feed_url(channel)
+    let manifest = small_file(client, url, current.version, MAX_MANIFEST_BYTES)?
+    let signature = small_file(client, "$url.sig", current.version, MAX_SIGNATURE_BYTES)?
+    judge(policy.key, manifest, signature, channel, current.build, current_platform())?
+}
+
+/// What a feed means for somebody who has `build` and follows `channel`.
+pub fn judge(
+    key: str,
+    text: [u8],
+    signature: [u8],
+    channel: onset.core.build_info.UpdateChannel,
+    build: u64,
+    platform: str,
+) -> CheckOutcome needs { onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+    let manifest = match onset.update.manifest.verified(key, text, signature)? {
+        .UnsupportedSchema { schema } => return .UnsupportedSchema { schema, releases_url: onset.update.REPO_RELEASES_URL.clone() }
+        .V1(manifest) => manifest.clone()
+    }
+    if manifest.channel != channel { fail .ChannelMismatch { expected: channel, found: manifest.channel } }
+    if manifest.build <= build { return .UpToDate }
+
+    let page = onset.core.chars.trimmed(manifest.notes_url)
+    let notes_url = if onset.update.address.is_repo_page(page) { page } else { onset.update.REPO_RELEASES_URL.clone() }
+    let .Some(asset) = manifest.assets.lookup(platform) else {
+        return .NoAssetForPlatform { version: manifest.version, build: manifest.build, notes_url }
+    }
+    let asset_filename = onset.update.address.asset_name(asset.url)?
+    if asset.size == 0 { fail .InvalidManifest("asset size must be greater than zero") }
+    asset.sha256 = onset.update.manifest.checked_sha256(asset.sha256)?
+    .Available(AvailableUpdate {
+        channel
+        version: manifest.version
+        build: manifest.build
+        commit: manifest.commit
+        published: manifest.published
+        notes_url
+        asset
+        asset_filename
+    })
+}
+
+priv fn small_file(client: onset.os.mac.http.Client, url: str, version: str, most: u64) -> Vec<u8> needs { std.sys.Fs, onset.os.mac.http.System } fails { onset.update.UpdateError } {
+    if onset.update.address.file_path(url) is .Some(path) { return small_local_file(path, most)? }
+    let answer = follow(client, url, version)?
+    defer onset.os.mac.http.close(move answer)
+    if answer.status != 200 { fail .Network(onset.core.copy.net_refused(answer.status.to_u16())) }
+    let deadline = std.perf.now_ns() + BODY_NS
+    let body: Vec<u8> = []
+    loop {
+        let more = try { answer.read(mut body, deadline)? } catch {
+            why => fail onset.update.UpdateError.Network("read body for '$url': $why")
+        }
+        if body.len() > most { fail .InvalidManifest("response from '$url' exceeds $most bytes") }
+        if !more { break }
+    }
+    body
+}
+
+priv fn small_local_file(path: str, most: u64) -> Vec<u8> needs { std.sys.Fs } fails { onset.update.UpdateError } {
+    try {
+        let about = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        if about.len > most { fail onset.update.UpdateError.InvalidManifest("'$path' exceeds $most bytes") }
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail onset.update.io_failure("read", path, std.sys.IoError { kind, path: at })
+        _ => ?
+    }
+}
+
+/// Asks for `first` and goes where the answer leads, as far as `may_redirect` lets it. The answer it
+/// gives is no redirect. The request says which Onset asks and nothing about who uses it.
+pub fn follow(client: onset.os.mac.http.Client, first: str, version: str) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.update.UpdateError } {
+    let url = first.clone()
+    for _ in 0..=MAX_REDIRECTS {
+        let request = onset.os.mac.http.Request { url: url.clone(), headers: [("User-Agent", "Onset/$version"), ("Accept-Language", "*")] }
+        let answer = match move (try client.send(request, std.perf.now_ns() + HEAD_NS)) {
+            .Ok(answer) => answer
+            .Err(why) => fail .Network(onset.os.mac.http.failure_text(url, why))
+        }
+        if !(answer.status is 301 | 302 | 303 | 307 | 308) { return answer }
+        let status = answer.status
+        let location = answer.header("location")
+        onset.os.mac.http.close(move answer)
+        let .Some(to) = location else { fail .Network("redirect HTTP $status missing Location header for '$url'") }
+        let .Some(next) = onset.update.address.redirected(url, to) else {
+            fail .RedirectDisallowed { from_url: url, to_url: onset.core.chars.trimmed(to) }
+        }
+        if !onset.update.address.may_redirect(first, next) { fail .RedirectDisallowed { from_url: url, to_url: next } }
+        url = next
+    }
+    fail .Network("too many redirects for '$first'")
+}

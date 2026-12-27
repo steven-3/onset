@@ -27,3 +27,19 @@ test "a signature that inflect-update made fits, and not over a changed byte" {
         assert !fits(key, b"{\"schema\":1,\"version\":\"0.2.1\"}", signature)
     }
 }
+
+// The system mixes chance into a signature, so no two are the same.
+test "what the system signs, the system accepts, and only from this key" {
+    provide { System, std.Unsafe } {
+        let seed: Vec<u8> = [i.to_u8() for i in 1u64..=32]
+        let public = public_key(seed) ?? []
+        std.test.assert_eq("public key", std.enc.base64_str(public, .Standard), "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=")
+        let text = b"{\"schema\":1,\"version\":\"0.2.0\"}"
+        let made = sign(seed, text) ?? []
+        assert fits(public, text, made) && !fits(public, b"other", made)
+        seed[0] = 9
+        assert !fits(public_key(seed) ?? [], text, made)
+        assert sign(seed.view_of()[..31], b"") is .None
+        assert mac_frameworks.linked()
+    }
+}
