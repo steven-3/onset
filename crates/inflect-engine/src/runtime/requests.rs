@@ -2,7 +2,7 @@
 //! messages of a dictation, and the caller waits for the answer.
 
 use super::history::HistoryCmd;
-use super::{EngineActor, EngineMsg, NoAnswer, Reply};
+use super::{EngineActor, EngineMsg, Reply};
 use crate::engine::{Engine, HelperPids, ModelList, PolishRun, TranscriptionRun};
 use crate::history_store::HistoryQuery;
 use inflect_core::{
@@ -404,14 +404,6 @@ impl Engine {
         self.try_ask_later(move |engine, reply| {
             engine.spawn_polish_text(text, mode, timeout_ms, app, reply)
         })
-    }
-
-    /// Asks the service the user picked for questions, and waits for the answer. The shell gives
-    /// what `HelperDesk::talked` made for it.
-    pub fn answer(&self, system: &str, user: &str) -> std::result::Result<String, NoAnswer> {
-        let (system, user) = (system.to_owned(), user.to_owned());
-        self.ask_later(move |engine, reply| engine.answer(system, user, reply))
-            .unwrap_or(Err(NoAnswer::Failed))
     }
 
     /// `None` when the engine is shut down.

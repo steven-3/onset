@@ -6,11 +6,13 @@
 //! A question goes to a service only here, and only to the one the user picked for it.
 
 use super::rewrite::{Miss, answer_of};
-use super::{EngineActor, ObserverEvent, Reply, StyleState};
+use super::{EngineActor, EngineMsg, ObserverEvent, Reply, StyleState};
+use crate::engine::Engine;
 use inflect_core::{
     Activation, InflectError, LlmProvider, LlmRequest, SessionEvent, SessionState, Transcript,
 };
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +21,8 @@ use std::time::{Duration, Instant};
 const HELD: Duration = Duration::from_millis(200);
 /// Nobody looks at the bar for longer than this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(8);
+/// Between two parts of an answer. Nobody sees more of them than 20 in a second.
+const PART_PAUSE: Duration = Duration::from_millis(50);
 /// Some models think in tokens before they write.
 const MOST_TOKENS: u32 = 2_048;
 
@@ -31,6 +35,61 @@ pub enum NoAnswer {
     Offline,
     /// The service refused, or wrote nothing.
     Failed,
+}
+
+/// What comes back of a question.
+pub(super) enum Said {
+    /// The next words.
+    More(String),
+    /// The whole answer, or why there is none, also after some of its words.
+    Done(std::result::Result<String, NoAnswer>),
+}
+
+impl Engine {
+    /// Asks the service the user picked for questions, and waits for the answer. The shell gives
+    /// what `HelperDesk::talked` made for it, and `on_part` gets the text so far while it comes.
+    pub fn answer(
+        &self,
+        system: &str,
+        user: &str,
+        on_part: &mut dyn FnMut(&str),
+    ) -> std::result::Result<String, NoAnswer> {
+        let (system, user) = (system.to_owned(), user.to_owned());
+        let (reply, said) = mpsc::channel();
+        self.send(EngineMsg::Request(Box::new(move |engine| {
+            engine.answer(system, user, reply);
+        })));
+        listen(&said, on_part)
+    }
+}
+
+/// Hands on the text so far: the first words at once, and what follows after a pause each time.
+fn listen(
+    said: &Receiver<Said>,
+    on_part: &mut dyn FnMut(&str),
+) -> std::result::Result<String, NoAnswer> {
+    let mut text = String::new();
+    let mut told = 0;
+    let mut next = Instant::now();
+    loop {
+        let news = if text.len() > told {
+            said.recv_timeout(next.saturating_duration_since(Instant::now()))
+        } else {
+            said.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        match news {
+            Ok(Said::More(words)) => text.push_str(&words),
+            Ok(Said::Done(answer)) => return answer,
+            Err(RecvTimeoutError::Timeout) => {}
+            // The engine is shut down.
+            Err(RecvTimeoutError::Disconnected) => return Err(NoAnswer::Failed),
+        }
+        if text.len() > told && Instant::now() >= next {
+            on_part(&text);
+            told = text.len();
+            next = Instant::now() + PART_PAUSE;
+        }
+    }
 }
 
 /// The key went down, and is not held for long enough yet.
@@ -112,15 +171,23 @@ impl EngineActor {
         }
     }
 
-    /// Asks the service that may answer questions. It gets these two texts and nothing else.
-    pub(super) fn answer(
-        &mut self,
-        system: String,
-        user: String,
-        reply: Reply<std::result::Result<String, NoAnswer>>,
-    ) {
+    /// While the user talks: a question then finds an open connection. Whether there will be one is
+    /// not known yet, and the service hears nothing of it.
+    pub(super) fn connect_for_a_question(&mut self) {
         let Some(provider) = self.answering_service() else {
-            let _ = reply.send(Err(NoAnswer::Off));
+            return;
+        };
+        let _ = thread::Builder::new()
+            .name("inflect-answer-connect".to_owned())
+            .spawn(move || {
+                let _ = provider.warm(Instant::now() + ANSWER_LIMIT);
+            });
+    }
+
+    /// Asks the service that may answer questions. It gets these two texts and nothing else.
+    fn answer(&mut self, system: String, user: String, reply: Reply<Said>) {
+        let Some(provider) = self.answering_service() else {
+            let _ = reply.send(Said::Done(Err(NoAnswer::Off)));
             return;
         };
         let request = LlmRequest {
@@ -134,7 +201,8 @@ impl EngineActor {
         let _ = thread::Builder::new()
             .name("inflect-answer".to_owned())
             .spawn(move || {
-                let _ = reply.send(ask(provider.as_ref(), &request));
+                let answer = ask(provider.as_ref(), &request, &reply);
+                let _ = reply.send(Said::Done(answer));
             });
     }
 
@@ -148,10 +216,19 @@ impl EngineActor {
     }
 }
 
-fn ask(provider: &dyn LlmProvider, request: &LlmRequest) -> std::result::Result<String, NoAnswer> {
-    let answer = provider.complete(request, &mut |_| {});
-    // The service was not reached, unlike one that answered with an error.
-    let unreached = matches!(&answer, Err(InflectError::Network(why))
+fn ask(
+    provider: &dyn LlmProvider,
+    request: &LlmRequest,
+    reply: &Reply<Said>,
+) -> std::result::Result<String, NoAnswer> {
+    let mut began = false;
+    let answer = provider.complete(request, &mut |words| {
+        began = true;
+        let _ = reply.send(Said::More(words.to_owned()));
+    });
+    // The service was not reached, unlike one that answered with an error or stopped in the middle.
+    let unreached = !began
+        && matches!(&answer, Err(InflectError::Network(why))
         if !why.contains("deadline expired") && !why.contains("(HTTP "));
     match answer_of(answer, request.max_tokens) {
         Ok(text) if text.trim().is_empty() => Err(NoAnswer::Failed),
@@ -159,5 +236,44 @@ fn ask(provider: &dyn LlmProvider, request: &LlmRequest) -> std::result::Result<
         Err(Miss::TooSlow) => Err(NoAnswer::TooSlow),
         Err(_) if unreached => Err(NoAnswer::Offline),
         Err(_) => Err(NoAnswer::Failed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fast_answer_is_told_in_few_parts_and_a_slow_one_leaves_no_word_behind() {
+        let (reply, said) = mpsc::channel();
+        let began = Instant::now();
+        let service = thread::spawn(move || {
+            for _ in 0..200 {
+                reply.send(Said::More("word ".to_owned())).unwrap();
+                thread::sleep(Duration::from_millis(1));
+            }
+            // The last words are shown although nothing follows for a while.
+            thread::sleep(Duration::from_millis(500));
+            reply.send(Said::Done(Ok("whole".to_owned()))).unwrap();
+        });
+        let mut parts: Vec<(Duration, String)> = Vec::new();
+        let answer = listen(&said, &mut |text| {
+            parts.push((began.elapsed(), text.to_owned()));
+        });
+        service.join().unwrap();
+        assert_eq!(answer.as_deref(), Ok("whole"));
+        assert_eq!(parts.last().unwrap().1, "word ".repeat(200));
+        for two in parts.windows(2) {
+            assert!(two[1].0 - two[0].0 >= PART_PAUSE, "{parts:?}");
+            assert!(two[1].1.starts_with(&two[0].1), "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn an_engine_that_is_gone_leaves_nobody_waiting() {
+        let (reply, said) = mpsc::channel();
+        reply.send(Said::More("Half an".to_owned())).unwrap();
+        drop(reply);
+        assert_eq!(listen(&said, &mut |_| {}), Err(NoAnswer::Failed));
     }
 }

@@ -47,7 +47,7 @@ pub enum TalkOrder {
     Open {
         id: String,
     },
-    /// With `Engine::answer`. `id` comes back with the answer.
+    /// With `Engine::answer`. `id` comes back with the answer and with every part of it.
     Ask {
         id: u64,
         system: String,
@@ -86,7 +86,7 @@ pub enum TalkDone {
 
 struct Card {
     alert: HelperAlert,
-    /// None while a service is asked.
+    /// None while a service is asked, and while its answer comes.
     until: Option<u64>,
     /// It was on the screen.
     seen: bool,
@@ -283,7 +283,35 @@ impl HelperDesk {
         TalkOrder::Nothing
     }
 
+    /// The answer to question `id` as far as it has come. `true` when the card changed.
+    pub fn talk_part(&mut self, id: u64, text: &str) -> bool {
+        let question = match &self.ask.asking {
+            Some((asked, question, _)) if *asked == id => question.clone(),
+            _ => return false,
+        };
+        let line = question::so_far(text);
+        if line.is_empty() {
+            return false;
+        }
+        let alert = card(HelperMark::Answer, question).line(line);
+        let old = self.ask.card.as_ref();
+        if old.is_some_and(|card| card.alert == alert) {
+            return false;
+        }
+        let seen = old.is_some_and(|card| card.seen);
+        self.ask.card = Some(Card {
+            alert,
+            until: None,
+            seen,
+        });
+        true
+    }
+
     pub fn talk_done(&mut self, done: TalkDone, now: u64) {
+        // The card of an answer that came in parts stays, and the pointer may be on it.
+        let grew = self.ask.card.as_ref().is_some_and(|card| {
+            card.seen && card.until.is_none() && card.alert.mark == HelperMark::Answer
+        });
         let failed = |title: &str| card(HelperMark::Failed, title);
         let alert = match done {
             TalkDone::Reminded { id } => {
@@ -354,7 +382,7 @@ impl HelperDesk {
                 }
             }
         };
-        self.pointed_at = false;
+        self.pointed_at &= grew;
         self.ask.show(alert, now);
     }
 

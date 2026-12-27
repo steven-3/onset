@@ -88,6 +88,15 @@ extension Behavior {
         try await settle(1200)
         precondition(card == nil, "\(String(describing: card))")
 
+        // The words that are there show before the rest, without Copy.
+        engine.answerParts = ["About **384", "About **384,000**"]
+        say("How far is the moon?")
+        try await settle()
+        precondition(card?.mark == .answer && card?.line == "About 384,000" && card?.button == "", "\(String(describing: card))")
+        agent.receive(.escape)
+        try await settle(1200)
+        precondition(card == nil, "\(String(describing: card))")
+
         // The reminder as EventKit gets it, on no list.
         let store = EKEventStore(), due = Date(ms: AgendaSample.time(0, "15:30"))
         let timed = EventKitAgenda.made("Call", due: due, wholeDay: false, in: store)
@@ -118,7 +127,7 @@ extension Behavior {
         }
         let windows = [window(1, 7, layer: 25), window(2, 8), window(3, 7, side: 1), window(4, 7), window(5, 7)]
         precondition(SystemScreenshots.window(of: 7, in: windows) == 4 && SystemScreenshots.window(of: 9, in: windows) == nil)
-        print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, Escape")
+        print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, answers that grow, Escape")
     }
 }
 #endif

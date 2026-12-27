@@ -1,7 +1,7 @@
 use crate::http::{
     ConnectionVerdict, ERROR_BODY_LIMIT, ValidatedBaseUrl, build_agent, classify_http_verdict,
-    cut_off, elapsed_ms_u32, map_http_status_error, map_transport_error, read_bounded_string,
-    read_sse_events, remaining_or_expired,
+    cut_off, elapsed_ms_u32, map_http_status_error, map_transport_error, open_connection,
+    read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -146,6 +146,10 @@ impl AnthropicProvider {
 impl LlmProvider for AnthropicProvider {
     fn id(&self) -> &ProviderId {
         &self.id
+    }
+
+    fn warm(&self, deadline: Instant) -> Result<()> {
+        open_connection(&self.agent, &self.base_url, deadline)
     }
 
     fn complete(&self, req: &LlmRequest, on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {

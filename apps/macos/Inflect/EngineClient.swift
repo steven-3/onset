@@ -404,8 +404,9 @@ nonisolated enum EngineEvent: Codable {
     /// What was told from the calendar and the reminders, for the resident process.
     var helperTold: [HelperTold] { get }
     func saveHelperTold(_ told: [HelperTold])
-    /// Asks the service that may answer questions. `id` comes back with the answer.
-    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone
+    /// Asks the service that may answer questions. `id` comes back with the answer. `part` gets the text so far
+    /// while it comes.
+    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
     /// Turns the setting with this id on or off.
     func turn(_ setting: String, on: Bool)
 }
@@ -438,6 +439,6 @@ extension EngineClient {
     func saveHelperServers(_ servers: [HelperServer]) {}
     var helperTold: [HelperTold] { [] }
     func saveHelperTold(_ told: [HelperTold]) {}
-    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone { .notAnswered(id: id, why: .off) }
+    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: id, why: .off) }
     func turn(_ setting: String, on: Bool) {}
 }

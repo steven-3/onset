@@ -156,6 +156,11 @@ pub(super) fn shown(answer: &str) -> String {
     }
 }
 
+/// What is shown of an answer that still comes. A mark of Markdown at its end may be half of one.
+pub(super) fn so_far(text: &str) -> String {
+    shown(text.trim_end_matches(['*', '_', '`', '#', '-', ' ', '\n']))
+}
+
 /// The day of a reminder, in the words of its card.
 pub(super) fn day_name(day: i64, today: i64) -> copy::AskDay {
     match day - today {

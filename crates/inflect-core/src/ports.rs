@@ -218,6 +218,8 @@ impl LlmCancel {
 
 pub trait LlmProvider: Send + Sync {
     fn id(&self) -> &ProviderId;
+    /// Gets ready for a request that may come: a model on this computer loads, and a service gets
+    /// a connection. Nothing of the request is known yet, and nothing of the user's is sent.
     fn warm(&self, _deadline: Instant) -> Result<()> {
         Ok(())
     }
