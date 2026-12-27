@@ -36,7 +36,7 @@ pub shareable extern service Audio {
     @c_symbol("onset_mic_changed") fn changed_call() -> std.ffi.CFn<fn(u32, u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>
 }
 
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Failure {
     NoMicrophone
     /// What the system said no with.

@@ -1,0 +1,316 @@
+/// The shape of the engine, with none of its work: one thread that waits for messages, one that
+/// calls the app, and calls from any thread that send to the first. For step 0 in `docs/BLOOD.md`.
+namespace onset.proof.engine
+
+// What crosses, with the names and fields of `crates/inflect-ffi/src/types.rs`.
+
+@derive(std.Json)
+pub struct HistoryQuery {
+    search: Option<str> = .None
+    mode_id: Option<str> = .None
+    limit: Option<u32> = .None
+    offset: Option<u32> = .None
+    before_id: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct AppContext { bundle_id: Option<str>, app_name: str, window_title: Option<str>, is_secure_field: bool }
+
+@derive(std.Json, Copy)
+pub enum NotPastedReason { DeliveryFailed, SecureField }
+
+@derive(std.Json, Copy)
+pub enum HistoryStatus { Delivered, NotPasted { reason: NotPastedReason }, Cancelled }
+
+@derive(std.Json)
+pub struct HistoryEntry {
+    id: str
+    created_at: u64
+    raw_text: str
+    final_text: str
+    app: Option<AppContext>
+    status: HistoryStatus
+    blocked_by: Option<str>
+}
+
+@derive(std.Json)
+pub enum Failure { Io { message: str }, NotImplemented { message: str } }
+
+/// What the app is told. One case for each of the callbacks that carry more than a number.
+@derive(std.Json)
+pub enum Event {
+    PartialText { text: str }
+    DictationFinished { entry: HistoryEntry }
+    /// A thread of the engine trapped. The engine does nothing any more.
+    EngineEnded { message: str }
+}
+
+linear enum Message {
+    Dictate { on: bool }
+    Query { query: HistoryQuery, reply: std.sync.Sink<Vec<HistoryEntry>> }
+    /// Divides by zero, to show what the app sees then.
+    Trap
+    Quit
+}
+
+enum Notice { Level { rms: f32, peak: f32 }, Tell { event: Event }, Quit }
+
+struct Engine {
+    inbox: std.sync.Channel<Message>
+    /// Kept open, because a channel closes with its last sink.
+    door: std.sync.Sink<Message>
+    notices: std.sync.Channel<Notice>
+    observer: onset.ffi.host.Observer
+    ended: Atomic<bool>
+    /// How often the engine thread went around its loop.
+    turns: Atomic<u64>
+    threads: std.sync.Mutex<Vec<std.sys.Thread<()>>>
+}
+
+const LEVEL_EVERY: u64 = 33_000_000
+
+@target(os: "macos")
+shareable extern service Guard {
+    fn engine(engine: u64) -> i32 = "onset_proof_engine_thread"
+    fn trap_text() -> std.ffi.CStr = "blood_last_trap_msg"
+}
+
+/// The engine thread, as a C function: a trap ends this call and not the thread, which then tells
+/// the app.
+@c_fn("onset_proof_engine_thread")
+fn engine_thread(engine: u64) -> i32 {
+    if onset.os.context.share_of<Engine>(engine) is .Some(own) {
+        own.with({ e => run(e) })
+        Shared.release_with(move own, drop)
+    }
+    1
+}
+
+fn run(e: Engine) {
+    let history: Vec<HistoryEntry> = [example(1)]
+    let next_level: Option<u64> = .None
+    loop {
+        let _ = e.turns.fetch_add(1, .Relaxed)
+        // Without a deadline the thread sleeps until somebody sends something.
+        let message: std.Result<Message, std.sync.RecvTimeoutError> = match next_level {
+            .None => match move (try e.inbox.recv()) {
+                .Ok(message) => .Ok(message)
+                .Err(_) => .Err(.Closed)
+            }
+            .Some(at) => e.inbox.recv_timeout(at.saturating_sub(std.perf.now_ns()))
+        }
+        match move message {
+            .Ok(message) => match move message {
+                .Dictate { on } => {
+                    next_level = if on { .Some(std.perf.now_ns()) } else { .None }
+                    if !on {
+                        history.push(example(history.len() + 1))
+                        let _ = e.notices.try_send(.Tell { event: .DictationFinished { entry: example(history.len()) } })
+                    }
+                }
+                .Query { query, reply } => {
+                    let found: Vec<HistoryEntry> = []
+                    let limit = (query.limit ?? std.u32.MAX).to_u64()
+                    for entry in history {
+                        let wanted = query.search is .None || entry.final_text.contains(query.search ?? "")
+                        if wanted && found.len() < limit { found.push(entry.clone()) }
+                    }
+                    let _ = reply.try_send(move found)
+                    std.sync.Sink.release(move reply)
+                }
+                .Trap => { let _ = 1 / (history.len() - history.len()) }
+                .Quit => break
+            }
+            .Err(why) => {
+                if why is .Closed { break }
+                next_level = .Some(std.perf.now_ns() + LEVEL_EVERY)
+                let _ = e.notices.try_send(.Level { rms: 0.1, peak: 0.2 })
+            }
+        }
+    }
+}
+
+/// Calls the app, so that the app may call the engine from a callback.
+fn tell(e: Engine) needs { onset.ffi.host.Host } {
+    while (try e.notices.recv()).ok() is .Some(notice) {
+        match notice {
+            .Level { rms, peak } => e.observer.send_level(rms, peak)
+            .Tell { event } => e.observer.send(std.json.encode(event))
+            .Quit => break
+        }
+    }
+}
+
+fn example(n: u64) -> HistoryEntry {
+    HistoryEntry {
+        id: "entry-$n"
+        created_at: 1_798_329_600_000 + n
+        raw_text: "um see you at five"
+        final_text: "See you at five, Müller 🎙."
+        app: if n % 2 == 0 { .None } else {
+            .Some(AppContext { bundle_id: .Some("com.example.Mail"), app_name: "Mail", window_title: .None, is_secure_field: false })
+        }
+        status: if n % 2 == 0 { .NotPasted { reason: .SecureField } } else { .Delivered }
+        blocked_by: .None
+    }
+}
+
+/// Starts the engine and returns its number. The app gives it back with every call.
+@export("onset_proof_engine_start")
+pub fn start(observer: onset.ffi.host.Observer) -> u64 {
+    let inbox = std.sync.Channel.unbounded<Message>()
+    let engine = Shared.new(Engine {
+        door: inbox.sink()
+        inbox
+        notices: std.sync.Channel.unbounded()
+        observer
+        ended: Atomic.new(false)
+        turns: Atomic.new(0)
+        threads: Mutex.new(Vec.new_linear())
+    })
+    let number = onset.os.context.lend(engine.share())
+    provide { std.Unsafe } { provide { std.sys.Threads.Live, Guard, onset.ffi.host.Host } {
+        engine.with({ e =>
+            keep(e, move std.sys.Thread.spawn(number, std.sys.Thread.Options { name: .Some("onset-engine") }, { move number => watch(number) }))
+            keep(e, move std.sys.Thread.spawn(number, std.sys.Thread.Options { name: .Some("onset-observer") }, { move number =>
+                if onset.os.context.share_of<Engine>(number) is .Some(own) {
+                    own.with({ e => tell(e) })
+                    Shared.release_with(move own, drop)
+                }
+            }))
+        })
+    } }
+    Shared.release_with(move engine, drop)
+    number
+}
+
+fn keep(e: Engine, move started: std.Result<std.sys.Thread<()>, std.sys.Thread.SpawnError<u64>>) {
+    match move started {
+        .Ok(thread) => e.threads.with({ mut threads => threads.push_linear(move thread) })
+        // The system has no thread left. Nothing works then.
+        .Err(_) => { assert false }
+    }
+}
+
+/// Runs the engine and tells the app when it trapped.
+fn watch(number: u64) needs { Guard } {
+    let finished = Guard.engine(number) == 1
+    if onset.os.context.share_of<Engine>(number) is .Some(own) {
+        own.with({ e =>
+            e.ended.store(true, .Release)
+            if !finished {
+                let message = Guard.trap_text().to_str() ?? ""
+                let _ = e.notices.try_send(.Tell { event: .EngineEnded { message } })
+            }
+            let _ = e.notices.try_send(.Quit)
+        })
+        Shared.release_with(move own, drop)
+    }
+}
+
+/// What the last share leaves behind.
+fn drop(move e: Engine) {
+    let Engine { inbox, door, notices, threads, .. } = move e
+    std.sync.Sink.release(move door)
+    std.sync.Channel.close_drain(move inbox, unanswered)
+    std.sync.Channel.release(move notices)
+    Vec.drain_with(move Mutex.into_inner(move threads), { move thread => std.sys.Thread.join(move thread) })
+}
+
+/// Ends both threads and waits for them. Never call it from a callback, which would wait for itself.
+@export("onset_proof_engine_stop")
+pub fn stop(engine: u64) {
+    if onset.os.context.share_of<Engine>(engine) is .Some(own) {
+        own.with({ e =>
+            send(engine, move Message.Quit)
+            let threads = e.threads.with({ mut threads => std.mem.replace(mut threads, Vec.new_linear()) })
+            Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+        })
+        Shared.release_with(move own, drop)
+        onset.os.context.take_back_with<Engine>(engine, drop)
+    }
+}
+
+fn unanswered(move message: Message) {
+    match move message {
+        .Query { reply, .. } => std.sync.Sink.release(move reply)
+        .Dictate { .. } | .Trap | .Quit => ()
+    }
+}
+
+/// The way to the engine thread, while there is an engine.
+fn door_of(engine: u64) -> Option<std.sync.Sink<Message>> {
+    match move onset.os.context.share_of<Engine>(engine) {
+        .Some(own) => {
+            let door = own.with({ e => e.door.share() })
+            Shared.release_with(move own, drop)
+            .Some(door)
+        }
+        .None => .None
+    }
+}
+
+fn send(engine: u64, move message: Message) {
+    match move door_of(engine) {
+        .Some(door) => {
+            if move door.try_send(move message) is .Err(refused) {
+                match move refused { .Full { item } => unanswered(move item), .Closed { item } => unanswered(move item) }
+            }
+            std.sync.Sink.release(move door)
+        }
+        .None => unanswered(move message)
+    }
+}
+
+@export("onset_proof_dictate")
+pub fn dictate(engine: u64, on: bool) { send(engine, move Message.Dictate { on }) }
+
+@export("onset_proof_trap_engine")
+pub fn trap_engine(engine: u64) { send(engine, move Message.Trap) }
+
+@export("onset_proof_engine_turns")
+pub fn turns(engine: u64) -> u64 {
+    let .Some(own) = onset.os.context.share_of<Engine>(engine) else { return 0 }
+    let turns = own.with({ e => e.turns.load(.Relaxed) })
+    Shared.release_with(move own, drop)
+    turns
+}
+
+/// Answers a list of `HistoryEntry`, or `null` once the engine has ended.
+@export("onset_proof_query_history")
+pub fn query_history(engine: u64, query: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { reply.give(try ask(engine, query)) } }
+}
+
+fn ask(engine: u64, query: [u8]) -> Option<Vec<HistoryEntry>> fails { Failure } {
+    let wanted = try { std.json.decode<HistoryQuery>(std.text.from_utf8_slice(query)?)? } catch {
+        _ => fail .Io { message: "the query cannot be read" }
+    }
+    let .Some(own) = onset.os.context.share_of<Engine>(engine) else { return .None }
+    let answer = std.sync.Channel.new<Vec<HistoryEntry>>(1)
+    send(engine, move Message.Query { query: wanted, reply: answer.sink() })
+    let found: Option<Vec<HistoryEntry>> = loop {
+        match answer.recv_timeout(100_000_000) {
+            .Ok(found) => break .Some(found)
+            // A trap takes the questions with it, so nobody answers them any more.
+            .Err(why) => if why is .Closed || own.with({ e => e.ended.load(.Acquire) }) { break .None }
+        }
+    }
+    std.sync.Channel.release(move answer)
+    Shared.release_with(move own, drop)
+    found
+}
+
+/// One of the calls that take and give a number: `update_retry_delay_secs`.
+@export("onset_proof_retry_delay_secs")
+pub fn retry_delay_secs(failures: u32) -> u64 {
+    let minutes: [u64; 4] = [1, 5, 15, 60]
+    minutes[std.num.min(failures.saturating_sub(1), 3).to_u64()] * 60
+}
+
+/// Reads past the end of a list, to show what the app sees then.
+@export("onset_proof_trap")
+pub fn trap(at: u64) -> u64 {
+    let some: Vec<u64> = [1, 2, 3]
+    some[at]
+}

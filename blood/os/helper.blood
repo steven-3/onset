@@ -146,5 +146,5 @@ priv fn starts(program: str) -> bool needs { std.sys.Process } {
     try {
         kill(move start(program, [])?)
         true
-    } catch { _ => false }
+    } catch { Failure.CannotStart { .. } | Failure.Died | Failure.TimedOut | Failure.TooLong { .. } => false }
 }

@@ -1,0 +1,4 @@
+module OnsetProof {
+    header "onset_proof.h"
+    export *
+}
