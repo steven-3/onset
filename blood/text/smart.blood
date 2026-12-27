@@ -1,9 +1,12 @@
 namespace onset.text.smart
 
 // Smart formatting writes spoken lists, numbers, formatting commands and spelled-out words the way
-// the speaker meant them, without a model. The port of `crates/inflect-text/src/smart/mod.rs`, so far
-// only what other modules use. A rule that may leave a text alone answers `None` then, where Rust
-// has a `Cow`. `fired` gets the name of each rule that changed the text.
+// the speaker meant them. Every rule decides without a model, so Clean mode gets it at no cost, and
+// every rule leaves the text alone when its cue is ambiguous: a wrong change costs the speaker more
+// than a missed one. The port of `crates/inflect-text/src/smart/mod.rs`.
+//
+// A rule that may leave a text alone answers `None` then, where Rust has a `Cow`. `fired` gets the
+// name of each rule that changed the text.
 
 /// How much the rules do with what the speaker dictated.
 @derive(Copy, Eq)
@@ -32,11 +35,16 @@ pub fn for_text(text: str, formatting: Formatting) -> Formatting {
 
 /// Code said out loud, as code, or `None` when there is none: "config dot py". Decided on the
 /// transcript as heard, since every other rule reads words and may take "dash dash" for a stutter.
-pub fn write_code(_text: str, _formatting: Formatting, _place: onset.core.style.CodePlace) -> Option<str> { onset.text.not_ported.yet() }
+pub fn write_code(text: str, formatting: Formatting, place: onset.core.style.CodePlace) -> Option<str> {
+    let has_code = formatting is .Smart && onset.text.smart.cues.cues(text) & onset.text.smart.cues.CODE != 0 && !onset.text.smart.english.looks_foreign(text)
+    if has_code { onset.text.smart.code.write(text, place) } else { .None }
+}
 
 /// The command a dictation into a terminal or a coding assistant is from its first word to its last.
 /// It is typed as it is, so no other rule may change it.
-pub fn command_line(_text: str, _formatting: Formatting, _place: onset.core.style.CodePlace) -> Option<str> { onset.text.not_ported.yet() }
+pub fn command_line(text: str, formatting: Formatting, place: onset.core.style.CodePlace) -> Option<str> {
+    if formatting is .Smart { onset.text.smart.code.command_line(text, place) } else { .None }
+}
 
 /// What the rules before filler removal made of the transcript.
 pub struct Respelled {
@@ -46,16 +54,74 @@ pub struct Respelled {
     pub spelled: Vec<str>
 }
 
-/// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting, but
-/// none the vocabulary reads. Runs before the vocabulary, which may overrule a name.
-pub fn repair(_text: str, _vocabulary: onset.text.vocab.VocabMatcher, _place: onset.core.style.CodePlace, mut _fired: Vec<str>) -> Option<str> {
-    onset.text.not_ported.yet()
+/// What the rules made of `text` so far.
+priv fn latest(out: Option<str>, text: str) -> view str from { out, text } { if out is .Some(changed) { changed } else { text } }
+
+/// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting:
+/// product names ("post hog"), numbers with their unit ("$$14 50 cents"), hundreds ("two fifty five")
+/// and words that sound like the one meant ("we cell shoes", "push the comet"), but none the
+/// vocabulary reads. Runs before the vocabulary, which may overrule a name.
+pub fn repair(text: str, vocabulary: onset.text.vocab.VocabMatcher, place: onset.core.style.CodePlace, mut fired: Vec<str>) -> Option<str> {
+    let found = onset.text.smart.cues.cues(text)
+    let english = onset.text.smart.english.looks_english(text)
+    let out: Option<str> = .None
+    if english && found & onset.text.smart.cues.NAMES != 0 { out = onset.text.smart.names.fix_names(text) }
+    // A sentence full of names holds few English words: "Generate the drizzle migration".
+    if english || !onset.text.smart.english.looks_foreign(text) {
+        let changed = onset.text.known_names.write_names(latest(out, text), vocabulary)
+        if changed.is_some() { out = move changed }
+    }
+    if !english { return out }
+    let digits = found & onset.text.smart.cues.DIGITS != 0
+    // Digits beside a number word.
+    if digits && found & onset.text.smart.cues.NUMBERS != 0 {
+        let changed = onset.text.smart.halves.join_halves(latest(out, text))
+        if changed.is_some() {
+            fired.push("halves")
+            out = move changed
+        }
+    }
+    if digits || found & onset.text.smart.cues.UNITS != 0 {
+        let changed = onset.text.smart.numbers.join_units(latest(out, text))
+        if changed.is_some() { out = move changed }
+    }
+    let changed = onset.text.smart.sound_alikes.right_words(latest(out, text), place, { word => vocabulary.reads(word) })
+    if changed.is_some() { changed } else { out }
 }
 
 /// Applies the rules that must read the transcript before filler removal, which takes the doubled
 /// letters of a spelling ("S E E K") and the doubled number of a year ("twenty twenty four") for a
-/// stutter.
-pub fn respell(_text: str, _formatting: Formatting, mut _fired: Vec<str>) -> Respelled { onset.text.not_ported.yet() }
+/// stutter: spelled words, the pause after a list marker, a list item said again, codes and phone
+/// numbers, then spoken years.
+pub fn respell(text: str, formatting: Formatting, mut fired: Vec<str>) -> Respelled {
+    if !(formatting is .Smart) { return Respelled { text: .None, spelled: [] } }
+    let found = onset.text.smart.cues.cues(text)
+    let out: Option<str> = .None
+    let spelled: Vec<str> = []
+    if found & onset.text.smart.cues.SPELLING != 0 && onset.text.smart.spelling.respell(text) is .Some(respelled) {
+        fired.push("spelling")
+        spelled = respelled.words
+        out = .Some(respelled.text)
+    }
+    if found & onset.text.smart.cues.LISTS != 0 {
+        apply(onset.text.smart.lists.keep_marker_pauses, "lists", text, mut out, mut fired)
+        apply(onset.text.smart.lists.drop_corrected, "lists", text, mut out, mut fired)
+    }
+    if found & onset.text.smart.cues.RUNS != 0 { apply(onset.text.smart.runs.join_runs, "runs", text, mut out, mut fired) }
+    if found & onset.text.smart.cues.YEARS != 0 { apply(onset.text.smart.numbers.format_spoken_years, "years", text, mut out, mut fired) }
+    Respelled { text: out, spelled }
+}
+
+/// Runs the rule called `name` on what `text` has become in `out`.
+priv fn apply(rule: str -> Option<str>, name: str, text: str, mut out: Option<str>, mut fired: Vec<str>) {
+    let changed = if out is .Some(now) { rule(now) } else { rule(text) }
+    if changed.is_none() { return }
+    fired.push(name.clone())
+    out = move changed
+}
+
+/// `changed`, unless it says the same as `text`.
+priv fn unless_same(move changed: Option<str>, text: str) -> Option<str> { if changed is .Some(now) && now == text { .None } else { changed } }
 
 /// The words the speaker spelled out right after saying them: what was said (`heard`), and what they
 /// spelled.
@@ -67,12 +133,23 @@ pub fn spelled_words(text: str) -> Vec<onset.text.learn.CorrectionCandidate> {
 }
 
 /// Applies the spoken formatting commands, numbers and lists. `None` when they change nothing.
-pub fn shape(_text: str, _formatting: Formatting, _figures: onset.text.smart.counts.Figures, mut _fired: Vec<str>) -> Option<str> {
-    onset.text.not_ported.yet()
+pub fn shape(text: str, formatting: Formatting, figures: onset.text.smart.counts.Figures, mut fired: Vec<str>) -> Option<str> {
+    if !(formatting is .Smart) { return .None }
+    // The rules make no cue word another rule reads, so the cues of the input hold for all.
+    let found = onset.text.smart.cues.cues(text)
+    let out: Option<str> = .None
+    if found & onset.text.smart.cues.BREAKS != 0 { apply({ said => unless_same(onset.text.smart.commands.format_breaks(said), said) }, "breaks", text, mut out, mut fired) }
+    if found & onset.text.smart.cues.QUOTES != 0 { apply({ said => unless_same(onset.text.smart.commands.format_quotes(said), said) }, "quotes", text, mut out, mut fired) }
+    // Before the numbers, whose figures depend on what is a list.
+    if found & onset.text.smart.cues.LISTS != 0 { apply({ said => unless_same(onset.text.smart.lists.format_lists(said), said) }, "lists", text, mut out, mut fired) }
+    if found & onset.text.smart.cues.NUMBERS != 0 { apply({ said => unless_same(onset.text.smart.numbers.format_numbers(said, figures), said) }, "numbers", text, mut out, mut fired) }
+    out
 }
 
 /// Applies the shaping rules for a language model to rewrite: as `shape`, with every list item ended
 /// with a full stop when `end_items` says the rewrite ends them so.
-pub fn shape_for_model(_text: str, _formatting: Formatting, _figures: onset.text.smart.counts.Figures, _end_items: bool) -> Option<str> {
-    onset.text.not_ported.yet()
+pub fn shape_for_model(text: str, formatting: Formatting, figures: onset.text.smart.counts.Figures, end_items: bool) -> Option<str> {
+    let fired: Vec<str> = []
+    let out = shape(text, formatting, figures, mut fired)
+    if end_items && fired.any({ name => name == "lists" }) { .Some(onset.text.smart.lists.end_items(latest(out, text))) } else { out }
 }

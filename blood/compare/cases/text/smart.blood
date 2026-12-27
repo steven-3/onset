@@ -11,6 +11,49 @@ priv fn name_of(formatting: onset.text.smart.Formatting) -> str {
     }
 }
 
+@derive(std.Json)
+priv struct Asked { text: str, formatting: str, figures: u64, end_items: bool, place: onset.core.style.CodePlace }
+
+priv fn formatting(said: Asked) -> onset.text.smart.Formatting {
+    match said.formatting {
+        "Foreign" => .Foreign
+        "Plain" => .Plain
+        _ => .Smart
+    }
+}
+
+priv fn figures(said: Asked) -> onset.text.smart.counts.Figures {
+    match said.figures {
+        0 => .Formal
+        1 => .Plain
+        _ => .Terse
+    }
+}
+
+@derive(std.Json)
+priv struct Shaped { text: str, spelled: Vec<str>, fired: Vec<str> }
+
+@derive(std.Json)
+priv struct Own { text: str, place: onset.core.style.CodePlace, entries: Vec<onset.core.vocab.VocabEntry> }
+
+priv fn respelled(said: Asked) -> Shaped {
+    let fired: Vec<str> = []
+    let found = onset.text.smart.respell(said.text, formatting(said), mut fired)
+    Shaped { text: found.text ?? said.text.clone(), spelled: found.spelled, fired }
+}
+
+priv fn shaped(said: Asked) -> Shaped {
+    let fired: Vec<str> = []
+    let text = onset.text.smart.shape(said.text, formatting(said), figures(said), mut fired) ?? said.text.clone()
+    Shaped { text, spelled: [], fired }
+}
+
+priv fn repaired(said: Own) -> Shaped {
+    let fired: Vec<str> = []
+    let text = onset.text.smart.repair(said.text, onset.text.vocab.VocabMatcher.compile(said.entries), said.place, mut fired) ?? said.text.clone()
+    Shaped { text, spelled: [], fired }
+}
+
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "for_language" => c.run<Tag, str> { tag => name_of(onset.text.smart.Formatting.for_language(tag.smart, tag.language)) }
@@ -21,6 +64,12 @@ priv fn table(name: str, mut c: compare.Call) {
                 name_of(onset.text.smart.for_text(text, .Smart))
             ]
         }
+        "write_code" => c.run<Asked, Option<str>> { said => onset.text.smart.write_code(said.text, formatting(said), said.place) }
+        "command_line" => c.run<Asked, Option<str>> { said => onset.text.smart.command_line(said.text, formatting(said), said.place) }
+        "respell" => c.run(respelled)
+        "shape" => c.run(shaped)
+        "shape_for_model" => c.run<Asked, str> { said => onset.text.smart.shape_for_model(said.text, formatting(said), figures(said), said.end_items) ?? said.text.clone() }
+        "repair" => c.run(repaired)
         _ => {}
     }
 }
