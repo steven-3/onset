@@ -43,7 +43,7 @@ The same small JSON program is 253 KB in Blood and 425 KB in Rust, with the same
 - It is pre-alpha, and any version may break the code. `blood/package.blood` pins the version.
 - Its authors say the ownership checker still accepts some unsafe programs.
 - Its TLS and cryptography are unaudited. Onset uses the system's for downloads, updates and services, which is also smaller.
-- It builds for macOS 14.4 at the lowest, with `MACOSX_DEPLOYMENT_TARGET=14.4`; without that, for 15. Onset runs on 14.0 today, so step 7 ends 14.0 to 14.3.
+- It builds for macOS 14.4 at the lowest, with `MACOSX_DEPLOYMENT_TARGET=14.4`; without that, for 15. Onset with the Rust engine runs on 14.0, so step 7 ends 14.0 to 14.3.
 - Windows is experimental and has no static libraries. Windows releases stay on Rust until step 8.
 
 ## What the Mac proof showed
@@ -91,7 +91,6 @@ This Mac was locked, has no microphone, and gave the process no permission for k
 - Sound from a real microphone, one that is unplugged, and Bluetooth.
 - A live event tap, holding a key back from the app in front, and Cmd-V arriving there. The callback was tested with made-up events, see "Shortcut, paste and fields".
 - Reading a text field. `app field` does it on its own window and needs an unlocked screen, but no permission. The time limit on an app that hangs needs the permission too.
-- An app with App Transport Security. URLSession obeys it and `ureq` does not, so a model at `http://127.0.0.1` may need an entry in `Info.plist`.
 
 ### What Windows would need
 
@@ -191,10 +190,7 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 
 `blood/worker` is the speech helper and the language helper on the Mac, as one program. Called `inflect-stt-worker` it writes down speech, called `inflect-llm-worker` it answers with a language model. `blood/stt` and `blood/llm` have the rules and the app's side, `blood/workers` starts and ends a helper. The C++ stays in transcribe.cpp and llama.cpp.
 
-**The Mac app still ships the helpers in Rust.** `make helpers` builds the new ones into `target/helpers`, with `cmake`, and checks them with broken input. From nothing that takes 41 s on an M4. To try them, name them in `INFLECT_STT_WORKER` and `INFLECT_LLM_WORKER`. Two things have to be decided before the app takes them:
-
-- Blood builds for macOS 14.4 at the lowest, and Onset runs on 14.0. With these helpers a Mac on 14.0 to 14.3 would have no speech.
-- `scripts/build-apple.sh` has to put in one file and a second name for it. Two copies would be larger than today. A link inside a signed app was not tried.
+`make helpers` builds them into `target/helpers`, with `cmake`, and checks them with broken input. From nothing that takes 41 s on an M4. The Mac app with the Blood engine has them (step 7); the one with the Rust engine takes them when `INFLECT_STT_WORKER` and `INFLECT_LLM_WORKER` name them.
 
 ### One ggml
 
@@ -273,7 +269,7 @@ Not checked: a real microphone, macOS 14, other Macs than this M4, a Mac that ru
 
 `blood/engine/runtime` is the actor that runs a dictation from the key press to the paste. One thread decides, as in Rust, and the same threads beside it wait for the microphone, the models, the app in front and the disk, with the same time limits. `Engine.open` in `front.blood` starts it, and every call of the Rust engine has its counterpart there.
 
-**No app uses it yet.** The command line tool runs on it (below). For the Mac app the C functions for Swift are missing.
+The command line tool runs on it (below), and the Mac app can, see step 7.
 
 ### A program around it
 
@@ -384,6 +380,76 @@ Both programs with their own helpers, Cohere Nano and Qwen2.5 1.5B, on an M4 wit
 
 Not checked: the microphone, a paste into a real app, questions for permissions, services, `inflect models pull` from the network, and `inflect` on Windows. A trap inside a lock that threads share, such as the one around the recognizer, leaves it locked.
 
+## Step 7, the Mac app
+
+```sh
+ONSET_ENGINE=blood apps/macos/build.sh --release     # the app with the Blood engine, Rust without the variable
+apps/macos/build-test-app.sh --install               # "Onset Blood", beside the Onset that is installed
+apps/macos/Checks/core.sh                            # every function of both engines, compared
+```
+
+Rust stays the default until people have used the other. `ONSET_ENGINE` is read by `scripts/build-apple.sh`, and so by `apps/macos/build.sh`, every check in `apps/macos/Checks` that builds the app, and `scripts/release.sh`. The Swift of the app is the same but for one `#if ONSET_BLOOD`: the records of the Blood engine are `Codable`, those of UniFFI are not.
+
+`blood/ffi/mac.blood` has the exports, and `apps/macos/InflectCore/Blood` the Swift side with the functions and records that UniFFI makes for Rust. A call crosses as its name and JSON (`calls.blood` for the engine, `words.blood` for what needs none, `desk.blood` for the helper's desk). The sound level crosses as numbers, because it comes many times a second.
+
+### What changes for a user
+
+- **macOS 14.4 at the lowest.** The version in the feed is the one of the app. No released Onset looks at it, so one that is installed on 14.0 to 14.3 would still take a Blood release and then not start. The updater now refuses such an update and says which macOS it needs. A Rust release with that has to be out for a while before the first Blood release.
+- Settings, History, words, models and sign-ins are read by both, so a user can go to the other engine and back. `core.sh` lets each engine write and the other read, and the settings file stays the same byte for byte. For the Keychain both were put into one process and read, changed and deleted each other's entries, under a service name made up for it.
+- **macOS may ask once whether Onset may use its saved keys.** For a program signed by a certificate without an Apple team, macOS ties a Keychain entry to the exact build. That is so after every update today, also from Rust to Rust.
+- The app asks the web through the system (`URLSession`), which obeys App Transport Security. This computer, addresses in numbers and names in `.local` work over plain `http://`. Any other name does not, and a model server of the user's own can have one, so `build.sh` sets `NSAllowsArbitraryLoads` for this engine. With `ureq` it was always allowed.
+- Texts that the system writes into an error differ, such as "(os error 2)".
+
+### When a call traps
+
+The app goes on. A function that can fail throws `FfiError.Internal` with "Something went wrong inside Onset. Try again.", and one that cannot gives an empty or harmless value. The trap goes to the system log. One case ends the start: when the settings cannot be read at the start, because an app without them would save others over the user's. `core.sh traps` lets calls trap one by one.
+
+### One helper with two names
+
+`inflect-llm-worker` in `Contents/Helpers` is a link to `inflect-stt-worker`. An app signed with the hardened runtime passes `codesign --verify --deep --strict`, also after `ditto` packed and unpacked it the way `release.sh` and the updater do, and both names start and do their own work from there. macOS shows both as `inflect-stt-worker` in Activity Monitor. `unzip` leaves `._` files behind that break the signature, for both engines.
+
+### Onset Blood
+
+`build-test-app.sh` makes the app for trying the engine. It shares nothing with Onset:
+
+| | Onset | Onset Blood |
+|---|---|---|
+| Id, which permissions, sign-ins, login item and app preferences go by | `app.onset.mac` | `app.onset.mac.blood` |
+| Folder in `Library/Application Support` | `Onset` | `Onset Blood` |
+| First shortcut | right Option | Control + left Option + Space |
+| Updates | by itself | never, it is a development build |
+
+- **The two do not know of each other.** Give both the same shortcut and both record. Talking to Onset is off in a new app; on in both, it needs two shortcuts as well.
+- It downloads its own models: 335 MB for speech, and the language model for whoever wants one.
+- `scripts/blood-source.sh` copies `blood/` to `target/blood-source` and writes the id, the names and the version of a release into the copy, so that no build changes a file in git.
+
+### Against the Rust
+
+Release builds of the same commit, M4 with 16 GB.
+
+| | Rust | Blood |
+|---|---|---|
+| App on disk | 46.1 MB | 31.0 MB |
+| of it the main program, both model helpers | 25.1, 19.6 MB | 16.9, 12.7 MB |
+| Zip, as `release.sh` makes it | 16.7 MB | 12.3 MB |
+| Engine alone, memory after opening | 4.9 MB | 5.0 MB |
+| after 100 dictations | 6.6 MB | 7.3 MB |
+| the most seen on the way, looked at every 25 | 7.7 MB | 13.8 MB |
+| From release to the text, middle and 95 of 100 | 31, 46 ms | 26, 39 ms |
+| Opening the engine and reading the settings, first time | 81 ms | 78 ms |
+| App at rest: memory of the app, of its window process | 16.6, 14.9 MB | 16.0 to 16.2, 14.2 to 15.3 MB |
+| App at rest: wake-ups in 20 s | 8 | 3 to 6 |
+| App from start to ready | 505 ms | 284 and 459 ms |
+| App after three dictations, model loaded | 22.7 MB | 24.4 and 28.6 MB |
+
+- The engine alone is `core.sh`'s program with a recording for a microphone, Cohere Nano Q4 and the language model loaded, and both engines wrote the same text 100 times. The speech and language helpers are the ones of step 5.
+- The rows about the app come from one run of the Rust and two of the Blood, on a Mac that other work kept busy. They say that the two are alike, not which is better.
+- **Blood takes more memory for a while.** Between two looks it goes up to 13.8 MB and comes back. Nothing stays: many calls, saves and 56 engines opened and closed end within 0.4 MB of the Rust.
+- The memory of the app is mostly that of AppKit, so the language does not change it. What gets smaller is the app.
+- Opening waits for macOS, which answers about the permissions in 28 ms, and in 78 ms the first time.
+
+Not checked: 100 dictations inside the app, hours of use, a real microphone, a paste into another app and a shortcut that is held down, the questions for permissions, real services and sign-ins, an update from one release to the next, and macOS 14.4 itself.
+
 ## Ported
 
 | Module | Comparisons | Speed against Rust |
@@ -442,10 +508,10 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
 
 ### Updates
 
-- **The signature check is the system's**, not Blood's own, which is unaudited. Apple documents Ed25519 for Swift only (CryptoKit). `onset.os.mac.signature` calls the same code in Security.framework through names that are in no public header. If a later macOS drops one, every signature is refused, and then no update installs until somebody downloads one by hand. CryptoKit, called back in Swift, avoids that and can take its place in step 7. SHA-256 is CommonCrypto's, which is documented.
+- **The signature check is the system's**, not Blood's own, which is unaudited. Apple documents Ed25519 for Swift only (CryptoKit). `onset.os.mac.signature` calls the same code in Security.framework through names that are in no public header. If a later macOS drops one, every signature is refused, and then no update installs until somebody downloads one by hand. So the Mac app gives the policy another layer of `Proof`, which asks CryptoKit through a function in Swift. Only programs without Swift still use those names. SHA-256 is CommonCrypto's, which is documented.
 - Blood refuses a little more than the Rust: a channel written as `{"nightly":null}`, and half a character (`\ud800`) also in fields nobody reads. `std.json` takes the second as U+FFFD, so `manifest` looks for it itself (`blood/compiler-bugs/`).
 - The Rust can also take a manifest with a test key when it is built for tests. Blood has only the key of the app; tests give another one to the policy.
-- URLSession replaces `ureq`. It holds the start of an answer back until 512 bytes came when a server names no type, and it obeys App Transport Security, so a feed at `http://127.0.0.1` may need an entry in `Info.plist`. Only `ONSET_UPDATE_FEED_URL` leads there.
+- URLSession replaces `ureq`. It holds the start of an answer back until 512 bytes came when a server names no type, and it obeys App Transport Security, see step 7.
 - **A download takes 5.6 MB at its peak** at 75 and at 125 MB a second, where the Rust takes 2.2 (300 MB from this Mac, whole small programs). At full speed from this Mac itself, over 1 GB a second, it takes 18 to 28 MB. It was 25 MB and up to 210. URLSession hands its data over by calling back, and reads ahead only while that call returns. So the call now waits until the reader took the last pieces: eight of 64 KB at most. About 4 MB of what is left is URLSession itself. A download task that writes to a file was measured too and is no better (4.5 MB, 10 at full speed). It would make the SHA-256 a second pass over gigabytes, so it was not taken.
 - An answer that nobody reads holds up the other requests of its client. Whoever leaves one waiting has a client of its own.
 - Making keys and signing releases (`onset-release-sign`) stays in Rust. It is a tool of ours that ships in no app, and has to move before the crate goes.
@@ -462,7 +528,7 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
 - `onset.os.mac.rsa` checks the signature of an ID token with Security.framework. The names of its constants are written out as what they stand for, because reading a constant needs `std.Unsafe`, which no other thread may have. A system that no longer knows them refuses the sign-in.
 - `end` of an account waits for a renewal under way, 20 seconds at most for each request. Stopped half way it would lose the only refresh token that works.
 - A request over an open connection takes about 0.8 ms from start to end where the Rust takes 0.1 to 0.2, measured 500 times against this Mac itself. Nearly all of it is URLSession. The program that asks takes 4.9 MB at its peak and the Rust one 2.7.
-- Not checked, because no real service was asked and no real key read: HTTPS and HTTP/2 with the real addresses, the page of OpenAI in a real browser, and the Keychain behind a sign-in. App Transport Security, as above.
+- Not checked, because no real service was asked and no real key read: HTTPS and HTTP/2 with the real addresses, the page of OpenAI in a real browser, and the Keychain behind a sign-in.
 
 ### Sound
 

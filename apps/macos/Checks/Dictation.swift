@@ -188,18 +188,7 @@ struct DictationCheck {
     }
 
     private func children() throws -> Set<String> {
-        var pids = [pid_t](repeating: 0, count: 32)
-        let count = pids.withUnsafeMutableBytes { proc_listchildpids(getpid(), $0.baseAddress, Int32($0.count)) }
-        guard count >= 0 else { throw EngineFailure(message: "Cannot inspect child processes") }
-        var names = Set<String>()
-        for pid in pids where pid > 0 {
-            var path = [UInt8](repeating: 0, count: 4096)
-            let length = proc_pidpath(pid, &path, UInt32(path.count))
-            guard length > 0 else { continue }
-            let file = String(decoding: path.prefix(Int(length)), as: UTF8.self)
-            if file.contains("/Contents/Helpers/") { names.insert(URL(filePath: file).lastPathComponent) }
-        }
-        return names
+        Set(try childProcesses().map(\.name).filter { $0.hasSuffix("-worker") })
     }
 }
 #endif

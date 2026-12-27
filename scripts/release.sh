@@ -11,6 +11,8 @@
 #   sign     Needs only ONSET_RELEASE_SIGNING_KEY (or ONSET_RELEASE_SIGNING_KEY_FILE).
 #            sign and publish take ONSET_RELEASE_OLD_PUBLIC_KEY while the key is being rotated.
 #   publish  Needs only GH_TOKEN (for gh release); refuses ad-hoc signed Mac builds.
+#
+# ONSET_ENGINE=blood takes the Mac engine in Blood (scripts/build-apple.sh), which needs macOS 14.4.
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -295,11 +297,13 @@ stage_build() {
         echo "==> Windows installer omitted: cross toolchain (mingw-w64, cmake, makensis) unavailable or skipped; windows-x64 left out of manifest"
     fi
 
+    local min_macos
+    min_macos="$(plutil -extract LSMinimumSystemVersion raw "$app_path/Contents/Info.plist")"
     local manifest_path="$out_dir/onset-${channel}.json"
-    python3 - "$manifest_path" "$channel" "$version" "$build" "$commit" "$published" "$tag" "$REPO_SLUG" "$mac_zip" "$win_exe" <<'PY'
+    python3 - "$manifest_path" "$channel" "$version" "$build" "$commit" "$published" "$tag" "$REPO_SLUG" "$mac_zip" "$win_exe" "$min_macos" <<'PY'
 import hashlib, json, os, sys
 
-manifest_path, channel, version, build_str, commit, published, tag, repo_slug, mac_zip, win_exe = sys.argv[1:]
+manifest_path, channel, version, build_str, commit, published, tag, repo_slug, mac_zip, win_exe, min_macos = sys.argv[1:]
 
 def asset_entry(path: str) -> dict:
     h = hashlib.sha256()
@@ -330,7 +334,7 @@ manifest = {
     "published": published,
     "notes_url": f"https://github.com/{repo_slug}/releases/tag/{tag}",
     "min_os": {
-        "macos": "14.0",
+        "macos": min_macos,
         "windows": "10.0.19041",
     },
     "assets": assets,

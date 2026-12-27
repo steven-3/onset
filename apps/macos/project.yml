@@ -30,10 +30,11 @@ targets:
           helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
           mkdir -p "$helpers"
           for worker in inflect-llm-worker inflect-stt-worker inflect-apple-worker onset-helper; do
+              rm -f "$helpers/$worker"
               if test -x "$SRCROOT/.build/Helpers/$worker"; then
-                  cp "$SRCROOT/.build/Helpers/$worker" "$helpers/$worker"
+                  # A second name for the same program stays a link.
+                  cp -RP "$SRCROOT/.build/Helpers/$worker" "$helpers/$worker"
               else
-                  rm -f "$helpers/$worker"
                   if test "$CONFIGURATION" = Release; then
                       echo "error: Missing $worker. Run apps/macos/build.sh --release." >&2
                       exit 1
@@ -54,13 +55,18 @@ targets:
       - Checks/HelperTrial.swift
       - Checks/Latency.swift
       - Checks/Dictation.swift
+      - Checks/Endurance.swift
       - path: ../../LICENSE
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.onset.mac
-        PRODUCT_NAME: Onset
-        INFOPLIST_KEY_CFBundleDisplayName: Onset
+        # build-test-app.sh sets these two for an app beside the normal one.
+        ONSET_APP_ID: app.onset.mac
+        ONSET_APP_NAME: Onset
+        PRODUCT_BUNDLE_IDENTIFIER: $(ONSET_APP_ID)
+        PRODUCT_NAME: $(ONSET_APP_NAME)
+        PRODUCT_MODULE_NAME: Onset
+        INFOPLIST_KEY_CFBundleDisplayName: $(ONSET_APP_NAME)
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSUIElement: YES

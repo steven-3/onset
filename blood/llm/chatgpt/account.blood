@@ -18,7 +18,7 @@ pub struct Endpoints {
     pub api: str = "https://api.openai.com/v1"
 }
 
-@derive(Copy, Eq, Show)
+@derive(std.Json, Copy, Eq, Show)
 pub enum State {
     SignedOut
     WaitingForBrowser
@@ -27,7 +27,7 @@ pub enum State {
     SignInAgain
 }
 
-@derive(Eq)
+@derive(std.Json, Eq)
 pub struct Status {
     pub state: State
     /// Of the account in use, or of the one that the next sign-in goes to.

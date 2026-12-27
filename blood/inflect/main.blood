@@ -2,7 +2,7 @@
 namespace onset_cli
 
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset_cli.world.Parts, onset_cli.world.OfOnset, onset.engine.adapters.Models.Real } {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset_cli.world.Parts, onset.core.ports.SecretStore.OfOnset, onset.engine.adapters.Models.Real } {
         // Without this the process would be killed for an answer that nobody waits for any more.
         std.sys.Process.ignore_sigpipe()
         if is_scoreboard(if std.os.argv0_bytes() is .Some(name) { name.into_str_lossy() } else { "" }) {

@@ -4,6 +4,8 @@ import SwiftUI
 final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let arguments = CommandLine.arguments
     private let setupOnLaunch: Bool
+    /// Another only in the app of build-test-app.sh, so that the two can be told apart.
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Onset"
     private static var isolated: Bool { ProcessInfo.processInfo.environment["INFLECT_HOME"] != nil }
 
     let client: PanelClient
@@ -311,7 +313,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   backing: .buffered, defer: false)
             window.delegate = self
             window.isReleasedWhenClosed = false
-            window.title = setup ? "Set up Onset" : "Onset"
+            window.title = setup ? "Set up \(Self.name)" : Self.name
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.minSize = setup ? size : LayoutSize.compactWindow

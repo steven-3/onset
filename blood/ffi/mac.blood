@@ -1,0 +1,96 @@
+/// `InflectCore` for Swift: the engine, the desk of `onset-helper`, and what the app asks without either.
+/// `apps/macos/InflectCore/Blood/InflectCore.swift` has the other side, and nothing else calls this.
+///
+/// The name of a call and its input as JSON come in, and the answer goes out through `onset.ffi.host.Reply`: JSON of the
+/// value (`ANSWERED`), or of an `InflectError` (`FAILED`). A call that traps gives 0, and Swift says so to whoever
+/// called. So does a name that nobody knows.
+namespace onset.ffi.mac
+
+priv fn text(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// What a call that could not even start says.
+priv fn refused(to: onset.ffi.host.Reply, why: onset.core.error.InflectError) -> i32 needs { onset.ffi.host.Host } {
+    let it: Result<bool, onset.core.error.InflectError> = .Err(why.clone())
+    to.give(it)
+}
+
+/// A new engine by its number, as the answer. `data_dir` is JSON: a folder, or `null` for the usual one.
+@export("onset_mac_open")
+pub fn open(data_dir: [u8], shell: onset.ffi.mac.app.Shell, reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset.ffi.mac.app.Parts } { provide { onset.core.ports.SecretStore.OfOnset } {
+        let opened: Result<u64, onset.core.error.InflectError> = try {
+            let paths = onset.ffi.mac.app.paths_of(onset.ffi.mac.calls.read<Option<str>>(data_dir)?)?
+            onset.os.context.lend<onset.ffi.mac.app.Running>(move Shared.new(onset.ffi.mac.app.open(paths, shell)?))
+        }
+        reply.give(opened)
+    } } }
+}
+
+/// Ends an engine. Waits for every thread of it, so nothing calls the shell after this. "shutdown" comes before it: a
+/// call that trapped keeps its share of the engine, which is then never freed.
+@export("onset_mac_end")
+pub fn end(engine: u64) {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset.ffi.mac.app.Parts } { provide { onset.core.ports.SecretStore.OfOnset } {
+        onset.os.context.take_back_with<onset.ffi.mac.app.Running>(engine, onset.ffi.mac.app.drop_running)
+    } } }
+}
+
+@export("onset_mac_engine")
+pub fn engine_call(engine: u64, what: [u8], input: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset.ffi.mac.app.Parts } { provide { onset.core.ports.SecretStore.OfOnset } { provide { onset.engine.adapters.Models.Real, onset.engine.runtime.Plan.Real } {
+        let .Some(own) = move onset.os.context.share_of<onset.ffi.mac.app.Running>(engine) else { return refused(reply, .Io("engine is shut down")) }
+        let gave = own.with({ r => onset.ffi.mac.calls.call(r.engine, text(what), input, reply) })
+        Shared.release_with(move own, onset.ffi.mac.app.drop_running)
+        gave
+    } } } }
+}
+
+/// `fits` is the C function of the app that looks at an Ed25519 signature: `(key, length, signed, length, signature,
+/// length) -> int32_t`.
+@export("onset_mac_words")
+pub fn words_call(what: [u8], input: [u8], fits: u64, reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { std.sys.Host, onset.ffi.host.Host, onset.ffi.mac.words.CryptoKit, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.layout.Layouts, onset.os.mac.account.Account } { provide { onset.os.mac.signature.Proof.InSwift(fits) } {
+        match try onset.ffi.mac.words.call(text(what), input, reply) {
+            .Ok(gave) => gave
+            .Err(why) => refused(reply, why)
+        }
+    } } }
+}
+
+/// A new desk by its number, or 0 when `input` is none.
+@export("onset_mac_desk_new")
+pub fn desk_new(input: [u8]) -> u64 {
+    match move (try onset.ffi.mac.desk.new(input)) {
+        .Ok(desk) => onset.os.context.lend<Mutex<onset.engine.helper.Desk>>(move Shared.new(Mutex.new(move desk)))
+        .Err(_) => 0
+    }
+}
+
+@export("onset_mac_desk_end")
+pub fn desk_end(desk: u64) { onset.os.context.take_back_with<Mutex<onset.engine.helper.Desk>>(desk, drop_desk) }
+
+priv fn drop_desk(move desk: Mutex<onset.engine.helper.Desk>) { let _ = Mutex.into_inner(move desk) }
+
+@export("onset_mac_desk")
+pub fn desk_call(desk: u64, what: [u8], input: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } {
+        let .Some(own) = move onset.os.context.share_of<Mutex<onset.engine.helper.Desk>>(desk) else { return 0 }
+        let gave = own.with({ d => d.with({ mut it => try onset.ffi.mac.desk.call(mut it, text(what), input, reply) }) })
+        Shared.release_with(move own, drop_desk)
+        match gave {
+            .Ok(it) => it
+            .Err(why) => refused(reply, why)
+        }
+    } }
+}
+
+/// What `onset-helper` wrote, as it came through the pipe.
+@export("onset_mac_desk_receive")
+pub fn desk_receive(desk: u64, bytes: [u8], now: u64, reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } {
+        let .Some(own) = move onset.os.context.share_of<Mutex<onset.engine.helper.Desk>>(desk) else { return 0 }
+        let orders = own.with({ d => d.with({ mut it => it.receive(bytes, now) }) })
+        Shared.release_with(move own, drop_desk)
+        reply.say(orders)
+    } }
+}

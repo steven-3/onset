@@ -3,7 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-export MACOSX_DEPLOYMENT_TARGET=14.0
+# rust or blood, see scripts/build-apple.sh.
+engine="${ONSET_ENGINE:-rust}"
+if [[ "$engine" == blood ]]; then
+    # The oldest macOS that Blood builds for.
+    export MACOSX_DEPLOYMENT_TARGET=14.4
+elif [[ -n "${ONSET_APP_ID:-}${ONSET_APP_NAME:-}" ]]; then
+    echo "Only the Blood engine can be another app than Onset." >&2
+    exit 1
+else
+    export MACOSX_DEPLOYMENT_TARGET=14.0
+fi
+app_name="${ONSET_APP_NAME:-Onset}"
 configuration=Local
 if [[ "${1:-}" == --release ]]; then configuration=Release; shift; fi
 condition=""
@@ -13,9 +24,13 @@ case "${1:-}" in
     --verify-behavior) condition=BEHAVIOR ;;
 esac
 
+if [[ "$engine" == blood ]]; then condition="$condition ONSET_BLOOD"; fi
+
 mkdir -p .build/Helpers
-cargo metadata --no-deps --format-version 1 >.build/workspace.json
+workers=(inflect-llm-worker inflect-stt-worker)
+if [[ "$engine" == rust ]]; then
 workers=()
+cargo metadata --no-deps --format-version 1 >.build/workspace.json
 for worker in inflect-llm-worker inflect-stt-worker; do
     rm -f ".build/Helpers/$worker"
     if python3 - "$worker" <<'PY'
@@ -31,6 +46,7 @@ PY
         if [[ "$configuration" == Release ]]; then exit 1; fi
     fi
 done
+fi
 
 # Rust passes -nodefaultlibs. The Metal backends use Clang's runtime
 # availability checks when targeting an older version of macOS.
@@ -53,6 +69,11 @@ for worker in "${workers[@]}"; do
     # Prefer a helper staged by this run of the package builder. Older
     # revisions build only the bindings, so build available binaries here.
     binary="InflectCore/Artifacts/Helpers/$worker"
+    if [[ -L "$binary" ]]; then
+        # The same program under a second name. The signature is that of the program.
+        cp -RP "$binary" ".build/Helpers/$worker"
+        continue
+    fi
     if [[ ! -x "$binary" || ! "$binary" -nt .build/apple-build-start ]]; then
         case "$worker" in
             inflect-llm-worker) feature=local-llama-worker ;;
@@ -96,7 +117,10 @@ rm -f "$blood_helper"
 blood="$(command -v blood || echo "$HOME/.blood/bin/blood")"
 if [[ -x "$blood" ]]; then
     helper_out="$PWD/$blood_helper.new"
-    (cd ../../blood && "$blood" build onset_helper.main --release -o "$helper_out")
+    # The other app has sign-ins of its own.
+    blood_source="$PWD/../../blood"
+    if [[ "$engine" == blood ]]; then blood_source="$(../../scripts/blood-source.sh)"; fi
+    (cd "$blood_source" && "$blood" build onset_helper.main --release -o "$helper_out")
     xcrun vtool -set-build-version macos 14.4 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$blood_helper" "$helper_out" 2>/dev/null
     rm -f "$helper_out"
     chmod 755 "$blood_helper"
@@ -108,9 +132,9 @@ fi
 
 xcodegen generate
 
-version_args=()
+settings=()
 if [[ -n "${ONSET_VERSION:-}" ]]; then
-    version_args+=("MARKETING_VERSION=$ONSET_VERSION")
+    settings+=("MARKETING_VERSION=$ONSET_VERSION")
 fi
 if [[ -n "${ONSET_BUILD:-}" ]]; then
     cf_bundle_version=$(python3 - "$ONSET_BUILD" <<'PY'
@@ -119,16 +143,27 @@ b = int(sys.argv[1])
 print(f"{b // 100_000_000}.{(b // 10_000) % 10_000}.{b % 10_000}")
 PY
 )
-    version_args+=("CURRENT_PROJECT_VERSION=$cf_bundle_version")
+    settings+=("CURRENT_PROJECT_VERSION=$cf_bundle_version")
 fi
+
+if [[ "$engine" == blood ]]; then
+    # Blood asks the web through the system, which refuses http:// to anything but this network unless the app says so.
+    # A model server of the user's own can be such an address, and with the Rust engine it works.
+    # Not .build/Info.plist, which is Xcode's own.
+    cp Info.plist .build/Blood-Info.plist
+    plutil -insert NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads":true}' .build/Blood-Info.plist
+    settings+=("MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET" "INFOPLIST_FILE=.build/Blood-Info.plist")
+fi
+if [[ -n "${ONSET_APP_ID:-}" ]]; then settings+=("ONSET_APP_ID=$ONSET_APP_ID" "ONSET_APP_NAME=$app_name"); fi
 
 xcodebuild -quiet -project Inflect.xcodeproj -scheme Inflect -configuration "$configuration" \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath .build ARCHS=arm64 \
-    "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$condition" ${version_args[@]+"${version_args[@]}"} build
-app="$PWD/.build/Build/Products/$configuration/Onset.app"
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$condition" ${settings[@]+"${settings[@]}"} build
+app="$PWD/.build/Build/Products/$configuration/$app_name.app"
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
     codesign "${sign_args[@]}" --entitlements "$PWD/Inflect.entitlements" "$app"
 fi
 codesign --verify --deep --strict "$app"
-if (( $# )); then exec "$app/Contents/MacOS/Onset" "$@"; fi
+if [[ "$engine" == blood ]]; then plutil -extract NSAppTransportSecurity raw "$app/Contents/Info.plist" >/dev/null; fi
+if (( $# )); then exec "$app/Contents/MacOS/$app_name" "$@"; fi
 echo "$app"

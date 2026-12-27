@@ -40,6 +40,8 @@ Dry run a Stable build by passing the version or tagging `HEAD` with `v<version>
 ./scripts/release.sh stable 0.2.0 --dry-run /tmp/onset-stable-dry
 ```
 
+`ONSET_ENGINE=blood` in front of a command releases the Mac app with the Blood engine, which needs macOS 14.4. The default is Rust. See "Step 7" in [BLOOD.md](BLOOD.md) for what has to come first.
+
 Omit `--dry-run` to upload assets, the signature, and the manifest through `gh release`. Publishing requires a non-ad-hoc `CODESIGN_IDENTITY`: `scripts/release.sh` refuses to publish an ad-hoc signed Mac app because it could never validate future updates (`--dry-run` still allows ad-hoc builds and prints a warning). For Stable, the script creates a draft release, uploads assets, uploads the signature and manifest, and publishes the release as `latest`. For Nightly, the script uploads new binary assets first, uploads `onset-nightly.json.sig` and `onset-nightly.json` last, moves the `nightly` tag to `HEAD`, and removes older dated nightly binaries.
 
 To isolate secrets across steps (used by GitHub Actions), run the four stages separately against one output directory:

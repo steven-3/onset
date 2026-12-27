@@ -128,10 +128,14 @@ priv fn answer_one(listener: std.os.Fd, pages: Vec<Page>, asked: Shared<Mutex<Ve
     true
 }
 
+priv fn checked(client: onset.os.mac.http.Client, channel: onset.core.build_info.UpdateChannel, current: onset.core.build_info.BuildInfo, policy: Policy) -> CheckOutcome needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+    provide { onset.os.mac.signature.Proof.Security } { check(client, channel, current, policy)? }
+}
+
 priv fn asked_of(pages: Vec<Page>, build: u64) -> Result<CheckOutcome, onset.update.UpdateError> needs { std.sys.Net, std.sys.Clock, std.sys.Threads, std.sys.Fs, onset.os.mac.http.System, onset.os.mac.signature.System, std.Unsafe } {
     let client = test_client()
     let told: Result<CheckOutcome, onset.update.UpdateError> = .Err(.InvalidSignature)
-    let _ = with_server(pages, { base => told = try check(client, .Nightly, test_build(build), test_policy(base)) }) ?? []
+    let _ = with_server(pages, { base => told = try checked(client, .Nightly, test_build(build), test_policy(base)) }) ?? []
     client.end()
     told
 }
@@ -142,10 +146,10 @@ test "a good feed is an update for an older build, and the requests say only whi
         defer client.end()
         let feed = test_feed("nightly", APP, 10, "A".repeat(64))
         let asked = with_server(feed, { base =>
-            let found = try check(client, .Nightly, test_build(BUILD - 1), test_policy(base))
+            let found = try checked(client, .Nightly, test_build(BUILD - 1), test_policy(base))
             assert found is .Ok(.Available(update)) && update.build == BUILD && update.asset_filename == "Onset.zip" && update.asset.sha256 == "a".repeat(64)
             for build in [BUILD, BUILD + 70] {
-                assert (try check(client, .Nightly, test_build(build), test_policy(base))) is .Ok(.UpToDate)
+                assert (try checked(client, .Nightly, test_build(build), test_policy(base))) is .Ok(.UpToDate)
             }
         })?
         assert asked.len() == 6
@@ -196,11 +200,11 @@ test "a feed in a folder is read like one from the network" {
         let client = test_client()
         defer client.end()
         let policy = test_policy("file://${folder.path().replace(" ", "%20")}")
-        assert (try check(client, .Nightly, test_build(1), policy)) is .Err(.Io(_))
+        assert (try checked(client, .Nightly, test_build(1), policy)) is .Err(.Io(_))
         for page in test_feed("nightly", APP, 10, "a".repeat(64)) { std.sys.write_text("${folder.path()}${page.path}", page.body)? }
-        assert (try check(client, .Nightly, test_build(1), policy)) is .Ok(.Available(_))
+        assert (try checked(client, .Nightly, test_build(1), policy)) is .Ok(.Available(_))
         std.sys.write_text("${folder.path()}/onset-nightly.json.sig", "a".repeat(1_025))?
-        assert (try check(client, .Nightly, test_build(1), policy)) is .Err(.InvalidManifest(_))
+        assert (try checked(client, .Nightly, test_build(1), policy)) is .Err(.InvalidManifest(_))
         assert mac_frameworks.linked()
     }
 }

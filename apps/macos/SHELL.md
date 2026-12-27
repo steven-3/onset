@@ -10,6 +10,8 @@ open apps/macos/.build/Build/Products/Release/Onset.app
 
 The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`. The script also compiles `inflect-apple-worker` from `AppleModel/main.swift`, which asks Apple's on-device model for the Prompt mode. macOS 14 and 15 do not have that model, and Onset then uses the installed one. `onset-helper`, which follows T3 Code, needs [Blood](../../scripts/install-blood.sh). Local builds without it, Release stops.
 
+`ONSET_ENGINE=blood` in front of any command here, also of a check, builds the app with the Blood engine. `build-test-app.sh` makes "Onset Blood", which can be installed beside Onset. [docs/BLOOD.md](../../docs/BLOOD.md) has both under "Step 7".
+
 ## Opening and quitting Onset
 
 Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup. With Launch at login enabled, Onset starts without a window even if you launch it by hand. Click the Dock icon or use Command-Tab to open the workspace. While it is open the menu bar has the Onset, File, Edit, View, Window and Help menus. **Check for Updates…** in the Onset menu answers in a small pop-up. Closing it does not stop a download. Closing the window returns focus to the previous app and leaves the shortcut and menu bar item available. Press Command-Q or choose **Quit** in the Dock or the popover to stop Onset.

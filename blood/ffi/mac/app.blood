@@ -1,0 +1,160 @@
+/// The engine of the Mac app, with this Mac around it: one microphone, one recognizer, one shortcut and one clipboard
+/// for all of its threads.
+namespace onset.ffi.mac.app
+
+/// The app's side. `context` comes back with every call. The functions are called from threads of the engine, never two
+/// at a time, and must not block.
+@derive(Copy) @repr(C)
+pub struct Shell {
+    context: std.ffi.MutPtr<()>
+    /// 30 times a second while the microphone runs, so not as JSON.
+    level: std.ffi.CFn<fn(std.ffi.MutPtr<()>, f32, f32)>
+    /// Everything else, as the JSON of a `Told`.
+    told: std.ffi.CFn<fn(std.ffi.MutPtr<()>, std.ffi.Ptr<u8>, std.ffi.CSize)>
+}
+
+@derive(std.Json)
+priv struct Told<T> { what: str, it: T }
+
+@derive(std.Json, Copy)
+priv struct Nothing {}
+
+fn Shell.tell<T: std.Json + std.Clone>(s: Shell, what: str, it: T) needs { onset.ffi.host.Host } { onset.ffi.host.Host.text(s.told.raw(), .Some(s.context), std.json.encode(Told { what: what.clone(), it: it.clone() })) }
+
+layer onset.core.ports.EngineObserver.InSwift(s: Shell): onset.core.ports.EngineObserver needs { onset.ffi.host.Host } {
+    fn on_status_changed(status: onset.core.session.EngineStatus) { s.tell("status", status) }
+    fn on_audio_level(level: onset.core.audio.AudioLevel) { onset.ffi.host.Host.level(s.level.raw(), .Some(s.context), level.rms, level.peak) }
+    fn on_partial_text(text: str) { s.tell("partial_text", text) }
+    fn on_dictation_finished(entry: onset.core.history.HistoryEntry) { s.tell("finished", onset.ffi.mac.records.entry(entry)) }
+    fn on_dictation_saved(entry: onset.core.history.HistoryEntry) { s.tell("saved", onset.ffi.mac.records.entry(entry)) }
+    fn on_dictation_unsaved(entry: onset.core.history.HistoryEntry) { s.tell("unsaved", onset.ffi.mac.records.entry(entry)) }
+    fn on_style_chosen(choice: onset.core.style.StyleChoice) { s.tell("style", choice) }
+    fn on_word_learned(word: onset.core.vocab.LearnedWord) { s.tell("learned", word) }
+    fn on_talk_started() { s.tell("talk_started", Nothing {}) }
+    fn on_talk(words: str) { s.tell("talk", words) }
+    fn on_escape() { s.tell("escape", Nothing {}) }
+    fn on_download_progress(progress: onset.core.model.DownloadProgress) { s.tell("download", progress) }
+    fn on_error(error: onset.core.error.InflectError) { s.tell("error", error) }
+    // The recording bar shows the words while the key is held.
+    fn shows_live_text() -> bool { true }
+}
+
+struct World {
+    shell: Shell
+    turns: Shared<onset.stt.proxy.Turns>
+    speech: Shared<Mutex<onset.stt.proxy.Engine>>
+    microphone: Shared<Mutex<onset.audio.mic.MicSource>>
+    shortcut: Shared<Mutex<onset.os.mac.hotkey.Listener>>
+    clipboard: Shared<onset.os.mac.inject.Injector>
+    browsers: Shared<Mutex<onset.os.mac.page.Browsers>>
+}
+
+/// The engine, and all it needs.
+pub struct Running { pub engine: onset.engine.runtime.Engine, world: Shared<World>, number: u64, shelf: onset.engine.runtime.ShelfAt }
+
+shareable extern service Entry {
+    @c_symbol("onset_mac_run") fn address() -> std.ffi.Ptr<()>
+}
+
+/// The parts of the Mac that are not in `std.sys.Host`.
+pub bundle Parts = {
+    onset.ffi.host.Host, onset.os.rights.Rights, onset.os.homes.Environment, onset.engine.runtime.Runner,
+    onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk, onset.os.mac.rsa.System, onset.os.mac.memory.Pressure,
+    onset.os.mac.permissions.System, onset.os.mac.front_app.System, onset.os.mac.inject.System, onset.os.mac.keychain.Items, onset.os.mac.mic.System,
+    Entry
+}
+
+/// Everything of the system that the engine may ask.
+pub bundle Mac = { std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Stdio, std.os.Libc, std.Unsafe, Parts }
+
+/// `data_dir` or the usual folder.
+pub fn paths_of(data_dir: Option<str>) -> onset.core.paths.DataPaths needs { std.sys.Env } fails { onset.core.error.InflectError } {
+    if data_dir is .Some(dir) && onset.core.chars.trim(dir).len() > 0 { return onset.core.paths.DataPaths.from_root(dir) }
+    onset.core.paths.DataPaths.resolve({ name => (try std.os.env(name)).ok() })?
+}
+
+/// Not beside another call: it reads the environment.
+pub fn open(paths: onset.core.paths.DataPaths, shell: Shell) -> Running needs { Mac, onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    // A helper that dies while the engine writes to it must not end the app.
+    std.sys.Process.ignore_sigpipe()
+    let store = onset.engine.settings_store.Store { path: paths.settings_path() }
+    choose_first_shortcut(store)?
+    let warm = (try store.load()).ok() ?? onset.core.settings.Settings {}
+    let shelf = onset.engine.runtime.lend(move onset.engine.runtime.Shelf.new(paths, onset.llm.chatgpt.account.Endpoints {})?)
+    let turns = Shared.new(onset.stt.proxy.Turns.new())
+    let world = Shared.new(World {
+        shell
+        speech: onset.stt.proxy.shared(onset.stt.proxy.Config.here(), turns)
+        turns
+        microphone: onset.audio.mic.shared_source(warm.warm)
+        shortcut: onset.os.mac.hotkey.shared_listener()
+        clipboard: Shared.new(onset.os.mac.inject.Injector.new(onset.os.mac.inject.RESTORE_DELAY_MS, onset.os.mac.inject.board_of_environment()))
+        browsers: onset.os.mac.front_app.no_browsers()
+    })
+    let number = onset.os.context.lend<World>(move world.share())
+    let caller = onset.engine.runtime.Caller { call: Entry.address().raw(), world: number, shelf }
+    match move (try onset.engine.runtime.Engine.open(caller, paths, .File, onset.os.mac.account.first_language())) {
+        .Ok(engine) => {
+            // Tests play a recording instead of the microphone.
+            let recording = (try std.os.env("INFLECT_AUDIO_WAV")).ok() ?? ""
+            if recording.len() > 0 { let _ = (try engine.set_audio_wav(.Some(recording))).is_ok() }
+            Running { engine, world, number, shelf }
+        }
+        .Err(why) => {
+            onset.os.context.take_back_with<World>(number, drop_world)
+            Shared.release_with(move world, drop_world)
+            shelf.end()
+            fail why.clone()
+        }
+    }
+}
+
+priv fn choose_first_shortcut(store: onset.engine.settings_store.Store) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if onset.core.build_values.FIRST_SHORTCUT.len() == 0 || (try std.sys.Fs.stat(store.path)) is .Ok(_) { return }
+    if (try onset.core.settings.HotkeyBinding.parse(onset.core.build_values.FIRST_SHORTCUT)) is .Ok(shortcut) { store.save(onset.core.settings.Settings { hotkey: shortcut.clone(), ..onset.core.settings.Settings {} })? }
+}
+
+/// Waits for what still runs, as the last paste and what goes to History.
+pub fn drop_running(move r: Running) needs { Mac, onset.core.ports.SecretStore } {
+    let Running { engine, world, number, shelf } = move r
+    onset.engine.runtime.end(move engine)
+    shelf.end()
+    onset.os.context.take_back_with<World>(number, drop_world)
+    Shared.release_with(move world, drop_world)
+}
+
+fn drop_world(move w: World) needs { Mac } {
+    let World { turns, speech, microphone, shortcut, clipboard, browsers, .. } = move w
+    onset.os.mac.hotkey.end_shared(move shortcut)
+    onset.stt.proxy.end_shared(move speech)
+    Shared.release(move turns)
+    provide { onset.audio.mic.Microphones.Mac } { onset.audio.mic.end_shared(move microphone) }
+    Shared.release_with(move clipboard, onset.os.mac.inject.Injector.release)
+    onset.os.mac.front_app.forget_browsers(move browsers)
+}
+
+/// Every thread of the engine does its work in here, where C calls in: a trap ends this one call.
+@c_fn("onset_mac_run")
+fn run(errand: u64, step: u32) -> i32 {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, Parts } {
+        if onset.engine.runtime.world_of(errand) is .Some(number) && move onset.os.context.share_of<World>(number) is .Some(own) {
+            own.with({ w => work(w, errand, step) })
+            Shared.release_with(move own, drop_world)
+        }
+        1
+    } }
+}
+
+fn work(w: World, errand: u64, step: u32) needs { Mac } {
+    provide { onset.core.ports.SecretStore.OfOnset, onset.audio.mic.Microphones.Mac } {
+        provide {
+            onset.core.ports.AudioSource.Mic(w.microphone), onset.core.ports.SttEngine.Helper(w.speech), onset.core.ports.SttInterrupt.Helper(w.turns)
+            onset.core.ports.HotkeyListener.Mac(w.shortcut), onset.core.ports.Permissions.Mac, onset.core.ports.ComputerMemory.Mac
+            onset.core.ports.FrontApp.Mac(w.browsers), onset.core.ports.TextInjector.Mac(w.clipboard)
+            onset.core.ports.EngineObserver.InSwift(w.shell), onset.engine.adapters.Models.Real
+            onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+        } {
+            onset.engine.runtime.run_errand(errand, step)
+        }
+    }
+}
