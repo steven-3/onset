@@ -1,0 +1,17 @@
+namespace onset.os.mac.keychain
+
+test "a key is saved, changed, read and deleted" {
+    provide { System, std.Unsafe } {
+        // A name of its own, so that no key of a user is ever touched.
+        let service = "onset.blood.test.${std.perf.now_ns()}"
+        defer delete(service, "key")?
+        assert get(service, "key")? is .None
+        set(service, "key", "first")?
+        set(service, "key", "zweiter Schlüssel")?
+        assert (get(service, "key")? ?? "none") == "zweiter Schlüssel"
+        delete(service, "key")?
+        assert get(service, "key")? is .None
+        delete(service, "key")?
+        assert mac_frameworks.linked()
+    }
+}

@@ -1,0 +1,4 @@
+namespace mac_frameworks
+
+/// Something to call, so that a test needs this package.
+pub fn linked() -> bool { true }

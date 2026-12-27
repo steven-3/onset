@@ -1,6 +1,6 @@
 Package {
     name: "onset"
     version: "0.1.0"
-    toolchain: "0.0.25"
-    ffi: Ffi { symbols: ["onset_*"] }
+    test_deps: [Dep { name: "mac_frameworks", allow_ffi: true }]
+    ffi: Ffi { symbols: ["onset_*", "CF*", "kCF*", "Sec*", "kSec*"] }
 }

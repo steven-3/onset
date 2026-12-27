@@ -1,0 +1,105 @@
+/// CoreFoundation: the text, data and dictionaries that the system's C functions take and give.
+namespace onset.os.mac.cf
+
+/// An object that this code has to give back with `release`. The compiler refuses to lose one.
+@repr(transparent) pub linear struct Owned { priv raw: u64 }
+
+/// An object that something else keeps alive.
+@derive(Copy) @repr(transparent) pub struct Ref { priv raw: u64 }
+
+@derive(Copy) @repr(C) pub struct Range { pub location: i64, pub length: i64 }
+
+const UTF8: u32 = 0x0800_0100
+
+@target(os: "macos")
+pub shareable extern service Cf {
+    fn release_object(object: Owned) = "CFRelease"
+    fn retain_object(object: Ref) -> Owned = "CFRetain"
+    fn type_id(object: Ref) -> u64 = "CFGetTypeID"
+    fn string_type() -> u64 = "CFStringGetTypeID"
+    fn data_type() -> u64 = "CFDataGetTypeID"
+    fn string_new(allocator: Option<Ref>, bytes: [u8], encoding: u32, external: bool) -> Option<Owned> = "CFStringCreateWithBytes"
+    fn string_length(text: Ref) -> i64 = "CFStringGetLength"
+    fn string_bytes(text: Ref, move range: Range, encoding: u32, loss: u8, external: bool, mut out: [u8], mut used: i64) -> i64 = "CFStringGetBytes"
+    fn data_new(allocator: Option<Ref>, bytes: [u8]) -> Option<Owned> = "CFDataCreate"
+    fn data_length(data: Ref) -> i64 = "CFDataGetLength"
+    fn data_bytes(data: Ref, move range: Range, @ptr mut out: [u8]) = "CFDataGetBytes"
+    fn dictionary_new(allocator: Option<Ref>, @ptr keys: [Ref], @ptr values: [Ref], count: i64, key_calls: std.ffi.Ptr<u8>, value_calls: std.ffi.Ptr<u8>) -> Option<Owned> = "CFDictionaryCreate"
+    @c_symbol("kCFTypeDictionaryKeyCallBacks") fn key_calls() -> std.ffi.Ptr<u8>
+    @c_symbol("kCFTypeDictionaryValueCallBacks") fn value_calls() -> std.ffi.Ptr<u8>
+    @c_symbol("kCFBooleanTrue") fn yes_at() -> std.ffi.Ptr<Ref>
+}
+
+pub fn Owned.as_ref(object: Owned) -> Ref { Ref { raw: object.raw } }
+
+pub fn release(move object: Owned) needs { Cf } {
+    Cf.release_object(object)
+    let Owned { raw } = object
+    let _ = raw
+}
+
+/// The object that a system function wrote to an out parameter for this code to release, or none.
+pub fn given(raw: u64) -> Option<Owned> needs { std.Unsafe } {
+    if std.ffi.Ptr.from_raw<u8>(raw).is_null() { .None } else { .Some(Owned { raw }) }
+}
+
+/// What a constant such as `kSecClass` holds. `at` is its address, which the linker knows.
+pub fn constant(at: std.ffi.Ptr<Ref>) -> Ref needs { std.Unsafe } { at.read() }
+
+pub fn yes() -> Ref needs { Cf, std.Unsafe } { constant(Cf.yes_at()) }
+
+/// Fails only when the system has no memory left.
+pub fn string(text: str) -> Owned needs { Cf } { made(Cf.string_new(.None, text, UTF8, false)) }
+
+pub fn data(bytes: [u8]) -> Owned needs { Cf } { made(Cf.data_new(.None, bytes)) }
+
+pub fn dictionary(keys: [Ref], values: [Ref]) -> Owned needs { Cf } {
+    made(Cf.dictionary_new(.None, keys, values, keys.len().to_i64(), Cf.key_calls(), Cf.value_calls()))
+}
+
+/// The bytes of `data`, or nothing when it is something else.
+pub fn bytes_of(data: Ref) -> Vec<u8> needs { Cf } {
+    if Cf.type_id(data) != Cf.data_type() { return [] }
+    let length = Cf.data_length(data)
+    let out: Vec<u8> = Vec.filled(length.to_u64(), 0)
+    Cf.data_bytes(data, Range { location: 0, length }, mut out)
+    out
+}
+
+/// The text of `value`, or none when it is something else. An unpaired half of a character
+/// becomes a question mark, because no UTF-8 text can hold it.
+pub fn text_of(value: Ref) -> Option<str> needs { Cf } {
+    if Cf.type_id(value) != Cf.string_type() { return .None }
+    let length = Cf.string_length(value)
+    // Every UTF-16 unit takes at most three bytes.
+    let out: Vec<u8> = Vec.filled(length.to_u64() * 3, 0)
+    let used: i64 = 0
+    let _ = Cf.string_bytes(value, Range { location: 0, length }, UTF8, '?', false, mut out, mut used)
+    out.truncate(used.to_u64())
+    (try std.text.from_utf8(out)).ok()
+}
+
+priv fn made(move created: Option<Owned>) -> Owned {
+    match move created {
+        .Some(object) => object
+        .None => {
+            assert false
+            Owned { raw: 0 }
+        }
+    }
+}
+
+test "text goes through the system and back" {
+    provide { Cf } {
+        for text in ["", "Onset", "Müller 🎙 日本"] {
+            let there = string(text)
+            assert (text_of(there.as_ref()) ?? "none") == text
+            release(move there)
+        }
+        let bytes = data(b"\x00\xff")
+        assert text_of(bytes.as_ref()) is .None
+        assert bytes_of(bytes.as_ref()).view_of() == b"\x00\xff"
+        release(move bytes)
+        assert mac_frameworks.linked()
+    }
+}
