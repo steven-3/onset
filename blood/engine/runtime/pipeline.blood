@@ -184,11 +184,14 @@ fn open_the_stream(e: Errand, h: House, move o: Opening) needs { onset.core.port
     live.with({ l =>
         if l.is_over() { return }
         h.take_recognizer(e.number)
-        if !l.is_over() && onset.core.ports.SttEngine.is_loaded() {
+        let is_loaded = onset.core.ports.SttEngine.is_loaded()
+        if is_loaded && !l.is_over() {
             onset.core.ports.SttEngine.set_own_voice(own_voice)
             if (try onset.core.ports.SttEngine.start_stream(options)) is .Ok(stream) { l.send_stream(stream) }
         }
         h.give_back_recognizer()
+        // While this had the recognizer, the loop took it for one that lives.
+        if !is_loaded { h.send(move Msg.KeptNeedsModel) }
     })
 }
 
