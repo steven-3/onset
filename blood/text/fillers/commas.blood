@@ -141,7 +141,10 @@ pub fn clash(word: str, next: str, after: str) -> bool {
 /// "My garden tools, um, hand tools": the same thing named again, more exactly.
 priv fn names_it_again(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let word = s.word(i)
-    if word.len() <= 2 || word == "that" || s.word(i + 1) == word || onset.text.fillers.is_function_stutter_word(word) || is_auxiliary(word) { return false }
+    if word.len() <= 2 || word == "that" || s.word(i + 1) == word || onset.text.fillers.is_function_stutter_word(word)
+        || is_auxiliary(word) {
+        return false
+    }
     for k in i + 1..std.num.min(i + 4, s.tokens.len()) {
         if k > i + 1 && s.word(k) == word { return true }
         let part_of_a_name = !onset.text.fillers.is_function_stutter_word(s.word(k)) || onset.text.fillers.np_openers(s.word(k))
@@ -160,7 +163,9 @@ priv fn leads_on(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     if next is "of" | "to" | "in" | "for" | "with" | "on" | "at" | "from" | "by" | "into" | "than" {
         if s.tokens[i].starts_uppercase() || after is "which" | "whom" | "fact" | "example" | "course" { return false }
         for k in i.saturating_sub(6)..i { if s.word(k) == next { return false } }
-        for k in i + 2..std.num.min(i + 10, s.tokens.len()) { if s.tokens[k].ends_comma() || onset.text.fillers.is_subject(s.word(k)) { return false } }
+        for k in i + 2..std.num.min(i + 10, s.tokens.len()) {
+            if s.tokens[k].ends_comma() || onset.text.fillers.is_subject(s.word(k)) { return false }
+        }
         return true
     }
     // "The lid, um is broken", but "the lid, the red one, um is broken" and "is it, um is that".
@@ -172,17 +177,22 @@ priv fn leads_on(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
         }
         return !(after is "" | "this" | "that" | "there" | "the") && !onset.text.fillers.is_subject(after) && !is_auxiliary(word)
     }
-    if onset.text.fillers.is_subject(next) || onset.text.fillers.is_function_stutter_word(next) || s.tokens[i + 1].starts_uppercase() || clause_joiners(next) { return false }
+    if onset.text.fillers.is_subject(next) || onset.text.fillers.is_function_stutter_word(next)
+        || s.tokens[i + 1].starts_uppercase() || clause_joiners(next) {
+        return false
+    }
     if word is "even" | "only" | "really" | "very" | "never" | "always" { return i > 0 && !s.tokens[i - 1].ends_comma() }
     // "The main, um hinge", and not "a big, um red barn".
     let is_adjective = i > 0 && !s.tokens[i - 1].ends_comma() && s.word(i - 1) is "a" | "an" | "the" | "my" | "our" | "your"
         && onset.text.fillers.like.starts_a_noun_phrase(word)
     if !is_adjective && !(word is "more" | "another" | "some" | "any" | "many" | "few") { return false }
     let is_verb = onset.text.fillers.opens_with_a_verb(next, after)
-        || (onset.text.fillers.like.may_take_an_object(next) && !onset.text.fillers.like.starts_a_noun_phrase(next) && !next.ends_with("thing"))
+        || (onset.text.fillers.like.may_take_an_object(next) && !onset.text.fillers.like.starts_a_noun_phrase(next)
+            && !next.ends_with("thing"))
     // "I want more, um people are waiting", but "the best, um part is the end".
     let is_subject = is_auxiliary(after) && !(is_adjective && s.is_sentence_start(i - 1))
-    !is_subject && !is_verb && !(is_adjective && onset.text.fillers.like.starts_a_noun_phrase(next)) && !next.ends_with("ly") && next != "maybe"
+    !is_subject && !is_verb && !(is_adjective && onset.text.fillers.like.starts_a_noun_phrase(next)) && !next.ends_with("ly")
+        && next != "maybe"
 }
 
 /// The word at `i` cannot end a clause: "the", "we", "to", "should", "can you".
@@ -225,7 +235,8 @@ priv fn asks_with(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
 }
 
 pub fn is_auxiliary(word: str) -> bool {
-    onset.text.fillers.is_modal(word) || word is "am" | "is" | "are" | "was" | "were" | "be" | "been" | "do" | "does" | "did" | "have" | "has"
+    onset.text.fillers.is_modal(word) || word is "am" | "is" | "are" | "was" | "were" | "be" | "been" | "do" | "does" | "did"
+        | "have" | "has"
         | "had" | "isn't" | "aren't" | "wasn't" | "weren't" | "may"
 }
 
@@ -236,7 +247,9 @@ priv fn opens_before_a_pause(s: onset.text.fillers.tokens.Said, i: u64) -> bool 
     s.is_sentence_start(i) || (i > 0 && s.word(i - 1) is "and" | "but" | "so" | "or" && s.is_sentence_start(i - 1))
 }
 
-priv fn is_a_number(s: onset.text.fillers.tokens.Said, i: u64) -> bool { s.tokens[i].is_numeric() || onset.text.fillers.is_number_word(s.word(i)) }
+priv fn is_a_number(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    s.tokens[i].is_numeric() || onset.text.fillers.is_number_word(s.word(i))
+}
 
 priv fn new_clause_after(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let word = s.word(i)
@@ -295,7 +308,8 @@ priv fn closes_a_condition(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     for k in i + 1..i + 4 { if s.tokens[k].ends_sentence() { return false } }
     let word = s.word(i)
     let next = s.word(i + 1)
-    let main_clause = next is "the" | "a" | "an" | "my" | "our" | "your" | "all" | "no" || onset.text.fillers.opens_with_a_verb(next, word_after_next(s, i))
+    let main_clause = next is "the" | "a" | "an" | "my" | "our" | "your" | "all" | "no"
+        || onset.text.fillers.opens_with_a_verb(next, word_after_next(s, i))
     has_a_verb && main_clause && !onset.text.fillers.like.may_take_an_object(word)
         && (!onset.text.fillers.is_function_stutter_word(word) || word is "it" | "them" | "there" | "here" | "him" | "us" | "me")
         && !(word is "very" | "really" | "too" | "so" | "even")
@@ -303,7 +317,8 @@ priv fn closes_a_condition(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
 
 /// "Ask the neighbours, um, Pat and Lee": a name after a noun says who that is.
 priv fn names_who(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
-    i > 0 && s.tokens[i + 1].starts_uppercase() && !onset.text.fillers.is_subject(s.word(i + 1)) && onset.text.fillers.np_openers(s.word(i - 1))
+    i > 0 && s.tokens[i + 1].starts_uppercase() && !onset.text.fillers.is_subject(s.word(i + 1))
+        && onset.text.fillers.np_openers(s.word(i - 1))
         && !onset.text.fillers.like.starts_a_noun_phrase(s.word(i)) && !onset.text.fillers.is_function_stutter_word(s.word(i))
 }
 

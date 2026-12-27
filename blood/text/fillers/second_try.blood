@@ -92,7 +92,8 @@ priv fn is_second_try(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool
     if first == again && opens_alike(s, i, m, paused) { return true }
     if !paused { return false }
     // "Are you, do you want": the question had its subject and no verb.
-    if end == i + 1 && onset.text.fillers.commas.is_auxiliary(first) && onset.text.fillers.commas.is_auxiliary(again) && !onset.text.fillers.is_negated(first)
+    if end == i + 1 && onset.text.fillers.commas.is_auxiliary(first) && onset.text.fillers.commas.is_auxiliary(again)
+        && !onset.text.fillers.is_negated(first)
         && !onset.text.fillers.subject_root(s.word(end)).is_empty() && s.word(end) == s.word(m + 1) && !next(s, m + 1).is_empty()
         && starts_a_clause(s, i) {
         return true
@@ -124,7 +125,8 @@ priv fn opens_alike(s: onset.text.fillers.tokens.Said, i: u64, m: u64, paused: b
     // first words end a clause that is whole.
     if !opens_a_name(last) {
         if relates(s, i) || (who && !starts_a_clause(s, i)) { return false }
-        if onset.text.fillers.commas.is_auxiliary(last) { for k in i + 1..end { if asks_for(s.word(k)) || is_condition(s.word(k)) { return false } } }
+        if onset.text.fillers.commas.is_auxiliary(last) { for k in i + 1..end { if asks_for(s.word(k))
+            || is_condition(s.word(k)) { return false } } }
     }
     // "To her and to him", "it stung him and he left": "and" joins two parts. Only a clause
     // that comes back whole was given up there.
@@ -193,7 +195,10 @@ priv fn names_it_better(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bo
         let word = s.word(k)
         // "This is the third one, this third" holds a verb, and so does "at the gate wait for me,
         // at the next gate wait for me again".
-        if onset.text.fillers.commas.is_auxiliary(word) || !onset.text.fillers.subject_root(word).is_empty() || (k > i + 2 && onset.text.fillers.opens_with_a_verb(word, "the")) { return false }
+        if onset.text.fillers.commas.is_auxiliary(word) || !onset.text.fillers.subject_root(word).is_empty()
+            || (k > i + 2 && onset.text.fillers.opens_with_a_verb(word, "the")) {
+            return false
+        }
         if !onset.text.fillers.is_function_stutter_word(word) { says_something = true }
         if is_another(word) { had_another = true }
     }
@@ -214,7 +219,9 @@ priv fn is_an_item(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
         }
     }
     let len = s.tokens.len()
-    for k in m..std.num.min(m + m - i + 1, len) { if onset.text.fillers.is_number_word(s.word(k)) && !stands_in(s, k, i, m) { return true } }
+    for k in m..std.num.min(m + m - i + 1, len) {
+        if onset.text.fillers.is_number_word(s.word(k)) && !stands_in(s, k, i, m) { return true }
+    }
     let stop = m
     let last = std.num.min(m + m - i + LATER, len)
     while stop < last && s.tokens[stop].is_bare() { stop += 1 }
@@ -421,7 +428,9 @@ priv fn two_openers(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let follows = then is "the" | "this" | "these" | "those" || (word == "a" && then == "an")
     // "Its the best": what a recognizer writes for "it's the".
     let is_it = word == "its" && then == "the"
-    if plain && opens && follows && !is_it && word != then && !s.tokens[i + 1].starts_uppercase() && !next(s, i + 1).is_empty() { return true }
+    if plain && opens && follows && !is_it && word != then && !s.tokens[i + 1].starts_uppercase() && !next(s, i + 1).is_empty() {
+        return true
+    }
     // "When it the engine starts".
     if word != "it" || i == 0 || !(then is "the" | "my" | "our" | "your") { return false }
     is_condition(s.word(i - 1)) || s.word(i - 1) == "because"
@@ -433,7 +442,8 @@ priv fn word_around_an_adverb(s: onset.text.fillers.tokens.Said, i: u64) -> bool
     let mid = next(s, i)
     if mid.is_empty() || next(s, i + 1) != word || next(s, i + 2).is_empty() { return false }
     ((leads_a_phrase(word) || word == "to") && is_adverb(mid))
-        || (word is "only" | "just" | "also" | "still" | "even" && onset.text.fillers.commas.is_auxiliary(mid) && !onset.text.fillers.is_negated(mid))
+        || (word is "only" | "just" | "also" | "still" | "even" && onset.text.fillers.commas.is_auxiliary(mid)
+            && !onset.text.fillers.is_negated(mid))
 }
 
 /// A subject that no verb follows: "it just they left", "we're I'm trying", "but I because".
@@ -474,7 +484,9 @@ priv fn verb_before_its_pronoun(s: onset.text.fillers.tokens.Said, i: u64) -> Op
     let end = if leads { i + 1 } else { i }
     if !(leads || onset.text.fillers.commas.is_auxiliary(verb)) || !s.tokens[end].pauses() { return .None }
     let noun = s.word(i - 1)
-    if noun.is_empty() || onset.text.fillers.is_function_stutter_word(noun) || s.is_sentence_start(i) || s.tokens[i - 1].pauses() { return .None }
+    if noun.is_empty() || onset.text.fillers.is_function_stutter_word(noun) || s.is_sentence_start(i) || s.tokens[i - 1].pauses() {
+        return .None
+    }
     let again = end + 2
     if !(s.word(end + 1) is "it" | "they" | "he" | "she") || next(s, again + end - i).is_empty() { return .None }
     for k in i..end + 1 { if s.word(k) != s.word(again + k - i) { return .None } }
@@ -494,7 +506,10 @@ priv fn is_twice(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let verb = s.word(i)
     if !(verb is "is" | "was") || s.word(i + 1) != verb || !s.tokens[i].pauses() || s.is_sentence_start(i) { return false }
     let subject = s.word(i - 1)
-    if !onset.text.fillers.subject_root(subject).is_empty() || subject is "this" | "that" | "there" | "what" | "who" | "where" | "how" | "one" { return false }
+    if !onset.text.fillers.subject_root(subject).is_empty() || subject is "this" | "that" | "there" | "what" | "who" | "where"
+        | "how" | "one" {
+        return false
+    }
     let then = next(s, i + 1)
     !(then is "" | "it" | "he" | "she" | "there" | "this" | "anyone" | "anybody") && s.sentence_mark(i) != '?'
 }
@@ -535,7 +550,9 @@ priv fn given_up_opening(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u6
         if plans { return .Some(then) }
     }
     if end == i + 1 || !opens_a_name(s.word(end)) { return .None }
-    if !(s.word(then) is "so" | "well" | "okay" | "there's" | "there") && onset.text.fillers.subject_root(s.word(then)).is_empty() { return .None }
+    if !(s.word(then) is "so" | "well" | "okay" | "there's" | "there") && onset.text.fillers.subject_root(s.word(then)).is_empty() {
+        return .None
+    }
     let stop = then
     while stop < then + 16 && stop < s.tokens.len() && (stop == then || !s.tokens[stop - 1].ends_sentence()) { stop += 1 }
     for k in i..end { if !stands_in(s, k, then, stop) { return .None } }
@@ -552,7 +569,8 @@ priv fn across_a_stop(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> 
         if s.tokens[k].protected || (k > i && s.tokens[k].has_newline_before()) { return .None }
     }
     let who = onset.text.fillers.subject_root(s.word(i))
-    if end == i + 1 && onset.text.fillers.commas.is_auxiliary(s.word(i)) && !onset.text.fillers.subject_root(s.word(end)).is_empty() && s.word(then) == s.word(i)
+    if end == i + 1 && onset.text.fillers.commas.is_auxiliary(s.word(i)) && !onset.text.fillers.subject_root(s.word(end)).is_empty()
+        && s.word(then) == s.word(i)
         && next(s, then) == s.word(end) && !next(s, then + 1).is_empty() && !next(s, then + 2).is_empty() {
         return .Some(then)
     }

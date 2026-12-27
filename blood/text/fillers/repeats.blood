@@ -132,7 +132,9 @@ priv fn restarts_as_contraction(s: onset.text.fillers.tokens.Said, i: u64) -> bo
 
 /// "It", "you" and "there" at `i` may be the object that ends a clause, so the copy after it
 /// opens the next one: "when you open it, it crashes".
-priv fn ends_a_clause(s: onset.text.fillers.tokens.Said, i: u64) -> bool { s.word(i) is "it" | "you" | "there" | "here" | "that" && !onset.text.fillers.commas.needs_more(s, i) }
+priv fn ends_a_clause(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    s.word(i) is "it" | "you" | "there" | "here" | "that" && !onset.text.fillers.commas.needs_more(s, i)
+}
 
 /// "So do I, I think": the pronoun ends an answer.
 priv fn answers(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
@@ -161,11 +163,16 @@ priv fn opens_again(s: onset.text.fillers.tokens.Said, start: u64, again: u64, s
     for k in 0..span { if s.word(start + k) != s.word(again + k) { return false } }
     for k in start + span..again {
         let word = s.word(k)
-        if !onset.text.fillers.incomplete_phrase_tails(word) && !(word is "that's" | "it's" | "i'm" | "we're" | "you're" | "they're" | "i" | "we" | "if") { return false }
+        if !onset.text.fillers.incomplete_phrase_tails(word)
+            && !(word is "that's" | "it's" | "i'm" | "we're" | "you're" | "they're" | "i" | "we" | "if") {
+            return false
+        }
     }
     if !onset.text.fillers.is_stutter_trailing_sep(s.trailing(again - 1)) { return false }
     for k in start..again + span - 1 {
-        if s.tokens[k].removed || s.tokens[k].protected || s.tokens[k].ends_sentence() || s.tokens[k + 1].has_newline_before() { return false }
+        if s.tokens[k].removed || s.tokens[k].protected || s.tokens[k].ends_sentence() || s.tokens[k + 1].has_newline_before() {
+            return false
+        }
         if k + 1 != again && !s.tokens[k].is_bare() { return false }
     }
     // "I know what it is, I know what it does": "what" is what it is, and the clause is whole.
@@ -175,7 +182,9 @@ priv fn opens_again(s: onset.text.fillers.tokens.Said, start: u64, again: u64, s
 }
 
 /// The word after `last` in the same sentence, or "".
-priv fn follower(s: onset.text.fillers.tokens.Said, last: u64) -> view str { if s.tokens[last].ends_sentence() { "" } else { s.word_at(s.next(last)) } }
+priv fn follower(s: onset.text.fillers.tokens.Said, last: u64) -> view str {
+    if s.tokens[last].ends_sentence() { "" } else { s.word_at(s.next(last)) }
+}
 
 priv fn should_keep_single_repeat(s: onset.text.fillers.tokens.Said, start: u64, run: Run) -> bool {
     let w = onset.text.fillers.stutter_base(s, start)
@@ -186,7 +195,9 @@ priv fn should_keep_single_repeat(s: onset.text.fillers.tokens.Said, start: u64,
     let after = follower(s, last)
     if w == "that" { return !run.has_dash && !onset.text.fillers.that_stutter_followers(after) }
     // "So so, I've seen better."
-    if w == "so" { return !s.is_sentence_start(start) || !onset.text.fillers.so_opener_followers(after) || (!run.has_comma && s.tokens[last].ends_comma()) }
+    if w == "so" {
+        return !s.is_sentence_start(start) || !onset.text.fillers.so_opener_followers(after) || (!run.has_comma && s.tokens[last].ends_comma())
+    }
     if onset.text.fillers.keep_doubles(w) {
         // "Very, um, very good" looked for a word. "No, um, no" is said twice.
         let stresses = w is "bad" | "big" | "deep" | "down" | "far" | "good" | "great" | "hard" | "high" | "huge" | "long"
@@ -224,7 +235,8 @@ priv fn ends_and_opens(s: onset.text.fillers.tokens.Said, start: u64, w: str, af
     let before = s.word_at(s.prev(start))
     match w {
         // "Should we, we could wait" asks, then answers.
-        "i" | "we" | "you" | "he" | "she" | "they" | "it" => onset.text.fillers.commas.is_auxiliary(before) && onset.text.fillers.commas.is_auxiliary(after)
+        "i" | "we" | "you" | "he" | "she" | "they" | "it" => onset.text.fillers.commas.is_auxiliary(before)
+            && onset.text.fillers.commas.is_auxiliary(after)
         "this" | "these" | "those" => onset.text.fillers.commas.is_auxiliary(after)
         // "Instead of her, her sister came", "one for all, all for one".
         "her" => !before.is_empty()
@@ -267,7 +279,8 @@ priv fn is_a_finite_verb(s: onset.text.fillers.tokens.Said, start: u64) -> bool 
         at -= 1
         if onset.text.fillers.is_subject(s.word(at)) { return false }
     }
-    at < start && !onset.text.fillers.is_function_stutter_word(s.word(start - 1)) && !onset.text.fillers.has_subordinate_or_relative_opener(s, start)
+    at < start && !onset.text.fillers.is_function_stutter_word(s.word(start - 1))
+        && !onset.text.fillers.has_subordinate_or_relative_opener(s, start)
 }
 
 /// "It's not blue blue", "I'm home home": after a form of "be" only an "-ing" word is a verb.
@@ -320,7 +333,9 @@ priv fn asks(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
     let at = start
     while at > 0 && !s.tokens[at - 1].ends_sentence() {
         at -= 1
-        if s.word(at) is "what" | "whatever" | "who" | "whoever" | "which" | "whichever" | "where" | "wherever" | "how" | "all" { return true }
+        if s.word(at) is "what" | "whatever" | "who" | "whoever" | "which" | "whichever" | "where" | "wherever" | "how" | "all" {
+            return true
+        }
     }
     false
 }
@@ -337,7 +352,8 @@ priv fn belongs_twice(s: onset.text.fillers.tokens.Said, start: u64, last: u64) 
     let after: view str = if s.tokens[last].ends_comma() { "" } else { follower(s, last) }
     let doubled = s.word(start)
     match doubled {
-        "her" => { return !after.is_empty() && !before.is_empty() && (!onset.text.fillers.is_function_stutter_word(before) || leads(before)) }
+        "her" => { return !after.is_empty() && !before.is_empty()
+            && (!onset.text.fillers.is_function_stutter_word(before) || leads(before)) }
         // "Tell him him being late is a problem".
         "him" | "them" | "us" | "me" => { return true }
         // "The light is on on the second floor", "zoom in in small steps", not "the page in in
@@ -354,18 +370,23 @@ priv fn belongs_twice(s: onset.text.fillers.tokens.Said, start: u64, last: u64) 
         // "I've been looking for for a very long time".
         "at" | "for" | "with" | "from" | "about" | "of" => { return before.ends_with("ing") || asks(s, start) }
         // "There there, don't cry."
-        "there" | "here" => { return !((onset.text.fillers.commas.is_auxiliary(after) && after != "don't") || after is "seems" | "might" | "comes" | "goes") }
+        "there" | "here" => { return !((onset.text.fillers.commas.is_auxiliary(after) && after != "don't") || after is "seems"
+            | "might" | "comes" | "goes") }
         // "The type is maybe maybe string".
         "maybe" => { return !after.is_empty() && !onset.text.fillers.is_function_stutter_word(after) }
         // "The text has the the in it": the word itself is meant.
         "the" | "a" | "an" => {
-            return after is "" | "in" | "on" | "at" | "from" | "with" | "and" | "or" | "twice" | "again" || onset.text.fillers.commas.is_auxiliary(after)
+            return after is "" | "in" | "on" | "at" | "from" | "with" | "and" | "or" | "twice" | "again"
+                || onset.text.fillers.commas.is_auxiliary(after)
         }
         _ => {}
     }
     // "The things you do do matter", "whatever you do do it fast". "How many are are you
     // taking" only asks.
-    if !onset.text.fillers.commas.is_auxiliary(doubled) || (onset.text.fillers.is_subject(after) && !onset.text.fillers.is_subject(before)) { return false }
+    if !onset.text.fillers.commas.is_auxiliary(doubled) || (onset.text.fillers.is_subject(after)
+        && !onset.text.fillers.is_subject(before)) {
+        return false
+    }
     let left_out = onset.text.fillers.is_subject(before) && !earlier.is_empty() && !onset.text.fillers.is_function_stutter_word(earlier)
     left_out || asks(s, start)
 }
@@ -397,7 +418,10 @@ priv fn said_three_times(s: onset.text.fillers.tokens.Said, start: u64) -> Optio
         }
         if !same || !says_something { continue }
         let last = s.word(start + span - 1)
-        if !onset.text.fillers.incomplete_phrase_tails(last) && !onset.text.fillers.like.names_what_it_takes(last) && !(last is "think" | "guess" | "suppose" | "mean") { return .Some(end) }
+        if !onset.text.fillers.incomplete_phrase_tails(last) && !onset.text.fillers.like.names_what_it_takes(last)
+            && !(last is "think" | "guess" | "suppose" | "mean") {
+            return .Some(end)
+        }
     }
     .None
 }
@@ -424,7 +448,9 @@ priv fn repeated_phrase(s: onset.text.fillers.tokens.Said, i: u64) -> Option<Phr
 }
 
 /// The word at `at`, the last of its phrase without the dash it broke off with.
-priv fn phrase_word(s: onset.text.fillers.tokens.Said, at: u64, is_last: bool) -> view str { if is_last { onset.text.fillers.stutter_base(s, at) } else { s.word(at) } }
+priv fn phrase_word(s: onset.text.fillers.tokens.Said, at: u64, is_last: bool) -> view str {
+    if is_last { onset.text.fillers.stutter_base(s, at) } else { s.word(at) }
+}
 
 /// Nothing stands between the word at `at` and the next one.
 priv fn runs_on(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
@@ -457,7 +483,8 @@ priv fn phrase_repeat_end(s: onset.text.fillers.tokens.Said, start: u64, span: u
     let paused = s.tokens[end].ends_comma()
 
     // "Where are you, are you still there": the first question is whole.
-    if span == 2 && paused && onset.text.fillers.commas.is_auxiliary(first) && onset.text.fillers.is_subject(last) && prev is .Some(p) && !s.tokens[p].ends_sentence()
+    if span == 2 && paused && onset.text.fillers.commas.is_auxiliary(first) && onset.text.fillers.is_subject(last)
+        && prev is .Some(p) && !s.tokens[p].ends_sentence()
         && s.word(p) is "where" | "how" | "who" | "what" | "why" | "when" {
         return .None
     }
