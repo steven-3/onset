@@ -29,6 +29,7 @@ enum Work {
     Download(Fetching)
     WarmUp(str)
     TestWriter(Checking)
+    AnswerQuestion(HelperQuestion)
     EndPlan
     /// The model it is asked for.
     PreparePlan(str)
@@ -53,6 +54,7 @@ fn drop_work(move w: Work) {
         .Deliver(it) => drop_parcel(move it)
         .PasteLast(it) => drop_repeat(move it)
         .TestWriter(it) => drop_checking(move it)
+        .AnswerQuestion(it) => drop_helper_question(move it)
         .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) => ()
     }
 }
@@ -107,6 +109,7 @@ fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
         .Download(it) => fetch_a_model(h, it)
         .WarmUp(path) => warm_up_the_model(e, h, path)
         .TestWriter(it) => check_a_provider(h, move it)
+        .AnswerQuestion(it) => ask_the_service(move it)
         .EndPlan => { let _ = (try Plan.disconnect(h.shelf)).is_ok() }
         .PreparePlan(model) => { let _ = (try Plan.prepare(h.shelf, model, std.perf.now_ns() + PREPARE_LIMIT)).is_ok() }
         other => drop_work(move other)
@@ -136,6 +139,9 @@ fn tell_the_observer(h: House) needs { onset.core.ports.EngineObserver } {
             .DictationUnsaved(entry) => onset.core.ports.EngineObserver.on_dictation_unsaved(entry)
             .StyleChosen(choice) => onset.core.ports.EngineObserver.on_style_chosen(choice)
             .WordLearned(word) => onset.core.ports.EngineObserver.on_word_learned(word)
+            .TalkStarted => onset.core.ports.EngineObserver.on_talk_started()
+            .Talk(words) => onset.core.ports.EngineObserver.on_talk(words)
+            .Escape => onset.core.ports.EngineObserver.on_escape()
             .DownloadProgress(progress) => onset.core.ports.EngineObserver.on_download_progress(progress)
             .Error(why) => onset.core.ports.EngineObserver.on_error(why)
             .Over => return

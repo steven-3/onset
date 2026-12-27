@@ -10,6 +10,10 @@ use inflect_core::{
 #[derive(Debug, Clone)]
 pub enum Act {
     Key(HotkeyEventKind),
+    /// The shortcut of Onset itself, as part of another one: it opens no microphone.
+    TouchTalk(HotkeyEventKind),
+    /// A question for the service that may answer.
+    Ask(usize),
     /// Talks, for so many samples.
     Say { text: &'static str, samples: usize },
     Silence { samples: usize },
@@ -147,8 +151,33 @@ fn dictation(r: &mut Random, acts: &mut Vec<Act>) {
     }
 }
 
+/// Something said to Onset itself.
+fn talk(r: &mut Random, acts: &mut Vec<Act>) {
+    if r.one_in(5) {
+        acts.push(Act::TouchTalk([HotkeyEventKind::Up, HotkeyEventKind::Cancel, HotkeyEventKind::Down][r.below(3)]));
+        return;
+    }
+    acts.push(Act::Key(HotkeyEventKind::TalkDown));
+    if !r.one_in(10) {
+        speech(r, acts);
+    }
+    if r.one_in(3) {
+        acts.push(if r.one_in(3) { Act::Show { is_settled: r.one_in(2) } } else { anything(r) });
+    }
+    acts.push(match r.below(10) {
+        0 => Act::Key(HotkeyEventKind::Cancel),
+        1 => Act::MicLost,
+        2 => Act::Cancel,
+        3 => Act::Key(HotkeyEventKind::Down),
+        _ => Act::Key(HotkeyEventKind::Up),
+    });
+}
+
 fn anything(r: &mut Random) -> Act {
-    match r.below(64) {
+    match r.below(68) {
+        64 => Act::Key(HotkeyEventKind::TalkDown),
+        65 => Act::Setting(26 + r.below(3)),
+        66 | 67 => Act::Ask(r.below(TEXTS.len())),
         0..=2 => Act::Setting(r.below(SETTINGS)),
         3 | 4 => Act::Hears(outcome(r)),
         5 | 6 => Act::Writes(outcome(r)),
@@ -210,8 +239,16 @@ pub fn script(seed: u64, steps: usize) -> Vec<Act> {
     if r.one_in(3) {
         acts.extend([Act::Setting(18), Act::Setting(19), Act::Setting(20)]);
     }
+    let talks = r.one_in(2);
+    if talks {
+        acts.extend([Act::Setting(26), Act::Setting(18), Act::Setting(28)]);
+    }
     while acts.len() < steps {
-        if r.one_in(3) { acts.push(anything(&mut r)) } else { dictation(&mut r, &mut acts) }
+        match r.below(6) {
+            0 | 1 => acts.push(anything(&mut r)),
+            2 | 3 if talks => talk(&mut r, &mut acts),
+            _ => dictation(&mut r, &mut acts),
+        }
     }
     acts
 }
@@ -220,7 +257,7 @@ pub fn polished(which: usize) -> &'static str {
     TEXTS[which]
 }
 
-const SETTINGS: usize = 26;
+const SETTINGS: usize = 29;
 
 /// Changes one setting.
 pub fn change(settings: &mut Settings, which: usize) {
@@ -270,6 +307,12 @@ pub fn change(settings: &mut Settings, which: usize) {
         22 => settings.spoken_language = if settings.spoken_language.is_some() { None } else { Some("nl".to_owned()) },
         23 => settings.mode_for_other_apps = if settings.mode_for_other_apps.is_some() { None } else { Some(ModeId::professional()) },
         24 => settings.speech_model = if settings.speech_model.is_some() { None } else { Some(ModelId::new("cohere-nano")) },
+        26 => settings.helper.talk = !settings.helper.talk,
+        27 => settings.helper.talk_shortcut = HotkeyBinding::parse(if settings.helper.talk_shortcut.key.is_some() { "RightCommand" } else { "F18" }).unwrap(),
+        28 => {
+            let there = settings.providers.iter().any(|it| it.id == service());
+            settings.helper.answers = (there && settings.helper.answers.is_none()).then(service);
+        }
         _ => settings.learn_from_edits = !settings.learn_from_edits,
     }
 }

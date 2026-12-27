@@ -465,13 +465,13 @@ fn decoded(kind: u32, event: onset.os.mac.cf.Ref, time: onset.platform.macos.clo
 /// Whether Control, Option or Shift is held, by what the keyboard itself says.
 pub fn other_modifiers_are_down() -> bool needs { Events } { Events.flags_state(HARDWARE_STATE) & 0x000e_0000 != 0 }
 
-priv fn shared_listener() -> Shared<Mutex<Listener>> { Shared.new_mutex<Listener>(Listener.new()) }
+/// For `HotkeyListener.Mac`. `end_shared` it.
+pub fn shared_listener() -> Shared<Mutex<Listener>> { Shared.new_mutex<Listener>(Listener.new()) }
 
-priv fn end_shared(move own: Shared<Mutex<Listener>>) needs { onset.os.mac.cf.Cf, Events } { Shared.release_mutex_with(move own, { move l => l.release() }) }
+pub fn end_shared(move own: Shared<Mutex<Listener>>) needs { onset.os.mac.cf.Cf, Events } { Shared.release_mutex_with(move own, { move l => l.release() }) }
 
-pub layer onset.core.ports.HotkeyListener.Mac: onset.core.ports.HotkeyListener needs { System, std.sys.Threads } {
-    let own: Shared<Mutex<Listener>> = shared_listener()
-    defer end_shared(move own)
+/// `own` is one for the whole program: whoever stops the shortcut is another thread than the one that started it.
+pub layer onset.core.ports.HotkeyListener.Mac(own: Shared<Mutex<Listener>>): onset.core.ports.HotkeyListener needs { System, std.sys.Threads } {
     fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<onset.core.ports.HotkeyNews>) fails { onset.core.error.InflectError } {
         defer std.sync.Sink.release(move news)
         own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.start(binding, news) })?

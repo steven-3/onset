@@ -481,10 +481,8 @@ pub layer onset.core.ports.SttInterrupt.Helper(turns: Shared<Turns>): onset.core
     fn stop() { turns.with({ t => t.stop() }) }
 }
 
-/// `turns` is the one that `SttInterrupt.Helper` gets.
-pub layer onset.core.ports.SttEngine.Helper(config: Config, turns: Shared<Turns>): onset.core.ports.SttEngine needs { System } {
-    let engine: Shared<Mutex<Engine>> = shared(config, turns)
-    defer end_shared(move engine)
+/// `engine` is one for the whole program, with the `Turns` that `SttInterrupt.Helper` gets.
+pub layer onset.core.ports.SttEngine.Helper(engine: Shared<Mutex<Engine>>): onset.core.ports.SttEngine needs { System } {
     fn load(model_path: str) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.load(model_path) })? }
     fn warm_up(model_path: str) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.warm_up(model_path) })? }
     fn unload() { engine.with_mutex({ mut e => e.unload() }) }
@@ -502,6 +500,7 @@ pub layer onset.core.ports.SttEngine.Helper(config: Config, turns: Shared<Turns>
     fn transcribe_unless_interrupted(audio: [f32], opts: onset.core.ports.SttOptions, turn: u64) -> Option<onset.core.transcript.Transcript> fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<Option<onset.core.transcript.Transcript>, onset.core.error.InflectError>>({ mut e => try e.pass(audio, opts, .Some(turn)) })? }
 }
 
-priv fn shared(config: Config, turns: Shared<Turns>) -> Shared<Mutex<Engine>> { Shared.new_mutex<Engine>(Engine.new(config, turns)) }
+/// For `SttEngine.Helper`. `end_shared` it.
+pub fn shared(config: Config, turns: Shared<Turns>) -> Shared<Mutex<Engine>> { Shared.new_mutex<Engine>(Engine.new(config, turns)) }
 
-priv fn end_shared(move engine: Shared<Mutex<Engine>>) needs { System } { Shared.release_mutex_with(move engine, { move e => e.end() }) }
+pub fn end_shared(move engine: Shared<Mutex<Engine>>) needs { System } { Shared.release_mutex_with(move engine, { move e => e.end() }) }

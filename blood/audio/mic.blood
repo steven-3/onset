@@ -463,10 +463,8 @@ pub fn MicSource.overloads(m: MicSource) -> u64 {
     }
 }
 
-/// The microphone of this computer.
-pub layer onset.core.ports.AudioSource.Mic(policy: onset.core.settings.WarmPolicy): onset.core.ports.AudioSource needs { Microphones } {
-    let source: Shared<Mutex<MicSource>> = shared_source(policy)
-    defer end_shared(move source)
+/// The microphone of this computer. `source` is one for the whole program.
+pub layer onset.core.ports.AudioSource.Mic(source: Shared<Mutex<MicSource>>): onset.core.ports.AudioSource needs { Microphones } {
     fn start(device: Option<str>) fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<(), onset.core.error.InflectError>>({ mut m => try m.start(device) })? }
     fn drain(mut out: Vec<f32>) -> u64 fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<u64, onset.core.error.InflectError>>({ mut m => try m.drain(mut out) })? }
     fn stop() -> Vec<f32> fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<Vec<f32>, onset.core.error.InflectError>>({ mut m => try m.stop() })? }
@@ -477,8 +475,9 @@ pub layer onset.core.ports.AudioSource.Mic(policy: onset.core.settings.WarmPolic
     fn microphone() -> Option<onset.core.audio.Microphone> { source.with_mutex({ mut m => m.microphone() }) }
 }
 
-priv fn shared_source(policy: onset.core.settings.WarmPolicy) -> Shared<Mutex<MicSource>> { Shared.new_mutex<MicSource>(MicSource.new(policy)) }
+/// For `AudioSource.Mic`. `end_shared` it.
+pub fn shared_source(policy: onset.core.settings.WarmPolicy) -> Shared<Mutex<MicSource>> { Shared.new_mutex<MicSource>(MicSource.new(policy)) }
 
-priv fn end_shared(move source: Shared<Mutex<MicSource>>) needs { Microphones } {
+pub fn end_shared(move source: Shared<Mutex<MicSource>>) needs { Microphones } {
     Shared.release_mutex_with(move source, { move m => m.end() })
 }

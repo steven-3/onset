@@ -757,6 +757,9 @@ impl World {
             "tell.unsaved" => self.tell(|it| it.on_dictation_unsaved(read(input))),
             "tell.style" => self.tell(|it| it.on_style_chosen(read::<Chosen>(input).into())),
             "tell.word" => self.tell(|it| it.on_word_learned(read::<LearnedWord>(input))),
+            "tell.talk_started" => self.tell(|it| it.on_talk_started()),
+            "tell.talk" => self.tell(|it| it.on_talk(read(input))),
+            "tell.escape" => self.tell(|it| it.on_escape()),
             "tell.progress" => self.tell(|it| it.on_download_progress(read(input))),
             "tell.error" => self.tell(|it| it.on_error(error_of(&read::<Vec<String>>(input)))),
             "tell.shows_live" => {
@@ -862,6 +865,7 @@ impl World {
                             HotkeyEventKind::DoubleTap => 2,
                             HotkeyEventKind::Cancel => 3,
                             HotkeyEventKind::PasteLast => 4,
+                            HotkeyEventKind::TalkDown => 5,
                         };
                         // SAFETY: Blood looks the number up.
                         unsafe { (Blood::get().key)(door, 0, kind, event.at_ms) }
@@ -878,6 +882,7 @@ impl World {
             "update" => done(hotkey.update_binding(&read::<Binding>(input).binding.unwrap())),
             "check" => done(hotkey.validate_binding(&read::<Binding>(input).binding.unwrap())),
             "paste_last" => done(hotkey.set_paste_last(read::<Binding>(input).binding.as_ref())),
+            "talk" => done(hotkey.set_talk(read::<Binding>(input).binding.as_ref())),
             "stop" => tried(hotkey.stop().map(|()| self.door.swap(0, Ordering::SeqCst))),
             "stats" => {
                 let it = hotkey.tap_stats();

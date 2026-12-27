@@ -33,6 +33,8 @@ enum Ask {
     ImportModel { path: str, kind: Option<onset.core.model.ModelKind>, reply: Reply<Result<onset.core.model.InstalledModel, onset.core.error.InflectError>> }
     SaveProvider { config: onset.core.provider.ProviderConfig, is_new: bool, reply: Reply<Result<onset.core.provider.ProviderConfig, onset.core.error.InflectError>> }
     TestProvider { id: onset.core.ids.ProviderId, reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>> }
+    /// A question the user asked Onset, for the service that may answer.
+    Answer { system: str, user: str, reply: Reply<Result<str, onset.engine.helper.ask.NoAnswer>> }
     Microphones(Reply<Result<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>>)
     TranscribeFile { path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>, reply: Reply<Result<TranscriptionRun, onset.core.error.InflectError>> }
     PolishText { text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>, reply: Reply<Result<PolishRun, onset.core.error.InflectError>> }
@@ -99,6 +101,7 @@ fn drop_ask(move ask: Ask) {
         .ImportModel { reply, .. } => drop_reply(move reply)
         .SaveProvider { reply, .. } => drop_reply(move reply)
         .TestProvider { reply, .. } => drop_reply(move reply)
+        .Answer { reply, .. } => drop_reply(move reply)
         .Microphones(reply) => drop_reply(move reply)
         .TranscribeFile { reply, .. } => drop_reply(move reply)
         .PolishText { reply, .. } => drop_reply(move reply)
@@ -153,6 +156,7 @@ fn Actor.answer_ask(mut a: Actor, move ask: Ask) needs { Ports } {
         .ImportModel { path, kind, reply } => a.reply_with(move reply, { mut a => try a.import_model(path, kind) })
         .SaveProvider { config, is_new, reply } => a.reply_with(move reply, { mut a => if is_new { try a.create_provider(config) } else { try a.update_provider(config) } })
         .TestProvider { id, reply } => a.test_provider(id, move reply)
+        .Answer { system, user, reply } => a.answer_question(system, user, move reply)
         .Microphones(reply) => a.reply_with(move reply, { mut a => try a.list_microphones() })
         .TranscribeFile { path, model, mode, reply } => a.transcribe_file(path, model, mode, move reply)
         .PolishText { text, mode, timeout_ms, app, reply } => a.polish_text(text, mode, timeout_ms, app, move reply)

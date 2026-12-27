@@ -399,6 +399,24 @@ impl Engine {
         self.call::<world::Verdict>("test_provider", id).map(Into::into)
     }
 
+    pub fn answer(&self, system: &str, user: &str) -> std::result::Result<String, NoAnswer> {
+        #[derive(serde::Deserialize)]
+        struct Answered {
+            text: String,
+            why: Option<String>,
+        }
+        let it = self
+            .call::<Answered>("answer", &json!({ "system": system, "user": user }))
+            .map_err(|_| NoAnswer::Failed)?;
+        match it.why.as_deref() {
+            None => Ok(it.text),
+            Some("Off") => Err(NoAnswer::Off),
+            Some("TooSlow") => Err(NoAnswer::TooSlow),
+            Some("Offline") => Err(NoAnswer::Offline),
+            Some(_) => Err(NoAnswer::Failed),
+        }
+    }
+
     pub fn set_provider_api_key(&self, key_ref: &SecretRef, secret: &str) -> Result<()> {
         self.run("set_provider_api_key", &json!({ "key": key_ref, "secret": secret }))
     }

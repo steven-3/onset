@@ -255,7 +255,7 @@ fn Actor.dictation_met_a_secret_field(a: Actor, session: onset.core.ids.SessionI
 /// Starts the look at release on its own thread. It reads the app too where that counts: the words go where the
 /// cursor is now.
 fn Actor.look_at_field_on_release(a: Actor, session: onset.core.ids.SessionId) needs { Hands } {
-    if !a.words_go_into_the_field() || !a.is_about(session) { return }
+    if a.is_talk() || !a.words_go_into_the_field() || !a.is_about(session) { return }
     let is_first = a.meta.live.with({ l => l.looks.with({ mut looks => !std.mem.replace(mut looks.is_release_started, true) }) })
     if !is_first { return }
     let look = a.meta.live.with({ l => l.begin_look(.Release) })

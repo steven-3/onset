@@ -23,8 +23,10 @@ pub fn main() {
         let turns = Shared.new(onset.stt.proxy.Turns.new())
         let config = onset.stt.proxy.Config.here()
         let local = Shared.new(onset.llm.local.Local.new(onset.llm.local.Options.here()))
+        let speech = onset.stt.proxy.shared(config, turns)
         let result: Result<(), onset.core.error.InflectError> = .Ok(())
-        provide { onset.core.ports.SttEngine.Helper(config, turns), onset.llm.local.LocalLlama.Helper(local) } { result = try ask(std.os.args()) }
+        provide { onset.core.ports.SttEngine.Helper(speech), onset.llm.local.LocalLlama.Helper(local) } { result = try ask(std.os.args()) }
+        onset.stt.proxy.end_shared(move speech)
         Shared.release_with(move local, { move l => l.end() })
         Shared.release_with(move turns, { move t => t.end() })
         if result is .Err(why) {

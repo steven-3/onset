@@ -516,6 +516,11 @@ impl HotkeyListener for Stage {
         Ok(())
     }
 
+    fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        self.note("shortcut", format!("talk {binding:?}"));
+        Ok(())
+    }
+
     fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
         self.note("shortcut", format!("paste last {binding:?}"));
         Ok(())
@@ -853,6 +858,18 @@ impl EngineObserver for Ear {
 
     fn on_style_chosen(&self, choice: StyleChoice) {
         self.0.note("told", text_of(&choice));
+    }
+
+    fn on_talk_started(&self) {
+        self.0.note("told", "talk started".to_owned());
+    }
+
+    fn on_talk(&self, words: String) {
+        self.0.note("told", format!("talk {words}"));
+    }
+
+    fn on_escape(&self) {
+        self.0.note("told", "escape".to_owned());
     }
 
     fn on_word_learned(&self, word: LearnedWord) {

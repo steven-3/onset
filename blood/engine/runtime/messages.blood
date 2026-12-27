@@ -11,6 +11,10 @@ enum News {
     DictationUnsaved(onset.core.history.HistoryEntry)
     StyleChosen(onset.core.style.StyleChoice)
     WordLearned(onset.core.vocab.LearnedWord)
+    TalkStarted
+    /// They are the user's: never log them.
+    Talk(str)
+    Escape
     DownloadProgress(onset.core.model.DownloadProgress)
     Error(onset.core.error.InflectError)
     /// The observer may go.

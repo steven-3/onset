@@ -66,6 +66,7 @@ fn Actor.apply_settings(mut a: Actor, settings: onset.core.settings.Settings, sa
     let before = a.settings.clone()
     let is_hotkey_new = settings.hotkey != before.hotkey
     let is_paste_last_new = is_hotkey_new || settings.paste_last != before.paste_last
+    let are_shortcuts_new = is_paste_last_new || settings.helper.talk != before.helper.talk || settings.helper.talk_shortcut != before.helper.talk_shortcut
     let is_model_new = settings.speech_model != before.speech_model
     let is_policy_new = settings.history != before.history
     let is_warm_new = settings.warm != before.warm
@@ -73,16 +74,19 @@ fn Actor.apply_settings(mut a: Actor, settings: onset.core.settings.Settings, sa
     let are_providers_new = settings.providers != before.providers
     let needs_another_model = is_warm_new || are_providers_new || is_model_new || settings.mode != before.mode || settings.app_styles != before.app_styles
 
-    if is_paste_last_new {
-        if settings.paste_last_trouble() is .Some(why) { fail .Deliver(why) }
-        onset.core.ports.HotkeyListener.check_binding(settings.paste_last.shortcut)?
+    if are_shortcuts_new {
+        if settings.shortcut_trouble() is .Some(why) { fail .Deliver(why) }
+        // Off, it may be keys that this system does not take, as Right Command on Windows.
+        if settings.helper.talk { onset.core.ports.HotkeyListener.check_binding(settings.helper.talk_shortcut)? }
     }
+    if is_paste_last_new { onset.core.ports.HotkeyListener.check_binding(settings.paste_last.shortcut)? }
     if is_hotkey_new { if a.is_hotkey_started { onset.core.ports.HotkeyListener.update_binding(settings.hotkey)? } else { onset.core.ports.HotkeyListener.check_binding(settings.hotkey)? } }
     if save && (try a.settings_store.save(settings)) is .Err(why) {
         if is_hotkey_new && a.is_hotkey_started { let _ = (try onset.core.ports.HotkeyListener.update_binding(before.hotkey)).is_ok() }
         fail why.clone()
     }
     if is_paste_last_new && (try onset.core.ports.HotkeyListener.set_paste_last(settings.paste_last_shortcut())) is .Err(why) { a.log_observer_error(why) }
+    if are_shortcuts_new && (try onset.core.ports.HotkeyListener.set_talk(settings.talk_shortcut())) is .Err(why) { a.log_observer_error(why) }
     if is_hotkey_new && a.is_hotkey_started { a.hotkey_is_active(onset.core.ports.HotkeyListener.tap_stats().tap_kind ?? .ListenOnly, settings.hotkey) }
     if is_warm_new && a.capture is .None { let _ = (try onset.core.ports.AudioSource.set_warm_policy(settings.warm)).is_ok() }
     if are_providers_new || settings.warm.unload_after_idle_secs != before.warm.unload_after_idle_secs { a.unload_writers("settings_changed") }
@@ -407,6 +411,7 @@ fn Actor.remove_provider(mut a: Actor, id: onset.core.ids.ProviderId) needs { Po
     // goes with its sign-in, which has to end at OpenAI too.
     if !(deleted.kind is .ChatGpt { .. }) && deleted.kind.key() is .Some(key) && next.providers.find_index({ it => it.kind.key() == .Some(key.clone()) }) is .None { onset.core.ports.SecretStore.delete(key)? }
     if next.fix_slips == .Some(id.clone()) { next.fix_slips = .None }
+    if next.helper.answers == .Some(id.clone()) { next.helper.answers = .None }
     for mode in mut next.modes { if mode.polish == .Llm(id.clone()) { mode.polish = .Rules } }
     a.apply_settings(next, true)?
 }

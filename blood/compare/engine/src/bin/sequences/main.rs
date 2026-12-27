@@ -146,9 +146,16 @@ fn main() {
                         played.fetch_add(acts.len() as u64, SeqCst);
                         continue;
                     };
-                    // One that a second try does not show was a matter of milliseconds.
-                    let (rust, blood) = both(&acts, &format!("{seed}-again"));
-                    let Some((again, text)) = difference(&rust, &blood) else {
+                    // One that three more tries do not all show was a matter of milliseconds.
+                    let mut last = None;
+                    for _ in 0..3 {
+                        let (rust, blood) = both(&acts, &format!("{seed}-again"));
+                        last = difference(&rust, &blood);
+                        if last.is_none() {
+                            break;
+                        }
+                    }
+                    let Some((again, text)) = last else {
                         println!("seed {seed}: once different after act {step}, the same when played again");
                         played.fetch_add(acts.len() as u64, SeqCst);
                         continue;

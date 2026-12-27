@@ -21,6 +21,8 @@ struct Meta {
     style: Option<onset.core.style.AppliedStyle> = .None
     /// Auto was picked at key down (`Actor.follows_the_app`).
     is_auto: bool = false
+    /// The words are for Onset itself: see `talk.blood`.
+    is_talk: bool = false
     /// The app the style was chosen for, for the check at the paste, or while it is not chosen yet what is known of
     /// the app. Its title and its page go no further: neither is logged nor kept.
     looked_at: Option<onset.core.history.AppContext> = .None
@@ -117,6 +119,8 @@ struct Actor {
     /// Corrections the user makes in the text field after a paste.
     learning: Learning = Learning {}
     paste_last: PasteLast = PasteLast {}
+    /// The shortcut of Onset itself is down, and not held for long enough yet.
+    pressed: Option<Pressed> = .None
     settings_store: onset.engine.settings_store.Store
     vocab_store: onset.engine.vocab_store.Store
     needs_microphone: bool
@@ -262,13 +266,14 @@ fn Actor.run(mut a: Actor) needs { Ports } {
     a.teardown()
 }
 
-fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, a.next_lost_download())) }
+fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(a.talk_deadline(), sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, a.next_lost_download()))) }
 
 fn Actor.process_deadlines(mut a: Actor) needs { Ports } {
     let now = std.perf.now_ns()
     if a.rewrite_deadline() is .Some(at) && now >= at { a.finish_rewriting() }
     if a.slip_deadline() is .Some(at) && now >= at { a.slip_time_is_up() }
     if a.idle_unload_at is .Some(at) && now >= at { a.idle_time_is_up() }
+    if a.talk_deadline() is .Some(at) && now >= at { a.talk_is_held() }
     a.take_up_lost_downloads(now)
 }
 
@@ -390,7 +395,7 @@ fn Actor.transcript_done(mut a: Actor, move done: Transcribed) needs { Ports } {
     let Transcribed { session, result, unheard } = move done
     match result {
         .Ok(transcript) => {
-            if move unheard is .Some(sound) { a.fail_dictation(session, .Recognizer, .Stt("transcription was interrupted"), move Option<Shared<Recorded>>.Some(sound)) } else { a.apply(.TranscriptReady { session, transcript }) }
+            if move unheard is .Some(sound) { a.fail_dictation(session, .Recognizer, .Stt("transcription was interrupted"), move Option<Shared<Recorded>>.Some(sound)) } else if a.is_talk() { a.talk_heard(transcript) } else { a.apply(.TranscriptReady { session, transcript }) }
         }
         .Err(why) => a.fail_dictation(session, .Recognizer, why, move unheard)
     }
@@ -556,7 +561,7 @@ fn Actor.cancel_active_session(mut a: Actor) -> bool needs { Writers } {
 fn Actor.end_cancelled_dictation(mut a: Actor) needs { Ports } {
     if a.session is .Transcribing { .. } { onset.core.ports.SttInterrupt.interrupt() }
     // A cancel keeps what the dictation produced when History is on.
-    a.apply(.Cancel { keep: a.settings.history.enabled })
+    a.apply(.Cancel { keep: a.keeps_dictation() })
 }
 
 /// Moves the dictation on, and does what the next state asks for.
@@ -593,9 +598,11 @@ fn Actor.apply(mut a: Actor, event: onset.core.session.SessionEvent) needs { Por
             a.finish_learning()
             if a.session.session_id() is .Some(session) {
                 a.ask_for_microphone_again(session)
-                a.tell_expected_style(session)
-                a.look_at_app(session)
-                a.read_names(session)
+                if !a.is_talk() {
+                    a.tell_expected_style(session)
+                    a.look_at_app(session)
+                    a.read_names(session)
+                }
             }
         }
         a.idle_unload_at = .None

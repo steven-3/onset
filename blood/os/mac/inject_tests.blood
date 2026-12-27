@@ -101,7 +101,9 @@ test "words to copy go to the private board, and empty ones nowhere" {
     provide { System, std.sys.Threads.Live } {
         let board = own()
         defer forget(board)
-        provide { onset.core.ports.TextInjector.Mac(DELAY_MS, board) } {
+        let own = Shared.new(Injector.new(DELAY_MS, board))
+        defer Shared.release_with(move own, Injector.release)
+        provide { onset.core.ports.TextInjector.Mac(own) } {
             let copying = onset.core.settings.PasteBehavior { paste_at_cursor: false }
             assert onset.core.ports.TextInjector.deliver("words", copying)? is .CopiedToClipboard
             assert (try onset.core.ports.TextInjector.deliver("", copying)) == .Err(.Deliver("cannot deliver empty text"))

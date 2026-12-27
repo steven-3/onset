@@ -326,9 +326,8 @@ pub fn goes_and_comes_back() -> bool needs { Boards } {
     (went ?? false) && (text(board) ?? "") == "before"
 }
 
-pub layer onset.core.ports.TextInjector.Mac(delay_ms: u64, copy_board: Board): onset.core.ports.TextInjector needs { System, std.sys.Threads } {
-    let own: Injector = Injector.new(delay_ms, copy_board)
-    defer Injector.release(move own)
-    fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { own.deliver(text, behavior)? }
-    fn paste_and_put_back(text: str) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { own.paste_and_put_back(text)? }
+/// `own` is one for the whole program, so that the clipboard comes back after the last of two pastes.
+pub layer onset.core.ports.TextInjector.Mac(own: Shared<Injector>): onset.core.ports.TextInjector needs { System, std.sys.Threads } {
+    fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { own.with<Injector, Result<onset.core.ports.DeliveryOutcome, onset.core.error.InflectError>>({ i => try i.deliver(text, behavior) })? }
+    fn paste_and_put_back(text: str) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { own.with<Injector, Result<onset.core.ports.DeliveryOutcome, onset.core.error.InflectError>>({ i => try i.paste_and_put_back(text) })? }
 }

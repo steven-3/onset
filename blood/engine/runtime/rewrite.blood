@@ -155,6 +155,7 @@ fn Actor.local_writer_for(mut a: Actor, mode: onset.core.mode.Mode) -> Option<Wr
 /// Whether text decoded ahead may be edited ahead: the mode has the built-in model, or the app is still being
 /// read and a rule may pick a style that does.
 fn Actor.may_rewrite_ahead(a: Actor) -> bool needs { onset.engine.adapters.Models, std.sys.Fs } {
+    if a.is_talk() { return false }
     if a.meta.is_on && a.meta.is_looking { return true }
     let mode = a.dictation_mode(.None)
     // Whether a model is installed is looked up later: capture does not wait for it.

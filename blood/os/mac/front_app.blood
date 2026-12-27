@@ -34,13 +34,13 @@ priv fn opens_web_links(known: Shared<Mutex<onset.os.mac.page.Browsers>>, id: st
 /// 0.1 s, so the app calls this on a thread that nothing waits for.
 pub fn warm() needs { onset.os.mac.apps.System } { let _ = onset.os.mac.apps.web_link_apps() }
 
-priv fn no_browsers() -> Shared<Mutex<onset.os.mac.page.Browsers>> { Shared.new_mutex<onset.os.mac.page.Browsers>(onset.os.mac.page.Browsers.new()) }
+/// The browsers that were seen, for `FrontApp.Mac`. `forget_browsers` them.
+pub fn no_browsers() -> Shared<Mutex<onset.os.mac.page.Browsers>> { Shared.new_mutex<onset.os.mac.page.Browsers>(onset.os.mac.page.Browsers.new()) }
 
-priv fn forget_browsers(move known: Shared<Mutex<onset.os.mac.page.Browsers>>) { Shared.release_mutex(move known) }
+pub fn forget_browsers(move known: Shared<Mutex<onset.os.mac.page.Browsers>>) { Shared.release_mutex(move known) }
 
-pub layer onset.core.ports.FrontApp.Mac: onset.core.ports.FrontApp needs { System } {
-    let browsers: Shared<Mutex<onset.os.mac.page.Browsers>> = no_browsers()
-    defer forget_browsers(move browsers)
+/// `browsers` is one for the whole program.
+pub layer onset.core.ports.FrontApp.Mac(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>): onset.core.ports.FrontApp needs { System } {
     fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { look(false, { id => is_browser(browsers, id) }).app.clone() }
     fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } {
         let .Some(front) = onset.os.mac.apps.front() else { return onset.platform.macos.secure_input.without_an_app_in_front(onset.os.mac.secure_input.is_on()) }

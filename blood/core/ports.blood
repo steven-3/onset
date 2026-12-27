@@ -418,6 +418,12 @@ pub service EngineObserver {
     fn on_style_chosen(_choice: onset.core.style.StyleChoice) {}
     /// The user corrected a name in the text field, and Onset added it to the vocabulary. Never sent while a dictation runs.
     fn on_word_learned(_word: onset.core.vocab.LearnedWord) {}
+    /// The shortcut of Onset itself is held, and the microphone opens.
+    fn on_talk_started() {}
+    /// What was said to Onset. Never log it, and keep it nowhere.
+    fn on_talk(_words: str) {}
+    /// Escape was pressed while nothing is recorded, for a card that is open.
+    fn on_escape() {}
     fn on_download_progress(progress: onset.core.model.DownloadProgress)
     fn on_error(error: onset.core.error.InflectError)
     /// Whether this observer shows `on_partial_text` while the speaker is still talking. Streams decode display-only

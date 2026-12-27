@@ -1,0 +1,105 @@
+/// The shortcut that talks to Onset itself. It records and recognizes like a dictation, and then the words go to the
+/// app (`EngineObserver.on_talk`) and nowhere else: they are not rewritten, not pasted, not in History and not in the
+/// log, also when it fails, is cancelled or traps. The app in front is not looked at. What the words mean is decided
+/// in `helper/ask.blood`.
+///
+/// A question goes to a service only here, and only to the one the user picked for it. The port of `runtime/talk.rs`.
+namespace onset.engine.runtime
+
+/// How long a modifier alone has to be held. A shortcut such as Right Command and C is over by then, so it opens no
+/// microphone.
+const HELD: u64 = 200 * MS
+/// Nobody looks at the bar for longer than this.
+const ANSWER_LIMIT: u64 = 8 * SECOND
+/// Some models think in tokens before they write.
+const MOST_TOKENS: u32 = 2_048
+
+/// The key went down, and is not held for long enough yet.
+@derive(Copy)
+struct Pressed { until: u64, at_ms: u64 }
+
+fn Actor.talk_pressed(mut a: Actor, at_ms: u64) needs { Ports } {
+    let .Some(shortcut) = a.settings.talk_shortcut() else { return }
+    if !(a.session is .Idle) { return }
+    if shortcut.is_modifier_only() { a.pressed = .Some(Pressed { until: std.perf.now_ns() + HELD, at_ms }) } else { a.start_talk(at_ms) }
+}
+
+fn Actor.talk_deadline(a: Actor) -> Option<u64> { if a.pressed is .Some(pressed) { .Some(pressed.until) } else { .None } }
+
+fn Actor.talk_is_held(mut a: Actor) needs { Ports } { if std.mem.replace(mut a.pressed, .None) is .Some(pressed) { a.start_talk(pressed.at_ms) } }
+
+fn Actor.start_talk(mut a: Actor, at_ms: u64) needs { Ports } {
+    if !(a.session is .Idle) || !a.settings.helper.talk { return }
+    let model = match try a.preflight() {
+        .Ok(id) => id
+        .Err(why) => {
+            a.emit_observer(.Error(why.clone()))
+            a.emit_status_if_changed()
+            return
+        }
+    }
+    let session = a.new_session()
+    a.begin_meta(session, model)
+    a.meta.is_talk = true
+    a.meta.is_auto = false
+    a.meta.is_looking = false
+    a.tell(.TalkStarted)
+    a.apply(.HotkeyDown { session, at_ms, activation: .Hold })
+}
+
+/// What is recorded now is for Onset, and not a dictation.
+fn Actor.is_talk(a: Actor) -> bool { a.meta.is_on && a.meta.is_talk }
+
+/// Whether History may have what is recorded now.
+fn Actor.keeps_dictation(a: Actor) -> bool { a.settings.history.enabled && !a.is_talk() }
+
+/// Ends it as a cancel that keeps nothing does, and hands over the words.
+fn Actor.talk_heard(mut a: Actor, transcript: onset.core.transcript.Transcript) needs { Ports } {
+    a.apply(.Cancel { keep: false })
+    let words = onset.core.chars.trim(transcript.text)
+    if words.len() > 0 { a.tell(.Talk(words.to_owned())) }
+}
+
+fn Actor.escape_in_idle(a: Actor) { if a.settings.helper.talk { a.tell(.Escape) } }
+
+/// A question for the service that may answer. It gets these two texts and nothing else.
+struct HelperQuestion { writer: Writer, system: str, user: str, reply: Reply<Result<str, onset.engine.helper.ask.NoAnswer>> }
+
+fn drop_helper_question(move it: HelperQuestion) {
+    let HelperQuestion { reply, .. } = move it
+    drop_reply(move reply)
+}
+
+fn Actor.answer_question(mut a: Actor, system: str, user: str, move reply: Reply<Result<str, onset.engine.helper.ask.NoAnswer>>) needs { onset.engine.adapters.Models, Writers, Files, Hands } {
+    let .Some(writer) = a.answering_service() else {
+        answer(move reply, .Err(.Off))
+        return
+    }
+    Writers.hold(writer)
+    // Quitting does not wait for it: nothing is lost with an answer.
+    let hire = Hire { name: "answer", writer: .Some(writer), ask: .Some(reply.ask) }
+    if !start(a.house, hire, move Work.AnswerQuestion(HelperQuestion { writer, system: system.clone(), user: user.clone(), reply })) { Writers.let_go(writer) }
+}
+
+fn Actor.answering_service(mut a: Actor) -> Option<Writer> needs { onset.engine.adapters.Models, Writers, Files } {
+    let .Some(id) = a.settings.helper.answers.clone() else { return .None }
+    if !a.settings.helper.talk || !a.settings.is_a_service(id) { return .None }
+    let .Some(config) = a.resolve_provider_config(id, false) else { return .None }
+    (try a.get_or_build_writer(config)).ok()
+}
+
+fn ask_the_service(move it: HelperQuestion) needs { Writers } {
+    let HelperQuestion { writer, system, user, reply } = move it
+    let request = onset.core.ports.LlmRequest { system_prompt: system, user_prompt: user, max_tokens: MOST_TOKENS, temperature: 0.2, deadline_ns: std.perf.now_ns() + ANSWER_LIMIT }
+    answer(move reply, told(try Writers.complete(writer, request, { => false })))
+}
+
+fn told(got: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>) -> Result<str, onset.engine.helper.ask.NoAnswer> {
+    // The service was not reached, unlike one that answered with an error.
+    let is_unreached = got is .Err(.Network(why)) && !why.contains("deadline expired") && !why.contains("(HTTP ")
+    match answer_of(got, MOST_TOKENS) {
+        .Ok(text) => if onset.core.chars.trim(text).len() == 0 { .Err(.Failed) } else { .Ok(text.clone()) }
+        .Err(.TooSlow) => .Err(.TooSlow)
+        .Err(_) => .Err(if is_unreached { .Offline } else { .Failed })
+    }
+}

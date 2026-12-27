@@ -81,8 +81,21 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
                     now -= 500;
                 }
                 stage.press(*kind, now);
+                if *kind == HotkeyEventKind::TalkDown {
+                    // A modifier has to be held for 200 ms.
+                    std::thread::sleep(Duration::from_millis(350));
+                }
                 String::new()
             }
+            Act::TouchTalk(end) => {
+                stage.press(HotkeyEventKind::TalkDown, now);
+                // Whether the end comes before or after the engine warms up its models is chance otherwise.
+                let _ = engine.status();
+                stage.press(*end, now);
+                std::thread::sleep(Duration::from_millis(350));
+                String::new()
+            }
+            Act::Ask(which) if !stage.state().is_writing_slow => format!("{:?}", engine.answer("Be short.", act::polished(*which))),
             Act::Say { text, samples } => {
                 said += 1;
                 spoken = (*text).to_owned();
@@ -215,6 +228,12 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
             last.dedup();
             lines.append(&mut last);
         }
+    }
+    // At the end all that was slow answers at once. Whether a cancelled dictation is in History before or after
+    // the status of the next one is chance then.
+    if let Some(lines) = seen.get_mut("told") {
+        let at = lines.iter().rposition(|line| line == "--- end").map_or(0, |at| at + 1);
+        lines[at..].sort_by_key(|line| !line.starts_with("saved Cancelled "));
     }
     seen.insert("answers", answers);
     seen.insert("history", history);
