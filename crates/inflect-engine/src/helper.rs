@@ -599,7 +599,7 @@ impl HelperDesk {
                 for item in items.into_iter().rev() {
                     self.add(item, now);
                 }
-                self.more += more;
+                self.more = self.more.saturating_add(more);
             }
             Frame::NoLongerWaiting { ids } => {
                 self.waiting.retain(|there| !ids.contains(&there.item.id));
@@ -787,7 +787,7 @@ impl HelperDesk {
         if let Some(shown) = self.shown.take()
             && !read
         {
-            self.more += shown.more;
+            self.more = self.more.saturating_add(shown.more);
             for item in shown.items.into_iter().rev() {
                 if item.state != HelperNews::Waiting {
                     self.news.push_front(News { item, since: now });

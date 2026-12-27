@@ -224,6 +224,21 @@ fn what_gathers_is_one_alert() {
 }
 
 #[test]
+fn a_count_from_outside_that_is_too_large_does_no_harm() {
+    let mut bench = Bench::new();
+    bench.free = false;
+    for _ in 0..2 {
+        let items = [item("a", "finished", "New", "", 9)];
+        bench.hears(sent(
+            json!({ "event": "summary", "items": items, "more": u64::MAX }),
+        ));
+    }
+    bench.free = true;
+    let told = format!("2 threads have finished, {} more", u64::MAX);
+    assert_eq!(bench.alert(), Some(told));
+}
+
+#[test]
 fn the_switches_decide_what_is_shown_and_the_menu_keeps_what_waits() {
     let mut bench = Bench::new();
     bench.choice.waiting = false;
