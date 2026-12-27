@@ -18,6 +18,7 @@ use inflect_core::ScreenText;
 pub(crate) use pick::Kind;
 use pick::{Term, pick};
 use sound::Phone;
+pub(crate) use sound::number_words;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 

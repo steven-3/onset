@@ -9,6 +9,45 @@ use crate::vocab::{VocabMatchResult, VocabMatcher};
 use inflect_core::{CodePlace, Mode, ModeKind, Result, VocabEntry, VocabId};
 use std::borrow::Cow;
 
+/// The words of a dictation, as far as they are known.
+#[derive(Debug, Clone, Copy)]
+pub enum Spoken<'a> {
+    /// As the recognizer heard them. The rules leave out what the speaker took back.
+    Heard(&'a str),
+    /// As they were meant: a language model has left that out already. What still reads like a
+    /// correction is none.
+    Meant(&'a str),
+}
+
+impl<'a> Spoken<'a> {
+    pub fn text(self) -> &'a str {
+        match self {
+            Self::Heard(text) | Self::Meant(text) => text,
+        }
+    }
+
+    /// The same, with `text` in place of its own.
+    pub fn with<'b>(self, text: &'b str) -> Spoken<'b> {
+        match self {
+            Self::Heard(_) => Spoken::Heard(text),
+            Self::Meant(_) => Spoken::Meant(text),
+        }
+    }
+
+    fn without_what_was_taken_back(self) -> Cow<'a, str> {
+        match self {
+            Self::Heard(text) => without_what_was_taken_back(text),
+            Self::Meant(text) => Cow::Borrowed(text),
+        }
+    }
+}
+
+impl<'a> From<&'a str> for Spoken<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::Heard(text)
+    }
+}
+
 pub fn polish_with_rules(
     text: &str,
     mode: &Mode,
@@ -47,34 +86,35 @@ pub fn polish_with_matcher_with_hits(
 
 /// [`polish_with_matcher_with_hits`] for a dictation into `place`, which decides how much of the
 /// code said out loud is written as code.
-pub fn polish_for_place(
-    text: &str,
+pub fn polish_for_place<'a>(
+    said: impl Into<Spoken<'a>>,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
     place: CodePlace,
 ) -> Result<VocabMatchResult> {
+    let said = said.into();
     if matches!(mode.kind, ModeKind::Prompt) {
-        let (draft, matched_ids) = prompt_draft_for_place(text, mode, matcher, formatting, place)?;
+        let (draft, matched_ids) = prompt_draft_for_place(said, mode, matcher, formatting, place)?;
         return Ok(VocabMatchResult {
             text: draft.text(),
             matched_ids,
         });
     }
-    polish_traced(text, mode, matcher, formatting, place, &mut Vec::new())
+    polish_traced(said, mode, matcher, formatting, place, &mut Vec::new())
 }
 
 /// A dictation in the Prompt mode as the lines of a prompt, from the words every other step has
 /// left. A command is written as it is typed and has none.
-pub fn prompt_draft_for_place(
-    text: &str,
+pub fn prompt_draft_for_place<'a>(
+    said: impl Into<Spoken<'a>>,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
     place: CodePlace,
 ) -> Result<(PromptDraft, Vec<VocabId>)> {
     let mut fired = Vec::new();
-    let words = polish_traced(text, mode, matcher, formatting, place, &mut fired)?;
+    let words = polish_traced(said.into(), mode, matcher, formatting, place, &mut fired)?;
     let draft = if fired.contains(&"command") {
         PromptDraft::as_typed(words.text)
     } else {
@@ -85,9 +125,14 @@ pub fn prompt_draft_for_place(
 
 /// The command a dictation into `place` is from its first word to its last. The rules write it
 /// as it is typed, and there is nothing to ask a language model about it.
-pub fn is_command_line(text: &str, mode: &Mode, formatting: Formatting, place: CodePlace) -> bool {
-    !matches!(mode.kind, ModeKind::Raw)
-        && smart::command_line(&without_what_was_taken_back(text), formatting, place).is_some()
+pub fn is_command_line<'a>(
+    said: impl Into<Spoken<'a>>,
+    mode: &Mode,
+    formatting: Formatting,
+    place: CodePlace,
+) -> bool {
+    let meant = said.into().without_what_was_taken_back();
+    !matches!(mode.kind, ModeKind::Raw) && smart::command_line(&meant, formatting, place).is_some()
 }
 
 /// The names of the smart formatting rules that changed `text` on its way through the Clean or
@@ -100,18 +145,26 @@ pub fn smart_rules_fired(
 ) -> Result<Vec<&'static str>> {
     let mut fired = Vec::new();
     let place = smart::place_of(&mode.kind);
-    polish_traced(text, mode, matcher, Formatting::Smart, place, &mut fired)?;
+    polish_traced(
+        Spoken::Heard(text),
+        mode,
+        matcher,
+        Formatting::Smart,
+        place,
+        &mut fired,
+    )?;
     Ok(fired)
 }
 
 fn polish_traced(
-    text: &str,
+    said: Spoken<'_>,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
     place: CodePlace,
     fired: &mut Vec<&'static str>,
 ) -> Result<VocabMatchResult> {
+    let text = said.text();
     if matches!(mode.kind, ModeKind::Raw) {
         if text.trim().is_empty() {
             return Ok(VocabMatchResult {
@@ -140,7 +193,7 @@ fn polish_traced(
     // First of all steps: every other one reads only what is still meant, so nothing is written
     // as code, as a figure or as an item of a list and then taken back. And "I mean" and
     // "actually" are fillers further on.
-    let meant = without_what_was_taken_back(text);
+    let meant = said.without_what_was_taken_back();
     let text = &*meant;
     if let Some(command) = smart::command_line(text, formatting, place) {
         fired.push("command");
@@ -223,19 +276,21 @@ pub fn prepare_for_model(
 }
 
 /// [`prepare_for_model`] for a dictation into `place`.
-pub fn prepare_for_place(
-    text: &str,
+pub fn prepare_for_place<'a>(
+    said: impl Into<Spoken<'a>>,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
     place: CodePlace,
 ) -> VocabMatchResult {
+    let said = said.into();
+    let text = said.text();
     let as_heard = matches!(mode.kind, ModeKind::Raw) || formatting == Formatting::Foreign;
     // The model gets the right version only, so it cannot bring the other one back.
     let meant = if as_heard {
         Cow::Borrowed(text)
     } else {
-        without_what_was_taken_back(text)
+        said.without_what_was_taken_back()
     };
     let text = &*meant;
     let code = if as_heard {
