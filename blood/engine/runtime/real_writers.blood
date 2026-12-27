@@ -1,0 +1,366 @@
+/// The language models, the services and the ChatGPT plan themselves, behind `Writers` and `Plan`.
+///
+/// Rust hands one provider to every thread that asks it. Here a client belongs to one thread at a time, so those
+/// nobody uses are kept with their open connections, and there is one more when two threads ask at once.
+/// The helper of a model on this computer serves every thread.
+namespace onset.engine.runtime
+
+/// What the whole program holds once. `lend` it to `Writers.Real` and `Plan.Real`.
+pub struct Shelf {
+    /// Where the helper of the language model is.
+    helper: onset.llm.local.Options
+    /// The one of Apple's model, where the app brings it.
+    apple: Option<onset.llm.local.Options>
+    /// Asked for the services, which never start it.
+    nobody: Shared<onset.llm.local.Local>
+    plan: Mutex<Subscription>
+    writers: Mutex<Writing>
+}
+
+/// The account, and the clients nobody uses. These stay when the provider in the settings changes.
+linear struct Subscription { account: onset.llm.chatgpt.account.Account, idle: Vec<Subscriber> }
+
+struct Subscriber { model: str, client: onset.llm.chatgpt.provider.ChatGpt }
+
+linear struct Writing { made: Vec<Made>, last: u64 = 0 }
+
+struct Made { id: u64, holders: u64, source: Shared<Source> }
+
+/// What stands behind a `Writer`.
+struct Source {
+    config: onset.core.provider.ProviderConfig
+    models_dir: str
+    local: Option<Shared<OnThisComputer>>
+    /// The clients nobody uses, the last used at the end.
+    idle: Mutex<Idle>
+}
+
+struct OnThisComputer { path: str, model: onset.llm.local.Local }
+
+linear struct Idle { clients: Vec<onset.llm.factory.Provider> }
+
+/// What the layers here need of the system.
+pub bundle Outside = { onset.llm.factory.System, onset.llm.local.System, onset.llm.chatgpt.account.System, std.sys.Net, onset.os.mac.rsa.System }
+
+/// Only the first thread may call it: it reads the environment.
+pub fn Shelf.new(paths: onset.core.paths.DataPaths, endpoints: onset.llm.chatgpt.account.Endpoints) -> Shelf needs { std.sys.Env, onset.llm.local.System } fails { onset.core.error.InflectError } {
+    let plan = onset.llm.chatgpt.account.Account.new(onset.core.provider.chatgpt_secret(), onset.core.paths.join(paths.local_root, "chatgpt.lock"), endpoints)?
+    Shelf {
+        // The engine unloads by itself. A helper that did would leave in the middle of a long dictation.
+        helper: onset.llm.local.Options { unload_after_idle_ms: .None, ..onset.llm.local.Options.here() }
+        apple: onset.llm.local.Options.apple()
+        nobody: Shared.new(onset.llm.local.Local.new(onset.llm.local.Options { programs: [] }))
+        plan: Mutex.new(Subscription { account: plan, idle: Vec.new_linear() })
+        writers: Mutex.new(Writing { made: Vec.new_linear() })
+    }
+}
+
+fn end_shelf(move s: Shelf) needs { Outside } {
+    let Shelf { nobody, plan, writers, .. } = move s
+    let Writing { made, .. } = Mutex.into_inner(move writers)
+    Vec.drain_with(move made, { move it =>
+        let Made { source, .. } = move it
+        Shared.release_with(move source, end_source)
+    })
+    Shared.release_with(move nobody, { move it => it.end() })
+    let Subscription { account, idle } = Mutex.into_inner(move plan)
+    Vec.drain_with(move idle, end_subscriber)
+    onset.llm.chatgpt.account.end(move account)
+}
+
+fn end_source(move s: Source) needs { Outside } {
+    let Source { local, idle, .. } = move s
+    if move local is .Some(it) { Shared.release_with(move it, end_model) }
+    let Idle { clients } = Mutex.into_inner(move idle)
+    Vec.drain_with(move clients, { move it => onset.llm.factory.end(move it) })
+}
+
+fn end_subscriber(move s: Subscriber) needs { Outside } {
+    let Subscriber { client, .. } = move s
+    onset.llm.chatgpt.provider.end(move client)
+}
+
+/// A share of what stands behind `writer`. `Shared.release_with(…, end_source)` it.
+fn Shelf.source(s: Shelf, writer: Writer) -> Option<Shared<Source>> {
+    s.writers.with({ mut w =>
+        if w.made.find_index({ it => it.id == writer.id }) is .Some(at) { .Some(w.made[at].source.share()) } else { .None }
+    })
+}
+
+fn gone() -> onset.core.error.InflectError { .Llm("this language model is gone") }
+
+/// Gives `source` its number, held once.
+fn Shelf.put_up(s: Shelf, at: ShelfAt, move source: Source) -> Writer needs { Outside } {
+    let slot: Option<Shared<Source>> = .Some(Shared.new(source))
+    let id = s.writers.with({ mut w =>
+        w.last += 1
+        if move std.mem.replace(mut slot, .None) is .Some(it) { w.made.push(move Made { id: w.last, holders: 1, source: it }) }
+        w.last
+    })
+    if move slot is .Some(it) { Shared.release_with(move it, end_source) }
+    Writer { id, shelf: at }
+}
+
+fn Shelf.build(s: Shelf, at: ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str) -> Writer needs { Outside } fails { onset.core.error.InflectError } {
+    if config.kind is .ChatGpt { model, .. } {
+        s.put_back(move s.subscriber(model)?)
+        return s.put_up(at, move Source { config: config.clone(), models_dir: models_dir.clone(), local: .None, idle: Mutex.new(Idle { clients: Vec.new_linear() }) })
+    }
+    let first = onset.llm.factory.build(config, models_dir)?
+    let local: Option<Shared<OnThisComputer>> = if first.file() is .Some(path) { .Some(s.on_this_computer(s.helper, path)) } else { .None }
+    let clients: Vec<onset.llm.factory.Provider> = Vec.new_linear()
+    clients.push(move first)
+    s.put_up(at, move Source { config: config.clone(), models_dir: models_dir.clone(), local, idle: Mutex.new(Idle { clients }) })
+}
+
+fn Shelf.on_this_computer(_s: Shelf, helper: onset.llm.local.Options, path: str) -> Shared<OnThisComputer> { Shared.new(OnThisComputer { path: path.clone(), model: onset.llm.local.Local.new(copy_of(helper)) }) }
+
+fn end_model(move it: OnThisComputer) needs { Outside } {
+    let OnThisComputer { model, .. } = move it
+    model.end()
+}
+
+fn copy_of(o: onset.llm.local.Options) -> onset.llm.local.Options { onset.llm.local.Options { programs: o.programs.clone(), ..o } }
+
+fn Shelf.let_go(s: Shelf, writer: Writer) needs { Outside } {
+    let left: Option<Made> = s.writers.with({ mut w =>
+        let at = w.made.find_index({ it => it.id == writer.id }) ?? w.made.len()
+        if at < w.made.len() { w.made[at].holders -= 1 }
+        if at < w.made.len() && w.made[at].holders == 0 { w.made.try_remove(at) } else { .None }
+    })
+    // Ending a helper takes a moment, and is nobody's but this thread's.
+    if move left is .Some(it) {
+        let Made { source, .. } = move it
+        Shared.release_with(move source, end_source)
+    }
+}
+
+/// A share of the account. `onset.llm.chatgpt.account.leave` it.
+fn Shelf.account(s: Shelf) -> onset.llm.chatgpt.account.Account { s.plan.with({ mut plan => plan.account.share() }) }
+
+/// A client that asks `model` with the plan. `put_back` it.
+fn Shelf.subscriber(s: Shelf, model: str) -> Subscriber needs { Outside } fails { onset.core.error.InflectError } {
+    let idle: Option<Subscriber> = s.plan.with({ mut plan => if plan.idle.find_index({ it => it.model == model }) is .Some(at) { plan.idle.try_remove(at) } else { .None } })
+    if move idle is .Some(it) { return it }
+    Subscriber { model: model.clone(), client: onset.llm.chatgpt.provider.ChatGpt.new(onset.core.ids.ProviderId { text: onset.core.provider.CHATGPT_ID.clone() }, model)? }
+}
+
+fn Shelf.put_back(s: Shelf, move it: Subscriber) needs { Outside } {
+    let slot: Option<Subscriber> = .Some(it)
+    s.plan.with({ mut plan => if move std.mem.replace(mut slot, .None) is .Some(own) { plan.idle.push(move own) } })
+    if move slot is .Some(left) { end_subscriber(move left) }
+}
+
+fn Shelf.ask_plan(s: Shelf, model: str, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
+    let own = s.subscriber(model)?
+    let account = s.account()
+    let made = try own.client.complete(account, request, is_cancelled, { _ => true })
+    onset.llm.chatgpt.account.leave(move account)
+    s.put_back(move own)
+    made?
+}
+
+/// Opens the connection that the next request to `model` finds.
+fn Shelf.prepare(s: Shelf, model: str, deadline: u64) needs { Outside } fails { onset.core.error.InflectError } {
+    let own = s.subscriber(model)?
+    let account = s.account()
+    let made = try own.client.warm(account, deadline)
+    onset.llm.chatgpt.account.leave(move account)
+    s.put_back(move own)
+    made?
+}
+
+fn Shelf.ask_service(s: Shelf, source: Source, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
+    if source.config.kind is .ChatGpt { model, .. } { return s.ask_plan(model, request, is_cancelled)? }
+    let idle: Option<onset.llm.factory.Provider> = source.idle.with({ mut idle => idle.clients.try_remove(idle.clients.len().saturating_sub(1)) })
+    let client = if move idle is .Some(it) { it } else { onset.llm.factory.build(source.config, source.models_dir)? }
+    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = provide { onset.llm.local.LocalLlama.Helper(s.nobody) } { try client.complete(request, { _ => !is_cancelled() }) }
+    let slot: Option<onset.llm.factory.Provider> = .Some(client)
+    source.idle.with({ mut idle => if move std.mem.replace(mut slot, .None) is .Some(it) { idle.clients.push(move it) } })
+    if move slot is .Some(it) { onset.llm.factory.end(move it) }
+    made?
+}
+
+/// A share of the model on this computer behind `writer`. `None` for a service, and for one that is gone.
+/// `Shared.release_with(…, end_model)` it.
+fn Shelf.model(s: Shelf, writer: Writer) -> Option<Shared<OnThisComputer>> {
+    s.writers.with({ mut w =>
+        if w.made.find_index({ it => it.id == writer.id }) is .Some(at) {
+            w.made[at].source.with({ it => if it.local is .Some(own) { .Some(own.share()) } else { .None } })
+        } else {
+            .None
+        }
+    })
+}
+
+/// `ShelfAt.end` it after the engine has ended.
+pub fn lend(move shelf: Shelf) -> ShelfAt { ShelfAt { number: onset.os.context.lend<Shelf>(move Shared.new(shelf)) } }
+
+pub fn ShelfAt.end(at: ShelfAt) needs { Outside } { onset.os.context.take_back_with<Shelf>(at.number, end_shelf) }
+
+/// `None` once it has ended.
+fn ShelfAt.ask<T: std.Storable>(at: ShelfAt, question: Shelf -> T) -> Option<T> needs { Outside } {
+    let .Some(own) = move onset.os.context.share_of<Shelf>(at.number) else { return .None }
+    let made = own.with(question)
+    Shared.release_with(move own, end_shelf)
+    .Some(made)
+}
+
+pub layer Writers.Real: Writers needs { Outside } {
+    fn build(shelf: ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, _warm: onset.core.settings.WarmPolicy) -> Writer fails { onset.core.error.InflectError } { (shelf.ask<Result<Writer, onset.core.error.InflectError>>({ s => try s.build(shelf, config, models_dir) }) ?? .Err(gone()))? }
+    fn build_apple(shelf: ShelfAt) -> Option<Writer> { shelf.ask({ s => s.build_apple(shelf) }) ?? .None }
+    fn check(shelf: ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict { shelf.ask({ s => s.check(config, models_dir, timeout_ns) }) ?? .Unreachable { detail: "${gone()}" } }
+    fn hold(writer: Writer) { let _ = writer.shelf.ask({ s => s.hold(writer) }) }
+    fn let_go(writer: Writer) { let _ = writer.shelf.ask({ s => s.let_go(writer) }) }
+    fn warm(writer: Writer, deadline_ns: u64) fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<(), onset.core.error.InflectError>>({ s => try s.warm(writer, deadline_ns) }) ?? .Err(gone()))? }
+    fn unload(writer: Writer) { let _ = writer.shelf.ask({ s => s.unload(writer) }) }
+    fn worker_pid(writer: Writer) -> Option<u32> { writer.shelf.ask({ s => s.worker_pid(writer) }) ?? .None }
+    fn is_ready_now(writer: Writer) -> bool { writer.shelf.ask({ s => s.is_ready_now(writer) }) ?? false }
+    fn is_made_for_dictation(writer: Writer) -> bool { writer.shelf.ask({ s => s.is_made_for_dictation(writer) }) ?? false }
+    fn prime(writer: Writer, request: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<(), onset.core.error.InflectError>>({ s => try s.prime(writer, request) }) ?? .Err(gone()))? }
+    fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>>({ s => try s.complete(writer, request, is_cancelled) }) ?? .Err(gone()))? }
+    fn cancel(writer: Writer) { let _ = writer.shelf.ask({ s => s.cancel(writer) }) }
+}
+
+/// No config: the system holds Apple's model, for every app, and it has no file.
+fn Shelf.build_apple(s: Shelf, at: ShelfAt) -> Option<Writer> needs { Outside } {
+    let .Some(helper) = s.apple else { return .None }
+    let config = onset.core.provider.ProviderConfig { id: onset.core.ids.ProviderId.local(), name: "", kind: .LocalLlama { model: onset.core.ids.ModelId { text: "" } } }
+    .Some(s.put_up(at, move Source { config, models_dir: "", local: .Some(s.on_this_computer(helper, "")), idle: Mutex.new(Idle { clients: Vec.new_linear() }) }))
+}
+
+fn Shelf.hold(s: Shelf, writer: Writer) {
+    s.writers.with({ mut w => if w.made.find_index({ it => it.id == writer.id }) is .Some(at) { w.made[at].holders += 1 } })
+}
+
+fn Shelf.check(s: Shelf, config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict needs { Outside } {
+    if config.kind is .ChatGpt { model, .. } {
+        return match move (try s.subscriber(model)) {
+            .Ok(own) => {
+                let asked = move own
+                let account = s.account()
+                let verdict = asked.client.check(account, timeout_ns)
+                onset.llm.chatgpt.account.leave(move account)
+                s.put_back(move asked)
+                verdict
+            }
+            .Err(why) => .Unreachable { detail: "$why" }
+        }
+    }
+    // A model on this computer is looked at, and no helper is started for that.
+    let looks = Shared.new(onset.llm.local.Local.new(copy_of(s.helper)))
+    let verdict = provide { onset.llm.local.LocalLlama.Helper(looks) } { onset.llm.factory.check(config, models_dir, timeout_ns) }
+    Shared.release_with(move looks, { move it => it.end() })
+    verdict
+}
+
+fn Shelf.worker_pid(s: Shelf, writer: Writer) -> Option<u32> needs { Outside } {
+    let .Some(own) = move s.model(writer) else { return .None }
+    let made = own.with({ it => it.model.worker_pid() })
+    Shared.release_with(move own, end_model)
+    made
+}
+
+fn Shelf.is_ready_now(s: Shelf, writer: Writer) -> bool needs { Outside } {
+    let .Some(own) = move s.model(writer) else { return true }
+    let made = own.with({ it => it.model.is_ready_now(it.path) })
+    Shared.release_with(move own, end_model)
+    made
+}
+
+fn Shelf.is_made_for_dictation(s: Shelf, writer: Writer) -> bool needs { Outside } {
+    let .Some(own) = move s.model(writer) else { return false }
+    let made = own.with({ it => onset.core.model.is_made_for_dictation(it.path) })
+    Shared.release_with(move own, end_model)
+    made
+}
+
+fn Shelf.unload(s: Shelf, writer: Writer) needs { Outside } {
+    let .Some(own) = move s.model(writer) else { return }
+    own.with({ it => it.model.unload() })
+    Shared.release_with(move own, end_model)
+}
+
+fn Shelf.cancel(s: Shelf, writer: Writer) needs { Outside } {
+    let .Some(own) = move s.model(writer) else { return }
+    own.with({ it => it.model.cancel() })
+    Shared.release_with(move own, end_model)
+}
+
+fn Shelf.prime(s: Shelf, writer: Writer, request: onset.core.ports.LlmRequest) needs { Outside } fails { onset.core.error.InflectError } {
+    let .Some(own) = move s.model(writer) else { return }
+    let made: Result<(), onset.core.error.InflectError> = own.with({ it => try it.model.prime(it.path, request) })
+    Shared.release_with(move own, end_model)
+    made?
+}
+
+/// Loads a model on this computer, and gets a service ready.
+fn Shelf.warm(s: Shelf, writer: Writer, deadline: u64) needs { Outside } fails { onset.core.error.InflectError } {
+    if move s.model(writer) is .Some(own) {
+        let made: Result<(), onset.core.error.InflectError> = own.with({ it => try it.model.warm(it.path, deadline) })
+        Shared.release_with(move own, end_model)
+        made?
+        return
+    }
+    let .Some(source) = move s.source(writer) else { fail gone() }
+    let plan: Option<str> = source.with({ it => if it.config.kind is .ChatGpt { model, .. } { .Some(model.clone()) } else { .None } })
+    Shared.release_with(move source, end_source)
+    if plan is .Some(model) { s.prepare(model, deadline)? }
+}
+
+fn Shelf.complete(s: Shelf, writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
+    if is_cancelled() { fail onset.llm.http.cancelled() }
+    if move s.model(writer) is .Some(own) {
+        let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = own.with({ it => try it.model.complete(it.path, request, { _ => !is_cancelled() }) })
+        Shared.release_with(move own, end_model)
+        return made?
+    }
+    let .Some(source) = move s.source(writer) else { fail gone() }
+    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = source.with({ it => try s.ask_service(it, request, is_cancelled) })
+    Shared.release_with(move source, end_source)
+    made?
+}
+
+pub layer Plan.Real: Plan needs { Outside } {
+    fn status(shelf: ShelfAt) -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError } {
+        let account = shelf.account()?
+        let told = try account.status()
+        onset.llm.chatgpt.account.leave(move account)
+        told?
+    }
+    fn start_sign_in(shelf: ShelfAt, another_account: bool, move done: std.sync.Sink<()>) -> str fails { onset.core.error.InflectError } {
+        match move (try shelf.account()) {
+            .Ok(found) => {
+                let account = move found
+                let page = try account.start_sign_in(another_account, move done, ())
+                onset.llm.chatgpt.account.leave(move account)
+                page?
+            }
+            .Err(why) => {
+                std.sync.Sink.release(move done)
+                fail why
+            }
+        }
+    }
+    fn cancel_sign_in(shelf: ShelfAt) {
+        if move (try shelf.account()) is .Ok(account) {
+            account.cancel_sign_in()
+            onset.llm.chatgpt.account.leave(move account)
+        }
+    }
+    fn disconnect(shelf: ShelfAt) -> bool fails { onset.core.error.InflectError } {
+        let account = shelf.account()?
+        let is_confirmed = try account.disconnect()
+        onset.llm.chatgpt.account.leave(move account)
+        is_confirmed?
+    }
+    fn prepare(shelf: ShelfAt, model: str, deadline_ns: u64) fails { onset.core.error.InflectError } { (shelf.ask<Result<(), onset.core.error.InflectError>>({ s => try s.prepare(model, deadline_ns) }) ?? .Err(gone()))? }
+}
+
+/// A share of its own, so that waiting for the network holds up nobody. `onset.llm.chatgpt.account.leave` it.
+fn ShelfAt.account(at: ShelfAt) -> onset.llm.chatgpt.account.Account needs { Outside } fails { onset.core.error.InflectError } {
+    let .Some(own) = move onset.os.context.share_of<Shelf>(at.number) else { fail gone() }
+    let account = own.with({ s => s.account() })
+    Shared.release_with(move own, end_shelf)
+    account
+}

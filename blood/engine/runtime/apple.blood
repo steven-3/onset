@@ -24,7 +24,7 @@ fn is_apple_missing(error: str) -> bool { error.contains(APPLE_MODEL_UNAVAILABLE
 /// Apple's model, for a mode it writes: Prompt, on the built-in model.
 fn Actor.apple_model_for(mut a: Actor, mode: onset.core.mode.Mode) -> Option<Writer> needs { Writers } {
     if !a.may_use_apple(mode) { return .None }
-    if a.apple.writer is .None { a.apple.writer = Writers.build_apple() }
+    if a.apple.writer is .None { a.apple.writer = Writers.build_apple(a.shelf()) }
     a.apple.writer
 }
 

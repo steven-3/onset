@@ -33,6 +33,8 @@ struct House {
     /// The C function every errand runs in, and a number that means something to that function alone.
     call: u64
     world: u64
+    /// Where the language models and the ChatGPT plan are.
+    shelf: ShelfAt
     paths: onset.core.paths.DataPaths
     /// The first language of this computer, such as `en-US`.
     language: Option<str>
@@ -124,6 +126,8 @@ fn drop_house(move h: House) {
 }
 
 fn leave_house(move h: Shared<House>) { Shared.release_with(move h, drop_house) }
+
+fn Actor.shelf(a: Actor) -> ShelfAt { a.house.with({ h => h.shelf }) }
 
 fn House.send(h: House, move message: Msg) { send_through(h.door, move message) }
 

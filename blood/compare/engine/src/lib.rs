@@ -73,7 +73,16 @@ impl Engine {
         adapters: EngineAdapters,
         log_mode: LogMode,
     ) -> Result<Self> {
+        // The test asks for the sign-in and the requests of Blood instead of Rust's.
+        let services = std::env::var_os("ONSET_BLOOD_SERVICES").map(|_| {
+            let at = adapters.llm_factory.chatgpt_endpoints();
+            json!({ "issuer": at.issuer, "api": at.api })
+        });
         let world = World::new(&paths, adapters)?;
+        if services.is_some() {
+            // SAFETY: a test that wants them runs alone in its process, and nothing else runs yet.
+            unsafe { std::env::set_var("ONSET_BLOOD_SERVICES", format!("{} {} {}", world::ask_at(), world::take_at(), world.number)) };
+        }
         let blood = Blood::get();
         let how = json!({
             "root": paths.root(),
@@ -82,6 +91,7 @@ impl Engine {
             "is_app": matches!(log_mode, LogMode::File),
             "language": inflect_platform::first_language(),
             "run": world::run as *const () as usize as u64,
+            "services": services,
         })
         .to_string();
         // SAFETY: the text lives through the call, and `world` as long as the process.

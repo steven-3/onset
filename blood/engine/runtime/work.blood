@@ -30,7 +30,8 @@ enum Work {
     WarmUp(str)
     TestWriter(Checking)
     EndPlan
-    PreparePlan
+    /// The model it is asked for.
+    PreparePlan(str)
 }
 
 fn drop_work(move w: Work) {
@@ -52,7 +53,7 @@ fn drop_work(move w: Work) {
         .Deliver(it) => drop_parcel(move it)
         .PasteLast(it) => drop_repeat(move it)
         .TestWriter(it) => drop_checking(move it)
-        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan => ()
+        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) => ()
     }
 }
 
@@ -106,8 +107,8 @@ fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
         .Download(it) => fetch_a_model(h, it)
         .WarmUp(path) => warm_up_the_model(e, h, path)
         .TestWriter(it) => check_a_provider(h, move it)
-        .EndPlan => { let _ = (try Plan.disconnect()).is_ok() }
-        .PreparePlan => { let _ = (try Plan.prepare(std.perf.now_ns() + PREPARE_LIMIT)).is_ok() }
+        .EndPlan => { let _ = (try Plan.disconnect(h.shelf)).is_ok() }
+        .PreparePlan(model) => { let _ = (try Plan.prepare(h.shelf, model, std.perf.now_ns() + PREPARE_LIMIT)).is_ok() }
         other => drop_work(move other)
     }
 }

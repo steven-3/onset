@@ -393,7 +393,7 @@ fn Actor.update_provider(mut a: Actor, config: onset.core.provider.ProviderConfi
 
 fn Actor.delete_provider(mut a: Actor, id: onset.core.ids.ProviderId) needs { Ports } fails { onset.core.error.InflectError } {
     if a.settings.providers.find_index({ it => it.id == id }) is .None { fail .Llm("provider not found: ${id.text}") }
-    let is_chatgpt = a.is_chatgpt(id)
+    let is_chatgpt = a.model_of_plan(id) is .Some(_)
     a.remove_provider(id)?
     if is_chatgpt { a.end_chatgpt_sign_in() }
 }
@@ -453,7 +453,7 @@ fn Actor.get_or_build_writer(mut a: Actor, config: onset.core.provider.ProviderC
         let old = a.services[at].clone()
         if old.config == config { return old.writer }
     }
-    let writer = Writers.build(config, a.paths().models_dir(), a.settings.warm)?
+    let writer = Writers.build(a.shelf(), config, a.paths().models_dir(), a.settings.warm)?
     a.house.with({ h => h.built.with({ mut all => all.push(writer) }) })
     let built = BuiltWriter { config: config.clone(), writer }
     if is_local {
@@ -486,5 +486,5 @@ fn Actor.test_provider(a: Actor, id: onset.core.ids.ProviderId, move reply: Repl
 
 fn check_a_provider(h: House, move c: Checking) needs { Writers } {
     let Checking { config, timeout, reply } = move c
-    answer(move reply, .Ok(Writers.check(config, h.paths.models_dir(), timeout)))
+    answer(move reply, .Ok(Writers.check(h.shelf, config, h.paths.models_dir(), timeout)))
 }

@@ -278,7 +278,7 @@ fn Actor.teardown(mut a: Actor) needs { Ports } {
         a.hotkey_stopped()
     }
     a.stop_learning()
-    Plan.cancel_sign_in()
+    Plan.cancel_sign_in(a.shelf())
     let _ = a.cancel_active_session()
     a.let_go_of_pending()
     a.cancel_rewriting()

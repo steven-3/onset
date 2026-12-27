@@ -1,18 +1,24 @@
 /// The language models and services the engine has built, and the user's ChatGPT plan.
 namespace onset.engine.runtime
 
+/// The number of a `Shelf`, or whatever else the layers of the program understand by it. It goes with every call,
+/// because a layer that holds something itself cannot reach the threads of the ChatGPT account
+/// (`compiler-bugs/thread-in-a-layer-with-a-parameter.md`).
+@derive(Copy, Eq)
+pub struct ShelfAt { pub number: u64 = 0 }
+
 /// One that `Writers.build` made. Rust shares it between the threads that use it.
 @derive(Copy, Eq)
-pub struct Writer { pub id: u64 }
+pub struct Writer { pub id: u64, pub shelf: ShelfAt = ShelfAt {} }
 
 /// Every thread of the engine may ask. A `Writer` nobody holds any more may be gone, and then all of these fail or
 /// do nothing.
 pub shareable service Writers {
     /// Whoever builds it holds it.
-    fn build(config: onset.core.provider.ProviderConfig, models_dir: str, warm: onset.core.settings.WarmPolicy) -> Writer fails { onset.core.error.InflectError }
+    fn build(shelf: ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, warm: onset.core.settings.WarmPolicy) -> Writer fails { onset.core.error.InflectError }
     /// Apple's on-device model, where the app brings the helper for it.
-    fn build_apple() -> Option<Writer> { .None }
-    fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict
+    fn build_apple(_shelf: ShelfAt) -> Option<Writer> { .None }
+    fn check(shelf: ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict
     fn hold(writer: Writer)
     /// The last one to let go ends it.
     fn let_go(writer: Writer)
@@ -33,13 +39,13 @@ pub shareable service Writers {
 
 /// The sign-in to a ChatGPT plan, of which there is one.
 pub shareable service Plan {
-    fn status() -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError }
+    fn status(shelf: ShelfAt) -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError }
     /// Gives the page to open in the browser. Sends to `done` once the plan may be used, and lets go of it when
     /// the sign-in is over.
-    fn start_sign_in(another_account: bool, move done: std.sync.Sink<()>) -> str fails { onset.core.error.InflectError }
-    fn cancel_sign_in()
+    fn start_sign_in(shelf: ShelfAt, another_account: bool, move done: std.sync.Sink<()>) -> str fails { onset.core.error.InflectError }
+    fn cancel_sign_in(shelf: ShelfAt)
     /// `false` when OpenAI did not confirm that the sign-in has ended there.
-    fn disconnect() -> bool fails { onset.core.error.InflectError }
+    fn disconnect(shelf: ShelfAt) -> bool fails { onset.core.error.InflectError }
     /// Opens the connection and looks after the token, so that a request finds both.
-    fn prepare(deadline_ns: u64) fails { onset.core.error.InflectError }
+    fn prepare(shelf: ShelfAt, model: str, deadline_ns: u64) fails { onset.core.error.InflectError }
 }

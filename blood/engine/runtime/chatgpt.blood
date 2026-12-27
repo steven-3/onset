@@ -14,13 +14,18 @@ fn Actor.add_chatgpt(mut a: Actor) needs { Ports } {
 /// The provider was taken out of the settings. Its sign-in ends behind that.
 fn Actor.end_chatgpt_sign_in(a: Actor) needs { Hands } { let _ = start(a.house, Hire { name: "chatgpt-end" }, move Work.EndPlan) }
 
-fn Actor.is_chatgpt(a: Actor, id: onset.core.ids.ProviderId) -> bool { a.settings.providers.find_index({ it => it.id == id && it.kind is .ChatGpt { .. } }) is .Some(_) }
+/// The model of the plan when `id` is the plan.
+fn Actor.model_of_plan(a: Actor, id: onset.core.ids.ProviderId) -> Option<str> {
+    for it in a.settings.providers { if it.id == id && it.kind is .ChatGpt { model, .. } { return .Some(model.clone()) } }
+    .None
+}
 
 /// At key down: a dictation that goes to the plan finds a connection that is open and a token that works. Sends
 /// nothing of the dictation.
 fn Actor.prepare_chatgpt(a: Actor) needs { Hands } {
     let mode = a.dictation_mode(.None)
-    let is_used = (mode.polish is .Llm(id) && a.is_chatgpt(id)) || (a.settings.fix_slips is .Some(service) && a.is_chatgpt(service))
+    let model: Option<str> = if mode.polish is .Llm(id) { a.model_of_plan(id) } else { .None }
+    if model is .None && a.settings.fix_slips is .Some(service) { model = a.model_of_plan(service) }
     // Not among the threads that quitting waits for: nothing is lost with it.
-    if is_used { let _ = start(a.house, Hire { name: "chatgpt-prepare" }, move Work.PreparePlan) }
+    if model is .Some(it) { let _ = start(a.house, Hire { name: "chatgpt-prepare" }, move Work.PreparePlan(it.clone())) }
 }

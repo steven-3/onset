@@ -17,7 +17,7 @@ priv fn entry(id: str, created_at: u64) -> onset.core.history.HistoryEntry {
 }
 
 /// An engine's house in `folder` without its threads, and what its thread of History would hold.
-priv fn house_in(folder: str, policy: onset.core.settings.HistoryPolicy, move log: onset.engine.log.Log) -> House needs { std.sys.Fs, onset.os.homes.Environment, std.sys.Clock } {
+priv fn house_in(folder: str, policy: onset.core.settings.HistoryPolicy, move log: onset.engine.log.Log) -> House needs { std.sys.Fs, onset.os.homes.Environment } {
     let h = House.new(Caller { call: 0, world: 0 }, onset.core.paths.DataPaths.from_root(folder), .None, .Cli, onset.core.settings.Settings { history: policy, ..onset.core.settings.Settings {} }, log.sender)
     let _ = onset.engine.log.finish(move log, SECOND)
     h
@@ -48,10 +48,7 @@ test "with a window of zero days the first save leaves the disk" {
         defer { drop_house(move h) }
         let k = keeper(h)
         k.save(h, entry("first", epoch_ms()))
-        if k.next_wake() is .Some(wait) {
-            std.sys.Clock.sleep(std.time.nanos(wait))
-            k.wake(h)
-        }
+        k.wake(h)
         assert !text_in(h)?.contains("words of first") && text_in(h)?.len() > 21
     }
 }
@@ -100,7 +97,7 @@ test "a save that failed is tried again on a timer" {
         after_a_failed_save(h, mut k)?
         let wait = k.next_wake() ?? SECOND
         assert wait <= 20 * MS
-        std.sys.Clock.sleep(std.time.nanos(wait))
+        k.retry_at = .Some(0)
         k.wake(h)
         assert text_in(h)?.contains("\"id\":\"unsaved\"") && !h.history.has_unsaved()
     }

@@ -15,7 +15,19 @@ pub bundle System = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Threads.Live
 @derive(Copy)
 struct Rust { ask: u64, take: u64, world: u64 }
 
-struct World { rust: Rust }
+struct World {
+    rust: Rust
+    /// The language models and the ChatGPT plan as the engine has them outside of tests, when they are asked for.
+    shelf: Option<onset.engine.runtime.ShelfAt> = .None
+}
+
+/// What dropping it takes.
+bundle Ends = { Host, onset.engine.runtime.Outside }
+
+/// What those ask of the system.
+bundle Mac = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Net.Live, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.rsa.System }
+
+fn drop_world(move w: World) needs { Ends } { if w.shelf is .Some(it) { it.end() } }
 
 /// The input of a call that takes none.
 const NOTHING: u64 = 0
@@ -367,6 +379,23 @@ layer onset.core.ports.SecretStore.Remote(r: Rust): onset.core.ports.SecretStore
     fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { r.do("secrets.delete", key)? }
 }
 
+/// The account renews its token on a thread of its own, which no layer with something in it may reach. So this
+/// one finds the Rust side in the environment, and a process has one engine at a time that uses it.
+layer SecretsOfTheProcess: onset.core.ports.SecretStore needs { Host, onset.os.homes.Environment } {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { last_of(rust_of_the_process()?.ask<onset.core.ids.SecretRef, Vec<str>>("secrets.get", key)?) }
+    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { rust_of_the_process()?.do("secrets.set", Secret { key: key.clone(), secret: secret.clone() })? }
+    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { rust_of_the_process()?.do("secrets.delete", key)? }
+}
+
+fn number_in(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
+
+fn rust_of_the_process() -> Rust needs { onset.os.homes.Environment } fails { onset.core.error.InflectError } {
+    let text = onset.os.homes.Environment.var(c"ONSET_BLOOD_SERVICES") ?? ""
+    let parts = std.text.split(text, " ")
+    if parts.len() != 3 { fail .Io("nobody keeps secrets here") }
+    Rust { ask: number_in(parts[0]), take: number_in(parts[1]), world: number_in(parts[2]) }
+}
+
 layer onset.core.ports.EngineObserver.Remote(r: Rust): onset.core.ports.EngineObserver needs { Host } {
     fn on_status_changed(status: onset.core.session.EngineStatus) { let _: Nothing = r.get("tell.status", status_of(status)) }
     fn on_audio_level(level: onset.core.audio.AudioLevel) { let _: Nothing = r.get("tell.level", level) }
@@ -417,9 +446,9 @@ layer onset.engine.adapters.Models.Remote(r: Rust): onset.engine.adapters.Models
 }
 
 layer onset.engine.runtime.Writers.Remote(r: Rust): onset.engine.runtime.Writers needs { Host } {
-    fn build(config: onset.core.provider.ProviderConfig, models_dir: str, warm: onset.core.settings.WarmPolicy) -> onset.engine.runtime.Writer fails { onset.core.error.InflectError } { onset.engine.runtime.Writer { id: r.ask<Build, u64>("llm.build", Build { config: config.clone(), models_dir: models_dir.clone(), warm })? } }
-    fn build_apple() -> Option<onset.engine.runtime.Writer> { if r.get<u64, Option<u64>>("llm.apple", NOTHING) is .Some(id) { .Some(onset.engine.runtime.Writer { id }) } else { .None } }
-    fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict { r.get("llm.check", Build { config: config.clone(), models_dir: models_dir.clone(), warm: onset.core.settings.WarmPolicy {}, timeout_ns }) }
+    fn build(_shelf: onset.engine.runtime.ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, warm: onset.core.settings.WarmPolicy) -> onset.engine.runtime.Writer fails { onset.core.error.InflectError } { onset.engine.runtime.Writer { id: r.ask<Build, u64>("llm.build", Build { config: config.clone(), models_dir: models_dir.clone(), warm })? } }
+    fn build_apple(_shelf: onset.engine.runtime.ShelfAt) -> Option<onset.engine.runtime.Writer> { if r.get<u64, Option<u64>>("llm.apple", NOTHING) is .Some(id) { .Some(onset.engine.runtime.Writer { id }) } else { .None } }
+    fn check(_shelf: onset.engine.runtime.ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict { r.get("llm.check", Build { config: config.clone(), models_dir: models_dir.clone(), warm: onset.core.settings.WarmPolicy {}, timeout_ns }) }
     fn hold(writer: onset.engine.runtime.Writer) { let _: Nothing = r.get("llm.hold", writer.id) }
     fn let_go(writer: onset.engine.runtime.Writer) { let _: Nothing = r.get("llm.let_go", writer.id) }
     fn warm(writer: onset.engine.runtime.Writer, deadline_ns: u64) fails { onset.core.error.InflectError } { r.do("llm.warm", Timed { id: writer.id, ns: deadline_ns.saturating_sub(std.perf.now_ns()) })? }
@@ -471,7 +500,7 @@ pub fn signed_in(door: u64, is_it: bool) {
 struct SignIn { another: bool, door: u64 }
 
 layer onset.engine.runtime.Plan.Remote(r: Rust): onset.engine.runtime.Plan needs { Host } {
-    fn status() -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError } {
+    fn status(_shelf: onset.engine.runtime.ShelfAt) -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError } {
         let it = r.ask<u64, Account>("plan.status", NOTHING)?
         onset.llm.chatgpt.account.Status {
             state: match it.state { "SignedOut" => .SignedOut, "WaitingForBrowser" => .WaitingForBrowser, "Connected" => .Connected { plan_use: it.plan_use }, _ => .SignInAgain }
@@ -481,65 +510,101 @@ layer onset.engine.runtime.Plan.Remote(r: Rust): onset.engine.runtime.Plan needs
             problem: it.problem.clone()
         }
     }
-    fn start_sign_in(another_account: bool, move done: std.sync.Sink<()>) -> str fails { onset.core.error.InflectError } {
+    fn start_sign_in(_shelf: onset.engine.runtime.ShelfAt, another_account: bool, move done: std.sync.Sink<()>) -> str fails { onset.core.error.InflectError } {
         let door = onset.os.context.lend<SignedIn>(move Shared.new(SignedIn { door: done }))
         r.ask<SignIn, str>("plan.sign_in", SignIn { another: another_account, door })?
     }
-    fn cancel_sign_in() { let _: Nothing = r.get("plan.cancel", NOTHING) }
-    fn disconnect() -> bool fails { onset.core.error.InflectError } { r.ask<u64, bool>("plan.disconnect", NOTHING)? }
-    fn prepare(deadline_ns: u64) fails { onset.core.error.InflectError } { r.do("plan.prepare", deadline_ns.saturating_sub(std.perf.now_ns()))? }
+    fn cancel_sign_in(_shelf: onset.engine.runtime.ShelfAt) { let _: Nothing = r.get("plan.cancel", NOTHING) }
+    fn disconnect(_shelf: onset.engine.runtime.ShelfAt) -> bool fails { onset.core.error.InflectError } { r.ask<u64, bool>("plan.disconnect", NOTHING)? }
+    fn prepare(_shelf: onset.engine.runtime.ShelfAt, _model: str, deadline_ns: u64) fails { onset.core.error.InflectError } { r.do("plan.prepare", deadline_ns.saturating_sub(std.perf.now_ns()))? }
 }
 
 /// Runs an errand of the engine, with Rust for all it asks of the system.
 @export("compare_engine_run")
 pub fn run(errand: u64, step: u32) -> i32 {
-    let .Some(number) = onset.engine.runtime.world_of(errand) else { return 1 }
-    let .Some(r) = rust_of(number) else { return 1 }
-    provide { std.Unsafe } { provide {
-        Host, System, onset.engine.runtime.Runner
-        onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
-        onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
-        onset.core.ports.SecretStore.Remote(r), onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
-        onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
-    } {
-        onset.engine.runtime.run_errand(errand, step)
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        let .Some(number) = onset.engine.runtime.world_of(errand) else { return 1 }
+        let .Some(r) = rust_of(number) else { return 1 }
+        if shelf_of(number) is .Some(_) {
+            provide { std.Unsafe } { provide {
+                Host, Mac, onset.os.rights.Rights, onset.engine.runtime.Runner
+                onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
+                onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
+                onset.os.homes.Environment, SecretsOfTheProcess, onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
+                onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+            } {
+                onset.engine.runtime.run_errand(errand, step)
+            } }
+            return 1
+        }
+        provide { std.Unsafe } { provide {
+            Host, System, onset.engine.runtime.Runner
+            onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
+            onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
+            onset.core.ports.SecretStore.Remote(r), onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
+            onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
+        } {
+            onset.engine.runtime.run_errand(errand, step)
+        } }
+        1
     } }
-    1
 }
 
-fn rust_of(world: u64) -> Option<Rust> {
+fn rust_of(world: u64) -> Option<Rust> needs { Ends } {
     let found: Option<Rust> = .None
     if move onset.os.context.share_of<World>(world) is .Some(own) {
         found = .Some(own.with({ w => w.rust }))
-        Shared.release(move own)
+        Shared.release_with(move own, drop_world)
+    }
+    found
+}
+
+fn shelf_of(world: u64) -> Option<onset.engine.runtime.ShelfAt> needs { Ends } {
+    let found: Option<onset.engine.runtime.ShelfAt> = .None
+    if move onset.os.context.share_of<World>(world) is .Some(own) {
+        found = own.with({ w => w.shelf })
+        Shared.release_with(move own, drop_world)
     }
     found
 }
 
 struct Held { engine: onset.engine.runtime.Engine, world: u64 }
 
-fn drop_held(move h: Held) {
+fn drop_held(move h: Held) needs { Ends } {
     let Held { engine, world } = move h
     onset.engine.runtime.end(move engine)
-    onset.os.context.take_back<World>(world)
+    onset.os.context.take_back_with<World>(world, drop_world)
 }
 
 @derive(std.Json)
-struct Open { root: str, local_root: str, is_app: bool, language: Option<str>, run: u64, models_dir: str }
+struct Open { root: str, local_root: str, is_app: bool, language: Option<str>, run: u64, models_dir: str, services: Option<Services> }
+
+/// Where the ChatGPT plan is, for a test that wants the engine's own.
+@derive(std.Json)
+struct Services { issuer: str, api: str }
+
+fn shelf_for(services: Option<Services>, paths: onset.core.paths.DataPaths) -> Option<onset.engine.runtime.ShelfAt> needs { std.sys.Env, onset.engine.runtime.Outside } {
+    let .Some(at) = services else { return .None }
+    match move (try onset.engine.runtime.Shelf.new(paths, onset.llm.chatgpt.account.Endpoints { issuer: at.issuer.clone(), api: at.api.clone() })) {
+        .Ok(made) => .Some(onset.engine.runtime.lend(move made))
+        .Err(_) => .None
+    }
+}
 
 /// 0 when it did not open: the answer then says why.
 @export("compare_engine_open")
 pub fn open_engine(ask: u64, take: u64, world: u64, input: [u8]) -> u64 {
     let r = Rust { ask, take, world }
     let number: u64 = 0
-    provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.os.homes.Environment } {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.engine.runtime.Runner, onset.os.homes.Environment, SecretsOfTheProcess } {
         let how: Open = decoded(r, "open", std.text.from_utf8_lossy(input))
-        let own = onset.os.context.lend<World>(move Shared.new(World { rust: r }))
         let paths = onset.core.paths.DataPaths.from_roots(how.root, how.local_root).with_models_dir(how.models_dir)
-        match move (try onset.engine.runtime.Engine.open(onset.engine.runtime.Caller { call: how.run, world: own }, paths, if how.is_app { .File } else { .Disabled }, how.language)) {
+        let shelf = shelf_for(how.services, paths)
+        let own = onset.os.context.lend<World>(move Shared.new(World { rust: r, shelf }))
+        match move (try onset.engine.runtime.Engine.open(onset.engine.runtime.Caller { call: how.run, world: own, shelf: shelf ?? onset.engine.runtime.ShelfAt {} }, paths, if how.is_app { .File } else { .Disabled }, how.language)) {
             .Ok(engine) => { number = onset.os.context.lend<Held>(move Shared.new(Held { engine, world: own })) }
             .Err(why) => {
-                onset.os.context.take_back<World>(own)
+                onset.os.context.take_back_with<World>(own, drop_world)
                 r.answer<Nothing>(.Err(why.clone()))
             }
         }
@@ -557,14 +622,20 @@ fn Rust.answer<T: std.Json + std.Clone>(r: Rust, it: Result<T, onset.core.error.
 
 @export("compare_engine_shut")
 pub fn shut(engine: u64) {
-    if move onset.os.context.share_of<Held>(engine) is .Some(own) {
-        own.with({ h => h.engine.shutdown() })
-        Shared.release_with(move own, drop_held)
-    }
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        if move onset.os.context.share_of<Held>(engine) is .Some(own) {
+            own.with({ h => h.engine.shutdown() })
+            Shared.release_with(move own, drop_held)
+        }
+    } }
 }
 
 @export("compare_engine_end")
-pub fn end_engine(engine: u64) { onset.os.context.take_back_with<Held>(engine, drop_held) }
+pub fn end_engine(engine: u64) {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        onset.os.context.take_back_with<Held>(engine, drop_held)
+    } }
+}
 
 @derive(std.Json)
 struct Learn { id: onset.core.ids.HistoryId, edited: str }
@@ -601,13 +672,22 @@ fn account(it: onset.llm.chatgpt.account.Status) -> Account {
 /// Calls the function of the engine named `what`. The answer goes to Rust as an `Answer`. 0 when it trapped or the engine is gone.
 @export("compare_engine_call")
 pub fn call(engine: u64, ask: u64, take: u64, world: u64, what: [u8], input: [u8]) -> i32 {
-    let .Some(own) = move onset.os.context.share_of<Held>(engine) else { return 0 }
-    let r = Rust { ask, take, world }
-    provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.engine.runtime.Plan.Remote(r) } {
-        own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        let .Some(own) = move onset.os.context.share_of<Held>(engine) else { return 0 }
+        let r = Rust { ask, take, world }
+        if shelf_of(own.with({ h => h.world })) is .Some(_) {
+            provide { std.Unsafe } { provide { Host, Mac, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.os.homes.Environment, SecretsOfTheProcess, onset.engine.runtime.Plan.Real } {
+                own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
+            } }
+            Shared.release_with(move own, drop_held)
+            return 1
+        }
+        provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.engine.runtime.Plan.Remote(r) } {
+            own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
+        } }
+        Shared.release_with(move own, drop_held)
+        1
     } }
-    Shared.release_with(move own, drop_held)
-    1
 }
 
 fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) needs { Host, onset.engine.runtime.Hands, onset.engine.adapters.Models, onset.engine.runtime.Plan } {

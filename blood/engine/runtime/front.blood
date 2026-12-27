@@ -10,7 +10,7 @@ pub struct Engine {
 
 /// Who calls. `call` is the C function of `Runner`, and `world` the number `world_of` gives it back.
 @derive(Copy)
-pub struct Caller { pub call: u64, pub world: u64 }
+pub struct Caller { pub call: u64, pub world: u64, pub shelf: ShelfAt = ShelfAt {} }
 
 pub bundle Opens = { std.sys.Fs, onset.os.rights.Rights, onset.os.homes.Environment, Hands }
 
@@ -40,6 +40,7 @@ fn House.new(caller: Caller, paths: onset.core.paths.DataPaths, language: Option
     House {
         call: caller.call
         world: caller.world
+        shelf: caller.shelf
         paths: paths.clone()
         language: language.clone()
         homes: homes_of(paths)
@@ -324,9 +325,11 @@ pub fn Engine.app_in_front(e: Engine, bundle_id: Option<str>, name: str) {
     e.house.with({ h => h.send(move Msg.AppInFront(app.clone())) })
 }
 
+fn Engine.shelf(e: Engine) -> ShelfAt { e.house.with({ h => h.shelf }) }
+
 pub fn Engine.chatgpt_status(e: Engine) -> onset.llm.chatgpt.account.Status needs { Plan } fails { onset.core.error.InflectError } {
     e.is_there()?
-    Plan.status()?
+    Plan.status(e.shelf())?
 }
 
 /// Returns the page to open in the browser. `chatgpt_status` tells how it goes on. Once the plan may be used, it is among
@@ -336,19 +339,19 @@ pub fn Engine.start_chatgpt_sign_in(e: Engine, another_account: bool) -> str nee
     let news: std.sync.Channel<()> = std.sync.Channel.unbounded()
     let done = news.sink()
     let _ = start(e.house, Hire { name: "chatgpt-news" }, move Work.PlanNews(news))
-    Plan.start_sign_in(another_account, move done)?
+    Plan.start_sign_in(e.shelf(), another_account, move done)?
 }
 
 pub fn Engine.cancel_chatgpt_sign_in(e: Engine) needs { Plan } fails { onset.core.error.InflectError } {
     e.is_there()?
-    Plan.cancel_sign_in()
+    Plan.cancel_sign_in(e.shelf())
 }
 
 /// Ends the sign-in and takes the plan out of the providers. `false` when OpenAI did not confirm that the sign-in has
 /// ended there.
 pub fn Engine.disconnect_chatgpt(e: Engine) -> bool needs { Plan } fails { onset.core.error.InflectError } {
     e.is_there()?
-    let confirmed = try Plan.disconnect()
+    let confirmed = try Plan.disconnect(e.shelf())
     e.order(.RemoveProvider(onset.core.ids.ProviderId { text: onset.core.provider.CHATGPT_ID.clone() }))?
     confirmed?
 }
