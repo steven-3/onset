@@ -9,6 +9,7 @@ pub fn pretend(hold: &HotkeyBinding, paste: Option<&HotkeyBinding>) -> Pretend {
     let shortcuts = CompiledShortcuts {
         hold: compile(hold).unwrap(),
         paste_last: paste.map(|keys| compile(keys).unwrap()),
+        talk: None,
     };
     let mut source = CFRunLoopSourceContext {
         version: 0,

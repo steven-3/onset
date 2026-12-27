@@ -160,8 +160,7 @@ fn delete_keeps_the_selection_after_every_remove_that_failed() {
     // 2. The model's own folder cannot be searched.
     #[cfg(unix)]
     {
-        let (root, models_dir, engine) =
-            engine_with_selected_model("denied", &target, Some("sub"));
+        let (root, models_dir, engine) = engine_with_selected_model("denied", &target, Some("sub"));
         let folder = models_dir.join("sub");
         if let Some((res, kept)) =
             delete_with_folder_mode(&engine, &target, &folder, 0o000, &folder.join(&file_name))
