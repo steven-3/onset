@@ -1,0 +1,35 @@
+namespace onset.core.ports
+
+// What the engine asks of the system around it. `blood/AGENTS.md` says why these are services.
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum PermissionState {
+    Granted
+    Denied
+    NotDetermined
+}
+
+pub fn PermissionState.as_str(s: PermissionState) -> str {
+    match s {
+        .Granted => "granted"
+        .Denied => "denied"
+        .NotDetermined => "not_determined"
+    }
+}
+
+/// What the system allows, from asking it once for each.
+@derive(std.Json, Copy, Eq)
+pub struct PermissionStates {
+    pub microphone: PermissionState
+    pub accessibility: PermissionState
+    pub input_monitoring: PermissionState
+}
+
+pub fn PermissionStates.get(s: PermissionStates, kind: onset.core.error.PermissionKind) -> PermissionState {
+    match kind {
+        .Microphone => s.microphone
+        .Accessibility => s.accessibility
+        .InputMonitoring => s.input_monitoring
+    }
+}
