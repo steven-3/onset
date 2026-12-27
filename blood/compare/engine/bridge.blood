@@ -289,6 +289,7 @@ layer onset.core.ports.HotkeyListener.Remote(r: Rust): onset.core.ports.HotkeyLi
         }
     }
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { r.do("keys.update", Binding { binding: .Some(binding.clone()) })? }
+    fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { r.do("keys.check", Binding { binding: .Some(binding.clone()) })? }
     fn set_paste_last(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { r.do("keys.paste_last", Binding { binding: binding.clone() })? }
     fn stop() fails { onset.core.error.InflectError } {
         let door = r.ask<u64, u64>("keys.stop", NOTHING)?
@@ -501,7 +502,6 @@ pub fn run(errand: u64, step: u32) -> i32 {
         onset.core.ports.SecretStore.Remote(r), onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
         onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
     } {
-        if step == 2 { let _ = r.call("trapped", "", [], mut []) }
         onset.engine.runtime.run_errand(errand, step)
     } }
     1

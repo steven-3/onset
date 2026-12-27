@@ -24,7 +24,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::transmute;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -37,17 +37,12 @@ pub struct Blood {
     pub call: unsafe extern "C" fn(u64, u64, u64, u64, *const u8, usize, *const u8, usize) -> i32,
     pub shut: unsafe extern "C" fn(u64),
     pub end: unsafe extern "C" fn(u64),
-    pub run: *const c_void,
+    run: unsafe extern "C" fn(u64, u32) -> i32,
     key: unsafe extern "C" fn(u64, u32, u32, u64),
     memory: unsafe extern "C" fn(u64, u32),
     signed_in: unsafe extern "C" fn(u64, bool),
     trap: unsafe extern "C" fn() -> *const c_char,
 }
-
-// SAFETY: addresses of functions.
-unsafe impl Send for Blood {}
-// SAFETY: addresses of functions.
-unsafe impl Sync for Blood {}
 
 impl Blood {
     pub fn get() -> &'static Self {
@@ -72,7 +67,7 @@ impl Blood {
                     call: transmute::<*mut c_void, _>(find("compare_engine_call")),
                     shut: transmute::<*mut c_void, _>(find("compare_engine_shut")),
                     end: transmute::<*mut c_void, _>(find("compare_engine_end")),
-                    run: find("compare_engine_run"),
+                    run: transmute::<*mut c_void, _>(find("compare_engine_run")),
                     key: transmute::<*mut c_void, _>(find("compare_engine_key")),
                     memory: transmute::<*mut c_void, _>(find("compare_engine_memory")),
                     signed_in: transmute::<*mut c_void, _>(find("compare_engine_signed_in")),
@@ -112,6 +107,20 @@ pub fn ask_at() -> u64 {
 
 pub fn take_at() -> u64 {
     take as *const () as usize as u64
+}
+
+/// How many errands of the Blood engine trapped. It goes on after each.
+pub static TRAPS: AtomicU64 = AtomicU64::new(0);
+
+/// Runs an errand of the Blood engine, and says so when it traps.
+pub unsafe extern "C" fn run(errand: u64, step: u32) -> i32 {
+    // SAFETY: Blood calls this with its own number.
+    let went = unsafe { (Blood::get().run)(errand, step) };
+    if went != 1 {
+        TRAPS.fetch_add(1, Ordering::SeqCst);
+        eprintln!("{} of the Blood engine trapped in step {step}: {}", thread_name(), trap());
+    }
+    went
 }
 
 /// Blood asks the world `number`. Not 0 when a fake panicked.
@@ -449,10 +458,16 @@ struct Job<T> {
     done: Mutex<(Vec<DownloadProgress>, Option<Result<T>>)>,
     changed: Condvar,
     stop: Box<dyn Fn() + Send + Sync>,
+    /// The language model at work.
+    writer: u64,
+    /// How often Blood asked for the outcome, and whether its next wait ends at once.
+    asked: AtomicU64,
+    is_hurried: AtomicBool,
 }
 
 impl<T: Send + 'static> Job<T> {
     fn start(
+        writer: u64,
         stop: impl Fn() + Send + Sync + 'static,
         work: impl FnOnce(&mut dyn FnMut(DownloadProgress)) -> Result<T> + Send + 'static,
     ) -> Arc<Self> {
@@ -460,6 +475,9 @@ impl<T: Send + 'static> Job<T> {
             done: Mutex::new((Vec::new(), None)),
             changed: Condvar::new(),
             stop: Box::new(stop),
+            writer,
+            asked: AtomicU64::new(0),
+            is_hurried: AtomicBool::new(false),
         });
         let own = Arc::clone(&job);
         std::thread::spawn(move || {
@@ -474,14 +492,31 @@ impl<T: Send + 'static> Job<T> {
     }
 
     fn wait(&self, ns: u64) -> (Vec<DownloadProgress>, Option<Result<T>>) {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         let done = self.done.lock().unwrap();
+        let ns = if self.is_hurried.load(Ordering::SeqCst) { 0 } else { ns };
         let (mut done, _) = self
             .changed
             .wait_timeout_while(done, Duration::from_nanos(ns), |done| {
-                done.0.is_empty() && done.1.is_none()
+                done.0.is_empty() && done.1.is_none() && !self.is_hurried.load(Ordering::SeqCst)
             })
             .unwrap();
         (std::mem::take(&mut done.0), done.1.take())
+    }
+
+    /// Returns once Blood has looked whether this is still wanted.
+    fn let_blood_look(&self) {
+        let before = self.asked.load(Ordering::SeqCst);
+        self.is_hurried.store(true, Ordering::SeqCst);
+        self.changed.notify_all();
+        let from = Instant::now();
+        while self.asked.load(Ordering::SeqCst) < before + 2 && from.elapsed() < Duration::from_millis(100) {
+            if self.done.lock().unwrap().1.is_some() {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        self.is_hurried.store(false, Ordering::SeqCst);
     }
 }
 
@@ -610,10 +645,6 @@ impl World {
         let text = match what {
             "answer" => {
                 ANSWER.with_borrow_mut(|answer| input.clone_into(answer));
-                "{}".to_owned()
-            }
-            "trapped" => {
-                eprintln!("a thread of the Blood engine trapped: {}", trap());
                 "{}".to_owned()
             }
             "broken" => {
@@ -821,6 +852,9 @@ impl World {
                         };
                         // SAFETY: Blood looks the number up.
                         unsafe { (Blood::get().key)(door, 0, kind, event.at_ms) }
+                        // One more thread stands between a key and the engine than in Rust. The
+                        // tests ask what a key did right after it.
+                        std::thread::sleep(Duration::from_millis(5));
                     }),
                 );
                 if went.is_err() {
@@ -829,6 +863,7 @@ impl World {
                 tried(went.map(|()| before))
             }
             "update" => done(hotkey.update_binding(&read::<Binding>(input).binding.unwrap())),
+            "check" => done(hotkey.validate_binding(&read::<Binding>(input).binding.unwrap())),
             "paste_last" => done(hotkey.set_paste_last(read::<Binding>(input).binding.as_ref())),
             "stop" => tried(hotkey.stop().map(|()| self.door.swap(0, Ordering::SeqCst))),
             "stats" => {
@@ -947,7 +982,7 @@ impl World {
                 let models = Arc::clone(&self.models);
                 let cancel = DownloadCancel::new();
                 let own = cancel.clone();
-                let job = Job::start(move || cancel.cancel(), move |tell| match (it.id, it.spec) {
+                let job = Job::start(0, move || cancel.cancel(), move |tell| match (it.id, it.spec) {
                     (Some(id), _) => models.pull_cancellable(&id, &own, tell),
                     (_, Some(spec)) => models.pull_spec(&spec, &own, tell),
                     _ => unreachable!(),
@@ -1063,10 +1098,11 @@ impl World {
             "complete" => {
                 let it: Request = read(input);
                 let writer = self.writer(it.id).ok_or_else(gone);
+                let it_is = it.id;
                 let request = it.read();
                 let cancel = LlmCancel::new();
                 let own = cancel.clone();
-                let job = Job::start(move || cancel.cancel(), move |_| {
+                let job = Job::start(it_is, move || cancel.cancel(), move |_| {
                     writer?.complete_cancellable(&request, &own, &mut |_| {})
                 });
                 let id = next();
@@ -1087,7 +1123,13 @@ impl World {
                 write(&done.into_iter().map(answer_of).collect::<Vec<_>>())
             }
             "cancel" => {
-                if let Some(it) = self.writer(read(input)) {
+                // As in Rust, a request knows that it is cancelled before its helper hears of it.
+                let id: u64 = read(input);
+                let jobs: Vec<_> = self.answers.lock().unwrap().values().cloned().collect();
+                for job in jobs.iter().filter(|job| job.writer == id) {
+                    job.let_blood_look();
+                }
+                if let Some(it) = self.writer(id) {
                     it.cancel_in_flight();
                 }
                 "{}".to_owned()

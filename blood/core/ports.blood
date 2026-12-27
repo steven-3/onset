@@ -303,6 +303,8 @@ pub service HotkeyListener {
     /// Sends to `news` from then on, from a thread of its own.
     fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<HotkeyNews>) fails { onset.core.error.InflectError }
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError }
+    /// Whether this computer can listen for it. Asked also while the listener is off.
+    fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { validate_binding(binding)? }
     /// The shortcut that sends `HotkeyEventKind.PasteLast`, or none. It holds for a listener that runs and
     /// for each later start.
     fn set_paste_last(_binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {}
@@ -311,7 +313,7 @@ pub service HotkeyListener {
     fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { .AlreadyEnabled }
 }
 
-/// The check that every listener makes before it takes a shortcut.
+/// The least that every listener checks before it takes a shortcut.
 pub fn validate_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } {
     if (try binding.validate()) is .Err(why) { fail .Deliver("invalid hotkey binding: $why") }
 }

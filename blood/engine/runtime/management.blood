@@ -75,9 +75,9 @@ fn Actor.apply_settings(mut a: Actor, settings: onset.core.settings.Settings, sa
 
     if is_paste_last_new {
         if settings.paste_last_trouble() is .Some(why) { fail .Deliver(why) }
-        onset.core.ports.validate_binding(settings.paste_last.shortcut)?
+        onset.core.ports.HotkeyListener.check_binding(settings.paste_last.shortcut)?
     }
-    if is_hotkey_new { if a.is_hotkey_started { onset.core.ports.HotkeyListener.update_binding(settings.hotkey)? } else { onset.core.ports.validate_binding(settings.hotkey)? } }
+    if is_hotkey_new { if a.is_hotkey_started { onset.core.ports.HotkeyListener.update_binding(settings.hotkey)? } else { onset.core.ports.HotkeyListener.check_binding(settings.hotkey)? } }
     if save && (try a.settings_store.save(settings)) is .Err(why) {
         if is_hotkey_new && a.is_hotkey_started { let _ = (try onset.core.ports.HotkeyListener.update_binding(before.hotkey)).is_ok() }
         fail why.clone()

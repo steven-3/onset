@@ -76,7 +76,7 @@ impl Engine {
             "models_dir": paths.models_dir(),
             "is_app": matches!(log_mode, LogMode::File),
             "language": inflect_platform::first_language(),
-            "run": blood.run as usize as u64,
+            "run": world::run as *const () as usize as u64,
         })
         .to_string();
         // SAFETY: the text lives through the call, and `world` as long as the process.
