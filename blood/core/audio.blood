@@ -1,0 +1,77 @@
+namespace onset.core.audio
+
+pub const SAMPLE_RATE: u32 = 16_000
+pub const CHANNELS: u16 = 1
+
+@derive(std.Json, Copy, Eq)
+pub struct AudioLevel {
+    pub rms: f32 = 0.0
+    pub peak: f32 = 0.0
+}
+
+/// The RMS of a voice at an ordinary distance.
+const ORDINARY_VOICE: f32 = 0.05
+
+/// The level the bar shows while somebody talks. A soft voice is as good for the recognizer as an
+/// ordinary one, and a flat line would tell the speaker that nothing is heard. So it is raised
+/// towards an ordinary voice, and an ordinary or loud one stays as it is.
+pub fn AudioLevel.shown_while_talking(l: AudioLevel) -> AudioLevel {
+    let raised = ORDINARY_VOICE * (std.num.max(l.rms, 0.0) / ORDINARY_VOICE).cbrt()
+    AudioLevel { rms: std.num.max(l.rms, std.num.min(raised, ORDINARY_VOICE)), ..l }
+}
+
+@derive(std.Json, Eq)
+pub struct AudioDevice {
+    pub id: str
+    pub name: str
+    pub is_default: bool
+}
+
+/// How a microphone is connected.
+@derive(Copy, Eq)
+pub enum MicrophoneKind {
+    BuiltIn
+    Bluetooth
+    Usb
+    /// A program that acts as a microphone.
+    Virtual
+    /// An iPhone or iPad used as one.
+    Continuity
+    /// Any other, and any a later version names that this one does not know.
+    Other
+}
+
+pub fn MicrophoneKind.as_str(k: MicrophoneKind) -> str {
+    match k {
+        .BuiltIn => "built_in"
+        .Bluetooth => "bluetooth"
+        .Usb => "usb"
+        .Virtual => "virtual"
+        .Continuity => "continuity"
+        .Other => "other"
+    }
+}
+
+impl std.Json for MicrophoneKind {
+    fn to_json(x: MicrophoneKind, mut out: [u8], mut at: u64) { onset.core.wire.put_name(mut out, mut at, x.as_str()) }
+    fn from_json(bytes: [u8], mut at: u64) -> MicrophoneKind fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> MicrophoneKind fails { std.json.Bad } {
+        let name: str = std.Json.from_json_at(bytes, mut at, depth)?
+        match name {
+            "built_in" => .BuiltIn
+            "bluetooth" => .Bluetooth
+            "usb" => .Usb
+            "virtual" => .Virtual
+            "continuity" => .Continuity
+            _ => .Other
+        }
+    }
+    fn absent() -> MicrophoneKind fails { std.json.Bad } { fail onset.core.wire.missing("MicrophoneKind") }
+}
+
+/// The microphone of a recording, without its name.
+@derive(std.Json, Copy, Eq)
+pub struct Microphone {
+    pub kind: MicrophoneKind
+    pub sample_rate: u32
+}

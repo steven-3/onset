@@ -1,0 +1,13 @@
+namespace compare.core.fix_word
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "fix_word" => c.run<Vec<str>, Option<str>> { w => onset.core.fix_word.fix_word(w[0], w[1], w[2]) }
+        _ => {}
+    }
+}
+
+@export("compare_core_fix_word")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

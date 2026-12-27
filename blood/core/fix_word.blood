@@ -1,0 +1,41 @@
+namespace onset.core.fix_word
+
+priv fn joins(left: Option<std.text.Char>, right: Option<std.text.Char>) -> bool {
+    if left is .Some(l) && right is .Some(r) { std.text.is_alphanumeric(l) && std.text.is_alphanumeric(r) } else { false }
+}
+
+/// `text` with the first `heard` in it replaced by `meant`, for "Fix a word". One that stands on
+/// its own goes before one inside another word. `None` when `heard` is not in `text`.
+pub fn fix_word(text: str, heard: str, meant: str) -> Option<str> {
+    let old = onset.core.chars.trim(heard)
+    let new = onset.core.chars.trim(meant)
+    if old.len() == 0 { return .None }
+    let place: Option<u64> = .None
+    let from: u64 = 0
+    while std.text.find_sub_in(text, from, text.len(), old) is .Some(at) {
+        let end = at + old.len()
+        // Chinese and Japanese put nothing between words, so there the first one has to do.
+        if place is .None { place = .Some(at) }
+        let inside = joins(onset.core.chars.last(text[..at]), onset.core.chars.first(old))
+            || joins(onset.core.chars.last(old), onset.core.chars.first(text[end..]))
+        if !inside {
+            place = .Some(at)
+            break
+        }
+        from = end
+    }
+    let .Some(at) = place else { return .None }
+    let out = std.text.with_capacity(text.len() + new.len())
+    out.push(text[..at])
+    out.push(new)
+    out.push(text[at + old.len()..])
+    .Some(out)
+}
+
+test "the word itself is replaced before a part of another one" {
+    assert fix_word("The partner has art", "art", "Aart") == .Some("The partner has Aart")
+    assert fix_word("An artist sells art.", " art ", " Aart ") == .Some("An artist sells Aart.")
+    assert fix_word("我在北京工作", "北京", "南京") == .Some("我在南京工作")
+    assert fix_word("a partner", "art", "Aart") == .Some("a pAartner")
+    assert fix_word("The partner", " ", "Dayna") is .None
+}

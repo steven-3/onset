@@ -1,0 +1,18 @@
+namespace onset.core.transcript
+
+@derive(std.Json, Eq)
+pub struct Segment {
+    pub text: str
+    pub start_ms: u32
+    pub end_ms: u32
+    pub confidence: Option<f32>
+}
+
+@derive(std.Json, Eq)
+pub struct Transcript {
+    pub text: str
+    pub segments: Vec<Segment>
+    pub language: Option<str>
+    pub audio_ms: u32
+    pub infer_ms: u32
+}
