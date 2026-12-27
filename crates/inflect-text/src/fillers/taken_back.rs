@@ -1755,7 +1755,8 @@ impl<'t> Said<'t, '_> {
         (!cue.paused_before
             && !cue.paused_after
             && !only_wait
-            && !self.tokens[at].starts_uppercase()
+            // "And" may be the last word, with no name after it.
+            && self.tokens.get(at).is_some_and(|tok| !tok.starts_uppercase())
             && word.len() > 3
             && word.bytes().all(|b| b.is_ascii_lowercase())
             && !self.is_ordinary(at)

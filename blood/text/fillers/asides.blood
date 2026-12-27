@@ -77,7 +77,10 @@ priv fn cut_tag(mut s: onset.text.fillers.tokens.Said, from: u64, to: u64, habit
     let first = s.word(opener)
     // "Is it full, right?" asks.
     let what = first is "what" | "how" | "why" | "when" | "where" | "who"
-    if onset.text.fillers.commas.is_auxiliary(first) || (what && onset.text.fillers.commas.is_auxiliary(s.word_at(after(s, opener)))) { return }
+    if onset.text.fillers.commas.is_auxiliary(first) || (what
+        && onset.text.fillers.commas.is_auxiliary(s.word_at(after(s, opener)))) {
+        return
+    }
     if s.tokens[to - 1].ends_comma() {
         if habit { s.cut(from, to) }
         return
@@ -133,7 +136,9 @@ priv fn adds_nothing(s: onset.text.fillers.tokens.Said, i: u64, deep: bool) -> b
     let honest = s.word(i) == "honestly"
     if pause_before && pause_after {
         // "It is, basically, done" says how much. "What we do is, basically, wait" does not.
-        if honest || !is_be || onset.text.fillers.like.is_plain_verb(next) || onset.text.fillers.opens_with_a_verb(next, then) { return true }
+        if honest || !is_be || onset.text.fillers.like.is_plain_verb(next) || onset.text.fillers.opens_with_a_verb(next, then) {
+            return true
+        }
         let .Some(at) = p else { return false }
         return s.word_at(before(s, at)) is "do" | "does" | "did"
     }
@@ -146,7 +151,8 @@ priv fn adds_nothing(s: onset.text.fillers.tokens.Said, i: u64, deep: bool) -> b
     if pause_before || pause_after { return false }
     // "By basically cooking at home", "us basically sending it".
     if onset.text.fillers.like.is_ing_form(next) { return prev is "by" | "of" | "for" | "without" | "us" | "them" | "me" | "you" }
-    prev is "gonna" | "wanna" | "to" | "just" | "should" && (onset.text.fillers.like.is_plain_verb(next) || onset.text.fillers.opens_with_a_verb(next, then))
+    prev is "gonna" | "wanna" | "to" | "just" | "should" && (onset.text.fillers.like.is_plain_verb(next)
+        || onset.text.fillers.opens_with_a_verb(next, then))
 }
 
 priv fn talks_of_words(s: onset.text.fillers.tokens.Said) -> bool {
@@ -157,7 +163,10 @@ priv fn talks_of_words(s: onset.text.fillers.tokens.Said) -> bool {
 /// A clause with its own subject and verb starts at `start`, and is no order.
 priv fn opens_a_statement(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
     let first = s.word(start)
-    if onset.text.fillers.is_subject(first) || first is "there" | "that's" | "what" | "when" | "if" | "people" | "every" | "everyone" | "here's" { return true }
+    if onset.text.fillers.is_subject(first) || first is "there" | "that's" | "what" | "when" | "if" | "people" | "every"
+        | "everyone" | "here's" {
+        return true
+    }
     if !onset.text.fillers.like.starts_a_noun_phrase(first) && !(first is "this" | "that" | "these" | "those") { return false }
     let at = start
     for _ in 0..5 {

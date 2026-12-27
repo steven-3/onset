@@ -47,17 +47,23 @@ pub fn words(module: &Module) -> Vec<String> {
     words
 }
 
-/// Every string in the tests of `inflect-text`: what the rules are held to stands there, and not
-/// beside the rules.
+/// Every string in the tests of `inflect-text`, and both sides of their tables: what the rules are
+/// held to stands there, and not beside the rules.
 pub fn tested() -> Vec<String> {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/inflect-text/tests");
+    let mut found: Vec<String> = ["disfluencies.txt", "edits.txt"]
+        .iter()
+        .flat_map(|name| {
+            let table = std::fs::read_to_string(tests.join("data").join(name)).unwrap();
+            table.split(['\n', '|']).map(str::to_owned).collect::<Vec<_>>()
+        })
+        .collect();
     let mut files: Vec<_> = std::fs::read_dir(tests)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|end| end == "rs"))
         .collect();
     files.sort();
-    let mut found = Vec::new();
     for file in files {
         let source = std::fs::read_to_string(file).unwrap();
         strings(source.parse().expect("Rust source"), &mut found);

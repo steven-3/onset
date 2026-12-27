@@ -1,0 +1,182 @@
+namespace onset.text.fillers.taken_back.doubt
+
+// What a cue says when it takes nothing back. "No" answers, refuses and agrees with a denial, "sorry"
+// excuses, "or" offers a choice. Where one of these fits as well as a correction does, the words
+// stay: a correction left in the text is seen, a word that is gone is not. The port of
+// `crates/inflect-text/src/fillers/taken_back/doubt.rs`.
+
+/// Words that answer. "No" is one too, and counted apart.
+priv fn agrees(word: str) -> bool { word is "yes" | "yeah" | "yep" | "yup" | "nope" }
+
+/// After these the sentence says what someone else said, thought or wanted to know.
+priv fn reports(word: str) -> bool {
+    word is "ask" | "asks" | "asked" | "say" | "says" | "said" | "tells" | "told" | "claims" | "claimed" | "thinks" | "thought"
+        | "believes" | "wonder" | "wonders" | "wondered" | "wondering" | "heard" | "wrote" | "writes" | "mentioned" | "reads"
+}
+
+/// The end of the sentence `at` stands in: after its last word.
+priv fn end_of_sentence(s: onset.text.fillers.tokens.Said, at: u64) -> u64 {
+    for k in at..s.tokens.len() { if !s.goes_on(k) { return k + 1 } }
+    s.tokens.len()
+}
+
+/// The words that belong together before the cue: from the last stop on.
+priv fn last_chunk(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> u64 {
+    let k = cue.start - 1
+    while k > whole && !s.stops(k - 1) { k -= 1 }
+    if k > whole { k } else { whole }
+}
+
+/// The cue may say something else than "that was wrong", in the sentence that starts at `whole`.
+pub fn is_in_doubt(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> bool {
+    if cue.erases != .Nothing { return false }
+    (cue.only_no && no_answers(s, cue, whole))
+        || (cue.alone && denied_before(s, cue, whole))
+        || leaves_it_open(s, cue, whole)
+        || (cue.only_i_mean && explains_a_word(s, cue, whole))
+        || orders_to_wait(s, cue, whole)
+        // "It says five of five, make that four of five": an order about what it says.
+        || (cue.wants_a_number && says_or_shows(s, whole, cue.start))
+}
+
+priv fn says_or_shows(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if s.word(k) is "says" | "reads" | "shows" { return true } }
+    false
+}
+
+/// Someone answers around the cue. "Yes, let's meet on Monday" only agrees.
+priv fn is_answered(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, from: u64, to: u64) -> bool {
+    for k in from..to {
+        if s.word(k) == "no" && k > cue.end && s.ends(k) { return true }
+        if !agrees(s.word(k)) || (k >= cue.start && k < cue.end) { continue }
+        let opens = k <= cue.start && s.starts_a_sentence(k) && !s.ends(k)
+        if !opens { return true }
+    }
+    false
+}
+
+priv fn has_a_verb(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if onset.text.fillers.taken_back.has_a_verb(s, k) { return true } }
+    false
+}
+
+/// "For the phone, yes, for the tablet, no, for the desk, later."
+priv fn no_answers(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> bool {
+    // "The second one, no. The third one is fine."
+    if s.ends(cue.end - 1) { return true }
+    let end = end_of_sentence(s, cue.end)
+    let next = if end < s.tokens.len() { end_of_sentence(s, end) } else { end }
+    if is_answered(s, cue, if whole > 0 { s.sentence(whole - 1) } else { 0 }, next) { return true }
+    // A name for what is judged, and the next one with what is said of it: "the menu, no,
+    // the footer jumps".
+    let chunk = last_chunk(s, cue, whole)
+    // "Flights from Oslo to, no, from Bergen" broke off, and nobody judges half a phrase.
+    let last = s.word(cue.start - 1)
+    let opens = chunk
+    while opens < cue.start && (onset.text.fillers.taken_back.joins(s.word(opens)) || s.word(opens) is "please" | "just"
+        | "also") { opens += 1 }
+    if opens == cue.start { opens = chunk }
+    let says_nothing = !onset.text.fillers.taken_back.things.is_sign(s.word(cue.end))
+        && !onset.text.fillers.taken_back.things.is_preposition(last) && !onset.text.fillers.taken_back.points(last)
+        && !has_a_verb(s, chunk, cue.start) && !onset.text.fillers.taken_back.is_an_order(s, opens)
+    // What follows "because" and "when" is said of both.
+    let stop = cue.end
+    while stop < end && !(s.word(stop) is "so" | "because" | "if" | "when" | "which") { stop += 1 }
+    let new = std.num.min(s.stretch(cue.end), stop)
+    if says_nothing {
+        // "The bread, no, the butter tastes odd" says more of the one than of the other.
+        let more = new > cue.end + (cue.start - chunk) + 1 && !onset.text.fillers.taken_back.things.is_number(last)
+        return more || onset.text.fillers.taken_back.may_be_a_clause(s, cue.end, new) || has_a_verb(s, cue.end, stop)
+    }
+    // Without a pause after it "no" is a word of the sentence: "no Sunday trips", "the second
+    // one no the third one is fine".
+    if cue.paused_after { return false }
+    let and = cue.end
+    while and < stop && !(s.word(and) is "and" | "but") { and += 1 }
+    has_a_verb(s, cue.end, and)
+}
+
+priv fn denies(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to {
+        let word = s.word(k)
+        if onset.text.fillers.is_negated(word) || word is "none" | "nobody" | "nothing" | "nowhere" | "neither" | "nor"
+            | "without" {
+            return true
+        }
+    }
+    false
+}
+
+/// "No seats for Friday, sorry, only for Sunday", "we don't deliver on Monday, no, on
+/// Tuesday": the new version may be what is so, and not what is not.
+priv fn denied_before(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> bool {
+    denies(s, whole, cue.start) && !denies(s, cue.end, s.stretch(cue.end))
+}
+
+priv fn says_either(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if s.word(k) is "whatever" | "whichever" | "either" | "whether" { return true } }
+    false
+}
+
+/// "By date, or actually by name, whatever is easier", "is it a lamp or rather a light?"
+priv fn leaves_it_open(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> bool {
+    let end = end_of_sentence(s, cue.end)
+    if says_either(s, whole, cue.start) || says_either(s, cue.end, end) { return true }
+    if !cue.offers { return false }
+    // "Ask Jon, or actually, ask Kim" gives another order.
+    if cue.force != .Strong { return !onset.text.fillers.taken_back.is_an_order(s, cue.end) }
+    !cue.paused_before && (asks(s, whole) || s.tokens[end - 1].terminal_punct() == '?')
+}
+
+/// "If it rings, wait. If it rings twice, answer": what to do then, and no announcement.
+priv fn orders_to_wait(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> bool {
+    let opens = if s.word(whole) is "and" | "but" | "so" { whole + 1 } else { whole }
+    cue.alone && s.word(cue.start) is "wait" | "hold" | "hang" && s.ends(cue.end - 1)
+        && s.word(opens) is "if" | "when" | "whenever" | "once" | "until" | "unless" | "before" | "after"
+}
+
+/// "By lunch I mean noon", "with the big one I mean the van": nothing is said yet but the
+/// word that is explained.
+priv fn explains_a_word(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64) -> bool {
+    !cue.paused_before && onset.text.fillers.taken_back.things.is_preposition(s.word(whole)) && !has_a_verb(s, whole, cue.start)
+}
+
+/// The clause at `from` asks: "is it", "did you", "can the shop".
+priv fn asks(s: onset.text.fillers.tokens.Said, from: u64) -> bool {
+    let at = if onset.text.fillers.taken_back.joins(s.word(from)) { from + 1 } else { from }
+    let next = s.then(at)
+    onset.text.fillers.commas.is_auxiliary(s.word(at)) && (!onset.text.fillers.subject_root(next).is_empty()
+        || onset.text.fillers.taken_back.points(next) || next == "that")
+}
+
+/// The clause at `new` answers the one at `old` or says something against it, and does not
+/// stand in its place.
+pub fn talks_back(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, whole: u64, old: u64, new: u64) -> bool {
+    if cue.erases != .Nothing { return false }
+    // "Is it Monday already, no, it's Sunday."
+    let first = s.word(new)
+    let states = onset.text.fillers.is_subject_contraction(first) || first == "that's"
+        || (!onset.text.fillers.subject_root(first).is_empty() && onset.text.fillers.commas.is_auxiliary(s.then(new)))
+    if states && asks(s, whole) { return true }
+    if !cue.only_no { return false }
+    // "Did you lock the door, no, did you close the window".
+    if asks(s, old) && asks(s, new) { return true }
+    // "You asked if it's free, no, it's rented", "he says it's his, no, it's mine".
+    for k in whole..old { if reports(s.word(k)) || (s.word(k) == "know" && s.then(k) is "if" | "whether") { return true } }
+    // "I like the header, the footer, no, I like the menu": which of them?
+    if onset.text.fillers.taken_back.puts_in_order(first) { return false }
+    for k in old..cue.start - 1 { if s.stops(k) { return true } }
+    false
+}
+
+/// "No" right before a day or a number says that there is none: "no Sunday trips", "no two of
+/// them". Only what the old one could stand in for as well is a correction.
+pub fn denies_the_new_one(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, old: onset.text.fillers.taken_back.things.Thing, new: onset.text.fillers.taken_back.things.Thing) -> bool {
+    if !cue.only_no || cue.paused_after || s.stops(new.end - 1) { return false }
+    let next = s.word(new.end)
+    let counted = new.is_a_plain_number() && (old.end == cue.start || s.word(old.end) == next)
+        && !onset.text.fillers.taken_back.things.is_preposition(next)
+    let of = next == "of" && s.word(old.end) != "of" && old.end < cue.start
+    !counted && (of || !(onset.text.fillers.taken_back.things.is_preposition(next) || onset.text.fillers.taken_back.joins(next)
+        || onset.text.fillers.taken_back.things.is_number(next)))
+}

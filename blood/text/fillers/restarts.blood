@@ -74,7 +74,9 @@ priv fn named_who_again(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let who = s.word(i - 3)
     let said = s.word(i)
     let same_verb = (s.word(i - 2) == "would" && said.ends_with("'d")) || (s.word(i - 2) == "will" && said.ends_with("'ll"))
-    if !same_verb || !(s.word(i - 1) is "just" | "probably" | "really" | "never" | "always") || s.word(i - 1) != s.word(i + 1) { return false }
+    if !same_verb || !(s.word(i - 1) is "just" | "probably" | "really" | "never" | "always") || s.word(i - 1) != s.word(i + 1) {
+        return false
+    }
     let again = said[..said.find_byte_in(0, said.len(), '\'')]
     if again.len() + (if said.ends_with("'d") { 2u64 } else { 3 }) != said.len() || !onset.text.fillers.is_subject(again) { return false }
     (again == who || (again == "they" && names_many(s, i, who))) && s.tokens[i - 1].pauses() && in_one_go(s, i - 3, i + 2)
@@ -86,7 +88,8 @@ priv fn names_many(s: onset.text.fillers.tokens.Said, i: u64, who: str) -> bool 
     if who is "people" | "children" | "men" | "women" { return true }
     let .Some(one) = onset.core.strings.before(who, "s") else { return false }
     if who.len() <= 3 || one.ends_with("s") { return false }
-    onset.text.fillers.back(s, i, 4) is "the" | "these" | "those" | "some" | "my" | "our" | "your" | "his" | "her" | "their" || onset.text.fillers.is_known_word(one)
+    onset.text.fillers.back(s, i, 4) is "the" | "these" | "those" | "some" | "my" | "our" | "your" | "his" | "her" | "their"
+        || onset.text.fillers.is_known_word(one)
 }
 
 /// Words that open a clause before its subject and stay when the subject is dropped.
@@ -125,8 +128,12 @@ priv fn dropped_subject(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64
     if !onset.text.fillers.is_subject(s.word(next)) || onset.text.fillers.subject_root(s.word(next)) == root { return .None }
     // "He, um, I think, is late" says who thinks so. "It, uh, I think we should go" starts over.
     let thinks = s.word(i + 2) is "think" | "guess" | "believe" | "suppose" | "hope" | "assume" | "suspect"
-    if thinks && (s.tokens[i + 2].pauses() || (i + 3 < s.tokens.len() && onset.text.fillers.subject_root(s.word(i + 3)).is_empty())) { return .None }
-    if !s.tokens[next].ends_sentence() && !s.tokens[next].ends_comma() && in_one_go(s, i, next) && opens_a_clause(s, i) { .Some(next) } else { .None }
+    if thinks && (s.tokens[i + 2].pauses() || (i + 3 < s.tokens.len()
+        && onset.text.fillers.subject_root(s.word(i + 3)).is_empty())) {
+        return .None
+    }
+    if !s.tokens[next].ends_sentence() && !s.tokens[next].ends_comma() && in_one_go(s, i, next)
+        && opens_a_clause(s, i) { .Some(next) } else { .None }
 }
 
 /// "I don't really feel I, I feel we should": the subject and its verb come again right after a
@@ -145,7 +152,9 @@ priv fn tried_again(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
 }
 
 /// A subject at `at` that no verb follows before the pause. "It" and "you" may end a clause.
-priv fn is_open_subject(s: onset.text.fillers.tokens.Said, at: u64) -> bool { s.word(at) is "i" | "we" | "he" | "she" | "they" && s.tokens[at].pauses() }
+priv fn is_open_subject(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    s.word(at) is "i" | "we" | "he" | "she" | "they" && s.tokens[at].pauses()
+}
 
 /// "I don't really think I, I want to": the "I" may be said twice, or the clause given up. The
 /// pause shows it, where "I don't really think I want to" would say the opposite.
@@ -226,7 +235,8 @@ priv fn opened_before_a_condition(s: onset.text.fillers.tokens.Said, i: u64) -> 
     if pause == i + 5 || pause + 1 >= len { return .None }
     if !(s.word(pause + 1) is "if" | "when" | "once" | "after" | "before") { return .None }
     let last = s.word(pause)
-    let stops_short = onset.text.fillers.incomplete_phrase_tails(last) || (onset.text.fillers.commas.is_auxiliary(s.word(pause - 1)) && !onset.text.fillers.subject_root(last).is_empty())
+    let stops_short = onset.text.fillers.incomplete_phrase_tails(last)
+        || (onset.text.fillers.commas.is_auxiliary(s.word(pause - 1)) && !onset.text.fillers.subject_root(last).is_empty())
     if !stops_short { return .None }
     let count = pause + 1 - i
     for k in pause + 3..std.num.min(pause + 16, len) {
@@ -250,7 +260,9 @@ priv fn takes_the_other_one(s: onset.text.fillers.tokens.Said, i: u64) -> Option
     if not >= end { return .None }
     let back = not + 1
     let again = not + 2
-    if s.word(again) != s.word(i) || !s.tokens[back].ends_comma() || onset.text.fillers.is_function_stutter_word(s.word(back)) { return .None }
+    if s.word(again) != s.word(i) || !s.tokens[back].ends_comma() || onset.text.fillers.is_function_stutter_word(s.word(back)) {
+        return .None
+    }
     let of_it = false
     for k in i + 1..not { if s.word(k) == s.word(back) { of_it = true } }
     let joined = s.word(not - 1) is "or" | "no" || s.tokens[not - 1].ends_comma()
@@ -280,12 +292,14 @@ priv fn said_again_in_full(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
 /// for something else: "it seems to, like, with the lid".
 pub fn collide(prev: str, next: str) -> bool {
     prev is "to" | "the" | "a" | "an" | "my" | "your" | "our" | "their" | "its" | "every"
-        && (onset.text.fillers.is_subject(next) || next is "in" | "on" | "with" | "for" | "of" | "at" | "from" | "by" | "into" | "and" | "but" | "or"
+        && (onset.text.fillers.is_subject(next) || next is "in" | "on" | "with" | "for" | "of" | "at" | "from" | "by" | "into"
+            | "and" | "but" | "or"
             | "so" | "because" | "if" | "when" | "is" | "are" | "was" | "were" | "that's")
 }
 
 /// Two subjects in a row that no rule could choose between: "you, I need a hand".
 pub fn two_subjects(prev: str, next: str) -> bool {
     let first = onset.text.fillers.subject_root(prev)
-    !first.is_empty() && !onset.text.fillers.is_subject_contraction(prev) && onset.text.fillers.is_subject(next) && first != onset.text.fillers.subject_root(next)
+    !first.is_empty() && !onset.text.fillers.is_subject_contraction(prev) && onset.text.fillers.is_subject(next)
+        && first != onset.text.fillers.subject_root(next)
 }
