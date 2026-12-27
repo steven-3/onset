@@ -1,0 +1,130 @@
+namespace onset.core.model
+
+@derive(std.Json, Copy, Eq)
+pub enum ModelKind {
+    Speech
+    Llm
+    /// Tells apart who speaks. Nobody chooses one: a setting fetches it.
+    Speaker
+}
+
+@derive(std.Json, Eq)
+pub enum ModelSource {
+    HuggingFace {
+        repo: str
+        revision: str
+        filename: str
+    }
+    Url { url: str }
+    LocalFile { path: str }
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct ModelCapabilities {
+    pub vocabulary_hints: bool
+    pub word_timings: bool
+    pub streaming: bool
+}
+
+/// Whether dictations with this model can leave out what other people say. That takes a model that is
+/// decoded at the pauses, which hears a part again without them. Parakeet writes while it listens.
+/// Whisper, the one without word timings, hears a dictation only at its end and takes too long to hear
+/// it twice.
+pub fn ModelCapabilities.can_leave_out_others(c: ModelCapabilities) -> bool { c.word_timings && !c.streaming }
+
+pub const NO_CAPABILITIES: ModelCapabilities = ModelCapabilities { vocabulary_hints: false, word_timings: false, streaming: false }
+
+@derive(std.Json, Eq)
+pub struct ModelBenchmarks {
+    pub label: Option<str> = .None
+    pub word_errors: Option<u32> = .None
+    pub reference_words: Option<u32> = .None
+    pub median_infer_ms: Option<u32> = .None
+}
+
+pub fn ModelBenchmarks.word_error_rate(b: ModelBenchmarks) -> Option<f64> {
+    if b.word_errors is .Some(errors) && b.reference_words is .Some(words) && words > 0 { .Some(errors.to_f64() / words.to_f64()) } else { .None }
+}
+
+@derive(std.Json, Eq)
+pub struct ModelSpec {
+    pub id: onset.core.ids.ModelId
+    pub kind: ModelKind
+    pub name: str
+    pub source: ModelSource
+    pub sha256: Option<str>
+    pub size_bytes: u64
+    pub license: str
+    pub languages: Vec<str> = []
+    pub capabilities: ModelCapabilities = NO_CAPABILITIES
+    pub description: Option<str>
+    pub recommended: bool = false
+    pub benchmarks: Option<ModelBenchmarks>
+}
+
+/// Whether the model in `file` only edits dictations, and wants the request it was made for: it
+/// follows no other instructions. Told by its name, as the user may have brought the file.
+pub fn is_made_for_dictation(file: str) -> bool {
+    std.text.ascii_lower_str(onset.core.paths.file_name(file) ?? "").starts_with("openwhispr-text-edit-")
+}
+
+/// The language models on this computer, as far as the modes care.
+@derive(std.Json, Copy, Eq)
+pub enum LanguageModels {
+    None
+    /// Only ones made for dictation: they edit in Clean and Professional.
+    ForDictation
+    /// One follows the instructions of a mode the user wrote, too.
+    FollowInstructions
+}
+
+pub fn LanguageModels.of(installed: [InstalledModel]) -> LanguageModels {
+    if language_model(installed, .None, true).is_some() { return .FollowInstructions }
+    if language_model(installed, .None, false).is_some() { .ForDictation } else { .None }
+}
+
+/// Where the installed language model that writes is in `installed`: the `chosen` one where it can do
+/// the work, else the recommended one, else any. One made for dictation follows no `instructions`, and
+/// comes after every other when nobody chose it.
+pub fn language_model(installed: [InstalledModel], chosen: Option<onset.core.ids.ModelId>, instructions: bool) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_rank: u64 = 8
+    for i in 0..installed.len() {
+        let spec: view ModelSpec = installed[i].spec
+        let for_dictation = is_made_for_dictation(installed[i].path)
+        if !(spec.kind is .Llm) || (instructions && for_dictation) { continue }
+        let is_chosen = if chosen is .Some(id) { spec.id == id } else { false }
+        let rank: u64 = (if is_chosen { 0 } else { 4 }) + (if for_dictation { 2 } else { 0 }) + (if spec.recommended { 0 } else { 1 })
+        if rank < best_rank {
+            best = .Some(i)
+            best_rank = rank
+        }
+    }
+    best
+}
+
+@derive(std.Json, Eq)
+pub struct InstalledModel {
+    pub spec: ModelSpec
+    pub path: str
+    pub size_bytes: u64
+    pub sha256: Option<str>
+    pub installed_at: u64
+}
+
+@derive(std.Json, Eq)
+pub enum DownloadPhase {
+    Resolving
+    Downloading
+    Verifying
+    Completed
+    Failed { message: str }
+}
+
+@derive(std.Json, Eq)
+pub struct DownloadProgress {
+    pub model_id: onset.core.ids.ModelId
+    pub downloaded_bytes: u64
+    pub total_bytes: Option<u64>
+    pub phase: DownloadPhase
+}

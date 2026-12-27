@@ -1,0 +1,25 @@
+namespace compare.core.build_info
+
+@derive(std.Json)
+priv struct Told {
+    stamp: str
+    is_dev: bool
+    update_channel: onset.core.build_info.UpdateChannel
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "parse" => c.run<str, Option<onset.core.build_info.UpdateChannel>>(onset.core.build_info.UpdateChannel.parse)
+        "from_compiled" => c.run<str, onset.core.build_info.BuildChannel>(onset.core.build_info.BuildChannel.from_compiled)
+        "told" => c.run<onset.core.build_info.BuildInfo, Told> { i => Told { stamp: i.stamp(), is_dev: i.is_dev(), update_channel: i.default_update_channel() } }
+        "current" => c.run<bool, onset.core.build_info.BuildInfo> { _ => onset.core.build_info.BuildInfo.current() }
+        "cf_bundle_version" => c.run(onset.core.build_info.format_cf_bundle_version)
+        "update_channel" => c.saved<onset.core.build_info.UpdateChannel>()
+        _ => {}
+    }
+}
+
+@export("compare_core_build_info")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

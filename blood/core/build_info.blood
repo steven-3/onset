@@ -1,0 +1,84 @@
+namespace onset.core.build_info
+
+// `VERSION`, `BUILD` and `CHANNEL` are in `build_values.blood`, which a release build writes.
+
+/// Release channel the updater follows.
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "lowercase")
+pub enum UpdateChannel {
+    Stable
+    Nightly
+}
+
+pub fn UpdateChannel.as_str(c: UpdateChannel) -> str { if c is .Stable { "stable" } else { "nightly" } }
+
+impl Show for UpdateChannel { fn show(x: UpdateChannel, mut s: str) { s.push(x.as_str()) } }
+
+pub fn UpdateChannel.parse(raw: str) -> Option<UpdateChannel> {
+    match onset.core.chars.ascii_lowercase(onset.core.chars.trim(raw)) {
+        "stable" => .Some(.Stable)
+        "nightly" => .Some(.Nightly)
+        _ => .None
+    }
+}
+
+/// The channel this program was built for. A build on somebody's own computer is `Dev`.
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "lowercase")
+pub enum BuildChannel {
+    Stable
+    Nightly
+    Dev
+}
+
+pub fn BuildChannel.as_str(c: BuildChannel) -> str {
+    match c {
+        .Stable => "stable"
+        .Nightly => "nightly"
+        .Dev => "dev"
+    }
+}
+
+impl Show for BuildChannel { fn show(x: BuildChannel, mut s: str) { s.push(x.as_str()) } }
+
+pub fn BuildChannel.from_compiled(raw: str) -> BuildChannel {
+    match raw {
+        "stable" => .Stable
+        "nightly" => .Nightly
+        _ => .Dev
+    }
+}
+
+/// Which build runs.
+@derive(std.Json, Eq)
+pub struct BuildInfo {
+    pub version: str
+    pub build: u64
+    pub channel: BuildChannel
+}
+
+pub fn BuildInfo.current() -> BuildInfo {
+    BuildInfo {
+        version: onset.core.build_values.VERSION.clone()
+        build: onset.core.build_values.BUILD
+        channel: BuildChannel.from_compiled(onset.core.build_values.CHANNEL)
+    }
+}
+
+/// The update channel of somebody who has not chosen one.
+pub fn default_channel() -> UpdateChannel { BuildInfo.current().default_update_channel() }
+
+/// Version, channel and build in one line, as History and the log keep it per dictation.
+pub fn BuildInfo.stamp(i: BuildInfo) -> str { "${i.version} ${i.channel} ${i.build}" }
+
+/// Development builds have build 0 or channel `dev` and never check for updates by themselves.
+pub fn BuildInfo.is_dev(i: BuildInfo) -> bool { i.channel is .Dev || i.build == 0 }
+
+/// The default update channel follows the channel the installed build came from.
+pub fn BuildInfo.default_update_channel(i: BuildInfo) -> UpdateChannel { if i.channel is .Nightly { .Nightly } else { .Stable } }
+
+/// A `YYYYMMDDHHMM` build number as a macOS `CFBundleVersion` of three parts (`A.B.C`), without
+/// leading zeros, so that comparing versions keeps the order of the builds.
+pub fn format_cf_bundle_version(build: u64) -> str {
+    "${build / 100_000_000}.${build / 10_000 % 10_000}.${build % 10_000}"
+}

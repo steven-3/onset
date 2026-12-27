@@ -1,0 +1,82 @@
+namespace onset.core.paths
+
+pub const APP_BUNDLE_ID: str = "app.onset.mac"
+pub const INFLECT_HOME_ENV: str = "INFLECT_HOME"
+pub const INFLECT_MODELS_DIR_ENV: str = "INFLECT_MODELS_DIR"
+
+/// Where Onset keeps its files on a Mac. The other systems wait for step 8.
+@derive(std.Json, Eq)
+pub struct DataPaths {
+    pub root: str
+    pub local_root: str
+    models_dir_override: Option<str> = .None
+}
+
+/// `env` reads an environment variable, such as `{ name => std.sys.Env.var(name) }`.
+pub fn DataPaths.resolve(env: str -> Option<str>) -> DataPaths fails { onset.core.error.InflectError } {
+    let models = trimmed(env(INFLECT_MODELS_DIR_ENV))
+    if trimmed(env(INFLECT_HOME_ENV)) is .Some(home) {
+        return DataPaths { root: home.clone(), local_root: home.clone(), models_dir_override: models }
+    }
+    let home = env("HOME") ?? ""
+    if onset.core.chars.trim(home).len() == 0 { fail .Io("HOME environment variable is not set") }
+    let dir = join(join(join(home, "Library"), "Application Support"), "Onset")
+    DataPaths { root: dir.clone(), local_root: dir, models_dir_override: models }
+}
+
+priv fn trimmed(value: Option<str>) -> Option<str> {
+    let .Some(text) = value else { return .None }
+    let path = onset.core.chars.trim(text)
+    if path.len() == 0 { .None } else { .Some(path.to_owned()) }
+}
+
+pub fn DataPaths.from_root(root: str) -> DataPaths { DataPaths { root: root.clone(), local_root: root.clone() } }
+
+pub fn DataPaths.from_roots(root: str, local_root: str) -> DataPaths { DataPaths { root: root.clone(), local_root: local_root.clone() } }
+
+pub fn DataPaths.with_models_dir(p: DataPaths, models_dir: str) -> DataPaths {
+    DataPaths { root: p.root.clone(), local_root: p.local_root.clone(), models_dir_override: .Some(models_dir.clone()) }
+}
+
+pub fn DataPaths.models_dir(p: DataPaths) -> str { p.models_dir_override.clone() ?? join(p.local_root, "models") }
+
+pub fn DataPaths.settings_path(p: DataPaths) -> str { join(p.root, "settings.json") }
+
+pub fn DataPaths.history_path(p: DataPaths) -> str { join(p.local_root, "history.jsonl") }
+
+/// Where builds up to settings schema 2 kept History, as one JSON document.
+pub fn DataPaths.legacy_history_path(p: DataPaths) -> str { join(p.local_root, "history.json") }
+
+pub fn DataPaths.vocab_path(p: DataPaths) -> str { join(p.root, "vocab.json") }
+
+pub fn DataPaths.logs_dir(p: DataPaths) -> str { join(p.local_root, "logs") }
+
+pub fn DataPaths.log_path(p: DataPaths) -> str { join(p.logs_dir(), "inflect.log") }
+
+pub fn DataPaths.updates_dir(p: DataPaths) -> str { join(p.local_root, "updates") }
+
+/// `Path::join` on a Mac: `std.path.join` also tidies what it is given.
+pub fn join(dir: str, name: str) -> str {
+    if name.starts_with("/") || dir.len() == 0 { return name.clone() }
+    if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
+}
+
+/// `Path::file_name` on a Mac: the last part, unless that is `..` or there is none.
+pub fn file_name(path: str) -> Option<str> {
+    let bytes: [u8] = path
+    let end = bytes.len()
+    while true {
+        while end > 0 && bytes[end - 1] == '/' { end -= 1 }
+        let start = end
+        while start > 0 && bytes[start - 1] != '/' { start -= 1 }
+        if start == end { return .None }
+        let name: view str = path[start..end]
+        // A `.` counts for nothing, but where the path starts with it.
+        if name == "." && start > 0 {
+            end = start
+            continue
+        }
+        return if name == ".." || name == "." { .None } else { .Some(name.to_owned()) }
+    }
+    .None
+}
