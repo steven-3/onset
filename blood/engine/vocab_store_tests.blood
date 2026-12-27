@@ -1,0 +1,32 @@
+namespace onset.engine.vocab_store
+
+priv fn marc() -> onset.core.vocab.VocabEntry { onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: "v1" }, term: "Marc", heard_as: ["Mark"], source: .Learned, enabled: true, hits: 3, in_names: ["Mark"] } }
+
+test "the vocabulary comes back, with fields of later builds passed over" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("onset-vocab-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/vocab.json" }
+        assert s.list()?.is_empty() && std.sys.Fs.list(folder.path())?.is_empty()
+        s.save([marc()])?
+        assert s.list()? == [marc()] && std.sys.Fs.read_text(s.path)?.starts_with("{\n  \"schema_version\": 1,\n") && std.sys.Fs.stat(s.path)?.mode % 512 == 384
+        std.sys.Fs.write_atomic(s.path, r#"{ "schema_version": 4, "extra_root": "ok", "entries": [ { "id": "v2", "term": "Inflect", "heard_as": ["in flecked"], "source": "Learned", "enabled": true, "hits": 1, "extra_entry_field": [1, 2, 3] } ] }"#)?
+        assert s.list()?.len() == 1 && s.list()?[0].term == "Inflect"
+        std.sys.Fs.write_atomic(s.path, "[")?
+        assert (try s.list()) is .Err(.Io(_))
+    }
+}
+
+test "a learned word that was undone stays known when the vocabulary is saved again" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("onset-vocab-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/vocab.json" }
+        s.save([marc()])?
+        assert s.undone("Mark", "Marc") == 0
+        s.save_undone([], "Mark", "Marc")?
+        s.save([marc()])?
+        s.save_undone([], "Mark", "Marc")?
+        assert s.undone("Mark", "Marc") == 2 && s.undone("Katelyn", "Kaitlyn") == 0 && s.put_back().len() == 1
+    }
+}

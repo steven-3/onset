@@ -1,0 +1,78 @@
+/// What the engine asks of the models on the disk and of the services, beside `onset.core.ports`. No
+/// layer here holds anything, so every thread of the engine may ask: a thread gets no layer with state.
+namespace onset.engine.adapters
+
+/// Names a sound file that is heard in place of the microphone.
+pub const AUDIO_WAV_ENV: str = "INFLECT_AUDIO_WAV"
+
+pub fn audio_file() -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(AUDIO_WAV_ENV) }
+
+pub shareable service Providers {
+    /// The service or the model for `config`. `onset.llm.factory.end` it.
+    fn build(config: onset.core.provider.ProviderConfig, models_dir: str) -> onset.llm.factory.Provider fails { onset.core.error.InflectError }
+    fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict
+    /// Where the engine signs in to a ChatGPT plan and sends to it. That provider is not built here:
+    /// see `onset.llm.chatgpt.account`.
+    fn chatgpt_endpoints() -> onset.llm.chatgpt.account.Endpoints { onset.llm.chatgpt.account.Endpoints {} }
+}
+
+/// Asks the services themselves. The model on this Mac comes with `onset.llm.local.LocalLlama`.
+pub layer Providers.Real: Providers needs { onset.llm.factory.System, onset.llm.local.LocalLlama } {
+    fn build(config: onset.core.provider.ProviderConfig, models_dir: str) -> onset.llm.factory.Provider fails { onset.core.error.InflectError } { onset.llm.factory.build(config, models_dir)? }
+    fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict { onset.llm.factory.check(config, models_dir, timeout_ns) }
+}
+
+pub shareable service Models {
+    fn catalog() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError }
+    fn installed(paths: onset.core.paths.DataPaths) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError }
+    fn find(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> Option<onset.core.model.InstalledModel> fails { onset.core.error.InflectError }
+    /// `cancelled` is asked while it loads.
+    fn pull(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
+    fn pull_spec(paths: onset.core.paths.DataPaths, spec: onset.core.model.ModelSpec, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
+    /// In nanoseconds, see `onset.models.download.RETRY_DELAYS`.
+    fn retry_delays() -> Vec<u64> {
+        let all: Vec<u64> = []
+        for secs in onset.models.download.RETRY_DELAYS { all.push(secs * 1_000_000_000) }
+        all
+    }
+    /// Of the kind that the file says when `kind` is none.
+    fn import(paths: onset.core.paths.DataPaths, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
+    fn remove(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> bool fails { onset.core.error.InflectError }
+    fn disk_usage(paths: onset.core.paths.DataPaths) -> onset.models.store.DiskUsage fails { onset.core.error.InflectError }
+    fn lookup(url_or_ref: str) -> onset.models.huggingface.Repo fails { onset.core.error.InflectError }
+    fn search(query: str, limit: u64) -> Vec<onset.models.huggingface.SearchResult> fails { onset.core.error.InflectError }
+    fn inspect(candidate: onset.models.huggingface.Candidate) -> onset.models.gguf.Inspection fails { onset.core.error.InflectError }
+}
+
+/// The folder with the models, and Hugging Face.
+pub layer Models.Real: Models needs { onset.models.store.System, onset.os.homes.Environment } {
+    fn catalog() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } { onset.models.catalog.builtin()? }
+    fn installed(paths: onset.core.paths.DataPaths) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError } { store(paths).installed()? }
+    fn find(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> Option<onset.core.model.InstalledModel> fails { onset.core.error.InflectError } { store(paths).find(id)? }
+    fn pull(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } { store(paths).pull(id, cancelled, on_progress)? }
+    fn pull_spec(paths: onset.core.paths.DataPaths, spec: onset.core.model.ModelSpec, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } { store(paths).pull_spec(spec, cancelled, on_progress)? }
+    fn import(paths: onset.core.paths.DataPaths, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } {
+        if kind is .Some(said) { store(paths).import_as(path, said)? } else { store(paths).import(path)? }
+    }
+    fn remove(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> bool fails { onset.core.error.InflectError } { store(paths).remove(id)? }
+    fn disk_usage(paths: onset.core.paths.DataPaths) -> onset.models.store.DiskUsage fails { onset.core.error.InflectError } { store(paths).disk_usage()? }
+    fn lookup(url_or_ref: str) -> onset.models.huggingface.Repo fails { onset.core.error.InflectError } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.models.huggingface.lookup(client, url_or_ref)?
+    }
+    fn search(query: str, limit: u64) -> Vec<onset.models.huggingface.SearchResult> fails { onset.core.error.InflectError } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.models.huggingface.search(client, query, limit)?
+    }
+    fn inspect(candidate: onset.models.huggingface.Candidate) -> onset.models.gguf.Inspection fails { onset.core.error.InflectError } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.models.huggingface.inspect_candidate(client, candidate)?
+    }
+}
+
+priv fn store(paths: onset.core.paths.DataPaths) -> onset.models.store.Store needs { std.sys.Fs, onset.os.homes.Environment } {
+    onset.models.store.Store.new(paths, onset.models.download.Downloader { homes: onset.os.homes.homes() })
+}

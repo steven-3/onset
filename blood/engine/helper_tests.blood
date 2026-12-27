@@ -1,0 +1,312 @@
+namespace onset.engine.helper
+
+const MINI: str = "https://mini.example.ts.net"
+const MINUTE: u64 = 60_000
+const SCREEN: Screen = Screen { free: true, away: false, menu_open: false, idle_ms: 0 }
+
+priv fn item(id: str, state: str, title: str, time: u64) -> str {
+    "{\"id\":\"$id\",\"source\":\"t3_code\",\"server\":\"$MINI\",\"state\":\"$state\",\"place\":\"site\",\"title\":\"$title\",\"line\":\"Keep it?\",\"time\":$time,\"link\":\"https://app.t3.codes/threads/env/$id\"}"
+}
+
+/// A desk with one connected machine, all switches on and a free screen.
+priv struct Bench {
+    desk: Desk
+    choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings {}
+    screen: Screen = SCREEN
+    now: u64 = 1_000_000
+}
+
+priv fn bench() -> Bench { Bench { desk: Desk.new([onset.core.settings.HelperServer { server: MINI, name: "Mini" }], []) } }
+
+priv fn Bench.hears(mut b: Bench, json: str) -> Orders { b.desk.receive(framed(json), b.now) }
+
+priv fn Bench.news(mut b: Bench, state: str, id: str, title: str, time: u64) { let _ = b.hears("{\"event\":\"$state\",\"item\":${item(id, state, title, time)}}").restart }
+
+priv fn Bench.answered(mut b: Bench, id: str) { let _ = b.hears("{\"event\":\"no_longer_waiting\",\"ids\":[\"$id\"]}").restart }
+
+priv fn Bench.view(mut b: Bench) -> View { b.desk.view(b.choice, b.screen, b.now) }
+
+priv fn Bench.after(mut b: Bench, ms: u64) -> View {
+    b.now += ms
+    b.view()
+}
+
+/// The first line of the card, "" without one.
+priv fn says(v: View) -> str { if v.alert is .Some(alert) { onset.core.chars.trimmed("${alert.title} ${alert.what}") } else { "" } }
+
+priv fn Bench.says(mut b: Bench) -> str { says(b.view()) }
+
+priv fn Bench.menu(mut b: Bench) -> str { names([item.title.clone() for item in b.view().waiting]) }
+
+/// The frames in `bytes`, one per line.
+priv fn said(bytes: Vec<u8>) -> str {
+    let out = ""
+    let from: u64 = 0
+    while from + 4 <= bytes.len() {
+        let end = from + 4 + std.bytes.load_u32_le(bytes, from).to_u64()
+        out.push(std.text.from_utf8_lossy(bytes[from + 4..end]))
+        out.push("\n")
+        from = end
+    }
+    out
+}
+
+test "a question is shown, then stays in the menu until it is answered" {
+    let b = bench()
+    b.news("waiting", "a", "Website redesign", 5)
+    let view = b.view()
+    assert says(view) == "Website redesign waits for you" && view.alert is .Some(alert) && alert.line == "Keep it?" && alert.can_wait && alert.step == Step.Open { id: "a" }
+    assert view.wake_at == .Some(b.now + 12_000)
+    assert says(b.after(11_999)) != ""
+    let later = b.after(1)
+    assert later.alert is .None && later.waiting.len() == 1 && later.wake_at is .None
+    // Opening it is no answer either.
+    b.desk.opened()
+    assert b.menu() == "Website redesign"
+    b.answered("a")
+    assert b.menu() == ""
+}
+
+test "an answer elsewhere takes the alert away" {
+    let b = bench()
+    b.news("waiting", "a", "One", 5)
+    assert b.says() != ""
+    b.answered("a")
+    assert b.says() == ""
+}
+
+test "it stays while the pointer is on it" {
+    let b = bench()
+    b.news("waiting", "a", "One", 5)
+    assert b.says() != ""
+    b.desk.pointed(true, b.now)
+    let view = b.after(MINUTE)
+    assert view.alert is .Some(_) && view.wake_at is .None
+    b.desk.pointed(false, b.now)
+    assert says(b.after(READ_MS - 1)) != ""
+    assert says(b.after(1)) == ""
+}
+
+test "Later brings back only what still waits" {
+    let b = bench()
+    b.news("waiting", "a", "One", 5)
+    b.news("waiting", "b", "Two", 6)
+    assert b.says() == "2 threads wait for you"
+    b.desk.later(b.now)
+    let view = b.view()
+    assert view.alert is .None && view.wake_at == .Some(b.now + LATER_MS)
+    // A look into the menu meanwhile does not take the promise back.
+    b.screen.menu_open = true
+    let _ = b.after(MINUTE).held_back
+    b.screen.menu_open = false
+    b.answered("b")
+    assert says(b.after(LATER_MS - MINUTE - 1)) == ""
+    assert says(b.after(1)) == "One waits for you"
+}
+
+test "a dictation comes first, and what it covered comes back" {
+    let b = bench()
+    b.screen.free = false
+    b.news("waiting", "a", "One", 5)
+    let view = b.view()
+    assert view.alert is .None && view.held_back
+    b.screen.free = true
+    assert b.says() != ""
+    // Two seconds are too short to read it.
+    b.screen.free = false
+    assert says(b.after(2_000)) == ""
+    b.screen.free = true
+    assert says(b.after(30_000)) != ""
+    // Five are not.
+    b.screen.free = false
+    assert says(b.after(5_000)) == ""
+    b.screen.free = true
+    let read = b.after(30_000)
+    assert read.alert is .None && !read.held_back && read.waiting.len() == 1
+}
+
+test "what gathers is one alert" {
+    let b = bench()
+    b.screen.free = false
+    b.news("finished", "a", "Export", 5)
+    b.news("failed", "b", "Tests", 6)
+    b.news("waiting", "c", "Website", 7)
+    b.screen.free = true
+    let view = b.view()
+    assert view.alert is .Some(alert) && alert.title == "1 thread waits for you, 1 has failed, 1 has finished" && alert.line == "Website, Tests, Export" && alert.step is .Show && alert.can_wait
+    let other = bench()
+    let _ = other.hears("{\"event\":\"summary\",\"items\":[${item("a", "finished", "New", 9)},${item("b", "finished", "Old", 5)}],\"more\":3}").restart
+    let summary = other.view()
+    assert summary.alert is .Some(told) && told.title == "2 threads have finished, 3 more" && told.step == Step.Open { id: "a" } && !told.can_wait
+    assert says(other.after(5_000)) == ""
+}
+
+test "a count from outside that is too large does no harm" {
+    let b = bench()
+    b.screen.free = false
+    for _ in 0..2 { let _ = b.hears("{\"event\":\"summary\",\"items\":[${item("a", "finished", "New", 9)}],\"more\":${std.u64.MAX}}").restart }
+    b.screen.free = true
+    assert b.says() == "2 threads have finished, ${std.u64.MAX} more"
+}
+
+test "the switches decide what is shown, and the menu keeps what waits" {
+    let b = bench()
+    b.choice.waiting = false
+    b.choice.finished = false
+    b.news("waiting", "a", "One", 5)
+    b.news("finished", "b", "Two", 6)
+    assert b.says() == "" && b.menu() == "One"
+    b.news("failed", "c", "Three", 7)
+    assert b.says() == "Three has failed"
+    // What was not told then is old news once a switch is on again.
+    b.now += MINUTE
+    b.choice = onset.core.settings.HelperSettings {}
+    assert b.says() == ""
+}
+
+test "an open menu shows it already" {
+    let b = bench()
+    b.screen.menu_open = true
+    b.news("waiting", "a", "One", 5)
+    assert b.says() == ""
+    b.screen.menu_open = false
+    let view = b.view()
+    assert view.alert is .None && !view.held_back
+}
+
+test "news that never found a moment is dropped" {
+    let b = bench()
+    b.screen.free = false
+    b.news("finished", "a", "One", 5)
+    b.news("waiting", "b", "Two", 5)
+    assert says(b.after(STALE_MS)) == ""
+    b.screen.free = true
+    assert b.says() == "Two waits for you"
+}
+
+test "a new question is told, and the same one is not" {
+    let b = bench()
+    b.news("waiting", "a", "One", 5)
+    assert b.says() != ""
+    let _ = b.after(12_000).held_back
+    b.news("waiting", "a", "One", 5)
+    assert b.says() == ""
+    b.news("waiting", "a", "One", 6)
+    assert b.says() != "" && b.menu() == "One"
+}
+
+test "after a restart the helper has to name what still waits" {
+    let b = bench()
+    b.news("waiting", "a", "One", 5)
+    b.news("waiting", "b", "Two", 6)
+    assert b.says() != "" && says(b.after(12_000)) == ""
+    b.desk.ended()
+    // While nobody can say otherwise, both still wait.
+    assert b.after(10 * MINUTE).waiting.len() == 2 && said(b.desk.started()) == "{\"do\":\"state\"}\n"
+    let _ = b.hears("{\"event\":\"connected\",\"server\":\"$MINI\",\"name\":\"Mini\"}").restart
+    b.news("waiting", "a", "One", 5)
+    assert b.says() == ""
+    let _ = b.after(CONFIRM_MS).held_back
+    assert b.menu() == "One"
+}
+
+test "frames may come in pieces, and nonsense does no harm" {
+    let b = bench()
+    let bytes = framed("{\"event\":\"from the future\",\"x\":1}")
+    bytes.push_bytes(framed("{\"event\":\"waiting\",\"item\":3}"))
+    bytes.push_bytes(framed("{\"event\":\"waiting\",\"item\":${item("a", "waiting", "One", 5)}}"))
+    for i in 0..bytes.len() { assert b.desk.receive(bytes[i..i + 1], b.now) == Orders {} }
+    assert b.menu() == "One" && b.desk.receive([255, 255, 255, 255, 255], b.now).restart
+}
+
+test "signing in opens the page and keeps the machine" {
+    let desk = Desk.new([], [])
+    assert !desk.is_needed() && said(desk.connect(" $MINI/mcp ")) == "{\"do\":\"connect\",\"server\":\"$MINI/mcp\"}\n" && desk.is_needed()
+    let page = "$MINI/oauth/mcp/authorize?x=1"
+    assert desk.receive(framed("{\"event\":\"sign_in\",\"server\":\"$MINI\",\"url\":\"$page\"}"), 1).open == .Some(page)
+    let connected = framed("{\"event\":\"connected\",\"server\":\"$MINI\",\"name\":\"Mini\"}")
+    assert desk.receive(connected, 2).save is .Some(known) && known.len() == 1 && known[0].server == MINI && known[0].name == "Mini"
+    let view = desk.view(onset.core.settings.HelperSettings {}, SCREEN, 3)
+    assert view.attempt == .Some(Attempt.Done { name: "Mini" }) && view.servers[0].standing is .Connected
+    // Every start says so again. The settings have it already.
+    assert desk.receive(connected, 4) == Orders {}
+}
+
+test "only a web page is opened for a sign-in" {
+    for url in ["https://mini.example.ts.net/authorize", "http://127.0.0.1:3773/authorize", "http://localhost/authorize"] { assert is_web_page(url) }
+    for url in ["http://localhost.example.com/authorize", "http://mini.example.ts.net/authorize", "file:///etc/hosts", "https:///authorize", "https://mini.example.ts.net/a b"] { assert !is_web_page(url) }
+}
+
+test "a refused or stopped sign-in leaves nothing" {
+    let desk = Desk.new([], [])
+    let choice = onset.core.settings.HelperSettings {}
+    let _ = desk.connect("nonsense").len()
+    let _ = desk.receive(framed("{\"event\":\"refused\",\"server\":\"nonsense\",\"why\":\"bad_address\"}"), 1).restart
+    assert desk.view(choice, SCREEN, 1).attempt == .Some(Attempt.Refused(.BadAddress)) && !desk.is_needed() && desk.stop_connecting().is_empty()
+    let _ = desk.connect(MINI).len()
+    // It runs until it has done that.
+    assert said(desk.stop_connecting()) == "{\"do\":\"disconnect\",\"server\":\"$MINI\"}\n" && desk.is_needed()
+    let _ = desk.receive(framed("{\"event\":\"disconnected\",\"server\":\"$MINI\",\"revoked\":false}"), 2).restart
+    assert !desk.is_needed() && !desk.view(choice, SCREEN, 3).not_revoked
+}
+
+test "stopping a new sign-in keeps a machine that was connected" {
+    let b = bench()
+    let _ = b.desk.connect(MINI).len()
+    assert b.desk.stop_connecting().is_empty() && b.view().servers.len() == 1
+}
+
+test "disconnecting forgets at once and outlives a crash" {
+    let b = bench()
+    b.news("waiting", "a", "One", 5)
+    assert b.says() != ""
+    let left = "{\"do\":\"disconnect\",\"server\":\"$MINI\"}\n"
+    assert said(b.desk.disconnect(MINI)) == left
+    let view = b.view()
+    assert view.servers.is_empty() && view.waiting.is_empty() && view.alert is .None
+    b.desk.ended()
+    assert b.desk.is_needed() && said(b.desk.started()) == "{\"do\":\"state\"}\n$left"
+    assert b.hears("{\"event\":\"state\",\"servers\":[{\"server\":\"$MINI\",\"name\":\"Mini\",\"state\":\"connecting\"}],\"waiting\":[]}").save is .None
+    let _ = b.hears("{\"event\":\"disconnected\",\"server\":\"$MINI\",\"revoked\":false}").restart
+    assert b.view().not_revoked && !b.desk.is_needed()
+}
+
+test "a machine says how it stands" {
+    let b = bench()
+    let steps: Vec<(str, Standing)> = [("unreachable", .Unreachable), ("too_old", .TooOld), ("sign_in_needed", .SignInNeeded)]
+    for (event, standing) in steps {
+        let _ = b.hears("{\"event\":\"$event\",\"server\":\"$MINI\"}").restart
+        assert b.view().servers[0].standing == standing
+    }
+    assert b.hears("{\"event\":\"refused\",\"server\":\"\",\"why\":\"keychain\"}").restart && b.view().servers[0].standing is .Locked
+    let none = "{\"event\":\"state\",\"servers\":[],\"waiting\":[]}"
+    let _ = b.hears(none).restart
+    assert b.view().servers[0].standing is .Locked
+    // Without a sign-in in the Keychain, a machine from the settings needs a new one.
+    let other = bench()
+    let _ = other.hears(none).restart
+    assert other.view().servers[0].standing is .SignInNeeded
+}
+
+priv fn opens(link: str) -> str {
+    let given = Item { id: "a", server: MINI, state: .Waiting, place: "", title: "One", line: "", time: 5, link: .Some(link.clone()) }
+    if thread_link(given) is .Some(found) { found.app.clone() } else { "" }
+}
+
+test "only the two kinds of links open" {
+    assert opens("https://app.t3.codes/threads/env/mcp%3A7b") == "t3code://threads/env/mcp%3A7b" && opens("$MINI/threads/env/7b") == "t3code://threads/env/7b"
+    for bad in ["https://app.t3.codes.example.com/threads/env/7b", "https://app.t3.codes/threads/env/7b?x=1", "https://app.t3.codes/threads/env/../x", "https://app.t3.codes/threads/env", "https://app.t3.codes/settings/env/7b", "file:///etc/hosts", ""] { assert opens(bad) == "" }
+}
+
+test "text from outside is one short line" {
+    assert tidy("  Mend\n\tthe   fence\r\n", 80) == "Mend the fence" && tidy("ab\u{202e}cd\u{200b}e\u{7}f", 80) == "abcde f"
+    assert tidy("one two three", 8) == "one two…" && tidy("👩🏽‍💻 日本", 80) == "👩🏽‍💻 日本"
+    let b = bench()
+    b.news("waiting", "a", "\u{200b}\\n", 5)
+    assert b.says() == "A thread waits for you"
+}
+
+test "a helper that keeps ending is started more and more seldom" {
+    let pauses: Vec<(u32, u64)> = [(0, 1_000), (1, 2_000), (2, 4_000), (8, 256_000), (9, 300_000), (40, 300_000)]
+    for (ends, pause) in pauses { assert restart_pause_ms(ends) == pause }
+}

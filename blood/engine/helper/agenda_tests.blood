@@ -1,0 +1,509 @@
+namespace onset.engine.helper.agenda
+
+/// A Tuesday.
+const TODAY: i64 = 20_445
+const CALL: str = "https://meet.google.com/abc-defg-hij"
+
+/// A desk with both switches on and somebody at a free screen.
+priv struct Bench {
+    desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], [])
+    choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { calendar: true, reminders: true }
+    screen: onset.engine.helper.Screen = onset.engine.helper.Screen { free: true }
+    zone: Zone = Zone { offsets: [Offset { since: 0, seconds: 3600 }] }
+    events: Vec<Event> = []
+    reminders: Vec<Reminder> = []
+    now: u64 = 0
+}
+
+/// `clock` as in "9:05".
+priv fn time(zone: Zone, day: i64, clock: str) -> u64 {
+    let hour: i64 = 0
+    let minute: i64 = 0
+    for c in clock.chars() {
+        if c == ':' {
+            hour = minute
+            minute = 0
+        } else {
+            minute = minute * 10 + (c - '0').to_i64()
+        }
+    }
+    zone.at(day, hour * 60 + minute)
+}
+
+priv fn at(clock: str) -> Bench {
+    let b = Bench {}
+    b.now = time(b.zone, TODAY, clock)
+    b
+}
+
+priv fn Bench.event(mut b: Bench, day: i64, clock: str, title: str) {
+    let start = time(b.zone, TODAY + day, clock)
+    b.events.push(Event { id: "e${b.events.len()}", title: title.clone(), start, end: start + HOUR })
+}
+
+/// An event with a place and a call.
+priv fn Bench.event_at(mut b: Bench, day: i64, clock: str, title: str, place: str, texts: Vec<str>) {
+    b.event(day, clock, title)
+    b.events[b.events.len() - 1].place = place.clone()
+    b.events[b.events.len() - 1].texts = texts.clone()
+}
+
+/// Without a time when `clock` is empty.
+priv fn Bench.reminder(mut b: Bench, day: i64, clock: str, title: str) {
+    let whole_day = clock.len() == 0
+    b.reminders.push(Reminder { id: "r${b.reminders.len()}", title: title.clone(), due: time(b.zone, TODAY + day, if whole_day { "0:00" } else { clock }), whole_day })
+}
+
+priv fn Bench.read(mut b: Bench) { b.desk.set_agenda(b.events, b.reminders, b.zone, b.now) }
+
+priv fn Bench.view(mut b: Bench) -> onset.engine.helper.View { b.desk.view(b.choice, b.screen, b.now) }
+
+/// The first line of the card, "" without one.
+priv fn Bench.says(mut b: Bench) -> str { if b.view().alert is .Some(alert) { onset.core.chars.trimmed("${alert.title} ${alert.what}") } else { "" } }
+
+/// All of the card but its mark: "title|what|line|button", then `later` when it can wait.
+priv fn Bench.card(mut b: Bench) -> str { if b.view().alert is .Some(alert) { "${alert.title}|${alert.what}|${alert.line}|${alert.button}${if alert.can_wait { "|later" } else { "" }}" } else { "" } }
+
+priv fn Bench.says_at(mut b: Bench, day: i64, clock: str) -> str {
+    b.now = time(b.zone, TODAY + day, clock)
+    b.says()
+}
+
+priv fn Bench.says_after(mut b: Bench, ms: u64) -> str {
+    b.now += ms
+    b.says()
+}
+
+/// Runs as the shell does, from one `wake_at` to the next, and writes down every new card.
+priv fn Bench.runs_until(mut b: Bench, day: i64, clock: str) -> str {
+    let end = time(b.zone, TODAY + day, clock)
+    let said: Vec<str> = []
+    for _ in 0..10_000 {
+        let view = b.view()
+        if view.read_again { b.read() }
+        if view.alert is .Some(alert) {
+            let (_, minute) = b.zone.local(b.now)
+            let line = onset.core.chars.trimmed("${onset.core.copy.clock_time(minute.to_u32(), false)} ${alert.title} ${alert.what}")
+            if !said.contains(line) { said.push(line) }
+        }
+        if view.wake_at is .Some(next) && next <= end && next > b.now { b.now = next } else { break }
+    }
+    b.now = end
+    onset.engine.helper.names(said)
+}
+
+test "an event is told ten minutes before and offers its call" {
+    let b = at("9:00")
+    b.event_at(0, "10:00", "Design review", "", ["Join: $CALL"])
+    b.event(0, "11:00", "Lunch with Kim")
+    b.read()
+    let view = b.view()
+    assert view.alert is .None && !view.held_back && view.wake_at == .Some(time(b.zone, TODAY, "9:50"))
+    b.now = time(b.zone, TODAY, "9:50")
+    assert b.card() == "Design review|in 10 minutes||Join|later"
+    assert b.view().alert is .Some(alert) && alert.can_stop && alert.step is .Join { id } && b.desk.agenda_link(id, true) == .Some(Link.Call { web: CALL })
+    assert b.says_after(onset.core.tokens.duration_ms.HELPER_WAITING) == ""
+    assert b.says_at(0, "10:50") != "" && b.view().alert is .Some(other) && other.button == "Open" && other.step is .Event { .. }
+    b.desk.opened()
+    assert b.says() == ""
+}
+
+test "a place and the way there need more time" {
+    let b = at("8:00")
+    b.event_at(0, "10:00", "Dentist", "Main Street 5", [])
+    b.event_at(0, "12:00", "Lunch", "Harbour", [])
+    b.events[1].travel_ms = 45 * MINUTE
+    b.event_at(0, "14:00", "Sync", "Room 4", [CALL])
+    b.event_at(0, "15:00", "Call", "Microsoft Teams Meeting", [])
+    b.read()
+    assert b.runs_until(0, "16:00") == "9:30 Dentist in 30 minutes, 11:05 Lunch in 55 minutes, 13:50 Sync in 10 minutes, 14:50 Call in 10 minutes"
+}
+
+test "Later brings an event back before it starts" {
+    let b = at("9:30")
+    b.event_at(0, "10:00", "Dentist", "Main Street 5", [])
+    b.read()
+    assert b.says() == "Dentist in 30 minutes"
+    b.desk.later(b.now)
+    assert b.says() == "" && b.says_at(0, "9:50") == "Dentist in 10 minutes"
+    b.desk.later(b.now)
+    b.now = time(b.zone, TODAY, "9:58")
+    assert b.card() == "Dentist|in 2 minutes|Main Street 5|Open"
+    // Without Later it does not come back.
+    b.desk.opened()
+    assert b.runs_until(0, "12:00") == ""
+}
+
+test "some events never interrupt" {
+    let b = at("8:00")
+    for title in ["Declined", "A holiday", "Planning", "planning"] { b.event(0, "10:00", title) }
+    b.events[0].skipped = true
+    b.events[1].all_day = true
+    // Declined where it came from, and copied into another calendar.
+    b.events[3].skipped = true
+    b.read()
+    assert b.view().coming.is_empty() && b.runs_until(0, "18:00") == ""
+}
+
+test "the same event in two calendars counts once" {
+    let b = at("9:50")
+    b.event(0, "10:00", "Planning")
+    b.event_at(0, "10:00", " Planning ", "", [CALL])
+    b.read()
+    assert b.view().coming.len() == 1 && b.card() == "Planning|in 10 minutes||Join|later"
+    b.desk.opened()
+    assert b.says() == ""
+    // One of the two calendars is gone.
+    b.events = [b.events[1].clone()]
+    b.read()
+    assert b.says() == ""
+}
+
+test "what is past after sleep is not told" {
+    let b = at("8:00")
+    b.event(0, "9:00", "Standup")
+    b.event(0, "13:00", "Review")
+    b.reminder(0, "9:30", "Call the bank")
+    b.read()
+    b.screen = onset.engine.helper.Screen { away: true }
+    assert b.runs_until(0, "12:57") == ""
+    b.screen = onset.engine.helper.Screen { free: true }
+    assert b.says() == "Review in 3 minutes"
+    // The menu still has the reminder, because it is not done.
+    assert onset.engine.helper.names([row.title.clone() for row in b.view().coming]) == "Call the bank, Review"
+}
+
+test "an event that just started is still told" {
+    for (clock, want) in [("10:03", "Standup started 3 minutes ago"), ("10:05", "")] {
+        let b = at(clock)
+        b.event(0, "10:00", "Standup")
+        b.read()
+        assert b.says() == want
+    }
+}
+
+test "a moved event is told again, and a deleted one leaves" {
+    let b = at("9:50")
+    b.event(0, "10:00", "Review")
+    b.read()
+    assert b.says() != ""
+    // Another name is no news.
+    b.events[0].title = "Design review"
+    b.desk.opened()
+    b.read()
+    assert b.says() == ""
+    b.events[0].start += HOUR
+    b.events[0].end += HOUR
+    b.read()
+    assert b.says_at(0, "10:50") == "Design review in 10 minutes"
+    b.events = []
+    b.read()
+    assert b.says() == ""
+}
+
+test "every occurrence of an event is told" {
+    let b = at("8:00")
+    b.event(0, "14:00", "Standup")
+    b.event(1, "14:00", "Standup")
+    b.events[1].id = b.events[0].id.clone()
+    b.read()
+    assert b.runs_until(1, "0:00") == "13:50 Standup in 10 minutes"
+    b.read()
+    assert b.runs_until(1, "16:00") == "13:50 Standup in 10 minutes"
+    // Each row of the menu opens its own day.
+    b.now = time(b.zone, TODAY, "9:00")
+    b.read()
+    let rows = b.view().coming
+    for day in 0..2 { assert b.desk.agenda_link(rows[day].id, false) == .Some(Link.Event { id: "e0", start: time(b.zone, TODAY + day.to_i64(), "14:00") }) }
+}
+
+test "a reminder comes at its time with Done and Later" {
+    let b = at("13:00")
+    b.reminder(0, "14:00", "Call the bank")
+    b.read()
+    assert b.says() == "" && b.says_at(0, "14:00") != "" && b.card() == "Call the bank|at 14:00||Done|later"
+    b.desk.later(b.now)
+    assert b.says_after(14 * MINUTE) == "" && b.says_after(MINUTE) != ""
+    b.desk.reminder_done("r0")
+    let view = b.view()
+    assert view.alert is .None && view.coming.is_empty()
+}
+
+test "a reminder that a call held back is told after it" {
+    let b = at("14:00")
+    b.reminder(0, "14:00", "Call the bank")
+    b.read()
+    b.screen.free = false
+    let view = b.view()
+    assert view.alert is .None && view.held_back
+    b.screen.free = true
+    assert b.says_at(0, "15:30") == "Call the bank at 14:00"
+}
+
+test "three at once are one card, and two come after each other" {
+    let b = at("9:00")
+    for title in ["One", "Two"] { b.reminder(0, "9:00", title) }
+    b.read()
+    assert b.runs_until(0, "9:05") == "9:00 One at 9:00, 9:00 Two at 9:00"
+    let c = at("9:00")
+    for title in ["One", "Two", "Three"] { c.reminder(0, "9:00", title) }
+    c.read()
+    assert c.card() == "3 reminders for now||One, Two, Three|Show|later"
+    c.desk.later(c.now)
+    assert c.says() == "" && c.says_after(15 * MINUTE) != ""
+}
+
+test "what is due today comes once in the morning when somebody is there" {
+    let b = at("4:00")
+    b.reminder(0, "", "Pay rent")
+    b.reminder(0, "", "Water the plants")
+    b.reminder(-1, "", "Yesterday")
+    b.screen.idle_ms = AWAY
+    b.read()
+    b.now = time(b.zone, TODAY, "7:00")
+    let view = b.view()
+    assert view.alert is .None && view.wants_somebody && !view.held_back
+    b.screen.idle_ms = 0
+    assert b.says_at(0, "8:12") != "" && b.card() == "2 reminders for today||Pay rent, Water the plants|Show|later"
+    b.now += MINUTE
+    assert b.runs_until(0, "23:00") == ""
+    // In the afternoon it is no longer the morning.
+    for (clock, want) in [("8:00", "Pay rent|today||Done|later"), ("13:00", "")] {
+        let c = at(clock)
+        c.reminder(0, "", "Pay rent")
+        c.read()
+        assert c.card() == want
+    }
+}
+
+test "an early start is told the evening before" {
+    for (clock, title, told) in [
+        ("7:10", "Exam", "22:10 Exam at 7:10 tomorrow"), ("5:00", "Exam", "21:00 Exam at 5:00 tomorrow"), ("9:50", "Exam", "23:00 Exam at 9:50 tomorrow"), ("10:00", "Exam", ""), ("2:30", "Exam", ""),
+        ("7:10", "Flight to Lisbon", "21:00 Flight to Lisbon at 7:10 tomorrow"), ("14:10", "Flight to Lisbon", "21:00 Flight to Lisbon at 14:10 tomorrow"),
+    ] {
+        let b = at("18:00")
+        b.event(1, clock, title)
+        b.read()
+        assert b.runs_until(1, "0:00") == told
+    }
+    let b = at("22:30")
+    b.event(1, "7:10", "Flight to Lisbon")
+    b.read()
+    assert b.card() == "Flight to Lisbon|at 7:10 tomorrow|Maybe head to bed.|Open|later"
+    b.desk.later(b.now)
+    // After midnight it is the same night, and tomorrow has become today.
+    b.now = time(b.zone, TODAY + 1, "0:30")
+    b.read()
+    assert b.says() == "Flight to Lisbon at 7:10"
+}
+
+test "the evening waits for somebody and ends with the night" {
+    let b = at("21:30")
+    b.event(1, "6:00", "Exam")
+    b.screen.idle_ms = AWAY
+    b.read()
+    let view = b.view()
+    assert view.alert is .None && view.wants_somebody
+    b.screen.idle_ms = 0
+    b.now = time(b.zone, TODAY + 1, "3:00")
+    b.read()
+    assert b.says() == ""
+}
+
+test "a usual morning is no early start" {
+    let b = at("20:00")
+    b.event(0, "9:00", "Standup")
+    b.event(1, "9:00", "Standup")
+    b.read()
+    assert b.runs_until(1, "0:00") == ""
+}
+
+test "a flight is told hours before" {
+    let b = at("8:00")
+    b.event_at(0, "14:10", "Flight to Lisbon", "Terminal 1", [])
+    b.read()
+    assert b.says() == "" && b.says_at(0, "10:10") != "" && b.card() == "Flight to Lisbon|at 14:10, in 4 hours|Maybe take a break before you go.|Open|later"
+    b.desk.opened()
+    assert b.runs_until(0, "18:00") == ""
+    // With little time left there is nothing to rest for, and Later would be too late.
+    let c = at("12:40")
+    c.event_at(0, "14:10", "Flight to Lisbon", "Terminal 1", [])
+    c.read()
+    assert c.card() == "Flight to Lisbon|at 14:10, in 1 hour 30 minutes|Terminal 1|Open"
+}
+
+test "there are five nudges a day at most" {
+    let b = at("6:00")
+    for hour in 10..20 { b.event(0, "$hour:00", "Flight to Paris $hour") }
+    b.reminder(0, "20:00", "Call home")
+    b.read()
+    let said = b.runs_until(0, "21:00")
+    assert std.text.split(said, "Flight to").len() == 6 && said.ends_with("20:00 Call home at 20:00")
+}
+
+test "a kind can be turned off on its card and on again" {
+    let b = at("9:50")
+    b.event(0, "10:00", "Review")
+    b.read()
+    assert b.says() != "" && b.desk.stop_kind(b.now) == .Some("helper.events")
+    b.choice.events = false
+    assert b.view().alert is .Some(alert) && alert.mark is .Off && alert.step is .Undo && alert.button == "Undo" && !alert.can_stop && alert.line.contains("Before an event starts")
+    assert b.desk.undo_stop() == .Some("helper.events") && b.desk.undo_stop() is .None && b.says() == ""
+    // Every kind has a switch of its own.
+    let kinds: Vec<Kind> = [.Event, .Due, .Flight, .Evening, .Today]
+    for kind in kinds { assert onset.core.settings_schema.setting_descriptor(kind.setting()) is .Some(_) && kind.is_wanted(b.choice) == !(kind is .Event) }
+}
+
+test "the cards of threads and of the agenda take turns" {
+    let b = at("9:49")
+    b.event(0, "10:00", "Review")
+    b.read()
+    assert b.says() == ""
+    let json = "{\"event\":\"waiting\",\"item\":{\"id\":\"a\",\"server\":\"https://mini.example.ts.net\",\"state\":\"waiting\",\"place\":\"\",\"title\":\"Website\",\"line\":\"Keep it?\",\"time\":5,\"link\":null}}"
+    let bytes: Vec<u8> = []
+    bytes.push_u32_le(json.len().to_u32())
+    bytes.push_bytes(json)
+    assert !b.desk.receive(bytes, b.now).restart && b.says() == "Website waits for you"
+    // Under the pointer the thread stays, and the event waits for its turn.
+    b.desk.pointed(true, b.now)
+    assert b.says_at(0, "9:50") == "Website waits for you"
+    b.desk.pointed(false, b.now)
+    assert b.says_after(onset.engine.helper.READ_MS) == "Review in 10 minutes"
+    // Later is for the card on the screen, and not for the thread.
+    b.desk.later(b.now)
+    assert b.says() == "" && b.view().waiting.len() == 1
+}
+
+test "a dictation puts an unread card off" {
+    let b = at("9:50")
+    b.event(0, "10:00", "Review")
+    b.read()
+    assert b.says() != ""
+    b.screen.free = false
+    assert b.says_after(1_000) == ""
+    b.screen.free = true
+    assert b.says_after(30_000) == "Review in 10 minutes"
+    // It was read by now.
+    b.screen.free = false
+    assert b.says_after(onset.engine.helper.READ_MS) == ""
+    b.screen.free = true
+    assert b.says() == ""
+}
+
+test "a card stays until somebody is there" {
+    let b = at("9:50")
+    b.event(0, "10:00", "Review")
+    b.screen.idle_ms = AWAY
+    b.read()
+    assert b.says() != "" && b.says_at(0, "9:55") == "Review in 5 minutes" && b.view().wants_somebody
+    b.screen.idle_ms = 0
+    assert b.says() != "" && b.says_after(onset.core.tokens.duration_ms.HELPER_WAITING - 1) != "" && b.says_after(1) == ""
+}
+
+test "a new start does not tell it again" {
+    let b = at("8:00")
+    b.reminder(0, "", "Pay rent")
+    b.reminder(0, "8:01", "Call the bank")
+    b.read()
+    let told = b.view().told ?? []
+    assert told.len() == 1 && b.view().told is .None
+    b.desk = onset.engine.helper.Desk.new([], told)
+    b.read()
+    assert b.says() == "" && b.says_at(0, "8:01") != ""
+    b.desk.later(b.now)
+    b.desk = onset.engine.helper.Desk.new([], b.view().told ?? [])
+    b.read()
+    assert b.says() == "" && b.says_after(15 * MINUTE) != ""
+}
+
+priv fn Bench.rows(mut b: Bench) -> str { onset.engine.helper.names(["${row.title} ${row.when}${if row.joins { " joins" } else { "" }}" for row in b.view().coming]) }
+
+test "the menu lists three things of today and tomorrow" {
+    let b = at("9:52")
+    b.event(-1, "10:00", "Over")
+    b.event_at(0, "10:00", "Review", "", [CALL])
+    b.reminder(0, "", "Pay rent")
+    b.event(1, "7:10", "Flight to Lisbon")
+    b.read()
+    let all = "Review 10:00 joins, Pay rent Today, Flight to Lisbon Tomorrow 7:10"
+    assert b.rows() == all
+    b.event(1, "15:00", "Fourth")
+    b.read()
+    assert b.rows() == all
+    b.choice.calendar = false
+    assert b.rows() == "Pay rent Today"
+    // A click on the row of a call that is near joins it, and else opens the event.
+    b.choice.calendar = true
+    let id = b.view().coming[0].id.clone()
+    assert b.desk.agenda_link(id, true) is .Some(.Call { .. }) && b.desk.agenda_link(id, false) is .Some(.Event { .. })
+    b.desk.clear_agenda()
+    assert b.view().coming.is_empty() && b.view().wake_at is .None
+}
+
+test "an open menu follows what starts" {
+    let b = at("9:00")
+    b.event(0, "10:00", "Review")
+    b.screen.menu_open = true
+    b.read()
+    assert b.runs_until(0, "10:05") == "" && b.view().coming.is_empty()
+}
+
+test "a change of the clock moves nothing" {
+    // Berlin in 2026: summer time began on March 29 at 1:00 UTC and ended on October 25 at 1:00 UTC.
+    let changes: Vec<(i64, u64, i32, i32)> = [(20_541, 1_774_746_000_000, 3600, 7200), (20_751, 1_792_890_000_000, 7200, 3600)]
+    for (day, change, before, after) in changes {
+        let zone = Zone { offsets: [Offset { since: 0, seconds: before }, Offset { since: change, seconds: after }], twelve_hours: true }
+        assert zone.day(change) == day
+        let minutes: Vec<i64> = [0, 60, 180, 430, 1439]
+        for minute in minutes { for on in [day - 1, day, day + 1] { assert zone.local(zone.at(on, minute)) == (on, minute) } }
+        // The hour that is left out ends up beside it.
+        let (on, minute) = zone.local(zone.at(day, 150))
+        assert on == day && minute >= 90 && minute <= 210
+        let b = Bench { zone: zone.clone(), now: zone.at(day - 1, 20 * 60) }
+        b.event(day - TODAY, "8:00", "Exam")
+        b.read()
+        assert b.runs_until(day - TODAY, "9:00") == "23:00 Exam at 8:00 AM tomorrow, 7:50 Exam in 10 minutes"
+    }
+}
+
+test "another time zone moves what is told" {
+    let b = at("18:00")
+    b.event(1, "7:10", "Exam")
+    b.read()
+    assert b.says() == ""
+    // Six hours to the west it is the middle of the night, but not a start in the morning.
+    b.zone.offsets = [Offset { since: 0, seconds: 3600 - 6 * 3600 }]
+    b.read()
+    assert b.rows() == "Exam Tomorrow 1:10" && b.runs_until(1, "0:30") == ""
+}
+
+test "the items are read again every day, also on a computer that thinks it is 1970" {
+    let b = at("23:00")
+    b.read()
+    let midnight = time(b.zone, TODAY + 1, "0:00")
+    let view = b.view()
+    assert !view.read_again && view.wake_at == .Some(midnight)
+    b.now = midnight
+    assert b.view().read_again
+    b.read()
+    assert !b.view().read_again && span(b.zone, b.now) == (midnight - DAY, midnight + 2 * DAY)
+    b.now = 0
+    b.read()
+    assert b.says() == "" && span(b.zone, 0) == (0, 2 * DAY - HOUR)
+}
+
+test "only a title written like a flight is one" {
+    for title in ["Flight to Lisbon", "flight to Porto (TP 1234)", "Flight from Lisbon to Porto", "Flight TP1234", "Flight: LH 400", "✈️ LIS → JFK", "TP1234 LIS-JFK", "BA 117 LHR to JFK"] { assert onset.engine.helper.agenda.flight.is_flight(title) }
+    for title in ["", "Flight", "Flight club", "Flight simulator", "Flight to-do list", "Flight to be booked", "Book the flight to Lisbon", "Mom’s flight to Boston", "✈️ Pack the bags", "Room B2 12", "Review of PR 1234", "CEO to CFO handover"] { assert !onset.engine.helper.agenda.flight.is_flight(title) }
+}
+
+priv fn call_in(text: str) -> str { onset.engine.helper.agenda.meeting.meeting_link([text.clone()]) ?? "" }
+
+test "only links of known services are joined" {
+    for link in [CALL, "https://us02web.zoom.us/j/123456789?pwd=abc", "https://zoom.us/my/kim", "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%7d", "https://teams.live.com/meet/9312345", "https://acme.webex.com/meet/kim", "https://facetime.apple.com/join#v=1&p=abc", "https://whereby.com/kim", "https://meet.jit.si/Room"] {
+        assert call_in("Notes.\nJoin here: $link.") == link && call_in("<a href=\"$link\">Join</a>") == link
+    }
+    assert call_in("https://zoom.us/j/1?a=1&amp;b=2") == "https://zoom.us/j/1?a=1&b=2"
+    for bad in ["", "http://zoom.us/j/123", "https://zoom.us/", "https://support.zoom.us/hc/en-us", "https://us02web.zoom.us/u/kdial", "https://zoom.us.example.com/j/123", "https://evilzoom.us/j/123", "https://zoom.us@example.com/j/123", "https://zoom.us:8443/j/123", "https://example.com/?next=https://example.org/j/1", "https://teams.microsoft.com/meetingOptions/?x=1", "https://meet.google.com/"] { assert call_in(bad) == "" }
+    assert onset.engine.helper.agenda.meeting.meeting_link(["https://example.com/agenda", "see https://zoom.us/j/5"]) == .Some("https://zoom.us/j/5")
+}

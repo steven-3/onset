@@ -1,0 +1,281 @@
+namespace onset.engine.history_store
+
+priv fn everything() -> onset.core.settings.HistoryPolicy { onset.core.settings.HistoryPolicy { enabled: true, max_entries: .None, retention_days: .None } }
+
+priv fn under_cap(most: u32) -> onset.core.settings.HistoryPolicy { onset.core.settings.HistoryPolicy { enabled: true, max_entries: .Some(most), retention_days: .None } }
+
+priv fn entry(id: str, created_at: u64, words: str) -> onset.core.history.HistoryEntry {
+    onset.core.history.HistoryEntry {
+        id: onset.core.ids.HistoryId { text: id.clone() }
+        created_at
+        raw_text: words.clone()
+        final_text: words.clone()
+        mode: onset.core.ids.ModeId.clean()
+        model: onset.core.ids.ModelId { text: "m-1" }
+        app: .Some(onset.core.history.AppContext { bundle_id: .Some("com.example.Editor"), app_name: "CodeEditor", window_title: .Some("README.md"), is_secure_field: false })
+        audio_ms: 1_200
+        timings: onset.core.history.Timings {}
+    }
+}
+
+priv fn id(text: str) -> onset.core.ids.HistoryId { onset.core.ids.HistoryId { text: text.clone() } }
+
+priv fn ids(entries: Vec<onset.core.history.HistoryEntry>) -> str { joined([one.id.text.clone() for one in entries], " ") }
+
+priv fn joined(all: Vec<str>, between: str) -> str {
+    let text = ""
+    for one in all {
+        if text.len() > 0 { text.push(between) }
+        text.push(one)
+    }
+    text
+}
+
+priv fn found(s: Store, words: str, policy: onset.core.settings.HistoryPolicy, before: Option<str>) -> str needs { System } fails { onset.core.error.InflectError } {
+    let last: Option<onset.core.ids.HistoryId> = if before is .Some(text) { .Some(id(text)) } else { .None }
+    ids(s.query(Query { search: .Some(words.clone()), before: last }, policy)?)
+}
+
+priv fn page(s: Store, limit: u32, offset: u32) -> str needs { System } fails { onset.core.error.InflectError } { ids(s.query(Query { limit: .Some(limit), offset: .Some(offset) }, everything())?) }
+
+/// How many files of `folder` hold `words`.
+priv fn holding(folder: str, words: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let count: u64 = 0
+    for one in std.sys.Fs.list(folder)? { if std.text.from_utf8_lossy(std.sys.Fs.read("$folder/${one.name}")?).contains(words) { count += 1 } }
+    count
+}
+
+test "the newest come first, and words, mode and pages narrow them down" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        let now = now_ms()
+        assert s.append(entry("h1", now - 10 * MS_PER_DAY, "old note about cloud"), everything())?
+        assert s.append(onset.core.history.HistoryEntry { mode: onset.core.ids.ModeId.raw(), ..entry("h2", now - 2 * MS_PER_DAY, "ship the release") }, everything())?
+        assert s.append(entry("h3", now - 1_000, "open NoteSector dashboard"), everything())?
+        let lines = std.text.lines(std.sys.Fs.read_text(s.path)?)
+        assert lines.len() == 4 && "${lines[0]}\n" == HEADER && lines[1].starts_with("{\"id\":\"h1\"") && lines[1].contains("\"status\":\"delivered\"")
+        assert ids(s.list(everything())?) == "h3 h2 h1"
+        assert found(s, "notesector", everything(), .None)? == "h3" && found(s, "CLOUD", everything(), .None)? == "h1"
+        assert found(s, "codeeditor", everything(), .None)? == "h3 h2 h1" && found(s, "nowhere", everything(), .None)? == ""
+        assert ids(s.query(Query { mode: .Some(onset.core.ids.ModeId.raw()) }, everything())?) == "h2"
+        assert page(s, 1, 1)? == "h2" && page(s, 2, 0)? == "h3 h2" && page(s, 5, 2)? == "h1" && page(s, 0, 0)? == "" && page(s, 5, 3)? == ""
+    }
+}
+
+test "history that is off keeps what it has, and a policy takes what it hides off the disk" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        let now = now_ms()
+        assert !s.append(entry("h0", now, "ignored"), onset.core.settings.HistoryPolicy { enabled: false, ..everything() })?
+        assert !std.sys.Fs.exists(s.path)?
+        for (name, age, words) in [("h1", 10 * MS_PER_DAY, "old note"), ("h2", 2 * MS_PER_DAY, "ship it"), ("h3", 1_000, "open it"), ("h5", 0, "latest")] { assert s.append(entry(name, now - age, words), everything())? }
+        let strict = onset.core.settings.HistoryPolicy { enabled: true, max_entries: .Some(2), retention_days: .Some(5) }
+        assert ids(s.list(strict)?) == "h5 h3" && ids(s.list(everything())?) == "h5 h3 h2 h1"
+        assert s.apply_policy(strict, now)? == Purged { removed: 2, oldest_kept: .Some(now - 1_000) }
+        assert ids(s.list(everything())?) == "h5 h3" && holding(folder.path(), "old note")? == 0 && holding(folder.path(), "ship it")? == 0
+        assert s.get(id("h3"), everything())? is .Some(one) && one.final_text == "open it"
+        assert s.get(id("h1"), everything())? is .None
+        assert s.delete(id("h3"))? && !s.delete(id("missing"))? && ids(s.list(everything())?) == "h5"
+        s.clear()?
+        assert s.list(everything())?.is_empty() && s.append(entry("h6", now, "again"), everything())? && ids(s.list(everything())?) == "h6"
+    }
+}
+
+test "lines it cannot read are skipped, and their words go at the next tidy" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        std.sys.Fs.write_atomic(s.path, "$HEADER${r#"{"id":"hx","created_at":1000,"raw_text":"hi","final_text":"Hi.","mode":"clean","model":"m1","app":null,"audio_ms":500,"timings":{"stt_ms":12,"unknown_timing":99},"unknown_entry_field":"ignore-me"}"#}\n{broken\n")?
+        let read = s.list(everything())?
+        assert ids(read) == "hx" && read[0].status is .Delivered
+        assert s.apply_policy(everything(), now_ms())?.removed == 1 && holding(folder.path(), "broken")? == 0 && ids(s.list(everything())?) == "hx"
+    }
+}
+
+test "a bad byte in the words does not take the rest of them away" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        assert s.append(entry("a", 1, "damaged words"), everything())?
+        let bytes = std.sys.Fs.read(s.path)?
+        bytes[(try std.text.from_utf8_lossy(bytes).find("damaged")).ok() ?? 0] = 255
+        std.sys.Fs.write_atomic(s.path, bytes)?
+        assert s.list(everything())?.is_empty() && s.apply_policy(everything(), 2)?.removed == 0 && holding(folder.path(), "amaged words")? == 1
+    }
+}
+
+/// An older build's `history.json`, the newest first and without `status`.
+priv fn legacy(entries: Vec<onset.core.history.HistoryEntry>) -> str {
+    let all: Vec<str> = []
+    for i in 0..entries.len() { all.push(std.json.encode(entries[entries.len() - 1 - i]).replace(",\"status\":\"delivered\"", "")) }
+    "{\"schema_version\":1,\"entries\":[${joined(all, ",")}]}"
+}
+
+test "history saved by older builds moves to the new file without loss" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let old = "${folder.path()}/history.json"
+        let s = Store { path: "${folder.path()}/history.jsonl", legacy_path: .Some(old.clone()) }
+        std.sys.Fs.write_atomic(old, legacy([entry("old-$i", 1_000 + i, "Words $i.") for i in 0..300]))?
+        let read = s.list(everything())?
+        assert read.len() == 300 && read[0].id.text == "old-299" && read[299].id.text == "old-0" && read[150].final_text == "Words 149." && read.all({ one => one.status is .Delivered })
+        assert !std.sys.Fs.exists(old)?
+    }
+}
+
+test "a move cut short before the old file went finishes without doubling an entry" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let old = "${folder.path()}/history.json"
+        let s = Store { path: "${folder.path()}/history.jsonl", legacy_path: .Some(old.clone()) }
+        let text = legacy([entry("old-1", 1, "first old words"), entry("old-2", 2, "secret old words")])
+        std.sys.Fs.write_atomic(old, text)?
+        assert s.list(everything())?.len() == 2
+        std.sys.Fs.write_atomic(old, text)?
+        assert ids(s.list(everything())?) == "old-2 old-1" && s.delete(id("old-2"))? && ids(s.list(everything())?) == "old-1"
+        assert holding(folder.path(), "secret old words")? == 0 && !std.sys.Fs.exists(old)?
+    }
+}
+
+test "deleting a dictation takes its words out of the file" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        for (name, words) in [("a", "first words"), ("b", "private words"), ("c", "last words")] { assert s.append(entry(name, 5, words), everything())? }
+        assert s.delete(id("b"))? && holding(folder.path(), "private")? == 0 && ids(s.list(everything())?) == "c a"
+        assert s.append(entry("d", 5, "more words"), everything())? && ids(s.list(everything())?) == "d c a"
+        // Two dictations of old builds could have one id. A delete takes one of them.
+        for words in ["first", "second"] { assert s.append(entry("hist-1-1", 6, words), everything())? }
+        assert s.delete(id("hist-1-1"))? && s.list(everything())?.len() == 4 && s.delete(id("hist-1-1"))? && s.list(everything())?.len() == 3
+    }
+}
+
+test "a crash while saving loses at most the entry being written" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        for name in ["a", "b"] { assert s.append(entry(name, 5, name), everything())? }
+        std.sys.Fs.write_atomic(s.path, "${std.sys.Fs.read_text(s.path)?}${r#"{"id":"c","created_at":17,"raw_text":"half said"#}")?
+        assert ids(s.list(everything())?) == "b a" && s.append(entry("d", 5, "four"), everything())? && ids(s.list(everything())?) == "d b a"
+        assert s.apply_policy(everything(), 5)?.removed == 1 && holding(folder.path(), "half said")? == 0 && ids(s.list(everything())?) == "d b a"
+    }
+}
+
+test "a cap takes what it pushed out off the disk, and the file does not keep growing" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        for i in 0..300 {
+            assert s.append(entry("e$i", 5, "words number ${1_000 + i}."), under_cap(40))?
+            let _ = s.apply_policy(under_cap(40), 5)?
+            assert s.list(under_cap(40))?.len() == std.num.min(i + 1, 40)
+            if i >= 40 { assert holding(folder.path(), "words number ${960 + i}.")? == 0 }
+        }
+        assert std.sys.Fs.stat(s.path)?.len < 160 * 1024
+    }
+}
+
+test "clear leaves no words in any file a crash left behind" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let old = "${folder.path()}/history.json"
+        let s = Store { path: "${folder.path()}/history.jsonl", legacy_path: .Some(old.clone()) }
+        assert s.append(entry("a", 5, "kept words"), everything())?
+        for name in [".history.jsonl.tmp.4242.0", ".history.json.tmp.4242.1", "history.json"] { std.sys.Fs.write_atomic("${folder.path()}/$name", "kept words in it")? }
+        s.clear()?
+        assert s.list(everything())?.is_empty() && holding(folder.path(), "kept words")? == 0
+    }
+}
+
+test "an old file that cannot be read is set aside, and saving goes on" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let old = "${folder.path()}/history.json"
+        let s = Store { path: "${folder.path()}/history.jsonl", legacy_path: .Some(old.clone()) }
+        std.sys.Fs.write_atomic(old, "{ \"entries\": [ { \"id\": \"half written words")?
+        assert s.append(entry("new", 5, "new words"), everything())? && ids(s.list(everything())?) == "new" && !std.sys.Fs.exists(old)?
+        assert holding(folder.path(), "half written words")? == 1
+        s.clear()?
+        assert holding(folder.path(), "half written words")? == 0
+    }
+}
+
+test "a file others could read becomes private, and a save that fails is told and the next one works" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        assert s.append(entry("a", 5, "a"), everything())? && std.sys.Fs.stat(s.path)?.mode % 512 == 384
+        onset.os.rights.set(s.path, 420)?
+        assert s.append(entry("b", 5, "b"), everything())? && std.sys.Fs.stat(s.path)?.mode % 512 == 384
+        onset.os.rights.set(s.path, 256)?
+        assert (try s.append(entry("c", 5, "c"), everything())) is .Err(.Io(_))
+        onset.os.rights.set(s.path, 384)?
+        assert s.append(entry("d", 5, "d"), everything())? && ids(s.list(everything())?) == "d b a"
+    }
+}
+
+/// Every entry that matches, read four at a time.
+priv fn in_pages(s: Store, words: Option<str>) -> str needs { System } fails { onset.core.error.InflectError } {
+    let seen: Vec<str> = []
+    let before: Option<onset.core.ids.HistoryId> = .None
+    loop {
+        let read = s.query(Query { search: words.clone(), limit: .Some(4), before: before.clone() }, everything())?
+        if read.is_empty() { return joined(seen, " ") }
+        for one in read { seen.push(one.id.text.clone()) }
+        before = .Some(read[read.len() - 1].id.clone())
+    }
+}
+
+test "pages read with a cursor hold every entry once, in order" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        for i in 0..25 { assert s.append(entry("e$i", 5 + i, if i % 3 == 0 { "about the budget" } else { "about lunch" }), everything())? }
+        assert in_pages(s, .None)? == joined(["e${24 - i}" for i in 0..25], " ")
+        assert in_pages(s, .Some("budget"))? == joined(["e${24 - i}" for i in 0..25 if i % 3 == 0], " ")
+        // A cursor whose entry is gone finds nothing older. The app then reads from the start.
+        assert s.delete(id("e10"))? && s.query(Query { before: .Some(id("e10")) }, everything())?.is_empty()
+    }
+}
+
+test "a search finds words whatever characters they hold, and counts hidden entries under a cap" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/history.jsonl" }
+        for (name, words) in [("q", "she said \"ship it\" twice"), ("b", "save to C:\\notes\\today"), ("n", "first line\nsecond line"), ("e", "ÉTÉ À PARIS"), ("k", "a 5 \u{212a} rise"), ("s", "ΟΔΟΣ"), ("p", "plain words")] {
+            assert s.append(entry(name, 5, words), everything())?
+        }
+        // A line of a newer build: it has an id and a time, but this build cannot read it whole.
+        std.sys.Fs.write_atomic(s.path, "${std.sys.Fs.read_text(s.path)?}${r#"{"id":"future","created_at":2000,"raw_text":"plain words","status":{"Archived":1}}"#}\n")?
+        for (words, want) in [("\"ship it\"", "q"), ("c:\\notes", "b"), ("line\nsecond", "n"), ("été à", "e"), ("5 k", "k"), ("οδος", "s"), ("PLAIN", "p")] { assert found(s, words, everything(), .None)? == want }
+        // The cursor is found even though it does not match the search.
+        assert found(s, "line", everything(), .Some("e"))? == "n"
+        // The unreadable line and the six newest entries fill a cap of seven, so "q" is hidden.
+        assert found(s, "ship", under_cap(7), .None)? == "" && found(s, "save", under_cap(7), .None)? == "b"
+    }
+}
+
+test "reading a history that is not there creates nothing" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/data/history.jsonl", legacy_path: .Some("${folder.path()}/data/history.json") }
+        assert s.list(everything())?.is_empty() && !s.delete(id("a"))? && s.apply_policy(everything(), 5)? == Purged {} && std.sys.Fs.list(folder.path())?.is_empty()
+    }
+}

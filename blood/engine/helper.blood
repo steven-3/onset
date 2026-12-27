@@ -1,0 +1,838 @@
+/// What the app does with the news of `onset-helper` (docs/HELPER.md): reads its frames, keeps what
+/// waits, and decides what is shown, when, joined with what, and for how long. No clock, process or
+/// screen: whoever asks gives the time in milliseconds since 1970 and says whether the screen is free.
+///
+/// `agenda` adds what is coming up in the calendar and the reminders. There is one card at a time for
+/// all.
+namespace onset.engine.helper
+
+/// Later brings an alert back after this long, if the thread still waits.
+pub const LATER_MS: u64 = 15 * 60 * 1000
+/// An alert that something else took the place of counts as read after this long.
+pub const READ_MS: u64 = onset.core.tokens.duration_ms.NOTICE
+/// News that found no free moment for this long is dropped. What waits stays in the menu.
+const STALE_MS: u64 = 60 * 60 * 1000
+/// How long a helper that started again has to name what still waits, once it is connected.
+const CONFIRM_MS: u64 = 60 * 1000
+const LONGEST_FRAME: u64 = 1024 * 1024
+const TITLE_CHARS: u64 = 80
+const NAME_CHARS: u64 = 40
+const LINE_CHARS: u64 = 200
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum News { Waiting, Finished, Failed }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Standing {
+    Connecting
+    SigningIn
+    Connected
+    SignInNeeded
+    Unreachable
+    TooOld
+    /// The Keychain does not give the sign-in, such as while it is locked. The helper never says so.
+    Locked
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Refusal {
+    BadAddress
+    NotFound
+    Denied
+    TimedOut
+    NoToken
+    TooManyServers
+    Keychain
+    BadCommand
+}
+
+/// One thread. Every text in it came from outside: it is shown as it is and never acted on.
+@derive(std.Json, Eq)
+pub struct Item {
+    pub id: str
+    pub server: str
+    pub state: News
+    pub place: str
+    pub title: str
+    pub line: str
+    pub time: u64
+    pub link: Option<str>
+}
+
+/// Where a thread opens.
+@derive(std.Json, Eq)
+pub struct Link {
+    /// In the T3 Code app on this computer.
+    pub app: str
+    pub web: str
+}
+
+@derive(std.Json, Eq)
+pub struct ServerView { pub server: str, pub name: str, pub standing: Standing }
+
+/// The sign-in under way, or how the last one ended.
+@derive(std.Json, Eq)
+pub enum Attempt {
+    Asking
+    InBrowser
+    Refused(Refusal)
+    Done { name: str }
+}
+
+/// What a card or a row of the menu is about, for its symbol.
+@derive(std.Json, Copy, Eq)
+pub enum Mark {
+    Waiting
+    Finished
+    Failed
+    Event
+    Flight
+    Evening
+    Reminder
+    /// The user turned a kind off.
+    Off
+}
+
+/// What the main button of a card does.
+@derive(std.Json, Eq)
+pub enum Step {
+    /// Opens this thread.
+    Open { id: str }
+    /// Opens the menu, which lists everything.
+    Show
+    /// Joins the call of this event.
+    Join { id: str }
+    /// Opens this event in the calendar.
+    Event { id: str }
+    /// Marks this reminder as done.
+    Done { id: str }
+    /// Turns the kind on again that was just turned off.
+    Undo
+}
+
+/// How the screen is, as the shell sees it.
+@derive(std.Json, Copy, Eq)
+pub struct Screen {
+    /// No dictation, none of its messages, and nothing that an alert would disturb.
+    pub free: bool = false
+    /// Locked, asleep or with another user.
+    pub away: bool = false
+    pub menu_open: bool = false
+    /// Since somebody last touched the computer.
+    pub idle_ms: u64 = 0
+}
+
+pub fn Screen.shows(s: Screen) -> bool { s.free && !s.menu_open }
+
+/// What stands on the screen now.
+@derive(std.Json, Eq)
+pub struct Alert {
+    /// Of the most urgent of what it tells.
+    pub mark: Mark
+    /// Cut short where the line is full, so that `what` stays whole after it.
+    pub title: str
+    pub what: str
+    /// The question, or the names of several threads. May be empty.
+    pub line: str
+    /// The word on its main button.
+    pub button: str
+    pub step: Step
+    /// It offers Later.
+    pub can_wait: bool
+    /// It is of a kind that the user can turn off here.
+    pub can_stop: bool
+}
+
+@derive(std.Json, Eq)
+pub struct View {
+    pub servers: Vec<ServerView>
+    pub attempt: Option<Attempt>
+    /// The machine disconnected last could not be asked to end the sign-in.
+    pub not_revoked: bool
+    /// The newest first.
+    pub waiting: Vec<Item>
+    /// The next things of today and tomorrow.
+    pub coming: Vec<onset.engine.helper.agenda.Item>
+    pub alert: Option<Alert>
+    /// Something would be shown if the screen were free.
+    pub held_back: bool
+    /// When to ask again although nothing happened.
+    pub wake_at: Option<u64>
+    /// Ask again when somebody touches the computer.
+    pub wants_somebody: bool
+    /// Another day began: read the calendar and the reminders again.
+    pub read_again: bool
+    /// Keep this in the settings.
+    pub told: Option<Vec<onset.core.settings.HelperTold>>
+}
+
+/// What a frame asks of the app.
+@derive(std.Json, Eq)
+pub struct Orders {
+    /// A page for the browser.
+    pub open: Option<str> = .None
+    /// The connected machines changed: keep these in the settings.
+    pub save: Option<Vec<onset.core.settings.HelperServer>> = .None
+    /// The helper is of no more use. Start it again after a pause.
+    pub restart: bool = false
+}
+
+// What the helper is told and what it says. A frame has its length in front, as four bytes.
+
+@derive(std.Json)
+priv struct Command {
+    @std.Json(rename: "do")
+    what: str
+    server: str
+}
+
+@derive(std.Json)
+priv struct Plain {
+    @std.Json(rename: "do")
+    what: str
+}
+
+@derive(std.Json)
+priv struct Kind { event: str }
+
+/// A machine as the helper names it.
+@derive(std.Json)
+priv struct Machine { server: str, name: str, state: Standing }
+
+@derive(std.Json)
+priv struct State { servers: Vec<Machine> }
+
+@derive(std.Json)
+priv struct SignIn { server: str, url: str }
+
+@derive(std.Json)
+priv struct Named { server: str, name: str }
+
+@derive(std.Json)
+priv struct OfServer { server: str }
+
+@derive(std.Json)
+priv struct Refused { server: str, why: str }
+
+@derive(std.Json)
+priv struct Disconnected { server: str, revoked: bool }
+
+@derive(std.Json)
+priv struct OfItem { item: Item }
+
+@derive(std.Json)
+priv struct Summary { items: Vec<Item>, more: u64 }
+
+@derive(std.Json)
+priv struct Answered { ids: Vec<str> }
+
+priv fn framed(text: str) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(4 + text.len())
+    bytes.push_u32_le(text.len().to_u32())
+    let own: [u8] = text
+    bytes.push_bytes(own)
+    bytes
+}
+
+priv fn command(what: str, server: str) -> Vec<u8> { framed(std.json.encode(Command { what: what.clone(), server: server.clone() })) }
+
+// What the desk knows.
+
+priv struct Waiting {
+    item: Item
+    /// When to tell it. None once it was told.
+    due: Option<u64>
+    /// The helper started again and has not named it since.
+    is_unsure: bool = false
+    /// Until when it may stay unsure.
+    confirm_by: Option<u64> = .None
+}
+
+priv struct Untold { item: Item, since: u64 }
+
+priv struct Shown {
+    items: Vec<Item>
+    /// Threads the helper left out of a summary.
+    more: u64
+    since: u64
+    until: u64
+}
+
+/// A machine the user disconnected, until the helper has done it.
+priv struct Leaving { server: str, was_signed_in: bool }
+
+priv struct Trying { server: str, state: Attempt }
+
+priv fn Trying.is_open(t: Trying) -> bool { t.state is .Asking | .InBrowser }
+
+pub struct Desk {
+    priv servers: Vec<ServerView> = []
+    priv attempt: Option<Trying> = .None
+    priv leaving: Vec<Leaving> = []
+    priv not_revoked: bool = false
+    priv waiting: Vec<Waiting> = []
+    priv news: Vec<Untold> = []
+    priv more: u64 = 0
+    priv shown: Option<Shown> = .None
+    priv is_pointed_at: bool = false
+    /// The start of a frame whose rest is still to come.
+    priv left: Vec<u8> = []
+    priv agenda: onset.engine.helper.agenda.Agenda = onset.engine.helper.agenda.Agenda.new([])
+}
+
+/// `servers` and `told` are those of the settings.
+pub fn Desk.new(servers: [onset.core.settings.HelperServer], told: [onset.core.settings.HelperTold]) -> Desk {
+    Desk { servers: [ServerView { server: known.server.clone(), name: tidy(known.name, NAME_CHARS), standing: .Connecting } for known in servers], agenda: onset.engine.helper.agenda.Agenda.new(told) }
+}
+
+/// Whether the helper has anything to do. Without that it does not run.
+pub fn Desk.is_needed(d: Desk) -> bool { d.servers.len() > 0 || d.leaving.len() > 0 || (d.attempt is .Some(trying) && trying.is_open()) }
+
+/// A helper was started. The bytes are for it.
+pub fn Desk.started(mut d: Desk) -> Vec<u8> {
+    d.left = []
+    let bytes = framed(std.json.encode(Plain { what: "state" }))
+    for left in d.leaving { bytes.push_bytes(command("disconnect", left.server)) }
+    bytes
+}
+
+/// The helper ended by itself. Whatever it still knew, a new one has to say again.
+pub fn Desk.ended(mut d: Desk) {
+    for there in mut d.waiting {
+        there.is_unsure = true
+        there.confirm_by = .None
+    }
+    for known in mut d.servers { if known.standing is .Connected { known.standing = .Connecting } }
+    if d.attempt is .Some(trying) && trying.is_open() { d.attempt = .Some(Trying { server: trying.server.clone(), state: .Refused(.NoToken) }) }
+}
+
+pub fn Desk.connect(mut d: Desk, address: str) -> Vec<u8> {
+    let server = onset.core.chars.trimmed(address)
+    let bytes = command("connect", server)
+    d.not_revoked = false
+    d.attempt = .Some(Trying { server, state: .Asking })
+    bytes
+}
+
+/// The user closed the sheet. A machine that was never connected is forgotten again, and then there are
+/// bytes for the helper.
+pub fn Desk.stop_connecting(mut d: Desk) -> Vec<u8> {
+    d.not_revoked = false
+    let .Some(trying) = d.attempt.take() else { return [] }
+    if trying.is_open() && d.find(trying.server) is .None { d.leave(trying.server, false) } else { [] }
+}
+
+/// Forgets the machine at once. The helper then takes the sign-in out of the Keychain and ends it at
+/// the server.
+pub fn Desk.disconnect(mut d: Desk, server: str) -> Vec<u8> {
+    d.not_revoked = false
+    let was_signed_in = true
+    if d.find(server) is .Some(at) {
+        was_signed_in = !(d.servers[at].standing is .SignInNeeded)
+        let _ = (try d.servers.remove(at)).is_ok()
+    }
+    d.waiting.retain { there => there.item.server != server }
+    d.news.retain { news => news.item.server != server }
+    d.take_from_shown({ item => item.server == server })
+    d.leave(server, was_signed_in)
+}
+
+priv fn Desk.leave(mut d: Desk, server: str, was_signed_in: bool) -> Vec<u8> {
+    d.leaving.push(Leaving { server: server.clone(), was_signed_in })
+    command("disconnect", server)
+}
+
+pub fn Desk.retry(_d: Desk) -> Vec<u8> { framed(std.json.encode(Plain { what: "retry" })) }
+
+/// Bytes from the helper, in whatever pieces they come.
+pub fn Desk.receive(mut d: Desk, bytes: [u8], now: u64) -> Orders {
+    d.left.push_bytes(bytes)
+    let orders = Orders {}
+    let before = d.known()
+    let from: u64 = 0
+    while d.left.len() - from >= 4 {
+        let length = std.bytes.load_u32_le(d.left, from).to_u64()
+        if length > LONGEST_FRAME {
+            from = d.left.len()
+            orders.restart = true
+            break
+        }
+        if d.left.len() - from < 4 + length { break }
+        let frame = d.left[from + 4..from + 4 + length].to_vec()
+        from += 4 + length
+        // A frame that nobody can read is of a newer helper, or of none.
+        let _ = (try d.take(frame, now, mut orders)).is_ok()
+    }
+    if from > 0 { d.left = d.left[from..].to_vec() }
+    let known = d.known()
+    if known != before { orders.save = .Some(known) }
+    orders
+}
+
+/// Reads all of a frame before anything changes.
+priv fn Desk.take(mut d: Desk, frame: [u8], now: u64, mut orders: Orders) fails { std.json.Bad } {
+    let kind: Kind = std.json.decode_bytes(frame)?
+    match kind.event {
+        "state" => {
+            let state: State = std.json.decode_bytes(frame)?
+            for there in state.servers { if there.state is .Locked { return } }
+            d.take_state(state.servers)
+        }
+        "sign_in" => {
+            let it: SignIn = std.json.decode_bytes(frame)?
+            if d.attempt is .Some(trying) && trying.state is .Asking && is_web_page(it.url) {
+                d.attempt = .Some(Trying { server: it.server.clone(), state: .InBrowser })
+                orders.open = .Some(it.url.clone())
+            }
+        }
+        "connected" => {
+            let it: Named = std.json.decode_bytes(frame)?
+            d.remember(it.server, it.name, .Connected)
+            for there in mut d.waiting { if there.is_unsure && there.item.server == it.server { there.confirm_by = .Some(now + CONFIRM_MS) } }
+            if d.is_trying(it.server) { d.attempt = .Some(Trying { server: it.server.clone(), state: .Done { name: tidy(it.name, NAME_CHARS) } }) }
+        }
+        "sign_in_needed" => {
+            let it: OfServer = std.json.decode_bytes(frame)?
+            d.stand(it.server, .SignInNeeded)
+        }
+        "unreachable" => {
+            let it: OfServer = std.json.decode_bytes(frame)?
+            d.stand(it.server, .Unreachable)
+        }
+        "too_old" => {
+            let it: OfServer = std.json.decode_bytes(frame)?
+            d.stand(it.server, .TooOld)
+            // Signed in, but without events `connected` never comes. Its row says why.
+            if d.is_trying(it.server) {
+                if d.find(it.server) is .None { d.remember(it.server, "", .TooOld) }
+                d.attempt = .None
+            }
+        }
+        "refused" => {
+            let it: Refused = std.json.decode_bytes(frame)?
+            d.take_refusal(it.server, refusal_of(it.why), mut orders)
+        }
+        "disconnected" => {
+            let it: Disconnected = std.json.decode_bytes(frame)?
+            for at in 0..d.leaving.len() {
+                if d.leaving[at].server == it.server {
+                    if d.leaving[at].was_signed_in && !it.revoked { d.not_revoked = true }
+                    let _ = (try d.leaving.remove(at)).is_ok()
+                    break
+                }
+            }
+        }
+        "waiting" | "finished" | "failed" => {
+            let it: OfItem = std.json.decode_bytes(frame)?
+            d.add(it.item, now)
+        }
+        "summary" => {
+            let it: Summary = std.json.decode_bytes(frame)?
+            // The newest comes first, and is told first.
+            for i in 0..it.items.len() { d.add(it.items[it.items.len() - 1 - i], now) }
+            d.more = d.more.saturating_add(it.more)
+        }
+        "no_longer_waiting" => {
+            let it: Answered = std.json.decode_bytes(frame)?
+            d.waiting.retain { there => !it.ids.contains(there.item.id) }
+            d.take_from_shown({ item => item.state is .Waiting && it.ids.contains(item.id) })
+        }
+        // Of a newer helper.
+        _ => ()
+    }
+}
+
+priv fn Desk.take_state(mut d: Desk, servers: Vec<Machine>) {
+    for known in mut d.servers {
+        // The settings name a machine whose sign-in is gone from the Keychain.
+        let standing: Standing = if known.standing is .Locked { .Locked } else { .SignInNeeded }
+        for there in servers {
+            if there.server == known.server {
+                standing = there.state
+                break
+            }
+        }
+        known.standing = standing
+    }
+    // Signed in, and the settings do not know: they were restored, or never saved.
+    for there in servers {
+        let is_leaving = d.leaving.any({ it => it.server == there.server })
+        if !(there.state is .SigningIn) && d.find(there.server) is .None && !is_leaving { d.remember(there.server, there.name, there.state) }
+    }
+}
+
+priv fn Desk.take_refusal(mut d: Desk, server: str, why: Refusal, mut orders: Orders) {
+    if server.len() == 0 && why is .Keychain {
+        for known in mut d.servers { known.standing = .Locked }
+        orders.restart = true
+    }
+    if d.attempt is .Some(trying) && (trying.state is .Asking || (trying.state is .InBrowser && trying.server == server)) { d.attempt = .Some(Trying { server: trying.server.clone(), state: .Refused(why) }) }
+}
+
+/// Any word a newer helper may say is a refusal too.
+priv fn refusal_of(word: str) -> Refusal {
+    match word {
+        "bad_address" => .BadAddress
+        "not_found" => .NotFound
+        "denied" => .Denied
+        "timed_out" => .TimedOut
+        "no_token" => .NoToken
+        "too_many_servers" => .TooManyServers
+        "keychain" => .Keychain
+        _ => .BadCommand
+    }
+}
+
+priv fn Desk.add(mut d: Desk, given: Item, now: u64) {
+    let title = tidy(given.title, TITLE_CHARS)
+    let item = Item { title: if title.len() == 0 { onset.core.copy.HELPER_UNTITLED } else { title }, place: tidy(given.place, NAME_CHARS), line: tidy(given.line, LINE_CHARS), ..given.clone() }
+    // The same question again keeps its turn.
+    let due: Option<u64> = .Some(now)
+    let is_same = false
+    for at in 0..d.waiting.len() {
+        let before = d.waiting[at]
+        if before.item.id == item.id {
+            if before.item.time == item.time && before.item.line == item.line {
+                is_same = true
+                due = before.due
+            }
+            let _ = (try d.waiting.remove(at)).is_ok()
+            break
+        }
+    }
+    if !(item.state is .Waiting) {
+        d.news.push(Untold { item, since: now })
+        return
+    }
+    // Another question in the thread. What the screen says about it is out of date.
+    if !is_same { d.take_from_shown({ shown => shown.id == item.id }) }
+    d.waiting.push(Waiting { item, due })
+}
+
+priv fn Desk.find(d: Desk, server: str) -> Option<u64> {
+    for at in 0..d.servers.len() { if d.servers[at].server == server { return .Some(at) } }
+    .None
+}
+
+priv fn Desk.is_trying(d: Desk, server: str) -> bool { d.attempt is .Some(trying) && trying.server == server }
+
+priv fn Desk.stand(mut d: Desk, server: str, standing: Standing) { if d.find(server) is .Some(at) { d.servers[at].standing = standing } }
+
+priv fn Desk.remember(mut d: Desk, server: str, name: str, standing: Standing) {
+    let line = tidy(name, NAME_CHARS)
+    let known = ServerView { server: server.clone(), name: if line.len() == 0 { host(server) } else { line }, standing }
+    if d.find(server) is .Some(at) { d.servers[at] = known } else { d.servers.push(known) }
+}
+
+/// The connected machines, for the settings.
+pub fn Desk.known(d: Desk) -> Vec<onset.core.settings.HelperServer> { [onset.core.settings.HelperServer { server: known.server.clone(), name: known.name.clone() } for known in d.servers] }
+
+priv fn Desk.take_from_shown(mut d: Desk, is_gone: Item -> bool) {
+    let .Some(shown) = d.shown.take() else { return }
+    shown.items.retain { item => !is_gone(item) }
+    if shown.items.len() == 0 { d.close() } else { d.shown = .Some(shown) }
+}
+
+priv fn Desk.close(mut d: Desk) {
+    d.shown = .None
+    d.is_pointed_at = false
+}
+
+/// What is on the screen from now on. An open menu shows what waits by itself.
+pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen: Screen, now: u64) -> View {
+    if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    d.waiting.retain { there => there.confirm_by is .None || now < (there.confirm_by ?? now) }
+    d.news.retain { news => now < news.since + STALE_MS && if news.item.state is .Failed { choice.failed } else { choice.finished } }
+    if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }
+    let is_free = screen.shows()
+    d.end_shown(is_free, screen.menu_open, now)
+    d.agenda.end_shown(screen, d.is_pointed_at, now)
+    // One card at a time: first what stands at a time, then the threads, then what can wait.
+    for turn in 0..3 {
+        if !is_free || d.shown is .Some(_) || d.agenda.is_shown() { break }
+        d.is_pointed_at = false
+        if turn == 1 { d.show_next(now) } else { d.agenda.show_next(screen, turn == 0, now) }
+    }
+    let wake_at = d.agenda.wake_at(screen, d.is_pointed_at, now)
+    let is_due = false
+    for there in d.waiting {
+        if there.due is .Some(due) { if due > now { wake_at = sooner(wake_at, due) } else { is_due = true } }
+        if there.confirm_by is .Some(by) { wake_at = sooner(wake_at, by) }
+    }
+    if !d.is_pointed_at && d.shown is .Some(shown) { wake_at = sooner(wake_at, shown.until) }
+    let (is_agenda_held_back, wants_somebody) = d.agenda.waits(screen, now)
+    let are_threads_held_back = d.shown is .None && (d.news.len() > 0 || is_due)
+    View {
+        servers: d.servers.clone()
+        attempt: if d.attempt is .Some(trying) { .Some(trying.state.clone()) } else { .None }
+        not_revoked: d.not_revoked
+        waiting: newest_first([there.item.clone() for there in d.waiting])
+        coming: d.agenda.coming(now)
+        alert: if d.shown is .Some(shown) { .Some(alert(shown)) } else { d.agenda.alert(now) }
+        held_back: !is_free && (are_threads_held_back || is_agenda_held_back)
+        wake_at
+        wants_somebody
+        read_again: d.agenda.is_stale(now)
+        told: d.agenda.take_unsaved()
+    }
+}
+
+priv fn sooner(a: Option<u64>, b: u64) -> Option<u64> { .Some(std.num.min(a ?? b, b)) }
+
+priv fn newest_first(items: Vec<Item>) -> Vec<Item> {
+    let sorted = items.clone()
+    sorted.sort_by { a, b => b.time.cmp(a.time) }
+    sorted
+}
+
+priv fn Desk.end_shown(mut d: Desk, is_free: bool, is_menu_open: bool, now: u64) {
+    let .Some(shown) = d.shown.take() else { return }
+    if is_free {
+        if d.is_pointed_at || now < shown.until { d.shown = .Some(shown) } else { d.close() }
+        return
+    }
+    d.close()
+    if is_menu_open || now >= shown.since + READ_MS { return }
+    d.more = d.more.saturating_add(shown.more)
+    let back: Vec<Untold> = []
+    for item in shown.items {
+        if !(item.state is .Waiting) {
+            back.push(Untold { item: item.clone(), since: now })
+        } else {
+            d.tell_at(item.id, now)
+        }
+    }
+    for news in d.news { back.push(Untold { item: news.item.clone(), since: news.since }) }
+    d.news = back
+}
+
+/// Tells a thread that still waits at `time`.
+priv fn Desk.tell_at(mut d: Desk, id: str, time: u64) {
+    for there in mut d.waiting {
+        if there.item.id == id {
+            there.due = .Some(time)
+            return
+        }
+    }
+}
+
+/// Everything there is to tell goes into one alert, the newest first.
+priv fn Desk.show_next(mut d: Desk, now: u64) {
+    let items = [news.item.clone() for news in d.news]
+    d.news = []
+    let has_waiting = items.any({ item => item.state is .Waiting })
+    for there in mut d.waiting {
+        if there.due is .Some(due) && due <= now {
+            there.due = .None
+            items.push(there.item.clone())
+            has_waiting = true
+        }
+    }
+    let more = d.more
+    d.more = 0
+    if items.len() == 0 { return }
+    let time = if has_waiting { onset.core.tokens.duration_ms.HELPER_WAITING } else { onset.core.tokens.duration_ms.HELPER_NEWS }
+    d.is_pointed_at = false
+    d.shown = .Some(Shown { items: newest_first(items), more, since: now, until: now + time })
+}
+
+/// The pointer came onto the alert or left it. It stays while the pointer does.
+pub fn Desk.pointed(mut d: Desk, over: bool, now: u64) {
+    d.is_pointed_at = over && (d.shown is .Some(_) || d.agenda.is_shown())
+    if over { return }
+    if d.shown.take() is .Some(shown) {
+        shown.until = std.num.max(shown.until, now + READ_MS)
+        d.shown = .Some(shown)
+    }
+    d.agenda.stay(now)
+}
+
+/// The user chose Later: what still waits then comes back.
+pub fn Desk.later(mut d: Desk, now: u64) {
+    if d.shown.take() is .Some(shown) { for item in shown.items { d.tell_at(item.id, now + LATER_MS) } }
+    d.agenda.later(now)
+    d.close()
+}
+
+/// The user went where the alert leads. Only an answer takes a thread out of the menu.
+pub fn Desk.opened(mut d: Desk) {
+    d.close()
+    d.agenda.close()
+}
+
+/// What the calendar and the reminders hold in `agenda.span`. Give it again when they change.
+pub fn Desk.set_agenda(mut d: Desk, events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64) { d.agenda.set(events, reminders, zone, now) }
+
+/// Both are turned off, or may not be read any more.
+pub fn Desk.clear_agenda(mut d: Desk) { d.agenda.clear() }
+
+/// The user wants no more cards of this kind. Its setting is to be turned off.
+pub fn Desk.stop_kind(mut d: Desk, now: u64) -> Option<str> {
+    d.is_pointed_at = false
+    d.agenda.stop(now)
+}
+
+/// The setting that `stop_kind` named is to be turned on again.
+pub fn Desk.undo_stop(mut d: Desk) -> Option<str> {
+    d.is_pointed_at = false
+    d.agenda.undo()
+}
+
+/// The shell marks this reminder as done.
+pub fn Desk.reminder_done(mut d: Desk, id: str) {
+    d.is_pointed_at = false
+    d.agenda.done(id)
+}
+
+/// Where something in the agenda opens. `joins`: its call, when it has one.
+pub fn Desk.agenda_link(d: Desk, id: str, joins: bool) -> Option<onset.engine.helper.agenda.Link> { d.agenda.link(id, joins) }
+
+/// Where the thread opens, if its link is one of the two that may be followed.
+pub fn Desk.link(d: Desk, id: str) -> Option<Link> {
+    for there in d.waiting { if there.item.id == id { return thread_link(there.item) } }
+    if d.shown is .Some(shown) { for item in shown.items { if item.id == id { return thread_link(item) } } }
+    .None
+}
+
+/// How a machine stands and what to do about it. `address` stands beside the good news.
+pub fn standing_line(standing: Standing, address: str) -> str {
+    match standing {
+        .Connecting => onset.core.copy.HELPER_CONNECTING
+        .SigningIn => onset.core.copy.HELPER_IN_BROWSER
+        .Connected => "${onset.core.copy.SERVICE_CONNECTED} · ${host(address)}"
+        .SignInNeeded => onset.core.copy.HELPER_SIGN_IN_NEEDED
+        .Unreachable => onset.core.copy.HELPER_UNREACHABLE
+        .TooOld => onset.core.copy.HELPER_TOO_OLD
+        .Locked => onset.core.copy.HELPER_LOCKED
+    }
+}
+
+pub fn refusal_line(why: Refusal) -> str {
+    match why {
+        .BadAddress => onset.core.copy.HELPER_BAD_ADDRESS
+        .NotFound => onset.core.copy.HELPER_NOT_FOUND
+        .Denied => onset.core.copy.HELPER_DENIED
+        .TimedOut => onset.core.copy.HELPER_TIMED_OUT
+        .NoToken => onset.core.copy.HELPER_NO_TOKEN
+        .TooManyServers => onset.core.copy.HELPER_TOO_MANY
+        .Keychain => onset.core.copy.HELPER_KEYCHAIN
+        .BadCommand => onset.core.copy.HELPER_BAD_COMMAND
+    }
+}
+
+/// The pause before a helper that ended is started again, after so many ends in a row.
+pub fn restart_pause_ms(ends: u32) -> u64 { std.num.min(1000u64 << std.num.min(ends.to_u64(), 9), 5 * 60 * 1000) }
+
+priv fn alert(shown: Shown) -> Alert {
+    let waiting: u64 = 0
+    let failed: u64 = 0
+    for item in shown.items {
+        match item.state {
+            .Waiting => waiting += 1
+            .Failed => failed += 1
+            .Finished => ()
+        }
+    }
+    let first = shown.items[0]
+    let mark: Mark = if waiting > 0 { .Waiting } else if failed > 0 { .Failed } else { .Finished }
+    if shown.items.len() == 1 && shown.more == 0 {
+        let what = match first.state {
+            .Waiting => onset.core.copy.HELPER_WAITS
+            .Finished => onset.core.copy.HELPER_FINISHED
+            .Failed => onset.core.copy.HELPER_FAILED
+        }
+        return Alert { mark, title: first.title.clone(), what, line: if waiting > 0 { first.line.clone() } else { "" }, button: onset.core.copy.HELPER_OPEN, step: .Open { id: first.id.clone() }, can_wait: waiting > 0, can_stop: false }
+    }
+    Alert {
+        mark
+        title: onset.core.copy.helper_count(waiting, shown.items.len() - waiting - failed, failed, shown.more)
+        what: ""
+        line: names([item.title.clone() for item in shown.items])
+        button: if waiting == 0 { onset.core.copy.HELPER_OPEN } else { onset.core.copy.HELPER_SHOW }
+        step: if waiting == 0 { .Open { id: first.id.clone() } } else { .Show }
+        can_wait: waiting > 0
+        can_stop: false
+    }
+}
+
+pub fn names(titles: Vec<str>) -> str {
+    let out = ""
+    for i in 0..titles.len() {
+        if i > 0 { out.push(", ") }
+        out.push(titles[i])
+    }
+    out
+}
+
+/// Text from outside on one line of at most `most` characters, without what hides or turns around what
+/// is shown. The helper does this too, but nothing here depends on that.
+pub fn tidy(text: str, most: u64) -> str {
+    let out = ""
+    let has_space = false
+    let count: u64 = 0
+    // Where it ends if it turns out to be too long, with room for the sign that says so.
+    let cut: u64 = 0
+    for c in text.chars() {
+        if std.text.is_whitespace(c) || onset.core.chars.is_control(c) {
+            has_space = true
+        } else if !is_hidden(c) {
+            let needed: u64 = if has_space && count > 0 { 2 } else { 1 }
+            if count + needed > most { return "${out[..cut]}…" }
+            if needed == 2 { out.push(" ") }
+            out.push_char(c)
+            has_space = false
+            count += needed
+            if count < most { cut = out.len() }
+        }
+    }
+    out
+}
+
+/// Without width, or a switch of the writing direction. The joiners inside emoji and some scripts stay.
+priv fn is_hidden(c: std.text.Char) -> bool {
+    c == 0xad || c == 0x61c || c == 0x200b || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e) ||
+        (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || (c >= 0xfff0 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe0fff)
+}
+
+/// `mini.example.ts.net` of `https://mini.example.ts.net`.
+priv fn host(server: str) -> str { if (try std.text.split_once(server, "://")) is .Ok(pair) { pair.after.clone() } else { server.clone() } }
+
+/// A page of a sign-in: over https, or on this computer.
+priv fn is_web_page(url: str) -> bool {
+    for c in url.chars() { if onset.core.chars.is_control(c) || std.text.is_whitespace(c) { return false } }
+    if url.starts_with("https://") { return page_host(url["https://".len()..]).len() > 0 }
+    if !url.starts_with("http://") { return false }
+    let name = page_host(url["http://".len()..])
+    name == "localhost" || name == "127.0.0.1"
+}
+
+/// The host at the start of `rest`, without a port.
+priv fn page_host(rest: str) -> str {
+    let bytes: [u8] = rest
+    let end: u64 = 0
+    while end < bytes.len() && bytes[end] != '/' && bytes[end] != '?' && bytes[end] != '#' && bytes[end] != ':' { end += 1 }
+    rest[..end].clone()
+}
+
+const HOSTED_APP: str = "https://app.t3.codes"
+const THREADS: str = "/threads/"
+
+/// `<server or T3 Code's web app>/threads/<machine>/<thread>`, and the same thread in the app.
+priv fn thread_link(item: Item) -> Option<Link> {
+    let .Some(web) = item.link else { return .None }
+    let start = if web.starts_with(HOSTED_APP) { HOSTED_APP.len() } else if web.starts_with(item.server) { item.server.len() } else { return .None }
+    let path = web[start..].clone()
+    if !path.starts_with(THREADS) { return .None }
+    let .Ok(pair) = try std.text.split_once(path[THREADS.len()..], "/") else { return .None }
+    if !is_plain(pair.before) || !is_plain(pair.after) { return .None }
+    .Some(Link { app: "t3code://threads/${pair.before}/${pair.after}", web: web.clone() })
+}
+
+priv fn is_plain(part: str) -> bool {
+    let bytes: [u8] = part
+    for b in bytes { if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' || b == '%') { return false } }
+    bytes.len() > 0 && bytes[0] != '.'
+}

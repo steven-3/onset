@@ -1,0 +1,333 @@
+/// What Onset did, one line each, in `inflect.log`. It never holds words of the user, titles or keys.
+namespace onset.engine.log
+
+pub const MAX_BYTES: u64 = 1_048_576
+/// How many lines may wait for the disk.
+pub const CAPACITY: u64 = 256
+pub const SHUTDOWN_NS: u64 = 250_000_000
+
+@derive(Copy, Eq)
+pub enum LogMode {
+    Disabled
+    File
+}
+
+pub fn LogMode.process(m: LogMode) -> onset.core.diagnostics.DiagnosticsProcess { if m is .File { .App } else { .Cli } }
+
+@derive(std.Json, Copy, Eq)
+pub enum HotkeyAction { Down, Up, DoubleTap, Cancel, PasteLast }
+
+pub fn HotkeyAction.event_name(a: HotkeyAction) -> str {
+    match a {
+        .Down | .DoubleTap => "hotkey.press"
+        .Up => "hotkey.release"
+        .Cancel => "hotkey.cancel"
+        .PasteLast => "hotkey.paste_last"
+    }
+}
+
+pub fn HotkeyAction.as_str(a: HotkeyAction) -> str {
+    match a {
+        .Down => "down"
+        .Up => "up"
+        .DoubleTap => "double_tap"
+        .Cancel => "cancel"
+        .PasteLast => "paste_last"
+    }
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum ModelKind { Speech, Llm }
+
+pub fn ModelKind.as_str(k: ModelKind) -> str { if k is .Speech { "speech" } else { "llm" } }
+
+/// One step of the app's updater, as named in the log.
+@derive(std.Json, Copy, Eq)
+pub enum UpdateStep {
+    Waiting
+    Checking
+    UpToDate
+    CheckFailed
+    NewerFormat
+    Downloading
+    DownloadFailed
+    Ready
+    Installing
+    Refused
+    InstallFailed
+    Installed
+    Done
+}
+
+pub fn UpdateStep.as_str(s: UpdateStep) -> str {
+    match s {
+        .Waiting => "waiting"
+        .Checking => "checking"
+        .UpToDate => "up_to_date"
+        .CheckFailed => "check_failed"
+        .NewerFormat => "newer_format"
+        .Downloading => "downloading"
+        .DownloadFailed => "download_failed"
+        .Ready => "ready"
+        .Installing => "installing"
+        .Refused => "refused"
+        .InstallFailed => "install_failed"
+        .Installed => "installed"
+        .Done => "done"
+    }
+}
+
+/// What happened. A `str` in it that is not explained is one of a few words of ours.
+@derive(std.Json, Eq)
+pub enum Event {
+    Readiness { trigger: str, readiness: onset.core.diagnostics.ReadinessSnapshot }
+    HotkeyTapCreated { tap_kind: onset.core.diagnostics.HotkeyTapKind, binding: str }
+    HotkeyTapFailed { reason: onset.core.failure.FailureReason }
+    HotkeyTapStopped
+    HotkeyFirstEvent {
+        tap_kind: onset.core.diagnostics.HotkeyTapKind
+        timestamp_unit: onset.core.diagnostics.HotkeyTimestampUnit
+    }
+    HotkeyReenabled { count: u64 }
+    HotkeyAction { action: HotkeyAction }
+    HotkeyArmTransition { state: onset.core.diagnostics.HotkeyArmState, reason: Option<onset.core.failure.FailureReason> }
+    Update { step: UpdateStep, version: Option<str>, reason: Option<onset.core.failure.FailureReason> }
+    DictationStarted { session: u64, trigger: onset.core.session.RecordingTrigger }
+    DictationFirstAudio { session: u64, key_down_to_first_sample_ms: Option<u32> }
+    DictationReleased { session: u64 }
+    DictationTranscribed { session: u64, audio_ms: u32, stt_ms: u32, char_count: u32 }
+    DictationPolished { session: u64, polish_ms: u32, char_count: u32 }
+    /// The style an app rule chose, or the selected mode. Names the app by its bundle id only.
+    DictationStyle {
+        session: u64
+        style: Option<onset.core.style.Style>
+        rule: Option<str>
+        mode: str
+        bundle_id: Option<str>
+    }
+    /// Why the words of a dictation count as meant for a password field, or that they no longer do.
+    /// `moment` is the look that found it.
+    DictationSecretField { session: u64, moment: str, field: Option<onset.core.secret_field.SecretField> }
+    /// What made a dictation: the version, the microphone, the speech model and the language.
+    DictationMade { session: u64, model: str, made: onset.core.history.Made }
+    /// A rewrite by a language model was not used and the rules' text went out instead.
+    RewriteFellBack { session: u64, mode: str, reason: str }
+    DictationDelivered {
+        session: u64
+        audio_ms: u32
+        stt_ms: Option<u32>
+        polish_ms: Option<u32>
+        deliver_ms: u32
+        release_to_insert_ms: Option<u32>
+        char_count: u32
+        delivery: onset.core.diagnostics.LastDelivery
+    }
+    DictationCancelled { session: u64, outcome: onset.core.diagnostics.DictationOutcome, reason: onset.core.session.CancelReason }
+    DictationFailed {
+        session: u64
+        stage: str
+        audio_ms: u32
+        delivery: onset.core.diagnostics.LastDelivery
+        reason: onset.core.failure.FailureReason
+    }
+    ModelLoaded { kind: ModelKind, model_id: Option<str>, load_ms: Option<u32> }
+    ModelLoadFailed { kind: ModelKind, model_id: Option<str>, reason: onset.core.failure.FailureReason }
+    ModelUnloaded { kind: ModelKind, model_id: Option<str>, reason: str }
+    ObserverError { reason: onset.core.failure.FailureReason }
+    /// History could not be tidied. Saves are reported on their own.
+    HistoryError { reason: onset.core.failure.FailureReason }
+    /// Audio of a cancelled dictation was given up before it was transcribed for History.
+    KeptAudioDropped { audio_ms: u32, reason: str }
+}
+
+/// A line that waits for the disk.
+priv struct Line { text: str, is_readiness: bool }
+
+/// What the thread that writes shares with everybody else.
+priv struct Between {
+    /// Lines that found no room and that no line in the file tells of yet.
+    dropped: Atomic<u64>
+    /// All that will ever be written is written.
+    done: std.sync.WaitFlag
+}
+
+/// Takes lines from any thread, and never waits: what finds no room is counted and left out. Give each
+/// thread a `share`, and `release` it.
+pub struct Sender {
+    /// None where there is no log.
+    priv open: Option<Open>
+}
+
+priv struct Open { lines: std.sync.Sink<Line>, between: Shared<Between> }
+
+pub fn Sender.none() -> Sender { Sender { open: .None } }
+
+pub fn Sender.share(s: Sender) -> Sender {
+    match s.open {
+        .Some(open) => Sender { open: .Some(Open { lines: open.lines.share(), between: open.between.share() }) }
+        .None => Sender.none()
+    }
+}
+
+pub fn release(move s: Sender) {
+    let Sender { open } = move s
+    if move open is .Some(it) {
+        let Open { lines, between } = move it
+        std.sync.Sink.release(move lines)
+        let_go(move between)
+    }
+}
+
+priv fn let_go(move between: Shared<Between>) {
+    Shared.release_with(move between, { move b =>
+        let Between { done, .. } = move b
+        done.close()
+    })
+}
+
+pub fn Sender.emit(s: Sender, at_ms: u64, event: Event) {
+    let .Some(open) = s.open else { return }
+    let line = Line { text: onset.engine.log.format.line(at_ms, event), is_readiness: event is .Readiness { .. } }
+    if (open.lines.try_send(move line)) is .Err(.Full { .. }) { open.between.with({ b => let _ = b.dropped.fetch_add(1, .Relaxed) }) }
+}
+
+/// The log of this program. `finish` it.
+pub linear struct Log {
+    pub sender: Sender
+    priv thread: Option<std.sys.Thread<()>>
+}
+
+pub fn none() -> Log { Log { sender: Sender.none(), thread: .None } }
+
+pub bundle System = { std.sys.Fs, onset.os.rights.Rights }
+
+pub fn open(path: str, mode: LogMode) -> Log needs { System, std.sys.Threads } fails { std.sys.IoError } { if mode is .File { open_with(path, MAX_BYTES, CAPACITY)? } else { none() } }
+
+priv linear struct Job { lines: std.sync.Channel<Line>, between: Shared<Between>, path: str, max_bytes: u64 }
+
+pub fn open_with(path: str, max_bytes: u64, capacity: u64) -> Log needs { System, std.sys.Threads } fails { std.sys.IoError } {
+    let lines: std.sync.Channel<Line> = std.sync.Channel.new(std.num.max(capacity, 1))
+    let between = Shared.new(Between { dropped: Atomic.new(0), done: std.sync.WaitFlag.new() })
+    let sender = Sender { open: .Some(Open { lines: lines.sink(), between: between.share() }) }
+    let job = Job { lines, between, path: path.clone(), max_bytes: std.num.max(max_bytes, 1) }
+    match move std.sys.Thread.spawn(move job, std.sys.Thread.Options { name: .Some("inflect-log"), stack_bytes: .Some(262_144) }, { move job => run(move job) }) {
+        .Ok(thread) => Log { sender, thread: .Some(thread) }
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            let Job { lines, between, .. } = move arg
+            std.sync.Channel.release(move lines)
+            let_go(move between)
+            release(move sender)
+            fail error
+        }
+    }
+}
+
+/// Takes no more lines and waits up to `timeout_ns` until those it has are on the disk. False when that
+/// took too long: quitting never hangs on a slow disk.
+pub fn finish(move l: Log, timeout_ns: u64) -> bool {
+    let Log { sender, thread } = move l
+    let is_done = true
+    if sender.open is .Some(open) {
+        open.lines.close()
+        is_done = open.between.with({ b => b.done.wait_timeout(timeout_ns) })
+    }
+    release(move sender)
+    if move thread is .Some(own) {
+        if is_done { std.sys.Thread.join(move own) } else { let _ = onset.os.threads.leave(move own) }
+    }
+    is_done
+}
+
+priv fn run(move job: Job) needs { System } {
+    let Job { lines, between, path, max_bytes } = move job
+    let file = RotatingFile.new(path, max_bytes)
+    write_all(lines, between, { text, header => file.write(text, header) })
+    file.end()
+    between.with({ b => b.done.notify_all() })
+    std.sync.Channel.release(move lines)
+    let_go(move between)
+}
+
+/// Hands every line to `write` until no more can come. `write` gets the newest line about the
+/// permissions too, for the top of a new file, and says whether the line was written.
+priv fn write_all(lines: std.sync.Channel<Line>, between: Shared<Between>, write: (str, str) -> bool) {
+    let newest_readiness = ""
+    while (try lines.recv()) is .Ok(line) {
+        let text = line.text.clone()
+        text.push("\n")
+        if line.is_readiness { newest_readiness = text.clone() }
+        let dropped = between.with({ b => b.dropped.swap(0, .AcqRel) })
+        if dropped > 0 { text = "${line.text} dropped=$dropped\n" }
+        let is_written = write(text, if line.is_readiness { "" } else { newest_readiness })
+        if !is_written && dropped > 0 { between.with({ b => let _ = b.dropped.fetch_add(dropped, .Relaxed) }) }
+    }
+}
+
+/// `inflect.log`, and `inflect.log.1` with what was in it before it got too long.
+linear struct RotatingFile {
+    path: str
+    max_bytes: u64
+    rotate_at: u64
+    size: u64 = 0
+    file: Option<std.os.Fd> = .None
+}
+
+fn RotatingFile.new(path: str, max_bytes: u64) -> RotatingFile { RotatingFile { path: path.clone(), max_bytes, rotate_at: max_bytes } }
+
+fn RotatingFile.end(move f: RotatingFile) needs { std.sys.Fs } {
+    let RotatingFile { file, .. } = move f
+    if move file is .Some(own) { std.sys.Fs.close_quiet(move own) }
+}
+
+fn RotatingFile.close(mut f: RotatingFile) needs { std.sys.Fs } { if move std.mem.replace(mut f.file, .None) is .Some(own) { std.sys.Fs.close_quiet(move own) } }
+
+fn RotatingFile.is_open(mut f: RotatingFile) -> bool needs { System } {
+    if f.file is .Some(_) { return true }
+    let folder = onset.engine.storage.folder_of(f.path)
+    if folder.len() > 0 && !make_private_folder(folder) { return false }
+    match move (try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(f.path), .Append, onset.os.rights.PRIVATE_FILE)) {
+        .Ok(own) => {
+            let _ = (try onset.os.rights.set(f.path, onset.os.rights.PRIVATE_FILE)).is_ok()
+            f.size = std.sys.Fs.size(own) ?? f.size
+            if move std.mem.replace(mut f.file, .Some(own)) is .Some(old) { std.sys.Fs.close_quiet(move old) }
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+fn RotatingFile.put(mut f: RotatingFile, text: str) -> bool needs { std.sys.Fs } {
+    let is_written = if f.file is .Some(own) { (try std.sys.Fs.write_all(own, text)).is_ok() } else { false }
+    if is_written { f.size = f.size.saturating_add(text.len()) }
+    is_written
+}
+
+/// `header` goes to the top of a new file.
+fn RotatingFile.write(mut f: RotatingFile, text: str, header: str) -> bool needs { System } {
+    if !f.is_open() { return false }
+    if f.size > 0 && f.size.saturating_add(text.len()) > f.rotate_at { f.rotate(header) }
+    let is_written = f.put(text)
+    if !is_written { f.close() }
+    is_written
+}
+
+fn RotatingFile.rotate(mut f: RotatingFile, header: str) needs { System } {
+    f.close()
+    if (try std.sys.Fs.rename(f.path, rotated_path(f.path))) is .Ok(_) {
+        f.size = 0
+        f.rotate_at = f.max_bytes
+        if f.is_open() && header.len() > 0 { let _ = f.put(header) }
+    } else if f.is_open() {
+        // Not at every line from here on.
+        f.rotate_at = f.size.saturating_add(f.max_bytes)
+    }
+}
+
+priv fn make_private_folder(path: str) -> bool needs { System } {
+    if !onset.engine.storage.make_folders(path, onset.os.rights.PRIVATE_FOLDER).is_ok() { return false }
+    let _ = (try onset.os.rights.set(path, onset.os.rights.PRIVATE_FOLDER)).is_ok()
+    true
+}
+
+pub fn rotated_path(path: str) -> str { "${path}.1" }

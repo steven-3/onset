@@ -1,0 +1,67 @@
+/// The link of a video call in what an event says. Only those of known services count, because Join
+/// opens the link without showing it.
+namespace onset.engine.helper.agenda.meeting
+
+const HTTPS: str = "https://"
+
+/// Whether `path` at `host` is a call of a service we know.
+priv fn is_call(host: str, path: str) -> bool {
+    match service_of(host) {
+        "zoom.us" | "zoomgov.com" => starts(path, ["/j/", "/my/", "/s/", "/w/"])
+        "teams.microsoft.com" => starts(path, ["/l/meetup-join/", "/meet/"])
+        "teams.live.com" => path.starts_with("/meet/")
+        "webex.com" => starts(path, ["/meet/", "/join/", "/wbxmjs/", "/webappng/"])
+        "facetime.apple.com" => path.starts_with("/join")
+        "app.slack.com" => path.starts_with("/huddle/")
+        "meet.google.com" | "whereby.com" | "meet.jit.si" | "meet.goto.com" => path.starts_with("/") && path.len() > 1
+        _ => false
+    }
+}
+
+/// The service a host belongs to. Four of them give their customers names before their own.
+priv fn service_of(host: str) -> str {
+    for service in ["zoom.us", "zoomgov.com", "webex.com", "whereby.com"] { if host.ends_with(".$service") { return service.clone() } }
+    host.clone()
+}
+
+priv fn starts(path: str, with: [str]) -> bool {
+    for start in with { if path.starts_with(start) { return true } }
+    false
+}
+
+/// The first link of a known service in `texts`, as it is to be opened.
+pub fn meeting_link(texts: [str]) -> Option<str> {
+    for text in texts {
+        let from: u64 = 0
+        while (try text.find_from(HTTPS, from)) is .Ok(at) {
+            let link = link_at(text, at)
+            if is_meeting(link) { return .Some(link) }
+            from = at + HTTPS.len()
+        }
+    }
+    .None
+}
+
+/// The link that starts at `at` in a text, which may be HTML.
+priv fn link_at(text: str, at: u64) -> str {
+    let bytes: [u8] = text
+    let end = at
+    while end < bytes.len() && is_of_link(bytes[end]) { end += 1 }
+    while end > at && (bytes[end - 1] == '.' || bytes[end - 1] == ',' || bytes[end - 1] == ';' || bytes[end - 1] == ':' || bytes[end - 1] == '!') { end -= 1 }
+    let link = text[at..end].clone()
+    link.replace("&amp;", "&")
+}
+
+priv fn is_of_link(b: u8) -> bool {
+    b > ' ' && b < 127 && b != '"' && b != '\'' && b != '<' && b != '>' && b != '(' && b != ')' && b != '[' && b != ']' && b != '\\'
+}
+
+priv fn is_meeting(link: str) -> bool {
+    if !link.starts_with(HTTPS) { return false }
+    let bytes: [u8] = link
+    let end = HTTPS.len()
+    while end < bytes.len() && bytes[end] != '/' && bytes[end] != '?' && bytes[end] != '#' { end += 1 }
+    let host = onset.core.chars.ascii_lowercase(link[HTTPS.len()..end])
+    // A name or a port before the path can make another host look like this one.
+    !host.contains("@") && !host.contains(":") && is_call(host, link[end..])
+}

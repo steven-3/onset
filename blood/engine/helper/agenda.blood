@@ -1,0 +1,750 @@
+/// What is coming up in the calendar and the reminders, and when to say so. The shell reads both and
+/// gives them here with the time. No clock and no calendar of its own: see `helper`.
+///
+/// Everything to say follows from the items each time (`nudges`), so an event that was moved or deleted
+/// needs no care of its own. Kept is only what was said already.
+namespace onset.engine.helper.agenda
+
+const MINUTE: u64 = 60 * 1000
+const HOUR: u64 = 60 * MINUTE
+const DAY: u64 = 24 * HOUR
+
+/// Before an event, before one at another place, and before one with a time to travel, on top of it.
+const LEAD: u64 = 10 * MINUTE
+const LEAD_PLACE: u64 = 30 * MINUTE
+const LEAD_FLIGHT: u64 = 4 * HOUR
+/// Later brings an event back this long before it starts.
+const LAST_CALL: u64 = 2 * MINUTE
+/// How long an event that started, and a reminder that is due, is still news.
+const STARTED: u64 = 5 * MINUTE
+const OVERDUE: u64 = 15 * MINUTE
+/// The same for a reminder that came while the user worked and the screen was not free.
+const OVERDUE_HELD: u64 = 3 * HOUR
+/// Minutes of the day. The night before an early start ends at `NIGHT_ENDS`, and what starts before
+/// `EARLY` is early.
+const NIGHT_ENDS: i64 = 3 * 60
+const EARLY: i64 = 10 * 60
+const BEDTIME_FROM: i64 = 21 * 60
+const BEDTIME_TO: i64 = 23 * 60
+const SLEEP: i64 = 9 * 60
+const MORNING_FROM: i64 = 5 * 60
+const MORNING_TO: i64 = 12 * 60
+/// Nobody touched the computer for this long: they may not be there.
+const AWAY: u64 = 2 * MINUTE
+/// The most a day beside events and reminders with a time.
+const MOST_NUDGES: u64 = 5
+/// From this many at the same moment on they are one card.
+const JOINED: u64 = 3
+const IN_MENU: u64 = 3
+const TITLE_CHARS: u64 = 80
+const PLACE_CHARS: u64 = 120
+const KEPT: u64 = 3 * DAY
+
+/// One occurrence of an event. Every text in it came from outside.
+@derive(std.Json, Eq)
+pub struct Event {
+    /// The same for every occurrence of an event that repeats.
+    pub id: str = ""
+    pub title: str = ""
+    pub place: str = ""
+    /// Where the link of a call may be: the address of the event, its place and its notes.
+    pub texts: Vec<str> = []
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub travel_ms: u64 = 0
+    pub all_day: bool = false
+    /// Declined, cancelled or a birthday.
+    pub skipped: bool = false
+}
+
+/// A reminder that is not done yet.
+@derive(std.Json, Eq)
+pub struct Reminder {
+    pub id: str = ""
+    pub title: str = ""
+    /// Without a time, any moment of its day.
+    pub due: u64 = 0
+    pub whole_day: bool = false
+}
+
+/// The time zone of this computer around now.
+@derive(std.Json, Eq)
+pub struct Zone {
+    /// Seconds east of Greenwich, and since when. The first counts for everything before too.
+    pub offsets: Vec<Offset> = []
+    /// 7:10 PM instead of 19:10.
+    pub twelve_hours: bool = false
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct Offset { pub since: u64, pub seconds: i32 }
+
+@derive(std.Json, Eq)
+pub struct Item {
+    pub id: str
+    pub mark: onset.engine.helper.Mark
+    pub title: str
+    /// "10:30", "Tomorrow 10:30" or "Today".
+    pub when: str
+    /// A click joins its call, since it starts now.
+    pub joins: bool
+}
+
+/// Where something in the agenda opens.
+@derive(std.Json, Eq)
+pub enum Link {
+    /// A call of a known service.
+    Call { web: str }
+    /// In the calendar app.
+    Event { id: str, start: u64 }
+    /// In the app for reminders.
+    Reminder { id: str }
+}
+
+priv fn Zone.offset(z: Zone, time: i64) -> i64 {
+    let at = z.offsets.len()
+    while at > 0 {
+        at -= 1
+        if at == 0 || z.offsets[at].since.to_i64() <= time { return z.offsets[at].seconds.to_i64() * 1000 }
+    }
+    0
+}
+
+/// The day, counted from any one day on, and the minute in it.
+fn Zone.local(z: Zone, time: u64) -> (i64, i64) {
+    let local = time.to_i64() + z.offset(time.to_i64())
+    let day = DAY.to_i64()
+    let of_day = (local % day + day) % day
+    ((local - of_day) / day, of_day / MINUTE.to_i64())
+}
+
+fn Zone.day(z: Zone, time: u64) -> i64 {
+    let (day, _) = z.local(time)
+    day
+}
+
+/// When the clock shows this. In the hour that a change of the clock leaves out, the same time after
+/// midnight as on any other day.
+fn Zone.at(z: Zone, day: i64, minute: i64) -> u64 {
+    let local = day * DAY.to_i64() + minute * MINUTE.to_i64()
+    for it in z.offsets {
+        let time = local - it.seconds.to_i64() * 1000
+        if time + z.offset(time) == local { return std.num.max(time, 0).to_u64() }
+    }
+    std.num.max(local - z.offset(local - DAY.to_i64()), 0).to_u64()
+}
+
+priv fn Zone.clock(z: Zone, time: u64) -> str {
+    let (_, minute) = z.local(time)
+    onset.core.copy.clock_time(minute.to_u32(), z.twelve_hours)
+}
+
+/// What to read for the rules at this time: from yesterday on, to the end of tomorrow.
+pub fn span(zone: Zone, now: u64) -> (u64, u64) {
+    let today = zone.day(now)
+    (zone.at(today - 1, 0), zone.at(today + 2, 0))
+}
+
+/// What the user can turn off. Each is a switch in the settings.
+@derive(Copy, Eq)
+enum Kind { Event, Due, Flight, Evening, Today }
+
+priv fn Kind.number(k: Kind) -> u8 {
+    match k {
+        .Event => 0
+        .Due => 1
+        .Flight => 2
+        .Evening => 3
+        .Today => 4
+    }
+}
+
+fn Kind.setting(k: Kind) -> str {
+    match k {
+        .Event => "helper.events"
+        .Due => "helper.due"
+        .Flight => "helper.flights"
+        .Evening => "helper.evening"
+        .Today => "helper.today"
+    }
+}
+
+fn Kind.is_wanted(k: Kind, choice: onset.core.settings.HelperSettings) -> bool {
+    match k {
+        .Event => choice.calendar && choice.events
+        .Flight => choice.calendar && choice.flights
+        .Evening => choice.calendar && choice.evening
+        .Due => choice.reminders && choice.due
+        .Today => choice.reminders && choice.today
+    }
+}
+
+/// The user set it to a time. The others are Onset's own idea: they are few, and wait until somebody is
+/// there.
+priv fn Kind.is_timed(k: Kind) -> bool { k is .Event | .Due }
+
+/// An event that may interrupt.
+priv struct Known {
+    /// Of every calendar that has it. The first stands for them.
+    ids: Vec<str>
+    title: str
+    place: str
+    link: Option<str>
+    start: u64
+    end: u64
+    travel: u64
+    is_flight: bool
+    is_skipped: bool
+}
+
+/// What this occurrence is called outside.
+priv fn Known.name(e: Known) -> str { "${e.start} ${e.ids[0]}" }
+
+/// Something to say, whether its time has come or not.
+priv struct Nudge {
+    kind: Kind
+    keys: Vec<u64>
+    from: u64
+    until: u64
+    /// Which event, or which reminders.
+    about: Vec<u64>
+}
+
+/// A nudge on the card.
+@derive(Copy, Eq)
+priv struct Told { kind: Kind, key: u64 }
+
+priv fn Nudge.told(n: Nudge) -> Told { Told { kind: n.kind, key: n.keys[0] } }
+
+priv struct Shown {
+    what: Vec<Told>
+    since: u64
+    until: u64
+    /// Nobody was there to see it, so it stays until somebody is.
+    is_unseen: bool = false
+}
+
+/// A kind the user just turned off, and until when the bar says so.
+@derive(Copy)
+priv struct Off { kind: Kind, until: u64 }
+
+pub struct Agenda {
+    /// As of the last look.
+    pub choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings {}
+    priv zone: Zone = Zone {}
+    /// The day the items were read on. None while there is nothing to read.
+    priv read: Option<i64> = .None
+    /// By start, without those that never interrupt.
+    priv events: Vec<Known> = []
+    priv reminders: Vec<Reminder> = []
+    priv told: Vec<onset.core.settings.HelperTold> = []
+    /// `told` is not saved yet.
+    priv is_unsaved: bool = false
+    /// Came while the user worked, and the screen was not free.
+    priv held: Vec<u64> = []
+    priv shown: Option<Shown> = .None
+    priv off: Option<Off> = .None
+}
+
+pub fn Agenda.new(told: [onset.core.settings.HelperTold]) -> Agenda { Agenda { told: told.to_vec() } }
+
+pub fn Agenda.set(mut a: Agenda, events: Vec<Event>, reminders: Vec<Reminder>, zone: Zone, now: u64) {
+    a.read = .Some(zone.day(now))
+    a.zone = zone.clone()
+    a.events = once_each(events)
+    a.reminders = [Reminder { title: titled(one.title, onset.core.copy.AGENDA_REMINDER), ..one.clone() } for one in reminders]
+    a.reminders.sort_by { x, y => if x.due == y.due { x.id.cmp(y.id) } else { x.due.cmp(y.due) } }
+}
+
+/// Both switches are off, or nothing may be read.
+pub fn Agenda.clear(mut a: Agenda) {
+    a.read = .None
+    a.events = []
+    a.reminders = []
+    a.held = []
+}
+
+/// The day changed since the items were read.
+pub fn Agenda.is_stale(a: Agenda, now: u64) -> bool { a.read is .Some(day) && day != a.zone.day(now) }
+
+pub fn Agenda.take_unsaved(mut a: Agenda) -> Option<Vec<onset.core.settings.HelperTold>> {
+    if !a.is_unsaved { return .None }
+    a.is_unsaved = false
+    .Some(a.told.clone())
+}
+
+// The rules
+
+priv fn Agenda.nudges(a: Agenda, now: u64) -> Vec<Nudge> {
+    let nudges: Vec<Nudge> = []
+    for at in 0..a.events.len() {
+        let event = a.events[at]
+        let kind = if event.is_flight { Kind.Flight } else { Kind.Event }
+        let lead = if event.is_flight {
+            LEAD_FLIGHT + event.travel
+        } else if event.travel > 0 {
+            LEAD + event.travel
+        } else if event.link is .None && event.place.len() > 0 {
+            LEAD_PLACE
+        } else {
+            LEAD
+        }
+        let until = if event.is_flight { event.start } else { std.num.min(event.start + STARTED, std.num.max(event.end, event.start + MINUTE)) }
+        nudges.push(Nudge { kind, keys: [key(kind, id, event.start) for id in event.ids], from: event.start.saturating_sub(lead), until, about: [at] })
+    }
+    let today = a.zone.day(now)
+    let due: Vec<u64> = []
+    for at in 0..a.reminders.len() {
+        let reminder = a.reminders[at]
+        if !reminder.whole_day {
+            nudges.push(Nudge { kind: .Due, keys: [key(.Due, reminder.id, reminder.due)], from: reminder.due, until: reminder.due + OVERDUE, about: [at] })
+        } else if a.zone.day(reminder.due) == today {
+            due.push(at)
+        }
+    }
+    // Past midnight it is still the night of yesterday.
+    for day in [today - 1, today] { if a.evening(day) is .Some(nudge) { nudges.push(nudge) } }
+    if due.len() > 0 { nudges.push(Nudge { kind: .Today, keys: [key(.Today, "", today.cast_unsigned())], from: a.zone.at(today, MORNING_FROM), until: a.zone.at(today, MORNING_TO), about: due }) }
+    nudges.retain { nudge => nudge.kind.is_wanted(a.choice) }
+    nudges.sort_by { x, y => if x.kind == y.kind { x.from.cmp(y.from) } else { x.kind.number().cmp(y.kind.number()) } }
+    nudges
+}
+
+/// The minute an event starts at when that is on the day after `day` and no longer in the night.
+priv fn Agenda.next_morning(a: Agenda, event: Known, day: i64) -> Option<i64> {
+    let (on, minute) = a.zone.local(event.start)
+    if on == day + 1 && minute >= NIGHT_ENDS { .Some(minute) } else { .None }
+}
+
+/// The evening of `day`, when something starts early the next morning or there is a flight.
+priv fn Agenda.evening(a: Agenda, day: i64) -> Option<Nudge> {
+    let first: Option<u64> = .None
+    for at in 0..a.events.len() {
+        let event = a.events[at]
+        if a.next_morning(event, day) is .Some(minute) {
+            if event.is_flight {
+                first = .Some(at)
+                break
+            }
+            if minute < EARLY && first is .None { first = .Some(at) }
+        }
+    }
+    let .Some(at) = first else { return .None }
+    let event = a.events[at]
+    let (_, minute) = a.zone.local(event.start)
+    let bedtime = BEDTIME_FROM
+    if !event.is_flight {
+        // Whoever had the same this morning knows.
+        for other in a.events {
+            let (on, other_minute) = a.zone.local(other.start)
+            if on == day && other_minute == minute && is_same_title(other.title, event.title) { return .None }
+        }
+        bedtime = std.num.min(std.num.max((DAY / MINUTE).to_i64() + minute - SLEEP, BEDTIME_FROM), BEDTIME_TO)
+    }
+    .Some(Nudge { kind: .Evening, keys: [key(.Evening, "", day.cast_unsigned())], from: a.zone.at(day, bedtime), until: a.zone.at(day + 1, NIGHT_ENDS), about: [at] })
+}
+
+priv fn Agenda.told_of(a: Agenda, nudge: Nudge) -> Option<onset.core.settings.HelperTold> {
+    for told in a.told { if nudge.keys.contains(told.key) { return .Some(told) } }
+    .None
+}
+
+/// When to say it, for the first time or again. None once it was said, and when it is too late.
+priv fn Agenda.moment(a: Agenda, nudge: Nudge, now: u64) -> Option<u64> {
+    let told = a.told_of(nudge)
+    if told is .Some(once) && once.again is .None { return .None }
+    let from = if told is .Some(once) { once.again ?? nudge.from } else { nudge.from }
+    let until = nudge.until
+    if nudge.kind is .Due { until = std.num.max(until, from + if a.held.contains(nudge.keys[0]) { OVERDUE_HELD } else { OVERDUE }) }
+    if !nudge.kind.is_timed() && told is .None {
+        let today = a.zone.day(now)
+        let own: u64 = 0
+        for one in a.told { if one.own && a.zone.day(one.at) == today { own += 1 } }
+        if own >= MOST_NUDGES { return .None }
+    }
+    if now < until && from < until { .Some(from) } else { .None }
+}
+
+priv fn Agenda.is_due(a: Agenda, nudge: Nudge, now: u64) -> bool { a.moment(nudge, now) is .Some(time) && time <= now }
+
+/// When Later brings it back. None when it would be too late.
+priv fn Agenda.later_at(a: Agenda, nudge: Nudge, now: u64) -> Option<u64> {
+    match nudge.kind {
+        .Event => {
+            let start = a.events[nudge.about[0]].start
+            for lead in [LEAD, LAST_CALL] {
+                let time = start.saturating_sub(lead)
+                if time > now + MINUTE { return .Some(time) }
+            }
+            .None
+        }
+        .Due => .Some(now + onset.engine.helper.LATER_MS)
+        .Flight => if now + 2 * HOUR <= nudge.until { .Some(now + HOUR) } else { .None }
+        .Evening => if now + 30 * MINUTE < nudge.until { .Some(now + 30 * MINUTE) } else { .None }
+        .Today => if now + HOUR < nudge.until { .Some(now + HOUR) } else { .None }
+    }
+}
+
+// The card
+
+pub fn Agenda.is_shown(a: Agenda) -> bool { a.shown is .Some(_) || a.off is .Some(_) }
+
+/// Takes the card away when it was there long enough, or when what it says is no longer so.
+pub fn Agenda.end_shown(mut a: Agenda, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
+    if a.off is .Some(off) && (!screen.shows() || (!is_pointed_at && now >= off.until)) { a.off = .None }
+    let is_there = screen.idle_ms < AWAY
+    let nudges = a.nudges(now)
+    if !screen.free && !screen.away { for nudge in nudges { if a.is_due(nudge, now) && !a.held.contains(nudge.keys[0]) { a.held.push(nudge.keys[0]) } } }
+    let .Some(shown) = a.shown.take() else { return }
+    if is_there && shown.is_unseen { shown.until = std.num.max(shown.until, now + onset.core.tokens.duration_ms.HELPER_WAITING) }
+    shown.is_unseen = !is_there
+    let still: Vec<Told> = []
+    for what in shown.what {
+        for nudge in nudges {
+            if nudge.told() == what && (is_there || now < std.num.max(nudge.until, shown.since + OVERDUE)) {
+                still.push(what)
+                break
+            }
+        }
+    }
+    shown.what = still
+    if shown.what.len() == 0 { return }
+    if !screen.shows() {
+        let is_read = screen.menu_open || (is_there && now >= shown.since + onset.engine.helper.READ_MS)
+        if !is_read { a.say_again(shown.what, now) }
+        return
+    }
+    if is_there && !is_pointed_at && now >= shown.until { return }
+    a.shown = .Some(shown)
+}
+
+priv fn Agenda.say_again(mut a: Agenda, what: Vec<Told>, time: u64) {
+    for told in mut a.told {
+        for one in what {
+            if one.key == told.key {
+                told.again = .Some(time)
+                a.is_unsaved = true
+            }
+        }
+    }
+}
+
+/// Shows what is due, if anything is. `only_timed`: only what stands at a time.
+pub fn Agenda.show_next(mut a: Agenda, screen: onset.engine.helper.Screen, only_timed: bool, now: u64) {
+    let due: Vec<Nudge> = []
+    let together: u64 = 0
+    for nudge in move a.nudges(now) {
+        let is_timed = nudge.kind.is_timed()
+        if (is_timed || (!only_timed && screen.idle_ms < AWAY)) && a.is_due(nudge, now) {
+            if is_timed { together += 1 }
+            due.push(move nudge)
+        }
+    }
+    due.truncate(if together >= JOINED { together } else { 1 })
+    if due.len() == 0 { return }
+    a.told.retain { told => now < told.at + KEPT }
+    for nudge in due {
+        a.told.retain { told => !nudge.keys.contains(told.key) }
+        a.held.retain { held => !nudge.keys.contains(held) }
+        // Its first key stands for all of them, and any of them may be the first tomorrow.
+        for at in 0..nudge.keys.len() { a.told.push(onset.core.settings.HelperTold { key: nudge.keys[at], at: now, again: .None, own: at == 0 && !nudge.kind.is_timed() }) }
+    }
+    a.is_unsaved = true
+    a.shown = .Some(Shown { what: [nudge.told() for nudge in due], since: now, until: now + onset.core.tokens.duration_ms.HELPER_WAITING })
+}
+
+/// The card stays a little after the pointer left it.
+pub fn Agenda.stay(mut a: Agenda, now: u64) {
+    let until = now + onset.engine.helper.READ_MS
+    if a.shown.take() is .Some(shown) {
+        shown.until = std.num.max(shown.until, until)
+        a.shown = .Some(shown)
+    }
+    if a.off is .Some(off) { a.off = .Some(Off { until: std.num.max(off.until, until), ..off }) }
+}
+
+priv fn Agenda.on_card(a: Agenda, now: u64) -> Vec<Nudge> {
+    let .Some(shown) = a.shown else { return [] }
+    let nudges = a.nudges(now)
+    nudges.retain { nudge => shown.what.contains(nudge.told()) }
+    nudges
+}
+
+pub fn Agenda.later(mut a: Agenda, now: u64) {
+    for nudge in a.on_card(now) { if a.later_at(nudge, now) is .Some(time) { a.say_again([nudge.told()], time) } }
+    a.close()
+}
+
+pub fn Agenda.close(mut a: Agenda) {
+    a.shown = .None
+    a.off = .None
+}
+
+/// The user wants no more of the kind on the card. Answers with its setting.
+pub fn Agenda.stop(mut a: Agenda, now: u64) -> Option<str> {
+    let .Some(kind) = a.kind_on_card() else { return .None }
+    a.shown = .None
+    a.off = .Some(Off { kind, until: now + onset.core.tokens.duration_ms.HELPER_NEWS })
+    .Some(kind.setting())
+}
+
+/// The kind on the card, when it is one.
+priv fn Agenda.kind_on_card(a: Agenda) -> Option<Kind> {
+    let .Some(shown) = a.shown else { return .None }
+    for one in shown.what { if one.kind != shown.what[0].kind { return .None } }
+    if shown.what.len() == 0 { .None } else { .Some(shown.what[0].kind) }
+}
+
+/// Takes back `stop`.
+pub fn Agenda.undo(mut a: Agenda) -> Option<str> {
+    let .Some(off) = a.off else { return .None }
+    a.off = .None
+    .Some(off.kind.setting())
+}
+
+/// The user did it, so it leaves at once.
+pub fn Agenda.done(mut a: Agenda, id: str) {
+    a.reminders.retain { reminder => reminder.id != id }
+    a.shown = .None
+}
+
+pub fn Agenda.alert(a: Agenda, now: u64) -> Option<onset.engine.helper.Alert> {
+    if a.off is .Some(off) {
+        let label = if onset.core.settings_schema.setting_descriptor(off.kind.setting()) is .Some(setting) { setting.label.clone() } else { "" }
+        return .Some(onset.engine.helper.Alert { mark: .Off, title: onset.core.copy.AGENDA_OFF, what: "", line: onset.core.copy.agenda_off_about(label), button: onset.core.copy.UNDO, step: .Undo, can_wait: false, can_stop: false })
+    }
+    let nudges = a.on_card(now)
+    if nudges.len() == 0 { return .None }
+    if nudges.len() > 1 { return .Some(a.joined(nudges)) }
+    let nudge = nudges[0]
+    let alert = if nudge.kind is .Due | .Today { a.reminder_alert(nudge) } else { a.event_alert(nudge, now) }
+    alert.can_wait = a.later_at(nudge, now) is .Some(_)
+    .Some(alert)
+}
+
+priv fn Agenda.event_alert(a: Agenda, nudge: Nudge, now: u64) -> onset.engine.helper.Alert {
+    let event = a.events[nudge.about[0]]
+    // A card that comes a moment early still says 10 minutes.
+    let left = (event.start.saturating_sub(now) + MINUTE - 1) / MINUTE
+    let clock = a.zone.clock(event.start)
+    let mark = onset.engine.helper.Mark.Event
+    let what = ""
+    let line = event.place.clone()
+    match nudge.kind {
+        .Evening => {
+            let (day, minute) = a.zone.local(event.start)
+            mark = .Evening
+            what = onset.core.copy.agenda_at(clock, day != a.zone.day(now))
+            line = if minute < EARLY { onset.core.copy.AGENDA_BED } else { "" }
+        }
+        .Flight => {
+            mark = .Flight
+            what = onset.core.copy.agenda_flight(clock, left)
+            if left * MINUTE > 2 * HOUR + event.travel { line = onset.core.copy.AGENDA_BREAK }
+        }
+        _ => what = if now > event.start { onset.core.copy.agenda_started((now - event.start) / MINUTE) } else { onset.core.copy.agenda_in(left) }
+    }
+    let id = event.name()
+    let has_call = nudge.kind is .Event && event.link is .Some(_)
+    onset.engine.helper.Alert {
+        mark
+        title: event.title.clone()
+        what
+        line
+        button: if has_call { onset.core.copy.AGENDA_JOIN } else { onset.core.copy.HELPER_OPEN }
+        step: if has_call { .Join { id } } else { .Event { id } }
+        can_wait: false
+        can_stop: true
+    }
+}
+
+priv fn Agenda.reminder_alert(a: Agenda, nudge: Nudge) -> onset.engine.helper.Alert {
+    let reminder = a.reminders[nudge.about[0]]
+    let alert = onset.engine.helper.Alert { mark: .Reminder, title: reminder.title.clone(), what: onset.core.copy.AGENDA_TODAY, line: "", button: onset.core.copy.AGENDA_DONE, step: .Done { id: reminder.id.clone() }, can_wait: false, can_stop: true }
+    if nudge.kind is .Due {
+        alert.what = onset.core.copy.agenda_at(a.zone.clock(reminder.due), false)
+    } else if nudge.about.len() > 1 {
+        alert.title = onset.core.copy.agenda_due_today(nudge.about.len())
+        alert.what = ""
+        alert.line = onset.engine.helper.names([a.reminders[at].title.clone() for at in nudge.about])
+        alert.button = onset.core.copy.HELPER_SHOW
+        alert.step = .Show
+    }
+    alert
+}
+
+priv fn Agenda.joined(a: Agenda, nudges: Vec<Nudge>) -> onset.engine.helper.Alert {
+    let events: u64 = 0
+    for nudge in nudges { if nudge.kind is .Event { events += 1 } }
+    onset.engine.helper.Alert {
+        mark: if events > 0 { .Event } else { .Reminder }
+        title: onset.core.copy.agenda_several(events, nudges.len() - events)
+        what: ""
+        line: onset.engine.helper.names([a.title(nudge) for nudge in nudges])
+        button: onset.core.copy.HELPER_SHOW
+        step: .Show
+        can_wait: true
+        can_stop: a.kind_on_card() is .Some(_)
+    }
+}
+
+priv fn Agenda.title(a: Agenda, nudge: Nudge) -> str { if nudge.kind is .Due | .Today { a.reminders[nudge.about[0]].title.clone() } else { a.events[nudge.about[0]].title.clone() } }
+
+// The menu
+
+priv struct Row { order: u64, item: Item }
+
+/// The next things today and tomorrow. A reminder that is overdue today stays until it is done.
+pub fn Agenda.coming(a: Agenda, now: u64) -> Vec<Item> {
+    let today = a.zone.day(now)
+    let rows: Vec<Row> = []
+    if a.choice.calendar {
+        for event in a.events {
+            let day = a.zone.day(event.start)
+            if now < event.start + STARTED && (day == today || day == today + 1) {
+                let item = Item { id: event.name(), mark: if event.is_flight { .Flight } else { .Event }, title: event.title.clone(), when: a.when(event.start, today), joins: event.link is .Some(_) && now + LEAD >= event.start }
+                rows.push(Row { order: event.start, item })
+            }
+        }
+    }
+    if a.choice.reminders {
+        for reminder in a.reminders {
+            let day = a.zone.day(reminder.due)
+            if day == today || day == today + 1 {
+                let when = if !reminder.whole_day { a.when(reminder.due, today) } else if day == today { onset.core.copy.AGENDA_DAY } else { onset.core.copy.AGENDA_TOMORROW }
+                rows.push(Row { order: if reminder.whole_day { a.zone.at(day + 1, 0) - 1 } else { reminder.due }, item: Item { id: reminder.id.clone(), mark: .Reminder, title: reminder.title.clone(), when, joins: false } })
+            }
+        }
+    }
+    rows.sort_by { x, y => x.order.cmp(y.order) }
+    rows.truncate(IN_MENU)
+    [row.item.clone() for row in rows]
+}
+
+priv fn Agenda.when(a: Agenda, time: u64, today: i64) -> str {
+    let clock = a.zone.clock(time)
+    if a.zone.day(time) == today + 1 { "${onset.core.copy.AGENDA_TOMORROW} $clock" } else { clock }
+}
+
+pub fn Agenda.link(a: Agenda, id: str, joins: bool) -> Option<Link> {
+    for event in a.events {
+        if event.name() == id {
+            if joins && event.link is .Some(web) { return .Some(.Call { web: web.clone() }) }
+            return .Some(.Event { id: event.ids[0].clone(), start: event.start })
+        }
+    }
+    for reminder in a.reminders { if reminder.id == id { return .Some(.Reminder { id: id.clone() }) } }
+    .None
+}
+
+// When to ask again
+
+/// The next moment something changes by itself.
+pub fn Agenda.wake_at(a: Agenda, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) -> Option<u64> {
+    let .Some(day) = a.read else { return .None }
+    let times: Vec<u64> = [a.zone.at(day + 1, 0)]
+    let nudges = a.nudges(now)
+    for nudge in nudges { if a.moment(nudge, now) is .Some(time) { times.push(time) } }
+    if screen.menu_open {
+        for event in a.events {
+            times.push(event.start.saturating_sub(LEAD))
+            times.push(event.start + STARTED)
+        }
+    }
+    if a.shown is .Some(shown) {
+        if !is_pointed_at && screen.idle_ms < AWAY { times.push(shown.until) }
+        for nudge in nudges {
+            times.push(nudge.until)
+            // The card counts the minutes.
+            if nudge.kind is .Event | .Flight && shown.what.contains(nudge.told()) { times.push(now + 1 + (a.events[nudge.about[0]].start + DAY - now - 1) % MINUTE) }
+        }
+        times.push(shown.since + OVERDUE)
+    }
+    if !is_pointed_at && a.off is .Some(off) { times.push(off.until) }
+    let next: Option<u64> = .None
+    for time in times { if time > now && time <= (next ?? time) { next = .Some(time) } }
+    next
+}
+
+/// Something is due and waits for the screen, and whether it waits for somebody to be there.
+pub fn Agenda.waits(a: Agenda, screen: onset.engine.helper.Screen, now: u64) -> (bool, bool) {
+    let is_away = screen.idle_ms >= AWAY
+    if a.shown is .Some(_) { return (false, is_away) }
+    let has_timed = false
+    let has_own = false
+    for nudge in a.nudges(now) { if a.is_due(nudge, now) { if nudge.kind.is_timed() { has_timed = true } else { has_own = true } } }
+    (has_timed || (has_own && !is_away), has_own && is_away && !screen.away)
+}
+
+/// The events that may interrupt, by start. One that is in several calendars counts once, and not at all
+/// when it was declined in one of them.
+priv fn once_each(all: Vec<Event>) -> Vec<Known> {
+    let given: Vec<Event> = [event.clone() for event in all if !event.all_day]
+    given.sort_by { x, y => if x.start == y.start { x.id.cmp(y.id) } else { x.start.cmp(y.start) } }
+    let events: Vec<Known> = []
+    for event in given {
+        let title = titled(event.title, onset.core.copy.AGENDA_EVENT)
+        let link = onset.engine.helper.agenda.meeting.meeting_link(event.texts)
+        let place = if is_somewhere(event.place) { onset.engine.helper.tidy(event.place, PLACE_CHARS) } else { "" }
+        let same: Option<u64> = .None
+        let at = events.len()
+        while at > 0 && same is .None && events[at - 1].start == event.start {
+            at -= 1
+            if events[at].ids.contains(event.id) || is_same_title(events[at].title, title) { same = .Some(at) }
+        }
+        if same is .Some(found) {
+            if !events[found].ids.contains(event.id) { events[found].ids.push(event.id.clone()) }
+            if events[found].link is .None { events[found].link = link }
+            events[found].travel = std.num.max(events[found].travel, event.travel_ms)
+            if events[found].place.len() == 0 { events[found].place = place }
+            if event.skipped { events[found].is_skipped = true }
+        } else {
+            let is_flight = onset.engine.helper.agenda.flight.is_flight(title)
+            events.push(Known { ids: [event.id.clone()], title, place, link, start: event.start, end: event.end, travel: event.travel_ms, is_flight, is_skipped: event.skipped })
+        }
+    }
+    events.retain { event => !event.is_skipped }
+    events
+}
+
+const NOWHERE: [str; 10] = ["zoom", "meet", "teams", "webex", "facetime", "online", "virtual", "remote", "phone", "tbd"]
+
+priv fn is_nowhere(word: str) -> bool {
+    for one in NOWHERE { if one == word { return true } }
+    false
+}
+
+/// A place to go to, and not a link or the name of a service.
+priv fn is_somewhere(place: str) -> bool {
+    let low = onset.core.chars.lowercase(place)
+    if onset.core.chars.trim(low).len() == 0 || low.contains("://") { return false }
+    let word = ""
+    for c in low.chars() {
+        if std.text.is_alphanumeric(c) {
+            word.push_char(c)
+        } else {
+            if is_nowhere(word) { return false }
+            word = ""
+        }
+    }
+    !is_nowhere(word)
+}
+
+priv fn titled(title: str, without: str) -> str {
+    let line = onset.engine.helper.tidy(title, TITLE_CHARS)
+    if line.len() == 0 { without.clone() } else { line }
+}
+
+priv fn is_same_title(a: str, b: str) -> bool { onset.core.chars.lowercase(a) == onset.core.chars.lowercase(b) }
+
+/// What was said is remembered by this number (FNV-1a), so that no title and no id is written down. It
+/// keeps to 53 bits, which every reader of JSON takes.
+priv fn key(kind: Kind, id: str, number: u64) -> u64 {
+    let hash: u64 = with_byte(0xcbf2_9ce4_8422_2325, kind.number())
+    let bytes: [u8] = id
+    for b in bytes { hash = with_byte(hash, b) }
+    for i in 0..8 { hash = with_byte(hash, (number >> (8 * i) & 255).to_u8()) }
+    hash >> 11
+}
+
+priv fn with_byte(hash: u64, b: u8) -> u64 { (hash ^ b.to_u64()).wrapping_mul(0x0100_0000_01b3) }
