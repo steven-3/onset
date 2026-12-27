@@ -1,0 +1,108 @@
+/// Which app is a browser, and which of its windows are private. Those are never read.
+///
+/// Safari makes the text of a page readable by itself. A Chromium browser does it only when some app
+/// turns on `AXEnhancedUserInterface` in it, as VoiceOver does. Onset does not: that changes how the
+/// whole browser works, so there it finds the text only when it is readable already.
+namespace onset.platform.macos.browser
+
+@derive(Eq)
+pub enum Browser {
+    /// Chrome and the browsers built like it. The name is what they put into window titles.
+    Chromium(str)
+    Safari
+    /// A browser whose private windows cannot be told from the others.
+    Unknown
+}
+
+pub fn Browser.of(bundle: str) -> Option<Browser> {
+    match onset.core.chars.ascii_lowercase(bundle) {
+        "com.apple.safari" | "com.apple.safaritechnologypreview" => .Some(.Safari)
+        "com.google.chrome" | "com.google.chrome.beta" | "com.google.chrome.canary" | "com.google.chrome.dev" => .Some(.Chromium("Google Chrome"))
+        "org.chromium.chromium" => .Some(.Chromium("Chromium"))
+        "com.brave.browser" => .Some(.Chromium("Brave"))
+        "com.microsoft.edgemac" => .Some(.Chromium("Edge"))
+        _ => .None
+    }
+}
+
+/// The browser an app is. Any other that the style's list or the system (`opens_web_links`) knows for
+/// one is not told apart from its private windows. An Electron app that offers to open web pages has
+/// none, and neither has a web app a browser made of one page.
+pub fn Browser.of_app(bundle: str, is_electron: bool, opens_web_links: str -> bool) -> Option<Browser> {
+    if Browser.of(bundle) is .Some(browser) { return .Some(browser) }
+    let is_web_app = bundle.contains(".app.") || bundle.contains(".WebApp.")
+    if (onset.core.page.is_browser(bundle) && !is_web_app) || (!is_electron && opens_web_links(bundle)) { .Some(.Unknown) } else { .None }
+}
+
+/// Whether the window with this title is certainly not a private one.
+///
+/// Chromium ends the title of a private or guest window with the word for it in brackets, after its own
+/// name and in the language of the browser: "Mail - Google Chrome (Incognito)". Without its name in the
+/// title there is no telling.
+pub fn Browser.is_public(b: Browser, title: Option<str>) -> bool {
+    let .Some(shown) = title else { return false }
+    let lower = onset.core.chars.lowercase(shown)
+    if lower.contains("incognito") || lower.contains("inprivate") || lower.contains("private brows") { return false }
+    match b {
+        .Chromium(name) => {
+            let .Some(at) = last_of(shown, name) else { return false }
+            !onset.core.strings.has_any(shown[at..], "(（[")
+        }
+        // Safari says it only in words of its own language.
+        .Safari => {
+            for word in SAFARI_PRIVATE { if lower.contains(word) { return false } }
+            true
+        }
+        .Unknown => false
+    }
+}
+
+priv fn last_of(text: str, name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    let from: u64 = 0
+    while (try text.find_from(name, from)).ok() is .Some(at) {
+        found = .Some(at)
+        from = at + name.len()
+    }
+    found
+}
+
+/// Safari's words for a private window in the languages it has, in lower case.
+const SAFARI_PRIVATE: [str; 36] = [
+    "anonymné prezeranie"
+    "anonymní procházení"
+    "duyệt riêng tư"
+    "navegació privada"
+    "navegación privada"
+    "navegação privada"
+    "navigare privată"
+    "navigation privée"
+    "navigazione privata"
+    "pelayaran peribadi"
+    "penelusuran pribadi"
+    "privat browser"
+    "privat nettlesing"
+    "privat surfning"
+    "private browsing"
+    "privates surfen"
+    "privatno pretraživanje"
+    "privát böngészés"
+    "privémodus"
+    "przeglądanie prywatne"
+    "yksityinen selaus"
+    "zasebno brskanje"
+    "özel dolaşma"
+    "ιδιωτική περιήγηση"
+    "приватний перегляд"
+    "частный доступ"
+    "גלישה פרטית"
+    "التصفح الخاص"
+    "تصفح خاص"
+    "गोपनीय ब्राउज़िंग"
+    "गोपनीय ब्राउज़िंग"
+    "ท่องเว็บแบบส่วนตัว"
+    "プライベートブラウズ"
+    "无痕浏览"
+    "私密瀏覽"
+    "개인정보 보호 브라우징"
+]

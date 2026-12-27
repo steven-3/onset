@@ -1,0 +1,78 @@
+# `inflect-platform` with its private modules open.
+[package]
+name = "open-platform"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../open-text/build.rs"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+inflect-core = { path = "../../../crates/inflect-core" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSRunningApplication",
+    "NSWorkspace",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "HIServices",
+    "AXActionConstants",
+    "AXAttributeConstants",
+    "AXConstants",
+    "AXError",
+    "AXRoleConstants",
+    "AXUIElement",
+    "AXValue",
+] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "AVCaptureDevice",
+    "AVMediaFormat",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFBase",
+    "CFData",
+    "CFDictionary",
+    "CFLocale",
+    "CFMachPort",
+    "CFNumber",
+    "CFRunLoop",
+    "CFString",
+    "CFURL",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSBundle",
+    "NSData",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSPathUtilities",
+    "NSString",
+    "NSURL",
+] }
+security-framework = "3.7.0"

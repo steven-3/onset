@@ -1,0 +1,22 @@
+namespace onset.platform.macos.screen_text
+
+test "password managers are known in any case" {
+    for id in ["com.1password.1password", "com.apple.Passwords", "com.apple.keychainaccess", "org.keepassxc.KeePassXC", "com.hicknhacksoftware.MacPass", "org.example.keepass-reader"] { assert is_password_manager(id, "App") }
+    assert is_password_manager("org.example.safe", "Password Safe")
+    for id in ["com.apple.mail", "com.apple.TextEdit", ""] { assert !is_password_manager(id, "Compass") }
+}
+
+test "what does not overlap is not visible" {
+    let window = Rect { x: 100.0, y: 100.0, width: 400.0, height: 300.0 }
+    assert overlap(Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }, window) is .None
+    assert overlap(Rect { x: 100.0, y: 400.0, width: 400.0, height: 20.0 }, window) is .None
+    assert overlap(Rect { x: 50.0, y: 50.0, width: 100.0, height: 100.0 }, window) == .Some(Rect { x: 100.0, y: 100.0, width: 50.0, height: 50.0 })
+}
+
+test "the nearest is read first, and nothing twice" {
+    let order = nearest_first(4, .Some(1))
+    assert order == [Turn { child: 0, from_end: true }, Turn { child: 2, from_end: false }, Turn { child: 3, from_end: false }]
+    let pieces = Pieces {}
+    for text in [" one ", "one", "x", "two"] { pieces.take(text) }
+    assert pieces.all == ["one", "two"] && pieces.chars == 6
+}

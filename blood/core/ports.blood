@@ -102,6 +102,8 @@ pub enum HotkeyEventKind {
     Up
     DoubleTap
     Cancel
+    /// The shortcut that pastes the last dictation, once for each press.
+    PasteLast
 }
 
 @derive(std.Json, Copy, Eq)
@@ -292,6 +294,9 @@ pub service HotkeyListener {
     /// Sends to `news` from then on, from a thread of its own.
     fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<HotkeyNews>) fails { onset.core.error.InflectError }
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError }
+    /// The shortcut that sends `HotkeyEventKind.PasteLast`, or none. It holds for a listener that runs and
+    /// for each later start.
+    fn set_paste_last(_binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {}
     fn stop() fails { onset.core.error.InflectError }
     fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { onset.core.diagnostics.HotkeyTapStats {} }
     fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { .AlreadyEnabled }
@@ -302,7 +307,12 @@ pub fn validate_binding(binding: onset.core.settings.HotkeyBinding) fails { onse
     if (try binding.validate()) is .Err(why) { fail .Deliver("invalid hotkey binding: $why") }
 }
 
-pub service TextInjector { fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> DeliveryOutcome fails { onset.core.error.InflectError } }
+pub service TextInjector {
+    fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> DeliveryOutcome fails { onset.core.error.InflectError }
+    /// Pastes `text` for a shortcut whose keys may still be down, and then puts the clipboard back as it
+    /// was. The words never stay on it, also when they cannot be pasted.
+    fn paste_and_put_back(text: str) -> DeliveryOutcome fails { onset.core.error.InflectError }
+}
 
 pub service Permissions {
     fn check(kind: onset.core.error.PermissionKind) -> PermissionState

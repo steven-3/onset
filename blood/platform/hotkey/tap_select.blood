@@ -1,0 +1,98 @@
+/// Which kind of event tap a shortcut gets, and what its callback and the rest of the listener tell
+/// each other without waiting.
+namespace onset.platform.hotkey.tap_select
+
+@derive(Copy, Eq)
+pub struct SelectedTap<T> {
+    pub tap: T
+    pub kind: onset.core.diagnostics.HotkeyTapKind
+    pub swallow_enabled: bool
+}
+
+/// What the user allows. Either is enough to listen.
+@derive(Copy, Eq)
+pub struct Access { pub accessibility: bool, pub listening: bool }
+
+/// With Accessibility allowed, an active tap for every shortcut, which passes the keys on unless
+/// `wants_swallow` is set. Else, or when the system refuses that, one that only listens.
+pub fn select_tap<T: ?Discard>(
+    wants_swallow: bool,
+    access: Access,
+    try_create: onset.core.diagnostics.HotkeyTapKind -> Option<T>,
+) -> Option<SelectedTap<T>> {
+    if access.accessibility {
+        if move try_create(.Active) is .Some(tap) { return .Some(SelectedTap { tap, kind: .Active, swallow_enabled: wants_swallow }) }
+    } else if !access.listening {
+        return .None
+    }
+    match move try_create(.ListenOnly) {
+        .Some(tap) => .Some(SelectedTap { tap, kind: .ListenOnly, swallow_enabled: false })
+        .None => .None
+    }
+}
+
+/// Set by the callback, which never waits, and read by the source on the same run loop that passes it
+/// on, and by the thread that owns the listener.
+pub struct TapSignals {
+    priv received_event: Atomic<bool>
+    priv pending_first_event: Atomic<bool>
+    priv first_unit: Atomic<u8>
+    priv reenabled: Atomic<u64>
+    priv reenabled_told: Atomic<u64>
+    priv pending_reconcile: Atomic<bool>
+    priv shortcut_active: Atomic<bool>
+}
+
+pub fn TapSignals.new() -> TapSignals {
+    TapSignals {
+        received_event: Atomic.new(false)
+        pending_first_event: Atomic.new(false)
+        first_unit: Atomic.new(0)
+        reenabled: Atomic.new(0)
+        reenabled_told: Atomic.new(0)
+        pending_reconcile: Atomic.new(false)
+        shortcut_active: Atomic.new(false)
+    }
+}
+
+pub fn TapSignals.received_event(s: TapSignals) -> bool { s.received_event.load(.Acquire) }
+
+pub fn TapSignals.reenable_count(s: TapSignals) -> u64 { s.reenabled.load(.Acquire) }
+
+/// Keeps in what unit the first event told its time. True only for that one.
+pub fn TapSignals.record_event(s: TapSignals, unit: onset.core.diagnostics.HotkeyTimestampUnit) -> bool {
+    if s.received_event.load(.Relaxed) || s.received_event.swap(true, .AcqRel) { return false }
+    s.first_unit.store(match unit {
+        .Nanoseconds => 1
+        .MachTicks => 2
+        .CallbackTime => 3
+    }, .Release)
+    s.pending_first_event.store(true, .Release)
+    true
+}
+
+pub fn TapSignals.take_first_event(s: TapSignals) -> Option<onset.core.diagnostics.HotkeyTimestampUnit> {
+    if !s.pending_first_event.swap(false, .AcqRel) { return .None }
+    match s.first_unit.load(.Acquire) {
+        1 => .Some(.Nanoseconds)
+        2 => .Some(.MachTicks)
+        _ => .Some(.CallbackTime)
+    }
+}
+
+pub fn TapSignals.set_shortcut_active(s: TapSignals, active: bool) { s.shortcut_active.store(active, .Release) }
+
+pub fn TapSignals.is_shortcut_active(s: TapSignals) -> bool { s.shortcut_active.load(.Acquire) }
+
+pub fn TapSignals.record_reenable(s: TapSignals) -> u64 { s.reenabled.fetch_add(1, .AcqRel).wrapping_add(1) }
+
+/// How often the tap was turned on again, when that has changed since the last question.
+pub fn TapSignals.take_reenable(s: TapSignals) -> Option<u64> {
+    let now = s.reenabled.load(.Acquire)
+    let before = s.reenabled_told.swap(now, .AcqRel)
+    if now > before { .Some(now) } else { .None }
+}
+
+pub fn TapSignals.request_reconcile(s: TapSignals) { s.pending_reconcile.store(true, .Release) }
+
+pub fn TapSignals.take_reconcile(s: TapSignals) -> bool { s.pending_reconcile.swap(false, .AcqRel) }

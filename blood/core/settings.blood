@@ -41,6 +41,9 @@ const FAMILIES: [Family; 5] = [.Control, .Option, .Shift, .Command, .Fn]
 
 pub fn Modifier.is_side_specific(m: Modifier) -> bool { !(m is .Control | .Option | .Shift | .Command | .Fn) }
 
+/// Whether one key press can be both: the same modifier, on the same side or on any.
+priv fn overlaps(a: Modifier, b: Modifier) -> bool { a.family() == b.family() && (a == b || !a.is_side_specific() || !b.is_side_specific()) }
+
 pub fn Modifier.symbol(m: Modifier) -> str {
     match m {
         .Control => "⌃"
@@ -113,6 +116,7 @@ priv fn normalize_token(raw: str) -> str {
     out
 }
 
+@derive(Eq)
 struct Key {
     name: str
     is_function: bool = false
@@ -244,6 +248,26 @@ pub fn HotkeyBinding.parse(input: str) -> HotkeyBinding fails { HotkeyParseError
     binding
 }
 
+/// Whether somebody who presses the keys of `other` presses those of `b` too. `b` may be a single
+/// modifier, which counts when `other` cannot be pressed without it.
+priv fn is_pressed_with(b: HotkeyBinding, other: HotkeyBinding) -> bool {
+    let .Some(key) = b.key else {
+        // A shortcut that takes the modifier on either side can be pressed with the other one.
+        for mine in b.modifiers {
+            if !other.modifiers.any({ theirs => overlaps(mine, theirs) && (!mine.is_side_specific() || mine == theirs) }) { return false }
+        }
+        return true
+    }
+    let .Some(other_key) = other.key else { return false }
+    if (try canonicalize_key(key)).ok() != (try canonicalize_key(other_key)).ok() { return false }
+    // The listener lets Fn be held beside a shortcut that does not name it.
+    let mine = b.modifiers.filter({ m => m != .Fn })
+    let theirs = other.modifiers.filter({ m => m != .Fn })
+    if mine.len() != theirs.len() { return false }
+    for m in mine { if !theirs.any({ t => overlaps(m, t) }) { return false } }
+    true
+}
+
 pub fn HotkeyBinding.display_symbols(b: HotkeyBinding) -> str {
     if b.is_modifier_only() { return b.modifiers[0].symbol() }
     let out = ""
@@ -282,6 +306,13 @@ pub enum Activation {
 pub struct PasteBehavior {
     pub paste_at_cursor: bool = true
     pub restore_clipboard: bool = true
+}
+
+/// The shortcut that pastes the last dictation once more: Control+Command+V. Windows has another one.
+@derive(std.Json, Eq)
+pub struct PasteLast {
+    pub enabled: bool = false
+    pub shortcut: HotkeyBinding = HotkeyBinding { modifiers: [.Control, .Command], key: .Some("V") }
 }
 
 /// `WarmPolicy.unload_after_idle_secs` when the computer's memory decides. A number, and not a word,
@@ -354,6 +385,7 @@ pub struct Settings {
     pub modes: Vec<onset.core.mode.Mode> = onset.core.mode.Mode.built_in()
     pub providers: Vec<onset.core.provider.ProviderConfig> = []
     pub paste: PasteBehavior = PasteBehavior {}
+    pub paste_last: PasteLast = PasteLast {}
     pub warm: WarmPolicy = WarmPolicy {}
     pub history: HistoryPolicy = HistoryPolicy {}
     pub llm_timeout_ms: u32 = DEFAULT_LLM_TIMEOUT_MS
@@ -395,6 +427,18 @@ pub struct Settings {
 pub fn Settings.is_a_service(s: Settings, id: onset.core.ids.ProviderId) -> bool {
     for provider in s.providers { if provider.id == id && !(provider.kind is .LocalLlama { .. }) { return true } }
     false
+}
+
+/// The shortcut that pastes the last dictation, while it is on. One that clashes with hold to talk, as a
+/// file changed by hand can have, does nothing: hold to talk goes first.
+pub fn Settings.paste_last_shortcut(s: Settings) -> Option<HotkeyBinding> { if s.paste_last.enabled && s.paste_last_trouble() is .None { .Some(s.paste_last.shortcut.clone()) } else { .None } }
+
+/// What is wrong with the shortcut that pastes the last dictation, in words for the user. It may not
+/// be, or need, the keys of hold to talk while it is on.
+pub fn Settings.paste_last_trouble(s: Settings) -> Option<str> {
+    if s.paste_last.shortcut.key is .None { return .Some(onset.core.copy.PASTE_LAST_NEEDS_KEY.clone()) }
+    if s.paste_last.enabled && is_pressed_with(s.hotkey, s.paste_last.shortcut) { return .Some(onset.core.copy.PASTE_LAST_SAME_KEYS.clone()) }
+    .None
 }
 
 /// The mode with this id: one from the list, else a built-in one the list does not show.

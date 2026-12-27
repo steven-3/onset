@@ -82,6 +82,13 @@ pub const ANY_LANGUAGE_LABEL: str = "Any language"
 /// Under "Language" when the speech model leaves no choice.
 pub fn only_language(name: str) -> str { "This speech model knows only ${name}." }
 
+/// The shortcut that pastes the last dictation: under it in Settings, and in the bar.
+pub const PASTE_LAST_ABOUT: str = "Puts your last dictation where the cursor is now. Your clipboard stays as it was."
+pub const PASTE_LAST_RECORD: str = "Press the keys that paste your last dictation."
+pub const PASTE_LAST_NEEDS_KEY: str = "Add a letter or another key to this shortcut."
+pub const PASTE_LAST_SAME_KEYS: str = "Hold to talk uses these keys. Choose other ones."
+pub const PASTE_LAST_NOTHING: str = "No dictation to paste"
+
 pub const HISTORY_RAW: str = "What you said"
 /// In place of the words of a dictation that a password field was part of.
 pub const HISTORY_HIDDEN: str = "Kept from a password field"

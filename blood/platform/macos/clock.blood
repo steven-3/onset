@@ -1,0 +1,47 @@
+/// When a key was pressed, by what the event says and the clocks say now.
+namespace onset.platform.macos.clock
+
+/// The longest an event may have been under way and still be believed.
+pub const EVENT_TIMESTAMP_PLAUSIBILITY_NS: u64 = 5_000_000_000
+
+/// How many nanoseconds a tick of the Mac's clock is: 1/1 with Intel, 125/3 with Apple silicon.
+@derive(Copy, Eq) @repr(C)
+pub struct MachTimebase {
+    pub numer: u32
+    pub denom: u32
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct ResolvedEventTime {
+    pub unit: onset.core.diagnostics.HotkeyTimestampUnit
+    pub uptime_ns: u64
+    pub epoch_ms: u64
+}
+
+priv fn plausible_age(at_ns: u64, now_ns: u64) -> Option<u64> {
+    if at_ns > now_ns || now_ns - at_ns > EVENT_TIMESTAMP_PLAUSIBILITY_NS { .None } else { .Some(now_ns - at_ns) }
+}
+
+priv fn ticks_to_ns(ticks: u64, base: MachTimebase) -> Option<u64> {
+    let (numer, denom) = (base.numer.to_u64(), base.denom.to_u64())
+    let whole = ticks / denom
+    if whole > std.u64.MAX / numer { return .None }
+    // Both parts of the second product are under 2^32.
+    let rest = (ticks % denom) * numer / denom
+    let ns = (whole * numer).wrapping_add(rest)
+    if ns < rest { .None } else { .Some(ns) }
+}
+
+/// The time in an event of the system, which does not say whether it counts nanoseconds or ticks. The
+/// one that gives a time of the last seconds is right. When both do, as in the first seconds after the
+/// Mac started, or neither, this moment is.
+pub fn resolve_event_time_at(raw: u64, base: MachTimebase, now_ns: u64, now_epoch_ms: u64) -> ResolvedEventTime {
+    let now = ResolvedEventTime { unit: .CallbackTime, uptime_ns: now_ns, epoch_ms: now_epoch_ms }
+    if raw == 0 || base.numer == 0 || base.denom == 0 { return now }
+    let in_ns = plausible_age(raw, now_ns)
+    let ticks_ns: Option<u64> = if base.numer == base.denom { .None } else { ticks_to_ns(raw, base) }
+    let in_ticks: Option<u64> = if ticks_ns is .Some(ns) { plausible_age(ns, now_ns) } else { .None }
+    if in_ns is .Some(age) && in_ticks is .None { return ResolvedEventTime { unit: .Nanoseconds, uptime_ns: raw, epoch_ms: now_epoch_ms.saturating_sub(age / 1_000_000) } }
+    if in_ticks is .Some(age) && in_ns is .None { return ResolvedEventTime { unit: .MachTicks, uptime_ns: now_ns.saturating_sub(age), epoch_ms: now_epoch_ms.saturating_sub(age / 1_000_000) } }
+    now
+}

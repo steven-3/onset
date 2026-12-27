@@ -1,0 +1,47 @@
+namespace compare.platform.macos.screen_text
+
+@derive(std.Json)
+priv struct App { bundle: str, name: str }
+
+@derive(std.Json, Copy)
+priv struct Children { count: u64, from: Option<u64> }
+
+@derive(std.Json, Copy)
+priv struct Child { child: u64, from_end: bool }
+
+@derive(std.Json)
+priv struct Two { a: Vec<f64>, b: Vec<f64> }
+
+@derive(std.Json)
+priv struct Taken { pieces: Vec<str>, chars: u64 }
+
+priv fn order(c: Children) -> Vec<Child> {
+    let out: Vec<Child> = []
+    for turn in onset.platform.macos.screen_text.nearest_first(c.count, c.from) { out.push(Child { child: turn.child, from_end: turn.from_end }) }
+    out
+}
+
+priv fn rect(of: Vec<f64>) -> onset.platform.macos.screen_text.Rect { onset.platform.macos.screen_text.Rect { x: of[0], y: of[1], width: of[2], height: of[3] } }
+
+priv fn overlap(two: Two) -> Option<Vec<f64>> { if onset.platform.macos.screen_text.overlap(rect(two.a), rect(two.b)) is .Some(r) { .Some([r.x, r.y, r.width, r.height]) } else { .None } }
+
+priv fn taken(texts: Vec<str>) -> Taken {
+    let pieces = onset.platform.macos.screen_text.Pieces {}
+    for text in texts { pieces.take(text) }
+    Taken { pieces: pieces.all.clone(), chars: pieces.chars }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "password_manager" => c.run<App, bool> { app => onset.platform.macos.screen_text.is_password_manager(app.bundle, app.name) }
+        "order" => c.run(order)
+        "overlap" => c.run(overlap)
+        "taken" => c.run(taken)
+        _ => {}
+    }
+}
+
+@export("compare_platform_macos_screen_text")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

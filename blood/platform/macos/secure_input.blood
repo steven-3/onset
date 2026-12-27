@@ -1,0 +1,186 @@
+/// Whether the focused field takes secret text.
+///
+/// macOS tells apps that typing is private with one switch, secure input. It counts for the whole
+/// session: a password manager, a terminal or a browser window in the background turns it on for every
+/// app, and one that forgets to turn it off leaves it on. So it only starts the questions: which app has
+/// the keyboard, and what the focused element says it is.
+///
+/// Who turned the switch on is not one of them, because macOS does not tell. Its session has
+/// `kCGSSessionSecureInputPID`, but the window server writes the app in front there, whoever turned the
+/// switch on (read in SkyLight of macOS 27.2: `foregroundSwitchNotifyProc` is the only place that sets
+/// it, and `CGXSetSecureEventInput` does not look at its caller).
+///
+/// What Chromium does is from its source (`render_widget_host_view_mac.mm`,
+/// `browser_accessibility_cocoa.mm`, `input_method_controller.cc`):
+/// - It turns secure input on for a password field, and also for a one-line field that was one before
+///   ("show password") or that a page only draws as one. Accessibility marks the first and not the
+///   others. A text of several lines is never one of them, short of a page that hides a text area with a
+///   style of its own.
+/// - It can leave secure input on when the focus goes from a password field in one of its pages to a text
+///   in another.
+/// - An app that has not built its accessibility tree yet answers with the page's scroll area or with
+///   nothing, and never with a text area.
+namespace onset.platform.macos.secure_input
+
+const MS: u64 = 1_000_000
+/// The most the questions about secure input and the later tries take together. A paste waits for them,
+/// and only while secure input is on.
+const BUDGET: u64 = 200 * MS
+/// The wait before an app that did not say what its focused element is gets asked again, and before a
+/// keyboard that is not in the app in front is believed: while the user changes apps the two disagree
+/// for a moment.
+const ASK_AGAIN: u64 = 40 * MS
+const ASK_AGAIN_TIMES: u64 = 3
+/// How long a web page has to tell that the focus went to a password field. Its browser turns secure
+/// input on at once and changes the accessibility tree a moment later.
+const SETTLE: u64 = 60 * MS
+
+/// Apps that ask for a password on behalf of macOS.
+pub fn is_system_dialog(id: str) -> bool { id == "com.apple.SecurityAgent" || id == "com.apple.LocalAuthentication.UIAgent" || id == "com.apple.loginwindow" }
+
+/// What the focused element says about itself.
+@derive(std.Json, Eq)
+pub struct Element {
+    pub role: Option<str> = .None
+    pub takes_passwords: bool = false
+    /// Text can be put into it, whatever its role is.
+    pub is_editable: bool = false
+    /// It is in a page Chromium shows.
+    pub in_chromium: bool = false
+    /// It is in a web page, whatever shows it.
+    pub in_web_page: bool = false
+}
+
+priv fn has_text_role(e: Element) -> bool { (e.role ?? "") is "AXTextField" | "AXTextArea" | "AXComboBox" }
+
+/// The element with the keyboard, asked of the system and not of the app in front: a password manager's
+/// panel can have the keyboard without its app coming to the front.
+@derive(std.Json, Eq)
+pub struct Focus {
+    pub pid: Option<i32> = .None
+    pub element: Option<Element> = .None
+}
+
+/// An app that has the keyboard without being the one a look began with.
+@derive(Eq)
+pub struct OtherApp {
+    pub bundle_id: Option<str> = .None
+    pub name: Option<str> = .None
+    /// It has come to the front since: the user changed apps, and it is no panel.
+    pub is_in_front: bool = false
+}
+
+/// The app that a look begins with.
+@derive(Eq)
+pub struct FrontAppInfo {
+    pub pid: i32
+    pub bundle_id: Option<str> = .None
+    pub app_name: str = ""
+    pub is_electron: bool = false
+}
+
+/// An element that `Screen.focused_in_front` found, until `Screen.forget`.
+@derive(Copy, Eq)
+pub struct Handle { pub id: u64 }
+
+/// The Mac as a look sees it. Tests have their own. All but `is_secure_input_on` and the questions about
+/// the app in front are asked only while secure input is on.
+pub service Screen {
+    fn is_secure_input_on() -> bool
+    fn is_locked() -> bool
+    fn focus(front: FrontAppInfo, at_most_ns: u64) -> Focus
+    /// Asked only when the keyboard is not in the app in front.
+    fn other_app(pid: i32) -> OtherApp
+    /// Whether macOS shows a window that asks for a password. Asked only when nobody says where the
+    /// keyboard is: such a window can stay open for hours while the user types elsewhere.
+    fn is_password_window_open() -> bool
+    /// The focused element of the app in front, wherever the keyboard is.
+    fn focused_in_front(front: FrontAppInfo) -> Option<Handle>
+    fn takes_passwords(element: Handle) -> bool
+    fn describe(element: Handle) -> Element
+    fn forget(element: Handle)
+    fn wait(ns: u64)
+}
+
+/// The answer when macOS names no app in front: a doubt while secure input is on.
+pub fn without_an_app_in_front(is_secure_input_on: bool) -> Option<onset.core.secret_field.SecretField> { if is_secure_input_on { .Some(doubted(.FocusUnknown, .None)) } else { .None } }
+
+enum Verdict {
+    Ordinary
+    /// The page may be about to say more.
+    OrdinaryIfItStays
+    Secret(onset.core.secret_field.SecretField)
+}
+
+/// The focused element of the app in front, which the caller has to `forget`, and why the words may not
+/// go there, if they may not. `settled` when another look has just ended: a web page is not given time
+/// again.
+pub fn look(front: FrontAppInfo, settled: bool) -> (Option<onset.core.secret_field.SecretField>, Option<Handle>) needs { Screen } {
+    let deadline = std.perf.now_ns() + BUDGET
+    let stayed = settled
+    let asked_again: u64 = 0
+    loop {
+        let focused = Screen.focused_in_front(front)
+        let wait = match verdict(front, focused, deadline.saturating_sub(std.perf.now_ns())) {
+            .Ordinary => return (.None, focused)
+            .OrdinaryIfItStays => {
+                if stayed { return (.None, focused) }
+                stayed = true
+                SETTLE
+            }
+            .Secret(field) => {
+                let may_change_soon = field.why is .ElementUnknown | .FocusUnknown | .OtherWindow
+                if !may_change_soon || asked_again == ASK_AGAIN_TIMES || deadline.saturating_sub(std.perf.now_ns()) < ASK_AGAIN { return (.Some(field.clone()), focused) }
+                asked_again += 1
+                ASK_AGAIN
+            }
+        }
+        if focused is .Some(element) { Screen.forget(element) }
+        Screen.wait(wait)
+    }
+}
+
+priv fn password(role: Option<str>) -> Verdict { .Secret(onset.core.secret_field.SecretField { role: role.clone(), ..onset.core.secret_field.SecretField.password() }) }
+
+priv fn system_window(role: Option<str>) -> Verdict {
+    .Secret(onset.core.secret_field.SecretField { certain: true, why: .SystemDialog, holder: .System, role: role.clone(), blocked_by: .Some(onset.core.copy.BLOCKED_BY_SYSTEM.clone()) })
+}
+
+priv fn doubted(why: onset.core.secret_field.SecretWhy, role: Option<str>) -> onset.core.secret_field.SecretField {
+    onset.core.secret_field.SecretField { certain: false, why, holder: .Unknown, role: role.clone(), blocked_by: .Some(onset.core.copy.BLOCKED_BY_UNKNOWN.clone()) }
+}
+
+priv fn doubt(why: onset.core.secret_field.SecretWhy, role: Option<str>) -> Verdict { .Secret(doubted(why, role)) }
+
+/// The rules. In doubt a field counts as a password field.
+priv fn verdict(front: FrontAppInfo, focused: Option<Handle>, left: u64) -> Verdict needs { Screen } {
+    if focused is .Some(element) && Screen.takes_passwords(element) { return password(Screen.describe(element).role) }
+    if !Screen.is_secure_input_on() { return .Ordinary }
+    if Screen.is_locked() { return system_window(.None) }
+    let focus = Screen.focus(front, left)
+    let .Some(pid) = focus.pid else { return if Screen.is_password_window_open() { system_window(.None) } else { doubt(.FocusUnknown, .None) } }
+    if pid == front.pid { return in_front(front, if focused is .Some(element) { Screen.describe(element) } else { Element {} }) }
+    let app = Screen.other_app(pid)
+    let element = focus.element.clone() ?? Element {}
+    if app.bundle_id is .Some(id) && is_system_dialog(id) { return system_window(element.role) }
+    if element.takes_passwords { return password(element.role) }
+    if app.is_in_front { return doubt(.FocusUnknown, element.role) }
+    let name = app.name.clone() ?? onset.core.copy.BLOCKED_BY_UNKNOWN.clone()
+    .Secret(onset.core.secret_field.SecretField { certain: true, why: .OtherWindow, holder: .OtherApp, role: element.role.clone(), blocked_by: .Some(name) })
+}
+
+/// The rules for a field of the app in front that has the keyboard and is not marked, while that app or
+/// any other keeps typing private.
+priv fn in_front(front: FrontAppInfo, element: Element) -> Verdict {
+    if !element.is_editable && !has_text_role(element) { return doubt(.ElementUnknown, element.role) }
+    // Its question for a password looks like any other line.
+    if front.bundle_id is .Some(id) && onset.core.style.is_terminal(id) { return doubt(.Terminal, element.role) }
+    if element.in_chromium || front.is_electron { return if (element.role ?? "") == "AXTextArea" { .OrdinaryIfItStays } else { doubt(.NotMarked, element.role) } }
+    // The app draws its fields itself, and may not mark one for passwords.
+    if !has_text_role(element) { return doubt(.NotMarked, element.role) }
+    // AppKit, WebKit and Gecko mark their password fields.
+    if element.in_web_page { .OrdinaryIfItStays } else { .Ordinary }
+}
+
+/// The app writes the role. The log gets it only when it looks like one.
+pub fn is_a_role(role: str) -> bool { role.len() <= 40 && role.starts_with("AX") && onset.core.strings.all(role, { c => c < 128 && std.text.is_ascii_alnum(c.to_u8()) }) }

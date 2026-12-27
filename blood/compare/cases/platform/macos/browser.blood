@@ -1,0 +1,30 @@
+namespace compare.platform.macos.browser
+
+@derive(std.Json)
+priv struct Window { bundle: str, title: Option<str> }
+
+priv fn named(browser: Option<onset.platform.macos.browser.Browser>) -> str {
+    match browser {
+        .None => "none"
+        .Some(it) => match it {
+            .Chromium(name) => "chromium $name"
+            .Safari => "safari"
+            .Unknown => "unknown"
+        }
+    }
+}
+
+priv fn is_public(window: Window) -> Option<bool> { if onset.platform.macos.browser.Browser.of(window.bundle) is .Some(browser) { .Some(browser.is_public(window.title)) } else { .None } }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "of" => c.run<str, str> { id => named(onset.platform.macos.browser.Browser.of(id)) }
+        "is_public" => c.run(is_public)
+        _ => {}
+    }
+}
+
+@export("compare_platform_macos_browser")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

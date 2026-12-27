@@ -1,0 +1,112 @@
+/// What of a window is read, and in which order. `onset.os.mac.screen_text` does the reading.
+namespace onset.platform.macos.screen_text
+
+/// The most characters taken from the window, and from one piece of it.
+pub const MAX_CHARS: u64 = 12_000
+pub const MAX_PIECE: u64 = 2_000
+
+/// Apps that show passwords, by the start of their bundle id, in small letters.
+const PASSWORD_MANAGERS: [str; 22] = [
+    "com.1password."
+    "com.agilebits."
+    "com.apple.keychainaccess"
+    "com.apple.passwords"
+    "com.authy."
+    "com.bitwarden."
+    "com.callpod.keeper"
+    "com.dashlane."
+    "com.enpass."
+    "com.hicknhacksoftware.macpass"
+    "com.keepassium."
+    "com.keepersecurity."
+    "com.lastpass."
+    "com.markmcguill.strongbox"
+    "com.nordpass."
+    "com.nordvpn.nordpass"
+    "com.outercorner.secrets"
+    "com.roboform."
+    "com.sinew.enpass"
+    "in.sinew.enpass"
+    "me.proton.pass"
+    "org.keepassxc."
+]
+
+const PASSWORD_WORDS: [str; 5] = ["password", "passwort", "keepass", "keychain", "vaultwarden"]
+
+/// By its id, and any app that says so in its id or its name.
+pub fn is_password_manager(bundle: str, name: str) -> bool {
+    let id = onset.core.chars.ascii_lowercase(bundle)
+    let title = onset.core.chars.ascii_lowercase(name)
+    for start in PASSWORD_MANAGERS { if id.starts_with(start) { return true } }
+    for word in PASSWORD_WORDS { if id.contains(word) || title.contains(word) { return true } }
+    false
+}
+
+/// A child of an element, and whether it is read from its end.
+@derive(Copy, Eq)
+pub struct Turn {
+    pub child: u64
+    /// It stands before the field, so its last child is the nearest: the newest message of a chat.
+    pub from_end: bool
+}
+
+/// The children without the one at `from`, by how near they are to it: the one before it, the one after
+/// it, and so on outwards.
+pub fn nearest_first(count: u64, from: Option<u64>) -> Vec<Turn> {
+    let order: Vec<Turn> = []
+    let .Some(middle) = from else {
+        for child in 0..count { order.push(Turn { child, from_end: false }) }
+        return order
+    }
+    for apart in 1..std.num.max(count, middle) + 1 {
+        if apart <= middle && middle - apart < count { order.push(Turn { child: middle - apart, from_end: true }) }
+        if middle + apart < count { order.push(Turn { child: middle + apart, from_end: false }) }
+    }
+    order
+}
+
+@derive(Copy, Eq) @repr(C)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+}
+
+/// The part that is in both.
+pub fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+    let left = a.x.max(b.x)
+    let top = a.y.max(b.y)
+    let right = (a.x + a.width).min(b.x + b.width)
+    let bottom = (a.y + a.height).min(b.y + b.height)
+    if right > left && bottom > top { .Some(Rect { x: left, y: top, width: right - left, height: bottom - top }) } else { .None }
+}
+
+/// The text that was found so far, a piece for each element that had some.
+pub struct Pieces {
+    pub all: Vec<str> = []
+    pub chars: u64 = 0
+}
+
+pub fn Pieces.take(mut p: Pieces, found: str) {
+    let text = onset.core.chars.trim(found)
+    let letters: u64 = 0
+    for c in text.chars() {
+        if std.text.is_alphanumeric(c) { letters += 1 }
+        if letters == 2 { break }
+    }
+    // One letter or an icon says nothing.
+    if letters < 2 { return }
+    // Links and buttons repeat the text inside them.
+    if p.all.len() > 0 && p.all[p.all.len() - 1] == text { return }
+    let room = std.num.min(MAX_PIECE, MAX_CHARS.saturating_sub(p.chars))
+    let kept = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == room { break }
+        kept.push_char(c)
+        count += 1
+    }
+    p.chars += count
+    p.all.push(kept)
+}

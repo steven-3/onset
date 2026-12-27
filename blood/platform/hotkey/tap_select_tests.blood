@@ -1,0 +1,33 @@
+namespace onset.platform.hotkey.tap_select
+
+/// The tap that comes out, and which were tried. `refused` is one that the system does not make.
+priv fn chosen(wants_swallow: bool, access: Access, refused: Option<onset.core.diagnostics.HotkeyTapKind>) -> str {
+    let tried = ""
+    let selected = select_tap<bool>(wants_swallow, access, { kind =>
+        tried.push(if kind is .Active { "a" } else { "l" })
+        if refused == .Some(kind) { .None } else { .Some(true) }
+    })
+    if selected is .Some(it) { "$tried: ${it.kind.as_str()} ${it.swallow_enabled}" } else { "$tried: none" }
+}
+
+test "the best tap that the user allows" {
+    for wants in [false, true] {
+        assert chosen(wants, Access { accessibility: true, listening: false }, .None) == "a: active $wants"
+        assert chosen(wants, Access { accessibility: true, listening: false }, .Some(.Active)) == "al: listen_only false"
+        assert chosen(wants, Access { accessibility: false, listening: true }, .None) == "l: listen_only false"
+        assert chosen(wants, Access { accessibility: false, listening: false }, .None) == ": none"
+    }
+}
+
+test "the first event is told once, and the others are counted" {
+    let s = TapSignals.new()
+    assert !s.received_event() && s.take_first_event() is .None && !s.is_shortcut_active()
+    assert s.record_event(.MachTicks) && !s.record_event(.Nanoseconds) && s.received_event()
+    assert s.take_first_event() == .Some(.MachTicks) && s.take_first_event() is .None
+    assert s.take_reenable() is .None
+    assert s.record_reenable() == 1 && s.record_reenable() == 2 && s.reenable_count() == 2
+    assert s.take_reenable() == .Some(2) && s.take_reenable() is .None
+    assert s.record_reenable() == 3 && s.take_reenable() == .Some(3)
+    s.request_reconcile()
+    assert s.take_reconcile() && !s.take_reconcile()
+}

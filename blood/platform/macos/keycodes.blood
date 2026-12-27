@@ -1,0 +1,236 @@
+/// The numbers macOS has for keys, and the modifiers in the flags of an event.
+namespace onset.platform.macos.keycodes
+
+const NONE: u16 = onset.platform.hotkey.state.NONE
+
+/// A modifier in the flags: the bit for either side, the bits the hardware adds for the left and the right key, and what
+/// stands for each key in `onset.platform.hotkey.state`, with its number.
+@derive(Copy)
+struct Side {
+    either: u64
+    left_flag: u64
+    right_flag: u64
+    left: u16
+    right: u16
+    left_key: u16
+    right_key: u16
+}
+
+const SIDES: [Side; 4] = [
+    Side { either: 0x4_0000, left_flag: 0x1, right_flag: 0x2000, left: 1, right: 2, left_key: 0x3b, right_key: 0x3e }
+    Side { either: 0x8_0000, left_flag: 0x20, right_flag: 0x40, left: 4, right: 8, left_key: 0x3a, right_key: 0x3d }
+    Side { either: 0x2_0000, left_flag: 0x2, right_flag: 0x4, left: 16, right: 32, left_key: 0x38, right_key: 0x3c }
+    Side { either: 0x10_0000, left_flag: 0x8, right_flag: 0x10, left: 64, right: 128, left_key: 0x37, right_key: 0x36 }
+]
+const FN_FLAG: u64 = 0x80_0000
+
+/// The modifiers in `flags`. Events that a program made may not say which side it is. Then the keyboard is asked, and
+/// when neither key is down it counts as the left one.
+pub fn decode_modifiers(flags: u64, is_code_down: u16 -> bool) -> u16 {
+    let state = if flags & FN_FLAG != 0 { onset.platform.hotkey.state.FN } else { NONE }
+    for side in SIDES {
+        if flags & side.either == 0 { continue }
+        let (left, right) = (flags & side.left_flag != 0, flags & side.right_flag != 0)
+        if !left && !right {
+            left = is_code_down(side.left_key)
+            right = is_code_down(side.right_key)
+        }
+        if left || !right { state |= side.left }
+        if right { state |= side.right }
+    }
+    state
+}
+
+pub fn keycode_to_physical(code: u16) -> onset.platform.hotkey.state.PhysicalKey {
+    match code {
+        0x00 => .Letter('A')
+        0x01 => .Letter('S')
+        0x02 => .Letter('D')
+        0x03 => .Letter('F')
+        0x04 => .Letter('H')
+        0x05 => .Letter('G')
+        0x06 => .Letter('Z')
+        0x07 => .Letter('X')
+        0x08 => .Letter('C')
+        0x09 => .Letter('V')
+        0x0b => .Letter('B')
+        0x0c => .Letter('Q')
+        0x0d => .Letter('W')
+        0x0e => .Letter('E')
+        0x0f => .Letter('R')
+        0x10 => .Letter('Y')
+        0x11 => .Letter('T')
+        0x12 => .Digit('1')
+        0x13 => .Digit('2')
+        0x14 => .Digit('3')
+        0x15 => .Digit('4')
+        0x16 => .Digit('6')
+        0x17 => .Digit('5')
+        0x18 => .Equal
+        0x19 => .Digit('9')
+        0x1a => .Digit('7')
+        0x1b => .Minus
+        0x1c => .Digit('8')
+        0x1d => .Digit('0')
+        0x1e => .RightBracket
+        0x1f => .Letter('O')
+        0x20 => .Letter('U')
+        0x21 => .LeftBracket
+        0x22 => .Letter('I')
+        0x23 => .Letter('P')
+        0x24 => .Return
+        0x25 => .Letter('L')
+        0x26 => .Letter('J')
+        0x27 => .Quote
+        0x28 => .Letter('K')
+        0x29 => .Semicolon
+        0x2a => .Backslash
+        0x2b => .Comma
+        0x2c => .Slash
+        0x2d => .Letter('N')
+        0x2e => .Letter('M')
+        0x2f => .Period
+        0x30 => .Tab
+        0x31 => .Space
+        0x32 => .Grave
+        0x33 => .Delete
+        0x35 => .Escape
+        0x36 => .RightCommand
+        0x37 => .LeftCommand
+        0x38 => .LeftShift
+        0x3a => .LeftOption
+        0x3b => .LeftControl
+        0x3c => .RightShift
+        0x3d => .RightOption
+        0x3e => .RightControl
+        0x3f => .Fn
+        0x40 => .Function(17)
+        0x4f => .Function(18)
+        0x50 => .Function(19)
+        0x5a => .Function(20)
+        0x60 => .Function(5)
+        0x61 => .Function(6)
+        0x62 => .Function(7)
+        0x63 => .Function(3)
+        0x64 => .Function(8)
+        0x65 => .Function(9)
+        0x67 => .Function(11)
+        0x69 => .Function(13)
+        0x6a => .Function(16)
+        0x6b => .Function(14)
+        0x6d => .Function(10)
+        0x6f => .Function(12)
+        0x71 => .Function(15)
+        0x73 => .Home
+        0x74 => .PageUp
+        0x75 => .ForwardDelete
+        0x76 => .Function(4)
+        0x77 => .End
+        0x78 => .Function(2)
+        0x79 => .PageDown
+        0x7a => .Function(1)
+        0x7b => .ArrowLeft
+        0x7c => .ArrowRight
+        0x7d => .ArrowDown
+        0x7e => .ArrowUp
+        _ => .Other(code)
+    }
+}
+
+/// None for what no key of a Mac is.
+pub fn physical_to_keycode(key: onset.platform.hotkey.state.PhysicalKey) -> Option<u16> {
+    match key {
+        .Letter('A') => .Some(0x00)
+        .Letter('S') => .Some(0x01)
+        .Letter('D') => .Some(0x02)
+        .Letter('F') => .Some(0x03)
+        .Letter('H') => .Some(0x04)
+        .Letter('G') => .Some(0x05)
+        .Letter('Z') => .Some(0x06)
+        .Letter('X') => .Some(0x07)
+        .Letter('C') => .Some(0x08)
+        .Letter('V') => .Some(0x09)
+        .Letter('B') => .Some(0x0b)
+        .Letter('Q') => .Some(0x0c)
+        .Letter('W') => .Some(0x0d)
+        .Letter('E') => .Some(0x0e)
+        .Letter('R') => .Some(0x0f)
+        .Letter('Y') => .Some(0x10)
+        .Letter('T') => .Some(0x11)
+        .Digit('1') => .Some(0x12)
+        .Digit('2') => .Some(0x13)
+        .Digit('3') => .Some(0x14)
+        .Digit('4') => .Some(0x15)
+        .Digit('6') => .Some(0x16)
+        .Digit('5') => .Some(0x17)
+        .Equal => .Some(0x18)
+        .Digit('9') => .Some(0x19)
+        .Digit('7') => .Some(0x1a)
+        .Minus => .Some(0x1b)
+        .Digit('8') => .Some(0x1c)
+        .Digit('0') => .Some(0x1d)
+        .RightBracket => .Some(0x1e)
+        .Letter('O') => .Some(0x1f)
+        .Letter('U') => .Some(0x20)
+        .LeftBracket => .Some(0x21)
+        .Letter('I') => .Some(0x22)
+        .Letter('P') => .Some(0x23)
+        .Return => .Some(0x24)
+        .Letter('L') => .Some(0x25)
+        .Letter('J') => .Some(0x26)
+        .Quote => .Some(0x27)
+        .Letter('K') => .Some(0x28)
+        .Semicolon => .Some(0x29)
+        .Backslash => .Some(0x2a)
+        .Comma => .Some(0x2b)
+        .Slash => .Some(0x2c)
+        .Letter('N') => .Some(0x2d)
+        .Letter('M') => .Some(0x2e)
+        .Period => .Some(0x2f)
+        .Tab => .Some(0x30)
+        .Space => .Some(0x31)
+        .Grave => .Some(0x32)
+        .Delete => .Some(0x33)
+        .Escape => .Some(0x35)
+        .RightCommand => .Some(0x36)
+        .LeftCommand => .Some(0x37)
+        .LeftShift => .Some(0x38)
+        .LeftOption => .Some(0x3a)
+        .LeftControl => .Some(0x3b)
+        .RightShift => .Some(0x3c)
+        .RightOption => .Some(0x3d)
+        .RightControl => .Some(0x3e)
+        .Fn => .Some(0x3f)
+        .Function(17) => .Some(0x40)
+        .Function(18) => .Some(0x4f)
+        .Function(19) => .Some(0x50)
+        .Function(20) => .Some(0x5a)
+        .Function(5) => .Some(0x60)
+        .Function(6) => .Some(0x61)
+        .Function(7) => .Some(0x62)
+        .Function(3) => .Some(0x63)
+        .Function(8) => .Some(0x64)
+        .Function(9) => .Some(0x65)
+        .Function(11) => .Some(0x67)
+        .Function(13) => .Some(0x69)
+        .Function(16) => .Some(0x6a)
+        .Function(14) => .Some(0x6b)
+        .Function(10) => .Some(0x6d)
+        .Function(12) => .Some(0x6f)
+        .Function(15) => .Some(0x71)
+        .Home => .Some(0x73)
+        .PageUp => .Some(0x74)
+        .ForwardDelete => .Some(0x75)
+        .Function(4) => .Some(0x76)
+        .End => .Some(0x77)
+        .Function(2) => .Some(0x78)
+        .PageDown => .Some(0x79)
+        .Function(1) => .Some(0x7a)
+        .ArrowLeft => .Some(0x7b)
+        .ArrowRight => .Some(0x7c)
+        .ArrowDown => .Some(0x7d)
+        .ArrowUp => .Some(0x7e)
+        .Other(code) => .Some(code)
+        _ => .None
+    }
+}

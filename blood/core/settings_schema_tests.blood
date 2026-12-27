@@ -111,3 +111,22 @@ test "the parity list names every setting, mode and style group" {
         for rule in (onset.core.style.AppStyles {}).rules() { assert parity.contains("\"${rule.id}\"") }
     }
 }
+
+test "neither shortcut can be set to the keys of the other" {
+    let s = onset.core.settings.Settings {}
+    let paste = s.paste_last.shortcut.clone()
+    let hold = onset.core.settings.HotkeyBinding.parse("F9")?
+    // Off, it takes no keys away.
+    set_setting(mut s, "hotkey", .Shortcut(paste.clone()))?
+    let before = s.clone()
+    assert (try set_setting(mut s, "paste_last.enabled", .Bool(true))) is .Err(_)
+    assert s == before
+    set_setting(mut s, "hotkey", .Shortcut(hold.clone()))?
+    set_setting(mut s, "paste_last.enabled", .Bool(true))?
+    assert (try set_setting(mut s, "hotkey", .Shortcut(paste))) is .Err(_)
+    assert (try set_setting(mut s, "paste_last.shortcut", .Shortcut(hold))) is .Err(_)
+    assert (try set_setting(mut s, "paste_last.shortcut", .Shortcut(onset.core.settings.HotkeyBinding.parse("Left Option")?))) is .Err(_)
+    set_setting(mut s, "paste_last.shortcut", .Shortcut(onset.core.settings.HotkeyBinding.parse("F10")?))?
+    let .Some(listens) = s.paste_last_shortcut() else { fail std.NotFound {} }
+    assert "$listens" == "F10"
+}
