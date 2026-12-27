@@ -31,7 +31,7 @@ enum PillState: Equatable {
     /// Words that were not pasted, who kept typing private, and whether History has them yet.
     case notPasted(NotPastedReason, blockedBy: String? = nil, saved: Bool = true)
     case permission(PermissionKind), noModel, error(String)
-    /// News of a T3 Code thread. It gives way to everything else.
+    /// News of a T3 Code thread, the calendar or the reminders. It gives way to everything else.
     case alert(HelperAlert)
 
     var completed: Bool {
@@ -90,6 +90,12 @@ final class RecordingPill {
     var onBusyChange: (() -> Void)?
     var onAlertHover: ((Bool) -> Void)?
     var onAlertAction: ((PillView.Action) -> Void)?
+    /// The small menu of a card, while it is open.
+    private var more: NSMenu?
+    /// Opens that menu below its button. A check picks from it by itself.
+    var openMore: (NSMenu, NSView) -> Void = { menu, button in
+        menu.popUp(positioning: nil, at: CGPoint(x: button.frame.minX, y: button.frame.minY - Space.unit), in: button.superview)
+    }
     /// The dictation the bar offers to copy, only while it does.
     private var notPasted: HistoryEntry?
     /// Learned words the bar has not told yet, because it was showing something else.
@@ -136,7 +142,7 @@ final class RecordingPill {
     }
 
     func shows(_ thread: String) -> Bool {
-        if case .alert(let alert) = state { alert.opens == thread } else { false }
+        if case .alert(let alert) = state { alert.step == .open(id: thread) } else { false }
     }
 
     func updated(to version: String) {
@@ -247,6 +253,7 @@ final class RecordingPill {
     }
 
     private func show(_ value: PillState, for duration: Duration? = nil) {
+        if case .alert = value {} else { more?.cancelTracking() }
         pending?.cancel()
         pending = nil
         dismissal?.cancel()
@@ -307,10 +314,27 @@ final class RecordingPill {
         if wasComplete { onCompletionChange?() }
     }
 
+    /// The card stays while the menu is open.
+    private func showMore() {
+        guard more == nil, let button = view.button(for: .more) else { return }
+        let menu = NSMenu()
+        let stop = NSMenuItem(title: CoreCopy.agendaStop, action: #selector(stopKind), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
+        more = menu
+        onAlertHover?(true)
+        openMore(menu, button)
+        more = nil
+        onAlertHover?(false)
+    }
+
+    @objc private func stopKind() { perform(.stopKind) }
+
     private func perform(_ action: PillView.Action) {
         do {
             switch action {
-            case .open, .later, .showWaiting: onAlertAction?(action)
+            case .step, .later, .stopKind: onAlertAction?(action)
+            case .more: showMore()
             case .dismiss: hide()
             case .undo:
                 if case .learned(let word) = state { try engine.undoLearned(word) }

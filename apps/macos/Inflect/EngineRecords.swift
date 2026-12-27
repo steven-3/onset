@@ -27,7 +27,10 @@ extension Settings {
         ownVoice = value.ownVoice
         fixSlips = value.fixSlips.map { ProviderId($0) }
         updates = value.updates
-        helper = HelperChoice(waiting: value.helper.waiting, finished: value.helper.finished, failed: value.helper.failed)
+        helper = HelperChoice(
+            waiting: value.helper.waiting, finished: value.helper.finished, failed: value.helper.failed,
+            calendar: value.helper.calendar, events: value.helper.events, flights: value.helper.flights, evening: value.helper.evening,
+            reminders: value.helper.reminders, due: value.helper.due, today: value.helper.today)
     }
 
     // The core also owns fields without a UI, including the LLM timeout.
@@ -54,7 +57,9 @@ extension Settings {
         value.ownVoice = ownVoice
         value.fixSlips = fixSlips?.value
         value.updates = updates
-        (value.helper.waiting, value.helper.finished, value.helper.failed) = (helper.waiting, helper.finished, helper.failed)
+        let kept = value.helper
+        value.helper = helper.record
+        (value.helper.servers, value.helper.told) = (kept.servers, kept.told)
     }
 
     private static let start = defaultSettings()

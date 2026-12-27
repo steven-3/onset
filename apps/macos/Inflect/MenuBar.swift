@@ -79,7 +79,10 @@ struct MenuPopover: View {
         VStack(alignment: .leading, spacing: Space.row) {
             header
             if updating { update }
-            if !store.helper.view.waiting.isEmpty { WaitingThreads(items: store.helper.view.waiting) }
+            // Both together take no more room than four rows.
+            let (waiting, coming) = (store.helper.view.waiting, store.helper.view.coming)
+            if !waiting.isEmpty { WaitingThreads(items: waiting, most: coming.isEmpty ? 3 : 2) }
+            if !coming.isEmpty { ComingUp(items: Array(coming.prefix(waiting.isEmpty ? 3 : 2))) }
             if blocked && !store.paused { blocker } else { modes }
             if let error = store.error {
                 Notice("exclamationmark.triangle", error, tint: Onset.warning, dismiss: ("Dismiss", { store.error = nil })) {}
@@ -96,6 +99,7 @@ struct MenuPopover: View {
             .motion(missing)
             .motion(store.languageModelOffer?.id)
             .motion(store.helper.view.waiting.map(\.id))
+            .motion(store.helper.view.coming)
             .task(id: copied) {
                 guard copied != nil else { return }
                 try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))

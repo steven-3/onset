@@ -453,6 +453,15 @@ windows = { status = "not-started", note = "the rules are in the engine already.
 ios = { status = "not-started", note = "", checked = "" }
 
 [[features]]
+id = "calendar-and-reminders"
+group = "ui"
+title = "Tells what is coming up in the calendar and the reminders"
+settings = ["helper.calendar", "helper.events", "helper.flights", "helper.evening", "helper.reminders", "helper.due", "helper.today"]
+mac = { status = "partial", note = ", off until Calendar or Reminders is turned on in Settings > General, which is when macOS asks for permission. A card before an event, with Join for a call, hours before a flight, in the evening before an early start, at the time of a reminder with Done, and once in the morning for the reminders without a time. Later, and a menu that turns the kind off. The menu lists at most three things. Nothing leaves the Mac. Not tried yet with a real calendar", checked = "Engine tests of the rules (`inflect-engine/src/helper/agenda/tests.rs`). Behavior check with made-up items (`apps/macos/Checks/AgendaCheck.swift`)" }
+windows = { status = "not-started", note = "the rules are in the engine already. Nothing reads a calendar there", checked = "" }
+ios = { status = "not-started", note = "", checked = "" }
+
+[[features]]
 id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"

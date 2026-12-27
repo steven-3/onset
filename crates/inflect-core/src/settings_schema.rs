@@ -34,6 +34,7 @@ pub enum SettingGroup {
     History,
     Memory,
     Helper,
+    Agenda,
 }
 
 impl SettingGroup {
@@ -47,6 +48,7 @@ impl SettingGroup {
             Self::History => "History",
             Self::Memory => "Memory",
             Self::Helper => "T3 Code",
+            Self::Agenda => "Calendar and reminders",
         }
     }
 }
@@ -294,6 +296,10 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
     NonUserFacingSetting {
         id: "helper.servers",
         reason: "The connected T3 Code machines, added and removed under T3 Code in Settings.",
+    },
+    NonUserFacingSetting {
+        id: "helper.told",
+        reason: "What was told from the calendar and the reminders, kept so that a new start does not tell it again.",
     },
 ];
 
@@ -624,6 +630,69 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::Bool(defaults.helper.failed),
             platforms: &[SettingPlatform::MacOs],
         },
+        SettingDescriptor {
+            id: "helper.calendar",
+            group: SettingGroup::Agenda,
+            label: "Calendar",
+            help: "Reads the calendars of this Mac and shows what is coming up in the menu.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.calendar),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.events",
+            group: SettingGroup::Agenda,
+            label: "Before an event starts",
+            help: "Ten minutes before, or in time to get to its place.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.events),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.flights",
+            group: SettingGroup::Agenda,
+            label: "Some hours before a flight",
+            help: "When the title of an event names a flight.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.flights),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.evening",
+            group: SettingGroup::Agenda,
+            label: "The evening before an early start",
+            help: "Once, when something starts before ten the next morning, or there is a flight.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.evening),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.reminders",
+            group: SettingGroup::Agenda,
+            label: "Reminders",
+            help: "Reads the reminders of this Mac and shows what is coming up in the menu.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.reminders),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.due",
+            group: SettingGroup::Agenda,
+            label: "When a reminder is due",
+            help: "At its time, with Done and Later.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.due),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.today",
+            group: SettingGroup::Agenda,
+            label: "In the morning, what is due today",
+            help: "Once, for reminders without a time.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.today),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -662,6 +731,13 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "helper.waiting" => SettingValue::Bool(settings.helper.waiting),
         "helper.finished" => SettingValue::Bool(settings.helper.finished),
         "helper.failed" => SettingValue::Bool(settings.helper.failed),
+        "helper.calendar" => SettingValue::Bool(settings.helper.calendar),
+        "helper.events" => SettingValue::Bool(settings.helper.events),
+        "helper.flights" => SettingValue::Bool(settings.helper.flights),
+        "helper.evening" => SettingValue::Bool(settings.helper.evening),
+        "helper.reminders" => SettingValue::Bool(settings.helper.reminders),
+        "helper.due" => SettingValue::Bool(settings.helper.due),
+        "helper.today" => SettingValue::Bool(settings.helper.today),
         _ => return Err(InflectError::Io(format!("unknown setting id: {id}"))),
     };
     Ok(value)
@@ -792,6 +868,13 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.waiting", SettingValue::Bool(v)) => settings.helper.waiting = v,
         ("helper.finished", SettingValue::Bool(v)) => settings.helper.finished = v,
         ("helper.failed", SettingValue::Bool(v)) => settings.helper.failed = v,
+        ("helper.calendar", SettingValue::Bool(v)) => settings.helper.calendar = v,
+        ("helper.events", SettingValue::Bool(v)) => settings.helper.events = v,
+        ("helper.flights", SettingValue::Bool(v)) => settings.helper.flights = v,
+        ("helper.evening", SettingValue::Bool(v)) => settings.helper.evening = v,
+        ("helper.reminders", SettingValue::Bool(v)) => settings.helper.reminders = v,
+        ("helper.due", SettingValue::Bool(v)) => settings.helper.due = v,
+        ("helper.today", SettingValue::Bool(v)) => settings.helper.today = v,
         _ => unreachable!("all described ids handled"),
     }
     Ok(())

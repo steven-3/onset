@@ -29,6 +29,8 @@ It also reads the name of the app in front, the title of its window and in a bro
 
 History keeps the text of your dictations until you delete it or the time you set is over. Settings > Privacy turns it off. Everything Onset keeps is in `~/Library/Application Support/Onset` on your Mac. Keys for services are in the Keychain, and so is the sign-in to ChatGPT: its tokens, the email address of the account, and a random number that names this Mac to OpenAI. The sign-ins to your T3 Codes are there too.
 
+With **Calendar** or **Reminders** on in Settings > General, Onset reads the events and reminders of yesterday, today and tomorrow from this Mac, to tell you shortly before something starts. macOS asks you first. They stay in memory, go into no file and no log, and are never sent anywhere. **Done** marks the reminder as done, and Onset changes nothing else. So that a new start does not tell you the same again, `settings.json` keeps for three days which ones it told you, as numbers made from their ids and times. Both are off until you turn them on.
+
 ## What leaves your Mac
 
 - Searching for or downloading a model asks Hugging Face, when you do it.

@@ -298,6 +298,7 @@ struct SettingsPage: View {
         }
         memory
         updates
+        AgendaGroup()
         HelperGroup()
     }
 

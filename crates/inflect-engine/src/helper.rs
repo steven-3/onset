@@ -2,9 +2,18 @@
 //! waits, and decides what is shown, when, joined with what, and for how long. No clock, process
 //! or screen: whoever asks gives the time in milliseconds since 1970 and says whether the screen
 //! is free.
+//!
+//! `agenda` adds what is coming up in the calendar and the reminders. There is one card at a time for all.
 
+mod agenda;
+
+pub use agenda::{
+    AgendaEvent, AgendaItem, AgendaLink, AgendaOffset, AgendaReminder, AgendaZone, agenda_span,
+};
+
+use agenda::Agenda;
 use inflect_core::tokens::duration_ms;
-use inflect_core::{HelperServer, HelperSettings, copy};
+use inflect_core::{HelperServer, HelperSettings, HelperTold, copy};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -94,19 +103,72 @@ pub enum HelperAttempt {
     Done { name: String },
 }
 
+/// What a card or a row of the menu is about, for its symbol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperMark {
+    Waiting,
+    Finished,
+    Failed,
+    Event,
+    Flight,
+    Evening,
+    Reminder,
+    /// The user turned a kind off.
+    Off,
+}
+
+/// What the main button of a card does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperStep {
+    /// Opens this thread.
+    Open { id: String },
+    /// Opens the menu, which lists everything.
+    Show,
+    /// Joins the call of this event.
+    Join { id: String },
+    /// Opens this event in the calendar.
+    Event { id: String },
+    /// Marks this reminder as done.
+    Done { id: String },
+    /// Turns the kind on again that was just turned off.
+    Undo,
+}
+
+/// How the screen is, as the shell sees it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HelperScreen {
+    /// No dictation, none of its messages, and nothing that an alert would disturb.
+    pub free: bool,
+    /// Locked, asleep or with another user.
+    pub away: bool,
+    pub menu_open: bool,
+    /// Since somebody last touched the computer.
+    pub idle_ms: u64,
+}
+
+impl HelperScreen {
+    fn shows(&self) -> bool {
+        self.free && !self.menu_open
+    }
+}
+
 /// What stands on the screen now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperAlert {
-    /// The most urgent of what it tells.
-    pub state: HelperNews,
+    /// Of the most urgent of what it tells.
+    pub mark: HelperMark,
     /// Cut short where the line is full, so that `what` stays whole after it.
     pub title: String,
     pub what: String,
     /// The question, or the names of several threads. May be empty.
     pub line: String,
-    /// The thread that its button opens. None opens the menu, which lists what waits.
-    pub opens: Option<String>,
+    /// The word on its main button.
+    pub button: String,
+    pub step: HelperStep,
+    /// It offers Later.
     pub can_wait: bool,
+    /// It is of a kind that the user can turn off here.
+    pub can_stop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,11 +179,19 @@ pub struct HelperView {
     pub not_revoked: bool,
     /// The newest first.
     pub waiting: Vec<HelperItem>,
+    /// The next things of today and tomorrow.
+    pub coming: Vec<AgendaItem>,
     pub alert: Option<HelperAlert>,
     /// Something would be shown if the screen were free.
     pub held_back: bool,
     /// When to ask again although nothing happened.
     pub wake_at: Option<u64>,
+    /// Ask again when somebody touches the computer.
+    pub wants_somebody: bool,
+    /// Another day began: read the calendar and the reminders again.
+    pub read_again: bool,
+    /// Keep this in the settings.
+    pub told: Option<Vec<HelperTold>>,
 }
 
 /// What a frame asks of the app.
@@ -250,11 +320,12 @@ pub struct HelperDesk {
     pointed_at: bool,
     /// The start of a frame whose rest is still to come.
     left: Vec<u8>,
+    agenda: Agenda,
 }
 
 impl HelperDesk {
-    /// `servers` are those the settings name.
-    pub fn new(servers: Vec<HelperServer>) -> Self {
+    /// `servers` and `told` are those of the settings.
+    pub fn new(servers: Vec<HelperServer>, told: Vec<HelperTold>) -> Self {
         let servers = servers
             .into_iter()
             .map(|known| HelperServerView {
@@ -265,6 +336,7 @@ impl HelperDesk {
             .collect();
         Self {
             servers,
+            agenda: Agenda::new(told),
             ..Self::default()
         }
     }
@@ -570,13 +642,11 @@ impl HelperDesk {
 
     /// What is on the screen from now on. `free` is false while a dictation or one of its messages
     /// is there, and whenever an alert would disturb. An open menu shows what waits by itself.
-    pub fn view(
-        &mut self,
-        choice: &HelperSettings,
-        free: bool,
-        menu_open: bool,
-        now: u64,
-    ) -> HelperView {
+    pub fn view(&mut self, choice: &HelperSettings, screen: &HelperScreen, now: u64) -> HelperView {
+        let menu_open = screen.menu_open;
+        if self.agenda.choice != *choice {
+            self.agenda.choice = choice.clone();
+        }
         self.waiting
             .retain(|there| there.confirm_by.is_none_or(|by| now < by));
         self.news.retain(|news| {
@@ -591,10 +661,19 @@ impl HelperDesk {
                 there.due = there.due.filter(|due| choice.waiting && *due > now);
             }
         }
-        let free = free && !menu_open;
+        let free = screen.shows();
         self.end_shown(free, menu_open, now);
-        if self.shown.is_none() && free {
-            self.show_next(now);
+        self.agenda.end_shown(screen, self.pointed_at, now);
+        // One card at a time: first what stands at a time, then the threads, then what can wait.
+        for turn in 0..3 {
+            if !free || self.shown.is_some() || self.agenda.is_shown() {
+                break;
+            }
+            self.pointed_at = false;
+            match turn {
+                1 => self.show_next(now),
+                _ => self.agenda.show_next(screen, turn == 0, now),
+            }
         }
         let due = |there: &Waiting| there.due.is_some_and(|due| due <= now);
         let wake_at = self
@@ -608,16 +687,27 @@ impl HelperDesk {
                     .filter(|_| !self.pointed_at)
                     .map(|shown| shown.until),
             )
+            .chain(self.agenda.wake_at(screen, self.pointed_at, now))
             .min();
+        let (agenda_held_back, wants_somebody) = self.agenda.waits(screen, now);
+        let threads_held_back =
+            self.shown.is_none() && (!self.news.is_empty() || self.waiting.iter().any(due));
         HelperView {
             servers: self.servers.clone(),
             attempt: self.attempt.as_ref().map(|it| it.state.clone()),
             not_revoked: self.not_revoked,
             waiting: self.waiting_items(),
-            alert: self.shown.as_ref().map(alert),
-            held_back: self.shown.is_none()
-                && (!self.news.is_empty() || self.waiting.iter().any(due)),
+            coming: self.agenda.coming(now),
+            alert: self
+                .shown
+                .as_ref()
+                .map(alert)
+                .or_else(|| self.agenda.alert(now)),
+            held_back: !free && (threads_held_back || agenda_held_back),
             wake_at,
+            wants_somebody,
+            read_again: self.agenda.is_stale(now),
+            told: self.agenda.take_unsaved(),
         }
     }
 
@@ -683,12 +773,14 @@ impl HelperDesk {
 
     /// The pointer came onto the alert or left it. It stays while the pointer does.
     pub fn pointed(&mut self, over: bool, now: u64) {
-        self.pointed_at = over && self.shown.is_some();
-        if let Some(shown) = &mut self.shown
-            && !over
-        {
+        self.pointed_at = over && (self.shown.is_some() || self.agenda.is_shown());
+        if over {
+            return;
+        }
+        if let Some(shown) = &mut self.shown {
             shown.until = shown.until.max(now + READ_MS);
         }
+        self.agenda.stay(now);
     }
 
     /// The user chose Later: what still waits then comes back.
@@ -698,12 +790,53 @@ impl HelperDesk {
                 there.due = Some(now + LATER_MS);
             }
         }
+        self.agenda.later(now);
         self.close();
     }
 
     /// The user went where the alert leads. Only an answer takes a thread out of the menu.
     pub fn opened(&mut self) {
         self.close();
+        self.agenda.close();
+    }
+
+    /// What the calendar and the reminders hold in `agenda_span`. Give it again when they change.
+    pub fn set_agenda(
+        &mut self,
+        events: Vec<AgendaEvent>,
+        reminders: Vec<AgendaReminder>,
+        zone: AgendaZone,
+        now: u64,
+    ) {
+        self.agenda.set(events, reminders, zone, now);
+    }
+
+    /// Both are turned off, or may not be read any more.
+    pub fn clear_agenda(&mut self) {
+        self.agenda.clear();
+    }
+
+    /// The user wants no more cards of this kind. Its setting is to be turned off.
+    pub fn stop_kind(&mut self, now: u64) -> Option<&'static str> {
+        self.pointed_at = false;
+        self.agenda.stop(now)
+    }
+
+    /// The setting that `stop_kind` named is to be turned on again.
+    pub fn undo_stop(&mut self) -> Option<&'static str> {
+        self.pointed_at = false;
+        self.agenda.undo()
+    }
+
+    /// The shell marks this reminder as done.
+    pub fn reminder_done(&mut self, id: &str) {
+        self.pointed_at = false;
+        self.agenda.done(id);
+    }
+
+    /// Where something in the agenda opens. `joins`: its call, when it has one.
+    pub fn agenda_link(&self, id: &str, joins: bool) -> Option<AgendaLink> {
+        self.agenda.link(id, joins)
     }
 
     /// Where the thread opens, if its link is one of the two that may be followed.
@@ -753,36 +886,49 @@ fn alert(shown: &Shown) -> HelperAlert {
     let count = |state| shown.items.iter().filter(|it| it.state == state).count() as u64;
     let waiting = count(HelperNews::Waiting);
     let failed = count(HelperNews::Failed);
-    let state = if waiting > 0 {
-        HelperNews::Waiting
-    } else if failed > 0 {
-        HelperNews::Failed
-    } else {
-        HelperNews::Finished
+    let opens = |id: &str| {
+        let step = HelperStep::Open { id: id.to_owned() };
+        (copy::HELPER_OPEN.to_owned(), step)
     };
     if let ([item], 0) = (&shown.items[..], shown.more) {
-        let (what, line) = match item.state {
-            HelperNews::Waiting => (copy::HELPER_WAITS, item.line.clone()),
-            HelperNews::Finished => (copy::HELPER_FINISHED, String::new()),
-            HelperNews::Failed => (copy::HELPER_FAILED, String::new()),
+        let (mark, what, line) = match item.state {
+            HelperNews::Waiting => (HelperMark::Waiting, copy::HELPER_WAITS, &*item.line),
+            HelperNews::Finished => (HelperMark::Finished, copy::HELPER_FINISHED, ""),
+            HelperNews::Failed => (HelperMark::Failed, copy::HELPER_FAILED, ""),
         };
+        let (button, step) = opens(&item.id);
         return HelperAlert {
-            state,
+            mark,
             title: item.title.clone(),
             what: what.to_owned(),
-            line,
-            opens: Some(item.id.clone()),
+            line: line.to_owned(),
+            button,
+            step,
             can_wait: waiting > 0,
+            can_stop: false,
         };
     }
     let names: Vec<_> = shown.items.iter().map(|item| item.title.as_str()).collect();
+    let (button, step) = if waiting == 0 {
+        opens(&shown.items[0].id)
+    } else {
+        (copy::HELPER_SHOW.to_owned(), HelperStep::Show)
+    };
     HelperAlert {
-        state,
+        mark: if waiting > 0 {
+            HelperMark::Waiting
+        } else if failed > 0 {
+            HelperMark::Failed
+        } else {
+            HelperMark::Finished
+        },
         title: copy::helper_count(waiting, count(HelperNews::Finished), failed, shown.more),
         what: String::new(),
         line: names.join(", "),
-        opens: (waiting == 0).then(|| shown.items[0].id.clone()),
+        button,
+        step,
         can_wait: waiting > 0,
+        can_stop: false,
     }
 }
 

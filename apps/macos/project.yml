@@ -20,6 +20,8 @@ targets:
       path: Inflect.entitlements
       properties:
         com.apple.security.device.audio-input: true
+        # For the calendars and the reminders.
+        com.apple.security.personal-information.calendars: true
     postBuildScripts:
       - name: Embed model workers
         basedOnDependencyAnalysis: false
@@ -45,6 +47,7 @@ targets:
         buildPhase: resources
       - Checks/Walkthrough.swift
       - Checks/Behavior.swift
+      - Checks/AgendaCheck.swift
       - Checks/Permissions.swift
       - Checks/Live.swift
       - Checks/HelperTrial.swift
