@@ -18,5 +18,6 @@ mkdir -p "$out"
     blood build onset --emit staticlib --target macos-arm64 -o "$out/libonset.a"
     blood build onset --emit staticlib --target ios-arm64 -o "$out/libonset-ios.a"
 )
-ONSET_BLOOD_LIB_DIR="$out" cargo run --quiet --release \
+# `onset.os.mac` calls Objective-C, so every program with the whole library needs its runtime.
+RUSTFLAGS="${RUSTFLAGS:-} -lobjc" ONSET_BLOOD_LIB_DIR="$out" cargo run --quiet --release \
     --manifest-path blood/compare/Cargo.toml --target-dir "$out/compare"

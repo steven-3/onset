@@ -1,0 +1,89 @@
+/// Server-sent events, from the pieces in which a connection delivers them.
+namespace onset.net.sse
+
+const MAX_LINE: u64 = 4 * 1024 * 1024
+
+@derive(Eq, Show) pub struct Event { pub event: Option<str>, pub data: str }
+
+@derive(Copy, Eq, Show) pub enum Failure { LineTooLong, NotUtf8 }
+
+pub struct Reader {
+    /// The start of a line whose end is not there yet, and how much of it was searched.
+    priv left: Vec<u8> = []
+    priv searched: u64 = 0
+    priv event: Option<str> = .None
+    priv data: Vec<str> = []
+}
+
+pub fn Reader.new() -> Reader { Reader {} }
+
+/// Adds the events that `bytes` completes to `out`.
+pub fn Reader.feed(mut r: Reader, bytes: [u8], mut out: Vec<Event>) fails { Failure } {
+    r.left.push_bytes(bytes)
+    let from: u64 = 0
+    let at = r.searched
+    while at < r.left.len() {
+        if r.left[at] == '\n' {
+            if at + 1 - from > MAX_LINE { fail .LineTooLong }
+            let line = try { std.text.from_utf8(r.left.slice(from, at))? } catch { _ => fail Failure.NotUtf8 }
+            r.line(line.strip_suffix("\r") ?? line, mut out)
+            from = at + 1
+        }
+        at += 1
+    }
+    if r.left.len() - from > MAX_LINE { fail .LineTooLong }
+    r.left = r.left.slice(from, r.left.len())
+    r.searched = r.left.len()
+}
+
+/// The connection ended: an event without its empty line counts too.
+pub fn Reader.end(mut r: Reader, mut out: Vec<Event>) fails { Failure } {
+    if r.left.len() > 0 { r.feed(b"\n", mut out)? }
+    r.line("", mut out)
+}
+
+fn Reader.line(mut r: Reader, line: str, mut out: Vec<Event>) {
+    if line.len() == 0 {
+        if r.data.len() > 0 { out.push(Event { event: r.event, data: std.text.join(r.data, "\n") }) }
+        r.event = .None
+        r.data = []
+        return
+    }
+    let parts: Option<std.text.Pair> = try line.split_once(":")
+    let (field, value) = match parts { .Some(pair) => (pair.before, pair.after), .None => (line.clone(), "") }
+    let value = value.strip_prefix(" ") ?? value
+    if field == "event" { r.event = .Some(value.clone()) }
+    if field == "data" { r.data.push(value.clone()) }
+}
+
+test "events are the same however the bytes are cut" {
+    let stream = b": hello\n\nevent: delta\r\ndata: {\"a\":1}\r\n\r\ndata:one\ndata: two\nid: 7\n\nevent: lost\n\ndata: M\xc3\xbcller"
+    let whole: Vec<Event> = []
+    let reader = Reader.new()
+    reader.feed(stream, mut whole)?
+    reader.end(mut whole)?
+    assert whole == [
+        Event { event: .Some("delta"), data: "{\"a\":1}" }
+        Event { event: .None, data: "one\ntwo" }
+        Event { event: .None, data: "Müller" }
+    ]
+    for size in 1u64..20 {
+        let pieces: Vec<Event> = []
+        let reader = Reader.new()
+        let from: u64 = 0
+        while from < stream.len() {
+            let to = std.num.min(from + size, stream.len())
+            reader.feed(stream[from..to], mut pieces)?
+            from = to
+        }
+        reader.end(mut pieces)?
+        assert pieces == whole
+    }
+}
+
+test "a line without end is refused" {
+    let reader = Reader.new()
+    let out: Vec<Event> = []
+    let long: Vec<u8> = Vec.filled(MAX_LINE + 1, 'a')
+    assert (try reader.feed(long, mut out)) == .Err(.LineTooLong)
+}

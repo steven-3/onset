@@ -17,3 +17,13 @@ test "only the signature of this key over these bytes fits" {
         assert mac_frameworks.linked()
     }
 }
+
+test "a signature that inflect-update made fits, and not over a changed byte" {
+    provide { System, std.Unsafe } {
+        // `sign_bytes` of crates/inflect-update, with the bytes 1 to 32 as the signing key.
+        let key = std.enc.base64_decode_vec("ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=", .Standard)?
+        let signature = std.enc.base64_decode_vec("TIlKsIwwIzCP7Lm/L5n23QjuAnQRlTtIUdBVw+010i9khw3gDPyOtDctbJ6yxfSOvHTBoO4laXlKIGEDRyOgDg==", .Standard)?
+        assert fits(key, b"{\"schema\":1,\"version\":\"0.2.0\"}", signature)
+        assert !fits(key, b"{\"schema\":1,\"version\":\"0.2.1\"}", signature)
+    }
+}
