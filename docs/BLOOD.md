@@ -149,6 +149,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/smart/commands` | 245,000, no difference | twice as fast |
 | `text/smart/code` with `tables`, `signs`, `command` | 1.1 million, no difference | 10 to 20 % faster: 0.8 µs for a dictation. `is_code` 20 ns more a word |
 | `text`: learn, learn/judge, learn/teach, learn/watch, learn/said_again | 0.48 million, no difference | A correction judged, looked for in a field and taught in 1.5 to 7 µs, 5 to 50 % faster than the Rust. Splitting a text into words 15 % slower (0.31 to 0.36 µs), looking for one corrected word 8 % slower |
+| `text/smart/names` | 92,000, no difference | 20 % slower: 0.3 µs for a dictation |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 
