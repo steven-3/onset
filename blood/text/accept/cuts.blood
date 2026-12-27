@@ -61,6 +61,9 @@ priv fn holds(all: [str], some: [str]) -> bool {
 
 /// How far after an abandoned start its words must come back, past its own length.
 const COMES_BACK_WITHIN: u64 = 6
+/// Nobody drops a longer start than this and makes it again. Without a limit a service that leaves out most of ten
+/// minutes of speech would hold the text back for seconds.
+const LONGEST_START: u64 = 30
 
 /// The words of several sentences in one row, and where those of each end.
 priv struct Row { words: Vec<str>, ends: Vec<u64> }
@@ -266,9 +269,14 @@ pub fn may_all_go(text: str, from: u64, to: u64) -> bool {
 
 /// Marks what may go of the words the model left out from `from` to `to`.
 priv fn cut_run(line: Line, from: u64, to: u64, prompt: bool, mut cut: Vec<bool>) {
+    cut_starts(line, from, to, LONGEST_START, prompt, mut cut)
+}
+
+/// `cut_run` where no start of more than `longest` words can go.
+priv fn cut_starts(line: Line, from: u64, to: u64, longest: u64, prompt: bool, mut cut: Vec<bool>) {
     // The longest abandoned start first. Its last words may stand before or after the run: in "the red the blue"
     // either "the" can be the one that goes.
-    let len = to - from
+    let len = std.num.min(to - from, longest)
     while len > 0 {
         for start in from..to - len + 1 {
             let place = start
@@ -276,8 +284,9 @@ priv fn cut_run(line: Line, from: u64, to: u64, prompt: bool, mut cut: Vec<bool>
             for at in place..start + 1 {
                 if !abandoned(line, at, at + len) { continue }
                 for k in at..at + len { cut[k] = true }
-                if from < start { cut_run(line, from, start, prompt, mut cut) }
-                if start + len < to { cut_run(line, start + len, to, prompt, mut cut) }
+                // Longer ones were looked for on both sides, and before it one as long.
+                if from < start { cut_starts(line, from, start, len - 1, prompt, mut cut) }
+                if start + len < to { cut_starts(line, start + len, to, len, prompt, mut cut) }
                 return
             }
         }

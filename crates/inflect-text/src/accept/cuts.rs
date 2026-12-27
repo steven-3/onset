@@ -311,11 +311,26 @@ pub(super) fn may_all_go(text: &str, from: usize, to: usize) -> bool {
     cut.iter().filter(|&&cut| cut).count() == end - first
 }
 
+/// Nobody drops a longer start than this and makes it again word for word. Without a limit, a
+/// service that leaves out most of ten minutes of speech would hold the text back for seconds.
+const LONGEST_START: usize = 30;
+
 /// Marks what may go of the words the model left out from `from` to `to`.
 fn cut_run(line: &Line<'_>, from: usize, to: usize, mode: &ModeKind, cut: &mut [bool]) {
+    cut_starts(line, (from, to), LONGEST_START, mode, cut);
+}
+
+/// `cut_run` where no start of more than `longest` words can go.
+fn cut_starts(
+    line: &Line<'_>,
+    (from, to): (usize, usize),
+    longest: usize,
+    mode: &ModeKind,
+    cut: &mut [bool],
+) {
     // The longest abandoned start first. Its last words may stand before or after the run: in
     // "the red the blue" either "the" can be the one that goes.
-    for len in (1..=to - from).rev() {
+    for len in (1..=(to - from).min(longest)).rev() {
         for start in from..=to - len {
             let mut place = (start, start + len);
             while place.0 > 0 && line.word(place.0 - 1) == line.word(place.1 - 1) {
@@ -324,11 +339,12 @@ fn cut_run(line: &Line<'_>, from: usize, to: usize, mode: &ModeKind, cut: &mut [
             let found = (place.0..=start).find(|&at| abandoned(line, at, at + len));
             if let Some(at) = found {
                 cut[at..at + len].fill(true);
+                // Longer ones were looked for on both sides, and before it one as long.
                 if from < start {
-                    cut_run(line, from, start, mode, cut);
+                    cut_starts(line, (from, start), len - 1, mode, cut);
                 }
                 if start + len < to {
-                    cut_run(line, start + len, to, mode, cut);
+                    cut_starts(line, (start + len, to), len, mode, cut);
                 }
                 return;
             }
