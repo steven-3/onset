@@ -258,6 +258,16 @@ stage_build() {
         verify_mac_zip_not_adhoc "$mac_zip"
     fi
 
+    # The program with the names of its functions, to read a crash report with (docs/RELEASING.md).
+    # It is not published.
+    local symbols="$REPO_ROOT/apps/macos/.build/Symbols/Onset"
+    if [[ "$(dwarfdump --uuid "$symbols" | cut -d' ' -f2)" != "$(dwarfdump --uuid "$app_path/Contents/MacOS/Onset" | cut -d' ' -f2)" ]]; then
+        echo "release.sh: $symbols is not from this build" >&2
+        exit 1
+    fi
+    refuse_private_paths "$(dirname "$symbols")"
+    ditto -c -k "$symbols" "$out_dir/Onset-${version}-mac-symbols.zip"
+
     # Build the manifest signing tool now so the later sign stage executes the binary directly
     # without invoking cargo or build scripts while ONSET_RELEASE_SIGNING_KEY is in the environment.
     echo "==> Building onset-release-sign"
@@ -610,4 +620,9 @@ else
     stage_notarize "$out_dir"
     stage_sign "$out_dir"
     stage_publish "$out_dir"
+    # The folder goes away. The newest 30 are enough: Nightlies are replaced within days.
+    symbols_dir="$HOME/.local/share/onset-release/symbols"
+    mkdir -p "$symbols_dir"
+    cp "$out_dir"/Onset-*-mac-symbols.zip "$symbols_dir/"
+    ls -t "$symbols_dir"/Onset-*-mac-symbols.zip | tail -n +31 | while IFS= read -r old; do rm -f "$old"; done
 fi

@@ -53,6 +53,16 @@ To isolate secrets across steps (used by GitHub Actions), run the four stages se
 
 `build` needs only `CODESIGN_IDENTITY` (and optional `CODESIGN_KEYCHAIN`) and compiles `onset-release-sign`; `notarize` needs only notarization credentials; `sign` executes the prebuilt `onset-release-sign` binary with only `ONSET_RELEASE_SIGNING_KEY`; `publish` verifies the signed manifest and non-ad-hoc Mac signature before uploading with only `GH_TOKEN`.
 
+### Reading a crash report
+
+The app ships without the names of its functions. The build puts the program that has them beside the release as `Onset-<version>-mac-symbols.zip`, which is not uploaded. A release made in one go keeps the newest 30 in `~/.local/share/onset-release/symbols`. With the load address and an address from the report:
+
+```sh
+atos -arch arm64 -o Onset -l 0x100a00000 0x100a4c1d8
+```
+
+A Release build without `scripts/release.sh` leaves it in `apps/macos/.build/Symbols`. The place of a Rust panic or a Blood trap is in the program itself, so the log names it in any case. GitHub Actions does not keep the file.
+
 ## Cutting a Nightly in GitHub Actions
 
 `.github/workflows/nightly.yml` runs once a day at 06:00 UTC and also accepts manual runs through **Actions > Nightly Release > Run workflow**.
