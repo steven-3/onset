@@ -1,0 +1,27 @@
+namespace compare.core.history
+
+@derive(std.Json, Copy)
+priv struct Times {
+    end_ms: u64
+    start_ms: u64
+}
+
+priv fn secret(a: compare.core.style.App) -> Option<onset.core.secret_field.SecretField> {
+    let app = a.context()
+    app.secret_field()
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.history.HistoryEntry>()
+        "latency" => c.run<Times, Option<u32>> { t => onset.core.history.checked_latency_ms(t.end_ms, t.start_ms) }
+        "fell_back" => c.run<onset.core.history.Rewrite, Option<str>> { r => r.outcome.fell_back() }
+        "secret_field" => c.run(secret)
+        _ => {}
+    }
+}
+
+@export("compare_core_history")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

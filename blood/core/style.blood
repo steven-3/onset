@@ -1,0 +1,714 @@
+namespace onset.core.style
+
+// App styles: the app a dictation goes to picks how it is written. A table of rules names apps (a Mac
+// bundle id, a Windows AppUserModelID or exe name) and pages open in a browser, and gives each a
+// style. A dictation into an app no rule names keeps the mode the user selected. In the list of modes
+// this is Auto (`pick.blood`).
+
+/// A way of writing that suits a kind of app.
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Style {
+    /// Mail: the Professional mode.
+    Professional
+    /// Text messages and chat: the speaker's own words, fillers out, relaxed punctuation.
+    Casual
+    /// Coding assistants and terminals: the request stated directly, fluff out.
+    Prompt
+}
+
+pub fn Style.name(s: Style) -> str {
+    match s {
+        .Professional => "Professional"
+        .Casual => "Casual"
+        .Prompt => "Prompt"
+    }
+}
+
+pub fn Style.as_str(s: Style) -> str {
+    match s {
+        .Professional => "professional"
+        .Casual => "casual"
+        .Prompt => "prompt"
+    }
+}
+
+/// The mode a dictation in this style is written in. Always the built-in definition, which runs on
+/// rules or on the local model, so a rule never sends words off this computer.
+pub fn Style.mode(s: Style) -> onset.core.mode.Mode {
+    match s {
+        .Professional => onset.core.mode.Mode.professional()
+        .Casual => onset.core.mode.Mode.casual()
+        .Prompt => onset.core.mode.Mode.prompt()
+    }
+}
+
+pub fn Style.mode_id(s: Style) -> onset.core.ids.ModeId { onset.core.ids.ModeId { text: s.as_str() } }
+
+pub fn Style.from_mode_id(id: onset.core.ids.ModeId) -> Option<Style> {
+    match id.text {
+        "professional" => .Some(.Professional)
+        "casual" => .Some(.Casual)
+        "prompt" => .Some(.Prompt)
+        _ => .None
+    }
+}
+
+/// How much of the code said out loud is written as code where a dictation goes.
+@derive(std.Json, Copy, Eq)
+pub enum CodePlace {
+    /// Mail, chat, notes: only what can be nothing else, such as a file ending or a web address.
+    Prose
+    /// A code editor or a coding assistant: paths, options and names in code too.
+    Code
+    /// A terminal, where a whole command is written as it is typed.
+    Terminal
+}
+
+/// The place `app` is, whatever the user made of its rule, or else what the mode writes for.
+pub fn CodePlace.of(app: Option<onset.core.history.AppContext>, mode: onset.core.mode.ModeKind) -> CodePlace {
+    let table = AppStyles {}
+    if table.style_for(.Clean, app) is .Some(applied) {
+        match applied.rule {
+            "terminals" => { return .Terminal }
+            "code" | "assistants" => { return .Code }
+            _ => {}
+        }
+    }
+    if mode is .Prompt { .Code } else { .Prose }
+}
+
+/// The style a rule chose for one dictation.
+@derive(Eq)
+pub struct AppliedStyle {
+    pub style: Style
+    /// The id of the rule that chose it.
+    pub rule: str
+    /// The words went to another app or page than the one the rule named, so the selected mode's text
+    /// went out instead of this style's.
+    pub app_changed: bool = false
+}
+
+@derive(std.Json)
+priv struct ReadAppliedStyle {
+    style: Style
+    rule: str
+    app_changed: bool = false
+}
+
+impl std.Json for AppliedStyle {
+    fn to_json(x: AppliedStyle, mut out: [u8], mut at: u64) {
+        let o = onset.core.wire.Object.new()
+        o.put(mut out, mut at, "style", x.style)
+        o.put(mut out, mut at, "rule", x.rule)
+        o.put_true(mut out, mut at, "app_changed", x.app_changed)
+        o.close(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> AppliedStyle fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> AppliedStyle fails { std.json.Bad } {
+        let r: ReadAppliedStyle = std.Json.from_json_at(bytes, mut at, depth)?
+        AppliedStyle { style: r.style, rule: r.rule, app_changed: r.app_changed }
+    }
+    fn absent() -> AppliedStyle fails { std.json.Bad } { fail onset.core.wire.missing("AppliedStyle") }
+}
+
+/// Whether `app` is a mail app or shows a mail page, whatever style the user gave those.
+pub fn is_mail(app: onset.core.history.AppContext) -> bool {
+    let table = AppStyles {}
+    if table.style_for(.Clean, .Some(app.clone())) is .Some(applied) { applied.rule == "mail" } else { false }
+}
+
+/// What the app is told once a dictation's style is known.
+@derive(std.Json, Eq)
+pub struct StyleChoice {
+    /// The app the words go to, when it could be read.
+    pub app_name: Option<str>
+    /// The style a rule chose, or `None` when the selected mode applies.
+    pub style: Option<AppliedStyle>
+    /// The mode the dictation is written in: the style's, or the selected one.
+    pub mode: onset.core.ids.ModeId
+}
+
+/// A rule as Settings shows it: a built-in rule with the user's changes, or one the user added.
+@derive(std.Json, Eq)
+pub struct StyleRule {
+    pub id: str
+    pub name: str
+    pub style: Style
+    pub enabled: bool
+    /// Mac bundle ids, Windows AppUserModelIDs and exe names, compared whole and without case. A
+    /// trailing `*` stands for the rest of an id past a dot or an underscore, as in
+    /// `com.google.Chrome.app.*` or `Microsoft.WindowsTerminal_*` for a packaged Windows app; an id
+    /// that only starts with the same letters is another app.
+    pub apps: Vec<str>
+    /// Pages open in a browser, by the name the site puts in its page title: at the end ("Inbox -
+    /// me@x.com - Gmail"), or for a few sites at the start ("Discord | #general"). The built-in rules
+    /// also know each site by its address, which counts first (`BuiltInRule`).
+    pub sites: Vec<str>
+    pub built_in: bool
+}
+
+/// The rules part of Settings. Only what the user changed is saved: the built-in table lives in code,
+/// so a later version can add apps to a rule the user never touched.
+@derive(std.Json, Eq)
+pub struct AppStyles {
+    /// Auto. When off, every dictation keeps the selected mode.
+    pub enabled: bool = true
+    /// Built-in rules whose style or switch the user changed.
+    pub changed: Vec<RuleChange> = []
+    /// Rules the user added. They are checked before the built-in ones.
+    pub added: Vec<AddedRule> = []
+}
+
+@derive(std.Json, Eq)
+pub struct RuleChange {
+    pub id: str
+    pub style: Style
+    pub enabled: bool
+}
+
+@derive(std.Json, Eq)
+pub struct AddedRule {
+    pub id: str
+    pub name: str
+    pub style: Style
+    pub enabled: bool = true
+    pub apps: Vec<str>
+}
+
+/// Whether the app `id` is a terminal this list knows.
+pub fn is_terminal(id: str) -> bool { names_app(TERMINALS_APPS, id) }
+
+/// The style and the switch of the built-in rule `rule`, with the user's change.
+priv fn AppStyles.style_of(s: AppStyles, rule: BuiltInRule) -> (Style, bool) {
+    for change in s.changed { if change.id == rule.id { return (change.style, change.enabled) } }
+    (rule.style, true)
+}
+
+/// The rules as Settings lists them: the built-in ones in table order, then the added ones.
+pub fn AppStyles.rules(s: AppStyles) -> Vec<StyleRule> {
+    let all: Vec<StyleRule> = []
+    for rule in BUILT_IN_RULES {
+        let now = s.style_of(rule)
+        all.push(StyleRule {
+            id: rule.id.clone()
+            name: rule.name.clone()
+            style: now.0
+            enabled: now.1
+            apps: std.text.lines(rule.apps)
+            sites: std.text.lines(rule.sites)
+            built_in: true
+        })
+    }
+    for rule in s.added {
+        all.push(StyleRule {
+            id: rule.id.clone()
+            name: rule.name.clone()
+            style: rule.style
+            enabled: rule.enabled
+            apps: rule.apps.clone()
+            sites: []
+            built_in: false
+        })
+    }
+    all
+}
+
+/// Settings as `rules` describe them. A built-in rule keeps only a style or switch that differs from
+/// the table, and its apps come from the table. Any other rule is the user's, one per id, with its
+/// apps and without sites. A built-in rule left out stays as it was.
+pub fn AppStyles.with_rules(enabled: bool, rules: [StyleRule]) -> AppStyles {
+    let changed: Vec<RuleChange> = []
+    let added: Vec<AddedRule> = []
+    for rule in rules {
+        if built_in_style(rule.id) is .Some(style) {
+            let differs = rule.style != style || !rule.enabled
+            if differs && !changed.any({ c => c.id == rule.id }) {
+                changed.push(RuleChange { id: rule.id.clone(), style: rule.style, enabled: rule.enabled })
+            }
+            continue
+        }
+        let apps: Vec<str> = []
+        for app in rule.apps {
+            let id = onset.core.chars.trim(app)
+            if id.len() > 0 { apps.push(id.to_owned()) }
+        }
+        if onset.core.chars.trim(rule.id).len() == 0 || apps.len() == 0 || added.any({ a => a.id == rule.id }) { continue }
+        added.push(AddedRule { id: rule.id.clone(), name: rule.name.clone(), style: rule.style, enabled: rule.enabled, apps })
+    }
+    AppStyles { enabled, changed, added }
+}
+
+priv fn built_in_style(id: str) -> Option<Style> {
+    for rule in BUILT_IN_RULES { if rule.id == id { return .Some(rule.style) } }
+    .None
+}
+
+/// Whether the selected mode, or the style of a rule that is on, needs the language model on this
+/// computer. Without one it is written by rules.
+pub fn AppStyles.want_local_model(s: AppStyles, selected: onset.core.mode.Mode) -> bool {
+    if selected.needs_local_model() { return true }
+    // As in `style_for`: Raw keeps every word, whatever the app.
+    if !s.enabled || selected.kind is .Raw { return false }
+    for rule in BUILT_IN_RULES {
+        let now = s.style_of(rule)
+        if now.1 && now.0.mode().needs_local_model() { return true }
+    }
+    for rule in s.added { if rule.enabled && rule.style.mode().needs_local_model() { return true } }
+    false
+}
+
+/// Whether `app` was read well enough to choose by. An app without an id says nothing, and a browser
+/// that tells neither its page's address nor its title does not say which page the words go to.
+pub fn AppStyles.can_choose_for(_s: AppStyles, app: onset.core.history.AppContext) -> bool {
+    let id = app_id(app)
+    if id.len() == 0 { return false }
+    if app.window_title is .Some(title) && onset.core.chars.trim(title).len() > 0 { return true }
+    if app.page is .Some(page) && page.deciding_hosts().is_some() { return true }
+    !page_comes_first(app, id)
+}
+
+/// The app's id without spaces around it, or nothing.
+priv fn app_id(app: onset.core.history.AppContext) -> str {
+    if app.bundle_id is .Some(id) { onset.core.chars.trim(id).to_owned() } else { "" }
+}
+
+/// The style for a dictation into `app`, or `None` when the selected mode applies: no rule names the
+/// app, or the selected mode is Raw, which keeps every word as it was heard. In a browser a page rule
+/// beats an app rule, so Gmail in Chrome is mail even if a rule names Chrome. The page's address
+/// decides where the system tells it, and its title otherwise. In any other app the app comes first,
+/// and a web page inside it counts when no rule names it. Among rules of one kind the user's own come
+/// first, then the table's, in order.
+pub fn AppStyles.style_for(
+    s: AppStyles,
+    selected: onset.core.mode.ModeKind,
+    app: Option<onset.core.history.AppContext>,
+) -> Option<AppliedStyle> {
+    if selected is .Raw { return .None }
+    let .Some(place) = app else { return .None }
+    let id = app_id(place)
+    if id.len() == 0 { return .None }
+    if page_comes_first(place, id) {
+        let by_page = s.by_page(place)
+        return if by_page is .None { s.by_app(id) } else { by_page }
+    }
+    let by_app = s.by_app(id)
+    if by_app is .None && place.page.is_some() { s.by_page(place) } else { by_app }
+}
+
+priv fn AppStyles.by_app(s: AppStyles, id: str) -> Option<AppliedStyle> {
+    for rule in s.added {
+        if !rule.enabled { continue }
+        for pattern in rule.apps { if app_matches(pattern, id) { return .Some(AppliedStyle { style: rule.style, rule: rule.id.clone() }) } }
+    }
+    // The table knows a browser by its page alone, so a maker's prefix does not reach it. A rule of
+    // the user's own may name one.
+    if onset.core.page.is_browser(id) { return .None }
+    for rule in BUILT_IN_RULES {
+        let now = s.style_of(rule)
+        if now.1 && names_app(rule.apps, id) { return .Some(AppliedStyle { style: now.0, rule: rule.id.clone() }) }
+    }
+    .None
+}
+
+/// The user's own rules name apps only.
+priv fn AppStyles.by_page(s: AppStyles, app: onset.core.history.AppContext) -> Option<AppliedStyle> {
+    let told: Option<Vec<str>> = if app.page is .Some(page) { page.deciding_hosts() } else { .None }
+    if told is .Some(hosts) {
+        for host in hosts {
+            for rule in BUILT_IN_RULES {
+                let now = s.style_of(rule)
+                if !now.1 { continue }
+                for pattern in std.text.lines_views(rule.hosts) {
+                    if onset.core.page.host_matches(pattern, host) { return .Some(AppliedStyle { style: now.0, rule: rule.id.clone() }) }
+                }
+            }
+        }
+        return .None
+    }
+    let .Some(window_title) = app.window_title else { return .None }
+    let title = onset.core.page.PageTitle.read(window_title, app.app_name)
+    for rule in BUILT_IN_RULES {
+        let now = s.style_of(rule)
+        if !now.1 { continue }
+        for site in std.text.lines_views(rule.sites) {
+            if title.names(site) { return .Some(AppliedStyle { style: now.0, rule: rule.id.clone() }) }
+        }
+    }
+    .None
+}
+
+/// Whether the page `app` shows says more than the app: in a browser. T3 Code says that it opens web
+/// links too. What the table names stays what it is, and so does any other app that shows its own
+/// words in a web page (Slack).
+priv fn page_comes_first(app: onset.core.history.AppContext, id: str) -> bool {
+    if onset.core.page.is_browser(id) { return true }
+    if !(app.page is .Some(page) && page.in_browser) { return false }
+    for rule in BUILT_IN_RULES { if names_app(rule.apps, id) { return false } }
+    true
+}
+
+/// Whether one of `patterns`, one on each line, names the app `id`.
+pub fn names_app(patterns: str, id: str) -> bool {
+    for pattern in std.text.lines_views(patterns) { if app_matches(pattern, id) { return true } }
+    false
+}
+
+/// Whether `pattern` names the app `id`. Ids are ASCII. A trailing `*` stands for the rest of an id
+/// past a dot or an underscore: `Claude_*` names `Claude_pzs8sxrjxfjjc!Claude`, and a prefix written
+/// without its separator (`com.example.app*`) still needs one there.
+pub fn app_matches(pattern: str, id: str) -> bool {
+    if !pattern.ends_with("*") { return std.text.eq_ignore_ascii_case(id, pattern) }
+    let bytes: [u8] = pattern
+    let end = bytes.len() - 1
+    while end > 0 && (bytes[end - 1] == '.' || bytes[end - 1] == '_') { end -= 1 }
+    let name: [u8] = id
+    if name.len() < end { return false }
+    for i in 0..end { if std.text.ascii_lower(name[i]) != std.text.ascii_lower(bytes[i]) { return false } }
+    name.len() == end || name[end] == '.' || name[end] == '_'
+}
+
+struct BuiltInRule {
+    id: str
+    name: str
+    style: Style
+    /// One on each line, as the two below.
+    apps: str
+    /// Web addresses, by host and without "www.". `*.slack.com` is slack.com and every host under it,
+    /// and `mail.*` every host whose first part is "mail".
+    hosts: str
+    /// Page titles, for a browser that does not tell the address.
+    sites: str
+}
+
+/// The Mail app of Windows shares its package with Calendar, so it is named by its whole id.
+const MAIL_APPS: str = """
+    com.apple.mail
+    com.microsoft.Outlook
+    com.readdle.smartemail-Mac
+    com.readdle.SparkDesktop
+    org.mozilla.thunderbird
+    com.superhuman.electron
+    com.mimestream.Mimestream
+    it.bloop.airmail2
+    com.freron.MailMate
+    io.canarymail.mac
+    com.postbox-inc.postbox
+    com.superhuman.mail
+    ch.protonmail.desktop
+    com.fastmail.mac.Fastmail
+    com.hey.app.desktop
+    com.frontapp.Front
+    com.missiveapp.osx
+    com.electron.shortwave
+    notion.mail.id
+    de.tutao.tutanota
+    com.mailspring.mailspring
+    outlook.exe
+    olk.exe
+    Microsoft.OutlookForWindows_*
+    thunderbird.exe
+    MozillaThunderbird.MozillaThunderbirdRelease_*
+    MozillaThunderbird.MZLA_*
+    MozillaThunderbird.ThunderbirdBeta_*
+    MozillaThunderbird.MozillaThunderbird_*
+    MozillaThunderbird.MozillaThunderbirdBeta_*
+    superhuman.exe
+    mailbird.exe
+    mailclient.exe
+    eMClient.20054CA46072C_*
+    spark desktop.exe
+    canary mail.exe
+    CartasecPte.Ltd.CanaryMailApp_*
+    postbox.exe
+    microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.mail
+    """
+
+/// Shared inboxes and help desks are here too: every answer goes to a customer by mail. Messages and
+/// posts on LinkedIn are read by people from work.
+const MAIL_HOSTS: str = """
+    mail.*
+    webmail.*
+    owa.*
+    outlook.*
+    app.fastmail.com
+    beta.fastmail.com
+    app.hey.com
+    app.tuta.com
+    app.shortwave.com
+    app.frontapp.com
+    secure.helpscout.net
+    app.missiveapp.com
+    *.zendesk.com
+    app.intercom.com
+    linkedin.com
+    """
+
+const MAIL_SITES: str = """
+    Gmail
+    Outlook
+    Yahoo Mail
+    Proton Mail
+    iCloud Mail
+    Fastmail
+    """
+
+/// `5319275A.51895FA4EA97F_*` is WhatsApp Beta.
+const MESSAGES_APPS: str = """
+    com.apple.MobileSMS
+    net.whatsapp.WhatsApp
+    desktop.WhatsApp
+    ru.keepcoder.Telegram
+    com.tdesktop.Telegram
+    org.whispersystems.signal-desktop
+    org.whispersystems.signal-desktop-beta
+    com.automattic.beeper.desktop
+    com.facebook.archon
+    jp.naver.line.mac
+    com.viber.osx
+    com.tencent.xinWeChat
+    5319275A.WhatsAppDesktop_*
+    whatsapp.exe
+    5319275A.51895FA4EA97F_*
+    telegram.exe
+    TelegramMessengerLLP.TelegramDesktop_*
+    signal.exe
+    messenger.exe
+    FACEBOOK.317180B0BB486_*
+    line.exe
+    NAVER.LINEwin8_*
+    viber.exe
+    2414FC7A.Viber_*
+    wechat.exe
+    weixin.exe
+    TencentWeChatLimited.forWindows10_*
+    """
+
+/// The address names the whole site: a post on X is as casual as a message there.
+const MESSAGES_HOSTS: str = """
+    web.whatsapp.com
+    messenger.com
+    messages.google.com
+    web.telegram.org
+    instagram.com
+    x.com
+    twitter.com
+    facebook.com
+    """
+
+const MESSAGES_SITES: str = """
+    WhatsApp
+    Messenger
+    Telegram
+    Telegram Web
+    Google Messages for web
+    """
+
+const CHAT_APPS: str = """
+    com.tinyspeck.slackmacgap
+    com.hnc.Discord
+    com.hnc.DiscordPTB
+    com.hnc.DiscordCanary
+    com.microsoft.teams2
+    com.microsoft.teams
+    im.riot.app
+    Mattermost.Desktop
+    org.zulip.zulip-electron
+    com.skype.skype
+    slack.exe
+    91750D7E.Slack_*
+    com.tinyspeck.slackdesktop_*
+    discord.exe
+    MSTeams_*
+    MicrosoftTeams_*
+    ms-teams.exe
+    teams.exe
+    element.exe
+    skype.exe
+    Microsoft.SkypeApp_*
+    """
+
+const CHAT_HOSTS: str = """
+    *.slack.com
+    discord.com
+    ptb.discord.com
+    canary.discord.com
+    chat.google.com
+    teams.microsoft.com
+    teams.live.com
+    teams.cloud.microsoft
+    app.element.io
+    """
+
+const CHAT_SITES: str = """
+    Slack
+    Discord
+    Google Chat
+    Microsoft Teams
+    """
+
+const TERMINALS_APPS: str = """
+    com.apple.Terminal
+    com.googlecode.iterm2
+    com.mitchellh.ghostty
+    dev.warp.*
+    org.alacritty
+    com.raphaelamorim.rio
+    net.kovidgoyal.kitty
+    com.github.wez.wezterm
+    co.zeit.hyper
+    org.tabby
+    Microsoft.WindowsTerminal_*
+    Microsoft.WindowsTerminalPreview_*
+    Microsoft.WindowsTerminalCanary_*
+    windowsterminal.exe
+    cmd.exe
+    powershell.exe
+    pwsh.exe
+    Microsoft.PowerShell_*
+    Microsoft.PowerShellPreview_*
+    conhost.exe
+    openconsole.exe
+    wezterm-gui.exe
+    alacritty.exe
+    warp.exe
+    mintty.exe
+    tabby.exe
+    hyper.exe
+    """
+
+const CODE_APPS: str = """
+    com.microsoft.VSCode
+    com.microsoft.VSCodeInsiders
+    com.vscodium
+    com.todesktop.230313mzl4w4u92
+    com.exafunction.*
+    dev.zed.*
+    com.google.antigravity-ide
+    dev.kiro.desktop
+    com.trae.app
+    com.qoder.app.*
+    com.voideditor.Void
+    com.apple.dt.Xcode
+    com.jetbrains.intellij
+    com.jetbrains.intellij.ce
+    com.jetbrains.pycharm
+    com.jetbrains.pycharm.ce
+    com.jetbrains.WebStorm
+    com.jetbrains.goland
+    com.jetbrains.rider
+    com.jetbrains.CLion
+    com.jetbrains.rustrover
+    com.jetbrains.PhpStorm
+    com.jetbrains.rubymine
+    com.jetbrains.datagrip
+    com.jetbrains.fleet
+    com.google.android.studio
+    com.sublimetext.4
+    com.panic.Nova
+    code.exe
+    code - insiders.exe
+    vscodium.exe
+    cursor.exe
+    windsurf.exe
+    zed.exe
+    idea64.exe
+    pycharm64.exe
+    webstorm64.exe
+    goland64.exe
+    rider64.exe
+    clion64.exe
+    rustrover64.exe
+    phpstorm64.exe
+    rubymine64.exe
+    datagrip64.exe
+    fleet.exe
+    studio64.exe
+    devenv.exe
+    sublime_text.exe
+    """
+
+const CODE_HOSTS: str = """
+    vscode.dev
+    github.dev
+    *.github.dev
+    """
+
+const ASSISTANTS_APPS: str = """
+    com.anthropic.*
+    com.openai.*
+    com.anysphere.*
+    com.t3tools.*
+    ai.perplexity.*
+    com.google.antigravity
+    com.google.GeminiMacOS
+    com.conductor.app
+    com.electron.replit
+    com.emdash.*
+    ai.factory.desktop
+    ai.opencode.desktop
+    ai.elementlabs.lmstudio
+    claude.exe
+    Claude_*
+    AnthropicPBC.Claude_*
+    chatgpt.exe
+    OpenAI.ChatGPT-Desktop_*
+    OpenAI.Codex_*
+    t3 code.exe
+    t3code.exe
+    perplexity.exe
+    PerplexityAI.PerplexityApp_*
+    """
+
+/// The last ones are places that build an app from a request.
+const ASSISTANTS_HOSTS: str = """
+    claude.ai
+    chatgpt.com
+    chat.openai.com
+    gemini.google.com
+    aistudio.google.com
+    notebooklm.google.com
+    jules.google.com
+    perplexity.ai
+    copilot.microsoft.com
+    m365.cloud.microsoft
+    grok.com
+    chat.deepseek.com
+    chat.mistral.ai
+    chat.qwen.ai
+    poe.com
+    t3.chat
+    lovable.dev
+    v0.app
+    v0.dev
+    replit.com
+    bolt.new
+    cursor.com
+    app.devin.ai
+    """
+
+const ASSISTANTS_SITES: str = """
+    Claude
+    ChatGPT
+    Gemini
+    Google Gemini
+    Perplexity
+    Google AI Studio
+    Lovable
+    v0 by Vercel
+    Replit
+    """
+
+/// The rules every install starts with. Each app is listed by its Mac bundle id and its Windows exe
+/// name or package; the Windows adapter reports a packaged app by its AppUserModelID, so an app sold
+/// both ways needs both. Only a published id goes in here, never a guess. A maker of nothing but
+/// coding tools and assistants is listed by its prefix (`com.anthropic.*`), so its next app is known
+/// too; that says nothing about a browser it makes (see `style_for`).
+const BUILT_IN_RULES: [BuiltInRule; 6] = [
+    BuiltInRule { id: "mail", name: "Mail", style: .Professional, apps: MAIL_APPS, hosts: MAIL_HOSTS, sites: MAIL_SITES },
+    BuiltInRule { id: "messages", name: "Messages", style: .Casual, apps: MESSAGES_APPS, hosts: MESSAGES_HOSTS, sites: MESSAGES_SITES },
+    BuiltInRule { id: "chat", name: "Team chat", style: .Casual, apps: CHAT_APPS, hosts: CHAT_HOSTS, sites: CHAT_SITES },
+    BuiltInRule { id: "terminals", name: "Terminals", style: .Prompt, apps: TERMINALS_APPS, hosts: "", sites: "" },
+    BuiltInRule { id: "code", name: "Code editors", style: .Prompt, apps: CODE_APPS, hosts: CODE_HOSTS, sites: "" },
+    BuiltInRule { id: "assistants", name: "AI assistants", style: .Prompt, apps: ASSISTANTS_APPS, hosts: ASSISTANTS_HOSTS, sites: ASSISTANTS_SITES },
+]

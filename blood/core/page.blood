@@ -1,0 +1,312 @@
+namespace onset.core.page
+
+// Which web page a dictation goes to: which apps are browsers, what site an address belongs to, and
+// what a window title says about the page when the browser does not tell the address.
+
+/// The web page that has the cursor, as far as the system tells. It holds hosts and never a whole
+/// address, is kept for one dictation only, and shows no host in a log or a test's output.
+@derive(std.Json, Eq)
+pub struct WebPage {
+    /// The system lists the app for opening web links. Off for a page inside another app.
+    pub in_browser: bool = false
+    /// The page's host, after those of the frames inside it that hold the cursor, innermost first.
+    /// `None` when the address was not told, and empty when it is not one of the web's (a new tab, a
+    /// file).
+    pub hosts: Option<Vec<str>> = .None
+}
+
+/// Says how many hosts there are, and none of them.
+impl Show for WebPage {
+    fn show(x: WebPage, mut s: str) {
+        s.push("WebPage(in_browser: ${x.in_browser}, hosts: ")
+        if x.hosts is .Some(hosts) { s.push_u64(hosts.len()) } else { s.push("not told") }
+        s.push(")")
+    }
+}
+
+/// The page behind `addresses`, innermost first, of which only the hosts are kept.
+pub fn WebPage.from_addresses(in_browser: bool, addresses: [str]) -> WebPage {
+    if addresses.len() == 0 { return WebPage { in_browser } }
+    let hosts: Vec<str> = []
+    for address in addresses {
+        if web_host(address) is .Some(host) {
+            if hosts.len() == 0 || hosts[hosts.len() - 1] != host { hosts.push(host.clone()) }
+        }
+    }
+    WebPage { in_browser, hosts: .Some(hosts) }
+}
+
+/// The hosts, when they say what the page is. A host that serves several apps leaves that to the
+/// title: iCloud Mail, Notes and Pages share one.
+pub fn WebPage.deciding_hosts(p: WebPage) -> Option<Vec<str>> {
+    if p.hosts is .Some(hosts) && !hosts.contains("icloud.com") { .Some(hosts.clone()) } else { .None }
+}
+
+/// Whether `p`, read later, may be `earlier` told in part: with no address, or without the frames in
+/// it.
+pub fn WebPage.may_be(p: WebPage, earlier: WebPage) -> bool {
+    let .Some(now) = p.hosts else { return true }
+    let .Some(before) = earlier.hosts else { return false }
+    if now.len() == 0 || now.len() > before.len() { return false }
+    let skipped = before.len() - now.len()
+    for i in 0..now.len() { if now[i] != before[skipped + i] { return false } }
+    true
+}
+
+/// The host of a web address, in lower case and without "www.": of
+/// "https://www.Example.com:443/a?b" that is "example.com". `None` for an address that is not on the
+/// web, such as a file or a new tab.
+pub fn web_host(address: str) -> Option<str> {
+    let text = onset.core.chars.trim(address)
+    let .Some(scheme) = std.text.find_sub_in(text, 0, text.len(), "://") else { return .None }
+    if !std.text.eq_ignore_ascii_case(text[..scheme], "https") && !std.text.eq_ignore_ascii_case(text[..scheme], "http") { return .None }
+    let bytes: [u8] = text
+    let from = scheme + 3
+    let end = from
+    while end < bytes.len() && bytes[end] != '/' && bytes[end] != '?' && bytes[end] != '#' && bytes[end] != '\\' {
+        if bytes[end] == '@' { from = end + 1 }
+        end += 1
+    }
+    let colon = std.bytes.find_byte(bytes, from, end, ':')
+    if colon < end { end = colon }
+    while end > from && bytes[end - 1] == '.' { end -= 1 }
+    let host = onset.core.chars.ascii_lowercase(text[from..end])
+    if host.starts_with("www.") { host = host[4..].clone() }
+    if host.len() == 0 || host.starts_with("[") { .None } else { .Some(host) }
+}
+
+/// Whether `pattern` names `host`: whole, `*.slack.com` for slack.com and every host under it, or
+/// `mail.*` for every host whose first part is "mail".
+pub fn host_matches(pattern: str, host: str) -> bool {
+    if pattern.starts_with("*.") {
+        return host == pattern[2..] || host.ends_with(pattern[1..])
+    }
+    if pattern.ends_with(".*") {
+        // "mail.example.com". "mail.com" is a site of its own.
+        let first = pattern[..pattern.len() - 1]
+        return host.starts_with(first) && host[first.len()..].contains(".")
+    }
+    host == pattern
+}
+
+/// Whether the app `id` is a browser this list knows, or a web app one of them made from a page. The
+/// system knows more of them (`WebPage.in_browser`).
+pub fn is_browser(id: str) -> bool { onset.core.style.names_app(BROWSERS, id) || is_chromium_web_app(id) }
+
+/// Every Chromium browser names a web app `<its own id>.app.<32 letters from a to p>`.
+priv fn is_chromium_web_app(id: str) -> bool {
+    let bytes: [u8] = id
+    if bytes.len() < 37 || !bytes[bytes.len() - 37..bytes.len() - 32].eq(b".app.") { return false }
+    for b in bytes[bytes.len() - 32..] { if b < 'a' || b > 'p' { return false } }
+    true
+}
+
+/// A browser window's title, read for the page it shows. Browsers end it with their own name, and
+/// Edge on Windows puts a profile and a count of other tabs before that ("Inbox - me@x.com - Gmail
+/// and 2 more pages - Personal - Microsoft Edge"). Chromium on the Mac puts the profile after it and
+/// what the tab is doing before it ("Inbox - me@x.com - Gmail - Pinned - Google Chrome - Work").
+/// Those are cut first. A web app names itself at the end of its page title, after the page and the
+/// account; Discord names itself first. A site named anywhere else in a title is part of another
+/// page's name ("Gmail notes - Google Docs"), so it does not count.
+pub struct PageTitle {
+    priv whole: str
+    priv parts: Vec<str>
+    /// Edge on Windows may end the page title with a profile: the site may be the part before.
+    priv profile: bool
+    /// The app's own name, when it ended the title. A web app has the name of its site.
+    priv own_name: Option<str>
+}
+
+/// `app_name` is the browser's own name, for one that no list here knows.
+pub fn PageTitle.read(title: str, app_name: str) -> PageTitle {
+    let text = plain(title)
+    let app_plain = plain(app_name)
+    let app = onset.core.chars.trim(app_plain)
+    let own_name: Option<str> = .None
+    let profile = false
+    // The browser's name, only where it ends the title: "Gmail - Brave New World" is a page.
+    if title_ending(text) is .Some(ending) {
+        profile = ending == EDGE_TITLE_ENDING
+        text = text[..text.len() - ending.len()].clone()
+    } else if own_name_at(text, app) is .Some(cut) {
+        if text.ends_with(app) { own_name = .Some(app.to_owned()) }
+        text = text[..cut].clone()
+    }
+    // " and 2 more pages" comes before Edge's profile, so the profile goes with it.
+    if more_pages_at(text) is .Some(cut) {
+        text = text[..cut].clone()
+        profile = false
+    }
+    while true {
+        let at = std.text.rfind(text, " - ") ?? break
+        if !is_tab_state(text[at + 3..]) { break }
+        text = text[..at].clone()
+    }
+    let whole = onset.core.chars.trim(strip_unread_count(onset.core.chars.trim(text))).to_owned()
+    let joined = whole.replace(" – ", " - ").replace(" — ", " - ").replace(" | ", " - ").replace(" · ", " - ")
+    let parts: Vec<str> = []
+    for part in std.text.split(joined, " - ") {
+        let words = onset.core.chars.trim(part)
+        if words.len() > 0 { parts.push(words.to_owned()) }
+    }
+    PageTitle { whole, parts, profile, own_name }
+}
+
+/// The page is `site`: its whole title, its last part (or the part before an Edge profile), or for a
+/// site that names itself first ("Discord | #general | Friends"), the part before its first " | ".
+pub fn PageTitle.names(t: PageTitle, site: str) -> bool {
+    let name = onset.core.chars.lowercase(site)
+    let n = t.parts.len()
+    if t.whole == name || (n >= 1 && t.parts[n - 1] == name) || (t.profile && n >= 2 && t.parts[n - 2] == name) { return true }
+    if t.own_name is .Some(own) && own == name { return true }
+    name == "discord" && t.whole.starts_with("discord | ")
+}
+
+/// Lower case, without the characters of no width that Edge and web pages put in titles.
+priv fn plain(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() {
+        if c == 0x200b || c == 0x200e || c == 0x200f || c == 0xfeff { continue }
+        onset.core.chars.push_lowercase(mut out, c)
+    }
+    out
+}
+
+/// Where the browser's own name starts, separator included, when it ends `title`, or when only one
+/// more part comes after it: the name of a profile, or "(Incognito)".
+priv fn own_name_at(title: str, name: str) -> Option<u64> {
+    if name.len() == 0 { return .None }
+    for separator in [" - ", " — ", " – "] {
+        let ending = "$separator$name"
+        let at = std.text.rfind(title, ending) ?? continue
+        let after = title[at + ending.len()..]
+        let one_more = after.starts_with(" - ") && !after[3..].contains(" - ")
+        if after.len() == 0 || one_more || (after.starts_with(" (") && after.ends_with(")")) { return .Some(at) }
+    }
+    .None
+}
+
+/// What Chromium adds to a tab's name for screen readers, as the Mac gives it in the title.
+priv fn is_tab_state(part: str) -> bool {
+    if part.starts_with("part of group ") { return true }
+    match part {
+        "pinned" | "part of unnamed group" | "left view" | "right view" | "top view" | "bottom view" => true
+        "audio playing" | "audio muted" | "microphone recording" | "camera recording" => true
+        "camera and microphone recording" | "tab content shared" | "desktop content shared" => true
+        "video playing in picture-in-picture mode" => true
+        _ => false
+    }
+}
+
+/// Where " and 3 more pages" (Edge) or " and 2 more tabs" starts.
+priv fn more_pages_at(text: str) -> Option<u64> {
+    let bytes: [u8] = text
+    let from: u64 = 0
+    while std.text.find_sub_in(text, from, text.len(), " and ") is .Some(at) {
+        from = at + 5
+        let end = from
+        while end < bytes.len() && std.text.is_ascii_digit(bytes[end]) { end += 1 }
+        if end > from && (std.text.matches_at(text, end, " more page") || std.text.matches_at(text, end, " more tab")) { return .Some(at) }
+    }
+    .None
+}
+
+/// "(3) WhatsApp" and "(12+) Messenger" show unread messages in front of the page title.
+priv fn strip_unread_count(text: str) -> view str {
+    if !text.starts_with("(") {
+        let from: u64 = 0
+        while true {
+            if std.text.matches_at(text, from, "●") || std.text.matches_at(text, from, "•") { from += 3 } else if std.text.matches_at(text, from, "*") { from += 1 } else { break }
+        }
+        return text[onset.core.chars.skip_spaces(text, from)..]
+    }
+    let bytes: [u8] = text
+    let close = std.bytes.find_byte(bytes, 1, bytes.len(), ')')
+    if close >= bytes.len() || close == 1 { return text[0..] }
+    let end = close
+    while end > 1 && bytes[end - 1] == '+' { end -= 1 }
+    for b in bytes[1..end] { if !std.text.is_ascii_digit(b) { return text[0..] } }
+    text[onset.core.chars.skip_spaces(text, close + 1)..]
+}
+
+const EDGE_TITLE_ENDING: str = " - microsoft edge"
+
+/// What browsers append to the page title in the window title.
+priv fn title_ending(title: str) -> Option<str> {
+    for ending in [
+        " - google chrome", " - chromium", " - mozilla firefox", " — mozilla firefox", " - firefox developer edition",
+        " — firefox developer edition", EDGE_TITLE_ENDING, " - brave", " - opera", " - vivaldi", " - zen browser", " — zen browser",
+    ] {
+        if title.ends_with(ending) { return .Some(ending.clone()) }
+    }
+    .None
+}
+
+/// Browsers on the Mac (bundle id) and on Windows (exe name or package), one on each line: a quick
+/// answer for the known ones, and the only one where the system lists none. Only a published id goes
+/// in here. Web apps installed from Chrome or Edge run as their own apps and keep the page title
+/// (`.app.*`), and Safari names the web apps it adds to the Dock `com.apple.Safari.WebApp.*`.
+const BROWSERS: str = """
+    com.google.Chrome
+    com.google.Chrome.beta
+    com.google.Chrome.dev
+    com.google.Chrome.canary
+    com.google.Chrome.app.*
+    com.microsoft.edgemac.app.*
+    org.chromium.Chromium
+    com.apple.Safari
+    com.apple.SafariTechnologyPreview
+    com.microsoft.edgemac
+    com.microsoft.edgemac.Beta
+    com.microsoft.edgemac.Dev
+    com.microsoft.edgemac.Canary
+    company.thebrowser.Browser
+    company.thebrowser.dia
+    at.studio.AsideBrowser
+    ai.perplexity.comet
+    com.openai.atlas
+    net.imput.helium
+    com.browseros.BrowserOS
+    com.duckduckgo.macos.browser
+    com.apple.Safari.WebApp.*
+    org.mozilla.firefox
+    org.mozilla.firefoxdeveloperedition
+    org.mozilla.nightly
+    io.gitlab.librewolf-community.librewolf
+    net.waterfox.waterfox
+    com.brave.Browser
+    com.brave.Browser.beta
+    com.brave.Browser.nightly
+    com.operasoftware.Opera
+    com.operasoftware.OperaGX
+    com.operasoftware.OperaAir
+    com.vivaldi.Vivaldi
+    com.vivaldi.Vivaldi.snapshot
+    app.zen-browser.zen
+    com.kagi.kagimacOS
+    chrome.exe
+    chromium.exe
+    msedge.exe
+    firefox.exe
+    Mozilla.Firefox_*
+    Mozilla.MozillaFirefox_*
+    Mozilla.MozillaFirefoxBeta_*
+    Mozilla.MozillaFirefoxDevedition_*
+    brave.exe
+    opera.exe
+    vivaldi.exe
+    zen.exe
+    arc.exe
+    TheBrowserCompany.Arc_*
+    """
+
+test "a host is what is left of a web address" {
+    assert web_host("https://www.Example.com:443/a?b") == .Some("example.com")
+    assert web_host("https://me@mail.example.com./") == .Some("mail.example.com")
+    assert web_host("file:///Users/me/a.html") is .None
+}
+
+test "a site counts where it names the page and not inside another name" {
+    assert PageTitle.read("(3) Inbox - me@x.com - Gmail - Pinned - Google Chrome - Work", "Google Chrome").names("Gmail")
+    assert !PageTitle.read("Gmail notes - Google Docs - Google Chrome", "Google Chrome").names("Gmail")
+}
