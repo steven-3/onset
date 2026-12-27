@@ -140,6 +140,16 @@ const THINGS: &[&str] = &[
     "editors",
     "too long",
     "too boring",
+    "for Friday",
+    "for Monday",
+    "to Hanna",
+    "to Felix by Friday",
+    "about the keys",
+    "about the lamp",
+    "until six",
+    "until noon",
+    "to the shed",
+    "in a minute",
 ];
 
 /// Words to say them with.
@@ -217,6 +227,49 @@ const ENDS: &[&str] = &[
     " people came.",
 ];
 
+/// Words that make something else of a cue when they stand beside it.
+const BESIDE: &[&str] = &[
+    "about",
+    "for",
+    "to",
+    "that",
+    "if",
+    "but",
+    "i'm",
+    "you",
+    "it",
+    "one",
+    "matter",
+    "more",
+    "way",
+    "rush",
+    "problem",
+    "thanks",
+    "until",
+    "a",
+    "and",
+    "here",
+    "while",
+    "what",
+    "is",
+    "why",
+    "at the",
+    "two minutes",
+    "well",
+    "better",
+    "rather",
+    "or",
+    "oh",
+    "just",
+    "yes",
+    "said",
+    "like",
+    "the",
+    "should",
+    "we",
+    "which",
+];
+
 /// Two sentences or phrases with a cue between, of the parts above.
 fn made(random: &mut Random) -> String {
     let frame = *random.pick(FRAMES);
@@ -224,8 +277,15 @@ fn made(random: &mut Random) -> String {
     if random.one_in(4) {
         text = format!("{text} {}", random.pick(THINGS));
     }
+    if random.one_in(12) {
+        text = format!("{text} {}", random.pick(BESIDE));
+    }
     text.push_str(random.pick(&CUES));
     text.push(' ');
+    if random.one_in(8) {
+        text.push_str(random.pick(BESIDE));
+        text.push(' ');
+    }
     if random.one_in(5) {
         // All of it once more, with another word.
         text.push_str(&frame.replace("{}", random.pick(THINGS)));
