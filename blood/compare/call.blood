@@ -25,7 +25,7 @@ priv fn read_into<I: std.Json>(line: str, mut all: Vec<I>) -> bool {
 
 priv fn again<T: std.Json>(text: str) -> str {
     match try std.json.decode<T>(text) {
-        .Ok(x) => std.json.encode_pretty(x)
+        .Ok(x) => "${std.json.encode_pretty(x)}\n${std.json.encode(x)}"
         .Err(_) => REFUSED
     }
 }
@@ -53,7 +53,7 @@ pub fn Call.run<I: std.Json, O: std.Json>(mut c: Call, f: I -> O) {
     c.answer = std.json.encode(took)
 }
 
-/// A type that is saved: the text of a file, read and written again the way files are written.
+/// A type that is saved: the text of a file, read and written again both ways files are written.
 pub fn Call.saved<T: std.Json>(mut c: Call) {
     if !c.time {
         c.answer = again<T>(c.input.to_str() ?? "")

@@ -3,7 +3,8 @@
 //! app is built from, not a copy. `blood/AGENTS.md` says how to add a case.
 //!
 //! `onset-blood-compare [MODULE...]`: all modules, or those whose name starts with one of these.
-//! One alone gives the best times.
+//! `ONSET_BLOOD_LIB` names the library with the Blood side, so that a change there needs no new build
+//! here. One alone gives the best times.
 
 // Not every kind of case is in use at any time.
 #[allow(dead_code)]
@@ -21,9 +22,9 @@ const AT_ONCE: usize = 4;
 
 /// One module, in this process.
 fn run_one(name: &str) -> ExitCode {
-    let (name, cases, blood) = MODULES.iter().find(|module| module.0 == name).unwrap();
+    let (name, cases) = MODULES.iter().find(|module| module.0 == name).unwrap();
     table::report_crashes();
-    let mut module = table::Module::new(name, *blood);
+    let mut module = table::Module::new(name);
     cases(&mut module);
     if module.wrong == 0 {
         ExitCode::SUCCESS

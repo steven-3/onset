@@ -4,19 +4,53 @@ use crate::texts::{self, Random};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::cell::OnceCell;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::hint::black_box;
+use std::mem::transmute;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// `compare_<module>` in `cases/<module>.blood`.
-pub type Blood =
-    unsafe extern "C" fn(*const u8, usize, *const u8, usize, bool, *mut u8, usize) -> u64;
+type Ask = unsafe extern "C" fn(*const u8, usize, *const u8, usize, bool, *mut u8, usize) -> u64;
 
-unsafe extern "C" {
-    fn blood_last_trap_code() -> i32;
-    fn blood_last_trap_msg() -> *const std::ffi::c_char;
+/// The Blood side of one module.
+struct Blood {
+    ask: Ask,
+    trap_code: unsafe extern "C" fn() -> i32,
+    trap_message: unsafe extern "C" fn() -> *const c_char,
+}
+
+impl Blood {
+    fn load(module: &str) -> Self {
+        let path = std::env::var("ONSET_BLOOD_LIB").expect("run this with `make blood`");
+        let path = CString::new(path).unwrap();
+        // SAFETY: loads a library that `scripts/check-blood.sh` just built.
+        let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) };
+        assert!(!library.is_null(), "{path:?} does not load");
+        let find = |name: &str| {
+            let name = CString::new(name).unwrap();
+            // SAFETY: the library stays loaded.
+            let found = unsafe { libc::dlsym(library, name.as_ptr()) };
+            assert!(!found.is_null(), "the Blood side has no {name:?}");
+            found
+        };
+        // SAFETY: `compare.answer` and the Blood runtime have these signatures.
+        unsafe {
+            Self {
+                ask: transmute::<*mut c_void, Ask>(find(&format!(
+                    "compare_{}",
+                    module.replace('.', "_")
+                ))),
+                trap_code: transmute::<*mut c_void, unsafe extern "C" fn() -> i32>(find(
+                    "blood_last_trap_code",
+                )),
+                trap_message: transmute::<*mut c_void, unsafe extern "C" fn() -> *const c_char>(
+                    find("blood_last_trap_msg"),
+                ),
+            }
+        }
+    }
 }
 
 const REFUSED: &str = "\"refused\"";
@@ -42,10 +76,10 @@ struct Difference {
 }
 
 impl Module {
-    pub fn new(name: &'static str, blood: Blood) -> Self {
+    pub fn new(name: &'static str) -> Self {
         Self {
             name,
-            blood,
+            blood: Blood::load(name),
             literals: OnceCell::new(),
             texts: OnceCell::new(),
             out: vec![0; 1 << 16],
@@ -74,12 +108,22 @@ impl Module {
         texts::with_changed_copies(self.literals().to_vec(), n, &mut self.random())
     }
 
+    /// `files` and `copies` changed copies of them, as far as they still are a `T`.
+    pub fn values<T: DeserializeOwned>(&self, files: &[&str], copies: usize) -> Vec<T> {
+        let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
+        texts::changed_json(&files, self.literals(), copies, &mut self.random())
+            .iter()
+            .filter_map(|text| serde_json::from_str(text).ok())
+            .collect()
+    }
+
     /// The same numbers in every run.
     pub fn random(&self) -> Random {
         Random::new(self.name)
     }
 
-    /// Holds `f` against the Blood case of the same name. Results have to be the same to the byte.
+    /// Holds `f` against the Blood case of the same name. Results have to be the same as
+    /// JSON; `saved` compares to the byte.
     pub fn case<I, O>(
         &mut self,
         name: &str,
@@ -121,7 +165,7 @@ impl Module {
         };
         self.compare(
             name,
-            apart,
+            Some(apart),
             lines,
             |line| serde_json::to_string(&f(&read(line))).unwrap(),
             time,
@@ -138,10 +182,13 @@ impl Module {
         let again = |line: &str| {
             serde_json::from_str::<T>(line).map_or_else(
                 |_| REFUSED.to_owned(),
-                |saved| serde_json::to_string_pretty(&saved).unwrap(),
+                |saved| {
+                    let pretty = serde_json::to_string_pretty(&saved).unwrap();
+                    format!("{pretty}\n{}", serde_json::to_string(&saved).unwrap())
+                },
             )
         };
-        self.compare(name, 0.0, lines, again, |lines| {
+        self.compare(name, None, lines, again, |lines| {
             let started = Instant::now();
             for line in lines {
                 black_box(again(black_box(line)));
@@ -153,12 +200,13 @@ impl Module {
     fn compare(
         &mut self,
         name: &str,
-        apart: f64,
+        apart: Option<f64>,
         lines: impl IntoIterator<Item = String>,
         rust: impl Fn(&str) -> String,
         time: impl Fn(&[String]) -> Duration,
     ) {
         let full = format!("{}.{name}", self.name);
+        let (saved, apart) = (apart.is_none(), apart.unwrap_or(0.0));
         let (mut asked, mut wrong) = (0_usize, 0);
         let mut shown: Vec<Difference> = Vec::new();
         let mut timed: Vec<String> = Vec::new();
@@ -176,7 +224,7 @@ impl Module {
                     timed.push(line.clone());
                 }
             }
-            if ours != theirs && !(apart > 0.0 && close(&ours, &theirs, apart)) {
+            if ours != theirs && (saved || !close(&ours, &theirs, apart)) {
                 wrong += 1;
                 if shown.iter().all(|difference| difference.input != line) {
                     shown.push(Difference {
@@ -236,7 +284,7 @@ impl Module {
         loop {
             // SAFETY: every pointer goes with the length of what it points to, and Blood keeps none.
             let len = unsafe {
-                (self.blood)(
+                (self.blood.ask)(
                     name.as_ptr(),
                     name.len(),
                     input.as_ptr(),
@@ -250,14 +298,14 @@ impl Module {
                 // An answer is never empty, so this was a trap.
                 // SAFETY: Blood gives a text that lives until its next call on this thread.
                 let said = unsafe {
-                    let message = blood_last_trap_msg();
+                    let message = (self.blood.trap_message)();
                     if message.is_null() {
                         String::new()
                     } else {
                         CStr::from_ptr(message).to_string_lossy().into_owned()
                     }
                 };
-                let code = unsafe { blood_last_trap_code() };
+                let code = unsafe { (self.blood.trap_code)() };
                 return format!("Blood trapped, code {code}: {said}");
             }
             if len <= self.out.len() {
@@ -268,8 +316,24 @@ impl Module {
     }
 }
 
-/// Whether two answers are the same but for fractions that are only `apart` from each other.
+/// Whether two answers are the same but for fractions that are only `apart` from each other, and
+/// for a variant with one value in parentheses: serde writes `{"Name":value}`, and
+/// `@derive(std.Json)` in Blood `{"Name":{"0":value}}`.
 fn close(ours: &str, theirs: &str, apart: f64) -> bool {
+    fn as_serde(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Array(items) => items.iter_mut().for_each(as_serde),
+            serde_json::Value::Object(map) => {
+                map.values_mut().for_each(as_serde);
+                if map.len() == 1
+                    && let Some(only) = map.remove("0")
+                {
+                    *value = only;
+                }
+            }
+            _ => {}
+        }
+    }
     fn same(a: &serde_json::Value, b: &serde_json::Value, apart: f64) -> bool {
         use serde_json::Value::{Array, Number, Object};
         match (a, b) {
@@ -289,7 +353,10 @@ fn close(ours: &str, theirs: &str, apart: f64) -> bool {
         }
     }
     match (serde_json::from_str(ours), serde_json::from_str(theirs)) {
-        (Ok(ours), Ok(theirs)) => same(&ours, &theirs, apart),
+        (Ok(ours), Ok(mut theirs)) => {
+            as_serde(&mut theirs);
+            same(&ours, &theirs, apart)
+        }
         _ => false,
     }
 }

@@ -37,6 +37,12 @@ impl Random {
         &from[self.below(from.len())]
     }
 
+    /// One of `often`, and now and then one of `seldom`.
+    pub fn mostly<'a, T>(&mut self, often: &'a [T], seldom: &'a [T]) -> &'a T {
+        let from = if self.one_in(7) { seldom } else { often };
+        self.pick(from)
+    }
+
     /// Between 0 and 1.
     pub fn fraction(&mut self) -> f64 {
         (self.next() >> 11) as f64 / (1_u64 << 53) as f64
@@ -63,7 +69,7 @@ fn files_under(path: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// Every string literal in the source of `core.settings`, once each: `inflect-core/src/settings.rs`
-/// and all in `settings/`.
+/// and all in `settings/`. None for a module that Rust has in its standard library.
 pub fn literals(module: &str) -> Vec<String> {
     let mut parts = module.split('.');
     let package = parts.next().unwrap();
@@ -81,10 +87,6 @@ pub fn literals(module: &str) -> Vec<String> {
             strings(tokens, &mut found);
         }
     }
-    assert!(
-        !found.is_empty(),
-        "{module} has no Rust source with a string"
-    );
     once_each(found)
 }
 
@@ -357,7 +359,11 @@ fn change(value: &mut Value, words: &[String], random: &mut Random) {
             if deeper {
                 change(&mut map[&key], words, random);
             } else if random.one_in(4) {
-                map.insert(random.pick(words).clone(), json_value(words, random));
+                let unknown = words.get(random.below(words.len() + 1));
+                map.insert(
+                    unknown.map_or("later", String::as_str).to_owned(),
+                    json_value(words, random),
+                );
             } else {
                 map.remove(&key);
             }
@@ -366,6 +372,8 @@ fn change(value: &mut Value, words: &[String], random: &mut Random) {
             let at = random.below(items.len());
             if deeper {
                 change(&mut items[at], words, random);
+            } else if random.one_in(6) {
+                items.clear();
             } else if random.one_in(2) {
                 items.remove(at);
             } else {
@@ -386,9 +394,11 @@ fn json_value(words: &[String], random: &mut Random) -> Value {
         5 => Value::from(random.fraction()),
         6 => Value::from(random.fraction() * 1e12),
         7 => Value::from(random.below(1 << 33)),
-        8 => serde_json::json!([]),
-        9 => serde_json::json!({}),
+        // No list: serde reads one as an object without keys, which Onset never wrote and the ports
+        // do not do.
+        8 | 9 => serde_json::json!({}),
         10 => Value::from(*random.pick(ODD)),
+        _ if words.is_empty() => Value::from(*random.pick(ODD)),
         _ => Value::from(random.pick(words).as_str()),
     }
 }

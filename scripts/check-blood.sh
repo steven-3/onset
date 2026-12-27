@@ -16,7 +16,7 @@ mkdir -p "$out"
     cd blood
     blood check
     blood lint
-    blood build compare --emit staticlib --target macos-arm64 -o "$out/libcompare.a"
+    blood build compare --emit cdylib -o "$out/libcompare.dylib"
     [ $# -eq 0 ] || exit 0
     blood test
     blood build onset --emit staticlib --target macos-arm64 -o "$out/libonset.a"
@@ -27,5 +27,5 @@ mkdir -p "$out"
         exit 1
     fi
 )
-ONSET_BLOOD_LIB_DIR="$out" cargo run --quiet --release \
+ONSET_BLOOD_LIB="$out/libcompare.dylib" cargo run --quiet --release \
     --manifest-path blood/compare/Cargo.toml --target-dir "$out/compare" -- "$@"

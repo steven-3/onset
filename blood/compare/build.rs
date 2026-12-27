@@ -17,12 +17,6 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=ONSET_BLOOD_LIB_DIR");
-    let dir = std::env::var("ONSET_BLOOD_LIB_DIR").expect("run this with `make blood`");
-    println!("cargo:rerun-if-changed={dir}/libcompare.a");
-    println!("cargo:rustc-link-search=native={dir}");
-    println!("cargo:rustc-link-lib=static=compare");
-
     let cases = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("cases");
     let mut files = Vec::new();
     rust_files(&cases, &mut files);
@@ -32,17 +26,13 @@ fn main() {
         let path = file.strip_prefix(&cases).unwrap().with_extension("");
         let parts: Vec<_> = path.iter().map(|part| part.to_str().unwrap()).collect();
         let (name, ident) = (parts.join("."), parts.join("_"));
-        writeln!(
-            modules,
-            "#[path = {file:?}]\nmod {ident};\nunsafe extern \"C\" {{ fn compare_{ident}(name: *const u8, name_len: usize, input: *const u8, input_len: usize, time: bool, out: *mut u8, cap: usize) -> u64; }}"
-        )
-        .unwrap();
-        writeln!(table, "    (\"{name}\", {ident}::cases, compare_{ident}),").unwrap();
+        writeln!(modules, "#[path = {file:?}]\nmod {ident};").unwrap();
+        writeln!(table, "    (\"{name}\", {ident}::cases),").unwrap();
     }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("modules.rs");
     std::fs::write(
         out,
-        format!("{modules}\nconst MODULES: &[(&str, fn(&mut table::Module), table::Blood)] = &[\n{table}];\n"),
+        format!("{modules}\nconst MODULES: &[(&str, fn(&mut table::Module))] = &[\n{table}];\n"),
     )
     .unwrap();
 }
