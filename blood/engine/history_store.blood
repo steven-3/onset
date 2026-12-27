@@ -1,5 +1,30 @@
-/// History as an append-only file of JSON lines.
+/// History as an append-only file of JSON lines, `history.jsonl`, shared by every process that keeps
+/// History in the same folder: the app's engine, the `inflect` command line, a second launch.
+///
+/// The first line is `{"schema_version":2}`. Every other line is one `HistoryEntry`, in the order the
+/// entries were saved, so the newest is last. Appending writes one line, and reading the newest entries
+/// reads the file from its end, so neither depends on how long History is.
+///
+/// Every change happens under an exclusive lock on `history.lock` beside the file, and every read under a
+/// shared one, so a process never changes the file under another's feet and a reader never sees a line
+/// still being written. The lock is the system's file lock, which it drops when a process dies.
+///
+/// Deleting an entry, and removing one the retention policy hides, overwrite its line with spaces, which
+/// takes the words out of the file in place. Readers skip blank lines. Once blank lines outweigh the
+/// entries, the file is written again without them.
+///
+/// Builds up to settings schema 2 kept History in one JSON document, `history.json`. Its entries move into
+/// the new file the first time the store changes anything, and the old file goes. A move cut short leaves
+/// the old file, and the next one finishes it without doubling any entry. An old file that cannot be
+/// parsed is renamed aside for the user, and `clear` removes it.
 namespace onset.engine.history_store
+
+const MS_PER_DAY: u64 = 86_400_000
+const HEADER: str = "{\"schema_version\":2}\n"
+const READ_CHUNK: u64 = 64 * 1024
+/// Blank lines are written out of the file once they reach this size and outweigh the entries.
+const COMPACT_AFTER_BLANK_BYTES: u64 = 64 * 1024
+const UNREADABLE: str = ".unreadable-"
 
 @derive(std.Json, Eq)
 pub struct Query {
@@ -28,23 +53,501 @@ pub struct Store {
 
 pub bundle System = { onset.engine.storage.Files, std.sys.Clock }
 
-/// Every entry the policy shows, newest first.
-pub fn Store.list(_s: Store, _policy: onset.core.settings.HistoryPolicy) -> Vec<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+@derive(std.Json)
+priv struct Legacy { entries: Vec<onset.core.history.HistoryEntry> = [] }
 
-pub fn Store.get(_s: Store, _id: onset.core.ids.HistoryId, _policy: onset.core.settings.HistoryPolicy) -> Option<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+/// What the store needs to find, count and expire an entry, read without the words.
+@derive(std.Json)
+priv struct Meta { id: str, created_at: u64 }
+
+priv enum Line {
+    Header
+    Blank
+    Entry(Meta)
+    /// Not an entry: a line a crash cut short.
+    Fragment
+}
+
+priv fn classify(offset: u64, line: [u8]) -> Line {
+    if is_blank(line) { return .Blank }
+    if offset == 0 && line.starts_with(b"{\"schema_version\"") { return .Header }
+    if meta_of(line) is .Some(meta) { return .Entry(meta) }
+    // A bad byte in the words is no reason to erase the rest of them. The id and the names of the fields
+    // have to be whole.
+    if std.bytes.is_valid_utf8(line) { return .Fragment }
+    let mended = std.text.from_utf8_lossy(line)
+    if (try are_names_whole(mended)) is .Ok(true) && meta_of(mended) is .Some(meta) && !meta.id.contains(MENDED) { .Entry(meta) } else { .Fragment }
+}
+
+/// What a byte that is no text becomes.
+const MENDED: str = "\u{fffd}"
+
+priv fn are_names_whole(line: str) -> bool fails { std.json.Bad } {
+    let fields = std.json.Pull.new(line)
+    fields.enter_object()?
+    while fields.next_field_key()? is .Some(name) {
+        if std.text.from_utf8_lossy(name).contains(MENDED) { return false }
+        fields.skip_value()?
+    }
+    true
+}
+
+priv fn meta_of(line: [u8]) -> Option<Meta> { (try std.json.decode_bytes<Meta>(line)).ok() }
+
+priv fn is_blank(line: [u8]) -> bool {
+    for b in line { if b != ' ' && b != '\r' { return false } }
+    true
+}
+
+/// Which entries the policy shows: those inside the retention window, newest first, up to the cap.
+@derive(Copy)
+priv struct Visible { cutoff: Option<u64>, cap: Option<u32>, seen: u64 = 0 }
+
+@derive(Copy)
+priv enum Shows { Yes, No, NoMore }
+
+priv fn Visible.new(policy: onset.core.settings.HistoryPolicy, now_ms: u64) -> Visible {
+    let cutoff: Option<u64> = match policy.retention_days {
+        .Some(days) => .Some(now_ms.saturating_sub(days.to_u64() * MS_PER_DAY))
+        .None => .None
+    }
+    Visible { cutoff, cap: policy.max_entries }
+}
+
+/// `NoMore` once the cap is reached: every older entry is hidden too.
+priv fn Visible.asks(mut v: Visible, created_at: u64) -> Shows {
+    if v.cutoff is .Some(cutoff) && created_at < cutoff { return .No }
+    if v.cap is .Some(cap) && v.seen >= cap { return .NoMore }
+    v.seen += 1
+    .Yes
+}
+
+/// Every entry the policy shows, newest first.
+pub fn Store.list(s: Store, policy: onset.core.settings.HistoryPolicy) -> Vec<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { s.query(Query {}, policy)? }
+
+pub fn Store.get(s: Store, id: onset.core.ids.HistoryId, policy: onset.core.settings.HistoryPolicy) -> Option<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } {
+    if s.has_nothing() { return .None }
+    let lock = s.lock_to_read()?
+    defer let_go(move lock)
+    let visible = Visible.new(policy, now_ms())
+    let found: Option<onset.core.history.HistoryEntry> = .None
+    s.scan({ offset, line =>
+        if classify(offset, line) is .Entry(meta) {
+            match visible.asks(meta.created_at) {
+                .NoMore => false
+                .No => true
+                .Yes => {
+                    let is_it = meta.id == id.text
+                    if is_it { found = entry_of(line) }
+                    !is_it
+                }
+            }
+        } else {
+            true
+        }
+    })?
+    found
+}
 
 /// Entries the policy shows that match `query`, newest first.
-pub fn Store.query(_s: Store, _query: Query, _policy: onset.core.settings.HistoryPolicy) -> Vec<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn Store.query(s: Store, query: Query, policy: onset.core.settings.HistoryPolicy) -> Vec<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } {
+    let out: Vec<onset.core.history.HistoryEntry> = []
+    if query.limit is .Some(0) || s.has_nothing() { return out }
+    let needle = onset.core.chars.lowercase(onset.core.chars.trim(query.search ?? ""))
+    let limit = if query.limit is .Some(most) { most.to_u64() } else { std.u64.MAX }
+    let skip = query.offset ?? 0
+    let is_past_cursor = query.before is .None
+    // The words are on the line as they are in the entry, unless JSON escaped some of them.
+    let is_on_the_line = needle.len() > 0
+    for c in needle.chars() { if c == '"' || c == '\\' || onset.core.chars.is_control(c) { is_on_the_line = false } }
+    let lock = s.lock_to_read()?
+    defer let_go(move lock)
+    let visible = Visible.new(policy, now_ms())
+    let is_every_entry_counted = visible.cutoff is .Some(_) || visible.cap is .Some(_)
+    s.scan({ offset, line =>
+        if !is_past_cursor {
+            if classify(offset, line) is .Entry(meta) {
+                match visible.asks(meta.created_at) {
+                    .NoMore => return false
+                    .No => ()
+                    .Yes => is_past_cursor = query.before is .Some(id) && id.text == meta.id
+                }
+            }
+            return true
+        }
+        let cannot_match = is_on_the_line && !onset.core.chars.lowercase(std.text.from_utf8_lossy(line)).contains(needle)
+        if cannot_match && !is_every_entry_counted { return true }
+        // One parse for the entries that may be shown. A line this build cannot read whole still counts
+        // against the policy when its time can be read.
+        let entry: Option<onset.core.history.HistoryEntry> = if cannot_match { .None } else { entry_of(line) }
+        let created_at = if entry is .Some(known) {
+            known.created_at
+        } else if classify(offset, line) is .Entry(meta) {
+            meta.created_at
+        } else {
+            return true
+        }
+        match visible.asks(created_at) {
+            .NoMore => return false
+            .No => return true
+            .Yes => ()
+        }
+        let .Some(known) = entry else { return true }
+        if !matches(known, query.mode, needle) { return true }
+        if skip > 0 {
+            skip -= 1
+            return true
+        }
+        out.push(known)
+        out.len() < limit
+    })?
+    out
+}
 
 /// Appends `entry` unless History is off, and waits until it is on disk. Returns whether it was
 /// saved. A save that fails leaves the file as it was.
-pub fn Store.append(_s: Store, _entry: onset.core.history.HistoryEntry, _policy: onset.core.settings.HistoryPolicy) -> bool needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn Store.append(s: Store, entry: onset.core.history.HistoryEntry, policy: onset.core.settings.HistoryPolicy) -> bool needs { System } fails { onset.core.error.InflectError } {
+    if !policy.enabled { return false }
+    let line = std.json.encode(entry)
+    let lock = s.lock(.Exclusive)?
+    defer std.sys.Fs.close_quiet(move lock)
+    // An old file that cannot be moved now is left for the next change. The new entry does not wait on
+    // it.
+    let _ = (try s.finish_move()).is_ok()
+    append_line(s.path, line)?
+    true
+}
 
 /// Takes out of the file the words of every entry `policy` hides, and of lines a crash cut short.
-pub fn Store.apply_policy(_s: Store, _policy: onset.core.settings.HistoryPolicy, _now_ms: u64) -> Purged needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn Store.apply_policy(s: Store, policy: onset.core.settings.HistoryPolicy, now_ms: u64) -> Purged needs { System } fails { onset.core.error.InflectError } {
+    if s.has_nothing() { return Purged {} }
+    let lock = s.lock(.Exclusive)?
+    defer std.sys.Fs.close_quiet(move lock)
+    s.finish_move()?
+    s.remove_temporary()?
+    let visible = Visible.new(policy, now_ms)
+    let hidden: Vec<onset.core.voice.Span> = []
+    let blank_bytes: u64 = 0
+    let oldest_kept: Option<u64> = .None
+    let .Some(file) = open_if_there(s.path, .ReadWrite)? else { return Purged {} }
+    let done = try {
+        defer std.sys.Fs.close_quiet(move file)
+        scan_file(file, s.path, { offset, line =>
+            match classify(offset, line) {
+                .Header => ()
+                .Blank => blank_bytes += line.len() + 1
+                .Fragment => hidden.push(onset.core.voice.Span { start: offset, end: offset + line.len() })
+                .Entry(meta) => {
+                    if visible.asks(meta.created_at) is .Yes {
+                        oldest_kept = .Some(std.num.min(oldest_kept ?? meta.created_at, meta.created_at))
+                    } else {
+                        hidden.push(onset.core.voice.Span { start: offset, end: offset + line.len() })
+                    }
+                }
+            }
+            true
+        })?
+        blank(file, s.path, hidden)?
+        for span in hidden { blank_bytes += span.end - span.start + 1 }
+        size_of(file, s.path)?
+    }
+    let length = done?
+    if blank_bytes >= COMPACT_AFTER_BLANK_BYTES && blank_bytes * 2 > length { s.compact()? }
+    Purged { removed: hidden.len(), oldest_kept }
+}
 
-/// Takes the entry's words out of the file. Returns whether it was there.
-pub fn Store.delete(_s: Store, _id: onset.core.ids.HistoryId) -> bool needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+/// Takes the entry's words out of the file. Returns whether it was there. Builds before ids were unique
+/// could give two dictations one id, so it removes only the newest of them.
+pub fn Store.delete(s: Store, id: onset.core.ids.HistoryId) -> bool needs { System } fails { onset.core.error.InflectError } {
+    if s.has_nothing() { return false }
+    let lock = s.lock(.Exclusive)?
+    defer std.sys.Fs.close_quiet(move lock)
+    s.finish_move()?
+    s.remove_temporary()?
+    let .Some(file) = open_if_there(s.path, .ReadWrite)? else { return false }
+    defer std.sys.Fs.close_quiet(move file)
+    let found: Vec<onset.core.voice.Span> = []
+    scan_file(file, s.path, { offset, line =>
+        let is_it = classify(offset, line) is .Entry(meta) && meta.id == id.text
+        if is_it { found.push(onset.core.voice.Span { start: offset, end: offset + line.len() }) }
+        !is_it
+    })?
+    blank(file, s.path, found)?
+    found.len() > 0
+}
 
-/// Removes every word History holds on disk.
-pub fn Store.clear(_s: Store) needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+/// Removes every word History holds on disk: the file, an old `history.json` and one set aside, and
+/// copies a crash left behind.
+pub fn Store.clear(s: Store) needs { System } fails { onset.core.error.InflectError } {
+    let lock = s.lock(.Exclusive)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if move open_if_there(s.path, .ReadWrite)? is .Some(own) {
+        let file = move own
+        defer std.sys.Fs.close_quiet(move file)
+        try {
+            std.sys.Fs.truncate(file, 0)?
+            let _ = std.sys.Fs.write_at(file, 0, HEADER)?
+            std.sys.Fs.sync(file, .Stable)?
+        } catch { why => fail onset.engine.storage.failure("clear", s.path, why) }
+    }
+    if s.legacy_path is .Some(legacy) {
+        remove_if_there(legacy)?
+        for aside in s.files_named("${name_of(legacy)}$UNREADABLE")? { remove_if_there(aside)? }
+    }
+    s.remove_temporary()?
+}
+
+/// Hands each line to `visit` from the newest, with the offset it starts at, until that says `false`.
+priv fn Store.scan(s: Store, visit: (u64, [u8]) -> bool from { visit }) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let .Some(file) = open_if_there(s.path, .Read)? else { return }
+    defer std.sys.Fs.close_quiet(move file)
+    scan_file(file, s.path, visit)?
+}
+
+priv fn Store.lock(s: Store, how: std.os.FlockMode) -> std.os.Fd needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let _ = onset.engine.storage.make_parent(s.path)?
+    let path = lock_path(s.path)
+    let file = match move (try onset.engine.storage.open_private(path, .ReadWriteCreate)) {
+        .Ok(own) => own
+        .Err(why) => fail onset.engine.storage.failure("open", path, why)
+    }
+    if (try std.sys.Fs.lock(file, how)) is .Err(why) {
+        std.sys.Fs.close_quiet(move file)
+        fail onset.engine.storage.failure("lock", path, why)
+    }
+    file
+}
+
+/// Closing the file gives the lock back.
+priv fn let_go(move lock: Option<std.os.Fd>) needs { std.sys.Fs } { if move lock is .Some(file) { std.sys.Fs.close_quiet(move file) } }
+
+/// `Path::with_extension`.
+priv fn lock_path(path: str) -> str {
+    let name = name_of(path)
+    let dot = std.bytes.rfind_byte(name, '.') ?? 0
+    let end = path.len() - if dot > 0 { name.len() - dot } else { 0 }
+    "${path[..end]}.lock"
+}
+
+/// Neither History's file nor an old one to move is there. A read, a tidy or a delete then takes no lock
+/// and creates nothing, not even the folder: commands that never save, such as `inflect doctor`, leave the
+/// data folder as they found it. A save that starts at the same moment is missed only as a save made a
+/// moment later would be.
+priv fn Store.has_nothing(s: Store) -> bool needs { std.sys.Fs } { !is_there(s.path) && !s.has_legacy() }
+
+priv fn Store.has_legacy(s: Store) -> bool needs { std.sys.Fs } { s.legacy_path is .Some(legacy) && is_there(legacy) }
+
+/// A shared lock, or an exclusive one while an old file still has to move. Where the lock file cannot even
+/// be created, nothing can write either, so the read goes ahead.
+priv fn Store.lock_to_read(s: Store) -> Option<std.os.Fd> needs { System } fails { onset.core.error.InflectError } {
+    if s.has_legacy() {
+        let lock = s.lock(.Exclusive)?
+        let _ = (try s.finish_move()).is_ok()
+        return .Some(lock)
+    }
+    match move (try s.lock(.Shared)) {
+        .Ok(lock) => .Some(lock)
+        .Err(why) => if is_there(s.path) { fail why } else { .None }
+    }
+}
+
+/// Moves the entries of the old `history.json` into the new file, unless they are there already, then
+/// removes the old file. Call it with the exclusive lock held.
+priv fn Store.finish_move(s: Store) needs { System } fails { onset.core.error.InflectError } {
+    let .Some(legacy) = s.legacy_path else { return }
+    let .Some(bytes) = onset.engine.storage.read_if_there(legacy)? else { return }
+    let .Ok(old) = try std.json.decode_bytes<Legacy>(bytes) else {
+        set_aside(legacy)?
+        return
+    }
+    let (existing, moved) = s.entry_lines()?
+    let entries: Vec<onset.core.history.HistoryEntry> = [entry.clone() for entry in old.entries if !moved.contains(entry.id.text)]
+    if entries.len() > 0 {
+        entries.sort_by { a, b => a.created_at.cmp(b.created_at) }
+        let text = std.bytes.Bytes.new()
+        text.push_str(HEADER)
+        for entry in entries {
+            text.push_str(std.json.encode(entry))
+            text.push_byte('\n')
+        }
+        text.push_bytes(existing)
+        s.replace(text)?
+    }
+    remove_if_there(legacy)?
+}
+
+/// The lines of the file that are entries, the oldest first, and their ids.
+priv fn Store.entry_lines(s: Store) -> (std.bytes.Bytes, Set<str>) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let ids: Set<str> = Set.new()
+    let lines: Vec<Vec<u8>> = []
+    s.scan({ offset, line =>
+        if classify(offset, line) is .Entry(meta) {
+            let _ = ids.insert(meta.id.clone())
+            lines.push(line.to_vec())
+        }
+        true
+    })?
+    let text = std.bytes.Bytes.new()
+    for i in 0..lines.len() {
+        text.push_bytes(lines[lines.len() - 1 - i])
+        text.push_byte('\n')
+    }
+    (text, ids)
+}
+
+/// Writes the file again with only its entries.
+priv fn Store.compact(s: Store) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if !is_there(s.path) { return }
+    let (lines, _) = s.entry_lines()?
+    let text = std.bytes.Bytes.with_capacity(HEADER.len() + lines.len())
+    text.push_str(HEADER)
+    text.push_bytes(lines)
+    s.replace(text)?
+}
+
+priv fn Store.replace(s: Store, bytes: [u8]) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let folder = onset.engine.storage.make_parent(s.path)?
+    let (process, number) = std.sys.Fs.temp_seed(s.path)
+    let temporary = onset.core.paths.join(folder, "${onset.engine.storage.temporary_start(s.path)}$process.$number")
+    if (try onset.engine.storage.write_new(temporary, bytes)) is .Err(why) {
+        onset.engine.storage.remove_quiet(temporary)
+        fail onset.engine.storage.failure("write", temporary, why)
+    }
+    if (try std.sys.Fs.rename(temporary, s.path)) is .Err(why) {
+        onset.engine.storage.remove_quiet(temporary)
+        fail onset.engine.storage.failure("replace", s.path, why)
+    }
+}
+
+/// Temporary copies a crash left behind, from this build or from older ones that wrote `history.json` the
+/// same way. With the exclusive lock held, no other process is writing one.
+priv fn Store.remove_temporary(s: Store) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    for path in s.files_named(onset.engine.storage.temporary_start(s.path))? { remove_if_there(path)? }
+    if s.legacy_path is .Some(legacy) { for path in s.files_named(onset.engine.storage.temporary_start(legacy))? { remove_if_there(path)? } }
+}
+
+/// Files beside the store whose names start with `start`.
+priv fn Store.files_named(s: Store, start: str) -> Vec<str> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let folder = onset.engine.storage.make_parent(s.path)?
+    let entries = try { std.sys.Fs.list(folder)? } catch { why => fail onset.engine.storage.failure("list", folder, why) }
+    [onset.core.paths.join(folder, entry.name) for entry in entries if entry.name.starts_with(start)]
+}
+
+priv fn matches(entry: onset.core.history.HistoryEntry, mode: Option<onset.core.ids.ModeId>, needle: str) -> bool {
+    if mode is .Some(wanted) && entry.mode != wanted { return false }
+    if needle.len() == 0 || holds(entry.raw_text, needle) || holds(entry.final_text, needle) { return true }
+    entry.app is .Some(app) && (holds(app.app_name, needle) || holds(app.window_title ?? "", needle))
+}
+
+priv fn holds(text: str, needle: str) -> bool { onset.core.chars.lowercase(text).contains(needle) }
+
+priv fn entry_of(line: [u8]) -> Option<onset.core.history.HistoryEntry> { (try std.json.decode_bytes<onset.core.history.HistoryEntry>(line)).ok() }
+
+/// Appends `line` and waits until it is on disk. A save that fails part way is cut back off, so no
+/// fragment of it stays. A line a crash left unfinished is closed first, so the new one starts on its own
+/// line.
+priv fn append_line(path: str, line: str) needs { onset.engine.storage.Files } fails { onset.core.error.InflectError } {
+    let file = match move (try onset.engine.storage.open_private(path, .ReadWriteCreate)) {
+        .Ok(own) => own
+        .Err(why) => fail onset.engine.storage.failure("open", path, why)
+    }
+    defer std.sys.Fs.close_quiet(move file)
+    if (try make_private(file, path)) is .Err(why) { fail onset.engine.storage.failure("protect", path, why) }
+    let length = size_of(file, path)?
+    try {
+        let text = ""
+        if length == 0 {
+            text.push(HEADER)
+        } else {
+            let last = std.sys.Fs.read_exact_at(file, length - 1, 1)?
+            if last[0] != '\n' { text.push("\n") }
+        }
+        text.push(line)
+        text.push("\n")
+        let _ = std.sys.Fs.write_at(file, length, text)?
+        std.sys.Fs.sync(file, .Stable)?
+    } catch {
+        why => {
+            if (try std.sys.Fs.truncate(file, length)) is .Ok(_) { let _ = (try std.sys.Fs.sync(file, .Stable)).is_ok() }
+            fail onset.engine.storage.failure("append to", path, why)
+        }
+    }
+}
+
+/// Overwrites each of `lines` with spaces and waits until that is on disk.
+priv fn blank(file: std.os.Fd, path: str, lines: Vec<onset.core.voice.Span>) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if lines.len() == 0 { return }
+    try {
+        for line in lines { let _ = std.sys.Fs.write_at(file, line.start, Vec.filled<u8>(line.end - line.start, ' '))? }
+        std.sys.Fs.sync(file, .Stable)?
+    } catch { why => fail onset.engine.storage.failure("write", path, why) }
+}
+
+/// `Path::exists`, which follows links.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }
+
+priv fn open_if_there(path: str, how: std.sys.OpenHow) -> Option<std.os.Fd> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    match move (try std.sys.Fs.open(path, how)) {
+        .Ok(file) => .Some(file)
+        .Err(why) => if why.kind is .NotFound { .None } else { fail onset.engine.storage.failure("open", path, why) }
+    }
+}
+
+priv fn size_of(file: std.os.Fd, path: str) -> u64 needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    try { std.sys.Fs.size(file)? } catch { why => fail onset.engine.storage.failure("read", path, why) }
+}
+
+/// The lines of a file from the last to the first, each with the offset it starts at and without its
+/// newline, until `visit` says `false`.
+priv fn scan_file(file: std.os.Fd, path: str, visit: (u64, [u8]) -> bool from { visit }) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    // Bytes before this offset are still to be read.
+    let unread = size_of(file, path)?
+    // Bytes read from `unread` on. Those from `end` on were visited.
+    let bytes = std.bytes.Bytes.new()
+    let end: u64 = 0
+    loop {
+        // The newline that ends the last line belongs to no line.
+        let line_end = if end > 0 && bytes.byte(end - 1) == '\n' { end - 1 } else { end }
+        if std.bytes.rfind_byte(bytes.view_of()[..line_end], '\n') is .Some(newline) {
+            end = newline + 1
+            if !visit(unread + end, bytes.view_of()[end..line_end]) { return }
+            continue
+        }
+        if unread == 0 {
+            if end > 0 { let _ = visit(0, bytes.view_of()[..line_end]) }
+            return
+        }
+        let take = std.num.min(unread, READ_CHUNK)
+        unread -= take
+        let more = std.bytes.Bytes.with_capacity(take + end)
+        let read = try { std.sys.Fs.read_at(file, unread, take, mut more)? } catch { why => fail onset.engine.storage.failure("read", path, why) }
+        if read < take { fail onset.engine.storage.failure("read", path, std.sys.IoError { kind: .UnexpectedEof, path: path.clone() }) }
+        more.push_bytes(bytes.view_of()[..end])
+        bytes = more
+        end = bytes.len()
+    }
+}
+
+/// Renames an unreadable `history.json` out of the way, keeping it for the user.
+priv fn set_aside(legacy: str) needs { System } fails { onset.core.error.InflectError } {
+    let aside = onset.core.paths.join(onset.engine.storage.folder_of(legacy), "${name_of(legacy)}$UNREADABLE${now_ms()}")
+    if (try std.sys.Fs.rename(legacy, aside)) is .Err(why) { fail onset.engine.storage.failure("set aside", legacy, why) }
+    let _ = (try {
+        let file = std.sys.Fs.open(aside, .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        make_private(file, aside)?
+    }).is_ok()
+}
+
+/// History holds what the user said, so its file stays private even if it was not before.
+priv fn make_private(file: std.os.Fd, path: str) needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    if std.sys.Fs.stat_fd(file)?.mode & 63 != 0 { onset.os.rights.set(path, onset.os.rights.PRIVATE_FILE)? }
+}
+
+priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if (try std.sys.Fs.remove(path)) is .Err(why) && !(why.kind is .NotFound) { fail onset.engine.storage.failure("remove", path, why) }
+}
+
+priv fn name_of(path: str) -> str { onset.core.paths.file_name(path) ?? "" }
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000 }

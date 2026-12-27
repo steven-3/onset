@@ -8,23 +8,26 @@ pub bundle Files = { std.sys.Fs, onset.os.rights.Rights }
 
 /// `None` when there is no such file.
 pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
-    let bytes: Vec<u8> = match try std.sys.Fs.read(path) {
-        .Ok(bytes) => bytes.clone()
-        .Err(why) => {
-            if why.kind is .NotFound { return .None }
-            fail failure("read", path, why)
-        }
-    }
-    try { .Some(std.json.decode_bytes<T>(bytes)?) } catch { why => fail onset.core.error.InflectError.Io("parse $path: ${why.format()}") }
+    match read_if_there(path)? { .Some(bytes) => .Some(parsed(path, bytes)?), .None => .None }
 }
 
-/// The user asked for the change, so this waits until it is on the disk.
-pub fn write_json<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
-    let text = std.json.encode_pretty(value)
-    text.push("\n")
+pub fn read_if_there(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    match move (try std.sys.Fs.read(path)) {
+        .Ok(bytes) => .Some(bytes)
+        .Err(why) => if why.kind is .NotFound { .None } else { fail failure("read", path, why) }
+    }
+}
+
+/// What is in `bytes`, which came from `path`.
+pub fn parsed<T: std.Json>(path: str, bytes: [u8]) -> T fails { onset.core.error.InflectError } {
+    try { std.json.decode_bytes<T>(bytes)? } catch { why => fail onset.core.error.InflectError.Io("parse $path: ${why.format()}") }
+}
+
+/// Replaces `path` in one step: a reader sees the old file or the new one. Waits until it is on the disk.
+pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
     let folder = make_parent(path)?
     let (process, number) = std.sys.Fs.temp_seed(path)
-    let temporary = onset.core.paths.join(folder, ".${onset.core.paths.file_name(path) ?? "store.json"}.tmp.$process.$number")
+    let temporary = onset.core.paths.join(folder, "${temporary_start(path)}$process.$number")
     if (try write_new(temporary, text)) is .Err(why) {
         remove_quiet(temporary)
         fail failure("write temp file", temporary, why)
@@ -34,6 +37,9 @@ pub fn write_json<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails {
         fail failure("rename $temporary ->", path, why)
     }
 }
+
+/// How the name of an unfinished copy of `path` starts, in every version.
+pub fn temporary_start(path: str) -> str { ".${onset.core.paths.file_name(path) ?? ""}.tmp." }
 
 /// A new file that only its owner may read, wherever the folder is.
 pub fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {

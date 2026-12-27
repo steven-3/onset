@@ -813,6 +813,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "inflect-audio"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "hound",
+ "inflect-core",
+ "objc2-core-audio",
+ "objc2-core-foundation",
+ "rtrb",
+]
+
+[[package]]
 name = "inflect-core"
 version = "0.1.0"
 dependencies = [
@@ -822,12 +834,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "inflect-llm"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "inflect-core",
+ "libc",
+ "ring",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "inflect-mobile"
 version = "0.1.0"
 dependencies = [
  "inflect-core",
  "inflect-text",
  "uniffi",
+]
+
+[[package]]
+name = "inflect-models"
+version = "0.1.0"
+dependencies = [
+ "fs4",
+ "inflect-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "ureq",
+]
+
+[[package]]
+name = "inflect-platform"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "inflect-core",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-application-services",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "security-framework",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "inflect-stt"
+version = "0.1.0"
+dependencies = [
+ "inflect-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1212,6 +1278,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "open-audio",
+ "open-engine",
  "open-llm",
  "open-models",
  "open-platform",
@@ -1235,6 +1302,22 @@ dependencies = [
  "objc2-core-audio",
  "objc2-core-foundation",
  "rtrb",
+]
+
+[[package]]
+name = "open-engine"
+version = "0.1.0"
+dependencies = [
+ "inflect-audio",
+ "inflect-core",
+ "inflect-llm",
+ "inflect-models",
+ "inflect-platform",
+ "inflect-stt",
+ "inflect-text",
+ "memchr",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
