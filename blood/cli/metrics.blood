@@ -1,0 +1,49 @@
+/// What `inflect bench` says about this computer, a process and a model file.
+namespace onset.cli.metrics
+
+@derive(std.Json, Copy, Eq)
+pub struct ProcessMemory {
+    pub pid: u32
+    pub rss_bytes: u64
+    pub phys_footprint_bytes: u64
+    pub peak_phys_footprint_bytes: u64
+    pub pageins: u64
+    pub diskio_bytesread: u64
+}
+
+@derive(std.Json, Eq)
+pub struct Machine {
+    pub os: str
+    pub os_version: Option<str>
+    pub arch: str
+    pub cpu_brand: Option<str>
+    pub cpu_cores: u32
+    pub total_memory_bytes: Option<u64>
+    @std.Json(omit_empty)
+    pub gpu_adapters: Vec<str> = []
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct LoadAverage { pub one_min: f64, pub five_min: f64, pub fifteen_min: f64 }
+
+@derive(std.Json, Eq)
+pub struct ModelFile {
+    pub id: str
+    pub kind: str
+    pub name: str
+    pub path: str
+    pub size_bytes: u64
+    pub sha256: str
+}
+
+pub fn megabytes(bytes: u64) -> f64 { bytes.to_f64() / (1024.0 * 1024.0) }
+
+pub fn memory_of(_pid: u32) -> Option<ProcessMemory> { onset.engine.not_ported.yet() }
+
+pub fn own_memory() -> Option<ProcessMemory> { onset.engine.not_ported.yet() }
+
+pub fn load_average() -> Option<LoadAverage> { onset.engine.not_ported.yet() }
+
+pub fn machine() -> Machine { onset.engine.not_ported.yet() }
+
+pub fn sha256_of(_path: str) -> str needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }

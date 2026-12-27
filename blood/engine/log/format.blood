@@ -1,0 +1,200 @@
+/// A log line: the time, `event=` and its name, then `name=value`. Values from outside are quoted
+/// unless they are one plain word.
+namespace onset.engine.log.format
+
+/// The line for `event`, without its end.
+pub fn line(at_ms: u64, event: onset.engine.log.Event) -> str {
+    let out = std.text.with_capacity(224)
+    push_time(mut out, at_ms)
+    out.push(" event=")
+    match event {
+        .Readiness { trigger, readiness } => {
+            let r = readiness
+            out.push("readiness trigger=$trigger microphone=${r.microphone.as_str()} accessibility_trusted=${r.accessibility_trusted} listen_event_access=${r.listen_event_access}")
+            out.push(" post_event_access=${r.post_event_access} secure_keyboard_input=${r.secure_keyboard_input}")
+        }
+        .HotkeyTapCreated { tap_kind, binding } => {
+            out.push("hotkey.tap_created tap_kind=${tap_kind.as_str()} binding=")
+            push_quoted(mut out, binding)
+        }
+        .HotkeyTapFailed { reason } => {
+            out.push("hotkey.tap_failed")
+            push_reason(mut out, reason)
+        }
+        .HotkeyTapStopped => out.push("hotkey.tap_stopped")
+        .HotkeyFirstEvent { tap_kind, timestamp_unit } => out.push("hotkey.first_event tap_kind=${tap_kind.as_str()} timestamp_unit=${timestamp_unit.as_str()}")
+        .HotkeyReenabled { count } => out.push("hotkey.reenabled tap_reenable_count=$count")
+        .HotkeyAction { action } => out.push("${action.event_name()} action=${action.as_str()}")
+        .HotkeyArmTransition { state, reason } => {
+            out.push("hotkey.arm_state state=${state.as_str()}")
+            if reason is .Some(why) { push_reason(mut out, why) }
+        }
+        .Update { step, version, reason } => {
+            out.push("update step=${step.as_str()}")
+            push_named(mut out, "version", version)
+            if reason is .Some(why) { push_reason(mut out, why) }
+        }
+        .DictationStarted { session, trigger } => out.push("dictation.started session=$session trigger=${if trigger is .Hold { "hold" } else { "hands_free" }}")
+        .DictationFirstAudio { session, key_down_to_first_sample_ms } => out.push("dictation.first_audio session=$session key_down_to_first_sample_ms=${or_invalid(key_down_to_first_sample_ms)}")
+        .DictationReleased { session } => out.push("dictation.released session=$session")
+        .DictationTranscribed { session, audio_ms, stt_ms, char_count } => out.push("dictation.transcribed session=$session audio_ms=$audio_ms stt_ms=$stt_ms char_count=$char_count")
+        .DictationPolished { session, polish_ms, char_count } => out.push("dictation.polished session=$session polish_ms=$polish_ms char_count=$char_count")
+        .DictationStyle { session, style, rule, mode, bundle_id } => {
+            let name = if style is .Some(chosen) { chosen.as_str() } else { "selected" }
+            out.push("dictation.style session=$session style=$name mode=")
+            push_word(mut out, mode)
+            push_named(mut out, "rule", rule)
+            push_named(mut out, "app", bundle_id)
+        }
+        .DictationSecretField { session, moment, field } => {
+            out.push("dictation.field session=$session look=$moment field=")
+            if field is .Some(found) {
+                out.push("${if found.certain { "password" } else { "unsure" }} why=${found.why.as_str()} holder=${found.holder.as_str()}")
+                push_named(mut out, "role", found.role)
+            } else {
+                out.push("ordinary")
+            }
+        }
+        .DictationMade { session, model, made } => {
+            out.push("dictation.made session=$session version=")
+            push_word(mut out, made.version)
+            out.push(" model=")
+            push_word(mut out, model)
+            if made.microphone is .Some(mic) { out.push(" mic=${mic.kind.as_str()} mic_hz=${mic.sample_rate}") }
+            push_named(mut out, "language", made.language)
+        }
+        .RewriteFellBack { session, mode, reason } => {
+            out.push("dictation.rewrite_fell_back session=$session mode=")
+            push_word(mut out, mode)
+            out.push(" reason=$reason")
+        }
+        .DictationDelivered { session, audio_ms, stt_ms, polish_ms, deliver_ms, release_to_insert_ms, char_count, delivery } => {
+            out.push("dictation.delivered session=$session outcome=completed audio_ms=$audio_ms")
+            if stt_ms is .Some(ms) { out.push(" stt_ms=$ms") }
+            if polish_ms is .Some(ms) { out.push(" polish_ms=$ms") }
+            out.push(" deliver_ms=$deliver_ms release_to_insert_ms=${or_invalid(release_to_insert_ms)} char_count=$char_count delivery=${delivery.kind_str()}")
+            if delivery.reason() is .Some(why) { push_reason(mut out, why) }
+        }
+        .DictationCancelled { session, outcome, reason } => {
+            let why = match reason {
+                .UserCancelled => "user_cancelled"
+                .NoAudio => "no_audio"
+                .EmptyTranscript => "empty_transcript"
+            }
+            out.push("dictation.cancelled session=$session outcome=${outcome.as_str()} delivery=none reason=$why")
+        }
+        .DictationFailed { session, stage, audio_ms, delivery, reason } => {
+            out.push("dictation.failed session=$session outcome=failed stage=$stage audio_ms=$audio_ms delivery=${delivery.kind_str()}")
+            push_reason(mut out, reason)
+        }
+        .ModelLoaded { kind, model_id, load_ms } => {
+            push_model(mut out, "loaded", kind, model_id)
+            if load_ms is .Some(ms) { out.push(" load_ms=$ms") }
+        }
+        .ModelLoadFailed { kind, model_id, reason } => {
+            push_model(mut out, "load_failed", kind, model_id)
+            push_reason(mut out, reason)
+        }
+        .ModelUnloaded { kind, model_id, reason } => {
+            push_model(mut out, "unloaded", kind, model_id)
+            out.push(" reason=$reason")
+        }
+        .ObserverError { reason } => {
+            out.push("error")
+            push_reason(mut out, reason)
+        }
+        .HistoryError { reason } => {
+            out.push("history.error")
+            push_reason(mut out, reason)
+        }
+        .KeptAudioDropped { audio_ms, reason } => out.push("history.kept_audio_dropped audio_ms=$audio_ms reason=$reason")
+    }
+    out
+}
+
+priv fn or_invalid(ms: Option<u32>) -> str { if ms is .Some(known) { "$known" } else { "invalid" } }
+
+priv fn push_model(mut out: str, what: str, kind: onset.engine.log.ModelKind, id: Option<str>) {
+    out.push("model.$what kind=${kind.as_str()}")
+    push_named(mut out, if kind is .Speech { "speech_model" } else { "llm_model" }, id)
+}
+
+priv fn push_named(mut out: str, name: str, value: Option<str>) {
+    if value is .Some(text) {
+        out.push(" $name=")
+        push_word(mut out, text)
+    }
+}
+
+priv fn push_reason(mut out: str, reason: onset.core.failure.FailureReason) {
+    out.push(" reason_kind=${reason.kind().as_str()} reason=")
+    push_quoted(mut out, reason.detail())
+}
+
+priv fn push_word(mut out: str, value: str) {
+    let is_plain = value.len() > 0
+    let bytes: [u8] = value
+    for b in bytes { if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '/') { is_plain = false } }
+    if is_plain { out.push(value) } else { push_quoted(mut out, value) }
+}
+
+/// On one line, whatever is in it.
+priv fn push_quoted(mut out: str, value: str) {
+    out.push("\"")
+    for c in value.chars() {
+        if c == '\n' || c == '\r' || c == '\t' {
+            out.push(" ")
+        } else if c == '"' {
+            out.push("'")
+        } else if c == '\\' {
+            out.push("/")
+        } else if !onset.core.chars.is_control(c) {
+            out.push_char(c)
+        }
+    }
+    out.push("\"")
+}
+
+/// `2024-02-29T23:59:59.999Z`. By hand, because the clock of a computer may say anything and
+/// `std.time` traps beyond the year 9999.
+fn push_time(mut out: str, epoch_ms: u64) {
+    let seconds = epoch_ms / 1_000
+    let (year, month, day) = civil(seconds / 86_400)
+    let of_day = seconds % 86_400
+    push_padded(mut out, year, 4)
+    out.push("-")
+    push_padded(mut out, month, 2)
+    out.push("-")
+    push_padded(mut out, day, 2)
+    out.push("T")
+    push_padded(mut out, of_day / 3_600, 2)
+    out.push(":")
+    push_padded(mut out, of_day % 3_600 / 60, 2)
+    out.push(":")
+    push_padded(mut out, of_day % 60, 2)
+    out.push(".")
+    push_padded(mut out, epoch_ms % 1_000, 3)
+    out.push("Z")
+}
+
+priv fn push_padded(mut out: str, n: u64, width: u64) {
+    let least: u64 = 10
+    for _ in 1..width {
+        if n < least { out.push("0") }
+        least *= 10
+    }
+    out.push_u64(n)
+}
+
+/// The date of a day counted from 1970 on.
+priv fn civil(days: u64) -> (u64, u64, u64) {
+    let z = days + 719_468
+    let era = z / 146_097
+    let of_era = z - era * 146_097
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let shifted = (5 * of_year + 2) / 153
+    let day = of_year - (153 * shifted + 2) / 5 + 1
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
+    (year_of_era + era * 400 + if month <= 2 { 1 } else { 0 }, month, day)
+}

@@ -1,0 +1,50 @@
+/// History as an append-only file of JSON lines.
+namespace onset.engine.history_store
+
+@derive(std.Json, Eq)
+pub struct Query {
+    pub search: Option<str> = .None
+    pub mode: Option<onset.core.ids.ModeId> = .None
+    pub limit: Option<u32> = .None
+    pub offset: Option<u32> = .None
+    /// Only entries saved before this one: the next page after a page that ended with it.
+    pub before: Option<onset.core.ids.HistoryId> = .None
+}
+
+/// What `apply_policy` did.
+@derive(std.Json, Copy, Eq)
+pub struct Purged {
+    /// Entries, and fragments of lines a crash cut short, whose words left the file.
+    pub removed: u64 = 0
+    /// When the oldest entry still kept was made, so the caller knows when it will expire.
+    pub oldest_kept: Option<u64> = .None
+}
+
+pub struct Store {
+    pub path: str
+    /// A `history.json` of an older build, whose entries move into this store.
+    pub legacy_path: Option<str> = .None
+}
+
+pub bundle System = { onset.engine.storage.Files, std.sys.Clock }
+
+/// Every entry the policy shows, newest first.
+pub fn Store.list(_s: Store, _policy: onset.core.settings.HistoryPolicy) -> Vec<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+pub fn Store.get(_s: Store, _id: onset.core.ids.HistoryId, _policy: onset.core.settings.HistoryPolicy) -> Option<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Entries the policy shows that match `query`, newest first.
+pub fn Store.query(_s: Store, _query: Query, _policy: onset.core.settings.HistoryPolicy) -> Vec<onset.core.history.HistoryEntry> needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Appends `entry` unless History is off, and waits until it is on disk. Returns whether it was
+/// saved. A save that fails leaves the file as it was.
+pub fn Store.append(_s: Store, _entry: onset.core.history.HistoryEntry, _policy: onset.core.settings.HistoryPolicy) -> bool needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Takes out of the file the words of every entry `policy` hides, and of lines a crash cut short.
+pub fn Store.apply_policy(_s: Store, _policy: onset.core.settings.HistoryPolicy, _now_ms: u64) -> Purged needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Takes the entry's words out of the file. Returns whether it was there.
+pub fn Store.delete(_s: Store, _id: onset.core.ids.HistoryId) -> bool needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Removes every word History holds on disk.
+pub fn Store.clear(_s: Store) needs { System } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }

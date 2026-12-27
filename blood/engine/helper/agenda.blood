@@ -1,0 +1,70 @@
+/// What is coming up in the calendar and the reminders, and when to say so. The shell reads both and
+/// gives them here with the time. No clock and no calendar of its own: see `helper`.
+///
+/// Everything to say follows from the items each time (`nudges`), so an event that was moved or deleted
+/// needs no care of its own. Kept is only what was said already.
+namespace onset.engine.helper.agenda
+
+/// One occurrence of an event. Every text in it came from outside.
+@derive(std.Json, Eq)
+pub struct Event {
+    /// The same for every occurrence of an event that repeats.
+    pub id: str = ""
+    pub title: str = ""
+    pub place: str = ""
+    /// Where the link of a call may be: the address of the event, its place and its notes.
+    pub texts: Vec<str> = []
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub travel_ms: u64 = 0
+    pub all_day: bool = false
+    /// Declined, cancelled or a birthday.
+    pub skipped: bool = false
+}
+
+/// A reminder that is not done yet.
+@derive(std.Json, Eq)
+pub struct Reminder {
+    pub id: str = ""
+    pub title: str = ""
+    /// Without a time, any moment of its day.
+    pub due: u64 = 0
+    pub whole_day: bool = false
+}
+
+/// The time zone of this computer around now.
+@derive(std.Json, Eq)
+pub struct Zone {
+    /// Seconds east of Greenwich, and since when. The first counts for everything before too.
+    pub offsets: Vec<Offset> = []
+    /// 7:10 PM instead of 19:10.
+    pub twelve_hours: bool = false
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct Offset { pub since: u64, pub seconds: i32 }
+
+@derive(std.Json, Eq)
+pub struct Item {
+    pub id: str
+    pub mark: onset.engine.helper.Mark
+    pub title: str
+    /// "10:30", "Tomorrow 10:30" or "Today".
+    pub when: str
+    /// A click joins its call, since it starts now.
+    pub joins: bool
+}
+
+/// Where something in the agenda opens.
+@derive(std.Json, Eq)
+pub enum Link {
+    /// A call of a known service.
+    Call { web: str }
+    /// In the calendar app.
+    Event { id: str, start: u64 }
+    /// In the app for reminders.
+    Reminder { id: str }
+}
+
+/// What to read for the rules at this time: from yesterday on, to the end of tomorrow.
+pub fn span(_zone: Zone, _now: u64) -> (u64, u64) { onset.engine.not_ported.yet() }

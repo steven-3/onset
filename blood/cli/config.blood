@@ -1,0 +1,10 @@
+/// `inflect config`: the settings by their ids.
+namespace onset.cli.config
+
+pub fn list(_s: onset.core.settings.Settings) -> str { onset.engine.not_ported.yet() }
+
+/// All settings as JSON without a `key`.
+pub fn get(_s: onset.core.settings.Settings, _key: Option<str>) -> str fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Answers with the new value.
+pub fn set(mut _s: onset.core.settings.Settings, _key: str, _value: str) -> str fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }

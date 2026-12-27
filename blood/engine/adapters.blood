@@ -1,0 +1,35 @@
+/// What the engine asks of the models on the disk and of the services, beside `onset.core.ports`. No
+/// layer here holds anything, so every thread of the engine may ask: a thread gets no layer with state.
+namespace onset.engine.adapters
+
+/// A sound file that is heard in place of the microphone.
+pub const AUDIO_WAV_ENV: str = "INFLECT_AUDIO_WAV"
+
+pub fn audio_file() -> Option<str> needs { std.sys.Env } { onset.engine.not_ported.yet() }
+
+pub shareable service Providers {
+    /// The service or the model for `config`. `onset.llm.factory.end` it.
+    fn build(config: onset.core.provider.ProviderConfig, models_dir: str) -> onset.llm.factory.Provider fails { onset.core.error.InflectError }
+    fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict
+    /// Where the engine signs in to a ChatGPT plan and sends to it. That provider is not built here:
+    /// see `onset.llm.chatgpt.account`.
+    fn chatgpt_endpoints() -> onset.llm.chatgpt.account.Endpoints { onset.llm.chatgpt.account.Endpoints {} }
+}
+
+pub shareable service Models {
+    fn catalog() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError }
+    fn installed(paths: onset.core.paths.DataPaths) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError }
+    fn find(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> Option<onset.core.model.InstalledModel> fails { onset.core.error.InflectError }
+    /// `cancelled` is asked while it loads.
+    fn pull(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
+    fn pull_spec(paths: onset.core.paths.DataPaths, spec: onset.core.model.ModelSpec, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
+    /// In seconds, see `onset.models.download.RETRY_DELAYS`.
+    fn retry_delays() -> [u64; 3] { onset.models.download.RETRY_DELAYS }
+    /// Of the kind that the file says when `kind` is none.
+    fn import(paths: onset.core.paths.DataPaths, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
+    fn remove(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> bool fails { onset.core.error.InflectError }
+    fn disk_usage(paths: onset.core.paths.DataPaths) -> onset.models.store.DiskUsage fails { onset.core.error.InflectError }
+    fn lookup(url_or_ref: str) -> onset.models.huggingface.Repo fails { onset.core.error.InflectError }
+    fn search(query: str, limit: u64) -> Vec<onset.models.huggingface.SearchResult> fails { onset.core.error.InflectError }
+    fn inspect(candidate: onset.models.huggingface.Candidate) -> onset.models.gguf.Inspection fails { onset.core.error.InflectError }
+}

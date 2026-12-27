@@ -1,0 +1,104 @@
+/// How settings, vocabulary and History get to the disk and back.
+namespace onset.engine.storage
+
+/// Of the files that never changed their shape.
+pub const SCHEMA_VERSION: u32 = 1
+
+pub bundle Files = { std.sys.Fs, onset.os.rights.Rights }
+
+/// `None` when there is no such file.
+pub fn read_json<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let bytes: Vec<u8> = match try std.sys.Fs.read(path) {
+        .Ok(bytes) => bytes.clone()
+        .Err(why) => {
+            if why.kind is .NotFound { return .None }
+            fail failure("read", path, why)
+        }
+    }
+    try { .Some(std.json.decode_bytes<T>(bytes)?) } catch { why => fail onset.core.error.InflectError.Io("parse $path: ${why.format()}") }
+}
+
+/// The user asked for the change, so this waits until it is on the disk.
+pub fn write_json<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let text = std.json.encode_pretty(value)
+    text.push("\n")
+    let folder = make_parent(path)?
+    let (process, number) = std.sys.Fs.temp_seed(path)
+    let temporary = onset.core.paths.join(folder, ".${onset.core.paths.file_name(path) ?? "store.json"}.tmp.$process.$number")
+    if (try write_new(temporary, text)) is .Err(why) {
+        remove_quiet(temporary)
+        fail failure("write temp file", temporary, why)
+    }
+    if (try std.sys.Fs.rename(temporary, path)) is .Err(why) {
+        remove_quiet(temporary)
+        fail failure("rename $temporary ->", path, why)
+    }
+}
+
+/// A new file that only its owner may read, wherever the folder is.
+pub fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = open_private(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, bytes)?
+    std.sys.Fs.sync(file, .Stable)?
+}
+
+pub fn open_private(path: str, how: std.sys.OpenHow) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, onset.os.rights.PRIVATE_FILE)? }
+
+pub fn remove_quiet(path: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove(path)).is_ok() }
+
+/// The folder `path` is in, which is there afterwards.
+pub fn make_parent(path: str) -> str needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let folder = folder_of(path)
+    if folder.len() == 0 { return "." }
+    if make_folders(folder, 511) is .Err(why) { fail failure("create directory", folder, why) }
+    folder
+}
+
+/// `Path::parent`, and "" where there is none.
+pub fn folder_of(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 { return "" }
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    if end == 0 { return "" }
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[..end].clone()
+}
+
+/// The folder `path` with all those above it. The new ones get `mode`.
+pub fn make_folders(path: str, mode: u32) -> Result<(), std.sys.IoError> needs { std.sys.Fs } {
+    let made = try std.sys.Fs.create_dir_mode(path, mode)
+    let .Err(why) = made else { return made }
+    if is_folder(path) { return .Ok(()) }
+    let above = folder_of(path)
+    if !(why.kind is .NotFound) || above.len() == 0 { return made }
+    let there = make_folders(above, mode)
+    if there is .Err(_) { return there }
+    let again = try std.sys.Fs.create_dir_mode(path, mode)
+    if again is .Err(_) && is_folder(path) { .Ok(()) } else { again }
+}
+
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(about) && about.kind is .Dir }
+
+/// Says what the system said, in the words of the Rust.
+pub fn failure(action: str, path: str, why: std.sys.IoError) -> onset.core.error.InflectError { .Io("$action $path: ${reason(why.kind)}") }
+
+fn reason(kind: std.sys.IoKind) -> str {
+    let code: i32 = match kind {
+        .NotFound => std.os.ENOENT
+        .Denied => std.os.EACCES
+        .Exists => std.os.EEXIST
+        .NotDir => std.os.ENOTDIR
+        .IsDir => std.os.EISDIR
+        .Invalid => std.os.EINVAL
+        .NotEmpty => std.os.ENOTEMPTY
+        .TimedOut => std.os.ETIMEDOUT
+        .BrokenPipe => std.os.EPIPE
+        .WouldBlock => std.os.EAGAIN
+        .NotPermitted => std.os.EPERM
+        .UnexpectedEof => return "failed to fill whole buffer"
+        .Other { code } => code
+    }
+    "${std.os.Errno { code }.message()} (os error $code)"
+}

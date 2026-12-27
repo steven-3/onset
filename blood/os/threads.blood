@@ -1,0 +1,11 @@
+namespace onset.os.threads
+
+/// Lets `thread` run on without anybody who waits for it, as Rust does with one whose handle is
+/// dropped. A `std.sys.Thread` can only be joined, so its handle is put where nobody looks: about 100
+/// bytes stay taken until the program ends. With 65,535 of them this waits for the thread after all.
+pub fn leave<T: ?Discard + std.Portable>(move thread: std.sys.Thread<T>) -> Option<T> {
+    match move std.hot.try_box_new_shared<std.sys.Thread<T>>(move thread) {
+        .Ok(_) => .None
+        .Err(back) => .Some(std.sys.Thread.join(move back))
+    }
+}

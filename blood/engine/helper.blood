@@ -1,0 +1,254 @@
+/// What the app does with the news of `onset-helper` (docs/HELPER.md): reads its frames, keeps what
+/// waits, and decides what is shown, when, joined with what, and for how long. No clock, process or
+/// screen: whoever asks gives the time in milliseconds since 1970 and says whether the screen is free.
+///
+/// `agenda` adds what is coming up in the calendar and the reminders. There is one card at a time for
+/// all.
+namespace onset.engine.helper
+
+/// Later brings an alert back after this long, if the thread still waits.
+pub const LATER_MS: u64 = 15 * 60 * 1000
+/// An alert that something else took the place of counts as read after this long.
+pub const READ_MS: u64 = onset.core.tokens.duration_ms.NOTICE
+/// News that found no free moment for this long is dropped. What waits stays in the menu.
+const STALE_MS: u64 = 60 * 60 * 1000
+/// How long a helper that started again has to name what still waits, once it is connected.
+const CONFIRM_MS: u64 = 60 * 1000
+const LONGEST_FRAME: u64 = 1024 * 1024
+const TITLE_CHARS: u64 = 80
+const NAME_CHARS: u64 = 40
+const LINE_CHARS: u64 = 200
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum News { Waiting, Finished, Failed }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Standing {
+    Connecting
+    SigningIn
+    Connected
+    SignInNeeded
+    Unreachable
+    TooOld
+    /// The Keychain does not give the sign-in, such as while it is locked. The helper never says so.
+    Locked
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum Refusal {
+    BadAddress
+    NotFound
+    Denied
+    TimedOut
+    NoToken
+    TooManyServers
+    Keychain
+    BadCommand
+}
+
+/// One thread. Every text in it came from outside: it is shown as it is and never acted on.
+@derive(std.Json, Eq)
+pub struct Item {
+    pub id: str
+    pub server: str
+    pub state: News
+    pub place: str
+    pub title: str
+    pub line: str
+    pub time: u64
+    pub link: Option<str>
+}
+
+/// Where a thread opens.
+@derive(std.Json, Eq)
+pub struct Link {
+    /// In the T3 Code app on this computer.
+    pub app: str
+    pub web: str
+}
+
+@derive(std.Json, Eq)
+pub struct ServerView { pub server: str, pub name: str, pub standing: Standing }
+
+/// The sign-in under way, or how the last one ended.
+@derive(std.Json, Eq)
+pub enum Attempt {
+    Asking
+    InBrowser
+    Refused(Refusal)
+    Done { name: str }
+}
+
+/// What a card or a row of the menu is about, for its symbol.
+@derive(std.Json, Copy, Eq)
+pub enum Mark {
+    Waiting
+    Finished
+    Failed
+    Event
+    Flight
+    Evening
+    Reminder
+    /// The user turned a kind off.
+    Off
+}
+
+/// What the main button of a card does.
+@derive(std.Json, Eq)
+pub enum Step {
+    /// Opens this thread.
+    Open { id: str }
+    /// Opens the menu, which lists everything.
+    Show
+    /// Joins the call of this event.
+    Join { id: str }
+    /// Opens this event in the calendar.
+    Event { id: str }
+    /// Marks this reminder as done.
+    Done { id: str }
+    /// Turns the kind on again that was just turned off.
+    Undo
+}
+
+/// How the screen is, as the shell sees it.
+@derive(std.Json, Copy, Eq)
+pub struct Screen {
+    /// No dictation, none of its messages, and nothing that an alert would disturb.
+    pub free: bool = false
+    /// Locked, asleep or with another user.
+    pub away: bool = false
+    pub menu_open: bool = false
+    /// Since somebody last touched the computer.
+    pub idle_ms: u64 = 0
+}
+
+pub fn Screen.shows(s: Screen) -> bool { s.free && !s.menu_open }
+
+/// What stands on the screen now.
+@derive(std.Json, Eq)
+pub struct Alert {
+    /// Of the most urgent of what it tells.
+    pub mark: Mark
+    /// Cut short where the line is full, so that `what` stays whole after it.
+    pub title: str
+    pub what: str
+    /// The question, or the names of several threads. May be empty.
+    pub line: str
+    /// The word on its main button.
+    pub button: str
+    pub step: Step
+    /// It offers Later.
+    pub can_wait: bool
+    /// It is of a kind that the user can turn off here.
+    pub can_stop: bool
+}
+
+@derive(std.Json, Eq)
+pub struct View {
+    pub servers: Vec<ServerView>
+    pub attempt: Option<Attempt>
+    /// The machine disconnected last could not be asked to end the sign-in.
+    pub not_revoked: bool
+    /// The newest first.
+    pub waiting: Vec<Item>
+    /// The next things of today and tomorrow.
+    pub coming: Vec<onset.engine.helper.agenda.Item>
+    pub alert: Option<Alert>
+    /// Something would be shown if the screen were free.
+    pub held_back: bool
+    /// When to ask again although nothing happened.
+    pub wake_at: Option<u64>
+    /// Ask again when somebody touches the computer.
+    pub wants_somebody: bool
+    /// Another day began: read the calendar and the reminders again.
+    pub read_again: bool
+    /// Keep this in the settings.
+    pub told: Option<Vec<onset.core.settings.HelperTold>>
+}
+
+/// What a frame asks of the app.
+@derive(std.Json, Eq)
+pub struct Orders {
+    /// A page for the browser.
+    pub open: Option<str> = .None
+    /// The connected machines changed: keep these in the settings.
+    pub save: Option<Vec<onset.core.settings.HelperServer>> = .None
+    /// The helper is of no more use. Start it again after a pause.
+    pub restart: bool = false
+}
+
+pub struct Desk { priv servers: Vec<ServerView> = [] }
+
+/// `servers` and `told` are those of the settings.
+pub fn Desk.new(_servers: [onset.core.settings.HelperServer], _told: [onset.core.settings.HelperTold]) -> Desk { onset.engine.not_ported.yet() }
+
+/// Whether the helper has anything to do. Without that it does not run.
+pub fn Desk.is_needed(_d: Desk) -> bool { onset.engine.not_ported.yet() }
+
+/// A helper was started. The bytes are for it.
+pub fn Desk.started(mut _d: Desk) -> Vec<u8> { onset.engine.not_ported.yet() }
+
+/// The helper ended by itself. Whatever it still knew, a new one has to say again.
+pub fn Desk.ended(mut _d: Desk) { onset.engine.not_ported.yet() }
+
+pub fn Desk.connect(mut _d: Desk, _address: str) -> Vec<u8> { onset.engine.not_ported.yet() }
+
+/// The user closed the sheet. A machine that was never connected is forgotten again, and then there are
+/// bytes for the helper.
+pub fn Desk.stop_connecting(mut _d: Desk) -> Vec<u8> { onset.engine.not_ported.yet() }
+
+/// Forgets the machine at once. The helper then takes the sign-in out of the Keychain and ends it at
+/// the server.
+pub fn Desk.disconnect(mut _d: Desk, _server: str) -> Vec<u8> { onset.engine.not_ported.yet() }
+
+pub fn Desk.retry(_d: Desk) -> Vec<u8> { onset.engine.not_ported.yet() }
+
+/// Bytes from the helper, in whatever pieces they come.
+pub fn Desk.receive(mut _d: Desk, _bytes: [u8], _now: u64) -> Orders { onset.engine.not_ported.yet() }
+
+/// The connected machines, for the settings.
+pub fn Desk.known(_d: Desk) -> Vec<onset.core.settings.HelperServer> { onset.engine.not_ported.yet() }
+
+/// What is on the screen from now on.
+pub fn Desk.view(mut _d: Desk, _choice: onset.core.settings.HelperSettings, _screen: Screen, _now: u64) -> View { onset.engine.not_ported.yet() }
+
+/// The pointer came onto the alert or left it. It stays while the pointer does.
+pub fn Desk.pointed(mut _d: Desk, _over: bool, _now: u64) { onset.engine.not_ported.yet() }
+
+/// The user chose Later: what still waits then comes back.
+pub fn Desk.later(mut _d: Desk, _now: u64) { onset.engine.not_ported.yet() }
+
+/// The user went where the alert leads. Only an answer takes a thread out of the menu.
+pub fn Desk.opened(mut _d: Desk) { onset.engine.not_ported.yet() }
+
+/// What the calendar and the reminders hold in `agenda.span`. Give it again when they change.
+pub fn Desk.set_agenda(mut _d: Desk, _events: Vec<onset.engine.helper.agenda.Event>, _reminders: Vec<onset.engine.helper.agenda.Reminder>, _zone: onset.engine.helper.agenda.Zone, _now: u64) { onset.engine.not_ported.yet() }
+
+/// Both are turned off, or may not be read any more.
+pub fn Desk.clear_agenda(mut _d: Desk) { onset.engine.not_ported.yet() }
+
+/// The user wants no more cards of this kind. Its setting is to be turned off.
+pub fn Desk.stop_kind(mut _d: Desk, _now: u64) -> Option<str> { onset.engine.not_ported.yet() }
+
+/// The setting that `stop_kind` named is to be turned on again.
+pub fn Desk.undo_stop(mut _d: Desk) -> Option<str> { onset.engine.not_ported.yet() }
+
+/// The shell marks this reminder as done.
+pub fn Desk.reminder_done(mut _d: Desk, _id: str) { onset.engine.not_ported.yet() }
+
+/// Where something in the agenda opens. `joins`: its call, when it has one.
+pub fn Desk.agenda_link(_d: Desk, _id: str, _joins: bool) -> Option<onset.engine.helper.agenda.Link> { onset.engine.not_ported.yet() }
+
+/// Where the thread opens, if its link is one of the two that may be followed.
+pub fn Desk.link(_d: Desk, _id: str) -> Option<Link> { onset.engine.not_ported.yet() }
+
+/// How a machine stands and what to do about it. `address` stands beside the good news.
+pub fn standing_line(_standing: Standing, _address: str) -> str { onset.engine.not_ported.yet() }
+
+pub fn refusal_line(_why: Refusal) -> str { onset.engine.not_ported.yet() }
+
+/// The pause before a helper that ended is started again, after so many ends in a row.
+pub fn restart_pause_ms(ends: u32) -> u64 { std.num.min(1000u64 << std.num.min(ends.to_u64(), 9), 5 * 60 * 1000) }

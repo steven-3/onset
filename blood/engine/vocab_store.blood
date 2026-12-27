@@ -1,0 +1,22 @@
+/// `vocab.json`: the words the user taught Onset, and those it learned and the user took back.
+namespace onset.engine.vocab_store
+
+/// A word Onset wrote a term for by itself, and the user took that back: with Undo, or by writing
+/// the word again.
+@derive(std.Json, Eq)
+pub struct Undone { pub heard: str, pub term: str, pub times: u32 }
+
+pub struct Store { pub path: str }
+
+pub fn Store.list(_s: Store) -> Vec<onset.core.vocab.VocabEntry> needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+pub fn Store.save(_s: Store, _entries: [onset.core.vocab.VocabEntry]) needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// How often the user has undone learning `term` for `heard`.
+pub fn Store.undone(_s: Store, _heard: str, _term: str) -> u32 needs { std.sys.Fs } { onset.engine.not_ported.yet() }
+
+/// Saves `entries`, from which the user has just taken `term` learned for `heard`.
+pub fn Store.save_undone(_s: Store, _entries: [onset.core.vocab.VocabEntry], _heard: str, _term: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+
+/// Every word the user has put back, with the term that had been written for it.
+pub fn Store.put_back(_s: Store) -> Vec<Undone> needs { std.sys.Fs } { onset.engine.not_ported.yet() }

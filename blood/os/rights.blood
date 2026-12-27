@@ -1,0 +1,22 @@
+/// Who may read a file. `std.sys.Fs` sets that only when it creates one.
+namespace onset.os.rights
+
+/// Its owner reads and writes it, and nobody else does either.
+pub const PRIVATE_FILE: u32 = 384
+pub const PRIVATE_FOLDER: u32 = 448
+
+@target(os: "macos")
+pub shareable extern service Rights {
+    fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+}
+
+pub fn set(path: str, mode: u32) needs { Rights } fails { std.sys.IoError } {
+    provide { std.mem.Arena } {
+        try {
+            let _ = Rights.chmod(std.ffi.CStr.from_str(path)?, mode)?
+        } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, path)
+            std.Malformed { .. } => fail std.sys.io_of(std.os.EINVAL, path)
+        }
+    }
+}
