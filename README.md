@@ -42,12 +42,12 @@ target/release/inflect dictate --wav recording.wav --no-paste
 
 `apps/ios` is a native iPhone app with a keyboard of its own: tap Dictate, talk, and the words appear in the text field you are in. It is not finished, it has never run on an iPhone, and it is not in the App Store. [docs/PARITY.md](docs/PARITY.md) says how far each part is.
 
-You need a Mac with Xcode 27 or newer, XcodeGen and the Rust targets for iPhone:
+You need a Mac with Xcode 27 or newer, XcodeGen and [Blood](https://github.com/anomalyco/blood#get-started):
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 make check-ios                                  # tests on the Mac, then compiles the app unsigned
-make ios-core                                   # only the Rust part, after changing it
+make ios-core                                   # only the text engine, after changing it
 (cd apps/ios && xcodegen generate) && open apps/ios/Onset.xcodeproj
 ```
 

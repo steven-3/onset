@@ -10,6 +10,7 @@ default-run = "onset-blood-compare"
 
 [dependencies]
 inflect-core = { path = "../../crates/inflect-core" }
+inflect-mobile = { path = "../../crates/inflect-mobile" }
 base64 = "0.23"
 libc = "0.2"
 open-audio = { path = "open-audio" }

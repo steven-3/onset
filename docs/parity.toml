@@ -174,7 +174,7 @@ title = "Clean mode (filler, stutter and false-start removal). The words on both
 modes = ["clean"]
 mac = { status = "done", note = "default mode, rules, and the built-in language model when it is installed, which may only leave words out. The mode Auto uses in apps it has no other one for. Shown in menu bar and Modes", checked = "Text rules tests (`inflect-text`, `model_pieces_tests.rs`, `spoken_tests.rs`, with the invented cases in `fixtures/cleanup/word-rules.tsv` and `spoken.tsv`), engine tests (`engine_runtime.rs`), Behavior check (`apps/macos/Checks/Behavior.swift`), live dictation check" }
 windows = { status = "partial", note = "the shared text code and engine, the default mode, chosen in the tray's Mode submenu. No dictation in Clean has run through the Windows app", checked = "Text rules and engine tests as Windows programs under Wine (step 7), the model pass with a fake local model included. Step 1 to 6 dictations use Raw and Professional" }
-ios = { status = "partial", note = "the shared text rules, linked into the app and the keyboard", checked = "Rust tests (`inflect-text`, `inflect-mobile`)" }
+ios = { status = "partial", note = "the shared text rules in Blood (`blood/mobile`), linked into the app and the keyboard. If they fail, the words stay as heard", checked = "Tests in Blood, a comparison with the Rust, and tests on the Mac (`BrokenEngineTests.swift`). Not run on an iPhone" }
 
 [[features]]
 id = "sound-alikes"

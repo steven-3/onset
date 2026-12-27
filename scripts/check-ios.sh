@@ -10,7 +10,7 @@
 #   ./scripts/check-ios.sh --missing    Prints what this machine lacks to run it, or nothing.
 set -euo pipefail
 
-export PATH="$HOME/.cargo/bin:$PATH"
+export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
 
 missing() {
@@ -18,6 +18,8 @@ missing() {
         echo "no Xcode with the iOS SDK"
     elif ! command -v xcodegen >/dev/null 2>&1; then
         echo "no xcodegen (brew install xcodegen)"
+    elif [[ "${ONSET_TEXT_ENGINE:-blood}" == blood ]]; then
+        command -v blood >/dev/null 2>&1 || echo "no Blood (https://github.com/anomalyco/blood#get-started)"
     else
         local installed target
         installed="$(rustup target list --installed 2>/dev/null)"

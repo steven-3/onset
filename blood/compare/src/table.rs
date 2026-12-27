@@ -264,10 +264,10 @@ impl Module {
         rust: impl Fn(&[String]) -> Duration,
     ) -> (String, String) {
         let joined = lines.join("\n");
-        now_at(full, "all the timed ones");
         let (mut ours, mut theirs) = (Vec::new(), Vec::new());
         let started = Instant::now();
         while ours.len() < ROUNDS && (ours.len() < 3 || started.elapsed().as_secs() < 1) {
+            now_at(full, "all the timed ones");
             ours.push(rust(lines).as_nanos() as f64);
             theirs.push(self.ask(name, &joined, true).parse().unwrap_or(f64::NAN));
         }

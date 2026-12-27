@@ -9,6 +9,8 @@
 #
 #   ./scripts/ios-testflight.sh             Build, sign, upload
 #   ./scripts/ios-testflight.sh --archive   Build and sign only
+#
+# ONSET_TEXT_ENGINE=rust before either puts the Rust text engine in, see scripts/build-ios-core.sh.
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$PATH"

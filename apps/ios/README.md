@@ -6,26 +6,27 @@ It is in development and has never run on an iPhone. [docs/PARITY.md](../../docs
 
 ## Build
 
-You need a Mac with Xcode 27.2 or newer (the iOS 27 SDK), XcodeGen (`brew install xcodegen`) and the Rust targets for iPhone. The app runs on iOS 26 and newer.
+You need a Mac with Xcode 27.2 or newer (the iOS 27 SDK), XcodeGen (`brew install xcodegen`) and [Blood](https://github.com/anomalyco/blood#get-started), in which the text engine is written. The app runs on iOS 26 and newer.
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 make check-ios
 ```
 
-`make check-ios` builds the Rust text engine, runs the tests of the shared Swift code on the Mac, compiles the app, the keyboard and the widgets for a device and for the simulator without signing, and checks their privacy manifests. It launches nothing. `scripts/ios-keyboard-taps.sh` then taps between the keys of the real keyboard in a simulator, which no test on the Mac can see.
+`make check-ios` builds the text engine, runs the tests of the shared Swift code on the Mac, compiles the app, the keyboard and the widgets for a device and for the simulator without signing, and checks their privacy manifests. It launches nothing. `scripts/ios-keyboard-taps.sh` then taps between the keys of the real keyboard in a simulator, which no test on the Mac can see.
 
 While you work:
 
 | Command | What it does |
 | --- | --- |
 | `swift test --package-path apps/ios` | The shared Swift tests alone. Seconds |
-| `make ios-core` | The Rust text engine and its Swift bindings. Run it after a change to `inflect-core`, `inflect-text` or `inflect-mobile` |
+| `make ios-core` | The text engine and its Swift side. Run it after a change to `blood/core`, `blood/text`, `blood/mobile` or `OnsetText/Blood` |
 | `cd apps/ios && xcodegen generate` | Writes `Onset.xcodeproj` from `project.yml`. Run it after adding a file |
 
 A debug build opens on one screen with invented data when it is launched with `-stage history` (the names are in `App/Stage.swift`). `-stage bar -bar Listening` shows the states of the keyboard's bar, beginning with that one.
 
-`Onset.xcodeproj`, the bindings and the built Rust library are not in git.
+`Onset.xcodeproj`, the built text engine and the copy of its Swift side are not in git.
+
+**Back to Rust.** Until the text engine in Blood has run on real iPhones, the one in Rust is a variable away: `ONSET_TEXT_ENGINE=rust make ios-core`, and build the app again. `make check-ios` and `scripts/ios-testflight.sh` read the same variable. It needs `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. The app and its data are the same for both.
 
 ## Run it on your own iPhone
 
