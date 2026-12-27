@@ -89,9 +89,8 @@ A trap ends the call and not the app. The call returns 0 and Swift reads the rea
 This Mac was locked, has no microphone, and gave the process no permission for keys or Accessibility.
 
 - Sound from a real microphone, one that is unplugged, and Bluetooth.
-- A live event tap, holding a key back from the app in front, and Cmd-V arriving there. The callback was tested with made-up events.
+- A live event tap, holding a key back from the app in front, and Cmd-V arriving there. The callback was tested with made-up events, see "Shortcut, paste and fields".
 - Reading a text field. `app field` does it on its own window and needs an unlocked screen, but no permission. The time limit on an app that hangs needs the permission too.
-- Not written yet: a shortcut of one modifier such as Right Option, choosing a microphone, the sound kept from before the key press, and what Electron and Chromium need before they show their text.
 - An app with App Transport Security. URLSession obeys it and `ureq` does not, so a model at `http://127.0.0.1` may need an entry in `Info.plist`.
 
 ### What Windows would need
@@ -230,6 +229,9 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 | `models`: catalog, huggingface, gguf, download, store | 68,000, no difference. 20,000 are GGUF files: good, damaged, cut short, with false counts and lengths. 1,000 are downloads with breaks, resuming, wrong sizes and sums, 700 are stores after any step | Reading a list of Hugging Face, an address or a GGUF file 2 to 5 times faster, reading the catalog 13 instead of 10 µs. A question to a service takes 1.3 to 2.3 ms more, see "Models and services". Memory is in "Updates" |
 | `llm`: http, line_reader, openai, anthropic, gemini, factory, worker_protocol | 106,000, no difference. 3,000 are requests to a server on this Mac: good, slow, cut off, malformed, refused | reading addresses, statuses and what the helper says 2 to 5 times faster. A whole answer takes 8.0 instead of 5.7 ms with the pauses of the server, building a service 89 instead of 25 µs |
 | `llm/chatgpt`: account, callback, failure, id_token, oauth, provider, record | 58,000, no difference. 3,000 are ID tokens, signed by keys made for the test and changed, 700 whole trips to a sign-in, 1,200 accounts in use | the parts 20 % to 3 times faster, an ID token checked in 15 instead of 10 µs. A trip takes 2 ms more in 33 |
+| `platform/hotkey`: state, tap_select | 300,000 made-up courses of keys, with reconciling and changed shortcuts, no difference in any step | nearly twice as fast: a course takes 1.1 instead of 2.0 µs |
+| `platform/macos`: browser, clock, keycodes, screen_text, secure_input | 0.5 million, no difference. 200,000 are made-up Macs with password fields, floating panels, a lock screen, an app that answers late | as fast to several times faster, except whether a browser window is private: 0.2 instead of 0.13 µs |
+| `os/mac`: hotkey, ax, page, pasted_field, screen_text, secure_input, front_app, layout, account, permissions, memory | 12,000 courses of keys through the callback of the tap, and 1,300 looks at the same window by both sides, no difference | A look at a window 0.42 ms, a field 0.15 ms, the character before the cursor 3 µs: the same. A key that is no shortcut 84 instead of 42 ns, and it asks for no memory. 3,000 looks keep no memory on either side |
 
 Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request.
 
@@ -265,12 +267,27 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
 - When a recording starts, sound that comes in the few microseconds of the change can be lost in the Rust, at most 6 ms. Blood empties the queue before the change instead of after it, so it cannot.
 - Not checked, because this Mac has no microphone: sound from a real one, one that is unplugged or changes its rate while it records, Bluetooth, the question for permission, and a device with whole numbers instead of fractions. The callbacks were tried with made-up sound, one of them on the real-time thread of the speakers, where it asks for no memory.
 
+### Shortcut, paste and fields
+
+- `onset.platform` decides and asks no system, so all of it is compared. `onset.os.mac` asks the Mac. Its layers are named after the service: `HotkeyListener.Mac`, `TextInjector.Mac`, `FrontApp.Mac`, `Permissions.Mac`, `ComputerMemory.Mac`, `SecretStore.Keychain`.
+- **What a key can never wait for.** The callback of the tap runs for every key the user types.
+  - It takes no lock that it could wait for. A changed shortcut is read with `try_with`, and when another thread writes it right then, the next key takes it.
+  - A letter asks for no memory, measured over 200,000. A press of the shortcut puts one piece of news into a queue without a limit, which does ask for some now and then.
+  - Everything else runs later in the same loop, woken by a source: news about the tap, and asking the keyboard what is still held.
+  - A trap ends only the inner of two calls. The outer one then lets the key go on to the app. The state machine is out of its slot while a key is worked on, so the next key starts with a new one, and a recording that ran gets its `Up`.
+- Blood puts the clipboard back in two cases where the Rust does not: when writing the text failed, and when a copy goes to another board while a paste is pending. The first loses the clipboard in the Rust. It is not fixed there, because no test could make the system refuse to write.
+- When no thread can be started, the paste waits on the spot until the clipboard is back. In the Rust it then stays as it is.
+- Text that the system cuts in the middle of an emoji comes with U+FFFD for the half, as in Rust. The Blood code of step 0 gave no text at all.
+- The comparison reads a window of its own, off the screen and behind all others. While the display sleeps macOS shows no window, and then `platform.macos.window` says SKIPPED. `caffeinate -u -t 60` wakes it.
+- Not checked, because this Mac is used while locked and no permission question may be answered: a live tap and keys held back from a real app, Cmd-V arriving in one, sleep and wake, the questions for permissions, real Chromium and Electron fields, and the panel of 1Password.
+
 Waits for step 8, the Windows app:
 
 - In `audio`: WASAPI and what it says when Windows denies the microphone (`(os error 5)`, `0x80070005`), and PipeWire and ALSA on Linux. Both say nothing about how a microphone is connected.
 - In `update`: replacing the staged file with a second try while another program holds it, feeds in a folder with a drive letter, and an Ed25519 check for Windows.
 
 - In `models`: the free space and the lock file of Windows. In `llm`: an RSA check for Windows.
+- In `platform`: all of `windows/` (account, browsers, clipboard, clipboard_logic, cursor, cursor_logic, front_app, front_app_logic, hotkey, hotkey_logic, inject, input_logic, keycodes, permissions, permissions_logic, secrets, secrets_logic), `linux.rs`, and the Windows and Linux branches of `account`, `front_app`, `hotkey/mod`, `inject`, `language`, `permissions` and `secrets`. With them `active_layout_has_altgr`, and the shortcut that pastes the last dictation on Windows.
 - `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
 - In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.
 - The shortcut on Windows is the right Control key, and the words say "this PC".
