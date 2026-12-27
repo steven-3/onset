@@ -25,6 +25,8 @@ pub struct AppNames {
     priv running: Vec<str>
 }
 
+pub fn AppNames.none() -> AppNames { AppNames { ways: [], running: [] } }
+
 /// `names` as the system gives them, the app the words go to first.
 pub fn AppNames.new(names: [str]) -> AppNames {
     let ways: Vec<Way> = []

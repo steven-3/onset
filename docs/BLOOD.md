@@ -140,6 +140,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text`, so far only what other modules call: accept, casual, fillers, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
 | `text/known_names` with its list and signs | 470,000, no difference. With a vocabulary: see `text/vocab` | 2 to 4 times faster: a dictation takes 2.2 instead of 4.3 µs, and nothing is built at the first one |
 | `text/false_starts` | 257,000, no difference | looking for one 20 % faster, checking what a model cut 40 % faster |
+| `text/vocab`, `text/vocab_support` | 239,000, no difference, with `known_names` beside words of the user | Finding words 10 % faster to 20 % slower. A text with 1,000 terms takes 0.46 ms, 10 % more, nearly all of it in `sounds.apart`. Building 1,000 terms takes 1.35 ms, a third more, and they hold 0.50 MB instead of 0.60 |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 
