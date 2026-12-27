@@ -1,0 +1,288 @@
+/// History's own thread. Saving, reading, deleting and tidying History touch the disk, and can wait on another
+/// process that holds the file, so none of it runs on the loop. The engine hands each request over and goes
+/// back to the hotkey.
+///
+/// Requests run in the order they were sent, so a read sent after a save sees it.
+///
+/// Words a policy hides leave the disk promptly: after every save under a cap, when the oldest entry kept
+/// passes the retention window, when History starts, and before a delete. When the policy changes, what the old
+/// one hid goes first, so loosening it never brings words back.
+///
+/// A trap loses no words: the entry being saved and the ones that failed are in the `Desk`, and the next round
+/// of the thread finds them there.
+namespace onset.engine.runtime
+
+const MS_PER_DAY: u64 = 86_400_000
+/// Saves that failed and are tried again, oldest first: before the next save, once `RETRY_AFTER_MS` later, and when
+/// History stops at quit. Past this many, the oldest is given up; its failure was reported when it happened.
+const MAX_UNSAVED: u64 = 32
+/// How long quitting waits for saves already handed over.
+const HISTORY_SHUTDOWN: u64 = 2 * SECOND
+/// When a save that failed is tried again on its own.
+const RETRY_AFTER_MS: u64 = 10_000
+/// Entries read at once to find one that was not cancelled. Nearly always the first is.
+const TO_PASTE_PAGE: u32 = 8
+
+enum HistoryJob {
+    Save(onset.core.history.HistoryEntry)
+    Query { query: onset.engine.history_store.Query, reply: Reply<Result<Vec<onset.core.history.HistoryEntry>, onset.core.error.InflectError>> }
+    Get { id: onset.core.ids.HistoryId, reply: Reply<Result<Option<onset.core.history.HistoryEntry>, onset.core.error.InflectError>> }
+    /// The newest entry the shortcut for the last dictation may paste.
+    ToPaste(Reply<Result<Option<onset.core.history.HistoryEntry>, onset.core.error.InflectError>>)
+    Delete { id: onset.core.ids.HistoryId, reply: Reply<Result<bool, onset.core.error.InflectError>> }
+    Clear(Reply<Result<(), onset.core.error.InflectError>>)
+    Policy(onset.core.settings.HistoryPolicy)
+}
+
+fn drop_history_job(move job: HistoryJob) {
+    match move job {
+        .Save(_) | .Policy(_) => ()
+        .Query { reply, .. } => drop_reply(move reply)
+        .Get { reply, .. } => drop_reply(move reply)
+        .ToPaste(reply) => drop_reply(move reply)
+        .Delete { reply, .. } => drop_reply(move reply)
+        .Clear(reply) => drop_reply(move reply)
+    }
+}
+
+/// What the loop and History's thread share.
+struct Desk {
+    jobs: std.sync.Channel<HistoryJob>
+    /// Saves handed over that have not landed and were not given up.
+    not_saved: Atomic<u64> = Atomic.new(0)
+    held: Mutex<Held>
+    /// The question the thread has in hand, or 0.
+    ask: Atomic<u64> = Atomic.new(0)
+    retry_after_ms: u64 = RETRY_AFTER_MS
+    done: std.sync.WaitFlag = std.sync.WaitFlag.new()
+}
+
+struct Held {
+    policy: onset.core.settings.HistoryPolicy
+    /// Saves that failed, the oldest first.
+    unsaved: Vec<onset.core.history.HistoryEntry> = []
+    /// The one being saved.
+    at_work: Option<onset.core.history.HistoryEntry> = .None
+}
+
+fn Desk.new(policy: onset.core.settings.HistoryPolicy) -> Desk { Desk { jobs: std.sync.Channel.unbounded(), held: Mutex.new(Held { policy }) } }
+
+fn drop_desk(move d: Desk) {
+    let Desk { jobs, held, done, .. } = move d
+    std.sync.Channel.close_drain(move jobs, drop_history_job)
+    let _ = Mutex.into_inner(move held)
+    done.close()
+}
+
+fn Desk.policy(d: Desk) -> onset.core.settings.HistoryPolicy { d.held.with({ mut held => held.policy }) }
+
+fn Actor.send_to_history(a: Actor, move job: HistoryJob) { in_house<HistoryJob>(a.house, move job, { h, move it => h.history.send(move it) }, drop_history_job) }
+
+fn Desk.send(d: Desk, move job: HistoryJob) {
+    if job is .Save(_) { let _ = d.not_saved.fetch_add(1, .SeqCst) }
+    if move d.jobs.try_send(move job) is .Err(refused) {
+        match move refused { .Full { item } | .Closed { item } => drop_history_job(move item) }
+    }
+}
+
+/// Whether a dictation handed over is not on the disk yet: its save has not run, or failed and is tried again.
+fn Desk.has_unsaved(d: Desk) -> bool { d.not_saved.load(.SeqCst) > 0 }
+
+/// Lets the thread finish what it was handed, for a bounded time.
+fn House.shut_down_history(h: House) {
+    h.history.jobs.close()
+    if h.history.done.wait_timeout(HISTORY_SHUTDOWN) { h.wait_for_threads(.History) }
+}
+
+/// The thread of History.
+struct Keeper {
+    store: onset.engine.history_store.Store
+    /// When the oldest entry kept passes the retention window, in milliseconds since 1970.
+    next_expiry: Option<u64> = .None
+    /// When the saves that failed are tried again on their own.
+    retry_at: Option<u64> = .None
+}
+
+fn keep_history(h: House) needs { Files } {
+    let keeper = Keeper { store: onset.engine.history_store.Store { path: h.paths.history_path(), legacy_path: .Some(h.paths.legacy_history_path()) } }
+    keeper.pick_up(h)
+    keeper.tidy(h, h.history.policy())
+    loop {
+        match keeper.next_wake() {
+            .None => match move (try h.history.jobs.recv()) {
+                .Ok(job) => keeper.handle(h, move job)
+                .Err(_) => break
+            }
+            .Some(wait) => match move h.history.jobs.recv_timeout(wait) {
+                .Ok(job) => keeper.handle(h, move job)
+                .Err(.Timeout) => keeper.wake(h)
+                .Err(.Closed) => break
+            }
+        }
+    }
+    // The engine is quitting. Saves that failed get one last try.
+    keeper.retry_unsaved(h)
+    h.history.done.notify_all()
+}
+
+/// The round before this one trapped with an entry in hand. It is tried again last, and not at once.
+fn Keeper.pick_up(mut k: Keeper, h: House) {
+    let (left, is_any) = h.history.held.with({ mut held =>
+        let left = std.mem.replace(mut held.at_work, .None)
+        if left is .Some(entry) { held.unsaved.push(entry.clone()) }
+        (left, held.unsaved.len() > 0)
+    })
+    if is_any { k.retry_at = .Some(std.perf.now_ns() + h.history.retry_after_ms * MS) }
+    if left is .Some(entry) { h.send(move Msg.HistorySaved { entry, result: .Err(.Io("saving a dictation failed")) }) }
+}
+
+/// How long until an entry expires or the saves that failed are tried again.
+fn Keeper.next_wake(k: Keeper) -> Option<u64> needs { std.sys.Clock } {
+    let expiry: Option<u64> = if k.next_expiry is .Some(at) { .Some(std.num.min(at.saturating_sub(epoch_ms()), std.i64.MAX.to_u64() / MS) * MS) } else { .None }
+    sooner(expiry, if k.retry_at is .Some(at) { .Some(at.saturating_sub(std.perf.now_ns())) } else { .None })
+}
+
+fn Keeper.wake(mut k: Keeper, h: House) needs { Files } {
+    if k.retry_at is .Some(at) && at <= std.perf.now_ns() {
+        k.retry_at = .None
+        k.retry_unsaved(h)
+    }
+    if k.next_expiry is .Some(at) && at <= epoch_ms() { k.tidy(h, h.history.policy()) }
+}
+
+/// Answers, and notes meanwhile whose question it is.
+fn respond<T: std.Portable>(h: House, move reply: Reply<T>, work_out: () -> T) {
+    h.history.ask.store(reply.ask, .SeqCst)
+    let made = work_out()
+    h.history.ask.store(0, .SeqCst)
+    answer(move reply, made)
+}
+
+fn Keeper.handle(mut k: Keeper, h: House, move job: HistoryJob) needs { Files } {
+    let policy = h.history.policy()
+    match move job {
+        .Save(entry) => k.save(h, entry)
+        .Query { query, reply } => respond(h, move reply, { => try k.store.query(query, policy) })
+        .Get { id, reply } => respond(h, move reply, { => try k.store.get(id, policy) })
+        .ToPaste(reply) => respond(h, move reply, { => try k.newest_to_paste(policy) })
+        .Delete { id, reply } => {
+            // What the policy hides goes first, so the delete cannot bring it into view.
+            k.tidy(h, policy)
+            respond(h, move reply, { => try k.store.delete(id) })
+        }
+        .Clear(reply) => {
+            k.give_up_unsaved(h)
+            respond(h, move reply, { => try k.store.clear() })
+        }
+        .Policy(next) => {
+            h.history.held.with({ mut held => held.policy = next })
+            if !next.enabled { k.give_up_unsaved(h) }
+            k.tidy(h, policy)
+            k.tidy(h, next)
+        }
+    }
+}
+
+fn Keeper.newest_to_paste(k: Keeper, policy: onset.core.settings.HistoryPolicy) -> Option<onset.core.history.HistoryEntry> needs { Files } fails { onset.core.error.InflectError } {
+    let query = onset.engine.history_store.Query { limit: .Some(TO_PASTE_PAGE) }
+    loop {
+        let page = k.store.query(query, policy)?
+        if page.len() == 0 { return .None }
+        query.before = .Some(page[page.len() - 1].id.clone())
+        // One that failed is written down late, after dictations made since. Of two made at once the first counts.
+        let newest: Option<u64> = .None
+        for i in 0..page.len() { if counts(page[i]) && (newest is .None || (newest is .Some(at) && page[i].created_at > page[at].created_at)) { newest = .Some(i) } }
+        if newest is .Some(at) { return .Some(page[at].clone()) }
+    }
+}
+
+/// Saves `entry`, after any earlier save that failed, and reports each one that lands. An entry that cannot be
+/// saved is reported once, and tried again before the next save, once `retry_after_ms` later, and when History
+/// stops.
+fn Keeper.save(mut k: Keeper, h: House, entry: onset.core.history.HistoryEntry) needs { Files } {
+    k.retry_unsaved(h)
+    match k.append(h, entry) {
+        .Ok(is_kept) => {
+            h.history.landed(1)
+            k.arm_expiry(h, entry, is_kept)
+            h.send(move Msg.HistorySaved { entry: entry.clone(), result: .Ok(is_kept) })
+            let policy = h.history.policy()
+            let has_expired = k.next_expiry is .Some(at) && at <= epoch_ms()
+            if is_kept && (policy.max_entries is .Some(_) || has_expired) { k.tidy(h, policy) }
+        }
+        .Err(why) => {
+            let gave_up = h.history.held.with({ mut held =>
+                let is_full = held.unsaved.len() >= MAX_UNSAVED
+                if is_full { let _ = held.unsaved.try_remove(0) }
+                held.unsaved.push(entry.clone())
+                is_full
+            })
+            if gave_up { h.history.landed(1) }
+            h.send(move Msg.HistorySaved { entry: entry.clone(), result: .Err(why.clone()) })
+            if k.retry_at is .None { k.retry_at = .Some(std.perf.now_ns() + h.history.retry_after_ms * MS) }
+        }
+    }
+}
+
+/// `Store.append`, with the entry where a trap does not lose it.
+fn Keeper.append(k: Keeper, h: House, entry: onset.core.history.HistoryEntry) -> Result<bool, onset.core.error.InflectError> needs { Files } {
+    h.history.held.with({ mut held => held.at_work = .Some(entry.clone()) })
+    let made = try k.store.append(entry, h.history.policy())
+    h.history.held.with({ mut held => held.at_work = .None })
+    made
+}
+
+/// `n` saves are over, one way or the other.
+fn Desk.landed(d: Desk, n: u64) { let _ = d.not_saved.fetch_sub(n, .SeqCst) }
+
+/// Forgets the saves that failed, as History was cleared or turned off.
+fn Keeper.give_up_unsaved(mut k: Keeper, h: House) {
+    h.history.landed(h.history.held.with({ mut held =>
+        let n = held.unsaved.len()
+        held.unsaved = []
+        n
+    }))
+    k.retry_at = .None
+}
+
+/// Saves again what failed before, oldest first, until one fails.
+fn Keeper.retry_unsaved(mut k: Keeper, h: House) needs { Files } {
+    loop {
+        let earlier = h.history.held.with({ mut held => held.unsaved.try_remove(0) })
+        let .Some(entry) = earlier else { break }
+        match k.append(h, entry) {
+            .Ok(is_kept) => {
+                h.history.landed(1)
+                k.arm_expiry(h, entry, is_kept)
+                h.send(move Msg.HistorySaved { entry: entry.clone(), result: .Ok(is_kept) })
+            }
+            .Err(_) => {
+                h.history.held.with({ mut held => let _ = (try held.unsaved.insert(0, entry.clone())).is_ok() })
+                return
+            }
+        }
+    }
+    k.retry_at = .None
+}
+
+/// Wakes the thread when the entry just saved leaves the retention window, if that comes before the next expiry
+/// already known.
+fn Keeper.arm_expiry(mut k: Keeper, h: House, entry: onset.core.history.HistoryEntry, is_kept: bool) {
+    let .Some(days) = h.history.policy().retention_days else { return }
+    if is_kept { k.next_expiry = sooner(k.next_expiry, .Some(entry.created_at.saturating_add(days.to_u64() * MS_PER_DAY))) }
+}
+
+/// Takes off the disk the words `policy` hides, and works out when the next ones expire.
+fn Keeper.tidy(mut k: Keeper, h: House, policy: onset.core.settings.HistoryPolicy) needs { Files } {
+    match try k.store.apply_policy(policy, epoch_ms()) {
+        .Ok(purged) => {
+            k.next_expiry = if h.history.policy().retention_days is .Some(days) && purged.oldest_kept is .Some(oldest) { .Some(oldest.saturating_add(days.to_u64() * MS_PER_DAY)) } else { .None }
+        }
+        .Err(why) => {
+            // An expiry already due is tried again later, not at once.
+            let now = epoch_ms()
+            if k.next_expiry is .Some(at) && at <= now { k.next_expiry = .Some(now.saturating_add(h.history.retry_after_ms)) }
+            h.emit(.HistoryError { reason: h.reason_of(why) })
+        }
+    }
+}

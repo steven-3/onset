@@ -1,0 +1,388 @@
+/// A dictation as the rules write it, what a model is asked about it, and what goes out once that has
+/// answered. The rules write the text and split it at sentence ends; the model edits each piece, and
+/// `onset.text.accept` takes from an edit only what is safe. Nothing here waits or asks. The first half of
+/// `runtime/rewrite.rs`.
+namespace onset.engine.runtime
+
+const MAX_LLM_TOKENS: u32 = 1_024
+/// How the log and History name a rewrite that stopped for a field that takes secret text.
+const PASSWORD_FIELD: str = "password_field"
+
+/// Where a model runs, and what it can be trusted with.
+@derive(Copy, Eq)
+enum By {
+    /// The installed model. It runs on this computer, so it may read the words before release.
+    Local
+    /// Apple's, on this computer too.
+    Apple
+    /// A connected service, which gets the words after release, all at once.
+    Service
+}
+
+fn By.is_local(b: By) -> bool { !(b is .Service) }
+
+/// The 1.5B model made up what to do in a third of its first lines.
+fn By.leads(b: By) -> bool { !(b is .Local) }
+
+fn By.model(b: By) -> onset.text.request.Model { onset.text.request.Model { leads: b.leads(), whole: !b.is_local() } }
+
+/// Why a request brought no text.
+@derive(Eq)
+enum Miss { PasswordField, TooSlow, Failed(str) }
+
+/// What a request brought.
+@derive(Eq)
+enum Answer { Ok(str), Err(Miss) }
+
+/// One request to a model and the text it is about.
+struct Piece {
+    /// What the model reads.
+    source: str
+    /// The rules' own text for it.
+    rules: str
+    gap: str
+    /// No edit could change anything here, so the model is not asked.
+    skip: bool
+}
+
+/// What is known of a dictation besides its words.
+struct About {
+    /// The words go to a mail.
+    to_mail: bool = false
+    /// How much of the code said out loud is written as code there.
+    place: onset.core.style.CodePlace = .Prose
+    own_name: Option<onset.text.own_name.OwnName> = .None
+}
+
+/// `text` as heard, with a name where it has something that sounds like one and is no word.
+fn with_names_nearby(text: str, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, nearby: onset.text.nearby.Nearby) -> str {
+    if mode is .Raw || formatting == .Foreign { return text.clone() }
+    nearby.put_right(text, { word => matcher.reads(word) }) ?? text.clone()
+}
+
+/// `text` with the name of who dictates spelled as their account spells it.
+fn with_own_name(text: str, mode: onset.core.mode.ModeKind, about: About) -> str {
+    if mode is .Raw { return text.clone() }
+    let .Some(name) = about.own_name else { return text.clone() }
+    name.put_right(text, about.to_mail) ?? text.clone()
+}
+
+/// The text the rules make of a dictation, and in Professional the letter it was read as.
+struct Written { text: str, hits: Vec<onset.core.ids.VocabId>, letter: Option<onset.text.letter.Letter> }
+
+fn written_by_rules(text: str, spoken: onset.text.pipeline.Spoken, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, about: About, nearby: onset.text.nearby.Nearby) -> Written {
+    written_with_the_names(with_names_nearby(text, mode, matcher, formatting, nearby), spoken, mode, matcher, formatting, about)
+}
+
+/// `written_by_rules` for a text with the names nearby in it.
+fn written_with_the_names(text: str, spoken: onset.text.pipeline.Spoken, mode: onset.core.mode.ModeKind, matcher: onset.text.vocab.VocabMatcher, formatting: onset.text.smart.Formatting, about: About) -> Written {
+    let rules = onset.text.pipeline.polish_for_place(with_own_name(text, mode, about), spoken, mode, matcher, formatting, about.place)
+    if !(mode is .Professional) || formatting == .Foreign { return Written { text: rules.text, hits: rules.matched_ids, letter: .None } }
+    let letter = onset.text.letter.Letter.read(rules.text, about.to_mail, about.own_name)
+    Written { text: letter.write(letter.body()), hits: rules.matched_ids, letter: .Some(letter) }
+}
+
+/// Whether a mode's text may be edited in pieces. What a mode the user wrote asks for ("sum it up") may need
+/// all of the text at once, and Casual's text has no sentence ends.
+fn goes_in_pieces(mode: onset.core.mode.ModeKind, is_local: bool) -> bool { is_local && mode is .Clean | .Professional | .Prompt }
+
+/// The built-in model is asked only to leave words out, so nothing else of its edit is used.
+fn takes_cuts(mode: onset.core.mode.ModeKind) -> bool { mode is .Clean | .Prompt }
+
+/// Clean asks for no rewrite: the model may only leave out words, and History says nothing about one that did
+/// not. So does Prompt in another language than English, whose filler no rule knows.
+fn only_cuts(mode: onset.core.mode.Mode) -> bool { takes_cuts(mode.kind) && mode.polish is .Rules }
+
+/// A dictation as the rules wrote it, and what a model is asked about it.
+struct Draft {
+    mode: onset.core.mode.Mode
+    rules: str
+    hits: Vec<onset.core.ids.VocabId>
+    asks: Vec<Piece>
+    /// The text is edited in pieces by the built-in model.
+    is_split: bool
+    /// The lines of a Prompt dictation.
+    prompt: Option<onset.text.request.PromptDraft>
+    by: By
+    /// What the model was asked with. The instructions are primed before the language is known.
+    asked_with: onset.text.smart.Formatting
+    /// How the words were read. Its edit is held against this.
+    formatting: onset.text.smart.Formatting
+    /// The words the user taught and the window shows, when a model made for dictation edits.
+    for_dictation: Option<Vec<str>> = .None
+    is_command: bool
+    /// In Professional, the greeting and the sign-off around the words a model edits.
+    letter: Option<onset.text.letter.Letter>
+    to_mail: bool
+    own_name: Option<onset.text.own_name.OwnName>
+}
+
+/// How a draft is made.
+struct Making { mode: onset.core.mode.Mode, formatting: onset.text.smart.Formatting, prompt_formatting: onset.text.smart.Formatting, by: By }
+
+fn Draft.new(heard: str, spoken: onset.text.pipeline.Spoken, how: Making, matcher: onset.text.vocab.VocabMatcher, about: About, nearby: onset.text.nearby.Nearby) -> Draft {
+    let kind = how.mode.kind.clone()
+    let text = with_names_nearby(heard, kind, matcher, how.formatting, nearby)
+    let prompt: Option<onset.text.request.PromptDraft> = .None
+    // The words themselves, for a prompt whose lines nobody can check.
+    let words: Option<str> = .None
+    let written = if kind is .Prompt {
+        let made = onset.text.pipeline.prompt_draft_for_place(with_own_name(text, kind, about), spoken, kind, matcher, how.formatting, about.place)
+        let laid_out = made.draft.text()
+        if made.draft.is_foreign() { words = .Some(made.draft.words()) } else { prompt = .Some(made.draft) }
+        Written { text: laid_out, hits: made.matched_ids, letter: .None }
+    } else {
+        written_with_the_names(text, spoken, kind, matcher, how.formatting, about)
+    }
+    let is_split = prompt is .None && goes_in_pieces(kind, how.by.is_local())
+    // A command for a terminal is finished: a model can only break it.
+    let is_command = onset.text.pipeline.is_command_line(text, spoken, kind, how.formatting, about.place)
+    let asks: Vec<Piece> = if prompt is .Some(lines) {
+        // Word rules write the prompt, unless a model was picked for the mode.
+        if only_cuts(how.mode) { [] } else { asks_of_a_prompt(lines, how.by) }
+    } else if is_split {
+        asks_of_pieces(written, words, how.mode, is_command)
+    } else {
+        [Piece {
+            source: onset.text.pipeline.prepare_for_place(text, spoken, kind, matcher, how.formatting, about.place).text
+            rules: words ?? written.text.clone()
+            gap: ""
+            skip: is_command
+        }]
+    }
+    Draft {
+        mode: how.mode.clone()
+        rules: written.text
+        hits: written.hits
+        asks
+        is_split
+        prompt
+        by: how.by
+        asked_with: how.prompt_formatting
+        formatting: how.formatting
+        is_command
+        letter: written.letter
+        to_mail: about.to_mail
+        own_name: about.own_name.clone()
+    }
+}
+
+fn asks_of_a_prompt(prompt: onset.text.request.PromptDraft, by: By) -> Vec<Piece> {
+    let asks: Vec<Piece> = []
+    for source in prompt.asks(by.model()) { asks.push(Piece { source: source.clone(), rules: "", gap: "", skip: false }) }
+    asks
+}
+
+fn asks_of_pieces(written: Written, words: Option<str>, mode: onset.core.mode.Mode, is_command: bool) -> Vec<Piece> {
+    let asks: Vec<Piece> = []
+    let flat: str = if written.letter is .Some(letter) { "${letter.body()}" } else { words ?? written.text.clone() }
+    // A small model runs two paragraphs together, so a piece never holds a part of two.
+    let from: u64 = 0
+    while from < flat.len() {
+        let until = if written.letter is .Some(_) { end_of_paragraph(flat, from) } else { flat.len() }
+        let paragraph = flat[from..until].clone()
+        for piece in onset.text.pieces.pieces(paragraph) {
+            // Behind a greeting the first words may be in lower case. The model reads them as it will once the
+            // greeting has a line of its own.
+            let source = if asks.len() == 0 && written.letter is .Some(_) { onset.text.accept.tidy.capitalized(piece.text) } else { piece.text.to_owned() }
+            let skip = is_command || (takes_cuts(mode.kind) && !onset.text.accept.cuts.model_may_cut(piece.text, mode.kind))
+            asks.push(Piece { source, rules: piece.text.to_owned(), gap: piece.gap.to_owned(), skip })
+        }
+        from = until
+    }
+    asks
+}
+
+/// Behind the next empty line after `from`, or the end.
+fn end_of_paragraph(text: str, from: u64) -> u64 { if (try text.find_from("\n\n", from)) is .Ok(at) { at + 2 } else { text.len() } }
+
+/// A model made for dictation is asked about more than Clean asks another one, and in its own way.
+fn Draft.for_dictation_model(mut d: Draft, names: Vec<str>) {
+    if !d.is_split { return }
+    for ask in mut d.asks { ask.skip = d.is_command || !onset.text.accept.dictation.dictation_model_may_help(ask.rules) }
+    d.for_dictation = .Some(names.clone())
+}
+
+fn Draft.is_a_short_prompt(d: Draft) -> bool { d.prompt is .Some(prompt) && prompt.is_short() }
+
+/// The texts to ask about, in order.
+fn Draft.sources(d: Draft) -> Vec<str> {
+    let sources: Vec<str> = []
+    for ask in d.asks { if !ask.skip { sources.push(ask.source.clone()) } }
+    sources
+}
+
+fn Draft.request(d: Draft, source: str, vocab: [onset.core.vocab.VocabEntry], deadline: u64) -> onset.core.ports.LlmRequest {
+    let prompt: onset.text.prompts.PromptPair = if d.prompt is .Some(_) {
+        onset.text.prompts.PromptPair { system: onset.text.request.ask.prompt_instructions(d.by.leads()), user: source.clone() }
+    } else if d.for_dictation is .Some(names) {
+        onset.text.prompts.build_dictation_prompt(source, names)
+    } else if d.is_split {
+        onset.text.prompts.build_piece_prompt(d.mode.kind, source, d.asked_with)
+    } else {
+        onset.text.prompts.build_mode_prompt(d.mode.kind, source, "", vocab, d.asked_with)
+    }
+    // An edit is no longer than its piece. A model that goes on is repeating itself.
+    let most = if d.is_split || (d.prompt is .Some(_) && d.by.is_local()) { word_count(source).saturating_mul(3).saturating_add(32) } else { MAX_LLM_TOKENS }
+    onset.core.ports.LlmRequest { system_prompt: prompt.system, user_prompt: prompt.user, max_tokens: std.num.min(most, MAX_LLM_TOKENS), temperature: temperature_for(d.mode.kind), deadline_ns: deadline }
+}
+
+/// These keep the speaker's words; any sampling only invites rewording.
+fn temperature_for(mode: onset.core.mode.ModeKind) -> f32 { if mode is .Prompt | .Clean | .Professional { 0.0 } else { 0.2 } }
+
+/// What the model made of each text it was asked about.
+struct Answers { sources: Vec<str> = [], answers: Vec<Answer> = [] }
+
+fn Answers.find(a: Answers, source: str) -> Option<Answer> {
+    let .Some(at) = a.sources.find_index({ it => it == source }) else { return .None }
+    .Some(a.answers[at].clone())
+}
+
+fn Answers.has(a: Answers, source: str) -> bool { a.sources.find_index({ it => it == source }) is .Some(_) }
+
+fn Answers.text(a: Answers, source: str) -> Option<str> { if a.find(source) is .Some(.Ok(text)) { .Some(text.clone()) } else { .None } }
+
+fn Answers.add(mut a: Answers, source: str, answer: Answer) {
+    if a.sources.find_index({ it => it == source }) is .Some(at) {
+        a.answers[at] = answer.clone()
+    } else {
+        a.sources.push(source.clone())
+        a.answers.push(answer.clone())
+    }
+}
+
+/// What goes out once the model has answered, or its time is up.
+struct Finished {
+    text: str
+    hits: Vec<onset.core.ids.VocabId>
+    /// `None` when nothing was asked.
+    outcome: Option<onset.core.history.RewriteOutcome>
+    /// Why part of the rewrite was not used, for the log.
+    partly: Option<str>
+    /// Why some of it was not used, in words for `PolishRun`.
+    why_not: Option<str>
+    used: bool
+}
+
+fn Draft.finish(d: Draft, answers: Answers, matcher: onset.text.vocab.VocabMatcher) -> Finished {
+    let text = std.text.with_capacity(d.rules.len())
+    let (asked, used, changed) = (false, false, false)
+    let rejected: Option<onset.text.accept.RejectReason> = .None
+    let miss: Option<Miss> = .None
+    if d.prompt is .Some(prompt) {
+        let rewrite = prompt.with_answers(d.by.model(), { source => answers.text(source) })
+        asked = d.asks.len() > 0
+        used = rewrite.used
+        rejected = rewrite.refused
+        for source in d.sources() {
+            if miss is .Some(_) { break }
+            match answers.find(source) {
+                .None => { miss = .Some(.TooSlow) }
+                .Some(.Err(why)) => { miss = .Some(why.clone()) }
+                .Some(.Ok(_)) => ()
+            }
+        }
+        text = rewrite.text
+    } else {
+        for ask in d.asks {
+            let edit: Option<str> = .None
+            if ask.skip {
+                // What any answer would have given, "Can you check it?" as "Check it." included.
+                if onset.text.accept.cuts.cuts_from_model(ask.rules, ask.rules, d.mode.kind) is .Whole(whole) {
+                    changed = changed || whole != ask.rules
+                    edit = .Some(whole)
+                }
+            } else {
+                asked = true
+                match answers.find(ask.source) ?? .Err(.TooSlow) {
+                    .Ok(wrote) => match d.edit_of(ask, wrote) {
+                        .Whole(whole) => { edit = .Some(whole) }
+                        .Part { text: part, reason } => {
+                            edit = .Some(part)
+                            if rejected is .None { rejected = .Some(reason) }
+                        }
+                        .Refused(reason) => { if rejected is .None { rejected = .Some(reason) } }
+                    }
+                    .Err(why) => { if miss is .None { miss = .Some(why) } }
+                }
+                used = used || edit is .Some(_)
+            }
+            if edit is .Some(it) { text.push(if d.is_split { onset.text.pieces.fit_between(ask.rules, it) } else { it.clone() }) } else { text.push(ask.rules) }
+            text.push(ask.gap)
+        }
+    }
+    let (partly, why_not) = why_not_all(rejected, miss)
+    let outcome: Option<onset.core.history.RewriteOutcome> = if asked { .Some(outcome_of(rejected, miss, used)) } else { .None }
+    if used && d.prompt is .None && d.mode.kind is .Prompt { text = onset.text.request.PromptDraft.new(text, .Foreign).text() }
+    if !used { partly = .None }
+    if !used && !changed { return Finished { text: d.rules.clone(), hits: d.hits.clone(), outcome, partly, why_not, used } }
+    let after = matcher.apply_with_hits(text)
+    let out = if d.letter is .Some(letter) {
+        if d.is_split { letter.write(after.text) } else { onset.text.letter.lay_out(after.text, d.to_mail, d.own_name) }
+    } else { after.text.clone() }
+    Finished { text: out, hits: merged_hits(d.hits, after.matched_ids), outcome, partly, why_not, used }
+}
+
+/// What is used of a model's answer about one piece.
+fn Draft.edit_of(d: Draft, ask: Piece, wrote: str) -> onset.text.accept.cuts.ModelRewrite {
+    if d.for_dictation is .Some(names) { return onset.text.accept.dictation.edit_from_dictation_model(ask.rules, wrote, names) }
+    if d.is_split && takes_cuts(d.mode.kind) { return onset.text.accept.cuts.cuts_from_model(ask.rules, wrote, d.mode.kind) }
+    onset.text.accept.cuts.rewrite_from_model(onset.text.accept.cuts.Texts { raw: ask.source, wrote, rules: ask.rules }, d.mode.kind, d.formatting)
+}
+
+/// Why not all of the rewrite was used: for the log, and in words.
+fn why_not_all(rejected: Option<onset.text.accept.RejectReason>, miss: Option<Miss>) -> (Option<str>, Option<str>) {
+    if rejected is .Some(reason) { return (.Some(reason.as_str_for_part()), .Some("model output rejected (${reason.as_str()})")) }
+    match miss {
+        .Some(.TooSlow) => (.Some("partly_too_slow"), .Some("deadline exceeded"))
+        .Some(.PasswordField) => (.Some("partly_password_field"), .Some(PASSWORD_FIELD.clone()))
+        .Some(.Failed(error)) => (.Some("partly_model_error"), .Some(error.clone()))
+        .None => (.None, .None)
+    }
+}
+
+fn outcome_of(rejected: Option<onset.text.accept.RejectReason>, miss: Option<Miss>, used: bool) -> onset.core.history.RewriteOutcome {
+    if rejected is .None && miss is .None { return .Used }
+    if used { return .PartlyUsed }
+    if miss is .Some(.PasswordField) { return .Refused(PASSWORD_FIELD.clone()) }
+    if rejected is .Some(reason) { return .Refused(reason.as_str()) }
+    if miss is .Some(.TooSlow) { .TooSlow } else { .ModelError }
+}
+
+/// Each word as often as it was hit before or after, whichever is more.
+fn merged_hits(before: [onset.core.ids.VocabId], after: [onset.core.ids.VocabId]) -> Vec<onset.core.ids.VocabId> {
+    let out: Vec<onset.core.ids.VocabId> = []
+    for hits in [before, after] {
+        for id in hits {
+            if out.contains(id) { continue }
+            for _ in 0..std.num.max(count_of(before, id), count_of(after, id)) { out.push(id.clone()) }
+        }
+    }
+    out
+}
+
+fn count_of(ids: [onset.core.ids.VocabId], id: onset.core.ids.VocabId) -> u64 {
+    let n: u64 = 0
+    for it in ids { if it == id { n += 1 } }
+    n
+}
+
+/// `most` is how many tokens the answer could have.
+fn answer_of(result: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>, most: u32) -> Answer {
+    match result {
+        // The model on this computer does not say that it stopped before the end.
+        .Ok(response) => if response.completion_tokens is .Some(wrote) && wrote >= most { .Err(.Failed("the answer was cut off")) } else { .Ok(response.text.clone()) }
+        .Err(why) => {
+            // Every provider says so when its time is up.
+            if why is .Network(message) && message.contains("deadline expired") { return .Err(.TooSlow) }
+            .Err(.Failed("$why"))
+        }
+    }
+}
+
+test "an answer that ran into the limit is not used" {
+    let answer: fn(Option<u32>) -> Answer = { tokens => answer_of(.Ok(onset.core.ports.LlmResponse { text: "Half of it", infer_ms: 1, prompt_tokens: .None, completion_tokens: tokens }), MAX_LLM_TOKENS) }
+    assert answer(.Some(MAX_LLM_TOKENS)) is .Err(_)
+    assert answer(.Some(MAX_LLM_TOKENS - 1)) is .Ok(_)
+    assert answer(.None) is .Ok(_)
+}

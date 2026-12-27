@@ -1,0 +1,108 @@
+/// What is known of the dictation under way outside of the loop, so that a trap in the loop takes no words along.
+/// `Actor.apply` writes it down with every step.
+namespace onset.engine.runtime
+
+struct Rescue { taken: Option<Rescued> = .None }
+
+struct Rescued {
+    session: onset.core.ids.SessionId
+    live: Shared<Live>
+    /// The key is still down, as far as the loop knew.
+    is_recording: bool
+    /// The words, once there are any.
+    words: Option<RescuedWords>
+    mode: onset.core.mode.Mode
+    model: onset.core.ids.ModelId
+    app: Option<onset.core.history.AppContext>
+    ended_at_ms: u64 = 0
+}
+
+struct RescuedWords { raw_text: str, final_text: Option<str>, audio_ms: u32 }
+
+fn drop_rescued(move r: Rescued) {
+    let Rescued { live, .. } = move r
+    leave_live(move live)
+}
+
+fn drop_rescue(move r: Rescue) {
+    let Rescue { taken } = move r
+    if move taken is .Some(it) { drop_rescued(move it) }
+}
+
+fn House.set_rescue(h: House, move next: Option<Rescued>) {
+    let before = h.rescue.with({ mut r => std.mem.replace(mut r.taken, move next) })
+    if move before is .Some(it) { drop_rescued(move it) }
+}
+
+fn Actor.forget_rescue(a: Actor) { a.house.with({ h => h.set_rescue(.None) }) }
+
+fn Actor.note_for_rescue(a: Actor) {
+    let .Some(session) = a.session.session_id() else { return }
+    let words: Option<RescuedWords> = match a.session {
+        .Polishing { transcript, .. } => .Some(RescuedWords { raw_text: transcript.text.clone(), final_text: .None, audio_ms: transcript.audio_ms })
+        .Delivering { text, .. } => .Some(RescuedWords { raw_text: text.raw_text.clone(), final_text: .Some(text.final_text.clone()), audio_ms: text.audio_ms })
+        _ => .None
+    }
+    let it = Rescued { session, live: a.meta.live.share(), is_recording: a.session is .Recording { .. }, words, mode: a.meta.mode.clone(), model: a.meta.model.clone(), app: a.meta.app.clone() }
+    in_house(a.house, move it, { h, move it => h.set_rescue(move Option<Rescued>.Some(it)) }, drop_rescued)
+}
+
+/// Ends what the last actor left running. Runs before the next one is made.
+fn House.clear_up(h: House) needs { Ports } {
+    if h.is_hotkey_started.swap(false, .SeqCst) {
+        h.was_listening.store(true, .SeqCst)
+        let _ = (try onset.core.ports.HotkeyListener.stop()).is_ok()
+    }
+    h.stopped_rewrites.store(h.stopped_rewrites.load(.SeqCst) + REQUESTS_A_ROUND, .SeqCst)
+    h.stopped_slips.store(h.stopped_rewrites.load(.SeqCst), .SeqCst)
+    for writer in h.built.with({ mut all => std.mem.replace(mut all, []) }) {
+        Writers.cancel(writer)
+        Writers.unload(writer)
+        Writers.let_go(writer)
+    }
+    h.kept.with({ mut k =>
+        k.is_dictating = false
+        k.changed.ring()
+    })
+}
+
+/// More questions to a model than one actor asks. The next one's have higher numbers.
+const REQUESTS_A_ROUND: u64 = 1 << 32
+
+/// The words of the dictation the last actor was at go to History, and the shortcut works again.
+fn Actor.go_on_after_a_trap(mut a: Actor) needs { Ports } {
+    let left = a.house.with({ h => h.rescue.with({ mut r => std.mem.replace(mut r.taken, .None) }) })
+    if move left is .Some(it) { a.save_rescued(move it) }
+    let was_listening = a.house.with({ h => h.was_listening.swap(false, .SeqCst) })
+    a.set_kept_model(a.loaded_model)
+    if was_listening { let _ = (try a.start_hotkey()).is_ok() }
+    a.emit_observer(.Error(.Io(TRAPPED.clone())))
+    a.ensure_model_for_kept()
+    a.emit_status_if_changed()
+}
+
+fn Actor.save_rescued(mut a: Actor, move it: Rescued) needs { Ports } {
+    let Rescued { session, live, is_recording, words, mode, model, app, .. } = move it
+    // Whoever still works on it stops, and pastes nothing. A paste that has begun runs to its end.
+    let is_pasted = live.with({ l =>
+        let is_pasted = !l.cancel_paste()
+        l.is_cancelled.store(true, .SeqCst)
+        if is_recording { let _ = l.stop.try_send(StopCapture { discard: false, hear_out: false }).is_ok() }
+        is_pasted
+    })
+    if is_recording { end_captured(move a.wait_for_captured(move ActiveCapture { session, live: live.share() })) }
+    let status: onset.core.history.HistoryStatus = if is_pasted { .Delivered } else { .NotPasted(.DeliveryFailed) }
+    let text: Option<KeptText> = if words is .Some(w) {
+        if w.final_text is .Some(final_text) { .Some(.Final { raw_text: w.raw_text.clone(), final_text: final_text.clone(), audio_ms: w.audio_ms }) } else { .Some(.Transcript(onset.core.transcript.Transcript { text: w.raw_text.clone(), audio_ms: w.audio_ms, ..empty_transcript() })) }
+    } else {
+        match move live.with({ l => l.recording() }) {
+            .Some(recorded) => .Some(.Audio(recorded))
+            .None => .None
+        }
+    }
+    a.set_meta(move Meta { is_on: true, session, mode: mode.clone(), selected: mode, model, app, live })
+    if move text is .Some(kept) {
+        if a.settings.history.enabled { a.keep(move a.kept_context(session, onset.core.history.Timings {}, status), move kept) } else { drop_kept_text(move kept) }
+    }
+    a.set_meta(move Meta { mode: a.meta.mode.clone(), selected: a.meta.selected.clone(), live: Live.new(onset.core.ids.SessionId {}) })
+}

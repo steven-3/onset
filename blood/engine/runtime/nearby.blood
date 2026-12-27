@@ -1,0 +1,101 @@
+/// The names a dictation may have: those of the window in front, of the apps that run, and the ones Onset
+/// knows.
+///
+/// They are read on a thread of its own right after the key goes down, and used by whatever comes after
+/// that: a dictation never waits for them. They live in the session and go with it. No log, file, event or
+/// History entry has them, and no service is told of them.
+namespace onset.engine.runtime
+
+/// How long a window may be read. The key is held for longer than that.
+const READ_BUDGET_MS: u64 = 400
+
+/// The names that are likely in a dictation, and what was read around the cursor.
+struct Around {
+    words: onset.text.nearby.Nearby
+    /// The app it was read in.
+    app: str
+    before_cursor: str
+    after_cursor: str
+}
+
+/// `text` as it goes into the sentence at the cursor. `now` is the character before the cursor at the paste:
+/// when it is another one than the one that was read, the cursor has moved, and the text stays as it is. So
+/// it does when the paste goes to another app than `app`.
+fn Around.go_on(r: Around, text: str, now: Option<std.text.Char>, app: str) -> str {
+    let is_there = now is .Some(it) && onset.core.chars.last(r.before_cursor) is .Some(read) && it == read
+    if app != r.app || !is_there { return text.clone() }
+    onset.text.nearby.go_on.go_on(text, r.before_cursor, r.after_cursor)
+}
+
+struct NamesLook { live: Shared<Live>, may_read: bool }
+
+fn drop_names_look(move n: NamesLook) {
+    let NamesLook { live, .. } = move n
+    leave_live(move live)
+}
+
+/// Reads which apps run and what the window in front shows for `session`, in the background.
+fn Actor.read_names(a: Actor, session: onset.core.ids.SessionId) needs { Hands } {
+    if !a.is_about(session) { return }
+    // Words for the clipboard can go anywhere.
+    let may_read = a.settings.read_screen && a.words_go_into_the_field()
+    let _ = start(a.house, Hire { name: "names" }, move Work.ReadNames(NamesLook { live: a.meta.live.share(), may_read }))
+}
+
+fn read_the_names(move look: NamesLook) needs { onset.core.ports.FrontApp } {
+    let NamesLook { live, may_read } = move look
+    defer leave_live(move live)
+    live.with({ l =>
+        let apps = onset.core.ports.FrontApp.app_names()
+        let names = onset.text.known_names.names_to_know(apps)
+        l.app_names.with({ mut there => there = .Some(apps.clone()) })
+        let screen: Option<onset.core.ports.ScreenText> = if may_read { onset.core.ports.FrontApp.screen_text(READ_BUDGET_MS) } else { .None }
+        if l.found_secret() { screen = .None }
+        if !l.is_over() {
+            let words = onset.text.nearby.Nearby.new(screen, names)
+            let seen = screen ?? onset.core.ports.ScreenText {}
+            let around = Shared.new(Around { words, app: seen.app_name.clone(), before_cursor: seen.before_cursor.clone(), after_cursor: seen.after_cursor.clone() })
+            let before = l.around.with({ mut there => std.mem.replace(mut there, .Some(around)) })
+            if move before is .Some(it) { Shared.release(move it) }
+        }
+    })
+}
+
+/// The names `session` may have, once they are read. None of a window over a field that takes secret text.
+fn Actor.names_nearby(a: Actor, session: onset.core.ids.SessionId) -> Option<Shared<Around>> {
+    if !a.is_about(session) { return .None }
+    a.meta.live.with({ l => if l.found_secret() { .None } else { l.around() } })
+}
+
+/// What a recognizer listens for: the `taught` words, and the names of the window. `None` until the window was
+/// read and the field looked at, and for good over a field that takes secret text.
+fn Live.names_to_hear(l: Live, taught: [str]) -> Option<Vec<str>> {
+    if l.seen_now() { return .None }
+    match move l.around() {
+        .Some(around) => {
+            let names = around.with({ r => onset.text.nearby.names_to_hear(taught, r.words) })
+            Shared.release(move around)
+            .Some(names)
+        }
+        .None => .None
+    }
+}
+
+/// The user's vocabulary, with the apps `session` may name and the words its window shows.
+fn Actor.matcher_for(a: Actor, session: onset.core.ids.SessionId) -> Shared<onset.text.vocab.VocabMatcher> {
+    if !a.is_about(session) { return a.vocab_matcher.share() }
+    let apps = a.meta.live.with({ l => l.app_names.with({ mut there => there.clone() }) })
+    let nearby = a.names_nearby(session)
+    if apps is .None && nearby is .None {
+        // Nothing to let go of, and Blood wants to see it.
+        if move nearby is .Some(it) { Shared.release(move it) }
+        return a.vocab_matcher.share()
+    }
+    let own = a.vocab_matcher.with({ m => m.clone() })
+    let matcher = onset.text.vocab.VocabMatcher.with_apps(move own, apps ?? [])
+    if move nearby is .Some(it) {
+        matcher = it.with({ r => onset.text.vocab.VocabMatcher.with_words_shown(matcher.clone(), r.words) })
+        Shared.release(move it)
+    }
+    Shared.new(move matcher)
+}

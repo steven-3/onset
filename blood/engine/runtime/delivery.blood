@@ -1,0 +1,269 @@
+/// The paste: checks the field and the app once more, fits the words in at the cursor, and tells History. The
+/// port of `runtime/delivery.rs`.
+namespace onset.engine.runtime
+
+const REFUSED: str = "refused delivery into secure text field"
+
+/// Text on its way into the app.
+struct Parcel {
+    text: str
+    paste: onset.core.settings.PasteBehavior
+    style: Option<StyleAtPaste>
+    /// The paste fits itself into the text around the cursor. Raw does not.
+    fits_in: bool
+    live: Shared<Live>
+}
+
+fn drop_parcel(move p: Parcel) {
+    let Parcel { live, .. } = move p
+    leave_live(move live)
+}
+
+/// What came of a paste.
+struct Delivered {
+    session: onset.core.ids.SessionId
+    /// `None` when the words are out.
+    refusal: Option<(onset.core.history.NotPastedReason, onset.core.error.InflectError)>
+    delivery: onset.core.diagnostics.LastDelivery
+    /// The text as it went into the field.
+    pasted: Option<str> = .None
+    app: Option<onset.core.history.AppContext> = .None
+    set_aside: Option<SetAside> = .None
+    /// What went wrong although the words are on the clipboard.
+    fallback: Option<onset.core.error.InflectError> = .None
+    deliver_ms: u32
+    at_ms: u64
+}
+
+fn Actor.deliver(mut a: Actor, session: onset.core.ids.SessionId, text: str) needs { Hands } {
+    let style = a.style_at_paste(session)
+    let parcel = Parcel { text: text.clone(), paste: a.settings.paste, style, fits_in: !(a.meta.mode.kind is .Raw), live: a.meta.live.share() }
+    a.start_or_lose(Hire { name: "deliver", lost: .Delivery { session } }, .None, move Work.Deliver(parcel))
+}
+
+fn deliver_the_words(h: House, move p: Parcel) needs { onset.core.ports.FrontApp, onset.core.ports.TextInjector, std.sys.Clock } {
+    let Parcel { text, paste, style, fits_in, live } = move p
+    defer leave_live(move live)
+    live.with({ l => if !l.is_over() {
+        if deliver_now(h, l, text, paste, style, fits_in) is .Some(done) { h.send(move Msg.DeliverDone(done)) }
+    } })
+}
+
+/// `None` when nothing was pasted and somebody else goes on with the words.
+fn deliver_now(h: House, l: Live, words: str, paste: onset.core.settings.PasteBehavior, style: Option<StyleAtPaste>, fits_in: bool) -> Option<Delivered> needs { onset.core.ports.FrontApp, onset.core.ports.TextInjector, std.sys.Clock } {
+    let started = std.perf.now_ns()
+    let look = l.begin_look(.Paste)
+    let app: Option<onset.core.history.AppContext> = .None
+    let before_cursor: Option<std.text.Char> = .None
+    if paste.paste_at_cursor {
+        // The field that gets the words: its answer is the last one.
+        let found: Result<Option<onset.core.secret_field.SecretField>, onset.core.error.InflectError> = match try onset.core.ports.FrontApp.current_and_char_before_cursor() {
+            .Ok(now) => {
+                app = now.app.clone()
+                before_cursor = now.before_cursor
+                .Ok(if now.app is .Some(it) { it.secret_field() } else { .None })
+            }
+            .Err(why) => .Err(why)
+        }
+        l.answer_look(h, look, found, { mut _ => () })
+    } else { app = (try onset.core.ports.FrontApp.current()).ok() ?? .None }
+
+    let text = words.clone()
+    let set_aside: Option<SetAside> = .None
+    if style is .Some(s) && s.objection(l, app) is .Some(objection) {
+        // The words go to an app they were not written for.
+        if objection is .OtherApp && s.may_write_again && app is .Some(it) {
+            h.send(move Msg.OtherAppAtPaste { session: l.session, look: look.number, app: it.clone() })
+            return .None
+        }
+        if objection is .PasswordField {
+            if s.selected_text is .Some(selected) {
+                text = selected.clone()
+                set_aside = .Some(objection)
+            }
+        } else { set_aside = .Some(objection) }
+    }
+    let sent = Sent { session: l.session, started, set_aside }
+    if paste.paste_at_cursor && app is .Some(it) && it.is_secure_field { return .Some(Delivered { refusal: .Some((.SecureField, .Deliver(REFUSED.clone()))), ..sent.done(app, .Failed { reason: h.why_not_delivered(REFUSED) }) }) }
+    if !l.begin_paste() { return .None }
+
+    // Only the paste fits itself into the text around the cursor. History and a copy keep the words as they are.
+    let pasted = text.clone()
+    if fits_in && move l.around() is .Some(around) {
+        pasted = around.with({ r => r.go_on(text, before_cursor, if app is .Some(it) { it.app_name.clone() } else { "" }) })
+        Shared.release(move around)
+    }
+    if onset.core.spacing.needs_space_before(before_cursor, pasted) { pasted = " $pasted" }
+
+    match try onset.core.ports.TextInjector.deliver(pasted, paste) {
+        .Ok(.Pasted) => .Some(Delivered { pasted: .Some(pasted), ..sent.done(app, .Pasted) })
+        // Found at the paste itself. The words stay out of the clipboard too.
+        .Ok(.RefusedSecureInput) => {
+            // The injector does not say why. The field still does.
+            if app is .Some(it) && (try onset.core.ports.FrontApp.secret_field()) is .Ok(.Some(field)) { app = .Some(onset.core.history.AppContext { is_secure_field: true, secret: .Some(field.clone()), ..it.clone() }) }
+            .Some(Delivered { refusal: .Some((.SecureField, .Deliver(REFUSED.clone()))), app: app.clone(), ..sent.done(app, .Failed { reason: h.why_not_delivered(REFUSED) }) })
+        }
+        .Ok(.CopiedToClipboard) => {
+            if !paste.paste_at_cursor { return .Some(sent.done(app, .Clipboard { reason: .None })) }
+            // The words were on the clipboard for the paste, space and all. If the second copy fails, they still are.
+            if pasted != text { let _ = copy_only(text) }
+            let raw = "paste unavailable; text left on clipboard"
+            .Some(Delivered { fallback: .Some(.Deliver(raw.clone())), ..sent.done(app, .Clipboard { reason: .Some(h.why_not_delivered(raw)) }) })
+        }
+        .Err(it) => {
+            let why = it.clone()
+            let reason = h.reason_of(why)
+            if paste.paste_at_cursor && copy_only(text) { return .Some(Delivered { fallback: .Some(why), ..sent.done(app, .Clipboard { reason: .Some(reason) }) }) }
+            .Some(Delivered { refusal: .Some((.DeliveryFailed, why)), ..sent.done(app, .Failed { reason }) })
+        }
+    }
+}
+
+/// What every answer about a paste has.
+@derive(Copy)
+struct Sent { session: onset.core.ids.SessionId, started: u64, set_aside: Option<SetAside> }
+
+fn Sent.done(s: Sent, app: Option<onset.core.history.AppContext>, delivery: onset.core.diagnostics.LastDelivery) -> Delivered needs { std.sys.Clock } { Delivered { session: s.session, refusal: .None, delivery: delivery.clone(), app: app.clone(), set_aside: s.set_aside, deliver_ms: elapsed_ms(s.started), at_ms: epoch_ms() } }
+
+fn count_chars(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+fn copy_only(text: str) -> bool needs { onset.core.ports.TextInjector } { (try onset.core.ports.TextInjector.deliver(text, onset.core.settings.PasteBehavior { paste_at_cursor: false, restore_clipboard: false })).is_ok() }
+
+fn House.why_not_delivered(h: House, raw: str) -> onset.core.failure.FailureReason { onset.core.failure.FailureReason.new(.Delivery, raw, h.homes()) }
+
+fn Actor.handle_delivered(mut a: Actor, done: Delivered) needs { Ports } {
+    let session = done.session
+    if a.session.session_id() != .Some(session) { return }
+    if done.set_aside is .Some(reason) && a.set_style_aside(session, reason) is .Some(text) { a.apply(.Restyled { session, text }) }
+    let said = a.said_in_this_dictation()
+    let may_learn = a.may_learn_from(session)
+    if a.is_about(session) {
+        a.meta.last_delivery = .Some(done.delivery.clone())
+        a.meta.last_deliver_ms = .Some(done.deliver_ms)
+        if done.refusal is .Some((.SecureField, _)) { a.meta.blocked_by = if done.app is .Some(app) && app.secret_field() is .Some(field) { field.blocked_by.clone() } else { .None } }
+        // History keeps the app. A window title can hold the page and the address.
+        a.meta.app = if done.app is .Some(app) { .Some(onset.core.history.AppContext { window_title: .None, page: .None, ..app.clone() }) } else { .None }
+    }
+    if done.fallback is .Some(why) { a.emit_observer(.Error(why.clone())) }
+    match done.refusal {
+        .None => a.apply(.Delivered { session, at_ms: done.at_ms, deliver_ms: done.deliver_ms })
+        .Some((reason, error)) => {
+            if reason is .SecureField { a.told_on_failure = .Some(a.refused(session)) }
+            a.apply(.NotDelivered { session, reason, error: error.clone() })
+        }
+    }
+    if may_learn && done.pasted is .Some(pasted) && done.app is .Some(app) && !app.is_secure_field { a.watch_pasted(app, pasted, said) }
+}
+
+/// What the user reads at once when the paste was refused, before History has the words.
+fn Actor.refused(a: Actor, session: onset.core.ids.SessionId) -> onset.core.error.InflectError { .Deliver(onset.core.copy.not_pasted_line(.SecureField, a.blocked_by(session), false)) }
+
+fn Actor.blocked_by(a: Actor, session: onset.core.ids.SessionId) -> Option<str> { if a.is_about(session) { a.meta.blocked_by.clone() } else { .None } }
+
+/// What History records of a dictation besides its words.
+struct SessionContext {
+    mode: onset.core.mode.Mode
+    model: onset.core.ids.ModelId
+    app: Option<onset.core.history.AppContext> = .None
+    style: Option<onset.core.style.AppliedStyle> = .None
+    rewrite: Option<onset.core.history.Rewrite> = .None
+    made: onset.core.history.Made
+}
+
+fn Actor.record_history(mut a: Actor, pending: onset.core.session.PendingHistory) needs { Ports } {
+    let now = epoch_ms()
+    let context = a.session_context(pending.session)
+    if pending.status is .Delivered { a.record_delivered(pending, now) }
+    let is_sensitive = pending.status is .NotPasted(.SecureField) || a.dictation_met_a_secret_field(pending.session)
+    a.keep_in_history(onset.core.history.HistoryEntry {
+        id: onset.core.ids.HistoryId { text: a.house.with({ h => h.unique_id("hist") }) }
+        created_at: now
+        raw_text: pending.raw_text.clone()
+        final_text: pending.final_text.clone()
+        mode: context.mode.id.clone()
+        model: context.model.clone()
+        app: context.app.clone()
+        audio_ms: pending.audio_ms
+        timings: pending.timings
+        status: pending.status
+        sensitive: is_sensitive
+        blocked_by: a.blocked_by(pending.session)
+        style: context.style.clone()
+        rewrite: context.rewrite.clone()
+        made: .Some(context.made)
+    })
+}
+
+fn Actor.session_context(a: Actor, session: onset.core.ids.SessionId) -> SessionContext needs { onset.core.ports.AudioSource } {
+    let made = a.made(session)
+    if a.is_about(session) { return SessionContext { mode: a.meta.mode.clone(), model: a.meta.model.clone(), app: a.meta.app.clone(), style: a.meta.applied(), rewrite: a.meta.how_it_was_written(), made } }
+    SessionContext { mode: a.resolve_mode(a.settings.mode), model: a.settings.speech_model.clone() ?? onset.core.ids.ModelId { text: "unknown" }, made }
+}
+
+/// The version, the microphone and the language of `session`. The microphone is back with the engine once a
+/// recording has ended.
+fn Actor.made(a: Actor, session: onset.core.ids.SessionId) -> onset.core.history.Made needs { onset.core.ports.AudioSource } {
+    onset.core.history.Made {
+        version: onset.core.build_info.BuildInfo.current().stamp()
+        microphone: if a.capture is .None { a.house.with({ h => h.microphone() }) } else { .None }
+        language: if a.is_about(session) && a.meta.transcript is .Some(transcript) { transcript.language.clone() } else { .None }
+    }
+}
+
+/// Hands `entry` to History's thread, which reports back when it is saved. A delivered dictation is reported at
+/// once, even when History is off, because the app confirms the paste with it.
+fn Actor.keep_in_history(mut a: Actor, entry: onset.core.history.HistoryEntry) {
+    if entry.status is .Delivered { a.tell(.DictationFinished(entry.clone())) }
+    a.paste_last.remember(entry, !a.settings.history.enabled && a.settings.paste_last.enabled)
+    if a.settings.history.enabled { a.send_to_history(move HistoryJob.Save(entry.clone())) } else { a.tell_unsaved(entry) }
+}
+
+fn Actor.history_saved(mut a: Actor, entry: onset.core.history.HistoryEntry, result: Result<bool, onset.core.error.InflectError>) needs { std.sys.Clock } {
+    // History could not save the entry, or has saved it after all.
+    a.paste_last.remember(entry, result is .Err(_) && a.settings.paste_last.enabled)
+    // A dictation is reported to the app when it lands in History, unless the app already heard of it as delivered.
+    match result {
+        .Ok(is_kept) => if is_kept && !(entry.status is .Delivered) { a.tell(.DictationSaved(entry.clone())) }
+        .Err(why) => {
+            a.emit_observer(.Error(why.clone()))
+            a.tell_unsaved(entry)
+        }
+    }
+}
+
+/// Words that were not pasted and are not in History: the app has the last copy of them.
+fn Actor.tell_unsaved(a: Actor, entry: onset.core.history.HistoryEntry) { if entry.status is .NotPasted(_) { a.tell(.DictationUnsaved(entry.clone())) } }
+
+fn char_count(text: str) -> u32 { std.num.min(count_chars(text), std.u32.MAX.to_u64()).to_u32() }
+
+fn Actor.record_delivered(mut a: Actor, pending: onset.core.session.PendingHistory, now: u64) {
+    let delivery: onset.core.diagnostics.LastDelivery = if a.is_about(pending.session) { a.meta.last_delivery.clone() ?? .Clipboard { reason: .None } } else { .None }
+    let count = char_count(pending.final_text)
+    let t = pending.timings
+    a.last_dictation = .Some(onset.core.diagnostics.LastDictation {
+        at_ms: now
+        outcome: .Completed
+        audio_ms: pending.audio_ms
+        stt_ms: t.stt_ms
+        polish_ms: t.polish_ms
+        deliver_ms: t.deliver_ms
+        release_to_insert_ms: t.release_to_insert_ms
+        char_count: count
+        delivery: delivery.clone()
+        error_reason: .None
+    })
+    a.emit_at(now, .DictationDelivered {
+        session: pending.session.number
+        audio_ms: pending.audio_ms
+        stt_ms: t.stt_ms
+        polish_ms: t.polish_ms
+        deliver_ms: t.deliver_ms ?? 0
+        release_to_insert_ms: t.release_to_insert_ms
+        char_count: count
+        delivery
+    })
+}

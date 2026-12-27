@@ -1,0 +1,108 @@
+/// What comes to the loop, and what the app is told.
+namespace onset.engine.runtime
+
+/// For `EngineObserver`, one function each.
+enum News {
+    Status(onset.core.session.EngineStatus)
+    AudioLevel(onset.core.audio.AudioLevel)
+    PartialText(str)
+    DictationFinished(onset.core.history.HistoryEntry)
+    DictationSaved(onset.core.history.HistoryEntry)
+    DictationUnsaved(onset.core.history.HistoryEntry)
+    StyleChosen(onset.core.style.StyleChoice)
+    WordLearned(onset.core.vocab.LearnedWord)
+    DownloadProgress(onset.core.model.DownloadProgress)
+    Error(onset.core.error.InflectError)
+    /// The observer may go.
+    Over
+}
+
+/// Where an answer goes. `ask` is its number while the loop has it in hand.
+struct Reply<T> { to: std.sync.Sink<T>, ask: u64 }
+
+fn answer<T: std.Portable>(move reply: Reply<T>, move it: T) {
+    let Reply { to, .. } = move reply
+    let _ = to.try_send(move it).is_ok()
+    std.sync.Sink.release(move to)
+}
+
+/// Nobody will answer. Who asked sees that at once.
+fn drop_reply<T: std.Portable>(move reply: Reply<T>) {
+    let Reply { to, .. } = move reply
+    std.sync.Sink.release(move to)
+}
+
+enum Msg {
+    /// A question of the app, see `requests.blood`.
+    Ask(Ask)
+    Shutdown(Reply<()>)
+    LogHotkeyArmState { state: onset.core.diagnostics.HotkeyArmState, reason: Option<onset.core.failure.FailureReason> }
+    LogUpdate { step: onset.engine.log.UpdateStep, version: Option<str>, reason: Option<onset.core.failure.FailureReason> }
+    /// An errand trapped, and this is what will not come.
+    Lost(Lost)
+    /// The user corrected a word in the field a dictation was pasted into.
+    CorrectionNoticed(Correction)
+    /// The user is done with the field of this watch: they sent it, or left it for good.
+    FieldLeft { watch: u64 }
+    Hotkey { generation: u64, event: onset.core.ports.HotkeyEvent }
+    FirstAudioSample { session: onset.core.ids.SessionId, at_ms: u64 }
+    PumpAudioLevel { session: onset.core.ids.SessionId, level: onset.core.audio.AudioLevel }
+    PumpPartialText { session: onset.core.ids.SessionId, text: str }
+    PumpAheadText { session: onset.core.ids.SessionId, text: Option<str> }
+    /// This Mac cannot run Apple's on-device model.
+    AppleModelMissing
+    /// What a connected service says was meant with the words of `session`.
+    Meant { session: onset.core.ids.SessionId, answer: Answer }
+    RewriteAnswer { session: onset.core.ids.SessionId, id: u64, answer: Answer }
+    CaptureFailed { session: onset.core.ids.SessionId, error: onset.core.error.InflectError }
+    /// The recognizer stream broke while the key is held. The recording goes on without it.
+    StreamLost { session: onset.core.ids.SessionId, error: onset.core.error.InflectError }
+    AudioSourceExhausted { session: onset.core.ids.SessionId, at_ms: u64 }
+    ModelLoaded { model: onset.core.ids.ModelId, load_ms: u32, result: Result<onset.core.model.ModelCapabilities, onset.core.error.InflectError> }
+    WarmUpFinished { path: str, ok: bool }
+    SpeechModelInstalled(onset.core.model.InstalledModel)
+    /// History's thread finished saving `entry`.
+    HistorySaved { entry: onset.core.history.HistoryEntry, result: Result<bool, onset.core.error.InflectError> }
+    TranscriptDone(Transcribed)
+    /// The shortcut for the last dictation has pasted it, or not.
+    PasteLastDone(Result<(), NotAgain>)
+    /// The kept worker turned a cancelled dictation into an entry for History.
+    KeptReady { entry: onset.core.history.HistoryEntry, generation: u64 }
+    /// Nothing cancelled waits for the recognizer any more.
+    KeptIdle
+    /// The kept worker found the recognizer without a model.
+    KeptNeedsModel
+    DeliverDone(Delivered)
+    DownloadProgressUpdate(onset.core.model.DownloadProgress)
+    DownloadFinished { model: onset.core.ids.ModelId, number: u64, cancelled: bool, result: Result<onset.core.model.InstalledModel, onset.core.error.InflectError> }
+    ExternalModelLoaded { model: onset.core.ids.ModelId, load_ms: u32, capabilities: onset.core.model.ModelCapabilities }
+    RecordVocabHits(Vec<onset.core.ids.VocabId>)
+    /// Whether the capture of `session` may use the microphone.
+    MicrophoneAnswer { session: onset.core.ids.SessionId, answer: onset.core.ports.PermissionState }
+    /// Open the recognizer stream for a capture that is already running.
+    AttachStream { session: onset.core.ids.SessionId }
+    /// Start the local language model for the active mode, if it uses one.
+    WarmLocalLlm
+    /// What a look read of the app the words go to. `asking_again` while its web page is not known and another
+    /// message follows.
+    AppLooked { session: onset.core.ids.SessionId, look: u64, app: Option<onset.core.history.AppContext>, asking_again: bool }
+    /// The paste found an app that has another style than the words were written in. Nothing was pasted.
+    OtherAppAtPaste { session: onset.core.ids.SessionId, look: u64, app: onset.core.history.AppContext }
+    /// The computer's memory got short, or is not any more.
+    MemoryPressure(onset.core.ports.MemoryPressure)
+    /// The language model's helper has loaded its model.
+    WriterLoaded(By)
+    /// The shell saw another app come to the front.
+    AppInFront(Option<AppInFront>)
+    /// The ChatGPT plan may be used.
+    PlanConnected
+}
+
+fn drop_message(move m: Msg) {
+    match move m {
+        .Ask(ask) => drop_ask(move ask)
+        .Shutdown(reply) => drop_reply(move reply)
+        .TranscriptDone(it) => drop_transcribed(move it)
+        .LogHotkeyArmState { .. } | .LogUpdate { .. } | .Lost(_) | .CorrectionNoticed(_) | .FieldLeft { .. } | .Hotkey { .. } | .FirstAudioSample { .. } | .PumpAudioLevel { .. } | .PumpPartialText { .. } | .PumpAheadText { .. } | .AppleModelMissing | .Meant { .. } | .RewriteAnswer { .. } | .CaptureFailed { .. } | .StreamLost { .. } | .AudioSourceExhausted { .. } | .ModelLoaded { .. } | .WarmUpFinished { .. } | .SpeechModelInstalled(_) | .HistorySaved { .. } | .PasteLastDone(_) | .KeptReady { .. } | .KeptIdle | .KeptNeedsModel | .DeliverDone(_) | .DownloadProgressUpdate(_) | .DownloadFinished { .. } | .ExternalModelLoaded { .. } | .RecordVocabHits(_) | .MicrophoneAnswer { .. } | .AttachStream { .. } | .WarmLocalLlm | .AppLooked { .. } | .OtherAppAtPaste { .. } | .MemoryPressure(_) | .WriterLoaded(_) | .AppInFront(_) | .PlanConnected => ()
+    }
+}

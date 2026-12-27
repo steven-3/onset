@@ -1,0 +1,401 @@
+/// From the key press to the transcript: loading the speech model, the recording, the recognizer's stream beside
+/// it, and the transcription. The port of `runtime/pipeline.rs`; the recording itself is in `pump.blood`.
+namespace onset.engine.runtime
+
+/// The recording under way.
+struct ActiveCapture {
+    session: onset.core.ids.SessionId
+    live: Shared<Live>
+    is_stream_requested: bool = false
+}
+
+/// A recording on its way to its transcript.
+struct Pending { captured: Captured, options: onset.core.ports.SttOptions, live: Shared<Live> }
+
+fn drop_pending(move p: Pending) {
+    let Pending { captured, live, .. } = move p
+    drop_captured(move captured)
+    leave_live(move live)
+}
+
+fn captured_of(move p: Pending) -> Captured {
+    let Pending { captured, live, .. } = move p
+    leave_live(move live)
+    captured
+}
+
+/// What came of a transcription. `unheard` is the audio, given back when the dictation was cancelled first and
+/// when the recognizer failed, so it can still go to History.
+struct Transcribed { session: onset.core.ids.SessionId, result: Result<onset.core.transcript.Transcript, onset.core.error.InflectError>, unheard: Option<Shared<Recorded>> }
+
+fn drop_transcribed(move t: Transcribed) {
+    let Transcribed { unheard, .. } = move t
+    if move unheard is .Some(it) { Shared.release(move it) }
+}
+
+fn empty_transcript() -> onset.core.transcript.Transcript { onset.core.transcript.Transcript { text: "", segments: [], language: .None, audio_ms: 0, infer_ms: 0 } }
+
+fn Actor.paths(a: Actor) -> onset.core.paths.DataPaths { a.house.with({ h => h.paths.clone() }) }
+
+/// Loads the speech model of the dictation, or the next one's.
+fn Actor.warm_model(mut a: Actor) needs { Ports } {
+    // Finding the local language model reads the models folder. Queue it so that capture, which this precedes,
+    // does not wait for it.
+    a.send(move Msg.WarmLocalLlm)
+    let target: Option<onset.core.ids.ModelId> = if a.meta.is_on { .Some(a.meta.model.clone()) } else if a.settings.speech_model is .Some(id) { .Some(id.clone()) } else if a.resolved_speech_model() is .Some(model) { .Some(model.spec.id.clone()) } else { .None }
+    let .Some(id) = target else {
+        a.fail_for_the_model(.NoModel)
+        return
+    }
+    if a.model_load_in_flight == .Some(id.clone()) { return }
+    if a.loaded_model == .Some(id.clone()) {
+        if !a.try_take_recognizer() { return }
+        let is_alive = onset.core.ports.SttEngine.is_loaded()
+        a.give_back_recognizer()
+        if is_alive { return }
+        a.loaded_model = .None
+        a.loaded_capabilities = .None
+        a.own_voice.rests = true
+    }
+    match try onset.engine.adapters.Models.find(a.paths(), id) {
+        .Ok(.Some(model)) => a.start_model_load(id, model.path)
+        .Ok(.None) => a.fail_for_the_model(.NoModel)
+        .Err(why) => a.fail_for_the_model(why)
+    }
+}
+
+fn Actor.fail_for_the_model(mut a: Actor, why: onset.core.error.InflectError) needs { Ports } { if a.session.session_id() is .Some(session) { a.fail_dictation(session, .Load, why, .None) } }
+
+struct Loading { model: onset.core.ids.ModelId, path: str, own_voice: Option<str> }
+
+/// Loads `id` on its own thread. `ModelLoaded` reports the outcome.
+fn Actor.start_model_load(mut a: Actor, id: onset.core.ids.ModelId, path: str) needs { Hands } {
+    a.model_load_in_flight = .Some(id.clone())
+    // Cancelled audio waits until the engine knows which model it will run on.
+    a.set_kept_model(.None)
+    a.start_or_lose(Hire { name: "model-load", lost: .Load { model: id.clone() } }, .None, move Work.LoadModel(Loading { model: id.clone(), path: path.clone(), own_voice: a.own_voice.path() }))
+}
+
+fn load_the_model(e: Errand, h: House, load: Loading) needs { onset.core.ports.SttEngine } {
+    let started = std.perf.now_ns()
+    h.take_recognizer(e.number)
+    onset.core.ports.SttEngine.set_own_voice(load.own_voice)
+    let result: Result<onset.core.model.ModelCapabilities, onset.core.error.InflectError> = match try onset.core.ports.SttEngine.load(load.path) {
+        .Ok(_) => .Ok(onset.core.ports.SttEngine.capabilities())
+        .Err(why) => .Err(why)
+    }
+    h.give_back_recognizer()
+    h.send(move Msg.ModelLoaded { model: load.model.clone(), load_ms: elapsed_ms(started), result })
+}
+
+/// At key down, queued behind capture. The language model waits for the dictation's style when the app is still
+/// being read: the style decides which instructions to prime.
+fn Actor.warm_for_dictation(mut a: Actor) needs { Ports } {
+    if !a.is_delivery_warmed {
+        a.is_delivery_warmed = true
+        let _ = start(a.house, Hire { name: "deliver-warm", kin: .WarmUp }, move Work.WarmDelivery)
+    }
+    a.prepare_chatgpt()
+    if !(a.meta.is_on && a.meta.is_looking) {
+        a.warm_local_llm_if_active()
+    } else if a.front is .Some(_) {
+        // The look only confirms what the shell said about the app in front.
+        a.warm_local_llm_for(a.expected_mode())
+    }
+}
+
+/// The mode of the dictation under way (of `session`, when given), or the selected one.
+fn Actor.dictation_mode(a: Actor, session: Option<onset.core.ids.SessionId>) -> onset.core.mode.Mode { if a.meta.is_on && (session is .None || session == .Some(a.meta.session)) { a.meta.mode.clone() } else { a.resolve_mode(a.settings.mode) } }
+
+fn Actor.start_capture(mut a: Actor, session: onset.core.ids.SessionId) needs { Ports } {
+    // Looking for the speech model, which comes first, may have ended the dictation.
+    if a.session.session_id() != .Some(session) { return }
+    if move std.mem.replace(mut a.capture, .None) is .Some(old) {
+        old.live.with({ l => let _ = l.stop.try_send(DISCARD).is_ok() })
+        end_captured(move a.wait_for_captured(move old))
+    }
+    let wants_ahead = a.may_rewrite_ahead()
+    let pumping = Pumping { live: a.meta.live.share(), device: a.settings.mic_device.clone(), wants_ahead, taught: a.vocab_matcher.with({ m => m.hints().to_vec() }) }
+    if !start_with(a.house, Hire { name: "audio-pump", lost: .Capture { session } }, .Some(a.meta.live.share()), move Work.Record(pumping)) {
+        a.apply(.Failed { session, error: .Io("spawn audio pump: no thread left") })
+        return
+    }
+    a.set_capture(move .Some(ActiveCapture { session, live: a.meta.live.share() }))
+    // Opening the recognizer stream is a round trip to the speech helper. Capture and the recording status must
+    // not wait for it, so it is queued behind them. The pump holds the audio until the stream arrives.
+    if a.loaded_model is .Some(_) && a.model_load_in_flight is .None { a.send(move Msg.AttachStream { session }) }
+}
+
+/// Ends with the recording: a pump that traps hands over what it had.
+fn Actor.wait_for_captured(_a: Actor, move capture: ActiveCapture) -> Captured {
+    let ActiveCapture { live, session, .. } = move capture
+    let captured: Captured = live.with({ l => match move (try l.captured.recv()) {
+        .Ok(it) => it
+        .Err(_) => Captured { session, recorded: Shared.new(Recorded {}), stream: .None, is_stream_lost: true }
+    } })
+    leave_live(move live)
+    captured
+}
+
+fn Actor.set_capture(mut a: Actor, move next: Option<ActiveCapture>) {
+    if move std.mem.replace(mut a.capture, move next) is .Some(ActiveCapture { live, .. }) { leave_live(move live) }
+}
+
+/// Opens the recognizer stream for the capture of `session`, unless it already has one.
+fn Actor.attach_stream(mut a: Actor, session: onset.core.ids.SessionId) needs { Ports } {
+    let is_wanted = a.capture is .Some(capture) && capture.session == session && !capture.is_stream_requested
+    if !is_wanted { return }
+    let is_requested = a.request_stream(session)
+    let capture: Option<ActiveCapture> = match move std.mem.replace(mut a.capture, .None) {
+        .Some(ActiveCapture { live, .. }) => .Some(ActiveCapture { live, session, is_stream_requested: is_requested })
+        .None => .None
+    }
+    a.set_capture(move capture)
+}
+
+struct Opening { live: Shared<Live>, options: onset.core.ports.SttOptions, own_voice: Option<str> }
+
+fn drop_opening(move o: Opening) {
+    let Opening { live, .. } = move o
+    leave_live(move live)
+}
+
+fn Actor.request_stream(a: Actor, _session: onset.core.ids.SessionId) -> bool needs { Ports } {
+    let options = a.stt_options()
+    let own_voice = a.own_voice.path()
+    if a.try_take_recognizer() {
+        defer a.give_back_recognizer()
+        if !onset.core.ports.SttEngine.is_loaded() { return false }
+        onset.core.ports.SttEngine.set_own_voice(own_voice)
+        let .Ok(stream) = try onset.core.ports.SttEngine.start_stream(options) else { return false }
+        a.meta.live.with({ l => l.send_stream(stream) })
+        return true
+    }
+    let _ = start(a.house, Hire { name: "stream-init" }, move Work.OpenStream(Opening { live: a.meta.live.share(), options, own_voice }))
+    true
+}
+
+/// To the recording, or away when that is over.
+fn Live.send_stream(l: Live, stream: onset.core.ports.SttStream) needs { onset.core.ports.SttEngine } { if !l.streams.try_send(stream).is_ok() { onset.core.ports.SttEngine.drop_stream(stream) } }
+
+fn open_the_stream(e: Errand, h: House, move o: Opening) needs { onset.core.ports.SttEngine } {
+    let Opening { live, options, own_voice } = move o
+    defer leave_live(move live)
+    live.with({ l =>
+        if l.is_over() { return }
+        h.take_recognizer(e.number)
+        if !l.is_over() && onset.core.ports.SttEngine.is_loaded() {
+            onset.core.ports.SttEngine.set_own_voice(own_voice)
+            if (try onset.core.ports.SttEngine.start_stream(options)) is .Ok(stream) { l.send_stream(stream) }
+        }
+        h.give_back_recognizer()
+    })
+}
+
+fn Actor.stop_capture(mut a: Actor, session: onset.core.ids.SessionId, discard: bool) needs { onset.core.ports.SttEngine } {
+    let .Some(it) = move std.mem.replace(mut a.capture, .None) else { return }
+    let capture = move it
+    // A cancel closes the microphone at once. So does a release, unless a word is under way.
+    let hear_out = !discard && a.session is .Transcribing { .. }
+    let is_its = capture.session == session
+    capture.live.with({ l => let _ = l.stop.try_send(StopCapture { discard, hear_out }).is_ok() })
+    let captured = a.wait_for_captured(move capture)
+    if discard || !is_its {
+        end_captured(move captured)
+        return
+    }
+    if move std.mem.replace(mut a.captured, .Some(captured)) is .Some(old) { end_captured(move old) }
+}
+
+fn Actor.transcribe(mut a: Actor, session: onset.core.ids.SessionId) needs { Ports } {
+    let .Some(captured) = move std.mem.replace(mut a.captured, .None) else {
+        a.apply(.Failed { session, error: .Audio("no captured audio available") })
+        return
+    }
+    if captured.session != session {
+        end_captured(move captured)
+        return
+    }
+    // The helper most likely died. Its model is loaded again before the transcription.
+    if captured.is_stream_lost { a.forget_dead_recognizer() }
+    // Before the next look at the field, which would hold the names back while it runs.
+    let options = a.stt_options_for(session)
+    // Beside the transcription, so the rewrite after it does not wait for the look.
+    a.look_at_field_on_release(session)
+    let pending = Pending { captured, options, live: a.meta.live.share() }
+    if a.model_load_in_flight is .Some(_) || a.loaded_model is .None {
+        a.let_go_of_pending()
+        if move std.mem.replace(mut a.pending, move .Some(pending)) is .Some(before) { drop_pending(move before) }
+        if a.model_load_in_flight is .None { a.warm_model() }
+        return
+    }
+    a.start_transcription(move pending)
+}
+
+/// The recording that waits for the model is not wanted any more.
+fn Actor.let_go_of_pending(mut a: Actor) needs { onset.core.ports.SttEngine } { if move std.mem.replace(mut a.pending, .None) is .Some(it) { end_captured(move captured_of(move it)) } }
+
+struct Transcribing { pending: Pending, turn: u64 }
+
+fn drop_transcribing(move t: Transcribing) {
+    let Transcribing { pending, .. } = move t
+    drop_pending(move pending)
+}
+
+fn Actor.start_transcription(a: Actor, move pending: Pending) needs { onset.core.ports.SttInterrupt, Hands } {
+    // A cancel from here on ends this turn, and with it a pass on the whole recording.
+    let turn = onset.core.ports.SttInterrupt.turn()
+    let session = pending.captured.session
+    let live = pending.live.share()
+    a.start_or_lose(Hire { name: "stt", lost: .Transcript { session } }, .Some(live), move Work.Transcribe(Transcribing { pending, turn }))
+}
+
+fn transcribe_the_recording(e: Errand, h: House, move t: Transcribing) needs { onset.core.ports.SttEngine } {
+    let Transcribing { pending, turn } = move t
+    let Pending { captured, options, live } = move pending
+    let Captured { session, recorded, stream, .. } = move captured
+    let (result, is_unheard) = live.with({ l => recorded.with({ r =>
+        if stream is .Some(it) { l.has_stream(it) }
+        Hearing { errand: e.number, options: options.clone(), turn }.hear(h, l, r, stream)
+    }) })
+    leave_live(move live)
+    let unheard: Option<Shared<Recorded>> = if is_unheard { .Some(recorded.share()) } else { .None }
+    Shared.release(move recorded)
+    h.send(move Msg.TranscriptDone(Transcribed { session, result, unheard }))
+}
+
+/// How a recording is transcribed.
+struct Hearing { errand: u64, options: onset.core.ports.SttOptions, turn: u64 }
+
+/// The second value is whether the audio is to be kept.
+fn Hearing.hear(j: Hearing, h: House, l: Live, r: Recorded, stream: Option<onset.core.ports.SttStream>) -> (Result<onset.core.transcript.Transcript, onset.core.error.InflectError>, bool) needs { onset.core.ports.SttEngine } {
+    let is_noise = r.speech is .None && !l.is_over()
+    let .Some(sound) = r.sound else { return j.hear_speech(h, l, r.samples, r.speech, stream) }
+    if !is_noise { return j.hear_speech(h, l, r.samples, r.speech, stream) }
+    // No voice, but a sound as loud as a word, and nothing of it went to the stream yet.
+    let open = stream
+    if stream is .Some(it) && (try onset.core.ports.SttEngine.feed(it, r.samples[sound.start..sound.end])) is .Err(_) {
+        l.close_stream(it)
+        open = .None
+    }
+    let (heard, _) = j.hear_speech(h, l, r.samples, .Some(sound), open)
+    // It was a noise far more often than a word, so a failure is not worth a message.
+    if heard is .Ok(words) && !onset.core.voice.is_guess_for_a_noise(words.text) { return (heard, false) }
+    (.Ok(empty_transcript()), false)
+}
+
+fn Hearing.hear_speech(j: Hearing, h: House, l: Live, samples: [f32], speech: Option<onset.core.voice.Span>, stream: Option<onset.core.ports.SttStream>) -> (Result<onset.core.transcript.Transcript, onset.core.error.InflectError>, bool) needs { onset.core.ports.SttEngine } {
+    if l.is_over() {
+        if stream is .Some(it) { l.close_stream(it) }
+        return (.Ok(empty_transcript()), true)
+    }
+    let .Some(at) = speech else {
+        if stream is .Some(it) { l.close_stream(it) }
+        return (.Ok(empty_transcript()), false)
+    }
+    // Holding the recognizer while the stream finishes makes a key press that comes meanwhile open its stream on a
+    // thread of its own, instead of waiting on the loop.
+    h.take_recognizer(j.errand)
+    defer h.give_back_recognizer()
+    if stream is .Some(it) { return giving_back(l.finish_stream(it)) }
+    if l.is_over() { return (.Ok(empty_transcript()), true) }
+    let words = samples[at.start..at.end]
+    if onset.core.ports.SttEngine.capabilities().streaming {
+        match try onset.core.ports.SttEngine.start_stream(j.options) {
+            .Ok(it) => {
+                l.has_stream(it)
+                if (try onset.core.ports.SttEngine.feed(it, words)) is .Err(why) {
+                    l.close_stream(it)
+                    return (.Err(why), true)
+                }
+                return giving_back(l.finish_stream(it))
+            }
+            .Err(.NotImplemented(_)) => ()
+            .Err(why) => return (.Err(why), true)
+        }
+    }
+    match try onset.core.ports.SttEngine.transcribe_unless_interrupted(words, j.options, j.turn) {
+        .Ok(.Some(transcript)) => (.Ok(transcript), false)
+        .Ok(.None) => (.Ok(empty_transcript()), true)
+        .Err(why) => (.Err(why), true)
+    }
+}
+
+fn Live.finish_stream(l: Live, stream: onset.core.ports.SttStream) -> Result<onset.core.transcript.Transcript, onset.core.error.InflectError> needs { onset.core.ports.SttEngine } {
+    let heard = try onset.core.ports.SttEngine.finish(stream)
+    l.open_stream.store(0, .SeqCst)
+    heard
+}
+
+/// `heard`, and whether the audio is to be kept: when it holds no transcript.
+fn giving_back(heard: Result<onset.core.transcript.Transcript, onset.core.error.InflectError>) -> (Result<onset.core.transcript.Transcript, onset.core.error.InflectError>, bool) { (heard.clone(), heard is .Err(_)) }
+
+fn Actor.handle_model_loaded(mut a: Actor, model: onset.core.ids.ModelId, load_ms: u32, result: Result<onset.core.model.ModelCapabilities, onset.core.error.InflectError>) needs { Ports } {
+    if a.model_load_in_flight == .Some(model.clone()) {
+        a.model_load_in_flight = .None
+    } else if a.model_load_in_flight is .Some(_) {
+        // Another model was picked meanwhile. It takes this one's place, and the dictation waits for it.
+        match result {
+            .Ok(found) => a.observe_capabilities(model, found)
+            .Err(why) => a.log_speech_load_error(model, why)
+        }
+        return
+    }
+    match result {
+        .Ok(found) => {
+            a.speech_model_is_loaded(model, load_ms, found)
+            let is_waiting = a.pending is .Some(pending) && a.session.session_id() == .Some(pending.captured.session)
+            if is_waiting {
+                if move std.mem.replace(mut a.pending, .None) is .Some(pending) { a.start_transcription(move pending) }
+            } else {
+                a.let_go_of_pending()
+                if a.session is .Recording { session, .. } { a.attach_stream(session) } else if a.session is .Idle { a.rearm_idle_unload() }
+            }
+            a.emit_status_if_changed()
+        }
+        .Err(why) => {
+            a.log_speech_load_error(model, why)
+            let has_to_tell = a.speech_loads.failed(model, why)
+            if a.session.session_id() is .Some(session) {
+                a.fail_dictation(session, .Load, why, .None)
+            } else {
+                if has_to_tell { a.emit_observer(.Error(.Stt(onset.core.copy.SPEECH_MODEL_NOT_LOADED.clone()))) }
+                a.ensure_model_for_kept()
+                a.emit_status_if_changed()
+            }
+        }
+    }
+}
+
+fn Actor.speech_model_is_loaded(mut a: Actor, model: onset.core.ids.ModelId, load_ms: u32, found: onset.core.model.ModelCapabilities) needs { std.sys.Clock } {
+    a.emit(.ModelLoaded { kind: .Speech, model_id: .Some(model.text.clone()), load_ms: .Some(load_ms) })
+    a.loaded_model = .Some(model.clone())
+    a.speech_loads.succeeded()
+    a.set_kept_model(.Some(model.clone()))
+    a.loaded_capabilities = .Some(found)
+    a.observe_capabilities(model, found)
+}
+
+/// `stt_options` with the names of the window `session` was said into, for a pass over all of it.
+fn Actor.stt_options_for(a: Actor, session: onset.core.ids.SessionId) -> onset.core.ports.SttOptions needs { onset.core.ports.EngineObserver } {
+    let options = a.stt_options()
+    if a.is_about(session) {
+        let names = a.vocab_matcher.with({ m => a.meta.live.with({ l => l.names_to_hear(m.hints()) }) })
+        if names is .Some(it) { options.names = it }
+    }
+    options
+}
+
+fn Actor.stt_options(a: Actor) -> onset.core.ports.SttOptions needs { onset.core.ports.EngineObserver } {
+    let hints = a.vocab_matcher.with({ m => m.hints().to_vec() })
+    onset.core.ports.SttOptions {
+        language: onset.core.language.wanted_language(a.settings.spoken_language, a.computer_language)
+        names: a.bare_names.with({ bare => onset.text.nearby.names_to_hear(hints, bare) })
+        hints
+        word_timings: false
+        // Every other mode drops them later anyway, and so do the styles an app rule picks.
+        without_slips: !(a.dictation_mode(.None).kind is .Raw)
+        // The user's choice, for a bar that shows live words.
+        live_preview: a.settings.live_words && a.has_observer() && onset.core.ports.EngineObserver.shows_live_text()
+    }
+}

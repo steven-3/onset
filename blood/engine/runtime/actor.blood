@@ -1,0 +1,629 @@
+/// The loop: one thread owns the dictation and everything about it, and handles one message after the other. What
+/// takes time runs beside it (`house.blood`). The port of `runtime/mod.rs`.
+///
+/// Should a message trap, the loop starts again with a new `Actor`. The words of the dictation under way are in
+/// `House.rescue` by then and go to History.
+namespace onset.engine.runtime
+
+/// The dictation under way, and what is left of the last one while `is_on` is off.
+struct Meta {
+    is_on: bool = false
+    session: onset.core.ids.SessionId = onset.core.ids.SessionId {}
+    /// The mode the dictation is written in: the selected one, until an app rule picks a style.
+    mode: onset.core.mode.Mode
+    /// The mode the user selected, which a rule's style gives way to when it is set aside.
+    selected: onset.core.mode.Mode
+    /// The app is being read. The selected mode applies until the style is known, and `ahead` keeps the text decoded
+    /// ahead meanwhile, so its rewrite starts in the right style.
+    is_looking: bool = false
+    ahead: Option<str> = .None
+    /// The style a rule chose, or `None` when the selected mode applies.
+    style: Option<onset.core.style.AppliedStyle> = .None
+    /// Auto was picked at key down (`Actor.follows_the_app`).
+    is_auto: bool = false
+    /// The app the style was chosen for, for the check at the paste, or while it is not chosen yet what is known of
+    /// the app. Its title and its page go no further: neither is logged nor kept.
+    looked_at: Option<onset.core.history.AppContext> = .None
+    /// The words go to a mail app or a mail page, as far as the app was read.
+    to_mail: bool = false
+    /// Beside a rule's style, the selected mode's text, made by rules at release, for a paste the rule no longer holds
+    /// for.
+    selected_text: Option<str> = .None
+    /// How the rewrite went, for History. `None` until it ends, and in a mode rules alone write.
+    rewrite: Option<onset.core.history.Rewrite> = .None
+    /// The slips the speaker announced, with a service that applies them.
+    slip: Slip = .NotAsked
+    model: onset.core.ids.ModelId = onset.core.ids.ModelId { text: "" }
+    app: Option<onset.core.history.AppContext> = .None
+    /// Who kept typing private when the paste was refused, in words for the user.
+    blocked_by: Option<str> = .None
+    /// The newest look at the app the words go to that ended (`Live.begin_look`).
+    look_read: u64 = 0
+    /// What the app was last told about the style.
+    told: Option<onset.core.style.StyleChoice> = .None
+    /// Everything heard up to the last pause, for a rewrite in another style.
+    heard: Option<str> = .None
+    /// What the recognizer heard, once it is done.
+    transcript: Option<onset.core.transcript.Transcript> = .None
+    /// When the words were first written, which the time limit runs from.
+    writing_since: Option<u64> = .None
+    /// The words were written a second time because the paste found another app. That happens once.
+    written_again: bool = false
+    last_delivery: Option<onset.core.diagnostics.LastDelivery> = .None
+    last_deliver_ms: Option<u32> = .None
+    live: Shared<Live>
+}
+
+/// The style a rule chose, once it is known.
+fn Meta.applied(m: Meta) -> Option<onset.core.style.AppliedStyle> { if m.is_looking { .None } else { m.style.clone() } }
+
+fn drop_meta(move m: Meta) {
+    let Meta { live, .. } = move m
+    leave_live(move live)
+}
+
+struct Actor {
+    house: Shared<House>
+    door: std.sync.Sink<Msg>
+    settings: onset.core.settings.Settings
+    /// This computer's first language when Onset started, as a tag such as `en-US`.
+    computer_language: Option<str>
+    session: onset.core.session.SessionState = .Idle
+    meta: Meta
+    capture: Option<ActiveCapture> = .None
+    captured: Option<Captured> = .None
+    pending: Option<Pending> = .None
+    /// What the language model makes of the dictation under way.
+    rewriting: Rewriting = Rewriting {}
+    last_request: u64
+    in_flight: Vec<InFlight>
+    loaded_model: Option<onset.core.ids.ModelId> = .None
+    loaded_capabilities: Option<onset.core.model.ModelCapabilities> = .None
+    observed: Vec<Observed> = []
+    model_load_in_flight: Option<onset.core.ids.ModelId> = .None
+    /// Audio that waits for a model starts one more load after one that failed, then waits for one that a dictation or
+    /// a model pick starts, so a broken model is not loaded for ever.
+    speech_loads: SpeechLoads
+    /// What the user reads about the failure being handled, in place of the error itself.
+    told_on_failure: Option<onset.core.error.InflectError> = .None
+    warmed: Vec<str> = []
+    warming: Vec<str> = []
+    local_writer: Option<BuiltWriter> = .None
+    /// One mode may use another service than the one that applies slips.
+    services: Vec<BuiltWriter> = []
+    apple: Apple = Apple {}
+    is_delivery_warmed: bool = false
+    idle_unload_at: Option<u64> = .None
+    memory: Memory
+    own_voice: OwnVoice = OwnVoice {}
+    /// The installed language model's helper has loaded it.
+    is_writer_loaded: bool = false
+    /// How long the installed model last took for a word, its reading included.
+    writer_ms_per_word: Option<f32> = .None
+    is_hotkey_started: bool = false
+    hotkey_generation: u64 = 0
+    hotkey_state: onset.core.diagnostics.HotkeyState = .NotStarted
+    last_readiness: Option<onset.core.diagnostics.ReadinessSnapshot> = .None
+    last_dictation: Option<onset.core.diagnostics.LastDictation> = .None
+    last_status: Option<onset.core.session.EngineStatus> = .None
+    devices: Vec<onset.core.audio.AudioDevice> = []
+    downloads: Vec<Download> = []
+    lost_downloads: Vec<LostDownload> = []
+    last_download: u64
+    vocab_entries: Vec<onset.core.vocab.VocabEntry>
+    vocab_matcher: Shared<onset.text.vocab.VocabMatcher>
+    /// The names Onset knows, for words of which no window is known.
+    bare_names: Shared<onset.text.nearby.Nearby>
+    /// Corrections the user makes in the text field after a paste.
+    learning: Learning = Learning {}
+    paste_last: PasteLast = PasteLast {}
+    settings_store: onset.engine.settings_store.Store
+    vocab_store: onset.engine.vocab_store.Store
+    needs_microphone: bool
+    /// The last answer about the microphone was yes. A key press trusts it, see `ask_for_microphone_again`.
+    is_microphone_granted: bool = false
+    /// The app the shell last saw come to the front, when it tells.
+    front: Option<AppInFront> = .None
+}
+
+fn Actor.new(house: Shared<House>) -> Actor needs { Ports } {
+    let (settings, paths) = house.with({ h => (h.settings.with({ mut there => there.clone() }), h.paths.clone()) })
+    let vocab_store = onset.engine.vocab_store.Store { path: paths.vocab_path() }
+    let vocab_entries = (try vocab_store.list()).ok() ?? []
+    let matching = matcher(vocab_entries, vocab_store)
+    let mode = settings.find_mode(settings.mode) ?? onset.core.mode.Mode.clean()
+    house.with({ h => h.take_recognizer(1) })
+    let is_loaded = onset.core.ports.SttEngine.is_loaded()
+    let found: Option<onset.core.model.ModelCapabilities> = if is_loaded { .Some(onset.core.ports.SttEngine.capabilities()) } else { .None }
+    house.with({ h => h.give_back_recognizer() })
+    let observed: Vec<Observed> = []
+    if found is .Some(capabilities) && settings.speech_model is .Some(id) { observed.push(Observed { id: id.clone(), capabilities }) }
+    let plays_a_file = house.with({ h => h.plays_a_file() })
+    Actor {
+        house: house.share()
+        door: house.with({ h => h.door.share() })
+        computer_language: house.with({ h => h.language.clone() })
+        session: .Idle
+        meta: Meta { mode: mode.clone(), selected: mode, live: Live.new(onset.core.ids.SessionId {}) }
+        last_request: house.with({ h => h.stopped_rewrites.load(.SeqCst) })
+        in_flight: Vec.new_linear()
+        loaded_model: if is_loaded { settings.speech_model.clone() } else { .None }
+        loaded_capabilities: found
+        observed
+        speech_loads: SpeechLoads.new()
+        memory: Memory.watch(house)
+        last_download: house.with({ h => h.rounds.load(.SeqCst) }) * REQUESTS_A_ROUND
+        vocab_entries
+        vocab_matcher: Shared.new(matching)
+        bare_names: Shared.new(onset.text.nearby.Nearby.without_a_window())
+        settings_store: onset.engine.settings_store.Store { path: paths.settings_path() }
+        vocab_store
+        needs_microphone: !plays_a_file && onset.core.ports.AudioSource.requires_microphone_permission()
+        settings
+    }
+}
+
+fn drop_actor(move a: Actor) needs { onset.core.ports.SttEngine } {
+    a.forget_in_flight()
+    a.let_go_of_pending()
+    let Actor { house, door, meta, capture, captured, pending, in_flight, speech_loads, vocab_matcher, bare_names, .. } = move a
+    std.sync.Sink.release(move door)
+    drop_meta(move meta)
+    if move capture is .Some(ActiveCapture { live, .. }) { leave_live(move live) }
+    if move captured is .Some(it) { end_captured(move it) }
+    if move pending is .Some(it) { drop_pending(move it) }
+    Vec.drain_with(move in_flight, drop_in_flight)
+    drop_loads(move speech_loads)
+    Shared.release(move vocab_matcher)
+    Shared.release(move bare_names)
+    leave_house(move house)
+}
+
+fn Actor.send(a: Actor, move message: Msg) { send_through(a.door, move message) }
+
+fn Actor.emit(a: Actor, event: onset.engine.log.Event) needs { std.sys.Clock } { a.emit_at(epoch_ms(), event) }
+
+fn Actor.emit_at(a: Actor, at_ms: u64, event: onset.engine.log.Event) { a.house.with({ h => h.log.emit(at_ms, event) }) }
+
+fn Actor.has_observer(a: Actor) -> bool { a.house.with({ h => h.has_observer.load(.SeqCst) }) }
+
+/// Tells the app, when it listens.
+fn Actor.tell(a: Actor, event: News) { if a.has_observer() { a.house.with({ h => h.tell(event) }) } }
+
+/// Tells the app, and the log when it is an error.
+fn Actor.emit_observer(a: Actor, event: News) needs { std.sys.Clock } {
+    if event is .Error(why) { a.log_observer_error(why) }
+    a.tell(event)
+}
+
+/// The loop itself uses the recognizer as errand 1, which `run_loop` is.
+fn Actor.take_recognizer(a: Actor) { a.house.with({ h => h.take_recognizer(LOOP_ERRAND) }) }
+
+fn Actor.try_take_recognizer(a: Actor) -> bool { a.house.with({ h => h.try_take_recognizer(LOOP_ERRAND) }) }
+
+fn Actor.give_back_recognizer(a: Actor) { a.house.with({ h => h.give_back_recognizer() }) }
+
+const LOOP_ERRAND: u64 = 1
+
+fn Actor.next_request(mut a: Actor) -> u64 {
+    a.last_request += 1
+    a.last_request
+}
+
+/// Starts an errand, or tells the loop at once that nothing will come of it.
+fn Actor.start_or_lose(a: Actor, hire: Hire, move live: Option<Shared<Live>>, move work: Work) needs { Hands } { if !start_with(a.house, hire, move live, move work) { a.send(move Msg.Lost(hire.lost.clone())) } }
+
+fn run_loop(house: Shared<House>) needs { Ports } {
+    if house.with({ h => h.is_over.load(.SeqCst) }) { return }
+    let is_first = house.with({ h => h.rounds.fetch_add(1, .SeqCst) }) == 0
+    if !is_first { house.with({ h => h.clear_up() }) }
+    let a = Actor.new(house)
+    a.log_launch_readiness()
+    a.refresh_own_voice()
+    if is_first {
+        let _ = start(house, Hire { name: "own-name" }, move Work.OwnName)
+    } else { a.go_on_after_a_trap() }
+    a.run()
+    drop_actor(move a)
+}
+
+fn Actor.run(mut a: Actor) needs { Ports } {
+    loop {
+        let next: Option<Msg> = match a.next_deadline() {
+            .None => match move a.house.with({ h => try h.inbox.recv() }) {
+                .Ok(message) => .Some(message)
+                .Err(_) => break
+            }
+            .Some(deadline) => {
+                let left = deadline.saturating_sub(std.perf.now_ns())
+                if left == 0 { .None } else {
+                    match move a.house.with({ h => h.inbox.recv_timeout(left) }) {
+                        .Ok(message) => .Some(message)
+                        .Err(.Timeout) => .None
+                        .Err(.Closed) => break
+                    }
+                }
+            }
+        }
+        if move next is .Some(message) {
+            match move message {
+                .Shutdown(reply) => {
+                    a.finish_dictations_before_quitting()
+                    a.teardown()
+                    answer(move reply, ())
+                    return
+                }
+                other => a.handle(move other)
+            }
+        }
+        a.process_deadlines()
+        if a.session is .Idle { a.house.with({ h => h.falls.store(0, .SeqCst) }) }
+    }
+    a.teardown()
+}
+
+fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, a.next_lost_download())) }
+
+fn Actor.process_deadlines(mut a: Actor) needs { Ports } {
+    let now = std.perf.now_ns()
+    if a.rewrite_deadline() is .Some(at) && now >= at { a.finish_rewriting() }
+    if a.slip_deadline() is .Some(at) && now >= at { a.slip_time_is_up() }
+    if a.idle_unload_at is .Some(at) && now >= at { a.idle_time_is_up() }
+    a.take_up_lost_downloads(now)
+}
+
+fn Actor.teardown(mut a: Actor) needs { Ports } {
+    if a.is_hotkey_started {
+        let _ = (try onset.core.ports.HotkeyListener.stop()).is_ok()
+        a.hotkey_stopped()
+    }
+    a.stop_learning()
+    Plan.cancel_sign_in()
+    let _ = a.cancel_active_session()
+    a.let_go_of_pending()
+    a.cancel_rewriting()
+    if move std.mem.replace(mut a.captured, .None) is .Some(it) { end_captured(move it) }
+    a.forget_in_flight()
+    a.house.with({ h => h.shut_down_kept() })
+    a.lost_downloads = []
+    for at in 0..a.downloads.len() { a.cancel_download(at) }
+    a.downloads = []
+    if move std.mem.replace(mut a.capture, .None) is .Some(capture) {
+        capture.live.with({ l => let _ = l.stop.try_send(DISCARD).is_ok() })
+        end_captured(move a.wait_for_captured(move capture))
+    }
+    a.house.with({ h => h.disarm_audio() })
+    let local = std.mem.replace(mut a.local_writer, .None)
+    a.forget_services()
+    if local is .Some(it) { Writers.unload(it.writer) }
+    a.unload_apple()
+    a.house.with({ h => h.wait_for_threads(.Writer) })
+    if local is .Some(it) {
+        Writers.unload(it.writer)
+        a.let_go_of_built(it.writer)
+        a.log_model_unloaded(.Llm, .Some(it.config.id.text.clone()), "shutdown")
+    }
+    a.house.with({ h => h.wait_for_threads(.WarmUp) })
+    // A kept pass that never ended still holds the recognizer. Its helper was stopped.
+    if a.try_take_recognizer() {
+        onset.core.ports.SttEngine.unload()
+        a.give_back_recognizer()
+    }
+    if std.mem.replace(mut a.loaded_model, .None) is .Some(id) { a.log_model_unloaded(.Speech, .Some(id.text), "shutdown") }
+    a.loaded_capabilities = .None
+    a.idle_unload_at = .None
+    a.house.with({ h =>
+        h.shut_down_history()
+        h.tell(.Over)
+        h.is_over.store(true, .SeqCst)
+    })
+    if a.memory.watch is .Some(watch) { onset.core.ports.ComputerMemory.stop_watching(watch) }
+}
+
+fn Actor.handle(mut a: Actor, move message: Msg) needs { Ports } {
+    match move message {
+        .Ask(ask) => a.answer_ask(move ask)
+        .Shutdown(reply) => drop_reply(move reply)
+        .LogHotkeyArmState { state, reason } => a.emit(.HotkeyArmTransition { state, reason })
+        .LogUpdate { step, version, reason } => a.emit(.Update { step, version, reason })
+        .Lost(lost) => a.handle_lost(lost)
+        .CorrectionNoticed(correction) => a.correction_noticed(correction)
+        .FieldLeft { watch } => a.field_left(watch)
+        .HistorySaved { entry, result } => a.history_saved(entry, result)
+        .PasteLastDone(result) => a.paste_last_done(result)
+        .KeptReady { entry, generation } => a.kept_ready(entry, generation)
+        .KeptIdle => a.rearm_idle_unload()
+        .KeptNeedsModel => a.kept_needs_model()
+        .Hotkey { generation, event } => a.handle_hotkey(generation, event)
+        .FirstAudioSample { session, at_ms } => a.apply(.FirstAudioSample { session, at_ms })
+        .PumpAudioLevel { session, level } => if a.session.session_id() == .Some(session) { a.tell(.AudioLevel(level)) }
+        .PumpPartialText { session, text } => if a.session.session_id() == .Some(session) { a.tell(.PartialText(text)) }
+        .PumpAheadText { session, text } => a.handle_ahead_text(session, text)
+        .RewriteAnswer { session, id, answer } => a.handle_rewrite_answer(session, id, answer)
+        .Meant { session, answer } => a.handle_meant(session, answer)
+        .AppleModelMissing => a.handle_apple_model_missing()
+        .CaptureFailed { session, error } => a.fail_dictation(session, .Capture, error, .None)
+        .StreamLost { session, error } => {
+            a.log_observer_error(error)
+            // Starts the helper again when it died. The whole recording is transcribed once the key is released.
+            if a.is_recording(session) { a.warm_model() }
+        }
+        .AudioSourceExhausted { session, at_ms } => if a.session.session_id() == .Some(session) { a.end_dictation_at(at_ms) }
+        .ModelLoaded { model, load_ms, result } => a.handle_model_loaded(model, load_ms, result)
+        .WarmUpFinished { path, ok } => a.warm_up_finished(path, ok)
+        .SpeechModelInstalled(model) => {
+            a.warm_up_speech(model)
+            a.emit_status_if_changed()
+        }
+        .TranscriptDone(done) => a.transcript_done(move done)
+        .DeliverDone(done) => a.handle_delivered(done)
+        .DownloadProgressUpdate(progress) => {
+            a.download_progressed(progress)
+            a.tell(.DownloadProgress(progress))
+        }
+        .DownloadFinished { model, number, cancelled, result } => a.download_finished(model, number, cancelled, result)
+        .ExternalModelLoaded { model, load_ms, capabilities } => {
+            a.speech_model_is_loaded(model, load_ms, capabilities)
+            a.rearm_idle_unload()
+            a.emit_status_if_changed()
+        }
+        .RecordVocabHits(ids) => a.record_vocab_hits(ids)
+        .WarmLocalLlm => a.warm_for_dictation()
+        .AppLooked { session, look, app, asking_again } => a.app_looked(session, look, app, asking_again)
+        .OtherAppAtPaste { session, look, app } => a.other_app_at_paste(session, look, app)
+        .MemoryPressure(pressure) => a.memory_pressure_changed(pressure)
+        .WriterLoaded(by) => if by is .Apple { a.apple.is_loaded = a.apple.writer is .Some(_) } else { a.is_writer_loaded = a.local_writer is .Some(_) }
+        .AppInFront(app) => a.app_came_to_front(app)
+        .MicrophoneAnswer { session, answer } => a.microphone_answered(session, answer)
+        .AttachStream { session } => if a.is_recording(session) && a.loaded_model is .Some(_) && a.model_load_in_flight is .None { a.attach_stream(session) }
+        .PlanConnected => a.add_chatgpt()
+    }
+}
+
+fn Actor.is_recording(a: Actor, session: onset.core.ids.SessionId) -> bool { a.session is .Recording { session: now, .. } && now == session }
+
+fn Actor.transcript_done(mut a: Actor, move done: Transcribed) needs { Ports } {
+    if a.session.session_id() != .Some(done.session) {
+        a.cancelled_transcript_done(move done)
+        return
+    }
+    let Transcribed { session, result, unheard } = move done
+    match result {
+        .Ok(transcript) => {
+            if move unheard is .Some(sound) { a.fail_dictation(session, .Recognizer, .Stt("transcription was interrupted"), move Option<Shared<Recorded>>.Some(sound)) } else { a.apply(.TranscriptReady { session, transcript }) }
+        }
+        .Err(why) => a.fail_dictation(session, .Recognizer, why, move unheard)
+    }
+}
+
+/// What the error of an errand that trapped says.
+const TRAPPED: str = "the engine met a fault"
+
+/// An errand trapped. What it was to bring is made up for, and no words are lost with it.
+fn Actor.handle_lost(mut a: Actor, lost: Lost) needs { Ports } {
+    match lost {
+        // After the release the recording is there all the same.
+        .Capture { session } => if a.is_recording(session) { a.fail_dictation(session, .Capture, .Audio(TRAPPED.clone()), .None) }
+        .Transcript { session } => {
+            let unheard = a.recorded_in(session)
+            a.transcript_done(move Transcribed { session, result: .Err(.Stt(TRAPPED.clone())), unheard })
+        }
+        .Rewrite { session, id } => a.handle_rewrite_answer(session, id, .Err(.Failed(TRAPPED.clone())))
+        .Slip { session } => a.handle_meant(session, .Err(.Failed(TRAPPED.clone())))
+        .Delivery { session } => if a.session.session_id() == .Some(session) { a.apply(.NotDelivered { session, reason: .DeliveryFailed, error: .Deliver(TRAPPED.clone()) }) }
+        .PasteLast => a.paste_last_done(.Err(.Failed(.Deliver(TRAPPED.clone()))))
+        .Load { model } => a.handle_model_loaded(model, 0, .Err(.Stt(TRAPPED.clone())))
+        .WarmUp { path } => a.warm_up_finished(path, false)
+        .Download { model, number } => a.download_finished(model, number, false, .Err(.Io(TRAPPED.clone())))
+        .Look { session, of } => if a.is_about(session) {
+            a.meta.live.with({ l => l.look_was_lost(of) })
+            if a.meta.is_looking { a.choose_style(session, .None) }
+        }
+        .Nothing | .Loop | .Observer | .Kept | .History => ()
+    }
+}
+
+/// The sound of `session`, which its dictation or the cancelled one still has.
+fn Actor.recorded_in(a: Actor, session: onset.core.ids.SessionId) -> Option<Shared<Recorded>> {
+    if a.is_about(session) { return a.meta.live.with({ l => l.recording() }) }
+    if a.in_flight.find_index({ it => it.session == session }) is .Some(at) { return a.in_flight[at].context.live.with({ l => l.recording() }) }
+    .None
+}
+
+fn Live.recording(l: Live) -> Option<Shared<Recorded>> {
+    l.recorded.with({ mut there => match there {
+        .Some(it) => .Some(it.share())
+        .None => .None
+    } })
+}
+
+fn Actor.compute_status(mut a: Actor) -> onset.core.session.EngineStatus needs { onset.core.ports.Permissions, onset.engine.adapters.Models } { a.status_with({ => onset.core.ports.Permissions.check(.Microphone) }) }
+
+/// The status, asking `microphone` for that permission only when the answer matters.
+fn Actor.status_with(mut a: Actor, microphone: () -> onset.core.ports.PermissionState) -> onset.core.session.EngineStatus needs { onset.engine.adapters.Models } {
+    match a.session.phase() {
+        .Recording { trigger } => return .Recording { trigger }
+        .Transcribing => return .Transcribing
+        .Polishing => return .Polishing
+        .Delivering => return .Delivering
+        .Idle => ()
+    }
+    if a.model_load_in_flight is .Some(id) { return .LoadingModel(id.clone()) }
+    if a.needs_microphone {
+        let answer = microphone()
+        a.is_microphone_granted = answer is .Granted
+        if answer is .Denied { return .NeedsPermission(.Microphone) }
+        if !a.has_speech_model() { return .NoModel }
+        return if answer is .NotDetermined { .NeedsPermission(.Microphone) } else { .Ready }
+    }
+    if a.has_speech_model() { .Ready } else { .NoModel }
+}
+
+fn Actor.has_speech_model(a: Actor) -> bool needs { onset.engine.adapters.Models } { (a.settings.speech_model is .Some(_) && a.loaded_model == a.settings.speech_model) || a.resolved_speech_model() is .Some(_) }
+
+fn Actor.emit_status_if_changed(mut a: Actor) needs { onset.core.ports.Permissions, onset.engine.adapters.Models } { a.tell_status(a.compute_status()) }
+
+/// The same for the steps of a dictation. Each has asked about the microphone when it started, so a yes still holds,
+/// and the app does not wait for macOS to say it again.
+fn Actor.emit_status_of_dictation(mut a: Actor) needs { onset.core.ports.Permissions, onset.engine.adapters.Models } {
+    let is_granted = a.is_microphone_granted
+    a.tell_status(a.status_with({ => if is_granted { .Granted } else { onset.core.ports.Permissions.check(.Microphone) } }))
+}
+
+fn Actor.tell_status(mut a: Actor, status: onset.core.session.EngineStatus) {
+    if a.last_status is .Some(last) && last == status { return }
+    a.last_status = .Some(status.clone())
+    a.tell(.Status(status.clone()))
+}
+
+fn Actor.new_session(a: Actor) -> onset.core.ids.SessionId { onset.core.ids.SessionId { number: a.house.with({ h => h.sessions.fetch_add(1, .SeqCst) + 1 }) } }
+
+fn Actor.ask_for_microphone(mut a: Actor) -> onset.core.ports.PermissionState needs { onset.core.ports.Permissions } {
+    let answer = onset.core.ports.Permissions.check(.Microphone)
+    a.is_microphone_granted = answer is .Granted
+    answer
+}
+
+/// Asks beside the capture that just started. macOS takes 10 to 25 ms to answer, and nobody should lose the start of a
+/// word to a question that is nearly always a yes.
+fn Actor.ask_for_microphone_again(mut a: Actor, session: onset.core.ids.SessionId) needs { Hands } { if a.needs_microphone && !start(a.house, Hire { name: "ask-mic" }, move Work.AskMicrophone(session)) { a.is_microphone_granted = false } }
+
+fn Actor.microphone_answered(mut a: Actor, session: onset.core.ids.SessionId, answer: onset.core.ports.PermissionState) needs { Ports } {
+    a.is_microphone_granted = answer is .Granted
+    if !(answer is .Denied) { return }
+    if a.is_recording(session) { a.fail_dictation(session, .Capture, .Permission(.Microphone), .None) } else { a.emit_status_if_changed() }
+}
+
+/// The speech model the dictation about to start will use.
+fn Actor.preflight(mut a: Actor) -> onset.core.ids.ModelId needs { onset.core.ports.Permissions, onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    if a.needs_microphone && !a.is_microphone_granted && a.ask_for_microphone() is .Denied { fail .Permission(.Microphone) }
+    if a.settings.speech_model.clone() is .Some(id) {
+        if a.loaded_model != .Some(id.clone()) && onset.engine.adapters.Models.find(a.paths(), id)? is .None { fail .NoModel }
+        return id
+    }
+    let .Some(model) = a.resolve_speech_model()? else { fail .NoModel }
+    model.spec.id.clone()
+}
+
+fn Actor.begin_dictation(mut a: Actor, trigger: onset.core.session.RecordingTrigger) needs { Ports } fails { onset.core.error.InflectError } {
+    if !(a.session is .Idle) { return }
+    // Who calls this gets the refusal as the answer.
+    a.is_microphone_granted = false
+    let model = match try a.preflight() {
+        .Ok(id) => id
+        .Err(why) => {
+            a.emit_observer(.Error(why.clone()))
+            a.emit_status_if_changed()
+            fail why.clone()
+        }
+    }
+    let session = a.new_session()
+    a.begin_meta(session, model)
+    a.apply(match trigger {
+        .Hold => .HotkeyDown { session, at_ms: epoch_ms(), activation: .Hold }
+        .HandsFree => .HotkeyDoubleTap { session, at_ms: epoch_ms(), activation: .Toggle }
+    })
+}
+
+fn Actor.end_dictation_at(mut a: Actor, at_ms: u64) needs { Ports } { if a.session is .Recording { trigger, .. } { a.apply(if trigger is .Hold { .HotkeyUp { at_ms } } else { .HotkeyDown { session: a.new_session(), at_ms, activation: .Toggle } }) } }
+
+fn Actor.begin_meta(mut a: Actor, session: onset.core.ids.SessionId, model: onset.core.ids.ModelId) {
+    a.idle_unload_at = .None
+    a.own_voice.rests = false
+    let selected = a.resolve_mode(a.settings.mode)
+    let is_auto = onset.core.pick.is_auto(a.settings)
+    // Professional lays a mail out as one, so it asks the app whether it takes a mail.
+    let is_looking = is_auto || selected.kind is .Professional
+    a.set_meta(move Meta { is_on: true, session, mode: selected.clone(), selected, is_looking, is_auto, model: model.clone(), live: Live.new(session) })
+}
+
+fn Actor.set_meta(mut a: Actor, move meta: Meta) { drop_meta(move std.mem.replace(mut a.meta, move meta)) }
+
+/// Returns `false` when the text is already being pasted. That session runs to its end. The `Cancel` event that follows
+/// decides what the dictation leaves behind.
+fn Actor.cancel_active_session(mut a: Actor) -> bool needs { Writers } {
+    if a.meta.is_on {
+        if !a.meta.live.with({ l => l.cancel_paste() }) { return false }
+        a.meta.live.with({ l => l.is_cancelled.store(true, .SeqCst) })
+    }
+    a.cancel_slip()
+    a.cancel_rewriting()
+    true
+}
+
+/// Ends a dictation that the Cancel button or Escape cancelled. A pass on the whole recording, as Whisper's, ends early
+/// instead of making the next dictation wait for it. Its audio comes back unheard.
+fn Actor.end_cancelled_dictation(mut a: Actor) needs { Ports } {
+    if a.session is .Transcribing { .. } { onset.core.ports.SttInterrupt.interrupt() }
+    // A cancel keeps what the dictation produced when History is on.
+    a.apply(.Cancel { keep: a.settings.history.enabled })
+}
+
+/// Moves the dictation on, and does what the next state asks for.
+fn Actor.apply(mut a: Actor, event: onset.core.session.SessionEvent) needs { Ports } {
+    let was_idle = a.session is .Idle
+    let before = a.session.phase()
+    let failed_at = a.log_before(event)
+    let effects: Vec<onset.core.session.Effect> = []
+    if onset.core.session.transition(a.session, event) is .Some(step) {
+        a.session = step.state
+        effects = step.effects
+    }
+    a.log_after(before)
+    a.note_for_rescue()
+    for effect in effects {
+        a.execute(effect, failed_at)
+        if effect is .Notify(.Failed { .. }) { failed_at = .None }
+    }
+    if a.session is .Idle {
+        a.cancel_slip()
+        a.cancel_rewriting()
+        if a.meta.is_on { a.set_meta(move Meta { mode: a.meta.mode.clone(), selected: a.meta.selected.clone(), live: Live.new(onset.core.ids.SessionId {}) }) }
+        a.let_go_of_pending()
+        if move std.mem.replace(mut a.captured, .None) is .Some(it) { end_captured(move it) }
+        a.kept_dictation_ended()
+        a.ensure_model_for_kept()
+        a.rearm_idle_unload()
+        a.learn_what_waits()
+        a.forget_rescue()
+    } else {
+        // After the capture started: the microphone does not wait for this.
+        if was_idle {
+            a.kept_dictation_started()
+            a.finish_learning()
+            if a.session.session_id() is .Some(session) {
+                a.ask_for_microphone_again(session)
+                a.tell_expected_style(session)
+                a.look_at_app(session)
+                a.read_names(session)
+            }
+        }
+        a.idle_unload_at = .None
+    }
+    a.emit_status_of_dictation()
+}
+
+fn Actor.execute(mut a: Actor, effect: onset.core.session.Effect, failed_at: Option<FailedStage>) needs { Ports } {
+    match effect {
+        .WarmModel => a.warm_model()
+        .StartCapture { session } => a.start_capture(session)
+        .StopCapture { session, discard } => a.stop_capture(session, discard)
+        .Transcribe { session } => a.transcribe(session)
+        .Polish { session, transcript } => a.write_out(session, transcript, std.perf.now_ns())
+        .Deliver { session, text } => a.deliver(session, text)
+        .RecordHistory(pending) => a.record_history(pending)
+        .KeepCancelled(cancelled) => a.keep_cancelled(cancelled)
+        .Notify(.PhaseChanged(_)) => a.emit_status_of_dictation()
+        .Notify(.Completed { .. }) => ()
+        .Notify(.Cancelled { session, reason }) => a.record_cancelled(session, reason)
+        .Notify(.Failed { session, error }) => {
+            a.record_failed(session, error, failed_at)
+            let told = std.mem.replace(mut a.told_on_failure, .None)
+            if told is .Some(line) && line is .Deliver(_) {
+                // It may name an app of the user, which is not for the log.
+                a.log_observer_error(error)
+                a.tell(.Error(line.clone()))
+            } else { a.emit_observer(.Error(told ?? error.clone())) }
+        }
+    }
+}

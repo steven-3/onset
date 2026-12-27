@@ -1,0 +1,263 @@
+/// Whether a dictation goes to a field that takes secret text. The words of one reach no language model,
+/// and the menu never shows them. On Auto and in Professional, the looks at key down, at release and when
+/// another app comes to the front also read which app the words go to, for the style (`style.blood`). They
+/// are the same looks, with the same numbers.
+///
+/// While the words go into the focused field, the field is looked at when the key goes down, before each
+/// rewrite while the key is held, at release beside the transcription, at a cancel, and at the paste. Each
+/// look at key down, release and cancel runs on its own thread, so nothing waits for it.
+///
+/// Once a look finds a password field, the dictation counts as secret for good, wherever its words are
+/// pasted in the end. A look that cannot tell (`SecretField.certain` off) counts as secret until a later
+/// look finds an ordinary field: macOS keeps typing private for every app at once, so a password manager in
+/// the background can make a chat box look like one.
+namespace onset.engine.runtime
+
+struct Looks {
+    /// A look found a password field, or could not be made.
+    secret: bool = false
+    /// The newest look that answered could not tell.
+    unsure: bool = false
+    /// Looks are numbered as they start. A slow one does not overrule one that started later.
+    started: u64 = 0
+    answered: u64 = 0
+    /// What the log has said last, so that it says it once.
+    logged: Option<onset.core.secret_field.SecretField> = .None
+    /// Looks on their own threads that have not ended.
+    running: u64 = 0
+    is_release_started: bool = false
+    is_release_done: bool = false
+    answered_bell: Bell
+}
+
+fn Looks.in_flight(l: Looks) -> bool { l.running > 0 || (l.is_release_started && !l.is_release_done) }
+
+fn Looks.found(l: Looks) -> bool { l.secret || l.unsure }
+
+/// When a look is made. For the log.
+@derive(Copy)
+enum Moment {
+    KeyDown
+    /// Another app came to the front while the key was held.
+    OtherApp
+    Rewrite
+    Release
+    Cancel
+    Paste
+}
+
+fn Moment.as_str(m: Moment) -> str {
+    match m {
+        .KeyDown => "key_down"
+        .OtherApp => "other_app"
+        .Rewrite => "rewrite"
+        .Release => "release"
+        .Cancel => "cancel"
+        .Paste => "paste"
+    }
+}
+
+/// A look that has started.
+@derive(Copy)
+struct Look { number: u64, moment: Moment }
+
+/// Whether the app in front is a browser that did not say which page it shows.
+fn page_is_untold(app: onset.core.history.AppContext) -> bool { !app.is_secure_field && app.page is .Some(page) && page.hosts is .None }
+
+/// Asks the browser once more for its page, which can take half a second.
+fn ask_for_the_page(app: onset.core.history.AppContext) -> onset.core.history.AppContext needs { onset.core.ports.FrontApp } {
+    let page = onset.core.ports.FrontApp.web_page(app)
+    if page is .None { app.clone() } else { onset.core.history.AppContext { page, ..app.clone() } }
+}
+
+/// What a look at the whole app says about the field.
+fn secret_of(read: Result<Option<onset.core.history.AppContext>, onset.core.error.InflectError>) -> Result<Option<onset.core.secret_field.SecretField>, onset.core.error.InflectError> {
+    match read {
+        .Ok(.Some(app)) => .Ok(app.secret_field())
+        .Ok(.None) => .Ok(.None)
+        .Err(why) => .Err(why.clone())
+    }
+}
+
+/// Numbers a look that starts now.
+fn Live.begin_look(l: Live, moment: Moment) -> Look {
+    let number = l.looks.with({ mut looks =>
+        looks.started += 1
+        looks.started
+    })
+    Look { number, moment }
+}
+
+/// Takes what `look` found. An error is no answer. `ended` notes in the same breath that the look is over.
+fn Live.answer_look(l: Live, h: House, look: Look, found: Result<Option<onset.core.secret_field.SecretField>, onset.core.error.InflectError>, ended: (mut Looks) -> ()) needs { std.sys.Clock } {
+    let is_news = l.looks.with({ mut looks =>
+        let is_news = false
+        if found is .Ok(field) {
+            let (is_sure, is_doubt) = match field {
+                .Some(it) => (it.certain, !it.certain)
+                .None => (false, false)
+            }
+            looks.secret = looks.secret || is_sure
+            if look.number > looks.answered {
+                looks.answered = look.number
+                looks.unsure = is_doubt
+            }
+            if looks.logged != field {
+                looks.logged = field.clone()
+                is_news = true
+            }
+        }
+        ended(mut looks)
+        looks.answered_bell.ring()
+        is_news
+    })
+    if is_news && found is .Ok(field) { h.emit(.DictationSecretField { session: l.session.number, moment: look.moment.as_str(), field: field.clone() }) }
+}
+
+/// Looks at the focused field now. `true` when the words count as secret with that.
+fn Live.look(l: Live, h: House) -> bool needs { onset.core.ports.FrontApp, std.sys.Clock } {
+    let look = l.begin_look(.Rewrite)
+    l.answer_look(h, look, try onset.core.ports.FrontApp.secret_field(), { mut _ => () })
+    l.found_secret()
+}
+
+/// Whether the words may not go to a language model after release. Waits for the look at release until
+/// `deadline`. A look that has not ended by then counts as secret.
+fn Live.secret_at_release(l: Live, deadline: u64) -> bool { l.secret_once(deadline, { looks => looks.is_release_done && looks.running == 0 }) }
+
+/// Whether the words count as secret. Waits for the looks running until `deadline`; one that has not ended by
+/// then counts as one that found it.
+fn Live.seen_by(l: Live, deadline: u64) -> bool { l.secret_once(deadline, { looks => !looks.in_flight() }) }
+
+fn Live.secret_once(l: Live, deadline: u64, is_done: Looks -> bool) -> bool {
+    loop {
+        let (known, flag): (Option<bool>, Shared<std.sync.WaitFlag>) = l.looks.with({ mut looks => (if is_done(looks) { .Some(looks.found()) } else { .None }, looks.answered_bell.flag.share()) })
+        if known is .Some(is_secret) {
+            drop_flag(move flag)
+            return is_secret
+        }
+        if !wait_for(move flag, .Some(deadline)) && std.perf.now_ns() >= deadline { return true }
+    }
+}
+
+/// Whether the looks that have ended make the words secret. Waits for nothing.
+fn Live.found_secret(l: Live) -> bool { l.looks.with({ mut looks => looks.found() }) }
+
+/// Whether a look found a password field, which no later look takes back.
+fn Live.is_password(l: Live) -> bool { l.looks.with({ mut looks => looks.secret }) }
+
+/// The same as `found_secret`, but not while a look runs that may still take a doubt back.
+fn Live.found_to_stay(l: Live) -> bool { l.looks.with({ mut looks => looks.secret || (looks.unsure && !looks.in_flight()) }) }
+
+/// Whether the words count as secret, without waiting. A look still running counts as one that found a
+/// password field.
+fn Live.seen_now(l: Live) -> bool { l.looks.with({ mut looks => looks.found() || looks.in_flight() }) }
+
+/// Without a look, the words count as secret.
+fn Live.look_was_lost(l: Live, of: LookKind) {
+    l.looks.with({ mut looks =>
+        if of.counts { looks.secret = true }
+        if of.is_release { looks.is_release_done = true } else if of.counts { looks.running = looks.running.saturating_sub(1) }
+        looks.answered_bell.ring()
+    })
+}
+
+@derive(Copy, Eq)
+struct LookKind {
+    /// It reads the whole app, and tells the loop what it is.
+    reads_app: bool = false
+    /// It is a look at the field.
+    counts: bool = false
+    is_release: bool = false
+}
+
+/// A look on a thread of its own.
+struct FieldLook { live: Shared<Live>, look: Look, of: LookKind }
+
+fn drop_field_look(move f: FieldLook) {
+    let FieldLook { live, .. } = move f
+    leave_live(move live)
+}
+
+/// Reads the field or the app. A web page that was not told is asked for again: the loop then gets the app
+/// first and once more at the end.
+fn look_at_the_field(h: House, move f: FieldLook) needs { onset.core.ports.FrontApp, std.sys.Clock } {
+    let FieldLook { live, look, of } = move f
+    defer leave_live(move live)
+    live.with({ l =>
+        if !of.reads_app {
+            l.answer_look(h, look, try onset.core.ports.FrontApp.secret_field(), { mut looks => end_look(mut looks, of.is_release) })
+        } else {
+            let read = try onset.core.ports.FrontApp.current()
+            if of.counts { l.answer_look(h, look, secret_of(read), { mut looks => end_look(mut looks, of.is_release) }) }
+            let app: Option<onset.core.history.AppContext> = match read {
+                .Ok(app) => app.clone()
+                .Err(_) => .None
+            }
+            let is_untold = app is .Some(it) && page_is_untold(it)
+            h.send(move Msg.AppLooked { session: l.session, look: look.number, app: app.clone(), asking_again: is_untold })
+            if is_untold && app is .Some(it) { h.send(move Msg.AppLooked { session: l.session, look: look.number, app: .Some(ask_for_the_page(it)), asking_again: false }) }
+        }
+    })
+}
+
+fn end_look(mut looks: Looks, is_release: bool) { if is_release { looks.is_release_done = true } else { looks.running = looks.running.saturating_sub(1) } }
+
+/// Whether the words will be pasted into the focused field. Words for the clipboard never reach it, so the
+/// field cannot make them secret.
+fn Actor.words_go_into_the_field(a: Actor) -> bool { a.settings.paste.paste_at_cursor }
+
+/// Starts a look on its own thread. False when there is none for it.
+fn Actor.start_look(a: Actor, look: Look, of: LookKind) -> bool needs { Hands } {
+    let hire = Hire { name: if of.reads_app && !of.is_release { "app-check" } else { "field-check" }, lost: .Look { session: a.meta.session, of } }
+    let is_started = start(a.house, hire, move Work.LookAtField(FieldLook { live: a.meta.live.share(), look, of }))
+    if !is_started { a.meta.live.with({ l => l.look_was_lost(of) }) }
+    is_started
+}
+
+/// Looks at the field on its own thread, as at key down and at a cancel.
+fn Actor.look_at_field(a: Actor, session: onset.core.ids.SessionId, moment: Moment) needs { Hands } {
+    if !a.words_go_into_the_field() || !a.is_about(session) { return }
+    let look = a.meta.live.with({ l =>
+        let look = l.begin_look(moment)
+        l.looks.with({ mut looks => looks.running += 1 })
+        look
+    })
+    let _ = a.start_look(look, LookKind { counts: true })
+}
+
+/// The look at key down. For a mail or a style (`reads_the_app`) it reads the app once, for the field too, and
+/// reports with `AppLooked`. It reads the app even when the words go to the clipboard, where they are pasted
+/// by hand in that app; the field then does not count.
+fn Actor.look_at_app(mut a: Actor, session: onset.core.ids.SessionId) needs { Ports } {
+    if !(a.is_about(session) && a.meta.is_looking) {
+        a.look_at_field(session, .KeyDown)
+        return
+    }
+    if !a.read_app_for_style(session, .KeyDown) { a.choose_style(session, .None) }
+}
+
+/// Reads the app the words of `session` go to, for the style, on a thread of its own. Returns whether a look
+/// started.
+fn Actor.read_app_for_style(a: Actor, session: onset.core.ids.SessionId, moment: Moment) -> bool needs { Hands } {
+    if !a.reads_the_app(session) || !a.is_about(session) { return false }
+    let counts = a.words_go_into_the_field()
+    let look = a.meta.live.with({ l =>
+        if counts { l.looks.with({ mut looks => looks.running += 1 }) }
+        l.begin_look(moment)
+    })
+    a.start_look(look, LookKind { reads_app: true, counts })
+}
+
+/// Whether the looks made the words of `session` secret. Waits for nothing.
+fn Actor.dictation_met_a_secret_field(a: Actor, session: onset.core.ids.SessionId) -> bool { a.is_about(session) && a.meta.live.with({ l => l.seen_now() }) }
+
+/// Starts the look at release on its own thread. It reads the app too where that counts: the words go where the
+/// cursor is now.
+fn Actor.look_at_field_on_release(a: Actor, session: onset.core.ids.SessionId) needs { Hands } {
+    if !a.words_go_into_the_field() || !a.is_about(session) { return }
+    let is_first = a.meta.live.with({ l => l.looks.with({ mut looks => !std.mem.replace(mut looks.is_release_started, true) }) })
+    if !is_first { return }
+    let look = a.meta.live.with({ l => l.begin_look(.Release) })
+    let _ = a.start_look(look, LookKind { reads_app: a.reads_the_app(session), counts: true, is_release: true })
+}

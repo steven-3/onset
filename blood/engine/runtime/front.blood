@@ -1,0 +1,343 @@
+/// The engine as the shells use it. Every call may come from any thread, and waits for its answer. The port of
+/// `engine.rs` and of the first half of `runtime/requests.rs`.
+namespace onset.engine.runtime
+
+/// `shutdown` it, and then `end` it.
+pub struct Engine {
+    priv house: Shared<House>
+    priv log: Mutex<Option<onset.engine.log.Log>>
+}
+
+/// Who calls. `call` is the C function of `Runner`, and `world` the number `world_of` gives it back.
+@derive(Copy)
+pub struct Caller { pub call: u64, pub world: u64 }
+
+pub bundle Opens = { std.sys.Fs, onset.os.rights.Rights, Hands }
+
+pub fn Engine.open(caller: Caller, paths: onset.core.paths.DataPaths, mode: onset.engine.log.LogMode, language: Option<str>) -> Engine needs { Opens } fails { onset.core.error.InflectError } {
+    let settings = onset.engine.settings_store.Store { path: paths.settings_path() }.load()?
+    let log = match move (try onset.engine.log.open(paths.log_path(), mode)) {
+        .Ok(it) => it
+        .Err(why) => fail .Io("spawn log thread: ${why.kind}")
+    }
+    let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
+    let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
+    let recognizer: std.sync.Channel<()> = std.sync.Channel.unbounded()
+    let _ = recognizer.try_send(()).is_ok()
+    let house = Shared.new(House {
+        call: caller.call
+        world: caller.world
+        paths: paths.clone()
+        language: language.clone()
+        process: mode.process()
+        door: inbox.sink()
+        inbox
+        news_door: news.sink()
+        news
+        log: log.sender.share()
+        recognizer
+        threads: Mutex.new(Vec.new_linear())
+        id_tag: std.os.current_pid().to_u64()
+        kept: Mutex.new(Kept.new())
+        history: Desk.new(settings.history)
+        rescue: Mutex.new(Rescue {})
+        settings: Mutex.new(settings)
+    })
+    // The loop comes first: it is errand 1.
+    let are_there = stand_up(house, "engine", .Loop, .Main) && stand_up(house, "observer", .Observer, .Observer) && stand_up(house, "kept", .Kept, .Kept) && stand_up(house, "history", .History, .History)
+    let engine = Engine { house, log: Mutex.new(.Some(log)) }
+    if !are_there {
+        engine.shutdown()
+        end(move engine)
+        fail .Io("spawn engine thread: no thread left")
+    }
+    engine
+}
+
+fn stand_up(house: Shared<House>, name: str, lost: Lost, kin: Kin) -> bool needs { Hands } { start(house, Hire { name: name.clone(), lost: lost.clone(), kin }, move Work.Standing) }
+
+/// Ends the dictation in progress, saves what waits, and stops every thread. A second call does nothing.
+pub fn Engine.shutdown(e: Engine) {
+    let .Some(log) = move e.log.with({ mut there => std.mem.replace(mut there, .None) }) else { return }
+    e.house.with({ h =>
+        let done: std.sync.Channel<()> = std.sync.Channel.unbounded()
+        let ask = h.next_ask()
+        if !h.is_over.load(.SeqCst) { h.send(move Msg.Shutdown(Reply { to: done.sink(), ask })) }
+        // The loop is over, or it trapped once too often.
+        let _ = h.ended.wait_timeout(std.i64.MAX.to_u64())
+        std.sync.Channel.release(move done)
+        h.is_over.store(true, .SeqCst)
+        h.tell(.Over)
+        h.wait_for_threads(.Main)
+        h.wait_for_threads(.Observer)
+    })
+    let _ = onset.engine.log.finish(move log, onset.engine.log.SHUTDOWN_NS)
+}
+
+pub fn end(move e: Engine) {
+    e.shutdown()
+    let Engine { house, log } = move e
+    if move Mutex.into_inner(move log) is .Some(it) { let _ = onset.engine.log.finish(move it, 0) }
+    leave_house(move house)
+}
+
+pub fn Engine.paths(e: Engine) -> onset.core.paths.DataPaths { e.house.with({ h => h.paths.clone() }) }
+
+/// `None` when the engine is shut down.
+fn Engine.ask<T: std.Portable + std.Storable>(e: Engine, make: (move Reply<T>) -> Ask) -> Option<T> {
+    e.house.with({ h =>
+        if h.is_over.load(.SeqCst) { return .None }
+        let answers: std.sync.Channel<T> = std.sync.Channel.unbounded()
+        let number = h.next_ask()
+        h.send(move Msg.Ask(make(move Reply { to: answers.sink(), ask: number })))
+        let made = h.wait_for_answer(answers, number)
+        std.sync.Channel.release(move answers)
+        made
+    })
+}
+
+fn Engine.try_ask<T: std.Portable + std.Storable>(e: Engine, make: (move Reply<Result<T, onset.core.error.InflectError>>) -> Ask) -> T fails { onset.core.error.InflectError } { (e.ask(make) ?? .Err(.Io("engine is shut down")))? }
+
+fn Engine.order(e: Engine, order: Order) fails { onset.core.error.InflectError } { e.try_ask<()>({ move reply => .Do { order: order.clone(), reply } })? }
+
+fn Engine.is_it(e: Engine, question: Question) -> bool fails { onset.core.error.InflectError } { e.try_ask<bool>({ move reply => .IsIt { question: question.clone(), reply } })? }
+
+pub fn Engine.start(e: Engine) fails { onset.core.error.InflectError } { e.try_ask<()>({ move reply => .Start(reply) })? }
+
+pub fn Engine.stop(e: Engine) fails { onset.core.error.InflectError } { e.order(.Stop)? }
+
+/// Stops the shortcut, as `stop` does, but only when no dictation is in progress and none still waits to be transcribed
+/// or saved. Returns whether it did. After `true` no new dictation starts, so the app can be closed without losing one.
+pub fn Engine.stop_if_nothing_waits(e: Engine) -> bool fails { onset.core.error.InflectError } { e.is_it(.StopIfNothingWaits)? }
+
+pub fn Engine.ensure_hotkey_active(e: Engine) fails { onset.core.error.InflectError } { e.order(.EnsureHotkeyActive)? }
+
+pub fn Engine.status(e: Engine) -> onset.core.session.EngineStatus { e.ask<onset.core.session.EngineStatus>({ move reply => .Status(reply) }) ?? .NoModel }
+
+/// Whether the speech model the next dictation would use is there and did not load when it was last tried.
+pub fn Engine.speech_model_failed_to_load(e: Engine) -> bool { (try e.is_it(.SpeechModelFailed)).ok() ?? false }
+
+/// Loads the speech model the next dictation would use, unless it is loaded. Returns once the load has ended. The
+/// observer hears of no failure: the caller does.
+pub fn Engine.load_speech_model(e: Engine) fails { onset.core.error.InflectError } { e.try_ask<()>({ move reply => .LoadSpeechModel(reply) })? }
+
+pub fn Engine.is_model_loaded(e: Engine) -> bool { (try e.is_it(.IsModelLoaded)).ok() ?? false }
+
+pub fn Engine.helper_pids(e: Engine) -> HelperPids { e.ask<HelperPids>({ move reply => .HelperPids(reply) }) ?? HelperPids {} }
+
+pub fn Engine.unload_models(e: Engine) fails { onset.core.error.InflectError } { e.order(.UnloadModels)? }
+
+/// Plays the file at `path` instead of the microphone, or the microphone again.
+pub fn Engine.set_audio_wav(e: Engine, path: Option<str>) fails { onset.core.error.InflectError } { e.order(.SetAudioFile(path.clone()))? }
+
+/// Whether `EngineObserver` is told.
+pub fn Engine.set_observer(e: Engine, is_there: bool) { let _ = (try e.order(.SetObserver(is_there))).is_ok() }
+
+pub fn Engine.settings(e: Engine) -> onset.core.settings.Settings { e.ask<onset.core.settings.Settings>({ move reply => .Settings(reply) }) ?? onset.core.settings.Settings {} }
+
+pub fn Engine.update_settings(e: Engine, settings: onset.core.settings.Settings) fails { onset.core.error.InflectError } { e.order(.ApplySettings { settings: settings.clone(), save: true })? }
+
+/// Applies `settings` to this engine and leaves the user's file as it is, for a command whose options hold for one run.
+pub fn Engine.use_settings(e: Engine, settings: onset.core.settings.Settings) fails { onset.core.error.InflectError } { e.order(.ApplySettings { settings: settings.clone(), save: false })? }
+
+/// The mode Auto uses, or would use, in the app in front. Reads that app, and in a browser its page, which can take half
+/// a second. A dictation does not wait for it.
+pub fn Engine.auto_here(e: Engine) -> onset.core.style.StyleChoice fails { onset.core.error.InflectError } {
+    let .Some(choice) = e.ask<onset.core.style.StyleChoice>({ move reply => .AutoHere(reply) }) else { fail .Io("the app in front could not be read") }
+    choice
+}
+
+pub fn Engine.list_modes(e: Engine) -> Vec<onset.core.mode.Mode> { if e.ask<onset.core.settings.Settings>({ move reply => .Settings(reply) }) is .Some(settings) { settings.modes.clone() } else { [] } }
+
+pub fn Engine.create_mode(e: Engine, mode: onset.core.mode.Mode) -> onset.core.mode.Mode fails { onset.core.error.InflectError } { e.try_ask<onset.core.mode.Mode>({ move reply => .SaveMode { mode: mode.clone(), is_new: true, reply } })? }
+
+pub fn Engine.update_mode(e: Engine, mode: onset.core.mode.Mode) -> onset.core.mode.Mode fails { onset.core.error.InflectError } { e.try_ask<onset.core.mode.Mode>({ move reply => .SaveMode { mode: mode.clone(), is_new: false, reply } })? }
+
+pub fn Engine.delete_mode(e: Engine, id: onset.core.ids.ModeId) fails { onset.core.error.InflectError } { e.order(.DeleteMode(id.clone()))? }
+
+pub fn Engine.list_vocab(e: Engine) -> Vec<onset.core.vocab.VocabEntry> fails { onset.core.error.InflectError } { e.try_ask<Vec<onset.core.vocab.VocabEntry>>({ move reply => .ListVocab(reply) })? }
+
+pub fn Engine.create_vocab(e: Engine, entry: onset.core.vocab.VocabEntry) -> onset.core.vocab.VocabEntry fails { onset.core.error.InflectError } { e.try_ask<onset.core.vocab.VocabEntry>({ move reply => .SaveVocab { entry: entry.clone(), is_new: true, reply } })? }
+
+pub fn Engine.update_vocab(e: Engine, entry: onset.core.vocab.VocabEntry) -> onset.core.vocab.VocabEntry fails { onset.core.error.InflectError } { e.try_ask<onset.core.vocab.VocabEntry>({ move reply => .SaveVocab { entry: entry.clone(), is_new: false, reply } })? }
+
+pub fn Engine.delete_vocab(e: Engine, id: onset.core.ids.VocabId) -> bool fails { onset.core.error.InflectError } { e.is_it(.DeleteVocab(id.clone()))? }
+
+pub fn Engine.learn_from_correction(e: Engine, id: onset.core.ids.HistoryId, edited: str) -> Option<onset.core.vocab.VocabEntry> fails { onset.core.error.InflectError } {
+    let .Some(entry) = e.history_entry(id)? else { fail .Io("history entry not found: ${id.text}") }
+    e.try_ask<Option<onset.core.vocab.VocabEntry>>({ move reply => .LearnFromCorrection { final_text: entry.final_text.clone(), edited: edited.clone(), reply } })?
+}
+
+/// Undo for `EngineObserver.on_word_learned`: takes out exactly what was added. `false` when it is not in the vocabulary
+/// any more.
+pub fn Engine.undo_learned(e: Engine, word: onset.core.vocab.LearnedWord) -> bool fails { onset.core.error.InflectError } { e.is_it(.UndoLearned(word.clone()))? }
+
+pub fn Engine.query_history(e: Engine, query: onset.engine.history_store.Query) -> Vec<onset.core.history.HistoryEntry> fails { onset.core.error.InflectError } { e.try_ask<Vec<onset.core.history.HistoryEntry>>({ move reply => .QueryHistory { query: query.clone(), reply } })? }
+
+/// One entry, read without the rest of History.
+pub fn Engine.history_entry(e: Engine, id: onset.core.ids.HistoryId) -> Option<onset.core.history.HistoryEntry> fails { onset.core.error.InflectError } { e.try_ask<Option<onset.core.history.HistoryEntry>>({ move reply => .HistoryEntry { id: id.clone(), reply } })? }
+
+pub fn Engine.history(e: Engine) -> Vec<onset.core.history.HistoryEntry> fails { onset.core.error.InflectError } { e.query_history(onset.engine.history_store.Query {})? }
+
+pub fn Engine.delete_history_entry(e: Engine, id: onset.core.ids.HistoryId) -> bool fails { onset.core.error.InflectError } { e.try_ask<bool>({ move reply => .DeleteHistoryEntry { id: id.clone(), reply } })? }
+
+pub fn Engine.clear_history(e: Engine) fails { onset.core.error.InflectError } { e.try_ask<()>({ move reply => .ClearHistory(reply) })? }
+
+pub fn Engine.list_models(e: Engine) -> ModelList fails { onset.core.error.InflectError } { e.try_ask<ModelList>({ move reply => .ListModels(reply) })? }
+
+pub fn Engine.catalog_models(e: Engine) -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } { e.try_ask<Vec<onset.core.model.ModelSpec>>({ move reply => .Catalog(reply) })? }
+
+pub fn Engine.installed_models(e: Engine) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError } { e.try_ask<Vec<onset.core.model.InstalledModel>>({ move reply => .Installed(reply) })? }
+
+pub fn Engine.start_model_download(e: Engine, id: onset.core.ids.ModelId) fails { onset.core.error.InflectError } { e.order(.StartDownload(id.clone()))? }
+
+pub fn Engine.start_model_spec_download(e: Engine, spec: onset.core.model.ModelSpec) fails { onset.core.error.InflectError } { e.order(.StartSpecDownload(spec.clone()))? }
+
+pub fn Engine.cancel_model_download(e: Engine, id: onset.core.ids.ModelId) -> bool fails { onset.core.error.InflectError } { e.is_it(.CancelDownload(id.clone()))? }
+
+/// These run on the caller's thread, which waits for the network.
+fn Engine.is_there(e: Engine) fails { onset.core.error.InflectError } { if e.house.with({ h => h.is_over.load(.SeqCst) }) { fail .Io("engine is shut down") } }
+
+pub fn Engine.pull_model(e: Engine, id: onset.core.ids.ModelId, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    onset.engine.adapters.Models.pull(e.paths(), id, { => false }, on_progress)?
+}
+
+pub fn Engine.pull_model_spec(e: Engine, spec: onset.core.model.ModelSpec, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    onset.engine.adapters.Models.pull_spec(e.paths(), spec, { => false }, on_progress)?
+}
+
+pub fn Engine.delete_model(e: Engine, id: onset.core.ids.ModelId) fails { onset.core.error.InflectError } { e.order(.DeleteModel(id.clone()))? }
+
+pub fn Engine.import_local_model(e: Engine, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } { e.try_ask<onset.core.model.InstalledModel>({ move reply => .ImportModel { path: path.clone(), kind, reply } })? }
+
+pub fn Engine.model_disk_usage(e: Engine) -> onset.models.store.DiskUsage needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    onset.engine.adapters.Models.disk_usage(e.paths())?
+}
+
+pub fn Engine.lookup_huggingface_model(e: Engine, link: str) -> onset.models.huggingface.Repo needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    onset.engine.adapters.Models.lookup(link)?
+}
+
+pub fn Engine.search_huggingface_models(e: Engine, query: str, limit: u64) -> Vec<onset.models.huggingface.SearchResult> needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    onset.engine.adapters.Models.search(query, limit)?
+}
+
+pub fn Engine.inspect_huggingface_candidate(e: Engine, candidate: onset.models.huggingface.Candidate) -> onset.models.gguf.Inspection needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    onset.engine.adapters.Models.inspect(candidate)?
+}
+
+pub fn Engine.add_huggingface_model(e: Engine, link: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    let made: Result<onset.core.model.InstalledModel, onset.core.error.InflectError> = e.house.with({ h => try add_from_hugging_face(h, link, kind) })
+    made?
+}
+
+pub fn Engine.select_model(e: Engine, id: onset.core.ids.ModelId) fails { onset.core.error.InflectError } { e.order(.SelectModel(id.clone()))? }
+
+pub fn Engine.create_provider(e: Engine, config: onset.core.provider.ProviderConfig) -> onset.core.provider.ProviderConfig fails { onset.core.error.InflectError } { e.try_ask<onset.core.provider.ProviderConfig>({ move reply => .SaveProvider { config: config.clone(), is_new: true, reply } })? }
+
+pub fn Engine.update_provider(e: Engine, config: onset.core.provider.ProviderConfig) -> onset.core.provider.ProviderConfig fails { onset.core.error.InflectError } { e.try_ask<onset.core.provider.ProviderConfig>({ move reply => .SaveProvider { config: config.clone(), is_new: false, reply } })? }
+
+pub fn Engine.delete_provider(e: Engine, id: onset.core.ids.ProviderId) fails { onset.core.error.InflectError } { e.order(.DeleteProvider(id.clone()))? }
+
+pub fn Engine.test_provider(e: Engine, id: onset.core.ids.ProviderId) -> onset.llm.http.Verdict fails { onset.core.error.InflectError } { e.try_ask<onset.llm.http.Verdict>({ move reply => .TestProvider { id: id.clone(), reply } })? }
+
+pub fn Engine.set_provider_api_key(e: Engine, key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { e.order(.SetKey { key: key.clone(), secret: secret.clone() })? }
+
+pub fn Engine.delete_provider_api_key(e: Engine, key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { e.order(.DeleteKey(key.clone()))? }
+
+pub fn Engine.has_provider_api_key(e: Engine, key: onset.core.ids.SecretRef) -> bool fails { onset.core.error.InflectError } { e.is_it(.HasKey(key.clone()))? }
+
+pub fn Engine.check_permission(e: Engine, kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState { e.ask<onset.core.ports.PermissionState>({ move reply => .CheckPermission { kind, reply } }) ?? .NotDetermined }
+
+/// Every permission and the status, for which the system is asked once for each permission. `check_permission` for each
+/// kind and then `status` asks many times over. `None` after shutdown.
+pub fn Engine.access(e: Engine) -> Option<Access> { e.ask<Access>({ move reply => .Access(reply) }) }
+
+pub fn Engine.request_permission(e: Engine, kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState fails { onset.core.error.InflectError } { e.try_ask<onset.core.ports.PermissionState>({ move reply => .RequestPermission { kind, reply } })? }
+
+pub fn Engine.open_permission_settings(e: Engine, kind: onset.core.error.PermissionKind) fails { onset.core.error.InflectError } { e.order(.OpenPermissionSettings(kind))? }
+
+pub fn Engine.list_microphones(e: Engine) -> Vec<onset.core.audio.AudioDevice> fails { onset.core.error.InflectError } { e.try_ask<Vec<onset.core.audio.AudioDevice>>({ move reply => .Microphones(reply) })? }
+
+pub fn Engine.begin_dictation(e: Engine, trigger: onset.core.session.RecordingTrigger) fails { onset.core.error.InflectError } { e.order(.BeginDictation(trigger))? }
+
+pub fn Engine.end_dictation(e: Engine) fails { onset.core.error.InflectError } { e.order(.EndDictation)? }
+
+pub fn Engine.cancel_dictation(e: Engine) fails { onset.core.error.InflectError } { e.order(.CancelDictation)? }
+
+pub fn Engine.transcribe_file(e: Engine, path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>) -> TranscriptionRun fails { onset.core.error.InflectError } { e.try_ask<TranscriptionRun>({ move reply => .TranscribeFile { path: path.clone(), model: model.clone(), mode: mode.clone(), reply } })? }
+
+/// Writes `text` as a dictation in `mode`. `app` is where it goes, when that is known: a terminal gets commands as they
+/// are typed there.
+pub fn Engine.polish_text(e: Engine, text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>) -> PolishRun fails { onset.core.error.InflectError } { e.try_ask<PolishRun>({ move reply => .PolishText { text: text.clone(), mode: mode.clone(), timeout_ms, app: app.clone(), reply } })? }
+
+pub fn Engine.diagnostics(e: Engine) -> onset.core.diagnostics.DiagnosticsSnapshot {
+    e.ask<onset.core.diagnostics.DiagnosticsSnapshot>({ move reply => .Diagnostics(reply) }) ?? onset.core.diagnostics.DiagnosticsSnapshot {
+        process: e.house.with({ h => h.process })
+        microphone: .NotDetermined
+        accessibility_trusted: false
+        listen_event_access: false
+        post_event_access: false
+        secure_keyboard_input: false
+        hotkey: .NotStarted
+        tap_received_event: false
+        tap_reenable_count: 0
+        speech_model: .None
+        speech_model_loaded: false
+        last_dictation: .None
+    }
+}
+
+fn House.reason_for_log(h: House, raw: Option<str>) -> Option<onset.core.failure.FailureReason> { if raw is .Some(it) { .Some(onset.core.failure.FailureReason.new(.Other, it, h.homes())) } else { .None } }
+
+pub fn Engine.log_hotkey_arm_state(e: Engine, state: onset.core.diagnostics.HotkeyArmState, reason: Option<str>) { e.house.with({ h => h.send(move Msg.LogHotkeyArmState { state, reason: h.reason_for_log(reason) }) }) }
+
+/// One line in the app's log for a step of the updater, which each app runs itself.
+pub fn Engine.log_update(e: Engine, step: onset.engine.log.UpdateStep, version: Option<str>, reason: Option<str>) { e.house.with({ h => h.send(move Msg.LogUpdate { step, version: version.clone(), reason: h.reason_for_log(reason) }) }) }
+
+/// Tells the engine which app came to the front, by its id and name. The engine never asks for it between dictations. It
+/// loads the model that app's style needs, and starts the next dictation in that style.
+pub fn Engine.app_in_front(e: Engine, bundle_id: Option<str>, name: str) {
+    let app: Option<AppInFront> = if bundle_id is .Some(id) && !is_blank(id) { .Some(AppInFront { bundle_id: id.clone(), name: name.clone() }) } else { .None }
+    e.house.with({ h => h.send(move Msg.AppInFront(app.clone())) })
+}
+
+pub fn Engine.chatgpt_status(e: Engine) -> onset.llm.chatgpt.account.Status needs { Plan } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    Plan.status()?
+}
+
+/// Returns the page to open in the browser. `chatgpt_status` tells how it goes on. Once the plan may be used, it is among
+/// the providers. `another_account` leaves the known one.
+pub fn Engine.start_chatgpt_sign_in(e: Engine, another_account: bool) -> str needs { Plan, Hands } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    let news: std.sync.Channel<()> = std.sync.Channel.unbounded()
+    let done = news.sink()
+    let _ = start(e.house, Hire { name: "chatgpt-news" }, move Work.PlanNews(news))
+    Plan.start_sign_in(another_account, move done)?
+}
+
+pub fn Engine.cancel_chatgpt_sign_in(e: Engine) needs { Plan } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    Plan.cancel_sign_in()
+}
+
+/// Ends the sign-in and takes the plan out of the providers. `false` when OpenAI did not confirm that the sign-in has
+/// ended there.
+pub fn Engine.disconnect_chatgpt(e: Engine) -> bool needs { Plan } fails { onset.core.error.InflectError } {
+    e.is_there()?
+    let confirmed = try Plan.disconnect()
+    e.order(.RemoveProvider(onset.core.ids.ProviderId { text: onset.core.provider.CHATGPT_ID.clone() }))?
+    confirmed?
+}
+
+/// The menu "Language" for a speech model that lists `model_languages`, when `choice` is what the settings hold and this
+/// computer's first language stands in for no choice.
+pub fn language_menu(choice: Option<str>, model_languages: [str]) -> onset.core.language.LanguageMenu needs { onset.os.mac.account.System } { onset.core.language.language_menu(choice, onset.os.mac.account.first_language(), model_languages) }

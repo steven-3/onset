@@ -1,0 +1,137 @@
+/// The shortcut that pastes the last dictation once more, where the cursor is now.
+///
+/// It is no dictation: History, the numbers of the last dictation and what the engine learns from edits stay as
+/// they are. The words come from History, so what was deleted there or has expired is not pasted. Words History
+/// does not have, because it is off or could not be written, are held in memory until the next dictation, and
+/// only while the shortcut is on. A dictation the user cancelled does not count. Words that were kept from a
+/// password field do: the user asks for them, as with Copy in the bar, and they go into no field that takes
+/// secret text.
+namespace onset.engine.runtime
+
+/// Presses that wait while the words of an earlier one go in. Key repeats never count.
+const MOST_PRESSES: u8 = 5
+
+struct PasteLast {
+    /// Presses that are not done, the one being pasted among them.
+    presses: u8 = 0
+    unsaved: Option<Words> = .None
+}
+
+/// The words of a dictation, and when it was made. They are the user's: never log them.
+struct Words { at: u64, text: str, is_saved: bool }
+
+/// Why the words did not get into the app.
+enum NotAgain {
+    Nothing
+    Unreadable(onset.core.error.InflectError)
+    /// The field takes secret text, and who keeps typing private.
+    SecretField { blocked_by: Option<str>, is_saved: bool }
+    Failed(onset.core.error.InflectError)
+}
+
+/// Keeps the words of `entry` when History will not, and lets go of older ones.
+fn PasteLast.remember(mut p: PasteLast, entry: onset.core.history.HistoryEntry, keep: bool) {
+    if !counts(entry) || (p.unsaved is .Some(words) && words.at > entry.created_at) { return }
+    p.unsaved = if keep { .Some(Words { at: entry.created_at, text: entry.final_text.clone(), is_saved: false }) } else { .None }
+}
+
+/// Whether the shortcut may paste `entry`.
+fn counts(entry: onset.core.history.HistoryEntry) -> bool { !(entry.status is .Cancelled) && onset.core.chars.trim(entry.final_text).len() > 0 }
+
+/// Does nothing while a dictation is recorded or written: its words are on their way, and the ones before them
+/// are not what the user means.
+fn Actor.paste_last_pressed(mut a: Actor) needs { Hands } {
+    if a.settings.paste_last_shortcut() is .None || !(a.session is .Idle) { return }
+    a.paste_last.presses = std.num.min(a.paste_last.presses + 1, MOST_PRESSES)
+    if a.paste_last.presses == 1 { a.start_paste_last() }
+}
+
+struct Repeat { saved: std.sync.Channel<Result<Option<onset.core.history.HistoryEntry>, onset.core.error.InflectError>>, ask: u64, unsaved: Option<Words> }
+
+fn drop_repeat(move r: Repeat) {
+    let Repeat { saved, .. } = move r
+    std.sync.Channel.release(move saved)
+}
+
+fn Actor.start_paste_last(mut a: Actor) needs { Hands } {
+    let saved: std.sync.Channel<Result<Option<onset.core.history.HistoryEntry>, onset.core.error.InflectError>> = std.sync.Channel.unbounded()
+    let ask = a.house.with({ h => h.next_ask() })
+    a.send_to_history(move HistoryJob.ToPaste(Reply { to: saved.sink(), ask }))
+    if !start(a.house, Hire { name: "paste-last", lost: .PasteLast }, move Work.PasteLast(Repeat { saved, ask, unsaved: a.paste_last.unsaved.clone() })) { a.paste_last.presses = 0 }
+}
+
+fn paste_the_last(h: House, move r: Repeat) needs { onset.core.ports.FrontApp, onset.core.ports.TextInjector } {
+    let Repeat { saved, ask, unsaved } = move r
+    let found = h.wait_for_answer(saved, ask) ?? .Ok(.None)
+    std.sync.Channel.release(move saved)
+    let result: Result<(), NotAgain> = match newest(unsaved, found) {
+        .Ok(words) => paste_again(words)
+        .Err(why) => .Err(why)
+    }
+    h.send(move Msg.PasteLastDone(result))
+}
+
+fn Actor.paste_last_done(mut a: Actor, result: Result<(), NotAgain>) needs { Hands, std.sys.Clock } {
+    match result {
+        .Ok(_) => {
+            a.paste_last.presses = if a.paste_last.presses > 0 { a.paste_last.presses - 1 } else { 0 }
+            // A dictation has started meanwhile.
+            if !(a.session is .Idle) { a.paste_last.presses = 0 }
+            if a.paste_last.presses > 0 { a.start_paste_last() }
+        }
+        .Err(why) => {
+            a.paste_last.presses = 0
+            a.tell_not_pasted_again(why)
+        }
+    }
+}
+
+fn Actor.tell_not_pasted_again(a: Actor, why: NotAgain) needs { std.sys.Clock } {
+    let line: str = match why {
+        .Nothing => onset.core.copy.PASTE_LAST_NOTHING.clone()
+        .Unreadable(error) => {
+            a.log_observer_error(error)
+            onset.core.copy.HISTORY_UNREADABLE.clone()
+        }
+        // The line may name an app of the user, which is not for the log.
+        .SecretField { blocked_by, is_saved } => {
+            a.log_observer_error(.Deliver(REFUSED.clone()))
+            onset.core.copy.not_pasted_line(.SecureField, blocked_by, is_saved)
+        }
+        .Failed(error) => {
+            a.emit_observer(.Error(error.clone()))
+            return
+        }
+    }
+    a.tell(.Error(.Deliver(line)))
+}
+
+fn newest(unsaved: Option<Words>, found: Result<Option<onset.core.history.HistoryEntry>, onset.core.error.InflectError>) -> Result<Words, NotAgain> {
+    let saved: Option<Words> = match found {
+        .Ok(.Some(entry)) => .Some(Words { at: entry.created_at, text: entry.final_text.clone(), is_saved: true })
+        .Ok(.None) => .None
+        .Err(why) => {
+            if unsaved is .None { return .Err(.Unreadable(why.clone())) }
+            .None
+        }
+    }
+    let .Some(kept) = unsaved else {
+        let .Some(it) = saved else { return .Err(.Nothing) }
+        return .Ok(it.clone())
+    }
+    .Ok(if saved is .Some(it) && it.at > kept.at { it.clone() } else { kept.clone() })
+}
+
+fn Words.refused(w: Words, field: Option<onset.core.secret_field.SecretField>) -> NotAgain { .SecretField { blocked_by: if field is .Some(it) { it.blocked_by.clone() } else { .None }, is_saved: w.is_saved } }
+
+fn paste_again(words: Words) -> Result<(), NotAgain> needs { onset.core.ports.FrontApp, onset.core.ports.TextInjector } {
+    let now = (try onset.core.ports.FrontApp.current_and_char_before_cursor()).ok() ?? onset.core.ports.FrontNow { app: .None, before_cursor: .None }
+    if now.app is .Some(app) && app.is_secure_field { return .Err(words.refused(app.secret_field())) }
+    let text = if onset.core.spacing.needs_space_before(now.before_cursor, words.text) { " ${words.text}" } else { words.text.clone() }
+    match try onset.core.ports.TextInjector.paste_and_put_back(text) {
+        .Ok(.Pasted) => .Ok(())
+        .Ok(.RefusedSecureInput) => .Err(words.refused((try onset.core.ports.FrontApp.secret_field()).ok() ?? .None))
+        .Ok(.CopiedToClipboard) => .Err(.Failed(.Deliver(onset.core.copy.HISTORY_STATUS_NOT_PASTED.clone())))
+        .Err(why) => .Err(.Failed(why.clone()))
+    }
+}

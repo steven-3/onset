@@ -1,0 +1,303 @@
+/// A dictation's style, chosen from the app its words go to (see `onset.core.style`).
+///
+/// The words go where the cursor is when they are pasted, so that app's style counts, not the one of the
+/// app in which the key went down. The app is read at key down, when another app comes to the front while
+/// the user speaks, at release, and at the paste. Whenever a look finds an app with another style, the
+/// dictation goes on in that one. An app that cannot be read says nothing, and the style stays as it was.
+///
+/// All of this is the mode Auto. A mode the user picked counts in every app, and no look changes it
+/// (`follows_the_app`). In Professional the same looks also tell whether the words go to a mail, which gets
+/// lines of its own; with Professional picked by hand they tell only that.
+namespace onset.engine.runtime
+
+/// Why the paste did not send the text in the dictation's style.
+@derive(Copy, Eq)
+enum SetAside {
+    /// A look found a password field for the dictation: the selected mode's text goes out.
+    PasswordField
+    /// The app in front changed once more after the words were written again for the one before. They go out
+    /// as they are.
+    OtherApp
+}
+
+/// The app the shell last saw come to the front, before any dictation.
+@derive(Eq)
+struct AppInFront { bundle_id: str, name: str }
+
+/// What the paste of a dictation checks first: that no password field was seen, and that the app in front
+/// has the style the words were written in.
+struct StyleAtPaste {
+    styles: onset.core.style.AppStyles
+    selected: onset.core.mode.ModeKind
+    applied: Option<onset.core.style.AppliedStyle>
+    /// The app and page `applied` was chosen for.
+    looked_at: Option<onset.core.history.AppContext>
+    /// Another app may still change the style.
+    follows: bool
+    /// The mode they were written in.
+    mode: onset.core.mode.ModeKind
+    /// The words were laid out as a mail, or as none. `None` in a mode that lays nothing out.
+    mail_lines: Option<bool>
+    /// Beside a rule's style, the selected mode's text, made by rules at release.
+    selected_text: Option<str>
+    /// The words may be written once more for another app.
+    may_write_again: bool
+}
+
+/// What speaks against the text as it was written, with `app` in front at the paste.
+fn StyleAtPaste.objection(s: StyleAtPaste, live: Live, app: Option<onset.core.history.AppContext>) -> Option<SetAside> {
+    if live.found_secret() || (app is .Some(it) && it.is_secure_field) { return if s.applied is .Some(_) { .Some(.PasswordField) } else { .None } }
+    let .Some(it) = app else { return .None }
+    if !(s.follows || s.mail_lines is .Some(_)) || !s.styles.can_choose_for(it) || is_same_page_untold(it, s.looked_at) { return .None }
+    let is_other_style = s.follows && style_of(s.styles.style_for(s.selected, app)) != style_of(s.applied)
+    let has_other_lines = s.may_write_again && ((s.mail_lines is .Some(is_mail) && is_mail != onset.core.style.is_mail(it)) || !is_same_place(app, s.looked_at, s.mode))
+    if has_other_lines || is_other_style { .Some(.OtherApp) } else { .None }
+}
+
+/// Whether `app` is one to go by: no password field has the focus in it.
+fn is_known(app: onset.core.history.AppContext) -> bool { !(app.secret_field() is .Some(field) && field.certain) }
+
+fn known_app(app: Option<onset.core.history.AppContext>) -> Option<onset.core.history.AppContext> { if app is .Some(it) && is_known(it) { app.clone() } else { .None } }
+
+fn is_known_mail(app: Option<onset.core.history.AppContext>) -> bool { app is .Some(it) && is_known(it) && onset.core.style.is_mail(it) }
+
+/// Whether as much of the code said out loud is written as code in `app` as where `looked_at` was read.
+fn is_same_place(app: Option<onset.core.history.AppContext>, looked_at: Option<onset.core.history.AppContext>, mode: onset.core.mode.ModeKind) -> bool { onset.core.style.CodePlace.of(app, mode) == onset.core.style.CodePlace.of(looked_at, mode) }
+
+/// Whether `app` is where `looked_at` was read, with an address the browser did not tell in full this time: a
+/// look waits for it only for a moment.
+fn is_same_page_untold(app: onset.core.history.AppContext, looked_at: Option<onset.core.history.AppContext>) -> bool {
+    let .Some(before) = looked_at else { return false }
+    if before.bundle_id != app.bundle_id || before.window_title != app.window_title { return false }
+    let .Some(then) = before.page else { return false }
+    then.hosts is .Some(_) && (match app.page {
+        .Some(now) => now.may_be(then)
+        .None => true
+    })
+}
+
+fn style_of(applied: Option<onset.core.style.AppliedStyle>) -> Option<onset.core.style.Style> { if applied is .Some(it) { .Some(it.style) } else { .None } }
+
+/// Whether `session` is the dictation under way.
+fn Actor.is_about(a: Actor, session: onset.core.ids.SessionId) -> bool { a.meta.is_on && a.meta.session == session }
+
+/// Whether the app the words of `session` go to decides its style: Auto was picked at key down and still is.
+/// Picking a mode while speaking leaves the dictation as it is by then.
+fn Actor.follows_the_app(a: Actor, session: onset.core.ids.SessionId) -> bool { a.is_about(session) && a.meta.is_auto && onset.core.pick.is_auto(a.settings) }
+
+/// Whether the looks of `session` read the app: for its style, and in Professional to know whether the words
+/// go to a mail.
+fn Actor.reads_the_app(a: Actor, session: onset.core.ids.SessionId) -> bool { a.follows_the_app(session) || (a.is_about(session) && !a.meta.is_auto && a.meta.selected.kind is .Professional) }
+
+/// The answer of look number `look` at the app the words of `session` go to. Looks can overtake each other, and
+/// an older one says nothing new. While the browser is asked again for its page, only a rule that already
+/// fits counts, and another answer follows.
+fn Actor.app_looked(mut a: Actor, session: onset.core.ids.SessionId, look: u64, app: Option<onset.core.history.AppContext>, asking_again: bool) needs { Ports } {
+    if !a.is_about(session) || look < a.meta.look_read { return }
+    a.meta.look_read = look
+    if asking_again && a.settings.app_styles.style_for(a.meta.selected.kind, app) is .None {
+        if a.meta.is_looking { a.meta.looked_at = app.clone() }
+        return
+    }
+    if a.meta.is_looking {
+        a.choose_style(session, app)
+    } else if !(a.session is .Delivering { .. }) {
+        // A text on its way out has a look of its own.
+        let _ = a.follow_app(session, app)
+    }
+}
+
+/// Settles the style from what is known of the app by now, when the text is about to be written.
+fn Actor.choose_style_now(mut a: Actor, session: onset.core.ids.SessionId) needs { Ports } {
+    let app: Option<onset.core.history.AppContext> = if a.is_about(session) { std.mem.replace(mut a.meta.looked_at, .None) } else { .None }
+    a.choose_style(session, app)
+}
+
+/// Settles the style of `session` from what the first look read of `app`, or from nothing when none answered in
+/// time.
+fn Actor.choose_style(mut a: Actor, session: onset.core.ids.SessionId, app: Option<onset.core.history.AppContext>) needs { Ports } {
+    if !a.is_about(session) || !a.meta.is_looking { return }
+    a.meta.is_looking = false
+    a.meta.style = .None
+    let ahead = std.mem.replace(mut a.meta.ahead, .None)
+    if a.meta.is_auto {
+        // Over a password field the selected mode runs as it would with styles off. A field that could not be
+        // told apart from one may still turn out ordinary: the check at release and the one at the paste set
+        // the style aside when it does not.
+        let applied = a.settings.app_styles.style_for(a.meta.selected.kind, known_app(app))
+        a.write_in(session, applied, app)
+    } else {
+        // Professional was picked: only whether this is a mail was open. Nothing chose a style.
+        a.meta.to_mail = is_known_mail(app)
+        a.meta.looked_at = app.clone()
+    }
+    // A rewrite ahead started in no mode yet: nothing to cancel. Prime the decided mode and rewrite the text
+    // decoded meanwhile in it.
+    a.warm_local_llm_if_active()
+    if ahead is .Some(_) { a.handle_ahead_text(session, ahead) }
+}
+
+/// Goes on in the style of `app`, and with the lines of a mail or without them, when that is another one than
+/// `session` has.
+fn Actor.follow_app(mut a: Actor, session: onset.core.ids.SessionId, app: Option<onset.core.history.AppContext>) needs { Ports } {
+    if !a.reads_the_app(session) { return }
+    let follows = a.follows_the_app(session)
+    let .Some(it) = app else { return }
+    // While Onset cannot tell whether the field takes passwords, the app says nothing. The look that finds an
+    // ordinary one speaks for it.
+    if it.is_secure_field || !a.settings.app_styles.can_choose_for(it) { return }
+    // A password field switched the rules off for good.
+    if a.meta.live.with({ l => l.is_password() }) || is_same_page_untold(it, a.meta.looked_at) { return }
+    if a.meta.is_looking { return }
+    let applied = if follows { a.settings.app_styles.style_for(a.meta.selected.kind, app) } else { a.meta.style.clone() }
+    let to_mail = onset.core.style.is_mail(it)
+    // The same style in a terminal and in an editor, and yet a command is typed in one only.
+    let has_same_lines = (to_mail == a.meta.to_mail || !(a.meta.mode.kind is .Professional)) && is_same_place(app, a.meta.looked_at, a.meta.mode.kind)
+    if style_of(applied) == style_of(a.meta.style) && has_same_lines {
+        a.meta.style = applied
+        a.meta.to_mail = to_mail
+        a.meta.looked_at = app.clone()
+        return
+    }
+    if follows {
+        a.write_in(session, applied, app)
+    } else {
+        a.meta.to_mail = to_mail
+        a.meta.looked_at = app.clone()
+        a.meta.rewrite = .None
+    }
+    match a.session.phase() {
+        .Recording { .. } | .Transcribing => {
+            a.cancel_rewriting()
+            a.warm_local_llm_if_active()
+            a.handle_ahead_text(session, a.meta.heard.clone())
+        }
+        .Polishing => {
+            let transcript = if a.session is .Polishing { transcript, .. } { transcript.clone() } else { empty_transcript() }
+            a.cancel_rewriting()
+            a.apply(.WriteAgain { session, transcript })
+        }
+        .Delivering | .Idle => ()
+    }
+}
+
+/// The paste found an app in front that has another style than the words were written in. Nothing was pasted.
+/// The words are written once more.
+fn Actor.other_app_at_paste(mut a: Actor, session: onset.core.ids.SessionId, look: u64, app: onset.core.history.AppContext) needs { Ports } {
+    if !a.is_about(session) || !(a.session is .Delivering { .. }) { return }
+    a.meta.written_again = true
+    a.meta.look_read = std.num.max(a.meta.look_read, look)
+    let .Some(transcript) = a.meta.transcript.clone() else { return }
+    a.follow_app(session, .Some(app.clone()))
+    a.apply(.WriteAgain { session, transcript })
+}
+
+/// Makes `applied`, or the selected mode without one, the style of `session`, and says so.
+fn Actor.write_in(mut a: Actor, session: onset.core.ids.SessionId, applied: Option<onset.core.style.AppliedStyle>, app: Option<onset.core.history.AppContext>) needs { std.sys.Clock } {
+    if !a.is_about(session) { return }
+    a.meta.mode = if applied is .Some(it) { it.style.mode() } else { a.meta.selected.clone() }
+    a.meta.is_looking = false
+    a.meta.style = applied.clone()
+    a.meta.to_mail = is_known_mail(app)
+    a.meta.looked_at = app.clone()
+    a.meta.rewrite = .None
+    a.meta.selected_text = .None
+    let mode = a.meta.mode.id.clone()
+    a.emit(.DictationStyle {
+        session: session.number
+        style: style_of(applied)
+        rule: if applied is .Some(it) { .Some(it.rule.clone()) } else { .None }
+        mode: mode.text.clone()
+        bundle_id: if app is .Some(it) { it.bundle_id.clone() } else { .None }
+    })
+    a.tell_style(session, onset.core.style.StyleChoice { app_name: if app is .Some(it) { .Some(it.app_name.clone()) } else { .None }, style: applied.clone(), mode })
+}
+
+/// Tells the app about a style, unless it was told just that.
+fn Actor.tell_style(mut a: Actor, session: onset.core.ids.SessionId, choice: onset.core.style.StyleChoice) {
+    if !a.is_about(session) || (a.meta.told is .Some(told) && told == choice) { return }
+    a.meta.told = .Some(choice.clone())
+    a.tell(.StyleChosen(choice.clone()))
+}
+
+/// The style of the app the shell saw come to the front, when its id alone tells. A browser's page has to be
+/// read first.
+fn Actor.expected_style(a: Actor) -> Option<onset.core.style.StyleChoice> {
+    let .Some(front) = a.front else { return .None }
+    let app = onset.core.history.AppContext { bundle_id: .Some(front.bundle_id.clone()), app_name: front.name.clone() }
+    if onset.core.pick.is_auto(a.settings) && a.settings.app_styles.can_choose_for(app) { .Some(onset.core.pick.auto_choice(a.settings, .Some(app))) } else { .None }
+}
+
+/// At key down, before the app was read: the bar starts with the mode that is about to apply, and the look only
+/// confirms it.
+fn Actor.tell_expected_style(mut a: Actor, session: onset.core.ids.SessionId) {
+    if !a.is_about(session) || !a.meta.is_looking { return }
+    if a.expected_style() is .Some(choice) { a.tell_style(session, choice) }
+}
+
+/// The mode the next dictation will most likely be written in.
+fn Actor.expected_mode(a: Actor) -> onset.core.mode.Mode {
+    let expected = a.expected_style()
+    if expected is .Some(choice) && choice.style is .Some(applied) { applied.style.mode() } else { a.resolve_mode(a.settings.mode) }
+}
+
+/// Another app came to the front. While the user speaks, the words will go there. Between dictations its style
+/// says which model the next one needs.
+fn Actor.app_came_to_front(mut a: Actor, move app: Option<AppInFront>) needs { Ports } {
+    if a.front == app { return }
+    a.front = app
+    match a.session.phase() {
+        .Recording { .. } => {
+            let session = a.session.session_id() ?? onset.core.ids.SessionId {}
+            let _ = a.read_app_for_style(session, .OtherApp)
+        }
+        .Idle => a.load_ahead()
+        _ => ()
+    }
+}
+
+/// Sets the style a rule chose for `session` aside: the dictation goes on in the selected mode. Over a password
+/// field History records no style, as with styles off, and the selected mode's text made at release is
+/// returned, when there is one by then. A style the words were pasted in although the app has another one is
+/// marked so.
+fn Actor.set_style_aside(mut a: Actor, session: onset.core.ids.SessionId, reason: SetAside) -> Option<str> {
+    if !a.is_about(session) { return .None }
+    let .Some(applied) = a.meta.style.clone() else { return .None }
+    match reason {
+        .PasswordField => {
+            // The selected mode's text comes from the rules, with no rewrite asked for.
+            a.meta.rewrite = .None
+            a.meta.mode = a.meta.selected.clone()
+            a.meta.style = .None
+            a.meta.to_mail = false
+            // The style is no longer the one of that app, should the doubt end.
+            a.meta.looked_at = .None
+            std.mem.replace(mut a.meta.selected_text, .None)
+        }
+        .OtherApp => {
+            a.meta.style = .Some(onset.core.style.AppliedStyle { app_changed: true, ..applied })
+            .None
+        }
+    }
+}
+
+/// Whether the looks so far make `session` go to a password field, with none under way that may still say
+/// otherwise.
+fn Actor.found_a_password_field(a: Actor, session: onset.core.ids.SessionId) -> bool { a.is_about(session) && a.meta.live.with({ l => l.found_to_stay() }) }
+
+/// What the paste of `session` checks. In a mode the user picked, nothing, but for a mail in Professional.
+fn Actor.style_at_paste(a: Actor, session: onset.core.ids.SessionId) -> Option<StyleAtPaste> {
+    if !a.is_about(session) || a.meta.is_looking { return .None }
+    if a.meta.style is .None && !a.reads_the_app(session) { return .None }
+    .Some(StyleAtPaste {
+        styles: a.settings.app_styles.clone()
+        selected: a.meta.selected.kind.clone()
+        applied: a.meta.style.clone()
+        looked_at: a.meta.looked_at.clone()
+        follows: a.follows_the_app(session)
+        mode: a.meta.mode.kind.clone()
+        mail_lines: if a.meta.mode.kind is .Professional { .Some(a.meta.to_mail) } else { .None }
+        selected_text: a.meta.selected_text.clone()
+        may_write_again: !a.meta.written_again && a.meta.transcript is .Some(_)
+    })
+}

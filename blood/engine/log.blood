@@ -153,12 +153,12 @@ priv struct Between {
 
 /// Takes lines from any thread, and never waits: what finds no room is counted and left out. Give each
 /// thread a `share`, and `release` it.
-pub linear struct Sender {
+pub struct Sender {
     /// None where there is no log.
     priv open: Option<Open>
 }
 
-priv linear struct Open { lines: std.sync.Sink<Line>, between: Shared<Between> }
+priv struct Open { lines: std.sync.Sink<Line>, between: Shared<Between> }
 
 pub fn Sender.none() -> Sender { Sender { open: .None } }
 

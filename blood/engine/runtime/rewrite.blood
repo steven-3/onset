@@ -1,0 +1,531 @@
+/// Asks a language model about a dictation, one piece at a time. While the key is held the pieces already
+/// spoken are edited, so that after release only the last one or two remain. Answers are kept by the text
+/// they are for: whatever the recognizer changes on the way, an answer is used only for the very words it
+/// was given.
+///
+/// The time limit runs from release. When it ends, the pieces that are done go out, and the rules' own text
+/// stands for the rest. The second half of `runtime/rewrite.rs`; `draft.blood` is the first.
+namespace onset.engine.runtime
+
+const WARM_LIMIT: u64 = 10 * SECOND
+/// How long Clean waits for the model after release. Clean is the rules' text; the model only takes more out
+/// of it, and one piece of 15 to 40 words takes it 100 to 300 ms.
+const CLEAN_WAIT_MS: u32 = 400
+/// How long Prompt waits for a model on this computer after release. What it wrote until then is used, and
+/// the rules write the rest.
+const PROMPT_WAIT_MS: u32 = 1_000
+/// How long it waits for a model at work on a request of a few words.
+const SHORT_PROMPT_WAIT_MS: u32 = 150
+/// How long the built-in model may take for one piece. The time after release is shorter and ends a request
+/// by a cancel, which leaves the helper running.
+const LOCAL_ANSWER_LIMIT: u64 = 10 * SECOND
+
+/// Who edits a dictation in a mode.
+@derive(Eq)
+enum Editor {
+    /// The rules alone, which is all the mode asks for.
+    Rules
+    /// The rules, because the model the mode asks for cannot be had.
+    Missing(onset.core.history.RewriteOutcome)
+    Model { writer: Writer, by: By }
+}
+
+/// The rewrite of the dictation under way. Holds nothing while `is_on` is off.
+struct Rewriting {
+    is_on: bool = false
+    session: onset.core.ids.SessionId = onset.core.ids.SessionId {}
+    writer: Writer = Writer { id: 0 }
+    by: By = .Local
+    answers: Answers = Answers {}
+    /// What is still to be asked, in order.
+    wanted: Vec<str> = []
+    running: Option<Running> = .None
+    /// The newest text, whose pieces are being asked about.
+    draft: Option<Draft> = .None
+    /// Once the key is up.
+    release: Option<Release> = .None
+}
+
+struct Running { id: u64, source: str, asked_at: u64 }
+
+@derive(Copy)
+struct Release { started_at: u64, deadline: u64 }
+
+/// Reading the request takes about as long as writing this many words.
+const WORDS_TO_READ: u32 = 8
+
+fn words_to_write(source: str) -> f32 { word_count(source).saturating_add(WORDS_TO_READ).to_f32() }
+
+fn ms_since(at: u64) -> f32 { std.perf.now_ns().saturating_sub(at).to_f32() / 1_000_000.0 }
+
+fn Running.ms_per_word(r: Running) -> f32 { ms_since(r.asked_at) / words_to_write(r.source) }
+
+/// About how long Apple's model takes for an answer: 0.4 seconds to read, and 25 ms for each word it writes. A
+/// first line has 12 words at most.
+fn apple_answer(prompt: Option<onset.text.request.PromptDraft>, source: str) -> u64 {
+    let is_first_line = prompt is .Some(it) && it.asks_for_lead() == source
+    let words: u64 = if is_first_line { 12 } else { word_count(source).to_u64() }
+    (400 + 25 * words) * MS
+}
+
+/// A model made for dictation is asked about every piece. After release nobody waits for an answer that would
+/// come too late, so on a slow computer the rules' text goes out at once.
+fn Actor.leave_what_would_be_late(mut a: Actor) needs { Writers } {
+    let .Some(release) = a.rewriting.release else { return }
+    let .Some(ms_per_word) = a.writer_ms_per_word else { return }
+    if !(a.rewriting.draft is .Some(draft) && draft.for_dictation is .Some(_)) { return }
+    let left = release.deadline.saturating_sub(std.perf.now_ns()).to_f32() / 1_000_000.0
+    if a.rewriting.running is .Some(running) {
+        left -= std.num.max(ms_per_word * words_to_write(running.source) - ms_since(running.asked_at), 0.0)
+        if left < 0.0 { a.stop_running() }
+    }
+    let wanted: Vec<str> = []
+    for source in a.rewriting.wanted {
+        left -= ms_per_word * words_to_write(source)
+        if left > 0.0 { wanted.push(source.clone()) }
+    }
+    a.rewriting.wanted = wanted
+}
+
+/// Ends the request under way, when there is one, and leaves the helper running.
+fn Actor.stop_running(mut a: Actor) needs { Writers } {
+    let .Some(running) = std.mem.replace(mut a.rewriting.running, .None) else { return }
+    a.house.with({ h => h.stopped_rewrites.store(running.id, .SeqCst) })
+    Writers.cancel(a.rewriting.writer)
+}
+
+/// Lists what of the draft has no answer yet. A request about words that are no longer in it ends.
+fn Actor.look_what_is_missing(mut a: Actor) needs { Writers } {
+    let sources: Vec<str> = if a.rewriting.draft is .Some(draft) { draft.sources() } else { [] }
+    let asked: Option<str> = if a.rewriting.running is .Some(running) { .Some(running.source.clone()) } else { .None }
+    if asked is .Some(it) && !sources.contains(it) { a.stop_running() }
+    let wanted: Vec<str> = []
+    for source in sources {
+        let is_known = a.rewriting.answers.has(source) || (asked is .Some(it) && it == source)
+        if !is_known && !wanted.contains(source) { wanted.push(source.clone()) }
+    }
+    a.rewriting.wanted = wanted
+}
+
+/// Nobody waits for a new first line when the one from the last pause still says what to do. Nor for a few
+/// words: what the model has written of them, or is at work on, is all it is asked.
+fn Rewriting.ask_for_less(mut r: Rewriting) {
+    let .Some(draft) = std.mem.replace(mut r.draft, .None) else { return }
+    if draft.prompt is .Some(prompt) && prompt.early_lead({ source => r.answers.text(source) }) is .Some(_) {
+        let lead = prompt.asks_for_lead()
+        draft.asks.retain({ ask => ask.source != lead })
+    }
+    if r.by.is_local() && draft.is_a_short_prompt() { draft.asks.retain({ ask => r.answers.has(ask.source) || (r.running is .Some(running) && running.source == ask.source) }) }
+    r.draft = .Some(draft)
+}
+
+fn Actor.rewrite_deadline(a: Actor) -> Option<u64> { if a.rewriting.is_on && a.rewriting.release is .Some(release) { .Some(release.deadline) } else { .None } }
+
+/// Who edits in `mode`. For `session`, a style a rule chose runs only on the built-in local kind, whatever the
+/// provider's id, so a rule never sends words off this computer; without one it is written by rules. A mode
+/// the user selected keeps the provider it names. Clean has only ever the built-in model, and so has a prompt
+/// that word rules write.
+fn Actor.editor(mut a: Actor, session: Option<onset.core.ids.SessionId>, mode: onset.core.mode.Mode) -> Editor needs { onset.engine.adapters.Models, Writers, Files } {
+    if a.apple_model_for(mode) is .Some(writer) { return .Model { writer, by: .Apple } }
+    let .Llm(id) = mode.polish else {
+        if only_cuts(mode) && a.local_writer_for(mode) is .Some(writer) { return .Model { writer, by: .Local } }
+        return .Rules
+    }
+    let is_chosen_by_rule = session is .Some(it) && a.is_about(it) && a.meta.applied() is .Some(_)
+    let .Some(config) = a.resolve_provider_config(id, mode.needs_instructions_followed()) else { return .Missing(.NoModel) }
+    let is_local = config.kind is .LocalLlama { .. }
+    if is_chosen_by_rule && !is_local { return .Missing(.NoModel) }
+    match try a.get_or_build_writer(config) {
+        .Ok(writer) => .Model { writer, by: if is_local { .Local } else { .Service } }
+        .Err(_) => .Missing(.ModelError)
+    }
+}
+
+/// The built-in model for `mode`. One that another mode has loaded stays and does the work, unless only one of
+/// the two is made for dictation.
+fn Actor.local_writer_for(mut a: Actor, mode: onset.core.mode.Mode) -> Option<Writer> needs { onset.engine.adapters.Models, Writers, Files } {
+    let config = a.resolve_provider_config(onset.core.ids.ProviderId.local(), mode.needs_instructions_followed())
+    if config is .Some(it) && !(it.kind is .LocalLlama { .. }) { config = .None }
+    let is_for_dictation = config is .Some(it) && it.kind is .LocalLlama { model } && onset.core.model.is_made_for_dictation(model.text)
+    if a.local_writer is .Some(loaded) && Writers.is_made_for_dictation(loaded.writer) == is_for_dictation { return .Some(loaded.writer) }
+    let .Some(it) = config else { return .None }
+    (try a.get_or_build_writer(it)).ok()
+}
+
+/// Whether text decoded ahead may be edited ahead: the mode has the built-in model, or the app is still being
+/// read and a rule may pick a style that does.
+fn Actor.may_rewrite_ahead(a: Actor) -> bool needs { onset.engine.adapters.Models, std.sys.Fs } {
+    if a.meta.is_on && a.meta.is_looking { return true }
+    let mode = a.dictation_mode(.None)
+    // Whether a model is installed is looked up later: capture does not wait for it.
+    let .Llm(id) = mode.polish else { return only_cuts(mode) }
+    if a.may_use_apple(mode) { return true }
+    a.resolve_provider_config(id, mode.needs_instructions_followed()) is .Some(config) && config.kind is .LocalLlama { .. }
+}
+
+/// Loads the built-in model while the user is still speaking, when the mode has it.
+fn Actor.warm_local_llm_if_active(mut a: Actor) needs { onset.engine.adapters.Models, Writers, Files, Hands } { a.warm_local_llm_for(a.dictation_mode(.None)) }
+
+fn Actor.warm_local_llm_for(mut a: Actor, mode: onset.core.mode.Mode) needs { onset.engine.adapters.Models, Writers, Files, Hands } {
+    // Most prompts have nothing for the model. One in another language loads it by asking, at the first pause.
+    if mode.polish is .Rules && !(mode.kind is .Clean) { return }
+    if a.editor(.None, mode) is .Model { writer, by } && by.is_local() { a.warm_writer(writer, by, mode) }
+}
+
+struct Warming { writer: Writer, by: By, mode: onset.core.mode.Mode, formatting: onset.text.smart.Formatting }
+
+fn Actor.warm_writer(a: Actor, writer: Writer, by: By, mode: onset.core.mode.Mode) needs { Writers, Hands } {
+    // Clean works without the model. It does not load one that is to leave memory at once.
+    if only_cuts(mode) && a.settings.warm.unload_after_idle_secs == .Some(0) { return }
+    let _ = a.ask_writer_thread("llm-warm", writer, .Nothing, move Work.WarmWriter(Warming { writer, by, mode: mode.clone(), formatting: a.prompt_formatting() }))
+}
+
+/// Starts an errand that uses `writer`, which stays until that is over.
+fn Actor.ask_writer_thread(a: Actor, name: str, writer: Writer, lost: Lost, move work: Work) -> bool needs { Writers, Hands } {
+    Writers.hold(writer)
+    let is_started = start(a.house, Hire { name: name.clone(), lost: lost.clone(), kin: .Writer, writer: .Some(writer) }, move work)
+    if !is_started { Writers.let_go(writer) }
+    is_started
+}
+
+fn warm_up_writer(h: House, w: Warming) needs { Writers } {
+    let deadline = std.perf.now_ns() + WARM_LIMIT
+    if (try Writers.warm(w.writer, deadline)) is .Err(why) {
+        if w.by is .Apple && is_apple_missing("$why") { h.send(move Msg.AppleModelMissing) }
+        return
+    }
+    h.send(move Msg.WriterLoaded(w.by))
+    // Every request for this mode opens with the same instructions, and the helper keeps what it has read. Have
+    // it read them while the user is still speaking, so the first piece starts at its own words.
+    let prompt: onset.text.prompts.PromptPair = if w.mode.kind is .Prompt {
+        onset.text.prompts.PromptPair { system: onset.text.request.ask.prompt_instructions(w.by.leads()), user: "" }
+    } else if Writers.is_made_for_dictation(w.writer) {
+        onset.text.prompts.build_dictation_prompt("", [])
+    } else if goes_in_pieces(w.mode.kind, true) {
+        onset.text.prompts.build_piece_prompt(w.mode.kind, "", w.formatting)
+    } else {
+        onset.text.prompts.build_mode_prompt(w.mode.kind, "", "", [], w.formatting)
+    }
+    let _ = (try Writers.prime(w.writer, onset.core.ports.LlmRequest { system_prompt: prompt.system, user_prompt: prompt.user, max_tokens: 1, temperature: 0.0, deadline_ns: deadline })).is_ok()
+}
+
+/// The speaker paused: `text` is everything heard so far. The model starts on the pieces it has not seen, the
+/// last one included, in case the key goes up now.
+fn Actor.handle_ahead_text(mut a: Actor, session: onset.core.ids.SessionId, text: Option<str>) needs { Ports } {
+    // Speech that goes on changes nothing in the pieces before it.
+    let .Some(heard) = text else { return }
+    if !a.is_recording(session) || onset.core.chars.trim(heard).len() == 0 { return }
+    if a.is_about(session) {
+        // The style decides the rewrite. Keep the text until the app has been read.
+        if a.meta.is_looking {
+            a.meta.ahead = .Some(heard.clone())
+            return
+        }
+        // The words may still go to another app, with another style.
+        a.meta.heard = .Some(heard.clone())
+    }
+    let mode = a.dictation_mode(.Some(session))
+    // Never sends words to a service while recording.
+    let .Model { writer, by } = a.editor(.Some(session), mode) else { return }
+    if !by.is_local() { return }
+    let draft = a.draft(session, heard, .Heard, Making { mode, formatting: a.text_formatting(.None), prompt_formatting: a.prompt_formatting(), by })
+    if Writers.is_made_for_dictation(writer) { draft.for_dictation_model(a.names_for_model(session)) }
+    a.go_on_rewriting(session, draft, writer, by, .None)
+}
+
+fn Actor.draft(a: Actor, session: onset.core.ids.SessionId, heard: str, spoken: onset.text.pipeline.Spoken, how: Making) -> Draft {
+    let reading = a.reading(session)
+    let draft = reading.with({ matcher, nearby, about => Draft.new(heard, spoken, how, matcher, about, nearby) })
+    drop_reading(move reading)
+    draft
+}
+
+/// Starts the rewrite of `session`, or goes on with the one under way when it is by the same model in the same
+/// mode.
+fn Actor.go_on_rewriting(mut a: Actor, session: onset.core.ids.SessionId, move draft: Draft, writer: Writer, by: By, release: Option<Release>) needs { Ports } {
+    let goes_on = a.rewriting.is_on && a.rewriting.session == session && a.rewriting.writer == writer && a.rewriting.draft is .Some(before) && before.mode.id == draft.mode.id
+    if !goes_on { a.cancel_rewriting() }
+    // Clean does not wait for a model that is still loading or at work elsewhere.
+    let may_ask = release is .None || !only_cuts(draft.mode) || (a.rewriting.is_on && a.rewriting.running is .Some(_)) || Writers.is_ready_now(writer)
+    if a.rewriting.is_on {
+        a.rewriting.draft = .Some(draft)
+    } else {
+        Writers.hold(writer)
+        a.rewriting = Rewriting { is_on: true, session, writer, by, draft: .Some(draft) }
+    }
+    a.rewriting.release = release
+    if release is .Some(_) { a.rewriting.ask_for_less() }
+    a.look_what_is_missing()
+    if !may_ask { a.rewriting.wanted = [] }
+    a.leave_what_would_be_late()
+    a.ask_next()
+}
+
+struct WriterQuestion { id: u64, request: onset.core.ports.LlmRequest, live: Shared<Live>, into_the_field: bool, writer: Writer, release: Option<Release> }
+
+fn drop_question(move q: WriterQuestion) {
+    let WriterQuestion { live, .. } = move q
+    leave_live(move live)
+}
+
+/// Asks the model about the next piece, unless it is at work on one. After release the text goes out once there
+/// is nothing left to ask.
+fn Actor.ask_next(mut a: Actor) needs { Ports } {
+    if !a.rewriting.is_on || a.rewriting.running is .Some(_) { return }
+    if a.rewriting.by is .Apple && a.rewriting.release is .Some(release) && a.rewriting.draft is .Some(draft) {
+        // Nobody waits for an answer that would come too late.
+        let left = release.deadline.saturating_sub(std.perf.now_ns())
+        let wanted: Vec<str> = []
+        for source in a.rewriting.wanted { if apple_answer(draft.prompt, source) <= left { wanted.push(source.clone()) } }
+        a.rewriting.wanted = wanted
+    }
+    a.leave_what_would_be_late()
+    if a.rewriting.wanted.len() == 0 {
+        if a.rewriting.release is .Some(_) { a.finish_rewriting() }
+        return
+    }
+    let source = a.rewriting.wanted.try_remove(0) ?? ""
+    let session = a.rewriting.session
+    let release = a.rewriting.release
+    let now = std.perf.now_ns()
+    let deadline = if release is .Some(it) && !a.rewriting.by.is_local() { it.deadline } else { now + LOCAL_ANSWER_LIMIT }
+    let .Some(draft) = a.rewriting.draft else { return }
+    let request = draft.request(source, a.vocab_entries, deadline)
+    let writer = a.rewriting.writer
+    let id = a.next_request()
+    a.rewriting.running = .Some(Running { id, source, asked_at: now })
+    if release is .Some(_) { a.look_at_field_on_release(session) }
+    let question = WriterQuestion { id, request, live: a.meta.live.share(), into_the_field: a.words_go_into_the_field(), writer, release }
+    let _ = a.ask_writer_thread("llm", writer, .Rewrite { session, id }, move Work.AskWriter(question))
+}
+
+fn ask_the_writer(h: House, move q: WriterQuestion) needs { Writers, onset.core.ports.FrontApp, std.sys.Clock } {
+    let WriterQuestion { id, request, live, into_the_field, writer, release } = move q
+    defer leave_live(move live)
+    live.with({ l =>
+        if h.is_rewrite_cancelled(id) || l.is_over() { return }
+        let is_secret = into_the_field && (match release {
+            .Some(it) => l.secret_at_release(it.deadline)
+            .None => l.look(h)
+        })
+        let answer: Answer = if is_secret { .Err(.PasswordField) } else { answer_of(try Writers.complete(writer, request, { => h.is_rewrite_cancelled(id) }), MAX_LLM_TOKENS) }
+        if !h.is_rewrite_cancelled(id) { h.send(move Msg.RewriteAnswer { session: l.session, id, answer }) }
+    })
+}
+
+fn House.is_rewrite_cancelled(h: House, id: u64) -> bool { h.stopped_rewrites.load(.SeqCst) >= id }
+
+fn Actor.handle_rewrite_answer(mut a: Actor, session: onset.core.ids.SessionId, id: u64, answer: Answer) needs { Ports } {
+    if !a.rewriting.is_on || a.rewriting.session != session || !(a.rewriting.running is .Some(it) && it.id == id) { return }
+    let .Some(running) = std.mem.replace(mut a.rewriting.running, .None) else { return }
+    match answer {
+        .Ok(_) => {
+            match a.rewriting.by {
+                .Local => if a.is_writer_loaded { a.writer_ms_per_word = .Some(running.ms_per_word()) } else { a.is_writer_loaded = true }
+                .Apple => { a.apple.is_loaded = true }
+                .Service => ()
+            }
+            a.rewriting.answers.add(running.source, answer)
+        }
+        .Err(miss) => {
+            if miss is .PasswordField { a.rewriting.wanted = [] }
+            // Before release a request that failed is asked again later.
+            if a.rewriting.release is .Some(_) { a.rewriting.answers.add(running.source, answer) }
+        }
+    }
+    a.ask_next()
+}
+
+/// Writes out the words of `session`, which are worked on since `started_at`.
+fn Actor.write_out(mut a: Actor, session: onset.core.ids.SessionId, transcript: onset.core.transcript.Transcript, started_at: u64) needs { Ports } {
+    let now = std.perf.now_ns()
+    let is_ours = a.is_about(session)
+    // The look at key down has not answered, or not in full: what is known by now decides.
+    if is_ours && a.meta.is_looking { a.choose_style_now(session) }
+    // A password field seen since key down switches the rule off, as one seen at key down.
+    if a.found_a_password_field(session) { let _ = a.set_style_aside(session, .PasswordField) }
+    let since = started_at
+    if is_ours {
+        if a.meta.transcript is .None { a.meta.transcript = .Some(transcript.clone()) }
+        since = a.meta.writing_since ?? started_at
+        a.meta.writing_since = .Some(since)
+    }
+    if a.waits_for_what_was_meant(session, transcript, since) { return }
+    let meant: Option<str> = if is_ours && a.meta.slip is .Done { meant, .. } { meant.clone() } else { .None }
+    let spoken: onset.text.pipeline.Spoken = if meant is .Some(_) { .Meant } else { .Heard }
+    let said = meant ?? transcript.text.clone()
+    let mode = a.dictation_mode(.Some(session))
+    let formatting = a.text_formatting(transcript.language)
+    // Beside a rule's style, the selected mode's text, which costs rules only: the paste sends it instead when
+    // the rule no longer holds.
+    if is_ours && a.meta.applied() is .Some(_) {
+        // It goes out over a password field, where no window is read.
+        let about = About { place: onset.core.style.CodePlace.of(.None, a.meta.selected.kind), own_name: a.house.with({ h => h.own_name() }) }
+        let matcher = a.matcher_for(session)
+        let selected = matcher.with({ m => a.bare_names.with({ bare => written_by_rules(said, spoken, a.meta.selected.kind, m, formatting, about, bare).text }) })
+        Shared.release(move matcher)
+        a.meta.selected_text = .Some(selected)
+    }
+
+    // Most Clean dictations have nothing to ask about, and nothing then looks for a model.
+    let cuts = only_cuts(mode)
+    let editor: Editor = if cuts { .Rules } else { a.editor(.Some(session), mode) }
+    let by: By = if editor is .Model { by: theirs, .. } { theirs } else if cuts { .Local } else { .Service }
+    let draft = a.draft(session, said, spoken, Making { mode: mode.clone(), formatting, prompt_formatting: a.prompt_formatting(), by })
+    // A model made for dictation is asked about more than that. When it is to be used, it is loaded by now.
+    let is_for_dictation = mode.kind is .Clean && a.local_writer is .Some(it) && Writers.is_made_for_dictation(it.writer)
+    if cuts && (is_for_dictation || draft.sources().len() > 0) { editor = a.editor(.Some(session), mode) }
+    match editor {
+        .Rules => {
+            a.cancel_rewriting()
+            a.finish_polish(session, draft.rules, draft.hits, started_at)
+        }
+        .Missing(outcome) => {
+            a.cancel_rewriting()
+            a.rewrite_ended(session, mode, outcome)
+            a.finish_polish(session, draft.rules, draft.hits, started_at)
+        }
+        .Model { writer, by: writes } => {
+            if Writers.is_made_for_dictation(writer) { draft.for_dictation_model(a.names_for_model(session)) }
+            let wait_ms = std.num.max(a.settings.llm_timeout_ms, 1)
+            if cuts {
+                wait_ms = std.num.min(wait_ms, CLEAN_WAIT_MS)
+            } else if writes.is_local() && draft.is_a_short_prompt() {
+                wait_ms = std.num.min(wait_ms, SHORT_PROMPT_WAIT_MS)
+            } else if mode.kind is .Prompt && writes.is_local() {
+                wait_ms = std.num.min(wait_ms, PROMPT_WAIT_MS)
+            }
+            // Words written again for another app keep the time limit they started with, and get at least the
+            // short one.
+            let deadline = std.num.max(since + wait_ms.to_u64() * MS, now + std.num.min(wait_ms, CLEAN_WAIT_MS).to_u64() * MS)
+            a.go_on_rewriting(session, move draft, writer, writes, .Some(Release { started_at, deadline }))
+        }
+    }
+}
+
+/// Ends the polish step with what the model has answered so far.
+fn Actor.finish_rewriting(mut a: Actor) needs { Ports } {
+    if !a.rewriting.is_on { return }
+    let .Some(release) = a.rewriting.release else {
+        a.cancel_rewriting()
+        return
+    }
+    let .Some(draft) = a.rewriting.draft.clone() else { return }
+    let by = a.rewriting.by
+    if by is .Local && a.is_writer_loaded && a.rewriting.running is .Some(running) {
+        // It was given up and may have needed far longer, so it counts as clearly slower. The first request of a
+        // helper also waits for the model to load, which says nothing.
+        a.writer_ms_per_word = .Some(std.num.max(a.writer_ms_per_word ?? 0.0, running.ms_per_word() * 1.25))
+    } else if a.rewriting.running is .None && a.writer_ms_per_word is .Some(known) {
+        // The computer may have been busy with something else then. After a while it is asked again.
+        let is_missing = false
+        for source in draft.sources() { is_missing = is_missing || !a.rewriting.answers.has(source) }
+        if is_missing { a.writer_ms_per_word = .Some(known * 0.95) }
+    }
+    let session = a.rewriting.session
+    let answers = a.rewriting.answers.clone()
+    a.cancel_rewriting()
+    let finished = a.vocab_matcher.with({ matcher => draft.finish(answers, matcher) })
+    let is_still_loading = match by {
+        .Local => !a.is_writer_loaded
+        .Apple => !a.apple.is_loaded
+        .Service => false
+    }
+    if finished.outcome is .Some(.TooSlow) && is_still_loading { finished.outcome = .Some(.StillLoading) }
+    // This Mac said only now that it has no such model. The rules wrote the prompt, and the next dictation gets
+    // the installed model.
+    if by is .Apple && answers.answers.find_index({ answer => answer is .Err(.Failed(error)) && is_apple_missing(error) }) is .Some(_) {
+        finished.outcome = .None
+        finished.partly = .None
+        a.handle_apple_model_missing()
+    }
+    let met_a_password = finished.outcome is .Some(.Refused(reason)) && reason == PASSWORD_FIELD
+    if finished.outcome is .Some(outcome) {
+        if !only_cuts(draft.mode) || (finished.used && finished.text != draft.rules) {
+            a.rewrite_ended(session, draft.mode, outcome)
+        } else if outcome.fell_back() is .Some(reason) { a.log_fell_back(session, draft.mode, reason) }
+    }
+    if finished.partly is .Some(reason) { a.log_fell_back(session, draft.mode, reason) }
+    // A password field found while a rule's style was being written: the selected mode's text goes out instead,
+    // as it would with styles off.
+    let selected: Option<str> = if met_a_password { a.set_style_aside(session, .PasswordField) } else { .None }
+    if selected is .Some(text) { a.finish_polish(session, text, [], release.started_at) } else { a.finish_polish(session, finished.text, finished.hits, release.started_at) }
+}
+
+fn Actor.finish_polish(mut a: Actor, session: onset.core.ids.SessionId, text: str, hits: Vec<onset.core.ids.VocabId>, started_at: u64) needs { Ports } {
+    // Hit counts are bookkeeping. Queue the write so it happens once the text is on its way to the app instead
+    // of in front of it.
+    if hits.len() > 0 { a.send(move Msg.RecordVocabHits(hits.clone())) }
+    a.apply(.Polished { session, text: text.clone(), polish_ms: elapsed_ms(started_at) })
+}
+
+fn Actor.cancel_rewriting(mut a: Actor) needs { Writers } {
+    if !a.rewriting.is_on { return }
+    a.stop_running()
+    Writers.let_go(a.rewriting.writer)
+    a.rewriting = Rewriting {}
+}
+
+/// Keeps how the rewrite of `session` in `mode` went for History, and logs why its text was not used. Reads
+/// nothing from the disk: the text has yet to go out.
+fn Actor.rewrite_ended(mut a: Actor, session: onset.core.ids.SessionId, mode: onset.core.mode.Mode, outcome: onset.core.history.RewriteOutcome) needs { std.sys.Clock } {
+    // Word rules write the built-in modes by themselves, so History misses no model there. A service that was
+    // picked for one is missed.
+    let has_picked_a_service = mode.polish is .Llm(id) && id != onset.core.ids.ProviderId.local()
+    if outcome is .NoModel && !(mode.kind is .Custom { .. }) && !has_picked_a_service { return }
+    if outcome.fell_back() is .Some(reason) { a.log_fell_back(session, mode, reason) }
+    let service = !(outcome is .NoModel) && mode.polish is .Llm(id) && a.settings.is_a_service(id)
+    if a.is_about(session) { a.meta.rewrite = .Some(onset.core.history.Rewrite { outcome: outcome.clone(), service }) }
+}
+
+fn Actor.log_fell_back(a: Actor, session: onset.core.ids.SessionId, mode: onset.core.mode.Mode, reason: str) needs { std.sys.Clock } { a.emit(.RewriteFellBack { session: session.number, mode: mode.id.text.clone(), reason: reason.clone() }) }
+
+/// The words that may be in `session` and that a model spells wrong when nobody tells it.
+fn Actor.names_for_model(a: Actor, session: onset.core.ids.SessionId) -> Vec<str> {
+    let names = taught(a.vocab_entries)
+    if move a.names_nearby(session) is .Some(around) {
+        for hint in around.with({ r => r.words.hints() }) { names.push(hint.clone()) }
+        Shared.release(move around)
+    }
+    names
+}
+
+fn taught(entries: [onset.core.vocab.VocabEntry]) -> Vec<str> {
+    let names: Vec<str> = []
+    for entry in entries { if entry.enabled && entry.in_names.len() == 0 { names.push(entry.term.clone()) } }
+    names
+}
+
+/// Where the words of `session` go, and who writes them.
+fn Actor.about(a: Actor, session: onset.core.ids.SessionId) -> About {
+    let own_name = a.house.with({ h => h.own_name() })
+    if !a.is_about(session) { return About { own_name } }
+    About { to_mail: a.meta.to_mail, place: onset.core.style.CodePlace.of(a.meta.looked_at, a.meta.mode.kind), own_name }
+}
+
+/// What the words of a dictation are read with.
+struct Reading { matcher: Shared<onset.text.vocab.VocabMatcher>, around: Option<Shared<Around>>, bare: Shared<onset.text.nearby.Nearby>, about: About }
+
+fn Actor.reading(a: Actor, session: onset.core.ids.SessionId) -> Reading {
+    Reading { matcher: a.matcher_for(session), around: a.names_nearby(session), bare: a.bare_names.share(), about: a.about(session) }
+}
+
+fn Reading.with<R: std.Storable>(r: Reading, use_it: (onset.text.vocab.VocabMatcher, onset.text.nearby.Nearby, About) -> R) -> R {
+    if r.around is .Some(around) { return around.with({ it => r.matcher.with({ matcher => use_it(matcher, it.words, r.about) }) }) }
+    r.bare.with({ bare => r.matcher.with({ matcher => use_it(matcher, bare, r.about) }) })
+}
+
+fn drop_reading(move r: Reading) {
+    let Reading { matcher, around, bare, .. } = move r
+    Shared.release(move matcher)
+    if move around is .Some(it) { Shared.release(move it) }
+    Shared.release(move bare)
+}
+
+/// The rules format a dictation when the setting is on and the recognizer did not report another language. The
+/// rules also check the text itself before they change it.
+fn Actor.text_formatting(a: Actor, language: Option<str>) -> onset.text.smart.Formatting { onset.text.smart.Formatting.for_language(a.settings.smart_formatting, language) }
+
+/// The prompt depends on the setting alone, so the instructions primed at key down are the ones the request after
+/// release sends.
+fn Actor.prompt_formatting(a: Actor) -> onset.text.smart.Formatting { onset.text.smart.Formatting.for_language(a.settings.smart_formatting, .None) }

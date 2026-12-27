@@ -1,0 +1,197 @@
+/// What the shells ask of the engine: each request runs on the loop, between the messages of a dictation, and the
+/// caller waits for the answer. `engine.blood` has the caller's side.
+namespace onset.engine.runtime
+
+/// Every permission, and the status.
+pub struct Access { pub permissions: onset.core.ports.PermissionStates, pub status: onset.core.session.EngineStatus }
+
+enum Ask {
+    /// Something to do, with nothing to give back but whether it went well.
+    Do { order: Order, reply: Reply<Result<(), onset.core.error.InflectError>> }
+    IsIt { question: Question, reply: Reply<Result<bool, onset.core.error.InflectError>> }
+    Start(Reply<Result<(), onset.core.error.InflectError>>)
+    LoadSpeechModel(Reply<Result<(), onset.core.error.InflectError>>)
+    ClearHistory(Reply<Result<(), onset.core.error.InflectError>>)
+    Status(Reply<onset.core.session.EngineStatus>)
+    Access(Reply<Access>)
+    CheckPermission { kind: onset.core.error.PermissionKind, reply: Reply<onset.core.ports.PermissionState> }
+    RequestPermission { kind: onset.core.error.PermissionKind, reply: Reply<Result<onset.core.ports.PermissionState, onset.core.error.InflectError>> }
+    HelperPids(Reply<HelperPids>)
+    Diagnostics(Reply<onset.core.diagnostics.DiagnosticsSnapshot>)
+    Settings(Reply<onset.core.settings.Settings>)
+    AutoHere(Reply<onset.core.style.StyleChoice>)
+    SaveMode { mode: onset.core.mode.Mode, is_new: bool, reply: Reply<Result<onset.core.mode.Mode, onset.core.error.InflectError>> }
+    ListVocab(Reply<Result<Vec<onset.core.vocab.VocabEntry>, onset.core.error.InflectError>>)
+    SaveVocab { entry: onset.core.vocab.VocabEntry, is_new: bool, reply: Reply<Result<onset.core.vocab.VocabEntry, onset.core.error.InflectError>> }
+    LearnFromCorrection { final_text: str, edited: str, reply: Reply<Result<Option<onset.core.vocab.VocabEntry>, onset.core.error.InflectError>> }
+    QueryHistory { query: onset.engine.history_store.Query, reply: Reply<Result<Vec<onset.core.history.HistoryEntry>, onset.core.error.InflectError>> }
+    HistoryEntry { id: onset.core.ids.HistoryId, reply: Reply<Result<Option<onset.core.history.HistoryEntry>, onset.core.error.InflectError>> }
+    DeleteHistoryEntry { id: onset.core.ids.HistoryId, reply: Reply<Result<bool, onset.core.error.InflectError>> }
+    ListModels(Reply<Result<ModelList, onset.core.error.InflectError>>)
+    Catalog(Reply<Result<Vec<onset.core.model.ModelSpec>, onset.core.error.InflectError>>)
+    Installed(Reply<Result<Vec<onset.core.model.InstalledModel>, onset.core.error.InflectError>>)
+    ImportModel { path: str, kind: Option<onset.core.model.ModelKind>, reply: Reply<Result<onset.core.model.InstalledModel, onset.core.error.InflectError>> }
+    SaveProvider { config: onset.core.provider.ProviderConfig, is_new: bool, reply: Reply<Result<onset.core.provider.ProviderConfig, onset.core.error.InflectError>> }
+    TestProvider { id: onset.core.ids.ProviderId, reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>> }
+    Microphones(Reply<Result<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>>)
+    TranscribeFile { path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>, reply: Reply<Result<TranscriptionRun, onset.core.error.InflectError>> }
+    PolishText { text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>, reply: Reply<Result<PolishRun, onset.core.error.InflectError>> }
+}
+
+enum Order {
+    Stop
+    EnsureHotkeyActive
+    UnloadModels
+    SetAudioFile(Option<str>)
+    SetObserver(bool)
+    /// `save` is off for settings that hold for one run.
+    ApplySettings { settings: onset.core.settings.Settings, save: bool }
+    DeleteMode(onset.core.ids.ModeId)
+    StartDownload(onset.core.ids.ModelId)
+    StartSpecDownload(onset.core.model.ModelSpec)
+    DeleteModel(onset.core.ids.ModelId)
+    SelectModel(onset.core.ids.ModelId)
+    DeleteProvider(onset.core.ids.ProviderId)
+    /// Without its sign-in, which the caller has ended.
+    RemoveProvider(onset.core.ids.ProviderId)
+    SetKey { key: onset.core.ids.SecretRef, secret: str }
+    DeleteKey(onset.core.ids.SecretRef)
+    OpenPermissionSettings(onset.core.error.PermissionKind)
+    BeginDictation(onset.core.session.RecordingTrigger)
+    EndDictation
+    CancelDictation
+}
+
+enum Question {
+    /// Stops the shortcut, unless a dictation is in progress or waits.
+    StopIfNothingWaits
+    SpeechModelFailed
+    IsModelLoaded
+    DeleteVocab(onset.core.ids.VocabId)
+    UndoLearned(onset.core.vocab.LearnedWord)
+    CancelDownload(onset.core.ids.ModelId)
+    HasKey(onset.core.ids.SecretRef)
+}
+
+fn drop_ask(move ask: Ask) {
+    match move ask {
+        .Do { reply, .. } => drop_reply(move reply)
+        .IsIt { reply, .. } => drop_reply(move reply)
+        .Start(reply) | .LoadSpeechModel(reply) | .ClearHistory(reply) => drop_reply(move reply)
+        .Status(reply) => drop_reply(move reply)
+        .Access(reply) => drop_reply(move reply)
+        .CheckPermission { reply, .. } => drop_reply(move reply)
+        .RequestPermission { reply, .. } => drop_reply(move reply)
+        .HelperPids(reply) => drop_reply(move reply)
+        .Diagnostics(reply) => drop_reply(move reply)
+        .Settings(reply) => drop_reply(move reply)
+        .AutoHere(reply) => drop_reply(move reply)
+        .SaveMode { reply, .. } => drop_reply(move reply)
+        .ListVocab(reply) => drop_reply(move reply)
+        .SaveVocab { reply, .. } => drop_reply(move reply)
+        .LearnFromCorrection { reply, .. } => drop_reply(move reply)
+        .QueryHistory { reply, .. } => drop_reply(move reply)
+        .HistoryEntry { reply, .. } => drop_reply(move reply)
+        .DeleteHistoryEntry { reply, .. } => drop_reply(move reply)
+        .ListModels(reply) => drop_reply(move reply)
+        .Catalog(reply) => drop_reply(move reply)
+        .Installed(reply) => drop_reply(move reply)
+        .ImportModel { reply, .. } => drop_reply(move reply)
+        .SaveProvider { reply, .. } => drop_reply(move reply)
+        .TestProvider { reply, .. } => drop_reply(move reply)
+        .Microphones(reply) => drop_reply(move reply)
+        .TranscribeFile { reply, .. } => drop_reply(move reply)
+        .PolishText { reply, .. } => drop_reply(move reply)
+    }
+}
+
+/// Answers, with the question marked as the one in hand: a trap here is told to who asked.
+fn Actor.reply_with<T: std.Portable>(mut a: Actor, move reply: Reply<T>, work_out: (mut Actor) -> T) {
+    a.has_in_hand(reply.ask)
+    let made = work_out(mut a)
+    a.has_in_hand(0)
+    answer(move reply, made)
+}
+
+fn Actor.has_in_hand(a: Actor, ask: u64) { a.house.with({ h => h.ask_in_hand.store(ask, .SeqCst) }) }
+
+fn Actor.answer_ask(mut a: Actor, move ask: Ask) needs { Ports } {
+    match move ask {
+        .Do { order, reply } => a.reply_with(move reply, { mut a => try a.carry_out(order) })
+        .IsIt { question, reply } => a.reply_with(move reply, { mut a => try a.is_it(question) })
+        .Start(reply) => {
+            a.has_in_hand(reply.ask)
+            a.start_engine(move reply)
+        }
+        .LoadSpeechModel(reply) => {
+            a.has_in_hand(reply.ask)
+            a.load_speech_model_for(move reply)
+        }
+        .ClearHistory(reply) => {
+            a.forget_kept_dictations("history_cleared")
+            a.paste_last.unsaved = .None
+            a.send_to_history(move HistoryJob.Clear(reply))
+        }
+        .Status(reply) => a.reply_with(move reply, { mut a => a.compute_status() })
+        .Access(reply) => a.reply_with(move reply, { mut a => a.access() })
+        .CheckPermission { kind, reply } => a.reply_with(move reply, { mut a => a.log_readiness_change().states.get(kind) })
+        .RequestPermission { kind, reply } => a.reply_with(move reply, { mut a => try a.request_permission(kind) })
+        .HelperPids(reply) => a.reply_with(move reply, { mut a => a.helper_pids() })
+        .Diagnostics(reply) => a.reply_with(move reply, { mut a => a.diagnostics() })
+        .Settings(reply) => a.reply_with(move reply, { mut a => a.settings.clone() })
+        .AutoHere(reply) => a.auto_here(move reply)
+        .SaveMode { mode, is_new, reply } => a.reply_with(move reply, { mut a => if is_new { try a.create_mode(mode) } else { try a.update_mode(mode) } })
+        .ListVocab(reply) => a.reply_with(move reply, { mut a => try a.list_vocab() })
+        .SaveVocab { entry, is_new, reply } => a.reply_with(move reply, { mut a => if is_new { try a.create_vocab(entry) } else { try a.update_vocab(entry) } })
+        .LearnFromCorrection { final_text, edited, reply } => a.reply_with(move reply, { mut a => try a.learn_from_correction(final_text, edited) })
+        .QueryHistory { query, reply } => a.send_to_history(move HistoryJob.Query { query, reply })
+        .HistoryEntry { id, reply } => a.send_to_history(move HistoryJob.Get { id, reply })
+        .DeleteHistoryEntry { id, reply } => a.send_to_history(move HistoryJob.Delete { id, reply })
+        .ListModels(reply) => a.reply_with(move reply, { mut a => try a.list_models() })
+        .Catalog(reply) => a.reply_with(move reply, { mut a => try a.catalog_models() })
+        .Installed(reply) => a.reply_with(move reply, { mut a => try a.installed_models() })
+        .ImportModel { path, kind, reply } => a.reply_with(move reply, { mut a => try a.import_model(path, kind) })
+        .SaveProvider { config, is_new, reply } => a.reply_with(move reply, { mut a => if is_new { try a.create_provider(config) } else { try a.update_provider(config) } })
+        .TestProvider { id, reply } => a.test_provider(id, move reply)
+        .Microphones(reply) => a.reply_with(move reply, { mut a => try a.list_microphones() })
+        .TranscribeFile { path, model, mode, reply } => a.transcribe_file(path, model, mode, move reply)
+        .PolishText { text, mode, timeout_ms, app, reply } => a.polish_text(text, mode, timeout_ms, app, move reply)
+    }
+    a.has_in_hand(0)
+}
+
+fn Actor.carry_out(mut a: Actor, order: Order) needs { Ports } fails { onset.core.error.InflectError } {
+    match order {
+        .Stop => a.stop_hotkey_and_cancel()?
+        .EnsureHotkeyActive => a.ensure_hotkey_active()?
+        .UnloadModels => a.unload_models()?
+        .SetAudioFile(path) => a.set_audio_file(path)?
+        .SetObserver(is_there) => a.house.with({ h => h.has_observer.store(is_there, .SeqCst) })
+        .ApplySettings { settings, save } => a.apply_settings(settings, save)?
+        .DeleteMode(id) => a.delete_mode(id)?
+        .StartDownload(id) => a.start_download(id)?
+        .StartSpecDownload(spec) => a.start_spec_download(spec)
+        .DeleteModel(id) => a.delete_model(id)?
+        .SelectModel(id) => a.select_model(id)?
+        .DeleteProvider(id) => a.delete_provider(id)?
+        .RemoveProvider(id) => a.remove_provider(id)?
+        .SetKey { key, secret } => onset.core.ports.SecretStore.set(key, secret)?
+        .DeleteKey(key) => onset.core.ports.SecretStore.delete(key)?
+        .OpenPermissionSettings(kind) => onset.core.ports.Permissions.open_settings(kind)?
+        .BeginDictation(trigger) => a.begin_dictation(trigger)?
+        .EndDictation => a.end_dictation_at(epoch_ms())
+        .CancelDictation => if a.cancel_active_session() { a.end_cancelled_dictation() }
+    }
+}
+
+fn Actor.is_it(mut a: Actor, question: Question) -> bool needs { Ports } fails { onset.core.error.InflectError } {
+    match question {
+        .StopIfNothingWaits => a.stop_if_nothing_waits()?
+        .SpeechModelFailed => a.speech_model_failed()
+        .IsModelLoaded => a.loaded_model is .Some(_)
+        .DeleteVocab(id) => a.delete_vocab(id)?
+        .UndoLearned(word) => a.undo_learned(word)?
+        .CancelDownload(id) => a.cancel_model_download(id)
+        .HasKey(key) => onset.core.ports.SecretStore.get(key)? is .Some(_)
+    }
+}

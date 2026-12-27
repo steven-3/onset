@@ -1,0 +1,311 @@
+/// The shortcut, what the log says about a dictation, and what the diagnostics page shows. The port of
+/// `runtime/diagnostics.rs`.
+namespace onset.engine.runtime
+
+/// A dictation this short when a double tap ends is the first of the two taps.
+const DOUBLE_TAP_MS: u64 = 1_000
+
+/// How far a dictation was when it failed.
+struct FailedStage {
+    stage: str
+    audio_ms: u32 = 0
+    stt_ms: Option<u32> = .None
+    polish_ms: Option<u32> = .None
+    deliver_ms: Option<u32> = .None
+    char_count: u32 = 0
+}
+
+fn Actor.log_observer_error(a: Actor, why: onset.core.error.InflectError) needs { std.sys.Clock } { a.house.with({ h => h.emit(.ObserverError { reason: h.reason_of(why) }) }) }
+
+@derive(Copy)
+struct Readiness { states: onset.core.ports.PermissionStates, seen: onset.core.diagnostics.ReadinessSnapshot }
+
+/// Each question can take macOS 10 ms, so one read asks every one of them once.
+fn read_readiness() -> Readiness needs { onset.core.ports.Permissions } {
+    let states = onset.core.ports.PermissionStates {
+        microphone: onset.core.ports.Permissions.check(.Microphone)
+        accessibility: onset.core.ports.Permissions.check(.Accessibility)
+        input_monitoring: onset.core.ports.Permissions.check(.InputMonitoring)
+    }
+    Readiness {
+        states
+        seen: onset.core.diagnostics.ReadinessSnapshot {
+            microphone: states.microphone
+            accessibility_trusted: states.accessibility is .Granted
+            listen_event_access: states.input_monitoring is .Granted
+            post_event_access: onset.core.ports.Permissions.can_post_events()
+            secure_keyboard_input: onset.core.ports.Permissions.is_secure_keyboard_input_enabled()
+        }
+    }
+}
+
+fn Actor.log_launch_readiness(mut a: Actor) needs { onset.core.ports.Permissions, std.sys.Clock } {
+    let now = read_readiness()
+    a.last_readiness = .Some(now.seen)
+    a.emit(.Readiness { trigger: "launch", readiness: now.seen })
+}
+
+fn Actor.log_readiness_change(mut a: Actor) -> Readiness needs { onset.core.ports.Permissions, std.sys.Clock } {
+    let now = read_readiness()
+    if a.last_readiness != .Some(now.seen) {
+        a.last_readiness = .Some(now.seen)
+        a.emit(.Readiness { trigger: "changed", readiness: now.seen })
+    }
+    now
+}
+
+fn Actor.diagnostics(mut a: Actor) -> onset.core.diagnostics.DiagnosticsSnapshot needs { Ports } {
+    let now = a.log_readiness_change().seen
+    let stats = onset.core.ports.HotkeyListener.tap_stats()
+    let known: onset.core.diagnostics.HotkeyTapKind = if a.hotkey_state is .Active { tap_kind } { tap_kind } else { .ListenOnly }
+    let speech_model: Option<onset.core.ids.ModelId> = if a.settings.speech_model is .Some(_) { a.settings.speech_model.clone() } else if a.loaded_model is .Some(_) { a.loaded_model.clone() } else if a.resolved_speech_model() is .Some(it) { .Some(it.spec.id.clone()) } else { .None }
+    onset.core.diagnostics.DiagnosticsSnapshot {
+        process: a.house.with({ h => h.process })
+        microphone: now.microphone
+        accessibility_trusted: now.accessibility_trusted
+        listen_event_access: now.listen_event_access
+        post_event_access: now.post_event_access
+        secure_keyboard_input: now.secure_keyboard_input
+        hotkey: if a.is_hotkey_started { .Active { tap_kind: stats.tap_kind ?? known } } else { a.hotkey_state.clone() }
+        tap_received_event: stats.received_event
+        tap_reenable_count: stats.reenable_count
+        speech_model
+        speech_model_loaded: a.loaded_model is .Some(_)
+        last_dictation: a.last_dictation.clone()
+    }
+}
+
+/// Hands on what the shortcut's thread says, with the number of its start: a press that was on its way when the
+/// shortcut stopped does nothing.
+struct HotkeyWire { news: std.sync.Channel<onset.core.ports.HotkeyNews>, generation: u64 }
+
+fn hand_on_hotkey(h: House, move wire: HotkeyWire) needs { std.sys.Clock } {
+    let HotkeyWire { news, generation } = move wire
+    while (try news.recv()).ok() is .Some(it) {
+        match it {
+            .Pressed(event) => h.send(move Msg.Hotkey { generation, event })
+            .FirstEvent { tap_kind, unit } => if !h.is_first_event_logged.swap(true, .AcqRel) { h.emit(.HotkeyFirstEvent { tap_kind, timestamp_unit: unit }) }
+            .Reenabled { count } => h.emit(.HotkeyReenabled { count })
+        }
+    }
+    std.sync.Channel.release(move news)
+}
+
+fn Actor.next_hotkey_generation(mut a: Actor) -> u64 {
+    a.hotkey_generation = a.house.with({ h => h.hotkeys.fetch_add(1, .SeqCst) + 1 })
+    a.hotkey_generation
+}
+
+fn Actor.hotkey_is_active(mut a: Actor, tap_kind: onset.core.diagnostics.HotkeyTapKind, binding: onset.core.settings.HotkeyBinding) needs { std.sys.Clock } {
+    a.hotkey_state = .Active { tap_kind }
+    a.emit(.HotkeyTapCreated { tap_kind, binding: "$binding" })
+}
+
+fn Actor.hotkey_failed(mut a: Actor, why: onset.core.error.InflectError) needs { Ports } {
+    let reason = a.house.with({ h => h.reason_of(why) })
+    let is_news = !(a.hotkey_state is .Failed { reason: before } && before == reason)
+    a.set_hotkey_started(false)
+    let _ = a.next_hotkey_generation()
+    a.hotkey_state = .Failed { reason: reason.clone() }
+    if is_news { a.emit(.HotkeyTapFailed { reason }) }
+    if a.session is .Recording { trigger, .. } && trigger is .Hold { a.apply(.HotkeyUp { at_ms: epoch_ms() }) }
+}
+
+fn Actor.set_hotkey_started(mut a: Actor, is_started: bool) {
+    a.is_hotkey_started = is_started
+    a.house.with({ h => h.is_hotkey_started.store(is_started, .SeqCst) })
+}
+
+fn Actor.start_hotkey(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
+    let _ = a.log_readiness_change()
+    if a.is_hotkey_started { return }
+    a.house.with({ h => h.is_first_event_logged.store(false, .Release) })
+    // Hold to talk works without it.
+    if (try onset.core.ports.HotkeyListener.set_paste_last(a.settings.paste_last_shortcut())) is .Err(why) { a.log_observer_error(why) }
+    let generation = a.next_hotkey_generation()
+    let news: std.sync.Channel<onset.core.ports.HotkeyNews> = std.sync.Channel.unbounded()
+    let door = news.sink()
+    let _ = start(a.house, Hire { name: "hotkey-news" }, move Work.HotkeyNews(HotkeyWire { news, generation }))
+    if (try onset.core.ports.HotkeyListener.start(a.settings.hotkey, move door)) is .Err(why) {
+        a.hotkey_failed(why)
+        fail why.clone()
+    }
+    a.set_hotkey_started(true)
+    a.hotkey_is_active(onset.core.ports.HotkeyListener.tap_stats().tap_kind ?? .ListenOnly, a.settings.hotkey)
+}
+
+fn Actor.stop_hotkey_and_cancel(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
+    a.stop_learning()
+    if a.cancel_active_session() { a.apply(.Cancel { keep: a.settings.history.enabled }) }
+    if a.is_hotkey_started {
+        onset.core.ports.HotkeyListener.stop()?
+        a.hotkey_stopped()
+    }
+}
+
+fn Actor.hotkey_stopped(mut a: Actor) needs { std.sys.Clock } {
+    a.set_hotkey_started(false)
+    let _ = a.next_hotkey_generation()
+    a.hotkey_state = .NotStarted
+    a.emit(.HotkeyTapStopped)
+}
+
+fn Actor.stop_if_nothing_waits(mut a: Actor) -> bool needs { Ports } fails { onset.core.error.InflectError } {
+    if !(a.session is .Idle) || a.capture is .Some(_) || a.in_flight.len() > 0 || a.kept_has_unsaved() || a.house.with({ h => h.history.has_unsaved() }) { return false }
+    a.stop_hotkey_and_cancel()?
+    true
+}
+
+fn Actor.ensure_hotkey_active(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
+    let _ = a.log_readiness_change()
+    if !a.is_hotkey_started { return }
+    match try onset.core.ports.HotkeyListener.ensure_active() {
+        .Ok(.AlreadyEnabled) | .Ok(.Reenabled { .. }) => ()
+        .Ok(.Recreated { tap_kind }) => {
+            a.house.with({ h => h.is_first_event_logged.store(false, .Release) })
+            a.hotkey_is_active(tap_kind, a.settings.hotkey)
+        }
+        .Ok(.NotRunning) => {
+            a.set_hotkey_started(false)
+            a.start_hotkey()?
+        }
+        .Err(why) => {
+            a.hotkey_failed(why)
+            fail why.clone()
+        }
+    }
+}
+
+fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.HotkeyEvent) needs { Ports } {
+    if !a.is_hotkey_started || generation != a.hotkey_generation { return }
+    match event.kind {
+        .Down => {
+            a.emit(.HotkeyAction { action: .Down })
+            if a.is_ready_for_the_key() { a.apply(.HotkeyDown { session: a.meta_or_new_session(), at_ms: event.at_ms, activation: a.settings.activation }) }
+        }
+        .DoubleTap => {
+            a.emit(.HotkeyAction { action: .DoubleTap })
+            a.give_up_first_tap(event.at_ms)
+            if a.is_ready_for_the_key() { a.apply(.HotkeyDoubleTap { session: a.meta_or_new_session(), at_ms: event.at_ms, activation: a.settings.activation }) }
+        }
+        .Up => {
+            a.emit(.HotkeyAction { action: .Up })
+            a.apply(.HotkeyUp { at_ms: event.at_ms })
+        }
+        .PasteLast => {
+            a.emit(.HotkeyAction { action: .PasteLast })
+            a.paste_last_pressed()
+        }
+        .Cancel => if !(a.session is .Idle) && a.cancel_active_session() {
+            a.emit(.HotkeyAction { action: .Cancel })
+            a.end_cancelled_dictation()
+        }
+    }
+}
+
+/// Prepares a dictation when none runs. `false` when it may not start, which the user is told.
+fn Actor.is_ready_for_the_key(mut a: Actor) -> bool needs { Ports } {
+    if !(a.session is .Idle) { return true }
+    match try a.preflight() {
+        .Ok(model) => {
+            a.begin_meta(a.new_session(), model)
+            true
+        }
+        .Err(why) => {
+            a.emit_observer(.Error(why.clone()))
+            a.emit_status_if_changed()
+            false
+        }
+    }
+}
+
+/// The session `is_ready_for_the_key` began, or a number for a press in the middle of one.
+fn Actor.meta_or_new_session(a: Actor) -> onset.core.ids.SessionId { if a.session is .Idle { a.meta.session } else { a.new_session() } }
+
+/// The first tap of a double tap is a short dictation of its own, over in no time. While the speech model loads it
+/// would hold the key, so the hands-free dictation takes its place.
+fn Actor.give_up_first_tap(mut a: Actor, at_ms: u64) needs { Ports } {
+    let started_at: u64 = if a.session is .Transcribing { begun, .. } { begun.started_at_ms } else { return }
+    if a.pending is .Some(_) && a.settings.activation is .HoldAndDoubleTap && at_ms.saturating_sub(started_at) < DOUBLE_TAP_MS && a.cancel_active_session() { a.end_cancelled_dictation() }
+}
+
+fn Actor.log_speech_load_error(a: Actor, model: onset.core.ids.ModelId, why: onset.core.error.InflectError) needs { std.sys.Clock } { a.house.with({ h => h.emit(.ModelLoadFailed { kind: .Speech, model_id: .Some(model.text.clone()), reason: h.reason_of(why) }) }) }
+
+fn Actor.log_model_unloaded(a: Actor, kind: onset.engine.log.ModelKind, model_id: Option<str>, reason: str) needs { std.sys.Clock } { a.emit(.ModelUnloaded { kind, model_id: model_id.clone(), reason: reason.clone() }) }
+
+/// What the log says of `event` before it changes anything. Gives how far the dictation was when it fails.
+fn Actor.log_before(a: Actor, event: onset.core.session.SessionEvent) -> Option<FailedStage> needs { onset.core.ports.AudioSource, std.sys.Clock } {
+    let .Some(session) = a.session.session_id() else { return .None }
+    match event {
+        .FirstAudioSample { session: of, at_ms } => if of == session && a.session is .Recording { begun, .. } && begun.first_sample_at_ms is .None { a.emit_at(at_ms, .DictationFirstAudio { session: session.number, key_down_to_first_sample_ms: onset.core.history.checked_latency_ms(at_ms, begun.started_at_ms) }) }
+        .TranscriptReady { session: of, transcript } => if of == session && a.session is .Transcribing { .. } {
+            a.emit(.DictationTranscribed { session: session.number, audio_ms: transcript.audio_ms, stt_ms: transcript.infer_ms, char_count: char_count(transcript.text) })
+            a.emit(.DictationMade { session: session.number, model: if a.meta.is_on { a.meta.model.text.clone() } else { "" }, made: onset.core.history.Made { language: transcript.language.clone(), ..a.made(session) } })
+        }
+        .Polished { session: of, text, polish_ms } => if of == session && a.session is .Polishing { .. } { a.emit(.DictationPolished { session: session.number, polish_ms, char_count: char_count(text) }) }
+        .Failed { session: of, .. } | .NotDelivered { session: of, .. } => if of == session { return .Some(a.failed_stage()) }
+        _ => ()
+    }
+    .None
+}
+
+fn Actor.failed_stage(a: Actor) -> FailedStage {
+    match a.session {
+        .Idle => FailedStage { stage: "idle" }
+        .Recording { .. } => FailedStage { stage: "recording" }
+        .Transcribing { .. } => FailedStage { stage: "transcribing" }
+        .Polishing { transcript, .. } => FailedStage { stage: "polishing", audio_ms: transcript.audio_ms, stt_ms: .Some(transcript.infer_ms), char_count: char_count(transcript.text) }
+        .Delivering { text, .. } => FailedStage {
+            stage: "delivering"
+            audio_ms: text.audio_ms
+            stt_ms: .Some(text.stt_ms)
+            polish_ms: .Some(text.polish_ms)
+            deliver_ms: if a.meta.is_on { a.meta.last_deliver_ms } else { .None }
+            char_count: char_count(text.final_text)
+        }
+    }
+}
+
+fn Actor.log_after(a: Actor, before: onset.core.session.SessionPhase) {
+    if before is .Idle && a.session is .Recording { session, trigger, begun } { a.emit_at(begun.started_at_ms, .DictationStarted { session: session.number, trigger }) }
+    if before is .Recording { .. } && a.session is .Transcribing { session, begun } { a.emit_at(begun.released_at_ms, .DictationReleased { session: session.number }) }
+}
+
+fn Actor.record_cancelled(mut a: Actor, session: onset.core.ids.SessionId, reason: onset.core.session.CancelReason) needs { std.sys.Clock } {
+    let outcome: onset.core.diagnostics.DictationOutcome = if reason is .UserCancelled { .Cancelled } else { .Empty }
+    let at_ms = epoch_ms()
+    a.last_dictation = .Some(onset.core.diagnostics.LastDictation {
+        at_ms
+        outcome
+        audio_ms: 0
+        stt_ms: .None
+        polish_ms: .None
+        deliver_ms: .None
+        release_to_insert_ms: .None
+        char_count: 0
+        delivery: .None
+        error_reason: .None
+    })
+    a.emit_at(at_ms, .DictationCancelled { session: session.number, outcome, reason })
+}
+
+fn Actor.record_failed(mut a: Actor, session: onset.core.ids.SessionId, error: onset.core.error.InflectError, at_stage: Option<FailedStage>) needs { std.sys.Clock } {
+    let at_ms = epoch_ms()
+    let reason = a.house.with({ h => h.reason_of(error) })
+    let was = at_stage ?? FailedStage { stage: "unknown" }
+    let known: Option<onset.core.diagnostics.LastDelivery> = if a.is_about(session) { a.meta.last_delivery.clone() } else { .None }
+    let delivery: onset.core.diagnostics.LastDelivery = known ?? (if was.stage == "delivering" { .Failed { reason: reason.clone() } } else { .None })
+    a.last_dictation = .Some(onset.core.diagnostics.LastDictation {
+        at_ms
+        outcome: .Failed
+        audio_ms: was.audio_ms
+        stt_ms: was.stt_ms
+        polish_ms: was.polish_ms
+        deliver_ms: was.deliver_ms
+        release_to_insert_ms: .None
+        char_count: was.char_count
+        delivery: delivery.clone()
+        error_reason: .Some(reason.clone())
+    })
+    a.emit_at(at_ms, .DictationFailed { session: session.number, stage: was.stage.clone(), audio_ms: was.audio_ms, delivery, reason })
+}

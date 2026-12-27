@@ -1,0 +1,606 @@
+/// Dictations that were cancelled or failed, on their way into History.
+///
+/// A cancel ends the dictation for the user at once, and so does a speech helper that fails, a model that does
+/// not load or a microphone that goes away (`failure.blood`). What it had produced is finished on the
+/// `inflect-kept` thread, without a language model: audio is transcribed, and the built-in clean-up turns the
+/// transcript into the text that is kept. Nothing is pasted.
+///
+/// The recognizer belongs to the dictation in progress. Audio waits while a dictation runs and while no speech
+/// model is loaded. A pass on it is started in a turn of `SttInterrupt`, and the key going down ends that turn,
+/// so the pass gives the recognizer back within one decoding step. The audio goes back to the front of the queue
+/// and is tried again once the engine is idle.
+///
+/// At most `MAX_WAITING` recordings and `MAX_WAITING_MS` of audio wait. Past either, the oldest waiting recording
+/// is given up, and the log says so without its words. Turning History off and clearing it give up everything
+/// that waits, and a pass in flight is interrupted. Quitting first gives what waits `KEPT_WAIT` to finish and be
+/// saved, or `CUT_OFF_WAIT` when it cut a dictation off, then gives up the rest the same way.
+///
+/// The job at work stays in `Kept` until it is done. A trap counts as a try that failed.
+namespace onset.engine.runtime
+
+/// Recordings that may wait for the recognizer at once.
+const MAX_WAITING: u64 = 8
+/// Audio that may wait for the recognizer at once: five minutes.
+const MAX_WAITING_MS: u64 = 300_000
+/// Times a recording is tried before it is given up. An interrupted pass does not count.
+const MAX_ATTEMPTS: u32 = 2
+/// How long quitting waits for a pass to end once interrupted, and again once the recognizer was stopped.
+const QUIT_WAIT: u64 = SECOND
+/// How long quitting lets cancelled dictations finish and be saved.
+const KEPT_WAIT: u64 = 2 * SECOND
+/// The same when quitting cut a dictation off, whose whole recording may be left to transcribe. The Windows app is
+/// ended 5 s after it was asked to quit, with `QUIT_WAIT` still to come.
+const CUT_OFF_WAIT: u64 = 10 * SECOND
+/// How long saving a cancelled dictation waits for the looks at its field. A look that has not ended by then counts
+/// as one that found a password field.
+const FIELD_LOOK_WAIT: u64 = 500 * MS
+
+/// What the dictation was, when it was cancelled or failed.
+struct KeptContext {
+    mode: onset.core.mode.Mode
+    /// The model that heard the dictation. Audio transcribed later names the model that did it.
+    model: onset.core.ids.ModelId
+    app: Option<onset.core.history.AppContext>
+    style: Option<onset.core.style.AppliedStyle>
+    /// How the rewrite went, when it had ended: the words are then the ones it left.
+    rewrite: Option<onset.core.history.Rewrite>
+    /// What made it. The language comes with the transcript.
+    made: onset.core.history.Made
+    ended_at_ms: u64
+    /// What History says happened to the words.
+    status: onset.core.history.HistoryStatus
+    timings: onset.core.history.Timings
+    matcher: Shared<onset.text.vocab.VocabMatcher>
+    bare: Shared<onset.text.nearby.Nearby>
+    /// The smart formatting setting when the dictation ended.
+    smart_formatting: bool
+    to_mail: bool
+    place: onset.core.style.CodePlace
+    options: onset.core.ports.SttOptions
+    /// The looks at the field the words were meant for, the one at the end included.
+    live: Shared<Live>
+}
+
+fn drop_kept_context(move c: KeptContext) {
+    let KeptContext { matcher, bare, live, .. } = move c
+    Shared.release(move matcher)
+    Shared.release(move bare)
+    leave_live(move live)
+}
+
+enum KeptText {
+    /// Audio for the recognizer.
+    Audio(Shared<Recorded>)
+    /// The transcript was ready. The clean-up is left.
+    Transcript(onset.core.transcript.Transcript)
+    /// The text was ready to paste.
+    Final { raw_text: str, final_text: str, audio_ms: u32 }
+}
+
+fn drop_kept_text(move t: KeptText) {
+    match move t {
+        .Audio(recorded) => Shared.release(move recorded)
+        .Transcript(_) | .Final { .. } => ()
+    }
+}
+
+struct KeptJob { context: KeptContext, text: KeptText, attempts: Atomic<u32> }
+
+fn leave_job(move job: Shared<KeptJob>) {
+    Shared.release_with(move job, { move it =>
+        let KeptJob { context, text, .. } = move it
+        drop_kept_context(move context)
+        drop_kept_text(move text)
+    })
+}
+
+fn is_audio(job: Shared<KeptJob>) -> bool { job.with({ j => j.text is .Audio(_) }) }
+
+fn audio_ms(job: Shared<KeptJob>) -> u64 {
+    job.with({ j => if j.text is .Audio(recorded) { recorded.with({ r => r.samples.len() * 1_000 / 16_000 }) } else { 0 } })
+}
+
+/// What the loop and the kept thread share.
+struct Kept {
+    jobs: Vec<Shared<KeptJob>>
+    /// What the thread works on.
+    at_work: Option<Shared<KeptJob>> = .None
+    /// The generation of that.
+    work_generation: u64 = 0
+    /// Ends with Clear and with History off. Work from an older generation is not kept.
+    generation: u64 = 0
+    /// A dictation runs. Audio waits, and a pass in flight was interrupted.
+    is_dictating: bool = false
+    /// The speech model the recognizer holds, as the engine knows it. `None` while none is loaded and while one
+    /// loads.
+    model: Option<onset.core.ids.ModelId> = .None
+    /// Finished entries sent to the engine that it has not handed to History yet.
+    ready: u64 = 0
+    is_quitting: bool = false
+    has_exited: bool = false
+    changed: Bell
+}
+
+fn Kept.new() -> Kept { Kept { jobs: Vec.new_linear(), changed: Bell.new() } }
+
+fn drop_kept(move k: Kept) {
+    let Kept { jobs, at_work, changed, .. } = move k
+    Vec.drain_with(move jobs, leave_job)
+    if move at_work is .Some(job) { leave_job(move job) }
+    drop_bell(move changed)
+}
+
+fn Kept.audio_waiting(k: Kept) -> (u64, u64) {
+    let (count, ms): (u64, u64) = (0, 0)
+    for job in k.jobs { if is_audio(job) {
+        count += 1
+        ms += audio_ms(job)
+    } }
+    (count, ms)
+}
+
+/// Takes the oldest waiting recording out.
+fn Kept.take_oldest_audio(mut k: Kept) -> Option<Shared<KeptJob>> {
+    let i: u64 = 0
+    while i < k.jobs.len() {
+        if is_audio(k.jobs[i]) { return k.jobs.try_remove(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Queues what a dictation produced. Audio past the bounds pushes out the oldest.
+fn Actor.keep(a: Actor, move context: KeptContext, move text: KeptText) needs { std.sys.Clock } {
+    let job = Shared.new(KeptJob { context, text, attempts: Atomic.new(0) })
+    in_house<Shared<KeptJob>>(a.house, move job, { h, move it => h.keep_job(move it) }, leave_job)
+}
+
+fn House.keep_job(h: House, move job: Shared<KeptJob>) needs { std.sys.Clock } {
+        let dropped: Vec<Shared<KeptJob>> = Vec.new_linear()
+        let one: Option<Shared<KeptJob>> = .Some(job)
+        h.kept.with({ mut k =>
+            if !k.is_quitting {
+                if move std.mem.replace(mut one, .None) is .Some(it) { k.jobs.push_linear(move it) }
+                loop {
+                    let (count, ms) = k.audio_waiting()
+                    if count <= MAX_WAITING && (ms <= MAX_WAITING_MS || count <= 1) { break }
+                    if move k.take_oldest_audio() is .Some(oldest) { dropped.push_linear(move oldest) }
+                }
+                k.changed.ring()
+            }
+        })
+        if move one is .Some(it) { dropped.push_linear(move it) }
+        h.give_up_jobs(move dropped, "queue_full")
+}
+
+fn House.give_up_jobs(h: House, move jobs: Vec<Shared<KeptJob>>, reason: str) needs { std.sys.Clock } {
+    Vec.drain_with(move jobs, { move job =>
+        h.log_dropped(job, reason)
+        leave_job(move job)
+    })
+}
+
+fn House.log_dropped(h: House, job: Shared<KeptJob>, reason: str) needs { std.sys.Clock } { if is_audio(job) { h.emit(.KeptAudioDropped { audio_ms: audio_ms(job).to_u32(), reason: reason.clone() }) } }
+
+/// A dictation started. A pass in flight gives the recognizer back.
+fn Actor.kept_dictation_started(a: Actor) needs { onset.core.ports.SttInterrupt } {
+    a.house.with({ h => h.kept.with({ mut k =>
+        k.is_dictating = true
+        if k.at_work is .Some(_) { onset.core.ports.SttInterrupt.interrupt() }
+    }) })
+}
+
+fn Actor.kept_dictation_ended(a: Actor) {
+    a.house.with({ h => h.kept.with({ mut k =>
+        k.is_dictating = false
+        k.changed.ring()
+    }) })
+}
+
+fn Actor.set_kept_model(a: Actor, model: Option<onset.core.ids.ModelId>) {
+    a.house.with({ h => h.kept.with({ mut k =>
+        k.model = model.clone()
+        k.changed.ring()
+    }) })
+}
+
+/// Audio waits for a speech model, or a pass on it is giving the recognizer back.
+fn Actor.kept_needs_a_model(a: Actor) -> bool { a.house.with({ h => h.kept.with({ mut k => k.model is .None && ((k.at_work is .Some(job) && is_audio(job)) || k.audio_waiting().0 > 0) }) }) }
+
+/// Anything is waiting or with the thread. The model stays loaded meanwhile.
+fn Actor.is_kept_busy(a: Actor) -> bool { a.house.with({ h => h.kept.with({ mut k => k.at_work is .Some(_) || k.jobs.len() > 0 }) }) }
+
+/// A cancelled dictation has not reached History's thread yet.
+fn Actor.kept_has_unsaved(a: Actor) -> bool { a.house.with({ h => h.kept.with({ mut k => k.at_work is .Some(_) || k.jobs.len() > 0 || k.ready > 0 }) }) }
+
+fn Actor.kept_generation(a: Actor) -> u64 { a.house.with({ h => h.kept.with({ mut k => k.generation }) }) }
+
+/// Gives up the audio that waits for a model that is not coming.
+fn Actor.drop_kept_audio(a: Actor, reason: str) needs { std.sys.Clock } {
+    a.house.with({ h =>
+        let dropped: Vec<Shared<KeptJob>> = Vec.new_linear()
+        h.kept.with({ mut k =>
+            while move k.take_oldest_audio() is .Some(job) { dropped.push_linear(move job) }
+            k.changed.ring()
+        })
+        h.give_up_jobs(move dropped, reason)
+    })
+}
+
+/// Interrupts a pass in flight, keeping its audio, so the engine can take the recognizer.
+fn Actor.yield_recognizer(a: Actor) needs { onset.core.ports.SttInterrupt } { a.house.with({ h => h.kept.with({ mut k => if k.at_work is .Some(_) && !k.is_dictating { onset.core.ports.SttInterrupt.interrupt() } }) }) }
+
+/// Gives up everything not yet kept, as History was cleared or turned off, or as Onset quits.
+fn House.forget_kept(h: House, reason: str, is_quitting: bool) needs { onset.core.ports.SttInterrupt, std.sys.Clock } {
+    let dropped = h.kept.with({ mut k =>
+        k.generation = k.generation.wrapping_add(1)
+        k.is_quitting = k.is_quitting || is_quitting
+        // During a dictation the pass in flight was already interrupted, and interrupting again could end the
+        // dictation's own pass.
+        if k.at_work is .Some(_) && !k.is_dictating { onset.core.ports.SttInterrupt.interrupt() }
+        k.changed.ring()
+        std.mem.replace(mut k.jobs, Vec.new_linear())
+    })
+    h.give_up_jobs(move dropped, reason)
+}
+
+/// Stops the thread. A pass in flight is interrupted, then, if it does not end, the recognizer is stopped.
+/// Returns within about two seconds either way.
+fn House.shut_down_kept(h: House) needs { onset.core.ports.SttInterrupt, std.sys.Clock } {
+    h.forget_kept("quit", true)
+    let has_exited = h.wait_for_kept()
+    if !has_exited {
+        onset.core.ports.SttInterrupt.stop()
+        has_exited = h.wait_for_kept()
+    }
+    if has_exited { h.wait_for_threads(.Kept) }
+}
+
+fn House.wait_for_kept(h: House) -> bool {
+    let until = std.perf.now_ns() + QUIT_WAIT
+    loop {
+        let (has_exited, flag): (bool, Shared<std.sync.WaitFlag>) = h.kept.with({ mut k => (k.has_exited, k.changed.flag.share()) })
+        if has_exited {
+            drop_flag(move flag)
+            return true
+        }
+        if !wait_for(move flag, .Some(until)) && std.perf.now_ns() >= until { return false }
+    }
+}
+
+/// The job, the turn of the recognizer, the model it holds, and the generation.
+struct NextKept { job: Shared<KeptJob>, turn: u64, model: Option<onset.core.ids.ModelId>, generation: u64 }
+
+@derive(Eq)
+enum Heard {
+    Kept(onset.core.history.HistoryEntry)
+    Nothing
+    Interrupted
+    /// The recognizer failed. The audio is tried again, up to `MAX_ATTEMPTS` times.
+    Failed
+}
+
+/// The kept thread.
+fn work_on_kept(e: Errand, h: House) needs { onset.core.ports.SttEngine, onset.core.ports.SttInterrupt, std.sys.Clock } {
+    while move h.next_kept() is .Some(it) {
+        let NextKept { job, turn, model, generation } = move it
+        let heard = job.with({ j => finish_kept(e, h, j, turn, model) })
+        leave_job(move job)
+        h.kept_done(heard, generation)
+    }
+    h.kept.with({ mut k =>
+        k.has_exited = true
+        k.changed.ring()
+    })
+}
+
+enum NextTurn { Go(NextKept), Wait(Shared<std.sync.WaitFlag>), Quit }
+
+/// Waits for a job it may start: text at any time, audio when no dictation runs and a model is loaded. `None` when
+/// quitting.
+fn House.next_kept(h: House) -> Option<NextKept> needs { onset.core.ports.SttInterrupt } {
+    loop {
+        let next: NextTurn = h.kept.with({ mut k =>
+            if k.is_quitting { return .Quit }
+            let i: u64 = 0
+            while i < k.jobs.len() && is_audio(k.jobs[i]) && (k.is_dictating || k.model is .None) { i += 1 }
+            if move k.jobs.try_remove(i) is .Some(job) {
+                k.work_generation = k.generation
+                if move std.mem.replace(mut k.at_work, .Some(job.share())) is .Some(before) { leave_job(move before) }
+                // Read while no dictation runs: a key press from here on ends this turn.
+                return .Go(NextKept { job, turn: onset.core.ports.SttInterrupt.turn(), model: k.model.clone(), generation: k.generation })
+            }
+            .Wait(k.changed.flag.share())
+        })
+        match move next {
+            .Go(it) => return .Some(it)
+            .Wait(flag) => { let _ = wait_for(move flag, .None) }
+            .Quit => return .None
+        }
+    }
+}
+
+/// Takes note of what came of the job at work.
+fn House.kept_done(h: House, heard: Heard, generation: u64) needs { std.sys.Clock } {
+    h.kept.with({ mut k =>
+        let .Some(job) = move std.mem.replace(mut k.at_work, .None) else { return }
+        if generation != k.generation || k.is_quitting { leave_job(move job) } else {
+            match heard {
+                .Kept(entry) => {
+                    k.ready += 1
+                    h.send(move Msg.KeptReady { entry: entry.clone(), generation })
+                    leave_job(move job)
+                }
+                .Nothing => leave_job(move job)
+                .Interrupted => k.put_in_front(move job)
+                .Failed => {
+                    if move k.try_again(move job) is .Some(given_up) {
+                        h.log_dropped(given_up, "transcription_failed")
+                        leave_job(move given_up)
+                    }
+                    h.send(move Msg.KeptNeedsModel)
+                }
+            }
+        }
+        if k.jobs.len() == 0 { h.send(move Msg.KeptIdle) }
+        k.changed.ring()
+    })
+}
+
+fn Kept.put_in_front(mut k: Kept, move job: Shared<KeptJob>) {
+    k.jobs.push_linear(move job)
+    let i = k.jobs.len() - 1
+    while i > 0 {
+        k.jobs.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+/// The recognizer failed with `job`. Gives it back when it was tried often enough. The recognizer may have lost its
+/// model, as when its helper died.
+fn Kept.try_again(mut k: Kept, move job: Shared<KeptJob>) -> Option<Shared<KeptJob>> {
+    k.model = .None
+    if job.with({ j => j.attempts.fetch_add(1, .SeqCst) + 1 }) >= MAX_ATTEMPTS { return .Some(job) }
+    k.put_in_front(move job)
+    .None
+}
+
+/// The thread trapped with a job in hand.
+fn House.kept_trapped(h: House) {
+    let given_up: Option<Shared<KeptJob>> = h.kept.with({ mut k =>
+        let .Some(job) = move std.mem.replace(mut k.at_work, .None) else { return .None }
+        k.changed.ring()
+        if k.work_generation != k.generation || k.is_quitting { return .Some(job) }
+        k.try_again(move job)
+    })
+    if move given_up is .Some(job) { leave_job(move job) }
+    h.send(move Msg.KeptNeedsModel)
+}
+
+fn finish_kept(e: Errand, h: House, j: KeptJob, turn: u64, model: Option<onset.core.ids.ModelId>) -> Heard needs { onset.core.ports.SttEngine, std.sys.Clock } {
+    let c = j.context
+    match j.text {
+        .Final { raw_text, final_text, audio_ms } => c.entry(h, c.model, raw_text, final_text, audio_ms, .None, c.made.language)
+        .Transcript(transcript) => c.write_down(h, c.model, transcript)
+        .Audio(recorded) => {
+            let .Some(id) = model else { return .Interrupted }
+            match recorded.with({ r => transcribe_kept(e, h, r.samples, c.options, turn) }) {
+                .Ok(.Some(transcript)) => c.write_down(h, id, transcript)
+                .Ok(.None) => .Interrupted
+                .Err(_) => .Failed
+            }
+        }
+    }
+}
+
+/// The rules write it.
+fn KeptContext.write_down(c: KeptContext, h: House, model: onset.core.ids.ModelId, transcript: onset.core.transcript.Transcript) -> Heard needs { std.sys.Clock } {
+    let about = About { to_mail: c.to_mail, place: c.place, own_name: h.own_name() }
+    let formatting = onset.text.smart.Formatting.for_language(c.smart_formatting, transcript.language)
+    let text = c.matcher.with({ matcher => c.bare.with({ bare => written_by_rules(transcript.text, .Heard, c.mode.kind, matcher, formatting, about, bare).text }) })
+    c.entry(h, model, transcript.text, text, transcript.audio_ms, .Some(transcript.infer_ms), transcript.language)
+}
+
+/// One pass of the recognizer over the speech in `samples`. `Ok(None)` when a dictation took the recognizer back
+/// first.
+fn transcribe_kept(e: Errand, h: House, samples: [f32], options: onset.core.ports.SttOptions, turn: u64) -> Result<Option<onset.core.transcript.Transcript>, onset.core.error.InflectError> needs { onset.core.ports.SttEngine } {
+    let speech = onset.audio.vad.trim_to_speech(samples)
+    if speech.len() == 0 { return .Ok(.Some(empty_transcript())) }
+    h.take_recognizer(e.number)
+    defer h.give_back_recognizer()
+    if !onset.core.ports.SttEngine.is_loaded() { return .Err(.NoModel) }
+    let started = std.perf.now_ns()
+    let made = try onset.core.ports.SttEngine.transcribe_unless_interrupted(samples[speech.start..speech.end], options, turn)
+    if made is .Ok(.Some(heard)) && heard.infer_ms == 0 { .Ok(.Some(onset.core.transcript.Transcript { infer_ms: elapsed_ms(started), ..heard.clone() })) } else { made }
+}
+
+fn KeptContext.entry(c: KeptContext, h: House, model: onset.core.ids.ModelId, raw_text: str, final_text: str, audio_ms: u32, stt_ms: Option<u32>, language: Option<str>) -> Heard needs { std.sys.Clock } {
+    if onset.core.chars.trim(final_text).len() == 0 { return .Nothing }
+    let is_sensitive = c.live.with({ l => l.seen_by(std.perf.now_ns() + FIELD_LOOK_WAIT) })
+    .Kept(onset.core.history.HistoryEntry {
+        id: onset.core.ids.HistoryId { text: h.unique_id("hist") }
+        created_at: c.ended_at_ms
+        raw_text: raw_text.clone()
+        final_text: final_text.clone()
+        mode: c.mode.id.clone()
+        model: model.clone()
+        app: c.app.clone()
+        audio_ms
+        timings: onset.core.history.Timings { stt_ms: if c.timings.stt_ms is .Some(_) { c.timings.stt_ms } else { stt_ms }, ..c.timings }
+        status: c.status
+        sensitive: is_sensitive
+        blocked_by: .None
+        style: c.style.clone()
+        rewrite: c.rewrite.clone()
+        made: .Some(onset.core.history.Made { language: language.clone(), ..c.made.clone() })
+    })
+}
+
+/// A dictation cancelled while its transcription ran, waiting for the end of that.
+struct InFlight { session: onset.core.ids.SessionId, context: KeptContext, generation: u64 }
+
+fn drop_in_flight(move f: InFlight) {
+    let InFlight { context, .. } = move f
+    drop_kept_context(move context)
+}
+
+fn Actor.keep_cancelled(mut a: Actor, cancelled: onset.core.session.CancelledDictation) needs { Ports } {
+    let session = cancelled.session
+    a.look_at_field(session, .Cancel)
+    let context = a.kept_context(session, cancelled.timings, .Cancelled)
+    match cancelled.stage {
+        .Recording => {
+            // The helper serves one stream at a time and the next dictation needs it.
+            let sound: Option<Shared<Recorded>> = if move std.mem.replace(mut a.captured, .None) is .Some(captured) { sound_of(move captured) } else { .None }
+            if move sound is .Some(it) { a.keep(move context, move KeptText.Audio(it)) } else { drop_kept_context(move context) }
+        }
+        .Transcribing => {
+            if move std.mem.replace(mut a.pending, .None) is .Some(pending) {
+                let Captured { recorded, stream, .. } = move captured_of(move pending)
+                if stream is .Some(it) { onset.core.ports.SttEngine.drop_stream(it) }
+                a.keep(move context, move KeptText.Audio(recorded))
+            } else {
+                // The transcription is running. What it hears, or the audio it gives back when the cancel ends its
+                // pass, arrives as `TranscriptDone`.
+                a.in_flight.push_linear(move InFlight { session, context, generation: a.kept_generation() })
+            }
+        }
+        .Polishing { transcript } => {
+            // The rules write it from what was heard.
+            let it = move context
+            it.rewrite = .None
+            a.keep(move it, move KeptText.Transcript(transcript.clone()))
+        }
+        .Delivering { raw_text, final_text, audio_ms } => a.keep(move context, move KeptText.Final { raw_text: raw_text.clone(), final_text: final_text.clone(), audio_ms })
+    }
+}
+
+fn Actor.kept_context(a: Actor, session: onset.core.ids.SessionId, timings: onset.core.history.Timings, status: onset.core.history.HistoryStatus) -> KeptContext needs { onset.core.ports.AudioSource, onset.core.ports.EngineObserver, std.sys.Clock } {
+    let it = a.session_context(session)
+    let about = a.about(session)
+    KeptContext {
+        mode: it.mode
+        model: it.model
+        app: it.app
+        style: it.style
+        rewrite: it.rewrite
+        made: it.made
+        ended_at_ms: epoch_ms()
+        status
+        timings
+        matcher: a.matcher_for(session)
+        bare: a.bare_names.share()
+        smart_formatting: a.settings.smart_formatting
+        to_mail: about.to_mail
+        place: about.place
+        options: a.stt_options_for(session)
+        live: a.meta.live.share()
+    }
+}
+
+/// The transcription of a dictation cancelled while it ran ended. Its transcript, or the audio it gave back unheard,
+/// goes to History.
+fn Actor.cancelled_transcript_done(mut a: Actor, move done: Transcribed) needs { std.sys.Clock } {
+    let Transcribed { session, result, unheard } = move done
+    let text: Option<KeptText> = match move unheard {
+        .Some(recorded) => .Some(.Audio(recorded))
+        .None => if result is .Ok(transcript) { .Some(.Transcript(transcript)) } else { .None }
+    }
+    let found: Option<InFlight> = if a.in_flight.find_index({ it => it.session == session }) is .Some(at) { a.in_flight.try_remove(at) } else { .None }
+    if move found is .Some(it) {
+        let InFlight { context, generation, .. } = move it
+        if generation == a.kept_generation() && a.settings.history.enabled && text is .Some(_) {
+            if move text is .Some(words) { a.keep(move context, move words) } else { drop_kept_context(move context) }
+            return
+        }
+        drop_kept_context(move context)
+    }
+    if move text is .Some(it) { drop_kept_text(move it) }
+}
+
+fn Actor.kept_ready(mut a: Actor, entry: onset.core.history.HistoryEntry, generation: u64) {
+    a.house.with({ h => h.kept.with({ mut k => k.ready = k.ready.saturating_sub(1) }) })
+    if generation == a.kept_generation() && a.settings.history.enabled { a.keep_in_history(entry) }
+}
+
+/// The thread found the recognizer without its model, as when its helper died.
+fn Actor.kept_needs_model(mut a: Actor) needs { Ports } {
+    let is_alive = true
+    if a.try_take_recognizer() {
+        is_alive = onset.core.ports.SttEngine.is_loaded()
+        a.give_back_recognizer()
+    }
+    if is_alive {
+        a.set_kept_model(a.loaded_model)
+        return
+    }
+    a.loaded_model = .None
+    a.loaded_capabilities = .None
+    if a.session is .Idle {
+        a.ensure_model_for_kept()
+    } else if a.session is .Recording { .. } || a.pending is .Some(_) {
+        // The dictation that took the recognizer back needs it.
+        a.warm_model()
+    }
+}
+
+/// Loads the speech model for audio that waits for one, once the engine is idle. Audio no installed model can
+/// transcribe is given up. After a load that failed it starts one more, then the audio waits for the next load
+/// something else starts.
+fn Actor.ensure_model_for_kept(mut a: Actor) needs { Ports } {
+    if !(a.session is .Idle) || a.model_load_in_flight is .Some(_) || !a.speech_loads.may_try_for_kept() || !a.kept_needs_a_model() { return }
+    if a.loaded_model is .Some(_) {
+        a.set_kept_model(a.loaded_model)
+        return
+    }
+    if a.next_speech_model() is .Some(model) {
+        a.start_model_load(model.spec.id, model.path)
+        a.speech_loads.is_for_kept = true
+    } else { a.drop_kept_audio("model_unavailable") }
+}
+
+/// Ends the dictation in progress, if any, and lets it and those cancelled before go to History before the engine
+/// quits, for a bounded time. Only their messages are handled meanwhile; the engine no longer answers anything else.
+fn Actor.finish_dictations_before_quitting(mut a: Actor) needs { Ports } {
+    let wait = KEPT_WAIT
+    if !(a.session is .Idle) {
+        a.cut_dictation_off()
+        wait = CUT_OFF_WAIT
+    }
+    let deadline = std.perf.now_ns() + wait
+    while a.kept_work_can_finish() {
+        let now = std.perf.now_ns()
+        if now >= deadline { return }
+        match move a.house.with({ h => h.inbox.recv_timeout(deadline - now) }) {
+            .Ok(message) => if message is .KeptReady { .. } | .KeptIdle | .KeptNeedsModel | .TranscriptDone(_) | .ModelLoaded { .. } | .DeliverDone(_) | .HistorySaved { .. } | .Lost(_) { a.handle(move message) } else { drop_message(move message) }
+            .Err(.Timeout) => return
+            .Err(.Closed) => return
+        }
+    }
+}
+
+/// Ends the dictation in progress as a cancel does, except that what the recognizer already did is not thrown away:
+/// a recording ends as on release, and a transcription under way runs on. A paste that has begun cannot be taken
+/// back, and stays the session.
+fn Actor.cut_dictation_off(mut a: Actor) needs { Ports } {
+    let keep = a.settings.history.enabled
+    if keep { a.end_dictation_at(epoch_ms()) }
+    let is_heard_out = keep && a.session is .Transcribing { .. }
+    if is_heard_out || a.cancel_active_session() { a.apply(.Cancel { keep: a.settings.history.enabled }) }
+}
+
+/// A paste has not ended, or something cancelled is not yet in History and the recognizer it needs is there or on
+/// its way.
+fn Actor.kept_work_can_finish(a: Actor) -> bool {
+    if !(a.session is .Idle) { return true }
+    (a.kept_has_unsaved() || a.in_flight.len() > 0) && (!a.kept_needs_a_model() || a.model_load_in_flight is .Some(_))
+}
+
+/// Gives up what cancelled dictations left that is not yet in History.
+fn Actor.forget_kept_dictations(mut a: Actor, reason: str) needs { Ports } {
+    a.forget_in_flight()
+    a.house.with({ h => h.forget_kept(reason, false) })
+    a.rearm_idle_unload()
+}
+
+fn Actor.forget_in_flight(mut a: Actor) { Vec.drain_with(move std.mem.replace(mut a.in_flight, Vec.new_linear()), drop_in_flight) }

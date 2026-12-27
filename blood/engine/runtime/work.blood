@@ -1,0 +1,135 @@
+/// Everything that gets a thread of its own.
+namespace onset.engine.runtime
+
+enum Work {
+    /// For the errands that live as long as the engine: `Errand.lost` says which.
+    Standing
+    HotkeyNews(HotkeyWire)
+    MemoryNews(MemoryWire)
+    PlanNews(std.sync.Channel<()>)
+    OwnName
+    WarmDelivery
+    LookAtField(FieldLook)
+    ReadNames(NamesLook)
+    AutoHere(AutoLook)
+    AskMicrophone(onset.core.ids.SessionId)
+    Record(Pumping)
+    LoadModel(Loading)
+    OpenStream(Opening)
+    Transcribe(Transcribing)
+    TranscribeFile(FileJob)
+    WarmWriter(Warming)
+    AskWriter(WriterQuestion)
+    AskOnce(Single)
+    FixSlips(SlipQuestion)
+    PolishText(PolishText)
+    Deliver(Parcel)
+    PasteLast(Repeat)
+    Watch(Watching)
+    Download(Fetching)
+    WarmUp(str)
+    TestWriter(Checking)
+    EndPlan
+    PreparePlan
+}
+
+fn drop_work(move w: Work) {
+    match move w {
+        .HotkeyNews(HotkeyWire { news, .. }) => std.sync.Channel.release(move news)
+        .MemoryNews(MemoryWire { news }) => std.sync.Channel.release(move news)
+        .PlanNews(news) => std.sync.Channel.release(move news)
+        .LookAtField(it) => drop_field_look(move it)
+        .ReadNames(it) => drop_names_look(move it)
+        .AutoHere(AutoLook { reply, .. }) => drop_reply(move reply)
+        .Record(it) => drop_pumping(move it)
+        .OpenStream(it) => drop_opening(move it)
+        .Transcribe(it) => drop_transcribing(move it)
+        .TranscribeFile(it) => drop_file_job(move it)
+        .AskWriter(it) => drop_question(move it)
+        .AskOnce(it) => drop_single(move it)
+        .FixSlips(it) => drop_slip_question(move it)
+        .PolishText(it) => drop_polish_text(move it)
+        .Deliver(it) => drop_parcel(move it)
+        .PasteLast(it) => drop_repeat(move it)
+        .TestWriter(it) => drop_checking(move it)
+        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan => ()
+    }
+}
+
+/// `None` is one of the errands that live as long as the engine, in a round after a trap.
+fn do_work(e: Errand, move work: Option<Work>) needs { Ports } {
+    let .Some(it) = move work else {
+        e.stand()
+        return
+    }
+    match move it {
+        .Standing => e.stand()
+        .Transcribe(job) => in_house<Transcribing>(e.house, move job, { h, move it => transcribe_the_recording(e, h, move it) }, drop_transcribing)
+        .TranscribeFile(job) => transcribe_a_file(e, move job)
+        .PolishText(job) => polish_a_text(e.house, move job)
+        other => in_house<Work>(e.house, move other, { h, move it => do_in(e, h, move it) }, drop_work)
+    }
+}
+
+fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
+    match move work {
+        .HotkeyNews(wire) => hand_on_hotkey(h, move wire)
+        .MemoryNews(wire) => hand_on_memory(h, move wire)
+        .PlanNews(news) => {
+            while (try news.recv()).ok() is .Some(_) { h.send(move Msg.PlanConnected) }
+            std.sync.Channel.release(move news)
+        }
+        .OwnName => if onset.core.ports.FrontApp.account_name() is .Some(name) { h.own_name.with({ mut there => there = onset.text.own_name.OwnName.from_account(name) }) }
+        .WarmDelivery => { let _ = (try onset.core.ports.FrontApp.current()).is_ok() }
+        .LookAtField(look) => look_at_the_field(h, move look)
+        .ReadNames(look) => read_the_names(move look)
+        .AutoHere(look) => look_for_auto(move look)
+        .AskMicrophone(session) => h.send(move Msg.MicrophoneAnswer { session, answer: onset.core.ports.Permissions.check(.Microphone) })
+        .Record(it) => record(h, move it)
+        .LoadModel(it) => load_the_model(e, h, it)
+        .OpenStream(it) => open_the_stream(e, h, move it)
+        .WarmWriter(it) => warm_up_writer(h, it)
+        .AskWriter(it) => ask_the_writer(h, move it)
+        .AskOnce(it) => ask_for_one(move it)
+        .FixSlips(it) => fix_slips(h, move it)
+        .Deliver(it) => deliver_the_words(h, move it)
+        .PasteLast(it) => paste_the_last(h, move it)
+        .Watch(it) => watch_a_field(h, it)
+        .Download(it) => fetch_a_model(h, it)
+        .WarmUp(path) => warm_up_the_model(e, h, path)
+        .TestWriter(it) => check_a_provider(h, move it)
+        .EndPlan => { let _ = (try Plan.disconnect()).is_ok() }
+        .PreparePlan => { let _ = (try Plan.prepare(std.perf.now_ns() + PREPARE_LIMIT)).is_ok() }
+        other => drop_work(move other)
+    }
+}
+
+/// The errands that live as long as the engine.
+fn Errand.stand(e: Errand) needs { Ports } {
+    match e.lost {
+        .Loop => run_loop(e.house)
+        .Observer => e.house.with({ h => tell_the_observer(h) })
+        .Kept => e.house.with({ h => work_on_kept(e, h) })
+        .History => e.house.with({ h => keep_history(h) })
+        _ => ()
+    }
+}
+
+/// The thread that talks to the app, one word after the other.
+fn tell_the_observer(h: House) needs { onset.core.ports.EngineObserver } {
+    while (try h.news.recv()).ok() is .Some(news) {
+        match news {
+            .Status(status) => onset.core.ports.EngineObserver.on_status_changed(status)
+            .AudioLevel(level) => onset.core.ports.EngineObserver.on_audio_level(level)
+            .PartialText(text) => onset.core.ports.EngineObserver.on_partial_text(text)
+            .DictationFinished(entry) => onset.core.ports.EngineObserver.on_dictation_finished(entry)
+            .DictationSaved(entry) => onset.core.ports.EngineObserver.on_dictation_saved(entry)
+            .DictationUnsaved(entry) => onset.core.ports.EngineObserver.on_dictation_unsaved(entry)
+            .StyleChosen(choice) => onset.core.ports.EngineObserver.on_style_chosen(choice)
+            .WordLearned(word) => onset.core.ports.EngineObserver.on_word_learned(word)
+            .DownloadProgress(progress) => onset.core.ports.EngineObserver.on_download_progress(progress)
+            .Error(why) => onset.core.ports.EngineObserver.on_error(why)
+            .Over => return
+        }
+    }
+}

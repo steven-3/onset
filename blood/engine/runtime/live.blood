@@ -1,0 +1,79 @@
+//// What the threads that work on one dictation share. It goes when the last of them is done.
+namespace onset.engine.runtime
+
+struct Live {
+    session: onset.core.ids.SessionId
+    is_cancelled: Atomic<bool> = Atomic.new(false)
+    /// Settles the race between a cancel and the paste. Whichever claims first wins. Once the text has been
+    /// handed to the target app a cancel is too late and the dictation ends as delivered.
+    paste: Atomic<u32> = Atomic.new(OPEN)
+    /// Whether the words go to a field that takes secret text.
+    looks: Mutex<Looks>
+    /// The apps that ran at key down, once they are read.
+    app_names: Mutex<Option<Vec<str>>> = Mutex.new(.None)
+    /// The names it may have, those of the window in front among them, once they are read.
+    around: Mutex<Option<Shared<Around>>>
+    /// The end of the recording is asked for here, and what was recorded comes there.
+    stop: std.sync.Channel<StopCapture>
+    captured: std.sync.Channel<Captured>
+    /// The recognizer's stream on its way to the recording.
+    streams: std.sync.Channel<onset.core.ports.SttStream>
+    /// Everything recorded so far, should the recording trap. Empty once that has ended well.
+    sound: Mutex<Vec<f32>> = Mutex.new([])
+    /// All of it, once it has ended.
+    recorded: Mutex<Option<Shared<Recorded>>>
+    is_handed_over: Atomic<bool> = Atomic.new(false)
+    /// The recognizer's stream that is open for it, one more than its id, should its thread trap. 0 for none.
+    open_stream: Atomic<u64> = Atomic.new(0)
+}
+
+const OPEN: u32 = 0
+const CANCELLED: u32 = 1
+const PASTING: u32 = 2
+
+fn Live.new(session: onset.core.ids.SessionId) -> Shared<Live> {
+    Shared.new(Live {
+        session
+        looks: Mutex.new(Looks { answered_bell: Bell.new() })
+        around: Mutex.new(.None)
+        stop: std.sync.Channel.unbounded()
+        captured: std.sync.Channel.unbounded()
+        streams: std.sync.Channel.unbounded()
+        recorded: Mutex.new(.None)
+    })
+}
+
+fn leave_live(move l: Shared<Live>) {
+    Shared.release_with(move l, { move live =>
+        let Live { app_names, looks, around, stop, captured, streams, sound, recorded, .. } = move live
+        let _ = Mutex.into_inner(move app_names)
+        let Looks { answered_bell, .. } = move Mutex.into_inner(move looks)
+        drop_bell(move answered_bell)
+        if move Mutex.into_inner(move around) is .Some(it) { Shared.release(move it) }
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.close_drain(move captured, drop_captured)
+        std.sync.Channel.release(move streams)
+        let _ = Mutex.into_inner(move sound)
+        if move Mutex.into_inner(move recorded) is .Some(it) { Shared.release(move it) }
+    })
+}
+
+/// The delivery thread calls this just before it hands the text over. `false` means the session was
+/// cancelled first.
+fn Live.begin_paste(l: Live) -> bool { l.paste.compare_exchange(OPEN, PASTING, .SeqCst, .SeqCst).1 }
+
+/// `false` means the paste began first.
+fn Live.cancel_paste(l: Live) -> bool {
+    let (seen, is_ours) = l.paste.compare_exchange(OPEN, CANCELLED, .SeqCst, .SeqCst)
+    is_ours || seen == CANCELLED
+}
+
+fn Live.is_over(l: Live) -> bool { l.is_cancelled.load(.SeqCst) }
+
+/// The names nearby, once they are read.
+fn Live.around(l: Live) -> Option<Shared<Around>> {
+    l.around.with({ mut a => match a {
+        .Some(it) => .Some(it.share())
+        .None => .None
+    } })
+}
