@@ -1,0 +1,40 @@
+namespace compare.engine.log
+
+@derive(std.Json)
+priv struct Told { at_ms: u64, event: onset.engine.log.Event }
+
+@derive(std.Json)
+priv struct Runs { place: compare.engine.storage.Place, path: str, max_bytes: u64, runs: Vec<Vec<Told>> }
+
+@derive(std.Json)
+priv struct Answer { in_time: Vec<bool>, modes: Vec<u32>, left: Vec<compare.engine.storage.Left>, inner: Vec<str> }
+
+priv bundle System = { onset.engine.log.System, std.sys.Threads }
+
+priv fn file(all: Runs) -> Answer needs { System } fails { std.sys.IoError } {
+    let root = all.place.make()?
+    let in_time: Vec<bool> = []
+    for events in all.runs {
+        let log = onset.engine.log.open_with("$root/${all.path}", all.max_bytes, 64)?
+        for told in events { log.sender.emit(told.at_ms, told.event) }
+        in_time.push(onset.engine.log.finish(move log, 5_000_000_000))
+    }
+    let modes: Vec<u32> = []
+    for path in [root.clone(), "$root/logs"] { if (try std.sys.Fs.stat(path)) is .Ok(about) { modes.push(about.mode.to_u32() % 512) } }
+    let inner: Vec<str> = []
+    for name in ["inflect.log", "inflect.log.1"] { if (try std.sys.Fs.read("$root/logs/$name")) is .Ok(text) { inner.push(std.text.from_utf8_lossy(text)) } }
+    Answer { in_time, modes, left: all.place.left()?, inner }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { System } {
+    match name {
+        "line" => c.run<Told, str> { told => onset.engine.log.format.line(told.at_ms, told.event) }
+        "file" => c.run<Runs, Option<Answer>> { all => (try file(all)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_engine_log")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, std.sys.Threads.Live, onset.os.rights.Rights } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

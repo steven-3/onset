@@ -1,0 +1,123 @@
+namespace onset.engine.log
+
+priv fn look(can_type: bool) -> Event {
+    .Readiness { trigger: "changed", readiness: onset.core.diagnostics.ReadinessSnapshot { microphone: .Granted, accessibility_trusted: can_type, listen_event_access: true, post_event_access: true, secure_keyboard_input: false } }
+}
+
+priv fn stopped() -> Event { .HotkeyTapStopped }
+
+test "a line has the time first and stays one line, without the home folder" {
+    assert onset.engine.log.format.line(0, stopped()) == "1970-01-01T00:00:00.000Z event=hotkey.tap_stopped"
+    assert onset.engine.log.format.line(1_709_251_199_999, stopped()).starts_with("2024-02-29T23:59:59.999Z ")
+    // The clock of a computer may say anything.
+    assert onset.engine.log.format.line(std.u64.MAX, stopped()).ends_with(" event=hotkey.tap_stopped")
+    let broken = onset.core.failure.FailureReason.new(.Io, "line one\nline \"two\"\r\nline three", [])
+    assert onset.engine.log.format.line(0, .ObserverError { reason: broken }).ends_with(" event=error reason_kind=io reason=\"line one line 'two' line three\"")
+    let home = onset.core.failure.FailureReason.new(.Other, "/Users/someone/Applications\nis not writable", ["/Users/someone"])
+    let update = onset.engine.log.format.line(0, .Update { step: .InstallFailed, version: .Some("0.2.0-nightly.20261222"), reason: .Some(home) })
+    assert update.contains(" event=update step=install_failed version=0.2.0-nightly.20261222 reason_kind=other reason=") && !update.contains("someone") && !update.contains("\n")
+}
+
+test "the file and its folder are private, and one older file is kept" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-log-")?
+        defer { let _: Option<()> = try folder.close() }
+        let logs = "${folder.path()}/logs"
+        let path = "$logs/inflect.log"
+        let log = open_with(path, 200, CAPACITY)?
+        for i in 0..8 { log.sender.emit(i * 1_000, look(i % 2 == 0)) }
+        assert finish(move log, 2_000_000_000)
+        assert std.sys.Fs.stat(logs)?.mode % 512 == 448 && std.sys.Fs.stat(path)?.mode % 512 == 384 && std.sys.Fs.stat(rotated_path(path))?.mode % 512 == 384
+        assert std.sys.Fs.list(logs)?.len() == 2
+    }
+}
+
+test "the newest look at the permissions is the first line of every new file" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-log-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/inflect.log"
+        let log = open_with(path, 240, CAPACITY)?
+        log.sender.emit(1_000, look(false))
+        log.sender.emit(2_000, look(true))
+        for i in 0..20 { log.sender.emit(3_000 + i, stopped()) }
+        assert finish(move log, 2_000_000_000)
+        let lines = std.text.lines(std.sys.Fs.read_text(path)?)
+        assert lines[0] == onset.engine.log.format.line(2_000, look(true)) && lines.len() > 1
+    }
+}
+
+test "what finds no room is counted on the next line, and again when that was not written" {
+    let lines: std.sync.Channel<Line> = std.sync.Channel.new(2)
+    let between = Shared.new(Between { dropped: Atomic.new(0), done: std.sync.WaitFlag.new() })
+    let sender = Sender { open: .Some(Open { lines: lines.sink(), between: between.share() }) }
+    let from = std.perf.now_ns()
+    for i in 0..7 { sender.emit(i, stopped()) }
+    assert std.perf.now_ns() - from < 100_000_000
+    lines.close()
+    let written: Vec<str> = []
+    write_all(lines, between, { text, _ =>
+        written.push(text.clone())
+        // The disk is full at the first line.
+        written.len() > 1
+    })
+    release(move sender)
+    std.sync.Channel.release(move lines)
+    let_go(move between)
+    assert written.len() == 2 && written[0].ends_with(" dropped=5\n") && written[1].ends_with("001Z event=hotkey.tap_stopped dropped=5\n")
+}
+
+test "quitting does not wait for a disk that hangs" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-log-")?
+        defer { let _: Option<()> = try folder.close() }
+        // Opening a pipe that nobody reads waits, as a disk that hangs does.
+        let path = "${folder.path()}/inflect.log"
+        let command = std.sys.command("/usr/bin/mkfifo")
+        command.args = [path.clone()]
+        let _ = std.sys.Process.run(command)?
+        let log = open(path, .File)?
+        log.sender.emit(1, stopped())
+        let from = std.perf.now_ns()
+        let is_done = finish(move log, 60_000_000)
+        let took = std.perf.now_ns() - from
+        // Lets the writer go, and shows that the line was not lost to it.
+        let reader = std.sys.command("/bin/cat")
+        reader.args = [path.clone()]
+        let _ = std.sys.Process.run(reader)?
+        assert !is_done && took >= 60_000_000 && took < 400_000_000
+    }
+}
+
+test "a file that cannot be moved away keeps its lines, and is tried again at the next limit" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-log-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/inflect.log"
+        let look = "2026-12-19T10:00:00.000Z event=readiness trigger=launch\n"
+        let line = "2026-12-19T10:00:01.000Z event=hotkey.action action=down\n"
+        std.sys.Fs.make_dir_all("${rotated_path(path)}/blocker")?
+        let file = RotatingFile.new(path, 120)
+        let is_written = true
+        for i in 0..3 { is_written = file.write(if i == 0 { look } else { line }, if i == 0 { "" } else { look }) && is_written }
+        let size = file.size
+        let next = file.rotate_at
+        let while_blocked = std.sys.Fs.read_text(path) ?? ""
+        let is_free = (try std.sys.Fs.remove_tree(rotated_path(path))).is_ok()
+        for _ in 0..4 { is_written = file.write(line, look) && is_written }
+        let after = file.rotate_at
+        file.end()
+        assert is_free && is_written && while_blocked == "$look$line$line" && size == look.len() + 2 * line.len() && next > size && after == 120
+        assert std.sys.Fs.read_text(path)?.starts_with(look) && std.sys.Fs.stat(rotated_path(path))?.kind is .File
+    }
+}
+
+test "without a log nothing is written" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-log-")?
+        defer { let _: Option<()> = try folder.close() }
+        let log = open("${folder.path()}/logs/inflect.log", .Disabled)?
+        log.sender.emit(1, stopped())
+        assert finish(move log, SHUTDOWN_NS) && std.sys.Fs.list(folder.path())?.is_empty()
+    }
+}

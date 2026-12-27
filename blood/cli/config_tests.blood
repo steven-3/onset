@@ -1,0 +1,26 @@
+namespace onset.cli.config
+
+test "a value set by its id is read back, and what is no value is refused" {
+    let s = onset.core.settings.Settings {}
+    for (key, value, says) in [
+        ("mode", "raw", "raw"), ("llm_timeout_ms", " 1500 ", "1500"), ("warm.unload_after_idle_secs", "none", "none")
+        ("warm.unload_after_idle_secs", "Automatic", "automatic"), ("updates.channel", "NIGHTLY", "nightly")
+        ("updates.auto_check", "off", "false"), ("activation", "Hold and Double-Tap", "hold_and_double_tap")
+        ("paste.paste_at_cursor", "no", "false"), ("history.max_entries", "+20", "20"), ("history.max_entries", "null", "none")
+    ] {
+        std.test.assert_eq("$key $value", set(mut s, key, value)?, says)
+        std.test.assert_eq("$key again", get(s, .Some(key.clone()))?, says)
+    }
+    let before = s.clone()
+    for (key, value) in [("updates.channel", "beta"), ("does.not.exist", "1"), ("launch_at_login", "true"), ("sounds", "maybe"), ("llm_timeout_ms", "4294967296"), ("hotkey", "")] {
+        assert (try set(mut s, key, value)) is .Err(_)
+        assert s == before
+    }
+}
+
+test "the list has every setting, in columns" {
+    let lines = std.text.lines(list(onset.core.settings.Settings {}))
+    assert lines.len() == onset.core.settings_schema.setting_descriptors().len() + 1
+    let column = lines[0].find("KIND")?
+    for line in lines { assert line.byte(column - 1) == ' ' && line.byte(column) != ' ' }
+}

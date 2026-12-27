@@ -1,0 +1,21 @@
+/// The folders of this user, which no reason of a failure may name.
+namespace onset.os.homes
+
+/// `std.sys.Env` stays on one thread, because another could change the environment. Onset never does.
+pub shareable extern service Environment {
+    fn var(name: std.ffi.CStr) -> Option<str> = "getenv"
+}
+
+pub fn homes() -> Vec<str> needs { Environment, std.sys.Fs } {
+    let found: Vec<str> = []
+    for name in [c"HOME", c"INFLECT_HOME"] {
+        if Environment.var(name) is .Some(home) { found.push(home.clone()) }
+    }
+    onset.core.failure.home_prefixes(found, { home => (try std.sys.Fs.resolve(home)).ok() })
+}
+
+test "the home folder of this user is found" {
+    provide { std.sys.Host, Environment } {
+        assert homes().contains(std.sys.Env.var("HOME") ?? "")
+    }
+}

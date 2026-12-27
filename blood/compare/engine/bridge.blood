@@ -532,7 +532,7 @@ struct Open { root: str, local_root: str, is_app: bool, language: Option<str>, r
 pub fn open_engine(ask: u64, take: u64, world: u64, input: [u8]) -> u64 {
     let r = Rust { ask, take, world }
     let number: u64 = 0
-    provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner } {
+    provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.os.homes.Environment } {
         let how: Open = decoded(r, "open", std.text.from_utf8_lossy(input))
         let own = onset.os.context.lend<World>(move Shared.new(World { rust: r }))
         let paths = onset.core.paths.DataPaths.from_roots(how.root, how.local_root).with_models_dir(how.models_dir)

@@ -12,7 +12,7 @@ pub struct Engine {
 @derive(Copy)
 pub struct Caller { pub call: u64, pub world: u64 }
 
-pub bundle Opens = { std.sys.Fs, onset.os.rights.Rights, Hands }
+pub bundle Opens = { std.sys.Fs, onset.os.rights.Rights, onset.os.homes.Environment, Hands }
 
 pub fn Engine.open(caller: Caller, paths: onset.core.paths.DataPaths, mode: onset.engine.log.LogMode, language: Option<str>) -> Engine needs { Opens } fails { onset.core.error.InflectError } {
     let settings = onset.engine.settings_store.Store { path: paths.settings_path() }.load()?
@@ -29,6 +29,7 @@ pub fn Engine.open(caller: Caller, paths: onset.core.paths.DataPaths, mode: onse
         world: caller.world
         paths: paths.clone()
         language: language.clone()
+        homes: homes_of(paths)
         process: mode.process()
         door: inbox.sink()
         inbox
@@ -52,6 +53,16 @@ pub fn Engine.open(caller: Caller, paths: onset.core.paths.DataPaths, mode: onse
         fail .Io("spawn engine thread: no thread left")
     }
     engine
+}
+
+/// With links resolved, and the two folders of the engine, which a test puts elsewhere.
+fn homes_of(paths: onset.core.paths.DataPaths) -> Vec<str> needs { onset.os.homes.Environment, std.sys.Fs } {
+    let all = onset.os.homes.homes()
+    all.append_move(onset.core.failure.home_prefixes([paths.root.clone(), paths.local_root.clone()], { home => (try std.sys.Fs.resolve(home)).ok() }))
+    // The longest first, so that a folder in another is replaced whole.
+    all.sort_by { a, b => b.len().cmp(a.len()) }
+    all.dedup()
+    all
 }
 
 fn stand_up(house: Shared<House>, name: str, lost: Lost, kin: Kin) -> bool needs { Hands } { start(house, Hire { name: name.clone(), lost: lost.clone(), kin }, move Work.Standing) }
@@ -295,7 +306,7 @@ pub fn Engine.diagnostics(e: Engine) -> onset.core.diagnostics.DiagnosticsSnapsh
     }
 }
 
-fn House.reason_for_log(h: House, raw: Option<str>) -> Option<onset.core.failure.FailureReason> { if raw is .Some(it) { .Some(onset.core.failure.FailureReason.new(.Other, it, h.homes())) } else { .None } }
+fn House.reason_for_log(h: House, raw: Option<str>) -> Option<onset.core.failure.FailureReason> { if raw is .Some(it) { .Some(onset.core.failure.FailureReason.new(.Other, it, h.homes)) } else { .None } }
 
 pub fn Engine.log_hotkey_arm_state(e: Engine, state: onset.core.diagnostics.HotkeyArmState, reason: Option<str>) { e.house.with({ h => h.send(move Msg.LogHotkeyArmState { state, reason: h.reason_for_log(reason) }) }) }
 

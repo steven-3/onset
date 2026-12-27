@@ -133,7 +133,7 @@ fn count_chars(text: str) -> u64 {
 
 fn copy_only(text: str) -> bool needs { onset.core.ports.TextInjector } { (try onset.core.ports.TextInjector.deliver(text, onset.core.settings.PasteBehavior { paste_at_cursor: false, restore_clipboard: false })).is_ok() }
 
-fn House.why_not_delivered(h: House, raw: str) -> onset.core.failure.FailureReason { onset.core.failure.FailureReason.new(.Delivery, raw, h.homes()) }
+fn House.why_not_delivered(h: House, raw: str) -> onset.core.failure.FailureReason { onset.core.failure.FailureReason.new(.Delivery, raw, h.homes) }
 
 fn Actor.handle_delivered(mut a: Actor, done: Delivered) needs { Ports } {
     let session = done.session

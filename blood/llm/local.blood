@@ -15,7 +15,7 @@ const SHUTDOWN_NS: u64 = 500_000_000
 const SHUTDOWN_WRITE_NS: u64 = 100_000_000
 const LOOK_AGAIN_MS: u64 = 2
 
-pub service LocalLlama {
+pub shareable service LocalLlama {
     fn complete(model_path: str, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError }
     /// Whether the model and its helper are there. Loads nothing.
     fn check(model_path: str, timeout_ns: u64) -> onset.llm.http.Verdict

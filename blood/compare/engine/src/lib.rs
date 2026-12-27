@@ -20,6 +20,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use world::{Blood, Nothing, Progress, World};
 
+/// How many errands of the Blood engines trapped so far.
+pub fn traps() -> u64 {
+    world::TRAPS.load(Ordering::SeqCst)
+}
+
 struct Inner {
     paths: DataPaths,
     engine: u64,

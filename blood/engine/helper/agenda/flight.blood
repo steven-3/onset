@@ -1,0 +1,88 @@
+/// Which events are flights. Only a title that is written like one counts. When unsure, it is a plain
+/// event, which is told all the same.
+namespace onset.engine.helper.agenda.flight
+
+/// What may stand between two airports in one word.
+const BETWEEN: [str; 5] = ["-", "–", "→", "/", ">"]
+const ARROWS: [str; 7] = ["→", "-", "–", "->", ">", "➔", "➝"]
+
+/// "Flight to Lisbon", "Flight TP 1234", "✈ LIS → JFK" or "TP1234 LIS-JFK", but not "Book the flight to
+/// Lisbon" or "Flight simulator".
+pub fn is_flight(title: str) -> bool {
+    let words = words_of(title)
+    if words.len() > 0 && onset.core.chars.ascii_lowercase(words[0]) == "flight" {
+        // A name of a place stands after "to" and "from", with a capital letter.
+        if words.len() > 1 {
+            let next = onset.core.chars.ascii_lowercase(words[1])
+            if next == "to" || next == "from" { return words.len() > 2 && onset.core.chars.first(words[2]) is .Some(c) && onset.core.chars.is_uppercase(c) }
+        }
+        let after: Vec<str> = [words[i].clone() for i in 1..words.len()]
+        return has_number(after) || has_route(after)
+    }
+    let is_plane = title.contains("✈") || title.contains("🛫") || title.contains("🛬")
+    let is_numbered = has_number(words)
+    let is_routed = has_route(words)
+    if is_plane { is_numbered || is_routed } else { is_numbered && is_routed }
+}
+
+/// Without those that are only signs.
+priv fn words_of(title: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    let is_text = false
+    for c in title.chars() {
+        if std.text.is_whitespace(c) || c == ':' || c == ',' || c == '(' || c == ')' || c == '·' || c == '|' {
+            if is_text || is_arrow(word) { words.push(word.clone()) }
+            word = ""
+            is_text = false
+        } else {
+            word.push_char(c)
+            is_text = is_text || std.text.is_alphanumeric(c)
+        }
+    }
+    if is_text || is_arrow(word) { words.push(word) }
+    words
+}
+
+/// "TP1234", or "TP 1234".
+priv fn has_number(words: Vec<str>) -> bool {
+    for i in 0..words.len() {
+        let bytes: [u8] = words[i]
+        if bytes.len() > 2 && is_airline(bytes[..2]) && is_digits(bytes[2..]) { return true }
+        if i > 0 && is_digits(bytes) && is_airline(words[i - 1]) { return true }
+    }
+    false
+}
+
+priv fn is_airline(code: [u8]) -> bool {
+    if code.len() != 2 { return false }
+    for b in code { if !std.text.is_ascii_upper(b) && !std.text.is_ascii_digit(b) { return false } }
+    std.text.is_ascii_upper(code[0]) || std.text.is_ascii_upper(code[1])
+}
+
+priv fn is_digits(text: [u8]) -> bool {
+    for b in text { if !std.text.is_ascii_digit(b) { return false } }
+    text.len() >= 1 && text.len() <= 4
+}
+
+/// "LIS-JFK", "LIS → JFK" or "LIS to JFK".
+priv fn has_route(words: Vec<str>) -> bool {
+    for i in 0..words.len() {
+        let word = words[i]
+        for between in BETWEEN {
+            if (try std.text.split_once(word, between)) is .Ok(pair) && is_airport(pair.before) && is_airport(pair.after) { return true }
+        }
+        if i > 1 && is_airport(words[i - 2]) && (is_arrow(words[i - 1]) || words[i - 1] == "to") && is_airport(word) { return true }
+    }
+    false
+}
+
+priv fn is_airport(code: [u8]) -> bool {
+    for b in code { if !std.text.is_ascii_upper(b) { return false } }
+    code.len() == 3
+}
+
+priv fn is_arrow(word: str) -> bool {
+    for arrow in ARROWS { if word == arrow { return true } }
+    false
+}

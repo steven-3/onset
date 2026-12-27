@@ -14,7 +14,7 @@ Package {
             "objc_getClass", "objc_allocateClassPair", "objc_registerClassPair", "class_add*", "sel_registerName"
             "object_setInstanceVariable", "object_getInstanceVariable"
             "IsSecureEventInputEnabled", "LMGetKbdType", "TIS*", "UCKeyTranslate", "kAXTrustedCheckOptionPrompt", "kTIS*"
-            "clock_gettime_nsec_np", "getpid", "mach_timebase_info", "pthread_main_np", "sysctlbyname", "usleep"
+            "clock_gettime_nsec_np", "getenv", "getloadavg", "getpid", "mach_timebase_info", "proc_pid_rusage", "pthread_main_np", "sysctlbyname", "usleep"
             "_NSConcreteStackBlock", "_dispatch_main_q", "_dispatch_source_type_memorypressure", "dispatch_*"
             "AVCaptureDevice", "authorizationStatusForMediaType:", "requestAccessForMediaType:completionHandler:"
             "NSBundle", "NSFileManager", "NSFullUserName", "NSRunningApplication", "NSWorkspace"

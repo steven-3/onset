@@ -38,12 +38,70 @@ pub struct ModelFile {
 
 pub fn megabytes(bytes: u64) -> f64 { bytes.to_f64() / (1024.0 * 1024.0) }
 
-pub fn memory_of(_pid: u32) -> Option<ProcessMemory> { onset.engine.not_ported.yet() }
+/// `struct rusage_info_v4`.
+@repr(C) struct Usage {
+    id: [u8; 16]
+    /// In the order of `sys/resource.h`: the ones that are read below are `ri_pageins`,
+    /// `ri_resident_size`, `ri_phys_footprint`, `ri_diskio_bytesread` and `ri_lifetime_max_phys_footprint`.
+    counts: [u64; 35]
+}
 
-pub fn own_memory() -> Option<ProcessMemory> { onset.engine.not_ported.yet() }
+/// `RUSAGE_INFO_V4`.
+const VERSION: i32 = 4
 
-pub fn load_average() -> Option<LoadAverage> { onset.engine.not_ported.yet() }
+@target(os: "macos")
+pub shareable extern service Counters {
+    fn usage(pid: i32, version: i32, mut info: Usage) -> i32 = "proc_pid_rusage"
+    fn averages(@ptr mut out: [f64], count: i32) -> i32 = "getloadavg"
+}
 
-pub fn machine() -> Machine { onset.engine.not_ported.yet() }
+pub fn memory_of(pid: u32) -> Option<ProcessMemory> needs { Counters } {
+    let info = Usage { id: [0; 16], counts: [0; 35] }
+    if Counters.usage(pid.cast_signed(), VERSION, mut info) != 0 { return .None }
+    .Some(ProcessMemory {
+        pid
+        rss_bytes: info.counts[6]
+        phys_footprint_bytes: info.counts[7]
+        peak_phys_footprint_bytes: info.counts[28]
+        pageins: info.counts[4]
+        diskio_bytesread: info.counts[16]
+    })
+}
 
-pub fn sha256_of(_path: str) -> str needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn own_memory() -> Option<ProcessMemory> needs { Counters } { memory_of(std.os.current_pid()) }
+
+pub fn load_average() -> Option<LoadAverage> needs { Counters } {
+    let all: [f64; 3] = [0.0; 3]
+    if Counters.averages(mut all, 3) < 3 { return .None }
+    .Some(LoadAverage { one_min: all[0], five_min: all[1], fifteen_min: all[2] })
+}
+
+pub fn machine() -> Machine needs { std.sys.Process, std.sys.Env, std.os.Libc, onset.os.mac.memory.Pressure } {
+    let version: Option<str> = match said("sw_vers", ["-productVersion"]) {
+        .Some(product) => Option.Some(if said("sw_vers", ["-buildVersion"]) is .Some(build) { "macOS $product ($build)" } else { "macOS $product" })
+        .None => .None
+    }
+    Machine {
+        os: "macos"
+        os_version: version
+        // Rust's name for it.
+        arch: if std.os.uname_arch() is .Some(.Aarch64) { "aarch64" } else { "x86_64" }
+        cpu_brand: said("sysctl", ["-n", "machdep.cpu.brand_string"])
+        cpu_cores: std.os.cpu_count().to_u32()
+        total_memory_bytes: onset.os.mac.memory.total_bytes()
+    }
+}
+
+/// What a program printed, if it had something to say.
+priv fn said(program: str, args: [str]) -> Option<str> needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    for word in args { std.sys.arg(mut command, word) }
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(output) = ran else { return .None }
+    let text = onset.core.chars.trimmed(output.stdout)
+    if text.len() == 0 { .None } else { .Some(text) }
+}
+
+pub fn sha256_of(path: str) -> str needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.core.error.InflectError } {
+    try { onset.models.download.measured(path)?.1 } catch { why => fail .Io("failed to read $path for hashing: ${why.kind}") }
+}

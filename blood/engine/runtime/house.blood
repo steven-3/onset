@@ -57,6 +57,8 @@ struct House {
     unanswered: Mutex<Vec<u64>> = Mutex.new([])
     /// The question the loop has in hand, or 0.
     ask_in_hand: Atomic<u64> = Atomic.new(0)
+    /// The folders that say who the user is, kept out of the log.
+    homes: Vec<str>
     /// Requests to a language model up to these numbers are cancelled.
     stopped_rewrites: Atomic<u64> = Atomic.new(0)
     stopped_slips: Atomic<u64> = Atomic.new(0)
@@ -137,10 +139,7 @@ fn House.emit(h: House, event: onset.engine.log.Event) needs { std.sys.Clock } {
 
 fn House.unique_id(h: House, prefix: str) -> str needs { std.sys.Clock } { onset.core.ids.unique_id(prefix, epoch_ms(), h.id_tag, h.ids.fetch_add(1, .Relaxed) + 1) }
 
-/// The folders that say who the user is, kept out of the log.
-fn House.homes(h: House) -> Vec<str> { [h.paths.root.clone(), h.paths.local_root.clone()] }
-
-fn House.reason_of(h: House, why: onset.core.error.InflectError) -> onset.core.failure.FailureReason { onset.core.failure.FailureReason.from_error(why, h.homes()) }
+fn House.reason_of(h: House, why: onset.core.error.InflectError) -> onset.core.failure.FailureReason { onset.core.failure.FailureReason.from_error(why, h.homes) }
 
 fn House.own_name(h: House) -> Option<onset.text.own_name.OwnName> { h.own_name.with({ mut name => name.clone() }) }
 

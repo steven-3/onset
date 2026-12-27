@@ -158,6 +158,8 @@ struct RestoreState {
 struct RestoreCoordinator {
     state: Mutex<RestoreState>,
     cvar: Condvar,
+    /// `write_pasteboard_text`, or in a test one that the system refuses.
+    write: fn(&NSPasteboard, &str, bool) -> Result<isize>,
 }
 
 impl RestoreCoordinator {
@@ -165,6 +167,7 @@ impl RestoreCoordinator {
         Self {
             state: Mutex::new(RestoreState::default()),
             cvar: Condvar::new(),
+            write: write_pasteboard_text,
         }
     }
 
@@ -198,7 +201,16 @@ impl RestoreCoordinator {
                 guard.pending = None;
             }
 
-            write_pasteboard_text(&board, text, transient)
+            let written = (self.write)(&board, text, transient);
+            // The board was emptied for the words. What was on it comes back at once.
+            if written.is_err() {
+                guard.pending = None;
+                if let Some(snapshot) = guard.preserved_snapshot.take() {
+                    snapshot.restore(&board);
+                }
+                self.cvar.notify_all();
+            }
+            written
         })?;
 
         if restore_clipboard {
@@ -617,6 +629,52 @@ mod tests {
         assert_eq!(waited(0), Duration::ZERO);
         assert_eq!(waited(3), Duration::from_millis(30));
         assert_eq!(waited(usize::MAX), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn the_clipboard_comes_back_at_once_when_the_words_cannot_be_written() {
+        fn refused(board: &NSPasteboard, _text: &str, _transient: bool) -> Result<isize> {
+            board.clearContents();
+            Err(InflectError::Deliver("refused".to_owned()))
+        }
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let name = board.name().to_string();
+        let delay = Duration::from_secs(60);
+        write_pasteboard_text(&board, "copied before", false).unwrap();
+        let mut coordinator = RestoreCoordinator::new();
+        coordinator.write = refused;
+        let failed = Arc::new(coordinator);
+        let write = |to: &Arc<RestoreCoordinator>| {
+            to.prepare_and_write(Some(&name), "dictated", true, true, delay)
+        };
+        assert!(write(&failed).is_err());
+        assert_eq!(
+            read_pasteboard_text(&board).as_deref(),
+            Some("copied before")
+        );
+        // Nothing is left to bring back later.
+        failed.wait_idle();
+
+        // The words of the dictation before are still on it.
+        let mut coordinator = RestoreCoordinator::new();
+        coordinator.write = |board, text, transient| {
+            if text == "dictated again" {
+                return refused(board, text, transient);
+            }
+            write_pasteboard_text(board, text, transient)
+        };
+        let second = Arc::new(coordinator);
+        write(&second).unwrap();
+        assert!(
+            second
+                .prepare_and_write(Some(&name), "dictated again", true, true, delay)
+                .is_err()
+        );
+        assert_eq!(
+            read_pasteboard_text(&board).as_deref(),
+            Some("copied before")
+        );
+        second.wait_idle();
     }
 
     #[test]

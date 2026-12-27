@@ -359,7 +359,7 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
   - A letter asks for no memory, measured over 200,000. A press of the shortcut puts one piece of news into a queue without a limit, which does ask for some now and then.
   - Everything else runs later in the same loop, woken by a source: news about the tap, and asking the keyboard what is still held.
   - A trap ends only the inner of two calls. The outer one then lets the key go on to the app. The state machine is out of its slot while a key is worked on, so the next key starts with a new one, and a recording that ran gets its `Up`.
-- Blood puts the clipboard back in two cases where the Rust does not: when writing the text failed, and when a copy goes to another board while a paste is pending. The first loses the clipboard in the Rust. It is not fixed there, because no test could make the system refuse to write.
+- Blood puts the clipboard back in one case where the Rust does not: when a copy goes to another board while a paste is pending. When the text of a paste cannot be written, both put the old content back at once. When a plain copy cannot be written, such as one from History, both lose what was there.
 - When no thread can be started, the paste waits on the spot until the clipboard is back. In the Rust it then stays as it is.
 - Text that the system cuts in the middle of an emoji comes with U+FFFD for the half, as in Rust. The Blood code of step 0 gave no text at all.
 - The comparison reads a window of its own, off the screen and behind all others. While the display sleeps macOS shows no window, and then `platform.macos.window` says SKIPPED. `caffeinate -u -t 60` wakes it.

@@ -47,3 +47,8 @@ path = "../../../crates/inflect-engine/tests/hotkey_lifecycle.rs"
 [[test]]
 name = "local_llm_cancel"
 path = "../../../crates/inflect-engine/tests/local_llm_cancel.rs"
+
+# The Blood engine is built with optimisation, and the two are compared by what comes first.
+[profile.dev]
+opt-level = 2
+debug = 1

@@ -1,0 +1,21 @@
+namespace onset.engine.adapters
+
+test "another thread asks the models, and nothing is there yet" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk, onset.os.homes.Environment, Models.Real } {
+        let folder = std.r#test.TempDir.with_prefix("onset-adapters-")?
+        defer { let _: Option<()> = try folder.close() }
+        let paths = onset.core.paths.DataPaths.from_root(folder.path().clone())
+        let all = Models.catalog()?
+        assert all.len() > 0
+        let id = all[0].id.clone()
+        assert Models.installed(paths)?.len() == 0 && Models.find(paths, id)? is .None && !Models.remove(paths, id)?
+        assert Models.disk_usage(paths)?.total_bytes == 0
+        assert (try Models.import(paths, "${folder.path()}/none.gguf", .None)) is .Err(_)
+        assert (try Models.pull(paths, id, { => true }, { _ => () })) is .Err(_)
+        std.test.assert_eq("delays", Models.retry_delays(), [15_000_000_000, 60_000_000_000, 300_000_000_000])
+        match move std.sys.Thread.spawn(paths, std.sys.Thread.Options {}, { move there => (try Models.installed(there)).is_ok() }) {
+            .Ok(thread) => { assert thread.join() }
+            .Err(_) => fail std.NotFound {}
+        }
+    }
+}
