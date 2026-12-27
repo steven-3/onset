@@ -26,6 +26,10 @@ protocol AgendaSource: AnyObject {
     func read(_ kinds: Set<AgendaKind>, _ span: FfiAgendaSpan) async -> AgendaItems
     /// Marks a reminder as done.
     func done(_ id: String) async -> Bool
+    /// Puts a reminder on the list that Reminders uses for new ones. Answers with its id.
+    func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String?
+    /// Takes out a reminder that `add` made.
+    func remove(_ id: String) async -> Bool
     /// Where the event or the reminder opens in its own app.
     func page(_ link: FfiAgendaLink) -> URL?
     /// Nothing is read any more.
@@ -130,6 +134,36 @@ final class EventKitAgenda: AgendaSource {
         return true
     }
 
+    func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String? {
+        await Self.add(title, due: Date(ms: due), wholeDay: wholeDay, in: store)
+    }
+
+    @concurrent private nonisolated static func add(_ title: String, due: Date, wholeDay: Bool, in held: Store) async -> String? {
+        guard let list = held.store.defaultCalendarForNewReminders() else { return nil }
+        let reminder = made(title, due: due, wholeDay: wholeDay, in: held.store)
+        reminder.calendar = list
+        do { try held.store.save(reminder, commit: true) } catch { return nil }
+        return reminder.calendarItemIdentifier
+    }
+
+    nonisolated static func made(_ title: String, due: Date, wholeDay: Bool, in store: EKEventStore) -> EKReminder {
+        let reminder = EKReminder(eventStore: store)
+        reminder.title = title
+        let parts: Set<Calendar.Component> = wholeDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
+        reminder.dueDateComponents = Calendar(identifier: .gregorian).dateComponents(parts, from: due)
+        // Without an alarm Reminders shows the time and stays silent.
+        if !wholeDay { reminder.addAlarm(EKAlarm(absoluteDate: due)) }
+        return reminder
+    }
+
+    func remove(_ id: String) async -> Bool { await Self.remove(id, in: store) }
+
+    @concurrent private nonisolated static func remove(_ id: String, in held: Store) async -> Bool {
+        guard let reminder = held.store.calendarItem(withIdentifier: id) as? EKReminder else { return false }
+        do { try held.store.remove(reminder, commit: true) } catch { return false }
+        return true
+    }
+
     /// Apple documents neither address. One that no longer works still opens the app.
     func page(_ link: FfiAgendaLink) -> URL? {
         switch link {
@@ -153,12 +187,12 @@ extension Date {
 }
 
 extension FfiAgendaZone {
-    /// The zone of this Mac for the days that are read, with the next change of the clock.
-    init(_ zone: TimeZone = .current, around now: Date = .now, locale: Locale = .current) {
+    /// The zone of this Mac for the days that are read, or for more of them, with every change of the clock.
+    init(_ zone: TimeZone = .current, around now: Date = .now, days: Double = 4, locale: Locale = .current) {
         let day: TimeInterval = 86_400
         var since = now.addingTimeInterval(-3 * day)
         var offsets = [FfiAgendaOffset(since: 0, seconds: Int32(zone.secondsFromGMT(for: since)))]
-        while let next = zone.nextDaylightSavingTimeTransition(after: since), next < now.addingTimeInterval(4 * day) {
+        while let next = zone.nextDaylightSavingTimeTransition(after: since), next < now.addingTimeInterval(days * day) {
             offsets.append(FfiAgendaOffset(since: next.ms, seconds: Int32(zone.secondsFromGMT(for: next))))
             since = next
         }

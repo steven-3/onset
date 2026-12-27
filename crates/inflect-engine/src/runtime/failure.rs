@@ -83,7 +83,7 @@ impl EngineActor {
         if self.session.session_id() != Some(session) {
             return;
         }
-        let keep = self.settings.history.enabled;
+        let keep = self.keeps_dictation();
         let heard = heard.or_else(|| self.take_recording(session, keep));
         self.forget_dead_recognizer();
         let kept = match heard {
@@ -95,7 +95,13 @@ impl EngineActor {
             }
             _ => false,
         };
-        self.told_on_failure = Some(plain_words(fault, &error, kept, keep));
+        let told = match fault {
+            Fault::Recognizer if self.is_talk() => {
+                InflectError::Stt(copy::ASK_NOT_HEARD.to_owned())
+            }
+            _ => plain_words(fault, &error, kept, keep),
+        };
+        self.told_on_failure = Some(told);
         self.apply_session_event(SessionEvent::Failed { session, error });
         self.told_on_failure = None;
     }
@@ -136,7 +142,9 @@ impl EngineActor {
     fn take_recording(&mut self, session: SessionId, keep: bool) -> Option<Vec<f32>> {
         if matches!(self.session, SessionState::Recording { .. }) {
             // No look at release will come.
-            self.look_at_field(session, super::field::Moment::Release);
+            if !self.is_talk() {
+                self.look_at_field(session, super::field::Moment::Release);
+            }
             self.execute_stop_capture(session, !keep);
         }
         let waiting = self.pending_transcribe.take().map(|p| p.captured);

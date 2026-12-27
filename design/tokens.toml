@@ -134,6 +134,8 @@ notice = 4000
 not_pasted = 8000       # words that are nowhere else on the screen, with Copy
 helper_waiting = 12000  # a thread that waits for the user, and after it the menu has it
 helper_news = 5000      # one that has finished or failed
+helper_answer = 6000    # what Onset says to the user, plus the next for each of its words
+helper_answer_word = 280
 
 [motion]
 pressed_scale = 0.97
@@ -189,6 +191,7 @@ notch_wide = 420.0         # for a message that needs more room
 alert_width = 420.0        # a thread that waits: its name, the question, two buttons
 alert_row = 18.0           # a line of the question
 alert_button = 28.0
+alert_when_gap = 12.0      # between the times and the titles of a list
 alert_pad = 14.0           # above and below, without a notch
 shadow_drop = 6.0
 shadow_blur = 18.0

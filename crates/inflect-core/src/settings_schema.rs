@@ -2,7 +2,10 @@
 //! platform applicability, and typed by-id accessors shared by every platform shell and the CLI.
 
 use crate::build_info::UpdateChannel;
-use crate::copy::{FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT, PASTE_LAST_ABOUT};
+use crate::copy::{
+    ANSWERS_ABOUT, FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT, PASTE_LAST_ABOUT, TALK_ABOUT,
+    TALK_TO_ONSET,
+};
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId, ProviderId};
 use crate::language::{ANY_LANGUAGE, is_language_choice};
@@ -35,6 +38,7 @@ pub enum SettingGroup {
     Memory,
     Helper,
     Agenda,
+    Talk,
 }
 
 impl SettingGroup {
@@ -49,6 +53,7 @@ impl SettingGroup {
             Self::Memory => "Memory",
             Self::Helper => "T3 Code",
             Self::Agenda => "Calendar and reminders",
+            Self::Talk => TALK_TO_ONSET,
         }
     }
 }
@@ -693,6 +698,36 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::Bool(defaults.helper.today),
             platforms: &[SettingPlatform::MacOs],
         },
+        SettingDescriptor {
+            id: "helper.talk",
+            group: SettingGroup::Talk,
+            label: TALK_TO_ONSET,
+            help: TALK_ABOUT,
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.talk),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.talk_shortcut",
+            group: SettingGroup::Talk,
+            label: "Shortcut to talk to Onset",
+            help: "Hold it, say what you need, and let go.",
+            kind: SettingKind::Shortcut,
+            default: SettingValue::Shortcut(defaults.helper.talk_shortcut),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.answers",
+            group: SettingGroup::Talk,
+            label: "Answer questions",
+            help: ANSWERS_ABOUT,
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::Services,
+                nullable: true,
+            },
+            default: SettingValue::ListItem(defaults.helper.answers.map(|id| id.0)),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -738,6 +773,11 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "helper.reminders" => SettingValue::Bool(settings.helper.reminders),
         "helper.due" => SettingValue::Bool(settings.helper.due),
         "helper.today" => SettingValue::Bool(settings.helper.today),
+        "helper.talk" => SettingValue::Bool(settings.helper.talk),
+        "helper.talk_shortcut" => SettingValue::Shortcut(settings.helper.talk_shortcut.clone()),
+        "helper.answers" => {
+            SettingValue::ListItem(settings.helper.answers.as_ref().map(|id| id.0.clone()))
+        }
         _ => return Err(InflectError::Io(format!("unknown setting id: {id}"))),
     };
     Ok(value)
@@ -810,15 +850,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         }
         ("smart_formatting", SettingValue::Bool(v)) => settings.smart_formatting = v,
         ("fix_slips", SettingValue::ListItem(v)) => {
-            let id = v.map(ProviderId::new);
-            if let Some(id) = &id
-                && !settings.is_a_service(id)
-            {
-                return Err(InflectError::Io(format!(
-                    "{id} is not a connected service. Connect one in Models first"
-                )));
-            }
-            settings.fix_slips = id;
+            settings.fix_slips = connected_service(settings, v)?;
         }
         ("learn_from_edits", SettingValue::Bool(v)) => settings.learn_from_edits = v,
         ("read_screen", SettingValue::Bool(v)) => settings.read_screen = v,
@@ -875,17 +907,36 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.reminders", SettingValue::Bool(v)) => settings.helper.reminders = v,
         ("helper.due", SettingValue::Bool(v)) => settings.helper.due = v,
         ("helper.today", SettingValue::Bool(v)) => settings.helper.today = v,
+        ("helper.talk", SettingValue::Bool(v)) => {
+            change_shortcuts(settings, |settings| settings.helper.talk = v)?;
+        }
+        ("helper.talk_shortcut", SettingValue::Shortcut(binding)) => {
+            change_shortcuts(settings, |settings| settings.helper.talk_shortcut = binding)?;
+        }
+        ("helper.answers", SettingValue::ListItem(v)) => {
+            settings.helper.answers = connected_service(settings, v)?;
+        }
         _ => unreachable!("all described ids handled"),
     }
     Ok(())
 }
 
-/// Makes `change`, unless the two shortcuts would then clash.
+fn connected_service(settings: &Settings, id: Option<String>) -> Result<Option<ProviderId>> {
+    let id = id.map(ProviderId::new);
+    match &id {
+        Some(id) if !settings.is_a_service(id) => Err(InflectError::Io(format!(
+            "{id} is not a connected service. Connect one in Models first"
+        ))),
+        _ => Ok(id),
+    }
+}
+
+/// Makes `change`, unless two shortcuts would then clash.
 fn change_shortcuts(settings: &mut Settings, change: impl FnOnce(&mut Settings)) -> Result<()> {
     let mut changed = settings.clone();
     change(&mut changed);
     changed
-        .check_paste_last()
+        .check_shortcuts()
         .map_err(|why| InflectError::Io(why.to_owned()))?;
     *settings = changed;
     Ok(())
@@ -1139,6 +1190,27 @@ mod tests {
         assert!(set_setting(&mut settings, "paste_last.shortcut", keys("Left Option")).is_err());
         set_setting(&mut settings, "paste_last.shortcut", keys("F10")).unwrap();
         assert_eq!(settings.paste_last_shortcut().unwrap().to_string(), "F10");
+        // The same goes for the one that talks to Onset.
+        let on = SettingValue::Bool(true);
+        set_setting(&mut settings, "helper.talk_shortcut", keys("F9")).unwrap();
+        assert!(set_setting(&mut settings, "helper.talk", on.clone()).is_err());
+        set_setting(&mut settings, "helper.talk_shortcut", keys("Right Command")).unwrap();
+        set_setting(&mut settings, "helper.talk", on).unwrap();
+        assert!(set_setting(&mut settings, "helper.talk_shortcut", keys("F10")).is_err());
+        assert!(set_setting(&mut settings, "hotkey", keys("Right Command+D")).is_err());
+        assert_eq!(
+            settings.talk_shortcut().unwrap().to_string(),
+            "Right Command"
+        );
+    }
+
+    #[test]
+    fn questions_go_only_to_a_connected_service() {
+        let mut settings = Settings::default();
+        let to = |id: &str| SettingValue::ListItem(Some(id.to_owned()));
+        assert!(set_setting(&mut settings, "helper.answers", to("local")).is_err());
+        assert!(set_setting(&mut settings, "helper.answers", to("gone")).is_err());
+        assert_eq!(settings.helper.answers, None);
     }
 
     /// What the iPhone app may offer of the desktop's settings. The rest would do nothing there: no

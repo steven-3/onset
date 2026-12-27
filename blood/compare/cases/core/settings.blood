@@ -50,19 +50,13 @@ priv struct Wanted {
 }
 
 @derive(std.Json)
-priv struct Both {
-    hold: onset.core.settings.HotkeyBinding
-    paste: onset.core.settings.HotkeyBinding
-    on: bool
+priv struct Shortcuts {
+    trouble: Option<str>
+    paste: Option<onset.core.settings.HotkeyBinding>
+    talk: Option<onset.core.settings.HotkeyBinding>
 }
 
-@derive(std.Json)
-priv struct Listens { trouble: Option<str>, listens: Option<onset.core.settings.HotkeyBinding> }
-
-priv fn paste_last(both: Both) -> Listens {
-    let settings = onset.core.settings.Settings { hotkey: both.hold.clone(), paste_last: onset.core.settings.PasteLast { enabled: both.on, shortcut: both.paste.clone() } }
-    Listens { trouble: settings.paste_last_trouble(), listens: settings.paste_last_shortcut() }
-}
+priv fn shortcuts(s: onset.core.settings.Settings) -> Shortcuts { Shortcuts { trouble: s.shortcut_trouble(), paste: s.paste_last_shortcut(), talk: s.talk_shortcut() } }
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {
@@ -71,8 +65,8 @@ priv fn table(name: str, mut c: compare.Call) {
         "parse" => c.run(parse)
         "modifier" => c.run(modifier)
         "check" => c.run(check)
-        "paste_last" => c.run(paste_last)
         "find_mode" => c.run<Wanted, Option<onset.core.mode.Mode>> { w => w.settings.find_mode(w.id) }
+        "shortcuts" => c.run(shortcuts)
         "is_a_service" => c.run<onset.core.settings.Settings, bool> { s => if s.fix_slips is .Some(id) { s.is_a_service(id) } else { false } }
         _ => {}
     }

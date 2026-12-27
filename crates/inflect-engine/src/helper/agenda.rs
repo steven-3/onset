@@ -97,18 +97,18 @@ impl AgendaZone {
     }
 
     /// The day, counted from any one day on, and the minute in it.
-    fn local(&self, time: u64) -> (i64, i64) {
+    pub(super) fn local(&self, time: u64) -> (i64, i64) {
         let local = time as i64 + self.offset(time as i64);
         (local.div_euclid(DAY), local.rem_euclid(DAY) / MINUTE as i64)
     }
 
-    fn day(&self, time: u64) -> i64 {
+    pub(super) fn day(&self, time: u64) -> i64 {
         self.local(time).0
     }
 
     /// When the clock shows this. In the hour that a change of the clock leaves out, the same time
     /// after midnight as on any other day.
-    fn at(&self, day: i64, minute: i64) -> u64 {
+    pub(super) fn at(&self, day: i64, minute: i64) -> u64 {
         let local = day * DAY + minute * MINUTE as i64;
         let exact = self
             .offsets
@@ -120,7 +120,7 @@ impl AgendaZone {
             .max(0) as u64
     }
 
-    fn clock(&self, time: u64) -> String {
+    pub(super) fn clock(&self, time: u64) -> String {
         copy::clock_time(self.local(time).1 as u32, self.twelve_hours)
     }
 }
@@ -216,6 +216,14 @@ pub struct AgendaItem {
     pub when: String,
     /// A click joins its call, since it starts now.
     pub joins: bool,
+}
+
+/// An event or a reminder, for a list.
+pub(super) struct Known<'a> {
+    pub(super) title: &'a str,
+    pub(super) at: u64,
+    pub(super) whole_day: bool,
+    pub(super) reminder: bool,
 }
 
 /// Where something in the agenda opens.
@@ -608,6 +616,7 @@ impl Agenda {
                 title: copy::AGENDA_OFF.to_owned(),
                 what: String::new(),
                 line: copy::agenda_off_about(label),
+                rows: Vec::new(),
                 button: copy::UNDO.to_owned(),
                 step: HelperStep::Undo,
                 can_wait: false,
@@ -663,6 +672,7 @@ impl Agenda {
             title: event.title.clone(),
             what,
             line: line.to_owned(),
+            rows: Vec::new(),
             button: if joins {
                 copy::AGENDA_JOIN
             } else {
@@ -686,6 +696,7 @@ impl Agenda {
             title: reminder.title.clone(),
             what: copy::AGENDA_TODAY.to_owned(),
             line: String::new(),
+            rows: Vec::new(),
             button: copy::AGENDA_DONE.to_owned(),
             step: HelperStep::Done {
                 id: reminder.id.clone(),
@@ -715,6 +726,7 @@ impl Agenda {
             title: copy::agenda_several(events as u64, (nudges.len() - events) as u64),
             what: String::new(),
             line: names(nudges.iter().map(|nudge| self.title(nudge))),
+            rows: Vec::new(),
             button: copy::HELPER_SHOW.to_owned(),
             step: HelperStep::Show,
             can_wait: true,
@@ -798,6 +810,41 @@ impl Agenda {
         Some(AgendaLink::Reminder {
             id: reminder.id.clone(),
         })
+    }
+
+    // MARK: For a question
+
+    /// Whether there is anything to look at.
+    pub(super) fn is_read(&self) -> bool {
+        self.read.is_some()
+    }
+
+    /// Everything that was read and is not over, by time. An event is over when it has begun.
+    pub(super) fn known(&self, now: u64) -> Vec<Known<'_>> {
+        let events = self
+            .events
+            .iter()
+            .filter(|event| self.choice.calendar && now < event.start + STARTED)
+            .map(|event| Known {
+                title: &event.title,
+                at: event.start,
+                whole_day: false,
+                reminder: false,
+            });
+        let reminders = self
+            .reminders
+            .iter()
+            .filter(|_| self.choice.reminders)
+            .map(|reminder| Known {
+                title: &reminder.title,
+                at: reminder.due,
+                whole_day: reminder.whole_day,
+                reminder: true,
+            });
+        let mut known: Vec<_> = events.chain(reminders).collect();
+        // Without a time it comes after what has one that day.
+        known.sort_by_key(|it| (self.zone.day(it.at), it.whole_day, it.at));
+        known
     }
 
     // MARK: When to ask again

@@ -770,7 +770,7 @@ impl super::EngineActor {
     /// did is not thrown away: a recording ends as on release, and a transcription under way
     /// runs on. A paste that has begun cannot be taken back, and stays the session.
     fn cut_dictation_off(&mut self) {
-        let keep = self.settings.history.enabled;
+        let keep = self.keeps_dictation();
         if keep {
             self.end_dictation_at(epoch_ms());
         }

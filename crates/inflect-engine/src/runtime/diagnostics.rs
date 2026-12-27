@@ -179,6 +179,9 @@ impl EngineActor {
         {
             self.log_observer_error(&err);
         }
+        if let Err(err) = self.hotkey.set_talk(self.settings.talk_shortcut()) {
+            self.log_observer_error(&err);
+        }
         let generation = self.hotkey_generation.wrapping_add(1);
         self.hotkey_generation = generation;
         let tx = self.self_tx.clone();
@@ -208,6 +211,7 @@ impl EngineActor {
 
     pub(super) fn stop_hotkey_and_cancel(&mut self) -> Result<()> {
         self.learning.stop();
+        self.talk_pressed = None;
         if self.cancel_active_session_internal() {
             self.apply_session_event(self.cancel_event());
         }
@@ -262,6 +266,12 @@ impl EngineActor {
 
     pub(super) fn handle_hotkey_event(&mut self, generation: u64, event: HotkeyEvent) {
         if !self.hotkey_started || generation != self.hotkey_generation {
+            return;
+        }
+        // Another key, a release or hold to talk came before it was held for long enough.
+        if self.talk_pressed.take().is_some()
+            && matches!(event.kind, HotkeyEventKind::Up | HotkeyEventKind::Cancel)
+        {
             return;
         }
         match event.kind {
@@ -340,8 +350,17 @@ impl EngineActor {
                 });
                 self.paste_last_pressed();
             }
+            HotkeyEventKind::TalkDown => {
+                self.log.emit(LogEvent::HotkeyAction {
+                    at_ms: epoch_ms(),
+                    action: HotkeyLogAction::Talk,
+                });
+                self.talk_pressed(event.at_ms);
+            }
             HotkeyEventKind::Cancel => {
-                if self.session != SessionState::Idle && self.cancel_active_session_internal() {
+                if self.session == SessionState::Idle {
+                    self.escape_in_idle();
+                } else if self.cancel_active_session_internal() {
                     self.log.emit(LogEvent::HotkeyAction {
                         at_ms: epoch_ms(),
                         action: HotkeyLogAction::Cancel,
@@ -586,6 +605,9 @@ impl EngineActor {
     }
 
     pub(super) fn record_dictation_cancelled(&mut self, session: SessionId, reason: CancelReason) {
+        if self.is_talk() {
+            return;
+        }
         let outcome = match reason {
             CancelReason::UserCancelled => DictationOutcome::Cancelled,
             CancelReason::NoAudio | CancelReason::EmptyTranscript => DictationOutcome::Empty,

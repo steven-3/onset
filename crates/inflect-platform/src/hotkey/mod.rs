@@ -131,6 +131,12 @@ impl HotkeyListener for PlatformHotkeyListener {
         }
     }
 
+    // Only the Mac app offers it so far.
+    #[cfg(target_os = "macos")]
+    fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        self.inner.set_talk(binding)
+    }
+
     fn validate_binding(&self, binding: &HotkeyBinding) -> Result<()> {
         #[cfg(target_os = "windows")]
         {

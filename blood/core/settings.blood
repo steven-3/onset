@@ -39,10 +39,12 @@ priv fn Modifier.family(m: Modifier) -> Family {
 
 const FAMILIES: [Family; 5] = [.Control, .Option, .Shift, .Command, .Fn]
 
-pub fn Modifier.is_side_specific(m: Modifier) -> bool { !(m is .Control | .Option | .Shift | .Command | .Fn) }
-
 /// Whether one key press can be both: the same modifier, on the same side or on any.
-priv fn overlaps(a: Modifier, b: Modifier) -> bool { a.family() == b.family() && (a == b || !a.is_side_specific() || !b.is_side_specific()) }
+priv fn Modifier.overlaps(m: Modifier, other: Modifier) -> bool {
+    m.family() == other.family() && (m == other || !m.is_side_specific() || !other.is_side_specific())
+}
+
+pub fn Modifier.is_side_specific(m: Modifier) -> bool { !(m is .Control | .Option | .Shift | .Command | .Fn) }
 
 pub fn Modifier.symbol(m: Modifier) -> str {
     match m {
@@ -116,7 +118,6 @@ priv fn normalize_token(raw: str) -> str {
     out
 }
 
-@derive(Eq)
 struct Key {
     name: str
     is_function: bool = false
@@ -248,24 +249,37 @@ pub fn HotkeyBinding.parse(input: str) -> HotkeyBinding fails { HotkeyParseError
     binding
 }
 
-/// Whether somebody who presses the keys of `other` presses those of `b` too. `b` may be a single
-/// modifier, which counts when `other` cannot be pressed without it.
-priv fn is_pressed_with(b: HotkeyBinding, other: HotkeyBinding) -> bool {
+/// Whether somebody who presses the keys of `other` presses these too. `b` may be a single modifier,
+/// which counts when `other` cannot be pressed without it.
+priv fn HotkeyBinding.is_pressed_with(b: HotkeyBinding, other: HotkeyBinding) -> bool {
     let .Some(key) = b.key else {
         // A shortcut that takes the modifier on either side can be pressed with the other one.
         for mine in b.modifiers {
-            if !other.modifiers.any({ theirs => overlaps(mine, theirs) && (!mine.is_side_specific() || mine == theirs) }) { return false }
+            if !other.modifiers.any({ theirs => mine.overlaps(theirs) && (!mine.is_side_specific() || mine == theirs) }) { return false }
         }
         return true
     }
-    let .Some(other_key) = other.key else { return false }
-    if (try canonicalize_key(key)).ok() != (try canonicalize_key(other_key)).ok() { return false }
+    let .Some(their_key) = other.key else { return false }
+    if key_name(key) != key_name(their_key) { return false }
     // The listener lets Fn be held beside a shortcut that does not name it.
-    let mine = b.modifiers.filter({ m => m != .Fn })
-    let theirs = other.modifiers.filter({ m => m != .Fn })
+    let mine = without_fn(b)
+    let theirs = without_fn(other)
     if mine.len() != theirs.len() { return false }
-    for m in mine { if !theirs.any({ t => overlaps(m, t) }) { return false } }
+    for m in mine { if !theirs.any({ t => m.overlaps(t) }) { return false } }
     true
+}
+
+priv fn without_fn(b: HotkeyBinding) -> Vec<Modifier> {
+    let kept: Vec<Modifier> = []
+    for m in b.modifiers { if m != .Fn { kept.push(m) } }
+    kept
+}
+
+priv fn key_name(raw: str) -> Option<str> {
+    match try canonicalize_key(raw) {
+        .Ok(key) => .Some(key.name.clone())
+        .Err(_) => .None
+    }
 }
 
 pub fn HotkeyBinding.display_symbols(b: HotkeyBinding) -> str {
@@ -308,7 +322,7 @@ pub struct PasteBehavior {
     pub restore_clipboard: bool = true
 }
 
-/// The shortcut that pastes the last dictation once more: Control+Command+V. Windows has another one.
+/// The shortcut that pastes the last dictation once more.
 @derive(std.Json, Eq)
 pub struct PasteLast {
     pub enabled: bool = false
@@ -363,6 +377,14 @@ pub struct HelperSettings {
     pub reminders: bool = false
     pub due: bool = true
     pub today: bool = true
+    /// The user holds `talk_shortcut` and tells Onset something, which is never typed.
+    pub talk: bool = false
+    /// Right Command is beside Right Option on every Mac keyboard, and macOS does nothing when it is
+    /// held alone. Right Control is missing on a MacBook.
+    pub talk_shortcut: HotkeyBinding = HotkeyBinding { modifiers: [.RightCommand], key: .None }
+    /// The connected service that answers what is no command. `None` until the user picks one, which is
+    /// their consent that the words of a question go there.
+    pub answers: Option<onset.core.ids.ProviderId> = .None
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold> = []
 }
@@ -446,22 +468,41 @@ pub struct Settings {
     pub helper: HelperSettings = HelperSettings {}
 }
 
-/// Whether `id` is a connected service, and not the model on this computer.
-pub fn Settings.is_a_service(s: Settings, id: onset.core.ids.ProviderId) -> bool {
-    for provider in s.providers { if provider.id == id && !(provider.kind is .LocalLlama { .. }) { return true } }
-    false
+/// What is wrong with the shortcut that pastes the last dictation, in words for the user. It may not
+/// be, or need, the keys of hold to talk while it is on.
+pub fn Settings.paste_last_trouble(s: Settings) -> Option<str> {
+    if s.paste_last.shortcut.key is .None { return .Some(onset.core.copy.PASTE_LAST_NEEDS_KEY.clone()) }
+    if s.paste_last.enabled && s.hotkey.is_pressed_with(s.paste_last.shortcut) { return .Some(onset.core.copy.PASTE_LAST_SAME_KEYS.clone()) }
+    .None
 }
 
 /// The shortcut that pastes the last dictation, while it is on. One that clashes with hold to talk, as a
 /// file changed by hand can have, does nothing: hold to talk goes first.
 pub fn Settings.paste_last_shortcut(s: Settings) -> Option<HotkeyBinding> { if s.paste_last.enabled && s.paste_last_trouble() is .None { .Some(s.paste_last.shortcut.clone()) } else { .None } }
 
-/// What is wrong with the shortcut that pastes the last dictation, in words for the user. It may not
-/// be, or need, the keys of hold to talk while it is on.
-pub fn Settings.paste_last_trouble(s: Settings) -> Option<str> {
-    if s.paste_last.shortcut.key is .None { return .Some(onset.core.copy.PASTE_LAST_NEEDS_KEY.clone()) }
-    if s.paste_last.enabled && is_pressed_with(s.hotkey, s.paste_last.shortcut) { return .Some(onset.core.copy.PASTE_LAST_SAME_KEYS.clone()) }
+/// The shortcut that talks to Onset, while it is on. One that clashes with another does nothing.
+pub fn Settings.talk_shortcut(s: Settings) -> Option<HotkeyBinding> { if s.helper.talk && s.talk_trouble() is .None { .Some(s.helper.talk_shortcut.clone()) } else { .None } }
+
+/// What is wrong with the shortcut that talks to Onset, in words for the user.
+pub fn Settings.talk_trouble(s: Settings) -> Option<str> {
+    if !s.helper.talk { return .None }
+    let talk = s.helper.talk_shortcut.clone()
+    let paste = s.paste_last.shortcut.clone()
+    if talk.is_pressed_with(s.hotkey) || s.hotkey.is_pressed_with(talk) { return .Some(onset.core.copy.TALK_SAME_AS_HOLD.clone()) }
+    if s.paste_last.enabled && (talk.is_pressed_with(paste) || paste.is_pressed_with(talk)) { return .Some(onset.core.copy.TALK_SAME_AS_PASTE_LAST.clone()) }
     .None
+}
+
+/// What is wrong with the shortcuts together, in words for the user.
+pub fn Settings.shortcut_trouble(s: Settings) -> Option<str> {
+    if s.paste_last_trouble() is .Some(why) { return .Some(why) }
+    s.talk_trouble()
+}
+
+/// Whether `id` is a connected service, and not the model on this computer.
+pub fn Settings.is_a_service(s: Settings, id: onset.core.ids.ProviderId) -> bool {
+    for provider in s.providers { if provider.id == id && !(provider.kind is .LocalLlama { .. }) { return true } }
+    false
 }
 
 /// The mode with this id: one from the list, else a built-in one the list does not show.

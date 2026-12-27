@@ -21,6 +21,10 @@ pub(crate) enum ObserverEvent {
     DictationUnsaved(HistoryEntry),
     StyleChosen(StyleChoice),
     WordLearned(LearnedWord),
+    TalkStarted,
+    /// They are the user's: never log them.
+    Talk(String),
+    Escape,
     DownloadProgress(DownloadProgress),
     Error(InflectError),
 }

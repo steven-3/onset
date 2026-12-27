@@ -3,15 +3,20 @@
 //! or screen: whoever asks gives the time in milliseconds since 1970 and says whether the screen
 //! is free.
 //!
-//! `agenda` adds what is coming up in the calendar and the reminders. There is one card at a time for all.
+//! `agenda` adds what is coming up in the calendar and the reminders, and `ask` what the user says to
+//! Onset. There is one card at a time for all.
 
 mod agenda;
+mod ask;
 
 pub use agenda::{
     AgendaEvent, AgendaItem, AgendaLink, AgendaOffset, AgendaReminder, AgendaZone, agenda_span,
 };
 
+pub use ask::{ShotOf, TalkDone, TalkOrder};
+
 use agenda::Agenda;
+use ask::Ask;
 use inflect_core::tokens::duration_ms;
 use inflect_core::{HelperServer, HelperSettings, HelperTold, copy};
 use serde::{Deserialize, Serialize};
@@ -115,23 +120,57 @@ pub enum HelperMark {
     Reminder,
     /// The user turned a kind off.
     Off,
+    /// A service was asked.
+    Asking,
+    /// It answered. The line is the answer, and not only about the title.
+    Answer,
+    Shot,
+    List,
+    /// Onset needs something before it can do that.
+    Hint,
 }
 
 /// What the main button of a card does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HelperStep {
     /// Opens this thread.
-    Open { id: String },
+    Open {
+        id: String,
+    },
     /// Opens the menu, which lists everything.
     Show,
     /// Joins the call of this event.
-    Join { id: String },
+    Join {
+        id: String,
+    },
     /// Opens this event in the calendar.
-    Event { id: String },
+    Event {
+        id: String,
+    },
     /// Marks this reminder as done.
-    Done { id: String },
+    Done {
+        id: String,
+    },
     /// Turns the kind on again that was just turned off.
     Undo,
+    /// Takes out the reminder that Onset just added.
+    Unmake {
+        id: String,
+    },
+    Copy {
+        text: String,
+    },
+    /// Shows this file in the Finder.
+    Reveal {
+        path: String,
+    },
+    /// Opens the settings of the helper.
+    Settings,
+    /// Opens System Settings where macOS allows it to add reminders, or to take screenshots.
+    AllowReminders,
+    AllowScreen,
+    /// The card has no button.
+    Nothing,
 }
 
 /// How the screen is, as the shell sees it.
@@ -139,6 +178,8 @@ pub enum HelperStep {
 pub struct HelperScreen {
     /// No dictation, none of its messages, and nothing that an alert would disturb.
     pub free: bool,
+    /// Only no dictation and none of its messages, which is enough for an answer to the user.
+    pub bar_free: bool,
     /// Locked, asleep or with another user.
     pub away: bool,
     pub menu_open: bool,
@@ -162,6 +203,8 @@ pub struct HelperAlert {
     pub what: String,
     /// The question, or the names of several threads. May be empty.
     pub line: String,
+    /// A short list in place of the line.
+    pub rows: Vec<HelperRow>,
     /// The word on its main button.
     pub button: String,
     pub step: HelperStep,
@@ -169,6 +212,13 @@ pub struct HelperAlert {
     pub can_wait: bool,
     /// It is of a kind that the user can turn off here.
     pub can_stop: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelperRow {
+    /// "10:30", "Tomorrow" or "Waits".
+    pub when: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,6 +371,7 @@ pub struct HelperDesk {
     /// The start of a frame whose rest is still to come.
     left: Vec<u8>,
     agenda: Agenda,
+    ask: Ask,
 }
 
 impl HelperDesk {
@@ -661,6 +712,12 @@ impl HelperDesk {
                 there.due = there.due.filter(|due| choice.waiting && *due > now);
             }
         }
+        self.ask.end_shown(screen.bar_free, self.pointed_at, now);
+        // An answer goes before all news, which then waits as it does for a dictation.
+        let screen = &HelperScreen {
+            free: screen.free && !self.ask.is_shown(),
+            ..*screen
+        };
         let free = screen.shows();
         self.end_shown(free, menu_open, now);
         self.agenda.end_shown(screen, self.pointed_at, now);
@@ -688,6 +745,7 @@ impl HelperDesk {
                     .map(|shown| shown.until),
             )
             .chain(self.agenda.wake_at(screen, self.pointed_at, now))
+            .chain(self.ask.wake_at(self.pointed_at))
             .min();
         let (agenda_held_back, wants_somebody) = self.agenda.waits(screen, now);
         let threads_held_back =
@@ -699,9 +757,9 @@ impl HelperDesk {
             waiting: self.waiting_items(),
             coming: self.agenda.coming(now),
             alert: self
-                .shown
-                .as_ref()
-                .map(alert)
+                .ask
+                .alert()
+                .or_else(|| self.shown.as_ref().map(alert))
                 .or_else(|| self.agenda.alert(now)),
             held_back: !free && (threads_held_back || agenda_held_back),
             wake_at,
@@ -773,7 +831,8 @@ impl HelperDesk {
 
     /// The pointer came onto the alert or left it. It stays while the pointer does.
     pub fn pointed(&mut self, over: bool, now: u64) {
-        self.pointed_at = over && (self.shown.is_some() || self.agenda.is_shown());
+        self.pointed_at =
+            over && (self.shown.is_some() || self.agenda.is_shown() || self.ask.is_shown());
         if over {
             return;
         }
@@ -781,6 +840,7 @@ impl HelperDesk {
             shown.until = shown.until.max(now + READ_MS);
         }
         self.agenda.stay(now);
+        self.ask.stay(now);
     }
 
     /// The user chose Later: what still waits then comes back.
@@ -798,6 +858,7 @@ impl HelperDesk {
     pub fn opened(&mut self) {
         self.close();
         self.agenda.close();
+        self.ask.close();
     }
 
     /// What the calendar and the reminders hold in `agenda_span`. Give it again when they change.
@@ -902,6 +963,7 @@ fn alert(shown: &Shown) -> HelperAlert {
             title: item.title.clone(),
             what: what.to_owned(),
             line: line.to_owned(),
+            rows: Vec::new(),
             button,
             step,
             can_wait: waiting > 0,
@@ -925,6 +987,7 @@ fn alert(shown: &Shown) -> HelperAlert {
         title: copy::helper_count(waiting, count(HelperNews::Finished), failed, shown.more),
         what: String::new(),
         line: names.join(", "),
+        rows: Vec::new(),
         button,
         step,
         can_wait: waiting > 0,

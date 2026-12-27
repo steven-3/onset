@@ -127,6 +127,8 @@ pub mod duration_ms {
     pub const NOT_PASTED: u64 = 8000;
     pub const HELPER_WAITING: u64 = 12000;
     pub const HELPER_NEWS: u64 = 5000;
+    pub const HELPER_ANSWER: u64 = 6000;
+    pub const HELPER_ANSWER_WORD: u64 = 280;
 }
 
 pub mod motion {
@@ -183,6 +185,7 @@ pub mod bar {
     pub const ALERT_WIDTH: f32 = 420.0;
     pub const ALERT_ROW: f32 = 18.0;
     pub const ALERT_BUTTON: f32 = 28.0;
+    pub const ALERT_WHEN_GAP: f32 = 12.0;
     pub const ALERT_PAD: f32 = 14.0;
     pub const SHADOW_DROP: f32 = 6.0;
     pub const SHADOW_BLUR: f32 = 18.0;

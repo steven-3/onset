@@ -301,6 +301,58 @@ const WORDS: &[(&str, &str)] = words![
     AGENDA_REMINDERS_UNASKED
     AGENDA_REMINDERS_REFUSED
     AGENDA_NOT_DONE
+    PASTE_LAST_ABOUT
+    PASTE_LAST_RECORD
+    PASTE_LAST_NEEDS_KEY
+    PASTE_LAST_SAME_KEYS
+    PASTE_LAST_NOTHING
+    SETTINGS_HELPER
+    TALK_TO_ONSET
+    TALK_ABOUT
+    TALK_RECORD
+    TALK_SAME_AS_HOLD
+    TALK_SAME_AS_PASTE_LAST
+    ANSWERS_ABOUT
+    ANSWERS_CONNECT
+    ASK_NOT_HEARD
+    ASK_NOTHING_WAITS
+    ASK_NOTHING_NEXT
+    ASK_NOTHING_TODAY
+    ASK_NOTHING_TOMORROW
+    ASK_NOTHING_OPEN
+    ASK_NOTHING_FORGOTTEN
+    ASK_NEXT
+    ASK_TODAY
+    ASK_TOMORROW
+    ASK_OPEN
+    ASK_FORGOTTEN
+    ASK_WAITS
+    ASK_YESTERDAY
+    ASK_NO_SOURCES
+    ASK_NO_SOURCES_ABOUT
+    ASK_SETTINGS
+    ASK_REMINDER_UNTITLED
+    ASK_REMINDER_ADDED
+    ASK_REMINDER_NO_TIME
+    ASK_REMINDER_EMPTY
+    ASK_REMINDER_EMPTY_ABOUT
+    ASK_REMINDER_REPEATS
+    ASK_REMINDER_REPEATS_ABOUT
+    ASK_REMINDER_REFUSED
+    ASK_REMINDER_REFUSED_ABOUT
+    ASK_REMINDER_FAILED
+    ASK_REMINDER_REMOVED
+    ASK_REMINDER_NOT_REMOVED
+    ASK_NOTHING_TO_UNDO
+    ASK_SHOT_SAVED
+    ASK_SHOT_COPIED
+    ASK_SHOT_FAILED
+    ASK_SHOT_REFUSED
+    ASK_SHOT_REFUSED_ABOUT
+    ASK_NO_SERVICE
+    ASK_NO_SERVICE_ABOUT
+    ASK_OFFLINE
+    ASK_TRY_AGAIN
     UPDATE_REPLACE_BY_HAND
     UPDATE_REOPEN
     UPDATE_CHECK_WAITS
@@ -427,6 +479,20 @@ fn say(s: &Say) -> Option<String> {
         "agenda_flight" => copy::agenda_flight(&s.text, s.number % 1500),
         "agenda_due_today" => copy::agenda_due_today(s.number),
         "agenda_several" => copy::agenda_several(s.number % 4, (s.number >> 2) % 4),
+        "answers_with" => copy::answers_with(text),
+        "answers_consent" => copy::answers_consent(text),
+        "ask_service" => copy::ask_service(text),
+        "ask_too_slow" => copy::ask_too_slow(text),
+        "ask_failed" => copy::ask_failed(text),
+        "ask_offline_about" => copy::ask_offline_about(text),
+        "ask_reminder_when" => {
+            let day = match s.number % 3 {
+                0 => copy::AskDay::Today,
+                1 => copy::AskDay::Tomorrow,
+                _ => copy::AskDay::Other(s.text.clone()),
+            };
+            copy::ask_reminder_when(&day, other)
+        }
         "mode_summary" => copy::mode_summary(&s.kind).to_owned(),
         "mode_example" => copy::mode_example(&s.kind)?.to_owned(),
         "history_status_label" => copy::history_status_label(s.status)?.to_owned(),

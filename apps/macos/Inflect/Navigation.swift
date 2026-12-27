@@ -16,7 +16,7 @@ enum SectionName: String, CaseIterable {
 }
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", privacy = "Privacy", about = "About"
+    case general = "General", helper = "Helper", privacy = "Privacy", about = "About"
 }
 
 extension Store {

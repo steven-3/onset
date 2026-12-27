@@ -82,7 +82,7 @@ extension Behavior {
         (event.start, event.end) = (now.addingTimeInterval(120).ms, now.addingTimeInterval(3600).ms)
         sample.items.events = [event]
         sample.items.reminders = [FfiAgendaReminder(id: "r", title: "Made-up reminder", due: now.addingTimeInterval(180).ms, wholeDay: false)]
-        let agent = HelperAgent(engine: engine, pill: RecordingPill(engine: engine, chooseModel: {}), agenda: sample)
+        let agent = HelperAgent(engine: engine, pill: RecordingPill(engine: engine, chooseModel: {}), agenda: sample, shots: ScreenshotSample())
         defer { agent.stop() }
         agent.start()
         try await settle()

@@ -1,0 +1,516 @@
+# What people say to Onset, and what it has to understand. Read by `tests.rs`.
+# It is Tuesday, December 23, 10:00. A reminder is "title @ day time", and only the day without a time.
+
+== window
+Screenshot this.
+Can you screenshot this?
+Hey, can you screenshot this for me please?
+Um, can you uh screenshot this or something?
+Take a screenshot of this window
+Take a screenshot of the window.
+Screenshot the window
+Screenshot this window
+Screenshot of this window, please
+Could you take a quick screenshot of the current window
+Take a screenshot of this app
+Grab a screenshot of the front window
+Grab a screen shot of this.
+Screenshot that
+Please make a screenshot of the active window
+Capture this window
+Capture the window for me
+Take a picture of this window
+I want a screenshot of this window
+I need a screenshot of this app
+Onset, screenshot the whole window
+Can you just take a screenshot of what I'm looking at?
+Screen grab this window
+Okay, so take a screenshot of this page
+
+== window copied
+Screenshot this window to the clipboard
+Copy a screenshot of this window
+Take a screenshot of this window and copy it
+Can you screenshot this so I can paste it?
+Screenshot this and put it on the clipboard
+
+== part
+Take a screenshot of a part of the screen
+Screenshot part of the screen
+Let me pick an area for a screenshot
+Screenshot an area
+Screenshot a section of this window
+Take a screenshot of a region
+Screenshot a selection
+Can you screenshot just a small part of the screen?
+Capture a part of the screen
+I want to screenshot only a part
+Screenshot this part
+Let me select what to screenshot
+
+== part copied
+Screenshot a part to the clipboard
+Copy a part of the screen as a screenshot
+
+== screen
+Take a screenshot
+Take a screenshot.
+Can you take a screenshot?
+Make a screenshot please
+Screenshot
+Screenshot please
+Take a screenshot of the screen
+Screenshot the whole screen
+Take a full screenshot
+Screenshot everything
+Capture the screen
+Capture my entire screen
+Take a screenshot of my desktop
+Take a picture of my screen
+Screenshot my screen now
+Would you grab a screenshot of the full screen, thanks
+I need a screenshot
+Another screenshot please
+Screen capture
+Take a screen capture of the whole display
+Hey Onset, take a screenshot real quick
+Take a screenshot and save it on the desktop
+
+== screen copied
+Take a screenshot to the clipboard
+Copy the whole screen as a screenshot
+
+== never mind
+Never mind
+Nevermind.
+Oh, never mind.
+Um, never mind
+Actually, never mind
+Forget it
+Forget about it
+Forget I said anything
+Cancel
+Cancel that
+Stop
+Nothing
+No, nothing
+No, never mind
+Nope
+Ignore that
+Scratch that
+Sorry, never mind
+It's fine
+It doesn't matter
+Don't worry about it
+Leave it
+Okay never mind thanks
+
+== undo
+Undo
+Undo that
+Undo that please
+Can you undo that?
+Take that back
+Remove that reminder
+Delete the last reminder
+
+== open the thread
+Open the thread that waits
+Open the thread that's waiting
+Open the waiting thread
+Open the thread
+Can you open the thread that waits for me?
+Show me the thread that's waiting for me
+Take me to the thread that is waiting
+Go to the thread that needs me
+Jump to the waiting thread
+Open the thread that needs an answer
+Open the T3 thread
+Open the T3 Code thread that waits
+Bring up the thread that's waiting
+Open the chat that's waiting
+Open the agent that is waiting for me
+Please open the one that's waiting
+Open whatever is waiting
+Pull up the waiting session
+
+== next
+What's next?
+What's next for me?
+Whats next
+So, what's next?
+What is next?
+What's next today?
+What's up next?
+What's coming up?
+What's coming up next?
+What do I have next?
+What have I got next?
+What's my next meeting?
+When is my next meeting?
+When's my next appointment?
+What is the next thing on my calendar?
+What's next on my calendar?
+Tell me what's next
+Can you tell me what's next?
+Hey, um, what's next on my schedule?
+Do I have anything coming up?
+Is there anything coming up?
+Anything coming up?
+Next meeting
+What comes next?
+What are my next meetings?
+What should I do next?
+
+== today
+What's on today?
+What do I have today?
+What do I have to do today?
+What's on my calendar?
+What's on my calendar today?
+What's on the agenda for today?
+What's my schedule for today?
+What's my day look like?
+What does my day look like?
+How does my day look?
+How's my day looking?
+What's the plan for today?
+Do I have anything today?
+Do I have any meetings today?
+Do I have anything on tonight?
+Any meetings today?
+Anything else today?
+What meetings do I have today?
+What are my meetings today?
+My day
+Show me my calendar
+Show me my day
+What am I doing today?
+What do I have on this afternoon?
+What's left today?
+What's planned for today?
+
+== tomorrow
+What's on tomorrow?
+What do I have tomorrow?
+What's on my calendar tomorrow?
+What does tomorrow look like?
+How does tomorrow look?
+Do I have anything tomorrow?
+Any meetings tomorrow?
+What's the plan for tomorrow?
+What do I have tomorrow morning?
+What's coming up tomorrow?
+
+== open
+What's still open?
+What is still open?
+What's open?
+What's left?
+What else is there?
+What do I still have to do?
+What do I still need to do today?
+What's still left to do?
+What's on my list?
+What's on my to-do list?
+Is anything still open?
+Is there anything still open?
+Is anything waiting for me?
+Is there anything waiting for me?
+What's waiting for me?
+Who's waiting for me?
+Any open threads?
+Which threads are waiting?
+What are my reminders?
+What are my open tasks?
+Show me my reminders
+Any reminders left?
+What reminders do I have open?
+Still open
+What's pending?
+What do I have left to do?
+
+== forgotten
+Did I forget something?
+Did I forget anything?
+Hey, did I forget something?
+Did I forget anything today?
+Have I forgotten anything?
+Have I forgotten something important?
+Am I forgetting something?
+Am I forgetting anything?
+Um, am I uh forgetting something?
+Am I missing anything?
+Did I miss anything?
+Did I miss something today?
+What did I forget?
+What am I forgetting?
+Is there anything I forgot?
+Is there something I'm forgetting?
+Is there anything I should know?
+Anything I forgot?
+I forgot something
+I think I forgot something
+I feel like I'm forgetting something
+What was I supposed to do?
+What was I going to do?
+What did I miss?
+
+== remind
+Remind me at 5 to call the bank = Call the bank @ today 17:00
+Remind me at five to call the bank. = Call the bank @ today 17:00
+Remind me to call the bank at 5 = Call the bank @ today 17:00
+Remind me to call the bank at 5pm. = Call the bank @ today 17:00
+Remind me to call the bank at 5 p.m. = Call the bank @ today 17:00
+Remind me to call the bank at 5 PM today = Call the bank @ today 17:00
+Can you remind me at 5 to call the bank? = Call the bank @ today 17:00
+Hey, could you please remind me at 5 to call the bank, thanks = Call the bank @ today 17:00
+Um, remind me, uh, at 5 to call the bank = Call the bank @ today 17:00
+At 5, remind me to call the bank = Call the bank @ today 17:00
+At 5 can you remind me to call the bank = Call the bank @ today 17:00
+I want you to remind me at 5 to call the bank = Call the bank @ today 17:00
+Set a reminder at 5 to call the bank = Call the bank @ today 17:00
+Set a reminder for 5 pm to call the bank = Call the bank @ today 17:00
+Set me a reminder to call the bank at 5 = Call the bank @ today 17:00
+Create a reminder to call the bank at 17:00 = Call the bank @ today 17:00
+Add a reminder for tomorrow to call the bank = Call the bank @ tomorrow
+Reminder to call the bank at five = Call the bank @ today 17:00
+Reminder: call the bank at 5:30 = Call the bank @ today 17:30
+New reminder, call the bank at 5 = Call the bank @ today 17:00
+Don't let me forget to call the bank at 5 = Call the bank @ today 17:00
+Remind me to call at 5pm the bank = Call the bank @ today 17:00
+Remind me by 5 to send the invoice = Send the invoice @ today 17:00
+Remind me around 5 to send the invoice = Send the invoice @ today 17:00
+Remind me at 11 to stretch = Stretch @ today 11:00
+Remind me at 9 to stretch = Stretch @ today 21:00
+Remind me at 9:15 to stretch = Stretch @ today 21:15
+Remind me at 9 am to stretch = Stretch @ tomorrow 9:00
+Remind me at 9 in the morning to stretch = Stretch @ tomorrow 9:00
+Remind me at 9 tonight to stretch = Stretch @ today 21:00
+Remind me tonight at 9 to stretch = Stretch @ today 21:00
+Remind me at 6 in the evening to stretch = Stretch @ today 18:00
+Remind me at 5 o'clock to leave = Leave @ today 17:00
+Remind me at five thirty to leave = Leave @ today 17:30
+Remind me at 5 30 to leave = Leave @ today 17:30
+Remind me at half past five to leave = Leave @ today 17:30
+Remind me at quarter past five to leave = Leave @ today 17:15
+Remind me at a quarter to six to leave = Leave @ today 17:45
+Remind me at ten to six to leave = Leave @ today 17:50
+Remind me at twenty past five to leave = Leave @ today 17:20
+Remind me at 17:45 to leave = Leave @ today 17:45
+Remind me at 1745 to leave = Leave @ today 17:45
+Remind me at 5:45pm to leave = Leave @ today 17:45
+Remind me at 5.45 to leave = Leave @ today 17:45
+Remind me at noon to eat = Eat @ today 12:00
+Remind me at 12 to eat = Eat @ today 12:00
+Remind me at 12 pm to eat = Eat @ today 12:00
+Remind me at lunch to eat = Eat @ today 12:00
+Remind me at midnight to go to bed = Go to bed @ tomorrow 0:00
+Remind me at 12 am to go to bed = Go to bed @ tomorrow 0:00
+Remind me at 12 tonight to go to bed = Go to bed @ tomorrow 0:00
+Remind me at 0:30 to go to bed = Go to bed @ tomorrow 0:30
+Remind me tonight at 1 to go to bed = Go to bed @ tomorrow 1:00
+Remind me at 8 to watch the news = Watch the news @ today 20:00
+Remind me at 8:05 to watch the news = Watch the news @ today 20:05
+Remind me at 08:05 to watch the news = Watch the news @ today 20:05
+Remind me in 20 minutes = Reminder @ today 10:20
+Remind me in 20 minutes to check the oven = Check the oven @ today 10:20
+Remind me in twenty minutes to check the oven = Check the oven @ today 10:20
+Remind me in twenty-five minutes to check the oven = Check the oven @ today 10:25
+Remind me in twenty five minutes to check the oven = Check the oven @ today 10:25
+Remind me to check the oven in 20 minutes = Check the oven @ today 10:20
+Remind me to check the oven in 20 min = Check the oven @ today 10:20
+In 20 minutes remind me to check the oven = Check the oven @ today 10:20
+20 minutes from now remind me to check the oven = Check the oven @ today 10:20
+Remind me in a minute to check the oven = Check the oven @ today 10:01
+Remind me in a couple of minutes to check the oven = Check the oven @ today 10:02
+Remind me in a few minutes to check the oven = Check the oven @ today 10:05
+Remind me in an hour to check the oven = Check the oven @ today 11:00
+Remind me in half an hour to check the oven = Check the oven @ today 10:30
+Remind me in an hour and a half to check the oven = Check the oven @ today 11:30
+Remind me in one and a half hours to check the oven = Check the oven @ today 11:30
+Remind me in 1.5 hours to check the oven = Check the oven @ today 11:30
+Remind me in two hours to check the oven = Check the oven @ today 12:00
+Remind me in 2 hours and 15 minutes to check the oven = Check the oven @ today 12:15
+Remind me in 1 hour 20 minutes to check the oven = Check the oven @ today 11:20
+Remind me in 15 hours to check the oven = Check the oven @ tomorrow 1:00
+Remind me in three quarters of an hour to check the oven = Check the oven @ today 10:45
+Remind me tomorrow to call the bank = Call the bank @ tomorrow
+Remind me tomorrow morning to call the bank = Call the bank @ tomorrow 9:00
+Remind me tomorrow morning = Reminder @ tomorrow 9:00
+Remind me to call the bank tomorrow morning = Call the bank @ tomorrow 9:00
+Remind me to call the bank in the morning = Call the bank @ tomorrow 9:00
+Remind me tomorrow at 5 to call the bank = Call the bank @ tomorrow 17:00
+Remind me at 5 tomorrow to call the bank = Call the bank @ tomorrow 17:00
+Remind me tomorrow to call the bank at 5 = Call the bank @ tomorrow 17:00
+Tomorrow remind me at 5 to call the bank = Call the bank @ tomorrow 17:00
+Tomorrow at 8, remind me to call the bank = Call the bank @ tomorrow 8:00
+Remind me tomorrow at 8 in the evening to call the bank = Call the bank @ tomorrow 20:00
+Remind me tomorrow afternoon to call the bank = Call the bank @ tomorrow 15:00
+Remind me tomorrow evening to call the bank = Call the bank @ tomorrow 19:00
+Remind me this afternoon to call the bank = Call the bank @ today 15:00
+Remind me this evening to call the bank = Call the bank @ today 19:00
+Remind me tonight to call the bank = Call the bank @ today 20:00
+Remind me to take out the trash tonight = Take out the trash @ today 20:00
+Remind me by the end of the day to send the report = Send the report @ today 17:00
+Remind me on Friday to pay the rent = Pay the rent @ Friday
+Remind me to pay the rent on Friday at noon = Pay the rent @ Friday 12:00
+Remind me Friday morning to pay the rent = Pay the rent @ Friday 9:00
+Remind me next Friday to pay the rent = Pay the rent @ January 2
+Remind me next Monday to pay the rent = Pay the rent @ Monday
+Remind me on Tuesday to pay the rent = Pay the rent @ December 30
+Remind me next week to pay the rent = Pay the rent @ December 30
+Remind me in 3 days to pay the rent = Pay the rent @ Friday
+Remind me in 3 days at 9 to pay the rent = Pay the rent @ Friday 9:00
+Remind me in two weeks to pay the rent = Pay the rent @ January 6
+Remind me the day after tomorrow to pay the rent = Pay the rent @ Thursday
+Remind me on January 5th to pay the rent = Pay the rent @ January 5
+Remind me on the 5th of January at 10 to pay the rent = Pay the rent @ January 5 10:00
+Remind me on the 5th to pay the rent = Pay the rent @ January 5
+Remind me on the 30th to pay the rent = Pay the rent @ December 30
+Remind me on February 3 to pay the rent = Pay the rent @ February 3
+Remind me this weekend to clean the garage = Clean the garage @ Saturday
+Remind me to call the bank = Call the bank @ today
+Remind me to buy milk later = Buy milk @ today
+Remind me later to buy milk = Buy milk @ today
+Remind me about the dentist = The dentist @ today
+Remind me that the car is in the garage = The car is in the garage @ today
+Remind me that I have to call Anna = Call Anna @ today
+Remind me I need to call Anna at 4 = Call Anna @ today 16:00
+Remind me of my dentist appointment tomorrow at 3 = My dentist appointment @ tomorrow 15:00
+Remind me about the meeting at 3 = The meeting @ today 15:00
+Remind me to read chapter 5 = Read chapter 5 @ today
+Remind me to buy 5 apples = Buy 5 apples @ today
+Remind me to meet Tom at 5th Avenue = Meet Tom at 5th Avenue @ today
+Remind me to book the table for tomorrow = Book the table for tomorrow @ today
+Remind me tomorrow to ask about the meeting on Friday = Ask about the meeting on Friday @ tomorrow
+Remind me at 5 to look at 3 houses = Look at 3 houses @ today 17:00
+Remind me to get the A5 paper at 4 = Get the A5 paper @ today 16:00
+Remind me to work on the second draft = Work on the second draft @ today
+Remind me to email O'Brien at 3:15 = Email O'Brien @ today 15:15
+Remind me when I get home to feed the cat = Feed the cat when I get home @ today
+Add milk to my reminders = Milk @ today
+Put call the dentist tomorrow at 9 on my reminders list = Call the dentist @ tomorrow 9:00
+Remind me today at 4 to stand up = Stand up @ today 16:00
+Remind me today at 9 am to stand up = Stand up @ today
+Please remind me to send Anna the file, it's in Downloads, at 4 = Send Anna the file, it's in Downloads @ today 16:00
+Remind me to buy milk, eggs and bread at 5. = Buy milk, eggs and bread @ today 17:00
+Remind me to ask Dr. Smith about it = Ask Dr. Smith about it @ today
+Reminder, water the plants = Water the plants @ today
+
+== remind of nothing
+Remind me
+Set a reminder
+Can you set a reminder for me?
+I need a reminder
+
+== remind again and again
+Remind me every day at 9 to stretch
+Remind me every Monday to send the report
+Set a reminder to drink water every hour
+Remind me to take my pills daily
+
+== question
+How do I take a screenshot on Windows?
+Why is my screenshot blurry?
+What is a screenshot?
+Where do my screenshots go?
+I took a screenshot yesterday
+The screenshot looks wrong
+Can you read the screenshot?
+Send the screenshot to Anna
+Delete the screenshot
+Don't take a screenshot
+Screenshot tools for the Mac
+How do I capture the window in Swift?
+Take a picture of the cat
+Take a look at this window
+Share this window
+Close this window
+Open this window
+What's the shortcut for a screenshot?
+Remind me how to exit Vim
+Remind me what the capital of Peru is
+Remind me who wrote Dune
+Remind me why we moved the meeting
+Remind me of the name of that film with the boat
+Remind me what time the meeting is
+What did you remind me of?
+Why didn't you remind me?
+You never remind me
+How do reminders work on the Mac?
+Reminder emails are annoying
+What's next year's budget?
+What's next to the bank?
+What's next after Swift 6?
+What is the next prime after 13?
+What's the next version of macOS?
+What's coming up in the new season?
+What's open source?
+What's open near me?
+Is the bank still open?
+Is the pharmacy open on Sunday?
+What's left of the old city wall?
+What's on television tonight?
+What's up?
+What's on your mind?
+Did I leave the stove on?
+Did I forget to lock the door?
+Did he forget something?
+What did Anna forget?
+Did I miss the train?
+Never mind the noise, how far is the moon?
+Forget it, Jake, it's Chinatown, who said that?
+Stop the timer
+Cancel my meeting
+Cancel my subscription
+Delete my reminders
+Delete everything
+Send an email to Tom
+Send Anna a message that I'm late
+Buy two tickets for tonight
+Order a pizza
+Answer the thread with yes
+Reply yes to the thread
+Tell the agent to go on
+Open the window
+Open Safari
+Open the thread about the login page
+Open the door
+Open my mail
+Show me a recipe for pancakes
+How far is the moon?
+What's the capital of Australia?
+What does idempotent mean?
+How many ounces are in a pound?
+What's 17 times 23?
+What's the weather today?
+Who won the game yesterday?
+Translate good morning to French
+How do you say thank you in Japanese?
+What's a good name for a cat?
+When was the first moon landing?
+Is it going to rain tomorrow?
+What time is it in Tokyo?
+How long do I boil an egg?
+Am I free at 3?
+When is my dentist appointment?
+What day is it today?
+How do I undo a commit in git?
+Undo the last commit
+The thread that waits is the longest
+My next meeting is with Tom
+I have a meeting at 5
+Let's meet at 5
+Nothing works on my machine
+Is nothing sacred?
+What happened today in history?
+What do I do about a flat tire?
+What do I have to do to get a passport?
+What's still to come in the series?
+Why do I keep forgetting things?
+Tell me a joke
+Tell me about the Roman Empire
+Tomorrow at 5
+Call the bank at 5
+At 5 I have to leave

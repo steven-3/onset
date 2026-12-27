@@ -51,7 +51,8 @@ enum PillState: Equatable {
         case .permission(let kind): "\(kind.rawValue) is off"
         case .noModel: CoreCopy.statusNoSpeechModel
         case .error(let error): error
-        case .alert(let alert): [alert.headline, alert.line].filter { !$0.isEmpty }.joined(separator: ". ")
+        case .alert(let alert):
+            ([alert.headline, alert.line] + alert.rows.map { "\($0.when) \($0.title)".trimmingCharacters(in: .whitespaces) }).filter { !$0.isEmpty }.joined(separator: ". ")
         }
     }
 }
@@ -75,6 +76,8 @@ final class RecordingPill {
     private var waveform = Waveform()
     private var pending: Task<Void, Never>?
     private var stage: String?
+    /// What is said now is for Onset itself.
+    private var talking = false
     private var dismissal: Task<Void, Never>?
     private enum Delivery { case pending, delivering, fallback }
     private var delivery = Delivery.pending
@@ -145,6 +148,11 @@ final class RecordingPill {
         if case .alert(let alert) = state { alert.step == .open(id: thread) } else { false }
     }
 
+    /// Nothing of it is on the screen, also not on its way out.
+    var isGone: Bool { !panel.isVisible }
+
+    func copied() { show(.inserted(.clipboard), for: .milliseconds(DesignTokens.DurationMs.confirmation)) }
+
     func updated(to version: String) {
         guard state == nil else { return }
         show(.inserted(.version(version)), for: .milliseconds(DesignTokens.DurationMs.hint))
@@ -184,7 +192,7 @@ final class RecordingPill {
                     waveform = Waveform()
                     delivery = .pending
                 }
-                show(.listening(trigger, Self.mode(engine)))
+                show(.listening(trigger, talking ? CoreCopy.talkToOnset : Self.mode(engine)))
             case .transcribing: processing(CoreCopy.statusTranscribing)
             case .polishing: processing(CoreCopy.statusRewriting)
             case .delivering:
@@ -203,6 +211,7 @@ final class RecordingPill {
                 if state?.completed != true { trouble(.permission(kind)) }
             case .noModel: trouble(.noModel)
             }
+        case .talkStarted: talking = true
         case .styleChosen(let choice):
             // Auto picked a mode for the app. VoiceOver and the tooltip name that one.
             guard case .listening(let trigger, _) = state else { return }
@@ -264,7 +273,7 @@ final class RecordingPill {
         switch value {
         case .listening: stage = nil
         case .working: break
-        default: words = ""; stage = nil
+        default: words = ""; stage = nil; talking = false
         }
         let display = panel.currentScreen()
         view.wrap(around: notch(on: display))
@@ -301,6 +310,7 @@ final class RecordingPill {
         delivery = .pending
         words = ""
         stage = nil
+        talking = false
         panel.ignoresMouseEvents = true
         view.disappear { [weak self, menuFrame] in
             guard let self else { return }
@@ -342,7 +352,7 @@ final class RecordingPill {
                 onUndo?()
             case .copy:
                 guard let entry = notPasted, copyText(entry.finalText, concealed: entry.keptFromPasswordField) else { return }
-                show(.inserted(.clipboard), for: .milliseconds(DesignTokens.DurationMs.confirmation))
+                copied()
             case .stop: try engine.endDictation()
             case .cancel: try engine.cancelDictation()
             case .settings(let kind):
