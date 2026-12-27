@@ -98,7 +98,7 @@ pub fn is_filler_like(s: onset.text.fillers.tokens.Said, like: u64) -> bool {
     let pauses = s.tokens[like].pauses()
     let .Some(next) = s.next(like) else { return paused_before && pauses }
     // 'She was like, "Really?"' and 'a sign like "Closed"': what it leads to is quoted.
-    if onset.core.strings.has_any(s.tokens[next].leading, "\"“‘") { return false }
+    if onset.core.strings.has_any(s.leading(next), "\"“‘") { return false }
     // "They'd like to join", but "it is easy, like, to lose it".
     let set_off = paused_before && pauses
     if s.tokens[like].ends_sentence() || s.tokens[next].has_newline_before() || (s.word(next) == "to" && !set_off) { return false }

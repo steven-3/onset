@@ -10,20 +10,20 @@ namespace onset.text.fillers.marks
 pub fn mend_marks(mut s: onset.text.fillers.tokens.Said) {
     for i in 0..s.tokens.len().saturating_sub(1) {
         if s.tokens[i].protected || s.tokens[i + 1].protected || s.tokens[i + 1].has_newline_before() { continue }
-        if s.tokens[i].trailing == "," && s.tokens[i].extra_terminal == 0 {
-            if comma_splits_a_phrase(s, i) { s.tokens[i].trailing = "" }
+        if s.trailing(i) == "," && s.tokens[i].extra_terminal == 0 {
+            if comma_splits_a_phrase(s, i) { s.tokens[i].set_mark(0) }
         } else if s.tokens[i].ends_sentence() {
             if stops_too_soon(s, i) {
                 // Behind a question that broke off comes its verb, never a name.
                 let asks = s.tokens[i].terminal_punct() == '?'
-                s.tokens[i].trailing = ""
+                s.tokens[i].set_mark(0)
                 s.tokens[i].extra_terminal = 0
                 // The capital came with the full stop, unless a name of two words follows.
                 let one_word = i + 2 >= s.tokens.len() || !s.tokens[i + 2].starts_uppercase()
                 let is_a_thing = one_word && is_article(s.word(i)) && onset.text.learn.ordinary.is_ordinary(s.word(i + 1))
                 lower(mut s, i + 1, asks || is_a_thing)
             }
-        } else if s.tokens[i].trailing.is_empty() && is_a_stray_capital(s, i + 1) {
+        } else if s.tokens[i].is_bare() && is_a_stray_capital(s, i + 1) {
             s.tokens[i + 1].lower_first = true
         }
     }
@@ -37,14 +37,14 @@ pub fn drop_a_loose_end(mut s: onset.text.fillers.tokens.Said) {
         && s.is_sentence_start(last)
         && !s.tokens[last].has_newline_before()
         && !s.tokens[last].protected
-        && !s.tokens[last].trailing.contains("?") {
+        && !s.trailing(last).contains("?") {
         s.tokens[last].removed = true
     }
 }
 
 /// The word after `at` when no mark stands between them.
 priv fn next(s: onset.text.fillers.tokens.Said, at: u64) -> view str {
-    if s.tokens[at].trailing.is_empty() && s.tokens[at].extra_terminal == 0 { s.word(at + 1) } else { "" }
+    if s.tokens[at].is_bare() && s.tokens[at].extra_terminal == 0 { s.word(at + 1) } else { "" }
 }
 
 /// The word at `at` loses its capital, unless it may be a name.
@@ -84,7 +84,7 @@ priv fn is_noun_like(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
     if onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.commas.is_auxiliary(word) || word is "so" | "that" | "then" | "back" | "no" | "yes" { return false }
     let bytes: [u8] = word
     for b in bytes { if !std.text.is_ascii_alnum(b) { return false } }
-    s.tokens[at].leading.is_empty()
+    s.tokens[at].opens_bare()
 }
 
 priv fn comma_splits_a_phrase(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
@@ -92,10 +92,10 @@ priv fn comma_splits_a_phrase(s: onset.text.fillers.tokens.Said, i: u64) -> bool
     let right = s.word(i + 1)
     // "The, um, red one": one name. "The A, B and C keys" has no comma after "the", and "the grades
     // are A, A, B".
-    if is_article(left) { return s.tokens[i].word != "A" && is_noun_like(s, i + 1) && !closes(s, i, 2) && !right.ends_with("ly") }
+    if is_article(left) { return s.raw(i) != "A" && is_noun_like(s, i + 1) && !closes(s, i, 2) && !right.ends_with("ly") }
     let after = next(s, i + 1)
     // "The wrong, door key", but "a big, red barn".
-    if i > 0 && is_article(s.word(i - 1)) && s.tokens[i - 1].trailing.is_empty() && onset.text.fillers.like.starts_a_noun_phrase(left) {
+    if i > 0 && is_article(s.word(i - 1)) && s.tokens[i - 1].is_bare() && onset.text.fillers.like.starts_a_noun_phrase(left) {
         return is_noun_like(s, i + 1)
             && !onset.text.fillers.like.starts_a_noun_phrase(right)
             && !onset.text.fillers.like.is_quality(right)
@@ -146,7 +146,7 @@ priv fn stops_too_soon(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let last = s.word(i)
     let right = s.word(i + 1)
     let mark = s.tokens[i].terminal_punct()
-    if s.tokens[i].trailing.len() > 1 || right.is_empty() || (s.tokens[i].starts_uppercase() && !s.is_sentence_start(i)) { return false }
+    if s.trailing(i).len() > 1 || right.is_empty() || (s.tokens[i].starts_uppercase() && !s.is_sentence_start(i)) { return false }
     let start = s.sentence_start(i)
     if mark == '?' { return question_goes_on(s, start, i) }
     if mark != '.' { return false }
@@ -193,11 +193,11 @@ priv fn is_a_stray_capital(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
     if !s.tokens[at].starts_uppercase() || at + 1 >= s.tokens.len() { return false }
     s.word(at) is "the" | "and" | "but" | "or" | "of" | "to" | "in" | "on" | "at" | "for" | "with" | "from" | "that" | "this"
         | "is" | "was" | "are" | "my" | "our" | "your" | "it" | "it's" | "we" | "they" | "you" | "because" | "if" | "when"
-        && !onset.core.strings.has_inner_upper(s.tokens[at].word)
-        && s.tokens[at].trailing.is_empty()
-        && s.tokens[at].leading.is_empty()
+        && !onset.core.strings.has_inner_upper(s.raw(at))
+        && s.tokens[at].is_bare()
+        && s.tokens[at].opens_bare()
         && !s.tokens[at - 1].starts_uppercase()
-        && !s.tokens[at - 1].word.is_empty()
+        && !s.tokens[at - 1].is_empty()
         && !s.tokens[at + 1].starts_uppercase()
-        && !s.tokens[at + 1].word.is_empty()
+        && !s.tokens[at + 1].is_empty()
 }

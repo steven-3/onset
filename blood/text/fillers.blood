@@ -205,7 +205,7 @@ priv fn named_by_the_talk(s: onset.text.fillers.tokens.Said, i: u64, talk: TalkA
 }
 
 /// The word after `i` in the same sentence and on the same line.
-priv fn next_in_line(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+pub fn next_in_line(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
     if s.tokens[i].ends_sentence() { return .None }
     let next = s.next(i)
     if next is .Some(n) && s.tokens[n].has_newline_before() { .None } else { next }
@@ -302,16 +302,16 @@ priv fn is_hesitation(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let w = s.word(i)
     match w {
         "er" | "err" => {
-            if s.tokens[i].word == "ER" { return false }
+            if s.raw(i) == "ER" { return false }
             // "Err on the side of caution."
-            let is_the_verb = w == "err" && s.tokens[i].trailing.is_empty() && s.word_at(s.next(i)) == "on"
+            let is_the_verb = w == "err" && s.tokens[i].is_bare() && s.word_at(s.next(i)) == "on"
             !is_the_verb && !(s.word_at(s.prev(i)) is "the" | "an" | "to" | "in" | "at")
         }
         "mm" | "mmm" => {
             // "Ten mm of padding", "a few mm too wide": a recognizer sets the sound off with a mark
             // and writes the unit right after a word.
-            let is_the_unit = s.tokens[i].word == "mm" && s.prev(i) is .Some(p)
-                && (s.tokens[p].is_numeric() || (s.tokens[p].trailing.is_empty() && !s.tokens[p].pauses()))
+            let is_the_unit = s.raw(i) == "mm" && s.prev(i) is .Some(p)
+                && (s.tokens[p].is_numeric() || (s.tokens[p].is_bare() && !s.tokens[p].pauses()))
             !is_the_unit
         }
         _ => true
@@ -322,8 +322,8 @@ priv fn is_hesitation(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
 /// the unit", "hmm is not an answer".
 priv fn is_half_of_a_word(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let word = s.word(i)
-    let after: view str = if s.tokens[i].trailing.is_empty() { s.word(i + 1) } else { "" }
-    let before: view str = if i > 0 && s.tokens[i - 1].trailing.is_empty() { s.word(i - 1) } else { "" }
+    let after: view str = if s.tokens[i].is_bare() { s.word(i + 1) } else { "" }
+    let before: view str = if i > 0 && s.tokens[i - 1].is_bare() { s.word(i - 1) } else { "" }
     if makes_a_word(word, after) || (before == "nuh" && word == "uh") || (before == "mm" && word is "hmm" | "hm") { return true }
     word is "er" | "mm" | "hmm" | "hm" && after is "is" | "isn't" | "was" | "stands" | "means" && s.is_sentence_start(i)
         && !(s.word(i + 2) is "it" | "that" | "this" | "there" | "he" | "she" | "they" | "anyone" | "someone")
@@ -425,7 +425,7 @@ priv fn leaves_two_open_words(s: onset.text.fillers.tokens.Said, first: u64, las
 
 priv fn is_filler_you_know(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let second = i + 1
-    if s.tokens[second].trailing.contains("?") { return false }
+    if s.trailing(second).contains("?") { return false }
     let prev = s.prev(i)
     let next = s.next(second)
     let prev_word = s.word_at(prev)
@@ -476,7 +476,7 @@ priv fn clause_opener(s: onset.text.fillers.tokens.Said, p: u64) -> view str {
 
 priv fn is_filler_i_mean(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     let second = i + 1
-    if s.tokens[second].trailing.contains("?") { return false }
+    if s.trailing(second).contains("?") { return false }
     let prev = s.prev(i)
     let next_word = s.word_at(s.next(second))
     let ends = s.tokens[second].ends_sentence()
@@ -539,9 +539,9 @@ priv fn is_filler_sort_or_kind_of(s: onset.text.fillers.tokens.Said, i: u64) -> 
 pub fn is_pronoun_i(word: str) -> bool { word is "i" | "i'm" | "i'll" | "i'd" | "i've" }
 
 /// "Th-" is a try at a word, and so is "the-".
-pub fn stutter_base(t: onset.text.fillers.tokens.Token) -> view str from { t } {
-    let word = t.lower
-    if !t.trailing.is_empty() || !word.ends_with("-") || word.len() == 1 { return word }
+pub fn stutter_base(s: onset.text.fillers.tokens.Said, i: u64) -> view str {
+    let word = s.word(i)
+    if !s.tokens[i].is_bare() || !word.ends_with("-") || word.len() == 1 { return word }
     let stem: view str = word[..word.len() - 1]
     let bytes: [u8] = stem
     for b in bytes { if !std.text.is_ascii_alpha(b) && b != '\'' { return word } }
@@ -550,9 +550,10 @@ pub fn stutter_base(t: onset.text.fillers.tokens.Token) -> view str from { t } {
 
 pub fn is_stutter_trailing_sep(trailing: str) -> bool { trailing is "" | "," | "—" | "–" }
 
-pub fn is_dash_separator_token(t: onset.text.fillers.tokens.Token) -> bool {
-    !t.removed && !t.protected && !t.has_newline_before() && t.leading.is_empty()
-        && ((t.word.is_empty() && t.trailing is "—" | "–") || (t.trailing.is_empty() && t.word is "-" | "--" | "—" | "–"))
+pub fn is_dash_separator_token(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let t = s.tokens[i]
+    !t.removed && !t.protected && !t.has_newline_before() && t.opens_bare()
+        && ((t.is_empty() && s.trailing(i) is "—" | "–") || (t.is_bare() && s.raw(i) is "-" | "--" | "—" | "–"))
 }
 
 pub fn is_proper_name_repeat(s: onset.text.fillers.tokens.Said, i: u64, j: u64, base: str) -> bool {
@@ -661,8 +662,8 @@ priv fn stands_together(s: onset.text.fillers.tokens.Said, i: u64, j: u64) -> bo
 priv fn is_aborted(s: onset.text.fillers.tokens.Said, i: u64, span: u64) -> bool {
     let j = i + span
     let hesitated = s.tokens[j - 1].had_hesitation_after
-    let had_break = hesitated || s.tokens[j - 1].ends_comma() || s.tokens[j - 1].trailing.contains("—")
-        || s.tokens[j - 1].trailing.contains("-")
+    let had_break = hesitated || s.tokens[j - 1].ends_comma() || s.trailing(j - 1).contains("—")
+        || s.trailing(j - 1).contains("-")
     let second = s.word(i + 1)
     let retry = s.word(j + 1)
     let aborted_shape = match span {

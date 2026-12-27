@@ -6,6 +6,17 @@ pub struct Beside { pub word: str, pub next: str, pub after: str }
 @derive(std.Json)
 pub struct Edit { pub said: str, pub wrote: str }
 
+@derive(std.Json)
+priv struct Speech { text: str, depth: u8 }
+
+priv fn depth_of(n: u8) -> onset.text.fillers.Depth {
+    match n {
+        0 => .Tone
+        1 => .Light
+        _ => .Deep
+    }
+}
+
 priv fn one(word: str) -> Vec<bool> {
     [
         onset.text.fillers.is_hesitation_word(word)
@@ -35,6 +46,8 @@ priv fn depths() -> Vec<u8> {
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {
+        "from_speech" => c.run<Speech, str> { i => onset.text.fillers.from_speech(i.text, depth_of(i.depth)) }
+        "named_word" => c.run<Edit, bool> { i => onset.text.fillers.drops_a_named_word(i.said, i.wrote) }
         "foreign_not" => c.run<Edit, bool> { i => onset.text.fillers.drops_a_foreign_not(i.said, i.wrote) }
         "hesitation" => c.run<Edit, bool> { i => onset.text.fillers.drops_a_hesitation_word(i.said, i.wrote) }
         "one" => c.run(one)

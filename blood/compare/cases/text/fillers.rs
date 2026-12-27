@@ -2,7 +2,8 @@ use crate::table::Module;
 use crate::texts::with_changed_copies;
 
 use open_text::fillers::{
-    Depth, NUMBER_WORDS, drops_a_foreign_not, drops_a_hesitation_word, is_function_stutter_word, is_hesitation_word, is_leading_discourse_opener,
+    Depth, NUMBER_WORDS, drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word,
+    from_speech, is_function_stutter_word, is_hesitation_word, is_leading_discourse_opener,
     is_mention_word, is_plain_action, is_safe_comma_content_opener, is_subordinate_opener_word,
     opens_with_a_verb, starts_subordinate_clause, waits_for_a_clause,
 };
@@ -132,7 +133,62 @@ pub fn edits(module: &Module, n: usize) -> Vec<Edit> {
         .collect()
 }
 
+#[derive(Serialize, Deserialize)]
+struct Speech {
+    text: String,
+    depth: u8,
+}
+
+/// Every dictation at one depth or another, and more with fillers, pauses and words said twice put
+/// into them.
+fn speech(module: &Module) -> Vec<Speech> {
+    let mut random = module.random();
+    let mut texts = dictations(module, 20_000);
+    let said = tested();
+    let put = [
+        "um,", "uh", ", um,", "like", "like,", ", like,", "you know,", ", you know,", "I mean,",
+        "kind of", "basically,", ", basically,", "honestly", "yeah,", "or whatever", "right?", ",",
+        ".", "-", "the", "the,", "I", "I,", "we", "it's", "to", "and", "is", "a", "no", "just",
+    ];
+    for _ in 0..60_000 {
+        let text = random.pick(&said).clone();
+        let mut words: Vec<&str> = text.split(' ').collect();
+        if words.len() > 80 {
+            continue;
+        }
+        for _ in 0..=random.below(3) {
+            let at = random.below(words.len() + 1);
+            if random.one_in(3) {
+                // A stretch said again, with a pause between or without.
+                let to = (at + 1 + random.below(4)).min(words.len());
+                let again: Vec<&str> = words[at..to].to_vec();
+                if random.one_in(2) {
+                    words.insert(to, random.pick(&[",", "um,", "uh", "the", "I"]));
+                }
+                words.splice(at..at, again);
+            } else {
+                words.insert(at, random.pick(&put));
+            }
+        }
+        texts.push(words.join(" ").replace(" ,", ","));
+    }
+    texts
+        .into_iter()
+        .map(|text| Speech {
+            text,
+            depth: random.below(3) as u8,
+        })
+        .collect()
+}
+
 pub fn cases(module: &mut Module) {
+    module.case("from_speech", speech(module), |i| {
+        let depth = [Depth::Tone, Depth::Light, Depth::Deep][usize::from(i.depth)];
+        from_speech(&i.text, depth).unwrap()
+    });
+    module.case("named_word", edits(module, 60_000), |i| {
+        drops_a_named_word(&i.said, &i.wrote)
+    });
     module.case("foreign_not", edits(module, 60_000), |i| {
         drops_a_foreign_not(&i.said, &i.wrote)
     });

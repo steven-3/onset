@@ -11,7 +11,7 @@ pub fn settle_commas(mut s: onset.text.fillers.tokens.Said) {
     for i in 0..s.tokens.len().saturating_sub(1) {
         let cut_here = s.tokens[i].had_hesitation_after || s.tokens[i].repeated
         if !cut_here || !s.tokens[i].pauses() { continue }
-        if !comma_stays(s, i) { s.tokens[i].strip_trailing_comma() } else if s.tokens[i].trailing.is_empty() { s.tokens[i].trailing = "," }
+        if !comma_stays(s, i) { s.tokens[i].strip_trailing_comma() } else if s.tokens[i].is_bare() { s.tokens[i].set_mark(',') }
     }
 }
 
@@ -31,7 +31,7 @@ pub fn joins_with_a_comma(left: str, right: str, paused: Pauses) -> bool {
     let s = onset.text.fillers.tokens.Said.of(text, lower)
     if count == 0 || count >= s.tokens.len() { return false }
     let i = count - 1
-    s.tokens[i].trailing = if paused.before { "," } else { "" }
+    s.tokens[i].set_mark(if paused.before { ',' } else { 0 })
     s.tokens[i].had_hesitation_after = true
     s.tokens[i].paused_after_cut = paused.after
     comma_stays(s, i)
@@ -59,7 +59,7 @@ priv fn comma_stays(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     if s.tokens[i].had_hesitation_after && !object && (clash(word, next, after_next) || names_it_again(s, i)) { return true }
     // "Too hot, I mean, too spicy": two that both count.
     let again = next is "too" | "so" | "very" | "more" | "less" | "really" && i > 0 && s.word(i - 1) == next
-        && s.tokens[i - 1].trailing.is_empty()
+        && s.tokens[i - 1].is_bare()
     if again && (before || after) { return true }
     if before && after && opens_an_aside(s, i) { return true }
     if !before || needs_more(s, i) { return false }
