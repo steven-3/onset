@@ -1,18 +1,18 @@
 use crate::table::Module;
 use crate::texts::with_changed_copies;
 
+use inflect_core::ModeKind;
 use open_text::fillers::{
     Depth, NUMBER_WORDS, drops_a_foreign_not, drops_a_hesitation_word, drops_a_named_word,
     from_speech, is_function_stutter_word, is_hesitation_word, is_leading_discourse_opener,
     is_mention_word, is_plain_action, is_safe_comma_content_opener, is_subordinate_opener_word,
     opens_with_a_verb, starts_subordinate_clause, waits_for_a_clause,
 };
-use inflect_core::ModeKind;
 use proc_macro2::{TokenStream, TokenTree};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Beside {
     pub word: String,
     pub next: String,
@@ -55,10 +55,13 @@ pub fn tested() -> Vec<String> {
         .iter()
         .flat_map(|name| {
             let table = std::fs::read_to_string(tests.join("data").join(name)).unwrap();
-            table.split(['\n', '|']).map(str::to_owned).collect::<Vec<_>>()
+            table
+                .split(['\n', '|'])
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
         })
         .collect();
-    let mut files: Vec<_> = std::fs::read_dir(tests)
+    let mut files: Vec<_> = std::fs::read_dir(&tests)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|end| end == "rs"))
@@ -67,6 +70,37 @@ pub fn tested() -> Vec<String> {
     for file in files {
         let source = std::fs::read_to_string(file).unwrap();
         strings(source.parse().expect("Rust source"), &mut found);
+    }
+    // The examples in the comments of the rules: there is one for nearly every branch.
+    let rules = tests.join("../src");
+    for name in [
+        "fillers.rs",
+        "fillers/asides.rs",
+        "fillers/commas.rs",
+        "fillers/like.rs",
+        "fillers/marks.rs",
+        "fillers/repeats.rs",
+        "fillers/restarts.rs",
+        "fillers/second_try.rs",
+        "fillers/taken_back.rs",
+        "fillers/taken_back/cues.rs",
+        "fillers/taken_back/doubt.rs",
+        "fillers/taken_back/things.rs",
+    ] {
+        let source = std::fs::read_to_string(rules.join(name)).unwrap();
+        let comments: Vec<&str> = source
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("//"))
+            .map(|line| line.trim_start_matches(['/', '!', ' ']))
+            .collect();
+        found.extend(
+            comments
+                .join(" ")
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned),
+        );
     }
     found.sort_unstable();
     found.dedup();
@@ -106,7 +140,17 @@ pub fn edits(module: &Module, n: usize) -> Vec<Edit> {
     texts.extend(module.some_texts(1_000));
     texts.retain(|text| text.len() < 2_000);
     let known = words(module);
-    let named = ["word um", "say like", "word like", "not", "nicht", "não", "um", "uh", "er"];
+    let named = [
+        "word um",
+        "say like",
+        "word like",
+        "not",
+        "nicht",
+        "não",
+        "um",
+        "uh",
+        "er",
+    ];
     let mut random = module.random();
     (0..n)
         .map(|_| {
@@ -152,9 +196,37 @@ fn speech(module: &Module) -> Vec<Speech> {
     let mut texts = dictations(module, 20_000);
     let said = tested();
     let put = [
-        "um,", "uh", ", um,", "like", "like,", ", like,", "you know,", ", you know,", "I mean,",
-        "kind of", "basically,", ", basically,", "honestly", "yeah,", "or whatever", "right?", ",",
-        ".", "-", "the", "the,", "I", "I,", "we", "it's", "to", "and", "is", "a", "no", "just",
+        "um,",
+        "uh",
+        ", um,",
+        "like",
+        "like,",
+        ", like,",
+        "you know,",
+        ", you know,",
+        "I mean,",
+        "kind of",
+        "basically,",
+        ", basically,",
+        "honestly",
+        "yeah,",
+        "or whatever",
+        "right?",
+        ",",
+        ".",
+        "-",
+        "the",
+        "the,",
+        "I",
+        "I,",
+        "we",
+        "it's",
+        "to",
+        "and",
+        "is",
+        "a",
+        "no",
+        "just",
     ];
     for _ in 0..60_000 {
         let text = random.pick(&said).clone();
