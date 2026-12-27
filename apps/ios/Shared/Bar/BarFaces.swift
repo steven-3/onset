@@ -14,11 +14,12 @@ struct BarRest: View {
     let suggestions: [Suggestion]
     /// To the small keyboard. Nil where there is no room for the button.
     let onCompact: (() -> Void)?
+    let onMode: () -> Void
     let onChoose: (Suggestion) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { model.handle(.modeTapped) } label: {
+            Button(action: onMode) {
                 HStack(spacing: Tokens.Space.unit) {
                     Text(ModeList.name(model.mode))
                         .font(.system(size: metrics.text, weight: .medium)).lineLimit(1)

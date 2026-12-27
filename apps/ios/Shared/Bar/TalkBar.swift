@@ -122,6 +122,7 @@ struct BarBody: View {
     var onChoose: (Suggestion) -> Void
     var onCompact: () -> Void
     @State private var isPullSpent = false
+    @State private var lastPull = LastPull()
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     private var face: BarFace { BarFace(model.state) }
@@ -177,7 +178,8 @@ struct BarBody: View {
         case .rest: BarRest(
             model: model, metrics: metrics, suggestions: showsSuggestions ? model.shownSuggestions : [],
             // Beside a long name or Undo there is no room for it.
-            onCompact: metrics.size == .full && model.state.side == nil ? onCompact : nil, onChoose: onChoose)
+            onCompact: metrics.size == .full && model.state.side == nil ? { ifMeant(onCompact) } : nil,
+            onMode: { ifMeant { model.handle(.modeTapped) } }, onChoose: { word in ifMeant { onChoose(word) } })
             .transition(.opacity)
         case .live, .finishing: BarLive(model: model, metrics: metrics).transition(.opacity)
         case .held: BarHeld(model: model, metrics: metrics).transition(.opacity)
@@ -193,15 +195,26 @@ struct BarBody: View {
             .onChanged { value in
                 guard !isPullSpent, isVertical(value) else { return }
                 isPullSpent = onPull(-value.translation.height, 0)
+                if isPullSpent { lastPull.at = .now }
             }
             .onEnded { value in
                 if !isPullSpent, isVertical(value) { isPullSpent = onPull(-value.translation.height, -value.velocity.height) }
-                // The button below the finger hears of the lift after this.
+                if isPullSpent { lastPull.at = .now }
                 DispatchQueue.main.async { isPullSpent = false }
             }
     }
+    /// The button below the finger may hear of the lift only after `isPullSpent` is false again, or
+    /// before `disabled` has reached it. So it asks here too, and nobody taps this soon after a pull.
+    private func ifMeant(_ action: () -> Void) {
+        if let at = lastPull.at, isPullSpent || .now - at < .milliseconds(300) { return }
+        action()
+    }
+
     /// A finger that began on Dictate holds or cancels.
     private func isVertical(_ value: DragGesture.Value) -> Bool {
         abs(value.translation.height) > abs(value.translation.width) && !model.isPressed
     }
 }
+
+/// When the bar was last pulled to another size. Not a value of the view, so that it is true at once.
+private final class LastPull { var at: ContinuousClock.Instant? }
