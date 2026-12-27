@@ -29,7 +29,8 @@ struct BarPicture: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> PillView {
-        PillView(frame.layers.last?.face.state ?? .noModel, levels: levels, initial: frame)
+        let face = frame.layers.last?.face
+        return PillView(face?.state ?? .noModel, words: face?.words ?? "", levels: levels, initial: frame)
     }
 
     func updateNSView(_ view: PillView, context: Context) {}
@@ -58,11 +59,63 @@ private struct ScreenTop: View {
             } else {
                 bar.floating.offset(x: place.midX - screen.usable.midX, y: notch.maxY - place.maxY)
             }
-        }.frame(width: 624, height: 136)
+            if let buddy = bar.frame.layers.last?.face.state.buddy {
+                HStack(spacing: Space.gap) {
+                    Image(nsImage: buddy.image).renderingMode(.template)
+                    Text("10:42").font(Type.control)
+                }.foregroundStyle(Onset.text).frame(height: notch.height)
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Space.row)
+            }
+        }.frame(width: 624, height: bar.frame.layers.last?.face.scene == .buddy ? 244 : 136)
     }
 }
 
 extension SnapshotRenderer {
+    static func conversation(to directory: URL, question: String, answer: String) throws {
+        let sample = HelperSample()
+        sample.say(question)
+        guard let thinking = sample.view().alert else { throw CocoaError(.fileReadCorruptFile) }
+        sample.say(question, { .answered(id: $0, answer: answer) })
+        guard let reply = sample.view().alert else { throw CocoaError(.fileReadCorruptFile) }
+        sample.say(question, { .notAnswered(id: $0, why: .tooSlow) })
+        let thread = HelperSample()
+        thread.news("waiting")
+        guard let failed = sample.view().alert, let waiting = thread.view().alert else { throw CocoaError(.fileReadCorruptFile) }
+
+        func part(_ count: Int) -> BarPicture {
+            var partial = reply
+            partial.line = answer.split(separator: " ").prefix(count).joined(separator: " ")
+            partial.button = ""
+            partial.step = .nothing
+            return BarPicture(.alert(partial))
+        }
+        let stages: [(String, BarPicture)] = [
+            ("01-listening", BarPicture(.talking, levels: [])),
+            ("02-speaking", BarPicture(.talking, words: "How far", levels: [0.16])),
+            ("03-question", BarPicture(.talking, words: question, levels: [0.06])),
+            ("04-thinking", BarPicture(.alert(thinking), words: question)),
+            ("05-answering", part(7)), ("06-answering", part(17)),
+            ("07-answer", BarPicture(.alert(reply))),
+            ("08-failed", BarPicture(.alert(failed))), ("09-waiting", BarPicture(.alert(waiting)))
+        ]
+        for (name, bar) in stages {
+            for screen in [display, book] {
+                let notch = screen.notch?.size
+                let picture = notch.map { bar.around($0) } ?? bar
+                try writePair(to: directory, name: name + (notch == nil ? "" : "-notch"), size: CGSize(width: 624, height: 244)) {
+                    ScreenTop(bar: picture, screen: screen)
+                }
+            }
+        }
+        try writePair(to: directory, name: "menu", size: CGSize(width: 320, height: 48)) {
+            HStack(spacing: Space.row) {
+                ForEach(Buddy.allCases, id: \.self) { buddy in
+                    Image(nsImage: buddy.image).renderingMode(.template)
+                }
+            }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.desktop)
+        }
+    }
+
     static func motion(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         typealias Frame = PillView.Frame

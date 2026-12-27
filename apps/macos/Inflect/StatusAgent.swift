@@ -87,7 +87,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(menu)
         item.button?.setAccessibilityLabel("Onset")
-        pill.onCompletionChange = { [weak self] in
+        pill.onIndicatorChange = { [weak self] in
             guard let self else { return }
             update(lastStatus)
         }
@@ -367,6 +367,12 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             let image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: label)
             image?.isTemplate = true
             item?.button?.image = image
+        } else if let state = pill.state, let buddy = state.buddy {
+            label = state.message
+            item?.button?.image = buddy.image
+        } else if status == .ready, !paused, engine.settings.helper.talk {
+            label = status.label
+            item?.button?.image = (waiting > 0 ? Buddy.waiting : .idle).image
         } else {
             label = paused ? "Paused" : status.label
             item?.button?.image = Glyph(status, paused: paused).image(waiting: waiting > 0)

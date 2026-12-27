@@ -188,7 +188,11 @@ notch_stop = 22.0
 notch_stop_glyph = 8.0
 notch_wave = 20.0          # the tallest bar of the waveform
 notch_wide = 420.0         # for a message that needs more room
-alert_width = 420.0        # a thread that waits: its name, the question, two buttons
+# Onset beside a question or alert, and in the menu bar
+buddy_width = 32.0
+buddy_menu_width = 20.0
+buddy_radius = 18.0
+alert_width = 420.0        # one width throughout a conversation
 alert_row = 18.0           # a line of the question
 alert_button = 28.0
 alert_when_gap = 12.0      # between the times and the titles of a list

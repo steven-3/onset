@@ -182,6 +182,9 @@ pub mod bar {
     pub const NOTCH_STOP_GLYPH: f32 = 8.0;
     pub const NOTCH_WAVE: f32 = 20.0;
     pub const NOTCH_WIDE: f32 = 420.0;
+    pub const BUDDY_WIDTH: f32 = 32.0;
+    pub const BUDDY_MENU_WIDTH: f32 = 20.0;
+    pub const BUDDY_RADIUS: f32 = 18.0;
     pub const ALERT_WIDTH: f32 = 420.0;
     pub const ALERT_ROW: f32 = 18.0;
     pub const ALERT_BUTTON: f32 = 28.0;

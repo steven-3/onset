@@ -858,13 +858,13 @@ pub fn answers_consent(service: str) -> str {
     "$service gets the words of your question and the time. Only when the question is about your day, it also gets the titles and times of today’s events, reminders and waiting threads."
 }
 
-pub fn ask_service(service: str) -> str { "Asking $service…" }
+pub fn ask_service(_service: str) -> str { "Thinking…" }
 
-pub fn ask_too_slow(service: str) -> str { "$service took too long" }
+pub fn ask_too_slow(_service: str) -> str { "Onset took too long" }
 
-pub fn ask_failed(service: str) -> str { "$service could not answer" }
+pub fn ask_failed(_service: str) -> str { "Onset couldn’t answer" }
 
-pub fn ask_offline_about(service: str) -> str { "$service could not be reached. Reminders, screenshots and lists work without it." }
+pub fn ask_offline_about(_service: str) -> str { "Onset is offline. Reminders, screenshots and lists still work." }
 
 /// The day of a new reminder. `Other` is "Monday" or "January 5".
 @derive(Eq)

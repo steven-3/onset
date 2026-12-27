@@ -109,7 +109,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - Onset never deletes, sends, buys or answers anything. The only thing it takes out is the reminder it has just added.
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
 
-**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service is told that these are data, it has no tools, and its answer is only shown: as plain text, without markup, in at most four lines. After 8 seconds the card says that it took too long.
+**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” under the question, then the answer in plain text with Copy. After 8 seconds the card says “Onset took too long”. Only Settings names the service.
 
 Not proven: a real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
 

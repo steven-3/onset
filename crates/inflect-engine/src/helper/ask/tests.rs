@@ -509,7 +509,7 @@ fn an_answer_is_plain_text_and_only_for_the_question_that_waits() {
     let waiting = talk.card(TEN);
     assert_eq!(
         (waiting.mark, &*waiting.title),
-        (HelperMark::Asking, "Asking Made-up…")
+        (HelperMark::Asking, "Thinking…")
     );
     assert_eq!(waiting.button, "");
     let second = ask(&mut talk, "And the sun?");
@@ -546,18 +546,19 @@ fn an_answer_is_plain_text_and_only_for_the_question_that_waits() {
 
     for (why, title) in [
         (NoAnswer::Offline, "No connection"),
-        (NoAnswer::TooSlow, "Made-up took too long"),
-        (NoAnswer::Failed, "Made-up could not answer"),
+        (NoAnswer::TooSlow, "Onset took too long"),
+        (NoAnswer::Failed, "Onset couldn’t answer"),
         (NoAnswer::Off, copy::ASK_NO_SERVICE),
     ] {
         let id = ask(&mut talk, "How far is the moon?");
         talk.desk.talk_done(TalkDone::NotAnswered { id, why }, TEN);
         assert_eq!(talk.card(TEN).title, title);
+        assert!(!talk.card(TEN).line.contains("Made-up"));
     }
     let id = ask(&mut talk, "How far is the moon?");
     let answer = "\u{200b} ** ".to_owned();
     talk.desk.talk_done(TalkDone::Answered { id, answer }, TEN);
-    assert_eq!(talk.card(TEN).title, "Made-up could not answer");
+    assert_eq!(talk.card(TEN).title, "Onset couldn’t answer");
 
     // Escape while it is asked: nothing comes any more.
     let id = ask(&mut talk, "How far is the moon?");

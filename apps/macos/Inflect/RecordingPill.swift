@@ -13,6 +13,7 @@ enum PillState: Equatable {
     case hint(String, String, Activation)
     case listening(RecordingTrigger, String)
     case working(String)
+    case talking, heard(ready: Bool), missed(String)
     enum Destination: Equatable {
         case app(String?), clipboard
         /// The first start of a new version of Onset.
@@ -34,6 +35,23 @@ enum PillState: Equatable {
     /// News of a T3 Code thread, the calendar or the reminders. It gives way to everything else.
     case alert(HelperAlert)
 
+    var buddy: Buddy? {
+        switch self {
+        case .talking: .listening
+        case .heard: .thinking
+        case .missed: .failed
+        case .alert(let alert): Buddy(alert)
+        default: nil
+        }
+    }
+
+    var listening: Bool {
+        switch self {
+        case .listening, .talking: true
+        default: false
+        }
+    }
+
     var completed: Bool {
         if case .inserted = self { true } else { false }
     }
@@ -44,6 +62,9 @@ enum PillState: Equatable {
         case let .hint(key, mode, activation): "\(shortcutHint(shortcut: key, activation: activation)), \(mode)"
         case let .listening(trigger, mode): (trigger == .handsFree ? "Listening hands-free, " : "Listening, ") + mode
         case .working(let stage): stage
+        case .talking: CoreCopy.talkToOnset + ", " + CoreCopy.statusListening
+        case .heard: CoreCopy.statusTranscribing
+        case .missed(let reason): reason
         case .inserted(let destination, let style): destination.title(style: style)
         case .learned(let word): learnedWord(term: word.term)
         case let .notPasted(reason, blockedBy, saved):
@@ -85,7 +106,7 @@ final class RecordingPill {
     /// The bar shows a dictation or a message about one.
     var busy: Bool {
         switch state {
-        case nil, .alert: false
+        case nil, .alert, .heard(ready: true): false
         default: true
         }
     }
@@ -103,7 +124,7 @@ final class RecordingPill {
     private var notPasted: HistoryEntry?
     /// Learned words the bar has not told yet, because it was showing something else.
     private var learned: [LearnedWord] = []
-    var onCompletionChange: (() -> Void)?
+    var onIndicatorChange: (() -> Void)?
     var onUndo: (() -> Void)?
 
     init(engine: any EngineClient, chooseModel: @escaping () -> Void) {
@@ -132,13 +153,15 @@ final class RecordingPill {
     }
 
     /// Shows this alert, or none any more. While the bar is busy nothing happens: `onBusyChange` asks again.
-    func tell(_ alert: HelperAlert?) {
+    func tell(_ alert: HelperAlert?, question: String = "") {
         guard let alert else {
-            if case .alert = state { hide() }
+            if !busy, state != nil { hide() }
             return
         }
         guard !busy, state != .alert(alert) else { return }
-        show(.alert(alert))
+        show(.alert(alert), question: alert.mark == .asking ? question : "")
+        // The full answer, including its Copy button, is announced once.
+        if alert.mark == .answer && alert.button.isEmpty { return }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
             .announcement: PillState.alert(alert).message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
         ])
@@ -192,8 +215,10 @@ final class RecordingPill {
                     waveform = Waveform()
                     delivery = .pending
                 }
-                show(.listening(trigger, talking ? CoreCopy.talkToOnset : Self.mode(engine)))
-            case .transcribing: processing(CoreCopy.statusTranscribing)
+                show(talking ? .talking : .listening(trigger, Self.mode(engine)))
+            case .transcribing:
+                if state == .talking { show(.heard(ready: false)) }
+                else { processing(CoreCopy.statusTranscribing) }
             case .polishing: processing(CoreCopy.statusRewriting)
             case .delivering:
                 delivery = .delivering
@@ -202,7 +227,11 @@ final class RecordingPill {
                 // The Mac can report missing shortcut access as soon as delivery finishes.
                 if delivery == .delivering { delivery = .pending }
                 switch state {
-                case .listening, .working, .permission, .noModel: hide()
+                case .heard(ready: false):
+                    // Ready precedes the transcript. Only a cancelled or empty take sends no reply.
+                    talking = false
+                    show(.heard(ready: true), for: Self.processingDelay)
+                case .talking, .listening, .working, .permission, .noModel: hide()
                 default: break
                 }
             case .needsPermission(let kind):
@@ -217,12 +246,14 @@ final class RecordingPill {
             guard case .listening(let trigger, _) = state else { return }
             show(.listening(trigger, Self.mode(engine, ModeId(choice.modeId))))
         case .partialText(let text):
-            guard case .listening = state, stage == nil, !text.isEmpty else { return }
+            guard state?.listening == true, stage == nil, !text.isEmpty else { return }
             words = Self.preview(text)
+            let height = view.intrinsicContentSize.height
             view.hear(words)
+            if state == .talking, height != view.intrinsicContentSize.height { place(on: panel.currentScreen()) }
             panel.ignoresMouseEvents = !view.hasActions
         case .audioLevel(let level):
-            guard case .listening = state else { return }
+            guard state?.listening == true else { return }
             waveform.append(level.rms)
             view.update(waveform.levels)
         case .dictationFinished(let entry):
@@ -240,7 +271,7 @@ final class RecordingPill {
             tellLearned()
         case .error(let message):
             if delivery == .delivering { delivery = .fallback }
-            trouble(.error(message))
+            trouble(talking ? .missed(message) : .error(message))
         default: break
         }
     }
@@ -261,26 +292,26 @@ final class RecordingPill {
         show(.learned(learned.removeFirst()), for: .milliseconds(DesignTokens.DurationMs.notice))
     }
 
-    private func show(_ value: PillState, for duration: Duration? = nil) {
+    private func show(_ value: PillState, for duration: Duration? = nil, question: String = "") {
         if case .alert = value {} else { more?.cancelTracking() }
         pending?.cancel()
         pending = nil
         dismissal?.cancel()
-        let wasComplete = state?.completed == true
+        let previous = state
         let wasBusy = busy
         state = value
         notPasted = nil
         switch value {
-        case .listening: stage = nil
-        case .working: break
+        case .listening, .talking: stage = nil
+        case .working, .heard: break
         default: words = ""; stage = nil; talking = false
         }
         let display = panel.currentScreen()
         view.wrap(around: notch(on: display))
-        view.show(value, words: words, levels: waveform.levels, appearing: !panel.isVisible)
+        view.show(value, words: question.isEmpty ? words : Self.preview(question), levels: waveform.levels, appearing: !panel.isVisible)
         panel.ignoresMouseEvents = !view.hasActions
         place(on: display)
-        if wasComplete != value.completed { onCompletionChange?() }
+        if (previous?.completed == true) != value.completed || previous?.buddy != value.buddy { onIndicatorChange?() }
         if let duration {
             dismissal = Task { [weak self] in
                 try? await Task.sleep(for: duration)
@@ -304,7 +335,7 @@ final class RecordingPill {
         pending = nil
         dismissal?.cancel()
         let wasComplete = state?.completed == true
-        let wasAlert = if case .alert = state { true } else { false }
+        let hadBuddy = state?.buddy != nil
         state = nil
         notPasted = nil
         delivery = .pending
@@ -317,11 +348,11 @@ final class RecordingPill {
             panel.hide()
             // A popup change during the fade missed the hidden panel's pre-sizing.
             // An alert left it at another size than a dictation needs.
-            if menuFrame != self.menuFrame || wasAlert { panel.menuFrame = self.menuFrame }
+            if menuFrame != self.menuFrame || hadBuddy { panel.menuFrame = self.menuFrame }
             tellLearned()
             onBusyChange?()
         }
-        if wasComplete { onCompletionChange?() }
+        if wasComplete || hadBuddy { onIndicatorChange?() }
     }
 
     /// The card stays while the menu is open.
@@ -350,6 +381,8 @@ final class RecordingPill {
                 if case .learned(let word) = state { try engine.undoLearned(word) }
                 hide()
                 onUndo?()
+            case .copyAnswer:
+                if case .alert(let alert) = state, case .copy = alert.step { onAlertAction?(.step(alert.step)) }
             case .copy:
                 guard let entry = notPasted, copyText(entry.finalText, concealed: entry.keptFromPasswordField) else { return }
                 copied()

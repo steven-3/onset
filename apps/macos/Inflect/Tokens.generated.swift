@@ -214,6 +214,9 @@ enum DesignTokens {
         static let notchStopGlyph: CGFloat = 8
         static let notchWave: CGFloat = 20
         static let notchWide: CGFloat = 420
+        static let buddyWidth: CGFloat = 32
+        static let buddyMenuWidth: CGFloat = 20
+        static let buddyRadius: CGFloat = 18
         static let alertWidth: CGFloat = 420
         static let alertRow: CGFloat = 18
         static let alertButton: CGFloat = 28

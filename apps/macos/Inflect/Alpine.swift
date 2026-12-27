@@ -35,6 +35,7 @@ enum Ink {
     static let barMuted = color(DesignTokens.Colors.barMuted)
     static let barControl = color(DesignTokens.Colors.barControl)
     static let barControlHover = color(DesignTokens.Colors.barControlHover)
+    static let barRecording = color(DesignTokens.Colors.barRecording)
     static let barSuccess = color(DesignTokens.Colors.barSuccess)
     static let barWarning = color(DesignTokens.Colors.barWarning)
     static let barNotch = color(DesignTokens.Colors.barNotch)
@@ -303,7 +304,7 @@ enum StripLayout {
     static let symbol: CGFloat = DesignTokens.Bar.symbol
 }
 
-/// The bar while it says that a thread waits for the user.
+/// The card below the menu bar or around the notch.
 enum AlertLayout {
     static let width: CGFloat = DesignTokens.Bar.alertWidth
     static let row: CGFloat = DesignTokens.Bar.alertRow
