@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Swift and Rust design token modules from design/tokens.toml.
+"""Generate Swift, Rust and Blood design token modules from design/tokens.toml.
 
 Usage:
   python3 scripts/generate-tokens.py           # write generated files in place
@@ -22,6 +22,7 @@ SWIFT_OUT = REPO_ROOT / "apps" / "macos" / "Inflect" / "Tokens.generated.swift"
 IOS_OUT = REPO_ROOT / "apps" / "ios" / "Shared" / "Design" / "Tokens.generated.swift"
 IOS_ACCENT_OUT = REPO_ROOT / "apps" / "ios" / "App" / "Assets.xcassets" / "AccentColor.colorset" / "Contents.json"
 RUST_OUT = REPO_ROOT / "crates" / "inflect-core" / "src" / "tokens_generated.rs"
+BLOOD_OUT = REPO_ROOT / "blood" / "core" / "tokens_generated.blood"
 
 BANNER = "Generated from design/tokens.toml. Do not edit; edit design/tokens.toml and run `make tokens`."
 
@@ -263,6 +264,25 @@ def render_rust(data: dict) -> str:
     return "\n".join(lines)
 
 
+def render_blood(data: dict) -> str:
+    lines = [f"// {BANNER}", "", "namespace onset.core.tokens.colors", ""]
+    for name, pair in data["colors"].items():
+        light, dark = int(pair["light"]), int(pair["dark"])
+        lines.append(
+            f"pub const {shout(name)}: onset.core.tokens.ColorPair = "
+            f"onset.core.tokens.ColorPair {{ light: 0x{light:06x}, dark: 0x{dark:06x} }}"
+        )
+    kinds = {"type_weight": "u16", "duration_ms": "u64", "motion": "f64"}
+    for table in ["space", "radius", "type_size", "type_weight", "duration_ms", "motion", "bar", "layout"]:
+        kind = kinds.get(table, "f32")
+        lines.extend(["", f"namespace onset.core.tokens.{table}", ""])
+        for name, value in data[table].items():
+            number = str(int(value)) if kind.startswith("u") else fmt_float_rust(value)
+            lines.append(f"pub const {shout(name)}: {kind} = {number}")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate or verify design token files.")
     parser.add_argument(
@@ -282,6 +302,7 @@ def main() -> int:
         (IOS_ACCENT_OUT, render_ios_accent(data), "AccentColor.json"),
         (SWIFT_OUT, swift_content, "Tokens.generated.swift"),
         (RUST_OUT, rust_content, "tokens_generated.rs"),
+        (BLOOD_OUT, render_blood(data), "tokens_generated.blood"),
     ]
 
     if args.check:

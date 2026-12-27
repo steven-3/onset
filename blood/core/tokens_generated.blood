@@ -1,0 +1,218 @@
+// Generated from design/tokens.toml. Do not edit; edit design/tokens.toml and run `make tokens`.
+
+namespace onset.core.tokens.colors
+
+pub const RAIL: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xecedef, dark: 0x131416 }
+pub const CANVAS: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xf8f8f9, dark: 0x1c1d20 }
+pub const PANEL: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xffffff, dark: 0x232529 }
+pub const INSET: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xffffff, dark: 0x2d2f34 }
+pub const HOVER: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xf1f2f4, dark: 0x34373d }
+pub const PRESSED: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xe4e6e9, dark: 0x3c4046 }
+pub const SELECTION: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xdcdee2, dark: 0x2a2c30 }
+pub const TRACK: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xe9ebee, dark: 0x17181a }
+pub const SEGMENT: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xffffff, dark: 0x373a40 }
+pub const DESKTOP: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xd5d8dd, dark: 0x303236 }
+pub const TEXT: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x17181a, dark: 0xf4f5f6 }
+pub const SECONDARY: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x4a4e55, dark: 0xb4b7bd }
+pub const MUTED: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x62666e, dark: 0x9da1a9 }
+pub const EDGE: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xe0e1e4, dark: 0x37393d }
+pub const DIVIDER: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xecedef, dark: 0x323438 }
+pub const CONTROL_EDGE: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x7d818a, dark: 0x80848c }
+pub const FOCUS: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x1f66d6, dark: 0x7db0ff }
+pub const ACTION: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x17181a, dark: 0xf4f5f6 }
+pub const ON_ACTION: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xffffff, dark: 0x17181a }
+pub const ACTION_HOVER: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x2e3035, dark: 0xffffff }
+pub const ACTION_PRESSED: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x44474e, dark: 0xd5d8dc }
+pub const ACCENT: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x2f7bee, dark: 0x4a8df6 }
+pub const ON_ACCENT: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xffffff, dark: 0xffffff }
+pub const LINK: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x1f66d6, dark: 0x7db0ff }
+pub const TOGGLE_OFF: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xc6c9cf, dark: 0x43464d }
+pub const RECORDING: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xe5372e, dark: 0xff5a52 }
+pub const SUCCESS: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x19713f, dark: 0x6cc892 }
+pub const WARNING: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x8a5a00, dark: 0xf0b95a }
+pub const DANGER: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xb3261e, dark: 0xff938a }
+pub const BAR_SURFACE: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x1b1c1f, dark: 0x1b1c1f }
+pub const BAR_EDGE: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x3a3b3e, dark: 0x3a3b3e }
+pub const BAR_TEXT: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xf4f5f6, dark: 0xf4f5f6 }
+pub const BAR_MUTED: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xa5a8ae, dark: 0xa5a8ae }
+pub const BAR_CONTROL: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x323438, dark: 0x323438 }
+pub const BAR_CONTROL_HOVER: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x43464d, dark: 0x43464d }
+pub const BAR_RECORDING: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xff5a52, dark: 0xff5a52 }
+pub const BAR_SUCCESS: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x6cc892, dark: 0x6cc892 }
+pub const BAR_NOTCH: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x000000, dark: 0x000000 }
+pub const BAR_SHADOW: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x000000, dark: 0x000000 }
+pub const BAR_WARNING: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xf0b95a, dark: 0xf0b95a }
+pub const CLOSE: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xff5f57, dark: 0xff5f57 }
+pub const MINIMIZE: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0xfebc2e, dark: 0xfebc2e }
+pub const ZOOM: onset.core.tokens.ColorPair = onset.core.tokens.ColorPair { light: 0x28c840, dark: 0x28c840 }
+
+namespace onset.core.tokens.space
+
+pub const HAIRLINE: f32 = 1.0
+pub const OPTICAL: f32 = 2.0
+pub const BAR: f32 = 3.0
+pub const UNIT: f32 = 4.0
+pub const TIGHT: f32 = 6.0
+pub const SMALL: f32 = 8.0
+pub const INSET: f32 = 10.0
+pub const GAP: f32 = 12.0
+pub const ROW: f32 = 16.0
+pub const MENU: f32 = 20.0
+pub const SECTION: f32 = 24.0
+pub const LARGE: f32 = 28.0
+pub const PAGE: f32 = 32.0
+pub const GROUP: f32 = 36.0
+pub const SETUP: f32 = 40.0
+pub const BLOCK: f32 = 48.0
+pub const CARD: f32 = 14.0
+
+namespace onset.core.tokens.radius
+
+pub const CARD: f32 = 12.0
+pub const BADGE: f32 = 5.0
+pub const CONTROL: f32 = 8.0
+pub const ROW: f32 = 8.0
+pub const SAMPLE: f32 = 12.0
+pub const MENU: f32 = 12.0
+pub const WINDOW: f32 = 14.0
+pub const STRIP: f32 = 24.0
+pub const BAR_SURFACE: f32 = 24.0
+pub const BAR_SURFACE_INNER: f32 = 23.0
+pub const BAR_KEYCAP_INNER: f32 = 4.0
+
+namespace onset.core.tokens.type_size
+
+pub const SMALL: f32 = 12.0
+pub const CONTROL: f32 = 13.0
+pub const LABEL: f32 = 14.0
+pub const ENTRY: f32 = 15.0
+pub const INTRO: f32 = 16.0
+pub const SELECTED: f32 = 17.0
+pub const PROMPT: f32 = 18.0
+pub const SECTION: f32 = 20.0
+pub const BLOCKER: f32 = 22.0
+pub const BRAND: f32 = 24.0
+pub const PAGE: f32 = 26.0
+pub const LINE_CONTROL: f32 = 18.0
+pub const LINE_LABEL: f32 = 20.0
+pub const LINE_ENTRY: f32 = 22.0
+pub const LINE_PAGE: f32 = 32.0
+pub const TRACKING_PAGE: f32 = -0.015
+pub const LINE_SECTION: f32 = 26.0
+
+namespace onset.core.tokens.type_weight
+
+pub const REGULAR: u16 = 400
+pub const MEDIUM: u16 = 500
+pub const SEMIBOLD: u16 = 600
+pub const BOLD: u16 = 700
+
+namespace onset.core.tokens.duration_ms
+
+pub const CHANGE: u64 = 180
+pub const POINTER: u64 = 120
+pub const PROGRESS: u64 = 140
+pub const POPOVER_ENTER: u64 = 180
+pub const POPOVER_LEAVE: u64 = 140
+pub const BAR_MORPH: u64 = 190
+pub const BAR_FEEDBACK: u64 = 120
+pub const BAR_LEAVE: u64 = 150
+pub const PROCESSING_DELAY: u64 = 150
+pub const CONFIRMATION: u64 = 900
+pub const HINT: u64 = 3000
+pub const NOTICE: u64 = 4000
+pub const NOT_PASTED: u64 = 8000
+
+namespace onset.core.tokens.motion
+
+pub const PRESSED_SCALE: f64 = 0.97
+pub const DISABLED_OPACITY: f64 = 0.46
+pub const CURVE_C1_X: f64 = 0.22
+pub const CURVE_C1_Y: f64 = 0.7
+pub const CURVE_C2_X: f64 = 0.26
+pub const CURVE_C2_Y: f64 = 1.0
+pub const POINTER_C1_X: f64 = 0.23
+pub const POINTER_C1_Y: f64 = 1.0
+pub const POINTER_C2_X: f64 = 0.32
+pub const POINTER_C2_Y: f64 = 1.0
+pub const SCRIM_OPACITY: f64 = 0.32
+pub const PRESSED_OPACITY: f64 = 0.82
+
+namespace onset.core.tokens.bar
+
+pub const WAVEFORM_MIN: f32 = 4.0
+pub const WAVEFORM_MAX: f32 = 30.0
+pub const WAVEFORM_WORDS_COUNT: f32 = 5.0
+pub const WIDTH: f32 = 544.0
+pub const HEIGHT: f32 = 64.0
+pub const COMPACT_WIDTH: f32 = 352.0
+pub const COMPACT_HEIGHT: f32 = 48.0
+pub const WINDOWS_WIDTH: f32 = 480.0
+pub const WINDOWS_HEIGHT: f32 = 48.0
+pub const WINDOWS_PAD: f32 = 24.0
+pub const CONTROL: f32 = 32.0
+pub const STOP_GLYPH: f32 = 12.0
+pub const STOP_GLYPH_RADIUS: f32 = 2.0
+pub const RECOVERY_WIDTH: f32 = 126.0
+pub const WAVEFORM_STEP: f32 = 6.0
+pub const WAVEFORM_STROKE_MAC: f32 = 3.0
+pub const WAVEFORM_STROKE_WINDOWS: f32 = 3.0
+pub const WAVEFORM_COUNT: f32 = 28.0
+pub const INSET: f32 = 18.0
+pub const GAP: f32 = 14.0
+pub const DOT: f32 = 8.0
+pub const SYMBOL: f32 = 16.0
+pub const SYMBOL_STROKE: f32 = 1.75
+pub const NOTCH_EAR: f32 = 58.0
+pub const NOTCH_FLARE: f32 = 8.0
+pub const NOTCH_RADIUS: f32 = 12.0
+pub const NOTCH_RADIUS_OPEN: f32 = 22.0
+pub const NOTCH_INSET: f32 = 19.0
+pub const NOTCH_LINE: f32 = 34.0
+pub const NOTCH_LINES: f32 = 56.0
+pub const NOTCH_BUTTON: f32 = 26.0
+pub const NOTCH_STOP: f32 = 22.0
+pub const NOTCH_STOP_GLYPH: f32 = 8.0
+pub const NOTCH_WAVE: f32 = 20.0
+pub const NOTCH_WIDE: f32 = 420.0
+pub const SHADOW_DROP: f32 = 6.0
+pub const SHADOW_BLUR: f32 = 18.0
+pub const SHADOW_ALPHA: f32 = 0.32
+
+namespace onset.core.tokens.layout
+
+pub const PAGE_MARGIN: f32 = 36.0
+pub const NAV_ROW: f32 = 34.0
+pub const APP_ICON: f32 = 32.0
+pub const APP_ICON_SMALL: f32 = 24.0
+pub const SETTING_ROW: f32 = 50.0
+pub const SETTING_ROW_HELP: f32 = 62.0
+pub const STATUS_ITEM: f32 = 32.0
+pub const WINDOW_WIDTH: f32 = 1040.0
+pub const WINDOW_HEIGHT: f32 = 700.0
+pub const SETUP_WIDTH: f32 = 680.0
+pub const SETUP_HEIGHT: f32 = 564.0
+pub const RAIL: f32 = 212.0
+pub const PAGE_WIDTH: f32 = 752.0
+pub const POPOVER: f32 = 376.0
+pub const CORRECTION: f32 = 414.0
+pub const CONTROL: f32 = 30.0
+pub const FIELD: f32 = 34.0
+pub const TARGET: f32 = 28.0
+pub const KEY_HEIGHT: f32 = 24.0
+pub const BADGE: f32 = 22.0
+pub const DOT: f32 = 7.0
+pub const SEARCH: f32 = 230.0
+pub const HEADER: f32 = 78.0
+pub const EMPTY: f32 = 350.0
+pub const TOGGLE_WIDTH: f32 = 38.0
+pub const TOGGLE_HEIGHT: f32 = 22.0
+pub const THUMB: f32 = 18.0
+pub const PROGRESS: f32 = 5.0
+pub const ICON: f32 = 16.0
+pub const WINDOW_MIN_WIDTH: f32 = 760.0
+pub const WINDOW_MIN_HEIGHT: f32 = 480.0
+pub const COMPACT_RAIL_MAC: f32 = 96.0
+pub const SHEET: f32 = 480.0
+pub const SHEET_LIST: f32 = 400.0
+pub const TEXT_AREA: f32 = 112.0

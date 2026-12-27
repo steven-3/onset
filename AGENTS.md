@@ -6,7 +6,7 @@
   - Every user-facing setting is declared once in `crates/inflect-core/src/settings_schema.rs` with its label, help line, type, default, platforms, and by-id `get_setting`/`set_setting` accessors. Non-user-facing fields on `Settings` must be listed in `NON_USER_FACING_SETTINGS` with a reason; unit tests fail otherwise.
   - Shared user-facing words shown across platforms (mode descriptions, status labels, delivery confirmations, history labels) live in `crates/inflect-core/src/copy.rs`.
 - **Visual design tokens live in `design/tokens.toml`.**
-  - Run `make tokens` (`python3 scripts/generate-tokens.py`) to regenerate `apps/macos/Inflect/Tokens.generated.swift` and `crates/inflect-core/src/tokens_generated.rs`.
+  - Run `make tokens` (`python3 scripts/generate-tokens.py`) to regenerate `apps/macos/Inflect/Tokens.generated.swift`, `crates/inflect-core/src/tokens_generated.rs` and `blood/core/tokens_generated.blood`.
   - Never edit generated token files by hand; `make check` fails when they are stale.
 - **Feature parity lives in `docs/parity.toml`.**
   - Any commit that changes a shared crate or user-visible behaviour updates `docs/parity.toml` and runs `make parity-gen` (`python3 scripts/parity.py --generate`) to regenerate `docs/PARITY.md` in the same commit.

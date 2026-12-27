@@ -1,0 +1,25 @@
+namespace onset.core.tokens
+
+// The design tokens of `design/tokens.toml`, so that sizes, colours and times come from one place. The values
+// are in `tokens_generated.blood`, which `make tokens` writes: `onset.core.tokens.space.UNIT`.
+
+/// An sRGB colour pair with light and dark 24-bit `0xRRGGBB` values.
+@derive(std.Json, Copy, Eq)
+pub struct ColorPair {
+    pub light: u32
+    pub dark: u32
+}
+
+pub fn ColorPair.hex(c: ColorPair, dark: bool) -> u32 { if dark { c.dark } else { c.light } }
+
+/// Red, green and blue.
+pub fn ColorPair.rgb(c: ColorPair, dark: bool) -> [u8; 3] {
+    let hex = c.hex(dark)
+    [(hex >> 16 & 0xff).to_u8(), (hex >> 8 & 0xff).to_u8(), (hex & 0xff).to_u8()]
+}
+
+test "a colour splits into its three bytes" {
+    let pair = ColorPair { light: 0x102030, dark: 0xbeb1db }
+    assert pair.hex(false) == 0x102030
+    assert pair.rgb(true) == [0xbe, 0xb1, 0xdb]
+}
