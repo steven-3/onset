@@ -185,7 +185,9 @@ pub fn key_of(config: &ProviderConfig) -> Option<&SecretRef> {
     match &config.kind {
         ProviderKind::LocalLlama { .. } => None,
         ProviderKind::OpenAiCompatible { key, .. } => key.as_ref(),
-        ProviderKind::Anthropic { key, .. } | ProviderKind::Gemini { key, .. } => Some(key),
+        ProviderKind::Anthropic { key, .. }
+        | ProviderKind::Gemini { key, .. }
+        | ProviderKind::ChatGpt { key, .. } => Some(key),
     }
 }
 

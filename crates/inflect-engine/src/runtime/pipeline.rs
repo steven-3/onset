@@ -118,6 +118,7 @@ impl EngineActor {
     /// when the app is still being read: the style decides which instructions to prime.
     pub(super) fn warm_for_dictation(&mut self) {
         self.warm_delivery();
+        self.prepare_chatgpt();
         let looking = self
             .active_meta
             .as_ref()

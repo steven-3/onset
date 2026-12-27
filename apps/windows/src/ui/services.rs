@@ -21,8 +21,8 @@ use inflect_core::copy::{
 };
 use inflect_core::tokens::{colors, space};
 use inflect_core::{
-    PROVIDER_PRESETS, PolishBackend, ProviderConfig, ProviderId, ProviderKind, SecretRef,
-    find_provider_preset,
+    PROVIDER_PRESETS, PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderProtocol,
+    SecretRef, find_provider_preset,
 };
 
 pub const URL_FIELD: &str = "service-url";
@@ -103,7 +103,8 @@ impl ServiceSheet {
             ProviderKind::Anthropic { model, .. } | ProviderKind::Gemini { model, .. } => {
                 (None, model.clone())
             }
-            ProviderKind::LocalLlama { .. } => return None,
+            // A ChatGPT plan is signed in to in the browser, and there is no page for that here yet.
+            ProviderKind::LocalLlama { .. } | ProviderKind::ChatGpt { .. } => return None,
         };
         Some(Self {
             config,
@@ -165,7 +166,7 @@ impl ServiceSheet {
             ProviderKind::Anthropic { model, .. } | ProviderKind::Gemini { model, .. } => {
                 typed.clone_into(model);
             }
-            ProviderKind::LocalLlama { .. } => {}
+            ProviderKind::LocalLlama { .. } | ProviderKind::ChatGpt { .. } => {}
         }
         Ok(config)
     }
@@ -275,6 +276,7 @@ pub fn group(model: &Model) -> Node {
     let is_connected = |id: &str| connected(model).any(|it| it.id.as_str() == id);
     let menu: Vec<MenuLine> = PROVIDER_PRESETS
         .iter()
+        .filter(|preset| preset.protocol() != ProviderProtocol::ChatGpt)
         .map(|preset| (preset.id, preset.name))
         .chain([(CUSTOM, CUSTOM_NAME)])
         .filter(|(id, _)| !is_connected(id))

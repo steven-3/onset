@@ -384,6 +384,26 @@ impl InflectHandle {
         Ok(self.engine.test_provider(&ProviderId::new(id))?.into())
     }
 
+    /// The first call reads the Keychain. Call these four away from the main thread.
+    pub fn chatgpt_status(&self) -> Result<FfiChatGptStatus, FfiError> {
+        Ok(self.engine.chatgpt_status()?.into())
+    }
+
+    /// The page to open in the browser. It can hold a token that names the account: open it, and
+    /// neither show nor log it.
+    pub fn start_chatgpt_sign_in(&self, another_account: bool) -> Result<String, FfiError> {
+        Ok(self.engine.start_chatgpt_sign_in(another_account)?)
+    }
+
+    pub fn cancel_chatgpt_sign_in(&self) -> Result<(), FfiError> {
+        Ok(self.engine.cancel_chatgpt_sign_in()?)
+    }
+
+    /// `false` when OpenAI did not confirm that the sign-in has ended there.
+    pub fn disconnect_chatgpt(&self) -> Result<bool, FfiError> {
+        Ok(self.engine.disconnect_chatgpt()?)
+    }
+
     pub fn set_provider_api_key(&self, key_ref: String, secret: String) -> Result<(), FfiError> {
         self.engine
             .set_provider_api_key(&SecretRef::new(key_ref), &secret)?;
@@ -705,6 +725,28 @@ pub fn shared_copy() -> FfiSharedCopy {
         models_speech: copy::MODELS_SPEECH.to_owned(),
         models_rewriting: copy::MODELS_REWRITING.to_owned(),
         models_services: copy::MODELS_SERVICES.to_owned(),
+        service_not_available: copy::SERVICE_NOT_AVAILABLE.to_owned(),
+        chatgpt_continue: copy::CHATGPT_CONTINUE.to_owned(),
+        chatgpt_about: copy::CHATGPT_ABOUT.to_owned(),
+        chatgpt_signed_out: copy::CHATGPT_SIGNED_OUT.to_owned(),
+        chatgpt_waiting: copy::CHATGPT_WAITING.to_owned(),
+        chatgpt_waiting_about: copy::CHATGPT_WAITING_ABOUT.to_owned(),
+        chatgpt_in_use: copy::CHATGPT_IN_USE.to_owned(),
+        chatgpt_plan_off: copy::CHATGPT_PLAN_OFF.to_owned(),
+        chatgpt_plan_off_about: copy::CHATGPT_PLAN_OFF_ABOUT.to_owned(),
+        chatgpt_allow_plan: copy::CHATGPT_ALLOW_PLAN.to_owned(),
+        chatgpt_sign_in_again: copy::CHATGPT_SIGN_IN_AGAIN.to_owned(),
+        chatgpt_sign_in_again_about: copy::CHATGPT_SIGN_IN_AGAIN_ABOUT.to_owned(),
+        chatgpt_other_account: copy::CHATGPT_OTHER_ACCOUNT.to_owned(),
+        chatgpt_manage_usage: copy::CHATGPT_MANAGE_USAGE.to_owned(),
+        chatgpt_usage_page: copy::CHATGPT_USAGE_PAGE.to_owned(),
+        chatgpt_limit: copy::CHATGPT_LIMIT.to_owned(),
+        chatgpt_limit_about: copy::CHATGPT_LIMIT_ABOUT.to_owned(),
+        chatgpt_test_about: copy::CHATGPT_TEST_ABOUT.to_owned(),
+        chatgpt_welcome: copy::CHATGPT_WELCOME.to_owned(),
+        chatgpt_welcome_about: copy::CHATGPT_WELCOME_ABOUT.to_owned(),
+        chatgpt_welcome_done: copy::CHATGPT_WELCOME_DONE.to_owned(),
+        chatgpt_not_revoked: copy::CHATGPT_NOT_REVOKED.to_owned(),
         mic_not_connected: copy::MIC_NOT_CONNECTED.to_owned(),
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),

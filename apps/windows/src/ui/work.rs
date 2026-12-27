@@ -9,8 +9,8 @@ use super::services::{ServiceMsg, Verdict};
 use crate::menu_lists::read_lists;
 use crate::presenter::user_error_message;
 use inflect_core::copy::{
-    HISTORY_FIX_TOO_LONG, SERVICE_BAD_KEY, SERVICE_TEST_PASSED, SERVICE_UNREACHABLE,
-    SERVICE_WRONG_MODEL,
+    HISTORY_FIX_TOO_LONG, SERVICE_BAD_KEY, SERVICE_NOT_AVAILABLE, SERVICE_TEST_PASSED,
+    SERVICE_UNREACHABLE, SERVICE_WRONG_MODEL,
 };
 use inflect_core::{HistoryId, ModeId, ProviderId};
 use inflect_engine::{ConnectionVerdict, Engine, HistoryQuery};
@@ -205,6 +205,7 @@ fn verdict(found: ConnectionVerdict) -> Verdict {
         ConnectionVerdict::BadKey { detail } => (false, SERVICE_BAD_KEY, detail),
         ConnectionVerdict::WrongModel { detail } => (false, SERVICE_WRONG_MODEL, detail),
         ConnectionVerdict::Unreachable { detail } => return unreachable(detail),
+        ConnectionVerdict::NotAvailable { detail } => (false, SERVICE_NOT_AVAILABLE, detail),
     };
     Verdict {
         works,
@@ -216,7 +217,8 @@ fn verdict(found: ConnectionVerdict) -> Verdict {
 fn unreachable(detail: String) -> Verdict {
     Verdict {
         works: false,
-        name: SERVICE_UNREACHABLE,
+        name: SERVICE_NOT_AVAILABLE,
+        SERVICE_UNREACHABLE,
         detail,
     }
 }

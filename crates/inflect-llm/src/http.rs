@@ -4,7 +4,9 @@ use std::net::IpAddr;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 use ureq::Agent;
+use ureq::config::ConfigBuilder;
 use ureq::tls::{RootCerts, TlsConfig};
+use ureq::typestate::AgentScope;
 use url::{Host, Url};
 
 const MAX_SSE_LINE_BYTES: usize = 4 * 1024 * 1024;
@@ -13,9 +15,19 @@ pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionVerdict {
     Works,
-    BadKey { detail: String },
-    WrongModel { detail: String },
-    Unreachable { detail: String },
+    BadKey {
+        detail: String,
+    },
+    WrongModel {
+        detail: String,
+    },
+    Unreachable {
+        detail: String,
+    },
+    /// The service is there and the account may not use it now, such as at a usage limit.
+    NotAvailable {
+        detail: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +86,11 @@ impl ValidatedBaseUrl {
         &self.host
     }
 
+    /// The address as it was given, for one that is an endpoint already.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.normalized
+    }
+
     pub(crate) fn endpoint(&self, path: &str) -> String {
         let suffix = path.trim_start_matches('/');
         format!("{}/{suffix}", self.normalized)
@@ -92,7 +109,20 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
 }
 
 pub(crate) fn build_agent(is_loopback: bool) -> Agent {
-    let config = Agent::config_builder()
+    Agent::new_with_config(agent_config(is_loopback).build())
+}
+
+/// Keeps the one newest connection open for `idle`, so that the next request finds it.
+pub(crate) fn build_agent_that_stays_connected(is_loopback: bool, idle: Duration) -> Agent {
+    let config = agent_config(is_loopback)
+        .max_idle_connections_per_host(1)
+        .max_idle_age(idle)
+        .build();
+    Agent::new_with_config(config)
+}
+
+fn agent_config(is_loopback: bool) -> ConfigBuilder<AgentScope> {
+    Agent::config_builder()
         .http_status_as_error(false)
         .https_only(!is_loopback)
         .max_redirects(0)
@@ -104,8 +134,6 @@ pub(crate) fn build_agent(is_loopback: bool) -> Agent {
                 .build(),
         )
         .user_agent(concat!("inflect-llm/", env!("CARGO_PKG_VERSION")))
-        .build();
-    Agent::new_with_config(config)
 }
 
 pub(crate) fn remaining_or_expired(deadline: Instant) -> Result<Duration> {

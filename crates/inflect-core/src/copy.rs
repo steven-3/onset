@@ -416,6 +416,52 @@ pub const SERVICE_TEST_PASSED: &str = "Test passed";
 pub const SERVICE_BAD_KEY: &str = "Bad API key";
 pub const SERVICE_WRONG_MODEL: &str = "Wrong model";
 pub const SERVICE_UNREACHABLE: &str = "Unreachable";
+pub const SERVICE_NOT_AVAILABLE: &str = "Not available";
+
+// The sheet of a ChatGPT plan, which is signed in to in the browser.
+pub const CHATGPT_CONTINUE: &str = "Continue with ChatGPT";
+pub const CHATGPT_ABOUT: &str = "Rewrite with the ChatGPT plan you have. It counts toward the \
+    limits of your plan, and Onset charges nothing.";
+pub const CHATGPT_SIGNED_OUT: &str = "Not signed in";
+pub const CHATGPT_WAITING: &str = "Waiting for your browser";
+pub const CHATGPT_WAITING_ABOUT: &str = "Sign in and allow Onset to use your plan there.";
+pub const CHATGPT_IN_USE: &str = "Using ChatGPT plan";
+pub const CHATGPT_PLAN_OFF: &str = "Signed in, plan use is off";
+pub const CHATGPT_PLAN_OFF_ABOUT: &str =
+    "Onset may not use your ChatGPT plan yet. Allow it, or connect another service with a key.";
+pub const CHATGPT_ALLOW_PLAN: &str = "Allow plan use";
+pub const CHATGPT_SIGN_IN_AGAIN: &str = "Sign in again";
+pub const CHATGPT_SIGN_IN_AGAIN_ABOUT: &str =
+    "ChatGPT ended the sign-in. Until you sign in again, word rules do the work.";
+pub const CHATGPT_OTHER_ACCOUNT: &str = "Use another account";
+pub const CHATGPT_MANAGE_USAGE: &str = "Manage usage";
+pub const CHATGPT_USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
+pub const CHATGPT_LIMIT: &str = "Usage limit reached";
+pub const CHATGPT_LIMIT_ABOUT: &str =
+    "Review the limit of your plan or of Onset in ChatGPT. Until then, word rules do the work.";
+pub const CHATGPT_NOT_ELIGIBLE: &str =
+    "OpenAI does not offer plan use in other apps for this ChatGPT account.";
+pub const CHATGPT_TEST_ABOUT: &str = "Checks the sign-in and the model.";
+pub const CHATGPT_WELCOME: &str = "You're using your ChatGPT plan";
+pub const CHATGPT_WELCOME_ABOUT: &str = "Rewriting in the modes you pick ChatGPT for uses your \
+    ChatGPT plan. You can manage usage in ChatGPT settings.";
+pub const CHATGPT_WELCOME_DONE: &str = "Got it";
+pub const CHATGPT_NOT_REVOKED: &str = "Onset forgot the sign-in, but could not tell OpenAI. To end \
+    it there too, disconnect Onset in ChatGPT settings.";
+
+// Why a sign-in to ChatGPT did not end in one.
+pub const CHATGPT_DECLINED: &str = "The sign-in was declined in the browser.";
+pub const CHATGPT_TIMED_OUT: &str = "The browser did not come back. Try again.";
+pub const CHATGPT_WRONG_ACCOUNT: &str =
+    "That was another ChatGPT account. Choose Use another account to change it.";
+pub const CHATGPT_SIGN_IN_FAILED: &str = "ChatGPT did not finish the sign-in. Try again.";
+pub const CHATGPT_SIGN_IN_OFFLINE: &str = "OpenAI could not be reached. Try again.";
+pub const CHATGPT_NOT_KEPT: &str = "The sign-in could not be saved on this computer.";
+
+// The page in the browser after a sign-in.
+pub const CHATGPT_PAGE_DONE: &str = "Onset is signed in. You can close this page.";
+pub const CHATGPT_PAGE_FAILED: &str = "The sign-in did not work. Go back to Onset to try again.";
+pub const CHATGPT_PAGE_OLD: &str = "This page is from another sign-in. Go back to Onset.";
 
 pub fn service_disconnect_question(name: &str) -> String {
     format!("Disconnect {name}?")

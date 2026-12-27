@@ -1,4 +1,5 @@
 pub mod anthropic;
+pub mod chatgpt;
 pub mod factory;
 pub mod gemini;
 pub mod http;
@@ -10,6 +11,7 @@ pub mod openai;
 pub mod worker_protocol;
 
 pub use anthropic::{ANTHROPIC_VERSION, AnthropicProvider, DEFAULT_ANTHROPIC_BASE_URL};
+pub use chatgpt::{ChatGptAccount, ChatGptEndpoints, ChatGptProvider, ChatGptState, ChatGptStatus};
 pub use factory::{
     ProviderBuildOptions, build_provider, build_provider_with_options, test_connection,
     test_connection_with_options,

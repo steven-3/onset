@@ -1,5 +1,6 @@
 mod apple;
 mod auto;
+mod chatgpt;
 mod delivery;
 mod diagnostics;
 mod failure;
@@ -36,8 +37,10 @@ use inflect_core::{
     ModelCapabilities, ModelId, NotPastedReason, PermissionKind, PermissionState, Permissions,
     ProviderConfig, ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore,
     SessionEvent, SessionId, SessionNotification, SessionState, Settings, SttEngine, SttInterrupt,
-    SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
+    SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, chatgpt_secret,
+    transition,
 };
+use inflect_llm::ChatGptAccount;
 use inflect_text::{OwnName, VocabMatcher};
 use rewrite::By;
 use std::cell::Cell;
@@ -279,6 +282,13 @@ pub(crate) fn spawn_runtime(
         log_handle.sender.clone(),
     )?;
     let front_app: Arc<dyn FrontApp> = Arc::from(adapters.front_app);
+    let secrets: Arc<dyn SecretStore> = Arc::from(adapters.secrets);
+    let chatgpt = Arc::new(ChatGptAccount::new(
+        Arc::clone(&secrets),
+        chatgpt_secret(),
+        paths.local_root().join("chatgpt.lock"),
+        &adapters.llm_factory.chatgpt_endpoints(),
+    )?);
     let actor = EngineActor {
         self_tx: tx.clone(),
         obs_tx,
@@ -345,7 +355,8 @@ pub(crate) fn spawn_runtime(
         permissions: Arc::from(adapters.permissions),
         front_app,
         front: None,
-        secrets: Arc::from(adapters.secrets),
+        secrets,
+        chatgpt,
         llm_factory: adapters.llm_factory,
         models: adapters.models,
     };
@@ -445,6 +456,7 @@ pub(crate) struct EngineActor {
     /// The app the shell last saw come to the front, when it tells.
     front: Option<style::AppInFront>,
     secrets: Arc<dyn SecretStore>,
+    chatgpt: Arc<ChatGptAccount>,
     llm_factory: Arc<dyn LlmProviderFactory>,
     models: Arc<dyn ModelRepository>,
 }
@@ -528,6 +540,7 @@ impl EngineActor {
         }
         self.hotkey.set_tap_hooks(HotkeyTapHooks::default());
         self.learning.stop();
+        self.chatgpt.cancel_sign_in();
         self.cancel_active_session_internal();
         self.pending_transcribe = None;
         self.cancel_rewriting();

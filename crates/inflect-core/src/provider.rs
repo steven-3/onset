@@ -19,15 +19,22 @@ pub enum ProviderKind {
         model: String,
         key: SecretRef,
     },
+    /// The user's own ChatGPT plan. `key` names the record of the sign-in, not an API key.
+    ChatGpt {
+        model: String,
+        key: SecretRef,
+    },
 }
 
 impl ProviderKind {
-    /// Where its API key is kept.
+    /// Where its API key, or its sign-in, is kept.
     pub fn key(&self) -> Option<&SecretRef> {
         match self {
             Self::LocalLlama { .. } => None,
             Self::OpenAiCompatible { key, .. } => key.as_ref(),
-            Self::Anthropic { key, .. } | Self::Gemini { key, .. } => Some(key),
+            Self::Anthropic { key, .. } | Self::Gemini { key, .. } | Self::ChatGpt { key, .. } => {
+                Some(key)
+            }
         }
     }
 }
@@ -44,6 +51,8 @@ pub enum ProviderProtocol {
     OpenAiCompatible,
     Anthropic,
     Gemini,
+    /// Signed in to in the browser instead of with a key.
+    ChatGpt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +64,17 @@ pub struct ProviderPreset {
     pub requires_api_key: bool,
 }
 
+/// The preset, the provider and the secret of the ChatGPT plan. There is one of each.
+pub const CHATGPT_ID: &str = "chatgpt";
+
 pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
+    ProviderPreset {
+        id: CHATGPT_ID,
+        name: "ChatGPT",
+        base_url: "https://api.openai.com/v1",
+        default_model: "gpt-6-luna",
+        requires_api_key: false,
+    },
     ProviderPreset {
         id: "openai",
         name: "OpenAI",
@@ -126,6 +145,7 @@ impl ProviderPreset {
         match self.id {
             "anthropic" => ProviderProtocol::Anthropic,
             "gemini" => ProviderProtocol::Gemini,
+            CHATGPT_ID => ProviderProtocol::ChatGpt,
             _ => ProviderProtocol::OpenAiCompatible,
         }
     }
@@ -141,6 +161,10 @@ impl ProviderPreset {
                 model,
                 key: key.unwrap_or_else(|| SecretRef::new(format!("provider.{}", self.id))),
             },
+            ProviderProtocol::ChatGpt => ProviderKind::ChatGpt {
+                model,
+                key: chatgpt_secret(),
+            },
             ProviderProtocol::OpenAiCompatible => ProviderKind::OpenAiCompatible {
                 base_url: self.base_url.to_owned(),
                 model,
@@ -155,6 +179,11 @@ impl ProviderPreset {
     }
 }
 
+/// Where the sign-in to ChatGPT is kept.
+pub fn chatgpt_secret() -> SecretRef {
+    SecretRef::new(format!("provider.{CHATGPT_ID}"))
+}
+
 pub fn find_provider_preset(id: &str) -> Option<&'static ProviderPreset> {
     PROVIDER_PRESETS.iter().find(|preset| preset.id == id)
 }
@@ -166,6 +195,7 @@ mod tests {
     #[test]
     fn presets_cover_all_named_providers_with_expected_protocols() {
         for id in [
+            "chatgpt",
             "openai",
             "anthropic",
             "gemini",
@@ -180,9 +210,30 @@ mod tests {
             let cfg = preset.to_config(None, Some(SecretRef::new("test-key")));
             match id {
                 "anthropic" => assert!(matches!(cfg.kind, ProviderKind::Anthropic { .. })),
+                "chatgpt" => assert!(matches!(
+                    cfg.kind,
+                    ProviderKind::ChatGpt { model, .. } if model == "gpt-6-luna"
+                )),
                 "gemini" => assert!(matches!(cfg.kind, ProviderKind::Gemini { .. })),
                 _ => assert!(matches!(cfg.kind, ProviderKind::OpenAiCompatible { .. })),
             }
         }
+    }
+
+    #[test]
+    fn a_service_saved_before_chatgpt_still_loads() {
+        let saved = r#"{"id":"gemini","name":"Google Gemini",
+            "kind":{"Gemini":{"model":"gemini-3.5-flash-lite","key":"provider.gemini"}}}"#;
+        let config: ProviderConfig = serde_json::from_str(saved).expect("an older service");
+        assert!(matches!(config.kind, ProviderKind::Gemini { .. }));
+
+        let chatgpt = find_provider_preset(CHATGPT_ID)
+            .expect("preset")
+            .to_config(None, None);
+        let json = serde_json::to_string(&chatgpt).expect("json");
+        assert_eq!(
+            serde_json::from_str::<ProviderConfig>(&json).expect("ChatGPT"),
+            chatgpt
+        );
     }
 }

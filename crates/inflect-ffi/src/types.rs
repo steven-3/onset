@@ -11,8 +11,8 @@ use inflect_core::{
     WarmPolicy, copy,
 };
 use inflect_engine::{
-    ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate, HuggingFaceRepo,
-    HuggingFaceSearchResult, ModelList, PolishRun, UpdateStep,
+    ChatGptState, ChatGptStatus, ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate,
+    HuggingFaceRepo, HuggingFaceSearchResult, ModelList, PolishRun, UpdateStep,
 };
 use inflect_update::{
     Asset as UpdateAsset, AvailableUpdate, CheckOutcome, StagedUpdate, UpdateError,
@@ -658,6 +658,10 @@ pub enum FfiProviderKind {
         model: String,
         key_ref: String,
     },
+    ChatGpt {
+        model: String,
+        key_ref: String,
+    },
 }
 
 impl From<ProviderKind> for FfiProviderKind {
@@ -678,6 +682,10 @@ impl From<ProviderKind> for FfiProviderKind {
                 key_ref: key.0,
             },
             ProviderKind::Gemini { model, key } => Self::Gemini {
+                model,
+                key_ref: key.0,
+            },
+            ProviderKind::ChatGpt { model, key } => Self::ChatGpt {
                 model,
                 key_ref: key.0,
             },
@@ -708,6 +716,10 @@ impl From<FfiProviderKind> for ProviderKind {
                 model,
                 key: SecretRef::new(key_ref),
             },
+            FfiProviderKind::ChatGpt { model, key_ref } => Self::ChatGpt {
+                model,
+                key: SecretRef::new(key_ref),
+            },
         }
     }
 }
@@ -727,6 +739,7 @@ mirror! { sent ProviderProtocol:
         OpenAiCompatible,
         Anthropic,
         Gemini,
+        ChatGpt,
     }
 }
 
@@ -760,6 +773,28 @@ mirror! { sent ConnectionVerdict:
         BadKey { detail: String },
         WrongModel { detail: String },
         Unreachable { detail: String },
+        NotAvailable { detail: String },
+    }
+}
+
+mirror! { sent ChatGptState:
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiChatGptState {
+        SignedOut,
+        WaitingForBrowser,
+        Connected { plan_use: bool },
+        SignInAgain,
+    }
+}
+
+mirror! { sent ChatGptStatus:
+    #[derive(Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiChatGptStatus {
+        pub state: FfiChatGptState,
+        pub email: Option<String>,
+        pub knows_account: bool,
+        pub limit_reached: bool,
+        pub problem: Option<String>,
     }
 }
 
@@ -1505,6 +1540,28 @@ pub struct FfiSharedCopy {
     pub models_speech: String,
     pub models_rewriting: String,
     pub models_services: String,
+    pub service_not_available: String,
+    pub chatgpt_continue: String,
+    pub chatgpt_about: String,
+    pub chatgpt_signed_out: String,
+    pub chatgpt_waiting: String,
+    pub chatgpt_waiting_about: String,
+    pub chatgpt_in_use: String,
+    pub chatgpt_plan_off: String,
+    pub chatgpt_plan_off_about: String,
+    pub chatgpt_allow_plan: String,
+    pub chatgpt_sign_in_again: String,
+    pub chatgpt_sign_in_again_about: String,
+    pub chatgpt_other_account: String,
+    pub chatgpt_manage_usage: String,
+    pub chatgpt_usage_page: String,
+    pub chatgpt_limit: String,
+    pub chatgpt_limit_about: String,
+    pub chatgpt_test_about: String,
+    pub chatgpt_welcome: String,
+    pub chatgpt_welcome_about: String,
+    pub chatgpt_welcome_done: String,
+    pub chatgpt_not_revoked: String,
     pub mic_not_connected: String,
     pub update_restart: String,
     pub update_open_releases: String,

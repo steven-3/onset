@@ -13,7 +13,7 @@ pub use adapters::{
 };
 pub use engine::{Engine, HelperPids, ModelList, PolishRun, TranscriptionRun};
 pub use history_store::{HistoryQuery, HistoryStore};
-pub use inflect_llm::ConnectionVerdict;
+pub use inflect_llm::{ChatGptEndpoints, ChatGptState, ChatGptStatus, ConnectionVerdict};
 pub use inflect_models::{
     ClassificationKind, DiskUsage, DownloadCancel, GgufInspection, HuggingFaceCandidate,
     HuggingFaceRepo, HuggingFaceSearchResult,

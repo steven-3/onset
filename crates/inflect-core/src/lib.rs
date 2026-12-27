@@ -73,8 +73,8 @@ pub use ports::{
     TextInjector, UnknownMemory,
 };
 pub use provider::{
-    PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,
-    find_provider_preset,
+    CHATGPT_ID, PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,
+    chatgpt_secret, find_provider_preset,
 };
 pub use recording_sounds::{RecordingCue, RecordingSoundEvent, RecordingSounds};
 pub use secret_field::{InputHolder, SecretField, SecretWhy};

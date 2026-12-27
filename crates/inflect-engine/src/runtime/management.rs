@@ -796,13 +796,28 @@ impl EngineActor {
     }
 
     pub(super) fn delete_provider(&mut self, id: &ProviderId) -> Result<()> {
+        let Some(config) = self.settings.providers.iter().find(|p| &p.id == id) else {
+            return Err(InflectError::Llm(format!("provider not found: {id}")));
+        };
+        let is_chatgpt = matches!(config.kind, ProviderKind::ChatGpt { .. });
+        self.remove_provider(id)?;
+        if is_chatgpt {
+            self.end_chatgpt_sign_in();
+        }
+        Ok(())
+    }
+
+    /// Does nothing when there is no such provider.
+    pub(super) fn remove_provider(&mut self, id: &ProviderId) -> Result<()> {
         let mut next = self.settings.clone();
         let Some(at) = next.providers.iter().position(|p| &p.id == id) else {
-            return Err(InflectError::Llm(format!("provider not found: {id}")));
+            return Ok(());
         };
         let deleted = next.providers.remove(at);
         // The key goes first: one that stays behind belongs to nothing anybody can see.
-        if let Some(key) = deleted.kind.key()
+        // What is kept of a ChatGPT plan goes with its sign-in, which has to end at OpenAI too.
+        if !matches!(deleted.kind, ProviderKind::ChatGpt { .. })
+            && let Some(key) = deleted.kind.key()
             && next.providers.iter().all(|p| p.kind.key() != Some(key))
         {
             self.secrets.delete(key)?;
@@ -880,9 +895,12 @@ impl EngineActor {
                 "settings_changed",
             );
         }
-        let provider = self
-            .llm_factory
-            .build(config, self.secrets.as_ref(), self.settings.warm)?;
+        let provider = match self.chatgpt_provider(config) {
+            Some(provider) => Arc::new(provider?),
+            None => self
+                .llm_factory
+                .build(config, self.secrets.as_ref(), self.settings.warm)?,
+        };
         if is_local {
             self.log_model_loaded(ModelLoadKind::Llm, Some(config.id.to_string()), None);
             self.cached_local_llm = Some((config.clone(), Arc::clone(&provider)));
@@ -902,13 +920,23 @@ impl EngineActor {
             let _ = reply.send(Err(InflectError::Llm(format!("provider not found: {id}"))));
             return;
         };
+        let chatgpt = match self.chatgpt_provider(&config).transpose() {
+            Ok(provider) => provider,
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                return;
+            }
+        };
         let llm_factory = self.llm_factory.clone();
         let secrets = self.secrets.clone();
         let timeout = Duration::from_millis(u64::from(self.settings.llm_timeout_ms.max(500)));
         let _ = thread::Builder::new()
             .name("inflect-llm-test".to_owned())
             .spawn(move || {
-                let verdict = llm_factory.test_connection(&config, secrets.as_ref(), timeout);
+                let verdict = match chatgpt {
+                    Some(provider) => provider.test_connection(timeout),
+                    None => llm_factory.test_connection(&config, secrets.as_ref(), timeout),
+                };
                 let _ = reply.send(Ok(verdict));
             });
     }

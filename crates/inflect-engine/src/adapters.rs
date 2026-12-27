@@ -5,8 +5,8 @@ use inflect_core::{
     Result, SecretStore, SttEngine, TextInjector, WarmPolicy,
 };
 use inflect_llm::{
-    ConnectionVerdict, LocalLlamaOptions, LocalLlamaProvider, ProviderBuildOptions,
-    build_provider_with_options, test_connection_with_options,
+    ChatGptEndpoints, ConnectionVerdict, LocalLlamaOptions, LocalLlamaProvider,
+    ProviderBuildOptions, build_provider_with_options, test_connection_with_options,
 };
 use inflect_models::{
     DiskUsage, DownloadCancel, GgufInspection, HuggingFaceCandidate, HuggingFaceClient,
@@ -38,6 +38,12 @@ pub trait LlmProviderFactory: Send + Sync {
         secrets: &dyn SecretStore,
         timeout: Duration,
     ) -> ConnectionVerdict;
+
+    /// Where the engine signs in to a ChatGPT plan and sends to it. That provider is not built
+    /// here: see [`inflect_llm::ChatGptAccount`].
+    fn chatgpt_endpoints(&self) -> ChatGptEndpoints {
+        ChatGptEndpoints::default()
+    }
 
     /// Apple's on-device model, where the app brings the helper for it.
     fn build_apple(&self) -> Option<Arc<dyn LlmProvider>> {

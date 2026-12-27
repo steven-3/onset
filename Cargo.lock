@@ -1211,6 +1211,7 @@ dependencies = [
 name = "inflect-engine"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "inflect-audio",
  "inflect-core",
  "inflect-llm",
@@ -1241,9 +1242,12 @@ dependencies = [
 name = "inflect-llm"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "base64",
  "inflect-core",
  "libc",
  "llama-cpp-2",
+ "ring",
  "serde",
  "serde_json",
  "ureq",

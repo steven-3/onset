@@ -10,6 +10,10 @@ use inflect_core::{
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// A key can be read each time. The tokens of a ChatGPT plan change while they are used, so all
+/// its requests go through one `ChatGptAccount`, which whoever runs the engine holds.
+const NEEDS_ACCOUNT: &str = "a ChatGPT plan is used through its account";
+
 #[derive(Debug, Clone, Default)]
 pub struct ProviderBuildOptions {
     pub models_dir: Option<PathBuf>,
@@ -61,6 +65,7 @@ pub fn build_provider_with_options(
             let provider = GeminiProvider::new(config.id.clone(), model, api_key)?;
             Ok(Box::new(provider))
         }
+        ProviderKind::ChatGpt { .. } => Err(InflectError::Llm(NEEDS_ACCOUNT.to_owned())),
     }
 }
 
@@ -150,6 +155,9 @@ pub fn test_connection_with_options(
                 },
             }
         }
+        ProviderKind::ChatGpt { .. } => ConnectionVerdict::Unreachable {
+            detail: NEEDS_ACCOUNT.to_owned(),
+        },
     }
 }
 
