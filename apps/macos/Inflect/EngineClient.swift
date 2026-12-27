@@ -29,6 +29,9 @@ typealias HelperServer = FfiHelperServer
 typealias HelperAlert = FfiHelperAlert
 typealias HelperItem = FfiHelperItem
 typealias HelperMachine = FfiHelperMachine
+typealias HelperTold = FfiHelperTold
+typealias AgendaItem = FfiAgendaItem
+typealias HelperMark = FfiHelperMark
 
 nonisolated enum PolishBackend: Hashable, Codable {
     case rules, llm(ProviderId)
@@ -154,14 +157,25 @@ nonisolated struct HistoryPolicy: Codable {
     var retentionDays: UInt32?
 }
 
-/// Which alerts about T3 Code show. The connected machines are not here: only the resident process
-/// writes them, so that no older copy of the settings can bring one back.
-nonisolated struct HelperChoice: Codable {
+/// What the helper tells. The connected machines and what was told are not here: only the resident
+/// process writes them, so that no older copy of the settings can bring one back.
+nonisolated struct HelperChoice: Codable, Equatable {
     var waiting = true
     var finished = true
     var failed = true
+    var calendar = false
+    var events = true
+    var flights = true
+    var evening = true
+    var reminders = false
+    var due = true
+    var today = true
 
-    var record: FfiHelperSettings { FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: []) }
+    var record: FfiHelperSettings {
+        FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
+                          calendar: calendar, events: events, flights: flights, evening: evening,
+                          reminders: reminders, due: due, today: today, told: [])
+    }
 }
 
 nonisolated struct Settings: Codable {
@@ -379,6 +393,11 @@ nonisolated enum EngineEvent: Codable {
     /// The machines the settings name, for the resident process.
     var helperServers: [HelperServer] { get }
     func saveHelperServers(_ servers: [HelperServer])
+    /// What was told from the calendar and the reminders, for the resident process.
+    var helperTold: [HelperTold] { get }
+    func saveHelperTold(_ told: [HelperTold])
+    /// Turns the setting with this id on or off.
+    func turn(_ setting: String, on: Bool)
 }
 
 extension EngineClient {
@@ -407,4 +426,7 @@ extension EngineClient {
     func askHelper(_ request: HelperRequest) throws {}
     var helperServers: [HelperServer] { [] }
     func saveHelperServers(_ servers: [HelperServer]) {}
+    var helperTold: [HelperTold] { [] }
+    func saveHelperTold(_ told: [HelperTold]) {}
+    func turn(_ setting: String, on: Bool) {}
 }

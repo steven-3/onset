@@ -3,7 +3,7 @@ import InflectCore
 import SwiftUI
 
 struct Behavior {
-    private static func press(_ name: String) throws {
+    static func press(_ name: String) throws {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
               !window.canBecomeKey, !window.canBecomeMain,
               let button = window.contentView?.subviews.first(where: { $0.accessibilityRole() == .button && $0.accessibilityLabel() == name })
@@ -16,7 +16,7 @@ struct Behavior {
         click(center, in: window)
     }
 
-    private static func click(_ center: CGPoint, in window: NSWindow) {
+    static func click(_ center: CGPoint, in window: NSWindow) {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = NSEvent.mouseEvent(with: type, location: center, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -25,7 +25,7 @@ struct Behavior {
         }
     }
 
-    private static func elements(_ view: NSObject) -> [NSObject] {
+    static func elements(_ view: NSObject) -> [NSObject] {
         guard view.responds(to: NSSelectorFromString("accessibilityChildren")),
               let children = view.value(forKey: "accessibilityChildren") as? [NSObject] else { return [] }
         return children + children.flatMap { elements($0) }
@@ -841,7 +841,7 @@ struct Behavior {
             precondition(screen.frame.contains(window.frame) || notch != nil)
             try press(CoreCopy.helperLater)
             try press(CoreCopy.helperOpen)
-            precondition(asked == [.later, .open("t3_code:mini:0")], "the buttons asked for \(asked)")
+            precondition(asked == [.later, .step(.open(id: "t3_code:mini:0"))], "the buttons asked for \(asked)")
 
             // A dictation takes its place at once, and it comes back when the bar is free.
             try engine.beginDictation(.hold)
@@ -851,11 +851,11 @@ struct Behavior {
             precondition(pill.state == .listening(.hold, "Clean"), "an alert covered a dictation")
             engine.cancelDictation()
             try await Task.sleep(for: .milliseconds(500))
-            guard case .alert(let both) = pill.state, both.title == helperWaitingCount(count: 2), both.opens == nil else {
+            guard case .alert(let both) = pill.state, both.title == helperWaitingCount(count: 2), both.step == .show else {
                 throw EngineFailure(message: "The alert did not come back with both threads: \(String(describing: pill.state))")
             }
             try press(CoreCopy.helperShow)
-            precondition(asked.last == .showWaiting)
+            precondition(asked.last == .step(.show))
             for thread in [0, 1] { sample.answered(thread) }
             pill.tell(sample.view().alert)
             try await Task.sleep(for: .milliseconds(300))
@@ -1961,8 +1961,10 @@ struct Behavior {
         precondition(updatedSounds == .bool(value: false))
 
         let engine = MockEngineClient()
-        // The switches for alerts are there once a machine is connected.
+        // The switches for alerts are there once a machine is connected, and those for the calendar and
+        // the reminders once they are on.
         engine.helper = HelperState(view: HelperSample().view())
+        (engine.settings.helper.calendar, engine.settings.helper.reminders) = (true, true)
         let store = Store(engine)
 
         func collectIds(in root: NSObject) -> Set<String> {
@@ -1970,7 +1972,7 @@ struct Behavior {
         }
 
         // Render both Settings tabs at full height so every control is mounted in the accessibility tree.
-        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 1800)),
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 2400)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let page = NSHostingView(rootView: SettingsPage().onset(store))
         panel.contentView = page
@@ -2094,6 +2096,8 @@ struct Behavior {
             try await checkNotch()
             try await checkAlerts()
             try await checkWaitingThreads()
+            try await checkAgenda()
+            try await checkAgendaSource()
             try await checkLearned()
             return
         }
@@ -2132,6 +2136,8 @@ struct Behavior {
         try await checkNotch()
         try await checkAlerts()
         try await checkWaitingThreads()
+        try await checkAgenda()
+        try await checkAgendaSource()
         try await checkLearned()
         let pill = RecordingPill(engine: engine, chooseModel: {})
         let receive = engine.observer

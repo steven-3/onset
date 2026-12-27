@@ -1,24 +1,44 @@
 import AppKit
 import InflectCore
 
-/// What the windows show about the helper. The alert is drawn by the resident process alone.
+/// What the windows show about the helper, the calendar and the reminders. The alert is drawn by the resident process alone.
 nonisolated struct HelperState: Codable, Equatable {
     enum Support: String, Codable { case ready, oldSystem, notBuilt }
     var support = Support.ready
-    var view = FfiHelperView(machines: [], attempt: nil, notRevoked: false, waiting: [], alert: nil, heldBack: false, wakeAt: nil)
+    var view = FfiHelperView(machines: [], attempt: nil, notRevoked: false, waiting: [], coming: [], alert: nil, heldBack: false,
+                             wakeAt: nil, wantsSomebody: false, readAgain: false, told: nil)
+    /// Nil while its switch is off.
+    var calendar: AgendaAccess?
+    var reminders: AgendaAccess?
+    /// The switches as they are now. Nil where nobody knows them.
+    var choice: HelperChoice?
 }
 
 nonisolated enum HelperRequest: Codable {
     case connect(String), stopConnecting, disconnect(String), open(String)
+    /// The user turned one on, or clicked Allow.
+    case allow(AgendaKind)
+    /// macOS may allow something else by now.
+    case look
+    /// Opens an event or a reminder in its app, or joins the call.
+    case openItem(String, joins: Bool)
 }
 
 /// Runs `onset-helper` (docs/HELPER.md) in the resident process, only while a T3 Code is connected or
-/// being connected. What to show, and when, the engine decides. This gives it the frames, the time
-/// and whether the screen is free.
+/// being connected, and reads the calendar and the reminders while they are on. What to show, and when,
+/// the engine decides. This gives it the frames, the items, the time and how the screen is.
 final class HelperAgent {
     private let engine: any EngineClient
     private let pill: RecordingPill
     private let desk: FfiHelperDesk
+    private let agenda: any AgendaSource
+    private var reading: Task<Void, Never>?
+    private var readsAgain = false
+    /// Which of the two are read now.
+    private var read: Set<AgendaKind> = []
+    private var asking: Set<AgendaKind> = []
+    /// Only while something waits for somebody to be there.
+    private var somebody: Any?
     private let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/onset-helper")
     private(set) var state = HelperState()
     var onChange: ((HelperState) -> Void)?
@@ -36,10 +56,11 @@ final class HelperAgent {
     /// Nobody says when a recording of the screen ends, so this asks, only while something is held back.
     private static let watchedAgain: UInt64 = 10_000
 
-    init(engine: any EngineClient, pill: RecordingPill) {
+    init(engine: any EngineClient, pill: RecordingPill, agenda: any AgendaSource) {
         self.engine = engine
         self.pill = pill
-        desk = FfiHelperDesk(servers: engine.helperServers)
+        self.agenda = agenda
+        desk = FfiHelperDesk(servers: engine.helperServers, told: engine.helperTold)
         state.support = if !ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 14, minorVersion: 4, patchVersion: 0)) {
             .oldSystem
         } else if !engine.isDemo && !FileManager.default.isExecutableFile(atPath: program.path) {
@@ -51,24 +72,37 @@ final class HelperAgent {
             self?.refresh()
         }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
+        // One change of a calendar comes as several.
+        agenda.onChange = { [weak self] in self?.look(after: .milliseconds(500)) }
     }
 
     func start() {
-        guard desk.isNeeded() else { return }
-        run()
-        refresh()
+        if desk.isNeeded() { run() }
+        look()
+        if !read.isEmpty || desk.isNeeded() { refresh() }
     }
 
     func stop() {
         restart?.cancel()
         wake?.cancel()
+        reading?.cancel()
+        listenForSomebody(false)
+        agenda.rest()
+        read = []
         end()
         unwatch()
     }
 
     func request(_ request: HelperRequest) {
+        switch request {
+        case .allow(let kind): return allow(kind)
+        case .look: return look()
+        case .openItem(let id, let joins): return openItem(id, joins: joins)
+        default: break
+        }
         guard state.support == .ready, !engine.isDemo else { return }
         switch request {
+        case .allow, .look, .openItem: break
         case .connect(let address):
             // It reads the state of all machines first.
             let bytes = desk.connect(address: address)
@@ -87,7 +121,95 @@ final class HelperAgent {
         rest()
     }
 
-    private static var now: UInt64 { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+    private static var now: UInt64 { Date.now.ms }
+
+    // MARK: The calendar and the reminders
+
+    func settingsChanged() {
+        let choice = engine.settings.helper
+        if (choice.calendar, choice.reminders) != (state.calendar != nil, state.reminders != nil) { look() }
+        refresh()
+    }
+
+    private func access(_ kind: AgendaKind, on: Bool) -> AgendaAccess? {
+        !on ? nil : asking.contains(kind) ? .asking : agenda.access(kind)
+    }
+
+    /// Reads what is on and allowed, and lets go of everything when nothing is. Reads that are asked
+    /// for during one become one more.
+    private func look(after pause: Duration = .zero) {
+        let choice = engine.settings.helper
+        let next = (access(.calendar, on: choice.calendar), access(.reminders, on: choice.reminders))
+        if next != (state.calendar, state.reminders) {
+            (state.calendar, state.reminders) = next
+            onChange?(state)
+        }
+        let kinds = Set([next.0 == .granted ? AgendaKind.calendar : nil, next.1 == .granted ? .reminders : nil].compactMap(\.self))
+        let fewer = !read.isSubset(of: kinds)
+        read = kinds
+        guard !kinds.isEmpty else {
+            reading?.cancel()
+            (reading, readsAgain) = (nil, false)
+            desk.clearAgenda()
+            if asking.isEmpty { agenda.rest() }
+            if fewer { refresh() }
+            return rest()
+        }
+        watch()
+        guard reading == nil else { return readsAgain = true }
+        reading = Task { [weak self] in
+            if pause > .zero { try? await Task.sleep(for: pause) }
+            guard !Task.isCancelled, let self else { return }
+            let zone = FfiAgendaZone()
+            let items = await agenda.read(kinds, agendaSpan(zone: zone, now: Self.now))
+            guard !Task.isCancelled else { return }
+            reading = nil
+            desk.setAgenda(events: items.events, reminders: items.reminders, zone: zone, now: Self.now)
+            refresh()
+            if readsAgain {
+                readsAgain = false
+                look()
+            }
+        }
+    }
+
+    private func allow(_ kind: AgendaKind) {
+        guard agenda.access(kind) == .unasked, asking.insert(kind).inserted else { return look() }
+        look()
+        Task { [weak self, agenda] in
+            await agenda.ask(kind)
+            self?.asking.remove(kind)
+            self?.look()
+        }
+    }
+
+    private func openItem(_ id: String, joins: Bool) {
+        let link = desk.agendaLink(id: id, joins: joins)
+        desk.opened()
+        refresh()
+        guard let link, let page = agenda.page(link) else { return }
+        Self.go(to: page)
+    }
+
+    private func finish(_ id: String) {
+        desk.reminderDone(id: id)
+        Task { [weak self, agenda] in
+            if await !agenda.done(id) { self?.engine.observer?(.error(CoreCopy.agendaNotDone)) }
+            self?.look()
+        }
+    }
+
+    /// The first touch of the mouse is enough. macOS asks for no permission to hear of it.
+    private func listenForSomebody(_ on: Bool) {
+        guard on != (somebody != nil) else { return }
+        if let somebody { NSEvent.removeMonitor(somebody) }
+        somebody = !on ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .scrollWheel]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.listenForSomebody(false)
+                self?.refresh()
+            }
+        }
+    }
 
     // MARK: The process
 
@@ -155,7 +277,7 @@ final class HelperAgent {
         desk.ended()
         ends = seconds < Self.steady ? ends + 1 : 0
         refresh()
-        guard desk.isNeeded() else { return unwatch() }
+        guard desk.isNeeded() else { return rest() }
         restart = Task { [weak self, ends] in
             try? await Task.sleep(for: .milliseconds(helperRestartPauseMs(ends: ends)))
             guard !Task.isCancelled, let self, desk.isNeeded() else { return }
@@ -163,7 +285,7 @@ final class HelperAgent {
         }
     }
 
-    /// Without a machine to follow nothing stays: no process, no timer, no observer.
+    /// Without a machine to follow and an agenda nothing stays: no process, no timer, no observer.
     private func rest() {
         guard !desk.isNeeded() else { return }
         restart?.cancel()
@@ -184,6 +306,7 @@ final class HelperAgent {
         add(workspace, NSWorkspace.didWakeNotification) { agent in
             agent.send(agent.desk.retry())
             agent.refresh()
+            if !agent.read.isEmpty { agent.look() }
         }
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -192,9 +315,16 @@ final class HelperAgent {
         for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
             add(DistributedNotificationCenter.default(), Notification.Name(name)) { $0.refresh() }
         }
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, NSLocale.currentLocaleDidChangeNotification] {
+            add(.default, name) { agent in
+                TimeZone.ReferenceType.resetSystemTimeZone()
+                if !agent.read.isEmpty { agent.look() }
+            }
+        }
     }
 
     private func unwatch() {
+        guard read.isEmpty else { return }
         for (center, observer) in observers { center.removeObserver(observer) }
         observers = []
     }
@@ -204,23 +334,40 @@ final class HelperAgent {
         let now = Self.now
         let away = Self.isAway
         let watched = !away && Self.isWatched
-        var view = desk.view(choice: engine.settings.helper.record, free: !pill.busy && !away && !watched, menuOpen: menuOpen, now: now)
+        let choice = engine.settings.helper
+        let screen = FfiHelperScreen(free: !pill.busy && !away && !watched, away: away, menuOpen: menuOpen, idleMs: Self.idle)
+        var view = desk.view(choice: choice.record, screen: screen, now: now)
+        if let told = view.told { engine.saveHelperTold(told) }
+        listenForSomebody(view.wantsSomebody)
         pill.tell(view.alert)
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
         wake = [view.wakeAt, again].compactMap(\.self).min().map { time in
             let pause = Duration.milliseconds(Int64(time) - Int64(now))
             return Task { [weak self] in
-                // Also counts while the Mac sleeps.
-                try? await Task.sleep(for: pause, clock: .continuous)
+                // Also counts while the Mac sleeps. A second more or less lets macOS wake up once for several.
+                try? await Task.sleep(for: pause, tolerance: pause > .seconds(60) ? .seconds(1) : nil, clock: .continuous)
                 if !Task.isCancelled { self?.refresh() }
             }
         }
         // The rest is not for the windows, and would only wake them.
-        (view.alert, view.heldBack, view.wakeAt) = (nil, false, nil)
-        guard view != state.view else { return }
-        state.view = view
-        onChange?(state)
+        let readsAgain = view.readAgain
+        (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
+        if view != state.view || choice != state.choice {
+            (state.view, state.choice) = (view, choice)
+            onChange?(state)
+        }
+        if readsAgain { look() }
+    }
+
+    /// Since somebody last used the keyboard or the mouse.
+    private static var idle: UInt64 {
+        #if WALKTHROUGH
+        if CommandLine.arguments.contains("--alerts-while-locked") { return 0 }
+        #endif
+        // Any kind of event.
+        guard let any = CGEventType(rawValue: ~0) else { return 0 }
+        return UInt64(max(0, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) * 1000))
     }
 
     /// Nobody can read an alert now.
@@ -245,11 +392,19 @@ final class HelperAgent {
 
     private func perform(_ action: PillView.Action) {
         switch action {
-        case .open(let id): open(id)
+        case .step(let step):
+            switch step {
+            case .open(let id): open(id)
+            case .join(let id): return openItem(id, joins: true)
+            case .event(let id): return openItem(id, joins: false)
+            case .done(let id): finish(id)
+            case .undo: if let setting = desk.undoStop() { engine.turn(setting, on: true) }
+            case .show:
+                desk.opened()
+                openMenu?()
+            }
         case .later: desk.later(now: Self.now)
-        case .showWaiting:
-            desk.opened()
-            openMenu?()
+        case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return
         }
         refresh()

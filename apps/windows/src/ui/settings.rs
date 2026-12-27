@@ -52,7 +52,7 @@ const fn tab_of(group: SettingGroup) -> SettingsTab {
         | SettingGroup::StartupAndSound
         | SettingGroup::Updates => SettingsTab::General,
         // Not offered on Windows yet.
-        SettingGroup::Helper => SettingsTab::General,
+        SettingGroup::Helper | SettingGroup::Agenda => SettingsTab::General,
         SettingGroup::History | SettingGroup::Memory => SettingsTab::Privacy,
     }
 }

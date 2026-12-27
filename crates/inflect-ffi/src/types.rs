@@ -1,7 +1,7 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HelperServer, HelperSettings,
-    HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError,
+    HelperTold, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError,
     InstalledModel, LanguageMenu, LearnedWord, Mode, ModeId, ModeKind, ModePick, ModelBenchmarks,
     ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason,
     PasteBehavior, PasteLast, PermissionKind, PermissionState, PolishBackend, ProviderConfig,
@@ -814,12 +814,30 @@ mirror! { both HelperServer:
     }
 }
 
+mirror! { both HelperTold:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHelperTold {
+        pub key: u64,
+        pub at: u64,
+        pub again: Option<u64>,
+        pub own: bool,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiHelperSettings {
     pub waiting: bool,
     pub finished: bool,
     pub failed: bool,
     pub servers: Vec<FfiHelperServer>,
+    pub calendar: bool,
+    pub events: bool,
+    pub flights: bool,
+    pub evening: bool,
+    pub reminders: bool,
+    pub due: bool,
+    pub today: bool,
+    pub told: Vec<FfiHelperTold>,
 }
 
 impl From<HelperSettings> for FfiHelperSettings {
@@ -829,6 +847,14 @@ impl From<HelperSettings> for FfiHelperSettings {
             finished: value.finished,
             failed: value.failed,
             servers: value.servers.into_iter().map(Into::into).collect(),
+            calendar: value.calendar,
+            events: value.events,
+            flights: value.flights,
+            evening: value.evening,
+            reminders: value.reminders,
+            due: value.due,
+            today: value.today,
+            told: value.told.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -840,6 +866,14 @@ impl From<FfiHelperSettings> for HelperSettings {
             finished: value.finished,
             failed: value.failed,
             servers: value.servers.into_iter().map(Into::into).collect(),
+            calendar: value.calendar,
+            events: value.events,
+            flights: value.flights,
+            evening: value.evening,
+            reminders: value.reminders,
+            due: value.due,
+            today: value.today,
+            told: value.told.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1408,6 +1442,7 @@ mirror! { sent SettingGroup:
         History,
         Memory,
         Helper,
+        Agenda,
     }
 }
 
@@ -1694,6 +1729,21 @@ pub struct FfiSharedCopy {
     pub helper_not_revoked: String,
     pub helper_old_system: String,
     pub helper_not_built: String,
+    pub agenda_join: String,
+    pub agenda_done: String,
+    pub agenda_stop: String,
+    pub agenda_more: String,
+    pub agenda_coming: String,
+    pub agenda_about: String,
+    pub agenda_allow: String,
+    pub agenda_system_settings: String,
+    pub agenda_asking: String,
+    pub agenda_calendar_unasked: String,
+    pub agenda_calendar_refused: String,
+    pub agenda_calendar_limited: String,
+    pub agenda_reminders_unasked: String,
+    pub agenda_reminders_refused: String,
+    pub agenda_not_done: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.

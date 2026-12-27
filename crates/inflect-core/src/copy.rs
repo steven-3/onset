@@ -926,9 +926,141 @@ pub fn helper_connected(name: &str) -> String {
     format!("Connected to {name}")
 }
 
+// What is coming up in the calendar and the reminders (docs/HELPER.md). The words after a title go on
+// from it: "Design review in 10 minutes".
+pub const AGENDA_JOIN: &str = "Join";
+pub const AGENDA_DONE: &str = "Done";
+/// Stands in the small menu of a card.
+pub const AGENDA_STOP: &str = "Don’t tell me this kind";
+pub const AGENDA_MORE: &str = "More";
+/// Events and reminders without a title.
+pub const AGENDA_EVENT: &str = "An event";
+pub const AGENDA_REMINDER: &str = "A reminder";
+pub const AGENDA_TODAY: &str = "today";
+pub const AGENDA_BED: &str = "Maybe head to bed.";
+pub const AGENDA_BREAK: &str = "Maybe take a break before you go.";
+/// Above the list in the menu, and the days in it.
+pub const AGENDA_COMING: &str = "Coming up";
+pub const AGENDA_DAY: &str = "Today";
+pub const AGENDA_TOMORROW: &str = "Tomorrow";
+pub const AGENDA_OFF: &str = "Onset no longer tells you this";
+
+pub fn agenda_off_about(setting: &str) -> String {
+    format!("To get it back, turn on “{setting}” in Settings.")
+}
+
+/// "7:10" or "7:10 AM", from the minute of the day.
+pub fn clock_time(minute: u32, twelve_hours: bool) -> String {
+    let (hour, minute) = (minute / 60, minute % 60);
+    if !twelve_hours {
+        return format!("{hour}:{minute:02}");
+    }
+    let half = if hour < 12 { "AM" } else { "PM" };
+    format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
+}
+
+fn agenda_minutes(minutes: u64) -> String {
+    let some = |count: u64, unit: &str| {
+        let ending = if count == 1 { "" } else { "s" };
+        format!("{count} {unit}{ending}")
+    };
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => some(minutes, "minute"),
+        (hours, 0) => some(hours, "hour"),
+        // Nobody counts the minutes of something that far away.
+        (hours @ 2.., minutes) => some(hours + u64::from(minutes >= 30), "hour"),
+        (hours, minutes) => format!("{} {}", some(hours, "hour"), some(minutes, "minute")),
+    }
+}
+
+pub fn agenda_in(minutes: u64) -> String {
+    match minutes {
+        0 => "starts now".to_owned(),
+        _ => format!("in {}", agenda_minutes(minutes)),
+    }
+}
+
+pub fn agenda_started(minutes: u64) -> String {
+    match minutes {
+        0 => "starts now".to_owned(),
+        _ => format!("started {} ago", agenda_minutes(minutes)),
+    }
+}
+
+pub fn agenda_at(clock: &str, tomorrow: bool) -> String {
+    let day = if tomorrow { " tomorrow" } else { "" };
+    format!("at {clock}{day}")
+}
+
+pub fn agenda_flight(clock: &str, minutes: u64) -> String {
+    format!("at {clock}, {}", agenda_in(minutes))
+}
+
+pub fn agenda_due_today(count: u64) -> String {
+    format!("{count} reminders for today")
+}
+
+/// Three or more at the same moment, in one card.
+pub fn agenda_several(events: u64, reminders: u64) -> String {
+    let some = |count: u64, one: &str| match count {
+        1 => format!("1 {one}"),
+        _ => format!("{count} {one}s"),
+    };
+    match (events, reminders) {
+        (_, 0) => format!("{} soon", some(events, "event")),
+        (0, _) => format!("{} for now", some(reminders, "reminder")),
+        _ => format!(
+            "{} and {}",
+            some(events, "event"),
+            some(reminders, "reminder")
+        ),
+    }
+}
+
+// The switches for both, in Settings.
+pub const AGENDA_ABOUT: &str = "Tells you at the right moment, beside the apps you use. Google \
+     calendars count too, once they are added to this Mac. Nothing leaves this Mac.";
+pub const AGENDA_ALLOW: &str = "Allow…";
+pub const AGENDA_SYSTEM_SETTINGS: &str = "System Settings…";
+pub const AGENDA_ASKING: &str = "macOS asks you now whether Onset may read it.";
+pub const AGENDA_CALENDAR_UNASKED: &str = "macOS has to allow Onset to read your calendars.";
+pub const AGENDA_CALENDAR_REFUSED: &str = "macOS does not let Onset read your calendars. Allow \
+     full access for Onset in System Settings.";
+pub const AGENDA_CALENDAR_LIMITED: &str = "Onset may only add events, not read them. Allow full \
+     access for Onset in System Settings.";
+pub const AGENDA_REMINDERS_UNASKED: &str = "macOS has to allow Onset to read your reminders.";
+pub const AGENDA_REMINDERS_REFUSED: &str = "macOS does not let Onset read your reminders. Allow \
+     it for Onset in System Settings.";
+pub const AGENDA_NOT_DONE: &str = "The reminder could not be marked as done. Open Reminders and \
+     try there.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_are_said_the_way_people_say_them() {
+        for (minute, short, long) in [
+            (0, "0:00", "12:00 AM"),
+            (430, "7:10", "7:10 AM"),
+            (720, "12:00", "12:00 PM"),
+            (1439, "23:59", "11:59 PM"),
+        ] {
+            assert_eq!(clock_time(minute, false), short);
+            assert_eq!(clock_time(minute, true), long);
+        }
+        for (minutes, line) in [
+            (0, "starts now"),
+            (1, "in 1 minute"),
+            (10, "in 10 minutes"),
+            (60, "in 1 hour"),
+            (80, "in 1 hour 20 minutes"),
+            (149, "in 2 hours"),
+            (239, "in 4 hours"),
+        ] {
+            assert_eq!(agenda_in(minutes), line);
+        }
+    }
 
     #[test]
     fn several_threads_are_counted_in_one_line() {

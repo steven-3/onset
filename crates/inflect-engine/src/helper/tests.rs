@@ -32,6 +32,17 @@ fn news(state: &str, id: &str, title: &str, time: u64) -> Vec<u8> {
     sent(json!({ "event": state, "item": item(id, state, title, "Keep it?", time) }))
 }
 
+const FREE: HelperScreen = HelperScreen {
+    free: true,
+    away: false,
+    menu_open: false,
+    idle_ms: 0,
+};
+
+fn opening(id: &str) -> HelperStep {
+    HelperStep::Open { id: id.to_owned() }
+}
+
 /// A desk with one connected machine, all switches on and a free screen.
 struct Bench {
     desk: HelperDesk,
@@ -48,7 +59,7 @@ impl Bench {
             name: "Mini".to_owned(),
         };
         Self {
-            desk: HelperDesk::new(vec![known]),
+            desk: HelperDesk::new(vec![known], Vec::new()),
             choice: HelperSettings::default(),
             free: true,
             menu_open: false,
@@ -61,8 +72,12 @@ impl Bench {
     }
 
     fn view(&mut self) -> HelperView {
-        self.desk
-            .view(&self.choice, self.free, self.menu_open, self.now)
+        let screen = HelperScreen {
+            free: self.free,
+            menu_open: self.menu_open,
+            ..HelperScreen::default()
+        };
+        self.desk.view(&self.choice, &screen, self.now)
     }
 
     fn after(&mut self, ms: u64) -> HelperView {
@@ -92,7 +107,7 @@ fn a_question_is_shown_then_stays_in_the_menu_until_it_is_answered() {
         ("Website redesign", "waits for you")
     );
     assert_eq!(alert.line, "Keep it?");
-    assert!(alert.can_wait && alert.opens.as_deref() == Some("a"));
+    assert!(alert.can_wait && alert.step == opening("a"));
     assert_eq!(view.wake_at, Some(bench.now + 12_000));
 
     assert!(bench.after(11_999).alert.is_some());
@@ -191,7 +206,7 @@ fn what_gathers_is_one_alert() {
     );
     assert_eq!(alert.line, "Website, Tests, Export");
     // The menu lists what waits.
-    assert!(alert.opens.is_none() && alert.can_wait);
+    assert!(alert.step == HelperStep::Show && alert.can_wait);
 
     let mut bench = Bench::new();
     let items = [
@@ -203,7 +218,7 @@ fn what_gathers_is_one_alert() {
     ));
     let alert = bench.view().alert.unwrap();
     assert_eq!(alert.title, "2 threads have finished, 3 more");
-    assert!(alert.opens.as_deref() == Some("a") && !alert.can_wait);
+    assert!(alert.step == opening("a") && !alert.can_wait);
     assert!(bench.after(5_000).alert.is_none());
 }
 
@@ -294,7 +309,7 @@ fn frames_may_come_in_pieces_and_nonsense_does_no_harm() {
 
 #[test]
 fn signing_in_opens_the_page_and_keeps_the_machine() {
-    let mut desk = HelperDesk::new(Vec::new());
+    let mut desk = HelperDesk::new(Vec::new(), Vec::new());
     assert!(!desk.is_needed());
     let choice = HelperSettings::default();
     let asked = desk.connect(" https://mini.example.ts.net/mcp ");
@@ -318,7 +333,7 @@ fn signing_in_opens_the_page_and_keeps_the_machine() {
         name: "Mini".to_owned(),
     }];
     assert_eq!(orders.save.as_deref(), Some(&known[..]));
-    let view = desk.view(&choice, true, false, 3);
+    let view = desk.view(&choice, &FREE, 3);
     assert_eq!(
         view.attempt,
         Some(HelperAttempt::Done {
@@ -352,13 +367,13 @@ fn only_a_web_page_is_opened_for_a_sign_in() {
 
 #[test]
 fn a_refused_or_stopped_sign_in_leaves_nothing() {
-    let mut desk = HelperDesk::new(Vec::new());
+    let mut desk = HelperDesk::new(Vec::new(), Vec::new());
     desk.connect("nonsense");
     desk.receive(
         &sent(json!({ "event": "refused", "server": "nonsense", "why": "bad_address" })),
         1,
     );
-    let view = desk.view(&HelperSettings::default(), true, false, 1);
+    let view = desk.view(&HelperSettings::default(), &FREE, 1);
     assert_eq!(
         view.attempt,
         Some(HelperAttempt::Refused(HelperRefusal::BadAddress))
@@ -377,11 +392,7 @@ fn a_refused_or_stopped_sign_in_leaves_nothing() {
         2,
     );
     assert!(!desk.is_needed());
-    assert!(
-        !desk
-            .view(&HelperSettings::default(), true, false, 3)
-            .not_revoked
-    );
+    assert!(!desk.view(&HelperSettings::default(), &FREE, 3).not_revoked);
 }
 
 #[test]

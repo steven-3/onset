@@ -268,6 +268,29 @@ priv fn words() -> Vec<Word> {
         Word { name: "HELPER_TOO_MANY", text: onset.core.copy.HELPER_TOO_MANY.clone() },
         Word { name: "HELPER_KEYCHAIN", text: onset.core.copy.HELPER_KEYCHAIN.clone() },
         Word { name: "HELPER_BAD_COMMAND", text: onset.core.copy.HELPER_BAD_COMMAND.clone() },
+        Word { name: "AGENDA_JOIN", text: onset.core.copy.AGENDA_JOIN.clone() },
+        Word { name: "AGENDA_DONE", text: onset.core.copy.AGENDA_DONE.clone() },
+        Word { name: "AGENDA_STOP", text: onset.core.copy.AGENDA_STOP.clone() },
+        Word { name: "AGENDA_MORE", text: onset.core.copy.AGENDA_MORE.clone() },
+        Word { name: "AGENDA_EVENT", text: onset.core.copy.AGENDA_EVENT.clone() },
+        Word { name: "AGENDA_REMINDER", text: onset.core.copy.AGENDA_REMINDER.clone() },
+        Word { name: "AGENDA_TODAY", text: onset.core.copy.AGENDA_TODAY.clone() },
+        Word { name: "AGENDA_BED", text: onset.core.copy.AGENDA_BED.clone() },
+        Word { name: "AGENDA_BREAK", text: onset.core.copy.AGENDA_BREAK.clone() },
+        Word { name: "AGENDA_COMING", text: onset.core.copy.AGENDA_COMING.clone() },
+        Word { name: "AGENDA_DAY", text: onset.core.copy.AGENDA_DAY.clone() },
+        Word { name: "AGENDA_TOMORROW", text: onset.core.copy.AGENDA_TOMORROW.clone() },
+        Word { name: "AGENDA_OFF", text: onset.core.copy.AGENDA_OFF.clone() },
+        Word { name: "AGENDA_ABOUT", text: onset.core.copy.AGENDA_ABOUT.clone() },
+        Word { name: "AGENDA_ALLOW", text: onset.core.copy.AGENDA_ALLOW.clone() },
+        Word { name: "AGENDA_SYSTEM_SETTINGS", text: onset.core.copy.AGENDA_SYSTEM_SETTINGS.clone() },
+        Word { name: "AGENDA_ASKING", text: onset.core.copy.AGENDA_ASKING.clone() },
+        Word { name: "AGENDA_CALENDAR_UNASKED", text: onset.core.copy.AGENDA_CALENDAR_UNASKED.clone() },
+        Word { name: "AGENDA_CALENDAR_REFUSED", text: onset.core.copy.AGENDA_CALENDAR_REFUSED.clone() },
+        Word { name: "AGENDA_CALENDAR_LIMITED", text: onset.core.copy.AGENDA_CALENDAR_LIMITED.clone() },
+        Word { name: "AGENDA_REMINDERS_UNASKED", text: onset.core.copy.AGENDA_REMINDERS_UNASKED.clone() },
+        Word { name: "AGENDA_REMINDERS_REFUSED", text: onset.core.copy.AGENDA_REMINDERS_REFUSED.clone() },
+        Word { name: "AGENDA_NOT_DONE", text: onset.core.copy.AGENDA_NOT_DONE.clone() },
         Word { name: "UPDATE_REPLACE_BY_HAND", text: onset.core.copy.UPDATE_REPLACE_BY_HAND.clone() },
         Word { name: "UPDATE_REOPEN", text: onset.core.copy.UPDATE_REOPEN.clone() },
         Word { name: "UPDATE_CHECK_WAITS", text: onset.core.copy.UPDATE_CHECK_WAITS.clone() },
@@ -365,6 +388,14 @@ priv fn say(s: Say) -> Option<str> {
         "helper_more" => .Some(onset.core.copy.helper_more(s.number))
         "helper_waiting_count" => .Some(onset.core.copy.helper_waiting_count(s.number))
         "helper_connected" => .Some(onset.core.copy.helper_connected(s.text))
+        "agenda_off_about" => .Some(onset.core.copy.agenda_off_about(s.text))
+        "clock_time" => .Some(onset.core.copy.clock_time((s.number % 1440).to_u32(), s.number % 7 < 3))
+        "agenda_in" => .Some(onset.core.copy.agenda_in(s.number % 1500))
+        "agenda_started" => .Some(onset.core.copy.agenda_started(s.number % 1500))
+        "agenda_at" => .Some(onset.core.copy.agenda_at(s.text, s.number % 2 == 0))
+        "agenda_flight" => .Some(onset.core.copy.agenda_flight(s.text, s.number % 1500))
+        "agenda_due_today" => .Some(onset.core.copy.agenda_due_today(s.number))
+        "agenda_several" => .Some(onset.core.copy.agenda_several(s.number % 4, (s.number >> 2) % 4))
         "mode_summary" => .Some(onset.core.copy.mode_summary(s.kind))
         "mode_example" => onset.core.copy.mode_example(s.kind)
         "history_status_label" => onset.core.copy.history_status_label(s.status)

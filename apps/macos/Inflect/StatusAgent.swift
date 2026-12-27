@@ -20,7 +20,14 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var quitting = false
     private var failures: [Date] = []
     private lazy var pill = RecordingPill(engine: engine) { [weak self] in self?.show(.chooseModel) }
-    private lazy var helper = HelperAgent(engine: engine, pill: pill)
+    private lazy var helper = HelperAgent(engine: engine, pill: pill, agenda: agenda)
+    /// The demo, and a trial with `--made-up-agenda`, leave the calendars of this Mac alone.
+    private var agenda: any AgendaSource {
+        #if WALKTHROUGH
+        if arguments.contains("--made-up-agenda") { return AgendaSample.trial() }
+        #endif
+        return engine.isDemo ? AgendaSample() : EventKitAgenda()
+    }
     private var sounds: RecordingSounds
     private var paused = false
     private var shortcutSuspended = false
@@ -615,7 +622,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                     if case .updateSettings(let value) = request.operation {
                         sounds.enabled = value.sounds
                         updater.settingsChanged(value.updates, allowAutoSchedule: shouldRunAutoUpdater)
-                        helper.refresh()
+                        helper.settingsChanged()
                     }
                 }
                 writer.send(PanelMessage.result(request.id, response))

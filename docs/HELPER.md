@@ -58,6 +58,34 @@ Open follows only the two links of this document: `t3code://threads/<machine>/<t
 
 Blood compiles for macOS 15 and has no switch for an older one. `build.sh` therefore writes 14.4 into the finished program. That it runs there was not tried.
 
+## The calendar and the reminders
+
+The second thing the helper of the Mac app tells is what is coming up. `onset-helper` has no part in it: the resident process reads the calendars and reminders of the Mac through EventKit, so also Google calendars that were added to the Mac. No network and no language model is involved, and no title, place or note goes into a log or a file.
+
+- `crates/inflect-engine/src/helper/agenda.rs` has every rule. It gets the items, the time and the time zone, and `HelperDesk` shows one card at a time for threads, events and reminders together.
+- `apps/macos/Inflect/Agenda.swift` is EventKit behind the small protocol `AgendaSource`. Checks, pictures and the demo use the made-up `AgendaSample`. A trial build does so with `--made-up-agenda`.
+- `HelperAgent.swift` reads from yesterday to the end of tomorrow: when one is turned on, when EventKit says that something changed, when the Mac wakes up, and at midnight. In between there is one timer for the next moment. While both are off there is no store, no timer and no observer.
+
+| What | When | Setting |
+|---|---|---|
+| Event | 10 minutes before. 30 before one with a place and no call. With a travel time, that and 10 minutes | `helper.events` |
+| Flight | 4 hours before, and the travel time. Not again at 10 minutes | `helper.flights` |
+| Early start | Once, in the evening before the first event that starts from 3:00 to 10:00: 9 hours before it, but from 21:00 to 23:00. Not when the same event was at the same time today. For any flight of the next day at 21:00 | `helper.evening` |
+| Reminder with a time | At that time | `helper.due` |
+| Reminders for today without a time | Once from 5:00 to 12:00, when the Mac is used | `helper.today` |
+
+- All-day events, declined and cancelled ones and birthdays never interrupt. The same title at the same time in two calendars is one event, and none when it was declined in one of them.
+- An event is told until 5 minutes after its start, and a reminder until 15 minutes after its time. What passed while the Mac slept or was locked is not told. A reminder that came while the user worked and the screen was shared is told for up to 3 hours.
+- Flights, early starts and the reminders for today wait until somebody uses the Mac, and are five a day at most. A card that comes while nobody touched the Mac for 2 minutes stays until somebody does. For that Onset waits for the next move of the mouse, and asks nothing in between.
+- Later brings an event back 10 and then 2 minutes before it starts, a reminder after 15 minutes, a flight and the reminders for today after an hour, and an early start after half an hour. Where that would be too late there is no Later.
+- "Don’t tell me this kind" turns off the setting in the table. The menu goes on listing everything.
+- What was told is kept for three days in `helper.told` of the settings, as numbers without titles, so that a new start does not repeat it.
+- Join opens only links of the services in `helper/agenda/meeting.rs`. A title counts as a flight only when it is written like one (`helper/agenda/flight.rs`).
+
+macOS asks for permission at the click on the switch, and at no other time. EventKit has no public name for the travel time, so Onset asks for the hidden one, and goes without it should macOS no longer have it. The addresses that open one event in Calendar and one reminder in Reminders are not documented by Apple either.
+
+Not proven: the real question of macOS and a real calendar, because no check may touch those of the person at the Mac. Whether the two addresses open the right item.
+
 ## When it speaks
 
 All times and sizes are in `blood/helper/limits.blood`. By default:

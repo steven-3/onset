@@ -87,6 +87,8 @@ The network is used in five cases:
 - **Settings > General > T3 Code** (Mac), off until you connect one, keeps a connection to the address you entered and reads which of your threads wait, finished or failed. It sends nothing you say, and your browser signs you in ([docs/HELPER.md](docs/HELPER.md)).
 - Release builds check GitHub Releases for updates when **Check automatically** is on (see [Updates](#updates)). Development builds never check automatically.
 
+The network has no part in **Settings > General > Calendar and reminders** (Mac), off until you turn it on. Onset then reads the calendars and reminders of this Mac to tell you shortly before something starts ([docs/HELPER.md](docs/HELPER.md#the-calendar-and-the-reminders)).
+
 ## Updates
 
 Onset ships on two channels: **Stable** (tested releases) and **Nightly** (frequent builds with new features first, which may contain bugs). Choose your channel or trigger a manual check in **Settings > General > Updates**.

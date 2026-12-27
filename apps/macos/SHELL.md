@@ -40,7 +40,7 @@ macOS takes about 10 ms to tell one permission. The resident process asks for ea
 
 macOS ignores a request for focus from a process that Launch Services did not start. The window process asks Launch Services to open the app. The resident process then becomes active and yields to the window process.
 
-Speech and language model workers start only when needed. `onset-helper` runs only while a T3 Code is connected under **Settings > T3 Code**. The resident process owns it ([docs/HELPER.md](../../docs/HELPER.md)).
+Speech and language model workers start only when needed. `onset-helper` runs only while a T3 Code is connected under **Settings > T3 Code**. The resident process owns it ([docs/HELPER.md](../../docs/HELPER.md)). It also reads the calendar and the reminders while they are on. `Agenda.swift` is the only file that touches EventKit. The demo, the checks and the pictures use the made-up `AgendaSample`.
 
 Onset uses the macOS system font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
 

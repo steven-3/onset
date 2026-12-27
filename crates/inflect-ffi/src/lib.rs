@@ -838,6 +838,21 @@ pub fn shared_copy() -> FfiSharedCopy {
         helper_not_revoked: copy::HELPER_NOT_REVOKED.to_owned(),
         helper_old_system: copy::HELPER_OLD_SYSTEM.to_owned(),
         helper_not_built: copy::HELPER_NOT_BUILT.to_owned(),
+        agenda_join: copy::AGENDA_JOIN.to_owned(),
+        agenda_done: copy::AGENDA_DONE.to_owned(),
+        agenda_stop: copy::AGENDA_STOP.to_owned(),
+        agenda_more: copy::AGENDA_MORE.to_owned(),
+        agenda_coming: copy::AGENDA_COMING.to_owned(),
+        agenda_about: copy::AGENDA_ABOUT.to_owned(),
+        agenda_allow: copy::AGENDA_ALLOW.to_owned(),
+        agenda_system_settings: copy::AGENDA_SYSTEM_SETTINGS.to_owned(),
+        agenda_asking: copy::AGENDA_ASKING.to_owned(),
+        agenda_calendar_unasked: copy::AGENDA_CALENDAR_UNASKED.to_owned(),
+        agenda_calendar_refused: copy::AGENDA_CALENDAR_REFUSED.to_owned(),
+        agenda_calendar_limited: copy::AGENDA_CALENDAR_LIMITED.to_owned(),
+        agenda_reminders_unasked: copy::AGENDA_REMINDERS_UNASKED.to_owned(),
+        agenda_reminders_refused: copy::AGENDA_REMINDERS_REFUSED.to_owned(),
+        agenda_not_done: copy::AGENDA_NOT_DONE.to_owned(),
     }
 }
 
