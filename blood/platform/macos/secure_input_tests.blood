@@ -1,0 +1,144 @@
+namespace onset.platform.macos.secure_input
+
+priv const FRONT: i32 = 100
+priv const PANEL: i32 = 300
+
+/// A made-up Mac with secure input on, turned on by nobody knows whom. Each look at the focused element
+/// takes the next one of `elements`, and the last one stays. `focuses` is the same for the keyboard.
+priv struct Fake {
+    secure_input: bool = true
+    locked: bool = false
+    password_window: bool = false
+    other: OtherApp = OtherApp {}
+    focuses: Vec<Focus> = [Focus { pid: .Some(FRONT) }]
+    elements: Vec<Option<Element>>
+}
+
+priv struct Count { looked: Atomic<u64>, focused: Atomic<u64>, asked: Atomic<u64>, waited_ns: Atomic<u64> }
+
+priv fn add(count: Atomic<u64>, n: u64) -> u64 { count.fetch_add(n, .Relaxed) }
+
+priv layer Screen.Fake(mac: view Fake, count: view Count): Screen {
+    fn is_secure_input_on() -> bool { mac.secure_input }
+    fn is_locked() -> bool {
+        let _ = add(count.asked, 1)
+        mac.locked
+    }
+    fn focus(_front: FrontAppInfo, _at_most_ns: u64) -> Focus {
+        let _ = add(count.asked, 1)
+        mac.focuses[std.num.min(add(count.focused, 1), mac.focuses.len() - 1)].clone()
+    }
+    fn other_app(pid: i32) -> OtherApp {
+        assert pid == PANEL
+        mac.other.clone()
+    }
+    fn is_password_window_open() -> bool { mac.password_window }
+    fn focused_in_front(_front: FrontAppInfo) -> Option<Handle> {
+        let at = std.num.min(add(count.looked, 1), mac.elements.len() - 1)
+        if mac.elements[at] is .Some(_) { .Some(Handle { id: at }) } else { .None }
+    }
+    fn takes_passwords(element: Handle) -> bool { (mac.elements[element.id].clone() ?? Element {}).takes_passwords }
+    fn describe(element: Handle) -> Element { mac.elements[element.id].clone() ?? Element {} }
+    fn forget(_element: Handle) {}
+    fn wait(ns: u64) { let _ = add(count.waited_ns, ns) }
+}
+
+/// What a look found, how often it asked for more than the element, and how long it waited.
+priv fn seen(mac: Fake, front: FrontAppInfo, settled: bool) -> (str, u64, u64) {
+    let count = Count { looked: Atomic.new(0), focused: Atomic.new(0), asked: Atomic.new(0), waited_ns: Atomic.new(0) }
+    let (found, _) = provide { Screen.Fake(mac, count) } { look(front, settled) }
+    let what = if found is .Some(field) { "${if field.certain { "secret" } else { "doubt" }} ${field.why.as_str()} ${field.holder.as_str()} ${field.blocked_by.clone() ?? "-"}" } else { "ordinary" }
+    (what, count.asked.load(.Relaxed), count.waited_ns.load(.Relaxed))
+}
+
+priv fn app(id: str, is_electron: bool) -> FrontAppInfo { FrontAppInfo { pid: FRONT, bundle_id: .Some(id.clone()), app_name: "Front", is_electron } }
+
+priv fn chat_app() -> FrontAppInfo { app("com.example.chat", true) }
+
+priv fn element(role: str) -> Element { Element { role: .Some(role.clone()), is_editable: role == "AXTextArea" || role == "AXTextField" } }
+
+priv fn marked() -> Element { Element { takes_passwords: true, ..element("AXTextField") } }
+
+/// The chat app is in front with a chat box, and a window of `other` has the keyboard.
+priv fn under(other: OtherApp, there: Option<Element>) -> Fake { Fake { other: other.clone(), focuses: [Focus { pid: .Some(PANEL), element: there.clone() }], elements: [.Some(element("AXTextArea"))] } }
+
+priv fn one_password(is_in_front: bool) -> OtherApp { OtherApp { bundle_id: .Some("com.1password.1password"), name: .Some("1Password"), is_in_front } }
+
+priv const UNKNOWN: str = onset.core.copy.BLOCKED_BY_UNKNOWN
+priv const SAYS_SO: str = "secret says_so not_asked -"
+
+test "with secure input off only the element counts, and nothing else is asked" {
+    let chat: Vec<Option<Element>> = [.Some(element("AXTextArea")), .None]
+    for one in chat { assert seen(Fake { secure_input: false, password_window: true, elements: [one.clone()] }, chat_app(), false) == ("ordinary", 0, 0) }
+    assert seen(Fake { secure_input: false, elements: [.Some(marked())] }, chat_app(), false) == (SAYS_SO, 0, 0)
+}
+
+test "a text is ordinary in an app that marks its password fields, and the paste does not wait" {
+    for front in ["com.apple.Notes", "com.apple.MobileSMS", "com.apple.mail"] {
+        for role in ["AXTextArea", "AXTextField", "AXComboBox"] {
+            let (what, _, waited) = seen(Fake { elements: [.Some(element(role))] }, app(front, false), false)
+            assert what == "ordinary" && waited == 0
+        }
+    }
+    for front in [chat_app(), app("com.apple.Safari", false)] { assert seen(Fake { elements: [.Some(marked())] }, front, false).0 == SAYS_SO }
+}
+
+test "a web page gets time to say that a field takes a password" {
+    for (front, field, late) in [
+        (app("com.apple.Safari", false), Element { in_web_page: true, ..element("AXTextField") }, marked())
+        (chat_app(), element("AXTextArea"), marked())
+        (app("com.google.Chrome", false), Element { in_chromium: true, in_web_page: true, ..element("AXTextArea") }, marked())
+    ] {
+        let page = Fake { elements: [.Some(field.clone())] }
+        let (what, _, waited) = seen(page, front, false)
+        assert what == "ordinary" && waited == SETTLE
+        // The paste comes right after another look.
+        assert seen(page, front, true).2 == 0
+        assert seen(Fake { elements: [.Some(field.clone()), .Some(late.clone())] }, front, false).0 == SAYS_SO
+    }
+}
+
+test "in doubt a field takes a password, and nobody is blamed" {
+    let drawn = Element { is_editable: true, ..element("AXGroup") }
+    assert seen(Fake { elements: [.Some(element("AXTextField"))] }, chat_app(), false).0 == "doubt not_marked unknown $UNKNOWN"
+    assert seen(Fake { elements: [.Some(drawn)] }, app("com.example.drawn", false), false).0 == "doubt not_marked unknown $UNKNOWN"
+    for id in ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "co.zeit.hyper"] { assert seen(Fake { elements: [.Some(element("AXTextArea"))] }, app(id, id == "co.zeit.hyper"), false).0 == "doubt terminal unknown $UNKNOWN" }
+    let blind = Fake { focuses: [Focus {}], elements: [.Some(element("AXTextArea"))] }
+    assert seen(blind, chat_app(), false).0 == "doubt focus_unknown unknown $UNKNOWN"
+}
+
+test "an app that says nothing of its field is asked again" {
+    let unbuilt: Vec<Option<Element>> = [.None, .Some(element("AXScrollArea"))]
+    for one in unbuilt {
+        let (what, _, waited) = seen(Fake { elements: [one.clone()] }, chat_app(), false)
+        assert what == "doubt element_unknown unknown $UNKNOWN" && waited == ASK_AGAIN * ASK_AGAIN_TIMES && waited < BUDGET
+        assert seen(Fake { elements: [one.clone(), .Some(element("AXTextArea"))] }, chat_app(), false).0 == "ordinary"
+    }
+}
+
+test "a panel with the keyboard takes a password and is named" {
+    let there: Vec<Option<Element>> = [.None, .Some(element("AXTextField"))]
+    for one in there { assert seen(under(one_password(false), one), chat_app(), false).0 == "secret other_window other_app 1Password" }
+    assert seen(under(one_password(false), .Some(marked())), chat_app(), false).0 == SAYS_SO
+    // The keyboard has gone ahead to the app that comes to the front, or is still in the one the user left.
+    assert seen(under(one_password(true), .Some(element("AXTextArea"))), chat_app(), false).0.starts_with("doubt")
+    let back = Fake { focuses: [Focus { pid: .Some(PANEL) }, Focus { pid: .Some(FRONT) }], ..under(one_password(false), .None) }
+    assert seen(back, chat_app(), false).0 == "ordinary"
+}
+
+test "a password window of the system is one for good" {
+    let system = "secret system_dialog system ${onset.core.copy.BLOCKED_BY_SYSTEM}"
+    for id in ["com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent", "com.apple.loginwindow"] {
+        let window = OtherApp { bundle_id: .Some(id.clone()) }
+        let there: Vec<Option<Element>> = [.None, .Some(element("AXTextField"))]
+        for one in there {
+            let (what, _, waited) = seen(under(window, one), chat_app(), false)
+            assert what == system && waited == 0
+        }
+    }
+    let text: Vec<Option<Element>> = [.Some(element("AXTextArea"))]
+    assert seen(Fake { locked: true, elements: text.clone() }, chat_app(), false).0 == system
+    // It hides the keyboard from Accessibility. One that was left open matters only then.
+    assert seen(Fake { password_window: true, focuses: [Focus {}], elements: text.clone() }, chat_app(), false).0 == system
+    assert seen(Fake { password_window: true, elements: text }, chat_app(), false).0 == "ordinary"
+}

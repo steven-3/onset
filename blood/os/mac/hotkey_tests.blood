@@ -1,0 +1,179 @@
+namespace onset.os.mac.hotkey
+
+@target(os: "macos")
+priv shareable extern service Keys {
+    /// Makes an event. Nothing sends it.
+    fn key_new(source: Option<onset.os.mac.cf.Ref>, key: u16, down: bool) -> Option<onset.os.mac.cf.Owned> = "CGEventCreateKeyboardEvent"
+    fn set_kind(event: onset.os.mac.cf.Ref, kind: u32) = "CGEventSetType"
+    fn set_flags(event: onset.os.mac.cf.Ref, flags: u64) = "CGEventSetFlags"
+    fn set_field(event: onset.os.mac.cf.Ref, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    fn deliver(proxy: u64, kind: u32, event: onset.os.mac.cf.Ref, context: u64) -> Option<onset.os.mac.cf.Ref> = "onset_hotkey_tap"
+}
+
+priv const SPACE: u16 = 49
+priv const V: u16 = 9
+priv const RIGHT_OPTION: u16 = 61
+/// Flags as a real event has them, with the bit for the side.
+priv const OPTION: u64 = 0x0008_0120
+priv const RIGHT_OPTION_DOWN: u64 = 0x0008_0140
+priv const CONTROL_COMMAND: u64 = 0x0014_0109
+
+@derive(Copy)
+priv struct Key { code: u16, kind: u32, flags: u64 = 0, sender: i64 = 0, is_repeat: bool = false }
+
+/// Whether the app in front would get this key.
+priv fn passes(to: u64, key: Key) -> bool needs { onset.os.mac.cf.Cf, Keys } {
+    let .Some(event) = move Keys.key_new(.None, key.code, key.kind == KEY_DOWN) else { return true }
+    defer onset.os.mac.cf.release(move event)
+    Keys.set_kind(event.as_ref(), key.kind)
+    Keys.set_flags(event.as_ref(), key.flags)
+    Keys.set_field(event.as_ref(), FIELD_USER_DATA, key.sender)
+    Keys.set_field(event.as_ref(), FIELD_REPEAT, if key.is_repeat { 1 } else { 0 })
+    Keys.deliver(0, key.kind, event.as_ref(), to) is .Some(_)
+}
+
+priv fn shortcuts(hold: str, paste: Option<str>) -> onset.platform.hotkey.state.CompiledShortcuts fails { onset.core.error.InflectError, onset.core.settings.HotkeyParseError } {
+    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = if paste is .Some(keys) { .Some(compile(onset.core.settings.HotkeyBinding.parse(keys)?)?) } else { .None }
+    onset.platform.hotkey.state.CompiledShortcuts { hold: compile(onset.core.settings.HotkeyBinding.parse(hold)?)?, paste_last }
+}
+
+/// The kinds of the presses that were told, and nothing of the rest.
+priv fn told(news: std.sync.Channel<onset.core.ports.HotkeyNews>) -> str {
+    let all = ""
+    while news.try_recv() is .Ok(one) {
+        if one is .Pressed(event) {
+            assert event.at_ms > 1_766_000_000_000
+            all.push(match event.kind {
+                .Down => "Down "
+                .Up => "Up "
+                .DoubleTap => "DoubleTap "
+                .Cancel => "Cancel "
+                .PasteLast => "PasteLast "
+            })
+        }
+    }
+    all
+}
+
+/// The thread and its loop without a tap, which would hear the keys of whoever sits here. It takes keys as
+/// an active tap does.
+priv fn pretend(hold: str, paste: Option<str>, news: std.sync.Sink<onset.core.ports.HotkeyNews>) -> Listener needs { System, std.sys.Threads } fails { onset.core.error.InflectError, onset.core.settings.HotkeyParseError } {
+    let binding = onset.core.settings.HotkeyBinding.parse(hold)?
+    let running = begin(shortcuts(hold, paste)?, onset.platform.hotkey.state.HotkeyConfig {}, news, false)?
+    running.tap.with({ t =>
+        t.is_active_tap.store(true, .Release)
+        t.swallows.store(true, .Release)
+    })
+    let listener = Listener { binding }
+    listener.hold(move running)
+    listener
+}
+
+priv fn number_of(l: Listener) -> u64 { if l.running is .Some(running) { running.number } else { 0 } }
+
+test "the app in front gets no key of the shortcuts, and each press is told once" {
+    provide { std.sys.Threads.Live, System, Keys } {
+        let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+        defer std.sync.Channel.release(move news)
+        let sink = news.sink()
+        defer std.sync.Sink.release(move sink)
+        let listener = pretend("Option+Space", .Some("Control+Command+V"), sink)?
+        let to = number_of(listener)
+        assert passes(to, Key { code: SPACE, kind: KEY_DOWN }) && passes(to, Key { code: SPACE, kind: KEY_UP })
+        assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION })
+        assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION, is_repeat: true })
+        assert passes(to, Key { code: 0, kind: KEY_DOWN, flags: OPTION })
+        // Option goes up first. The key stays ours until it is up too.
+        assert passes(to, Key { code: 58, kind: FLAGS_CHANGED })
+        assert !passes(to, Key { code: SPACE, kind: KEY_UP })
+        assert passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION, sender: OWN_EVENT })
+        assert told(news) == "Down Up "
+        assert !passes(to, Key { code: V, kind: KEY_DOWN, flags: CONTROL_COMMAND }) && !passes(to, Key { code: V, kind: KEY_UP, flags: CONTROL_COMMAND })
+        assert told(news) == "PasteLast "
+        assert listener.stats().received_event
+        listener.release()
+        // A key that comes after the end goes on to the app.
+        assert passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION })
+        assert told(news) == ""
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a changed shortcut holds from the next key on, and what was held for the old one is forgotten" {
+    provide { std.sys.Threads.Live, System, Keys } {
+        let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+        defer std.sync.Channel.release(move news)
+        let sink = news.sink()
+        defer std.sync.Sink.release(move sink)
+        let listener = pretend("Right Option", .None, sink)?
+        defer listener.release()
+        let to = number_of(listener)
+        let down = Key { code: RIGHT_OPTION, kind: FLAGS_CHANGED, flags: RIGHT_OPTION_DOWN }
+        assert passes(to, down) && told(news) == "Down "
+        listener.update_binding(onset.core.settings.HotkeyBinding.parse("Option+Space")?)?
+        assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION }) && !passes(to, Key { code: SPACE, kind: KEY_UP, flags: OPTION })
+        assert told(news) == "Down Up "
+        // While another thread changes it, the last one holds, and no key waits.
+        if listener.running is .Some(running) {
+            running.tap.with({ t =>
+                t.wanted.with({ mut _ =>
+                    let _ = t.generation.fetch_add(1, .Release)
+                    assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION })
+                    assert t.taken.load(.Relaxed) != t.generation.load(.Relaxed)
+                })
+                assert t.signals.is_shortcut_active()
+            })
+        }
+        listener.set_paste_last(.Some(onset.core.settings.HotkeyBinding.parse("Control+Command+V")?))?
+        assert !passes(to, Key { code: V, kind: KEY_DOWN, flags: CONTROL_COMMAND })
+        assert told(news) == "DoubleTap PasteLast "
+        assert (try listener.update_binding(onset.core.settings.HotkeyBinding { modifiers: [.Control], key: .Some("pgup") })) is .Err(.Deliver(_))
+    }
+}
+
+test "after a trap the next key starts anew, and a recording that ran ends" {
+    provide { std.sys.Threads.Live, System, Keys } {
+        let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+        defer std.sync.Channel.release(move news)
+        let sink = news.sink()
+        defer std.sync.Sink.release(move sink)
+        let listener = pretend("Option+Space", .None, sink)?
+        defer listener.release()
+        let to = number_of(listener)
+        assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION })
+        // What a trap leaves behind: the machine was out, and nobody put it back.
+        if listener.running is .Some(running) { running.tap.with({ t => t.machine.with({ mut slot => slot = .None }) }) }
+        assert passes(to, Key { code: 0, kind: KEY_DOWN })
+        assert told(news) == "Down Up "
+        assert passes(to, Key { code: 0, kind: KEY_UP })
+        assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: OPTION })
+        assert told(news) == "Down "
+    }
+}
+
+test "a start and an immediate end never hang" {
+    provide { std.sys.Threads.Live, System } {
+        let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+        defer std.sync.Channel.release(move news)
+        let sink = news.sink()
+        defer std.sync.Sink.release(move sink)
+        let began = std.perf.now_ns()
+        for _ in 0..50 { end(move begin(shortcuts("Right Option", .None)?, onset.platform.hotkey.state.HotkeyConfig {}, sink, false)?) }
+        assert std.perf.now_ns() - began < 5_000_000_000
+    }
+}
+
+test "without permission there is no tap and no question to the user" {
+    provide { std.sys.Threads.Live, System } {
+        if Events.may_listen() || onset.os.mac.ax.trusted() { return }
+        let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+        defer std.sync.Channel.release(move news)
+        let sink = news.sink()
+        defer std.sync.Sink.release(move sink)
+        let listener = Listener.new()
+        defer listener.release()
+        assert (try listener.start(onset.core.settings.HotkeyBinding {}, sink)) == .Err(.Permission(.InputMonitoring))
+        assert (try listener.ensure_active()) == .Ok(.NotRunning)
+        assert listener.stats().tap_kind is .None
+    }
+}

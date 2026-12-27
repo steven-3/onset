@@ -1,0 +1,21 @@
+namespace compare.platform.macos.keycodes
+
+priv fn code(code: u16) -> str {
+    let key = onset.platform.macos.keycodes.keycode_to_physical(code)
+    let back = if onset.platform.macos.keycodes.physical_to_keycode(key) is .Some(n) { "Some($n)" } else { "None" }
+    let named = if key.binding_key() is .Some(name) { "Some(\"$name\")" } else { "None" }
+    "$back $named ${key.is_modifier()}"
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "code" => c.run(code)
+        "modifiers" => c.run<u64, u16> { flags => onset.platform.macos.keycodes.decode_modifiers(flags, { _ => false }) }
+        _ => {}
+    }
+}
+
+@export("compare_platform_macos_keycodes")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,169 @@
+namespace onset.platform.hotkey.state
+
+priv const V: PhysicalKey = .Letter('V')
+
+/// A modifier goes down (`pressed`) or comes up. `held` is what is held after it.
+priv fn modifier(pressed: bool, key: PhysicalKey, held: u16, at: u64) -> KeyInput { KeyInput { kind: .ModifierChanged { pressed }, key, modifiers: held, monotonic_ms: at, epoch_ms: at } }
+
+priv fn press(key: PhysicalKey, held: u16, at: u64) -> KeyInput { modifier(true, key, held, at) }
+
+priv fn lift(key: PhysicalKey, held: u16, at: u64) -> KeyInput { modifier(false, key, held, at) }
+
+priv fn down(key: PhysicalKey, held: u16, at: u64) -> KeyInput { KeyInput { kind: .KeyDown, key, modifiers: held, monotonic_ms: at, epoch_ms: at } }
+
+priv fn again(key: PhysicalKey, held: u16, at: u64) -> KeyInput { KeyInput { is_repeat: true, ..down(key, held, at) } }
+
+priv fn up(key: PhysicalKey, held: u16, at: u64) -> KeyInput { KeyInput { kind: .KeyUp, key, modifiers: held, monotonic_ms: at, epoch_ms: at } }
+
+priv fn compiled(keys: str) -> CompiledBinding fails { onset.core.settings.HotkeyParseError } { CompiledBinding.compile(onset.core.settings.HotkeyBinding.parse(keys)?)? }
+
+priv fn machine(keys: str) -> HotkeyStateMachine fails { onset.core.settings.HotkeyParseError } { HotkeyStateMachine.new(CompiledShortcuts { hold: compiled(keys)? }, HotkeyConfig {}) }
+
+priv fn with_paste(hold: str, paste: str) -> HotkeyStateMachine fails { onset.core.settings.HotkeyParseError } {
+    let shortcuts = CompiledShortcuts { hold: compiled(hold)?, paste_last: .Some(compiled(paste)?) }
+    assert shortcuts.may_swallow()
+    HotkeyStateMachine.new(shortcuts, HotkeyConfig {})
+}
+
+priv fn named(kind: onset.core.ports.HotkeyEventKind) -> str {
+    match kind {
+        .Down => "Down"
+        .Up => "Up"
+        .DoubleTap => "DoubleTap"
+        .Cancel => "Cancel"
+        .PasteLast => "PasteLast"
+    }
+}
+
+/// What came of `inputs`: "Down@100 Up@600". A star after a key that the app did not get.
+priv fn course(mut m: HotkeyStateMachine, inputs: [KeyInput]) -> str {
+    let parts: Vec<str> = []
+    for input in inputs {
+        let done = m.handle(input)
+        if done.event is .Some(event) {
+            assert event.at_ms == input.epoch_ms
+            parts.push("${named(event.kind)}@${event.at_ms}${if done.swallow { "*" } else { "" }}")
+        } else if done.swallow { parts.push("*") }
+    }
+    let all = ""
+    for part in parts { all.push(if all.is_empty() { part.clone() } else { " $part" }) }
+    all
+}
+
+test "one modifier alone knows its side, and Fn works" {
+    let right = machine("Right Option")?
+    assert course(mut right, [press(.LeftOption, LEFT_OPTION, 100), lift(.LeftOption, NONE, 600)]) == ""
+    assert course(mut right, [press(.LeftOption, LEFT_OPTION, 700), press(.RightOption, LEFT_OPTION | RIGHT_OPTION, 750), lift(.RightOption, LEFT_OPTION, 900), lift(.LeftOption, NONE, 950)]) == ""
+    assert course(mut right, [press(.RightOption, RIGHT_OPTION, 1_000), press(.RightOption, RIGHT_OPTION, 1_100), lift(.RightOption, NONE, 1_600)]) == "Down@1000 Up@1600"
+    let either = machine("Option")?
+    assert course(mut either, [press(.LeftOption, LEFT_OPTION, 100), press(.RightOption, LEFT_OPTION | RIGHT_OPTION, 150), lift(.RightOption, LEFT_OPTION, 200), lift(.LeftOption, NONE, 250)]) == "Down@100 Cancel@150"
+    let globe = machine("Fn")?
+    assert course(mut globe, [press(.Fn, FN, 1_000), lift(.Fn, NONE, 1_800)]) == "Down@1000 Up@1800"
+}
+
+test "another key beside the modifier types a character and does not dictate" {
+    let m = machine("Right Option")?
+    let typed = [press(.RightOption, RIGHT_OPTION, 1_000), down(.Letter('E'), RIGHT_OPTION, 1_060), up(.Letter('E'), RIGHT_OPTION, 1_120), down(.Letter('A'), RIGHT_OPTION, 1_140), up(.Letter('A'), RIGHT_OPTION, 1_180), lift(.RightOption, NONE, 1_220)]
+    assert course(mut m, typed) == "Down@1000 Cancel@1060"
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 1_300), lift(.RightOption, NONE, 1_900)]) == "Down@1300 Up@1900"
+    // Shift before or after it.
+    assert course(mut m, [press(.LeftShift, LEFT_SHIFT, 2_000), press(.RightOption, LEFT_SHIFT | RIGHT_OPTION, 2_050), lift(.RightOption, LEFT_SHIFT, 2_100), lift(.LeftShift, NONE, 2_200)]) == ""
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 3_000), press(.LeftShift, RIGHT_OPTION | LEFT_SHIFT, 3_060), lift(.LeftShift, RIGHT_OPTION, 3_100), lift(.RightOption, NONE, 3_200)]) == "Down@3000 Cancel@3060"
+    // A letter that was down first.
+    assert course(mut m, [down(.Letter('E'), NONE, 4_000), press(.RightOption, RIGHT_OPTION, 4_040), lift(.RightOption, NONE, 4_100), up(.Letter('E'), NONE, 4_140)]) == ""
+}
+
+test "a letter whose release was never heard does not block the shortcut" {
+    for v_is_down in [false, true] {
+        let m = machine("Right Option")?
+        let _ = m.handle(down(V, LEFT_COMMAND, 1_000))
+        let decision = m.handle_checked(press(.RightOption, RIGHT_OPTION, 9_000), { key => key == V && v_is_down })
+        assert decision.event.is_some() == !v_is_down
+    }
+}
+
+test "a double tap is two short presses close together, and a third one starts anew" {
+    let m = machine("Right Option")?
+    let taps: Vec<KeyInput> = []
+    for at in [1_000u64, 1_280, 1_440] {
+        taps.push(press(.RightOption, RIGHT_OPTION, at))
+        taps.push(lift(.RightOption, NONE, at + 100))
+    }
+    assert course(mut m, taps) == "Down@1000 Up@1100 DoubleTap@1280 Up@1380 Down@1440 Up@1540"
+    // The first was long, the gap was long, or a key came between.
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 3_000), lift(.RightOption, NONE, 3_301), press(.RightOption, RIGHT_OPTION, 3_400), lift(.RightOption, NONE, 3_900)]) == "Down@3000 Up@3301 Down@3400 Up@3900"
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 5_000), lift(.RightOption, NONE, 5_100), press(.RightOption, RIGHT_OPTION, 5_451), lift(.RightOption, NONE, 5_900)]) == "Down@5000 Up@5100 Down@5451 Up@5900"
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 7_000), lift(.RightOption, NONE, 7_100), down(.Letter('X'), NONE, 7_150), up(.Letter('X'), NONE, 7_180), press(.RightOption, RIGHT_OPTION, 7_250)]) == "Down@7000 Up@7100 Down@7250"
+}
+
+test "the app gets no key of a combination, only its modifiers" {
+    let m = machine("Control+Option+Space")?
+    let both = LEFT_CONTROL | RIGHT_OPTION
+    assert course(mut m, [down(.Space, both | LEFT_SHIFT, 900), up(.Space, both, 950)]) == ""
+    assert course(mut m, [down(.Space, both, 1_000), again(.Space, both, 1_300), up(.Space, both, 1_500)]) == "Down@1000* * Up@1500*"
+    let sided = machine("Right Option+Space")?
+    assert course(mut sided, [down(.Space, LEFT_OPTION, 100), up(.Space, LEFT_OPTION, 200)]) == ""
+    assert course(mut sided, [down(.Space, RIGHT_OPTION, 1_000), up(.Space, RIGHT_OPTION, 1_090), down(.Space, RIGHT_OPTION, 1_240), up(.Space, RIGHT_OPTION, 1_310)]) == "Down@1000* Up@1090* DoubleTap@1240* Up@1310*"
+    // macOS sets Fn by itself for F1.
+    let f1 = machine("Control+Option+F1")?
+    assert course(mut f1, [down(.Function(1), LEFT_CONTROL | LEFT_OPTION | FN, 100)]) == "Down@100*"
+}
+
+test "the key of a combination is kept from the app until it comes up" {
+    let m = machine("Control+Space")?
+    assert course(mut m, [press(.LeftControl, LEFT_CONTROL, 950), down(.Space, LEFT_CONTROL, 1_000), lift(.LeftControl, NONE, 1_500)]) == "Down@1000* Up@1500"
+    assert course(mut m, [again(.Space, NONE, 1_550), press(.LeftControl, LEFT_CONTROL, 1_575), again(.Space, LEFT_CONTROL, 1_600), lift(.LeftControl, NONE, 1_620), up(.Space, NONE, 1_700)]) == "* * *"
+    assert course(mut m, [down(.Space, NONE, 2_000), up(.Space, NONE, 2_050)]) == ""
+    assert course(mut m, [down(.Space, LEFT_CONTROL, 4_000), down(.Escape, LEFT_CONTROL, 4_100), lift(.LeftControl, NONE, 4_150), again(.Space, NONE, 4_200), up(.Space, NONE, 4_250)]) == "Down@4000* Cancel@4100 * *"
+    // Its release was missed: a new press is a new hold.
+    assert course(mut m, [down(.Space, LEFT_CONTROL, 5_000), lift(.LeftControl, NONE, 6_000), press(.LeftControl, LEFT_CONTROL, 9_000), down(.Space, LEFT_CONTROL, 9_050), up(.Space, LEFT_CONTROL, 9_900)]) == "Down@5000* Up@6000 Down@9050* Up@9900*"
+}
+
+test "Escape cancels at any time, once, and reaches the app" {
+    let m = machine("Right Option")?
+    assert course(mut m, [down(.Escape, NONE, 500), again(.Escape, NONE, 700)]) == "Cancel@500"
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 1_000), down(.Escape, RIGHT_OPTION, 1_200), up(.Escape, RIGHT_OPTION, 1_250), lift(.RightOption, NONE, 1_400)]) == "Down@1000 Cancel@1200"
+}
+
+test "the paste shortcut pastes once a press and the app gets none of it" {
+    let both = LEFT_CONTROL | LEFT_COMMAND
+    let m = with_paste("Right Option", "Control+Command+V")?
+    assert course(mut m, [press(.LeftControl, LEFT_CONTROL, 0), press(.LeftCommand, both, 10)]) == ""
+    for _ in 0..2 { assert course(mut m, [down(V, both, 20), again(V, both, 120), again(V, LEFT_COMMAND, 170), up(V, both, 220)]) == "PasteLast@20* * * *" }
+    assert !m.is_active()
+    for held in [NONE, LEFT_COMMAND, both | LEFT_SHIFT] { assert course(mut m, [down(V, held, 900), up(V, held, 910)]) == "" }
+    assert course(mut m, [down(.Letter('C'), both, 950)]) == ""
+}
+
+test "the paste shortcut and hold to talk stay out of each other's way" {
+    let both = LEFT_CONTROL | LEFT_COMMAND
+    let m = with_paste("Option+Space", "Control+Command+V")?
+    assert course(mut m, [down(.Space, LEFT_OPTION, 0), down(V, both, 100), up(V, both, 150), up(.Space, LEFT_OPTION, 900)]) == "Down@0* Up@900*"
+    // Its release came while the listener was off: the next letter is the app's again.
+    let missed = with_paste("Right Option", "Control+Command+V")?
+    let _ = missed.handle(down(V, both, 1_000))
+    assert missed.reconcile(1_100, { _ => false }) is .None
+    assert course(mut missed, [up(V, NONE, 1_200), press(.RightOption, RIGHT_OPTION, 1_300)]) == "Down@1300"
+}
+
+test "after the listener was off the keyboard says what is still held" {
+    let m = machine("Right Option")?
+    let _ = m.handle(press(.RightOption, RIGHT_OPTION, 1_000))
+    assert m.reconcile(1_100, { key => key == .RightOption }) is .None
+    assert m.is_active()
+    assert m.reconcile(1_200, { _ => false }) == .Some(onset.core.ports.HotkeyEvent { kind: .Up, at_ms: 1_200 })
+    // It is no tap that a double tap can follow.
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 1_250), down(.Letter('A'), RIGHT_OPTION, 1_300)]) == "Down@1250 Cancel@1300"
+    assert m.reconcile(1_400, { _ => false }) is .None
+    assert course(mut m, [press(.RightOption, RIGHT_OPTION, 1_500)]) == "Down@1500"
+    let combination = machine("Option+Space")?
+    let _ = combination.handle(down(.Space, LEFT_OPTION, 100))
+    assert combination.reconcile(150, { key => key is .Space | .LeftOption }) is .None
+    assert combination.reconcile(200, { key => key is .Space }) == .Some(onset.core.ports.HotkeyEvent { kind: .Up, at_ms: 200 })
+}
+
+test "a key that no keyboard here has is refused" {
+    let unusable = onset.core.settings.HotkeyBinding { modifiers: [.Control], key: .Some("pgup") }
+    assert (try unusable.validate()) is .Ok(_)
+    assert (try CompiledBinding.compile(unusable)) is .Err(_)
+}

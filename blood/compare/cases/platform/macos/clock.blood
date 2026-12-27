@@ -1,0 +1,21 @@
+namespace compare.platform.macos.clock
+
+@derive(std.Json, Copy)
+priv struct Moment {
+    raw: u64
+    numer: u32
+    denom: u32
+    now_ns: u64
+    now_epoch_ms: u64
+}
+
+priv fn resolve(m: Moment) -> onset.platform.macos.clock.ResolvedEventTime {
+    onset.platform.macos.clock.resolve_event_time_at(m.raw, onset.platform.macos.clock.MachTimebase { numer: m.numer, denom: m.denom }, m.now_ns, m.now_epoch_ms)
+}
+
+priv fn table(name: str, mut c: compare.Call) { if name == "resolve" { c.run(resolve) } }
+
+@export("compare_platform_macos_clock")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

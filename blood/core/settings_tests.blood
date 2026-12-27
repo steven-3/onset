@@ -61,3 +61,39 @@ test "a shortcut that cannot work says why" {
     assert refused("Shift+A") == .Some(.MissingModifier("A"))
     assert refused("Control+Option") == .Some(.MultipleStandaloneModifiers)
 }
+
+priv fn trouble_between(hold: str, paste: str) -> Option<str> fails { HotkeyParseError } {
+    let settings = Settings { hotkey: HotkeyBinding.parse(hold)?, paste_last: PasteLast { enabled: false, shortcut: HotkeyBinding.parse(paste)? } }
+    assert settings.paste_last_shortcut() is .None
+    settings.paste_last.enabled = true
+    let trouble = settings.paste_last_trouble()
+    assert settings.paste_last_shortcut().is_some() == trouble.is_none()
+    trouble
+}
+
+test "the paste shortcut may not be or need the keys of hold to talk" {
+    for (hold, paste) in [
+        ("Option+Command+V", "Command+Option+V"),
+        ("Left Option+Command+V", "Option+Command+V"),
+        ("Fn+Control+V", "Control+V"),
+        ("Option", "Option+Command+V"),
+        ("Option", "Right Option+V"),
+        ("Right Option", "Right Option+V"),
+        ("Command", "Option+Command+V"),
+        ("F9", "F9"),
+    ] { assert trouble_between(hold, paste)? == .Some(onset.core.copy.PASTE_LAST_SAME_KEYS) }
+    for (hold, paste) in [
+        // The defaults of the Mac and of Windows.
+        ("Right Option", "Control+Command+V"),
+        ("Right Control", "Option+Command+V"),
+        // The other Option key does it.
+        ("Right Option", "Option+Command+V"),
+        ("Right Option", "Left Option+V"),
+        ("Left Option+V", "Right Option+V"),
+        ("Option+V", "Option+Command+V"),
+        ("Option+Command+B", "Option+Command+V"),
+        ("Control", "Option+Command+V"),
+    ] { assert trouble_between(hold, paste)? == .None }
+    // It would paste whenever somebody touches that key.
+    assert trouble_between("Right Option", "Left Option")? == .Some(onset.core.copy.PASTE_LAST_NEEDS_KEY)
+}

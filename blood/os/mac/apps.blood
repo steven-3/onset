@@ -1,0 +1,114 @@
+/// The apps that run, by what the system says of them without asking them.
+namespace onset.os.mac.apps
+
+@target(os: "macos")
+pub shareable extern service Workspace {
+    @objc_class("NSWorkspace") fn workspaces() -> onset.os.mac.cf.Ref
+    @objc_class("NSRunningApplication") fn apps() -> onset.os.mac.cf.Ref
+    @objc_class("NSBundle") fn bundles() -> onset.os.mac.cf.Ref
+    @objc_class("NSURL") fn urls() -> onset.os.mac.cf.Ref
+    @objc_class("NSFileManager") fn files() -> onset.os.mac.cf.Ref
+    @objc("sharedWorkspace") fn shared(workspaces: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref
+    @objc("frontmostApplication") fn front(workspace: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("runningApplications") fn running(workspace: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref
+    @objc("URLsForApplicationsToOpenURL:") fn openers(workspace: onset.os.mac.cf.Ref, url: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref
+    @objc("openURL:") fn open(workspace: onset.os.mac.cf.Ref, url: onset.os.mac.cf.Ref) -> bool
+    @objc("runningApplicationWithProcessIdentifier:") fn with_pid(apps: onset.os.mac.cf.Ref, pid: i32) -> Option<onset.os.mac.cf.Ref>
+    @objc("processIdentifier") fn pid(app: onset.os.mac.cf.Ref) -> i32
+    @objc("bundleIdentifier") fn id(app: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("localizedName") fn name(app: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("bundleURL") fn place(app: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("activationPolicy") fn policy(app: onset.os.mac.cf.Ref) -> i64
+    @objc("path") fn path(url: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("URLWithString:") fn url(urls: onset.os.mac.cf.Ref, text: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("bundleWithURL:") fn bundle(bundles: onset.os.mac.cf.Ref, url: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("defaultManager") fn manager(files: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref
+    @objc("fileExistsAtPath:") fn exists(manager: onset.os.mac.cf.Ref, path: onset.os.mac.cf.Ref) -> bool
+    fn own_pid() -> i32 = "getpid"
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Workspace }
+
+const ELECTRON: str = "Contents/Frameworks/Electron Framework.framework"
+
+pub fn front() -> Option<onset.platform.macos.secure_input.FrontAppInfo> needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let .Some(app) = Workspace.front(Workspace.shared(Workspace.workspaces())) else { return .None }
+    .Some(onset.platform.macos.secure_input.FrontAppInfo { pid: Workspace.pid(app), bundle_id: text(Workspace.id(app)), app_name: text(Workspace.name(app)) ?? "", is_electron: is_electron(app) })
+}
+
+pub fn front_pid() -> Option<i32> needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    if Workspace.front(Workspace.shared(Workspace.workspaces())) is .Some(app) { .Some(Workspace.pid(app)) } else { .None }
+}
+
+/// The app `pid`, which has the keyboard without being the one a look began with.
+pub fn other(pid: i32) -> onset.platform.macos.secure_input.OtherApp needs { System } {
+    let is_in_front = front_pid() == .Some(pid)
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let .Some(app) = Workspace.with_pid(Workspace.apps(), pid) else { return onset.platform.macos.secure_input.OtherApp { is_in_front } }
+    let name = text(Workspace.name(app))
+    if name is .Some(shown) && onset.core.chars.trim(shown).is_empty() { name = .None }
+    onset.platform.macos.secure_input.OtherApp { bundle_id: text(Workspace.id(app)), name, is_in_front }
+}
+
+pub fn id_of(pid: i32) -> Option<str> needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    if Workspace.with_pid(Workspace.apps(), pid) is .Some(app) { text(Workspace.id(app)) } else { .None }
+}
+
+/// The names of the apps in the Dock that run, the one in front first, without this one.
+pub fn names() -> Vec<str> needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let workspace = Workspace.shared(Workspace.workspaces())
+    let own = Workspace.own_pid()
+    let names: Vec<str> = []
+    let first = Workspace.front(workspace)
+    if first is .Some(app) { add_name(mut names, app, own) }
+    // `NSApplicationActivationPolicyRegular` is 0.
+    for app in onset.os.mac.cf.array_of(Workspace.running(workspace)) { if Workspace.policy(app) == 0 { add_name(mut names, app, own) } }
+    names
+}
+
+priv fn add_name(mut names: Vec<str>, app: onset.os.mac.cf.Ref, own: i32) needs { System } {
+    if Workspace.pid(app) == own { return }
+    if text(Workspace.name(app)) is .Some(name) && !names.contains(name) { names.push(name.clone()) }
+}
+
+/// The ids of the apps that the system would open an https link with.
+pub fn web_link_apps() -> Vec<str> needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let found: Vec<str> = []
+    let address = onset.os.mac.cf.string("https://example.com/")
+    defer onset.os.mac.cf.release(move address)
+    let .Some(link) = Workspace.url(Workspace.urls(), address.as_ref()) else { return found }
+    for place in onset.os.mac.cf.array_of(Workspace.openers(Workspace.shared(Workspace.workspaces()), link)) {
+        if Workspace.bundle(Workspace.bundles(), place) is .Some(app) && text(Workspace.id(app)) is .Some(id) { found.push(id.clone()) }
+    }
+    found
+}
+
+/// Opens an address with the app that is for it.
+pub fn open(address: str) -> bool needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let text = onset.os.mac.cf.string(address)
+    defer onset.os.mac.cf.release(move text)
+    if Workspace.url(Workspace.urls(), text.as_ref()) is .Some(url) { Workspace.open(Workspace.shared(Workspace.workspaces()), url) } else { false }
+}
+
+priv fn is_electron(app: onset.os.mac.cf.Ref) -> bool needs { System } {
+    let .Some(place) = Workspace.place(app) else { return false }
+    let .Some(path) = text(Workspace.path(place)) else { return false }
+    let framework = onset.os.mac.cf.string("$path/$ELECTRON")
+    defer onset.os.mac.cf.release(move framework)
+    Workspace.exists(Workspace.manager(Workspace.files()), framework.as_ref())
+}
+
+priv fn text(value: Option<onset.os.mac.cf.Ref>) -> Option<str> needs { onset.os.mac.cf.Cf } { if value is .Some(it) { onset.os.mac.cf.text_of(it) } else { .None } }

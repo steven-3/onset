@@ -1,0 +1,116 @@
+/// The web page that has the cursor, for the style of a dictation: which apps are browsers, by the
+/// system's own list, and the page's address, of which only the host is kept.
+///
+/// The address comes from the browser's window (`AXDocument`) and from the web areas around the cursor
+/// (`AXURL`), which name a frame inside the page too. By its source, Chromium knows the first without the
+/// accessibility tree of its pages. Nothing here asks it to build one or switches anything on.
+namespace onset.os.mac.page
+
+/// The most a look at the app spends on its page. The paste waits for that look.
+pub const LOOK_BUDGET_NS: u64 = 30_000_000
+/// The most one of the later tries takes, on a thread nothing waits for.
+const LATER_BUDGET_NS: u64 = 120_000_000
+/// The waits before the later tries.
+const LATER_TRIES_MS: [u64; 3] = [80, 120, 200]
+/// The most elements a walk to the web area passes. Pages nest deep.
+const MAX_STEPS: u64 = 200
+
+@target(os: "macos")
+pub shareable extern service Addresses {
+    fn url_type() -> u64 = "CFURLGetTypeID"
+    fn url_text(url: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref = "CFURLGetString"
+}
+
+pub bundle System = { onset.os.mac.secure_input.System, Addresses }
+
+/// The apps that the system opens https links with, as far as somebody asked. The first answer in a
+/// process takes about 0.1 s, and later ones less than 1 ms, so it is asked once for every app seen in
+/// front. That finds a browser installed later too.
+pub struct Browsers {
+    priv browsers: Vec<str> = []
+    priv others: Vec<str> = []
+}
+
+pub fn Browsers.new() -> Browsers { Browsers {} }
+
+pub fn Browsers.has(mut b: Browsers, id: str) -> bool needs { onset.os.mac.apps.System } {
+    if b.browsers.contains(id) { return true }
+    if b.others.contains(id) { return false }
+    b.browsers = onset.os.mac.apps.web_link_apps()
+    if b.browsers.contains(id) { return true }
+    b.others.push(id.clone())
+    false
+}
+
+/// The page in `window` with `focused` in it. `None` when the app is no browser and its field is in no
+/// web page. The caller has made sure that the field takes no secret text.
+pub fn read(in_browser: bool, focused: Option<onset.os.mac.cf.Ref>, window: Option<onset.os.mac.cf.Ref>, budget_ns: u64) -> Option<onset.core.page.WebPage> needs { System } {
+    let deadline = std.perf.now_ns() + budget_ns
+    // The window first: one question, and it names the page even while the cursor is elsewhere.
+    let of_window: Option<str> = if in_browser && window is .Some(shown) { address(shown, "AXDocument", deadline) } else { .None }
+    let areas = if focused is .Some(field) { web_areas_around(field, deadline) } else { WebAreas {} }
+    if !in_browser && !areas.found { return .None }
+    if of_window is .Some(address) { areas.addresses.push(address.clone()) }
+    .Some(onset.core.page.WebPage.from_addresses(in_browser, areas.addresses))
+}
+
+/// Asks the browser in front for its page again, a few times over less than a second.
+pub fn read_later(app: onset.core.history.AppContext, is_browser: str -> bool) -> Option<onset.core.page.WebPage> needs { System } {
+    for wait in LATER_TRIES_MS {
+        onset.os.mac.clock.sleep(wait * 1_000_000)
+        let .Some(front) = onset.os.mac.apps.front() else { continue }
+        if front.bundle_id != app.bundle_id { continue }
+        if of_app(front, front.bundle_id is .Some(id) && is_browser(id)) is .Some(page) && page.hosts is .Some(_) { return .Some(page.clone()) }
+    }
+    .None
+}
+
+priv fn of_app(front: onset.platform.macos.secure_input.FrontAppInfo, in_browser: bool) -> Option<onset.core.page.WebPage> needs { System } {
+    let field = onset.os.mac.secure_input.focused_field(front, false)
+    defer onset.os.mac.secure_input.close(move field)
+    if field.secret is .Some(_) { return .None }
+    let focused = field.as_ref()
+    match move onset.os.mac.ax.focused_window(front.pid, focused) {
+        .Some(window) => {
+            defer onset.os.mac.ax.close(move window)
+            read(in_browser, focused, .Some(window.element.as_ref()), LATER_BUDGET_NS)
+        }
+        .None => read(in_browser, focused, .None, LATER_BUDGET_NS)
+    }
+}
+
+struct WebAreas {
+    found: bool = false
+    /// Innermost first.
+    addresses: Vec<str> = []
+}
+
+/// The web areas from `field` up to its window: the page, and the frames in it that hold the cursor.
+priv fn web_areas_around(field: onset.os.mac.cf.Ref, deadline: u64) -> WebAreas needs { System } {
+    let areas = WebAreas {}
+    let element = onset.os.mac.cf.Cf.retain_object(field)
+    defer onset.os.mac.cf.release(move element)
+    for _ in 0..MAX_STEPS {
+        if !onset.os.mac.ax.may_ask(element.as_ref(), deadline) { break }
+        let .Some(role) = onset.os.mac.ax.text(element.as_ref(), "AXRole") else { break }
+        if role is "AXWindow" | "AXSheet" | "AXApplication" { break }
+        if role == "AXWebArea" {
+            areas.found = true
+            if address(element.as_ref(), "AXURL", deadline) is .Some(found) { areas.addresses.push(found.clone()) }
+        }
+        if !onset.os.mac.ax.may_ask(element.as_ref(), deadline) { break }
+        let .Some(parent) = move onset.os.mac.ax.element(element.as_ref(), "AXParent") else { break }
+        onset.os.mac.cf.release(move std.mem.replace(mut element, parent))
+    }
+    areas
+}
+
+/// An address the system gives as text or as a URL.
+priv fn address(element: onset.os.mac.cf.Ref, attribute: str, deadline: u64) -> Option<str> needs { System } {
+    if !onset.os.mac.ax.may_ask(element, deadline) { return .None }
+    let .Some(value) = move onset.os.mac.ax.value(element, attribute) else { return .None }
+    defer onset.os.mac.cf.release(move value)
+    let found = value.as_ref()
+    let text = onset.os.mac.cf.text_of(if onset.os.mac.cf.Cf.type_id(found) == Addresses.url_type() { Addresses.url_text(found) } else { found })
+    if text is .Some(it) && it.is_empty() { .None } else { text }
+}

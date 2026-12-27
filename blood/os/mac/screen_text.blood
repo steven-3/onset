@@ -1,0 +1,252 @@
+/// What the window in front shows, for the names a dictation may be about.
+///
+/// The walk starts at the focused field and goes outwards: first what stands beside it, then what stands
+/// beside its parent, up to the window. So the text nearest to the cursor comes first, and a limit on time
+/// or size costs only what is far away. Parts that are not visible are left out with everything in them.
+///
+/// Nothing is read while the focused field takes secret text (`onset.os.mac.secure_input`, the same answer
+/// that keeps a dictation from being pasted there, a doubt included), in a password manager or in a private
+/// browser window. A browser that does not say which of its windows are private is not read at all. A
+/// password field anywhere else in the window is left out.
+namespace onset.os.mac.screen_text
+
+/// The most elements asked. A page of mail has a few hundred.
+const MAX_ELEMENTS: u64 = 1_500
+/// So many hidden children in a row after a visible one, and the rest is out of view as well.
+const HIDDEN_IN_A_ROW: u64 = 6
+const MAX_DEPTH: u64 = 60
+/// The most one question may take, in seconds. An app that is busy gets none after a few of those.
+const QUESTION: f32 = 0.05
+/// How much of the field is taken on each side of the cursor.
+const BEFORE_CURSOR: i64 = 600
+const AFTER_CURSOR: i64 = 200
+/// `kAXValueCGPointType` and `kAXValueCGSizeType`.
+const POINT: u32 = 1
+const SIZE: u32 = 2
+
+pub bundle System = { onset.os.mac.secure_input.System }
+
+pub fn read(budget_ms: u64, opens_web_links: str -> bool) -> Option<onset.core.ports.ScreenText> needs { System } {
+    if !onset.os.mac.ax.trusted() { return .None }
+    let .Some(front) = onset.os.mac.apps.front() else { return .None }
+    // An app without an id may be anything, a password manager too.
+    let .Some(id) = front.bundle_id else { return .None }
+    if onset.platform.macos.screen_text.is_password_manager(id, front.app_name) { return .None }
+    let field = onset.os.mac.secure_input.focused_field(front, false)
+    defer onset.os.mac.secure_input.close(move field)
+    if field.secret is .Some(_) { return .None }
+    let deadline = std.perf.now_ns() + budget_ms * 1_000_000
+    let .Some(window) = move window_of(front.pid, field.as_ref()) else { return .None }
+    defer onset.os.mac.cf.release(move window)
+    onset.os.mac.ax.limit(window.as_ref(), QUESTION)
+    let title = onset.os.mac.ax.text(window.as_ref(), "AXTitle")
+    if title is .Some(shown) && shown.is_empty() { title = .None }
+    if onset.platform.macos.browser.Browser.of_app(id, front.is_electron, opens_web_links) is .Some(browser) && !browser.is_public(title) { return .None }
+    let text = read_window(window.as_ref(), field.as_ref(), deadline)
+    // The user can have gone to a password field or to another app meanwhile.
+    if onset.os.mac.apps.front_pid() != .Some(front.pid) { return .None }
+    let after = onset.os.mac.secure_input.focused_field(front, true)
+    defer onset.os.mac.secure_input.close(move after)
+    if after.secret is .Some(_) { return .None }
+    text.app_name = front.app_name.clone()
+    text.window_title = title
+    .Some(text)
+}
+
+priv fn window_of(pid: i32, focused: Option<onset.os.mac.cf.Ref>) -> Option<onset.os.mac.cf.Owned> needs { System } {
+    if focused is .Some(field) && move onset.os.mac.ax.element(field, "AXWindow") is .Some(window) { return .Some(window) }
+    let app = onset.os.mac.ax.app(pid)
+    defer onset.os.mac.cf.release(move app)
+    onset.os.mac.ax.limit(app.as_ref(), QUESTION)
+    onset.os.mac.ax.element(app.as_ref(), "AXFocusedWindow")
+}
+
+/// Reads `window` outwards from `focused`, or from its first child when nothing has the focus. `read`
+/// decides whether the window may be read. This does not.
+pub fn read_window(window: onset.os.mac.cf.Ref, focused: Option<onset.os.mac.cf.Ref>, deadline: u64) -> onset.core.ports.ScreenText needs { System } {
+    let names = names()
+    defer onset.os.mac.cf.release(move names)
+    let walk = Walk { deadline, names: names.as_ref() }
+    let text = onset.core.ports.ScreenText {}
+    let clip: Option<onset.platform.macos.screen_text.Rect> = if about(walk, window) is .Some(it) { it.frame } else { .None }
+    if focused is .Some(field) {
+        let (before, after) = around_cursor(field)
+        text.before_cursor = before
+        text.after_cursor = after
+        let _ = walk.visit(field, clip, false, 0)
+        walk.outwards(field, window, clip)
+    } else {
+        let _ = walk.visit(window, clip, false, 0)
+    }
+    text.pieces = std.mem.replace(mut walk.pieces.all, [])
+    text
+}
+
+/// What one question tells about an element.
+struct About { role: str, subrole: str, title: Option<str>, frame: Option<onset.platform.macos.screen_text.Rect> }
+
+/// The names of what `about` asks for, in its order.
+priv fn names() -> onset.os.mac.cf.Owned needs { onset.os.mac.cf.Cf } {
+    let all: Vec<onset.os.mac.cf.Owned> = Vec.new_linear()
+    for name in ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize"] { all.push_linear(onset.os.mac.cf.string(name)) }
+    let refs: Vec<onset.os.mac.cf.Ref> = []
+    for one in all { refs.push(one.as_ref()) }
+    let list = onset.os.mac.cf.array(refs)
+    Vec.drain_with(move all, { move one => onset.os.mac.cf.release(move one) })
+    list
+}
+
+priv fn about(walk: Walk, element: onset.os.mac.cf.Ref) -> Option<About> needs { System } {
+    let found: u64 = 0
+    if onset.os.mac.ax.Access.read_all(element, walk.names, 0, mut found) != 0 { return .None }
+    let .Some(list) = move onset.os.mac.cf.given(found) else { return .None }
+    defer onset.os.mac.cf.release(move list)
+    // What an element does not have comes back as an error value, which is no text and no size.
+    let values = onset.os.mac.cf.array_of(list.as_ref())
+    if values.len() < 6 { return .None }
+    let .Some(role) = said(values[0]) else { return .None }
+    let title = said(values[2])
+    if title is .None { title = said(values[3]) }
+    let frame: Option<onset.platform.macos.screen_text.Rect> = .None
+    if pair(values[4], POINT) is .Some(at) && pair(values[5], SIZE) is .Some(size) { frame = .Some(onset.platform.macos.screen_text.Rect { x: at.first, y: at.second, width: size.first, height: size.second }) }
+    .Some(About { role, subrole: said(values[1]) ?? "", title, frame })
+}
+
+priv fn said(value: onset.os.mac.cf.Ref) -> Option<str> needs { onset.os.mac.cf.Cf } {
+    let text = onset.os.mac.cf.text_of(value)
+    if text is .Some(it) && onset.core.chars.trim(it).is_empty() { .None } else { text }
+}
+
+priv fn pair(value: onset.os.mac.cf.Ref, kind: u32) -> Option<onset.os.mac.ax.Pair> needs { System } {
+    if onset.os.mac.cf.Cf.type_id(value) != onset.os.mac.ax.Access.value_type() { return .None }
+    let out = onset.os.mac.ax.Pair {}
+    if onset.os.mac.ax.Access.pair_of(value, kind, mut out) { .Some(out) } else { .None }
+}
+
+/// The walk so far.
+struct Walk {
+    deadline: u64
+    /// See `names`.
+    names: onset.os.mac.cf.Ref
+    asked: u64 = 0
+    pieces: onset.platform.macos.screen_text.Pieces = onset.platform.macos.screen_text.Pieces {}
+}
+
+priv fn Walk.is_over(w: Walk) -> bool { w.asked >= MAX_ELEMENTS || w.pieces.chars >= onset.platform.macos.screen_text.MAX_CHARS || std.perf.now_ns() >= w.deadline }
+
+/// Reads what stands beside `field`, then what stands beside its parent, up to `window`.
+priv fn Walk.outwards(mut w: Walk, field: onset.os.mac.cf.Ref, window: onset.os.mac.cf.Ref, clip: Option<onset.platform.macos.screen_text.Rect>) needs { System } {
+    let inner = onset.os.mac.cf.Cf.retain_object(field)
+    defer onset.os.mac.cf.release(move inner)
+    for _ in 0..MAX_DEPTH {
+        if w.is_over() || onset.os.mac.cf.Cf.equal(inner.as_ref(), window) { break }
+        let .Some(outer) = move onset.os.mac.ax.element(inner.as_ref(), "AXParent") else { break }
+        onset.os.mac.ax.limit(outer.as_ref(), QUESTION)
+        let role = onset.os.mac.ax.text(outer.as_ref(), "AXRole") ?? ""
+        if role != "AXApplication" {
+            let children = visible_children(outer.as_ref(), role)
+            let from: Option<u64> = .None
+            for i in 0..children.len() { if from is .None && onset.os.mac.cf.Cf.equal(children[i].as_ref(), inner.as_ref()) { from = .Some(i) } }
+            for turn in onset.platform.macos.screen_text.nearest_first(children.len(), from) { let _ = w.visit(children[turn.child].as_ref(), clip, turn.from_end, 0) }
+            Vec.drain_with(move children, { move child => onset.os.mac.cf.release(move child) })
+        }
+        onset.os.mac.cf.release(move std.mem.replace(mut inner, outer))
+        if role == "AXApplication" { break }
+    }
+}
+
+/// Reads `element` and what is in it, from its last child when `from_end`. `false` when it is out of view.
+priv fn Walk.visit(mut w: Walk, element: onset.os.mac.cf.Ref, clip: Option<onset.platform.macos.screen_text.Rect>, from_end: bool, depth: u64) -> bool needs { System } {
+    if depth > MAX_DEPTH || w.is_over() { return true }
+    w.asked += 1
+    onset.os.mac.ax.limit(element, QUESTION)
+    let .Some(it) = about(w, element) else { return true }
+    if it.role == "AXSecureTextField" || it.subrole == "AXSecureTextField" || is_never_text(it.role) { return true }
+    let inside = clip
+    // Containers without a size of their own still have visible children. Chromium leaves what is
+    // scrolled out of view one point high, at the edge of what is visible.
+    if it.frame is .Some(frame) && clip is .Some(shown) && (frame.width > 1.0 || frame.height > 1.0) {
+        if frame.width <= 1.0 || frame.height <= 1.0 { return false }
+        let .Some(both) = onset.platform.macos.screen_text.overlap(frame, shown) else { return false }
+        if it.role is "AXScrollArea" | "AXWebArea" { inside = .Some(both) }
+    }
+    match it.role {
+        "AXTextArea" | "AXTextField" | "AXComboBox" => {
+            if visible_text(element) is .Some(text) { w.pieces.take(text) }
+            true
+        }
+        "AXStaticText" => {
+            if onset.os.mac.ax.text(element, "AXValue") is .Some(value) { w.pieces.take(value) } else if it.title is .Some(title) { w.pieces.take(title) }
+            true
+        }
+        _ => {
+            let before = w.pieces.all.len()
+            w.children_of(element, it.role, inside, from_end, depth)
+            // Buttons and tabs without text in them have it as their name.
+            if w.pieces.all.len() == before && it.title is .Some(title) && title.char_count() < 200 { w.pieces.take(title) }
+            true
+        }
+    }
+}
+
+priv fn Walk.children_of(mut w: Walk, element: onset.os.mac.cf.Ref, role: str, clip: Option<onset.platform.macos.screen_text.Rect>, from_end: bool, depth: u64) needs { System } {
+    let children = visible_children(element, role)
+    defer Vec.drain_with(move children, { move child => onset.os.mac.cf.release(move child) })
+    let seen = false
+    let hidden: u64 = 0
+    for i in 0..children.len() {
+        let child = children[if from_end { children.len() - 1 - i } else { i }].as_ref()
+        if w.visit(child, clip, from_end, depth + 1) {
+            seen = true
+            hidden = 0
+        } else {
+            hidden += 1
+        }
+        if w.is_over() || (seen && hidden >= HIDDEN_IN_A_ROW) { return }
+    }
+}
+
+priv fn is_never_text(role: str) -> bool { role is "AXMenuBar" | "AXMenu" | "AXScrollBar" | "AXSplitter" | "AXValueIndicator" | "AXGrowArea" }
+
+/// Lists and tables tell which of their rows are visible. The others can be thousands.
+priv fn visible_children(element: onset.os.mac.cf.Ref, role: str) -> Vec<onset.os.mac.cf.Owned> needs { System } {
+    let attribute = match role {
+        "AXTable" | "AXOutline" => "AXVisibleRows"
+        "AXList" => "AXVisibleChildren"
+        _ => return onset.os.mac.ax.elements(element, "AXChildren")
+    }
+    let visible = onset.os.mac.ax.elements(element, attribute)
+    if visible.len() > 0 { return visible }
+    Vec.drain_with(move visible, { move one => onset.os.mac.cf.release(move one) })
+    onset.os.mac.ax.elements(element, "AXChildren")
+}
+
+/// The part of a text field that is on the screen. The whole text of an editor or a terminal can be
+/// megabytes, so it is never asked for.
+priv fn visible_text(field: onset.os.mac.cf.Ref) -> Option<str> needs { System } {
+    let most = onset.platform.macos.screen_text.MAX_PIECE.to_i64()
+    if onset.os.mac.ax.range(field, "AXVisibleCharacterRange") is .Some(shown) && shown.length > 0 { return text_at(field, shown.location, std.num.min(shown.length, onset.platform.macos.screen_text.MAX_CHARS.to_i64())) }
+    // A field that does not say. A short text is all visible, of a long one what is around the cursor
+    // surely is.
+    let .Some(count) = onset.os.mac.ax.number(field, "AXNumberOfCharacters") else { return .None }
+    let length = count.to_i64()
+    if length <= most { return onset.os.mac.ax.text(field, "AXValue") }
+    let .Some(cursor) = onset.os.mac.ax.range(field, "AXSelectedTextRange") else { return .None }
+    let start = std.num.min(std.num.max(cursor.location - most / 2, 0), length)
+    text_at(field, start, std.num.min(length - start, most))
+}
+
+priv fn text_at(field: onset.os.mac.cf.Ref, location: i64, length: i64) -> Option<str> needs { System } { onset.os.mac.ax.text_in_range(field, onset.os.mac.cf.Range { location, length }) }
+
+/// The text of the field right before the cursor, and right after it or after what is selected.
+priv fn around_cursor(field: onset.os.mac.cf.Ref) -> (str, str) needs { System } {
+    let .Some(selected) = onset.os.mac.ax.range(field, "AXSelectedTextRange") else { return ("", "") }
+    let start = std.num.max(selected.location, 0)
+    let end = start + std.num.max(selected.length, 0)
+    let before = std.num.min(start, BEFORE_CURSOR)
+    let total = (onset.os.mac.ax.number(field, "AXNumberOfCharacters") ?? 0).to_i64()
+    let after = std.num.min(std.num.max(total - end, 0), AFTER_CURSOR)
+    let first = if before > 0 { text_at(field, start - before, before) ?? "" } else { "" }
+    let second = if after > 0 { text_at(field, end, after) ?? "" } else { "" }
+    (first, second)
+}

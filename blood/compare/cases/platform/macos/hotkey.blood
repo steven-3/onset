@@ -1,0 +1,122 @@
+namespace compare.platform.macos.hotkey
+
+@target(os: "macos")
+priv shareable extern service Keys {
+    /// Makes an event. Nothing sends it.
+    fn key_new(source: Option<onset.os.mac.cf.Ref>, key: u16, down: bool) -> Option<onset.os.mac.cf.Owned> = "CGEventCreateKeyboardEvent"
+    fn set_kind(event: onset.os.mac.cf.Ref, kind: u32) = "CGEventSetType"
+    fn set_flags(event: onset.os.mac.cf.Ref, flags: u64) = "CGEventSetFlags"
+    fn set_time(event: onset.os.mac.cf.Ref, at: u64) = "CGEventSetTimestamp"
+    fn set_field(event: onset.os.mac.cf.Ref, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    fn deliver(proxy: u64, kind: u32, event: onset.os.mac.cf.Ref, context: u64) -> Option<onset.os.mac.cf.Ref> = "onset_hotkey_tap"
+}
+
+priv bundle System = { onset.os.mac.hotkey.System, std.sys.Threads, Keys }
+
+@derive(std.Json, Copy)
+priv struct Key { kind: u32, code: u16, flags: u64, is_repeat: bool, is_ours: bool, at_ms: u64 }
+
+@derive(std.Json)
+priv struct Course { hold: str, paste: Option<str>, keys: Vec<Key> }
+
+@derive(std.Json)
+priv struct Done { passed: Vec<bool>, told: Vec<onset.core.ports.HotkeyEventKind> }
+
+priv fn base_ns() -> u64 needs { System } { (onset.os.mac.clock.uptime_ns() / 1_000_000 - 4_500) * 1_000_000 }
+
+priv fn event(key: Key, base: u64) -> Option<onset.os.mac.cf.Owned> needs { System } {
+    let .Some(made) = move Keys.key_new(.None, key.code, key.kind == 10) else { return .None }
+    let on = made.as_ref()
+    Keys.set_kind(on, key.kind)
+    Keys.set_flags(on, key.flags)
+    Keys.set_field(on, 8, if key.is_repeat { 1 } else { 0 })
+    Keys.set_field(on, 42, if key.is_ours { onset.os.mac.hotkey.OWN_EVENT } else { 0 })
+    Keys.set_time(on, base + key.at_ms * 1_000_000)
+    .Some(made)
+}
+
+priv fn begin(hold: str, paste: Option<str>, news: std.sync.Sink<onset.core.ports.HotkeyNews>) -> onset.os.mac.hotkey.Running needs { System } fails { onset.core.error.InflectError, onset.core.settings.HotkeyParseError } {
+    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = if paste is .Some(keys) { .Some(onset.os.mac.hotkey.compile(onset.core.settings.HotkeyBinding.parse(keys)?)?) } else { .None }
+    let shortcuts = onset.platform.hotkey.state.CompiledShortcuts { hold: onset.os.mac.hotkey.compile(onset.core.settings.HotkeyBinding.parse(hold)?)?, paste_last }
+    let running = onset.os.mac.hotkey.begin(shortcuts, onset.platform.hotkey.state.HotkeyConfig {}, news, false)?
+    running.tap.with({ t =>
+        t.is_active_tap.store(true, .Release)
+        t.swallows.store(true, .Release)
+    })
+    running
+}
+
+priv fn course(c: Course) -> Done needs { System } {
+    let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+    defer std.sync.Channel.release(move news)
+    let sink = news.sink()
+    defer std.sync.Sink.release(move sink)
+    let done = Done { passed: [], told: [] }
+    let begun: Option<onset.os.mac.hotkey.Running> = move try begin(c.hold, c.paste, sink)
+    match move begun {
+        .Some(running) => {
+            let base = base_ns()
+            for key in c.keys {
+                if move event(key, base) is .Some(made) {
+                    done.passed.push(Keys.deliver(0, key.kind, made.as_ref(), running.number) is .Some(_))
+                    onset.os.mac.cf.release(move made)
+                }
+            }
+            onset.os.mac.hotkey.end(move running)
+        }
+        .None => {}
+    }
+    while news.try_recv() is .Ok(one) { if one is .Pressed(event) { done.told.push(event.kind) } }
+    done
+}
+
+/// Times a letter that is no shortcut, down and up in turn.
+priv fn letter(times: u64) -> str needs { System } {
+    let news = std.sync.Channel.unbounded<onset.core.ports.HotkeyNews>()
+    defer std.sync.Channel.release(move news)
+    let sink = news.sink()
+    defer std.sync.Sink.release(move sink)
+    let begun: Option<onset.os.mac.hotkey.Running> = move try begin("Right Option", .Some("Control+Command+V"), sink)
+    let .Some(running) = move begun else { return "did not start" }
+    let said = "no event"
+    let key = Key { kind: 10, code: 0, flags: 0x100, is_repeat: false, is_ours: false, at_ms: 4_400 }
+    if move event(key, base_ns()) is .Some(down) {
+        if move event(Key { kind: 11, ..key }, base_ns()) is .Some(up) {
+            said = timed(running.number, down.as_ref(), up.as_ref(), times)
+            onset.os.mac.cf.release(move up)
+        }
+        onset.os.mac.cf.release(move down)
+    }
+    onset.os.mac.hotkey.end(move running)
+    said
+}
+
+priv fn timed(to: u64, down: onset.os.mac.cf.Ref, up: onset.os.mac.cf.Ref, times: u64) -> str needs { System } {
+    let took: Vec<u64> = Vec.with_capacity(times)
+    let passed: u64 = 0
+    let before = std.perf.heap_allocs()
+    for n in 0..times {
+        let is_down = n % 2 == 0
+        let from = std.perf.now_ns()
+        if Keys.deliver(0, if is_down { 10 } else { 11 }, if is_down { down } else { up }, to) is .Some(_) { passed += 1 }
+        took.push(std.perf.now_ns() - from)
+    }
+    let allocations = std.perf.heap_allocs() - before
+    took.sort()
+    "middle ${took[times / 2]} ns, 99.9 % ${took[times * 999 / 1_000]} ns, $allocations allocations, $passed passed"
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { System } {
+    match name {
+        "course" => c.run<Course, Done> { asked => course(asked) }
+        "letter" => c.run<u64, str> { times => letter(times) }
+        _ => {}
+    }
+}
+
+@export("compare_platform_macos_hotkey")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.os.mac.cf.Cf, onset.os.mac.ax.Access, onset.os.mac.hotkey.Events, onset.os.mac.clock.Clocks, std.sys.Threads.Live, Keys } {
+        compare.answer(name, input, time, mut out, { name, mut c => table(name, mut c) })
+    }
+}

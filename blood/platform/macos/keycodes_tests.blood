@@ -1,0 +1,12 @@
+namespace onset.platform.macos.keycodes
+
+test "every key of the table has its number back" { for code in 0..0x80 { assert physical_to_keycode(keycode_to_physical(code.to_u16())) == .Some(code.to_u16()) } }
+
+test "a modifier without a side is the one that is down, else the left one" {
+    let command = 0x10_0000
+    assert decode_modifiers(command | 0x8, { _ => false }) == onset.platform.hotkey.state.LEFT_COMMAND
+    assert decode_modifiers(command | 0x10, { _ => false }) == onset.platform.hotkey.state.RIGHT_COMMAND
+    assert decode_modifiers(command, { _ => false }) == onset.platform.hotkey.state.LEFT_COMMAND
+    assert decode_modifiers(command, { code => code == 0x36 }) == onset.platform.hotkey.state.RIGHT_COMMAND
+    assert decode_modifiers(command, { _ => true }) == onset.platform.hotkey.state.LEFT_COMMAND | onset.platform.hotkey.state.RIGHT_COMMAND
+}

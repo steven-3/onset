@@ -1,0 +1,60 @@
+namespace compare.platform.hotkey.tap_select
+
+@derive(std.Json, Copy)
+priv struct Asked {
+    wants_swallow: bool
+    trusted: bool
+    may_listen: bool
+    active_works: bool
+    listening_works: bool
+}
+
+priv fn select(asked: Asked) -> Vec<str> {
+    let tried: Vec<str> = []
+    let selected = onset.platform.hotkey.tap_select.select_tap<str>(asked.wants_swallow, onset.platform.hotkey.tap_select.Access { accessibility: asked.trusted, listening: asked.may_listen }, { kind =>
+        tried.push(kind.as_str())
+        let works = if kind is .Active { asked.active_works } else { asked.listening_works }
+        if works { .Some(kind.as_str()) } else { .None }
+    })
+    tried.push(if selected is .Some(s) { "${s.tap} ${s.kind.as_str()} ${s.swallow_enabled}" } else { "none" })
+    tried
+}
+
+priv fn signals(steps: Vec<u8>) -> Vec<str> {
+    let signals = onset.platform.hotkey.tap_select.TapSignals.new()
+    let said: Vec<str> = []
+    for step in steps {
+        said.push(match step {
+            0 => "${signals.record_event(.Nanoseconds)}"
+            1 => "${signals.record_event(.MachTicks)}"
+            2 => "${signals.record_event(.CallbackTime)}"
+            3 => if signals.take_first_event() is .Some(unit) { unit.as_str() } else { "-" }
+            4 | 5 => "${signals.record_reenable()}"
+            6 => if signals.take_reenable() is .Some(count) { "$count" } else { "-" }
+            7 => {
+                signals.request_reconcile()
+                ""
+            }
+            8 => "${signals.take_reconcile()}"
+            9 | 10 => {
+                signals.set_shortcut_active(step == 9)
+                ""
+            }
+            _ => "${signals.is_shortcut_active()} ${signals.received_event()} ${signals.reenable_count()}"
+        })
+    }
+    said
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "select" => c.run(select)
+        "signals" => c.run(signals)
+        _ => {}
+    }
+}
+
+@export("compare_platform_hotkey_tap_select")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

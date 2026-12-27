@@ -1,0 +1,102 @@
+namespace compare.platform.macos.secure_input
+
+@derive(std.Json)
+priv struct Made {
+    front: Option<str>
+    front_pid: i32
+    is_electron: bool
+    settled: bool
+    secure_input: bool
+    locked: bool
+    password_window: bool
+    other_id: Option<str>
+    other_name: Option<str>
+    other_in_front: bool
+    focuses: Vec<onset.platform.macos.secure_input.Focus>
+    elements: Vec<Option<onset.platform.macos.secure_input.Element>>
+}
+
+@derive(std.Json)
+priv struct Why {
+    certain: bool
+    why: str
+    holder: str
+    role: Option<str>
+    blocked_by: Option<str>
+}
+
+@derive(std.Json)
+priv struct Seen {
+    secret: Option<Why>
+    element: Option<u64>
+    waited_ms: u64
+    asked: u64
+}
+
+priv struct Count {
+    looks: Atomic<u64>
+    focused: Atomic<u64>
+    asked: Atomic<u64>
+    waited: Atomic<u64>
+    /// Elements that nobody gave back.
+    held: Atomic<u64>
+}
+
+priv fn next(count: Atomic<u64>, of: u64) -> u64 { std.num.min(count.fetch_add(1, .Relaxed), of - 1) }
+
+priv fn add(count: Atomic<u64>, n: u64) -> u64 { count.fetch_add(n, .Relaxed) }
+
+priv fn take(count: Atomic<u64>) -> u64 { count.fetch_sub(1, .Relaxed) }
+
+priv fn nth(made: Made, at: u64) -> onset.platform.macos.secure_input.Element { made.elements[at].clone() ?? onset.platform.macos.secure_input.Element {} }
+
+/// A made-up Mac. Each look takes the next of `elements` and of `focuses`, and the last one stays.
+priv layer onset.platform.macos.secure_input.Screen.Pretend(made: view Made, count: view Count): onset.platform.macos.secure_input.Screen {
+    fn is_secure_input_on() -> bool { made.secure_input }
+    fn is_locked() -> bool {
+        let _ = add(count.asked, 1)
+        made.locked
+    }
+    fn focus(_front: onset.platform.macos.secure_input.FrontAppInfo, _at_most_ns: u64) -> onset.platform.macos.secure_input.Focus {
+        let _ = add(count.asked, 100)
+        made.focuses[next(count.focused, made.focuses.len())].clone()
+    }
+    fn other_app(_pid: i32) -> onset.platform.macos.secure_input.OtherApp {
+        let _ = add(count.asked, 10_000)
+        onset.platform.macos.secure_input.OtherApp { bundle_id: made.other_id.clone(), name: made.other_name.clone(), is_in_front: made.other_in_front }
+    }
+    fn is_password_window_open() -> bool {
+        let _ = add(count.asked, 1_000_000)
+        made.password_window
+    }
+    fn focused_in_front(_front: onset.platform.macos.secure_input.FrontAppInfo) -> Option<onset.platform.macos.secure_input.Handle> {
+        let at = next(count.looks, made.elements.len())
+        if made.elements[at] is .None { return .None }
+        let _ = add(count.held, 1)
+        .Some(onset.platform.macos.secure_input.Handle { id: at })
+    }
+    fn takes_passwords(element: onset.platform.macos.secure_input.Handle) -> bool { nth(made, element.id).takes_passwords }
+    fn describe(element: onset.platform.macos.secure_input.Handle) -> onset.platform.macos.secure_input.Element { nth(made, element.id) }
+    fn forget(_element: onset.platform.macos.secure_input.Handle) { let _ = take(count.held) }
+    fn wait(ns: u64) { let _ = add(count.waited, ns) }
+}
+
+priv fn seen(made: Made) -> Seen {
+    let count = Count { looks: Atomic.new(0), focused: Atomic.new(0), asked: Atomic.new(0), waited: Atomic.new(0), held: Atomic.new(0) }
+    let front = onset.platform.macos.secure_input.FrontAppInfo { pid: made.front_pid, bundle_id: made.front.clone(), is_electron: made.is_electron }
+    let (secret, element) = provide { onset.platform.macos.secure_input.Screen.Pretend(made, count) } { onset.platform.macos.secure_input.look(front, made.settled) }
+    assert count.held.load(.Relaxed) == if element.is_some() { 1 } else { 0 }
+    Seen {
+        secret: if secret is .Some(field) { .Some(Why { certain: field.certain, why: field.why.as_str(), holder: field.holder.as_str(), role: field.role.clone(), blocked_by: field.blocked_by.clone() }) } else { .None }
+        element: if element is .Some(it) { .Some(it.id) } else { .None }
+        waited_ms: count.waited.load(.Relaxed) / 1_000_000
+        asked: count.asked.load(.Relaxed)
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) { if name == "look" { c.run(seen) } }
+
+@export("compare_platform_macos_secure_input")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

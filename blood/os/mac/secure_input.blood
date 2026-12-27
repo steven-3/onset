@@ -1,0 +1,102 @@
+/// The Mac as `onset.platform.macos.secure_input` looks at it, to say whether a field takes a password.
+namespace onset.os.mac.secure_input
+
+@target(os: "macos")
+pub shareable extern service Session {
+    fn now() -> Option<onset.os.mac.cf.Owned> = "CGSessionCopyCurrentDictionary"
+    fn windows(option: u32, relative_to: u32) -> Option<onset.os.mac.cf.Owned> = "CGWindowListCopyWindowInfo"
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, onset.os.mac.ax.Access, onset.os.mac.apps.Workspace, onset.os.mac.hotkey.Events, onset.os.mac.clock.Clocks, Session }
+
+/// The focused element of the app in front, and why the words may not go there, if they may not.
+pub linear struct Field {
+    pub secret: Option<onset.core.secret_field.SecretField>
+    pub element: Option<onset.os.mac.cf.Owned>
+}
+
+/// `settled` when another look has just ended.
+pub fn focused_field(front: onset.platform.macos.secure_input.FrontAppInfo, settled: bool) -> Field needs { System } {
+    let (secret, element) = provide { onset.platform.macos.secure_input.Screen.Mac } { onset.platform.macos.secure_input.look(front, settled) }
+    Field { secret, element: if element is .Some(found) { onset.os.mac.cf.given(found.id) } else { .None } }
+}
+
+pub fn Field.as_ref(field: Field) -> Option<onset.os.mac.cf.Ref> { if field.element is .Some(found) { .Some(found.as_ref()) } else { .None } }
+
+pub fn close(move field: Field) needs { onset.os.mac.cf.Cf } {
+    let Field { element, .. } = move field
+    if move element is .Some(found) { onset.os.mac.cf.release(move found) }
+}
+
+/// Whether the words may not go to where the user is now.
+pub fn refuses(front: Option<onset.platform.macos.secure_input.FrontAppInfo>) -> bool needs { System } {
+    let .Some(app) = front else { return is_on() }
+    let field = focused_field(app, true)
+    defer close(move field)
+    field.secret is .Some(_)
+}
+
+/// Whether some app keeps typing private.
+pub fn is_on() -> bool needs { onset.os.mac.hotkey.Events } { onset.os.mac.hotkey.Events.secure_input() }
+
+pub fn describe(element: onset.os.mac.cf.Ref) -> onset.platform.macos.secure_input.Element needs { onset.os.mac.ax.System } {
+    let role = onset.os.mac.ax.text(element, "AXRole")
+    if role is .Some(name) && !onset.platform.macos.secure_input.is_a_role(name) { role = .None }
+    let in_chromium = onset.os.mac.ax.text(element, "ChromeAXNodeId") is .Some(_)
+    onset.platform.macos.secure_input.Element {
+        role
+        takes_passwords: onset.os.mac.ax.is_secure(element)
+        is_editable: onset.os.mac.ax.is_settable(element, "AXSelectedText")
+        in_chromium
+        // Every browser engine gives its elements the id the page has for them, or an empty one.
+        in_web_page: in_chromium || onset.os.mac.ax.text(element, "AXDOMIdentifier") is .Some(_)
+    }
+}
+
+pub fn is_screen_locked() -> bool needs { System } {
+    let .Some(session) = move Session.now() else { return false }
+    defer onset.os.mac.cf.release(move session)
+    onset.os.mac.cf.is_set(session.as_ref(), "CGSSessionScreenIsLocked")
+}
+
+/// Reads which apps have a window on the screen, and nothing else of the windows.
+pub fn is_password_window_open() -> bool needs { System } {
+    // `kCGWindowListOptionOnScreenOnly`, and 0 is no window.
+    let .Some(windows) = move Session.windows(1, 0) else { return false }
+    defer onset.os.mac.cf.release(move windows)
+    let owners: Vec<i32> = []
+    for window in onset.os.mac.cf.array_of(windows.as_ref()) {
+        let .Some(owner) = onset.os.mac.cf.entry(window, "kCGWindowOwnerPID") else { continue }
+        if onset.os.mac.cf.number_of(owner) is .Some(pid) && !owners.contains(pid) { owners.push(pid) }
+    }
+    for pid in owners { if onset.os.mac.apps.id_of(pid) is .Some(id) && onset.platform.macos.secure_input.is_system_dialog(id) { return true } }
+    false
+}
+
+/// The object behind a handle, which lives until `forget`.
+fn at(element: onset.platform.macos.secure_input.Handle) -> onset.os.mac.cf.Ref needs { onset.os.mac.cf.Cf } { onset.os.mac.cf.borrowed(element.id) }
+
+pub layer onset.platform.macos.secure_input.Screen.Mac: onset.platform.macos.secure_input.Screen needs { System } {
+    fn is_secure_input_on() -> bool { is_on() }
+    fn is_locked() -> bool { is_screen_locked() }
+    fn focus(front: onset.platform.macos.secure_input.FrontAppInfo, at_most_ns: u64) -> onset.platform.macos.secure_input.Focus {
+        let keyboard = onset.os.mac.ax.keyboard(at_most_ns)
+        defer onset.os.mac.ax.let_go(move keyboard)
+        let focus = onset.platform.macos.secure_input.Focus { pid: keyboard.pid }
+        // An app in front is asked for its element anyway.
+        if keyboard.element is .Some(found) && keyboard.pid != .Some(front.pid) { focus.element = .Some(onset.os.mac.secure_input.describe(found.as_ref())) }
+        focus
+    }
+    fn other_app(pid: i32) -> onset.platform.macos.secure_input.OtherApp { onset.os.mac.apps.other(pid) }
+    fn is_password_window_open() -> bool { onset.os.mac.secure_input.is_password_window_open() }
+    fn focused_in_front(front: onset.platform.macos.secure_input.FrontAppInfo) -> Option<onset.platform.macos.secure_input.Handle> {
+        match move onset.os.mac.ax.focused(front.pid, front.is_electron) {
+            .Some(found) => .Some(onset.platform.macos.secure_input.Handle { id: onset.os.mac.cf.keep(move found) })
+            .None => .None
+        }
+    }
+    fn takes_passwords(element: onset.platform.macos.secure_input.Handle) -> bool { onset.os.mac.ax.is_secure(at(element)) }
+    fn describe(element: onset.platform.macos.secure_input.Handle) -> onset.platform.macos.secure_input.Element { onset.os.mac.secure_input.describe(at(element)) }
+    fn forget(element: onset.platform.macos.secure_input.Handle) { if move onset.os.mac.cf.given(element.id) is .Some(found) { onset.os.mac.cf.release(move found) } }
+    fn wait(ns: u64) { onset.os.mac.clock.sleep(ns) }
+}

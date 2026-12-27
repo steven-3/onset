@@ -102,6 +102,8 @@ pub enum HotkeyEventKind {
     Up
     DoubleTap
     Cancel
+    /// The shortcut that pastes the last dictation, once for each press.
+    PasteLast
 }
 
 @derive(std.Json, Copy, Eq)
@@ -197,9 +199,18 @@ pub service AudioSource {
 pub service ComputerMemory {
     /// All of it, in bytes. `None` when it cannot be read; models then leave memory when idle.
     fn total_bytes() -> Option<u64> { .None }
-    /// Sends the pressure to `changed` whenever it changes, from any thread.
-    fn watch(move changed: std.sync.Sink<MemoryPressure>) { changed.release() }
+    /// Sends the pressure to `changed` whenever it changes, from any thread, until `stop_watching`. `None` where
+    /// the system does not tell.
+    fn watch(move changed: std.sync.Sink<MemoryPressure>) -> Option<MemoryWatch> {
+        changed.release()
+        .None
+    }
+    fn stop_watching(_watch: MemoryWatch) {}
 }
+
+/// What `ComputerMemory.watch` started.
+@derive(Copy, Eq)
+pub struct MemoryWatch { pub id: u64 }
 
 /// A computer whose memory nobody knows.
 pub layer ComputerMemory.Unknown: ComputerMemory {}
@@ -292,6 +303,9 @@ pub service HotkeyListener {
     /// Sends to `news` from then on, from a thread of its own.
     fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<HotkeyNews>) fails { onset.core.error.InflectError }
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError }
+    /// The shortcut that sends `HotkeyEventKind.PasteLast`, or none. It holds for a listener that runs and
+    /// for each later start.
+    fn set_paste_last(_binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {}
     fn stop() fails { onset.core.error.InflectError }
     fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { onset.core.diagnostics.HotkeyTapStats {} }
     fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { .AlreadyEnabled }
@@ -302,9 +316,15 @@ pub fn validate_binding(binding: onset.core.settings.HotkeyBinding) fails { onse
     if (try binding.validate()) is .Err(why) { fail .Deliver("invalid hotkey binding: $why") }
 }
 
-pub service TextInjector { fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> DeliveryOutcome fails { onset.core.error.InflectError } }
+/// Shareable, because a paste does not run on the thread that hears the shortcut.
+pub shareable service TextInjector {
+    fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> DeliveryOutcome fails { onset.core.error.InflectError }
+    /// Pastes `text` for a shortcut whose keys may still be down, and then puts the clipboard back as it
+    /// was. The words never stay on it, also when they cannot be pasted.
+    fn paste_and_put_back(text: str) -> DeliveryOutcome fails { onset.core.error.InflectError }
+}
 
-pub service Permissions {
+pub shareable service Permissions {
     fn check(kind: onset.core.error.PermissionKind) -> PermissionState
     fn request(kind: onset.core.error.PermissionKind) -> PermissionState fails { onset.core.error.InflectError }
     fn open_settings(_kind: onset.core.error.PermissionKind) fails { onset.core.error.InflectError } { fail .NotImplemented("Permissions::open_settings") }
@@ -323,7 +343,8 @@ pub struct FrontNow {
     pub before_cursor: Option<std.text.Char>
 }
 
-pub service FrontApp {
+/// Shareable: several looks at the app in front run at once, each on a thread of its own.
+pub shareable service FrontApp {
     fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError }
     /// Why the focused field counts as one for secret text, or `None` for an ordinary one. Cheaper than `current`
     /// where the platform can skip what it does not need.

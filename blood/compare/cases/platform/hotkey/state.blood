@@ -1,0 +1,105 @@
+namespace compare.platform.hotkey.state
+
+@derive(std.Json)
+priv struct Step {
+    kind: u8
+    code: u16
+    flags: u16
+    repeat: bool
+    ms: u64
+    down: Vec<u16>
+    checked: bool
+}
+
+@derive(std.Json)
+priv struct Course {
+    hold: onset.core.settings.HotkeyBinding
+    paste: Option<onset.core.settings.HotkeyBinding>
+    tap_ms: u64
+    window_ms: u64
+    steps: Vec<Step>
+}
+
+priv fn code_of(key: onset.platform.hotkey.state.PhysicalKey) -> Option<u16> { onset.platform.macos.keycodes.physical_to_keycode(key) }
+
+priv fn is_down(step: Step, key: onset.platform.hotkey.state.PhysicalKey) -> bool { code_of(key) is .Some(code) && step.down.contains(code) }
+
+priv fn shortcuts(course: Course) -> onset.platform.hotkey.state.CompiledShortcuts fails { onset.core.settings.HotkeyParseError } {
+    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = .None
+    if course.paste is .Some(paste) { paste_last = .Some(onset.platform.hotkey.state.CompiledBinding.compile(paste)?) }
+    onset.platform.hotkey.state.CompiledShortcuts { hold: onset.platform.hotkey.state.CompiledBinding.compile(course.hold)?, paste_last }
+}
+
+priv fn run(course: Course) -> Vec<str> {
+    let made: Option<onset.platform.hotkey.state.CompiledShortcuts> = try shortcuts(course)
+    let .Some(shortcuts) = made else { return ["no shortcut"] }
+    let config = onset.platform.hotkey.state.HotkeyConfig { max_tap_duration_ms: course.tap_ms, double_tap_window_ms: course.window_ms }
+    let machine = onset.platform.hotkey.state.HotkeyStateMachine.new(shortcuts, config)
+    let said: Vec<str> = ["${shortcuts.may_swallow()} ${shortcuts.hold.is_modifier_only()}"]
+    for step in course.steps {
+        let decision = onset.platform.hotkey.state.DispatchDecision {}
+        if step.kind == 4 {
+            decision.event = machine.reconcile(step.ms, { key => is_down(step, key) })
+        } else if step.kind == 5 {
+            machine.apply(shortcuts)
+        } else {
+            let input = onset.platform.hotkey.state.KeyInput {
+                kind: match step.kind {
+                    0 => .KeyDown
+                    1 => .KeyUp
+                    kind => .ModifierChanged { pressed: kind == 2 }
+                }
+                key: onset.platform.macos.keycodes.keycode_to_physical(step.code)
+                modifiers: step.flags
+                is_repeat: step.repeat
+                monotonic_ms: step.ms
+                epoch_ms: step.ms + 1_000_000
+            }
+            decision = if step.checked { machine.handle_checked(input, { key => is_down(step, key) }) } else { machine.handle(input) }
+        }
+        let event = match decision.event {
+            .None => "-"
+            .Some(event) => {
+                let kind = match event.kind {
+                    .Down => "down"
+                    .Up => "up"
+                    .DoubleTap => "double"
+                    .Cancel => "cancel"
+                    .PasteLast => "paste"
+                }
+                "$kind ${event.at_ms}"
+            }
+        }
+        said.push("$event ${decision.swallow} ${machine.is_active()}")
+    }
+    said
+}
+
+priv fn shown(code: Option<u16>) -> str { if code is .Some(n) { "Some($n)" } else { "None" } }
+
+priv fn key(asked: str) -> Option<str> {
+    let .Some(key) = onset.platform.hotkey.state.PhysicalKey.from_binding_key(asked) else { return .None }
+    let named = if key.binding_key() is .Some(name) { "Some(\"$name\")" } else { "None" }
+    .Some("${shown(code_of(key))} $named ${key.is_modifier()}")
+}
+
+priv fn compile(binding: onset.core.settings.HotkeyBinding) -> str {
+    match try onset.platform.hotkey.state.CompiledBinding.compile(binding) {
+        .Ok(compiled) => "fine ${compiled.is_modifier_only()}"
+        .Err(why) => "$why"
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "courses" => c.run(run)
+        "key" => c.run(key)
+        "compile" => c.run(compile)
+        _ => {}
+    }
+}
+
+@export("compare_platform_hotkey_state")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -16,8 +16,19 @@ libc = "0.2"
 open-audio = { path = "open-audio" }
 open-llm = { path = "open-llm" }
 open-models = { path = "open-models" }
+open-platform = { path = "open-platform" }
 open-text = { path = "open-text" }
 open-update = { path = "open-update" }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSApplication",
+    "NSControl", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSResponder", "NSScrollView",
+    "NSSecureTextField", "NSText", "NSTextField", "NSTextView", "NSView", "NSWindow",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "libc", "HIServices", "AXUIElement"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFRunLoop"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSObjCRuntime", "NSString", "NSURL"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "libc", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
 proc-macro2 = "1"
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }

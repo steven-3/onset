@@ -418,6 +418,24 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: desktop()
         },
         SettingDescriptor {
+            id: "paste_last.enabled"
+            group: .TextInsertion
+            label: "Paste last dictation"
+            help: onset.core.copy.PASTE_LAST_ABOUT.clone()
+            kind: .Switch
+            default_value: .Bool(defaults.paste_last.enabled)
+            platforms: desktop()
+        },
+        SettingDescriptor {
+            id: "paste_last.shortcut"
+            group: .TextInsertion
+            label: "Shortcut for last dictation"
+            help: "Works while Paste last dictation is on."
+            kind: .Shortcut
+            default_value: .Shortcut(defaults.paste_last.shortcut.clone())
+            platforms: desktop()
+        },
+        SettingDescriptor {
             id: "launch_at_login"
             group: .StartupAndSound
             label: "Launch at login"
@@ -532,6 +550,8 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "app_styles.enabled" => .Bool(s.app_styles.enabled)
         "paste.paste_at_cursor" => .Choice("${s.paste.paste_at_cursor}")
         "paste.restore_clipboard" => .Bool(s.paste.restore_clipboard)
+        "paste_last.enabled" => .Bool(s.paste_last.enabled)
+        "paste_last.shortcut" => .Shortcut(s.paste_last.shortcut.clone())
         "launch_at_login" => .Bool(s.launch_at_login)
         "sounds" => .Bool(s.sounds)
         "updates.channel" => .Choice(s.updates.channel.as_str())
@@ -589,11 +609,22 @@ priv fn check_value(desc: SettingDescriptor, value: SettingValue) fails { onset.
     fail .Io("wrong value type for setting $id (expected ${desc.kind.cli_label()})")
 }
 
+/// Takes the shortcuts of `changed`, unless the two would clash.
+priv fn change_shortcuts(mut s: onset.core.settings.Settings, changed: onset.core.settings.Settings) fails { onset.core.error.InflectError } {
+    if changed.paste_last_trouble() is .Some(why) { fail .Io(why.clone()) }
+    s.hotkey = changed.hotkey.clone()
+    s.paste_last = changed.paste_last.clone()
+}
+
 pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingValue) fails { onset.core.error.InflectError } {
     let .Some(desc) = setting_descriptor(id) else { fail .Io("unknown setting id: $id") }
     check_value(desc, value)?
     match value {
-        .Shortcut(binding) => { s.hotkey = binding.clone() }
+        .Shortcut(binding) => {
+            let changed = s.clone()
+            if id == "hotkey" { changed.hotkey = binding.clone() } else { changed.paste_last.shortcut = binding.clone() }
+            change_shortcuts(mut s, changed)?
+        }
         .Choice(chosen) => {
             match id {
                 "activation" => {
@@ -643,6 +674,11 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "own_voice" => { s.own_voice = on }
                 "app_styles.enabled" => { s.app_styles.enabled = on }
                 "paste.restore_clipboard" => { s.paste.restore_clipboard = on }
+                "paste_last.enabled" => {
+                    let changed = s.clone()
+                    changed.paste_last.enabled = on
+                    change_shortcuts(mut s, changed)?
+                }
                 "launch_at_login" => { s.launch_at_login = on }
                 "sounds" => { s.sounds = on }
                 "updates.auto_check" => { s.updates.auto_check = on }

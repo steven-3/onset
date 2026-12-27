@@ -1,0 +1,23 @@
+namespace onset.platform.macos.clock
+
+priv const SILICON: MachTimebase = MachTimebase { numer: 125, denom: 3 }
+priv const INTEL: MachTimebase = MachTimebase { numer: 1, denom: 1 }
+priv const NOW: u64 = 120_000_000_000
+priv const EPOCH: u64 = 1_766_142_485_000
+priv const MS: u64 = 1_000_000
+
+test "nanoseconds and ticks are told apart" {
+    for base in [SILICON, INTEL] { assert resolve_event_time_at(NOW - 25 * MS, base, NOW, EPOCH) == ResolvedEventTime { unit: .Nanoseconds, uptime_ns: NOW - 25 * MS, epoch_ms: EPOCH - 25 } }
+    // A hold of three seconds stays one.
+    for later in [0u64, 3_000] {
+        let now = NOW + later * MS
+        assert resolve_event_time_at((now - 15 * MS) * 3 / 125, SILICON, now, EPOCH + later) == ResolvedEventTime { unit: .MachTicks, uptime_ns: now - 15 * MS, epoch_ms: EPOCH + later - 15 }
+    }
+}
+
+test "without a time that can be right it is now" {
+    let now = ResolvedEventTime { unit: .CallbackTime, uptime_ns: NOW, epoch_ms: EPOCH }
+    for raw in [0u64, NOW + 50 * MS, (NOW + 50 * MS) * 3 / 125] { assert resolve_event_time_at(raw, SILICON, NOW, EPOCH) == now }
+    // Just after the start of the Mac both can be.
+    assert resolve_event_time_at((2_000 * MS - 15 * MS) * 3 / 125, SILICON, 2_000 * MS, EPOCH).unit is .CallbackTime
+}

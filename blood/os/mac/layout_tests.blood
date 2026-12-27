@@ -1,0 +1,50 @@
+namespace onset.os.mac.layout
+
+@target(os: "macos")
+priv shareable extern service Sources {
+    fn all(filter: Option<onset.os.mac.cf.Ref>, also_unused: bool) -> Option<onset.os.mac.cf.Owned> = "TISCreateInputSourceList"
+    @c_symbol("kTISPropertyInputSourceID") fn id_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+}
+
+test "a recorded key has the name the listener knows it by" {
+    for (code, name) in [(0x09u16, "V"), (0x12, "1"), (0x31, "Space"), (0x60, "F5"), (0x7b, "Left"), (0x2f, "Period")] { assert (key_name(code) ?? "") == name }
+    for code in 0..0x80u16 { if key_name(code) is .Some(name) { assert onset.platform.hotkey.state.PhysicalKey.from_binding_key(name) == .Some(onset.platform.macos.keycodes.keycode_to_physical(code)) } }
+}
+
+/// Finds V on layouts that come with macOS, without choosing any of them.
+test "Cmd-V is the key that types v" {
+    provide { System, Sources } {
+        let .Some(all) = move Sources.all(.None, true) else { fail std.NotFound {} }
+        defer onset.os.mac.cf.release(move all)
+        let found: u64 = 0
+        for source in onset.os.mac.cf.array_of(all.as_ref()) {
+            let id = if Layouts.property(source, onset.os.mac.cf.constant(Sources.id_key())) is .Some(it) { onset.os.mac.cf.text_of(it) ?? "" } else { "" }
+            let wanted: u16 = match id {
+                "com.apple.keylayout.Dvorak" => 0x2f
+                "com.apple.keylayout.US" | "com.apple.keylayout.DVORAK-QWERTYCMD" | "com.apple.keylayout.French" | "com.apple.keylayout.Russian" => 0x09
+                _ => continue
+            }
+            let .Some(layout) = layout_of(source) else { fail std.NotFound {} }
+            assert key_for(layout, std.text.Char('v')) == .Some(wanted)
+            if wanted == 0x2f { assert typed(layout, 0x09, 0) is .Some(c) && c == 'k' }
+            found += 1
+        }
+        assert found == 5
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a program without a main loop gets the key of a US keyboard, and soon" {
+    provide { System, std.sys.Threads.Live } {
+        let began = std.perf.now_ns()
+        match move std.sys.Thread.spawn(0u8, std.sys.Thread.Options {}, { move _ => paste_key() }) {
+            .Ok(thread) => { assert std.sys.Thread.join(move thread) == US_V }
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { .. } = move refused
+                assert false
+            }
+        }
+        assert std.perf.now_ns() - began < 2 * ANSWER_WITHIN_NS
+        assert label("Space") is .None && label("Left") is .None && label("nothing") is .None
+    }
+}

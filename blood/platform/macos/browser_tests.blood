@@ -1,0 +1,21 @@
+namespace onset.platform.macos.browser
+
+test "private windows are never public" {
+    let chrome: Browser = .Chromium("Google Chrome")
+    for title in ["Mail - Google Chrome (Incognito)", "Correo - Google Chrome (Incógnito)", "メール - Google Chrome（シークレット）", "Mail - Google Chrome (Guest)", "Mail - Google Chrome - Work (Incognito)", "A page that is still loading"] { assert !chrome.is_public(.Some(title.clone())) }
+    assert !chrome.is_public(.None)
+    for title in ["Mail - Google Chrome", "Mail (3) - Google Chrome", "Mail - Google Chrome - Work"] { assert chrome.is_public(.Some(title.clone())) }
+    let safari: Browser = .Safari
+    assert safari.is_public(.Some("Mail")) && !safari.is_public(.Some("Mail, Private Browsing")) && !safari.is_public(.Some("Mail, Privates Surfen"))
+    let other: Browser = .Unknown
+    assert !other.is_public(.Some("Mail"))
+}
+
+test "every other browser is known for one, and a web app is none" {
+    for id in ["org.mozilla.firefox", "company.thebrowser.Browser"] { assert Browser.of_app(id, false, { _ => false }) == .Some(.Unknown) }
+    assert Browser.of_app("com.google.Chrome", false, { _ => false }) == .Some(.Chromium("Google Chrome"))
+    assert Browser.of_app("com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm", false, { _ => false }) is .None
+    // What the system says counts, but not for an app made with Electron.
+    assert Browser.of_app("org.example.new", false, { id => id == "org.example.new" }) == .Some(.Unknown)
+    assert Browser.of_app("org.example.new", true, { _ => true }) is .None
+}

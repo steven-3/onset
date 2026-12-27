@@ -1,0 +1,122 @@
+namespace compare.platform.macos.window
+
+@derive(std.Json, Copy)
+priv struct Asked {
+    field: u64
+    window: u64
+    budget_ms: u64
+    in_browser: bool
+    start: u64
+    end: u64
+}
+
+priv bundle System = { onset.os.mac.front_app.System }
+
+priv const MS: u64 = 1_000_000
+
+priv fn before_cursor(asked: Asked) -> Option<str> needs { System } {
+    let .Some(c) = onset.os.mac.ax.before_cursor(onset.os.mac.cf.borrowed(asked.field), asked.budget_ms * MS) else { return .None }
+    let one = ""
+    one.push_char(c)
+    .Some(one)
+}
+
+@derive(std.Json)
+priv struct Described { element: onset.platform.macos.secure_input.Element, title: Option<str> }
+
+priv fn describe(asked: Asked) -> Described needs { System } {
+    let field = onset.os.mac.cf.borrowed(asked.field)
+    let element = onset.os.mac.secure_input.describe(field)
+    let title: Option<str> = .None
+    if move onset.os.mac.ax.focused_window(onset.os.mac.ax.owner(field) ?? 0, .Some(field)) is .Some(window) {
+        title = window.title.clone()
+        onset.os.mac.ax.close(move window)
+    }
+    Described { element, title }
+}
+
+@derive(std.Json)
+priv struct Page { in_browser: bool, hosts: Option<Vec<str>> }
+
+priv fn page(asked: Asked) -> Option<Page> needs { System } {
+    let found = onset.os.mac.page.read(asked.in_browser, .Some(onset.os.mac.cf.borrowed(asked.field)), .Some(onset.os.mac.cf.borrowed(asked.window)), asked.budget_ms * MS)
+    if found is .Some(it) { .Some(Page { in_browser: it.in_browser, hosts: it.hosts.clone() }) } else { .None }
+}
+
+@derive(std.Json)
+priv struct Shown { before: str, after: str, pieces: Vec<str> }
+
+priv fn window(asked: Asked, from_field: bool) -> Shown needs { System } {
+    let focused: Option<onset.os.mac.cf.Ref> = if from_field { .Some(onset.os.mac.cf.borrowed(asked.field)) } else { .None }
+    let text = onset.os.mac.screen_text.read_window(onset.os.mac.cf.borrowed(asked.window), focused, std.perf.now_ns() + asked.budget_ms * MS)
+    Shown { before: text.before_cursor.clone(), after: text.after_cursor.clone(), pieces: text.pieces.clone() }
+}
+
+@derive(std.Json)
+priv struct Text { text: str, start: u64, at_end: bool, cursor: Option<u64> }
+
+priv fn told(text: onset.core.ports.FieldText) -> Text { Text { text: text.text.clone(), start: text.start, at_end: text.at_end, cursor: text.cursor } }
+
+priv fn after_leaving(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> Option<Text> needs { System } { if onset.os.mac.pasted_field.read_after_leaving(field, range) is .Some(text) { .Some(told(text)) } else { .None } }
+
+priv fn open(asked: Asked) -> onset.core.ports.PastedField needs { System } {
+    let element = onset.os.mac.cf.Cf.retain_object(onset.os.mac.cf.borrowed(asked.field))
+    let pid = onset.os.mac.ax.owner(element.as_ref()) ?? 0
+    onset.os.mac.pasted_field.of_element(move element, pid)
+}
+
+@derive(std.Json)
+priv struct Read { state: str, text: Option<Text> }
+
+priv fn read(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> Read needs { System } {
+    match onset.os.mac.pasted_field.read(field, range) {
+        .Text(text) => Read { state: "text", text: .Some(told(text)) }
+        .Unreadable => Read { state: "unreadable", text: .None }
+        .Left => Read { state: "left", text: .None }
+    }
+}
+
+@derive(std.Json)
+priv struct Pasted { read: Read, after_leaving: Option<Text>, cursor: Option<u64>, is_told: bool }
+
+priv fn pasted(asked: Asked) -> Pasted needs { System } {
+    let field = open(asked)
+    defer onset.os.mac.pasted_field.forget(field)
+    let range = onset.core.voice.Span { start: asked.start, end: asked.end }
+    Pasted { read: read(field, range), after_leaving: after_leaving(field, range), cursor: onset.os.mac.pasted_field.cursor(field), is_told: onset.os.mac.pasted_field.is_told(field) }
+}
+
+priv fn whole() -> onset.core.voice.Span { onset.core.voice.Span { start: 0, end: 200 } }
+
+priv fn forget(id: u64) -> bool needs { System } {
+    onset.os.mac.pasted_field.forget(onset.core.ports.PastedField { id })
+    true
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { System } {
+    // `before_cursor, text view` is the case `before_cursor`.
+    match try name.find(",") {
+        .Ok(at) => table(name[..at], mut c)
+        .Err(_) => match name {
+            "before_cursor" | "before_cursor without time" => c.run<Asked, Option<str>> { asked => before_cursor(asked) }
+            "describe" => c.run<Asked, Described> { asked => describe(asked) }
+            "page" => c.run<Asked, Option<Page>> { asked => page(asked) }
+            "read_window" | "read_window without time" => c.run<Asked, Shown> { asked => window(asked, true) }
+            "read_window without a field" => c.run<Asked, Shown> { asked => window(asked, false) }
+            "pasted" => c.run<Asked, Pasted> { asked => pasted(asked) }
+            "open" => c.run<Asked, u64> { asked => open(asked).id }
+            "wait" => c.run<u64, onset.core.ports.FieldNews> { id => onset.os.mac.pasted_field.wait(onset.core.ports.PastedField { id }, 50) }
+            "read" => c.run<u64, Read> { id => read(onset.core.ports.PastedField { id }, whole()) }
+            "after_leaving" => c.run<u64, Option<Text>> { id => after_leaving(onset.core.ports.PastedField { id }, whole()) }
+            "forget" => c.run<u64, bool> { id => forget(id) }
+            _ => {}
+        }
+    }
+}
+
+@export("compare_platform_macos_window")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.os.mac.cf.Cf, onset.os.mac.ax.Access, onset.os.mac.apps.Workspace, onset.os.mac.hotkey.Events, onset.os.mac.clock.Clocks, onset.os.mac.secure_input.Session, onset.os.mac.page.Addresses, onset.os.mac.pasted_field.Observers, onset.os.mac.account.Account } {
+        compare.answer(name, input, time, mut out, { name, mut c => table(name, mut c) })
+    }
+}
