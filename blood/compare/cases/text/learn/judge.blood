@@ -1,9 +1,22 @@
 namespace compare.text.learn.judge
 
+@derive(std.Json)
+priv struct Word { text: str, start: u64, end: u64, starts_sentence: bool }
+
+priv fn words(text: str) -> Vec<Word> {
+    onset.text.learn.judge.words(text).map({ w => Word { text: w.text.clone(), start: w.start, end: w.end, starts_sentence: w.starts_sentence } })
+}
+
+priv fn judge(edit: compare.text.learn.Edit) -> Option<compare.text.learn.Correction> {
+    compare.text.learn.correction(onset.text.learn.judge.judge(onset.text.learn.judge.words(edit.heard), onset.text.learn.judge.words(edit.meant), edit.inserted))
+}
+
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "is_calendar_word" => c.run(onset.text.learn.judge.is_calendar_word)
         "said_apart" => c.run(onset.text.learn.judge.said_apart)
+        "words" => c.run(words)
+        "judge" => c.run(judge)
         _ => {}
     }
 }

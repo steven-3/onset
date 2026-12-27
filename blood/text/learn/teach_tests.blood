@@ -1,0 +1,178 @@
+namespace onset.text.learn.teach
+
+const SAID: str = "Please ask Katelyn about the keys."
+
+priv fn change(heard: str, meant: str) -> onset.text.learn.CorrectionCandidate {
+    onset.text.learn.CorrectionCandidate { heard: heard.clone(), replacement: meant.clone() }
+}
+
+priv fn entry(term: str, heard_as: [str], source: onset.core.vocab.VocabSource) -> onset.core.vocab.VocabEntry {
+    let heard: Vec<str> = []
+    for word in heard_as { heard.push(word.clone()) }
+    onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: "v-$term" }, term: term.clone(), heard_as: heard, source, enabled: true, hits: 0, in_names: [] }
+}
+
+priv fn taught(heard: str, meant: str, said: str) -> Vec<onset.core.vocab.VocabEntry> {
+    let entries: Vec<onset.core.vocab.VocabEntry> = []
+    let _ = teach(mut entries, change(heard, meant), said)
+    entries
+}
+
+priv fn written(entries: [onset.core.vocab.VocabEntry], text: str) -> str { onset.text.vocab.VocabMatcher.compile(entries).apply(text) }
+
+priv fn check_kept(entries: [onset.core.vocab.VocabEntry], said: [str]) needs { std.test.Asserts } {
+    for text in said { std.test.assert_eq(text, written(entries, text), text) }
+}
+
+priv fn check_all(entries: [onset.core.vocab.VocabEntry], said: [[str; 2]]) needs { std.test.Asserts } {
+    for pair in said { std.test.assert_eq(pair[0], written(entries, pair[0]), pair[1]) }
+}
+
+test "an ordinary word becomes the name only where a name stands" {
+    let marc = taught("Mark", "Marc", "Can you tell Mark that lunch is ready?")
+    assert marc[0].in_names == ["Mark"]
+    check_all(marc, [
+        ["I gave Mark the ladder.", "I gave Marc the ladder."]
+        ["Please ask mark about it.", "Please ask Marc about it."]
+        ["Hi Mark, the paint is dry.", "Hi Marc, the paint is dry."]
+        ["Mark said it works.", "Marc said it works."]
+        ["Mark is coming at five.", "Marc is coming at five."]
+        ["Mark, can you bring the keys?", "Marc, can you bring the keys?"]
+        ["Mark's car is blue.", "Marc's car is blue."]
+        ["Mark Olsen has the map.", "Marc Olsen has the map."]
+        ["It rained. Then Priya and Mark left.", "It rained. Then Priya and Marc left."]
+    ])
+    check_kept(marc, [
+        "Please mark the date."
+        "Mark the date in your calendar."
+        "Mark my words."
+        "Hey mark my words, it will rain."
+        "The mark on the wall is gone."
+        "It left a mark. Mark it down."
+        "Put a question mark there."
+        "The marks are hard to see."
+        "We hit the mark, and then some."
+        "MARK ALL AS READ"
+        "1. Mark the box"
+    ])
+    let reese = taught("rice", "Reese", "Ask rice for the recipe.")
+    check_all(reese, [["Did you ask rice?", "Did you ask Reese?"]])
+    check_kept(reese, [
+        "Rice is still cooking."
+        "Rice was never my favorite."
+        "We met rice farmers there."
+    ])
+    check_kept(taught("name", "Naim", "Please ask name about the keys."), [
+        "What is your name?"
+        "Name and address, please."
+        "The name is wrong."
+        "Name is required."
+    ])
+}
+
+test "a name that is a word itself puts no capital on the word" {
+    let grace = taught("Greyce", "Grace", "We met Greyce at the lake.")
+    assert grace[0].in_names == ["Grace"]
+    check_all(grace, [["Is Greyce here?", "Is Grace here?"], ["She moved with grace.", "She moved with grace."]])
+}
+
+test "a learned name never swallows small words" {
+    check_kept(taught("Issa", "Isa", "We met Issa at the lake."), ["This is a boat."])
+    check_kept(taught("Dayna", "Dana", "We met Dayna at the lake."), ["Tell Dan a story."])
+}
+
+test "learning adds to the user's own entry and undo leaves that as it was" {
+    let entries: Vec<onset.core.vocab.VocabEntry> = [entry("Marc", ["mark"], .Manual)]
+    check_all(entries, [["Please mark it.", "Please Marc it."]])
+    entries[0].heard_as.clear()
+    let .Some(word) = teach(mut entries, change("Mark", "Marc"), "Lunch with Mark is at noon.") else { return assert false }
+    assert !word.created
+    check_all(entries, [["Please mark it.", "Please mark it."], ["I met Mark.", "I met Marc."]])
+    assert forget(mut entries, word)
+    assert entries == [entry("Marc", [], .Manual)]
+}
+
+test "what the user decided in the vocabulary stands" {
+    let off = entry("Kaitlyn", [], .Manual)
+    off.enabled = false
+    // Both spellings are people they know, or one of them is learned already.
+    for before in [off, entry("Katelyn", [], .Manual), entry("Katelyn", ["Kaitlyn"], .Manual), entry("Katelin", ["Katelyn"], .Manual), entry("Kaitlyn", ["Katelyn"], .Manual)] {
+        let entries: Vec<onset.core.vocab.VocabEntry> = [before.clone()]
+        assert teach(mut entries, change("Katelyn", "Kaitlyn"), SAID).is_none()
+        assert entries == [before.clone()]
+    }
+}
+
+test "undo takes out what was added and nothing else" {
+    let entries: Vec<onset.core.vocab.VocabEntry> = [entry("Onset", ["on set"], .Manual)]
+    let .Some(word) = teach(mut entries, change("Katelyn", "Kaitlyn"), SAID) else { return assert false }
+    assert word.created && entries.len() == 2
+    entries[1].hits = 3
+    assert forget(mut entries, word)
+    assert entries == [entry("Onset", ["on set"], .Manual)]
+    assert !forget(mut entries, word)
+    let .Some(again) = teach(mut entries, change("Katelyn", "Kaitlyn"), SAID) else { return assert false }
+    entries[1].heard_as.push("Kate Lynn")
+    assert forget(mut entries, again)
+    assert entries[1].heard_as == ["Kate Lynn"]
+}
+
+test "an entry in small letters never lowers a capital" {
+    let entries: Vec<onset.core.vocab.VocabEntry> = [entry("claude", ["clawed"], .Learned)]
+    check_kept(entries, ["I asked Claude about it.", "Claude's plan is fine.", "CLAUDE is a file."])
+    assert !raise_capitals(mut entries, "Claude starts this one. ASK CLAUDE")
+    assert raise_capitals(mut entries, "I asked Claude about it.")
+    check_all(entries, [["Ask clawed about it.", "Ask Claude about it."]])
+    // The same letters with other capitals change the entry that is there.
+    let small: Vec<onset.core.vocab.VocabEntry> = [entry("claude", ["clawed"], .Learned)]
+    let .Some(word) = teach(mut small, change("claude", "Claude"), "Ask claude about it.") else { return assert false }
+    assert !word.created && small.len() == 1 && small[0].term == "Claude"
+    // Somebody typed "npm" in, and means it.
+    check_all([entry("npm", [], .Manual)], [["Run NPM again.", "Run npm again."]])
+}
+
+test "a word written back takes the entry with it" {
+    let back = change("Kaitlyn", "Katelyn")
+    let entries: Vec<onset.core.vocab.VocabEntry> = [entry("Kaitlyn", ["Katelyn"], .Learned)]
+    assert take_back(mut entries, back, SAID) == .Some("Kaitlyn")
+    assert entries.len() == 0
+    // It loses only that one when it knows more.
+    let more: Vec<onset.core.vocab.VocabEntry> = [entry("Kaitlyn", ["Katelyn", "Caitlin"], .Learned)]
+    assert take_back(mut more, back, SAID).is_some()
+    assert more[0].heard_as == ["Caitlin"]
+    // Another person is not what was said, and what the user typed in stays.
+    let kept: Vec<onset.core.vocab.VocabEntry> = [entry("Kaitlyn", ["Katelyn"], .Learned)]
+    assert take_back(mut kept, change("Kaitlyn", "Priya"), SAID).is_none()
+    kept[0].source = .Manual
+    assert take_back(mut kept, back, SAID).is_none()
+    assert kept[0].heard_as == ["Katelyn"]
+}
+
+test "an ordinary word is the name again where it was one" {
+    let entries = taught("rock", "Grok", "Switch the model to rock four and try again.")
+    check_all(entries, [["Is rock four faster?", "Is Grok four faster?"]])
+    check_kept(entries, [
+        "The rock fell down."
+        "I like rock and jazz."
+        "We sat on a rock."
+    ])
+    // Another place is learned in its turn.
+    let .Some(word) = teach(mut entries, change("rock", "Grok"), "Open rock in the browser.") else { return assert false }
+    assert !word.created && entries.len() == 1
+    check_all(entries, [["Please open rock again.", "Please open Grok again."]])
+    // A word nobody says is the name nearly everywhere.
+    check_all(taught("clawed", "Claude", "Let's use clawed code to review this."), [
+        ["The clawed planner is new.", "The Claude planner is new."]
+        ["I asked clawed and it worked.", "I asked Claude and it worked."]
+        ["Open clawed's settings.", "Open Claude's settings."]
+        ["The cat clawed the sofa.", "The cat clawed the sofa."]
+        ["He clawed his way out.", "He clawed his way out."]
+        ["They have clawed back the money.", "They have clawed back the money."]
+    ])
+}
+
+test "a word somebody fixes on purpose is kept and spoils nothing" {
+    let entries: Vec<onset.core.vocab.VocabEntry> = []
+    assert teach_asked(mut entries, change("mark", "Marc"), "The mark is on the wall.").is_some()
+    check_all(entries, [["Please mark the date.", "Please mark the date."], ["Can you ask mark about it?", "Can you ask Marc about it?"]])
+}

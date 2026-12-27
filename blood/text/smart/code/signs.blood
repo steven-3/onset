@@ -1,0 +1,781 @@
+namespace onset.text.smart.code.signs
+
+// Signs said inside sentences: files, folders, web and mail addresses, options, names said in camel
+// case. Each is written only when what it joins can be nothing else where the words go. The port of
+// `crates/inflect-text/src/smart/code/signs.rs`.
+//
+// Each rule gives what is written from a word on and the index after the last word it takes.
+
+pub fn write(text: str, place: onset.core.style.CodePlace) -> Option<str> {
+    let line = onset.text.smart.code.Line.of(text, place)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    // The word after the last one that was written as it was heard.
+    let untouched: u64 = 0
+    while i < line.words.len() {
+        let word = line.words[i]
+        let may_start = word.lead.len() == 0 || onset.core.strings.ends_with_any(word.lead, "\"('`")
+        let found: Option<onset.text.smart.numbers.Written> = if may_start { found_at(line, i) } else { .None }
+        if found is .Some(name) {
+            out.gap(word.gap)
+            out.push(word.lead)
+            out.push(name.text)
+            out.push(line.words[name.end - 1].trail)
+            changed = true
+            i = name.end
+        } else {
+            if untouched == i && word.gap == onset.text.smart.code.HYPHEN {
+                out.push(onset.text.smart.code.HYPHEN)
+                out.push(word.core)
+                out.push(word.trail)
+            } else {
+                out.word(word)
+            }
+            i += 1
+            untouched = i
+        }
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+priv fn found_at(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let web = web_address(line, i)
+    if web.is_some() { return web }
+    let host = local_host(line, i)
+    if host.is_some() { return host }
+    let mail = mail_address(line, i)
+    if mail.is_some() { return mail }
+    let numbers = numbers_with_dots(line, i)
+    if numbers.is_some() { return numbers }
+    if line.is(i, "and") && line.is(i + 1, "slash") && line.is(i + 2, "or") && line.joined(i) && line.joined(i + 1) { return onset.text.smart.code.found("${line.words[i].core}/or", i + 3) }
+    if line.in_code() {
+        let path = at_path(line, i)
+        if path.is_some() { return path }
+        let option = option(line, i)
+        if option.is_some() { return option }
+        let name = cased(line, i)
+        if name.is_some() { return name }
+        let program = program_name(line, i)
+        if program.is_some() { return program }
+        let hook = hook(line, i)
+        if hook.is_some() { return hook }
+        let function = called(line, i)
+        if function.is_some() { return function }
+        let port = port(line, i)
+        if port.is_some() { return port }
+    }
+    chain(line, i)
+}
+
+/// "https colon slash slash example dot com".
+pub fn web_address(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let scheme = line.lower(i)
+    if !(scheme is "http" | "https") || !line.is(i + 1, "colon") || !line.is(i + 2, "slash") || !line.is(i + 3, "slash") { return .None }
+    for k in i..i + 4 { if !line.joined(k) { return .None } }
+    if local_host(line, i + 4) is .Some(host) { return onset.text.smart.code.found("$scheme://${host.text}", host.end) }
+    let chains = line.chains(i + 4, "./-_")
+    for k in 0..chains.len() {
+        if domain(chains.text(k)).is_some() { return onset.text.smart.code.found("$scheme://${line.written(chains.text(k))}", chains.end(k)) }
+    }
+    .None
+}
+
+/// "Local host three thousand slash health". Without a port it may be a person, so only code gets it,
+/// and not after "a" or "our".
+pub fn local_host(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let first = line.lower(i)
+    let one_word = first == "localhost"
+    if !one_word && (first != "local" || !line.joined(i) || !line.is(i + 1, "host")) { return .None }
+    let end = if one_word { i + 1 } else { i + 2 }
+    let text = "localhost"
+    let has_port = false
+    if line.joined(end - 1) {
+        let port = if line.is(end, "colon") && line.joined(end) { end + 1 } else { end }
+        if line.digits(port) is .Some(digits) && (line.in_code() || digits.text.len() > 3) && is_between(digits.text, 80, 65_535) {
+            has_port = true
+            text.push(":")
+            text.push(digits.text)
+            end = digits.end
+        }
+    }
+    if line.joined(end - 1) && line.is(end, "slash") {
+        let paths = line.chains(end, "./-_")
+        if paths.len() > 0 {
+            text.push(line.written(paths.text(0)))
+            return onset.text.smart.code.found(move text, paths.end(0))
+        }
+    }
+    if !has_port {
+        if one_word || !line.in_code() || !line.has_before(i) { return .None }
+        if line.before(i) is "a" | "an" | "the" | "our" | "my" | "your" | "their" | "each" | "every" { return .None }
+    }
+    onset.text.smart.code.found(move text, end)
+}
+
+priv fn is_between(digits: str, least: u64, most: u64) -> bool {
+    if onset.text.smart.words.whole(digits) is .Some(n) { n >= least && n <= most } else { false }
+}
+
+/// "Robin dot hollow at example dot com". One plain word before "at" is a mailbox only in a sentence
+/// about mail: "look at example dot com".
+priv fn mail_address(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.sign_near(i, "@") { return .None }
+    let word = line.lower(i)
+    if onset.text.smart.code.tables.is_joining(word) || onset.text.smart.code.tables.is_no_mailbox(word) { return .None }
+    let boxes = line.chains(i, "._-")
+    let k: u64 = 0
+    while k < boxes.len() && !(line.is(boxes.end(k), "at") && line.joined(boxes.end(k) - 1) && line.joined(boxes.end(k))) { k += 1 }
+    if k == boxes.len() { return .None }
+    let mailbox = boxes.text(k)
+    let at = boxes.end(k)
+    let hosts = line.chains(at + 1, "._-")
+    let h: u64 = 0
+    while h < hosts.len() && domain(hosts.text(h)).is_none() { h += 1 }
+    if h == hosts.len() { return .None }
+    let host = onset.core.chars.lowercase(hosts.text(h))
+    if at == i + 1 && !onset.core.strings.has_any(mailbox, "._-") {
+        let before = line.before(i)
+        if !onset.text.smart.code.tables.is_mail_host(host[..host.find_byte_in(0, host.len(), '.')]) {
+            let led = !line.has_before(i) || leads_to_a_mailbox(before)
+            if !led || !line.near(i, onset.text.smart.code.tables.is_about_mail) { return .None }
+        }
+        // "John Smith at gmail dot com": where the mailbox starts is not said.
+        if line.has_before(i) && line.words[i - 1].starts_upper() && line.words[i].starts_upper() && !onset.text.smart.code.tables.is_joining(before) && !onset.text.smart.code.tables.is_about_mail(before) { return .None }
+    }
+    onset.text.smart.code.found("${onset.core.chars.lowercase(mailbox)}@$host", hosts.end(h))
+}
+
+priv fn leads_to_a_mailbox(word: str) -> bool {
+    match word {
+        "address" | "and" | "at" | "bcc" | "cc" | "contact" | "copy" | "email" | "for" | "from" | "invite" | "is"
+            | "it's" | "mail" | "or" | "reach" | "to" | "write" => true
+        _ => false
+    }
+}
+
+/// "One two seven dot zero dot zero dot one" and "version two dot one".
+priv fn numbers_with_dots(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.sign_near(i, ".") || (i > 0 && line.joined(i - 1) && onset.text.smart.numbers.is_number(line.words[i - 1])) { return .None }
+    let .Some(first) = line.digits(i) else { return .None }
+    let text = first.text.clone()
+    let end = first.end
+    let dots: u64 = 0
+    while line.joined(end - 1) && line.is(end, "dot") && line.joined(end) {
+        text.push(".")
+        if line.digits(end + 1) is .Some(digits) {
+            text.push(digits.text)
+            end = digits.end
+        } else if line.lower(end + 1) is "o" | "oh" {
+            text.push("0")
+            end += 2
+        } else {
+            text = text[..text.len() - 1].clone()
+            break
+        }
+        dots += 1
+    }
+    if dots > 1 || (dots == 1 && ends_here(line, end)) { onset.text.smart.code.found(move text, end) } else { .None }
+}
+
+/// Nothing stands at `end` in the clause, or a word that starts the next one.
+priv fn ends_here(line: onset.text.smart.code.Line, end: u64) -> bool { !line.has_after(end) || onset.text.smart.code.tables.is_joining(line.after(end)) }
+
+/// "At slash components slash button" is "@/components/button" and "install at types slash node" is
+/// "@types/node". After a word that finds something, "at" is the word: "it lives at slash login".
+pub fn at_path(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.is(i, "at") || !line.joined(i) { return .None }
+    let .Some(path) = path_after(line, i) else { return .None }
+    let before = line.before(i)
+    if path.text.starts_with("/") {
+        let place = finds_something(before) && !line.near(i, { w => w is "alias" | "import" | "imports" })
+        return onset.text.smart.code.found("${if place { "at " } else { "@" }}${line.written(path.text)}", path.end)
+    }
+    match before {
+        "add" | "and" | "from" | "import" | "install" | "package" | "remove" | "uninstall" | "update" | "upgrade"
+            | "use" | "using" => package(line, i)
+        _ => .None
+    }
+}
+
+priv fn finds_something(word: str) -> bool {
+    match word {
+        "are" | "available" | "endpoint" | "found" | "hosted" | "is" | "it" | "listening" | "live" | "lives"
+            | "located" | "look" | "looking" | "mounted" | "page" | "registered" | "route" | "running" | "served" | "sits"
+            | "starts" | "that" | "them" | "was" => true
+        _ => false
+    }
+}
+
+priv fn path_after(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let paths = line.chains(i + 1, "./-_")
+    for k in 0..paths.len() {
+        let text = paths.text(k)
+        if text.contains("/") && !text.ends_with("/") { return onset.text.smart.code.found(text.to_owned(), paths.end(k)) }
+    }
+    .None
+}
+
+/// The package whose name starts with the "at" at word `i`: "at types slash node".
+pub fn package(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.joined(i) { return .None }
+    let .Some(path) = path_after(line, i) else { return .None }
+    if path.text.count("/") != 1 { return .None }
+    let name = "@"
+    name.push(onset.core.chars.lowercase(path.text))
+    let end = line.more_words(path.end, mut name)
+    onset.text.smart.code.found(move name, end)
+}
+
+/// "Dash dash verbose" and "dash v", beside a program or after a word such as "with".
+priv fn option(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if line.sign(i) != '-' || !line.joined(i) { return .None }
+    let after_a_program = program_before(line, i)
+    let led = after_a_program || onset.text.smart.code.tables.leads_to_an_option(line.before(i)) || line.near(i, { w => w is "flag" | "flags" | "option" | "options" })
+    if led { option_name(line, i, after_a_program) } else { .None }
+}
+
+/// The option at word `i`, whatever stands before it.
+pub fn option_name(line: onset.text.smart.code.Line, i: u64, after_a_program: bool) -> Option<onset.text.smart.numbers.Written> {
+    if i + 1 >= line.words.len() { return .None }
+    if line.sign(i + 1) != '-' || !line.joined(i + 1) { return short_option(line, i, after_a_program) }
+    // "Cargo run dash dash dash dash help" and "git checkout dash dash dot": the first two stand alone.
+    if line.sign(i + 2) != 0 { return if after_a_program { onset.text.smart.code.found("--", i + 2) } else { .None } }
+    // "Git checkout dash dash source slash app dot ts" ends the options before a file.
+    if after_a_program && names_files_after_git(line, i) { return onset.text.smart.code.found("--", i + 2) }
+    let first = line.lower(i + 2)
+    if onset.text.smart.code.tables.is_joining(first) {
+        let known = first is "in" | "with" | "from" | "after" | "before" | "since"
+        if !known || !line.joined(i + 2) { return .None }
+    }
+    if !is_option_word(line, i + 2) { return .None }
+    let text = "--"
+    text.push(onset.core.chars.ascii_lowercase(line.words[i + 2].core))
+    let end = i + 3
+    while line.joined(end - 1) {
+        if line.sign(end) == '-' && line.joined(end) && line.sign(end + 1) == 0 && line.words[end + 1].core.len() != 1
+            && !onset.text.smart.numbers.is_number(line.words[end + 1]) && is_option_word(line, end + 1) {
+            text.push("-")
+            text.push(onset.core.chars.ascii_lowercase(line.words[end + 1].core))
+            end += 2
+            continue
+        }
+        if end != i + 3 { break }
+        let many = words_of_a_long_option(line, i + 2)
+        if many > 0 {
+            for k in i + 3..i + 2 + many {
+                text.push("-")
+                text.push(line.lower(k))
+            }
+            end = i + 2 + many
+        } else if after_a_program && first == "no" && !onset.text.smart.code.tables.is_joining(line.lower(end)) && is_option_word(line, end) {
+            text.push("-")
+            text.push(onset.core.chars.ascii_lowercase(line.words[end].core))
+            end += 1
+        } else {
+            break
+        }
+    }
+    if line.joined(end - 1) {
+        if line.lower(end) is "equals" | "equal" && line.joined(end) && line.name(end + 1) is .Some(value) {
+            text.push("=")
+            text.push(value.text)
+            end = value.end
+        } else if line.digits(end) is .Some(value) {
+            text.push(" ")
+            text.push(value.text)
+            end = value.end
+        }
+    }
+    onset.text.smart.code.found(move text, end)
+}
+
+/// The option of one dash at word `i`: "dash v", "dash r f", "dash j eight".
+priv fn short_option(line: onset.text.smart.code.Line, i: u64, after_a_program: bool) -> Option<onset.text.smart.numbers.Written> {
+    let word = line.words[i + 1]
+    let letter = word.lower()
+    if after_a_program {
+        if letter is "capital" | "uppercase" && i + 2 < line.words.len() && onset.text.smart.code.is_letter(line.words[i + 2]) {
+            return onset.text.smart.code.found("-${onset.core.chars.ascii_uppercase(line.words[i + 2].core)}", i + 3)
+        }
+        let letters = option_letters(line, i + 1)
+        if letters.is_some() { return letters }
+        if onset.text.smart.numbers.parse_phrase(line.words, i + 1) is .Some(number) && !number.ordinal { return onset.text.smart.code.found("-${number.value}", number.end) }
+    }
+    let short = if onset.text.smart.code.is_letter(word) {
+        // "A dash a day" has no program before it.
+        after_a_program || !(letter is "a" | "i")
+    } else if letter == "it" {
+        line.near(i, { w => w is "docker" | "kubectl" })
+    } else {
+        after_a_program && onset.text.smart.code.tables.is_option_group(letter)
+    }
+    if !short { return .None }
+    // "Make dash j eight", but "dash p eighty colon eighty".
+    if after_a_program && !line.whole && line.joined(i + 1) && line.digits(i + 2) is .Some(value) && line.chain_sign(value.end) == 0 {
+        return onset.text.smart.code.found("-$letter ${value.text}", value.end)
+    }
+    onset.text.smart.code.found("-$letter", i + 2)
+}
+
+/// Letters, digits and hyphens, which an option is made of.
+priv fn is_option_word(line: onset.text.smart.code.Line, at: u64) -> bool {
+    at < line.words.len() && std.bytes.of_str(line.words[at].core).all({ b => std.text.is_ascii_alnum(b) || b == '-' })
+}
+
+/// How many words from word `at` on are one option of several words that are said without the dash, and
+/// 0 for none.
+priv fn words_of_a_long_option(line: onset.text.smart.code.Line, at: u64) -> u64 {
+    if !line.joined(at) { return 0 }
+    let second = line.lower(at + 1)
+    let two = match line.lower(at) {
+        "all" => second is "features" | "targets"
+        "dangerously" => { return if second == "skip" && line.joined(at + 1) && line.is(at + 2, "permissions") { 3 } else { 0 } }
+        "dry" => second == "run"
+        "force" => {
+            if second == "with" && line.joined(at + 1) && line.is(at + 2, "lease") { return 3 }
+            second == "recreate"
+        }
+        "frozen" => second == "lockfile"
+        "ignore" => second == "case"
+        "legacy" => { return if second == "peer" && line.joined(at + 1) && line.is(at + 2, "deps") { 3 } else { 0 } }
+        "log" => second == "level"
+        "name" => second is "only" | "status"
+        "no" => second is "cache" | "edit" | "verify"
+        "remove" => second == "orphans"
+        "save" => second is "dev" | "exact"
+        "set" => second == "upstream"
+        "show" => second == "current"
+        _ => false
+    }
+    if two { 2 } else { 0 }
+}
+
+/// The two dashes at word `i` stand between a git command and a path: no option of git is followed by a
+/// slash or a dot right after its name.
+priv fn names_files_after_git(line: onset.text.smart.code.Line, i: u64) -> bool {
+    let sign = line.sign(i + 3)
+    if (sign != '/' && sign != '.') || !line.joined(i + 1) || !line.joined(i + 2) { return false }
+    let takes_files = false
+    let k = i
+    while true {
+        if k == 0 || line.words[k - 1].ends_sentence() { return false }
+        k -= 1
+        match line.lower(k) {
+            "git" => { break }
+            "add" | "blame" | "checkout" | "diff" | "log" | "reset" | "restore" | "rm" | "show" => { takes_files = true }
+            _ => {}
+        }
+    }
+    if !takes_files { return false }
+    let paths = line.chains(i + 2, "./-_")
+    paths.len() > 0 && paths.end(0) > i + 4
+}
+
+/// Options of one letter said one by one, or as a word no language has: "r f", "fd".
+priv fn option_letters(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let letters = ""
+    let end = i
+    while end < line.words.len() && onset.text.smart.code.is_letter(line.words[end]) && (end == i || line.joined(end - 1)) {
+        letters.push(line.words[end].lower())
+        end += 1
+    }
+    if letters.len() > 1 && onset.text.smart.code.tables.is_option_group(letters) { return onset.text.smart.code.found("-$letters", end) }
+    if !line.whole || i >= line.words.len() { return .None }
+    let word = line.words[i].lower()
+    if word.len() < 2 || word.len() > 4 { return .None }
+    for b in std.bytes.of_str(word) {
+        if !std.text.is_ascii_alpha(b) || b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' { return .None }
+    }
+    onset.text.smart.code.found("-$word", i + 1)
+}
+
+/// A program stands shortly before word `i` in its sentence.
+priv fn program_before(line: onset.text.smart.code.Line, i: u64) -> bool {
+    let k = i
+    while k > i.saturating_sub(10) {
+        k -= 1
+        let word = line.words[k]
+        if word.ends_sentence() { return false }
+        if onset.text.smart.code.program(word.core) is .Some(program) {
+            if !program.word || k + 1 == i || onset.text.smart.code.command_of(word.core, line.words[k + 1].core).is_some() { return true }
+        }
+    }
+    false
+}
+
+/// "NPM run dev" inside a sentence is "npm run dev", with "test colon watch" as one script.
+priv fn program_name(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let word = line.words[i]
+    let .Some(program) = onset.text.smart.code.program(word.core) else { return .None }
+    if !program.commands || !line.joined(i) || onset.text.smart.code.command_of(word.core, line.words[i + 1].core).is_none() { return .None }
+    let name = word.lower()
+    if line.is(i + 1, "run") && line.joined(i + 1) && line.is(i + 3, "colon") && line.joined(i + 2) && line.joined(i + 3) {
+        let script = onset.core.chars.ascii_lowercase(line.words[i + 2].core)
+        return onset.text.smart.code.found("$name run $script:${onset.core.chars.ascii_lowercase(line.words[i + 4].core)}", i + 5)
+    }
+    // "npm" is right already.
+    if word.core.len() < 2 || !std.bytes.of_str(word.core).all(std.text.is_ascii_upper) { return .None }
+    onset.text.smart.code.found("$name ${onset.core.chars.ascii_lowercase(line.words[i + 1].core)}", i + 2)
+}
+
+@derive(Copy, Eq)
+enum Style { Camel, Snake, Kebab, Pascal }
+
+/// The style that "camel" or "camelcase" names. Everything but its letters is left out.
+priv fn style_of(word: str) -> Option<Style> {
+    match word {
+        "camel" => .Some(.Camel)
+        "snake" => .Some(.Snake)
+        "kebab" => .Some(.Kebab)
+        "pascal" => .Some(.Pascal)
+        _ => .None
+    }
+}
+
+/// "Camel case user id" is "userId". "We use camel case for variables" speaks of the case.
+priv fn cased(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let letters = ""
+    for b in std.bytes.of_str(line.words[i].core) {
+        if std.text.is_ascii_alpha(b) {
+            // The longest is "pascalcase".
+            if letters.len() == 10 { return .None }
+            letters.push_byte(std.text.ascii_lower(b) & 127)
+        }
+    }
+    let start = i + 1
+    let named = style_of(letters)
+    if named.is_some() {
+        if !line.joined(i) || !line.is(i + 1, "case") { return .None }
+        start = i + 2
+    } else if letters.ends_with("case") {
+        named = style_of(letters[..letters.len() - 4])
+    }
+    let .Some(style) = named else { return .None }
+    if !line.joined(start - 1) || line.before(i) is "in" | "the" { return .None }
+    let parts: Vec<str> = []
+    let end = start
+    while parts.len() < 5 && end < line.words.len() && (end == start || line.joined(end - 1)) {
+        let word = line.words[end]
+        let lower = word.lower()
+        // "Created at" and "get user by id".
+        let goes_on = parts.len() > 0
+            && ((lower == "at" && parts[parts.len() - 1].ends_with("ed"))
+                || (lower is "by" | "to" && line.joined(end) && !onset.text.smart.code.tables.is_joining(line.lower(end + 1))))
+        if (!goes_on && onset.text.smart.code.tables.is_joining(lower)) || line.chain_sign(end) != 0 || !std.bytes.of_str(word.core).all(std.text.is_ascii_alnum) { break }
+        if onset.text.smart.code.tables.is_naming(lower) && !(style == .Kebab && lower == "file") { return .None }
+        parts.push(onset.core.chars.ascii_lowercase(word.core))
+        end += 1
+    }
+    // One word looks the same in every case but Pascal.
+    if parts.len() == 0 || (parts.len() == 1 && (style != .Pascal || start == i + 1)) { return .None }
+    let text = match style {
+        .Snake => std.text.join(parts, "_")
+        .Kebab => std.text.join(parts, "-")
+        .Camel => humped(parts, false)
+        .Pascal => humped(parts, true)
+    }
+    if line.joined(end - 1) && line.is(end, "dot") && line.joined(end) && line.ending(end + 1) is .Some(ending) {
+        text.push(".")
+        text.push(ending.text)
+        end = ending.end
+    }
+    onset.text.smart.code.found(move text, end)
+}
+
+/// "The use effect hook" is "the useEffect hook".
+priv fn hook(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.is(i, "use") || !line.joined(i) { return .None }
+    // "Can you use two hooks" has the verb.
+    match line.before(i) {
+        "a" | "and" | "custom" | "from" | "in" | "my" | "of" | "our" | "react" | "the" | "this" | "with" | "your" => {}
+        _ => { return .None }
+    }
+    let parts: Vec<str> = ["use"]
+    for at in i + 1..std.num.min(i + 4, line.words.len()) {
+        if parts.len() > 1 && line.is(at, "hook") { return onset.text.smart.code.found(humped(parts, false), at) }
+        if !line.joined(at) || onset.text.smart.code.tables.is_joining(line.lower(at)) || line.sign(at) != 0 { return .None }
+        parts.push(onset.core.chars.ascii_lowercase(line.words[at].core))
+    }
+    .None
+}
+
+/// "The function is called get user by id" and "a component called Date Range Picker". The name of a
+/// function starts with what it does, and a component's has capitals, so "the function is called every
+/// minute" stays.
+priv fn called(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    match line.before(i) {
+        "called" | "named" => {}
+        "it" if i > 1 && line.lower(i - 2) is "call" | "name" => {}
+        _ => { return .None }
+    }
+    let .Some(thing) = is_a_thing(line, i) else { return .None }
+    let parts: Vec<str> = []
+    let end = i
+    while end < line.words.len() {
+        let word = line.words[end]
+        let lower = word.lower()
+        if parts.len() == 5 || (end > i && !line.joined(end - 1)) || line.sign(end) != 0 { break }
+        let fits = if thing {
+            word.starts_upper()
+        } else if end == i {
+            onset.text.smart.code.tables.starts_a_function(lower)
+        } else {
+            !onset.text.smart.code.tables.is_joining(lower) || (lower is "by" | "from" | "to" && line.joined(end) && !onset.text.smart.code.tables.is_joining(line.lower(end + 1)))
+        }
+        if !fits { break }
+        if !std.bytes.of_str(word.core).all(std.text.is_ascii_alnum) { return .None }
+        parts.push(onset.core.chars.ascii_lowercase(word.core))
+        end += 1
+    }
+    if parts.len() > 1 { onset.text.smart.code.found(humped(parts, thing), end) } else { .None }
+}
+
+/// What the words before word `i` give a name to: a component or a class, or a function. `None` when it
+/// is neither.
+priv fn is_a_thing(line: onset.text.smart.code.Line, i: u64) -> Option<bool> {
+    let k = i
+    while k > i.saturating_sub(12) {
+        k -= 1
+        if line.words[k].ends_sentence() { return .None }
+        match line.lower(k) {
+            "function" | "helper" | "hook" | "method" => { return .Some(false) }
+            "class" | "component" | "interface" => { return .Some(true) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// "Something runs on port three thousand, start ours on three thousand and one."
+priv fn port(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !(line.before(i) is "and" | "at" | "from" | "on" | "or" | "ports" | "to") || std.text.is_ascii_digit(line.words[i].core.byte(0)) { return .None }
+    let digits = line.digits(i)
+    let .Some(number) = digits else { return .None }
+    if number.text.len() > 3 && is_between(number.text, 0, 65_535) && ends_here(line, number.end) && line.near(i, { w => w is "port" | "ports" }) { digits } else { .None }
+}
+
+/// The longest name with signs at word `i` that can be nothing else.
+priv fn chain(line: onset.text.smart.code.Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.sign_near(i, "./_") { return .None }
+    let word = line.lower(i)
+    // "Open to do dot md", but "I have to do dot ts first".
+    if word == "to" && line.is(i + 1, "do") && line.sign(i + 2) == '.' && line.joined(i) && line.joined(i + 1) && line.joined(i + 2) && (!line.has_before(i) || leads_to_a_todo(line.before(i))) {
+        if line.ending(i + 3) is .Some(ending) && onset.text.smart.code.tables.is_file_ending(ending.text) && !goes_on_about_endings(line, ending.end) {
+            return onset.text.smart.code.found("todo.${ending.text}", ending.end)
+        }
+    }
+    let sign = line.sign(i)
+    if sign != '.' && sign != '/' && sign != '_' {
+        if sign != 0 || onset.text.smart.code.tables.is_joining(word) { return .None }
+        // The word before a sign may only say what comes: "open dot env".
+        if onset.text.smart.code.tables.is_leading(word) && !line.is(i + 1, "underscore") && line.pair(i).len() == 0 && !names_a_file(line, i) { return .None }
+    }
+    let chains = line.chains(i, "./_-")
+    for k in 0..chains.len() {
+        if chains.end(k) <= i + 1 || !onset.core.strings.has_any(chains.text(k), "./_") { continue }
+        let name = judged(line, i, chains.text(k), chains.end(k))
+        if name.is_some() { return name }
+    }
+    .None
+}
+
+priv fn leads_to_a_todo(word: str) -> bool {
+    match word {
+        "a" | "and" | "at" | "check" | "edit" | "from" | "in" | "inside" | "into" | "my" | "of" | "open" | "our"
+            | "read" | "see" | "the" | "their" | "this" | "to" | "update" | "your" => true
+        _ => false
+    }
+}
+
+/// "Dot pdf files", "dot png and dot jpg": the ending before `end` is one kind of file.
+priv fn goes_on_about_endings(line: onset.text.smart.code.Line, end: u64) -> bool {
+    line.after(end) is "and" | "ending" | "extension" | "file" | "files" | "format" | "or"
+}
+
+/// Word `i` is the last one of a file's name, though it may also say what comes: "in order list dot tsx"
+/// and "the page dot tsx", but "the page takes dot pdf files".
+priv fn names_a_file(line: onset.text.smart.code.Line, i: u64) -> bool {
+    let noun = false
+    match line.lower(i) {
+        "endpoint" | "file" | "folder" | "list" | "page" | "path" | "route" => { noun = true }
+        // "People upload dot png": only after "the" and the like is it surely no verb.
+        "call" | "download" | "export" | "find" | "import" | "post" | "print" | "type" | "upload" | "url" => {}
+        _ => { return false }
+    }
+    if line.sign(i + 1) != '.' || !line.joined(i) || !line.joined(i + 1) || !line.has_before(i) { return false }
+    let .Some(ending) = line.ending(i + 2) else { return false }
+    if !onset.text.smart.code.tables.is_file_ending(ending.text) || goes_on_about_endings(line, ending.end) { return false }
+    let before = line.before(i)
+    match before {
+        "at" | "from" | "his" | "in" | "inside" | "into" | "my" | "of" | "our" | "the" | "their" | "this" | "your" => true
+        _ => noun && !onset.text.smart.code.tables.is_joining(before) && !onset.text.smart.code.tables.is_leading(before)
+    }
+}
+
+/// "They end in dot part": whatever the ending is, it is one.
+priv fn is_a_spoken_ending(line: onset.text.smart.code.Line, i: u64, lower: str) -> bool {
+    line.in_code() && lower.len() > 2 && lower.starts_with(".") && std.bytes.of_str(lower[1..]).all(std.text.is_ascii_alnum)
+        && line.before(i) is "and" | "ending" | "extension" | "in" | "is" | "on" | "or" | "with"
+        && line.near(i, { w => w is "end" | "ending" | "endings" | "ends" | "extension" | "extensions" })
+}
+
+/// Writes the name `text` that starts at word `i`, when it can be nothing else.
+priv fn judged(line: onset.text.smart.code.Line, i: u64, text: str, end: u64) -> Option<onset.text.smart.numbers.Written> {
+    let lower = onset.core.chars.ascii_lowercase(text)
+    let before = line.before(i)
+    let after = line.after(end)
+    let ends = ends_here(line, end)
+    let slashes = lower.count("/")
+    let first_slash = lower.find_byte_in(0, lower.len(), '/')
+    let determined = before is "a" | "an" | "each" | "every" | "the" | "this" | "that" | "his" | "her"
+
+    if domain(lower) is .Some(strength) {
+        let thing = slashes == 0 && onset.text.smart.code.tables.is_dot_com_thing(after)
+        let led = before is "at" | "called" | "from" | "is" | "on" | "open" | "to" | "via" | "visit"
+        let known = strength == .Sure || slashes > 0 || (led && ends)
+        // "The New York Times dot com": where the name starts is not said.
+        let several = i > 1 && line.words[i].starts_upper() && line.has_before(i) && line.words[i - 1].starts_upper() && !onset.text.smart.code.tables.is_joining(before)
+        if known && !thing && !several && first_slash > 3 { return onset.text.smart.code.found(line.written(text), end) }
+    }
+    if is_dot_file(lower) { return onset.text.smart.code.found(move lower, end) }
+    if is_in_a_dot_folder(line, lower, after) { return onset.text.smart.code.found(line.written(lower), end) }
+    if is_a_spoken_ending(line, i, lower) { return onset.text.smart.code.found(move lower, end) }
+    // "All dot ts files".
+    if slashes == 0 && lower.starts_with(".") && onset.text.smart.code.tables.is_file_ending(lower[1..]) {
+        let spoken_of = after is "ending" | "extension" | "extensions" | "file" | "files" | "format" || before is "a" | "all" | "an" | "any" | "every" | "no" | "the"
+        return if spoken_of { onset.text.smart.code.found(move lower, end) } else { .None }
+    }
+    let last_slash = onset.text.smart.code.last_byte(lower, '/')
+    let last: view str = if slashes > 0 { lower[last_slash + 1..] } else { lower }
+    let dot = onset.text.smart.code.last_byte(last, '.')
+    if dot > 0 && dot < last.len() && !lower.starts_with("/") {
+        let stem: view str = last[..dot]
+        let ending: view str = last[dot + 1..]
+        // "It saves dot doc files", but "all config dot json files".
+        if slashes == 0 && after == "files" && !stem.contains(".") && !determined && !(before is "all" | "any" | "both" | "many" | "two") { return .None }
+        if onset.text.smart.code.tables.is_file_ending(ending) {
+            let product = if ending == "js" && slashes == 0 { onset.text.smart.code.tables.js_product(stem) } else { "" }
+            return onset.text.smart.code.found(if product.len() > 0 { product } else { line.written(text) }, end)
+        }
+        if line.in_code() && onset.text.smart.code.tables.is_word_ending(ending) {
+            let led = before is "from" | "in" | "into" | "to" | "check" | "look" || onset.text.smart.code.tables.is_leading(before)
+            if slashes > 0 || stem.contains(".") || after == "file" || (ends && !determined && ending.len() > 1 && led) { return onset.text.smart.code.found(line.written(text), end) }
+        }
+    }
+    if !line.in_code() { return .None }
+    let first_dot = lower.find_byte_in(0, lower.len(), '.')
+    if slashes == 0 && first_dot < lower.len() && !determined {
+        let object = onset.text.smart.code.tables.object_name(lower[..first_dot])
+        let rest: view str = text[first_dot + 1..]
+        if object.len() > 0 && (object != "this" || onset.core.strings.has_any(rest, "._")) {
+            let name = "$object."
+            if rest.starts_with("env.") {
+                name.push("env.")
+                name.push(onset.core.chars.uppercase(rest[4..]))
+            } else {
+                name.push(rest)
+            }
+            return onset.text.smart.code.found(move name, end)
+        }
+    }
+    if slashes > 0 { return path(line, i, text, lower, end) }
+    // "The database underscore url column". "The numbers underscore the need" has "the".
+    let line_at = lower.find_byte_in(0, lower.len(), '_')
+    if line_at == 0 || line_at + 1 >= lower.len() || first_dot < lower.len() || lower.contains("-")
+        || onset.text.smart.code.tables.is_of_the_sign(lower[line_at + 1..]) || onset.text.smart.code.tables.is_of_the_sign(lower[..line_at]) { return .None }
+    let variable = line.near(i, { w => w is "env" | "envs" | "environment" })
+    onset.text.smart.code.found(if variable { onset.core.chars.uppercase(text) } else { onset.text.smart.code.lowered(text) }, end)
+}
+
+/// A folder, an address on a site, a branch or a command of an assistant. `lower` is `text` in lower
+/// case.
+priv fn path(line: onset.text.smart.code.Line, i: u64, text: str, lower: str, end: u64) -> Option<onset.text.smart.numbers.Written> {
+    let slashes = lower.count("/")
+    let first: view str = lower[..lower.find_byte_in(0, lower.len(), '/')]
+    let last: view str = lower[onset.text.smart.code.last_byte(lower, '/') + 1..]
+    if last.len() == 0 || onset.text.smart.code.tables.is_of_the_sign(last) { return .None }
+    let before = line.before(i)
+    if first.len() == 0 && slashes == 1 {
+        let after = line.after(end)
+        // "Feature slash login" is no "feature" and "/login".
+        let speaks = before == "then" || onset.text.smart.code.tables.is_joining(before) || onset.text.smart.code.tables.is_leading(before)
+            || onset.text.smart.code.tables.visits_an_address(before) || onset.text.smart.code.tables.is_about_a_path(before) || onset.text.smart.code.tables.is_telling(before)
+        if onset.text.smart.code.tables.leads_to_a_verb(before) || (line.has_before(i) && !speaks) { return .None }
+        let command = onset.text.smart.code.tables.is_slash_command(last) && (ends_here(line, end) || after == "command" || onset.text.smart.code.tables.is_telling(after))
+        let place = (onset.text.smart.code.tables.is_place(after) && line.has_before(i))
+            || (onset.text.smart.code.tables.visits_an_address(before)
+                && (before != "to" || (i > 1 && onset.text.smart.code.tables.goes_to_an_address(line.lower(i - 2))) || line.near(i, onset.text.smart.code.tables.is_about_a_path)))
+            // "A slash command called slash ship" and "the slash ship command".
+            || before is "called" | "named"
+            || (after == "command" && before is "my" | "our" | "the" | "your")
+        return if command || place { onset.text.smart.code.found(line.written(text), end) } else { .None }
+    }
+    if slashes == 1 && onset.text.smart.code.tables.starts_a_branch(first)
+        && (before is "from" | "into" | "on" | "onto" | "to" || line.near(i, onset.text.smart.code.tables.is_about_a_branch)) {
+        let name = lower.clone()
+        let after_name = line.more_words(end, mut name)
+        return onset.text.smart.code.found(move name, after_name)
+    }
+    let rooted = slashes > 1 || first.starts_with(".") || first.starts_with("localhost") || onset.text.smart.code.tables.is_folder(first) || line.near(i, onset.text.smart.code.tables.is_about_a_path)
+    if rooted { onset.text.smart.code.found(line.written(text), end) } else { .None }
+}
+
+/// ".env.local", also at the end of a path.
+priv fn is_dot_file(lower: str) -> bool {
+    let slash = onset.text.smart.code.last_byte(lower, '/')
+    let name: view str = if slash < lower.len() { lower[slash + 1..] } else { lower }
+    if !name.starts_with(".") { return false }
+    let from = name.find_byte_in(1, name.len(), '.')
+    if !onset.text.smart.code.tables.is_dotfile(name[1..from]) { return false }
+    while from + 1 < name.len() {
+        let to = name.find_byte_in(from + 1, name.len(), '.')
+        if !onset.text.smart.code.tables.is_env(name[from + 1..to]) { return false }
+        // ".env.local." ends in nothing.
+        if to + 1 == name.len() { return false }
+        from = to
+    }
+    true
+}
+
+/// ".github/workflows". `after` is the word after the name.
+priv fn is_in_a_dot_folder(line: onset.text.smart.code.Line, lower: str, after: str) -> bool {
+    if !lower.starts_with(".") || !line.in_code() { return false }
+    let slash = lower.find_byte_in(0, lower.len(), '/')
+    (slash < lower.len() || after is "directory" | "folder") && onset.text.smart.code.tables.is_dot_folder(lower[1..slash])
+}
+
+/// Words as one name with a capital at each word, and at the first if `capital`.
+priv fn humped(parts: [str], capital: bool) -> str {
+    let name = ""
+    for k in 0..parts.len() {
+        if k == 0 && !capital { name.push(parts[k]) } else { onset.text.smart.words.push_capitalized(mut name, parts[k]) }
+    }
+    name
+}
+
+@derive(Copy, Eq)
+enum Strength {
+    Sure
+    /// The last part is a word or could be: "the red dot app".
+    Maybe
+}
+
+/// Whether the part before the first slash is a web address.
+priv fn domain(text: str) -> Option<Strength> {
+    let host = onset.core.chars.ascii_lowercase(text[..text.find_byte_in(0, text.len(), '/')])
+    let bytes: [u8] = host
+    let label: u64 = 0
+    for at in 0..bytes.len() {
+        if bytes[at] == '.' {
+            if at == label { return .None }
+            label = at + 1
+        } else if !std.text.is_ascii_alnum(bytes[at]) && bytes[at] != '-' {
+            return .None
+        }
+    }
+    if label == 0 { return .None }
+    let last: view str = host[label..]
+    if onset.text.smart.code.tables.is_domain_ending(last) || host.ends_with(".co.uk") { return .Some(.Sure) }
+    if onset.text.smart.code.tables.is_word_domain(last) { .Some(.Maybe) } else { .None }
+}

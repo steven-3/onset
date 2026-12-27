@@ -1,6 +1,6 @@
 namespace compare.text.smart.numbers
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct Said { value: u64, end: u64, ordinal: bool }
 
 @derive(std.Json)

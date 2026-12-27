@@ -1,0 +1,29 @@
+namespace onset.text.learn.judge
+
+priv fn judged(heard: str, meant: str, inserted: str) -> str {
+    let .Some(found) = judge(words(heard), words(meant), inserted) else { return "-" }
+    "${found.heard}>${found.replacement}"
+}
+
+test "a word is what stands between the marks, with its place" {
+    let found = words("Hi (Dana), it's  here. Now")
+    assert joined(found) == "Hi Dana it's here Now"
+    assert found[1].start == 4 && found[1].end == 8
+    assert found[0].starts_sentence && !found[1].starts_sentence && found[4].starts_sentence
+    assert words(" ... !").len() == 0
+}
+
+test "another spelling of a name is a correction and another word is none" {
+    for case in [
+        ["Katelyn", "Kaitlyn", "Please ask Katelyn about the keys.", "Katelyn>Kaitlyn"]
+        ["type script", "TypeScript", "I wrote it in type script.", "type script>TypeScript"]
+        ["Dana", "Priya", "Ask Dana about it.", "-"]
+        ["house", "home", "It is a big house.", "-"]
+        ["Tuesday", "Thursday", "Come on Tuesday.", "-"]
+    ] { std.test.assert_eq(case[2], judged(case[0], case[1], case[2]), case[3]) }
+}
+
+test "a day or a month is no name to learn" {
+    assert is_calendar_word("tuesday") && is_calendar_word("august")
+    assert !is_calendar_word("katelyn")
+}

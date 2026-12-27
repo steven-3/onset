@@ -1,7 +1,7 @@
 namespace onset.text.smart.code.tables
 
-// What is known about code: file endings, web endings, programs. The port of
-// `crates/inflect-text/src/smart/code/tables.rs`, so far only what `keeps_its_case` reads.
+// What is known about code: file endings, web endings, folders, programs. The rules in this folder read
+// these and the words around them. The port of `crates/inflect-text/src/smart/code/tables.rs`.
 
 /// File endings that are no English word: "dot py" is a file ending and nothing else.
 pub fn is_file_ending(word: str) -> bool {
@@ -126,6 +126,489 @@ priv fn node_words_after(word: str) -> Option<u64> {
         "audit" | "init" | "link" | "run" | "view" | "why" => .Some(1)
         "build" | "ci" | "dev" | "lint" | "login" | "outdated" | "publish" | "start" | "test" | "typecheck" => .Some(0)
         "create" | "dlx" | "exec" | "x" => .Some(2)
+        _ => .None
+    }
+}
+
+/// File endings that are words or letters of their own: "the dot go away".
+pub fn is_word_ending(word: str) -> bool {
+    match word {
+        "app" | "c" | "dart" | "ex" | "example" | "fish" | "go" | "gradle" | "h" | "java" | "key" | "local" | "lock"
+            | "log" | "lua" | "map" | "numbers" | "pages" | "patch" | "pem" | "r" | "sh" | "swift" | "tar" | "test" | "text" => true
+        _ => false
+    }
+}
+
+/// The same where it is a word or could be: only as the end of a clause, or before a path.
+pub fn is_word_domain(word: str) -> bool {
+    match word {
+        "app" | "au" | "ca" | "cc" | "ch" | "co" | "de" | "eu" | "fr" | "gg" | "info" | "nl" | "sh" | "tv" | "uk"
+            | "xyz" => true
+        _ => false
+    }
+}
+
+/// What "dot com" describes when it is no address.
+pub fn is_dot_com_thing(word: str) -> bool {
+    match word {
+        "boom" | "bubble" | "business" | "businesses" | "bust" | "companies" | "company" | "crash" | "days" | "era"
+            | "millionaire" | "millionaires" | "name" | "names" | "startup" | "startups" | "stocks" | "world" | "years" => true
+        _ => false
+    }
+}
+
+pub fn is_mail_host(word: str) -> bool {
+    match word {
+        "aol" | "fastmail" | "gmail" | "gmx" | "googlemail" | "hey" | "hotmail" | "icloud" | "live" | "outlook"
+            | "proton" | "protonmail" | "yahoo" | "zoho" => true
+        _ => false
+    }
+}
+
+/// Words of a sentence that gives a mail address.
+pub fn is_about_mail(word: str) -> bool {
+    match word {
+        "address" | "bcc" | "cc" | "contact" | "copy" | "e-mail" | "email" | "emails" | "forward" | "invite"
+            | "invoice" | "mail" | "reach" | "reply" | "send" | "sent" | "write" => true
+        _ => false
+    }
+}
+
+/// Files whose name starts with a dot and that nothing else is called.
+pub fn is_dotfile(word: str) -> bool {
+    match word {
+        "bash_profile" | "bashrc" | "dockerignore" | "editorconfig" | "env" | "envrc" | "eslintignore" | "eslintrc"
+            | "gitattributes" | "gitconfig" | "gitignore" | "gitkeep" | "gitmodules" | "npmignore" | "npmrc" | "nvmrc"
+            | "prettierignore" | "prettierrc" | "zprofile" | "zshenv" | "zshrc" => true
+        _ => false
+    }
+}
+
+/// Folders whose name starts with a dot, which are words too.
+pub fn is_dot_folder(word: str) -> bool {
+    match word {
+        "agents" | "aws" | "cache" | "cargo" | "claude" | "codex" | "config" | "cursor" | "docker" | "git" | "github"
+            | "gitlab" | "husky" | "idea" | "local" | "next" | "ssh" | "storybook" | "vercel" | "vscode" => true
+        _ => false
+    }
+}
+
+/// What may follow "dot env".
+pub fn is_env(word: str) -> bool {
+    match word {
+        "ci" | "development" | "example" | "local" | "production" | "sample" | "staging" | "test" => true
+        _ => false
+    }
+}
+
+/// Folders a path starts with.
+pub fn is_folder(word: str) -> bool {
+    match word {
+        "api" | "app" | "apps" | "assets" | "bin" | "build" | "client" | "components" | "config" | "crates" | "dist"
+            | "docs" | "etc" | "examples" | "fixtures" | "home" | "hooks" | "lib" | "library" | "node_modules" | "origin"
+            | "packages" | "pages" | "public" | "routes" | "scripts" | "server" | "source" | "src" | "static" | "styles"
+            | "supabase" | "test" | "tests" | "tmp" | "usr" | "utils" | "var" | "views" => true
+        _ => false
+    }
+}
+
+/// What a branch name starts with.
+pub fn starts_a_branch(word: str) -> bool {
+    match word {
+        "bug" | "bugfix" | "chore" | "ci" | "docs" | "experiment" | "feat" | "feature" | "fix" | "hotfix" | "perf"
+            | "refactor" | "release" | "spike" | "style" | "test" => true
+        _ => false
+    }
+}
+
+/// Words of a sentence about a branch.
+pub fn is_about_a_branch(word: str) -> bool {
+    match word {
+        "branch" | "branches" | "called" | "checkout" | "delete" | "git" | "merge" | "merged" | "named" | "onto"
+            | "origin" | "pull" | "push" | "rebase" | "switch" => true
+        _ => false
+    }
+}
+
+/// Words of a sentence about a path or an address.
+pub fn is_about_a_path(word: str) -> bool {
+    match word {
+        "directory" | "endpoint" | "endpoints" | "folder" | "import" | "imports" | "path" | "paths" | "redirect"
+            | "redirects" | "route" | "routes" | "url" | "urls" => true
+        _ => false
+    }
+}
+
+/// What stands right after an address: "the slash login page".
+pub fn is_place(word: str) -> bool {
+    match word {
+        "directory" | "endpoint" | "folder" | "handler" | "page" | "path" | "route" | "screen" | "url" | "view" => true
+        _ => false
+    }
+}
+
+/// The commands of coding assistants.
+pub fn is_slash_command(word: str) -> bool {
+    match word {
+        "agents" | "btw" | "bug" | "clear" | "compact" | "config" | "context" | "cost" | "doctor" | "effort" | "exit"
+            | "export" | "fast" | "goal" | "help" | "hooks" | "ide" | "init" | "login" | "logout" | "loop" | "mcp"
+            | "memory" | "model" | "new" | "permissions" | "plan" | "plugin" | "quit" | "rename" | "resume" | "review"
+            | "rewind" | "skills" | "status" | "statusline" | "undo" | "usage" | "vim" => true
+        _ => false
+    }
+}
+
+/// Those that take a sentence: "slash compact keep the test results".
+pub fn takes_a_sentence(word: str) -> bool {
+    match word {
+        "btw" | "compact" | "effort" | "goal" | "loop" | "rename" | "resume" => true
+        _ => false
+    }
+}
+
+/// Words before an option in a sentence that names no program: "run it with dash dash verbose".
+pub fn leads_to_an_option(word: str) -> bool {
+    match word {
+        "a" | "add" | "and" | "called" | "does" | "drop" | "flag" | "is" | "option" | "or" | "pass" | "passing"
+            | "remove" | "set" | "the" | "try" | "use" | "using" | "via" | "with" | "without" => true
+        _ => false
+    }
+}
+
+/// Short options said as one word.
+pub fn is_option_group(word: str) -> bool {
+    match word {
+        "al" | "am" | "avz" | "czf" | "eo" | "fd" | "fdx" | "it" | "la" | "lah" | "ld" | "lh" | "lt" | "ne" | "np"
+            | "rf" | "ri" | "rn" | "sf" | "tulpn" | "ul" | "vv" | "xe" | "xvf" | "xzf" | "zxvf" => true
+        _ => false
+    }
+}
+
+/// Words that are never part of a name in code: they join or start clauses.
+pub fn is_joining(word: str) -> bool {
+    match word {
+        "a" | "about" | "after" | "also" | "although" | "am" | "an" | "and" | "any" | "are" | "as" | "at" | "be"
+            | "because" | "been" | "before" | "being" | "between" | "but" | "by" | "can" | "could" | "did" | "do" | "does"
+            | "during" | "each" | "every" | "for" | "from" | "had" | "has" | "have" | "he" | "her" | "here" | "hers" | "his"
+            | "how" | "i" | "i'm" | "if" | "in" | "instead" | "into" | "is" | "isn't" | "it" | "it's" | "its" | "just"
+            | "like" | "may" | "maybe" | "me" | "might" | "mine" | "must" | "my" | "not" | "of" | "off" | "on" | "onto"
+            | "or" | "our" | "ours" | "over" | "perhaps" | "please" | "she" | "should" | "since" | "so" | "some" | "than"
+            | "that" | "that's" | "the" | "their" | "them" | "then" | "there" | "these" | "they" | "this" | "those"
+            | "though" | "through" | "to" | "too" | "under" | "until" | "up" | "us" | "very" | "via" | "was" | "we" | "were"
+            | "what" | "when" | "where" | "whether" | "which" | "while" | "who" | "why" | "will" | "with" | "without"
+            | "would" | "yet" | "you" | "your" => true
+        _ => false
+    }
+}
+
+/// Words before "slash" or "dot" that say what comes and are no part of it: "open dot env", "the route
+/// slash users". A path starts at the symbol after them.
+pub fn is_leading(word: str) -> bool {
+    match word {
+        "accept" | "add" | "all" | "allow" | "another" | "attach" | "call" | "called" | "cat" | "cd" | "change"
+            | "check" | "convert" | "copy" | "create" | "delete" | "deleted" | "do" | "download" | "edit" | "endpoint"
+            | "enter" | "export" | "file" | "find" | "folder" | "get" | "hit" | "hits" | "ignore" | "import" | "inside"
+            | "list" | "load" | "ls" | "made" | "make" | "missing" | "move" | "named" | "need" | "new" | "no" | "only"
+            | "open" | "page" | "parse" | "patch" | "path" | "post" | "print" | "put" | "read" | "redirect" | "remove"
+            | "rename" | "route" | "run" | "save" | "say" | "see" | "send" | "start" | "support" | "supports" | "try"
+            | "two" | "type" | "update" | "upload" | "url" | "use" | "used" | "using" | "visit" | "write" | "wrote" => true
+        _ => false
+    }
+}
+
+/// Words before "to" after which "slash" starts an address: "it goes to slash home". "Going to slash
+/// prices" has the verb.
+pub fn goes_to_an_address(word: str) -> bool {
+    match word {
+        "back" | "go" | "goes" | "navigate" | "navigates" | "redirected" | "redirects" | "went" => true
+        _ => false
+    }
+}
+
+/// Words before "slash" that an address follows: "redirect slash home".
+pub fn visits_an_address(word: str) -> bool {
+    match word {
+        "at" | "delete" | "endpoint" | "get" | "hit" | "hits" | "open" | "patch" | "path" | "post" | "put"
+            | "redirect" | "route" | "to" | "under" | "url" | "visit" => true
+        _ => false
+    }
+}
+
+/// Words beside "slash" or "underscore" that speak of the sign itself: "a letter, underscore or digit".
+pub fn is_of_the_sign(word: str) -> bool {
+    match word {
+        "character" | "characters" | "command" | "commands" | "digit" | "digits" | "key" | "keys" | "letter"
+            | "letters" | "mark" | "marks" | "menu" | "missing" | "sign" | "signs" | "symbol" | "symbols" => true
+        _ => false
+    }
+}
+
+/// Endings whose files are often named with a capital: "Button.tsx", "Budget.pdf".
+pub fn is_capital_ending(word: str) -> bool {
+    match word {
+        "cs" | "csv" | "doc" | "docx" | "java" | "jpg" | "jsx" | "kt" | "md" | "mov" | "mp4" | "pages" | "pdf" | "png"
+            | "ppt" | "pptx" | "svelte" | "swift" | "tsx" | "txt" | "vue" | "xls" | "xlsx" | "zip" => true
+        _ => false
+    }
+}
+
+/// Folders that have a capital.
+pub fn is_capital_folder(word: str) -> bool {
+    match word {
+        "applications" | "desktop" | "documents" | "downloads" | "library" | "movies" | "pictures" | "sources"
+            | "users" => true
+        _ => false
+    }
+}
+
+/// Words before "at" that are no mailbox: "look at example dot com".
+pub fn is_no_mailbox(word: str) -> bool {
+    match word {
+        "account" | "arrive" | "available" | "back" | "book" | "booked" | "buy" | "call" | "chat" | "check"
+            | "everybody" | "everyone" | "everything" | "find" | "folks" | "form" | "found" | "going" | "here" | "home"
+            | "interview" | "is" | "job" | "link" | "listed" | "live" | "look" | "looked" | "looking" | "meet" | "meeting"
+            | "met" | "more" | "online" | "order" | "out" | "page" | "people" | "post" | "read" | "register" | "shop"
+            | "sign" | "site" | "someone" | "start" | "started" | "stay" | "stuff" | "talk" | "team" | "there" | "things"
+            | "today" | "tomorrow" | "up" | "website" | "work" | "worked" | "working" => true
+        _ => false
+    }
+}
+
+/// Words before "slash" that make it the verb: "this will slash costs".
+pub fn leads_to_a_verb(word: str) -> bool {
+    match word {
+        "can" | "can't" | "could" | "did" | "didn't" | "do" | "does" | "don't" | "he" | "i" | "it" | "might" | "must"
+            | "she" | "should" | "they" | "we" | "will" | "won't" | "would" | "you" => true
+        _ => false
+    }
+}
+
+/// Words of a sentence about a program, not of its command line.
+pub fn is_telling(word: str) -> bool {
+    match word {
+        "again" | "better" | "breaks" | "broke" | "broken" | "crashed" | "crashes" | "error" | "errors" | "everything"
+            | "failed" | "failing" | "fails" | "first" | "gave" | "gives" | "good" | "great" | "hangs" | "looks" | "needs"
+            | "never" | "nothing" | "now" | "said" | "says" | "shows" | "slow" | "still" | "stopped" | "stuck" | "takes"
+            | "today" | "tomorrow" | "tonight" | "took" | "tried" | "unless" | "worked" | "working" | "works" => true
+        _ => false
+    }
+}
+
+/// What comes after "camel case" when the writing itself is meant.
+pub fn is_naming(word: str) -> bool {
+    match word {
+        "better" | "column" | "columns" | "convention" | "conventions" | "everywhere" | "field" | "fields" | "file"
+            | "filenames" | "files" | "format" | "functions" | "identifiers" | "keys" | "name" | "names" | "naming" | "only"
+            | "properties" | "rule" | "style" | "throughout" | "variable" | "variables" | "version" | "versions" => true
+        _ => false
+    }
+}
+
+/// What a function's name starts with.
+pub fn starts_a_function(word: str) -> bool {
+    match word {
+        "add" | "build" | "calculate" | "check" | "compute" | "convert" | "create" | "delete" | "fetch" | "find"
+            | "format" | "generate" | "get" | "handle" | "has" | "is" | "load" | "make" | "merge" | "parse" | "read"
+            | "remove" | "render" | "reset" | "save" | "send" | "set" | "sort" | "sync" | "toggle" | "update" | "use"
+            | "validate" | "write" => true
+        _ => false
+    }
+}
+
+/// Commands of one word that are English words too. Said alone into a terminal they are typed.
+pub fn is_typed_alone(word: str) -> bool {
+    match word {
+        "clear" | "exit" | "history" | "logout" => true
+        _ => false
+    }
+}
+
+pub fn is_node_program(word: str) -> bool {
+    match word {
+        "bun" | "bunx" | "npm" | "npx" | "pnpm" | "yarn" => true
+        _ => false
+    }
+}
+
+/// What follows a command of git, and shows that "get" was "git": "get push origin main".
+pub fn is_git_name(word: str) -> bool {
+    match word {
+        "develop" | "head" | "main" | "master" | "origin" | "pop" | "upstream" => true
+        _ => false
+    }
+}
+
+/// Words by which speakers take back what they said, which no command has.
+pub fn takes_back(word: str) -> bool {
+    match word {
+        "actually" | "no" | "nope" | "oops" | "scratch" | "sorry" | "wait" => true
+        _ => false
+    }
+}
+
+/// Programs one asks for in words too, with a path: "kill local host three thousand".
+pub fn needs_an_option(word: str) -> bool {
+    match word {
+        "claude" | "codex" | "echo" | "kill" | "open" | "ping" => true
+        _ => false
+    }
+}
+
+/// Endings the recognizer writes as a word it knows.
+/// Nothing for any other word.
+pub fn misheard_ending(word: str) -> str {
+    match word {
+        "pie" => "py"
+        "jason" => "json"
+        "tamil" => "toml"
+        "yamel" => "yaml"
+        _ => ""
+    }
+}
+
+/// What is a product with ".js" at its end.
+/// Nothing for any other word.
+pub fn js_product(word: str) -> str {
+    match word {
+        "chart" => "Chart.js"
+        "d3" => "D3.js"
+        "discord" => "discord.js"
+        "express" => "Express.js"
+        "next" => "Next.js"
+        "node" => "Node.js"
+        "nuxt" => "Nuxt.js"
+        "react" => "React.js"
+        "three" => "Three.js"
+        "3" => "Three.js"
+        "vue" => "Vue.js"
+        _ => ""
+    }
+}
+
+/// What a member is called on: "console dot log".
+/// Nothing for any other word.
+pub fn object_name(word: str) -> str {
+    match word {
+        "array" => "Array"
+        "axios" => "axios"
+        "console" => "console"
+        "document" => "document"
+        "fs" => "fs"
+        "json" => "JSON"
+        "jason" => "JSON"
+        "math" => "Math"
+        "module" => "module"
+        "np" => "np"
+        "object" => "Object"
+        "os" => "os"
+        "pd" => "pd"
+        "process" => "process"
+        "promise" => "Promise"
+        "props" => "props"
+        "req" => "req"
+        "res" => "res"
+        "self" => "self"
+        "sys" => "sys"
+        "this" => "this"
+        "window" => "window"
+        _ => ""
+    }
+}
+
+/// Whole file names that are not written in lower case.
+/// Asked in lower case. Nothing for any other name.
+pub fn written_name(word: str) -> str {
+    match word {
+        "agents.md" => "AGENTS.md"
+        "changelog.md" => "CHANGELOG.md"
+        "claude.md" => "CLAUDE.md"
+        "cmakelists.txt" => "CMakeLists.txt"
+        "contributing.md" => "CONTRIBUTING.md"
+        "cargo.lock" => "Cargo.lock"
+        "cargo.toml" => "Cargo.toml"
+        "gemini.md" => "GEMINI.md"
+        "info.plist" => "Info.plist"
+        "license.md" => "LICENSE.md"
+        "license.txt" => "LICENSE.txt"
+        "package.swift" => "Package.swift"
+        "readme.md" => "README.md"
+        "security.md" => "SECURITY.md"
+        "skill.md" => "SKILL.md"
+        _ => ""
+    }
+}
+
+/// Names the recognizer writes as two words.
+/// Nothing for any others.
+pub fn joined_name(first: str, second: str) -> str {
+    match first {
+        "bash" => if second == "rc" { "bashrc" } else { "" }
+        "docker" => match second {
+            "compose" => "docker-compose"
+            "ignore" => "dockerignore"
+            _ => ""
+        }
+        "editor" => if second == "config" { "editorconfig" } else { "" }
+        "git" => match second {
+            "attributes" => "gitattributes"
+            "config" => "gitconfig"
+            "hub" => "github"
+            "ignore" => "gitignore"
+            "keep" => "gitkeep"
+            "modules" => "gitmodules"
+            _ => ""
+        }
+        "js" => if second == "config" { "jsconfig" } else { "" }
+        "node" => if second == "modules" { "node_modules" } else { "" }
+        "npm" => match second {
+            "ignore" => "npmignore"
+            "rc" => "npmrc"
+            _ => ""
+        }
+        "nvm" => if second == "rc" { "nvmrc" } else { "" }
+        "package" => if second == "lock" { "package-lock" } else { "" }
+        "prettier" => match second {
+            "ignore" => "prettierignore"
+            "rc" => "prettierrc"
+            _ => ""
+        }
+        "read" => if second == "me" { "readme" } else { "" }
+        "rip" => if second == "grep" { "ripgrep" } else { "" }
+        "ts" => if second == "config" { "tsconfig" } else { "" }
+        "vs" => if second == "code" { "vscode" } else { "" }
+        "zsh" => if second == "rc" { "zshrc" } else { "" }
+        _ => ""
+    }
+}
+
+/// A program. Its commands are in `words_after`.
+@derive(Copy)
+pub struct Program {
+    /// How many plain words may follow the program without a command word.
+    pub words: u64
+    /// The name is an English word, or an everyday product, and needs an option or a path beside it when
+    /// no command word of its own follows.
+    pub word: bool
+    /// It has command words.
+    pub commands: bool
+}
+
+/// The program called `name`, in lower case.
+pub fn program(name: str) -> Option<Program> {
+    match name {
+        "brew" | "bun" | "cargo" | "docker" | "gh" | "git" | "go" | "kubectl" | "make" | "npm" | "pip" | "pnpm"
+            | "supabase" | "swift" | "terraform" | "vercel" | "wrangler" | "yarn" => .Some(Program { words: 0, word: true, commands: true })
+        "bunx" | "npx" => .Some(Program { words: 3, word: false, commands: false })
+        "cat" | "claude" | "code" | "codex" | "export" | "head" | "java" | "kill" | "less" | "nano" | "node"
+            | "open" | "ping" | "python" | "python3" | "source" | "tail" | "tar" | "xcodebuild" => .Some(Program { words: 1, word: true, commands: false })
+        "cd" | "curl" | "killall" | "ls" | "nvim" | "pkill" | "psql" | "rmdir" | "ssh" | "unzip" | "vim" | "vitest"
+            | "wc" | "wget" => .Some(Program { words: 1, word: false, commands: false })
+        "chmod" | "chown" | "cp" | "grep" | "mv" | "rg" | "rsync" | "scp" => .Some(Program { words: 2, word: false, commands: false })
+        "echo" | "touch" => .Some(Program { words: MANY, word: true, commands: false })
+        "htop" | "pwd" | "pytest" | "tsc" | "whoami" => .Some(Program { words: 0, word: false, commands: false })
+        "mkdir" | "rm" => .Some(Program { words: MANY, word: false, commands: false })
+        // "PS thanks" is no command.
+        "ps" => .Some(Program { words: 0, word: false, commands: true })
         _ => .None
     }
 }

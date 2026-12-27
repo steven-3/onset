@@ -1,0 +1,395 @@
+namespace onset.text.smart.code.command
+
+// A dictation that is one command, written as it is typed: "Git checkout dash b feature slash dark
+// mode." is "git checkout -b feature/dark-mode", with no capital and no full stop. Every word must have
+// its place in the command, so "git status shows nothing" stays a sentence. The port of
+// `crates/inflect-text/src/smart/code/command.rs`.
+
+/// The most words a command has.
+const LONGEST: u64 = 40
+
+pub fn read(dictated: str, place: onset.core.style.CodePlace) -> Option<str> {
+    let text = onset.core.chars.trimmed(dictated)
+    if text.contains("\n") { return .None }
+    let line = onset.text.smart.code.Line.of_a_command(text, place)
+    if line.words.len() == 0 || line.words.len() > LONGEST { return .None }
+    let end = line.words.len() - 1
+    for k in 0..end { if !is_made_of(line.words[k].trail, ",/\"'") { return .None } }
+    if !is_made_of(line.words[end].trail, "./\"'") { return .None }
+    if place is .Terminal && end == 0 && onset.text.smart.code.tables.is_typed_alone(line.lower(0)) { return .Some(line.lower(0)) }
+    let assistant = assistant_command(line)
+    if assistant.is_some() { return assistant }
+    let command = Command { out: [], plain: 0, sure: false, path: false, may_be_a_word: false }
+    if !command.program(line, 0) { return .None }
+    let is_command = command.sure || (command.path && !onset.text.smart.code.tables.needs_an_option(line.lower(0)))
+    if is_command { .Some(std.text.join(command.out, " ")) } else { .None }
+}
+
+priv fn is_made_of(text: str, signs: str) -> bool { onset.core.strings.all(text, { c => onset.core.strings.in_set(signs, c) }) }
+
+/// "Slash compact", with what a few of them take after it.
+priv fn assistant_command(line: onset.text.smart.code.Line) -> Option<str> {
+    if !line.is(0, "slash") || !line.joined(0) { return .None }
+    let name = onset.core.chars.ascii_lowercase(line.words[1].core)
+    if line.words.len() == 2 {
+        // "Slash prices" has a plural, which is what one slashes.
+        let one = !name.ends_with("s") && std.bytes.of_str(name).all(std.text.is_ascii_lower)
+        return if onset.text.smart.code.tables.is_slash_command(name) || (one && !onset.text.smart.code.tables.is_joining(name)) { .Some("/$name") } else { .None }
+    }
+    if !onset.text.smart.code.tables.takes_a_sentence(name) { return .None }
+    let out = "/$name"
+    for k in 2..line.words.len() {
+        let word = line.words[k]
+        out.push(" ")
+        out.push(word.lead)
+        out.push(word.core)
+        if k + 1 < line.words.len() { out.push(word.trail) }
+    }
+    .Some(out)
+}
+
+priv struct Command {
+    out: Vec<str>
+    /// How many plain words may still come.
+    plain: u64
+    /// Something was said that only a command has.
+    sure: bool
+    /// A path or an address was said.
+    path: bool
+    /// The program has the name of an English word.
+    may_be_a_word: bool
+}
+
+/// Reads a program and all that follows it. `false` when a word has no place there.
+priv fn Command.program(mut command: Command, line: onset.text.smart.code.Line, start: u64) -> bool {
+    let i = start
+    while line.is(i, "sudo") {
+        command.out.push("sudo")
+        i += 1
+    }
+    if i >= line.words.len() { return false }
+    // "Node dot js" is the product.
+    if line.is(i + 1, "dot") && line.is(i + 2, "js") { return false }
+    let name = if is_git_misheard(line, i) { "git" } else { onset.core.chars.ascii_lowercase(line.words[i].core) }
+    let .Some(program) = onset.text.smart.code.program(name) else { return false }
+    command.plain = program.words
+    command.sure = command.sure || !program.word
+    command.may_be_a_word = program.word
+    let k = i + 1
+    if name is "pip" | "python" && line.lower(k) is "3" | "three" {
+        command.out.push("${name}3")
+        k += 1
+    } else {
+        command.out.push(name.clone())
+    }
+    if command_word(line, name, k) is .Some(word) {
+        let .Some(plain) = onset.text.smart.code.command_of(name, word.text) else { return false }
+        command.plain = plain
+        command.sure = true
+        command.out.push(word.text.clone())
+        k = word.end
+    } else if program.commands && line.sign(k) != '-' && (program.word || k < line.words.len()) {
+        return false
+    }
+    command.arguments(line, name, k)
+}
+
+/// The recognizer knows "get" better than "git", and "get pull requests" is a request.
+priv fn is_git_misheard(line: onset.text.smart.code.Line, i: u64) -> bool {
+    if !(line.place is .Terminal) || !(line.lower(i) is "get" | "kit") { return false }
+    match line.lower(i + 1) {
+        "checkout" | "commit" | "diff" | "fetch" | "merge" | "pull" | "push" | "rebase" | "stash" | "status" => {}
+        _ => { return false }
+    }
+    i + 2 == line.words.len() || line.sign(i + 2) != 0 || onset.text.smart.code.tables.is_git_name(line.lower(i + 2))
+}
+
+/// The command of the program at word `k`: "status", "cherry dash pick".
+priv fn command_word(line: onset.text.smart.code.Line, program: str, k: u64) -> Option<onset.text.smart.numbers.Written> {
+    if k >= line.words.len() { return .None }
+    let names = line.chains(k, "-")
+    for n in 0..names.len() {
+        if onset.text.smart.code.command_of(program, names.text(n)).is_some() { return onset.text.smart.code.found(onset.core.chars.ascii_lowercase(names.text(n)), names.end(n)) }
+    }
+    let word = line.words[k].core
+    if onset.text.smart.code.command_of(program, word).is_some() { onset.text.smart.code.found(onset.core.chars.ascii_lowercase(word), k + 1) } else { .None }
+}
+
+/// What stands at a word that may be a sign alone.
+priv enum Alone {
+    /// It is no sign.
+    Word
+    Sign(str)
+    /// The words cannot be a command.
+    Refused
+}
+
+priv fn Command.arguments(mut command: Command, line: onset.text.smart.code.Line, program: str, start: u64) -> bool {
+    let git = program == "git"
+    let node = onset.text.smart.code.tables.is_node_program(program)
+    let k = start
+    while k < line.words.len() {
+        let word = line.words[k]
+        // An option as the recognizer wrote it: "-m", "--force".
+        let is_written = word.lead.starts_with("-")
+        if is_written || line.sign(k) == '-' {
+            let option = if is_written { onset.text.smart.code.found("${word.lead}${word.core}", k + 1) } else { onset.text.smart.code.signs.option_name(line, k, true) }
+            let .Some(said) = option else { return false }
+            k = said.end
+            command.sure = true
+            command.plain += 1
+            let takes_text = (git && said.text is "-m" | "-am" | "--message") || (program == "gh" && said.text is "--title" | "--body")
+            command.out.push(if has_a_capital(program, said.text) { onset.core.chars.ascii_uppercase(said.text) } else { said.text.clone() })
+            if program == "curl" && line.lower(k) is "delete" | "get" | "patch" | "post" | "put" {
+                command.out.push(onset.core.chars.ascii_uppercase(line.words[k].core))
+                k += 1
+            }
+            if takes_text {
+                let .Some(end) = command.text_argument(line, k) else { return false }
+                k = end
+            }
+            continue
+        }
+        match command.sign_alone(line, program, k) {
+            .Refused => { return false }
+            .Sign(sign) => {
+                command.out.push(sign.clone())
+                k += 1
+                continue
+            }
+            .Word => {}
+        }
+        // "Chmod plus x".
+        if word.is("plus") && k + 1 < line.words.len() && line.words[k + 1].core.len() == 1 {
+            command.out.push("+${line.words[k + 1].lower()}")
+            k += 2
+            continue
+        }
+        if word.is("pipe") {
+            command.out.push("|")
+            command.sure = true
+            return command.program(line, k + 1)
+        }
+        let both = word.lower() is "and" | "ampersand" && line.is(k + 1, word.core)
+        if both || word.core == "&&" {
+            command.out.push("&&")
+            command.sure = true
+            return command.program(line, if both { k + 2 } else { k + 1 })
+        }
+        if node && word.is("at") && onset.text.smart.code.signs.package(line, k) is .Some(package) {
+            command.out.push(package.text.clone())
+            command.path = true
+            k = package.end
+            continue
+        }
+        if found_address(line, k) is .Some(address) {
+            let host = address.text.clone()
+            k = address.end
+            // "Deploy at example dot com colon slash var".
+            if line.is(k, "colon") {
+                let paths = line.chains(k + 1, "./_-~")
+                if paths.len() > 0 {
+                    host.push(":")
+                    host.push(line.written(paths.text(0)))
+                    k = paths.end(0)
+                }
+            }
+            command.out.push(move host)
+            command.path = true
+            continue
+        }
+        let names = line.chains(k, "./_-:~")
+        if names.len() > 0 && names.end(0) > k + 1 {
+            let name = names.text(0)
+            // "Code dot matrix printers", "Java slash Kotlin", "Source slash main dot rs".
+            let apart = (name.starts_with(".") || name.starts_with("/")) && (is_plain_word(name[1..]) || (program == "source" && name.starts_with("/")))
+            if command.may_be_a_word && command.out.len() == 1 && apart { return false }
+            let .Some(end) = command.name_with_signs(line, name, names.end(0), git) else { return false }
+            k = end
+            continue
+        }
+        if line.digits(k) is .Some(digits) {
+            command.out.push(digits.text.clone())
+            k = digits.end
+            continue
+        }
+        // "Up-D" is "up" with an option of one letter.
+        let core = word.core
+        let dash = core.find_byte_in(0, core.len(), '-')
+        if dash + 2 == core.len() {
+            if !command.plain_word(core[..dash]) { return false }
+            command.out.push("-${onset.core.chars.ascii_lowercase(core[dash + 1..])}")
+            command.sure = true
+            k += 1
+            continue
+        }
+        // "~/projects", "src/" and "'*.ts'" as the recognizer wrote them.
+        let trail = onset.core.strings.trim_end_set(word.trail, ".,")
+        if word.lead.len() > 0 || trail.len() > 0 {
+            command.out.push("${word.lead}$core$trail")
+            command.path = true
+            k += 1
+            continue
+        }
+        if word.is("equals") && command.out.len() > 1 {
+            let value = found_address(line, k + 1)
+            if value.is_none() { value = line.name(k + 1) }
+            if value is .Some(given) {
+                let last = command.out.len() - 1
+                command.out[last] = "${onset.core.chars.uppercase(command.out[last])}=${given.text}"
+                command.sure = true
+                k = given.end
+                continue
+            }
+        }
+        let lower = word.lower()
+        if (onset.text.smart.code.tables.is_joining(lower) && lower != "up") || onset.text.smart.code.tables.is_telling(lower) || onset.text.smart.code.tables.takes_back(lower) { return false }
+        let .Some(name) = line.name(k) else { return false }
+        if git && name.text.eq_ignore_ascii_case("head") {
+            command.out.push("HEAD")
+            k = name.end
+            continue
+        }
+        // "Create at latest".
+        if version(line, name.end) is .Some(version) {
+            command.out.push("${onset.text.smart.code.lowered(name.text)}@${version.text}")
+            command.sure = true
+            k = version.end
+            continue
+        }
+        if !command.plain_word(name.text) { return false }
+        k = name.end
+    }
+    true
+}
+
+/// These programs have the option with a capital, which nobody says.
+priv fn has_a_capital(program: str, option: str) -> bool {
+    match option {
+        "-d" => onset.text.smart.code.tables.is_node_program(program)
+        "-r" => program is "chmod" | "chown"
+        "-x" => program == "curl"
+        _ => false
+    }
+}
+
+/// A sign that is an argument of its own at word `k`: the "dot" of "git add dot". "Rm star" may be a
+/// slip, and deletes everything.
+priv fn Command.sign_alone(mut command: Command, line: onset.text.smart.code.Line, program: str, k: u64) -> Alone {
+    let last = k + 1 == line.words.len()
+    let next = line.sign(k + 1)
+    let sign = if last && line.is(k, "dot") {
+        command.sure = true
+        "."
+    } else if line.is(k, "star") && next != '.' {
+        // "Grep star wars".
+        let more = !last && !(line.lower(k + 1) is "and" | "pipe")
+        if (more && next != '-' && !(program is "cp" | "mv")) || next == '/' { return .Refused }
+        "*"
+    } else if line.is(k, "tilde") && next != '/' {
+        "~"
+    } else if last && line.sign(k) == '/' {
+        // After a name it belongs to that: "chmod dash r build slash".
+        if !(program is "cd" | "ls") || command.out.len() > 1 { return .Refused }
+        "/"
+    } else {
+        return .Word
+    }
+    if line.deletes { .Refused } else { .Sign(sign) }
+}
+
+priv fn Command.plain_word(mut command: Command, name: str) -> bool {
+    if command.plain == 0 { return false }
+    command.plain -= 1
+    command.out.push(if onset.text.smart.code.program(name).is_some() { onset.core.chars.ascii_lowercase(name) } else { onset.text.smart.code.lowered(name) })
+    true
+}
+
+/// Adds the name `chain`, and gives the index after its last word.
+priv fn Command.name_with_signs(mut command: Command, line: onset.text.smart.code.Line, chain: str, after: u64, git: bool) -> Option<u64> {
+    let text = line.written(chain)
+    let end = after
+    // "Rm dash rf tilde slash star".
+    if line.deletes && is_made_of(text, "./~*") { return .None }
+    command.path = true
+    if git && text.starts_with("head~") { text = "HEAD${text[4..]}" }
+    let slash = text.find_byte_in(0, text.len(), '/')
+    if slash < text.len() && onset.text.smart.code.tables.starts_a_branch(text[..slash]) { end = line.more_words(end, mut text) }
+    if version(line, end) is .Some(version) {
+        text.push("@")
+        text.push(version.text)
+        end = version.end
+    }
+    command.out.push(move text)
+    .Some(end)
+}
+
+/// The rest of the command as one text in quotes: the message of a commit.
+priv fn Command.text_argument(mut command: Command, line: onset.text.smart.code.Line, k: u64) -> Option<u64> {
+    let end = k
+    while end < line.words.len() && !ends_a_text(line, end) { end += 1 }
+    let from = if line.is(k, "quote") { k + 1 } else { k }
+    let to = if end > from && line.lower(end - 1) is "unquote" | "quote" { end - 1 } else { end }
+    let text = ""
+    for at in from..to {
+        let word = line.words[at]
+        if text.len() > 0 { text.push(" ") }
+        text.push(word.lead)
+        text.push(word.core)
+        text.push(word.trail)
+    }
+    let message = onset.core.strings.trim_set(text, "\"., “”")
+    if message.len() == 0 { return .None }
+    command.out.push(in_quotes(message))
+    .Some(end)
+}
+
+/// The text before word `at` ends there: an option follows, or the next command.
+priv fn ends_a_text(line: onset.text.smart.code.Line, at: u64) -> bool {
+    // "Fix the dash dash verbose flag" speaks of an option.
+    if line.sign(at) == '-' && line.sign(at + 1) == '-' && !onset.text.smart.code.tables.is_joining(line.lower(at - 1)) { return true }
+    line.is(at, "and") && line.is(at + 1, "and") && at + 2 < line.words.len() && onset.text.smart.code.program(line.words[at + 2].core).is_some()
+}
+
+/// A name that no file or folder with a dot in front is known by.
+priv fn is_plain_word(name: str) -> bool {
+    name.len() > 0 && std.bytes.of_str(name).all(std.text.is_ascii_alpha) && !onset.text.smart.code.tables.is_dotfile(name) && !onset.text.smart.code.tables.is_dot_folder(name)
+}
+
+/// The signs that the terminal reads inside double quotes.
+const READ_BY_THE_SHELL: str = "\"$$`\\"
+
+/// A text as one argument, with nothing in it that the terminal would read: "$40" stays "$40".
+priv fn in_quotes(text: str) -> str {
+    if !onset.core.strings.has_any(text, READ_BY_THE_SHELL) { return "\"$text\"" }
+    if !text.contains("'") { return "'$text'" }
+    let quoted = "\""
+    for c in text.chars() {
+        if onset.core.strings.in_set(READ_BY_THE_SHELL, c) { quoted.push("\\") }
+        quoted.push_char(c)
+    }
+    quoted.push("\"")
+    quoted
+}
+
+/// "Local host three thousand" and "deploy at example dot com".
+priv fn found_address(line: onset.text.smart.code.Line, k: u64) -> Option<onset.text.smart.numbers.Written> {
+    let host = onset.text.smart.code.signs.local_host(line, k)
+    if host.is_some() { return host }
+    let web = onset.text.smart.code.signs.web_address(line, k)
+    if web.is_some() { return web }
+    if onset.text.smart.code.signs.at_path(line, k) is .Some(path) { return if path.text.starts_with("@") { .Some(path) } else { .None } }
+    let .Some(user) = line.name(k) else { return .None }
+    if !line.is(user.end, "at") || !line.joined(user.end - 1) || !line.joined(user.end) { return .None }
+    let hosts = line.chains(user.end + 1, ".-")
+    if hosts.len() == 0 || !hosts.text(0).contains(".") { return .None }
+    onset.text.smart.code.found("${onset.core.chars.lowercase(user.text)}@${onset.core.chars.lowercase(hosts.text(0))}", hosts.end(0))
+}
+
+/// The "latest" of "at latest", when the "at" is word `end`.
+priv fn version(line: onset.text.smart.code.Line, end: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !line.is(end, "at") || !line.joined(end - 1) || !line.joined(end) { return .None }
+    let name = line.lower(end + 1)
+    if name is "beta" | "canary" | "latest" | "next" { return onset.text.smart.code.found(move name, end + 2) }
+    line.digits(end + 1)
+}

@@ -1,7 +1,248 @@
 namespace onset.text.learn.judge
 
-// What an edit somebody made by hand teaches, when nobody said it is a correction. The port of
-// `crates/inflect-text/src/learn/judge.rs`, so far only what other modules use.
+// What an edit somebody made by hand teaches, when nobody said it is a correction. Only the spelling
+// of a name or a term counts. Everything else people change after a dictation (another word, a tense,
+// a typo, a number, another person) must teach nothing, so each rule here says no unless the edit
+// can only be a spelling. The port of `crates/inflect-text/src/learn/judge.rs`.
+
+/// A word of some text, without the punctuation around it.
+pub struct Word {
+    pub text: str
+    /// Where the word is in its text, in bytes.
+    pub start: u64
+    pub end: u64
+    pub starts_sentence: bool
+}
+
+/// The words of `text`. What holds only punctuation is no word.
+pub fn words(text: str) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(text.len() / 6 + 1)
+    let starts_sentence = true
+    let has_curly = std.text.find_sub_in(text, 0, text.len(), "’").is_some()
+    let at: u64 = 0
+    while at < text.len() {
+        let end = onset.core.strings.word_end(text, at)
+        let from = end - onset.core.strings.trim_start_where(text[at..end], is_edge).len()
+        let to = from + onset.core.strings.trim_end_where(text[from..end], is_edge).len()
+        if to > from {
+            let quoted = onset.core.strings.starts_with_any(text[at..end], "\"“")
+            out.push(Word { text: if has_curly { onset.core.strings.straight(text[from..to]) } else { text[from..to].clone() }, start: from, end: to, starts_sentence: starts_sentence || quoted })
+            starts_sentence = false
+        }
+        if (to < end || from == end) && ends_a_sentence(onset.core.strings.trim_end_set(text[at..end], "\"”)'’")) { starts_sentence = true }
+        if end == text.len() { break }
+        let gap = std.text.decode_char(text, end)
+        if gap.c == '\n' { starts_sentence = true }
+        at = end + gap.len
+    }
+    out
+}
+
+/// A mark that stands around words and is no part of one.
+priv fn is_edge(c: std.text.Char) -> bool {
+    match c {
+        '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | '-' | '*' | '_' | '`' | '/' => true
+        // … “ ” ‘ ’ — – and the picture in a text.
+        0x2026 | 0x201c | 0x201d | 0x2018 | 0x2019 | 0x2014 | 0x2013 | 0xfffc => true
+        _ => false
+    }
+}
+
+priv fn ends_a_sentence(piece: str) -> bool {
+    onset.core.strings.ends_with_any(piece, ".!?…:") && match piece {
+        "Mr." | "Mrs." | "Ms." | "Dr." | "St." => false
+        _ => true
+    }
+}
+
+/// The name or term that `meant` teaches in place of `heard`, or nothing. `inserted` is the text
+/// `heard` stands in.
+pub fn judge(heard_words: [Word], meant_words: [Word], inserted: str) -> Option<onset.text.learn.CorrectionCandidate> {
+    if heard_words.len() == 0 || meant_words.len() == 0 || heard_words.len() > 3 || meant_words.len() > 3 { return .None }
+    let heard = joined(heard_words)
+    let meant = joined(meant_words)
+    let cut = owner_len(heard, meant)
+    if cut > 0 {
+        heard = heard[..heard.len() - cut].clone()
+        meant = meant[..meant.len() - 2].clone()
+    }
+    if heard == meant || meant.len() > 50 || !onset.text.learn.may_be_a_term(heard) || !onset.text.learn.may_be_a_term(meant) { return .None }
+    // "don't" to "doesn't" is grammar.
+    if is_short_form(heard) || is_short_form(meant) || !same_digits(heard, meant) { return .None }
+    let was = Phrase.of(heard)
+    let now = Phrase.of(meant)
+    if now.words.any(onset.text.learn.ordinary.is_function_word) || (was.words.len() == 1 && onset.text.learn.ordinary.is_function_word(was.words[0])) { return .None }
+    if was.letters.len() < 2 || now.letters.len() < 2 { return .None }
+
+    let is_spelling = if was.letters == now.letters {
+        writes_it_properly(heard, meant)
+    } else {
+        // "post gress" for "Postgres" is no plural.
+        let is_form = is_other_form(was.letters, now.letters) && (was.words.len() == now.words.len() || was.letters.len() < now.letters.len())
+        was.letters.len() >= 3 && !is_form && names_a_thing(meant, heard_words[0].starts_sentence) && sounds_the_same(was, now)
+    }
+    if !is_spelling || !is_a_language_with_plain_nouns(inserted) || !can_tell_words_from_names(inserted, heard_words[0], meant_words[0]) { return .None }
+    .Some(onset.text.learn.CorrectionCandidate { heard, replacement: meant })
+}
+
+/// What was heard or meant, its words in lower case, and its plain letters.
+priv struct Phrase { text: str, words: Vec<str>, letters: str }
+
+priv fn Phrase.of(text: str) -> Phrase {
+    Phrase { text: text.clone(), words: onset.text.learn.ordinary.plain_words(text), letters: onset.text.learn.sound.plain_letters(text) }
+}
+
+/// Every list of ordinary words here is English. In another language "ses" to "ces" and "esta" to
+/// "está" would look like the spelling of a term, so there only a capital inside a sentence speaks
+/// for a name.
+priv fn can_tell_words_from_names(inserted: str, heard: Word, meant: Word) -> bool {
+    if onset.text.smart.english.looks_english(inserted) { return true }
+    if onset.core.strings.starts_upper(heard.text) && onset.core.strings.starts_upper(meant.text) && !heard.starts_sentence { return true }
+    if onset.text.smart.english.looks_foreign(inserted) || onset.text.smart.english.looks_foreign(meant.text) { return false }
+    let all = words(inserted)
+    let ordinary: u64 = 0
+    let capitals: u64 = 0
+    for word in all {
+        if onset.text.learn.ordinary.is_ordinary(onset.text.learn.sound.plain_letters(word.text)) { ordinary += 1 }
+        if onset.core.strings.starts_upper(word.text) { capitals += 1 }
+    }
+    // A name on its own shows no language.
+    ordinary * 2 >= all.len() || all.len() == 1 || capitals == all.len()
+}
+
+pub fn joined(words: [Word]) -> str {
+    let out = ""
+    for i in 0..words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(words[i].text)
+    }
+    out
+}
+
+/// How much of `heard` is about whose something is, when both are: "Katelyn's" to "Kaitlyn's" is about
+/// the name, and so is "Katelyns" to "Kaitlyn's".
+priv fn owner_len(heard: str, meant: str) -> u64 {
+    if !meant.ends_with("'s") { return 0 }
+    let cut: u64 = if heard.ends_with("'s") { 2 } else if heard.len() > 3 && heard.ends_with("s") { 1 } else { return 0 }
+    // "Katelyns" to "Katelyn's" is only an apostrophe, and stays whole to be refused.
+    if heard[..heard.len() - cut] == meant[..meant.len() - 2] { 0 } else { cut }
+}
+
+priv fn is_short_form(text: str) -> bool {
+    let lower = onset.core.chars.lowercase(text)
+    lower.push(" ")
+    for end in ["n't ", "'re ", "'ve ", "'ll ", "'d ", "'m "] { if lower.contains(end) { return true } }
+    false
+}
+
+priv fn digits(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c >= '0' && c <= '9' { out.push_char(c) } }
+    out
+}
+
+priv fn same_digits(a: str, b: str) -> bool { digits(a) == digits(b) }
+
+/// Whether one word of `text` has a small letter and a capital that does not start it. Nobody writes
+/// an ordinary word or a person like "TypeScript".
+priv fn has_mixed_word(text: str, marks: str) -> bool {
+    let has_lower = false
+    let has_inner = false
+    let is_first = true
+    for c in text.chars() {
+        if onset.core.strings.in_set(marks, c) {
+            has_lower = false
+            has_inner = false
+            is_first = true
+            continue
+        }
+        if onset.core.chars.is_lowercase(c) { has_lower = true }
+        if !is_first && onset.core.chars.is_uppercase(c) { has_inner = true }
+        if has_lower && has_inner { return true }
+        is_first = false
+    }
+    false
+}
+
+priv fn capitals(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { if onset.core.chars.is_uppercase(c) { n += 1 } }
+    n
+}
+
+/// The same letters with other capitals, spaces or accents: "notesector" to "NoteSector". Not "mark"
+/// to "Mark", which would put a capital on every mark, nor a word somebody shouts, nor a capital
+/// taken away.
+priv fn writes_it_properly(heard: str, meant: str) -> bool {
+    // "resume" to "résumé" would put accents on the verb too.
+    if !has_mixed_word(meant, "- ")
+        && (onset.text.learn.ordinary.is_ordinary_phrase(meant) || onset.text.learn.ordinary.is_ordinary(onset.text.learn.sound.plain_letters(meant))) { return false }
+    let is_shouted = meant.len() > 6 && capitals(meant) > 0 && !onset.core.strings.any(meant, onset.core.chars.is_lowercase)
+    // An apostrophe or a hyphen on its own is punctuation.
+    !is_shouted && (capitals(meant) > capitals(heard) || heard.count(" ") > meant.count(" ") || (is_ascii(heard) && !is_ascii(meant)))
+}
+
+priv fn is_ascii(text: str) -> bool { onset.core.strings.all(text, { c => c < 128 }) }
+
+/// Whether `meant` can be a name or a term at all.
+priv fn names_a_thing(meant: str, starts_sentence: bool) -> bool {
+    // A lower-case term is one word that English does not have: "ripgrep".
+    if capitals(meant) == 0 { return !meant.contains(" ") && !onset.text.learn.ordinary.is_ordinary_phrase(meant) }
+    if is_calendar_word(onset.core.chars.lowercase(meant)) { return false }
+    // At the start of a sentence every word has a capital.
+    !(starts_sentence && !onset.core.strings.has_inner_upper(meant) && onset.text.learn.ordinary.is_ordinary_phrase(meant))
+}
+
+/// One is the other with something at its end: a plural, a tense, a longer or a shorter name.
+priv fn is_other_form(a: str, b: str) -> bool {
+    let rest: view str = if a.len() < b.len() { onset.core.strings.after(b, a) ?? "" } else { onset.core.strings.after(a, b) ?? "" }
+    rest.len() > 2 || match rest {
+        "s" | "es" | "ed" | "d" | "r" | "er" | "ly" => true
+        _ => false
+    }
+}
+
+priv fn sounds_the_same(heard: Phrase, meant: Phrase) -> bool {
+    let is_slip = onset.core.strings.starts_lower(heard.text) && (heard.letters.len() >= 6 || onset.core.strings.starts_lower(meant.text)) && is_typed_wrong(heard.letters, meant.letters)
+        && onset.text.learn.ordinary.is_ordinary(heard.letters) && !onset.text.learn.ordinary.is_known_name(meant.letters)
+    !is_slip && (is_the_same_name(heard, meant) || is_heard_for(heard, meant.text))
+}
+
+/// Whether `heard` is what a recognizer that does not know `meant` writes for it: "clawed" for
+/// "Claude", "rock" for "Grok". People also put a name in the place of an ordinary word or of another
+/// name on purpose, and then the two hardly ever sound alike. The shorter they are the likelier that
+/// is, and the closer they have to be.
+priv fn is_heard_for(heard: Phrase, meant: str) -> bool {
+    let a = onset.text.sounds.Sounds.of(heard.text)
+    let b = onset.text.sounds.Sounds.of(said_apart(meant))
+    let ordinary = heard.words.all({ word => word.len() == 1 || onset.text.learn.ordinary.is_ordinary(word) })
+    // Written like no person's name: "PostHog", "T3 Code".
+    let is_brand = digits(meant).len() > 0 || has_mixed_word(meant, " ")
+    let limit: u32 = if heard.words.len() == 1 && onset.core.strings.starts_upper(heard.text) {
+        // Two names. Only `is_the_same_name` tells those apart.
+        if is_brand { 150 } else if ordinary { 60 } else { return false }
+    } else if onset.text.learn.ordinary.is_known_name(onset.core.chars.lowercase(meant)) {
+        100
+    } else if std.num.min(a.weight(), b.weight()) < 300 {
+        230
+    } else if ordinary {
+        260
+    } else {
+        340
+    }
+    onset.text.sounds.apart(a, b, limit) <= limit
+}
+
+priv fn sorted(text: str) -> Vec<u8> {
+    let letters = std.bytes.of_str(text)
+    letters.sort()
+    letters
+}
+
+/// `typed` is `word` with a slip of the finger in it: "meetign".
+priv fn is_typed_wrong(word: str, typed: str) -> bool {
+    onset.text.phonetic.distance(word, typed) <= 1 || (word.len() == typed.len() && sorted(word) == sorted(typed))
+}
 
 /// `term` with its parts as words of their own: "NoteSector" is said as two.
 pub fn said_apart(term: str) -> str {
@@ -15,11 +256,70 @@ pub fn said_apart(term: str) -> str {
     out
 }
 
-/// Written with a capital without being a name.
+priv fn is_the_same_name(was: Phrase, now: Phrase) -> bool {
+    let heard: view str = was.text
+    let meant: view str = now.text
+    let spaces = heard.count(" ")
+    if spaces == 0 && !meant.contains(" ") {
+        if onset.text.learn.sound.names_sound_alike(heard, meant) { return true }
+        // A name the recogniser wrote as a name is only another spelling when it sounds the same.
+        if capitals(heard) > 0 { return false }
+        // An ordinary word has to be much closer: people trade those for names all the time.
+        let most = if onset.text.learn.ordinary.is_ordinary(was.letters) { std.num.max(was.letters.len() / 4, 1) } else { 3 }
+        return is_close(was.letters, now.letters, most)
+    }
+    // A name in two words, one of them right already: "Ada Smyth" to "Ada Smith".
+    if spaces > 0 && spaces == meant.count(" ") {
+        let a: u64 = 0
+        let b: u64 = 0
+        while a <= heard.len() {
+            let a_end = heard.find_byte_in(a, heard.len(), ' ')
+            let b_end = meant.find_byte_in(b, meant.len(), ' ')
+            if !is_the_same_part(heard[a..a_end], meant[b..b_end]) { return false }
+            a = a_end + 1
+            b = b_end + 1
+        }
+        return true
+    }
+    if onset.text.learn.sound.names_sound_alike(was.letters, now.letters) { return true }
+    // One term heard as several words, "cube netties" for "Kubernetes". The other way round, one word
+    // to several, is somebody adding words.
+    spaces > 0 && onset.text.learn.may_be_heard_for(was.letters, now.letters)
+}
+
+priv fn is_the_same_part(heard: str, meant: str) -> bool {
+    heard == meant || onset.text.learn.sound.names_sound_alike(heard, meant)
+        || (onset.core.strings.starts_lower(heard) && onset.text.learn.may_be_heard_for(onset.text.learn.sound.plain_letters(heard), onset.text.learn.sound.plain_letters(meant)))
+}
+
+priv fn is_close(a: str, b: str, letters: u64) -> bool {
+    let one = onset.text.phonetic.code(a, true)
+    let other = onset.text.phonetic.code(b, true)
+    let first = if one.len() == 0 || other.len() == 0 { one.len() == other.len() } else { one.byte(0) == other.byte(0) }
+    first && onset.text.phonetic.distance(one, other) <= 1 && onset.text.phonetic.distance(a, b) <= letters
+}
+
+/// Whether `word`, in small letters, is written with a capital without being a name.
 pub fn is_calendar_word(word: str) -> bool {
     match word {
         "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "january" | "february"
             | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december" => true
+        _ => false
+    }
+}
+
+/// German writes every noun with a capital, so a capital says nothing about names there, and "Termin"
+/// to "Termine" would be learned as one.
+priv fn is_a_language_with_plain_nouns(text: str) -> bool {
+    if onset.text.smart.english.looks_english(text) || !onset.text.smart.english.looks_foreign(text) { return true }
+    !words(text).any({ word => is_german(onset.core.chars.lowercase(word.text)) })
+}
+
+priv fn is_german(word: str) -> bool {
+    match word {
+        "aber" | "auch" | "auf" | "bei" | "bitte" | "das" | "dem" | "der" | "die" | "ein" | "eine" | "einen" | "einer"
+            | "für" | "haben" | "hat" | "ich" | "im" | "ist" | "kann" | "mir" | "mit" | "nicht" | "noch" | "oder" | "sie"
+            | "sind" | "und" | "uns" | "von" | "wir" | "zu" | "zum" | "zur" => true
         _ => false
     }
 }

@@ -1,0 +1,46 @@
+namespace onset.text.smart.lists
+
+priv fn assert_list(said: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(said, format_lists(said) ?? said.clone(), want) }
+
+test "a spoken list becomes numbered lines" {
+    assert_list(
+        "Here's three things you should do. One, book the room. Two, send the invite. Three, order lunch."
+        "Here's three things you should do:\n1. Book the room\n2. Send the invite\n3. Order lunch"
+    )
+    assert_list("First, book the room. Second, send the invite.", "1. Book the room\n2. Send the invite")
+    assert_list("step one open the app step two press the key", "1. Open the app\n2. Press the key")
+    assert_list("Bullet, milk. Bullet, eggs.", "- Milk\n- Eggs")
+    assert_list("A, fix the header. B, update the footer.", "A. Fix the header\nB. Update the footer")
+}
+
+test "what was said around the list stays around it" {
+    assert_list(
+        "The plan is one we ship it two we test it let me know if that works"
+        "The plan is:\n1. We ship it\n2. We test it\n\nlet me know if that works"
+    )
+    assert_list("One, fix the page. Two, the search is slow. It takes forever.", "1. Fix the page\n2. The search is slow. It takes forever.")
+}
+
+test "numbers that number nothing stay" {
+    for said in [
+        "On the first day we met and on the second we left"
+        "Two arms, one heart and two eyes"
+        "First, we ate. Next, we slept."
+        "First, I'm busy, and second, I'm tired"
+        "One is red and two of them are blue"
+    ] { assert_list(said, said) }
+}
+
+test "an item that is taken back goes" {
+    let said = "One, fix the header. Two, fix the footer. No, two, fix the sidebar."
+    assert (drop_corrected(said) ?? "") == "One, fix the header. two, fix the sidebar."
+}
+
+test "the pause after a marker outlives a filler" {
+    assert (keep_marker_pauses("One, um, update the docs") ?? "") == "One, update the docs"
+    assert keep_marker_pauses("Well, um, update the docs").is_none()
+}
+
+test "each item ends with a full stop for a model" {
+    assert end_items("Do this:\n1. Book it\n2. Send it!\nBye") == "Do this:\n1. Book it.\n2. Send it!\nBye"
+}
