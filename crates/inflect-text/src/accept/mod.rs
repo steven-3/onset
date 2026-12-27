@@ -318,7 +318,7 @@ pub fn accept_model_output(
     }
 }
 
-fn has_preamble_or_meta(raw: &str, cand: &str) -> bool {
+pub(crate) fn has_preamble_or_meta(raw: &str, cand: &str) -> bool {
     let raw_lower = raw.to_lowercase();
     let cand_lower = cand.to_lowercase();
 
@@ -368,7 +368,7 @@ fn strip_leading_fillers(lower: &str) -> &str {
     }
 }
 
-fn has_added_markup(raw: &str, cand: &str, _mode: &ModeKind) -> bool {
+pub(crate) fn has_added_markup(raw: &str, cand: &str, _mode: &ModeKind) -> bool {
     for marker in ["```", "**", "<strong>", "</strong>"] {
         if cand.contains(marker) && !raw.contains(marker) {
             return true;

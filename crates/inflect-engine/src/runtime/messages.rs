@@ -70,6 +70,11 @@ pub(crate) enum EngineMsg {
     },
     /// This Mac cannot run Apple's on-device model.
     AppleModelMissing,
+    /// What a connected service says was meant with the words of `session`.
+    Meant {
+        session: SessionId,
+        answer: super::rewrite::Answer,
+    },
     RewriteAnswer {
         session: SessionId,
         id: u64,

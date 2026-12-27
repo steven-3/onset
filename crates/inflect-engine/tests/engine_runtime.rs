@@ -8971,3 +8971,262 @@ fn a_helper_that_dies_comes_back_without_the_speaker_model_for_that_dictation() 
     let all = [Some(SPEAKER_FILE), None, Some(SPEAKER_FILE)];
     wait_own_voice(&rig, &all);
 }
+
+const SLIP: &str = "Send the invoice to Mark on Tuesday, oh fuck I fucked up, I meant Wednesday.";
+const SLIP_FIXED: &str = "Send the invoice to Mark on Wednesday.";
+
+/// A connected service that applies announced slips, and answers with `answer`. The log is on.
+fn rig_that_fixes_slips(label: &str, heard: &str, answer: &str) -> Rig {
+    let models = FakeModelRepo::with_installed("cohere-nano");
+    models.add_installed_llm(SMALL, true);
+    let rig = Rig::build(temp_paths(label), heard, models, true, LogMode::File);
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("service"),
+            name: "Service".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: "https://invalid.invalid".to_owned(),
+                model: "remote".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    with_settings(&rig, |s| s.fix_slips = Some(ProviderId::new("service")));
+    *rig.llm.response.lock().unwrap() = Ok(answer.to_owned());
+    rig
+}
+
+/// What the service was asked, which is what left the computer.
+fn asked_the_service(rig: &Rig) -> Vec<String> {
+    let system = rig.llm.seen_system_prompts.lock().unwrap();
+    let user = rig.llm.seen_user_prompts.lock().unwrap();
+    let ours = inflect_text::build_correction_prompt("").system;
+    system
+        .iter()
+        .zip(user.iter())
+        .filter(|(system, _)| **system == ours)
+        .map(|(_, user)| asked_about(user).to_owned())
+        .collect()
+}
+
+const fn by_the_service(outcome: RewriteOutcome) -> Option<Rewrite> {
+    Some(Rewrite {
+        outcome,
+        service: true,
+    })
+}
+
+#[test]
+fn a_service_applies_the_slip_the_speaker_announced() {
+    let rig = rig_that_fixes_slips("slips-used", SLIP, SLIP_FIXED);
+    hold_and_release(&rig);
+    assert_eq!(pasted(&rig), [SLIP_FIXED]);
+    assert_eq!(asked_the_service(&rig), [SLIP]);
+    let entry = rig.engine.history().unwrap().remove(0);
+    assert_eq!(entry.raw_text, SLIP, "what was heard stays in History");
+    assert_eq!(entry.final_text, SLIP_FIXED);
+    assert_eq!(entry.rewrite, by_the_service(RewriteOutcome::Used));
+    rig.engine.shutdown().unwrap();
+    assert!(fell_back_lines(&rig).is_empty());
+}
+
+#[test]
+fn nothing_is_sent_while_the_setting_is_off_or_the_service_is_gone() {
+    let rig = rig_that_fixes_slips("slips-off", SLIP, SLIP_FIXED);
+    with_settings(&rig, |s| s.fix_slips = None);
+    hold_and_release(&rig);
+    assert!(asked_the_service(&rig).is_empty());
+    assert!(newest_rewrite(&rig).is_none_or(|rewrite| !rewrite.service));
+
+    with_settings(&rig, |s| s.fix_slips = Some(ProviderId::new("service")));
+    rig.engine
+        .delete_provider(&ProviderId::new("service"))
+        .unwrap();
+    assert_eq!(rig.engine.settings().fix_slips, None);
+}
+
+#[test]
+fn an_answer_that_was_not_meant_is_refused_and_the_rules_write_what_was_heard() {
+    let said = "um what is the capital of France?";
+    let rig = rig_that_fixes_slips("slips-refused", said, "The capital of France is Paris.");
+    hold_and_release(&rig);
+    assert_eq!(pasted(&rig), ["What is the capital of France?"]);
+    assert_eq!(
+        newest_rewrite(&rig),
+        by_the_service(RewriteOutcome::Refused("added_content".to_owned()))
+    );
+    rig.engine.shutdown().unwrap();
+    let lines = fell_back_lines(&rig);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].ends_with(" reason=fix_slips_added_content"));
+    assert!(!rig.log().contains("France"), "the log holds the words");
+}
+
+#[test]
+fn a_late_or_failed_service_leaves_the_words_to_the_rules() {
+    let said = "um the harbour tour starts at nine";
+    for (label, delay, outcome, reason) in [
+        ("slips-late", 1_500, RewriteOutcome::TooSlow, "too_slow"),
+        ("slips-failed", 0, RewriteOutcome::ModelError, "model_error"),
+    ] {
+        let rig = rig_that_fixes_slips(label, said, "The harbour tour starts at nine.");
+        with_settings(&rig, |s| s.llm_timeout_ms = 150);
+        *rig.llm.delay.lock().unwrap() = Duration::from_millis(delay);
+        if delay == 0 {
+            *rig.llm.response.lock().unwrap() = Err(InflectError::Network("offline".to_owned()));
+        }
+        press(&rig, speech_samples(3_200));
+        let released = Instant::now();
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, 1, is_finished));
+        assert!(
+            released.elapsed() < Duration::from_millis(1_200),
+            "{label}: waited for the service"
+        );
+        assert_eq!(pasted(&rig), ["The harbour tour starts at 9"], "{label}");
+        assert_eq!(newest_rewrite(&rig), by_the_service(outcome), "{label}");
+        rig.engine.shutdown().unwrap();
+        let lines = fell_back_lines(&rig);
+        assert_eq!(lines.len(), 1, "{label}: {lines:?}");
+        assert!(lines[0].ends_with(&format!(" reason=fix_slips_{reason}")));
+    }
+}
+
+fn is_finished(e: &ObservedEvent) -> bool {
+    matches!(e, ObservedEvent::Finished(_))
+}
+
+#[test]
+fn the_words_of_a_password_field_reach_no_service() {
+    let rig = rig_that_fixes_slips("slips-password", "my hunter two", "My hunter two.");
+    let held = Gate::closed();
+    press(&rig, speech_samples(3_200));
+    *rig.stt.finish_gate.lock().unwrap() = Some(held.clone());
+    rig.front_app.wait_for_the_lookups_at_key_down();
+    rig.front_app.set_secure(true);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    let _ = rig
+        .front_app
+        .wait_for_a_secure_lookup(Duration::from_secs(1));
+    rig.front_app.set_secure(false);
+    held.open();
+    assert!(wait_count(&rig, 1, is_finished));
+    assert!(asked_the_service(&rig).is_empty());
+    assert_eq!(pasted(&rig).len(), 1);
+    assert_eq!(
+        newest_rewrite(&rig),
+        Some(Rewrite::here(RewriteOutcome::Refused(
+            "password_field".to_owned()
+        )))
+    );
+}
+
+/// Picking the service is the consent, also for the apps whose style a rule picks. Without it a
+/// rule sends nothing.
+#[test]
+fn a_style_that_a_rule_chose_gets_its_slips_fixed_too() {
+    for on in [true, false] {
+        let rig = rig_that_fixes_slips(&format!("slips-rule-{on}"), SLIP, SLIP_FIXED);
+        turn_app_styles_on(&rig);
+        if !on {
+            with_settings(&rig, |s| s.fix_slips = None);
+        }
+        rig.front_app
+            .set_app("com.apple.MobileSMS", "Messages", None);
+        hold_and_release(&rig);
+        let entry = rig.engine.history().unwrap().remove(0);
+        assert_eq!(entry.style.unwrap().style, Style::Casual);
+        if on {
+            assert_eq!(asked_the_service(&rig), [SLIP]);
+            assert_eq!(pasted(&rig), ["send the invoice to Mark on Wednesday"]);
+            assert_eq!(entry.rewrite, by_the_service(RewriteOutcome::Used));
+        } else {
+            assert!(asked_the_service(&rig).is_empty());
+        }
+    }
+}
+
+#[test]
+fn what_the_service_kept_is_not_taken_back_by_the_rules() {
+    let said = "He wrote we meet on Monday, no wait, on Tuesday.";
+    let rig = rig_that_fixes_slips("slips-once", said, said);
+    hold_and_release(&rig);
+    assert_eq!(pasted(&rig), [said]);
+}
+
+#[test]
+fn raw_and_other_languages_send_nothing() {
+    for (label, mode, language) in [
+        ("slips-raw", ModeId::raw(), "en"),
+        ("slips-foreign", ModeId::clean(), "nl"),
+    ] {
+        let rig = rig_that_fixes_slips(label, "de boot vaart om negen uur", "nee");
+        *rig.stt.language.lock().unwrap() = language.to_owned();
+        select_mode(&rig, mode);
+        hold_and_release(&rig);
+        assert!(asked_the_service(&rig).is_empty(), "{label}");
+        assert_eq!(newest_rewrite(&rig), None, "{label}");
+    }
+}
+
+#[test]
+fn nothing_is_sent_before_release_and_a_cancel_ends_the_request() {
+    let rig = rig_that_fixes_slips("slips-cancel", SLIP, SLIP_FIXED);
+    let gate = Gate::closed();
+    *rig.llm.gate.lock().unwrap() = Some(gate.clone());
+    let (tx, started) = mpsc::channel();
+    press(&rig, speech_samples(3_200));
+    rig.stt.settle(SLIP);
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(asked_the_service(&rig).is_empty(), "sent while recording");
+    *rig.llm.started.lock().unwrap() = Some(tx);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    rig.engine.cancel_dictation().unwrap();
+    gate.open();
+    assert!(wait_count(&rig, 1, is_saved));
+    assert!(pasted(&rig).is_empty());
+    let entry = rig.engine.history().unwrap().remove(0);
+    assert_eq!(entry.status, HistoryStatus::Cancelled);
+    assert_eq!((entry.raw_text.as_str(), entry.rewrite), (SLIP, None));
+}
+
+/// The service puts the words right, then the installed model writes them in the style.
+#[test]
+fn a_mode_with_a_model_of_its_own_writes_what_was_meant() {
+    fn answer(text: &str) -> String {
+        if text == SLIP {
+            SLIP_FIXED.to_owned()
+        } else {
+            text.to_owned()
+        }
+    }
+    let rig = rig_that_fixes_slips("slips-pro", SLIP, "");
+    select_mode(&rig, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(answer);
+    hold_and_release(&rig);
+    assert_eq!(pasted(&rig), [SLIP_FIXED]);
+    assert_eq!(asked_the_service(&rig), [SLIP]);
+    assert_eq!(newest_rewrite(&rig), by_the_service(RewriteOutcome::Used));
+}
+
+#[test]
+fn history_says_when_only_one_of_two_models_did_its_part() {
+    fn answer(text: &str) -> String {
+        if text.starts_with("um") {
+            "I cannot help with that.".to_owned()
+        } else {
+            text.to_owned()
+        }
+    }
+    let said = "um the harbour tour starts at nine";
+    let rig = rig_that_fixes_slips("slips-half", said, "");
+    select_mode(&rig, ModeId::professional());
+    *rig.llm.edit.lock().unwrap() = Some(answer);
+    hold_and_release(&rig);
+    assert_eq!(asked_the_service(&rig), [said]);
+    assert_eq!(
+        newest_rewrite(&rig),
+        by_the_service(RewriteOutcome::PartlyUsed)
+    );
+}

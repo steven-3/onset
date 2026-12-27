@@ -7,6 +7,7 @@ pub mod format;
 mod known_names;
 pub mod learn;
 mod letter;
+mod meant;
 mod nearby;
 mod own_name;
 mod phonetic;
@@ -38,11 +39,12 @@ pub use learn::{
     teach_asked,
 };
 pub use letter::{Letter, lay_out_letter};
+pub use meant::{build_correction_prompt, meant_by_model};
 pub use nearby::{Nearby, go_on, names_to_hear};
 pub use own_name::OwnName;
 pub use pieces::{Piece, fit_between, pieces};
 pub use pipeline::{
-    is_command_line, polish_for_place, polish_with_matcher, polish_with_matcher_with_hits,
+    Spoken, is_command_line, polish_for_place, polish_with_matcher, polish_with_matcher_with_hits,
     polish_with_rules, prepare_for_model, prepare_for_place, prompt_draft_for_place,
     smart_rules_fired,
 };

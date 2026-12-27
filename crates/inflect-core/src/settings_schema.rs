@@ -2,9 +2,9 @@
 //! platform applicability, and typed by-id accessors shared by every platform shell and the CLI.
 
 use crate::build_info::UpdateChannel;
-use crate::copy::{MODE_AUTO_ABOUT, OWN_VOICE_ABOUT};
+use crate::copy::{FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT};
 use crate::error::{InflectError, Result};
-use crate::ids::{ModeId, ModelId};
+use crate::ids::{ModeId, ModelId, ProviderId};
 use crate::language::{ANY_LANGUAGE, is_language_choice};
 use crate::settings::{Activation, HotkeyBinding, Settings, WarmPolicy};
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,8 @@ pub enum SettingListSource {
     SpeechModels,
     Languages,
     Modes,
+    /// The connected language model services.
+    Services,
 }
 
 impl SettingListSource {
@@ -65,6 +67,7 @@ impl SettingListSource {
             Self::SpeechModels => "speech_models",
             Self::Languages => "languages",
             Self::Modes => "modes",
+            Self::Services => "services",
         }
     }
 }
@@ -360,6 +363,19 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: SettingPlatform::ALL,
         },
         SettingDescriptor {
+            id: "fix_slips",
+            group: SettingGroup::Dictation,
+            label: "Fix slips with a service",
+            help: FIX_SLIPS_ABOUT,
+            kind: SettingKind::PlatformList {
+                source: SettingListSource::Services,
+                nullable: true,
+            },
+            default: SettingValue::ListItem(defaults.fix_slips.map(|id| id.0)),
+            // The engine does it on every desktop. Only the Mac has the control so far.
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
             id: "learn_from_edits",
             group: SettingGroup::Dictation,
             label: "Learn from your corrections",
@@ -568,6 +584,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "hotkey" => SettingValue::Shortcut(settings.hotkey.clone()),
         "activation" => SettingValue::Choice(activation_to_id(settings.activation).to_owned()),
         "smart_formatting" => SettingValue::Bool(settings.smart_formatting),
+        "fix_slips" => SettingValue::ListItem(settings.fix_slips.as_ref().map(|id| id.0.clone())),
         "learn_from_edits" => SettingValue::Bool(settings.learn_from_edits),
         "read_screen" => SettingValue::Bool(settings.read_screen),
         "live_words" => SettingValue::Bool(settings.live_words),
@@ -657,6 +674,17 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
             };
         }
         ("smart_formatting", SettingValue::Bool(v)) => settings.smart_formatting = v,
+        ("fix_slips", SettingValue::ListItem(v)) => {
+            let id = v.map(ProviderId::new);
+            if let Some(id) = &id
+                && !settings.is_a_service(id)
+            {
+                return Err(InflectError::Io(format!(
+                    "{id} is not a connected service. Connect one in Models first"
+                )));
+            }
+            settings.fix_slips = id;
+        }
         ("learn_from_edits", SettingValue::Bool(v)) => settings.learn_from_edits = v,
         ("read_screen", SettingValue::Bool(v)) => settings.read_screen = v,
         ("live_words", SettingValue::Bool(v)) => settings.live_words = v,
@@ -855,6 +883,11 @@ mod tests {
                         SettingValue::ListItem(Some("nano".to_owned()))
                     }
                     SettingListSource::Languages => SettingValue::ListItem(Some("es".to_owned())),
+                    SettingListSource::Services => {
+                        let openai = crate::provider::find_provider_preset("openai").unwrap();
+                        edited.providers.push(openai.to_config(None, None));
+                        SettingValue::ListItem(Some("openai".to_owned()))
+                    }
                 },
             };
 
@@ -900,6 +933,11 @@ mod tests {
             .is_err()
         );
         assert!(set_setting(&mut settings, "mode", SettingValue::ListItem(None)).is_err());
+        // The words go there, so it has to be connected, and not the model on this computer.
+        for id in ["openai", "local"] {
+            let service = SettingValue::ListItem(Some(id.to_owned()));
+            assert!(set_setting(&mut settings, "fix_slips", service).is_err());
+        }
         assert!(
             set_setting(
                 &mut settings,

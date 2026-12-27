@@ -86,16 +86,21 @@ impl EngineActor {
     /// At key down: a dictation that goes to the plan finds a connection that is open and a token
     /// that works. Sends nothing of the dictation.
     pub(super) fn prepare_chatgpt(&mut self) {
-        let mode = self.dictation_mode(None);
-        let PolishBackend::Llm(id) = &mode.polish else {
-            return;
+        let writes = match self.dictation_mode(None).polish {
+            PolishBackend::Llm(id) => Some(id),
+            PolishBackend::Rules => None,
         };
-        let is_chatgpt = self
-            .settings
-            .providers
+        let is_chatgpt = |id: &ProviderId| {
+            self.settings
+                .providers
+                .iter()
+                .any(|it| &it.id == id && matches!(it.kind, ProviderKind::ChatGpt { .. }))
+        };
+        if !writes
             .iter()
-            .any(|it| &it.id == id && matches!(it.kind, ProviderKind::ChatGpt { .. }));
-        if !is_chatgpt {
+            .chain(&self.settings.fix_slips)
+            .any(is_chatgpt)
+        {
             return;
         }
         let account = Arc::clone(&self.chatgpt);

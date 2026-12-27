@@ -74,6 +74,7 @@ impl Said<'_, '_> {
             || (cue.alone && self.denied_before(cue, whole))
             || self.leaves_it_open(cue, whole)
             || (cue.only_i_mean && self.explains_a_word(cue, whole))
+            || self.orders_to_wait(cue, whole)
             // "It says five of five, make that four of five": an order about what it says.
             || (cue.wants_a_number
                 && (whole..cue.start).any(|k| matches!(self.word(k), "says" | "reads" | "shows")))
@@ -171,6 +172,18 @@ impl Said<'_, '_> {
             !cue.paused_before && asks
         };
         either || (cue.offers && doubtful)
+    }
+
+    /// "If it rings, wait. If it rings twice, answer": what to do then, and no announcement.
+    fn orders_to_wait(&self, cue: &Cue, whole: usize) -> bool {
+        let opens = whole + usize::from(matches!(self.word(whole), "and" | "but" | "so"));
+        cue.alone
+            && self.ends(cue.end - 1)
+            && matches!(self.word(cue.start), "wait" | "hold" | "hang")
+            && matches!(
+                self.word(opens),
+                "if" | "when" | "whenever" | "once" | "until" | "unless" | "before" | "after"
+            )
     }
 
     /// "By lunch I mean noon", "with the big one I mean the van": nothing is said yet but the

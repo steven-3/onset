@@ -719,6 +719,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         history_empty_copy: copy::HISTORY_EMPTY_COPY.to_owned(),
         undo: copy::UNDO.to_owned(),
         learn_needs_history: copy::LEARN_NEEDS_HISTORY.to_owned(),
+        fix_slips_off: copy::FIX_SLIPS_OFF.to_owned(),
+        fix_slips_connect: copy::FIX_SLIPS_CONNECT.to_owned(),
         language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
         language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),
         language_model_keeps_text: copy::language_model_keeps_text(),

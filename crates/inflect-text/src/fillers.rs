@@ -2125,7 +2125,7 @@ const INCOMPLETE_PHRASE_TAILS: &[&str] = &[
     "this", "those", "to", "wanna", "was", "were", "will", "with", "would", "your",
 ];
 
-const NUMBER_WORDS: &[&str] = &[
+pub(crate) const NUMBER_WORDS: &[&str] = &[
     "billion",
     "eight",
     "eighteen",

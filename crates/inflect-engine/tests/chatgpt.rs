@@ -220,6 +220,26 @@ fn key_down_opens_the_connection_only_for_a_mode_that_uses_the_plan() {
     assert!(setup.openai.requests("/v1/responses").is_empty());
 }
 
+/// The apps' own styles are written by rules, so only the setting names the plan.
+#[test]
+fn key_down_opens_the_connection_when_the_plan_fixes_slips() {
+    let setup = setup("chatgpt-key-down-slips");
+    setup.sign_in();
+    let mut settings = setup.engine.settings();
+    settings.fix_slips = Some(ProviderId::new("chatgpt"));
+    setup.engine.update_settings(settings).expect("settings");
+    setup.engine.start().expect("start");
+    setup.audio.push(speech_samples(4_000));
+    setup.hotkey.emit(HotkeyEventKind::Down, now_epoch_ms());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while setup.openai.requests("/v1/models").is_empty() {
+        assert!(Instant::now() < deadline, "no connection was opened");
+        thread::sleep(Duration::from_millis(10));
+    }
+    setup.hotkey.emit(HotkeyEventKind::Cancel, now_epoch_ms());
+    assert!(setup.openai.requests("/v1/responses").is_empty());
+}
+
 #[test]
 fn disconnecting_takes_the_plan_out_of_the_modes_and_leaves_no_token() {
     for removes_the_provider in [false, true] {

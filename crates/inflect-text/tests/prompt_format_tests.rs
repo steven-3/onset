@@ -1058,3 +1058,49 @@ fn a_line_never_turns_who_does_what() {
     );
     assert!(wrote.text.contains("can delete it"), "{}", wrote.text);
 }
+
+/// Somebody who thinks out loud says "a few notes" and tells them. A line for each sentence made
+/// "Okay?" a point of its own.
+#[test]
+fn a_few_notes_that_are_told_are_paragraphs() {
+    let said = "So I have a few notes. I see this old menu, new menu thing. First off there should \
+        never be a front page where it's just a photo and there's nothing else on it for people \
+        to read or to click. Okay? That's really bad. I'd want a big title, some small text, a \
+        button, and maybe a form for a table on the right, so people know where they are and what \
+        they can do there. Either there's a photo beside the title or there's one behind it, \
+        okay? On a phone, obviously, it depends. Right? Then, yeah. The menu on the phone should \
+        be three lines that turn into a cross. You know what I mean?";
+    let got = draft(said).text();
+    assert!(!got.contains("\n- "), "{got}");
+    assert!(got.contains("it depends. Right?"), "{got}");
+    assert!(
+        got.contains("on it for people to read or to click. Okay? That's"),
+        "{got}"
+    );
+    for talk in ["yeah", "You know what I mean"] {
+        assert!(!got.contains(talk), "{got}");
+    }
+}
+
+#[test]
+fn a_few_short_things_are_still_a_list() {
+    check(&[(
+        "I have a few bugs. The login is slow. The header is cut off. The export button does \
+         nothing.",
+        "A few bugs:\n- The login is slow.\n- The header is cut off.\n- The export button does \
+         nothing.",
+    )]);
+}
+
+#[test]
+fn a_question_that_only_wants_a_nod_is_no_point() {
+    let got = draft(
+        "Fix the login page. Okay? Then make the header smaller. Move the logo to the \
+        left. Right? Add a link to the help page and test it on a phone.",
+    )
+    .text();
+    assert!(
+        !got.contains("- Okay?") && !got.contains("- Right?"),
+        "{got}"
+    );
+}

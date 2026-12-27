@@ -820,6 +820,7 @@ pub struct FfiSettings {
     pub read_screen: bool,
     pub app_styles: FfiAppStyles,
     pub live_words: bool,
+    pub fix_slips: Option<String>,
     pub own_voice: bool,
     pub updates: FfiUpdateSettings,
 }
@@ -847,6 +848,7 @@ impl From<Settings> for FfiSettings {
             read_screen: value.read_screen,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
+            fix_slips: value.fix_slips.map(|id| id.0),
             own_voice: value.own_voice,
             updates: value.updates.into(),
         }
@@ -876,6 +878,7 @@ impl From<FfiSettings> for Settings {
             read_screen: value.read_screen,
             app_styles: value.app_styles.into(),
             live_words: value.live_words,
+            fix_slips: value.fix_slips.map(ProviderId::new),
             own_voice: value.own_voice,
             updates: value.updates.into(),
         }
@@ -1362,6 +1365,7 @@ mirror! { sent SettingListSource:
         SpeechModels,
         Languages,
         Modes,
+        Services,
     }
 }
 
@@ -1534,6 +1538,8 @@ pub struct FfiSharedCopy {
     pub history_empty_copy: String,
     pub undo: String,
     pub learn_needs_history: String,
+    pub fix_slips_off: String,
+    pub fix_slips_connect: String,
     pub language_model_offer: String,
     pub language_model_without: String,
     pub language_model_keeps_text: String,

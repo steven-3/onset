@@ -165,6 +165,15 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
             } else {
                 At::Middle
             };
+            // "It depends on the size. Right?": it asks about the sentence before it and is no point.
+            if asks_whether_that_is_so(part)
+                && let Some(before) = out
+                    .last_mut()
+                    .filter(|before| !before.step && !before.topic)
+            {
+                before.says_more(&ended(part));
+                continue;
+            }
             let Some(mut line) = line(part, place, next) else {
                 continue;
             };
@@ -229,6 +238,15 @@ pub(super) fn lines(text: &str) -> Vec<Line> {
         }
     }
     number_steps(out)
+}
+
+/// "Okay?", "Right?"
+fn asks_whether_that_is_so(sentence: &str) -> bool {
+    sentence.trim_end().ends_with('?')
+        && matches!(
+            lower_words(sentence).join(" ").as_str(),
+            "okay" | "ok" | "right" | "yeah" | "alright" | "got it" | "you know"
+        )
 }
 
 /// "That's all.", "That's it."
@@ -735,6 +753,11 @@ fn says_nothing(text: &str, at: At) -> bool {
         "what was i going to say",
         "what else was i going to say",
         "what else did i want to say",
+        "you know what i mean",
+        "know what i mean",
+        "you know what i'm saying",
+        "if you know what i mean",
+        "i just want to say a few things",
     ];
     const OPENS: &[&str] = &[
         "hello",
@@ -775,7 +798,13 @@ fn says_nothing(text: &str, at: At) -> bool {
     let is_in = |list: &[&str]| list.contains(&words.as_str());
     // "What else?" may ask.
     let looks_on = words == "what else" && !text.ends_with('?');
+    // Unlike a "yeah", none of these answers a question before it.
+    let trails_off = matches!(
+        words.as_str(),
+        "so yeah" | "then yeah" | "and yeah" | "but yeah"
+    );
     match at {
+        _ if trails_off => true,
         At::Answer => false,
         _ if looks_on => true,
         At::Start => is_in(TALK) || is_in(OPENS),

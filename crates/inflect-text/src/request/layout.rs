@@ -49,6 +49,19 @@ impl Page<'_> {
         point.iter().map(|&k| self.lines[k].words()).sum()
     }
 
+    /// The words in points long enough to tell something.
+    fn told(&self, points: &Points) -> usize {
+        points
+            .iter()
+            .map(|point| self.words(point))
+            .filter(|&words| words >= TOLD)
+            .sum()
+    }
+
+    fn mostly_told(&self, points: &Points) -> bool {
+        self.told(points) * 2 >= points.iter().map(|point| self.words(point)).sum()
+    }
+
     fn first(&self, point: &[usize]) -> &Line {
         &self.lines[point[0]]
     }
@@ -107,6 +120,10 @@ impl Page<'_> {
                 continue;
             };
             let after = points.len() - at - 1;
+            // "A few notes." does not say how many. Long ones after it are told, not listed.
+            if count.is_none() && self.mostly_told(&points[at + 1..]) {
+                continue;
+            }
             let count = count.unwrap_or(after);
             if after < 2 || after < count || (at > 0 && count == after && after > 5) {
                 continue;
@@ -206,11 +223,7 @@ impl Page<'_> {
         }
         let items = points.get(from..)?;
         let words = |points: &Points| points.iter().map(|p| self.words(p)).sum::<usize>();
-        let told: usize = items
-            .iter()
-            .map(|item| self.words(item))
-            .filter(|&words| words >= TOLD)
-            .sum();
+        let told = self.told(items);
         let all = if says_what_to_do {
             words(&points)
         } else {

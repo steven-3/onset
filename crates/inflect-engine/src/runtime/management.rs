@@ -81,7 +81,7 @@ impl EngineActor {
         }
         self.writer_loaded = false;
         self.writer_ms_per_word = None;
-        self.cached_remote_llm = None;
+        self.cached_remote_llms.clear();
     }
 
     pub(super) fn track_llm_thread(&mut self, handle: JoinHandle<()>) {
@@ -822,6 +822,7 @@ impl EngineActor {
         {
             self.secrets.delete(key)?;
         }
+        next.fix_slips.take_if(|service| service == id);
         for mode in &mut next.modes {
             if matches!(&mode.polish, PolishBackend::Llm(pid) if pid == id) {
                 mode.polish = PolishBackend::Rules;
@@ -876,9 +877,9 @@ impl EngineActor {
     ) -> Result<Arc<dyn LlmProvider>> {
         let is_local = matches!(config.kind, ProviderKind::LocalLlama { .. });
         let slot = if is_local {
-            &self.cached_local_llm
+            self.cached_local_llm.as_ref()
         } else {
-            &self.cached_remote_llm
+            self.cached_remote_llms.get(&config.id)
         };
         if let Some((cached_cfg, provider)) = slot
             && cached_cfg == config
@@ -905,7 +906,8 @@ impl EngineActor {
             self.log_model_loaded(ModelLoadKind::Llm, Some(config.id.to_string()), None);
             self.cached_local_llm = Some((config.clone(), Arc::clone(&provider)));
         } else {
-            self.cached_remote_llm = Some((config.clone(), Arc::clone(&provider)));
+            let built = (config.clone(), Arc::clone(&provider));
+            self.cached_remote_llms.insert(config.id.clone(), built);
         }
         Ok(provider)
     }
