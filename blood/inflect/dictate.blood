@@ -1,0 +1,91 @@
+/// A dictation from a sound file, at the pace of speech, from key down to the text in the clipboard.
+namespace onset_cli.dictate
+
+/// In seconds.
+const LIMIT: u64 = 180
+
+pub struct Outcome {
+    pub entry: onset.core.history.HistoryEntry
+    pub delivery: onset.cli.bench.Delivery
+    pub main: Option<onset.cli.metrics.ProcessMemory>
+    pub speech: Option<onset.cli.metrics.ProcessMemory>
+    pub language: Option<onset.cli.metrics.ProcessMemory>
+}
+
+/// `settings` with what the command line chose.
+pub fn with_choices(settings: onset.core.settings.Settings, mode: Option<onset.core.ids.ModeId>, model: Option<onset.core.ids.ModelId>) -> onset.core.settings.Settings fails { onset.core.error.InflectError } {
+    let out = settings.clone()
+    if mode is .Some(id) {
+        if settings.find_mode(id) is .None { fail .Io("unknown mode: ${id.text}") }
+        out.mode = id.clone()
+    }
+    if model is .Some(id) { out.speech_model = .Some(id.clone()) }
+    out
+}
+
+pub fn run_file(h: onset_cli.world.Here, wav: str, mode: Option<onset.core.ids.ModeId>, model: Option<onset.core.ids.ModelId>, no_paste: bool) -> Outcome needs { onset_cli.world.Mac } fails { onset.core.error.InflectError } {
+    if !((try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(wav))) is .Ok(it) && it.kind is .File) { fail .Io("WAV file does not exist: $wav") }
+    let may_paste = h.engine.check_permission(.Accessibility) is .Granted
+    let why_not: Option<str> = if no_paste {
+        .Some("copied to clipboard (--no-paste)")
+    } else if !may_paste {
+        .Some("copied to clipboard (paste not permitted: Accessibility permission not granted)")
+    } else { .None }
+
+    let before = h.engine.settings()
+    let settings = with_choices(before, mode, model)?
+    settings.paste = onset.core.settings.PasteBehavior { paste_at_cursor: why_not is .None, restore_clipboard: why_not is .None }
+    if settings != before { h.engine.use_settings(settings)? }
+    h.engine.set_audio_wav(.Some(wav.clone()))?
+
+    h.watch<()>({ w => w.begin(false) })
+    h.engine.set_observer(true)
+    let begun = try h.engine.begin_dictation(.Hold)
+    if begun is .Err(why) {
+        h.engine.set_observer(false)
+        fail why.clone()
+    }
+    let waited = h.watch<Result<onset_cli.watch.End, onset.core.error.InflectError>>({ w => try w.wait(LIMIT) })
+    h.engine.set_observer(false)
+    let end = waited?
+    let entry = end.words()?
+    let delivery = if why_not is .Some(why) {
+        onset.cli.bench.Delivery { method: "clipboard", detail: why.clone() }
+    } else if end.fallback is .Some(why) {
+        onset.cli.bench.Delivery { method: "clipboard", detail: "copied to clipboard (paste fallback: $why)" }
+    } else { onset.cli.bench.Delivery { method: "pasted", detail: "pasted at cursor" } }
+    let pids = h.engine.helper_pids()
+    Outcome { entry, delivery, main: onset.cli.metrics.own_memory(), speech: memory_of(pids.stt_worker), language: memory_of(pids.llm_worker) }
+}
+
+pub fn memory_of(pid: Option<u32>) -> Option<onset.cli.metrics.ProcessMemory> needs { onset.cli.metrics.Counters } { if pid is .Some(it) { onset.cli.metrics.memory_of(it) } else { .None } }
+
+pub fn print(o: Outcome) needs { std.sys.Stdio } {
+    let t = o.entry.timings
+    onset_cli.say(o.entry.final_text)
+    onset_cli.say("delivery=${o.delivery.method} (${o.delivery.detail})")
+    onset_cli.say("mode=${o.entry.mode.text} model=${o.entry.model.text} audio_ms=${o.entry.audio_ms}")
+    onset_cli.say("timings: key_down_to_first_sample_ms=${number(t.key_down_to_first_sample_ms)} stt_ms=${number(t.stt_ms)} polish_ms=${number(t.polish_ms)} deliver_ms=${number(t.deliver_ms)} release_to_insert_ms=${number(t.release_to_insert_ms)} overhead_ms=${number(onset.cli.bench.overhead(t))}")
+}
+
+fn number(n: Option<u32>) -> str { if n is .Some(it) { "$it" } else { "-" } }
+
+/// From Enter to the text, in seconds. A long recording on a slow computer takes a while.
+const END_LIMIT: u64 = 3600
+
+/// `inflect listen`: the microphone, until Enter.
+pub fn listen(h: onset_cli.world.Here, paste: bool, mode: Option<onset.core.ids.ModeId>, model: Option<onset.core.ids.ModelId>) needs { onset_cli.world.Mac } fails { onset.core.error.InflectError } {
+    let settings = with_choices(h.engine.settings(), mode, model)?
+    settings.paste.paste_at_cursor = paste
+    h.engine.use_settings(settings)?
+    h.watch<()>({ w => w.begin(true) })
+    h.engine.set_observer(true)
+    h.engine.begin_dictation(.HandsFree)?
+    std.sys.Stdio.eprintln("Listening from microphone... press Enter to finish.")
+    let typed = std.bytes.Bytes.new()
+    while (try std.sys.Stdio.read_in_max(mut typed, 1)) is .Ok(n) && n > 0 && typed.view_of()[typed.len() - 1] != '\n' {}
+    h.engine.end_dictation()?
+    let end = h.watch<Result<onset_cli.watch.End, onset.core.error.InflectError>>({ w => try w.wait(END_LIMIT) })?
+    onset_cli.say(end.words()?.final_text)
+    if end.fallback is .Some(why) { std.sys.Stdio.eprintln("copied to the clipboard, not pasted: $why") }
+}

@@ -1,0 +1,218 @@
+/// The commands of `inflect`. What stands on the line is read in `onset.cli.args`.
+namespace onset_cli
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset_cli.world.Parts, onset_cli.world.OfOnset, onset.engine.adapters.Models.Real } {
+        // Without this the process would be killed for an answer that nobody waits for any more.
+        std.sys.Process.ignore_sigpipe()
+        if is_scoreboard(if std.os.argv0_bytes() is .Some(name) { name.into_str_lossy() } else { "" }) {
+            return ended(try onset_cli.scoreboard.run(std.os.args()))
+        }
+        let line = match try onset.cli.args.read(std.os.args()) {
+            .Ok(it) => it
+            .Err(said) => {
+                if said.is_error { let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(said.text).view_of())).is_ok() } else { write(said.text) }
+                return said.code
+            }
+        }
+        ended(try run(line))
+    } }
+}
+
+/// The program under the name `scoreboard` is the one that `scripts/scoreboard/score.py` asks.
+fn is_scoreboard(program: str) -> bool { program == "scoreboard" || program.ends_with("/scoreboard") }
+
+fn ended(it: Result<(), onset.core.error.InflectError>) -> u8 needs { std.sys.Stdio } {
+    if it is .Err(why) {
+        std.sys.Stdio.eprintln("error: $why")
+        return 1
+    }
+    0
+}
+
+fn write(text: str) needs { std.sys.Stdio } { let _ = (try std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())).is_ok() }
+
+/// One line of what the command answers.
+pub fn say(line: str) needs { std.sys.Stdio } { write("$line\n") }
+
+bundle All = { onset_cli.world.Mac, onset.core.ports.SecretStore, onset.engine.adapters.Models }
+
+fn run(line: onset.cli.args.Line) needs { All } fails { onset.core.error.InflectError } {
+    let paths = onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?
+    if line.value("--models-dir") is .Some(dir) { paths = paths.with_models_dir(dir) }
+    let app: onset_cli.world.App = if line.value("--app") is .Some(id) {
+        let page: Option<onset.core.page.WebPage> = if line.value("--app-address") is .Some(address) { .Some(onset.core.page.WebPage.from_addresses(true, [address])) } else { .None }
+        .Fixed { app: onset.core.history.AppContext { app_name: id.clone(), bundle_id: .Some(id), window_title: line.value("--app-title"), is_secure_field: false, secret: .None, page }, is_plain: line.has("--app-plain-field") }
+    } else { .Real }
+    let h = onset_cli.world.open(paths, move onset_cli.world.Choices { terminal_only: line.command == "listen" && !line.has("--paste"), app: move app })?
+    let done = try {
+        if sound_of(line) is .Some(wav) { h.engine.set_audio_wav(.Some(wav))? }
+        command(h, line)?
+    }
+    onset_cli.world.end(move h)
+    done?
+}
+
+/// The file that is heard in place of the microphone.
+fn sound_of(line: onset.cli.args.Line) -> Option<str> needs { std.sys.Env } { if line.has("--audio-wav") { line.value("--audio-wav") } else { onset.engine.adapters.audio_file() } }
+
+fn model_of(line: onset.cli.args.Line) -> Option<onset.core.ids.ModelId> { if line.value("--model") is .Some(id) { .Some(onset.core.ids.ModelId { text: id }) } else { .None } }
+
+fn mode_of(line: onset.cli.args.Line) -> Option<onset.core.ids.ModeId> { if line.value("--mode") is .Some(id) { .Some(onset.core.ids.ModeId { text: id }) } else { .None } }
+
+fn count_of(line: onset.cli.args.Line, name: str) -> Option<u32> { if line.has(name) { .Some(line.number(name)) } else { .None } }
+
+fn command(h: onset_cli.world.Here, line: onset.cli.args.Line) needs { All } fails { onset.core.error.InflectError } {
+    match line.command {
+        "transcribe" => say(h.engine.transcribe_file(line.value("<WAV>") ?? "", model_of(line), mode_of(line))?.final_text)
+        "dictate" => {
+            let .Some(wav) = (if line.has("--wav") { line.value("--wav") } else { sound_of(line) }) else { fail .Io("missing WAV path: pass --wav <file>, --audio-wav <file>, or set ${onset.engine.adapters.AUDIO_WAV_ENV}") }
+            onset_cli.dictate.print(onset_cli.dictate.run_file(h, wav, mode_of(line), model_of(line), line.has("--no-paste"))?)
+        }
+        "polish" => polish(h, line)?
+        "bench" => {
+            let modes: Vec<onset.core.ids.ModeId> = []
+            for id in line.all("--mode") { modes.push(onset.core.ids.ModeId { text: id.clone() }) }
+            let repeat = line.number("--repeat")
+            let written = onset_cli.bench.run(h, line.all("<FIXTURES>"), line.value("--report") ?? "", onset.cli.bench.Options {
+                model: model_of(line)
+                modes
+                repeat
+                session: line.has("--session")
+                warm_repeats: count_of(line, "--warm-repeats") ?? repeat
+                cold_repeats: line.number("--cold-repeats")
+                warmup: line.number("--warmup")
+                exact_per_clip: line.has("--exact-per-clip")
+            })?
+            let s = written.report.summary
+            say("bench processed ${s.total_fixtures} row(s) / ${s.total_clips} clip(s) (${s.total_runs} runs): ${written.json} and ${written.markdown}")
+        }
+        "listen" => onset_cli.dictate.listen(h, line.has("--paste"), mode_of(line), model_of(line))?
+        "doctor" => doctor(h, line.has("--json"))
+        "models list" => list_models(h)?
+        "models pull" => pull(h, line.value("<MODEL_ID>") ?? "")?
+        "models add" => {
+            let it = h.engine.add_huggingface_model(line.value("<URL_OR_REF>") ?? "", kind_of(line))?
+            say("added ${about(it)}")
+        }
+        "models import" => {
+            let it = h.engine.import_local_model(line.value("<PATH>") ?? "", kind_of(line))?
+            say("imported ${about(it)}")
+        }
+        "models rm" => {
+            let id = onset.core.ids.ModelId { text: line.value("<MODEL_ID>") ?? "" }
+            h.engine.delete_model(id)?
+            say("removed ${id.text}")
+        }
+        "models use" => {
+            let id = onset.core.ids.ModelId { text: line.value("<MODEL_ID>") ?? "" }
+            h.engine.select_model(id)?
+            say("active model: ${id.text}")
+        }
+        "vocab list" => {
+            let all = h.engine.list_vocab()?
+            if all.len() == 0 { say("no vocabulary entries") }
+            for it in all {
+                let heard = if it.heard_as.len() == 0 { "-" } else { std.text.join(it.heard_as, ", ") }
+                // The id is not filled up, as Rust wrote it.
+                say("${it.id.text} ${onset.cli.words.padded(it.term, 20)} heard_as=[$heard] source=${if it.source is .Manual { "Manual" } else { "Learned" }} enabled=${it.enabled} hits=${it.hits}")
+            }
+        }
+        "vocab add" => {
+            let it = h.engine.create_vocab(onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: line.value("--id") ?? "" }, term: line.value("<TERM>") ?? "", heard_as: line.all("--heard"), source: .Manual, enabled: true, hits: 0, in_names: [] })?
+            say("added ${it.id.text} (${it.term})")
+        }
+        "vocab rm" => {
+            let id = line.value("<ID>") ?? ""
+            if !h.engine.delete_vocab(onset.core.ids.VocabId { text: id.clone() })? { fail .Io("vocabulary entry not found: $id") }
+            say("removed $id")
+        }
+        "modes list" => {
+            let chosen = h.engine.settings().mode
+            for it in h.engine.list_modes() { say("${if it.id == chosen { "*" } else { " " }} ${it.id.text} ${onset.cli.words.padded(it.name, 16)} kind=${onset.cli.words.mode_kind(it.kind)} polish=${onset.cli.words.polish(it.polish)}") }
+        }
+        "config list" => say(onset.cli.config.list(h.engine.settings()))
+        "config get" => say(onset.cli.config.get(h.engine.settings(), line.value("<KEY>"))?)
+        "config set" => {
+            let key = line.value("<KEY>") ?? ""
+            let settings = h.engine.settings()
+            let now = onset.cli.config.set(mut settings, key, line.value("<VALUE>") ?? "")?
+            h.engine.update_settings(settings)?
+            say("$key=$now")
+        }
+        _ => ()
+    }
+}
+
+fn kind_of(line: onset.cli.args.Line) -> Option<onset.core.model.ModelKind> { if line.value("--kind") is .Some(it) { .Some(if it == "llm" { .Llm } else { .Speech }) } else { .None } }
+
+fn about(it: onset.core.model.InstalledModel) -> str { "${it.spec.id.text} (${it.spec.name}, ${onset.cli.words.model_kind(it.spec.kind)}) at ${it.path}" }
+
+fn polish(h: onset_cli.world.Here, line: onset.cli.args.Line) needs { std.sys.Stdio } fails { onset.core.error.InflectError } {
+    let repeat = line.number("--repeat")
+    if repeat == 0 { fail .Io("--repeat must be at least 1") }
+    let took: Vec<u32> = []
+    for n in 1..repeat.to_u64() + 1 {
+        let run = h.engine.polish_text(line.value("<TEXT>") ?? "", mode_of(line), count_of(line, "--timeout-ms"), .None)?
+        let figures = "mode=${run.mode_id.text} backend=${if run.used_llm { "llm" } else { "rules" }} rules_ms=${run.rules_ms} llm_ms=${if run.llm_ms is .Some(ms) { "${ms}ms" } else { "none" }} total_ms=${run.total_ms}${if run.fallback_reason is .Some(why) { " fallback=$why" } else { "" }}"
+        if repeat == 1 {
+            say(run.final_text)
+            say(figures)
+        } else {
+            say("[run $n/$repeat] $figures")
+            say(run.final_text)
+        }
+        took.push(run.total_ms)
+    }
+    if repeat == 1 { return }
+    let warm = took[1..].to_vec()
+    warm.sort()
+    say("summary runs=${took.len()} cold_ms=${took[0]} warm_min_ms=${warm[0]} warm_median_ms=${warm[warm.len() / 2]} warm_max_ms=${warm[warm.len() - 1]}")
+}
+
+fn list_models(h: onset_cli.world.Here) needs { std.sys.Stdio } fails { onset.core.error.InflectError } {
+    let all = h.engine.list_models()?
+    let chosen = h.engine.settings().speech_model
+    let (speech, llm) = (0u64, 0u64)
+    for it in all.catalog {
+        if it.kind is .Speech { speech += 1 }
+        if it.kind is .Llm { llm += 1 }
+    }
+    say("catalog: ${all.catalog.len()} model(s) ($speech speech, $llm llm, ${all.catalog.len() - speech - llm} speaker), installed: ${all.installed.len()} model(s)")
+    for it in all.catalog {
+        let is_here = all.installed.find_index({ m => m.spec.id == it.id }) is .Some(_)
+        say("${row(it, chosen, is_here)}${if it.recommended { " [recommended]" } else { "" }}")
+    }
+    for m in all.installed { if all.catalog.find_index({ it => it.id == m.spec.id }) is .None { say("${row(m.spec, chosen, true)} (${m.path})") } }
+}
+
+fn row(it: onset.core.model.ModelSpec, chosen: Option<onset.core.ids.ModelId>, is_here: bool) -> str {
+    let kind = match it.kind { .Speech => "speech", .Llm => "llm", .Speaker => "speaker" }
+    "${if chosen == .Some(it.id.clone()) { "*" } else { " " }} ${onset.cli.words.padded(it.id.text, 32)} ${onset.cli.words.padded(kind, 7)} ${onset.cli.words.padded(if is_here { "installed" } else { "available" }, 10)} ${it.name}"
+}
+
+fn pull(h: onset_cli.world.Here, name: str) needs { All } fails { onset.core.error.InflectError } {
+    let id = onset.core.ids.ModelId { text: name.clone() }
+    let all = h.engine.list_models()?
+    if all.catalog.find_index({ it => it.id == id }) is .Some(at) && onset.core.copy.model_license(all.catalog[at].license) is .Some(license) { std.sys.Stdio.eprintln("${license.about} ${license.read}: ${license.page}") }
+    let it = h.engine.pull_model(id, { p => std.sys.Stdio.eprintln("downloading ${p.model_id.text}: ${onset.cli.words.phase(p.phase)} (${p.downloaded_bytes} / ${onset.cli.words.number(p.total_bytes)} bytes)") })?
+    say("installed ${it.spec.id.text} at ${it.path}")
+}
+
+fn doctor(h: onset_cli.world.Here, as_json: bool) needs { All } {
+    if as_json {
+        say(std.json.encode_pretty(h.engine.diagnostics()))
+        return
+    }
+    let paths = h.engine.paths()
+    let settings = h.engine.settings()
+    let checks: Vec<onset.cli.doctor.Check> = [onset.cli.doctor.data_paths(paths)]
+    let kinds: Vec<onset.core.error.PermissionKind> = [.Microphone, .Accessibility, .InputMonitoring]
+    for kind in kinds { checks.push(onset.cli.doctor.permission(kind, h.engine.check_permission(kind))) }
+    checks.push(onset.cli.doctor.microphones(try h.engine.list_microphones()))
+    checks.push(onset.cli.doctor.model(settings.speech_model, try h.engine.installed_models()))
+    checks.push(onset.cli.doctor.stores(settings, try { h.engine.list_vocab()?.len() }, try { h.engine.history()?.len() }))
+    checks.push(onset.cli.doctor.Check { name: "engine_status", verdict: .Ok, detail: onset.cli.words.status(h.engine.status()) })
+    checks.append_move(move onset.cli.doctor.app_log(paths.log_path()))
+    for it in checks { say(it.line()) }
+}

@@ -1,0 +1,136 @@
+/// `inflect doctor`: what may keep a dictation from working, one line for each thing.
+namespace onset.cli.doctor
+
+@derive(Copy, Eq)
+pub enum Verdict { Ok, Warn, Fail }
+
+pub struct Check { pub name: str, pub verdict: Verdict, pub detail: str }
+
+pub fn Check.line(c: Check) -> str {
+    let verdict = match c.verdict { .Ok => "OK", .Warn => "WARN", .Fail => "FAIL" }
+    "[${onset.cli.words.padded(verdict, 15)}] ${onset.cli.words.padded(c.name, 28)} ${c.detail}"
+}
+
+pub fn data_paths(paths: onset.core.paths.DataPaths) -> Check needs { std.sys.Fs } {
+    let is_usable = is_folder(paths.root) && is_folder(paths.local_root) && is_folder(paths.models_dir())
+    Check { name: "data_paths", verdict: if is_usable { .Ok } else { .Warn }, detail: folders(paths) }
+}
+
+fn folders(paths: onset.core.paths.DataPaths) -> str {
+    let local = if bare(paths.local_root) == bare(paths.root) { "" } else { " local=${paths.local_root}" }
+    "home=${paths.root}$local models_dir=${paths.models_dir()} settings=${paths.settings_path()}"
+}
+
+/// Without lines at its end.
+fn bare(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[0..end].clone()
+}
+
+/// A folder, or a place where one can be made.
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let at = path.clone()
+    while true {
+        if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))) is .Ok(it) { return it.kind is .Dir }
+        let .Some(above) = folder_of(at) else { return true }
+        at = above
+    }
+    true
+}
+
+/// `None` for the top.
+fn folder_of(path: str) -> Option<str> {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 { return .None }
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    if end == 0 { return .Some("") }
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    .Some(path[0..end].clone())
+}
+
+/// Only a dictation without a microphone is impossible.
+pub fn permission(kind: onset.core.error.PermissionKind, state: onset.core.ports.PermissionState) -> Check {
+    let name = match kind { .Microphone => "permission.microphone", .Accessibility => "permission.accessibility", .InputMonitoring => "permission.input_monitoring" }
+    match state {
+        .Granted => Check { name, verdict: .Ok, detail: "granted" }
+        .NotDetermined => Check { name, verdict: .Warn, detail: "not determined (request in app or macOS Privacy settings)" }
+        .Denied => Check { name, verdict: if kind is .Microphone { .Fail } else { .Warn }, detail: "denied" }
+    }
+}
+
+pub fn microphones(found: Result<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>) -> Check {
+    match found {
+        .Ok(all) => {
+            if all.len() == 0 { return Check { name: "devices", verdict: .Warn, detail: "no microphone input devices found" } }
+            let usual = if all.find_index({ it => it.is_default }) is .Some(at) { all[at].name.clone() } else { "none" }
+            Check { name: "devices", verdict: .Ok, detail: "${all.len()} input device(s), default: $usual" }
+        }
+        .Err(why) => Check { name: "devices", verdict: .Fail, detail: "$why" }
+    }
+}
+
+pub fn model(chosen: Option<onset.core.ids.ModelId>, found: Result<Vec<onset.core.model.InstalledModel>, onset.core.error.InflectError>) -> Check {
+    let all: Vec<onset.core.model.InstalledModel> = match found {
+        .Ok(all) => all.clone()
+        .Err(why) => return Check { name: "model", verdict: .Fail, detail: "$why" }
+    }
+    let (speech, llm) = (0u64, 0u64)
+    for it in all {
+        if it.spec.kind is .Speech { speech += 1 }
+        if it.spec.kind is .Llm { llm += 1 }
+    }
+    let counts = "($speech speech, $llm llm installed)"
+    if chosen is .Some(id) {
+        if all.find_index({ it => it.spec.id == id }) is .Some(at) { return Check { name: "model", verdict: .Ok, detail: "active=${id.text} at ${all[at].path} $counts" } }
+        return Check { name: "model", verdict: .Fail, detail: "configured model '${id.text}' is not installed $counts" }
+    }
+    if all.find_index({ it => it.spec.kind is .Speech && it.spec.recommended }) is .Some(at) { return Check { name: "model", verdict: .Ok, detail: "default=${all[at].spec.id.text} (recommended) at ${all[at].path} $counts" } }
+    Check { name: "model", verdict: .Warn, detail: "no active speech model selected $counts" }
+}
+
+pub fn stores(settings: onset.core.settings.Settings, words: Result<u64, onset.core.error.InflectError>, history: Result<u64, onset.core.error.InflectError>) -> Check {
+    Check {
+        name: "stores"
+        verdict: if words is .Ok(_) && history is .Ok(_) { .Ok } else { .Fail }
+        detail: "modes=${settings.modes.len()} providers=${settings.providers.len()} vocab=${amount(words)} history=${amount(history)} active_mode=${settings.mode.text} hotkey=${settings.hotkey}"
+    }
+}
+
+fn amount(n: Result<u64, onset.core.error.InflectError>) -> str {
+    match n {
+        .Ok(it) => "$it"
+        .Err(why) => "unreadable ($why)"
+    }
+}
+
+struct LastLines { is_there: bool = false, readiness: Option<str> = .None, dictation: Option<str> = .None }
+
+/// The last line of each kind in the log, or in the one before it.
+fn last_lines(log: str) -> LastLines needs { std.sys.Fs } {
+    let seen = LastLines {}
+    for path in [log.clone(), onset.engine.log.rotated_path(log)] {
+        let got: Option<str> = try std.sys.Fs.read_text(path)
+        let .Some(text) = got else { continue }
+        seen.is_there = true
+        let lines: Vec<str> = std.text.split(text, "\n")
+        for back in 0..lines.len() {
+            let line = onset.core.chars.trim(lines[lines.len() - 1 - back])
+            if seen.readiness is .None && line.contains(" event=readiness ") { seen.readiness = .Some(line.to_owned()) }
+            if seen.dictation is .None && line.contains(" event=dictation.") { seen.dictation = .Some(line.to_owned()) }
+            if seen.readiness is .Some(_) && seen.dictation is .Some(_) { return seen }
+        }
+    }
+    seen
+}
+
+pub fn app_log(log: str) -> Vec<Check> needs { std.sys.Fs } {
+    let seen = last_lines(log)
+    [about(log, "readiness", seen.is_there, seen.readiness), about(log, "dictation", seen.is_there, seen.dictation)]
+}
+
+fn about(log: str, what: str, is_there: bool, line: Option<str>) -> Check {
+    let found = line.clone() ?? if is_there { "no $what line recorded yet" } else { "not found (written only by the Onset app)" }
+    Check { name: "app_log.$what", verdict: if line is .Some(_) { .Ok } else { .Warn }, detail: "from app log ($log): $found" }
+}

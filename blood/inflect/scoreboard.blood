@@ -1,0 +1,227 @@
+/// Runs dictations through the whole engine for `scripts/scoreboard/score.py`, which judges them. The lines it reads
+/// and writes and its options are in `crates/inflect-engine/examples/scoreboard.rs`.
+namespace onset_cli.scoreboard
+
+/// Longer than any case and its rewrite, in seconds.
+const SESSION_LIMIT: u64 = 300
+const LOAD_LIMIT_MS: u32 = 60_000
+
+@derive(std.Json)
+struct Case { id: str, app: Option<str> = .None, title: Option<str> = .None, text: Option<str> = .None, wav: Option<str> = .None }
+
+@derive(std.Json)
+struct Row {
+    id: str
+    mode: str
+    @std.Json(omit_empty)
+    error: Option<str> = .None
+    heard: str = ""
+    final: str = ""
+    used_llm: bool = false
+    why_not: Option<str> = .None
+    model_text: Option<str> = .None
+    audio_ms: Option<u32> = .None
+    stt_ms: Option<u32> = .None
+    polish_ms: Option<u32> = .None
+    release_ms: Option<u32> = .None
+}
+
+@derive(std.Json)
+struct Memory { app: Option<u64>, speech: Option<u64>, rewrite: Option<u64> }
+
+@derive(std.Json)
+struct Last { done: bool, memory_mb: Memory }
+
+struct Options {
+    smart: bool = true
+    styles: bool = true
+    mode: Option<str> = .None
+    speech: Option<str> = .None
+    llm: Option<str> = .None
+    wait_ms: Option<u32> = .None
+    words: Option<str> = .None
+    session: bool = false
+}
+
+fn options(args: [str]) -> Options fails { onset.core.error.InflectError } {
+    let out = Options {}
+    let at: u64 = 0
+    while at < args.len() {
+        let name = args[at].clone()
+        at += 1
+        if name == "--session" {
+            out.session = true
+            continue
+        }
+        if at >= args.len() { fail .Io("$name needs a value") }
+        let value = args[at].clone()
+        at += 1
+        match name {
+            "--smart" => { out.smart = value == "on" }
+            "--styles" => { out.styles = value == "on" }
+            "--mode" => { out.mode = .Some(value) }
+            "--speech" => { out.speech = .Some(value) }
+            "--llm" => { out.llm = .Some(value) }
+            "--wait-ms" => {
+                let ms: Option<u32> = try std.num.parse_u32(value)
+                if ms is .Some(_) { out.wait_ms = ms } else { fail .Io("$name: $value") }
+            }
+            "--words" => { out.words = .Some(value) }
+            _ => fail .Io("unknown option $name")
+        }
+    }
+    out
+}
+
+bundle All = { onset_cli.world.Mac, onset.core.ports.SecretStore }
+
+/// `args` are those of `scoreboard`.
+pub fn run(args: [str]) needs { All } fails { onset.core.error.InflectError } {
+    let o = options(args)?
+    let paths = onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?
+    let h = onset_cli.world.open(paths, move onset_cli.world.Choices { app: .Given(.None) })?
+    let done = try play_all(h, o)
+    onset_cli.world.end(move h)
+    done?
+}
+
+fn play_all(h: onset_cli.world.Here, o: Options) needs { All } fails { onset.core.error.InflectError } {
+    set_up(h, o)?
+    if o.session { h.engine.set_observer(true) }
+    let warm: Vec<onset.core.ids.ModeId> = []
+    let unread = std.bytes.Bytes.new()
+    while next_line(mut unread) is .Some(line) {
+        if onset.core.chars.trim(line).len() == 0 { continue }
+        let case: Case = match try std.json.decode<Case>(line) {
+            .Ok(it) => it.clone()
+            .Err(why) => fail .Io("${why.format()}: $line")
+        }
+        let app: Option<onset.core.history.AppContext> = if case.app is .Some(id) { .Some(onset.core.history.AppContext { app_name: id.clone(), bundle_id: .Some(id.clone()), window_title: case.title.clone(), is_secure_field: false }) } else { .None }
+        let mode = style_mode(h.engine.settings(), app)
+        // The model's start-up is not part of the first case.
+        if !warm.contains(mode) {
+            let _ = h.engine.polish_text("So, um, like, warm up.", .Some(mode.clone()), .Some(LOAD_LIMIT_MS), .None)?
+            warm.push(mode.clone())
+        }
+        if o.session { h.put_in_front(app) }
+        let row = match try { if o.session { played(h, case, mode)? } else { written(h, case, mode, app, o)? } } {
+            .Ok(it) => it.clone()
+            .Err(why) => Row { id: case.id.clone(), mode: mode.text.clone(), error: .Some("$why") }
+        }
+        onset_cli.say(std.json.encode(row))
+    }
+    let pids = h.engine.helper_pids()
+    let memory = Memory { app: peak(onset.cli.metrics.own_memory()), speech: peak(onset_cli.dictate.memory_of(pids.stt_worker)), rewrite: peak(onset_cli.dictate.memory_of(pids.llm_worker)) }
+    onset_cli.say(std.json.encode(Last { done: true, memory_mb: memory }))
+}
+
+fn peak(it: Option<onset.cli.metrics.ProcessMemory>) -> Option<u64> { if it is .Some(m) { .Some(m.peak_phys_footprint_bytes / (1024 * 1024)) } else { .None } }
+
+/// The next line of the input, or `None` at its end.
+fn next_line(mut unread: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } {
+    let looked: u64 = 0
+    while true {
+        let all = unread.view_of()
+        for at in looked..all.len() {
+            if all[at] == '\n' {
+                let line = std.text.from_utf8_lossy(all[0..at])
+                let rest = std.bytes.Bytes.new()
+                rest.push_bytes(all[at + 1..])
+                unread = rest
+                return .Some(line)
+            }
+        }
+        looked = all.len()
+        if !((try std.sys.Stdio.read_in(mut unread)) is .Ok(n) && n > 0) { break }
+    }
+    if unread.len() == 0 { return .None }
+    let line = std.text.from_utf8_lossy(unread.view_of())
+    unread = std.bytes.Bytes.new()
+    .Some(line)
+}
+
+fn set_up(h: onset_cli.world.Here, o: Options) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let s = h.engine.settings()
+    s.smart_formatting = o.smart
+    s.app_styles.enabled = o.styles
+    s.history.enabled = false
+    s.sounds = false
+    s.warm.unload_after_idle_secs = .None
+    s.paste = onset.core.settings.PasteBehavior { paste_at_cursor: false, restore_clipboard: false }
+    if o.mode is .Some(id) { s.mode = onset.core.ids.ModeId { text: id.clone() } }
+    if o.speech is .Some(id) { s.speech_model = .Some(onset.core.ids.ModelId { text: id.clone() }) }
+    if o.llm is .Some(path) {
+        let others: Vec<onset.core.provider.ProviderConfig> = []
+        for it in s.providers { if it.id != onset.core.ids.ProviderId.local() { others.push(it.clone()) } }
+        others.push(onset.core.provider.ProviderConfig { id: onset.core.ids.ProviderId.local(), name: "Local Model", kind: .LocalLlama { model: onset.core.ids.ModelId { text: path.clone() } } })
+        s.providers = others
+    }
+    h.engine.update_settings(s)?
+    if o.words is .Some(path) { teach(h, path)? }
+}
+
+/// A name, a tab and how it is heard, with commas between.
+fn teach(h: onset_cli.world.Here, path: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let got: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = got else { fail .Io("$path cannot be read") }
+    let lines = std.text.split(text, "\n")
+    for n in 0..lines.len() {
+        let line = lines[n].clone()
+        let parts = std.text.split(onset.core.chars.trimmed(line), "\t")
+        let term = onset.core.chars.trimmed(parts[0])
+        if term.len() == 0 || line.starts_with("#") { continue }
+        let heard: Vec<str> = []
+        if parts.len() > 1 { for it in std.text.split(parts[1], ",") { if onset.core.chars.trim(it).len() > 0 { heard.push(onset.core.chars.trimmed(it)) } } }
+        let _ = h.engine.create_vocab(onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: "scoreboard-$n" }, term, heard_as: heard, source: .Manual, enabled: true, hits: 0, in_names: [] })?
+    }
+}
+
+/// The mode a dictation into `app` is written in.
+fn style_mode(s: onset.core.settings.Settings, app: Option<onset.core.history.AppContext>) -> onset.core.ids.ModeId {
+    if !s.app_styles.enabled { return s.mode.clone() }
+    let kind: onset.core.mode.ModeKind = if s.find_mode(s.mode) is .Some(mode) { mode.kind.clone() } else { .Clean }
+    if s.app_styles.style_for(kind, app) is .Some(applied) { applied.style.mode_id() } else { s.mode.clone() }
+}
+
+/// The case without a microphone: what the speech model hears, then what the app makes of it.
+fn written(h: onset_cli.world.Here, case: Case, mode: onset.core.ids.ModeId, app: Option<onset.core.history.AppContext>, o: Options) -> Row fails { onset.core.error.InflectError } {
+    let row = Row { id: case.id.clone(), mode: mode.text.clone(), heard: case.text.clone() ?? "" }
+    if case.wav is .Some(wav) {
+        let speech: Option<onset.core.ids.ModelId> = if o.speech is .Some(id) { .Some(onset.core.ids.ModelId { text: id.clone() }) } else { .None }
+        let run = h.engine.transcribe_file(wav, speech, .Some(onset.core.ids.ModeId.raw()))?
+        row.heard = run.raw_text.clone()
+        row.stt_ms = run.timings.stt_ms
+        row.audio_ms = .Some(run.audio_ms)
+    }
+    let run = h.engine.polish_text(row.heard, .Some(mode.clone()), o.wait_ms, app)?
+    row.final = run.final_text.clone()
+    row.used_llm = run.used_llm
+    row.why_not = run.fallback_reason.clone()
+    row.model_text = run.model_text.clone()
+    row.polish_ms = .Some(run.total_ms)
+    row
+}
+
+/// The case as a dictation, from key down to the text on the pasteboard.
+fn played(h: onset_cli.world.Here, case: Case, mode: onset.core.ids.ModeId) -> Row fails { onset.core.error.InflectError } {
+    let .Some(wav) = case.wav else { fail .Io("--session needs a wav") }
+    h.engine.set_audio_wav(.Some(wav.clone()))?
+    h.watch<()>({ w => w.begin(false) })
+    h.engine.begin_dictation(.Hold)?
+    let end = h.watch<Result<onset_cli.watch.End, onset.core.error.InflectError>>({ w => try w.wait(SESSION_LIMIT) })?
+    if end.error is .Some(why) { fail why.clone() }
+    let entry = end.words()?
+    let why_not: Option<str> = if entry.rewrite is .Some(it) { it.outcome.fell_back() } else { .None }
+    Row {
+        id: case.id.clone()
+        mode: mode.text.clone()
+        heard: entry.raw_text.clone()
+        final: entry.final_text.clone()
+        used_llm: entry.rewrite is .Some(_) && why_not is .None
+        why_not
+        audio_ms: .Some(entry.audio_ms)
+        stt_ms: entry.timings.stt_ms
+        polish_ms: entry.timings.polish_ms
+        release_ms: entry.timings.release_to_insert_ms
+    }
+}

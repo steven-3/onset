@@ -1,0 +1,604 @@
+/// What stands on the command line of `inflect`, and what it says about words it does not know. It answers as the
+/// Rust did with clap 4: the same help, the same hints, and 2 for a line it cannot use.
+namespace onset.cli.args
+
+@derive(Copy, Eq)
+enum Takes {
+    /// Nothing: it is there or not.
+    Nothing
+    Text
+    Path
+    /// From 0 to 4294967295.
+    Number
+    /// `speech` or `llm`.
+    ModelKind
+}
+
+struct Arg {
+    /// Empty for one that goes by its place.
+    long: str = ""
+    /// How the help calls its value.
+    value: str
+    takes: Takes = .Text
+    help: str = ""
+    default_to: Option<str> = .None
+    is_required: bool = false
+    /// It may come again, and each time counts.
+    is_many: bool = false
+    /// Of every command.
+    is_global: bool = false
+    /// Only together with this one.
+    needs: str = ""
+}
+
+/// `wav` is asked for as `<WAV>`, `--mode` as `--mode <MODE>`, and `--json` as it is.
+fn Arg.shown(a: Arg) -> str {
+    if a.long == "" { return a.placed(true) }
+    if a.takes is .Nothing { "--${a.long}" } else { "--${a.long} <${a.value}>" }
+}
+
+fn Arg.placed(a: Arg, as_required: bool) -> str {
+    let more = if a.is_many { "..." } else { "" }
+    if as_required || a.is_required { "<${a.value}>$more" } else { "[${a.value}]$more" }
+}
+
+struct Command { about: str = "", args: Vec<Arg> = [], subs: Vec<str> = [] }
+
+/// `path` is the names from `inflect` on, with spaces between.
+fn command(path: str) -> Option<Command> {
+    let it: Command = match path {
+        "inflect" => Command { about: "Headless CLI for Onset dictation core", subs: ["transcribe", "dictate", "polish", "bench", "listen", "doctor", "models", "vocab", "modes", "config"] }
+        "inflect transcribe" => Command { args: [place("WAV", .Path), option("model", ""), option("mode", "")] }
+        "inflect dictate" => Command { args: [
+            Arg { long: "wav", value: "WAV", takes: .Path, help: "WAV file to feed at real-time speaking pace" }
+            option("mode", "")
+            option("model", "")
+            flag("no-paste", "Deliver to clipboard only instead of pasting at cursor")
+        ] }
+        "inflect polish" => Command { args: [place("TEXT", .Text), option("mode", ""), count("repeat", "", .Some("1")), count("timeout-ms", "", .None)] }
+        "inflect bench" => Command { args: [
+            Arg { is_many: true, ..place("FIXTURES", .Path) }
+            Arg { long: "report", value: "REPORT", takes: .Path, is_required: true }
+            option("model", "")
+            Arg { long: "mode", value: "MODES", is_many: true }
+            count("repeat", "", .Some("1"))
+            flag("session", "Run full real-time dictation sessions instead of offline transcribe_file")
+            count("warm-repeats", "Warm samples per row in --session mode (defaults to --repeat)", .None)
+            count("cold-repeats", "Cold samples per row in --session mode (0 skips cold runs)", .Some("1"))
+            count("warmup", "Unmeasured warmup sessions before warm repeats in --session mode", .Some("1"))
+            flag("exact-per-clip", "Repeat every individual clip N times even in multi-clip manifest groups")
+        ] }
+        "inflect listen" => Command { args: [flag("paste", "Also paste the dictated text into the focused app"), option("model", ""), option("mode", "")] }
+        "inflect doctor" => Command { args: [flag("json", "Print the diagnostics snapshot as JSON")] }
+        "inflect models" => Command { subs: ["list", "pull", "add", "import", "rm", "use"] }
+        "inflect vocab" => Command { subs: ["list", "add", "rm"] }
+        "inflect modes" => Command { subs: ["list"] }
+        "inflect config" => Command { subs: ["list", "get", "set"] }
+        "inflect models list" | "inflect vocab list" | "inflect modes list" | "inflect config list" => Command {}
+        "inflect models pull" | "inflect models rm" | "inflect models use" => Command { args: [place("MODEL_ID", .Text)] }
+        "inflect models add" => Command { args: [place("URL_OR_REF", .Text), kind()] }
+        "inflect models import" => Command { args: [place("PATH", .Path), kind()] }
+        "inflect vocab add" => Command { args: [place("TERM", .Text), Arg { long: "heard", value: "HEARD_AS", is_many: true }, option("id", "")] }
+        "inflect vocab rm" => Command { args: [place("ID", .Text)] }
+        "inflect config get" => Command { args: [Arg { is_required: false, ..place("KEY", .Text) }] }
+        "inflect config set" => Command { args: [place("KEY", .Text), place("VALUE", .Text)] }
+        _ => return .None
+    }
+    let is_top = path == "inflect"
+    let own = std.mem.replace(mut it.args, [])
+    let everywhere: Vec<Arg> = [
+        Arg { long: "models-dir", value: "MODELS_DIR", takes: .Path, help: "Override models directory", is_global: true }
+        Arg { long: "audio-wav", value: "AUDIO_WAV", takes: .Path, help: "Read audio from a WAV file at real-time pace instead of the microphone (overrides INFLECT_AUDIO_WAV)", is_global: true }
+        Arg { long: "app", value: "BUNDLE_ID", help: "Treat every dictation as going to this app (a Mac bundle id, Windows AppUserModelID or exe name), to measure the style a rule chooses for it", is_global: true }
+        Arg { long: "app-title", value: "APP_TITLE", help: "The window title of the --app, for a browser page", is_global: true, needs: "app" }
+        Arg { long: "app-address", value: "APP_ADDRESS", help: "The web address open in the --app, which counts as a browser then", is_global: true, needs: "app" }
+        Arg { long: "app-plain-field", value: "", takes: .Nothing, help: "Report the --app's field as plain text even when the real lookup finds a password field, as it does for every app while a system password dialog is open; for measurements", is_global: true, needs: "app" }
+    ]
+    // Its own come first, then those of every command, then help.
+    it.args.append_move(move own)
+    it.args.append_move(move everywhere)
+    it.args.push(Arg { long: "help", value: "", takes: .Nothing, help: "Print help" })
+    if is_top { it.args.push(Arg { long: "version", value: "", takes: .Nothing, help: "Print version" }) }
+    .Some(it)
+}
+
+fn place(value: str, takes: Takes) -> Arg { Arg { value: value.clone(), takes, is_required: true } }
+
+fn upper(long: str) -> str { onset.core.chars.ascii_uppercase(std.text.replace(long, "-", "_")) }
+
+fn option(long: str, help: str) -> Arg { Arg { long: long.clone(), value: upper(long), help: help.clone() } }
+
+fn flag(long: str, help: str) -> Arg { Arg { long: long.clone(), value: "", takes: .Nothing, help: help.clone() } }
+
+fn count(long: str, help: str, default_to: Option<str>) -> Arg { Arg { long: long.clone(), value: upper(long), takes: .Number, help: help.clone(), default_to: default_to.clone() } }
+
+fn kind() -> Arg { Arg { long: "kind", value: "KIND", takes: .ModelKind } }
+
+fn Command.find(c: Command, long: str) -> Option<Arg> {
+    for a in c.args { if a.long == long && long != "" { return .Some(a.clone()) } }
+    .None
+}
+
+fn Command.places(c: Command) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    for a in c.args { if a.long == "" { out.push(a.clone()) } }
+    out
+}
+
+/// One argument with what was given for it. `is_said` is off for a default.
+pub struct Given { pub name: str, pub values: Vec<str>, pub is_said: bool = true }
+
+/// The command that was asked for, such as `models add`, and its arguments by their names: `--mode` or `<WAV>`.
+pub struct Line { pub command: str, pub given: Vec<Given> }
+
+/// What to print instead of doing anything.
+pub struct Said { pub text: str, pub is_error: bool, pub code: u8 }
+
+pub fn Line.has(l: Line, name: str) -> bool { l.given.find_index({ g => g.name == name }) is .Some(_) }
+
+pub fn Line.all(l: Line, name: str) -> Vec<str> { if l.given.find_index({ g => g.name == name }) is .Some(at) { l.given[at].values.clone() } else { [] } }
+
+pub fn Line.value(l: Line, name: str) -> Option<str> {
+    let all = l.all(name)
+    if all.len() > 0 { .Some(all[0].clone()) } else { .None }
+}
+
+/// 0 where there is none.
+pub fn Line.number(l: Line, name: str) -> u32 { if l.value(name) is .Some(text) { (try std.num.parse_u32(text)).ok() ?? 0 } else { 0 } }
+
+fn Arg.name(a: Arg) -> str { if a.long == "" { "<${a.value}>" } else { "--${a.long}" } }
+
+/// `words` without the name of the program.
+pub fn read(words: [str]) -> Line fails { Said } { read_from("inflect", words.to_vec(), 0)? }
+
+fn read_from(path: str, words: Vec<str>, at: u64) -> Line fails { Said } {
+    let .Some(c) = command(path) else { fail Said { text: "", is_error: true, code: 2 } }
+    let level = Level { path: path.clone(), command: c, words: words.clone(), at }
+    let next = level.read()?
+    // The words of a command that follows are looked at before what is missing here.
+    let line = if next is .Some(sub) { read_from("$path $sub", words, level.at)? } else { Line { command: if path == "inflect" { "" } else { path[8..].clone() }, given: [] } }
+    level.settle()?
+    for a in level.command.args { if a.default_to is .Some(value) && level.look(a.name()) is .None { level.given.push(Given { name: a.name(), values: [value.clone()], is_said: false }) } }
+    level.check(next is .Some(_))?
+    // What was said last counts.
+    for g in level.given { if !line.has(g.name) { line.given.push(g.clone()) } }
+    line
+}
+
+/// One command while its words are read.
+struct Level {
+    path: str
+    command: Command
+    words: Vec<str>
+    at: u64
+    given: Vec<Given> = []
+    /// The argument whose values are not looked at yet, and the values so far.
+    waiting: Option<Arg> = .None
+    values: Vec<str> = []
+    /// The next word is its value.
+    is_open: bool = false
+}
+
+fn Level.fails(l: Level, message: str, usage: str) -> Said { Said { text: "error: $message\n\n$usage\n\nFor more information, try '--help'.\n", is_error: true, code: 2 } }
+
+/// The name of the command that follows, if one does.
+fn Level.read(mut l: Level) -> Option<str> fails { Said } {
+    let places = l.command.places()
+    let place: u64 = 0
+    let only_places = false
+    while l.at < l.words.len() {
+        let word = l.words[l.at].clone()
+        l.at += 1
+        if !only_places {
+            if !l.is_open {
+                if l.command.subs.len() > 0 && word == "help" { fail l.help_about()? }
+                if l.command.subs.contains(word) { return .Some(word) }
+            }
+            if word == "--" {
+                only_places = true
+                continue
+            }
+            if word.starts_with("--") {
+                l.read_long(word[2..])?
+                continue
+            }
+            if word.starts_with("-") && word.len() > 1 {
+                l.read_short(word)?
+                continue
+            }
+            if l.is_open {
+                l.values.push(word)
+                l.is_open = false
+                continue
+            }
+        }
+        if place >= places.len() {
+            l.note_waiting()
+            fail l.unexpected(word, only_places)
+        }
+        let a = places[place].clone()
+        let goes_on = l.waiting is .Some(before) && before.long == "" && before.value == a.value
+        if !goes_on { l.settle()? }
+        l.waiting = .Some(a.clone())
+        l.values.push(word)
+        if !a.is_many { place += 1 }
+    }
+    .None
+}
+
+fn Level.look(l: Level, name: str) -> Option<u64> { l.given.find_index({ g => g.name == name }) }
+
+/// The argument that waited has all its values now.
+fn Level.settle(mut l: Level) fails { Said } {
+    let .Some(a) = std.mem.replace(mut l.waiting, .None) else { return }
+    let values = std.mem.replace(mut l.values, [])
+    l.is_open = false
+    l.take(a, values)?
+}
+
+/// The argument that waited was said, whatever its values are worth: another one is wrong already.
+fn Level.note_waiting(mut l: Level) {
+    let .Some(a) = std.mem.replace(mut l.waiting, .None) else { return }
+    let values = std.mem.replace(mut l.values, [])
+    if l.look(a.name()) is .Some(at) {
+        // Said twice, clap forgets it here.
+        if !a.is_many && values.len() > 0 { let _ = l.given.try_remove(at) }
+    } else if values.len() > 0 { l.given.push(Given { name: a.name(), values }) }
+}
+
+fn Level.take(mut l: Level, a: Arg, values: Vec<str>) fails { Said } {
+    if values.len() == 0 && !(a.takes is .Nothing) { fail l.no_value(a) }
+    let before = l.look(a.name())
+    // Its place is the one of the last time, as clap keeps it.
+    if before is .Some(_) && !a.is_many { fail l.fails("the argument '${a.shown()}' cannot be used multiple times", l.usage([])) }
+    for value in values { l.check_value(a, value)? }
+    if before is .Some(at) {
+        for value in values { l.given[at].values.push(value.clone()) }
+    } else { l.given.push(Given { name: a.name(), values: values.clone() }) }
+}
+
+fn Level.no_value(l: Level, a: Arg) -> Said {
+    let choices = if a.takes is .ModelKind { "\n  [possible values: speech, llm]" } else { "" }
+    Said { text: "error: a value is required for '${a.shown()}' but none was supplied$choices\n\nFor more information, try '--help'.\n", is_error: true, code: 2 }
+}
+
+fn Level.check_value(l: Level, a: Arg, value: str) fails { Said } {
+    let bad = "error: invalid value '$value' for '${a.shown()}'"
+    match a.takes {
+        .Nothing | .Text => ()
+        .Path => if value == "" { fail l.no_value(a) }
+        .Number => {
+            if number_trouble(value) is .Some(why) { fail Said { text: "$bad: $why\n\nFor more information, try '--help'.\n", is_error: true, code: 2 } }
+        }
+        .ModelKind => if value != "speech" && value != "llm" {
+            if value == "" { fail l.no_value(a) }
+            let near = similar(value, ["speech", "llm"])
+            let tip = if near.len() > 0 { "\n\n  tip: a similar value exists: '${near[near.len() - 1]}'" } else { "" }
+            fail Said { text: "$bad\n  [possible values: speech, llm]$tip\n\nFor more information, try '--help'.\n", is_error: true, code: 2 }
+        }
+    }
+}
+
+/// In the words of Rust's `ParseIntError`, and clap's for one that is a number and too large.
+fn number_trouble(value: str) -> Option<str> {
+    if value == "" { return .Some("cannot parse integer from empty string") }
+    let is_negative = value.starts_with("-")
+    let digits = if is_negative || value.starts_with("+") { value[1..] } else { value[0..] }
+    let n: u64 = 0
+    let is_too_large = false
+    for at in 0..digits.len() {
+        let b = digits.byte(at)
+        if b < '0' || b > '9' { return .Some("invalid digit found in string") }
+        if n > std.i64.MAX.to_u64() / 10 - 1 { is_too_large = true } else { n = n * 10 + (b - '0').to_u64() }
+    }
+    if digits.len() == 0 { return .Some("invalid digit found in string") }
+    if is_too_large { return .Some(if is_negative { "number too small to fit in target type" } else { "number too large to fit in target type" }) }
+    if (is_negative && n > 0) || n > std.u32.MAX.to_u64() { return .Some("${if is_negative { "-" } else { "" }}$n is not in 0..=4294967295") }
+    .None
+}
+
+/// `word` stands without its two dashes.
+fn Level.read_long(mut l: Level, word: str) fails { Said } {
+    let cut = (try word.find("=")).ok()
+    let name: str = if cut is .Some(at) { word[0..at].clone() } else { word.clone() }
+    let value: Option<str> = if cut is .Some(at) { .Some(word[at + 1..].clone()) } else { .None }
+    let .Some(a) = l.command.find(name) else {
+        l.note_waiting()
+        fail l.unknown(name)
+    }
+    if a.takes is .Nothing {
+        if value is .Some(rest) {
+            let used: Vec<str> = l.said()
+            l.note_waiting()
+            used.push(a.name())
+            fail l.fails("unexpected value '$rest' for '${a.shown()}' found; no more were expected", l.usage(used))
+        }
+        l.settle()?
+        if name == "help" { fail help(l.path) }
+        if name == "version" { fail version() }
+        l.take(a, [])?
+        return
+    }
+    if value is .Some(given) {
+        l.settle()?
+        l.take(a, [given])?
+    } else {
+        l.settle()?
+        l.waiting = .Some(a)
+        l.is_open = true
+    }
+}
+
+/// `word` begins with one dash.
+fn Level.read_short(mut l: Level, word: str) fails { Said } {
+    let first = std.text.decode_char(word, 1)
+    let letter = word[1..1 + first.len].clone()
+    if letter == "h" || (letter == "V" && l.path == "inflect") {
+        l.settle()?
+        fail if letter == "h" { help(l.path) } else { version() }
+    }
+    l.note_waiting()
+    let tip = if l.command.places().len() > 0 { "\n\n  tip: to pass '-$letter' as a value, use '-- -$letter'" } else { "" }
+    fail l.fails("unexpected argument '-$letter' found$tip", l.usage([]))
+}
+
+/// The names of what was said so far.
+fn Level.said(l: Level) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in l.given { if g.is_said { out.push(g.name.clone()) } }
+    out
+}
+
+fn Level.unknown(l: Level, name: str) -> Said {
+    let longs: Vec<str> = []
+    for a in l.command.args { if a.long != "" { longs.push(a.long.clone()) } }
+    let used = l.said()
+    let near = similar(name, longs)
+    let tip = ""
+    if near.len() > 0 {
+        let best = near[near.len() - 1].clone()
+        tip = "\n\n  tip: a similar argument exists: '--$best'"
+        if !used.contains("--$best") { used.push("--$best") }
+    } else {
+        let lines: Vec<str> = []
+        if l.command.places().len() > 0 { lines.push("  tip: to pass '--$name' as a value, use '-- --$name'") }
+        // A command further on may know it.
+        let soonest: u64 = std.u64.MAX
+        let hint = ""
+        for sub in l.command.subs {
+            let .Some(c) = command("${l.path} $sub") else { continue }
+            let theirs: Vec<str> = []
+            for a in c.args { if a.long != "" && !a.is_global { theirs.push(a.long.clone()) } }
+            let close = similar(name, theirs)
+            if close.len() == 0 { continue }
+            for i in l.at..l.words.len() {
+                if l.words[i] != sub { continue }
+                if i < soonest {
+                    soonest = i
+                    hint = "  tip: '$sub --${close[close.len() - 1]}' exists"
+                }
+                break
+            }
+        }
+        if hint != "" { lines.push(hint) }
+        if lines.len() > 0 { tip = "\n\n${std.text.join(lines, "\n")}" }
+    }
+    l.fails("unexpected argument '--$name' found$tip", l.usage(used))
+}
+
+/// A word that is no place any more.
+fn Level.unexpected(l: Level, word: str, only_places: bool) -> Said {
+    if only_places && (l.command.subs.contains(word) || (l.command.subs.len() > 0 && word == "help")) {
+        return l.fails("unexpected argument '$word' found\n\n  tip: subcommand '$word' exists; to use it, remove the '--' before it", l.usage([]))
+    }
+    if l.command.subs.len() > 0 {
+        let names = l.command.subs.clone()
+        names.push("help")
+        let near = similar(word, names)
+        let tip = ""
+        if near.len() == 1 { tip = "\n\n  tip: a similar subcommand exists: '${near[0]}'" }
+        if near.len() > 1 { tip = "\n\n  tip: some similar subcommands exist: '${std.text.join(near, "', '")}'" }
+        return l.fails("unrecognized subcommand '$word'$tip", l.usage([]))
+    }
+    l.fails("unexpected argument '$word' found", l.usage([]))
+}
+
+/// What is missing once the line is read.
+fn Level.check(l: Level, has_command: bool) fails { Said } {
+    if !has_command && l.command.subs.len() > 0 {
+        if l.said().len() == 0 {
+            let it = help(l.path)
+            fail Said { is_error: true, code: 2, text: it.text }
+        }
+        let names = l.command.subs.clone()
+        names.push("help")
+        fail l.fails("'${l.path}' requires a subcommand but one was not provided\n  [subcommands: ${std.text.join(names, ", ")}]", l.usage([]))
+    }
+    let missing: Vec<Arg> = []
+    for a in l.command.args { if a.is_required && l.look(a.name()) is .None { missing.push(a.clone()) } }
+    for a in l.command.args {
+        if a.needs == "" || l.look(a.name()) is .None || l.look("--${a.needs}") is .Some(_) { continue }
+        if missing.find_index({ it => it.long == a.needs }) is .None && l.command.find(a.needs) is .Some(needed) { missing.push(needed) }
+    }
+    if missing.len() == 0 { return }
+    let lines: Vec<str> = []
+    for a in missing { if a.long != "" { lines.push("  ${a.shown()}") } }
+    for a in missing { if a.long == "" { lines.push("  ${a.placed(true)}") } }
+    // What another needs stands before all that was said.
+    let used: Vec<str> = []
+    for name in l.said() { if l.command.args.find_index({ a => a.name() == name && a.needs != "" }) is .Some(at) { used.push("--${l.command.args[at].needs}") } }
+    used.append_move(move l.said())
+    for a in missing { used.push(a.name()) }
+    fail l.fails("the following required arguments were not provided:\n${std.text.join(lines, "\n")}", l.usage(used))
+}
+
+/// The line `Usage: …`. With `used` it says what goes with those, else what there is.
+fn Level.usage(l: Level, used: [str]) -> str { usage_of(l.path, l.command, used) }
+
+fn usage_of(path: str, c: Command, used: [str]) -> str {
+    let out = "Usage: $path"
+    if used.len() == 0 { out.push(" [OPTIONS]") }
+    let shown: Vec<str> = []
+    for a in c.args {
+        if a.long == "" || !a.is_required { continue }
+        shown.push(a.shown())
+    }
+    for name in used {
+        for a in c.args {
+            if a.long == "" || a.name() != name { continue }
+            if !shown.contains(a.shown()) { shown.push(a.shown()) }
+        }
+    }
+    for it in shown { out.push(" $it") }
+    for a in c.args { if a.long == "" { out.push(" ${a.placed(a.is_required || any_is(used, a.name()))}") } }
+    if c.subs.len() > 0 { out.push(" <COMMAND>") }
+    out
+}
+
+fn any_is(names: [str], name: str) -> bool { for it in names { if it == name { return true } } else { false } }
+
+fn version() -> Said { Said { text: "inflect ${onset.core.build_values.VERSION}\n", is_error: false, code: 0 } }
+
+/// `inflect help models add`.
+fn Level.help_about(l: Level) -> Said fails { Said } {
+    let path = l.path.clone()
+    for i in l.at..l.words.len() {
+        let word = l.words[i].clone()
+        let .Some(c) = command(path) else { break }
+        if word == "help" && c.subs.len() > 0 {
+            if i + 1 < l.words.len() { fail Said { text: "error: unrecognized subcommand '${l.words[i + 1]}'\n\nUsage: $path help [COMMAND]...\n", is_error: true, code: 2 } }
+            return help_help(path)
+        }
+        if !c.subs.contains(word) { fail l.fails("unrecognized subcommand '$word'", usage_of(path, c, [])) }
+        path = "$path $word"
+    }
+    help(path)
+}
+
+fn help_help(path: str) -> Said { Said { text: "Print this message or the help of the given subcommand(s)\n\nUsage: $path help [COMMAND]...\n\nArguments:\n  [COMMAND]...  Print help for the subcommand(s)\n", is_error: false, code: 0 } }
+
+fn help(path: str) -> Said {
+    let text = ""
+    if command(path) is .Some(c) {
+        if c.about != "" { text.push("${c.about}\n\n") }
+        text.push("${usage_of(path, c, [])}\n")
+        if c.subs.len() > 0 {
+            text.push("\nCommands:\n")
+            let widest: u64 = 4
+            for sub in c.subs { widest = std.num.max(widest, sub.len()) }
+            for sub in c.subs {
+                text.push("  $sub")
+                for _ in sub.len()..widest + 2 { text.push(" ") }
+                text.push("\n")
+            }
+            text.push("  help")
+            for _ in 4..widest { text.push(" ") }
+            text.push("  Print this message or the help of the given subcommand(s)\n")
+        }
+        let places: Vec<[str; 2]> = []
+        let options: Vec<[str; 2]> = []
+        for a in in_order(c.args) {
+            let about = a.help.clone()
+            let extras: Vec<str> = if about == "" { [] } else { [about] }
+            if a.default_to is .Some(value) { extras.push("[default: $value]") }
+            if a.takes is .ModelKind { extras.push("[possible values: speech, llm]") }
+            let row = std.text.join(extras, " ")
+            if a.long == "" { places.push([a.placed(false), row]) } else {
+                let short = if a.long == "help" { "-h, " } else if a.long == "version" { "-V, " } else { "    " }
+                options.push(["$short${a.shown()}", row])
+            }
+        }
+        if places.len() > 0 {
+            text.push("\nArguments:\n")
+            text.push(table(places))
+        }
+        text.push("\nOptions:\n")
+        text.push(table(options))
+    }
+    Said { text, is_error: false, code: 0 }
+}
+
+/// As clap lists them: the first option of the command beside the first that every command has, and so on, and of two
+/// in one place the one that is first in the alphabet.
+fn in_order(args: [Arg]) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    let lists: [Vec<Arg>; 2] = [[], []]
+    let last: Vec<Arg> = []
+    for a in args { if a.long == "" { out.push(a.clone()) } else if a.long == "help" || a.long == "version" { last.push(a.clone()) } else if a.is_global { lists[1].push(a.clone()) } else { lists[0].push(a.clone()) } }
+    for at in 0..std.num.max(lists[0].len(), lists[1].len()) {
+        let both: Vec<Arg> = []
+        for list in lists { if at < list.len() { both.push(list[at].clone()) } }
+        both.sort_by({ a, b => a.long.cmp(b.long) })
+        out.append_move(move both)
+    }
+    out.append_move(move last)
+    out
+}
+
+fn table(rows: [[str; 2]]) -> str {
+    let widest: u64 = 0
+    for row in rows { widest = std.num.max(widest, row[0].len()) }
+    let out = ""
+    for row in rows {
+        out.push("  ${row[0]}")
+        for _ in row[0].len()..widest + 2 { out.push(" ") }
+        out.push(row[1])
+        out.push("\n")
+    }
+    out
+}
+
+/// Those of `known` that are nearly `word`, the nearest at the end.
+fn similar(word: str, known: [str]) -> Vec<str> {
+    let found: Vec<Near> = []
+    for name in known {
+        let likeness = likeness(word, name)
+        if likeness <= 0.7 { continue }
+        // Of two that are as near, the later one stands behind.
+        let at = found.find_index({ it => it.likeness > likeness }) ?? found.len()
+        let before = found[0..at].to_vec()
+        before.push(Near { name: name.clone(), likeness })
+        before.append_move(move found[at..].to_vec())
+        found = before
+    }
+    let out: Vec<str> = []
+    for it in found { out.push(it.name.clone()) }
+    out
+}
+
+struct Near { name: str, likeness: f64 }
+
+/// Jaro's likeness of two words, from 0 to 1.
+fn likeness(a: str, b: str) -> f64 {
+    let (x, y) = (letters(a), letters(b))
+    if x.len() == 0 && y.len() == 0 { return 1.0 }
+    if x.len() == 0 || y.len() == 0 { return 0.0 }
+    let reach = (std.num.max(x.len(), y.len()) / 2).saturating_sub(1)
+    let (of_x, of_y) = (Vec.filled<bool>(x.len(), false), Vec.filled<bool>(y.len(), false))
+    let same: u64 = 0
+    for i in 0..x.len() {
+        for j in i.saturating_sub(reach)..std.num.min(i + reach + 1, y.len()) {
+            if of_y[j] || x[i] != y[j] { continue }
+            of_x[i] = true
+            of_y[j] = true
+            same += 1
+            break
+        }
+    }
+    if same == 0 { return 0.0 }
+    let (crossed, j) = (0u64, 0u64)
+    for i in 0..x.len() {
+        if !of_x[i] { continue }
+        while !of_y[j] { j += 1 }
+        if x[i] != y[j] { crossed += 1 }
+        j += 1
+    }
+    let n = same.to_f64()
+    (n / x.len().to_f64() + n / y.len().to_f64() + (n - (crossed / 2).to_f64()) / n) / 3.0
+}
+
+fn letters(word: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    for c in word.chars() { out.push(c) }
+    out
+}

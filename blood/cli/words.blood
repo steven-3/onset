@@ -1,0 +1,69 @@
+/// How `inflect` writes what has no words of its own: as Rust's `Debug` does, which the programs that read it expect.
+namespace onset.cli.words
+
+/// `text` between quotes.
+pub fn quoted(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        match c {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            '\n' => out.push("\\n")
+            '\r' => out.push("\\r")
+            '\t' => out.push("\\t")
+            '\0' => out.push("\\0")
+            _ => out.push_char(c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn permission(kind: onset.core.error.PermissionKind) -> str { match kind { .Microphone => "Microphone", .Accessibility => "Accessibility", .InputMonitoring => "InputMonitoring" } }
+
+pub fn status(it: onset.core.session.EngineStatus) -> str {
+    match it {
+        .NeedsPermission(kind) => "NeedsPermission(${permission(kind)})"
+        .NoModel => "NoModel"
+        .LoadingModel(id) => "LoadingModel(ModelId(${quoted(id.text)}))"
+        .Ready => "Ready"
+        .Recording { trigger } => if trigger is .Hold { "Recording { trigger: Hold }" } else { "Recording { trigger: HandsFree }" }
+        .Transcribing => "Transcribing"
+        .Polishing => "Polishing"
+        .Delivering => "Delivering"
+    }
+}
+
+pub fn model_kind(kind: onset.core.model.ModelKind) -> str { match kind { .Speech => "Speech", .Llm => "Llm", .Speaker => "Speaker" } }
+
+pub fn mode_kind(kind: onset.core.mode.ModeKind) -> str {
+    match kind {
+        .Raw => "Raw"
+        .Clean => "Clean"
+        .Professional => "Professional"
+        .Custom { instructions } => "Custom { instructions: ${quoted(instructions)} }"
+        .Casual => "Casual"
+        .Prompt => "Prompt"
+    }
+}
+
+pub fn polish(it: onset.core.mode.PolishBackend) -> str { if it is .Llm(id) { "Llm(ProviderId(${quoted(id.text)}))" } else { "Rules" } }
+
+pub fn phase(it: onset.core.model.DownloadPhase) -> str {
+    match it {
+        .Resolving => "Resolving"
+        .Downloading => "Downloading"
+        .Verifying => "Verifying"
+        .Completed => "Completed"
+        .Failed { message } => "Failed { message: ${quoted(message)} }"
+    }
+}
+
+pub fn number(n: Option<u64>) -> str { if n is .Some(it) { "Some($it)" } else { "None" } }
+
+/// `text` with spaces after it, up to `width` letters.
+pub fn padded(text: str, width: u64) -> str {
+    let out = text.clone()
+    for _ in std.text.char_count(text)..width { out.push(" ") }
+    out
+}

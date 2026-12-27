@@ -1,0 +1,38 @@
+namespace compare.cli.doctor
+
+@derive(std.Json)
+priv struct Line { verdict: str, detail: str }
+
+priv fn told(it: onset.cli.doctor.Check) -> Line { Line { verdict: match it.verdict { .Ok => "OK", .Warn => "WARN", .Fail => "FAIL" }, detail: it.detail.clone() } }
+
+@derive(std.Json)
+priv struct Models { active: Option<onset.core.ids.ModelId>, all: Vec<onset.core.model.InstalledModel> }
+
+@derive(std.Json, Copy)
+priv struct Right { kind: onset.core.error.PermissionKind, state: onset.core.ports.PermissionState }
+
+@derive(std.Json)
+priv struct Homes { root: str, local: str, models: Option<str> }
+
+@derive(std.Json)
+priv struct Seen { is_there: bool, readiness: Option<str>, dictation: Option<str> }
+
+priv fn table(name: str, mut c: compare.Call) needs { std.sys.Fs } {
+    match name {
+        "model" => c.run<Models, Line> { it => told(onset.cli.doctor.model(it.active, .Ok(it.all.clone()))) }
+        "permission" => c.run<Right, Line> { it => told(onset.cli.doctor.permission(it.kind, it.state)) }
+        "folders" => c.run<Homes, str> { it =>
+            let paths = onset.core.paths.DataPaths.from_roots(it.root, it.local)
+            onset.cli.doctor.folders(if it.models is .Some(dir) { paths.with_models_dir(dir) } else { paths })
+        }
+        "is_folder" => c.run<str, bool> { path => onset.cli.doctor.is_folder(path) }
+        "last_lines" => c.run<str, Seen> { log =>
+            let seen = onset.cli.doctor.last_lines(log)
+            Seen { is_there: seen.is_there, readiness: seen.readiness.clone(), dictation: seen.dictation.clone() }
+        }
+        _ => {}
+    }
+}
+
+@export("compare_cli_doctor")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { provide { std.sys.SystemFs } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) } }

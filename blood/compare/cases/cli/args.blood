@@ -1,0 +1,32 @@
+namespace compare.cli.args
+
+@derive(std.Json)
+priv struct Told { text: str, is_error: bool, code: u8 }
+
+@derive(std.Json)
+priv struct Given { name: str, values: Vec<str> }
+
+@derive(std.Json)
+priv struct Read { command: str, given: Vec<Given>, said: Option<Told> }
+
+priv fn read(words: Vec<str>) -> Read {
+    match try onset.cli.args.read(words) {
+        .Ok(line) => {
+            let given: Vec<Given> = []
+            for g in line.given { given.push(Given { name: g.name.clone(), values: if g.values.len() == 0 { [""] } else { g.values.clone() } }) }
+            given.sort_by({ a, b => a.name.cmp(b.name) })
+            Read { command: line.command, given, said: .None }
+        }
+        .Err(it) => Read { command: "", given: [], said: .Some(Told { text: it.text.clone(), is_error: it.is_error, code: it.code }) }
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "read" => c.run<Vec<str>, Read>(read)
+        _ => {}
+    }
+}
+
+@export("compare_cli_args")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }

@@ -26,6 +26,7 @@ scripts/blood-data.py --check
     blood build onset.mobile --emit staticlib --target ios-arm64 --rt-prefix onset --opt z -o "$out/libonset-ios.a"
     blood build onset_helper.main --release -o "$out/onset-helper"
     python3 helper/check.py "$out/onset-helper"
+    blood build onset_cli.main --release -o "$out/inflect"
     # The comparison is not part of what ships.
     if nm "$out/libonset.a" "$out/libonset-ios.a" 2>/dev/null | grep -q '_compare[_.]'; then
         echo "a library that ships contains the comparison" >&2
@@ -35,6 +36,9 @@ scripts/blood-data.py --check
 export ONSET_BLOOD_LIB="$out/libcompare.dylib"
 [ "$*" = engine.runtime ] || cargo run --quiet --release \
     --manifest-path blood/compare/Cargo.toml --target-dir "$out/compare" -- "$@"
+
+# The command line tool: the tests of the Rust one, on the Blood one.
+[ $# -gt 0 ] || INFLECT_TEST_BIN="$out/inflect" cargo test --quiet --package inflect-cli
 
 # The engine: the Rust engine's own tests on the Blood engine, a trap in each of its parts, and both
 # engines on the same random events.

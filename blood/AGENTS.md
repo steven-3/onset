@@ -16,7 +16,7 @@
 
 ## The comparison
 
-`make blood` runs everything, `make blood MODULE=core.settings` one module, for the loop while you port. `blood/compare` is a package of its own, so nothing of it ships.
+`make blood` runs everything, `make blood MODULE=core.settings` one module, for the loop while you port. `blood/compare` is a package of its own, so nothing of it ships. All of it needs up to 6 GB of memory, 3.4 of them for compiling the tests, so give a tool that limits memory that much (`heavy test --max-gb 6 make blood`).
 
 A module is two files that only you touch, found by their place: `compare/cases/text/smart/numbers.rs` and `numbers.blood` beside it. Copy `cases/text/phonetic.*`.
 

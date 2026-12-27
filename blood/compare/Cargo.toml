@@ -14,6 +14,7 @@ inflect-mobile = { path = "../../crates/inflect-mobile" }
 base64 = "0.23"
 libc = "0.2"
 open-audio = { path = "open-audio" }
+open-cli = { path = "open-cli" }
 open-engine = { path = "open-engine" }
 open-llm = { path = "open-llm" }
 open-models = { path = "open-models" }

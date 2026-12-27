@@ -1,0 +1,11 @@
+/// `inflect`, the command line of Onset, with the engine in it. Under the name `scoreboard` it
+/// runs the dictations of `scripts/scoreboard` instead.
+Package {
+    name: "onset_cli"
+    entry: "onset_cli.main"
+    deps: [
+        Dep { name: "onset", allow_ffi: true }
+        Dep { name: "mac_frameworks", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["onset_cli_*", "@indirect"] }
+}

@@ -1,0 +1,175 @@
+/// The engine with this Mac around it: one microphone, one recognizer and one clipboard for all of its threads.
+namespace onset_cli.world
+
+/// The apps a dictation can go to.
+pub enum App {
+    /// The one in front.
+    Real
+    /// `--app`. The real one is asked all the same, so that a run costs what it would. A password field that is found
+    /// there counts, unless `is_plain` says to report plain text: a password dialog of the system turns secure input on
+    /// for every app, and no rule would apply while it is open.
+    Fixed { app: onset.core.history.AppContext, is_plain: bool }
+    /// `None` until a case names one.
+    Given(Option<onset.core.history.AppContext>)
+}
+
+pub struct Choices {
+    /// Words go to the terminal and not into the clipboard.
+    pub terminal_only: bool = false
+    pub app: App = .Real
+}
+
+struct World {
+    turns: Shared<onset.stt.proxy.Turns>
+    speech: Shared<Mutex<onset.stt.proxy.Engine>>
+    microphone: Shared<Mutex<onset.audio.mic.MicSource>>
+    clipboard: Shared<onset.os.mac.inject.Injector>
+    browsers: Shared<Mutex<onset.os.mac.page.Browsers>>
+    terminal_only: bool
+    app: Mutex<App>
+    watch: onset_cli.watch.Watch
+}
+
+/// The engine, and all it needs. `end` it.
+pub linear struct Here { pub engine: onset.engine.runtime.Engine, world: Shared<World>, number: u64, shelf: onset.engine.runtime.ShelfAt }
+
+shareable extern service Entry {
+    @c_symbol("onset_cli_run") fn address() -> std.ffi.Ptr<()>
+}
+
+/// The parts of the Mac that are not in `std.sys.Host`.
+pub bundle Parts = {
+    onset.os.rights.Rights, onset.os.homes.Environment, onset.engine.runtime.Runner,
+    onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk, onset.os.mac.rsa.System, onset.os.mac.memory.Pressure,
+    onset.os.mac.permissions.System, onset.os.mac.front_app.System, onset.os.mac.inject.System, onset.os.mac.keychain.Items, onset.os.mac.mic.System,
+    onset.cli.metrics.Counters, Entry,
+}
+
+/// Everything of the system that the engine may ask.
+pub bundle Mac = { std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Stdio, std.os.Libc, std.Unsafe, Parts }
+
+/// The sign-ins of the app. The thread that renews the one of a ChatGPT plan gets only layers without anything in
+/// them, so this one has no name of its own.
+pub layer OfOnset: onset.core.ports.SecretStore needs { onset.os.mac.keychain.System } {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { provide { onset.core.ports.SecretStore.Keychain(onset.core.paths.APP_BUNDLE_ID) } { onset.core.ports.SecretStore.get(key)? } }
+    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { provide { onset.core.ports.SecretStore.Keychain(onset.core.paths.APP_BUNDLE_ID) } { onset.core.ports.SecretStore.set(key, secret)? } }
+    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { provide { onset.core.ports.SecretStore.Keychain(onset.core.paths.APP_BUNDLE_ID) } { onset.core.ports.SecretStore.delete(key)? } }
+}
+
+/// For the first thread alone: it reads the environment.
+pub fn open(paths: onset.core.paths.DataPaths, move choices: Choices) -> Here needs { Mac, onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    let warm = (try onset.engine.settings_store.Store { path: paths.settings_path() }.load()).ok() ?? onset.core.settings.Settings {}
+    let shelf = onset.engine.runtime.lend(move onset.engine.runtime.Shelf.new(paths, onset.llm.chatgpt.account.Endpoints {})?)
+    let turns = Shared.new(onset.stt.proxy.Turns.new())
+    let world = Shared.new(World {
+        speech: onset.stt.proxy.shared(onset.stt.proxy.Config.here(), turns)
+        turns
+        microphone: onset.audio.mic.shared_source(warm.warm)
+        clipboard: Shared.new(onset.os.mac.inject.Injector.new(onset.os.mac.inject.RESTORE_DELAY_MS, onset.os.mac.inject.board_of_environment()))
+        browsers: onset.os.mac.front_app.no_browsers()
+        terminal_only: choices.terminal_only
+        app: Mutex.new(move choices.app)
+        watch: onset_cli.watch.Watch.new()
+    })
+    let number = onset.os.context.lend<World>(move world.share())
+    let caller = onset.engine.runtime.Caller { call: Entry.address().raw(), world: number, shelf }
+    match move (try onset.engine.runtime.Engine.open(caller, paths, .Disabled, onset.os.mac.account.first_language())) {
+        .Ok(engine) => Here { engine, world, number, shelf }
+        .Err(why) => {
+            onset.os.context.take_back_with<World>(number, drop_world)
+            Shared.release_with(move world, drop_world)
+            shelf.end()
+            fail why.clone()
+        }
+    }
+}
+
+/// Waits for what still runs, as the last paste and what goes to History.
+pub fn end(move h: Here) needs { Mac, onset.core.ports.SecretStore } {
+    let Here { engine, world, number, shelf } = move h
+    engine.shutdown()
+    onset.engine.runtime.end(move engine)
+    shelf.end()
+    onset.os.context.take_back_with<World>(number, drop_world)
+    Shared.release_with(move world, drop_world)
+}
+
+fn drop_world(move w: World) needs { Mac } {
+    let World { turns, speech, microphone, clipboard, browsers, app, watch, .. } = move w
+    let _ = Mutex.into_inner(move app)
+    onset.stt.proxy.end_shared(move speech)
+    Shared.release(move turns)
+    provide { onset.audio.mic.Microphones.Mac } { onset.audio.mic.end_shared(move microphone) }
+    Shared.release_with(move clipboard, onset.os.mac.inject.Injector.release)
+    onset.os.mac.front_app.forget_browsers(move browsers)
+    onset_cli.watch.end(move watch)
+}
+
+/// From now on `app` is in front.
+pub fn Here.put_in_front(h: Here, app: Option<onset.core.history.AppContext>) { h.world.with({ w => w.app.with({ mut there => there = .Given(app.clone()) }) }) }
+
+pub fn Here.watch<T: std.Storable>(h: Here, use_it: onset_cli.watch.Watch -> T) -> T { h.world.with({ w => use_it(w.watch) }) }
+
+/// Every thread of the engine does its work in here, where C calls in: a trap ends this one call.
+@c_fn("onset_cli_run")
+fn run(errand: u64, step: u32) -> i32 {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, Parts } {
+        if onset.engine.runtime.world_of(errand) is .Some(number) && move onset.os.context.share_of<World>(number) is .Some(own) {
+            own.with({ w =>
+                let app = w.app.with({ mut app => app.clone() })
+                match app {
+                    .Real => provide { onset.core.ports.FrontApp.Mac(w.browsers) } { deliver_with(w, errand, step) }
+                    .Fixed { app: fixed, is_plain } => provide { onset.core.ports.FrontApp.Fixed(w.browsers, fixed, is_plain) } { deliver_with(w, errand, step) }
+                    .Given(given) => provide { onset.core.ports.FrontApp.Given(given) } { deliver_with(w, errand, step) }
+                }
+            })
+            Shared.release_with(move own, drop_world)
+        }
+        1
+    } }
+}
+
+fn deliver_with(w: World, errand: u64, step: u32) needs { Mac, onset.core.ports.FrontApp } { if w.terminal_only { provide { onset.core.ports.TextInjector.Nowhere } { work_with(w, errand, step) } } else { provide { onset.core.ports.TextInjector.Mac(w.clipboard) } { work_with(w, errand, step) } } }
+
+fn work_with(w: World, errand: u64, step: u32) needs { Mac, onset.core.ports.FrontApp, onset.core.ports.TextInjector } {
+    let shortcut = onset.os.mac.hotkey.shared_listener()
+    provide { OfOnset, onset.audio.mic.Microphones.Mac } {
+        provide {
+            onset.core.ports.AudioSource.Mic(w.microphone), onset.core.ports.SttEngine.Helper(w.speech), onset.core.ports.SttInterrupt.Helper(w.turns)
+            // No command listens for the shortcut. The settings are only checked with it.
+            onset.core.ports.HotkeyListener.Mac(shortcut), onset.core.ports.Permissions.Mac, onset.core.ports.ComputerMemory.Mac
+            onset.core.ports.EngineObserver.Watching(w.watch), onset.engine.adapters.Models.Real
+            onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+        } {
+            onset.engine.runtime.run_errand(errand, step)
+        }
+    }
+    onset.os.mac.hotkey.end_shared(move shortcut)
+}
+
+layer onset.core.ports.TextInjector.Nowhere: onset.core.ports.TextInjector {
+    fn deliver(_text: str, _behavior: onset.core.settings.PasteBehavior) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { .CopiedToClipboard }
+    fn paste_and_put_back(_text: str) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { fail .Deliver("nothing is pasted here") }
+}
+
+layer onset.core.ports.FrontApp.Fixed(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>, app: onset.core.history.AppContext, is_plain: bool): onset.core.ports.FrontApp needs { onset.os.mac.front_app.System } {
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { .Some(seen_as(app, is_plain, real(browsers)?)) }
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { seen_as(app, is_plain, real(browsers)?).secret_field() }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { onset.core.ports.FrontNow { app: .Some(seen_as(app, is_plain, real(browsers)?)), before_cursor: .None } }
+    fn account_name() -> Option<str> { onset.os.mac.account.full_name() }
+}
+
+fn real(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>) -> Option<onset.core.history.AppContext> needs { onset.os.mac.front_app.System } fails { onset.core.error.InflectError } { provide { onset.core.ports.FrontApp.Mac(browsers) } { onset.core.ports.FrontApp.current()? } }
+
+/// `app`, with the password field that is really there.
+fn seen_as(app: onset.core.history.AppContext, is_plain: bool, there: Option<onset.core.history.AppContext>) -> onset.core.history.AppContext {
+    let secret: Option<onset.core.secret_field.SecretField> = if !is_plain && there is .Some(it) { it.secret_field() } else { .None }
+    if secret is .None { return onset.core.history.AppContext { is_secure_field: false, secret: .None, ..app.clone() } }
+    onset.core.history.AppContext { is_secure_field: true, secret, window_title: .None, page: .None, ..app.clone() }
+}
+
+layer onset.core.ports.FrontApp.Given(app: Option<onset.core.history.AppContext>): onset.core.ports.FrontApp {
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { app.clone() }
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { if app is .Some(it) { it.secret_field() } else { .None } }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { onset.core.ports.FrontNow { app: app.clone(), before_cursor: .None } }
+}

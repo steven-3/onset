@@ -1,0 +1,649 @@
+/// The report of `inflect bench`: which recordings a run plays, what comes of its figures, and the page it writes.
+/// The run itself is in the program (`onset_cli.bench`).
+namespace onset.cli.bench
+
+pub struct Options {
+    pub model: Option<onset.core.ids.ModelId>
+    pub modes: Vec<onset.core.ids.ModeId>
+    pub repeat: u32
+    pub session: bool
+    /// `repeat`, unless the command says otherwise.
+    pub warm_repeats: u32
+    pub cold_repeats: u32
+    pub warmup: u32
+    pub exact_per_clip: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Clip {
+    pub name: str
+    /// `None` when the file is not there.
+    pub wav_path: Option<str>
+    pub expected_text: str
+    pub reference_tokens: Vec<str>
+    pub reference_words: u32
+}
+
+@derive(std.Json, Eq)
+pub struct Row { pub name: str, pub source: str, pub clips: Vec<Clip> }
+
+@derive(std.Json)
+pub struct Delivery { pub method: str, pub detail: str }
+
+@derive(std.Json)
+pub struct RowMemory {
+    pub main_peak_phys_mb: Option<f64> = .None
+    pub main_peak_rss_mb: Option<f64> = .None
+    pub stt_helper_peak_phys_mb: Option<f64> = .None
+    pub stt_helper_peak_rss_mb: Option<f64> = .None
+    pub llm_helper_peak_phys_mb: Option<f64> = .None
+    pub llm_helper_peak_rss_mb: Option<f64> = .None
+}
+
+@derive(std.Json)
+pub struct Run {
+    pub clip_name: str
+    pub iteration: u32
+    pub status: str
+    pub error: Option<str> = .None
+    pub delivery: Option<Delivery> = .None
+    pub raw_text: Option<str> = .None
+    pub actual_text: Option<str> = .None
+    pub reference_words: u32
+    pub word_errors: Option<u32> = .None
+    pub wer: Option<f64> = .None
+    pub audio_ms: Option<u32> = .None
+    pub timings: onset.core.history.Timings = onset.core.history.Timings {}
+    pub overhead_ms: Option<u32> = .None
+    pub main_mem: Option<onset.cli.metrics.ProcessMemory> = .None
+    pub stt_helper_mem: Option<onset.cli.metrics.ProcessMemory> = .None
+    pub llm_helper_mem: Option<onset.cli.metrics.ProcessMemory> = .None
+}
+
+@derive(std.Json)
+pub struct RowResult {
+    pub phase: str
+    pub name: str
+    pub source: str
+    pub clip_count: u64
+    pub mode: str
+    pub wav_path: Option<str>
+    pub expected_text: str
+    pub raw_text: Option<str>
+    pub actual_text: Option<str>
+    pub status: str
+    pub error: Option<str>
+    pub repeat: u32
+    pub sample_count: u64
+    pub ok_count: u64
+    pub error_count: u64
+    pub reference_words: u32
+    pub word_errors: Option<u32>
+    pub wer: Option<f64>
+    pub audio_ms: Option<u32>
+    pub timings: onset.core.history.Timings
+    pub p95_timings: onset.core.history.Timings
+    pub release_to_insert_min_ms: Option<u32>
+    pub release_to_insert_max_ms: Option<u32>
+    pub median_overhead_ms: Option<u32>
+    pub p95_overhead_ms: Option<u32>
+    pub memory: RowMemory
+    pub runs: Vec<Run>
+}
+
+@derive(std.Json)
+pub struct ModeSummary {
+    pub phase: str
+    pub mode: str
+    pub total_runs: u64
+    pub completed_runs: u64
+    pub failed_runs: u64
+    pub overall_wer: Option<f64>
+    pub median_stt_ms: Option<u32>
+    pub p95_stt_ms: Option<u32>
+    pub median_overhead_ms: Option<u32>
+    pub p95_overhead_ms: Option<u32>
+    pub median_polish_ms: Option<u32>
+    pub p95_polish_ms: Option<u32>
+    pub median_deliver_ms: Option<u32>
+    pub p95_deliver_ms: Option<u32>
+    pub median_release_to_insert_ms: Option<u32>
+    pub p95_release_to_insert_ms: Option<u32>
+    pub release_to_insert_min_ms: Option<u32>
+    pub release_to_insert_max_ms: Option<u32>
+    pub memory: RowMemory
+}
+
+@derive(std.Json)
+pub struct Summary {
+    pub total_fixtures: u64
+    pub total_clips: u64
+    pub total_runs: u64
+    pub completed_fixtures: u64
+    pub failed_fixtures: u64
+    pub overall_wer: Option<f64>
+    pub median_stt_ms: Option<u32>
+    pub p95_stt_ms: Option<u32>
+    pub median_polish_ms: Option<u32>
+    pub p95_polish_ms: Option<u32>
+    pub median_deliver_ms: Option<u32>
+    pub p95_deliver_ms: Option<u32>
+    pub median_release_to_insert_ms: Option<u32>
+    pub p95_release_to_insert_ms: Option<u32>
+    pub by_mode: Vec<ModeSummary>
+}
+
+@derive(std.Json)
+pub struct Methodology {
+    pub mode: str
+    pub delivery_method: str
+    pub warmup_excluded: u32
+    pub warm_target_samples_per_row: u32
+    pub cold_target_samples_per_row: u32
+    pub includes: Vec<str>
+    pub excludes: Vec<str>
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub generated_at_epoch_ms: u64
+    pub session_mode: bool
+    pub inflect_home: str
+    pub models_dir: str
+    pub fixtures_dir: str
+    pub fixture_sources: Vec<str>
+    pub machine: onset.cli.metrics.Machine
+    pub load_avg_start: Option<onset.cli.metrics.LoadAverage>
+    pub load_avg_end: Option<onset.cli.metrics.LoadAverage>
+    pub model: Option<str>
+    pub model_files: Vec<onset.cli.metrics.ModelFile>
+    pub modes: Vec<str>
+    pub repeat: u32
+    pub warm_repeats: u32
+    pub cold_repeats: u32
+    pub methodology: Methodology
+    pub summary: Summary
+    pub fixtures: Vec<RowResult>
+}
+
+pub fn methodology(o: Options) -> Methodology {
+    if !o.session {
+        return Methodology {
+            mode: "offline (Engine::transcribe_file)"
+            delivery_method: "none (offline transcription and polish only)"
+            warmup_excluded: 0
+            warm_target_samples_per_row: o.repeat
+            cold_target_samples_per_row: 0
+            includes: [
+            "stt_ms: native STT inference inside inflect-stt-worker (Transcript.infer_ms)."
+            "polish_ms: rules and/or LLM polish elapsed time."
+            "WER: case- and punctuation-normalized Levenshtein word edit distance against fixture reference text."
+        ]
+            excludes: [
+            "Real-time audio capture, key-down warm overlap, StopCapture, and text delivery."
+        ]
+        }
+    }
+    Methodology {
+        mode: "session (real-time WAV playback through Engine)"
+        delivery_method: "clipboard (NSPasteboard write via PlatformTextInjector with --no-paste)"
+        warmup_excluded: o.warmup
+        warm_target_samples_per_row: o.warm_repeats
+        cold_target_samples_per_row: o.cold_repeats
+        includes: [
+            "release_to_insert_ms: wall clock from WAV EOF (AudioSourceExhausted -> simulated key release) through StopCapture, optional cold-load wait, audio VAD silence trim, IPC audio transfer to inflect-stt-worker, STT inference, rules/LLM polish (and IPC to inflect-llm-worker in Professional), FrontApp lookup, and writing text to macOS NSPasteboard."
+            "stt_ms: native model inference inside inflect-stt-worker (Transcript.infer_ms)."
+            "overhead_ms: release_to_insert_ms - (stt_ms + polish_ms + deliver_ms), capturing StopCapture join, any remaining cold model-load wait, audio VAD trim, IPC framing transfer, and thread dispatch."
+            "polish_ms: rules pipeline plus local LLM inference over IPC in Professional mode, output acceptance check, and post-LLM vocabulary matching."
+            "deliver_ms: FrontApp::current() plus macOS general pasteboard write."
+            "memory: macOS proc_pid_rusage(RUSAGE_INFO_V4) lifetime peak physical footprint (ri_lifetime_max_phys_footprint) and resident size (ri_resident_size) for main process, inflect-stt-worker, and inflect-llm-worker."
+            "WER: case- and punctuation-normalized Levenshtein word edit distance against each fixture reference text."
+        ]
+        excludes: [
+            "Synthetic Cmd+V keystroke posting and target-app paste arrival (delivery stops when text is on the clipboard under --no-paste)."
+            "Live microphone CoreAudio capture and CGEventTap global hotkey capture."
+            "First-ever Metal shader compilation (warmed by OS shader cache; warmup sessions are excluded from warm statistics)."
+            "Clean and Professional modes intentionally remove fillers or rephrase prose, so their WER against verbatim transcripts reflects stylistic edits in addition to STT errors."
+        ]
+    }
+}
+
+/// One clip without a result yet.
+pub fn failed(clip: Clip, iteration: u32, status: str, why: str) -> Run { Run { clip_name: clip.name.clone(), iteration, status: status.clone(), error: .Some(why.clone()), reference_words: clip.reference_words } }
+
+pub fn missing_audio(clip: Clip, iteration: u32) -> Run { failed(clip, iteration, "missing_audio", "missing wav file; run make fixtures") }
+
+pub struct Wrote { pub raw_text: str, pub final_text: str, pub audio_ms: u32, pub timings: onset.core.history.Timings }
+
+pub fn wrote(clip: Clip, iteration: u32, w: Wrote) -> Run {
+    let errors = word_errors(clip.reference_tokens, words(w.final_text))
+    let n = clip.reference_tokens.len()
+    Run {
+        error: .None
+        raw_text: .Some(w.raw_text.clone())
+        actual_text: .Some(w.final_text.clone())
+        word_errors: .Some(errors)
+        wer: if n > 0 { .Some(errors.to_f64() / n.to_f64()) } else { .None }
+        audio_ms: .Some(w.audio_ms)
+        timings: w.timings
+        overhead_ms: overhead(w.timings)
+        ..failed(clip, iteration, "ok", "")
+    }
+}
+
+/// From the key coming up to the text, without what the stages took.
+pub fn overhead(t: onset.core.history.Timings) -> Option<u32> {
+    let .Some(total) = t.release_to_insert_ms else { return .None }
+    .Some(total.saturating_sub((t.stt_ms ?? 0).saturating_add(t.polish_ms ?? 0).saturating_add(t.deliver_ms ?? 0)))
+}
+
+/// How often a row is played, for `wanted` samples of it.
+pub fn passes(clips: u64, wanted: u32, exact_per_clip: bool) -> u32 {
+    if clips == 0 || wanted == 0 { return 0 }
+    if exact_per_clip { return wanted }
+    let n = std.num.min(clips, std.u32.MAX.to_u64())
+    ((wanted.to_u64() + n - 1) / n).to_u32()
+}
+
+/// Lower case and without marks, as word errors are counted.
+fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        if c == '-' || std.text.is_whitespace(c) {
+            if word.len() > 0 { out.push(std.mem.replace(mut word, "")) }
+        } else if c == '\'' || std.text.is_alphanumeric(c) { onset.core.chars.push_lowercase(mut word, c) }
+    }
+    if word.len() > 0 { out.push(word) }
+    out
+}
+
+/// The fewest words to put in, take out or change.
+fn word_errors(right: [str], said: [str]) -> u32 {
+    let before: Vec<u64> = []
+    for at in 0..said.len() + 1 { before.push(at) }
+    let now = before.clone()
+    for r in 1..right.len() + 1 {
+        now[0] = r
+        for c in 1..said.len() + 1 {
+            let other = before[c - 1] + (if right[r - 1] == said[c - 1] { 0 } else { 1 })
+            now[c] = std.num.min(std.num.min(before[c] + 1, now[c - 1] + 1), other)
+        }
+        std.mem.swap(mut before, mut now)
+    }
+    std.num.min(before[said.len()], std.u32.MAX.to_u64()).to_u32()
+}
+
+/// The middle for 50, else the value that `percent` of them do not go over.
+fn percentile(values: Vec<u32>, percent: u64) -> Option<u32> {
+    let sorted = values.clone()
+    sorted.sort()
+    let n = sorted.len()
+    if n == 0 { return .None }
+    if percent == 50 {
+        let middle = n / 2
+        if n % 2 == 1 { return .Some(sorted[middle]) }
+        return .Some(((sorted[middle - 1].to_u64() + sorted[middle].to_u64()) / 2).to_u32())
+    }
+    let rank = (percent * n + 99) / 100
+    .Some(sorted[std.num.min(rank.saturating_sub(1), n - 1)])
+}
+
+/// What one figure was in the runs that have it.
+fn figures(runs: [Run], read: Run -> Option<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for run in runs { if read(run) is .Some(n) { out.push(n) } }
+    out
+}
+
+fn timings_at(runs: [Run], percent: u64) -> onset.core.history.Timings {
+    onset.core.history.Timings {
+        key_down_to_first_sample_ms: percentile(figures(runs, { r => r.timings.key_down_to_first_sample_ms }), percent)
+        stt_ms: percentile(figures(runs, { r => r.timings.stt_ms }), percent)
+        polish_ms: percentile(figures(runs, { r => r.timings.polish_ms }), percent)
+        deliver_ms: percentile(figures(runs, { r => r.timings.deliver_ms }), percent)
+        release_to_insert_ms: percentile(figures(runs, { r => r.timings.release_to_insert_ms }), percent)
+    }
+}
+
+fn least(values: [u32]) -> Option<u32> {
+    let out: Option<u32> = .None
+    for n in values { if out is .Some(it) && it <= n { continue } else { out = .Some(n) } }
+    out
+}
+
+fn most(values: [u32]) -> Option<u32> {
+    let out: Option<u32> = .None
+    for n in values { if out is .Some(it) && it >= n { continue } else { out = .Some(n) } }
+    out
+}
+
+fn that_are(runs: [Run], status: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for run in runs { if run.status == status { out.push(run.clone()) } }
+    out
+}
+
+/// Word errors for each word that was to be written, in the runs that went well.
+fn error_rate(runs: [Run]) -> Option<f64> {
+    let (errors, all) = (0u64, 0u64)
+    for run in runs {
+        if run.status != "ok" { continue }
+        errors += (run.word_errors ?? 0).to_u64()
+        all += run.reference_words.to_u64()
+    }
+    if all > 0 { .Some(errors.to_f64() / all.to_f64()) } else { .None }
+}
+
+pub fn row_result(phase: str, row: Row, mode: onset.core.ids.ModeId, times: u32, runs: Vec<Run>) -> RowResult {
+    let good = that_are(runs, "ok")
+    let status = if good.len() > 0 && good.len() == runs.len() { "ok" } else if that_are(runs, "missing_audio").len() == runs.len() { "missing_audio" } else if good.len() > 0 { "partial_ok" } else { "error" }
+    let why: Option<str> = .None
+    for run in runs { if why is .None && run.error is .Some(it) { why = .Some(it.clone()) } }
+    let all_words: u32 = 0
+    for clip in row.clips { all_words = all_words.saturating_add(clip.reference_words) }
+    let release = figures(good, { r => r.timings.release_to_insert_ms })
+    let is_one = row.clips.len() == 1
+    RowResult {
+        phase: phase.clone()
+        name: row.name.clone()
+        source: row.source.clone()
+        clip_count: row.clips.len()
+        mode: mode.text.clone()
+        wav_path: if is_one { row.clips[0].wav_path.clone() } else { .None }
+        expected_text: if is_one { row.clips[0].expected_text.clone() } else { "(${row.clips.len()} clips, $all_words reference words)" }
+        raw_text: if good.len() > 0 { good[0].raw_text.clone() } else { .None }
+        actual_text: if good.len() > 0 { good[0].actual_text.clone() } else { .None }
+        status
+        error: why
+        repeat: times
+        sample_count: runs.len()
+        ok_count: good.len()
+        error_count: runs.len() - good.len()
+        reference_words: all_words
+        word_errors: percentile(figures(good, { r => r.word_errors }), 50)
+        wer: error_rate(good)
+        audio_ms: percentile(figures(good, { r => r.audio_ms }), 50)
+        timings: timings_at(good, 50)
+        p95_timings: timings_at(good, 95)
+        release_to_insert_min_ms: least(release)
+        release_to_insert_max_ms: most(release)
+        median_overhead_ms: percentile(figures(good, { r => r.overhead_ms }), 50)
+        p95_overhead_ms: percentile(figures(good, { r => r.overhead_ms }), 95)
+        memory: memory_of(good)
+        runs: runs.clone()
+    }
+}
+
+/// The highest of each process.
+fn memory_of(runs: [Run]) -> RowMemory {
+    let (main, speech, writer) = (peak(runs, { r => r.main_mem }), peak(runs, { r => r.stt_helper_mem }), peak(runs, { r => r.llm_helper_mem }))
+    RowMemory { main_peak_phys_mb: main.phys, main_peak_rss_mb: main.rss, stt_helper_peak_phys_mb: speech.phys, stt_helper_peak_rss_mb: speech.rss, llm_helper_peak_phys_mb: writer.phys, llm_helper_peak_rss_mb: writer.rss }
+}
+
+@derive(Copy)
+struct Peak { phys: Option<f64> = .None, rss: Option<f64> = .None }
+
+fn peak(runs: [Run], read: Run -> Option<onset.cli.metrics.ProcessMemory>) -> Peak {
+    let (phys, rss, is_there) = (0u64, 0u64, false)
+    for run in runs {
+        if read(run) is .Some(it) {
+            is_there = true
+            phys = std.num.max(phys, it.peak_phys_footprint_bytes)
+            rss = std.num.max(rss, it.rss_bytes)
+        }
+    }
+    if is_there { Peak { phys: .Some(onset.cli.metrics.megabytes(phys)), rss: .Some(onset.cli.metrics.megabytes(rss)) } } else { Peak {} }
+}
+
+pub fn summary(rows: u64, clips: u64, phases: [str], modes: [onset.core.ids.ModeId], results: [RowResult]) -> Summary {
+    let runs: Vec<Run> = []
+    let (completed, failed) = (0u64, 0u64)
+    for it in results {
+        for run in it.runs { runs.push(run.clone()) }
+        if it.status == "ok" { completed += 1 }
+        if it.status == "error" || it.status == "missing_audio" { failed += 1 }
+    }
+    let by_mode: Vec<ModeSummary> = []
+    for phase in phases { for mode in modes { by_mode.push(mode_summary(phase, mode.text, results)) } }
+    let (middle, high) = (timings_at(runs, 50), timings_at(runs, 95))
+    Summary {
+        total_fixtures: rows
+        total_clips: clips
+        total_runs: runs.len()
+        completed_fixtures: completed
+        failed_fixtures: failed
+        overall_wer: error_rate(runs)
+        median_stt_ms: middle.stt_ms
+        p95_stt_ms: high.stt_ms
+        median_polish_ms: middle.polish_ms
+        p95_polish_ms: high.polish_ms
+        median_deliver_ms: middle.deliver_ms
+        p95_deliver_ms: high.deliver_ms
+        median_release_to_insert_ms: middle.release_to_insert_ms
+        p95_release_to_insert_ms: high.release_to_insert_ms
+        by_mode
+    }
+}
+
+fn mode_summary(phase: str, mode: str, results: [RowResult]) -> ModeSummary {
+    let runs: Vec<Run> = []
+    for it in results { if it.phase == phase && it.mode == mode { for run in it.runs { runs.push(run.clone()) } } }
+    let good = that_are(runs, "ok")
+    let (middle, high) = (timings_at(good, 50), timings_at(good, 95))
+    let release = figures(good, { r => r.timings.release_to_insert_ms })
+    ModeSummary {
+        phase: phase.clone()
+        mode: mode.clone()
+        total_runs: runs.len()
+        completed_runs: good.len()
+        failed_runs: that_are(runs, "error").len() + that_are(runs, "missing_audio").len()
+        overall_wer: error_rate(good)
+        median_stt_ms: middle.stt_ms
+        p95_stt_ms: high.stt_ms
+        median_overhead_ms: percentile(figures(good, { r => r.overhead_ms }), 50)
+        p95_overhead_ms: percentile(figures(good, { r => r.overhead_ms }), 95)
+        median_polish_ms: middle.polish_ms
+        p95_polish_ms: high.polish_ms
+        median_deliver_ms: middle.deliver_ms
+        p95_deliver_ms: high.deliver_ms
+        median_release_to_insert_ms: middle.release_to_insert_ms
+        p95_release_to_insert_ms: high.release_to_insert_ms
+        release_to_insert_min_ms: least(release)
+        release_to_insert_max_ms: most(release)
+        memory: memory_of(good)
+    }
+}
+
+/// The rows of folders and manifests.
+pub fn rows(inputs: [str], exact_per_clip: bool) -> Vec<Row> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let out: Vec<Row> = []
+    for input in inputs {
+        match kind_of(input) {
+            .Some(.Dir) => {
+                let source = name_in(input) ?? "fixtures"
+                for stem in stems(input)? {
+                    let text = onset.core.paths.join(input, "$stem.txt")
+                    let expected = if is_file(text) { read(text)? } else { "" }
+                    out.push(Row { name: stem.clone(), source: source.clone(), clips: [clip(stem, onset.core.paths.join(input, "$stem.wav"), expected)] })
+                }
+            }
+            .Some(.File) => out.append_move(move rows_of_manifest(input, exact_per_clip)?)
+            _ => fail .Io("fixtures path does not exist: $input")
+        }
+    }
+    out
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { why => fail .Io("${why.kind}") }
+    if (try std.text.from_utf8(bytes)) is .Ok(text) { text.clone() } else { fail .Io("stream did not contain valid UTF-8") }
+}
+
+fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(it) { .Some(it.kind) } else { .None } }
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { kind_of(path) is .Some(.File) }
+
+/// The last name in `path`.
+fn name_in(path: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for part in std.text.split(path, "/") { if part != "" && part != "." { parts.push(part.clone()) } }
+    if parts.len() == 0 || parts[parts.len() - 1] == ".." { .None } else { .Some(parts[parts.len() - 1].clone()) }
+}
+
+/// The names of the recordings and texts in `folder`, sorted, each once.
+fn stems(folder: str) -> Vec<str> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let out: Vec<str> = []
+    match try std.sys.Fs.list(folder) {
+        .Ok(entries) => for entry in entries {
+            let name = entry.name
+            let is_wanted = (name.ends_with(".wav") || name.ends_with(".txt")) && name.len() > 4
+            if !is_wanted || !is_file(onset.core.paths.join(folder, name)) { continue }
+            let stem = name[0..name.len() - 4].clone()
+            if !out.contains(stem) { out.push(stem) }
+        }
+        .Err(why) => fail .Io("${why.kind}")
+    }
+    out.sort()
+    out
+}
+
+fn clip(name: str, wav: str, expected: str) -> Clip needs { std.sys.Fs } {
+    let text = onset.core.chars.trimmed(expected)
+    let tokens = words(text)
+    Clip { name: name.clone(), wav_path: if is_file(wav) { .Some(wav.clone()) } else { .None }, expected_text: text, reference_words: tokens.len().to_u32(), reference_tokens: tokens }
+}
+
+@derive(std.Json)
+struct Manifest {
+    duration: Map<str, Spoken> = Map.new()
+    synthetic_rates: Vec<AtRate> = []
+    librispeech: Vec<Read> = []
+    pause: Option<Pause> = .None
+}
+
+@derive(std.Json)
+struct Spoken { wav: str, reference: str }
+
+@derive(std.Json)
+struct AtRate { id: str, rate: u32, wav: str, reference: str }
+
+@derive(std.Json)
+struct Read { id: str, wav: str, reference: str }
+
+@derive(std.Json)
+struct Pause { combined_wav: str, combined_text: str }
+
+fn rows_of_manifest(path: str, exact_per_clip: bool) -> Vec<Row> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let manifest: Manifest = match try std.json.decode<Manifest>(read(path)?) {
+        .Ok(it) => it.clone()
+        .Err(why) => fail .Io("failed to parse fixture manifest $path: $why")
+    }
+    let folder = (try std.path.parent(path)).ok() ?? "."
+    let out: Vec<Row> = []
+    let names: Vec<str> = manifest.duration.keys_view().to_vec()
+    names.sort()
+    for name in names { if manifest.duration.lookup(name) is .Some(it) { out.push(Row { name: name.clone(), source: "spike:duration", clips: [clip(name, beside(folder, it.wav), it.reference)] }) } }
+    if manifest.pause is .Some(it) { out.push(Row { name: "pause_12s", source: "spike:pause", clips: [clip("pause_12s", beside(folder, it.combined_wav), it.combined_text)] }) }
+    if exact_per_clip {
+        for it in manifest.synthetic_rates { out.push(Row { name: it.id.clone(), source: "spike:rates_${it.rate}", clips: [clip(it.id, beside(folder, it.wav), it.reference)] }) }
+        for it in manifest.librispeech { out.push(Row { name: "libri_${it.id}", source: "spike:librispeech", clips: [clip(it.id, beside(folder, it.wav), it.reference)] }) }
+        return out
+    }
+    let rates: Vec<u32> = []
+    for it in manifest.synthetic_rates { if !rates.contains(it.rate) { rates.push(it.rate) } }
+    rates.sort()
+    for rate in rates {
+        let clips: Vec<Clip> = []
+        for it in manifest.synthetic_rates { if it.rate == rate { clips.push(clip(it.id, beside(folder, it.wav), it.reference)) } }
+        out.push(Row { name: "rates_$rate", source: "spike:rates", clips })
+    }
+    if manifest.librispeech.len() > 0 {
+        let clips: Vec<Clip> = []
+        for it in manifest.librispeech { clips.push(clip(it.id, beside(folder, it.wav), it.reference)) }
+        out.push(Row { name: "librispeech", source: "spike:librispeech", clips })
+    }
+    out
+}
+
+fn beside(folder: str, wav: str) -> str { if wav.starts_with("/") { wav.clone() } else { onset.core.paths.join(folder, wav) } }
+
+fn with_decimals(x: f64, n: u64) -> str { std.text.fmt_f64_fixed_ties_even(x, n) }
+
+/// The page beside `report.json`.
+pub fn markdown(r: Report) -> str {
+    let out = "# Onset benchmark report\n\n## Environment\n\n"
+    let memory = if r.machine.total_memory_bytes is .Some(bytes) { "${with_decimals(bytes.to_f64() / (1024.0 * 1024.0 * 1024.0), 1)} GB" } else { "unknown" }
+    out.push("- Machine: ${r.machine.cpu_brand ?? "unknown CPU"} (${r.machine.arch}, ${r.machine.cpu_cores} cores, $memory, ${r.machine.os_version ?? r.machine.os})\n")
+    if r.machine.gpu_adapters.len() > 0 { out.push("- GPU: ${std.text.join(r.machine.gpu_adapters, ", ")}\n") }
+    out.push("- Load average (start -> end): ${load(r.load_avg_start)} -> ${load(r.load_avg_end)}\n")
+    out.push("- Runner mode: ${r.methodology.mode}\n- Delivery: ${r.methodology.delivery_method}\n- Fixture sources: `${r.fixtures_dir}`\n- Data directory: `${r.inflect_home}`\n- Models directory: `${r.models_dir}`\n- Modes: `${std.text.join(r.modes, ", ")}`\n")
+    out.push("- Sample counts: warm target >= ${r.warm_repeats} per row (warmup excluded: ${r.methodology.warmup_excluded}), cold target >= ${r.cold_repeats} per row; ${r.summary.total_fixtures} rows (${r.summary.total_clips} clips), ${r.summary.total_runs} total runs\n")
+    if r.model_files.len() > 0 {
+        out.push("\n## Models\n\n| Kind | ID | Size (MB) | SHA-256 | Path |\n| --- | --- | ---: | --- | --- |\n")
+        for m in r.model_files { out.push("| ${m.kind} | `${m.id}` | ${with_decimals(onset.cli.metrics.megabytes(m.size_bytes), 1)} | `${m.sha256}` | `${m.path}` |\n") }
+    }
+    out.push("\n## What each number includes and excludes\n\n**Includes**\n")
+    for item in r.methodology.includes { out.push("- $item\n") }
+    out.push("\n**Excludes**\n")
+    for item in r.methodology.excludes { out.push("- $item\n") }
+    out.push("\n## Per-mode summary\n\n| Phase | Mode | Runs | OK | WER (%) | Release->Ready p50/p95 [min..max] (ms) | STT p50/p95 | Overhead p50/p95 | Polish p50/p95 | Deliver p50/p95 | Main Peak Phys/RSS (MB) | STT Peak Phys/RSS (MB) | LLM Peak Phys/RSS (MB) |\n")
+    out.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+    for m in r.summary.by_mode {
+        push_cells(mut out, [
+            m.phase.clone(), m.mode.clone(), "${m.total_runs}", "${m.completed_runs}", rate(m.overall_wer)
+            range(m.median_release_to_insert_ms, m.p95_release_to_insert_ms, m.release_to_insert_min_ms, m.release_to_insert_max_ms)
+            pair(m.median_stt_ms, m.p95_stt_ms), pair(m.median_overhead_ms, m.p95_overhead_ms), pair(m.median_polish_ms, m.p95_polish_ms), pair(m.median_deliver_ms, m.p95_deliver_ms)
+            megabytes(m.memory.main_peak_phys_mb, m.memory.main_peak_rss_mb), megabytes(m.memory.stt_helper_peak_phys_mb, m.memory.stt_helper_peak_rss_mb), megabytes(m.memory.llm_helper_peak_phys_mb, m.memory.llm_helper_peak_rss_mb)
+        ])
+    }
+    out.push("\n## Fixture breakdown\n\n| Phase | Fixture | Clips | Mode | Status | Samples | Audio (ms) | Release->Ready p50/p95 [min..max] (ms) | STT p50/p95 | Overhead p50/p95 | Polish p50/p95 | Deliver p50/p95 | WER (%) | Main Phys/RSS (MB) | STT Phys/RSS (MB) | LLM Phys/RSS (MB) |\n")
+    out.push("| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+    for f in r.fixtures {
+        push_cells(mut out, [
+            f.phase.clone(), f.name.clone(), "${f.clip_count}", f.mode.clone(), f.status.clone(), "${f.sample_count}", number(f.audio_ms)
+            range(f.timings.release_to_insert_ms, f.p95_timings.release_to_insert_ms, f.release_to_insert_min_ms, f.release_to_insert_max_ms)
+            pair(f.timings.stt_ms, f.p95_timings.stt_ms), pair(f.median_overhead_ms, f.p95_overhead_ms), pair(f.timings.polish_ms, f.p95_timings.polish_ms), pair(f.timings.deliver_ms, f.p95_timings.deliver_ms), rate(f.wer)
+            megabytes(f.memory.main_peak_phys_mb, f.memory.main_peak_rss_mb), megabytes(f.memory.stt_helper_peak_phys_mb, f.memory.stt_helper_peak_rss_mb), megabytes(f.memory.llm_helper_peak_phys_mb, f.memory.llm_helper_peak_rss_mb)
+        ])
+    }
+    out
+}
+
+fn load(it: Option<onset.cli.metrics.LoadAverage>) -> str { if it is .Some(l) { "${with_decimals(l.one_min, 2)} / ${with_decimals(l.five_min, 2)} / ${with_decimals(l.fifteen_min, 2)}" } else { "-" } }
+
+fn number(n: Option<u32>) -> str { if n is .Some(it) { "$it" } else { "-" } }
+
+fn pair(middle: Option<u32>, high: Option<u32>) -> str { if middle is .Some(a) && high is .Some(b) { "$a/$b" } else { "-" } }
+
+fn range(middle: Option<u32>, high: Option<u32>, low: Option<u32>, top: Option<u32>) -> str { if middle is .Some(_) && high is .Some(_) && low is .Some(a) && top is .Some(b) { "${pair(middle, high)} [$a..$b]" } else { pair(middle, high) } }
+
+fn megabytes(phys: Option<f64>, rss: Option<f64>) -> str {
+    if phys is .None && rss is .None { return "-" }
+    "${one(phys)}/${one(rss)}"
+}
+
+fn one(mb: Option<f64>) -> str { if mb is .Some(x) { with_decimals(x, 1) } else { "-" } }
+
+fn rate(it: Option<f64>) -> str { if it is .Some(x) { with_decimals(x * 100.0, 2) } else { "-" } }
+
+/// What stands on the terminal when a row is done.
+pub fn progress(r: RowResult) -> str {
+    let name = r.name.clone()
+    for _ in std.text.char_count(name)..18 { name.push(" ") }
+    let wer = if r.wer is .Some(_) { "${rate(r.wer)}%" } else { "-" }
+    "[bench ${r.phase} mode=${r.mode}] $name n=${left(r.sample_count)} ok=${left(r.ok_count)} rel_p50=${padded(number(r.timings.release_to_insert_ms), 4)}ms rel_p95=${padded(number(r.p95_timings.release_to_insert_ms), 4)}ms stt=${padded(number(r.timings.stt_ms), 4)}ms pol=${padded(number(r.timings.polish_ms), 4)}ms del=${padded(number(r.timings.deliver_ms), 3)}ms wer=$wer"
+}
+
+fn left(n: u64) -> str { padded("$n", 2) }
+
+fn padded(text: str, width: u64) -> str {
+    let out = ""
+    for _ in text.len()..width { out.push(" ") }
+    "$out$text"
+}
+
+fn push_cells(mut out: str, cells: [str]) {
+    for cell in cells { out.push("| $cell ") }
+    out.push("|\n")
+}

@@ -10,8 +10,12 @@ static PASTEBOARD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Resolves `inflect` (preferring `CARGO_BIN_EXE_inflect` when present on the current machine,
 /// and falling back to sibling/parent directories of the test executable when cross-compiled tests
-/// run in a separate environment such as Wine).
+/// run in a separate environment such as Wine). `INFLECT_TEST_BIN` names another program to test,
+/// such as the port in `blood/`.
 fn inflect_bin() -> PathBuf {
+    if let Some(other) = std::env::var_os("INFLECT_TEST_BIN") {
+        return other.into();
+    }
     let compiled = PathBuf::from(env!("CARGO_BIN_EXE_inflect"));
     if compiled.is_file() {
         return compiled;

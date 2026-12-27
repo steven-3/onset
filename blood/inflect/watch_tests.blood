@@ -1,0 +1,20 @@
+namespace onset_cli.watch
+
+test "words that were copied instead of pasted are not an error" {
+    let own = Shared.new(Watch.new())
+    defer Shared.release_with(move own, end)
+    let entry = std.json.decode<onset.core.history.HistoryEntry>("{\"id\":\"1\",\"created_at\":0,\"raw_text\":\"hi\",\"final_text\":\"Hi\",\"mode\":\"clean\",\"model\":\"m\",\"app\":null,\"audio_ms\":1000,\"timings\":{}}")?
+    provide { std.sys.SystemStdio } { own.with({ w => told_with(w, entry) }) }
+    let seen: Result<End, onset.core.error.InflectError> = own.with({ w => try w.wait(1) })
+    let it = seen?
+    assert (it.fallback ?? "").contains("no permission")
+    assert it.words()?.final_text == "Hi"
+}
+
+priv fn told_with(w: Watch, entry: onset.core.history.HistoryEntry) needs { std.sys.Stdio } {
+    provide { onset.core.ports.EngineObserver.Watching(w) } {
+        onset.core.ports.EngineObserver.on_status_changed(.Delivering)
+        onset.core.ports.EngineObserver.on_error(.Deliver("no permission to paste"))
+        onset.core.ports.EngineObserver.on_dictation_finished(entry)
+    }
+}

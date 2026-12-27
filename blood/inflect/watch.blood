@@ -1,0 +1,113 @@
+/// What the engine tells while a command waits for a dictation.
+namespace onset_cli.watch
+
+/// How a dictation ended. No entry and no error means that no words were heard.
+pub struct End {
+    pub entry: Option<onset.core.history.HistoryEntry>
+    /// Why the text went to the clipboard instead of the cursor.
+    pub fallback: Option<str>
+    pub error: Option<onset.core.error.InflectError>
+}
+
+pub fn End.words(e: End) -> onset.core.history.HistoryEntry fails { onset.core.error.InflectError } {
+    if e.entry is .Some(entry) { return entry.clone() }
+    if e.error is .Some(why) { fail why.clone() }
+    fail .Stt("no words were heard")
+}
+
+struct Seen {
+    is_active: bool = false
+    is_delivering: bool = false
+    is_done: bool = false
+    entry: Option<onset.core.history.HistoryEntry> = .None
+    fallback: Option<str> = .None
+    error: Option<onset.core.error.InflectError> = .None
+}
+
+pub struct Watch {
+    /// The status and the live words go to stderr as they come.
+    says_it: Atomic<bool>
+    seen: Mutex<Seen>
+    bell: std.sync.Channel<()>
+}
+
+pub fn Watch.new() -> Watch { Watch { says_it: Atomic.new(false), seen: Mutex.new(Seen {}), bell: std.sync.Channel.unbounded<()>() } }
+
+pub fn end(move w: Watch) {
+    let Watch { bell, seen, .. } = move w
+    std.sync.Channel.release(move bell)
+    let _ = Mutex.into_inner(move seen)
+}
+
+/// Forgets the dictation before.
+pub fn Watch.begin(w: Watch, says_it: bool) {
+    w.says_it.store(says_it, .SeqCst)
+    w.seen.with({ mut seen => seen = Seen {} })
+}
+
+fn Watch.is_done(w: Watch) -> bool { w.seen.with({ mut seen => seen.is_done }) }
+
+fn Watch.ring(w: Watch) { let _ = w.bell.try_send(()).is_ok() }
+
+pub fn Watch.wait(w: Watch, seconds: u64) -> End fails { onset.core.error.InflectError } {
+    let deadline = std.perf.now_ns() + seconds * 1_000_000_000
+    while !w.is_done() {
+        let now = std.perf.now_ns()
+        if now >= deadline { fail .Stt("dictation session timed out after $seconds s") }
+        let _ = w.bell.recv_timeout(deadline - now).is_ok()
+    }
+    w.seen.with({ mut seen =>
+        End { entry: std.mem.replace(mut seen.entry, .None), fallback: std.mem.replace(mut seen.fallback, .None), error: std.mem.replace(mut seen.error, .None) }
+    })
+}
+
+pub layer onset.core.ports.EngineObserver.Watching(w: Watch): onset.core.ports.EngineObserver needs { std.sys.Stdio } {
+    fn on_status_changed(status: onset.core.session.EngineStatus) {
+        if w.says_it.load(.SeqCst) { std.sys.Stdio.eprintln("[status] ${onset.cli.words.status(status)}") }
+        let is_over = w.seen.with({ mut seen =>
+            match status {
+                .Recording { .. } => {
+                    // What was still told of the dictation before is not about this one.
+                    if !seen.is_active { seen = Seen {} }
+                    seen.is_active = true
+                    seen.is_delivering = false
+                    false
+                }
+                .Transcribing | .Polishing => {
+                    seen.is_active = true
+                    seen.is_delivering = false
+                    false
+                }
+                .Delivering => {
+                    seen.is_active = true
+                    seen.is_delivering = true
+                    false
+                }
+                .Ready | .NoModel | .NeedsPermission(_) => {
+                    seen.is_delivering = false
+                    if seen.is_active { seen.is_done = true }
+                    seen.is_active
+                }
+                .LoadingModel(_) => false
+            }
+        })
+        if is_over { w.ring() }
+    }
+    fn on_audio_level(_level: onset.core.audio.AudioLevel) {}
+    fn on_partial_text(text: str) { if w.says_it.load(.SeqCst) { std.sys.Stdio.eprintln("[partial] $text") } }
+    fn on_dictation_finished(entry: onset.core.history.HistoryEntry) {
+        w.seen.with({ mut seen =>
+            seen.entry = .Some(entry.clone())
+            seen.is_done = true
+        })
+        w.ring()
+    }
+    fn on_download_progress(_progress: onset.core.model.DownloadProgress) {}
+    fn on_error(error: onset.core.error.InflectError) {
+        w.seen.with({ mut seen =>
+            if seen.is_delivering { seen.fallback = .Some("$error") }
+            seen.error = .Some(error.clone())
+        })
+    }
+    fn shows_live_text() -> bool { w.says_it.load(.SeqCst) }
+}

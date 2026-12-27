@@ -1,0 +1,149 @@
+namespace compare.cli.bench
+
+@derive(std.Json)
+priv struct Said {
+    status: str
+    raw: str
+    text: str
+    audio_ms: u32
+    timings: onset.core.history.Timings
+    main: Option<onset.cli.metrics.ProcessMemory>
+    stt: Option<onset.cli.metrics.ProcessMemory>
+    llm: Option<onset.cli.metrics.ProcessMemory>
+}
+
+@derive(std.Json)
+priv struct Clip { name: str, wav: Option<str>, text: str }
+
+@derive(std.Json)
+priv struct Row { name: str, source: str, clips: Vec<Clip> }
+
+@derive(std.Json)
+priv struct Play {
+    rows: Vec<Row>
+    modes: Vec<str>
+    said: Vec<Said>
+    repeat: u32
+    session: bool
+    warm_repeats: u32
+    cold_repeats: u32
+    warmup: u32
+    exact_per_clip: bool
+    load: Option<onset.cli.metrics.LoadAverage>
+    machine: onset.cli.metrics.Machine
+    model: Option<str>
+    model_files: Vec<onset.cli.metrics.ModelFile>
+    folders: Vec<str>
+    at: u64
+}
+
+priv fn row(it: Row) -> onset.cli.bench.Row {
+    let clips: Vec<onset.cli.bench.Clip> = []
+    for one in it.clips {
+        let text = onset.core.chars.trimmed(one.text)
+        let words = onset.cli.bench.words(text)
+        clips.push(onset.cli.bench.Clip { name: one.name.clone(), wav_path: one.wav.clone(), expected_text: text, reference_words: words.len().to_u32(), reference_tokens: words })
+    }
+    onset.cli.bench.Row { name: it.name.clone(), source: it.source.clone(), clips }
+}
+
+priv fn played(clip: onset.cli.bench.Clip, iteration: u32, it: Said, session: bool) -> onset.cli.bench.Run {
+    if clip.wav_path is .None { return onset.cli.bench.missing_audio(clip, iteration) }
+    if it.status != "ok" { return onset.cli.bench.failed(clip, iteration, "error", it.text) }
+    onset.cli.bench.Run {
+        delivery: if session { .Some(onset.cli.bench.Delivery { method: "clipboard", detail: it.raw.clone() }) } else { .None }
+        main_mem: it.main
+        stt_helper_mem: it.stt
+        llm_helper_mem: it.llm
+        ..onset.cli.bench.wrote(clip, iteration, onset.cli.bench.Wrote { raw_text: it.raw.clone(), final_text: it.text.clone(), audio_ms: it.audio_ms, timings: it.timings })
+    }
+}
+
+@derive(std.Json)
+priv struct Pages { json: str, page: str }
+
+priv fn report(p: Play) -> Pages {
+    let rows: Vec<onset.cli.bench.Row> = []
+    let clips: u64 = 0
+    for it in p.rows {
+        rows.push(row(it))
+        clips += it.clips.len()
+    }
+    let modes: Vec<onset.core.ids.ModeId> = []
+    for id in p.modes { modes.push(onset.core.ids.ModeId { text: id.clone() }) }
+    let all: Vec<(str, u32)> = if p.session { [("warm", p.warm_repeats), ("cold", p.cold_repeats)] } else { [("offline", p.repeat)] }
+    let phases: Vec<str> = []
+    let results: Vec<onset.cli.bench.RowResult> = []
+    let at: u64 = 0
+    for phase in all {
+        if phase.1 == 0 { continue }
+        phases.push(phase.0.clone())
+        for mode in modes {
+            for it in rows {
+                let times = if p.session { onset.cli.bench.passes(it.clips.len(), phase.1, p.exact_per_clip) } else { phase.1 }
+                let runs: Vec<onset.cli.bench.Run> = []
+                for _ in 0..times {
+                    for clip in it.clips {
+                        runs.push(played(clip, runs.len().to_u32() + 1, p.said[at % p.said.len()], p.session))
+                        at += 1
+                    }
+                }
+                results.push(onset.cli.bench.row_result(phase.0, it, mode, times, runs))
+            }
+        }
+    }
+    let options = onset.cli.bench.Options { model: .None, modes: modes.clone(), repeat: p.repeat, session: p.session, warm_repeats: p.warm_repeats, cold_repeats: p.cold_repeats, warmup: p.warmup, exact_per_clip: p.exact_per_clip }
+    let out = onset.cli.bench.Report {
+        generated_at_epoch_ms: p.at
+        session_mode: p.session
+        inflect_home: "/home"
+        models_dir: "/home/models"
+        fixtures_dir: std.text.join(p.folders, ", ")
+        fixture_sources: p.folders.clone()
+        machine: p.machine.clone()
+        load_avg_start: p.load
+        load_avg_end: p.load
+        model: p.model.clone()
+        model_files: p.model_files.clone()
+        modes: p.modes.clone()
+        repeat: p.repeat
+        warm_repeats: p.warm_repeats
+        cold_repeats: p.cold_repeats
+        methodology: onset.cli.bench.methodology(options)
+        summary: onset.cli.bench.summary(rows.len(), clips, phases, modes, results)
+        fixtures: results
+    }
+    Pages { json: std.json.encode_pretty(out), page: onset.cli.bench.markdown(out) }
+}
+
+@derive(std.Json)
+priv struct Rows { rows: Vec<onset.cli.bench.Row>, error: Option<str> }
+
+priv fn rows(paths: Vec<str>, exact: bool) -> Rows needs { std.sys.Fs } {
+    match try onset.cli.bench.rows(paths, exact) {
+        .Ok(all) => Rows { rows: all.clone(), error: .None }
+        .Err(why) => {
+            let said = "$why"
+            Rows { rows: [], error: .Some(if said.contains("failed to parse fixture manifest") { "failed to parse fixture manifest" } else { said }) }
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Pair { right: Vec<str>, said: Vec<str> }
+
+@derive(std.Json)
+priv struct Inputs { paths: Vec<str>, exact: bool }
+
+priv fn table(name: str, mut c: compare.Call) needs { std.sys.Fs } {
+    match name {
+        "words" => c.run<str, Vec<str>> { text => onset.cli.bench.words(text) }
+        "errors" => c.run<Pair, u32> { it => onset.cli.bench.word_errors(it.right, it.said) }
+        "report" => c.run<Play, Pages>(report)
+        "rows" => c.run<Inputs, Rows> { it => rows(it.paths, it.exact) }
+        _ => {}
+    }
+}
+
+@export("compare_cli_bench")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { provide { std.sys.SystemFs } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) } }

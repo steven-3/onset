@@ -1,0 +1,187 @@
+/// `inflect bench`: plays recordings of which the words are known and writes down words, times and memory.
+namespace onset_cli.bench
+
+pub struct Written { pub report: onset.cli.bench.Report, pub json: str, pub markdown: str }
+
+pub fn run(h: onset_cli.world.Here, inputs: [str], folder: str, o: onset.cli.bench.Options) -> Written needs { onset_cli.world.Mac } fails { onset.core.error.InflectError } {
+    if o.repeat == 0 { fail .Io("--repeat must be at least 1") }
+    if inputs.len() == 0 { fail .Io("at least one fixture directory or manifest must be provided") }
+    if o.session && o.warm_repeats == 0 && o.cold_repeats == 0 { fail .Io("in --session mode, at least one of --warm-repeats or --cold-repeats must be >= 1") }
+
+    let machine = onset.cli.metrics.machine()
+    let load_before = onset.cli.metrics.load_average()
+    let rows = onset.cli.bench.rows(inputs, o.exact_per_clip)?
+    let clips: u64 = 0
+    for row in rows { clips += row.clips.len() }
+
+    let settings = h.engine.settings()
+    let modes = o.modes.clone()
+    if modes.len() == 0 { for mode in settings.modes { modes.push(mode.id.clone()) } }
+    if modes.len() == 0 { modes.push(settings.mode.clone()) }
+
+    let files = model_files(h, o.model, modes)?
+    let model: Option<str> = if either(o.model, settings.speech_model) is .Some(id) {
+        .Some(id.text.clone())
+    } else if files.find_index({ f => f.kind == "speech" }) is .Some(at) { .Some(files[at].id.clone()) } else { .None }
+
+    let results = if o.session { sessions(h, rows, modes, o)? } else { offline(h, rows, modes, o) }
+    let load_after = onset.cli.metrics.load_average()
+    let phases: Vec<str> = []
+    if !o.session { phases.push("offline") }
+    if o.session && o.warm_repeats > 0 { phases.push("warm") }
+    if o.session && o.cold_repeats > 0 { phases.push("cold") }
+    let mode_names: Vec<str> = []
+    for id in modes { mode_names.push(id.text.clone()) }
+    let paths = h.engine.paths()
+    let report = onset.cli.bench.Report {
+        generated_at_epoch_ms: std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000
+        session_mode: o.session
+        inflect_home: paths.root.clone()
+        models_dir: paths.models_dir()
+        fixtures_dir: std.text.join(inputs.to_vec(), ", ")
+        fixture_sources: inputs.to_vec()
+        machine
+        load_avg_start: load_before
+        load_avg_end: load_after
+        model
+        model_files: files
+        modes: mode_names
+        repeat: o.repeat
+        warm_repeats: if o.session { o.warm_repeats } else { o.repeat }
+        cold_repeats: if o.session { o.cold_repeats } else { 0 }
+        methodology: onset.cli.bench.methodology(o)
+        summary: onset.cli.bench.summary(rows.len(), clips, phases, modes, results)
+        fixtures: results
+    }
+    make_folder(folder)?
+    let json = onset.core.paths.join(folder, "report.json")
+    let markdown = onset.core.paths.join(folder, "report.md")
+    write(json, "${std.json.encode_pretty(report)}\n")?
+    write(markdown, onset.cli.bench.markdown(report))?
+    Written { report, json, markdown }
+}
+
+fn make_folder(path: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } { if (try std.sys.Fs.make_dir_all(path)) is .Err(why) { fail .Io("${why.kind}") } }
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } { if (try std.sys.write_text(path, text)) is .Err(why) { fail .Io("${why.kind}") } }
+
+fn either(first: Option<onset.core.ids.ModelId>, second: Option<onset.core.ids.ModelId>) -> Option<onset.core.ids.ModelId> { if first is .Some(_) { first.clone() } else { second.clone() } }
+
+/// The files that the run reads, with their digests.
+fn model_files(h: onset_cli.world.Here, model: Option<onset.core.ids.ModelId>, modes: [onset.core.ids.ModeId]) -> Vec<onset.cli.metrics.ModelFile> needs { onset_cli.world.Mac } fails { onset.core.error.InflectError } {
+    let all = h.engine.installed_models()?
+    let settings = h.engine.settings()
+    let out: Vec<onset.cli.metrics.ModelFile> = []
+    let speech = if either(model, settings.speech_model) is .Some(id) { all.find_index({ m => m.spec.id == id }) } else { all.find_index({ m => m.spec.kind is .Speech && m.spec.recommended }) }
+    if speech is .Some(at) { add_file(mut out, all[at], "speech")? }
+
+    let needs_local = false
+    for id in modes { if settings.find_mode(id) is .Some(mode) && mode.polish == .Llm(onset.core.ids.ProviderId.local()) { needs_local = true } }
+    if !needs_local { return out }
+    let named: Option<onset.core.ids.ModelId> = .None
+    for p in settings.providers { if p.id == onset.core.ids.ProviderId.local() {
+        if p.kind is .LocalLlama { model: it } { named = .Some(it.clone()) }
+        break
+    } }
+    let language: Option<u64> = if named is .Some(id) {
+        all.find_index({ m => m.spec.id == id })
+    } else if all.find_index({ m => m.spec.kind is .Llm && m.spec.recommended }) is .Some(at) { .Some(at) } else { all.find_index({ m => m.spec.kind is .Llm }) }
+    if language is .Some(at) { add_file(mut out, all[at], "llm")? }
+    out
+}
+
+fn add_file(mut out: Vec<onset.cli.metrics.ModelFile>, m: onset.core.model.InstalledModel, kind: str) needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.core.error.InflectError } {
+    let is_there = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(m.path))) is .Ok(it) && it.kind is .File
+    if !is_there || out.find_index({ f => f.path == m.path }) is .Some(_) { return }
+    out.push(onset.cli.metrics.ModelFile { id: m.spec.id.text.clone(), kind: kind.clone(), name: m.spec.name.clone(), path: m.path.clone(), size_bytes: m.size_bytes, sha256: onset.cli.metrics.sha256_of(m.path)? })
+}
+
+fn sessions(h: onset_cli.world.Here, rows: [onset.cli.bench.Row], modes: [onset.core.ids.ModeId], o: onset.cli.bench.Options) -> Vec<onset.cli.bench.RowResult> needs { onset_cli.world.Mac } fails { onset.core.error.InflectError } {
+    let settings = h.engine.settings()
+    settings.warm.unload_after_idle_secs = .None
+    settings.paste = onset.core.settings.PasteBehavior { paste_at_cursor: false, restore_clipboard: false }
+    if o.model is .Some(id) { settings.speech_model = .Some(id.clone()) }
+    h.engine.use_settings(settings)?
+
+    let out: Vec<onset.cli.bench.RowResult> = []
+    for is_cold in [false, true] {
+        let wanted = if is_cold { o.cold_repeats } else { o.warm_repeats }
+        if wanted == 0 { continue }
+        let phase = if is_cold { "cold" } else { "warm" }
+        for mode in modes {
+            if !is_cold { h.engine.unload_models()? }
+            let now = h.engine.settings()
+            now.mode = mode.clone()
+            h.engine.use_settings(now)?
+            if !is_cold { warm_up(h, rows, mode, o) }
+            for row in rows {
+                let times = onset.cli.bench.passes(row.clips.len(), wanted, o.exact_per_clip)
+                let runs: Vec<onset.cli.bench.Run> = []
+                for _ in 0..times {
+                    for clip in row.clips {
+                        if is_cold { stop_helpers(h)? }
+                        runs.push(session(h, clip, runs.len().to_u32() + 1, mode, o.model))
+                    }
+                }
+                let result = onset.cli.bench.row_result(phase, row, mode, times, runs)
+                std.sys.Stdio.eprintln(onset.cli.bench.progress(result))
+                out.push(result)
+            }
+        }
+    }
+    out
+}
+
+/// Dictations of the first clip that has sound, which are not measured.
+fn warm_up(h: onset_cli.world.Here, rows: [onset.cli.bench.Row], mode: onset.core.ids.ModeId, o: onset.cli.bench.Options) needs { onset_cli.world.Mac } {
+    for row in rows { for clip in row.clips { if clip.wav_path is .Some(wav) {
+        for n in 1..o.warmup + 1 {
+            std.sys.Stdio.eprintln("[bench warmup $n/${o.warmup} mode=${mode.text}] $wav")
+            let _ = (try onset_cli.dictate.run_file(h, wav, .Some(mode.clone()), o.model, true)).is_ok()
+        }
+        return
+    } } }
+}
+
+fn stop_helpers(h: onset_cli.world.Here) needs { onset_cli.world.Mac } fails { onset.core.error.InflectError } {
+    h.engine.unload_models()?
+    let pids = h.engine.helper_pids()
+    if pids.stt_worker is .None && pids.llm_worker is .None { return }
+    fail .Stt("helper process still running before cold run: HelperPids { stt_worker: ${pid(pids.stt_worker)}, llm_worker: ${pid(pids.llm_worker)} }")
+}
+
+fn pid(it: Option<u32>) -> str { if it is .Some(n) { "Some($n)" } else { "None" } }
+
+fn session(h: onset_cli.world.Here, clip: onset.cli.bench.Clip, iteration: u32, mode: onset.core.ids.ModeId, model: Option<onset.core.ids.ModelId>) -> onset.cli.bench.Run needs { onset_cli.world.Mac } {
+    let .Some(wav) = clip.wav_path else { return onset.cli.bench.missing_audio(clip, iteration) }
+    match try onset_cli.dictate.run_file(h, wav, .Some(mode.clone()), model, true) {
+        .Ok(it) => onset.cli.bench.Run {
+            delivery: .Some(it.delivery.clone())
+            main_mem: it.main
+            stt_helper_mem: it.speech
+            llm_helper_mem: it.language
+            ..onset.cli.bench.wrote(clip, iteration, onset.cli.bench.Wrote { raw_text: it.entry.raw_text.clone(), final_text: it.entry.final_text.clone(), audio_ms: it.entry.audio_ms, timings: it.entry.timings })
+        }
+        .Err(why) => onset.cli.bench.failed(clip, iteration, "error", "$why")
+    }
+}
+
+fn offline(h: onset_cli.world.Here, rows: [onset.cli.bench.Row], modes: [onset.core.ids.ModeId], o: onset.cli.bench.Options) -> Vec<onset.cli.bench.RowResult> {
+    let out: Vec<onset.cli.bench.RowResult> = []
+    for row in rows {
+        for mode in modes {
+            let runs: Vec<onset.cli.bench.Run> = []
+            for _ in 0..o.repeat { for clip in row.clips { runs.push(heard(h, clip, runs.len().to_u32() + 1, mode, o.model)) } }
+            out.push(onset.cli.bench.row_result("offline", row, mode, o.repeat, runs))
+        }
+    }
+    out
+}
+
+fn heard(h: onset_cli.world.Here, clip: onset.cli.bench.Clip, iteration: u32, mode: onset.core.ids.ModeId, model: Option<onset.core.ids.ModelId>) -> onset.cli.bench.Run {
+    let .Some(wav) = clip.wav_path else { return onset.cli.bench.missing_audio(clip, iteration) }
+    match try h.engine.transcribe_file(wav, model, .Some(mode.clone())) {
+        .Ok(it) => onset.cli.bench.wrote(clip, iteration, onset.cli.bench.Wrote { raw_text: it.raw_text.clone(), final_text: it.final_text.clone(), audio_ms: it.audio_ms, timings: it.timings })
+        .Err(why) => onset.cli.bench.failed(clip, iteration, "error", "$why")
+    }
+}

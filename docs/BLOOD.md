@@ -273,7 +273,7 @@ Not checked: a real microphone, macOS 14, other Macs than this M4, a Mac that ru
 
 `blood/engine/runtime` is the actor that runs a dictation from the key press to the paste. One thread decides, as in Rust, and the same threads beside it wait for the microphone, the models, the app in front and the disk, with the same time limits. `Engine.open` in `front.blood` starts it, and every call of the Rust engine has its counterpart there.
 
-**No app uses it yet.** What is missing is the program around it: the C functions for Swift, with the layers of the Mac in them.
+**No app uses it yet.** The command line tool runs on it (below). For the Mac app the C functions for Swift are missing.
 
 ### A program around it
 
@@ -341,7 +341,48 @@ Models that answer at once, 5 s of sound, release builds, on an M4 that other wo
 - `HotkeyListener.check_binding` is new: a shortcut has to be one that this system can take before the engine keeps it. Rust asks the same of its listener.
 - A client of a service belongs to one thread at a time. Two requests at once use two, and both stay connected.
 
-Not checked: real models, microphones and apps with the whole engine, a model on this computer through `Writers.Real` (its parts are tested in `llm/local`), `prompt_models.rs`, which needs a model, hours of use, and Windows.
+Not checked: real microphones and apps with the whole engine, `prompt_models.rs`, which needs a model, hours of use, and Windows.
+
+### The command line tool
+
+`blood/inflect` is `inflect` on the Blood engine, with the layers of the Mac, and `blood/cli` has the parts of it that can be compared. `make blood` builds `target/blood/inflect` and runs the 11 tests of the Rust tool on it (`INFLECT_TEST_BIN` names the program). **Releases still ship the Rust one.** Under the name `scoreboard` the same program is the example of `inflect-engine` that `scripts/scoreboard/score.py` drives:
+
+```sh
+make helpers stt-worker llm-worker && make blood
+mkdir -p target/blood-bin/examples
+cp target/helpers/inflect-*-worker target/blood-bin/ && cp target/blood/inflect target/blood-bin/examples/scoreboard
+python3 scripts/scoreboard/score.py run --label blood --bin $PWD/target/blood-bin --every 8
+```
+
+- Reading the arguments follows clap, with its help, hints and exit codes: 202,427 command lines, no difference. Left out are hints that list every option in one group, such as after `--json=x`, and the colours on a terminal.
+- 49 commands run by both programs: the same output, exit codes and files, but for the made-up part of new ids and the system's words behind a file that cannot be opened.
+- State that several threads share is made once by the program and given to the layers of the Mac by its number, because a layer with something in it does not reach a thread.
+- A file that is played as if somebody spoke has its first sound after 1 ms, and after 23 in the Rust, which looks a few microseconds too early and then waits a turn. With a microphone both wait for the device.
+
+### Real models, whole engine
+
+Both programs with their own helpers, Cohere Nano and Qwen2.5 1.5B, on an M4 with 16 GB. The first run of everything in Blood together.
+
+| | Rust | Blood |
+|---|---|---|
+| 288 recordings of people: points, words wrong | 73.6, 7.6 % | 73.6, 7.6 %, every text the same |
+| 108 others: points | 70.8 | 70.9, one text of 108 differs |
+| 41 dictations with a known answer | | every text the same |
+| 28 of them played at speaking pace: points, words wrong | 90.4, 3.5 % | 90.4, 3.5 %, every text the same |
+| Speech model, 108 recordings, middle of each of three runs | 64 to 68 ms | 64 to 65 ms |
+| nine of ten under | 134 to 141 ms | 133 to 141 ms |
+| Release to text at speaking pace, middle of each of three runs | 82 to 103 ms | 88 to 92 ms |
+| The same with both helpers started for each dictation and a rewrite, six times | 230 to 305 ms | 206 to 231 ms |
+| Most memory at speaking pace: app | 9 to 10 MB | 11 to 12 MB |
+| all three processes | 404 to 422 MB | 412 to 420 MB |
+| Most memory in 288 recordings: app, all three | 59 to 60, 514 to 520 MB | 61 to 65, 534 to 538 MB |
+| `inflect` on disk | 11.9 MB | 8.4 MB |
+
+- **The one text that differs** says "on a spectrum" in Blood, as the speaker did, and "on spectrum" in Rust, in every run. It is the speech helper: `ln` and `exp` differ in the last bit when soft speech is raised, and the model was undecided. With the same `ln` and `exp` put into both for a test, all 108 texts were the same. So a text can differ now and then, in either direction.
+- The rules wrote most of these texts. The language model was asked for a few of them.
+- When comparing, give `bench` an app (`--app com.apple.mail --app-plain-field`). Otherwise the window in front chooses the style, and a password dialog somewhere on the screen turns the rewrite off.
+
+Not checked: the microphone, a paste into a real app, questions for permissions, services, `inflect models pull` from the network, and `inflect` on Windows. A trap inside a lock that threads share, such as the one around the recognizer, leaves it locked.
 
 ## Ported
 
@@ -395,8 +436,9 @@ Not checked: real models, microphones and apps with the whole engine, a model on
 | `engine/helper`, `engine/helper/agenda` | 79,000, no difference. 15,000 are made-up courses of frames in pieces, clicks, switches, clocks and time zones, 3,000 of them over whole days | a course takes less than half the time, a flight or a meeting looked for in an event 10 % less |
 | `engine/runtime` | the tests of the Rust and random events, see "Step 6" | see "Step 6" |
 | `cli`: config, metrics | 51,000, no difference | listing the settings twice as fast, changing one 3 times. All of them as JSON 2.5 instead of 1.8 µs |
+| `cli`: args, bench, doctor, words, and the program `blood/inflect` | 263,000, no difference | arguments 15 times faster (1.4 µs), the report of `bench` as fast |
 
-Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request. A count of alerts from outside that was too large to add to stopped a build with checks, and started again from zero in a release. A paste whose words could not be written lost what was on the clipboard.
+Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request. A count of alerts from outside that was too large to add to stopped a build with checks, and started again from zero in a release. A paste whose words could not be written lost what was on the clipboard. A reminder asked for in more hours than a number holds came at once instead of far away.
 
 ### Updates
 
