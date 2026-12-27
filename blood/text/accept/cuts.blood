@@ -1,0 +1,5 @@
+namespace onset.text.accept.cuts
+
+pub fn loses_more_than_talk(_talk: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+
+pub fn leaves_out_a_sentence(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }

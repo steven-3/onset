@@ -7,6 +7,8 @@ namespace onset.text.accept.tidy
 /// check a model's edit of the same text must pass.
 pub fn cut_spoken_fluff(_rules: str, _formatting: onset.text.smart.Formatting) -> Option<str> { onset.text.not_ported.yet() }
 
+pub fn cut(_text: str) -> str { onset.text.not_ported.yet() }
+
 /// One sentence of a text and what stands around it, lent by the text. The pieces of a text, put
 /// back together, are the text.
 @derive(Copy)
@@ -46,7 +48,7 @@ pub fn capitalized(text: str) -> str {
     let is_code = onset.text.smart.code.keeps_its_case(word, text[to..])
         || onset.core.strings.has_inner_upper(word)
         || onset.core.strings.any(onset.core.strings.trim_end_set(word, ".,?!:;"), { c => !std.text.is_alphanumeric(c) && c != '\'' && c != 0x2019 && c != '-' })
-    if is_code || text.len() == 0 { return text.clone() }
+    if is_code || text.len() == 0 { return "$text" }
     let first = std.text.decode_char(text, 0)
     let out = std.text.with_capacity(text.len() + 2)
     onset.core.chars.push_uppercase(mut out, first.c)

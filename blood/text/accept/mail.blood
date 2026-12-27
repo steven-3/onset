@@ -1,0 +1,168 @@
+namespace onset.text.accept.mail
+
+// What a Professional edit owes the words it was given, beyond the checks every edit passes. The port
+// of `crates/inflect-text/src/accept/mail.rs`.
+
+/// Words that say little enough for an edit to drop them, and spoken short forms it writes out.
+priv fn may_go(word: str) -> bool {
+    match word {
+        "anyway" | "anyways" | "basically" | "cause" | "definitely" | "gonna" | "gotta" | "guess" | "honestly"
+            | "kinda" | "literally" | "lot" | "lots" | "obviously" | "sorta" | "stuff" | "thing" | "things" | "totally"
+            | "wanna" | "yeah" => true
+        _ => false
+    }
+}
+
+/// `wrote` leaves out a word of `said` that says something and stands nowhere else in it: the hotel
+/// of "as for the hotel, we have a rate".
+pub fn loses_a_word(said: str, wrote: str) -> bool {
+    let kept = onset.text.accept.expanded_words(wrote)
+    let run = onset.text.accept.letters_and_digits(wrote)
+    let spoken = onset.text.accept.expanded_words(said)
+    for at in 0..spoken.len() {
+        let word = spoken[at]
+        if word.len() < 3 || onset.text.accept.is_stop_or_filler_word(word) || onset.text.accept.is_grammar_word(word) || may_go(word) { continue }
+        let letters = word.char_count()
+        if letters < 3 || !onset.core.strings.all(word, std.text.is_alphabetic) { continue }
+        // "log in page" as "login page". A short word may stand in a longer one by chance.
+        let joined = if letters >= 4 {
+            run.contains(word)
+        } else {
+            at + 1 < spoken.len() && kept.contains(std.text.concat(word, spoken[at + 1]))
+        }
+        if joined || kept.any({ other => onset.text.accept.same_word_family(word, other) }) { continue }
+        // A word that is none ("sektor") may be a name the edit spells right.
+        if onset.text.learn.ordinary.is_ordinary(word) { return true }
+    }
+    false
+}
+
+/// `wrote` with the quotation mark at its start or end that `said` has there and the edit left out: a
+/// quotation cut into pieces has one mark in each. Nothing when another one is missing.
+pub fn with_quotes_of(said: str, wrote: str) -> Option<str> {
+    let out = std.text.with_capacity(wrote.len() + 6)
+    if onset.core.chars.first(said) is .Some(mark) && is_mark(mark) && !onset.core.strings.starts_with_any(wrote, "\"“”") { out.push_char(mark) }
+    out.push(wrote)
+    if onset.core.chars.last(said) is .Some(mark) && is_mark(mark) && !onset.core.strings.ends_with_any(wrote, "\"“”") { out.push_char(mark) }
+    if marks_in(out) == marks_in(said) { .Some(out) } else { .None }
+}
+
+priv fn is_mark(c: std.text.Char) -> bool { c == '"' || c == 0x201c || c == 0x201d }
+
+priv fn marks_in(text: str) -> u64 { text.count("\"") + text.count("“") + text.count("”") }
+
+/// Which person a word names, or 5 for no person.
+priv fn person(word: str) -> u64 {
+    match word {
+        "i" | "me" | "my" | "mine" | "myself" => 0
+        "you" | "your" | "yours" | "yourself" => 1
+        "we" | "us" | "our" | "ours" | "ourselves" => 2
+        "he" | "him" | "his" | "himself" => 3
+        "she" | "her" | "hers" | "herself" => 4
+        _ => 5
+    }
+}
+
+/// `wrote` says of one person what `said` says of another: "you read the chapter" for "I read the
+/// chapter". One of them is in it more often, and one less.
+pub fn changes_who(said: str, wrote: str) -> bool {
+    let before = people_in(said)
+    let after = people_in(wrote)
+    let more = false
+    let less = false
+    for who in 0..5 {
+        if after[who] > before[who] { more = true }
+        if after[who] < before[who] { less = true }
+    }
+    more && less
+}
+
+priv fn people_in(text: str) -> Vec<u64> {
+    let times = Vec.filled<u64>(6, 0)
+    let from: u64 = 0
+    let at: u64 = 0
+    while at <= text.len() {
+        let len: u64 = 1
+        let ends = true
+        if at < text.len() {
+            let next = std.text.decode_char(text, at)
+            len = next.len
+            ends = !std.text.is_alphanumeric(next.c)
+        }
+        if ends {
+            // The longest of them has nine letters, and only the Kelvin sign and a dotted I are longer
+            // than the letter they become.
+            if at > from && at - from <= 27 { times[person(onset.core.chars.lowercase(text[from..at]))] += 1 }
+            from = at + len
+        }
+        at += len
+    }
+    times
+}
+
+/// `wrote`, with "I'm" where the speaker said "I'm" and the edit wrote it out. People's mails have
+/// short forms, and a small model writes some of them out and leaves others.
+pub fn with_contractions_of(said: str, wrote: str) -> str {
+    let spoken: Vec<str> = onset.core.strings.words(said).map({ word => bare_lower(word) })
+    if !spoken.any({ word => word.contains("'") }) { return "$wrote" }
+    let out = std.text.with_capacity(wrote.len())
+    let before = ""
+    let at: u64 = 0
+    while at < wrote.len() {
+        let end = onset.core.strings.word_end(wrote, at)
+        let first: view str = wrote[at..end]
+        if wrote.matches_at(end, " ") && end + 1 < wrote.len() && onset.core.strings.all(first, std.text.is_alphanumeric) {
+            let next: view str = wrote[end + 1..onset.core.strings.word_end(wrote, end + 1)]
+            let core = next.len() - onset.core.strings.trim_start_where(next, std.text.is_alphanumeric).len()
+            let start = onset.core.chars.lowercase(first)
+            let ending = short_ending(start, next[..core])
+            if ending.len() > 0 && was_said_short(spoken, before, std.text.concat(start, ending)) {
+                out.push(first)
+                out.push(ending)
+                before = std.text.concat(start, ending)
+                at = end + 1 + core
+                // What stands behind the second word, and the space after it.
+                let rest = onset.core.strings.word_end(wrote, at)
+                if rest < wrote.len() { rest += std.text.decode_char(wrote, rest).len }
+                out.push(wrote[at..rest])
+                at = rest
+                continue
+            }
+        }
+        before = bare_lower(first)
+        if end < wrote.len() { end += std.text.decode_char(wrote, end).len }
+        out.push(wrote[at..end])
+        at = end
+    }
+    out
+}
+
+priv fn bare_lower(word: str) -> str { onset.core.chars.lowercase(onset.core.strings.straight(onset.core.strings.bare(word))) }
+
+/// The speaker said `short` at this place, after the same word or as an opening, and nowhere wrote it
+/// out.
+priv fn was_said_short(spoken: [str], before: str, short: str) -> bool {
+    let there = false
+    for at in 0..spoken.len() {
+        if spoken[at] == short && (at == 0 || before.len() == 0 || spoken[at - 1] == before) { there = true }
+        if at > 0 && short.starts_with(spoken[at - 1]) {
+            let ending = short_ending(spoken[at - 1], spoken[at])
+            if ending.len() > 0 && short[spoken[at - 1].len()..] == ending { return false }
+        }
+    }
+    there
+}
+
+/// What "am" becomes after "i": "'m". Nothing when the two have no short form.
+priv fn short_ending(first: str, second: str) -> str {
+    match onset.core.chars.lowercase(second) {
+        "am" => if first == "i" { "'m" } else { "" }
+        "are" => "'re"
+        "have" => "'ve"
+        "will" => "'ll"
+        "would" => "'d"
+        "is" => "'s"
+        "not" => if first == "am" || first == "can" || first == "i" || first == "will" { "" } else { "n't" }
+        _ => ""
+    }
+}

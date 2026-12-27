@@ -1,0 +1,283 @@
+namespace onset.text.accept.own_words
+
+// Whether an edit is the speaker's own words, in the speaker's order, with nothing gone that says
+// something. One rule for every way an edit can change what was meant: a word moved ("take off the
+// box lid"), a preposition traded, an "if" or an "or" lost, a clause cut as padding. What may go is
+// listed; every other word stays. The port of `crates/inflect-text/src/accept/own_words.rs`.
+
+/// Words an edit may leave out anywhere and may put in to join what it cut.
+priv fn says_nothing(word: str) -> bool {
+    match word {
+        "and" | "the" | "a" | "an" => true
+        _ => false
+    }
+}
+
+/// More words an edit may leave out: they stress or join.
+priv fn may_go(word: str) -> bool {
+    match word {
+        "so" | "just" | "then" | "really" | "like" | "um" | "uh" | "er" | "hmm" => true
+        _ => false
+    }
+}
+
+/// Words that say nothing at the start of a sentence or after a pause: "well, it's late, right?"
+priv fn may_go_aside(word: str) -> bool {
+    match word {
+        "well" | "right" | "now" => true
+        _ => false
+    }
+}
+
+/// Words that hold for the rest of their sentence, so no part after one may become a sentence of its
+/// own: "make sure it fits and the colours match".
+priv fn holds_the_rest(word: str) -> bool {
+    match word {
+        "if" | "unless" | "until" | "except" | "without" | "instead" | "when" | "while" | "because" | "only" | "or"
+            | "sure" | "check" | "ensure" | "want" | "see" | "that" | "whether" | "not" | "never" => true
+        _ => false
+    }
+}
+
+/// How near a word an edit leaves out must be said again, when the edit keeps it there.
+const SAID_NEARBY: u64 = 12
+
+/// Past this many word pairs the two texts are not lined up. About 2,000 words each.
+const MAX_PAIRS: u64 = 4_000_000
+
+/// What `wrote` did to the words of `said`, or nothing when it only tightened them. `fluff` is true
+/// for each byte of `said` that is part of a phrase an edit may cut.
+pub fn changes_what_was_said(said: str, fluff: [bool], wrote: str) -> Option<onset.text.accept.RejectReason> {
+    let spoken = words_of(said)
+    let edited = words_of(wrote)
+    let .Some(partners) = line_up(spoken.keys, edited.keys) else { return .Some(.DroppedContent) }
+
+    let kept = Vec.filled<bool>(edited.words.len(), false)
+    for partner in partners { if partner is .Some(at) { kept[at] = true } }
+    for at in 0..kept.len() { if !kept[at] && !says_nothing(edited.words[at].text) { return .Some(.ChangedOrder) } }
+
+    for at in 0..partners.len() {
+        if partners[at].is_none() && !may_be_gone(spoken, partners, fluff, at) { return .Some(.DroppedContent) }
+    }
+
+    // Two sentences do not become one, nor one two when its first part holds for the second.
+    let words: [Word] = spoken.words
+    let last: Option<u64> = .None
+    // A sentence of `said` started since the last word that was kept.
+    let ended = false
+    let holds = false
+    for at in 0..partners.len() {
+        if words[at].opens {
+            holds = false
+            ended = true
+        }
+        if partners[at] is .Some(partner) {
+            if last is .Some(to) {
+                let ends = edited.words[to + 1..partner + 1].any({ word => word.opens })
+                if (ended && !ends) || (ends && !ended && holds) { return .Some(.ChangedOrder) }
+            }
+            last = .Some(partner)
+            ended = false
+        }
+        if holds_the_rest(words[at].text) && !is_fluff(fluff, words[at]) { holds = true }
+    }
+    .None
+}
+
+priv fn is_fluff(fluff: [bool], word: Word) -> bool { word.start < fluff.len() && fluff[word.start] }
+
+/// The word at `at`, which the edit left out, says nothing there or is said again.
+priv fn may_be_gone(spoken: Words, partners: [Option<u64>], fluff: [bool], at: u64) -> bool {
+    let words: [Word] = spoken.words
+    let word = words[at].text
+    if says_nothing(word) || is_fluff(fluff, words[at]) { return true }
+    if may_go(word) && !opens_a_thought(words, at) && !(word == "so" && draws_a_conclusion(words, at)) { return true }
+    if may_go_aside(word) && (words[at].opens || (at > 0 && words[at - 1].pauses)) { return true }
+    said_again(spoken.keys, partners, at)
+}
+
+/// The word at `at`, which the edit left out, is said again there and kept: the later copy at once
+/// after the words that went, or the earlier one with nothing but repeats between.
+priv fn said_again(spoken: [str], partners: [Option<u64>], at: u64) -> bool {
+    let from = at
+    while from > 0 && partners[from - 1].is_none() { from -= 1 }
+    let to = at
+    while to < spoken.len() && partners[to].is_none() { to += 1 }
+    for k in to..std.num.min(spoken.len(), to + (to - from) + 2) { if partners[k].is_some() && spoken[k] == spoken[at] { return true } }
+    // Going back, as long as every word that was kept is one of those that went.
+    let k = at
+    while k > at.saturating_sub(SAID_NEARBY) {
+        k -= 1
+        if partners[k].is_none() { continue }
+        if spoken[k] == spoken[at] { return true }
+        if !spoken[from..to].any({ gone => gone == spoken[k] }) { return false }
+    }
+    false
+}
+
+/// "It's late, so we stop", "so it doesn't tip over": what follows is the reason's result or the aim.
+/// At the start of a sentence "so" mostly only begins, and "so slow" stresses.
+priv fn draws_a_conclusion(spoken: [Word], at: u64) -> bool {
+    let rest: Vec<str> = []
+    for next in at + 1..std.num.min(at + 4, spoken.len()) {
+        if spoken[next].opens { break }
+        rest.push(spoken[next].text.clone())
+    }
+    let first = onset.core.strings.at(rest, 0)
+    let does = onset.core.strings.at(rest, 1)
+    // The words of "doesn't" stand apart here.
+    if onset.core.strings.at(rest, 2) == "not" && (does == "do" || does == "does") && first != "i" { return true }
+    if onset.text.accept.prompt.so_says_what_for(rest) { return true }
+    // "Um, so the lid is stuck" only begins.
+    let joins = at >= 2 && !spoken[at].opens && !spoken[at - 1].opens && spoken[at - 1].pauses
+    joins && match first {
+        "i" | "we" | "you" | "it" | "they" | "he" | "she" | "the" | "that" | "there" | "this" => true
+        _ => false
+    }
+}
+
+priv struct Word {
+    text: str
+    start: u64
+    /// It starts a line or a sentence.
+    opens: bool
+    /// A comma follows it.
+    pauses: bool = false
+}
+
+priv struct Words {
+    words: Vec<Word>
+    /// What two forms of one word share, for each word: "checking" and "check", "20" and "twenty".
+    keys: Vec<str>
+}
+
+/// "It's like, okay, rent could go up": without "like" what was thought runs into "it's".
+priv fn opens_a_thought(spoken: [Word], at: u64) -> bool {
+    if at < 2 || spoken[at].text != "like" || !spoken[at].pauses { return false }
+    let is_be = match spoken[at - 1].text {
+        "is" | "am" | "are" | "was" | "were" => true
+        _ => false
+    }
+    is_be && match spoken[at - 2].text {
+        "i" | "you" | "we" | "they" | "he" | "she" | "it" => true
+        _ => false
+    }
+}
+
+priv fn words_of(text: str) -> Words {
+    let out = Words { words: Vec.with_capacity(text.len() / 5 + 1), keys: Vec.with_capacity(text.len() / 5 + 1) }
+    let opens = true
+    let at: u64 = 0
+    while at < text.len() {
+        let end = onset.core.strings.word_end(text, at)
+        let body: view str = text[at..end]
+        // A list's own numbers and dashes are no words.
+        let marker = opens && body.len() > 1 && body.ends_with(".") && std.bytes.of_str(body[..body.len() - 1]).all(std.text.is_ascii_digit)
+        if !marker && body.len() > 0 {
+            let start = at + (onset.core.strings.find(body, std.text.is_alphanumeric) ?? 0)
+            for word in onset.text.accept.expanded_words(body) {
+                push_word(mut out, word, start, opens)
+                opens = false
+            }
+            let n = out.words.len()
+            if n > 0 && body.ends_with(",") { out.words[n - 1].pauses = true }
+        }
+        let gap = if end < text.len() { std.text.decode_char(text, end).len } else { 0 }
+        if (gap == 1 && text.byte(end) == '\n') || onset.core.strings.ends_with_any(onset.core.strings.trim_end_set(body, "\"'”’)"), ".?!") { opens = true }
+        at = end + gap
+    }
+    out
+}
+
+priv fn push_word(mut out: Words, word: str, start: u64, opens: bool) {
+    if word.ends_with("'s") {
+        let subject: view str = word[..word.len() - 2]
+        let stands_alone = match subject {
+            "it" | "that" | "there" | "he" | "she" | "what" | "who" | "where" | "how" | "here" => true
+            _ => false
+        }
+        if stands_alone {
+            out.words.push(Word { text: subject.to_owned(), start, opens })
+            out.keys.push(onset.text.accept.prompt.word_stem(subject).to_owned())
+            out.words.push(Word { text: "is", start, opens: false })
+            out.keys.push("is")
+            return
+        }
+    }
+    out.keys.push(if onset.text.accept.small_number(word) is .Some(n) { "$n" } else { onset.text.accept.prompt.word_stem(word).to_owned() })
+    out.words.push(Word { text: word.clone(), start, opens })
+}
+
+/// For each word of `said`, the word of `wrote` it became, by the longest run of words both hold in
+/// the same order. `None` when the texts are too long to line up.
+pub fn line_up(said: [str], wrote: [str]) -> Option<Vec<Option<u64>>> {
+    // Most of an edit is a copy: only what stands between the copied ends is worked out.
+    let head: u64 = 0
+    while head < said.len() && head < wrote.len() && said[head] == wrote[head] { head += 1 }
+    let ours_end = said.len()
+    let theirs_end = wrote.len()
+    while ours_end > head && theirs_end > head && said[ours_end - 1] == wrote[theirs_end - 1] {
+        ours_end -= 1
+        theirs_end -= 1
+    }
+    let height = ours_end - head
+    let across = theirs_end - head
+    if height > 0 && across > MAX_PAIRS / height { return .None }
+
+    let partners: Vec<Option<u64>> = Vec.with_capacity(said.len())
+    for at in 0..head { partners.push(.Some(at)) }
+    if height > 0 && across > 0 {
+        // A number for each word, so that comparing two takes no time.
+        let numbers: Map<str, u32> = Map.new()
+        let ours = numbered(mut numbers, said[head..ours_end])
+        let theirs = numbered(mut numbers, wrote[head..theirs_end])
+        push_partners(mut partners, ours, theirs, head)
+    } else {
+        for _ in 0..height { partners.push(.None) }
+    }
+    for at in theirs_end..wrote.len() { partners.push(.Some(at)) }
+    .Some(partners)
+}
+
+priv fn numbered(mut numbers: Map<str, u32>, words: [str]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(words.len())
+    for word in words {
+        let next = numbers.len().to_u32()
+        out.push(match numbers.lookup(word) {
+            .Some(number) => number
+            .None => {
+                numbers.insert(word.clone(), next)
+                next
+            }
+        })
+    }
+    out
+}
+
+/// Adds the partner of each of `ours` in `theirs`, whose first word is number `head` of its text.
+priv fn push_partners(mut partners: Vec<Option<u64>>, ours: [u32], theirs: [u32], head: u64) {
+    let width = theirs.len() + 1
+    // longest[i * width + j]: the longest common run of ours[i..] and theirs[j..].
+    let longest = Vec.filled<u16>((ours.len() + 1) * width, 0)
+    let i = ours.len()
+    while i > 0 {
+        i -= 1
+        let row = i * width
+        let j = theirs.len()
+        while j > 0 {
+            j -= 1
+            let below = row + width + j
+            longest[row + j] = if ours[i] == theirs[j] { longest[below + 1] + 1 } else { std.num.max(longest[below], longest[row + j + 1]) }
+        }
+    }
+    let j: u64 = 0
+    for at in 0..ours.len() {
+        while j < theirs.len() && ours[at] != theirs[j] && longest[(at + 1) * width + j] < longest[at * width + j + 1] { j += 1 }
+        if j < theirs.len() && ours[at] == theirs[j] {
+            partners.push(.Some(head + j))
+            j += 1
+        } else {
+            partners.push(.None)
+        }
+    }
+}

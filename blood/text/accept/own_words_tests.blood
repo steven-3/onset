@@ -1,0 +1,22 @@
+namespace onset.text.accept.own_words
+
+priv fn change(said: str, wrote: str) -> str {
+    let fluff = Vec.filled<bool>(said.len(), false)
+    if changes_what_was_said(said, fluff, wrote) is .Some(reason) { reason.as_str() } else { "" }
+}
+
+test "an edit may tighten and nothing else" {
+    std.test.assert_eq("a repeat", change("Move the, the blue box up.", "Move the blue box up."), "")
+    std.test.assert_eq("a moved word", change("Take off the box lid.", "Take the lid off the box."), "changed_order")
+    std.test.assert_eq("a lost if", change("Open it if it is warm.", "Open it, it is warm."), "dropped_content")
+    std.test.assert_eq("a lost aim", change("Hold it, so it doesn't tip over.", "Hold it, it doesn't tip over."), "dropped_content")
+    std.test.assert_eq("a split condition", change("Make sure it fits and the colours match.", "Make sure it fits. The colours match."), "changed_order")
+    std.test.assert_eq("joined sentences", change("It is full. Put it down.", "It is full put it down."), "changed_order")
+}
+
+test "texts of a hundred thousand words are not lined up" {
+    let long: Vec<str> = Vec.filled<str>(3_000, "a")
+    let other: Vec<str> = Vec.filled<str>(3_000, "b")
+    assert line_up(long, other).is_none()
+    assert line_up(long, long).is_some()
+}

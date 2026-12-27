@@ -137,7 +137,8 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `core/own_voice` | 860 sounds. The same people are left out at the same places. The sound given to the speaker model is the same to one part in ten million, because `pow` and `exp` are other functions | looking 10 % slower. Cutting parts out takes two to four times as long, 10 to 30 µs for a recording |
 | `core/strings` (what Rust's `str` does with a closure or a set of characters) | 72,000 texts, no difference | 5 to 80 ns more a call |
 | `text`: common_words, sounds, phonetic, learn/sound, learn/ordinary, smart/words, smart/english, smart/cues | 9 million, no difference | Word lists 3 to 8 times faster. Reading a text as English 25 % faster, how a word sounds the same, splitting into words 20 to 40 % slower, distance 32 % slower |
-| `text`, so far only what other modules call: accept, casual, fillers, known_names, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
+| `text/accept/mail`, `own_words`, `prompt` and the checks in `accept` that they share | 1.1 million, no difference | Checks of an edit take half the time. Removing what a sentence only begins with 8 times faster, spoken fluff 7 times. Splitting into words 30 % slower. `list_marker_len` and `so_says_what_for` 10 to 20 ns more a call |
+| `text`, so far only what other modules call: casual, fillers, known_names, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 

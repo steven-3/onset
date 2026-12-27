@@ -9,6 +9,15 @@ priv fn table(name: str, mut c: compare.Call) {
         "ends_in_a_title" => c.run(onset.text.accept.prompt.ends_in_a_title)
         "word_stem" => c.run<str, str> { word => onset.text.accept.prompt.word_stem(word).to_owned() }
         "so_says_what_for" => c.run<Vec<str>, bool> { rest => onset.text.accept.prompt.so_says_what_for(rest) }
+        "without_opener" => c.run(onset.text.accept.prompt.without_opener)
+        "corrects_itself" => c.run(onset.text.accept.prompt.corrects_itself)
+        "asks_for_an_action" => c.run(onset.text.accept.prompt.asks_for_an_action)
+        "opens_a_question" => c.run<str, bool> { text => onset.text.accept.prompt.opens_a_question(onset.text.accept.prompt.lower_words(text)) }
+        "fluff" => c.run<str, str> { text => onset.text.accept.prompt.without_fluff(text, false) }
+        "fluff_of_a_list" => c.run<str, str> { text => onset.text.accept.prompt.without_fluff(text, true) }
+        "lost_a_question" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.accept.prompt.lost_a_question(edit.raw, edit.wrote) }
+        "dropped_qualifier" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.accept.prompt.dropped_qualifier(edit.raw, edit.wrote) }
+        "empty_tag" => c.run<compare.text.accept.Edit, Option<u64>> { edit => onset.text.accept.prompt.empty_tag(edit.raw, edit.wrote) }
         _ => {}
     }
 }

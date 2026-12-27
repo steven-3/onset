@@ -1,17 +1,718 @@
 namespace onset.text.accept.prompt
 
-// Words, sentences and what they ask for. The port of `crates/inflect-text/src/accept/prompt.rs`,
-// so far only what other modules use.
+// The Prompt style's acceptance check: a rewrite may cut fluff, never the request. It may turn a
+// polite request to act into an instruction; every other question stays a question, a hedged claim
+// stays in doubt, everyone keeps their part, and a dictation that corrects itself is not rewritten
+// at all. The port of `crates/inflect-text/src/accept/prompt.rs`.
+
+/// A Prompt edit may cut greetings, hedging and thinking aloud (`FLUFF`). The request itself, the
+/// transcript without its fluff, must survive in the speaker's own words and order
+/// (`own_words.blood`), with every name, number, negation, quote and code token.
+pub fn check_prompt_output(raw: str, wrote: str, formatting: onset.text.smart.Formatting) -> onset.text.accept.AcceptanceDecision {
+    // Which value a correction keeps is for the speaker to say: Clean keeps every word of it.
+    if corrects_itself(raw) { return .Reject(.SelfCorrection) }
+    if refusal(raw, wrote, formatting) is .Some(reason) { return .Reject(reason) }
+    // "So" opens a German order and is no filler there.
+    if formatting == .Foreign || onset.text.smart.english.looks_foreign(raw) { return .Accept("$wrote") }
+    let opened = without_openers(wrote)
+    // The model copies most of what it reads, fillers included.
+    let cleaned = onset.text.accept.tidy.cut(onset.text.fillers.remove_fillers(opened))
+    if tidies(raw, wrote, cleaned, formatting) { return .Accept(cleaned) }
+    if tidies(raw, wrote, opened, formatting) { return .Accept(opened) }
+    .Accept("$wrote")
+}
+
+/// `text` is another edit than `wrote` and passes the same checks.
+priv fn tidies(raw: str, wrote: str, text: str, formatting: onset.text.smart.Formatting) -> bool {
+    text != wrote && onset.core.strings.any(text, std.text.is_alphanumeric) && refusal(raw, text, formatting).is_none()
+}
+
+/// Why a Prompt edit may not replace the text it was made of, or nothing when it may.
+pub fn refusal(raw: str, wrote: str, formatting: onset.text.smart.Formatting) -> Option<onset.text.accept.RejectReason> {
+    if onset.text.accept.has_preamble_or_meta(raw, wrote) { return .Some(.PreambleOrMeta) }
+    if onset.text.accept.has_added_markup(raw, wrote) { return .Some(.AddedMarkup) }
+    if onset.text.accept.looks_like_answered_input(raw, wrote, .Prompt) || lost_a_question(raw, wrote) { return .Some(.AnsweredInput) }
+    if onset.text.accept.literals_changed(raw, wrote) { return .Some(.ChangedLiteral) }
+    if formatting == .Smart && onset.text.accept.lost_layout(raw, wrote) { return .Some(.LostLayout) }
+    if formatting == .Smart && onset.text.accept.list_item_changed(raw, wrote, .Prompt) { return .Some(.ChangedListItem) }
+    let listed = is_list(wrote)
+    let fluff = fluff_in(raw, listed)
+    let request = without(raw, fluff)
+    if onset.text.accept.dropped_name(request, wrote, .Prompt) { return .Some(.DroppedName) }
+    if onset.text.accept.numbers_changed(raw, wrote) || numbers_traded_places(raw, wrote) { return .Some(.ChangedNumbers) }
+    // Fluff can hold a negation ("I'm not sure if"): the edit keeps the request's or all of them.
+    if onset.text.accept.negations_changed(raw, wrote) && onset.text.accept.negations_changed(request, wrote) { return .Some(.ChangedNegation) }
+    if onset.text.accept.length_drifted(request, wrote) { return .Some(.LengthDrift) }
+    if onset.text.accept.added_content(raw, wrote, .Prompt, inflected_family) { return .Some(.AddedContent) }
+    if onset.text.fillers.drops_a_named_word(raw, wrote) { return .Some(.DroppedContent) }
+    if onset.text.accept.dropped_conclusion(raw, wrote) { return .Some(.DroppedContent) }
+    if stated_a_hedged_claim(raw, wrote) { return .Some(.ChangedCertainty) }
+    if added_a_person(request, without_fluff(wrote, listed)) { return .Some(.ChangedActor) }
+    onset.text.accept.own_words.changes_what_was_said(raw, fluff, wrote)
+}
+
+/// The same numbers in another order: "move 30 rows, keep 12" became "move 12 rows, keep 30".
+priv fn numbers_traded_places(raw: str, wrote: str) -> bool {
+    let said = onset.text.accept.extract_numbers(raw)
+    let edit = onset.text.accept.extract_numbers(wrote)
+    if said == edit { return false }
+    said.sort()
+    edit.sort()
+    said == edit
+}
+
+/// The edit lost a short word that bounds the request ("any", "only", "below 375 pixels", "also
+/// mark them"). The content check passes over them as grammar.
+pub fn dropped_qualifier(request: str, wrote: str) -> bool {
+    let kept = onset.text.accept.expanded_words(wrote)
+    for word in onset.text.accept.expanded_words(request) { if qualifiers(word) && !kept.contains(word) { return true } }
+    false
+}
+
+priv fn qualifiers(word: str) -> bool {
+    match word {
+        "all" | "any" | "every" | "each" | "only" | "also" | "always" | "both" | "before" | "after" | "until"
+            | "unless" | "except" | "least" | "most" | "more" | "less" | "over" | "under" | "above" | "below" | "within"
+            | "between" | "same" => true
+        _ => false
+    }
+}
+
+/// `raw` without the phrases a Prompt edit may cut. A phrase matches whole words in a row, whatever
+/// punctuation stands between them ("the right approach, but"). With `listed`, the edit is a list,
+/// and the spoken markers it replaced may go too: "a few things", and an ordinal set off by a comma
+/// ("First, bump the version").
+pub fn without_fluff(raw: str, listed: bool) -> str { without(raw, fluff_in(raw, listed)) }
+
+/// `raw` with a space for each character that is `cut`.
+priv fn without(raw: str, cut: [bool]) -> str {
+    let out = std.text.with_capacity(raw.len())
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < raw.len() {
+        let len = std.text.decode_char(raw, at).len
+        if cut[at] {
+            out.push(raw[from..at])
+            out.push(" ")
+            from = at + len
+        }
+        at += len
+    }
+    out.push(raw[from..])
+    out
+}
+
+/// For each byte of `raw`, whether it is part of a phrase a Prompt edit may cut.
+pub fn fluff_in(raw: str, listed: bool) -> Vec<bool> {
+    let spans = word_spans(raw)
+    let lower: Vec<str> = spans.map({ span => onset.core.chars.ascii_lowercase(onset.core.strings.straight(raw[span.start..span.end])) })
+    let cut = Vec.filled<bool>(raw.len(), false)
+    for at in 0..lower.len() {
+        let word = lower[at]
+        // An ordinal set off by a comma goes from a list, and the first ask stays first without one
+        // ("So first, run the linter. Then run the tests.").
+        let ordinal = (listed && ordinals(word)) || word == "first"
+        if ordinal && raw.matches_at(spans[at].end, ",") { cut_words(mut cut, spans, lower, at, 1) }
+        if opens_fluff(word) { for phrase in FLUFF { cut_words(mut cut, spans, lower, at, runs_at(lower, at, phrase)) } }
+        if !listed { continue }
+        for lead in LIST_LEADS { cut_words(mut cut, spans, lower, at, runs_at(lower, at, lead)) }
+        cut_words(mut cut, spans, lower, at, count_at(lower, at))
+        for who in ["i need", "i want", "i have", "i've got", "there are"] {
+            let announced = runs_at(lower, at, who)
+            if announced == 0 { continue }
+            let counted = count_at(lower, at + announced)
+            if counted > 0 { cut_words(mut cut, spans, lower, at, announced + counted) }
+        }
+    }
+    cut
+}
+
+/// Marks the `n` words from `at` and what stands between them, unless they open a wish. None for 0.
+priv fn cut_words(mut cut: Vec<bool>, spans: [onset.core.voice.Span], lower: [str], at: u64, n: u64) {
+    if n == 0 || wishes_an_ability(lower[at + n..]) { return }
+    for byte in spans[at].start..spans[at + n - 1].end { cut[byte] = true }
+}
+
+/// An item's lead-in, which a list in the edit takes the place of.
+const LIST_LEADS: [str; 4] = ["one thing is", "another thing is", "the second thing is", "and then the second thing is"]
+
+/// The length of the count that announces a list, when one stands at `at`: "a few things".
+priv fn count_at(words: [str], at: u64) -> u64 {
+    for count in ["a few things", "a couple of things", "a couple things", "two things", "three things", "four things"] {
+        let n = runs_at(words, at, count)
+        if n > 0 { return n }
+    }
+    0
+}
+
+/// How many words `phrase` has when `words` hold it from `at` on, and 0 when they do not.
+pub fn runs_at(words: [str], at: u64, phrase: str) -> u64 {
+    let from: u64 = 0
+    let next = at
+    while from < phrase.len() {
+        if next >= words.len() { return 0 }
+        let word = words[next]
+        let to = from + word.len()
+        if !phrase.matches_at(from, word) || (to < phrase.len() && phrase.byte(to) != ' ') { return 0 }
+        from = to + 1
+        next += 1
+    }
+    next - at
+}
+
+/// Where `phrase` ends in `words`, at its first whole-word match.
+priv fn find_run(words: [str], phrase: str) -> Option<u64> {
+    for at in 0..words.len() {
+        let n = runs_at(words, at, phrase)
+        if n > 0 { return .Some(at + n) }
+    }
+    .None
+}
+
+/// The dictation asks questions that the edit no longer asks: it has fewer question marks than the
+/// dictation has questions other than polite requests to act. "Could you tell me if it ran?" may
+/// become "Tell me if it ran."; "I was wondering if it ran?" and "Maybe it ran?" stay questions. A
+/// sentence that opens with a verb before its subject ("would the skill copy it") asks even without
+/// its question mark, as a recognizer or a typist may leave it out.
+pub fn lost_a_question(raw: str, wrote: str) -> bool {
+    let left = wrote.count("?")
+    let said = sentences(raw)
+    for at in 0..said.len() {
+        let sentence = said[at]
+        let after: view str = if at + 1 < said.len() { said[at + 1] } else { "" }
+        if empty_tag(sentence, after).is_some() { continue }
+        let words = lower_words(sentence)
+        let first = onset.core.strings.at(words, lead_in_len(words))
+        let asks_what = wh_words(first)
+        if !ends_with_a_question_mark(sentence) && !inverted(first) { continue }
+        if !asks_what && requests_an_action(words) { continue }
+        if left == 0 { return true }
+        left -= 1
+    }
+    false
+}
+
+priv fn ends_with_a_question_mark(text: str) -> bool { text[..onset.core.chars.skip_spaces_back(text, 0, text.len())].ends_with("?") }
+
+/// How many words lead into a sentence without starting what it says ("so would it").
+priv fn lead_in_len(words: [str]) -> u64 {
+    let n: u64 = 0
+    while n < words.len() && lead_ins(words[n]) { n += 1 }
+    n
+}
+
+/// Where the tag at the end of `sentence` starts, the comma before it included, when it asks
+/// nothing: "it is big, you know what I mean?", and "it is full, right? So put it down", where the
+/// speaker goes on without an answer. `next` is the sentence after it, or "".
+pub fn empty_tag(sentence: str, next: str) -> Option<u64> {
+    let end = onset.core.chars.skip_spaces_back(sentence, 0, sentence.len())
+    if !sentence[..end].ends_with("?") { return .None }
+    let body: view str = sentence[..end - 1]
+    let tag = tag_at(body, ", you know what i mean")
+    if tag.is_none() {
+        tag = tag_at(body, ", right")
+        if tag.is_none() || ends_with_a_question_mark(next) || onset.core.strings.at(lower_words(next), 0) != "so" { return .None }
+    }
+    if opens_a_question(lower_words(body)) { .None } else { tag }
+}
+
+/// Where `tag` starts, when `body` ends with it and has something before it.
+priv fn tag_at(body: str, tag: str) -> Option<u64> {
+    if body.len() <= tag.len() { return .None }
+    let at = body.len() - tag.len()
+    if body.is_char_boundary(at) && body[at..].eq_ignore_ascii_case(tag) { .Some(at) } else { .None }
+}
+
+/// The words of a sentence start as a question does.
+pub fn opens_a_question(words: [str]) -> bool {
+    let at = lead_in_len(words)
+    if at == words.len() { return true }
+    let first = words[at]
+    // "What I want is" states something.
+    if inverted(first) || (wh_words(first) && person(onset.core.strings.at(words, at + 1)) == 0) { return true }
+    first == "do" || first == "have" || first == "should" || first == "has"
+}
+
+/// Words that lead into a sentence without starting what it says ("so would it").
+pub fn lead_ins(word: str) -> bool {
+    match word {
+        "so" | "and" | "but" | "also" | "then" | "well" | "ok" | "okay" | "hey" | "hi" | "um" | "uh" | "oh" | "yeah"
+            | "alright" | "please" => true
+        _ => false
+    }
+}
+
+/// Verbs that open a question before its subject ("is it", "would the skill"). "Do", "don't" and
+/// "have" also open orders ("Don't touch it", "Have it return 404") and are left out.
+priv fn inverted(word: str) -> bool {
+    match word {
+        "is" | "are" | "was" | "were" | "does" | "did" | "would" | "could" | "can" | "will" | "isn't" | "aren't"
+            | "doesn't" | "didn't" | "wouldn't" | "couldn't" => true
+        _ => false
+    }
+}
+
+priv fn wh_words(word: str) -> bool {
+    match word {
+        "what" | "why" | "how" | "when" | "where" | "who" | "whom" | "whose" | "which" => true
+        _ => false
+    }
+}
+
+/// The frames of a polite request to the assistant. With a verb after them, other than "be", the
+/// question asks for an action, and the edit may state it as an instruction.
+const POLITE_FRAMES: [str; 12] = [
+    "would you mind", "do you mind", "i was wondering if you could", "i wonder if you could",
+    "i wanted to ask if you could", "i wanted to ask if you can", "do you think you could",
+    "would you be able to", "can you", "could you", "would you", "will you"
+]
+
+/// Words between a polite frame and its verb ("could you maybe bump").
+priv fn softeners(word: str) -> bool {
+    match word {
+        "please" | "just" | "maybe" | "possibly" | "perhaps" | "also" | "quickly" | "like" => true
+        _ => false
+    }
+}
+
+/// `words` hold a polite frame and a task for the one who is asked. "Could you manage a bigger
+/// garden?" asks whether that is possible, and stays a question.
+pub fn requests_an_action(words: [str]) -> bool {
+    let begs = false
+    for word in words { if word == "please" { begs = true } }
+    for frame in POLITE_FRAMES {
+        let .Some(at) = find_run(words, frame) else { continue }
+        while at < words.len() && softeners(words[at]) { at += 1 }
+        let rest = words[at..]
+        if rest.len() == 0 || rest[0] == "be" || rest[0] == "not" || is_unfinished(rest) { continue }
+        if begs || always_asks(frame) || (rest[0] == "go" && onset.core.strings.at(rest, 1) == "ahead") || is_a_task(rest) { return true }
+    }
+    false
+}
 
 /// `text` asks the assistant to do something: "can you rename it?".
-pub fn asks_for_an_action(_text: str) -> bool { onset.text.not_ported.yet() }
+pub fn asks_for_an_action(text: str) -> bool { requests_an_action(lower_words(text)) }
+
+/// The request stops before what its last word waits for: "shut the gate instead of". After a
+/// question word or a second subject a preposition may end it: "tell me what it is for".
+priv fn is_unfinished(rest: [str]) -> bool {
+    match rest[rest.len() - 1] {
+        "a" | "an" | "the" | "my" | "our" | "your" | "their" | "every" | "and" | "or" | "but" | "because" | "if" | "than"
+            | "without" | "gonna" => true
+        "of" | "from" | "into" => !rest.any({ word => wh_words(word) || is_a_second_subject(word) })
+        _ => false
+    }
+}
+
+priv fn is_a_second_subject(word: str) -> bool {
+    match word {
+        "that" | "i" | "we" | "you" | "they" | "he" | "she" => true
+        _ => false
+    }
+}
+
+/// Frames that ask for the action itself, whatever the verb.
+priv fn always_asks(word: str) -> bool {
+    match word {
+        "would you mind" | "do you mind" | "i was wondering if you could" | "i wonder if you could" => true
+        _ => false
+    }
+}
+
+/// The words after "can you" name something to do now: a verb people give as an order, a thing in
+/// sight, and nothing that asks how or whether it can be done at all.
+priv fn is_a_task(rest: [str]) -> bool {
+    let verb = rest[0]
+    let object = onset.core.strings.at(rest, 1)
+    let whole = match verb {
+        "tell" | "show" | "give" | "send" | "help" | "remind" => object == "me" || object == "us"
+        "look" => object == "at" || object == "into" || object == "through"
+        "find" | "figure" => object == "out"
+        "make" => object == "sure"
+        "clean" | "set" => object == "up"
+        "double" | "let" => object == "check" || object == "me"
+        "take" | "have" => object == "a" && onset.core.strings.at(rest, 2) == "look"
+        "check" | "verify" | "confirm" | "explain" | "investigate" | "ask" => object.len() > 0
+        _ => false
+    }
+    if whole { return true }
+    if object.len() == 0 { return false }
+    let in_sight = things_in_sight(object)
+    let does = (handiwork(verb) && in_sight)
+        || (tasks(verb) && (in_sight || object == "a" || object == "an" || object == "another"))
+        || (verb == "make" && in_sight && object != "it")
+    does && !rest.any({ word => asks_if_possible(word) })
+}
+
+/// Words of a question about whether or how something can be done.
+priv fn asks_if_possible(word: str) -> bool {
+    match word {
+        "if" | "when" | "or" | "somehow" | "still" | "ever" | "even" | "yourself" | "alone" | "without" | "later"
+            | "anywhere" | "anymore" | "already" | "by" | "actually" | "really" => true
+        _ => false
+    }
+}
+
+/// Verbs that are orders to someone who works on a text or a program.
+priv fn tasks(word: str) -> bool {
+    match word {
+        "add" | "bump" | "clean" | "commit" | "compare" | "debug" | "delete" | "deploy" | "draft" | "fix"
+            | "implement" | "log" | "merge" | "push" | "refactor" | "remove" | "rename" | "replace" | "revert" | "review"
+            | "rewrite" | "summarize" | "test" | "undo" | "update" | "verify" | "write" => true
+        _ => false
+    }
+}
+
+/// Everyday verbs, which count only with a thing both know: "open the report", not "open a shop".
+priv fn handiwork(word: str) -> bool {
+    match word {
+        "change" | "close" | "copy" | "create" | "generate" | "hide" | "list" | "move" | "open" | "print" | "pull"
+            | "put" | "run" | "save" | "send" | "start" | "stop" | "switch" => true
+        _ => false
+    }
+}
+
+priv fn things_in_sight(word: str) -> bool {
+    match word {
+        "the" | "this" | "that" | "these" | "those" | "my" | "our" | "your" | "it" | "them" | "all" | "both" | "every"
+            | "each" | "up" | "out" => true
+        _ => false
+    }
+}
+
+/// The sentences of `text` that hold a word. One ends at a line break, or at a '.', '?' or '!' that
+/// a space, a closing quote or the end follows, so "checkout.spec.ts" and "v1.0.8" stay inside one.
+priv fn sentences(text: str) -> Vec<view str> {
+    let bytes: [u8] = text
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    for at in 0..bytes.len() {
+        let b = bytes[at]
+        let ends = at + 1 == bytes.len()
+            || b == '\n'
+            || ((b == '.' || b == '?' || b == '!') && (std.text.is_ascii_space(bytes[at + 1]) || bytes[at + 1] == '"'))
+        if !ends { continue }
+        let sentence: view str = text[from..at + 1]
+        if onset.core.strings.any(sentence, std.text.is_alphanumeric) { out.push(sentence) }
+        from = at + 1
+    }
+    out
+}
+
+/// Hedges that leave a claim in doubt: "I think it's the parser", "maybe the panel was empty".
+const HEDGES: [str; 22] = [
+    "i think", "i guess", "i suppose", "i believe", "i feel like", "i assume", "i'm guessing",
+    "i was thinking", "not sure", "pretty sure", "i was wondering if", "i wonder if", "i wonder whether",
+    "it seems", "seems like", "looks like", "maybe", "perhaps", "possibly", "probably", "might", "apparently"
+]
+
+/// What keeps a claim in doubt in an edit: a hedge, a modal verb, or a clause that only asks whether
+/// ("check if the address is still there").
+priv fn doubt(word: str) -> bool {
+    match word {
+        "may" | "might" | "could" | "would" | "should" | "likely" | "unlikely" | "whether" | "if" | "unsure"
+            | "uncertain" | "seems" | "seem" | "maybe" | "perhaps" | "possibly" | "probably" | "think" | "guess" | "suppose"
+            | "believe" | "wonder" | "wondering" | "assume" | "apparently" | "looks" | "something" | "thinking" => true
+        _ => false
+    }
+}
+
+/// Words that say nothing of what a sentence is about.
+pub fn function_words(word: str) -> bool {
+    match word {
+        "i" | "me" | "my" | "we" | "our" | "you" | "your" | "it" | "it's" | "its" | "the" | "a" | "an" | "that"
+            | "this" | "there" | "there's" | "is" | "are" | "was" | "were" | "be" | "to" | "of" | "in" | "on" | "at" | "and"
+            | "or" | "but" | "so" | "just" | "really" | "already" | "also" | "then" | "when" | "with" | "for" | "can" | "do"
+            | "does" | "did" | "have" | "has" | "had" | "will" | "i'm" | "we're" | "you're" | "they" | "them" | "their"
+            | "he" | "she" | "him" | "her" | "his" | "um" | "uh" | "hey" | "okay" | "like" => true
+        _ => false
+    }
+}
+
+priv struct Edited { words: Vec<str>, asks: bool }
+
+/// A sentence of the dictation hedges a claim, and the sentence of the edit that holds most of its
+/// words keeps neither doubt nor a question: "I think I saw a second alert" became "I saw a second
+/// alert". A hedge right after a polite frame softens the request instead ("could you maybe bump
+/// it") and does not count, nor does a frame that opens a request ("I was wondering if you could").
+priv fn stated_a_hedged_claim(raw: str, wrote: str) -> bool {
+    let edited: Vec<Edited> = []
+    for sentence in sentences(raw) {
+        let words = lower_words(sentence)
+        if !hedges_a_claim(words) { continue }
+        if edited.len() == 0 {
+            for edit in sentences(wrote) { edited.push(Edited { words: lower_words(edit), asks: ends_with_a_question_mark(edit) }) }
+        }
+        words.retain({ word => !function_words(word) && !doubt(word) })
+        let most: u64 = 0
+        let best: u64 = 0
+        for at in 0..edited.len() {
+            let shared: u64 = 0
+            for word in words { if edited[at].words.any({ other => inflected_family(other, word) }) { shared += 1 } }
+            if shared >= most {
+                most = shared
+                best = at
+            }
+        }
+        if most == 0 || edited[best].asks { continue }
+        let edit: [str] = edited[best].words
+        if !edit.any({ word => doubt(word) }) && !holds_a_hedge(edit) { return true }
+    }
+    false
+}
+
+priv fn holds_a_hedge(words: [str]) -> bool {
+    for hedge in HEDGES { if find_run(words, hedge).is_some() { return true } }
+    false
+}
+
+/// A hedge stands in `words` other than as part of a polite request.
+priv fn hedges_a_claim(words: [str]) -> bool {
+    for at in 0..words.len() {
+        for hedge in HEDGES { if runs_at(words, at, hedge) > 0 && !beside_a_frame(words, at) { return true } }
+    }
+    false
+}
+
+/// A polite frame starts at `at` or ends right before it.
+priv fn beside_a_frame(words: [str], at: u64) -> bool {
+    for frame in POLITE_FRAMES {
+        if runs_at(words, at, frame) > 0 { return true }
+        let n = frame.count(" ") + 1
+        if at >= n && runs_at(words, at - n, frame) > 0 { return true }
+    }
+    false
+}
+
+/// Which person a pronoun is, and 0 for another word.
+priv fn person(word: str) -> u64 {
+    match word {
+        "i" | "me" | "my" | "mine" | "myself" | "i'm" | "i'd" | "i'll" | "i've" => 1
+        "we" | "us" | "our" | "ours" | "ourselves" | "we're" | "we'd" | "we'll" | "we've" | "let's" => 2
+        "you" | "your" | "yours" | "yourself" | "you're" | "you'd" | "you'll" | "you've" => 3
+        "he" | "him" | "his" | "himself" | "he's" | "he'd" | "she" | "her" | "hers" | "herself" | "she's" => 4
+        "they" | "them" | "their" | "theirs" | "themselves" | "they're" | "they'd" | "they'll" => 5
+        _ => 0
+    }
+}
+
+/// The edit names a person more often than the request does: "While you're in there" became "While
+/// I'm in there", or "the thing I need" became "the thing you need". Both sides are compared without
+/// their fluff, which holds the frame "I need you to" a request may lose.
+priv fn added_a_person(request: str, wrote: str) -> bool {
+    let times: [i64; 6] = [0, 0, 0, 0, 0, 0]
+    for word in lower_words(request) { times[person(word)] += 1 }
+    for word in lower_words(wrote) { times[person(word)] -= 1 }
+    for who in 1..6 { if times[who] < 0 { return true } }
+    false
+}
+
+/// The speaker takes back what they said and says it again: "90, no wait, 19", "I mean the other
+/// one" (not "I mean it"), and "actually" where it opens a sentence or follows "no", "or" or a number
+/// ("no actually static"), not where it only stresses a verb ("it actually runs").
+pub fn corrects_itself(raw: str) -> bool {
+    for sentence in sentences(raw) {
+        let words = lower_words(sentence)
+        let only_led_in = true
+        for at in 0..words.len() {
+            let before = if at == 0 { "" } else { words[at - 1] }
+            let next = onset.core.strings.at(words, at + 1)
+            match words[at] {
+                "actually" => {
+                    let turns = match before {
+                        "no" | "or" | "wait" | "oh" | "sorry" => true
+                        _ => is_a_figure(before) || is_a_figure(next)
+                    }
+                    if only_led_in || turns { return true }
+                }
+                "i" => { if next == "meant" || (next == "mean" && before != "what" && onset.core.strings.at(words, at + 2) != "it") { return true } }
+                "no" => { if next == "wait" || next == "sorry" { return true } }
+                "wait" | "sorry" => { if next == "no" { return true } }
+                "oh" => { if next == "wait" { return true } }
+                "or" => { if next == "rather" { return true } }
+                "scratch" => { if next == "that" { return true } }
+                _ => {}
+            }
+            if !lead_ins(words[at]) { only_led_in = false }
+        }
+    }
+    false
+}
+
+priv fn is_a_figure(word: str) -> bool { word.len() > 0 && std.bytes.of_str(word).all(std.text.is_ascii_digit) }
+
+/// Two or more lines that start with "- " or a number and a full stop.
+priv fn is_list(text: str) -> bool {
+    let items: u64 = 0
+    for line in onset.text.accept.lines(text) { if list_marker_len(line) > 0 { items += 1 } }
+    items >= 2
+}
+
+priv fn ordinals(word: str) -> bool {
+    match word {
+        "first" | "second" | "third" | "fourth" | "fifth" | "finally" | "lastly" => true
+        _ => false
+    }
+}
+
+/// What a request to a coding assistant can lose without losing what it asks: greetings and thanks,
+/// the frame around an ask ("I was wondering if you could"), hedging, and thinking aloud. In lower
+/// case, with straight apostrophes.
+const FLUFF: [str; 107] = [
+    "hey there", "hi there", "hey claude", "hi claude", "hey codex", "hey chatgpt", "hi codex", "hi chatgpt",
+    "hey", "hi", "hello", "yo", "okay so", "ok so", "alright so", "so basically", "so yeah", "okay", "alright",
+    "oh yeah", "yeah", "anyway", "anyways", "please", "thanks in advance", "thank you", "thanks",
+    "if you don't mind", "if you can", "if possible", "when you get a chance", "would you mind", "do you mind",
+    "can you please", "could you please", "would you please", "can you", "could you", "would you", "will you",
+    "can we", "could we", "i was wondering if you could", "i was wondering if it's possible to",
+    "i was wondering if", "i was thinking", "i wonder if you could", "is it possible to",
+    "would it be possible to", "do you think you could", "what do you think", "i want you to", "i need you to",
+    "i'd like you to", "i would like you to", "i'd really like", "can you help me", "could you help me",
+    "go ahead and", "what i want is", "what i'm asking is", "the thing i need is", "the thing is",
+    "let's do this", "maybe", "perhaps", "possibly", "probably", "i think", "i guess", "i suppose",
+    "i feel like", "i'm pretty sure", "pretty sure", "kind of", "sort of", "kinda", "sorta", "a little bit",
+    "or something", "or whatever", "basically", "actually", "literally", "honestly", "you know what i mean",
+    "you know what", "you know", "i mean", "does that make sense", "if that makes sense",
+    "i'm not sure if this is the right approach but", "i'm not sure if", "i don't know why but",
+    "i don't know", "let me think", "let me see", "let's see", "hmm", "um", "uh", "wait", "quick question",
+    "quick thing", "just a heads up", "heads up", "real quick"
+]
+
+/// The first words of `FLUFF`.
+priv fn opens_fluff(word: str) -> bool {
+    match word {
+        "hey" | "hi" | "hello" | "yo" | "okay" | "ok" | "alright" | "so" | "oh" | "yeah" | "anyway" | "anyways"
+            | "please" | "thanks" | "thank" | "if" | "when" | "would" | "do" | "can" | "could" | "will" | "i"
+            | "is" | "what" | "i'd" | "go" | "the" | "let's" | "maybe" | "perhaps" | "possibly" | "probably"
+            | "i'm" | "pretty" | "kind" | "sort" | "kinda" | "sorta" | "a" | "or" | "basically" | "actually"
+            | "literally" | "honestly" | "you" | "does" | "let" | "hmm" | "um" | "uh" | "wait" | "quick"
+            | "just" | "heads" | "real" => true
+        _ => false
+    }
+}
+
+/// A Prompt edit states an ask in the imperative: "refactoring" becomes "Refactor" and "cuts" becomes
+/// "cut". Besides `same_word_family`, two words with one stem under an English ending.
+pub fn inflected_family(a: str, b: str) -> bool { onset.text.accept.same_word_family(a, b) || word_stem(a) == word_stem(b) }
+
+/// An accepted edit without the openers the model left at the start of a sentence, the ones the
+/// Prompt instructions ask it to delete: "Can you please rename it?" becomes "Rename it." Only whole
+/// phrases from `OPENERS` go, only at a sentence's start, and never when what follows would change
+/// meaning without them ("Can you not", "So far", "I think that").
+pub fn without_openers(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    for line in onset.core.strings.whole_lines(text) {
+        let end = if line.ends_with("\n") { line.len() - 1 } else { line.len() }
+        let at = list_marker_len(line[..end])
+        out.push(line[..at])
+        while at < end {
+            let next = at + sentence_len(line[at..end])
+            let sentence: view str = line[at..next]
+            out.push(without_opener(sentence))
+            at = next
+        }
+        out.push(line[end..])
+    }
+    out
+}
 
 /// `sentence` without the words it only begins with, or as it was.
-pub fn without_opener(_sentence: str) -> str { onset.text.not_ported.yet() }
+pub fn without_opener(sentence: str) -> str {
+    let at: u64 = 0
+    let was_framed_as_question = false
+    while leading_opener(sentence[at..]) is .Some(opener) {
+        // The question whether something can be done is no order to do it.
+        if opener.asks && !asks_for_an_action(sentence[at..]) { break }
+        at += opener.len
+        while at < sentence.len() && (sentence.byte(at) == ',' || sentence.byte(at) == ' ') { at += 1 }
+        if opener.asks {
+            // "Could you maybe look into it" is no doubt about looking.
+            for softener in ["maybe ", "possibly ", "perhaps "] { if sentence.matches_at(at, softener) { at += softener.len() } }
+            was_framed_as_question = true
+        }
+    }
+    let rest: view str = sentence[at..]
+    if at == 0 || !onset.core.strings.any(rest, std.text.is_alphanumeric) { return "$sentence" }
+    let out = std.text.with_capacity(rest.len() + 2)
+    let first = std.text.decode_char(rest, 0)
+    onset.core.chars.push_uppercase(mut out, first.c)
+    let body = onset.core.strings.trim_end_set(rest, " ").len()
+    if was_framed_as_question && body > first.len && rest.byte(body - 1) == '?' {
+        out.push(rest[first.len..body - 1])
+        out.push(".")
+        out.push(rest[body..])
+    } else {
+        out.push(rest[first.len..])
+    }
+    out
+}
+
+/// An opener and whether it frames an ask as a question.
+@derive(Copy)
+priv struct Opener { len: u64, asks: bool }
+
+/// No rule about how a sentence begins reads more words than this.
+const FIRST_WORDS: u64 = 10
+
+/// The opener `text` starts with.
+priv fn leading_opener(text: str) -> Option<Opener> {
+    let spans = first_word_spans(text, FIRST_WORDS)
+    if spans.len() == 0 { return .None }
+    let first = lower_word(text[spans[0].start..spans[0].end])
+    if !opens_with(first) { return .None }
+    let words: Vec<str> = [first]
+    for at in 1..spans.len() { words.push(lower_word(text[spans[at].start..spans[at].end])) }
+    for at in 0..OPENERS.len() {
+        let n = runs_at(words, 0, OPENERS[at])
+        if n == 0 || n >= words.len() { continue }
+        let next = words[n]
+        // "Hi there" alone is one greeting, not "hi" and more.
+        if n == 1 && next == "there" && (words[0] == "hi" || words[0] == "hey") { continue }
+        // "So it doesn't tip over": without "so" the aim becomes a claim.
+        if n == 1 && words[0] == "so" && so_says_what_for(words[n..]) { continue }
+        if wishes_an_ability(words[n..]) || keep_opener_before(next) { continue }
+        return .Some(Opener { len: spans[n - 1].end, asks: at < ASKING_OPENERS })
+    }
+    .None
+}
+
+/// "I want you to be able to read it" is a wish; "be able to read it" is no order.
+priv fn wishes_an_ability(rest: [str]) -> bool { rest.len() >= 2 && rest[0] == "be" && rest[1] == "able" }
+
+/// Sentence openers, longest first. The first ten frame an ask as a question.
+const OPENERS: [str; 39] = [
+    "can you please", "could you please", "would you please", "can you just", "could you just", "can you",
+    "could you", "i was wondering if you could", "i wanted to ask if you could", "i wanted to ask if you can",
+    "i would like you to", "i'd like you to", "i need you to", "i want you to", "go ahead and",
+    "just a heads up", "heads up", "quick question", "quick thing", "hey there", "hi there", "okay so",
+    "ok so", "alright so", "so basically", "so yeah", "hey so", "yeah so", "hey", "hi", "hello", "okay", "ok",
+    "alright", "so", "anyway", "honestly", "basically", "please"
+]
+const ASKING_OPENERS: u64 = 10
+
+/// The first words of `OPENERS`.
+priv fn opens_with(word: str) -> bool {
+    match word {
+        "can" | "could" | "would" | "i" | "i'd" | "go" | "just" | "heads" | "quick" | "hey" | "hi" | "okay"
+            | "ok" | "alright" | "so" | "yeah" | "hello" | "anyway" | "honestly" | "basically" | "please" => true
+        _ => false
+    }
+}
+
+/// Words after which an opener carries meaning and stays: "Can you not", "So far", "I think so", "I
+/// think that is wrong", "Okay to merge?".
+priv fn keep_opener_before(word: str) -> bool {
+    match word {
+        "not" | "that" | "so" | "far" | "much" | "many" | "long" | "too" | "of" | "to" | "about" | "what" | "yes"
+            | "no" | "if" => true
+        _ => false
+    }
+}
 
 /// "Dr." and "Mrs." stand before a name, so no sentence ends there.
 pub fn ends_in_a_title(text: str) -> bool {
     let to = onset.core.chars.skip_spaces_back(text, 0, text.len())
+    if to == 0 || text.byte(to - 1) != '.' { return false }
     let from = to
     while from > 0 {
         let before = std.text.char_start_before(text, from)
@@ -25,8 +726,11 @@ pub fn ends_in_a_title(text: str) -> bool {
 }
 
 /// Where the words of `text` stand: letters, digits and apostrophes inside a word.
-pub fn word_spans(text: str) -> Vec<onset.core.voice.Span> {
-    let spans: Vec<onset.core.voice.Span> = Vec.with_capacity(text.len() / 5 + 1)
+pub fn word_spans(text: str) -> Vec<onset.core.voice.Span> { first_word_spans(text, text.len()) }
+
+/// `word_spans` of the first `most` words.
+pub fn first_word_spans(text: str, most: u64) -> Vec<onset.core.voice.Span> {
+    let spans: Vec<onset.core.voice.Span> = Vec.with_capacity(std.num.min(text.len() / 5 + 1, most))
     let start: u64 = 0
     // Behind the last letter or digit, and 0 between words.
     let end: u64 = 0
@@ -38,6 +742,7 @@ pub fn word_spans(text: str) -> Vec<onset.core.voice.Span> {
             end = at + next.len
         } else if end > 0 && next.c != '\'' && next.c != 0x2019 {
             spans.push(onset.core.voice.Span { start, end })
+            if spans.len() == most { return spans }
             end = 0
         }
         at += next.len
@@ -49,9 +754,11 @@ pub fn word_spans(text: str) -> Vec<onset.core.voice.Span> {
 /// Lowercase words with straight apostrophes kept inside them.
 pub fn lower_words(text: str) -> Vec<str> {
     let words: Vec<str> = Vec.with_capacity(text.len() / 5 + 1)
-    for span in word_spans(text) { words.push(onset.core.chars.lowercase(onset.core.strings.straight(text[span.start..span.end]))) }
+    for span in word_spans(text) { words.push(lower_word(text[span.start..span.end])) }
     words
 }
+
+priv fn lower_word(word: str) -> str { onset.core.chars.lowercase(onset.core.strings.straight(word)) }
 
 /// The words after "so" say what something is for: "so it doesn't tip over", "so we can see it".
 /// "So I don't know" and "so we have two lists" only begin.

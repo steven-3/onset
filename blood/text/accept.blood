@@ -1,7 +1,7 @@
 namespace onset.text.accept
 
 // Decides whether what a language model made of a dictation may replace the rules text. The port
-// of `crates/inflect-text/src/accept/mod.rs`, so far only what other modules use.
+// of `crates/inflect-text/src/accept/mod.rs`.
 
 @derive(Copy, Eq)
 pub enum RejectReason {
@@ -66,9 +66,729 @@ pub enum AcceptanceDecision {
     Reject(RejectReason)
 }
 
+/// Decides whether a model's edit of `raw` may replace the rules text. `formatting` is the setting
+/// `raw` was prepared with: only smart formatting writes a layout the edit must keep.
+pub fn check_model_output(raw: str, candidate: str, mode: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting) -> AcceptanceDecision {
+    let cand = onset.core.chars.trim(candidate)
+    // What the speaker took back and announced may be missing from the edit, and nothing else.
+    if formatting != .Foreign && !(mode is .Raw) {
+        if onset.text.fillers.taken_back.without_what_was_taken_back(raw) is .Some(meant) {
+            return check(onset.core.chars.trim(meant), cand, mode, formatting)
+        }
+    }
+    check(onset.core.chars.trim(raw), cand, mode, formatting)
+}
+
+/// `check_model_output` for a text without what was taken back, both without spaces around them.
+priv fn check(raw: str, cand: str, mode: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting) -> AcceptanceDecision {
+    if raw.len() == 0 || cand.len() == 0 { return .Reject(.Empty) }
+    // "Um" and "er" are words in other languages, and the checks below know only English for "not".
+    if formatting == .Foreign && (onset.text.fillers.drops_a_hesitation_word(raw, cand) || onset.text.fillers.drops_a_foreign_not(raw, cand)) {
+        return .Reject(.DroppedContent)
+    }
+    if mode is .Prompt { return onset.text.accept.prompt.check_prompt_output(raw, cand, formatting) }
+    if has_preamble_or_meta(raw, cand) { return .Reject(.PreambleOrMeta) }
+    if has_added_markup(raw, cand) { return .Reject(.AddedMarkup) }
+    if looks_like_answered_input(raw, cand, mode) { return .Reject(.AnsweredInput) }
+    if literals_changed(raw, cand) { return .Reject(.ChangedLiteral) }
+    if formatting == .Smart && lost_layout(raw, cand) { return .Reject(.LostLayout) }
+    if formatting == .Smart && list_item_changed(raw, cand, mode) { return .Reject(.ChangedListItem) }
+    if dropped_name(raw, cand, mode) { return .Reject(.DroppedName) }
+    if numbers_changed(raw, cand) { return .Reject(.ChangedNumbers) }
+    if negations_changed(raw, cand) { return .Reject(.ChangedNegation) }
+    if length_drifted(raw, cand) { return .Reject(.LengthDrift) }
+    if added_content(raw, cand, mode, same_word_family) { return .Reject(.AddedContent) }
+    // The rules know a "you know" without its pauses too, and what they cut is no part of this.
+    if !(mode is .Custom { .. }) && onset.text.accept.cuts.loses_more_than_talk(onset.text.fillers.remove_fillers(raw), cand) {
+        return .Reject(.DroppedContent)
+    }
+    if mode is .Professional {
+        if onset.text.accept.prompt.lost_a_question(raw, cand) { return .Reject(.AnsweredInput) }
+        if onset.text.accept.prompt.dropped_qualifier(raw, cand)
+            || dropped_logic(raw, cand)
+            || onset.text.fillers.drops_a_named_word(raw, cand)
+            || onset.text.accept.cuts.leaves_out_a_sentence(raw, cand)
+            || onset.text.accept.mail.loses_a_word(raw, cand) { return .Reject(.DroppedContent) }
+        if onset.text.accept.mail.changes_who(raw, cand) { return .Reject(.ChangedActor) }
+        let .Some(quoted) = onset.text.accept.mail.with_quotes_of(raw, cand) else { return .Reject(.ChangedLiteral) }
+        return .Accept(onset.text.accept.mail.with_contractions_of(raw, quoted))
+    }
+    .Accept("$cand")
+}
+
+pub fn accept_model_output(raw: str, candidate: str, mode: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting) -> Option<str> {
+    match check_model_output(raw, candidate, mode, formatting) {
+        .Accept(text) => .Some(text)
+        .Reject(_) => .None
+    }
+}
+
+const REASONS: u32 = 1
+const CONDITIONS: u32 = 2
+const EXCEPTIONS: u32 = 4
+const CONTRASTS: u32 = 8
+const CONCESSIONS: u32 = 16
+const CHOICES: u32 = 32
+
+/// What `word` says of how two parts of a text hang together, one bit for each kind that has it.
+priv fn logic(word: str) -> u32 {
+    match word {
+        "but" | "however" | "though" | "although" | "while" => CONTRASTS | CONCESSIONS
+        "yet" | "still" => CONTRASTS
+        "despite" => CONCESSIONS
+        "because" | "since" | "as" | "due" => REASONS
+        "unless" | "except" | "without" => EXCEPTIONS
+        "if" | "whether" | "when" | "should" | "once" => CONDITIONS
+        "or" | "nor" | "either" => CHOICES
+        _ => 0
+    }
+}
+
+/// An edit has fewer words of one kind of `logic` than what was said without its repeats, so a
+/// reason became a claim or a condition an order. The kind counts in `said` by its plainest word.
+pub fn dropped_logic(said: str, wrote: str) -> bool {
+    let kept = onset.text.fillers.remove_fillers(said)
+    if dropped_conclusion(kept, wrote) { return true }
+    let before = expanded_words(kept)
+    let kinds: Vec<u32> = expanded_words(wrote).map({ word => logic(word) })
+    fewer(before, "but", kinds, CONTRASTS)
+        || fewer(before, "because", kinds, REASONS)
+        || fewer(before, "unless", kinds, EXCEPTIONS)
+        || fewer(before, "if", kinds, CONDITIONS)
+        || fewer(before, "or", kinds, CHOICES)
+        || fewer(before, "although", kinds, CONCESSIONS)
+}
+
+priv fn fewer(said: [str], head: str, wrote: [u32], kind: u32) -> bool {
+    let balance: u64 = 0
+    for word in said { if word == head { balance += 1 } }
+    for has in wrote { if balance > 0 && has & kind != 0 { balance -= 1 } }
+    balance > 0
+}
+
+/// "It is full. So put it down" became two facts, or "so it doesn't tip over" a claim. A "so" that
+/// opens the dictation has nothing to conclude from, and one before a request only leads in.
+pub fn dropped_conclusion(said: str, wrote: str) -> bool {
+    let concludes: u64 = 0
+    let first = true
+    for sentence in onset.text.accept.tidy.split_sentences(said) {
+        let words = onset.text.accept.prompt.lower_words(sentence.text)
+        for so in 0..words.len() {
+            if words[so] != "so" { continue }
+            let next = onset.core.strings.at(words, so + 1)
+            if onset.text.accept.prompt.so_says_what_for(words[so + 1..]) || (!first && so == 0 && next.len() > 0 && !only_leads_to(next)) { concludes += 1 }
+        }
+        first = false
+    }
+    if concludes == 0 { return false }
+    for word in onset.text.accept.prompt.lower_words(wrote) {
+        let so = match word {
+            "so" | "therefore" | "thus" | "hence" | "accordingly" | "consequently" => true
+            _ => false
+        }
+        if so {
+            concludes -= 1
+            if concludes == 0 { return false }
+        }
+    }
+    true
+}
+
+/// What a "so" that says nothing stands before: a request, another word like it, or its own phrase
+/// ("so far").
+priv fn only_leads_to(word: str) -> bool {
+    match word {
+        "yeah" | "okay" | "ok" | "basically" | "anyway" | "like" | "um" | "uh" | "far" | "can" | "could" | "would"
+            | "will" | "please" | "what" | "how" | "why" | "where" | "when" | "who" | "is" | "are" | "do" | "does" | "did"
+            | "much" | "many" | "good" => true
+        _ => false
+    }
+}
+
+pub fn has_preamble_or_meta(raw: str, wrote: str) -> bool {
+    let said = onset.core.chars.lowercase(raw)
+    let edit = onset.core.chars.lowercase(wrote)
+    for tag in ["<transcript>", "</transcript>"] { if edit.contains(tag) && !said.contains(tag) { return true } }
+    let bare = strip_leading_fillers(said)
+    for prefix in PREAMBLE_PREFIXES { if edit.starts_with(prefix) && !bare.starts_with(prefix) { return true } }
+    for ending in ["\n\nnote:", "\n\ni removed", "\n\nchanges made:", "\n\nlet me know if"] {
+        if edit.contains(ending) && !said.contains(ending) { return true }
+    }
+    false
+}
+
+priv fn strip_leading_fillers(lower: str) -> view str {
+    let at = onset.core.chars.skip_spaces(lower, 0)
+    let advanced = true
+    while advanced {
+        advanced = false
+        for filler in ["um ", "um, ", "uh ", "uh, ", "so ", "so, ", "well ", "well, "] {
+            if lower.matches_at(at, filler) {
+                at = onset.core.chars.skip_spaces(lower, at + filler.len())
+                advanced = true
+                break
+            }
+        }
+    }
+    lower[at..]
+}
+
 pub fn has_added_markup(raw: str, wrote: str) -> bool {
     for marker in ["```", "**", "<strong>", "</strong>"] { if wrote.contains(marker) && !raw.contains(marker) { return true } }
     false
 }
 
-pub fn has_preamble_or_meta(_raw: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+pub fn looks_like_answered_input(raw: str, wrote: str, mode: onset.core.mode.ModeKind) -> bool {
+    let said = onset.core.chars.lowercase(raw)
+    let edit = onset.core.chars.lowercase(wrote)
+    for refusal in REFUSAL_PHRASES { if edit.contains(refusal) && !said.contains(refusal) { return true } }
+    let spoken = content_words(raw)
+    let written = content_words(wrote)
+    let novel: u64 = 0
+    for word in written { if !matches_any_word(word, spoken) { novel += 1 } }
+    // A Prompt edit may state "Can you fix it?" as "Fix it.": `lost_a_question` checks it.
+    if novel > 0 && !(mode is .Prompt) && !wrote.contains("?") && is_question_text(raw, said) { return true }
+    if spoken.len() < 2 || written.len() < 4 { return false }
+    let preserved: u64 = 0
+    for word in spoken { if matches_any_word(word, written) { preserved += 1 } }
+    let least_preserved: u64 = if mode is .Custom { .. } { 25 } else { 50 }
+    let most_novel: u64 = if mode is .Custom { .. } { 70 } else { 50 }
+    preserved * 100 / spoken.len() < least_preserved && novel * 100 / written.len() > most_novel
+}
+
+/// `lower` is `text` in lower case.
+priv fn is_question_text(text: str, lower: str) -> bool {
+    if text[..onset.core.chars.skip_spaces_back(text, 0, text.len())].ends_with("?") { return true }
+    let stripped = strip_leading_fillers(lower)
+    let first_end = onset.core.strings.word_end(stripped, 0)
+    let first = bare_word(stripped[..first_end])
+    let second = bare_word(onset.core.strings.first_word(stripped[first_end..]))
+    match first {
+        "what" | "where" | "when" | "why" | "how" | "who" | "which" => match second {
+            "is" | "are" | "was" | "were" | "do" | "does" | "did" | "can" | "could" | "would" | "should" | "will" | "have" | "has" => true
+            _ => false
+        }
+        "can" | "could" | "would" | "should" | "will" | "do" | "does" | "did" | "is" | "are" => match second {
+            "you" | "we" | "they" | "it" | "there" | "the" | "i" => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+priv fn bare_word(word: str) -> view str { onset.core.strings.trim_where(word, { c => !std.text.is_alphanumeric(c) && c != '\'' }) }
+
+priv fn content_words(text: str) -> Vec<str> {
+    let out = expanded_words(text)
+    out.retain({ word => word.len() >= 2 && !is_stop_or_filler_word(word) })
+    out
+}
+
+priv fn matches_any_word(word: str, pool: [str]) -> bool {
+    for other in pool {
+        if other == word { return true }
+        if word.len() >= 4 && other.len() >= 4 && (word.starts_with(other) || other.starts_with(word)) { return true }
+    }
+    false
+}
+
+pub fn numbers_changed(raw: str, wrote: str) -> bool {
+    let said = extract_numbers(raw)
+    let edit = extract_numbers(wrote)
+    if said.len() == 0 && edit.len() == 0 { return false }
+    said.sort()
+    edit.sort()
+    if said == edit { return false }
+    let said_words = expanded_words(raw)
+    let edit_words = expanded_words(wrote)
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < said.len() || j < edit.len() {
+        if i < said.len() && j < edit.len() && said[i] == edit[j] {
+            i += 1
+            j += 1
+        } else if j >= edit.len() || (i < said.len() && said[i] < edit[j]) {
+            if !number_present_as_word(said[i], edit_words) { return true }
+            i += 1
+        } else {
+            if !number_present_as_word(edit[j], said_words) { return true }
+            j += 1
+        }
+    }
+    false
+}
+
+/// The numbers written in digits, in order: "10,000" is "10000", "1.5" and "12:30" are one each.
+pub fn extract_numbers(text: str) -> Vec<str> {
+    let bytes: [u8] = text
+    let n = bytes.len()
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < n {
+        if !std.text.is_ascii_digit(bytes[i]) {
+            i += 1
+            continue
+        }
+        let token = ""
+        while i < n {
+            let b = bytes[i]
+            let digit_next = i + 1 < n && std.text.is_ascii_digit(bytes[i + 1])
+            if std.text.is_ascii_digit(b) || ((b == '.' || b == ':') && digit_next) {
+                token.push_byte(b)
+                i += 1
+            } else if b == ',' && i + 3 < n && digit_next && std.text.is_ascii_digit(bytes[i + 2]) && std.text.is_ascii_digit(bytes[i + 3]) {
+                i += 1
+            } else {
+                break
+            }
+        }
+        out.push(token)
+    }
+    out
+}
+
+priv fn number_present_as_word(number: str, words: [str]) -> bool {
+    let value: u64 = 0
+    for b in std.bytes.of_str(number) {
+        if !std.text.is_ascii_digit(b) { return false }
+        value = std.num.min(value * 10 + (b - '0').to_u64(), 10_000)
+    }
+    for word in words { if small_number(word) is .Some(n) && n == value { return true } }
+    false
+}
+
+/// The number a word like "seven" or "forty" is.
+pub fn small_number(word: str) -> Option<u64> {
+    match word {
+        "zero" => .Some(0)
+        "one" => .Some(1)
+        "two" => .Some(2)
+        "three" => .Some(3)
+        "four" => .Some(4)
+        "five" => .Some(5)
+        "six" => .Some(6)
+        "seven" => .Some(7)
+        "eight" => .Some(8)
+        "nine" => .Some(9)
+        "ten" => .Some(10)
+        "eleven" => .Some(11)
+        "twelve" => .Some(12)
+        "thirteen" => .Some(13)
+        "fourteen" => .Some(14)
+        "fifteen" => .Some(15)
+        "sixteen" => .Some(16)
+        "seventeen" => .Some(17)
+        "eighteen" => .Some(18)
+        "nineteen" => .Some(19)
+        "twenty" => .Some(20)
+        "thirty" => .Some(30)
+        "forty" => .Some(40)
+        "fifty" => .Some(50)
+        "sixty" => .Some(60)
+        "seventy" => .Some(70)
+        "eighty" => .Some(80)
+        "ninety" => .Some(90)
+        "hundred" => .Some(100)
+        "thousand" => .Some(1000)
+        _ => .None
+    }
+}
+
+pub fn negations_changed(raw: str, wrote: str) -> bool {
+    let said = negations(expanded_words(raw))
+    let edit = negations(expanded_words(wrote))
+    if said.len() != edit.len() { return true }
+    said.sort()
+    edit.sort()
+    said != edit
+}
+
+/// Each word that denies with the first word after it that says something: "not ready". A word has
+/// no space inside, so two lists of these are the same only when the pairs are.
+priv fn negations(words: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for at in 0..words.len() {
+        if !is_negation_word(words[at]) { continue }
+        let target = at + 1
+        while target < words.len() && is_stop_or_filler_word(words[target]) { target += 1 }
+        let pair = words[at].clone()
+        pair.push(" ")
+        pair.push(onset.core.strings.at(words, target))
+        out.push(pair)
+    }
+    out
+}
+
+pub fn literals_changed(raw: str, wrote: str) -> bool {
+    let said = normalize_quotes(raw)
+    let edit = normalize_quotes(wrote)
+    // Quote marks say where the words of another begin and end, which only the speaker knows.
+    if edit.count("\"") > said.count("\"") { return true }
+    for quoted in extract_delimited(said, '"') { if !edit.contains(quoted) { return true } }
+    for code in extract_delimited(raw, '`') { if !wrote.contains(code) { return true } }
+    for token in extract_code_like_tokens(raw) { if !wrote.contains(token) { return true } }
+    false
+}
+
+/// `str::lines`: the lines of a text without their breaks, "\r\n" being one.
+pub fn lines(text: str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.find_byte_in(at, text.len(), '\n')
+        let to = if end < text.len() && end > at && text.byte(end - 1) == '\r' { end - 1 } else { end }
+        let line: view str = text[at..to]
+        out.push(line)
+        at = end + 1
+    }
+    out
+}
+
+/// Where the text of a numbered line starts, behind "12. ", and 0 for another line. `line` starts
+/// with no space.
+pub fn number_len(line: str) -> u64 {
+    let at: u64 = 0
+    while at < line.len() && std.text.is_ascii_digit(line.byte(at)) { at += 1 }
+    if at > 0 && line.matches_at(at, ". ") { at + 2 } else { 0 }
+}
+
+/// The model reads the transcript after smart formatting, which may have broken it into lines and
+/// numbered a list from the speaker's cues. An edit must keep every line break and every numbered
+/// line. A transcript with neither is unaffected.
+pub fn lost_layout(raw: str, wrote: str) -> bool {
+    wrote.count("\n") < raw.count("\n") || numbered_items(wrote).len() < numbered_items(raw).len()
+}
+
+@derive(Copy)
+priv struct Item { number: view str, text: view str }
+
+/// The numbered lines of a text, in order, as the number and the line after "N. ".
+priv fn numbered_items(text: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for line in lines(text) {
+        let from = onset.core.chars.skip_spaces(line, 0)
+        let len = number_len(line[from..])
+        if len > 0 { out.push(Item { number: line[from..from + len - 2], text: line[from + len..] }) }
+    }
+    out
+}
+
+/// A list that smart formatting wrote keeps its items: as many, numbered the same, in the same
+/// order, and each one passes on its own the checks the whole text passes. It may tidy an item, but
+/// not take words from another item, drop words that carry its meaning, or change its numbers or
+/// negation. "1. Delete the database" in place of "1. Back up the database" fails.
+pub fn list_item_changed(raw: str, wrote: str, mode: onset.core.mode.ModeKind) -> bool {
+    let said = numbered_items(raw)
+    if said.len() == 0 { return false }
+    let edit = numbered_items(wrote)
+    if said.len() != edit.len() { return true }
+    for at in 0..said.len() {
+        if said[at].number != edit[at].number { return true }
+        let before = said[at].text
+        let after = edit[at].text
+        if added_content(before, after, mode, same_word_family)
+            || dropped_content(before, after)
+            || numbers_changed(before, after)
+            || negations_changed(before, after) { return true }
+    }
+    false
+}
+
+/// A word that carries meaning: four letters or more, and none that only holds a sentence together.
+priv fn carries_meaning(word: str) -> bool {
+    word.len() >= 4
+        && word.char_count() >= 4
+        && onset.core.strings.all(word, std.text.is_alphabetic)
+        && !is_stop_or_filler_word(word)
+        && !is_grammar_word(word)
+}
+
+/// A word of `raw` that carries meaning has no form of it in `wrote`.
+priv fn dropped_content(raw: str, wrote: str) -> bool {
+    let kept = expanded_words(wrote)
+    let run = letters_and_digits(wrote)
+    for word in expanded_words(raw) {
+        if carries_meaning(word) && !kept.any({ w => same_word_family(word, w) }) && !run.contains(word) { return true }
+    }
+    false
+}
+
+/// A rewrite that reads well can still lose who or what the sentence was about. Every name in the
+/// transcript must appear in the edit. Custom modes are exempt because their instructions may ask
+/// for a summary.
+pub fn dropped_name(raw: str, wrote: str, mode: onset.core.mode.ModeKind) -> bool {
+    if mode is .Custom { .. } { return false }
+    let names = spoken_names(raw)
+    if names.len() == 0 { return false }
+    let run = letters_and_digits(wrote)
+    for name in names { if !run.contains(name) { return true } }
+    false
+}
+
+/// A sentence ends with `token`, whatever quotes and brackets close behind it.
+priv fn ends_a_sentence(token: str) -> bool { onset.core.strings.ends_with_any(onset.core.strings.trim_end_set(token, "\"'”’)"), ".!?") }
+
+/// Words the recognizer capitalized because they are names: any capitalized word inside a sentence,
+/// and a sentence's first word when it is not an ordinary English word.
+pub fn spoken_names(raw: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let sentence_start = true
+    for token in onset.core.strings.words(raw) {
+        let starts_sentence = sentence_start
+        sentence_start = ends_a_sentence(token)
+        let word = onset.core.strings.bare(token)
+        if !onset.core.strings.starts_upper(word) { continue }
+        let to = if word.ends_with("'s") { word.len() - 2 } else if word.ends_with("’s") { word.len() - 4 } else { word.len() }
+        word = word[..to]
+        if word.len() == 0 || word == "I" || word.starts_with("I'") || word.starts_with("I’") { continue }
+        let name = letters_and_digits(word)
+        if name.char_count() < 2 || (starts_sentence && onset.text.common_words.is_common_english_word(name)) { continue }
+        names.push(name)
+    }
+    names
+}
+
+/// An edit may reorder, repunctuate and drop fillers. It may not bring in a word that carries
+/// meaning and that the speaker never said. A capitalized word inside a sentence is treated as a
+/// name the vocabulary asked for and is left alone. `family` tells two forms of one word.
+pub fn added_content(raw: str, wrote: str, mode: onset.core.mode.ModeKind, family: (str, str) -> bool) -> bool {
+    if mode is .Custom { .. } { return false }
+    let spoken = expanded_words(raw)
+    let run = letters_and_digits(raw)
+    let sentence_start = true
+    for token in onset.core.strings.words(wrote) {
+        let starts_sentence = sentence_start
+        sentence_start = ends_a_sentence(token)
+        let bare = onset.core.strings.bare(token)
+        if !starts_sentence && onset.core.strings.starts_upper(bare) { continue }
+        for word in expanded_words(bare) {
+            if !carries_meaning(word) || run.contains(word) { continue }
+            let said = false
+            for other in spoken { if family(word, other) { said = true } }
+            if !said { return true }
+        }
+    }
+    false
+}
+
+/// Two forms of one word: the same word, or a shared opening that covers most of the shorter.
+pub fn same_word_family(a: str, b: str) -> bool {
+    let shorter = std.num.min(a.len(), b.len())
+    let same: u64 = 0
+    while same < shorter && a.byte(same) == b.byte(same) { same += 1 }
+    if same == a.len() && same == b.len() { return true }
+    if same < 4 { return false }
+    if a.is_ascii() && b.is_ascii() { return same * 3 >= shorter * 2 }
+    let shared = a[..a.floor_char_boundary(same)].char_count()
+    shared >= 4 && shared * 3 >= std.num.min(a.char_count(), b.char_count()) * 2
+}
+
+/// The letters and digits of `text` in lower case, without anything between them.
+pub fn letters_and_digits(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() { if std.text.is_alphanumeric(c) { onset.core.chars.push_lowercase(mut out, c) } }
+    out
+}
+
+pub fn normalize_quotes(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let from: u64 = 0
+    let at: u64 = 0
+    // “ and ” are e2 80 9c and e2 80 9d.
+    while at < text.len() {
+        at = text.find_byte_in(at, text.len(), 0xe2)
+        if at < text.len() && (text.matches_at(at, "“") || text.matches_at(at, "”")) {
+            out.push(text[from..at])
+            out.push("\"")
+            from = at + 3
+        }
+        at += 1
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The parts of `text` between two marks `delim`, with the marks, that hold more than one byte.
+priv fn extract_delimited(text: str, delim: u8) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from = text.find_byte_in(0, text.len(), delim)
+    while from < text.len() {
+        let to = text.find_byte_in(from + 1, text.len(), delim)
+        if to == text.len() { break }
+        if to > from + 1 {
+            let part: view str = text[from..to + 1]
+            out.push(part)
+        }
+        from = text.find_byte_in(to + 1, text.len(), delim)
+    }
+    out
+}
+
+priv fn extract_code_like_tokens(text: str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    for token in onset.core.strings.words(text) {
+        // ".env" and "--force" start with a mark that belongs to them.
+        let whole = onset.core.strings.trim_end_set(onset.core.strings.trim_start_set(token, "(\"“`"), ".,!?;:)\"”`")
+        if onset.text.smart.code.is_code(whole) {
+            out.push(whole)
+            continue
+        }
+        let word = onset.core.strings.trim_set(token, ".,!?;:()[]{}\"“”'’`")
+        if word.len() < 3 { continue }
+        let is_url = word.starts_with("http://") || word.starts_with("https://")
+        let is_path = word.starts_with("/") && onset.core.strings.any(word[1..], std.text.is_alphanumeric)
+        let is_snake = word.contains("_") && onset.core.strings.any(word, std.text.is_alphabetic)
+        if is_url || is_path || is_snake || has_camel_transition(word) { out.push(word) }
+    }
+    out
+}
+
+/// A small letter with a capital right after it.
+pub fn has_camel_transition(word: str) -> bool {
+    let after_lower = false
+    for c in word.chars() {
+        if after_lower && onset.core.chars.is_uppercase(c) { return true }
+        after_lower = onset.core.chars.is_lowercase(c)
+    }
+    false
+}
+
+pub fn length_drifted(raw: str, wrote: str) -> bool {
+    if wrote.len() > std.num.max(raw.len() * 3 / 2, raw.len() + 30) { return true }
+    let words: u64 = 0
+    let len: u64 = 0
+    for word in expanded_words(raw) {
+        if is_pure_filler(word) { continue }
+        words += 1
+        len += word.len()
+    }
+    len += words.saturating_sub(1)
+    if words < 5 { return wrote.len() * 4 < len }
+    wrote.len() * 3 < len || expanded_words(wrote).len() * 100 < words * 55
+}
+
+/// The words of `text` in lower case, with short forms as the words they stand for: "can't" is
+/// "can" and "not", "we'll" is "we" and "will".
+pub fn expanded_words(text: str) -> Vec<str> {
+    let lower = onset.core.chars.lowercase(onset.core.strings.straight(text))
+    let out: Vec<str> = Vec.with_capacity(lower.len() / 5 + 1)
+    let from: u64 = 0
+    while from < lower.len() {
+        let to = from
+        // Whether an apostrophe is in the word.
+        let short = false
+        while to < lower.len() {
+            let next = std.text.decode_char(lower, to)
+            if next.c == '\'' { short = true } else if next.c != '_' && !std.text.is_alphanumeric(next.c) { break }
+            to += next.len
+        }
+        if to > from {
+            let word: view str = lower[from..to]
+            if short { push_expanded(mut out, word) } else if word == "cannot" { push_two(mut out, "can", "not") } else { out.push(word.to_owned()) }
+        }
+        from = if to < lower.len() { to + std.text.decode_char(lower, to).len } else { to }
+    }
+    out
+}
+
+priv fn push_expanded(mut out: Vec<str>, short: str) {
+    let word = onset.core.strings.trim_set(short, "'")
+    if word.len() == 0 { return }
+    match word {
+        "can't" | "cannot" => { return push_two(mut out, "can", "not") }
+        "won't" => { return push_two(mut out, "will", "not") }
+        "shan't" => { return push_two(mut out, "shall", "not") }
+        "ain't" => { return out.push("not") }
+        "let's" => { return push_two(mut out, "let", "us") }
+        _ => {}
+    }
+    let ending = if word.len() > 3 && word.ends_with("n't") {
+        "n't"
+    } else {
+        let at = word.len()
+        while at > 0 && word.byte(at - 1) != '\'' { at -= 1 }
+        if at == 0 { "" } else { word[at - 1..] }
+    }
+    let second = match ending {
+        "n't" => "not"
+        "'m" => "am"
+        "'re" => "are"
+        "'ve" => "have"
+        "'ll" => "will"
+        "'d" => "would"
+        _ => ""
+    }
+    if second.len() > 0 {
+        let first: view str = word[..word.len() - ending.len()]
+        return push_two(mut out, first, second)
+    }
+    out.push(word.to_owned())
+}
+
+priv fn push_two(mut out: Vec<str>, first: str, second: str) {
+    out.push("$first")
+    out.push("$second")
+}
+
+const PREAMBLE_PREFIXES: [str; 25] = [
+    "answer:", "certainly", "cleaned text:", "cleaned transcript:", "edited text:", "edited transcript:",
+    "edited:", "happy to", "here is ", "here's ", "heres ", "i would be happy", "i'd be happy", "note:",
+    "of course", "output:", "polished text:", "response:", "result:", "revised text:", "rewritten text:",
+    "sure!", "sure,", "sure:", "transcript:"
+]
+
+const REFUSAL_PHRASES: [str; 15] = [
+    "as a language model", "as an ai", "i am an ai", "i am sorry, i", "i am unable to", "i can help",
+    "i can't help", "i cannot ", "i do not have access", "i don't have access", "i'd be glad to", "i'm an ai",
+    "i'm sorry, i", "i'm unable to", "let me help"
+]
+
+priv fn is_negation_word(word: str) -> bool {
+    match word {
+        "neither" | "never" | "no" | "nobody" | "none" | "nor" | "not" | "nothing" | "nowhere" | "without" => true
+        _ => false
+    }
+}
+
+priv fn is_pure_filler(word: str) -> bool {
+    match word {
+        "ah" | "eh" | "er" | "erm" | "hm" | "hmm" | "know" | "like" | "mean" | "mm" | "so" | "uh" | "um" | "well"
+            | "you" => true
+        _ => false
+    }
+}
+
+/// Words that hold a sentence together without adding to what it says, the written-out forms of
+/// spoken short forms ("gonna", "wanna", "cause"), and number words. A rewrite may add these.
+pub fn is_grammar_word(word: str) -> bool {
+    match word {
+        "above" | "across" | "after" | "again" | "against" | "along" | "already" | "although" | "always" | "among"
+            | "another" | "anyone" | "anything" | "around" | "away" | "back" | "because" | "before" | "behind" | "below"
+            | "between" | "both" | "cannot" | "down" | "during" | "each" | "eight" | "eighteen" | "eighty" | "either"
+            | "eleven" | "else" | "enough" | "even" | "ever" | "every" | "everyone" | "everything" | "fifteen" | "fifty"
+            | "five" | "forty" | "four" | "fourteen" | "further" | "give" | "going" | "having" | "hence" | "herself"
+            | "himself" | "however" | "hundred" | "instead" | "itself" | "least" | "less" | "many" | "maybe" | "million"
+            | "more" | "moreover" | "most" | "much" | "must" | "myself" | "neither" | "never" | "nine" | "nineteen"
+            | "ninety" | "none" | "nothing" | "often" | "once" | "ones" | "only" | "onto" | "other" | "others" | "otherwise"
+            | "ought" | "ourselves" | "over" | "perhaps" | "rather" | "same" | "seven" | "seventeen" | "seventy" | "shall"
+            | "since" | "sixteen" | "sixty" | "someone" | "something" | "still" | "such" | "than" | "themselves"
+            | "therefore" | "thirteen" | "thirty" | "though" | "thousand" | "three" | "through" | "throughout" | "thus"
+            | "together" | "toward" | "towards" | "twelve" | "twenty" | "under" | "unless" | "until" | "upon" | "want"
+            | "what" | "whatever" | "when" | "whenever" | "where" | "whereas" | "whether" | "which" | "while" | "whoever"
+            | "whom" | "whose" | "within" | "without" | "yours" | "yourself" | "zero" => true
+        _ => false
+    }
+}
+
+pub fn is_stop_or_filler_word(word: str) -> bool {
+    match word {
+        "a" | "about" | "actually" | "ah" | "all" | "also" | "am" | "an" | "and" | "are" | "as" | "at" | "be" | "been"
+            | "being" | "but" | "by" | "can" | "could" | "did" | "do" | "does" | "eh" | "er" | "erm" | "for" | "from"
+            | "had" | "has" | "have" | "he" | "her" | "here" | "him" | "his" | "hm" | "hmm" | "i" | "if" | "in" | "into"
+            | "is" | "it" | "its" | "just" | "kind" | "know" | "like" | "me" | "mean" | "might" | "mm" | "my" | "of" | "ok"
+            | "okay" | "on" | "or" | "our" | "please" | "really" | "she" | "should" | "so" | "some" | "sort" | "that"
+            | "the" | "their" | "them" | "then" | "there" | "these" | "they" | "this" | "those" | "to" | "uh" | "um" | "us"
+            | "very" | "was" | "we" | "well" | "were" | "will" | "with" | "would" | "you" | "your" => true
+        _ => false
+    }
+}

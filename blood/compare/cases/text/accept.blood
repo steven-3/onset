@@ -1,7 +1,7 @@
 namespace compare.text.accept
 
 @derive(std.Json)
-priv struct Edit { raw: str, wrote: str }
+pub struct Edit { pub raw: str, pub wrote: str }
 
 priv fn reasons() -> Vec<Vec<str>> {
     let all: Vec<onset.text.accept.RejectReason> = [
