@@ -68,7 +68,7 @@ final class FloatingPanel: NSPanel {
         if interactive { contentView = nil }
     }
 
-    private static func focusedScreen() -> NSScreen? {
+    static func focusedScreen() -> NSScreen? {
         let screens = NSScreen.screens
         let fallback = NSScreen.main ?? screens.first
         guard screens.count > 1, AXIsProcessTrusted(),

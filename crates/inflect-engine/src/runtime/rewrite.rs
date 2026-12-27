@@ -744,6 +744,9 @@ impl EngineActor {
     /// Whether text decoded ahead may be edited ahead: the mode has the built-in model, or the
     /// app is still being read and a rule may pick a style that does.
     pub(super) fn may_rewrite_ahead(&self) -> bool {
+        if self.is_talk() {
+            return false;
+        }
         if self
             .active_meta
             .as_ref()

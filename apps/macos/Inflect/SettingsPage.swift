@@ -98,17 +98,36 @@ struct SettingToggle: View {
 
 /// The shortcuts the user can record.
 enum ShortcutUse {
-    case holdToTalk, pasteLast
+    case holdToTalk, pasteLast, talk
 
-    var id: String { self == .holdToTalk ? "hotkey" : "paste_last.shortcut" }
-    var path: WritableKeyPath<Settings, HotkeyBinding> { self == .holdToTalk ? \.hotkey : \.pasteLast.shortcut }
+    var id: String {
+        switch self {
+        case .holdToTalk: "hotkey"
+        case .pasteLast: "paste_last.shortcut"
+        case .talk: "helper.talk_shortcut"
+        }
+    }
+    var path: WritableKeyPath<Settings, HotkeyBinding> {
+        switch self {
+        case .holdToTalk: \.hotkey
+        case .pasteLast: \.pasteLast.shortcut
+        case .talk: \.helper.talkShortcut
+        }
+    }
     var about: String {
         switch self {
         case .holdToTalk: "Press the keys you want to hold while dictating. You’ll use the same shortcut twice for hands-free recording."
         case .pasteLast: CoreCopy.pasteLastRecord
+        case .talk: CoreCopy.talkRecord
         }
     }
-    var example: String { self == .holdToTalk ? "Try Right Option or Control and Space" : "Try Control, Command and V" }
+    var example: String {
+        switch self {
+        case .holdToTalk: "Try Right Option or Control and Space"
+        case .pasteLast: "Try Control, Command and V"
+        case .talk: "Try Right Command or Control and Space"
+        }
+    }
 }
 
 /// A shortcut, on the button that records another one.
@@ -229,6 +248,10 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: Space.section) {
                     switch store.tab {
                     case .general: general
+                    case .helper:
+                        TalkGroup()
+                        AgendaGroup()
+                        HelperGroup()
                     case .privacy: privacy
                     case .about: about
                     }
@@ -298,8 +321,6 @@ struct SettingsPage: View {
         }
         memory
         updates
-        AgendaGroup()
-        HelperGroup()
     }
 
     private var memory: some View {

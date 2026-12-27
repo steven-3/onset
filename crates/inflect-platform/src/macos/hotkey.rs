@@ -125,6 +125,7 @@ pub struct MacosHotkeyListener {
     config: HotkeyConfig,
     running: Option<RunningTap>,
     paste_last: Option<CompiledBinding>,
+    talk: Option<CompiledBinding>,
     hooks: HotkeyTapHooks,
 }
 
@@ -149,6 +150,7 @@ impl MacosHotkeyListener {
             config: HotkeyConfig::default(),
             running: None,
             paste_last: None,
+            talk: None,
             hooks: HotkeyTapHooks::default(),
         }
     }
@@ -158,6 +160,7 @@ impl MacosHotkeyListener {
             config,
             running: None,
             paste_last: None,
+            talk: None,
             hooks: HotkeyTapHooks::default(),
         }
     }
@@ -182,6 +185,7 @@ impl MacosHotkeyListener {
         let compiled = CompiledShortcuts {
             hold: compile(binding)?,
             paste_last: self.paste_last,
+            talk: self.talk,
         };
         let initial_sm = HotkeyStateMachine::from_compiled(compiled, self.config);
 
@@ -272,6 +276,17 @@ impl MacosHotkeyListener {
             running
                 .shared_binding
                 .change(|shortcuts| shortcuts.paste_last = paste_last);
+        }
+        Ok(())
+    }
+
+    pub fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        let talk = binding.map(compile).transpose()?;
+        self.talk = talk;
+        if let Some(running) = &self.running {
+            running
+                .shared_binding
+                .change(|shortcuts| shortcuts.talk = talk);
         }
         Ok(())
     }

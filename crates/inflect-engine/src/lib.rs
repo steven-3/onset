@@ -16,8 +16,9 @@ pub use engine::{Engine, HelperPids, ModelList, PolishRun, TranscriptionRun};
 pub use helper::{
     AgendaEvent, AgendaItem, AgendaLink, AgendaOffset, AgendaReminder, AgendaZone, HelperAlert,
     HelperAttempt, HelperDesk, HelperItem, HelperLink, HelperMark, HelperNews, HelperOrders,
-    HelperRefusal, HelperScreen, HelperServerView, HelperStanding, HelperStep, HelperView,
-    agenda_span, helper_refusal_line, helper_restart_pause_ms, helper_standing_line,
+    HelperRefusal, HelperRow, HelperScreen, HelperServerView, HelperStanding, HelperStep,
+    HelperView, ShotOf, TalkDone, TalkOrder, agenda_span, helper_refusal_line,
+    helper_restart_pause_ms, helper_standing_line,
 };
 pub use history_store::{HistoryQuery, HistoryStore};
 pub use inflect_llm::{ChatGptEndpoints, ChatGptState, ChatGptStatus, ConnectionVerdict};
@@ -26,6 +27,7 @@ pub use inflect_models::{
     HuggingFaceRepo, HuggingFaceSearchResult,
 };
 pub use log::{LogMode, UpdateStep, rotated_log_path};
+pub use runtime::NoAnswer;
 #[doc(hidden)]
 pub use runtime::learning::follow_pasted_field;
 pub use settings_store::SettingsStore;

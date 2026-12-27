@@ -88,6 +88,13 @@ final class MockEngineClient: EngineClient {
     func askHelper(_ request: HelperRequest) { helperRequests.append(request) }
     var helperTold: [HelperTold] = []
     func saveHelperTold(_ told: [HelperTold]) { helperTold = told }
+    /// What a made-up service answers, and what it was asked.
+    var answer: @MainActor (UInt64) async -> FfiTalkDone = { .notAnswered(id: $0, why: .off) }
+    private(set) var questions: [String] = []
+    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone {
+        questions.append(user)
+        return await answer(id)
+    }
     func turn(_ setting: String, on: Bool) {
         let paths: [String: WritableKeyPath<HelperChoice, Bool>] = [
             "helper.events": \.events, "helper.flights": \.flights, "helper.evening": \.evening, "helper.due": \.due, "helper.today": \.today,

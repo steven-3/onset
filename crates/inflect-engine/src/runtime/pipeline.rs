@@ -117,6 +117,9 @@ impl EngineActor {
     /// At key down, queued behind capture. The language model waits for the dictation's style
     /// when the app is still being read: the style decides which instructions to prime.
     pub(super) fn warm_for_dictation(&mut self) {
+        if self.is_talk() {
+            return;
+        }
         self.warm_delivery();
         self.prepare_chatgpt();
         let looking = self

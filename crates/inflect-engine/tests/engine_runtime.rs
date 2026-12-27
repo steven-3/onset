@@ -16,7 +16,7 @@ use inflect_core::{InputHolder, SecretField, SecretWhy};
 use inflect_engine::{
     ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel, Engine, EngineAdapters,
     GgufInspection, HelperPids, HistoryQuery, HistoryStore, HuggingFaceCandidate, HuggingFaceRepo,
-    HuggingFaceSearchResult, LlmProviderFactory, LogMode, ModelRepository,
+    HuggingFaceSearchResult, LlmProviderFactory, LogMode, ModelRepository, NoAnswer,
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -676,6 +676,7 @@ struct FakeHotkeyControl {
     started: Arc<AtomicBool>,
     bindings: Arc<Mutex<Vec<HotkeyBinding>>>,
     paste_last: Arc<Mutex<Option<HotkeyBinding>>>,
+    talk: Arc<Mutex<Option<HotkeyBinding>>>,
 }
 
 impl FakeHotkeyControl {
@@ -685,6 +686,7 @@ impl FakeHotkeyControl {
             started: Arc::new(AtomicBool::new(false)),
             bindings: Arc::new(Mutex::new(Vec::new())),
             paste_last: Arc::default(),
+            talk: Arc::default(),
         }
     }
 
@@ -722,6 +724,11 @@ impl HotkeyListener for FakeHotkeyListener {
 
     fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
         *self.ctrl.paste_last.lock().unwrap() = binding.cloned();
+        Ok(())
+    }
+
+    fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        *self.ctrl.talk.lock().unwrap() = binding.cloned();
         Ok(())
     }
 
@@ -1683,6 +1690,9 @@ enum ObservedEvent {
     Error(InflectError),
     Style(StyleChoice),
     Learned(LearnedWord),
+    TalkStarted,
+    Talk(String),
+    Escape,
 }
 
 struct RecordingObserver {
@@ -1752,6 +1762,18 @@ impl EngineObserver for RecordingObserver {
 
     fn on_word_learned(&self, word: LearnedWord) {
         self.push(ObservedEvent::Learned(word));
+    }
+
+    fn on_talk_started(&self) {
+        self.push(ObservedEvent::TalkStarted);
+    }
+
+    fn on_talk(&self, words: String) {
+        self.push(ObservedEvent::Talk(words));
+    }
+
+    fn on_escape(&self) {
+        self.push(ObservedEvent::Escape);
     }
 
     fn on_download_progress(&self, progress: DownloadProgress) {
@@ -9599,4 +9621,215 @@ fn pasting_again_leaves_learning_from_the_field_alone() {
         (word.term.as_str(), word.heard.as_str()),
         ("Kaitlyn", "Katelyn")
     );
+}
+
+// MARK: Talking to Onset
+
+fn turn_talk_on(rig: &Rig) {
+    change_settings(rig, |settings| settings.helper.talk = true);
+}
+
+fn is_talk(e: &ObservedEvent) -> bool {
+    matches!(e, ObservedEvent::Talk(_))
+}
+
+/// Holds the shortcut of Onset itself while `audio` is said.
+fn talk(rig: &Rig, audio: Vec<f32>) {
+    let levels = count(rig, is_level);
+    rig.audio.push_chunk(audio);
+    rig.hotkey.emit(HotkeyEventKind::TalkDown, now_ms());
+    assert!(wait_count(rig, levels + 1, is_level));
+}
+
+fn wait_idle(rig: &Rig) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig.engine.status() != EngineStatus::Ready {
+        assert!(Instant::now() < deadline, "{:?}", rig.engine.status());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Nothing of what was said is anywhere on this computer.
+fn talk_left_nothing(rig: &Rig) {
+    assert!(nothing_was_pasted_or_copied(rig));
+    assert!(rig.engine.history().unwrap().is_empty());
+    assert_eq!(count(rig, |e| matches!(e, ObservedEvent::Finished(_))), 0);
+    assert_eq!(count(rig, is_saved), 0);
+    assert_eq!(rig.front_app.screen_reads.load(Ordering::SeqCst), 0);
+    let mut folders = vec![rig.paths.root().to_owned()];
+    while let Some(folder) = folders.pop() {
+        for item in fs::read_dir(folder).unwrap() {
+            let path = item.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                let text = String::from_utf8_lossy(&bytes).to_lowercase();
+                assert!(
+                    !text.contains("harbour"),
+                    "{} holds the words",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_said_to_onset_goes_to_the_helper_and_nowhere_else() {
+    let rig = Rig::logged("talk", "um when does the harbour open");
+    use_remote_rewrite(&rig);
+    rig.hotkey.emit(HotkeyEventKind::TalkDown, now_ms());
+    rig.engine.status();
+    assert_eq!(count(&rig, |e| matches!(e, ObservedEvent::TalkStarted)), 0);
+    assert_eq!(*rig.hotkey.talk.lock().unwrap(), None);
+
+    turn_talk_on(&rig);
+    let binding = rig.hotkey.talk.lock().unwrap().clone();
+    assert_eq!(binding, Some(rig.engine.settings().helper.talk_shortcut));
+    talk(&rig, speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, is_talk));
+    let heard = rig
+        .observer
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|e| match e {
+            ObservedEvent::Talk(words) => Some(words.clone()),
+            _ => None,
+        });
+    assert_eq!(heard.as_deref(), Some("um when does the harbour open"));
+    wait_idle(&rig);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+    talk_left_nothing(&rig);
+
+    // The next dictation is one.
+    press(&rig, speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(
+        e,
+        ObservedEvent::Finished(_)
+    )));
+    assert_eq!(count(&rig, is_talk), 1);
+}
+
+#[test]
+fn a_modifier_that_is_part_of_another_shortcut_opens_no_microphone() {
+    let rig = Rig::new("talk-short", "hello");
+    turn_talk_on(&rig);
+    for end in [HotkeyEventKind::Up, HotkeyEventKind::Cancel] {
+        rig.hotkey.emit(HotkeyEventKind::TalkDown, now_ms());
+        rig.hotkey.emit(end, now_ms());
+        rig.engine.status();
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+    assert_eq!(count(&rig, |e| matches!(e, ObservedEvent::TalkStarted)), 0);
+    assert_eq!(count(&rig, is_level), 0);
+}
+
+#[test]
+fn a_cancelled_or_failed_talk_leaves_nothing() {
+    let rig = Rig::logged("talk-cancel", "when does the harbour open");
+    turn_talk_on(&rig);
+    talk(&rig, speech_samples(16_000));
+    rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
+    wait_idle(&rig);
+
+    *rig.stt.transcript_text.lock().unwrap() = String::new();
+    talk(&rig, speech_samples(16_000));
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    wait_idle(&rig);
+
+    talk(&rig, speech_samples(16_000));
+    rig.engine.stop().unwrap();
+    wait_idle(&rig);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(count(&rig, is_talk), 0);
+    talk_left_nothing(&rig);
+}
+
+#[test]
+fn a_question_goes_only_to_the_service_that_may_answer() {
+    let rig = Rig::logged("talk-answer", "hello");
+    use_remote_rewrite(&rig);
+    turn_talk_on(&rig);
+    let ask = || rig.engine.answer("Be short.", "How deep is the harbour?");
+    assert_eq!(ask().unwrap_err(), NoAnswer::Off);
+    assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
+
+    change_settings(&rig, |settings| {
+        settings.helper.answers = Some(ProviderId::new("fake"));
+    });
+    assert_eq!(ask().as_deref(), Ok("A single session."));
+    assert_eq!(
+        *rig.llm.seen_user_prompts.lock().unwrap(),
+        ["How deep is the harbour?"]
+    );
+    assert_eq!(*rig.llm.seen_system_prompts.lock().unwrap(), ["Be short."]);
+    for (error, why) in [
+        (
+            InflectError::Network("could not connect".into()),
+            NoAnswer::Offline,
+        ),
+        (
+            InflectError::Network("deadline expired".into()),
+            NoAnswer::TooSlow,
+        ),
+        (
+            InflectError::Network("refused (HTTP 500)".into()),
+            NoAnswer::Failed,
+        ),
+        (InflectError::Llm("wrong key".into()), NoAnswer::Failed),
+    ] {
+        *rig.llm.response.lock().unwrap() = Err(error);
+        assert_eq!(ask().unwrap_err(), why);
+    }
+    *rig.llm.response.lock().unwrap() = Ok(" \n".to_owned());
+    assert_eq!(ask().unwrap_err(), NoAnswer::Failed);
+    assert!(!rig.log().contains("harbour"), "{}", rig.log());
+
+    // It asks no more once the service is gone, also when another one takes its name.
+    rig.engine.delete_mode(&ModeId::new("llm-mode")).unwrap();
+    rig.engine
+        .delete_provider(&ProviderId::new("fake"))
+        .unwrap();
+    assert_eq!(rig.engine.settings().helper.answers, None);
+    assert_eq!(ask().unwrap_err(), NoAnswer::Off);
+}
+
+#[test]
+fn a_dictation_can_start_while_an_answer_is_awaited() {
+    let rig = Rig::new("talk-answer-slow", "hello world");
+    use_remote_rewrite(&rig);
+    turn_talk_on(&rig);
+    change_settings(&rig, |settings| {
+        settings.mode = ModeId::clean();
+        settings.helper.answers = Some(ProviderId::new("fake"));
+    });
+    let gate = Gate::closed();
+    *rig.llm.gate.lock().unwrap() = Some(gate.clone());
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| rig.engine.answer("", "Why?"));
+        while rig.llm.seen_user_prompts.lock().unwrap().is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        dictate(&rig, speech_samples(4_800), "Hello world");
+        gate.open();
+        assert_eq!(asked.join().unwrap().as_deref(), Ok("A single session."));
+    });
+}
+
+#[test]
+fn escape_closes_a_card_only_while_talking_is_on() {
+    let rig = Rig::new("talk-escape", "hello");
+    let escapes = || count(&rig, |e| matches!(e, ObservedEvent::Escape));
+    rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
+    rig.engine.status();
+    assert_eq!(escapes(), 0);
+    turn_talk_on(&rig);
+    rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
+    assert!(wait_count(&rig, 1, |e| matches!(e, ObservedEvent::Escape)));
 }

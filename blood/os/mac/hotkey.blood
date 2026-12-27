@@ -188,16 +188,9 @@ fn refusal() -> onset.core.error.InflectError needs { System } {
 fn end(move r: Running) needs { onset.os.mac.cf.Cf, Events } {
     let Running { tap, thread, number } = move r
     tap.with({ t =>
-        if t.runs.load(.Acquire) {
-            // The thread may end as soon as it sees `stopping`, and its loop and source go with it.
-            let run_loop = onset.os.mac.cf.Cf.retain_object(onset.os.mac.cf.borrowed(t.run_loop.load(.Acquire)))
-            defer onset.os.mac.cf.release(move run_loop)
-            let source = onset.os.mac.cf.Cf.retain_object(onset.os.mac.cf.borrowed(t.source.load(.Acquire)))
-            defer onset.os.mac.cf.release(move source)
-            t.stopping.store(true, .Release)
-            // The source stops the loop from within, so this also works right after the start.
-            wake(t)
-        }
+        t.stopping.store(true, .Release)
+        // The source stops the loop from within, so this also works right after the start.
+        if t.runs.load(.Acquire) { wake(t) }
     })
     std.sys.Thread.join(move thread)
     tap.with({ t =>

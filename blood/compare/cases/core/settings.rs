@@ -9,7 +9,6 @@ pub fn files() -> Vec<String> {
     let new = serde_json::to_value(Settings::default()).unwrap();
     let mut mine = new.clone();
     mine["hotkey"] = json!({"modifiers": ["Control", "LeftOption"], "key": "Space"});
-    mine["paste_last"] = json!({"enabled": true, "shortcut": {"modifiers": ["Option", "Command"], "key": "V"}});
     mine["mic_device"] = json!("mic-1");
     mine["speech_model"] = json!("parakeet-tdt-0.6b-v3");
     mine["spoken_language"] = json!("nl");
@@ -18,12 +17,14 @@ pub fn files() -> Vec<String> {
     mine["providers"] = crate::core_provider::PROVIDERS.iter().map(|p| read(p)).collect();
     mine["fix_slips"] = json!("groq");
     mine["app_styles"] = read(crate::core_style::STYLES[2]);
+    mine["paste_last"] = json!({"enabled": true, "shortcut": {"modifiers": [], "key": "F9"}});
     mine["warm"] = json!({"unload_after_idle_secs": null, "preroll_ms": 250});
     mine["history"] = json!({"enabled": false, "max_entries": 500, "retention_days": 30});
     mine["updates"] = json!({"channel": "nightly", "auto_check": false});
     mine["helper"] = json!({"waiting": true, "finished": false, "failed": true,
         "servers": [{"server": "https://mini.example.ts.net", "name": "Mini"}],
         "calendar": true, "flights": false, "reminders": true, "today": false,
+        "talk": true, "talk_shortcut": {"modifiers": ["RightControl"], "key": null}, "answers": "groq",
         "told": [{"key": 9_007_199_254_740_991u64, "at": 1_798_360_920_000u64, "again": 1_798_361_820_000u64, "own": true},
             {"key": 1, "at": 2, "again": null, "own": false}]});
     // What the first version wrote, with the switch that did nothing.
@@ -52,13 +53,6 @@ fn read(text: &str) -> Value {
 struct Wanted {
     settings: Settings,
     id: ModeId,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Both {
-    hold: HotkeyBinding,
-    paste: HotkeyBinding,
-    on: bool,
 }
 
 pub fn cases(module: &mut Module) {
@@ -107,17 +101,21 @@ pub fn cases(module: &mut Module) {
         json!({"error": b.validate().err().map(|e| e.to_string()), "text": b.to_string(),
             "symbols": b.display_symbols(), "modifier_only": b.is_modifier_only()})
     });
-    let keys = ["V", "v", "Space", "F9"];
-    let mut shortcut = || HotkeyBinding {
-        modifiers: (0..random.below(4)).map(|_| *random.pick(&all)).collect(),
-        key: (!random.one_in(4)).then(|| (*random.pick(&keys)).to_owned()),
+    // Few keys, so that many of them clash.
+    let mut some = || HotkeyBinding {
+        modifiers: (0..random.below(3)).map(|_| *random.pick(&all)).collect(),
+        key: random.one_in(2).then(|| (*random.pick(&["V", "Space", "v", "nothing"])).to_owned()),
     };
-    let both: Vec<Both> = (0..60_000).map(|n| Both { hold: shortcut(), paste: shortcut(), on: n % 4 != 0 }).collect();
-    module.case("paste_last", both, |both| {
-        let mut settings = Settings { hotkey: both.hold.clone(), ..Settings::default() };
-        settings.paste_last.shortcut = both.paste.clone();
-        settings.paste_last.enabled = both.on;
-        json!({"trouble": settings.check_paste_last().err(), "listens": settings.paste_last_shortcut()})
+    let shortcuts: Vec<Settings> = (0..40_000usize)
+        .map(|n| {
+            let mut settings = Settings { hotkey: some(), ..Settings::default() };
+            (settings.paste_last.shortcut, settings.helper.talk_shortcut) = (some(), some());
+            (settings.paste_last.enabled, settings.helper.talk) = (n % 4 > 1, n % 2 == 0);
+            settings
+        })
+        .collect();
+    module.case("shortcuts", shortcuts, |s| {
+        json!({"trouble": s.check_shortcuts().err(), "paste": s.paste_last_shortcut(), "talk": s.talk_shortcut()})
     });
     let refs: Vec<&str> = files.iter().map(String::as_str).collect();
     let ids: Vec<ModeId> = Mode::built_in().into_iter().map(|m| m.id).chain([ModeId::raw(), ModeId::new("mode-1"), ModeId::new("x")]).collect();

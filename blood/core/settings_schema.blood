@@ -27,6 +27,7 @@ pub enum SettingGroup {
     Memory
     Helper
     Agenda
+    Talk
 }
 
 pub fn SettingGroup.label(g: SettingGroup) -> str {
@@ -40,6 +41,7 @@ pub fn SettingGroup.label(g: SettingGroup) -> str {
         .Memory => "Memory"
         .Helper => "T3 Code"
         .Agenda => "Calendar and reminders"
+        .Talk => onset.core.copy.TALK_TO_ONSET.clone()
     }
 }
 
@@ -594,6 +596,33 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default_value: .Bool(defaults.helper.today)
             platforms: [.MacOs]
         },
+        SettingDescriptor {
+            id: "helper.talk"
+            group: .Talk
+            label: onset.core.copy.TALK_TO_ONSET.clone()
+            help: onset.core.copy.TALK_ABOUT.clone()
+            kind: .Switch
+            default_value: .Bool(defaults.helper.talk)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.talk_shortcut"
+            group: .Talk
+            label: "Shortcut to talk to Onset"
+            help: "Hold it, say what you need, and let go."
+            kind: .Shortcut
+            default_value: .Shortcut(defaults.helper.talk_shortcut.clone())
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.answers"
+            group: .Talk
+            label: "Answer questions"
+            help: onset.core.copy.ANSWERS_ABOUT.clone()
+            kind: .PlatformList { source: .Services, nullable: true }
+            default_value: .ListItem(.None)
+            platforms: [.MacOs]
+        },
     ]
 }
 
@@ -638,6 +667,9 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "helper.reminders" => .Bool(s.helper.reminders)
         "helper.due" => .Bool(s.helper.due)
         "helper.today" => .Bool(s.helper.today)
+        "helper.talk" => .Bool(s.helper.talk)
+        "helper.talk_shortcut" => .Shortcut(s.helper.talk_shortcut.clone())
+        "helper.answers" => .ListItem(if s.helper.answers is .Some(service) { .Some(service.text.clone()) } else { .None })
         _ => fail .Io("unknown setting id: $id")
     }
 }
@@ -685,21 +717,18 @@ priv fn check_value(desc: SettingDescriptor, value: SettingValue) fails { onset.
     fail .Io("wrong value type for setting $id (expected ${desc.kind.cli_label()})")
 }
 
-/// Takes the shortcuts of `changed`, unless the two would clash.
-priv fn change_shortcuts(mut s: onset.core.settings.Settings, changed: onset.core.settings.Settings) fails { onset.core.error.InflectError } {
-    if changed.paste_last_trouble() is .Some(why) { fail .Io(why.clone()) }
-    s.hotkey = changed.hotkey.clone()
-    s.paste_last = changed.paste_last.clone()
-}
-
 pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingValue) fails { onset.core.error.InflectError } {
     let .Some(desc) = setting_descriptor(id) else { fail .Io("unknown setting id: $id") }
     check_value(desc, value)?
     match value {
         .Shortcut(binding) => {
             let changed = s.clone()
-            if id == "hotkey" { changed.hotkey = binding.clone() } else { changed.paste_last.shortcut = binding.clone() }
-            change_shortcuts(mut s, changed)?
+            match id {
+                "paste_last.shortcut" => { changed.paste_last.shortcut = binding.clone() }
+                "helper.talk_shortcut" => { changed.helper.talk_shortcut = binding.clone() }
+                _ => { changed.hotkey = binding.clone() }
+            }
+            s = without_clash(changed)?
         }
         .Choice(chosen) => {
             match id {
@@ -719,15 +748,8 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
             match id {
                 "mic_device" => { s.mic_device = item.clone() }
                 "speech_model" => { s.speech_model = if item is .Some(text) { .Some(onset.core.ids.ModelId { text: text.clone() }) } else { .None } }
-                "fix_slips" => {
-                    let service: Option<onset.core.ids.ProviderId> = .None
-                    if item is .Some(text) {
-                        let chosen = onset.core.ids.ProviderId { text: text.clone() }
-                        if !s.is_a_service(chosen) { fail .Io("$text is not a connected service. Connect one in Models first") }
-                        service = .Some(chosen)
-                    }
-                    s.fix_slips = service
-                }
+                "fix_slips" => { s.fix_slips = connected_service(s, item)? }
+                "helper.answers" => { s.helper.answers = connected_service(s, item)? }
                 "spoken_language" => {
                     if item is .Some(code) && !onset.core.language.is_language_choice(code) {
                         fail .Io("unknown language '$code' (expected a code such as en, or ${onset.core.language.ANY_LANGUAGE})")
@@ -753,7 +775,12 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "paste_last.enabled" => {
                     let changed = s.clone()
                     changed.paste_last.enabled = on
-                    change_shortcuts(mut s, changed)?
+                    s = without_clash(changed)?
+                }
+                "helper.talk" => {
+                    let changed = s.clone()
+                    changed.helper.talk = on
+                    s = without_clash(changed)?
                 }
                 "launch_at_login" => { s.launch_at_login = on }
                 "sounds" => { s.sounds = on }
@@ -772,6 +799,19 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
             }
         }
     }
+}
+
+/// `s` itself, unless two of its shortcuts clash.
+priv fn without_clash(s: onset.core.settings.Settings) -> onset.core.settings.Settings fails { onset.core.error.InflectError } {
+    if s.shortcut_trouble() is .Some(why) { fail .Io(why) }
+    s.clone()
+}
+
+priv fn connected_service(s: onset.core.settings.Settings, item: Option<str>) -> Option<onset.core.ids.ProviderId> fails { onset.core.error.InflectError } {
+    let .Some(text) = item else { return .None }
+    let chosen = onset.core.ids.ProviderId { text: text.clone() }
+    if !s.is_a_service(chosen) { fail .Io("$text is not a connected service. Connect one in Models first") }
+    .Some(chosen)
 }
 
 priv fn activation_id(activation: onset.core.settings.Activation) -> str {

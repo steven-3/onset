@@ -563,6 +563,12 @@ pub struct HelperSettings {
     pub reminders: bool,
     pub due: bool,
     pub today: bool,
+    /// The user holds `talk_shortcut` and tells Onset something, which is never typed.
+    pub talk: bool,
+    pub talk_shortcut: HotkeyBinding,
+    /// The connected service that answers what is no command. `None` until the user picks one,
+    /// which is their consent that the words of a question go there.
+    pub answers: Option<ProviderId>,
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold>,
 }
@@ -581,9 +587,18 @@ impl Default for HelperSettings {
             reminders: false,
             due: true,
             today: true,
+            talk: false,
+            talk_shortcut: talk_shortcut(),
+            answers: None,
             told: Vec::new(),
         }
     }
+}
+
+/// Right Command is beside Right Option on every Mac keyboard, and macOS does nothing when it is
+/// held alone. Right Control is missing on a MacBook. On Windows the talk shortcut does not work yet.
+fn talk_shortcut() -> HotkeyBinding {
+    HotkeyBinding::modifier_only(Modifier::RightCommand)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -716,6 +731,36 @@ impl Settings {
             return Err(copy::PASTE_LAST_SAME_KEYS);
         }
         Ok(())
+    }
+
+    /// The shortcut that talks to Onset, while it is on. One that clashes with another, as a file
+    /// changed by hand can have, does nothing.
+    pub fn talk_shortcut(&self) -> Option<&HotkeyBinding> {
+        let works = self.helper.talk && self.check_talk().is_ok();
+        works.then_some(&self.helper.talk_shortcut)
+    }
+
+    /// What is wrong with the shortcut that talks to Onset, in words for the user.
+    pub fn check_talk(&self) -> std::result::Result<(), &'static str> {
+        let talk = &self.helper.talk_shortcut;
+        let clashes =
+            |other: &HotkeyBinding| talk.is_pressed_with(other) || other.is_pressed_with(talk);
+        if !self.helper.talk {
+            return Ok(());
+        }
+        if clashes(&self.hotkey) {
+            return Err(copy::TALK_SAME_AS_HOLD);
+        }
+        if self.paste_last.enabled && clashes(&self.paste_last.shortcut) {
+            return Err(copy::TALK_SAME_AS_PASTE_LAST);
+        }
+        Ok(())
+    }
+
+    /// What is wrong with the shortcuts together, in words for the user.
+    pub fn check_shortcuts(&self) -> std::result::Result<(), &'static str> {
+        self.check_paste_last()?;
+        self.check_talk()
     }
 
     /// Whether `id` is a connected service, and not the model on this computer.
@@ -902,6 +947,51 @@ mod tests {
         // It would paste whenever somebody touches that key.
         let bare = check("Right Option", "Left Option");
         assert_eq!(bare, Err(copy::PASTE_LAST_NEEDS_KEY));
+    }
+
+    #[test]
+    fn the_talk_shortcut_shares_no_keys_with_the_others() {
+        let check = |hold: &str, paste: &str, talk: &str| {
+            let mut settings = Settings {
+                hotkey: HotkeyBinding::parse(hold).unwrap(),
+                ..Settings::default()
+            };
+            settings.paste_last.enabled = true;
+            settings.paste_last.shortcut = HotkeyBinding::parse(paste).unwrap();
+            settings.helper.talk_shortcut = HotkeyBinding::parse(talk).unwrap();
+            assert_eq!(settings.check_talk(), Ok(()), "it is off");
+            assert_eq!(settings.talk_shortcut(), None, "it is off");
+            settings.helper.talk = true;
+            let result = settings.check_talk();
+            assert_eq!(settings.talk_shortcut().is_some(), result.is_ok());
+            result
+        };
+        let paste = "Control+Command+V";
+        for (hold, talk) in [
+            ("Right Option", "Right Command"),
+            ("Right Option", "Right Control"),
+            ("Right Option", "Control+Space"),
+            ("Fn", "Right Command"),
+            ("Control+Option+Space", "Right Command"),
+        ] {
+            assert_eq!(check(hold, paste, talk), Ok(()), "{hold}, {talk}");
+        }
+        for (hold, talk) in [
+            ("Right Command", "Right Command"),
+            ("Command", "Right Command"),
+            ("Right Option", "Right Option+Space"),
+            ("Right Command+D", "Right Command"),
+            ("F9", "F9"),
+        ] {
+            let result = check(hold, paste, talk);
+            assert_eq!(result, Err(copy::TALK_SAME_AS_HOLD), "{hold}, {talk}");
+        }
+        for talk in ["Control+Command+V", "Command", "Control"] {
+            let result = check("Right Option", paste, talk);
+            assert_eq!(result, Err(copy::TALK_SAME_AS_PASTE_LAST), "{talk}");
+        }
+        // Somebody who holds the other Command key means the paste.
+        assert_eq!(check("Right Option", paste, "Left Command"), Ok(()));
     }
 
     #[test]

@@ -33,6 +33,7 @@ fn news(state: &str, id: &str, title: &str, time: u64) -> Vec<u8> {
 }
 
 const FREE: HelperScreen = HelperScreen {
+    bar_free: true,
     free: true,
     away: false,
     menu_open: false,

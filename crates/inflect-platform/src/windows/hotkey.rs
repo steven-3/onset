@@ -571,6 +571,7 @@ impl WindowsHotkeyListener {
         let compiled = CompiledShortcuts {
             hold: validate_windows_binding(binding)?,
             paste_last: self.paste_last,
+            talk: None,
         };
         let accept_injected = accept_injected_from_env();
 

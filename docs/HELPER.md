@@ -60,7 +60,7 @@ Blood compiles for macOS 15 and has no switch for an older one. `build.sh` there
 
 ## The calendar and the reminders
 
-The second thing the helper of the Mac app tells is what is coming up. `onset-helper` has no part in it: the resident process reads the calendars and reminders of the Mac through EventKit, so also Google calendars that were added to the Mac. No network and no language model is involved, and no title, place or note goes into a log or a file.
+The second thing the helper of the Mac app tells is what is coming up. `onset-helper` has no part in it: the resident process reads the calendars and reminders of the Mac through EventKit, so also Google calendars that were added to the Mac. No network and no language model is involved, but for a question about the day (below), and no title, place or note goes into a log or a file.
 
 - `crates/inflect-engine/src/helper/agenda.rs` has every rule. It gets the items, the time and the time zone, and `HelperDesk` shows one card at a time for threads, events and reminders together.
 - `apps/macos/Inflect/Agenda.swift` is EventKit behind the small protocol `AgendaSource`. Checks, pictures and the demo use the made-up `AgendaSample`. A trial build does so with `--made-up-agenda`.
@@ -85,6 +85,33 @@ The second thing the helper of the Mac app tells is what is coming up. `onset-he
 macOS asks for permission at the click on the switch, and at no other time. EventKit has no public name for the travel time, so Onset asks for the hidden one, and goes without it should macOS no longer have it. The addresses that open one event in Calendar and one reminder in Reminders are not documented by Apple either.
 
 Not proven: the real question of macOS and a real calendar, because no check may touch those of the person at the Mac. Whether the two addresses open the right item.
+
+## Talking to Onset
+
+The third part answers. With **Settings > Helper > Talk to Onset** on, the user holds a second shortcut and says something to Onset itself. It uses the microphone, the speech model and the bar of a dictation, and no process or timer of its own.
+
+- `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. The field and the window in front are not read.
+- `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went.
+- `HelperAgent.swift` carries it out. `Screenshot.swift` starts the `screencapture` of macOS, and `Agenda.swift` writes the reminder.
+
+The shortcut is Right Command at first. It is beside Right Option, every Mac keyboard has it, and macOS does nothing when it is held alone. Right Control is missing on a MacBook. A modifier alone has to be down for 0.2 seconds before the microphone opens, and another key ends it, so Right Command and C still copies. Keys of hold to talk or of Paste last dictation are refused.
+
+| What | For example | What happens |
+|---|---|---|
+| Screenshot | "Screenshot this", "a part of the screen", "the whole screen", "to the clipboard" | The picture goes where the screenshots of macOS go. The card has Show |
+| Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
+| Thread | "Open the thread that waits" | It opens |
+| Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow" | At most five rows from the calendar, the reminders and the threads |
+| End | "Never mind", Escape | Nothing |
+
+- A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
+- "At 5" is the next 5 o'clock at which people are awake. "9 in the morning", "17:00", noon and midnight are what they say. A time that has passed today, said with "today", makes a reminder without a time.
+- Onset never deletes, sends, buys or answers anything. The only thing it takes out is the reminder it has just added.
+- The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
+
+**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service is told that these are data, it has no tools, and its answer is only shown: as plain text, without markup, in at most four lines. After 8 seconds the card says that it took too long.
+
+Not proven: a real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
 
 ## When it speaks
 

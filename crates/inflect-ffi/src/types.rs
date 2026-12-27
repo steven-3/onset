@@ -838,6 +838,10 @@ pub struct FfiHelperSettings {
     pub due: bool,
     pub today: bool,
     pub told: Vec<FfiHelperTold>,
+    pub talk: bool,
+    pub talk_shortcut: FfiHotkeyBinding,
+    /// The service that may answer questions.
+    pub answers: Option<String>,
 }
 
 impl From<HelperSettings> for FfiHelperSettings {
@@ -855,6 +859,9 @@ impl From<HelperSettings> for FfiHelperSettings {
             due: value.due,
             today: value.today,
             told: value.told.into_iter().map(Into::into).collect(),
+            talk: value.talk,
+            talk_shortcut: value.talk_shortcut.into(),
+            answers: value.answers.map(|id| id.as_str().to_owned()),
         }
     }
 }
@@ -874,6 +881,9 @@ impl From<FfiHelperSettings> for HelperSettings {
             due: value.due,
             today: value.today,
             told: value.told.into_iter().map(Into::into).collect(),
+            talk: value.talk,
+            talk_shortcut: value.talk_shortcut.into(),
+            answers: value.answers.map(ProviderId::new),
         }
     }
 }
@@ -1443,6 +1453,7 @@ mirror! { sent SettingGroup:
         Memory,
         Helper,
         Agenda,
+        Talk,
     }
 }
 
@@ -1744,6 +1755,10 @@ pub struct FfiSharedCopy {
     pub agenda_reminders_unasked: String,
     pub agenda_reminders_refused: String,
     pub agenda_not_done: String,
+    pub talk_to_onset: String,
+    pub talk_record: String,
+    pub answers_about: String,
+    pub answers_connect: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.

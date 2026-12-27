@@ -20,9 +20,11 @@ mod pipeline;
 mod requests;
 mod rewrite;
 mod style;
+pub(crate) mod talk;
 
 pub(crate) use messages::{EngineMsg, ObserverEvent, Reply};
 pub(crate) use style::AppInFront;
+pub use talk::NoAnswer;
 
 use self::lost_downloads::{Download, LostDownload};
 use crate::adapters::{EngineAdapters, LlmProviderFactory, ModelRepository};
@@ -96,6 +98,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) style: StyleState,
     /// Auto was picked at key down (`EngineActor::follows_the_app`).
     pub(super) auto: bool,
+    /// The words are for Onset itself: see `talk.rs`.
+    pub(super) talk: bool,
     /// The app the style was chosen for, for the check at the paste, or while it is not chosen yet
     /// what is known of the app.
     /// Its title and its page go no further: neither is logged nor kept.
@@ -258,6 +262,9 @@ pub(crate) fn spawn_runtime(
                     ObserverEvent::DownloadProgress(progress) => {
                         observer.on_download_progress(progress)
                     }
+                    ObserverEvent::TalkStarted => observer.on_talk_started(),
+                    ObserverEvent::Talk(words) => observer.on_talk(words),
+                    ObserverEvent::Escape => observer.on_escape(),
                     ObserverEvent::Error(err) => observer.on_error(err),
                 }
             }
@@ -348,6 +355,7 @@ pub(crate) fn spawn_runtime(
         own_name: rewrite::read_own_name(&front_app),
         learning: learning::Learning::default(),
         paste_last: paste_last::PasteLast::default(),
+        talk_pressed: None,
         settings_store,
         history,
         vocab_store,
@@ -447,6 +455,7 @@ pub(crate) struct EngineActor {
     /// Corrections the user makes in the text field after a paste.
     learning: learning::Learning,
     paste_last: paste_last::PasteLast,
+    talk_pressed: Option<talk::Pressed>,
     settings_store: SettingsStore,
     history: history::HistoryWorker,
     vocab_store: VocabStore,
@@ -512,10 +521,16 @@ impl EngineActor {
         let polish_dl = self.rewriting.as_ref().and_then(|r| r.deadline());
         let idle_dl = self.idle_unload_at;
         let meant_dl = self.correction_deadline();
-        [polish_dl, meant_dl, idle_dl, self.next_lost_download()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            polish_dl,
+            meant_dl,
+            idle_dl,
+            self.next_lost_download(),
+            self.talk_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn process_deadlines(&mut self) {
@@ -536,6 +551,10 @@ impl EngineActor {
 
         if self.idle_unload_at.is_some_and(|at| now >= at) {
             self.idle_time_is_up();
+        }
+
+        if self.talk_deadline().is_some_and(|at| now >= at) {
+            self.talk_is_held();
         }
 
         self.take_up_lost_downloads(now);
@@ -705,6 +724,7 @@ impl EngineActor {
                     (_, result) => result,
                 };
                 match result {
+                    Ok(transcript) if self.is_talk() => self.talk_heard(transcript),
                     Ok(transcript) => {
                         self.apply_session_event(SessionEvent::TranscriptReady {
                             session,
@@ -1070,6 +1090,7 @@ impl EngineActor {
             selected,
             style,
             auto,
+            talk: false,
             to_mail: false,
             selected_text: None,
             rewrite: None,
@@ -1123,8 +1144,13 @@ impl EngineActor {
     /// A cancel keeps what the dictation produced when History is on.
     pub(super) fn cancel_event(&self) -> SessionEvent {
         SessionEvent::Cancel {
-            keep: self.settings.history.enabled,
+            keep: self.keeps_dictation(),
         }
+    }
+
+    /// Whether History may have what is recorded now.
+    pub(super) fn keeps_dictation(&self) -> bool {
+        self.settings.history.enabled && !self.is_talk()
     }
 
     pub(super) fn apply_session_event(&mut self, event: SessionEvent) {
@@ -1157,9 +1183,11 @@ impl EngineActor {
                 self.learning.finish();
                 if let Some(session) = self.session.session_id() {
                     self.ask_for_microphone_again(session);
-                    self.tell_expected_style(session);
-                    self.look_at_app(session);
-                    self.read_names(session);
+                    if !self.is_talk() {
+                        self.tell_expected_style(session);
+                        self.look_at_app(session);
+                        self.read_names(session);
+                    }
                 }
             }
             self.idle_unload_at = None;

@@ -15,7 +15,7 @@ use inflect_core::{
     get_setting as core_get_setting, language_model, set_setting as core_set_setting,
     setting_descriptors as core_setting_descriptors,
 };
-use inflect_engine::{Engine, LogMode};
+use inflect_engine::{Engine, LogMode, TalkDone};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -31,6 +31,10 @@ pub trait FfiEngineObserver: Send + Sync {
     fn on_dictation_saved(&self, entry: FfiHistoryEntry);
     /// A dictation was not pasted and is not in History: `entry` has the last copy of its words.
     fn on_dictation_unsaved(&self, entry: FfiHistoryEntry);
+    /// See `EngineObserver`: what is said now is for Onset, what was said, and Escape at rest.
+    fn on_talk_started(&self);
+    fn on_talk(&self, words: String);
+    fn on_escape(&self);
     /// The style of the dictation under way is known. Once per dictation while app styles are
     /// on, shortly after the key goes down.
     fn on_style_chosen(&self, choice: FfiStyleChoice);
@@ -71,6 +75,18 @@ impl EngineObserver for ObserverBridge {
 
     fn on_dictation_unsaved(&self, entry: HistoryEntry) {
         self.0.on_dictation_unsaved(entry.into());
+    }
+
+    fn on_talk_started(&self) {
+        self.0.on_talk_started();
+    }
+
+    fn on_talk(&self, words: String) {
+        self.0.on_talk(words);
+    }
+
+    fn on_escape(&self) {
+        self.0.on_escape();
     }
 
     fn on_style_chosen(&self, choice: StyleChoice) {
@@ -184,6 +200,16 @@ impl InflectHandle {
         core_set_setting(&mut settings, &id, value.into())?;
         self.engine.update_settings(settings)?;
         Ok(())
+    }
+
+    /// Asks the service that may answer questions, and answers for `FfiHelperDesk::talk_done`.
+    /// Takes seconds.
+    pub fn answer(&self, id: u64, system: String, user: String) -> FfiTalkDone {
+        match self.engine.answer(&system, &user) {
+            Ok(answer) => TalkDone::Answered { id, answer },
+            Err(why) => TalkDone::NotAnswered { id, why },
+        }
+        .into()
     }
 
     pub fn list_modes(&self) -> Vec<FfiMode> {
@@ -644,10 +670,10 @@ pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
     binding.display_symbols()
 }
 
-/// What is wrong with the two shortcuts in `settings` together, in words for the user.
+/// What is wrong with the shortcuts in `settings` together, in words for the user.
 #[uniffi::export]
 pub fn shortcut_problem(settings: FfiSettings) -> Option<String> {
-    let checked = inflect_core::Settings::from(settings).check_paste_last();
+    let checked = inflect_core::Settings::from(settings).check_shortcuts();
     checked.err().map(str::to_owned)
 }
 
@@ -853,7 +879,22 @@ pub fn shared_copy() -> FfiSharedCopy {
         agenda_reminders_unasked: copy::AGENDA_REMINDERS_UNASKED.to_owned(),
         agenda_reminders_refused: copy::AGENDA_REMINDERS_REFUSED.to_owned(),
         agenda_not_done: copy::AGENDA_NOT_DONE.to_owned(),
+        talk_to_onset: copy::TALK_TO_ONSET.to_owned(),
+        talk_record: copy::TALK_RECORD.to_owned(),
+        answers_about: copy::ANSWERS_ABOUT.to_owned(),
+        answers_connect: copy::ANSWERS_CONNECT.to_owned(),
     }
+}
+
+/// The label of the switch that lets this service answer questions, and what it then gets.
+#[uniffi::export]
+pub fn answers_with(service: String) -> String {
+    copy::answers_with(&service)
+}
+
+#[uniffi::export]
+pub fn answers_consent(service: String) -> String {
+    copy::answers_consent(&service)
 }
 
 /// The words for one step of an update.

@@ -138,6 +138,7 @@ extension SnapshotRenderer {
     static func scenarios(to directory: URL) throws {
         let fixtures = try RenderFixtures(in: directory)
         try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
+        try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
         try agendaScenes(to: directory.appending(path: "agenda", directoryHint: .isDirectory), fixtures.store(.typical))
 
         for scenario in Scenario.allCases {
@@ -306,6 +307,7 @@ extension SnapshotRenderer {
             }
             try render("shortcut") { ShortcutRecorder() }
             try render("shortcut-paste-last") { ShortcutRecorder(use: .pasteLast) }
+            try render("shortcut-talk") { ShortcutRecorder(use: .talk) }
             try render("license") { LicenseView(close: {}) }
 
             if scenario == .typical {
@@ -313,7 +315,7 @@ extension SnapshotRenderer {
                     store.section = section
                     try window("compact-" + section.rawValue.lowercased(), size: LayoutSize.compactWindow) { Workspace() }
                 }
-                for tab in [SettingsTab.general, .privacy] {
+                for tab in [SettingsTab.general, .helper, .privacy] {
                     store.tab = tab
                     try window("compact-\(tab)", size: LayoutSize.compactWindow) { Workspace() }
                 }
@@ -457,7 +459,7 @@ final class HelperSample {
     func later() { desk.later(now: now) }
 
     func view(free: Bool = true) -> FfiHelperView {
-        desk.view(choice: choice, screen: FfiHelperScreen(free: free, away: false, menuOpen: false, idleMs: 0), now: now)
+        desk.view(choice: choice, screen: FfiHelperScreen(free: free, barFree: free, away: false, menuOpen: false, idleMs: 0), now: now)
     }
 
     /// Gives it what a calendar and a list of reminders would, at `clock` of a day in December.
@@ -467,6 +469,14 @@ final class HelperSample {
                        zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: twelveHours), now: now)
     }
     func stopKind() { _ = desk.stopKind(now: now) }
+    /// Says `words` to Onset. `done` is how the order went.
+    func say(_ words: String, _ done: ((UInt64) -> FfiTalkDone)? = nil, service: String? = "OpenRouter") {
+        let order = desk.talked(words: words, choice: choice, service: service,
+                                zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: false), now: now)
+        var asked: UInt64 = 0
+        if case .ask(let id, _, _) = order { asked = id }
+        if let done { desk.talkDone(done: done(asked), now: now) }
+    }
 }
 
 /// Made-up events and reminders, for pictures, checks and the demo.
@@ -476,6 +486,7 @@ final class AgendaSample: AgendaSource {
     /// What the user answers when macOS asks.
     var answer = AgendaAccess.granted
     var items = AgendaItems()
+    var fails = false
     private(set) var asked: [AgendaKind] = []
     private(set) var reads = 0
     private(set) var finished: [String] = []
@@ -523,13 +534,107 @@ final class AgendaSample: AgendaSource {
         items.reminders.removeAll { $0.id == id }
         return true
     }
+    func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String? {
+        guard !fails else { return nil }
+        items.reminders.append(FfiAgendaReminder(id: "made \(title)", title: title, due: due, wholeDay: wholeDay))
+        return "made \(title)"
+    }
+    func remove(_ id: String) async -> Bool {
+        let before = items.reminders.count
+        items.reminders.removeAll { $0.id == id }
+        return items.reminders.count < before
+    }
     func page(_ link: FfiAgendaLink) -> URL? {
         if case .call(let web) = link { URL(string: web) } else { nil }
     }
     func rest() { rested = true }
 }
 
+/// Takes no picture of anything.
+final class ScreenshotSample: ScreenshotTaker {
+    var answer = FfiTalkDone.shotSaved(path: "/made-up/Screenshot.png")
+    private(set) var taken: [(FfiShotOf, copies: Bool)] = []
+    func take(_ of: FfiShotOf, copies: Bool) async -> FfiTalkDone {
+        taken.append((of, copies))
+        return copies ? .shotCopied : answer
+    }
+}
+
 extension SnapshotRenderer {
+    /// Everything the app shows to somebody who talks to it.
+    private static func talkScenes(to folder: URL, _ store: Store) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let client = store.engine as? MockEngineClient else { return }
+        typealias Sample = AgendaSample
+        let long = "Quarterly planning with everybody from design, sales and support, and the new office"
+        let day = AgendaItems(events: [Sample.event(0, "10:30", "Design review", call: true), Sample.event(0, "15:30", long), Sample.event(1, "7:10", "Flight to Lisbon")],
+                              reminders: [Sample.reminder("9:00", "Water the plants"), Sample.reminder("14:00", "Call the bank"), Sample.reminder(nil, "Pay rent")])
+        let answer = "The moon is about 384,000 km away. That is about thirty times the width of the Earth, and light needs a little more than a second to get there."
+        let said: [(String, ((UInt64) -> FfiTalkDone)?, String?)] = [
+            ("What’s next?", nil, nil),
+            ("Did I forget something?", nil, nil),
+            ("What’s still open?", nil, nil),
+            ("What’s on tomorrow?", nil, nil),
+            ("Remind me at 5 to call the bank", { _ in .reminded(id: "made") }, nil),
+            ("Remind me to buy milk, eggs and bread", { _ in .reminded(id: "made") }, nil),
+            ("Undo that", nil, nil),
+            ("Take a screenshot", { _ in .shotSaved(path: "/made-up.png") }, nil),
+            ("Copy a screenshot of this window", { _ in .shotCopied }, nil),
+            ("Take a screenshot", { _ in .shotRefused }, nil),
+            ("How far is the moon?", nil, "OpenRouter"),
+            ("How far is the moon?", { .answered(id: $0, answer: answer) }, "OpenRouter"),
+            ("What is seventeen times twenty-three, and is that a prime number or not?", { .answered(id: $0, answer: "391. It is 17 × 23, so it is no prime.") }, "OpenRouter"),
+            ("How far is the moon?", { .notAnswered(id: $0, why: .offline) }, "OpenRouter"),
+            ("How far is the moon?", { .notAnswered(id: $0, why: .tooSlow) }, "OpenRouter"),
+            ("How far is the moon?", nil, nil),
+        ]
+        let alerts = said.compactMap { words, done, service in
+            let sample = HelperSample()
+            sample.news("waiting", 0)
+            sample.news("waiting", 3)
+            sample.agenda("9:52", day)
+            sample.say(words, done, service: service)
+            return sample.view().alert
+        }
+        for (name, notch) in [("cards", nil), ("cards-notch", CGSize(width: 200, height: 38))] as [(String, CGSize?)] {
+            try writePair(to: folder, name: name, size: CGSize(width: notch == nil ? 1780 : 1400, height: 1000)) {
+                ZStack {
+                    Onset.desktop
+                    HStack(alignment: .top, spacing: Space.section) {
+                        ForEach(0..<3, id: \.self) { column in
+                            VStack(spacing: Space.section) {
+                                ForEach(alerts.indices.filter { $0 % 3 == column }, id: \.self) { index in
+                                    let bar = BarPicture(.alert(alerts[index]))
+                                    if let notch { bar.around(notch).fixedSize() } else { bar.floating }
+                                }
+                            }
+                        }
+                    }
+                }.onset(store)
+            }
+        }
+
+        store.section = .settings
+        store.tab = .helper
+        let services = [ProviderConfig(id: "a", name: "OpenRouter", kind: .openAiCompatible(baseUrl: "https://openrouter.ai/api/v1", model: "m", key: nil)),
+                        ProviderConfig(id: "b", name: "Groq", kind: .openAiCompatible(baseUrl: "https://api.groq.com/openai/v1", model: "m", key: nil))]
+        let before = store.settings
+        client.helper = HelperState(view: HelperSample(nil).view())
+        for (name, count, on, answers) in [("off", 0, false, nil), ("no-service", 0, true, nil), ("service-off", 1, true, nil),
+                                           ("service-on", 1, true, "a"), ("services", 2, true, "b")] as [(String, Int, Bool, ProviderId?)] {
+            store.update {
+                $0.providers = Array(services.prefix(count))
+                ($0.helper.talk, $0.helper.answers) = (on, answers)
+            }
+            let size = CGSize(width: LayoutSize.window.width, height: 900)
+            try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        store.update { $0 = before }
+        client.helper = HelperState()
+    }
+
     /// Everything the app shows about the calendar and the reminders.
     private static func agendaScenes(to folder: URL, _ store: Store) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -586,13 +691,13 @@ extension SnapshotRenderer {
         }
 
         store.section = .settings
-        store.tab = .general
+        store.tab = .helper
         for (name, calendar, reminders) in [
             ("off", nil, nil), ("on", .granted, .granted), ("refused", .limited, .refused), ("asking", .asking, .unasked),
         ] as [(String, AgendaAccess?, AgendaAccess?)] {
             store.update { ($0.helper.calendar, $0.helper.reminders) = (calendar != nil, reminders != nil) }
             client.helper = HelperState(view: HelperSample(nil).view(), calendar: calendar, reminders: reminders)
-            let size = CGSize(width: LayoutSize.window.width, height: 2300)
+            let size = CGSize(width: LayoutSize.window.width, height: 1400)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
                 ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
@@ -660,9 +765,9 @@ extension SnapshotRenderer {
 
         // Settings, without a machine and with one or two in every standing.
         store.section = .settings
-        store.tab = .general
+        store.tab = .helper
         func settings(_ name: String) throws {
-            let size = CGSize(width: LayoutSize.window.width, height: 1960)
+            let size = CGSize(width: LayoutSize.window.width, height: 1200)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
                 ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }

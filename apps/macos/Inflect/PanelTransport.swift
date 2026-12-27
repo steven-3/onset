@@ -141,7 +141,7 @@ nonisolated enum PanelMessage: Codable {
     case failure(UUID, String)
     case event(EngineEvent)
     case menu(CGRect)
-    case openWindow, chooseModel
+    case openWindow, chooseModel, helperSettings
 }
 
 nonisolated struct PanelSession: Codable {
@@ -217,7 +217,7 @@ nonisolated final class PanelConnection: @unchecked Sendable {
                 case let .result(id, data): finish(id, .success(data))
                 case let .failure(id, text): finish(id, .failure(EngineFailure(message: text)))
                 case .event: DispatchQueue.main.async { receive(message) }
-                case .menu, .openWindow, .chooseModel:
+                case .menu, .openWindow, .chooseModel, .helperSettings:
                     lock.withLock { unhandled += 1 }
                     DispatchQueue.main.async { [self] in
                         lock.withLock { unhandled -= 1 }
