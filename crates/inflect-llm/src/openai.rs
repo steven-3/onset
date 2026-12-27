@@ -1,7 +1,7 @@
 use crate::http::{
-    ConnectionVerdict, ERROR_BODY_LIMIT, ValidatedBaseUrl, build_agent, classify_http_verdict,
-    cut_off, elapsed_ms_u32, map_http_status_error, map_transport_error, read_bounded_string,
-    read_sse_events, remaining_or_expired,
+    ConnectionVerdict, ERROR_BODY_LIMIT, ValidatedBaseUrl, broken_off, build_agent,
+    classify_http_verdict, cut_off, elapsed_ms_u32, map_http_status_error, map_transport_error,
+    read_bounded_string, read_sse_events, remaining_or_expired,
 };
 use inflect_core::{InflectError, LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use serde::{Deserialize, Serialize};
@@ -241,6 +241,8 @@ impl LlmProvider for OpenAiCompatibleProvider {
         let mut completion_tokens = None;
         let mut saw_done = false;
         let mut saw_valid_chunk = false;
+        // Every service says why it stopped, before `[DONE]` or in place of it.
+        let mut saw_finish = false;
 
         let reader = BufReader::new(resp.into_body().into_reader());
         read_sse_events(reader, req.deadline, &mut |event| {
@@ -280,6 +282,7 @@ impl LlmProvider for OpenAiCompatibleProvider {
                 if choice.finish_reason.as_deref() == Some("length") {
                     return Err(cut_off());
                 }
+                saw_finish |= choice.finish_reason.is_some();
             }
 
             Ok(ControlFlow::Continue(()))
@@ -289,6 +292,9 @@ impl LlmProvider for OpenAiCompatibleProvider {
             return Err(InflectError::Llm(
                 "provider stream ended without any completion chunks".to_owned(),
             ));
+        }
+        if !saw_done && !saw_finish && !full_text.is_empty() {
+            return Err(broken_off());
         }
 
         Ok(LlmResponse {
