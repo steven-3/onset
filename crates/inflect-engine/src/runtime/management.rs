@@ -93,7 +93,11 @@ impl EngineActor {
         self.apply_settings(settings, true)
     }
 
-    pub(super) fn apply_settings(&mut self, settings: Settings, save: bool) -> Result<()> {
+    pub(super) fn apply_settings(&mut self, mut settings: Settings, save: bool) -> Result<()> {
+        let shortcut_kept = settings.helper.talk_shortcut == self.settings.helper.talk_shortcut;
+        if settings.helper.talk && !self.settings.helper.talk && shortcut_kept {
+            settings.free_talk_shortcut();
+        }
         let hotkey_changed = settings.hotkey != self.settings.hotkey;
         let paste_last_changed = hotkey_changed || settings.paste_last != self.settings.paste_last;
         let shortcuts_changed = paste_last_changed

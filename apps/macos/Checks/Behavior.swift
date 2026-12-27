@@ -1285,6 +1285,23 @@ struct Behavior {
         precondition(!textAndLabels(in: popHost).contains("The disk is full."))
         print("PASS the popover says why an action failed")
 
+        let settingsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                                      backing: .buffered, defer: false)
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentView = NSHostingView(rootView: Color.clear.modifier(ErrorAlert()).onset(store))
+        settingsWindow.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(settingsWindow.attachedSheet == nil)
+        store.error = "The disk is full."
+        try await Task.sleep(for: .milliseconds(600))
+        guard let sheet = settingsWindow.attachedSheet else {
+            throw EngineFailure(message: "A window hides a failed action")
+        }
+        settingsWindow.endSheet(sheet)
+        store.error = nil
+        settingsWindow.close()
+        print("PASS a window says why an action failed")
+
         // Every other step says the same words in Settings and in the popover, and a failure names its step.
         let releases = releasesPageUrl()
         let steps: [(UpdateState, String, Bool)] = [

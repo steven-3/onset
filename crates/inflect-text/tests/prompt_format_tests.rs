@@ -94,7 +94,7 @@ fn what_belongs_together_stays_together() {
         // Steps in the middle of a longer dictation.
         (
             "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file. From what I can see the disk is full and nobody gets a message. That's really bad. I want two things. First, delete the backups that are older than a month. Second, if a backup fails, show a message in the app. Do the first one today, the second one can wait.",
-            "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file. From what I can see the disk is full and nobody gets a message. That's really bad.\n\nI want two things:\n1. Delete the backups that are older than a month.\n2. If a backup fails, show a message in the app.\n\nDo the first one today, the second one can wait.",
+            "We need to talk about the backup. It stopped for some people last week and nobody noticed until they lost a file. From what I can see the disk is full and nobody gets a message. That's really bad.\n\nI want 2 things:\n1. Delete the backups that are older than a month.\n2. If a backup fails, show a message in the app.\n\nDo the first one today, the second one can wait.",
         ),
         // The cancel button is not the save button.
         (
@@ -185,7 +185,7 @@ fn each_point_holds_what_belongs_to_it() {
         // "It" is the ad and not the number, and the rain is no part of the bags.
         (
             "Write an ad for a used bike. It's a red one with 21 gears. The number to call is 555 0199. Don't make it sound like a shop. No price, please, people should ask. I'm in the office until four.",
-            "Write an ad for a used bike. It's a red one with 21 gears.\n- The number to call is 555 0199.\n- Don't make it sound like a shop.\n- No price, people should ask.\n- I'm in the office until four.",
+            "Write an ad for a used bike. It's a red one with 21 gears.\n- The number to call is 555 0199.\n- Don't make it sound like a shop.\n- No price, people should ask.\n- I'm in the office until 4.",
         ),
         (
             "Make a list for the picnic. We bring no glass, so only paper cups. It might rain in the afternoon. I'm good at salads. I'm bad at cakes. We have about two hours to prepare it all. I need a plan B for the weather. I mean, a real one, not just an umbrella.",

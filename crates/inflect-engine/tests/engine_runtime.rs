@@ -9676,6 +9676,22 @@ fn talk_left_nothing(rig: &Rig) {
 }
 
 #[test]
+fn talking_to_onset_turns_on_beside_a_dictation_with_the_same_keys() {
+    let rig = Rig::logged("talk-keys", "hello");
+    let mut settings = rig.engine.settings();
+    settings.hotkey = settings.helper.talk_shortcut.clone();
+    rig.engine.update_settings(settings.clone()).unwrap();
+    settings.helper.talk = true;
+    rig.engine.update_settings(settings.clone()).unwrap();
+    let kept = rig.engine.settings();
+    assert!(kept.helper.talk);
+    assert_eq!(kept.hotkey, settings.hotkey);
+    assert_ne!(kept.helper.talk_shortcut, settings.hotkey);
+    let bound = rig.hotkey.talk.lock().unwrap().clone();
+    assert_eq!(bound, Some(kept.helper.talk_shortcut));
+}
+
+#[test]
 fn what_is_said_to_onset_goes_to_the_helper_and_nowhere_else() {
     let rig = Rig::logged("talk", "um when does the harbour open");
     use_remote_rewrite(&rig);
