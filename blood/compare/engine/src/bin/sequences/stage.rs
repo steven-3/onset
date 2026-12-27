@@ -42,6 +42,7 @@ pub struct State {
     pub moves: u64,
     /// How often something slow was asked for.
     pub waits: u64,
+    waiting: VecDeque<u64>,
     pub chunks: VecDeque<Vec<f32>>,
     pub tail: Vec<f32>,
     pub mic_lost: bool,
@@ -149,6 +150,7 @@ impl Stage {
                 seen: BTreeMap::new(),
                 moves: 0,
                 waits: 0,
+                waiting: VecDeque::new(),
                 chunks: VecDeque::new(),
                 tail: Vec::new(),
                 mic_lost: false,
@@ -214,13 +216,21 @@ impl Stage {
         std::thread::sleep(Duration::from_millis(ms));
     }
 
+    /// Waits while `is_slow`, and goes on in the order in which they came.
     fn wait(&self, is_slow: impl Fn(&State) -> bool) {
         let mut state = self.state();
-        if is_slow(&state) {
-            state.waits += 1;
+        if !is_slow(&state) || state.is_over {
+            state.moves += 1;
+            return;
         }
+        state.waits += 1;
+        let me = state.waiting.back().map_or(0, |last| last + 1);
+        state.waiting.push_back(me);
         let mut state = self.0.1.wait_while(state, |s| !s.is_over && is_slow(s)).unwrap();
+        state.waiting.retain(|it| *it != me);
         state.moves += 1;
+        drop(state);
+        self.takes(4 * me);
     }
 
     pub fn press(&self, kind: HotkeyEventKind, at_ms: u64) {
@@ -607,18 +617,20 @@ impl LlmProvider for Writer {
         let is_cancelled = || cancel.is_cancelled();
         let state = self.stage.state();
         // A cancel can come without a wake, so this looks now and then too.
+        // Later than the engine gives up, so that it never matters who is first.
+        let late = request.deadline + Duration::from_millis(50);
         let mut state = state;
         if state.is_writing_slow {
             state.waits += 1;
         }
-        while state.is_writing_slow && !state.is_over && !is_cancelled() && Instant::now() < request.deadline {
+        while state.is_writing_slow && !state.is_over && !is_cancelled() && Instant::now() < late {
             state = self.stage.0.1.wait_timeout(state, Duration::from_millis(3)).unwrap().0;
         }
         state.moves += 1;
         if is_cancelled() {
             return Err(InflectError::Llm("request cancelled".to_owned()));
         }
-        if Instant::now() >= request.deadline {
+        if Instant::now() >= late {
             return Err(InflectError::Llm("request timed out".to_owned()));
         }
         let text = match state.writes {

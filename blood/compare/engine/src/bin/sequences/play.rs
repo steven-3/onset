@@ -22,9 +22,10 @@ fn settle(engine: &Engine, stage: &Stage) {
         let before = stage.state().moves;
         let _ = engine.status();
         std::thread::sleep(quiet);
-        let _ = engine.status();
+        // A rewrite ends at its limit, whoever was asked and when.
+        let is_writing = quiet == QUIET && engine.status() == EngineStatus::Polishing;
         let mut state = stage.state();
-        quiet = if std::mem::take(&mut state.waits) > 0 { LONG } else { QUIET };
+        quiet = if std::mem::take(&mut state.waits) > 0 || is_writing { LONG } else { QUIET };
         if state.moves == before && quiet == QUIET {
             return;
         }
@@ -220,11 +221,11 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
     seen.insert("vocabulary", vec![vocabulary]);
     seen.insert("settings file", vec![std::fs::read_to_string(paths.settings_path()).unwrap_or_default()]);
     let log = std::fs::read_to_string(paths.log_path()).unwrap_or_default();
-    let mut log: Vec<String> = log.lines().map(crate::log_line).collect();
-    // Looks at two fields that were held up end in any order.
-    for looks in log.chunk_by_mut(|a, b| [a, b].iter().all(|line| line.contains("event=dictation.field "))) {
-        looks.sort();
-    }
+    // A look at the field writes its line from a thread of its own.
+    let (mut looks, log): (Vec<String>, Vec<String>) =
+        log.lines().map(crate::log_line).partition(|line| line.contains("event=dictation.field "));
+    looks.sort();
+    seen.insert("log of looks", looks);
     seen.insert("log", log);
     drop(engine);
     // Two threads can wait for a recognizer that is busy, and either gets it first. One whose
@@ -236,7 +237,7 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
     }
     let own = folder.to_string_lossy().into_owned();
     for line in seen.values_mut().flatten() {
-        *line = crate::without_numbers(&line.replace(&own, "DIR"));
+        *line = crate::without_chance(&line.replace(&own, "DIR"));
     }
     seen
 }

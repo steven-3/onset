@@ -35,9 +35,20 @@ fn log_line(line: &str) -> String {
     text.split_once(' ').map_or(text.clone(), |(first, rest)| if first.starts_with("20") { rest.to_owned() } else { text.clone() })
 }
 
-/// The name of a file that is written before it takes the place of another ends in numbers.
-fn without_numbers(line: &str) -> String {
-    let Some((before, after)) = line.split_once(".tmp.") else { return line.to_owned() };
+/// `line` without what a race decides in either engine. The Rust tests check each of these alone.
+fn without_chance(line: &str) -> String {
+    // A look at the field and a rewrite have the same time limit, and either may be the first to
+    // miss it. Without the look the words count as sensitive.
+    let mut line = line.replace("reason=password_field", "reason=too_slow").replace("Refused(\"password_field\")", "TooSlow");
+    if line.contains("outcome: TooSlow") {
+        line = line.replace("sensitive=true", "sensitive=?").replace("sensitive=false", "sensitive=?");
+    }
+    // Of two looks at one field that end together, the first is written down.
+    if line.contains("event=dictation.field ") {
+        line = line.replace("look=key_down", "look=?").replace("look=release", "look=?").replace("look=paste", "look=?");
+    }
+    // The name of a file that is written before it takes the place of another ends in numbers.
+    let Some((before, after)) = line.split_once(".tmp.") else { return line };
     format!("{before}.tmp{}", after.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.'))
 }
 

@@ -65,9 +65,10 @@ fn Actor.polish_job(mut a: Actor, mode: onset.core.mode.Mode, timeout_ms: Option
             a.warm_writer(cold.writer, .Local, mode)
         }
     }
-    if writer is .Some(_) || is_not_ready { a.rearm_idle_unload() }
+    // Held first: with short memory the next line lets go of an idle model at once.
     if writer is .Some(it) { Writers.hold(it.writer) }
     if instead is .Some(it) { Writers.hold(it) }
+    if writer is .Some(_) || is_not_ready { a.rearm_idle_unload() }
     PolishJob {
         mode: mode.clone()
         writer

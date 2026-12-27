@@ -20,30 +20,7 @@ pub fn Engine.open(caller: Caller, paths: onset.core.paths.DataPaths, mode: onse
         .Ok(it) => it
         .Err(why) => fail .Io("spawn log thread: ${why.kind}")
     }
-    let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
-    let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
-    let recognizer: std.sync.Channel<()> = std.sync.Channel.unbounded()
-    let _ = recognizer.try_send(()).is_ok()
-    let house = Shared.new(House {
-        call: caller.call
-        world: caller.world
-        paths: paths.clone()
-        language: language.clone()
-        homes: homes_of(paths)
-        process: mode.process()
-        door: inbox.sink()
-        inbox
-        news_door: news.sink()
-        news
-        log: log.sender.share()
-        recognizer
-        threads: Mutex.new(Vec.new_linear())
-        id_tag: std.os.current_pid().to_u64()
-        kept: Mutex.new(Kept.new())
-        history: Desk.new(settings.history)
-        rescue: Mutex.new(Rescue {})
-        settings: Mutex.new(settings)
-    })
+    let house = Shared.new(House.new(caller, paths, language, mode.process(), settings, log.sender))
     // The loop comes first: it is errand 1.
     let are_there = stand_up(house, "engine", .Loop, .Main) && stand_up(house, "observer", .Observer, .Observer) && stand_up(house, "kept", .Kept, .Kept) && stand_up(house, "history", .History, .History)
     let engine = Engine { house, log: Mutex.new(.Some(log)) }
@@ -53,6 +30,33 @@ pub fn Engine.open(caller: Caller, paths: onset.core.paths.DataPaths, mode: onse
         fail .Io("spawn engine thread: no thread left")
     }
     engine
+}
+
+fn House.new(caller: Caller, paths: onset.core.paths.DataPaths, language: Option<str>, process: onset.core.diagnostics.DiagnosticsProcess, settings: onset.core.settings.Settings, log: onset.engine.log.Sender) -> House needs { onset.os.homes.Environment, std.sys.Fs } {
+    let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
+    let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
+    let recognizer: std.sync.Channel<()> = std.sync.Channel.unbounded()
+    let _ = recognizer.try_send(()).is_ok()
+    House {
+        call: caller.call
+        world: caller.world
+        paths: paths.clone()
+        language: language.clone()
+        homes: homes_of(paths)
+        process
+        door: inbox.sink()
+        inbox
+        news_door: news.sink()
+        news
+        log: log.share()
+        recognizer
+        threads: Mutex.new(Vec.new_linear())
+        id_tag: std.os.current_pid().to_u64()
+        kept: Mutex.new(Kept.new())
+        history: Desk.new(settings.history)
+        rescue: Mutex.new(Rescue {})
+        settings: Mutex.new(settings.clone())
+    }
 }
 
 /// With links resolved, and the two folders of the engine, which a test puts elsewhere.

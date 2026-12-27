@@ -1,0 +1,22 @@
+namespace onset.engine.runtime
+
+priv const GB: u64 = 1 << 30
+priv const MB: u64 = 1 << 20
+
+test "models stay where there is room for them" {
+    let speech: u64 = 503 * MB
+    let small: u64 = 1_066 * MB
+    let large: u64 = 2_614 * MB
+    assert !Memory {}.has_room_for(speech, 0)
+    assert !Memory { total: .Some(8 * GB) }.has_room_for(speech, 0)
+    let usual = Memory { total: .Some(16 * GB) }
+    assert usual.has_room_for(speech + small, 0) && !usual.has_room_for(speech + large, 0)
+    assert Memory { total: .Some(48 * GB) }.has_room_for(speech + large, 0)
+}
+
+test "nothing stays while memory is short and for a while after" {
+    let much = Memory { total: .Some(48 * GB) }
+    assert !Memory { pressure: .Short, ..much }.has_room_for(GB, SECOND)
+    let after = Memory { short_at: .Some(SECOND), ..much }
+    assert !after.has_room_for(GB, SECOND) && !after.has_room_for(GB, SHORT_FOR) && after.has_room_for(GB, SECOND + SHORT_FOR)
+}
