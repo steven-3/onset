@@ -1,0 +1,39 @@
+namespace onset.text.false_starts
+
+test "only the abandoned words at a false start may go" {
+    // What the rules wrote, what the model made of it, and what comes of that.
+    let edits = [
+        ["Deploy those temp those workers that we named on Monday", "Deploy those workers that we named on Monday", "Deploy those workers that we named on Monday"]
+        ["Deploy those temp those workers that we named on Monday", "Deploy those temp workers that we named on Monday", ""]
+        ["Update that old, that new endpoint.", "Update that endpoint.", ""]
+        ["Delete the cache, never mind, keep the cache.", "Delete the cache.", ""]
+        ["Delete the cache, never mind, keep the cache.", "Keep the cache.", "Keep the cache."]
+        ["I checked the logs, I mean, they looked fine.", "I checked the logs, they looked fine.", ""]
+        ["Let's meet Tuesday, I mean Wednesday.", "Let's get together Wednesday.", ""]
+        ["Deploy those temp those T3 workers that we named", "deploy those t3 workers that we named.", "Deploy those T3 workers that we named"]
+        ["The build, build failed on Linux.", "The build failed on Linux.", "The build failed on Linux."]
+        ["Open, open the settings panel.", "Open the settings panel.", "Open the settings panel."]
+        ["I thought it was broken, no actually, it is fine.", "I thought it is fine.", ""]
+    ]
+    for edit in edits { std.test.assert_eq(edit[1], accept_clean_false_start_output(edit[0], edit[1]) ?? "", edit[2]) }
+}
+
+test "what only looks like a false start is none" {
+    let quiet = [
+        "Delete the file the script created last night."
+        "For the team, for the company, for our customers."
+        "He kicked the ball, the ball hit the window."
+        "Check the logs, the logs will tell you."
+        "The dog chased the cat, the cat chased the mouse."
+        "Sorry, sorry, I didn't see you there."
+        "I thought it was broken, no, actually it is fine."
+        "Il a dit oui, oui, bien sûr."
+        "Er sagte ja, ja, das stimmt."
+        "Si, si, capisco perfettamente."
+    ]
+    for text in quiet { std.test.assert_eq(text, has_false_start_candidate(text), false) }
+}
+
+test "something to scratch is no correction" {
+    for found in candidates(tokenize("If you see a scratch, scratch that area lightly with the polish.")) { assert !(found.kind is .StrongCue) }
+}
