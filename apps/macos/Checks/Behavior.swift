@@ -2084,6 +2084,8 @@ struct Behavior {
     }
 
     static func main() async throws {
+        // Into a file, the lines before a crash would be lost with it.
+        setvbuf(stdout, nil, _IOLBF, 0)
         if CommandLine.arguments.contains("--outside-probe") {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate()
