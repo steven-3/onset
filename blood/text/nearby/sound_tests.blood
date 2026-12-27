@@ -1,0 +1,15 @@
+namespace onset.text.nearby.sound
+
+test "words sound as they are said" {
+    for case in [["opus", "op@s"], ["five", "fYv"], ["point", "pQnt"], ["knight", "nYt"], ["pdf", "pidiEf"], ["李", ""]] {
+        std.test.assert_eq(case[0], of_word(case[0]), case[1])
+    }
+    assert of_word("siobhan") == of_word("shivawn")
+}
+
+test "sounds that are taken for each other are near" {
+    let all = Distances.new()
+    assert all.between('p', 'p') == 0.0
+    assert all.between('p', 'b') < all.between('p', 'k')
+    assert all.between('p', 'k') < all.between('p', 'i')
+}

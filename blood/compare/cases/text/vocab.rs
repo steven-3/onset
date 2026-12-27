@@ -1,8 +1,9 @@
 use crate::table::Module;
 use crate::texts::{self, Random};
 
-use inflect_core::{VocabEntry, VocabId, VocabSource};
+use inflect_core::{ScreenText, VocabEntry, VocabId, VocabSource};
 use open_text::known_names::write_names;
+use open_text::nearby::Nearby;
 use open_text::vocab::{VocabMatcher, vocabulary_hints};
 use serde::{Deserialize, Serialize};
 
@@ -26,27 +27,37 @@ struct Written {
     ids: Vec<String>,
 }
 
+/// The strings in a Rust file, for tests that a module's own source has not.
+pub fn strings(source: &str) -> Vec<String> {
+    // A string of these files has no quotation mark that is not escaped, and none is raw. The
+    // mark as a character opens none.
+    let mut found = Vec::new();
+    let source = source.replace("'\"'", "");
+    let mut rest = source.as_str();
+    while let Some(start) = rest.find('"') {
+        let mut end = start + 1;
+        while !rest[end..].starts_with('"') {
+            end += if rest[end..].starts_with('\\') { 2 } else { 1 };
+            while !rest.is_char_boundary(end) {
+                end += 1;
+            }
+        }
+        if let Ok(syn::Lit::Str(text)) = syn::parse_str(&rest[start..=end]) {
+            found.push(text.value());
+        }
+        rest = &rest[end + 1..];
+    }
+    found
+}
+
+#[derive(Serialize)]
+struct Shown {
+    text: Option<String>,
+    shown: Vec<bool>,
+}
+
 /// Every string in the tests of the crate that have a vocabulary.
 pub fn tests() -> Vec<String> {
-    fn strings(source: &str) -> Vec<String> {
-        // A string of these files has no quotation mark that is not escaped, and none is raw.
-        let mut found = Vec::new();
-        let mut rest = source;
-        while let Some(start) = rest.find('"') {
-            let mut end = start + 1;
-            while !rest[end..].starts_with('"') {
-                end += if rest[end..].starts_with('\\') { 2 } else { 1 };
-                while !rest.is_char_boundary(end) {
-                    end += 1;
-                }
-            }
-            if let Ok(syn::Lit::Str(text)) = syn::parse_str(&rest[start..=end]) {
-                found.push(text.value());
-            }
-            rest = &rest[end + 1..];
-        }
-        found
-    }
     let sources = [
         include_str!("../../../../crates/inflect-text/tests/vocab_tests.rs"),
         include_str!("../../../../crates/inflect-text/tests/sound_alike_tests.rs"),
@@ -291,6 +302,24 @@ pub fn cases(module: &mut Module) {
         write_names(&said.text, &VocabMatcher::compile(&said.entries))
     });
 
+    // A window that shows words of its own, which no name may take.
+    module.case("shown", said(&names, &mut random), |said| {
+        let screen = ScreenText {
+            pieces: said.words.clone(),
+            ..ScreenText::default()
+        };
+        let matcher =
+            VocabMatcher::compile(&said.entries).with_words_shown(&Nearby::new(Some(&screen), &[]));
+        let shown: Vec<bool> = said
+            .text
+            .split(' ')
+            .map(|word| matcher.is_shown(word))
+            .collect();
+        Shown {
+            text: write_names(&said.text, &matcher),
+            shown,
+        }
+    });
     let vocabularies: Vec<Vec<VocabEntry>> = (0..200)
         .map(|n| people(if n % 10 == 0 { 2_000 } else { n }, &mut random))
         .collect();

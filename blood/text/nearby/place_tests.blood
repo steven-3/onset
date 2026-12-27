@@ -1,0 +1,153 @@
+namespace onset.text.nearby.place
+
+priv fn with(screen: str) -> onset.text.nearby.Nearby { onset.text.nearby.Nearby.new(.Some(onset.core.ports.ScreenText { pieces: [screen.clone()] }), []) }
+
+priv fn check_right(near: onset.text.nearby.Nearby, said: [[str; 2]]) needs { std.test.Asserts } {
+    for pair in said { std.test.assert_eq(pair[0], near.put_right(pair[0], { _ => false }), .Some(pair[1].clone())) }
+}
+
+priv fn check_stays(near: onset.text.nearby.Nearby, said: [str]) needs { std.test.Asserts } {
+    for text in said { std.test.assert_eq(text, near.put_right(text, { _ => false }), .None) }
+}
+
+test "a name and its version come back" {
+    let near = with("Assistant   Opus 5.6   High effort")
+    check_right(near, [
+        ["Hope it's top and six agents.", "Opus 5.6 agents."]
+        ["Use opus 5.6 for that.", "Use Opus 5.6 for that."]
+        ["Use open us 5.6 for that.", "Use Opus 5.6 for that."]
+    ])
+    check_stays(near, [
+        "I hope it's not too late."
+        "Use Opus 5.2 for that."
+        "Stop and fix the top six items."
+        "Use Opus 5.6 for that."
+    ])
+}
+
+test "what the recognizer knows stays" {
+    let near = with("Gemini 4   ChatGPT   GPT-6.3   Python 3.14.1   T3 Code   MacBook Pro")
+    check_stays(near, [
+        "We went to Germany and Spain."
+        "I like GPT 6.2 for that."
+        "The code is ready."
+        "The page with GPT Astra."
+        "It needs Python 3.14 to run."
+    ])
+    check_right(near, [
+        ["I use T three code now.", "I use T3 Code now."]
+        ["On my macbook pro.", "On my MacBook Pro."]
+    ])
+}
+
+test "names are spelled as on the screen" {
+    let near = with("From: Kaitlyn Meyers\nTo: Siobhan, Priyanka Raghunathan")
+    check_right(near, [
+        ["Hi Caitlin, thanks.", "Hi Kaitlyn, thanks."]
+        ["Ask Shivon to call me.", "Ask Siobhan to call me."]
+        ["This is Katelyn's desk.", "This is Kaitlyn's desk."]
+    ])
+    check_stays(near, ["She was a certain age."])
+}
+
+test "a word of the user's vocabulary stays for it" {
+    assert with("To: Siobhan").put_right("Ask Shivon to call me.", { word => word == "Shivon" }).is_none()
+}
+
+test "a name Onset knows is put right without a window" {
+    let near = onset.text.nearby.Nearby.without_a_window()
+    check_right(near, [
+        ["Deploy it on vercell again.", "Deploy it on Vercel again."]
+        ["The kubernettes logs.", "The Kubernetes logs."]
+    ])
+    check_stays(near, [
+        "We went to Verona and Vermont."
+        "Mrs. Griffin packed a bushel basket."
+        "Der Verkehr war heute sehr dicht, wir kamen zu spät."
+        "Open the air table."
+    ])
+}
+
+test "a number does not bring a name nobody said" {
+    let near = with("Opus 5.6   Haiku 4.9   Qwen3.5 is running   From: Marcus Webb")
+    check_stays(near, [
+        "The average is five point six."
+        "It took five point six seconds."
+        "The rate went up to 5.6 percent."
+        "The top is five point six inches."
+        "We closed at five point six."
+        "It costs four point nine."
+        "It costs 4.9 euros."
+        "It is three point five meters long."
+        "We ran three point five miles."
+        "The markers were dry."
+    ])
+    check_right(near, [
+        ["Hope it's top and six agents.", "Opus 5.6 agents."]
+        ["Use open us 5.6 for that.", "Use Opus 5.6 for that."]
+        ["Try hi coo four point nine.", "Try Haiku 4.9."]
+        ["Load quen 3.5 now.", "Load Qwen3.5 now."]
+        ["Ask marcus web about it.", "Ask Marcus Webb about it."]
+    ])
+}
+
+test "somebody with a similar name is somebody else" {
+    for case in [
+        ["From: Jonas Keller", "Jonah is late again."]
+        ["From: Jonas Keller", "I think Jonah is right."]
+        ["From: Jonas Keller", "Jonah Keller called."]
+        ["From: Lukas Brandt", "Luca is on his way."]
+        ["To: Niklas", "Nicola is here."]
+        ["To: Kerstin", "I asked Karsten to send it."]
+        ["To: Stefan", "Steffen signed it."]
+        ["To: Stefan", "Ask Steffi to sign it."]
+        ["To: Ivanov", "Please ask Mrs. Ivanova."]
+        ["To: Bjarne", "Ask Bjorn for it."]
+        ["To: Henrik", "Ask Henrike for it."]
+        ["To: Mikkel", "Ask Mikaela for it."]
+        ["To: Christin", "Ask Christian for it."]
+        ["To: Kurtis", "I think Kurt is here."]
+    ] { check_stays(with(case[0]), [case[1].clone()]) }
+}
+
+test "nobody is written as a tool" {
+    let near = onset.text.nearby.Nearby.without_a_window()
+    check_stays(near, [
+        "Hi Quinn, can we meet on Friday?"
+        "Hi Collin, the keys are at the front desk."
+        "Dear Mr. Kwan, thank you for your letter."
+        "I talked about Vercelli with my sister yesterday."
+        "Tell Quinn I said hello."
+        "Ask Quinn to look at the server."
+        "Hi Vercelo, the server is down."
+        "I met Vercelo at the market."
+    ])
+    provide { std.sys.Host } {
+        for name in std.sys.Fs.read_text("../crates/inflect-text/data/peoples_names.txt")?.lines() {
+            check_stays(near, ["I asked ${onset.core.chars.uppercase(name[..1])}${name[1..]} about the server."])
+        }
+    }
+}
+
+test "a no is not the start of a name" {
+    let near = with("Upgrade node.js and node.js types, then ask Novak")
+    check_stays(near, [
+        "There is no JS file in the folder."
+        "We want no JS on this page."
+        "There is no vac in the closet."
+    ])
+    assert near.put_right("We run it in node JS here.", { _ => false }).is_some()
+}
+
+test "an identifier is said whole and written as code" {
+    check_stays(with("const useAuthStore = create(); fetchUserList();"), [
+        "Use the store near the office."
+        "Fetch the list from the table."
+    ])
+    let near = with("const useAuthStore = create(); refreshToken(); invoice_0423.pdf")
+    check_right(near, [
+        ["Rename use auth store.", "Rename useAuthStore."]
+        ["Send invoice 0423.pdf.", "Send invoice_0423.pdf."]
+    ])
+    check_stays(near, ["The refresh token is old."])
+}

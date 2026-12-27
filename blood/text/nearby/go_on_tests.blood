@@ -1,0 +1,37 @@
+namespace onset.text.nearby.go_on
+
+test "a sentence that is under way goes on" {
+    for case in [
+        ["I think we should ", "Move it to Friday.", "", "move it to Friday."]
+        ["I think we should", "Move it to Friday.", "", "move it to Friday."]
+        ["The keys, ", "And the lamp.", "", "and the lamp."]
+        ["Please bring ", "The keys.", " and the lamp", "the keys"]
+        ["Please bring ", "The keys.", "and the lamp", "the keys "]
+        ["Please bring ", "The keys.", ".", "the keys"]
+    ] { std.test.assert_eq("${case[0]}|${case[2]}", go_on(case[1], case[0], case[2]), case[3]) }
+}
+
+test "a new sentence stays one" {
+    for case in [
+        ["", "Move it to Friday.", ""]
+        ["That is all. ", "Move it to Friday.", ""]
+        ["That is all.\n", "Move it to Friday.", ""]
+        ["One line without an end\n", "Move it to Friday.", ""]
+        ["~/work/fish % ", "Move it to Friday.", ""]
+        ["- ", "Move it to Friday.", ""]
+        ["Note: ", "Move it to Friday.", ""]
+        ["Kaitlyn ", "Move it to Friday.", ""]
+        ["I heard that ", "I was wrong.", ""]
+        ["I heard that ", "Kaitlyn was wrong.", ""]
+        ["I heard that ", "Will Smith was there.", ""]
+        ["I heard that ", "GitHub is down.", ""]
+        ["That is all. ", "Move it to Friday.", "\nand the next line"]
+        ["That is all. ", "Move it to Friday.", " Then we go."]
+    ] { std.test.assert_eq("${case[0]}|${case[2]}", go_on(case[1], case[0], case[2]), case[1]) }
+    assert go_on("How...", "I wonder ", "") == "how..."
+}
+
+test "an abbreviation keeps its full stop, and there are never two" {
+    assert go_on("Cups, plates etc.", "Please bring ", " and the lamp") == "cups, plates etc."
+    assert go_on("Cups, plates etc.", "Please bring ", ".") == "cups, plates etc"
+}

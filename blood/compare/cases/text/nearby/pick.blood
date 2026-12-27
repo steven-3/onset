@@ -1,0 +1,22 @@
+namespace compare.text.nearby.pick
+
+priv fn kind_name(kind: onset.text.nearby.pick.Kind) -> str {
+    match kind {
+        .Name => "Name"
+        .Code => "Code"
+        .Rare => "Rare"
+        .Known => "Known"
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "pick" => c.run<Vec<str>, Vec<str>> { pieces => onset.text.nearby.pick.pick(pieces).map({ term => "${kind_name(term.kind)} ${term.text}" }) }
+        _ => {}
+    }
+}
+
+@export("compare_text_nearby_pick")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

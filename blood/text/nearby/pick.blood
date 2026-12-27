@@ -1,0 +1,344 @@
+namespace onset.text.nearby.pick
+
+// What is worth knowing of the text on the screen: names, products with their versions, files,
+// identifiers, and words that no list of ordinary words has. The port of
+// `crates/inflect-text/src/nearby/pick.rs`.
+
+/// A term as the screen has it.
+pub struct Term { pub text: str, pub kind: Kind }
+
+@derive(Copy, Eq)
+pub enum Kind {
+    /// A name or a product: "Kaitlyn", "Opus 5.6", "Thessaly Street".
+    Name
+    /// Something written in one piece that is said in several words: "useAuthStore",
+    /// "invoice_0423.pdf", "HL-211".
+    Code
+    /// A word in lower case that is no ordinary one: "kubectl".
+    Rare
+    /// A name that is likely in any dictation, whatever the window shows: "Vercel".
+    Known
+}
+
+/// The most terms kept, those nearest to the cursor first.
+const MAX_TERMS: u64 = 250
+/// Longer ones are hashes and links, which nobody says.
+const MAX_LEN: u64 = 48
+
+/// The terms of `pieces`, those of the first piece first.
+pub fn pick(pieces: [str]) -> Vec<Term> {
+    let found = Found { terms: [], seen: Set.new() }
+    for piece in pieces {
+        for line in std.text.lines(piece) {
+            found.line(line)
+            if found.terms.len() >= MAX_TERMS { return found.terms }
+        }
+    }
+    found.terms
+}
+
+priv struct Found { terms: Vec<Term>, seen: Set<str> }
+
+@derive(Copy, Eq)
+priv enum Shape {
+    /// Starts with a capital and has lower-case letters after it, or is an acronym.
+    Capital
+    /// Digits, with points between them: "5.6", "14".
+    Number
+    Code
+    /// The first word of a product, written in one piece: "T3", "GPT-6", "MacBook".
+    Brand
+    Lower
+    Other
+}
+
+@derive(Copy)
+priv struct Word {
+    text: view str
+    shape: Shape
+    /// Something other than a space stands between it and the word before.
+    breaks: bool
+}
+
+priv fn Word.is_name(w: Word) -> bool { w.shape == .Capital || w.shape == .Brand }
+
+/// An ordinary word or a day, which is only a name beside others.
+priv fn Word.is_plain(w: Word) -> bool {
+    if w.shape == .Brand { return false }
+    let letters = onset.text.learn.sound.plain_letters(w.text)
+    onset.text.learn.ordinary.is_function_word(letters) || onset.text.learn.judge.is_calendar_word(letters) || onset.text.learn.ordinary.is_ordinary(letters)
+}
+
+priv fn Found.add(mut f: Found, text: str, kind: Kind) {
+    if text.len() < 2 || text.len() > MAX_LEN || f.terms.len() >= MAX_TERMS { return }
+    if f.seen.insert(onset.core.chars.lowercase(text)) { f.terms.push(Term { text: text.clone(), kind }) }
+}
+
+priv fn Found.line(mut f: Found, line: str) {
+    let words = words(line)
+    // Where most words are no ordinary ones the text is in another language, or a table of numbers. A
+    // word in lower case says nothing there.
+    let rare: Vec<str> = []
+    let all: u64 = 0
+    let known: u64 = 0
+    for word in words {
+        if word.shape != .Lower { continue }
+        all += 1
+        let letters = onset.text.learn.sound.plain_letters(word.text)
+        if onset.text.learn.ordinary.is_ordinary(letters) {
+            known += 1
+            rare.push("")
+        } else {
+            rare.push(letters)
+        }
+    }
+    let is_english = all < 4 || known * 2 > all
+
+    let at: u64 = 0
+    let lower: u64 = 0
+    while at < words.len() {
+        let word = words[at]
+        match word.shape {
+            .Capital => at += f.name(words[at..])
+            .Brand => {
+                f.code(word.text)
+                at += f.name(words[at..])
+            }
+            .Code => {
+                f.code(word.text)
+                at += 1
+            }
+            .Lower => {
+                if is_english && rare[lower].len() >= 4 { f.add(word.text.to_owned(), .Rare) }
+                lower += 1
+                at += 1
+            }
+            .Number | .Other => at += 1
+        }
+    }
+}
+
+priv fn Found.code(mut f: Found, text: str) {
+    // Of a path or an address the last part is what people say.
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '/' { end -= 1 }
+    let user = text.find_byte_in(0, end, '@')
+    if user < end {
+        let from: u64 = 0
+        while from <= user {
+            let to = from
+            while to < user && !(text.byte(to) == '.' || text.byte(to) == '_' || text.byte(to) == '-') { to += 1 }
+            let part: view str = text[from..to]
+            if part.len() >= 3 && onset.core.strings.all(part, std.text.is_alphabetic) && !onset.text.learn.ordinary.is_ordinary(onset.core.chars.lowercase(part)) {
+                f.add(capitalized(part), .Name)
+            }
+            from = to + 1
+        }
+        return
+    }
+    for _ in 0..3 {
+        let from = end
+        while from > 0 && text.byte(from - 1) != '/' { from -= 1 }
+        let part: view str = text[from..end]
+        // "27B" and "14th" are numbers, and are said as they are written.
+        let letters: u64 = 0
+        for c in part.chars() { if std.text.is_alphabetic(c) { letters += 1 } }
+        let is_number = letters <= 2 && part.len() > 0 && std.text.is_ascii_digit(part.byte(0))
+        if letters > 0 && !is_number && !is_hash(part) { f.add(text[from..end].clone(), .Code) }
+        if from == 0 { break }
+        end = from - 1
+    }
+}
+
+/// Adds the run of names at the start of `words`, and gives how many words it has.
+priv fn Found.name(mut f: Found, words: [Word]) -> u64 {
+    let end: u64 = 1
+    while end < words.len() && end < 5 && !words[end].breaks && (words[end].is_name() || words[end].shape == .Number) {
+        end += 1
+        if words[end - 1].shape == .Number { break }
+    }
+    // "The", "From", "Reply": a capital that only starts a line or a sentence.
+    let lead: u64 = 0
+    while lead < end && onset.text.learn.ordinary.is_function_word(onset.core.chars.lowercase(words[lead].text)) { lead += 1 }
+    if lead == end { return end }
+    let run = words[lead..end]
+    let last = run.len() - 1
+    let names: u64 = 0
+    let name: Option<u64> = .None
+    let is_plain: Vec<bool> = []
+    for word in run {
+        if word.is_name() { names += 1 }
+        let plain = word.is_plain()
+        if name.is_none() && word.is_name() && !plain { name = .Some(is_plain.len()) }
+        is_plain.push(plain)
+    }
+    if run[last].shape == .Number && names > 0 {
+        // "Opus 5.6". Not "Tuesday 14" or "Page 3", which are said as they are written.
+        if is_plain[..last].any({ plain => !plain }) || run[last].text.contains(".") {
+            // "Assistant Opus 5.6": what stands before the name can be a label.
+            f.add(joined(run[name ?? 0..]), .Name)
+            f.add(joined(run), .Name)
+        }
+    } else if names >= 2 && is_plain.any({ plain => !plain }) {
+        f.add(joined(run), .Name)
+        // "T3 Code Settings".
+        if run[0].shape == .Brand && run.len() > 2 { f.add(joined(run[..2]), .Name) }
+    }
+    for i in 0..run.len() {
+        // An ordinary word with a capital is only a name beside others.
+        if run[i].shape == .Capital && !is_plain[i] && onset.text.learn.sound.plain_letters(run[i].text).len() >= 3 { f.add(words[lead + i].text.to_owned(), .Name) }
+    }
+    end
+}
+
+priv fn joined(words: [Word]) -> str {
+    let out = ""
+    for word in words {
+        if out.len() > 0 { out.push(" ") }
+        out.push(word.text)
+    }
+    out
+}
+
+priv fn capitalized(word: str) -> str {
+    let out = ""
+    if word.len() == 0 { return out }
+    let first = std.text.decode_char(word, 0)
+    onset.core.chars.push_uppercase(mut out, first.c)
+    out.push(word[first.len..])
+    out
+}
+
+/// "4c1e9ab" and other things no person says.
+priv fn is_hash(word: str) -> bool {
+    if word.len() < 7 { return false }
+    let digits: u64 = 0
+    let letters: u64 = 0
+    for b in std.bytes.of_str(word) {
+        if std.text.is_ascii_digit(b) {
+            digits += 1
+        } else if (b | 32) >= 'a' && (b | 32) <= 'f' {
+            letters += 1
+        } else if b != '-' {
+            return false
+        }
+    }
+    digits >= 2 && letters >= 1
+}
+
+/// The words of `line`, which are lent by it.
+priv fn words(line: str) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(line.len() / 6 + 1)
+    let breaks = true
+    let at: u64 = 0
+    while at < line.len() {
+        // Columns are apart: "Assistant    Opus 5.6". So is what a tab or a null character parts.
+        let spaces: u64 = 0
+        while at < line.len() {
+            let next = std.text.decode_char(line, at)
+            if !is_between(next.c) { break }
+            spaces = if next.c == ' ' { spaces + 1 } else { 0 }
+            if spaces == 3 || next.c == '|' || onset.core.chars.is_control(next.c) { breaks = true }
+            at += next.len
+        }
+        let start = at
+        while at < line.len() {
+            let next = std.text.decode_char(line, at)
+            if is_between(next.c) { break }
+            at += next.len
+        }
+        if at == start { break }
+        // Brackets and quotes also stand inside: "create<AuthState>((set)".
+        let from = start
+        while from <= at {
+            let to = from
+            let after = at + 1
+            while to < at {
+                let next = std.text.decode_char(line, to)
+                if is_bracket(next.c) {
+                    after = to + next.len
+                    break
+                }
+                to += next.len
+            }
+            let part = Part { from, to }
+            from = after
+            // "Kaitlyn's" is about Kaitlyn.
+            if part.to == part.from + 1 && line.byte(part.from) == 's' && out.len() > 0 { continue }
+            let first = part.from + part.to - part.from - onset.core.strings.trim_start_set(line[part.from..part.to], "-–—/#~+&$%").len()
+            let end = first + onset.core.strings.trim_end_set(line[first..part.to], ".-–—/~+&%").len()
+            if end == first {
+                breaks = true
+                continue
+            }
+            // Cut at a bracket or a quote: the next part is not beside this one.
+            let is_cut = part.from > start && !line[start..at].starts_with(line[part.from..part.to])
+            let text: view str = line[first..end]
+            out.push(Word {
+                text
+                shape: shape(text)
+                breaks: breaks || is_cut || onset.core.strings.starts_with_any(line[part.from..part.to], "-–—/#")
+            })
+            breaks = onset.core.strings.ends_with_any(line[part.from..part.to], ".-–—")
+        }
+        if onset.core.strings.ends_with_any(line[start..at], ",;:.!?)]}|\"”") { breaks = true }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Part { from: u64, to: u64 }
+
+priv fn is_between(c: std.text.Char) -> bool { c == '|' || onset.core.chars.is_control(c) || std.text.is_whitespace(c) }
+
+priv fn is_bracket(c: std.text.Char) -> bool {
+    match c {
+        '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | ',' | ';' | '|' | '=' | '!' | '?' | '*' | ':' => true
+        // “ ” ‘ ’ • · … → ↑ ↓
+        0x201c | 0x201d | 0x2018 | 0x2019 | 0x2022 | 0xb7 | 0x2026 | 0x2192 | 0x2191 | 0x2193 => true
+        _ => false
+    }
+}
+
+priv fn shape(word: str) -> Shape {
+    let has_digit = false
+    let has_letter = false
+    let has_lower = false
+    let has_hyphen = false
+    let has_joint = false
+    let has_inner_capital = false
+    let is_number = true
+    let is_brand = word.len() <= 12
+    let is_all_letters = true
+    // "." at the start is no joint: ".env".
+    let is_start = true
+    let is_after_lower = false
+    for c in word.chars() {
+        let is_lower = onset.core.chars.is_lowercase(c)
+        if std.text.is_alphabetic(c) {
+            has_letter = true
+            is_number = false
+        } else {
+            is_all_letters = false
+            if c >= '0' && c <= '9' {
+                has_digit = true
+            } else {
+                if c != '.' { is_number = false }
+                if c == '-' { has_hyphen = true }
+                if c != '-' && c != '.' && !std.text.is_alphanumeric(c) { is_brand = false }
+                if c == '_' || c == '/' || c == '@' || c == '\\' || (c == '.' && !is_start) { has_joint = true }
+            }
+        }
+        if is_lower { has_lower = true }
+        if is_after_lower && onset.core.chars.is_uppercase(c) { has_inner_capital = true }
+        is_after_lower = is_lower
+        if c != '.' { is_start = false }
+    }
+    if !has_letter { return if has_digit && is_number { .Number } else { .Other } }
+    let starts_upper = onset.core.strings.starts_upper(word)
+    if has_joint || (has_hyphen && (has_digit || has_lower)) || has_inner_capital || has_digit {
+        return if is_brand && starts_upper && (!has_digit || !has_lower) { .Brand } else { .Code }
+    }
+    if starts_upper { return .Capital }
+    if is_all_letters { .Lower } else { .Other }
+}

@@ -1,0 +1,44 @@
+namespace onset.text.nearby
+
+priv fn said(term: str) -> Vec<str> { ways_to_say(term).map({ way => std.text.join(way.words, " ") }) }
+
+test "a recognizer listens for names only" {
+    let screen = onset.core.ports.ScreenText { before_cursor: "I spoke with Siobhan", pieces: ["Kaitlyn 10:02  Opus 5.6 is done, see src/ledger_test.py and kubectl"] }
+    let nearby = Nearby.new(.Some(screen), ["Vercel"])
+    let taught: Vec<str> = ["Zustand", "Linear", "Hugging Face", "Opus 4.8"]
+    assert names_to_hear(taught, nearby) == ["Zustand", "Opus 4.8", "Siobhan", "Kaitlyn", "Opus 5.6", "Opus"]
+    assert names_to_hear(taught, Nearby.new(.None, [])) == ["Zustand", "Opus 4.8"]
+    // Many taught words leave room for the names of the window.
+    let many: Vec<str> = []
+    for n in 0..80 { many.push("Zustand $n") }
+    let heard = names_to_hear(many, nearby)
+    assert heard.len() == 50
+    assert heard[45] == "Zustand 45" && heard[46] == "Siobhan" && heard[49] == "Opus"
+}
+
+test "a name beside a null character is heard without it" {
+    let screen = onset.core.ports.ScreenText {
+        before_cursor: "Quarterly plan for Siobhan\0", pieces: ["\0Kaitlyn\u{1b}Meyers and Lor\0can"], window_title: .Some("Bramblewick\0")
+    }
+    let nearby = Nearby.new(.Some(screen), [])
+    let heard = names_to_hear(["Zustand\0", "Turso"], nearby)
+    for name in ["Turso", "Siobhan", "Kaitlyn", "Meyers", "Bramblewick"] { std.test.assert_eq(name, heard.contains(name), true) }
+    for name in heard { assert !name.contains("\0") }
+    assert nearby.put_right("Ask shivon about it.", { _ => false }) == .Some("Ask Siobhan about it.")
+}
+
+test "terms are said in words" {
+    assert said("Opus 5.6").contains("opus five point six")
+    assert said("useAuthStore") == ["use auth store"]
+    assert said("invoice_0423.pdf").contains("invoice o four two three dot p d f")
+    assert said("HL-211").contains("h l two eleven")
+    assert said("Qwen3.5").contains("qwen three point five")
+    assert said("CrashLoopBackOff") == ["crash loop back off"]
+    // Each dot is said or left out, and nobody needs all sixteen ways.
+    assert said("lib.core.main.test.old").len() == 8
+}
+
+test "nothing of the screen shows in a log" {
+    let nearby = Nearby.new(.Some(onset.core.ports.ScreenText { before_cursor: "I spoke with Siobhan" }), [])
+    assert "$nearby" == "Nearby(1 words)"
+}
