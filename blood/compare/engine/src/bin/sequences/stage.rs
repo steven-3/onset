@@ -521,6 +521,11 @@ impl HotkeyListener for Stage {
         Ok(())
     }
 
+    fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        self.note("shortcut", format!("talk {binding:?}"));
+        Ok(())
+    }
+
     fn stop(&mut self) -> Result<()> {
         let keys = self.note("shortcut", "stop".to_owned()).keys.take();
         drop(keys);
@@ -857,6 +862,19 @@ impl EngineObserver for Ear {
 
     fn on_word_learned(&self, word: LearnedWord) {
         self.0.note("told", text_of(&word));
+    }
+
+    fn on_talk_started(&self) {
+        self.0.note("told", "talk started".to_owned());
+    }
+
+    fn on_talk(&self, words: String) {
+        self.0.passes("the words to Onset are told");
+        self.0.note("told", format!("talk {words:?}"));
+    }
+
+    fn on_escape(&self) {
+        self.0.note("told", "escape".to_owned());
     }
 
     fn on_download_progress(&self, progress: DownloadProgress) {

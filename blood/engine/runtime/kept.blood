@@ -585,10 +585,10 @@ fn Actor.finish_dictations_before_quitting(mut a: Actor) needs { Ports } {
 /// a recording ends as on release, and a transcription under way runs on. A paste that has begun cannot be taken
 /// back, and stays the session.
 fn Actor.cut_dictation_off(mut a: Actor) needs { Ports } {
-    let keep = a.settings.history.enabled
+    let keep = a.keeps_dictation()
     if keep { a.end_dictation_at(epoch_ms()) }
     let is_heard_out = keep && a.session is .Transcribing { .. }
-    if is_heard_out || a.cancel_active_session() { a.apply(.Cancel { keep: a.settings.history.enabled }) }
+    if is_heard_out || a.cancel_active_session() { a.apply(.Cancel { keep: a.keeps_dictation() }) }
 }
 
 /// A paste has not ended, or something cancelled is not yet in History and the recognizer it needs is there or on

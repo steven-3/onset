@@ -15,7 +15,7 @@ pub enum LogMode {
 pub fn LogMode.process(m: LogMode) -> onset.core.diagnostics.DiagnosticsProcess { if m is .File { .App } else { .Cli } }
 
 @derive(std.Json, Copy, Eq)
-pub enum HotkeyAction { Down, Up, DoubleTap, Cancel, PasteLast }
+pub enum HotkeyAction { Down, Up, DoubleTap, Cancel, PasteLast, Talk }
 
 pub fn HotkeyAction.event_name(a: HotkeyAction) -> str {
     match a {
@@ -23,6 +23,7 @@ pub fn HotkeyAction.event_name(a: HotkeyAction) -> str {
         .Up => "hotkey.release"
         .Cancel => "hotkey.cancel"
         .PasteLast => "hotkey.paste_last"
+        .Talk => "hotkey.talk"
     }
 }
 
@@ -33,6 +34,7 @@ pub fn HotkeyAction.as_str(a: HotkeyAction) -> str {
         .DoubleTap => "double_tap"
         .Cancel => "cancel"
         .PasteLast => "paste_last"
+        .Talk => "talk"
     }
 }
 

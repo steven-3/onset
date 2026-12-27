@@ -25,6 +25,7 @@ enum Work {
     PolishText(PolishText)
     Deliver(Parcel)
     PasteLast(Repeat)
+    AnswerQuestion(Asking)
     Watch(Watching)
     Download(Fetching)
     WarmUp(str)
@@ -52,6 +53,7 @@ fn drop_work(move w: Work) {
         .PolishText(it) => drop_polish_text(move it)
         .Deliver(it) => drop_parcel(move it)
         .PasteLast(it) => drop_repeat(move it)
+        .AnswerQuestion(it) => drop_asking(move it)
         .TestWriter(it) => drop_checking(move it)
         .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) => ()
     }
@@ -103,6 +105,7 @@ fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
         .FixSlips(it) => fix_slips(h, move it)
         .Deliver(it) => deliver_the_words(h, move it)
         .PasteLast(it) => paste_the_last(h, move it)
+        .AnswerQuestion(it) => answer_a_question(move it)
         .Watch(it) => watch_a_field(h, it)
         .Download(it) => fetch_a_model(h, it)
         .WarmUp(path) => warm_up_the_model(e, h, path)
@@ -136,6 +139,9 @@ fn tell_the_observer(h: House) needs { onset.core.ports.EngineObserver } {
             .DictationUnsaved(entry) => onset.core.ports.EngineObserver.on_dictation_unsaved(entry)
             .StyleChosen(choice) => onset.core.ports.EngineObserver.on_style_chosen(choice)
             .WordLearned(word) => onset.core.ports.EngineObserver.on_word_learned(word)
+            .TalkStarted => onset.core.ports.EngineObserver.on_talk_started()
+            .Talk(words) => onset.core.ports.EngineObserver.on_talk(words)
+            .Escape => onset.core.ports.EngineObserver.on_escape()
             .DownloadProgress(progress) => onset.core.ports.EngineObserver.on_download_progress(progress)
             .Error(why) => onset.core.ports.EngineObserver.on_error(why)
             .Over => return

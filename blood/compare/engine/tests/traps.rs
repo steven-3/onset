@@ -177,6 +177,30 @@ fn while_the_stream_opens() {
     assert_eq!(run.kept("the next one goes well"), [HistoryStatus::Delivered]);
 }
 
+/// What is said to Onset is kept nowhere, also after a trap in the loop or in the errand that hears it.
+#[test]
+fn a_trap_while_talking_to_onset_keeps_nothing() {
+    let mut run = Run::new("talk");
+    let mut settings = run.engine().settings();
+    settings.helper.talk = true;
+    run.engine().update_settings(settings).unwrap();
+    for point in ["words are heard", "the loop checks a right"] {
+        run.press(HotkeyEventKind::TalkDown);
+        std::thread::sleep(Duration::from_millis(260));
+        run.say("when does the harbour open");
+        run.stage.set(|s| s.trap = Some((point, 0)));
+        run.press(HotkeyEventKind::Up);
+        run.engine().check_permission(inflect_core::PermissionKind::Microphone);
+        run.settle();
+        assert!(run.stage.state().trap.is_none(), "{point}");
+    }
+    run.dictate("a dictation goes well");
+    assert_eq!(run.kept("a dictation goes well"), [HistoryStatus::Delivered]);
+    assert_eq!(run.engine().history().unwrap().len(), 1);
+    let log = std::fs::read_to_string(DataPaths::from_root(&run.folder).log_path()).unwrap();
+    assert!(!log.contains("harbour"));
+}
+
 /// The whole engine goes, right after the key came up. What was said is there after the next start.
 #[test]
 fn quitting_with_a_trap_on_the_way_keeps_the_words() {

@@ -55,6 +55,8 @@ pub enum Act {
     /// Nothing can be written to the disk, or it can again.
     DiskIsFull(bool),
     Polish(usize),
+    /// A question for the service that answers them.
+    Ask,
     StopIfNothingWaits,
     /// Long enough for the time limit of a rewrite.
     Wait,
@@ -115,10 +117,11 @@ fn speech(r: &mut Random, acts: &mut Vec<Act>) {
     acts.push(Act::Say { text: TEXTS[r.below(TEXTS.len())], samples: 3_200 + 1_600 * r.below(12) });
 }
 
-/// One dictation as people make it, now and then with something in between.
+/// One dictation as people make it, now and then with something in between. One in six is said to Onset.
 fn dictation(r: &mut Random, acts: &mut Vec<Act>) {
-    let is_double = r.one_in(5);
-    acts.push(Act::Key(HotkeyEventKind::Down));
+    let is_talk = r.one_in(6);
+    let is_double = !is_talk && r.one_in(5);
+    acts.push(Act::Key(if is_talk { HotkeyEventKind::TalkDown } else { HotkeyEventKind::Down }));
     if is_double {
         acts.push(Act::Key(HotkeyEventKind::Up));
         acts.push(Act::Key(HotkeyEventKind::DoubleTap));
@@ -148,7 +151,7 @@ fn dictation(r: &mut Random, acts: &mut Vec<Act>) {
 }
 
 fn anything(r: &mut Random) -> Act {
-    match r.below(64) {
+    match r.below(66) {
         0..=2 => Act::Setting(r.below(SETTINGS)),
         3 | 4 => Act::Hears(outcome(r)),
         5 | 6 => Act::Writes(outcome(r)),
@@ -192,6 +195,8 @@ fn anything(r: &mut Random) -> Act {
         60 => Act::Key(HotkeyEventKind::Cancel),
         61 => Act::Silence { samples: 1_600 },
         62 => Act::MicLost,
+        63 => Act::Ask,
+        64 => Act::Key(HotkeyEventKind::TalkDown),
         _ => Act::Show { is_settled: true },
     }
 }
@@ -210,6 +215,9 @@ pub fn script(seed: u64, steps: usize) -> Vec<Act> {
     if r.one_in(3) {
         acts.extend([Act::Setting(18), Act::Setting(19), Act::Setting(20)]);
     }
+    if r.one_in(2) {
+        acts.extend([Act::Setting(26), Act::Setting(27)]);
+    }
     while acts.len() < steps {
         if r.one_in(3) { acts.push(anything(&mut r)) } else { dictation(&mut r, &mut acts) }
     }
@@ -220,7 +228,7 @@ pub fn polished(which: usize) -> &'static str {
     TEXTS[which]
 }
 
-const SETTINGS: usize = 26;
+const SETTINGS: usize = 29;
 
 /// Changes one setting.
 pub fn change(settings: &mut Settings, which: usize) {
@@ -270,6 +278,15 @@ pub fn change(settings: &mut Settings, which: usize) {
         22 => settings.spoken_language = if settings.spoken_language.is_some() { None } else { Some("nl".to_owned()) },
         23 => settings.mode_for_other_apps = if settings.mode_for_other_apps.is_some() { None } else { Some(ModeId::professional()) },
         24 => settings.speech_model = if settings.speech_model.is_some() { None } else { Some(ModelId::new("cohere-nano")) },
+        26 => settings.helper.talk = !settings.helper.talk,
+        27 => {
+            let there = settings.providers.iter().any(|it| it.id == service());
+            settings.helper.answers = (there && settings.helper.answers.is_none()).then(service);
+        }
+        28 => {
+            let is_alone = settings.helper.talk_shortcut.key.is_none();
+            settings.helper.talk_shortcut = HotkeyBinding::parse(if is_alone { "Control+Space" } else { "RightCommand" }).unwrap();
+        }
         _ => settings.learn_from_edits = !settings.learn_from_edits,
     }
 }

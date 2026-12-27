@@ -108,6 +108,7 @@ pub linear struct Listener {
     /// The shortcut of `running`.
     priv binding: onset.core.settings.HotkeyBinding = onset.core.settings.HotkeyBinding {}
     priv paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = .None
+    priv talk: Option<onset.platform.hotkey.state.CompiledBinding> = .None
     priv config: onset.platform.hotkey.state.HotkeyConfig = onset.platform.hotkey.state.HotkeyConfig {}
 }
 
@@ -128,7 +129,7 @@ pub fn Listener.start(mut l: Listener, binding: onset.core.settings.HotkeyBindin
     if !Events.may_listen() && !onset.os.mac.ax.trusted() { fail .Permission(.InputMonitoring) }
     l.stop()
     l.binding = binding.clone()
-    let running = begin(onset.platform.hotkey.state.CompiledShortcuts { hold, paste_last: l.paste_last }, l.config, news, true)?
+    let running = begin(onset.platform.hotkey.state.CompiledShortcuts { hold, paste_last: l.paste_last, talk: l.talk }, l.config, news, true)?
     l.hold(move running)
 }
 
@@ -239,6 +240,13 @@ pub fn Listener.set_paste_last(mut l: Listener, binding: Option<onset.core.setti
     let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = if binding is .Some(keys) { .Some(compile(keys)?) } else { .None }
     l.paste_last = paste_last
     if l.running is .Some(running) { running.tap.with({ t => change(t, { mut shortcuts => shortcuts.paste_last = paste_last }) }) }
+}
+
+/// The shortcut that talks to Onset, or none.
+pub fn Listener.set_talk(mut l: Listener, binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {
+    let talk: Option<onset.platform.hotkey.state.CompiledBinding> = if binding is .Some(keys) { .Some(compile(keys)?) } else { .None }
+    l.talk = talk
+    if l.running is .Some(running) { running.tap.with({ t => change(t, { mut shortcuts => shortcuts.talk = talk }) }) }
 }
 
 fn kind_of(t: Tap) -> onset.core.diagnostics.HotkeyTapKind { if t.is_active_tap.load(.Acquire) { .Active } else { .ListenOnly } }
@@ -469,6 +477,7 @@ pub layer onset.core.ports.HotkeyListener.Mac: onset.core.ports.HotkeyListener n
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.update_binding(binding) })? }
     fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { let _ = compile(binding)? }
     fn set_paste_last(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.set_paste_last(binding) })? }
+    fn set_talk(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.set_talk(binding) })? }
     fn stop() fails { onset.core.error.InflectError } { own.with_mutex({ mut l => l.stop() }) }
     fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { own.with_mutex({ mut l => l.stats() }) }
     fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<onset.core.diagnostics.HotkeyTapCheck, onset.core.error.InflectError>>({ mut l => try l.ensure_active() })? }

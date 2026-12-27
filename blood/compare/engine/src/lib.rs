@@ -395,6 +395,25 @@ impl Engine {
         self.run("delete_provider", id)
     }
 
+    pub fn answer(&self, system: &str, user: &str) -> std::result::Result<String, NoAnswer> {
+        #[derive(serde::Deserialize)]
+        struct Answered {
+            text: String,
+            why: Option<String>,
+        }
+        let asked = serde_json::json!({ "system": system, "user": user });
+        match self.call::<Answered>("answer", &asked) {
+            Ok(Answered { text, why: None }) => Ok(text),
+            Ok(Answered { why, .. }) => Err(match why.as_deref() {
+                Some("Off") => NoAnswer::Off,
+                Some("TooSlow") => NoAnswer::TooSlow,
+                Some("Offline") => NoAnswer::Offline,
+                _ => NoAnswer::Failed,
+            }),
+            Err(_) => Err(NoAnswer::Failed),
+        }
+    }
+
     pub fn test_provider(&self, id: &ProviderId) -> Result<ConnectionVerdict> {
         self.call::<world::Verdict>("test_provider", id).map(Into::into)
     }

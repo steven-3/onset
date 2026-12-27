@@ -38,10 +38,11 @@ fn log_line(line: &str) -> String {
 /// `line` without what a race decides in either engine. The Rust tests check each of these alone.
 fn without_chance(line: &str) -> String {
     // A look at the field and a rewrite have the same time limit, and either may be the first to
-    // miss it. Without the look the words count as sensitive.
-    let mut line = line.replace("reason=password_field", "reason=too_slow").replace("Refused(\"password_field\")", "TooSlow");
+    // miss it. Without the look the words count as sensitive, and no service was asked.
+    let mut line = line.replace("reason=password_field", "reason=too_slow").replace("fix_slips_password_field", "fix_slips_too_slow").replace("Refused(\"password_field\")", "TooSlow");
     if line.contains("outcome: TooSlow") {
         line = line.replace("sensitive=true", "sensitive=?").replace("sensitive=false", "sensitive=?");
+        line = line.replace("TooSlow, service: true", "TooSlow, service: ?").replace("TooSlow, service: false", "TooSlow, service: ?");
     }
     // Of two looks at one field that end together, the first is written down.
     if line.contains("event=dictation.field ") {
@@ -102,15 +103,15 @@ fn main() {
     let seed = number("--seed", 0);
     if seed > 0 {
         let acts = act::script(seed, steps);
+        for (at, act) in acts.iter().enumerate() {
+            println!("{at} {act:?}");
+        }
         let (rust, blood) = both(&acts, "one");
         if let Some(at) = args.iter().position(|arg| arg == "--write") {
             for (name, seen) in [("rust", &rust), ("blood", &blood)] {
                 let lines = seen.iter().flat_map(|(kind, all)| all.iter().map(move |line| format!("{kind}: {line}\n")));
                 std::fs::write(std::path::Path::new(&args[at + 1]).join(name), lines.collect::<String>()).unwrap();
             }
-        }
-        for (at, act) in acts.iter().enumerate() {
-            println!("{at} {act:?}");
         }
         match difference(&rust, &blood) {
             Some((step, text)) => println!("seed {seed}: different after act {step}\n{text}"),

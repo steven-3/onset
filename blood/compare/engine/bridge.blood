@@ -304,6 +304,7 @@ layer onset.core.ports.HotkeyListener.Remote(r: Rust): onset.core.ports.HotkeyLi
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { r.do("keys.update", Binding { binding: .Some(binding.clone()) })? }
     fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { r.do("keys.check", Binding { binding: .Some(binding.clone()) })? }
     fn set_paste_last(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { r.do("keys.paste_last", Binding { binding: binding.clone() })? }
+    fn set_talk(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { r.do("keys.talk", Binding { binding: binding.clone() })? }
     fn stop() fails { onset.core.error.InflectError } {
         let door = r.ask<u64, u64>("keys.stop", NOTHING)?
         if door > 0 { onset.os.context.take_back_with<Keys>(door, drop_keys) }
@@ -317,7 +318,7 @@ layer onset.core.ports.HotkeyListener.Remote(r: Rust): onset.core.ports.HotkeyLi
 @export("compare_engine_key")
 pub fn key_came(door: u64, what: u32, kind: u32, number: u64) {
     let news: onset.core.ports.HotkeyNews = match what {
-        0 => .Pressed(onset.core.ports.HotkeyEvent { kind: match kind { 0 => .Down, 1 => .Up, 2 => .DoubleTap, 3 => .Cancel, _ => .PasteLast }, at_ms: number })
+        0 => .Pressed(onset.core.ports.HotkeyEvent { kind: match kind { 0 => .Down, 1 => .Up, 2 => .DoubleTap, 3 => .Cancel, 4 => .PasteLast, _ => .TalkDown }, at_ms: number })
         1 => .FirstEvent { tap_kind: if kind == 0 { .Active } else { .ListenOnly }, unit: if number == 0 { .MachTicks } else if number == 1 { .Nanoseconds } else { .CallbackTime } }
         _ => .Reenabled { count: number }
     }
@@ -406,6 +407,9 @@ layer onset.core.ports.EngineObserver.Remote(r: Rust): onset.core.ports.EngineOb
     fn on_dictation_unsaved(entry: onset.core.history.HistoryEntry) { let _: Nothing = r.get("tell.unsaved", entry) }
     fn on_style_chosen(choice: onset.core.style.StyleChoice) { let _: Nothing = r.get("tell.style", choice) }
     fn on_word_learned(word: onset.core.vocab.LearnedWord) { let _: Nothing = r.get("tell.word", word) }
+    fn on_talk_started() { let _: Nothing = r.get("tell.talk_started", NOTHING) }
+    fn on_talk(words: str) { let _: Nothing = r.get("tell.talk", words) }
+    fn on_escape() { let _: Nothing = r.get("tell.escape", NOTHING) }
     fn on_download_progress(progress: onset.core.model.DownloadProgress) { let _: Nothing = r.get("tell.progress", progress) }
     fn on_error(error: onset.core.error.InflectError) { let _: Nothing = r.get("tell.error", error_to(error)) }
     fn shows_live_text() -> bool { r.get("tell.shows_live", NOTHING) }
@@ -742,6 +746,7 @@ fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) need
         "create_provider" => call_create_provider(e, r, input)
         "update_provider" => call_update_provider(e, r, input)
         "delete_provider" => call_delete_provider(e, r, input)
+        "answer" => call_answer(e, r, input)
         "test_provider" => call_test_provider(e, r, input)
         "set_provider_api_key" => call_set_provider_api_key(e, r, input)
         "delete_provider_api_key" => call_delete_provider_api_key(e, r, input)
@@ -1038,6 +1043,20 @@ fn call_delete_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) nee
         e.delete_provider(i)?
         Nothing {}
     })
+}
+
+@derive(std.Json)
+struct Question { system: str, user: str }
+
+@derive(std.Json)
+struct Answered { text: str = "", why: Option<onset.engine.runtime.NoAnswer> = .None }
+
+fn call_answer(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Question = decoded(r, "answer", input)
+    r.answer<Answered>(.Ok(match e.answer(i.system, i.user) {
+        .Ok(text) => Answered { text }
+        .Err(why) => Answered { why: .Some(why) }
+    }))
 }
 
 fn call_test_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {

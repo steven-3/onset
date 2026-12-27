@@ -81,6 +81,10 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
                     now -= 500;
                 }
                 stage.press(*kind, now);
+                if *kind == HotkeyEventKind::TalkDown {
+                    // A modifier alone counts once it was held for 200 ms.
+                    std::thread::sleep(Duration::from_millis(260));
+                }
                 String::new()
             }
             Act::Say { text, samples } => {
@@ -125,7 +129,8 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
             Act::End => format!("{:?}", engine.end_dictation()),
             Act::Cancel => format!("{:?}", engine.cancel_dictation()),
             Act::LoadModel if stage.state().load == crate::stage::Outcome::Good => format!("{:?}", engine.load_speech_model()),
-            Act::UnloadModels => format!("{:?}", engine.unload_models()),
+            // It waits for a pass that has the recognizer, and a slow one never ends here.
+            Act::UnloadModels if !stage.state().is_hearing_slow => format!("{:?}", engine.unload_models()),
             Act::SelectModel(which) => format!("{:?}", engine.select_model(&ModelId::new(act::MODELS[*which]))),
             Act::DeleteModel(which) => format!("{:?}", engine.delete_model(&ModelId::new(act::MODELS[*which]))),
             Act::Learn(which) => {
@@ -167,6 +172,7 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
                 let run = engine.polish_text(act::polished(*which), None, Some(2_000));
                 format!("{:?}", run.map(|it| (it.final_text, it.used_llm, it.fallback_reason, it.model_text)))
             }
+            Act::Ask if !stage.state().is_writing_slow => format!("{:?}", engine.answer("Be short.", "How deep is the harbour?")),
             Act::StopIfNothingWaits => {
                 // The app quits when it may. Here it goes on.
                 let went = engine.stop_if_nothing_waits();
@@ -182,12 +188,14 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
         answers.push(format!("{at} {act:?}: {answer} -> {:?} loaded={}", engine.status(), engine.is_model_loaded()));
     }
     lock(folder, false);
-    // Everything that was slow answers now, and what was cancelled is still kept.
+    // Everything that was slow answers now, and what was cancelled is still kept. The looks come first, as
+    // either engine writes on without one that ends together with the recognizer.
+    stage.set(|s| s.is_looking_slow = false);
+    settle(&engine, &stage);
     stage.set(|s| {
         s.is_hearing_slow = false;
         s.is_writing_slow = false;
         s.is_pasting_slow = false;
-        s.is_looking_slow = false;
         s.is_pull_slow = false;
         s.hears = crate::stage::Outcome::Good;
         s.load = crate::stage::Outcome::Good;

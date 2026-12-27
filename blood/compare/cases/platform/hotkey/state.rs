@@ -27,6 +27,7 @@ struct Step {
 struct Course {
     hold: HotkeyBinding,
     paste: Option<HotkeyBinding>,
+    talk: Option<HotkeyBinding>,
     tap_ms: u64,
     window_ms: u64,
     steps: Vec<Step>,
@@ -48,7 +49,11 @@ fn shortcuts(course: &Course) -> Option<CompiledShortcuts> {
         Some(paste) => Some(CompiledBinding::compile(paste).ok()?),
         None => None,
     };
-    Some(CompiledShortcuts { hold: CompiledBinding::compile(&course.hold).ok()?, paste_last })
+    let talk = match &course.talk {
+        Some(talk) => Some(CompiledBinding::compile(talk).ok()?),
+        None => None,
+    };
+    Some(CompiledShortcuts { hold: CompiledBinding::compile(&course.hold).ok()?, paste_last, talk })
 }
 
 /// What the listener says after each step: the event with its time, whether the key is kept, whether a hold is on.
@@ -91,6 +96,7 @@ fn run(course: &Course) -> Vec<String> {
                 HotkeyEventKind::DoubleTap => "double",
                 HotkeyEventKind::Cancel => "cancel",
                 HotkeyEventKind::PasteLast => "paste",
+                HotkeyEventKind::TalkDown => "talk",
             };
             format!("{kind} {}", event.at_ms)
         });
@@ -145,7 +151,11 @@ fn keys_of(binding: &HotkeyBinding, random: &mut Random) -> Vec<u16> {
 fn course(random: &mut Random) -> Course {
     let hold = named(random.pick(&HOLDS));
     let paste = random.one_in(2).then(|| named(random.pick(&PASTES)));
+    let talk = random.one_in(2).then(|| named(random.pick(&HOLDS)));
     let mut keys = keys_of(&hold, random);
+    if let Some(talk) = &talk {
+        keys.extend(keys_of(talk, random));
+    }
     if let Some(paste) = &paste {
         keys.extend(keys_of(paste, random));
     }
@@ -206,6 +216,7 @@ fn course(random: &mut Random) -> Course {
     Course {
         hold,
         paste,
+        talk,
         tap_ms: if usual { 300 } else { random.below(600) as u64 },
         window_ms: if usual { 350 } else { random.below(600) as u64 },
         steps,

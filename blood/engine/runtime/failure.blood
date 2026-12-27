@@ -66,7 +66,7 @@ fn Actor.fail_dictation(mut a: Actor, session: onset.core.ids.SessionId, fault: 
         if move heard is .Some(it) { Shared.release(move it) }
         return
     }
-    let keep = a.settings.history.enabled
+    let keep = a.keeps_dictation()
     let sound: Option<Shared<Recorded>> = match move heard {
         .Some(it) => .Some(it)
         .None => a.take_recording(session, keep)
@@ -78,7 +78,7 @@ fn Actor.fail_dictation(mut a: Actor, session: onset.core.ids.SessionId, fault: 
             a.keep(move a.kept_context(session, onset.core.history.Timings {}, .NotPasted(.DeliveryFailed)), move KeptText.Audio(it))
         } else { Shared.release(move it) }
     }
-    a.told_on_failure = .Some(plain_words(fault, error, is_kept, keep))
+    a.told_on_failure = .Some(if fault is .Recognizer && a.is_talk() { .Stt(onset.core.copy.ASK_NOT_HEARD.clone()) } else { plain_words(fault, error, is_kept, keep) })
     a.apply(.Failed { session, error: error.clone() })
     a.told_on_failure = .None
 }
@@ -117,7 +117,7 @@ fn Actor.load_speech_model_for(mut a: Actor, move reply: Reply<Result<(), onset.
 fn Actor.take_recording(mut a: Actor, session: onset.core.ids.SessionId, keep: bool) -> Option<Shared<Recorded>> needs { Ports } {
     if a.session is .Recording { .. } {
         // No look at release will come.
-        a.look_at_field(session, .Release)
+        if !a.is_talk() { a.look_at_field(session, .Release) }
         a.stop_capture(session, !keep)
     }
     let captured: Option<Captured> = match move std.mem.replace(mut a.pending, .None) {

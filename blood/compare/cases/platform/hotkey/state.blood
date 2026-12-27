@@ -15,6 +15,7 @@ priv struct Step {
 priv struct Course {
     hold: onset.core.settings.HotkeyBinding
     paste: Option<onset.core.settings.HotkeyBinding>
+    talk: Option<onset.core.settings.HotkeyBinding>
     tap_ms: u64
     window_ms: u64
     steps: Vec<Step>
@@ -27,7 +28,9 @@ priv fn is_down(step: Step, key: onset.platform.hotkey.state.PhysicalKey) -> boo
 priv fn shortcuts(course: Course) -> onset.platform.hotkey.state.CompiledShortcuts fails { onset.core.settings.HotkeyParseError } {
     let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = .None
     if course.paste is .Some(paste) { paste_last = .Some(onset.platform.hotkey.state.CompiledBinding.compile(paste)?) }
-    onset.platform.hotkey.state.CompiledShortcuts { hold: onset.platform.hotkey.state.CompiledBinding.compile(course.hold)?, paste_last }
+    let talk: Option<onset.platform.hotkey.state.CompiledBinding> = .None
+    if course.talk is .Some(keys) { talk = .Some(onset.platform.hotkey.state.CompiledBinding.compile(keys)?) }
+    onset.platform.hotkey.state.CompiledShortcuts { hold: onset.platform.hotkey.state.CompiledBinding.compile(course.hold)?, paste_last, talk }
 }
 
 priv fn run(course: Course) -> Vec<str> {
@@ -66,6 +69,7 @@ priv fn run(course: Course) -> Vec<str> {
                     .DoubleTap => "double"
                     .Cancel => "cancel"
                     .PasteLast => "paste"
+                    .TalkDown => "talk"
                 }
                 "$kind ${event.at_ms}"
             }

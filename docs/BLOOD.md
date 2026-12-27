@@ -300,6 +300,7 @@ let engine = onset.engine.runtime.Engine.open(Caller { call, world, shelf }, pat
 - After five traps of the engine's own thread without a good dictation in between, it stays off. The app then has to be started again.
 - **When the engine's own thread traps before a word was said, that recording is over**, and the user sees the error at once. What they go on to say is not recorded.
 - A trap leaves behind what the thread had in memory.
+- What the user says to Onset (`talk.blood`) is kept nowhere, so a trap loses it.
 
 ### Checking it
 
@@ -307,9 +308,9 @@ let engine = onset.engine.runtime.Engine.open(Caller { call, world, shelf }, pat
 
 | | |
 |---|---|
-| The tests of the Rust engine, unchanged | 240 of 240 pass: `engine_runtime`, `chatgpt`, `diagnostics_and_logging`, `hotkey_lifecycle`, `local_llm_cancel`, `model_selection`. `chatgpt` also with the sign-in and the requests of Blood |
-| Random events on both engines | Keys, sound, slow, wrong and dying models, changed settings, apps, password fields, downloads, short memory, a full disk, a computer that slept, quitting. Every message, question to a model, paste, answer, line of the log, History and settings are compared. No difference in the last 337 sequences with 20,985 events |
-| `traps.rs` | A trap in each of 13 places, and at quit. The words are in History, and the next dictation is pasted |
+| The tests of the Rust engine, unchanged | 246 of 246 pass: `engine_runtime`, `chatgpt`, `diagnostics_and_logging`, `hotkey_lifecycle`, `local_llm_cancel`, `model_selection`. `chatgpt` also with the sign-in and the requests of Blood |
+| Random events on both engines | Keys, sound, slow, wrong and dying models, words and questions for Onset itself, changed settings, apps, password fields, downloads, short memory, a full disk, a computer that slept, quitting. Every message, question to a model, paste, answer, line of the log, History and settings are compared. No difference in the last 427 sequences with 26,524 events |
+| `traps.rs` | A trap in each of 13 places, and at quit. The words are in History, and the next dictation is pasted. After a trap while the user talks to Onset, nothing of it is kept |
 
 ```sh
 target/blood/engine/debug/sequences --seconds 60 --from 5000     # other events
@@ -339,6 +340,8 @@ Models that answer at once, 5 s of sound, release builds, on an M4 that other wo
 - The computer's language is given to `Engine.open`, so that the engine asks no system for it.
 - `HotkeyListener.check_binding` is new: a shortcut has to be one that this system can take before the engine keeps it. Rust asks the same of its listener.
 - A client of a service belongs to one thread at a time. Two requests at once use two, and both stay connected.
+
+Not ported: what the words to Onset mean, `helper/ask` in the Rust. The Blood engine hands them to the app as the Rust does.
 
 Not checked: real models, microphones and apps with the whole engine, a model on this computer through `Writers.Real` (its parts are tested in `llm/local`), `prompt_models.rs`, which needs a model, hours of use, and Windows.
 
@@ -384,7 +387,7 @@ Not checked: real models, microphones and apps with the whole engine, a model on
 | `models`: catalog, huggingface, gguf, download, store | 68,000, no difference. 20,000 are GGUF files: good, damaged, cut short, with false counts and lengths. 1,000 are downloads with breaks, resuming, wrong sizes and sums, 700 are stores after any step | Reading a list of Hugging Face, an address or a GGUF file 2 to 5 times faster, reading the catalog 13 instead of 10 µs. A question to a service takes 1.3 to 2.3 ms more, see "Models and services". Memory is in "Updates" |
 | `llm`: http, line_reader, openai, anthropic, gemini, factory, worker_protocol | 106,000, no difference. 3,000 are requests to a server on this Mac: good, slow, cut off, malformed, refused | reading addresses, statuses and what the helper says 2 to 5 times faster. A whole answer takes 8.0 instead of 5.7 ms with the pauses of the server, building a service 89 instead of 25 µs |
 | `llm/chatgpt`: account, callback, failure, id_token, oauth, provider, record | 58,000, no difference. 3,000 are ID tokens, signed by keys made for the test and changed, 700 whole trips to a sign-in, 1,200 accounts in use | the parts 20 % to 3 times faster, an ID token checked in 15 instead of 10 µs. A trip takes 2 ms more in 33 |
-| `platform/hotkey`: state, tap_select | 300,000 made-up courses of keys, with reconciling and changed shortcuts, no difference in any step | nearly twice as fast: a course takes 1.1 instead of 2.0 µs |
+| `platform/hotkey`: state, tap_select | 300,000 made-up courses of keys, half of them with a shortcut to talk to Onset, with reconciling and changed shortcuts, no difference in any step | nearly twice as fast: a course takes 1.1 instead of 2.0 µs |
 | `platform/macos`: browser, clock, keycodes, screen_text, secure_input | 0.5 million, no difference. 200,000 are made-up Macs with password fields, floating panels, a lock screen, an app that answers late | as fast to several times faster, except whether a browser window is private: 0.2 instead of 0.13 µs |
 | `os/mac`: hotkey, ax, page, pasted_field, screen_text, secure_input, front_app, layout, account, permissions, memory | 12,000 courses of keys through the callback of the tap, and 1,300 looks at the same window by both sides, no difference | A look at a window 0.42 ms, a field 0.15 ms, the character before the cursor 3 µs: the same. A key that is no shortcut 84 instead of 42 ns, and it asks for no memory. 3,000 looks keep no memory on either side |
 | `stt`: vad, loudness, language, stream, own_voice, protocol, framing | 24,000 pipes full of requests and answers, good and damaged, and the rules of the preview, of loudness and of speakers with a made-up recognizer. No difference, but the edges of speech are the same to one part in a million, because `ln` and `exp` are other functions | Frames 3 times faster. A previewed dictation 5 % and a cut-up one 10 % slower, without the model. Choosing what to keep of a preview takes 32 instead of 8 µs, leaving other speakers out 0.9 instead of 0.55 ms |

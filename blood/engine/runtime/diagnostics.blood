@@ -122,6 +122,7 @@ fn Actor.start_hotkey(mut a: Actor) needs { Ports } fails { onset.core.error.Inf
     a.house.with({ h => h.is_first_event_logged.store(false, .Release) })
     // Hold to talk works without it.
     if (try onset.core.ports.HotkeyListener.set_paste_last(a.settings.paste_last_shortcut())) is .Err(why) { a.log_observer_error(why) }
+    if (try onset.core.ports.HotkeyListener.set_talk(a.settings.talk_shortcut())) is .Err(why) { a.log_observer_error(why) }
     let generation = a.next_hotkey_generation()
     let news: std.sync.Channel<onset.core.ports.HotkeyNews> = std.sync.Channel.unbounded()
     let door = news.sink()
@@ -136,7 +137,8 @@ fn Actor.start_hotkey(mut a: Actor) needs { Ports } fails { onset.core.error.Inf
 
 fn Actor.stop_hotkey_and_cancel(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
     a.stop_learning()
-    if a.cancel_active_session() { a.apply(.Cancel { keep: a.settings.history.enabled }) }
+    a.talk_pressed = .None
+    if a.cancel_active_session() { a.apply(.Cancel { keep: a.keeps_dictation() }) }
     if a.is_hotkey_started {
         onset.core.ports.HotkeyListener.stop()?
         a.hotkey_stopped()
@@ -178,6 +180,8 @@ fn Actor.ensure_hotkey_active(mut a: Actor) needs { Ports } fails { onset.core.e
 
 fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.HotkeyEvent) needs { Ports } {
     if !a.is_hotkey_started || generation != a.hotkey_generation { return }
+    // Another key, a release or hold to talk came before it was held for long enough.
+    if std.mem.replace(mut a.talk_pressed, .None) is .Some(_) && event.kind is .Up | .Cancel { return }
     match event.kind {
         .Down => {
             a.emit(.HotkeyAction { action: .Down })
@@ -196,7 +200,11 @@ fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.Ho
             a.emit(.HotkeyAction { action: .PasteLast })
             a.paste_last_pressed()
         }
-        .Cancel => if !(a.session is .Idle) && a.cancel_active_session() {
+        .TalkDown => {
+            a.emit(.HotkeyAction { action: .Talk })
+            a.talk_key_down(event.at_ms)
+        }
+        .Cancel => if a.session is .Idle { a.escape_in_idle() } else if a.cancel_active_session() {
             a.emit(.HotkeyAction { action: .Cancel })
             a.end_cancelled_dictation()
         }
@@ -272,6 +280,7 @@ fn Actor.log_after(a: Actor, before: onset.core.session.SessionPhase) {
 }
 
 fn Actor.record_cancelled(mut a: Actor, session: onset.core.ids.SessionId, reason: onset.core.session.CancelReason) needs { std.sys.Clock } {
+    if a.is_talk() { return }
     let outcome: onset.core.diagnostics.DictationOutcome = if reason is .UserCancelled { .Cancelled } else { .Empty }
     let at_ms = epoch_ms()
     a.last_dictation = .Some(onset.core.diagnostics.LastDictation {

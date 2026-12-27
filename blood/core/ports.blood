@@ -104,6 +104,9 @@ pub enum HotkeyEventKind {
     Cancel
     /// The shortcut that pastes the last dictation, once for each press.
     PasteLast
+    /// The shortcut that talks to Onset went down. Its release is `Up`, as for hold to talk, and another key
+    /// while it is held is `Cancel`.
+    TalkDown
 }
 
 @derive(std.Json, Copy, Eq)
@@ -303,6 +306,8 @@ pub service HotkeyListener {
     /// The shortcut that sends `HotkeyEventKind.PasteLast`, or none. It holds for a listener that runs and
     /// for each later start.
     fn set_paste_last(_binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {}
+    /// The same for the shortcut that sends `HotkeyEventKind.TalkDown`.
+    fn set_talk(_binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {}
     fn stop() fails { onset.core.error.InflectError }
     fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { onset.core.diagnostics.HotkeyTapStats {} }
     fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { .AlreadyEnabled }
@@ -413,6 +418,12 @@ pub service EngineObserver {
     fn on_style_chosen(_choice: onset.core.style.StyleChoice) {}
     /// The user corrected a name in the text field, and Onset added it to the vocabulary. Never sent while a dictation runs.
     fn on_word_learned(_word: onset.core.vocab.LearnedWord) {}
+    /// The user holds the shortcut that talks to Onset. The statuses that follow are of that, and not of a dictation.
+    fn on_talk_started() {}
+    /// What the user said to Onset. It was not typed, and nobody keeps it.
+    fn on_talk(_words: str) {}
+    /// Escape, while no dictation runs and the user may talk to Onset.
+    fn on_escape() {}
     fn on_download_progress(progress: onset.core.model.DownloadProgress)
     fn on_error(error: onset.core.error.InflectError)
     /// Whether this observer shows `on_partial_text` while the speaker is still talking. Streams decode display-only

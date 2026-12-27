@@ -264,6 +264,9 @@ pub fn Engine.delete_provider(e: Engine, id: onset.core.ids.ProviderId) fails { 
 
 pub fn Engine.test_provider(e: Engine, id: onset.core.ids.ProviderId) -> onset.llm.http.Verdict fails { onset.core.error.InflectError } { e.try_ask<onset.llm.http.Verdict>({ move reply => .TestProvider { id: id.clone(), reply } })? }
 
+/// Asks the service the user picked for questions, and waits for the answer.
+pub fn Engine.answer(e: Engine, system: str, user: str) -> Result<str, NoAnswer> { e.ask<Result<str, NoAnswer>>({ move reply => .Answer { system: system.clone(), user: user.clone(), reply } }) ?? .Err(.Failed) }
+
 pub fn Engine.set_provider_api_key(e: Engine, key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { e.order(.SetKey { key: key.clone(), secret: secret.clone() })? }
 
 pub fn Engine.delete_provider_api_key(e: Engine, key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { e.order(.DeleteKey(key.clone()))? }
