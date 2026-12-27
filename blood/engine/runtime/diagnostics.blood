@@ -137,7 +137,7 @@ fn Actor.start_hotkey(mut a: Actor) needs { Ports } fails { onset.core.error.Inf
 
 fn Actor.stop_hotkey_and_cancel(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
     a.stop_learning()
-    a.pressed = .None
+    a.talk_pressed = .None
     if a.cancel_active_session() { a.apply(.Cancel { keep: a.keeps_dictation() }) }
     if a.is_hotkey_started {
         onset.core.ports.HotkeyListener.stop()?
@@ -181,7 +181,7 @@ fn Actor.ensure_hotkey_active(mut a: Actor) needs { Ports } fails { onset.core.e
 fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.HotkeyEvent) needs { Ports } {
     if !a.is_hotkey_started || generation != a.hotkey_generation { return }
     // Another key, a release or hold to talk came before it was held for long enough.
-    if std.mem.replace(mut a.pressed, .None) is .Some(_) && event.kind is .Up | .Cancel { return }
+    if std.mem.replace(mut a.talk_pressed, .None) is .Some(_) && event.kind is .Up | .Cancel { return }
     match event.kind {
         .Down => {
             a.emit(.HotkeyAction { action: .Down })
@@ -202,7 +202,7 @@ fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.Ho
         }
         .TalkDown => {
             a.emit(.HotkeyAction { action: .Talk })
-            a.talk_pressed(event.at_ms)
+            a.talk_key_down(event.at_ms)
         }
         .Cancel => if a.session is .Idle { a.escape_in_idle() } else if a.cancel_active_session() {
             a.emit(.HotkeyAction { action: .Cancel })

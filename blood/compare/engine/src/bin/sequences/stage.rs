@@ -516,13 +516,13 @@ impl HotkeyListener for Stage {
         Ok(())
     }
 
-    fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
-        self.note("shortcut", format!("talk {binding:?}"));
+    fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        self.note("shortcut", format!("paste last {binding:?}"));
         Ok(())
     }
 
-    fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
-        self.note("shortcut", format!("paste last {binding:?}"));
+    fn set_talk(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        self.note("shortcut", format!("talk {binding:?}"));
         Ok(())
     }
 
@@ -860,20 +860,21 @@ impl EngineObserver for Ear {
         self.0.note("told", text_of(&choice));
     }
 
+    fn on_word_learned(&self, word: LearnedWord) {
+        self.0.note("told", text_of(&word));
+    }
+
     fn on_talk_started(&self) {
         self.0.note("told", "talk started".to_owned());
     }
 
     fn on_talk(&self, words: String) {
-        self.0.note("told", format!("talk {words}"));
+        self.0.passes("the words to Onset are told");
+        self.0.note("told", format!("talk {words:?}"));
     }
 
     fn on_escape(&self) {
         self.0.note("told", "escape".to_owned());
-    }
-
-    fn on_word_learned(&self, word: LearnedWord) {
-        self.0.note("told", text_of(&word));
     }
 
     fn on_download_progress(&self, progress: DownloadProgress) {

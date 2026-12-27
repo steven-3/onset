@@ -12,17 +12,6 @@ const ROWS: u64 = 5
 /// This close, an event is something not to forget.
 const SOON: u64 = 60 * 60 * 1000
 
-/// Why a service gave no answer.
-@derive(std.Json, Copy, Eq)
-pub enum NoAnswer {
-    /// No service may answer.
-    Off
-    TooSlow
-    Offline
-    /// The service refused, or wrote nothing.
-    Failed
-}
-
 /// What the shell has to do. It tells how it went with `Desk.talk_done`.
 @derive(std.Json, Eq)
 pub enum Order {
@@ -51,7 +40,7 @@ pub enum Done {
     ShotRefused
     ShotFailed
     Answered { id: u64, answer: str }
-    NotAnswered { id: u64, why: NoAnswer }
+    NotAnswered { id: u64, why: onset.engine.runtime.NoAnswer }
 }
 
 priv struct Card {

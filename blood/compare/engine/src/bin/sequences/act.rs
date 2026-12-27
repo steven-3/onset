@@ -10,10 +10,8 @@ use inflect_core::{
 #[derive(Debug, Clone)]
 pub enum Act {
     Key(HotkeyEventKind),
-    /// The shortcut of Onset itself, as part of another one: it opens no microphone.
+    /// The shortcut of Onset itself as part of another one: a modifier alone opens no microphone then.
     TouchTalk(HotkeyEventKind),
-    /// A question for the service that may answer.
-    Ask(usize),
     /// Talks, for so many samples.
     Say { text: &'static str, samples: usize },
     Silence { samples: usize },
@@ -59,6 +57,8 @@ pub enum Act {
     /// Nothing can be written to the disk, or it can again.
     DiskIsFull(bool),
     Polish(usize),
+    /// A question for the service that answers them.
+    Ask,
     StopIfNothingWaits,
     /// Long enough for the time limit of a rewrite.
     Wait,
@@ -119,10 +119,11 @@ fn speech(r: &mut Random, acts: &mut Vec<Act>) {
     acts.push(Act::Say { text: TEXTS[r.below(TEXTS.len())], samples: 3_200 + 1_600 * r.below(12) });
 }
 
-/// One dictation as people make it, now and then with something in between.
+/// One dictation as people make it, now and then with something in between. One in six is said to Onset.
 fn dictation(r: &mut Random, acts: &mut Vec<Act>) {
-    let is_double = r.one_in(5);
-    acts.push(Act::Key(HotkeyEventKind::Down));
+    let is_talk = r.one_in(6);
+    let is_double = !is_talk && r.one_in(5);
+    acts.push(Act::Key(if is_talk { HotkeyEventKind::TalkDown } else { HotkeyEventKind::Down }));
     if is_double {
         acts.push(Act::Key(HotkeyEventKind::Up));
         acts.push(Act::Key(HotkeyEventKind::DoubleTap));
@@ -151,33 +152,8 @@ fn dictation(r: &mut Random, acts: &mut Vec<Act>) {
     }
 }
 
-/// Something said to Onset itself.
-fn talk(r: &mut Random, acts: &mut Vec<Act>) {
-    if r.one_in(5) {
-        acts.push(Act::TouchTalk([HotkeyEventKind::Up, HotkeyEventKind::Cancel, HotkeyEventKind::Down][r.below(3)]));
-        return;
-    }
-    acts.push(Act::Key(HotkeyEventKind::TalkDown));
-    if !r.one_in(10) {
-        speech(r, acts);
-    }
-    if r.one_in(3) {
-        acts.push(if r.one_in(3) { Act::Show { is_settled: r.one_in(2) } } else { anything(r) });
-    }
-    acts.push(match r.below(10) {
-        0 => Act::Key(HotkeyEventKind::Cancel),
-        1 => Act::MicLost,
-        2 => Act::Cancel,
-        3 => Act::Key(HotkeyEventKind::Down),
-        _ => Act::Key(HotkeyEventKind::Up),
-    });
-}
-
 fn anything(r: &mut Random) -> Act {
-    match r.below(68) {
-        64 => Act::Key(HotkeyEventKind::TalkDown),
-        65 => Act::Setting(26 + r.below(3)),
-        66 | 67 => Act::Ask(r.below(TEXTS.len())),
+    match r.below(67) {
         0..=2 => Act::Setting(r.below(SETTINGS)),
         3 | 4 => Act::Hears(outcome(r)),
         5 | 6 => Act::Writes(outcome(r)),
@@ -221,6 +197,9 @@ fn anything(r: &mut Random) -> Act {
         60 => Act::Key(HotkeyEventKind::Cancel),
         61 => Act::Silence { samples: 1_600 },
         62 => Act::MicLost,
+        63 => Act::Ask,
+        64 => Act::Key(HotkeyEventKind::TalkDown),
+        65 => Act::TouchTalk([HotkeyEventKind::Up, HotkeyEventKind::Cancel, HotkeyEventKind::Down][r.below(3)]),
         _ => Act::Show { is_settled: true },
     }
 }
@@ -239,16 +218,11 @@ pub fn script(seed: u64, steps: usize) -> Vec<Act> {
     if r.one_in(3) {
         acts.extend([Act::Setting(18), Act::Setting(19), Act::Setting(20)]);
     }
-    let talks = r.one_in(2);
-    if talks {
-        acts.extend([Act::Setting(26), Act::Setting(18), Act::Setting(28)]);
+    if r.one_in(2) {
+        acts.extend([Act::Setting(26), Act::Setting(27)]);
     }
     while acts.len() < steps {
-        match r.below(6) {
-            0 | 1 => acts.push(anything(&mut r)),
-            2 | 3 if talks => talk(&mut r, &mut acts),
-            _ => dictation(&mut r, &mut acts),
-        }
+        if r.one_in(3) { acts.push(anything(&mut r)) } else { dictation(&mut r, &mut acts) }
     }
     acts
 }
@@ -308,10 +282,13 @@ pub fn change(settings: &mut Settings, which: usize) {
         23 => settings.mode_for_other_apps = if settings.mode_for_other_apps.is_some() { None } else { Some(ModeId::professional()) },
         24 => settings.speech_model = if settings.speech_model.is_some() { None } else { Some(ModelId::new("cohere-nano")) },
         26 => settings.helper.talk = !settings.helper.talk,
-        27 => settings.helper.talk_shortcut = HotkeyBinding::parse(if settings.helper.talk_shortcut.key.is_some() { "RightCommand" } else { "F18" }).unwrap(),
-        28 => {
+        27 => {
             let there = settings.providers.iter().any(|it| it.id == service());
             settings.helper.answers = (there && settings.helper.answers.is_none()).then(service);
+        }
+        28 => {
+            let is_alone = settings.helper.talk_shortcut.key.is_none();
+            settings.helper.talk_shortcut = HotkeyBinding::parse(if is_alone { "Control+Space" } else { "RightCommand" }).unwrap();
         }
         _ => settings.learn_from_edits = !settings.learn_from_edits,
     }

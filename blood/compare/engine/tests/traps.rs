@@ -177,6 +177,57 @@ fn while_the_stream_opens() {
     assert_eq!(run.kept("the next one goes well"), [HistoryStatus::Delivered]);
 }
 
+/// What is said to Onset is kept nowhere, also after a trap in the loop or in the errand that hears it.
+#[test]
+fn a_trap_while_talking_to_onset_keeps_nothing() {
+    let mut run = Run::new("talk");
+    let mut settings = run.engine().settings();
+    settings.helper.talk = true;
+    run.engine().update_settings(settings).unwrap();
+    for point in ["words are heard", "the loop checks a right"] {
+        run.press(HotkeyEventKind::TalkDown);
+        std::thread::sleep(Duration::from_millis(260));
+        run.say("when does the harbour open");
+        run.stage.set(|s| s.trap = Some((point, 0)));
+        run.press(HotkeyEventKind::Up);
+        run.engine().check_permission(inflect_core::PermissionKind::Microphone);
+        run.settle();
+        assert!(run.stage.state().trap.is_none(), "{point}");
+    }
+    run.dictate("a dictation goes well");
+    assert_eq!(run.kept("a dictation goes well"), [HistoryStatus::Delivered]);
+    assert_eq!(run.engine().history().unwrap().len(), 1);
+    let log = std::fs::read_to_string(DataPaths::from_root(&run.folder).log_path()).unwrap();
+    assert!(!log.contains("harbour"));
+}
+
+/// The same while it is still recorded.
+#[test]
+fn a_trap_while_onset_listens_keeps_nothing() {
+    for point in ["microphone is read", "microphone stops", "the status is told"] {
+        let before = inflect_engine::traps();
+        let mut run = Run::new(&format!("talk-{}", point.replace(' ', "-")));
+        let mut settings = run.engine().settings();
+        settings.helper.talk = true;
+        run.engine().update_settings(settings).unwrap();
+        run.press(HotkeyEventKind::TalkDown);
+        std::thread::sleep(Duration::from_millis(260));
+        run.settle();
+        run.say("when does the harbour open");
+        run.stage.set(|s| s.trap = Some((point, 0)));
+        run.settle();
+        run.press(HotkeyEventKind::Up);
+        run.stage.set(|s| s.trap = None);
+        assert!(inflect_engine::traps() > before, "nothing trapped at {point:?}");
+        run.dictate("a dictation after it");
+        assert_eq!(run.kept("a dictation after it"), [HistoryStatus::Delivered], "after {point:?}");
+        assert_eq!(run.engine().history().unwrap().len(), 1, "after {point:?}");
+        let log = std::fs::read_to_string(DataPaths::from_root(&run.folder).log_path()).unwrap();
+        assert!(!log.contains("harbour"), "after {point:?}");
+        assert!(!run.stage.state().seen["paste"].iter().any(|it| it.contains("harbour")), "after {point:?}");
+    }
+}
+
 /// The whole engine goes, right after the key came up. What was said is there after the next start.
 #[test]
 fn quitting_with_a_trap_on_the_way_keeps_the_words() {
@@ -190,32 +241,4 @@ fn quitting_with_a_trap_on_the_way_keeps_the_words() {
     run.engine.take().unwrap().shutdown().unwrap();
     run.open();
     assert_eq!(run.kept("said just before the end").len(), 1);
-}
-
-/// What is said to Onset itself stays nowhere, not even when any part of the engine traps.
-#[test]
-fn a_trap_while_talking_to_onset_leaves_nothing_of_it() {
-    for point in ["microphone is read", "microphone stops", "words are heard", "the loop checks a right", "the status is told"] {
-        let before = inflect_engine::traps();
-        let mut run = Run::new(&format!("talk-{}", point.replace(' ', "-")));
-        let mut settings = run.engine().settings();
-        settings.helper.talk = true;
-        run.engine().update_settings(settings).unwrap();
-        run.press(HotkeyEventKind::TalkDown);
-        std::thread::sleep(Duration::from_millis(300));
-        run.settle();
-        run.say("only for onset itself");
-        run.stage.set(|s| s.trap = Some((point, 0)));
-        run.settle();
-        run.press(HotkeyEventKind::Up);
-        run.stage.set(|s| s.trap = None);
-        assert!(inflect_engine::traps() > before, "nothing trapped at {point:?}");
-        run.dictate("a dictation after it");
-        assert_eq!(run.kept("a dictation after it"), [HistoryStatus::Delivered], "after {point:?}");
-        let all = run.engine().history().unwrap();
-        assert!(all.iter().all(|it| !it.raw_text.contains("onset itself")), "trap at {point:?}: {all:?}");
-        let log = std::fs::read_to_string(DataPaths::from_root(&run.folder).log_path()).unwrap_or_default();
-        assert!(!log.contains("onset itself"), "trap at {point:?}: the log holds the words");
-        assert!(!run.stage.state().seen["paste"].iter().any(|it| it.contains("onset itself")), "trap at {point:?}");
-    }
 }

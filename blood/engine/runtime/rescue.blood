@@ -9,13 +9,13 @@ struct Rescued {
     live: Shared<Live>
     /// The key is still down, as far as the loop knew.
     is_recording: bool
+    /// It was said to Onset, and nobody keeps that.
+    is_talk: bool
     /// The words, once there are any.
     words: Option<RescuedWords>
     mode: onset.core.mode.Mode
     model: onset.core.ids.ModelId
     app: Option<onset.core.history.AppContext>
-    /// It was for Onset itself, and nothing of it may stay.
-    is_talk: bool
     ended_at_ms: u64 = 0
 }
 
@@ -45,7 +45,7 @@ fn Actor.note_for_rescue(a: Actor) {
         .Delivering { text, .. } => .Some(RescuedWords { raw_text: text.raw_text.clone(), final_text: .Some(text.final_text.clone()), audio_ms: text.audio_ms })
         _ => .None
     }
-    let it = Rescued { session, live: a.meta.live.share(), is_recording: a.session is .Recording { .. }, words, mode: a.meta.mode.clone(), model: a.meta.model.clone(), app: a.meta.app.clone(), is_talk: a.is_talk() }
+    let it = Rescued { session, live: a.meta.live.share(), is_recording: a.session is .Recording { .. }, is_talk: a.is_talk(), words, mode: a.meta.mode.clone(), model: a.meta.model.clone(), app: a.meta.app.clone() }
     let slot: Option<Rescued> = .Some(it)
     a.house.with({ h => h.set_rescue(move std.mem.replace(mut slot, .None)) })
     if move slot is .Some(left) { drop_rescued(move left) }
@@ -86,12 +86,12 @@ fn Actor.go_on_after_a_trap(mut a: Actor) needs { Ports } {
 }
 
 fn Actor.save_rescued(mut a: Actor, move it: Rescued) needs { Ports } {
-    let Rescued { session, live, is_recording, words, mode, model, app, is_talk, .. } = move it
+    let Rescued { session, live, is_recording, is_talk, words, mode, model, app, .. } = move it
     // Whoever still works on it stops, and pastes nothing. A paste that has begun runs to its end.
     let is_pasted = live.with({ l =>
         let is_pasted = !l.cancel_paste()
         l.is_cancelled.store(true, .SeqCst)
-        if is_recording { let _ = l.stop.try_send(StopCapture { discard: is_talk, hear_out: false }).is_ok() }
+        if is_recording { let _ = l.stop.try_send(StopCapture { discard: false, hear_out: false }).is_ok() }
         is_pasted
     })
     if is_recording { end_captured(move a.wait_for_captured(move ActiveCapture { session, live: live.share() })) }
@@ -104,9 +104,9 @@ fn Actor.save_rescued(mut a: Actor, move it: Rescued) needs { Ports } {
             .None => .None
         }
     }
-    a.set_meta(move Meta { is_on: true, session, mode: mode.clone(), selected: mode, model, app, live })
+    a.set_meta(move Meta { is_on: true, is_talk, session, mode: mode.clone(), selected: mode, model, app, live })
     if move text is .Some(kept) {
-        if a.settings.history.enabled && !is_talk { a.keep(move a.kept_context(session, onset.core.history.Timings {}, status), move kept) } else { drop_kept_text(move kept) }
+        if a.keeps_dictation() { a.keep(move a.kept_context(session, onset.core.history.Timings {}, status), move kept) } else { drop_kept_text(move kept) }
     }
     a.set_meta(move Meta { mode: a.meta.mode.clone(), selected: a.meta.selected.clone(), live: Live.new(onset.core.ids.SessionId {}) })
 }

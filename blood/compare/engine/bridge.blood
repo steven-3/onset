@@ -746,8 +746,8 @@ fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) need
         "create_provider" => call_create_provider(e, r, input)
         "update_provider" => call_update_provider(e, r, input)
         "delete_provider" => call_delete_provider(e, r, input)
-        "test_provider" => call_test_provider(e, r, input)
         "answer" => call_answer(e, r, input)
+        "test_provider" => call_test_provider(e, r, input)
         "set_provider_api_key" => call_set_provider_api_key(e, r, input)
         "delete_provider_api_key" => call_delete_provider_api_key(e, r, input)
         "has_provider_api_key" => call_has_provider_api_key(e, r, input)
@@ -1045,24 +1045,23 @@ fn call_delete_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) nee
     })
 }
 
-fn call_test_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
-    let i: onset.core.ids.ProviderId = decoded(r, "test_provider", input)
-    r.answer<onset.llm.http.Verdict>(try { e.test_provider(i)? })
-}
-
 @derive(std.Json)
 struct Question { system: str, user: str }
 
-/// The answer, or in `why` the reason that there is none.
 @derive(std.Json)
-struct Answered { text: str, why: Option<str> }
+struct Answered { text: str = "", why: Option<onset.engine.runtime.NoAnswer> = .None }
 
 fn call_answer(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
     let i: Question = decoded(r, "answer", input)
-    r.answer<Answered>(.Ok(match try e.answer(i.system, i.user) {
-        .Ok(text) => Answered { text: text.clone(), why: .None }
-        .Err(why) => Answered { text: "", why: .Some(match why { .Off => "Off", .TooSlow => "TooSlow", .Offline => "Offline", .Failed => "Failed" }) }
+    r.answer<Answered>(.Ok(match e.answer(i.system, i.user) {
+        .Ok(text) => Answered { text }
+        .Err(why) => Answered { why: .Some(why) }
     }))
+}
+
+fn call_test_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ProviderId = decoded(r, "test_provider", input)
+    r.answer<onset.llm.http.Verdict>(try { e.test_provider(i)? })
 }
 
 fn call_set_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
