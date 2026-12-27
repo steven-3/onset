@@ -153,12 +153,12 @@ priv struct Between {
 
 /// Takes lines from any thread, and never waits: what finds no room is counted and left out. Give each
 /// thread a `share`, and `release` it.
-pub linear struct Sender {
+pub struct Sender {
     /// None where there is no log.
     priv open: Option<Open>
 }
 
-priv linear struct Open { lines: std.sync.Sink<Line>, between: Shared<Between> }
+priv struct Open { lines: std.sync.Sink<Line>, between: Shared<Between> }
 
 pub fn Sender.none() -> Sender { Sender { open: .None } }
 
@@ -205,7 +205,7 @@ pub fn open(path: str, mode: LogMode) -> Log needs { System, std.sys.Threads } f
 
 priv linear struct Job { lines: std.sync.Channel<Line>, between: Shared<Between>, path: str, max_bytes: u64 }
 
-fn open_with(path: str, max_bytes: u64, capacity: u64) -> Log needs { System, std.sys.Threads } fails { std.sys.IoError } {
+pub fn open_with(path: str, max_bytes: u64, capacity: u64) -> Log needs { System, std.sys.Threads } fails { std.sys.IoError } {
     let lines: std.sync.Channel<Line> = std.sync.Channel.new(std.num.max(capacity, 1))
     let between = Shared.new(Between { dropped: Atomic.new(0), done: std.sync.WaitFlag.new() })
     let sender = Sender { open: .Some(Open { lines: lines.sink(), between: between.share() }) }
@@ -265,7 +265,7 @@ priv fn write_all(lines: std.sync.Channel<Line>, between: Shared<Between>, write
 }
 
 /// `inflect.log`, and `inflect.log.1` with what was in it before it got too long.
-priv linear struct RotatingFile {
+linear struct RotatingFile {
     path: str
     max_bytes: u64
     rotate_at: u64
@@ -273,16 +273,16 @@ priv linear struct RotatingFile {
     file: Option<std.os.Fd> = .None
 }
 
-priv fn RotatingFile.new(path: str, max_bytes: u64) -> RotatingFile { RotatingFile { path: path.clone(), max_bytes, rotate_at: max_bytes } }
+fn RotatingFile.new(path: str, max_bytes: u64) -> RotatingFile { RotatingFile { path: path.clone(), max_bytes, rotate_at: max_bytes } }
 
-priv fn RotatingFile.end(move f: RotatingFile) needs { std.sys.Fs } {
+fn RotatingFile.end(move f: RotatingFile) needs { std.sys.Fs } {
     let RotatingFile { file, .. } = move f
     if move file is .Some(own) { std.sys.Fs.close_quiet(move own) }
 }
 
-priv fn RotatingFile.close(mut f: RotatingFile) needs { std.sys.Fs } { if move std.mem.replace(mut f.file, .None) is .Some(own) { std.sys.Fs.close_quiet(move own) } }
+fn RotatingFile.close(mut f: RotatingFile) needs { std.sys.Fs } { if move std.mem.replace(mut f.file, .None) is .Some(own) { std.sys.Fs.close_quiet(move own) } }
 
-priv fn RotatingFile.is_open(mut f: RotatingFile) -> bool needs { System } {
+fn RotatingFile.is_open(mut f: RotatingFile) -> bool needs { System } {
     if f.file is .Some(_) { return true }
     let folder = onset.engine.storage.folder_of(f.path)
     if folder.len() > 0 && !make_private_folder(folder) { return false }
@@ -297,14 +297,14 @@ priv fn RotatingFile.is_open(mut f: RotatingFile) -> bool needs { System } {
     }
 }
 
-priv fn RotatingFile.put(mut f: RotatingFile, text: str) -> bool needs { std.sys.Fs } {
+fn RotatingFile.put(mut f: RotatingFile, text: str) -> bool needs { std.sys.Fs } {
     let is_written = if f.file is .Some(own) { (try std.sys.Fs.write_all(own, text)).is_ok() } else { false }
     if is_written { f.size = f.size.saturating_add(text.len()) }
     is_written
 }
 
 /// `header` goes to the top of a new file.
-priv fn RotatingFile.write(mut f: RotatingFile, text: str, header: str) -> bool needs { System } {
+fn RotatingFile.write(mut f: RotatingFile, text: str, header: str) -> bool needs { System } {
     if !f.is_open() { return false }
     if f.size > 0 && f.size.saturating_add(text.len()) > f.rotate_at { f.rotate(header) }
     let is_written = f.put(text)
@@ -312,7 +312,7 @@ priv fn RotatingFile.write(mut f: RotatingFile, text: str, header: str) -> bool 
     is_written
 }
 
-priv fn RotatingFile.rotate(mut f: RotatingFile, header: str) needs { System } {
+fn RotatingFile.rotate(mut f: RotatingFile, header: str) needs { System } {
     f.close()
     if (try std.sys.Fs.rename(f.path, rotated_path(f.path))) is .Ok(_) {
         f.size = 0
