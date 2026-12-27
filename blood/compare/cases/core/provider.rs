@@ -16,6 +16,7 @@ pub const PROVIDERS: &[&str] = &[
     r#"{"id":"mine","name":"Mine","kind":{"OpenAiCompatible":{"base_url":"http://127.0.0.1:1/v1","model":"m","key":null}}}"#,
     r#"{"id":"anthropic","name":"Anthropic","kind":{"Anthropic":{"model":"m","key":"provider.anthropic"}}}"#,
     r#"{"id":"gemini","name":"Google Gemini","kind":{"Gemini":{"model":"m","key":"provider.gemini"}}}"#,
+    r#"{"id":"chatgpt","name":"ChatGPT","kind":{"ChatGpt":{"model":"m","key":"provider.chatgpt"}}}"#,
 ];
 
 pub fn cases(module: &mut Module) {

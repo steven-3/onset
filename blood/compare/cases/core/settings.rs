@@ -15,6 +15,7 @@ pub fn files() -> Vec<String> {
     mine["mode_for_other_apps"] = json!("clean");
     mine["modes"] = crate::core_mode::MODES.iter().map(|m| read(m)).collect();
     mine["providers"] = crate::core_provider::PROVIDERS.iter().map(|p| read(p)).collect();
+    mine["fix_slips"] = json!("groq");
     mine["app_styles"] = read(crate::core_style::STYLES[2]);
     mine["warm"] = json!({"unload_after_idle_secs": null, "preroll_ms": 250});
     mine["history"] = json!({"enabled": false, "max_entries": 500, "retention_days": 30});
@@ -23,7 +24,7 @@ pub fn files() -> Vec<String> {
     let mut first = new.clone();
     for later in [
         "spoken_language", "mode_for_other_apps", "llm_timeout_ms", "learn_from_edits", "smart_formatting",
-        "read_screen", "app_styles", "live_words", "own_voice", "updates",
+        "read_screen", "app_styles", "live_words", "fix_slips", "own_voice", "updates",
     ] {
         first.as_object_mut().unwrap().remove(later);
     }
@@ -100,4 +101,8 @@ pub fn cases(module: &mut Module) {
         .map(|settings| Wanted { settings, id: random.pick(&ids).clone() })
         .collect();
     module.case("find_mode", wanted, |w| w.settings.find_mode(&w.id));
+    let mut services = module.values::<Settings>(&refs, 2_000);
+    // Ids of the services in the file, one of the model here, and one of nobody.
+    services.iter_mut().for_each(|settings| settings.fix_slips = Some((*random.pick(&["groq", "local", "mine", "chatgpt", "gone"])).into()));
+    module.case("is_a_service", services, |s| s.fix_slips.as_ref().is_some_and(|id| s.is_a_service(id)));
 }

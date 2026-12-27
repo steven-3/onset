@@ -73,7 +73,7 @@ pub fn cases(module: &mut Module) {
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
     let settings = module.values::<Settings>(&files, 1_000);
     let words: Vec<String> = [
-        "hold", "toggle", "hold_and_double_tap", "true", "false", "stable", "nightly", "any", "en", "nl-NL", "", "clean", "raw", "mode-1", " x ",
+        "hold", "toggle", "hold_and_double_tap", "true", "false", "stable", "nightly", "any", "en", "nl-NL", "", "clean", "raw", "mode-1", " x ", "groq", "chatgpt", "local", "mine",
     ]
     .map(str::to_owned)
     .to_vec();

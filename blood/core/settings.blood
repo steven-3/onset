@@ -360,12 +360,22 @@ pub struct Settings {
     /// stopped listening. Off, the bar gets its words at pauses, and a release in the middle of a sentence
     /// never waits for a preview's last few milliseconds.
     pub live_words: bool = true
+    /// The connected service that reads a dictation after release, when a slip may be announced in it, and
+    /// applies the slip ("no wait, I meant Wednesday"). `None` until the user picks one, which is their
+    /// consent that the words go there, also where an app picked the style.
+    pub fix_slips: Option<onset.core.ids.ProviderId> = .None
     /// Dictations leave out what other people in the room and a television say. Off until the user turns
     /// it on, because it needs a download (`SPEAKER_MODEL`).
     pub own_voice: bool = false
     /// Release channel and background update check switch. Defaults to the channel the installed build
     /// came from and `auto_check` on.
     pub updates: UpdateSettings = UpdateSettings {}
+}
+
+/// Whether `id` is a connected service, and not the model on this computer.
+pub fn Settings.is_a_service(s: Settings, id: onset.core.ids.ProviderId) -> bool {
+    for provider in s.providers { if provider.id == id && !(provider.kind is .LocalLlama { .. }) { return true } }
+    false
 }
 
 /// The mode with this id: one from the list, else a built-in one the list does not show.

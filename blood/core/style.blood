@@ -176,6 +176,11 @@ pub struct AddedRule {
     pub apps: Vec<str>
 }
 
+/// Assistants for everyday things. People talk to them as they talk to a person, so they get the mode of all
+/// other apps and no prompt, also where the maker's other apps are for code. A page of theirs is simply not in
+/// the table. A rule of the user's own still counts. The one here is Grok Bot.
+const PERSONAL_ASSISTANTS: str = "com.anysphere.sand"
+
 /// Whether the app `id` is a terminal this list knows.
 pub fn is_terminal(id: str) -> bool { names_app(TERMINALS_APPS, id) }
 
@@ -288,6 +293,10 @@ pub fn AppStyles.style_for(
     let .Some(place) = app else { return .None }
     let id = app_id(place)
     if id.len() == 0 { return .None }
+    if names_app(PERSONAL_ASSISTANTS, id) {
+        // Only a rule of the user's own counts, where the table would not have chosen by the page before it.
+        return if page_comes_first(place, id) && s.by_page(place).is_some() { .None } else { s.by_own_rule(id) }
+    }
     if page_comes_first(place, id) {
         let by_page = s.by_page(place)
         return if by_page is .None { s.by_app(id) } else { by_page }
@@ -296,11 +305,18 @@ pub fn AppStyles.style_for(
     if by_app is .None && place.page.is_some() { s.by_page(place) } else { by_app }
 }
 
-priv fn AppStyles.by_app(s: AppStyles, id: str) -> Option<AppliedStyle> {
+/// The user's own rules name apps only.
+priv fn AppStyles.by_own_rule(s: AppStyles, id: str) -> Option<AppliedStyle> {
     for rule in s.added {
         if !rule.enabled { continue }
         for pattern in rule.apps { if app_matches(pattern, id) { return .Some(AppliedStyle { style: rule.style, rule: rule.id.clone() }) } }
     }
+    .None
+}
+
+priv fn AppStyles.by_app(s: AppStyles, id: str) -> Option<AppliedStyle> {
+    let own = s.by_own_rule(id)
+    if own.is_some() { return own }
     // The table knows a browser by its page alone, so a maker's prefix does not reach it. A rule of
     // the user's own may name one.
     if onset.core.page.is_browser(id) { return .None }
@@ -311,7 +327,6 @@ priv fn AppStyles.by_app(s: AppStyles, id: str) -> Option<AppliedStyle> {
     .None
 }
 
-/// The user's own rules name apps only.
 priv fn AppStyles.by_page(s: AppStyles, app: onset.core.history.AppContext) -> Option<AppliedStyle> {
     let told: Option<Vec<str>> = if app.page is .Some(page) { page.deciding_hosts() } else { .None }
     if told is .Some(hosts) {
@@ -639,9 +654,7 @@ const ASSISTANTS_APPS: str = """
     com.openai.*
     com.anysphere.*
     com.t3tools.*
-    ai.perplexity.*
     com.google.antigravity
-    com.google.GeminiMacOS
     com.conductor.app
     com.electron.replit
     com.emdash.*
@@ -656,8 +669,6 @@ const ASSISTANTS_APPS: str = """
     OpenAI.Codex_*
     t3 code.exe
     t3code.exe
-    perplexity.exe
-    PerplexityAI.PerplexityApp_*
     """
 
 /// The last ones are places that build an app from a request.
@@ -665,14 +676,9 @@ const ASSISTANTS_HOSTS: str = """
     claude.ai
     chatgpt.com
     chat.openai.com
-    gemini.google.com
     aistudio.google.com
     notebooklm.google.com
     jules.google.com
-    perplexity.ai
-    copilot.microsoft.com
-    m365.cloud.microsoft
-    grok.com
     chat.deepseek.com
     chat.mistral.ai
     chat.qwen.ai
@@ -690,9 +696,6 @@ const ASSISTANTS_HOSTS: str = """
 const ASSISTANTS_SITES: str = """
     Claude
     ChatGPT
-    Gemini
-    Google Gemini
-    Perplexity
     Google AI Studio
     Lovable
     v0 by Vercel

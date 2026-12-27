@@ -87,6 +87,8 @@ pub fn known_ids(random: &mut Random) -> Vec<String> {
         ids.extend(rule.apps);
         ids.extend(rule.sites);
     }
+    // A personal assistant is in no rule, and rules and apps pick it often enough only when it is here often.
+    ids.extend(vec!["com.anysphere.sand".to_owned(); 20]);
     let table = include_str!("../../../../crates/inflect-core/src/page.rs");
     ids.extend(table.split('"').skip(1).step_by(2).filter(|t| t.contains('.')).map(str::to_owned));
     for n in 0..ids.len() {

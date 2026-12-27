@@ -48,6 +48,17 @@ const WORDS: &[(&str, &str)] = words![
     UNDO
     OWN_VOICE_ABOUT
     OWN_VOICE_MODEL
+    FIX_SLIPS_ABOUT
+    FIX_SLIPS_OFF
+    FIX_SLIPS_ON
+    FIX_SLIPS_PAUSED
+    FIX_SLIPS_CONNECT
+    FIX_SLIPS_SAY
+    FIX_SLIPS_TYPE
+    FIX_SLIPS_SPOKEN
+    FIX_SLIPS_WRITTEN
+    FIX_SLIPS_ACTIVE
+    FIX_SLIPS_INACTIVE
     LEARN_NEEDS_HISTORY
     ANY_LANGUAGE_LABEL
     HISTORY_RAW
@@ -120,12 +131,20 @@ const WORDS: &[(&str, &str)] = words![
     MODEL_DOWNLOAD
     MODEL_USE
     MODEL_IN_USE
-    MODEL_RECOMMENDED
     MODEL_NEXT
     MODEL_CONNECTING
     MODEL_CHECKING
     MODEL_DELETE
     MODEL_DELETE_ABOUT
+    REWRITING_TIMES
+    MODEL_CHANGE
+    MODEL_SHOW_LESS
+    SERVICE_CONNECTED
+    SERVICE_SETTINGS
+    SERVICE_MANAGE
+    SERVICE_SETUP
+    SERVICE_KEY_ABOUT
+    SERVICE_ADVANCED
     SERVICE_CONNECT_ONE
     SERVICE_CONNECT_ANOTHER
     SERVICE_CHOOSE
@@ -149,6 +168,36 @@ const WORDS: &[(&str, &str)] = words![
     SERVICE_BAD_KEY
     SERVICE_WRONG_MODEL
     SERVICE_UNREACHABLE
+    SERVICE_NOT_AVAILABLE
+    CHATGPT_CONTINUE
+    CHATGPT_ABOUT
+    CHATGPT_SIGNED_OUT
+    CHATGPT_WAITING
+    CHATGPT_WAITING_ABOUT
+    CHATGPT_PLAN_OFF
+    CHATGPT_PLAN_OFF_ABOUT
+    CHATGPT_ALLOW_PLAN
+    CHATGPT_SIGN_IN_AGAIN
+    CHATGPT_SIGN_IN_AGAIN_ABOUT
+    CHATGPT_OTHER_ACCOUNT
+    CHATGPT_MANAGE_USAGE
+    CHATGPT_USAGE_PAGE
+    CHATGPT_LIMIT
+    CHATGPT_LIMIT_ABOUT
+    CHATGPT_NOT_ELIGIBLE
+    CHATGPT_PLAN_LIMITS
+    CHATGPT_SLIPS_COST
+    CHATGPT_TEST_ABOUT
+    CHATGPT_NOT_REVOKED
+    CHATGPT_DECLINED
+    CHATGPT_TIMED_OUT
+    CHATGPT_WRONG_ACCOUNT
+    CHATGPT_SIGN_IN_FAILED
+    CHATGPT_SIGN_IN_OFFLINE
+    CHATGPT_NOT_KEPT
+    CHATGPT_PAGE_DONE
+    CHATGPT_PAGE_FAILED
+    CHATGPT_PAGE_OLD
     MODEL_CANCEL_DOWNLOAD
     MODEL_SPEECH_CONNECTING
     MODEL_SPEECH_CHECKING
@@ -178,6 +227,7 @@ const WORDS: &[(&str, &str)] = words![
     UPDATE_CHECKING
     UPDATE_UP_TO_DATE
     UPDATE_READY
+    UPDATE_NOW
     UPDATE_RESTART
     UPDATE_NEWER_FORMAT
     UPDATE_OPEN_RELEASES
@@ -295,6 +345,10 @@ fn say(s: &Say) -> Option<String> {
         "models_services_about" => copy::models_services_about(s.on).to_owned(),
         "model_about" => copy::model_about(text, s.small as usize, s.number),
         "service_rewrites" => copy::service_rewrites(&s.list),
+        "model_best_for" => copy::model_best_for(text)?.to_owned(),
+        "rewriting_model_about" => copy::rewriting_model_about(text, other.unwrap_or("528 MB"))?,
+        "service_usage" => copy::service_usage(&s.list, s.on),
+        "fix_slips_consent" => copy::fix_slips_consent(text, other),
         "language_model_needed" => copy::language_model_needed(models)?.to_owned(),
         "rewrite_label" => copy::rewrite_label(&s.rewrite),
         "mode_summary" => copy::mode_summary(&s.kind).to_owned(),
@@ -324,7 +378,9 @@ pub fn cases(module: &mut Module) {
     lines.extend(named("pub const fn "));
     let mut texts = module.some_texts(1_000);
     texts.retain(|text| text.len() < 300);
-    let words = ["mail", "messages", "chat", "terminals", "code", "assistants", "AGPL-3.0", "agpl", "MIT", " ", ""];
+    let words = ["mail", "messages", "chat", "terminals", "code", "assistants", "AGPL-3.0", "agpl", "MIT", " ", "",
+        "cohere-transcribe-2.0-nano", "cohere-transcribe-2.0", "parakeet-unified-en-0.6b", "whisper-large-v3-turbo",
+        "openwhispr-text-edit-0.8b-v1-q4_k_m", "qwen3.5-4b-q4_k_m", "qwen2.5-1.5b-instruct-q4_k_m"];
     let words = words.map(str::to_owned);
     let mut random = module.random();
     let asked: Vec<Say> = (0..60_000)

@@ -46,6 +46,8 @@ pub enum SettingListSource {
     SpeechModels
     Languages
     Modes
+    /// The connected language model services.
+    Services
 }
 
 pub fn SettingListSource.as_str(s: SettingListSource) -> str {
@@ -54,6 +56,7 @@ pub fn SettingListSource.as_str(s: SettingListSource) -> str {
         .SpeechModels => "speech_models"
         .Languages => "languages"
         .Modes => "modes"
+        .Services => "services"
     }
 }
 
@@ -295,6 +298,16 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: all_platforms()
         },
         SettingDescriptor {
+            id: "fix_slips"
+            group: .Dictation
+            label: "Fix my slips"
+            help: onset.core.copy.FIX_SLIPS_ABOUT.clone()
+            kind: .PlatformList { source: .Services, nullable: true }
+            default_value: .ListItem(if defaults.fix_slips is .Some(id) { .Some(id.text.clone()) } else { .None })
+            // The engine does it on every desktop. Only the Mac has the control so far.
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
             id: "learn_from_edits"
             group: .Dictation
             label: "Learn from your corrections"
@@ -429,7 +442,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "updates.auto_check"
             group: .Updates
             label: "Check automatically"
-            help: "Checks once a day in the background."
+            help: "Looks for a new version in the background: every 30 minutes on Nightly, once a day on Stable."
             kind: .Switch
             default_value: .Bool(defaults.updates.auto_check)
             platforms: desktop()
@@ -474,6 +487,7 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "hotkey" => .Shortcut(s.hotkey.clone())
         "activation" => .Choice(activation_id(s.activation))
         "smart_formatting" => .Bool(s.smart_formatting)
+        "fix_slips" => .ListItem(if s.fix_slips is .Some(service) { .Some(service.text.clone()) } else { .None })
         "learn_from_edits" => .Bool(s.learn_from_edits)
         "read_screen" => .Bool(s.read_screen)
         "live_words" => .Bool(s.live_words)
@@ -562,6 +576,15 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
             match id {
                 "mic_device" => { s.mic_device = item.clone() }
                 "speech_model" => { s.speech_model = if item is .Some(text) { .Some(onset.core.ids.ModelId { text: text.clone() }) } else { .None } }
+                "fix_slips" => {
+                    let service: Option<onset.core.ids.ProviderId> = .None
+                    if item is .Some(text) {
+                        let chosen = onset.core.ids.ProviderId { text: text.clone() }
+                        if !s.is_a_service(chosen) { fail .Io("$text is not a connected service. Connect one in Models first") }
+                        service = .Some(chosen)
+                    }
+                    s.fix_slips = service
+                }
                 "spoken_language" => {
                     if item is .Some(code) && !onset.core.language.is_language_choice(code) {
                         fail .Io("unknown language '$code' (expected a code such as en, or ${onset.core.language.ANY_LANGUAGE})")

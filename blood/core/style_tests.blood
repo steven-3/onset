@@ -97,6 +97,17 @@ test "only a mode of their own wants the language model" {
     assert off.want_local_model(own) && AppStyles {}.want_local_model(own)
 }
 
+test "a personal assistant gets no prompt unless the user says so" {
+    let styles = AppStyles {}
+    let assistant = "com.anysphere.sand"
+    assert rule_for(styles, assistant, .Some("Grok Bot")) == "-"
+    assert CodePlace.of(.Some(at(assistant, .None)), .Clean) is .Prose
+    // Its maker's code editor stays what it was.
+    assert rule_for(styles, "com.anysphere.next", .None) == "assistants"
+    styles.added.push(AddedRule { id: "app:grok-bot", name: "Grok Bot", style: .Casual, apps: [assistant.clone()] })
+    assert rule_for(styles, assistant, .None) == "app:grok-bot"
+}
+
 test "raw keeps every word whatever the app" {
     assert AppStyles {}.style_for(.Raw, .Some(at("com.apple.mail", .None))) is .None
     assert AppStyles {}.style_for(.Custom { instructions: "Pirate" }, .Some(at("com.apple.mail", .None))).is_some()

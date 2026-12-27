@@ -16,14 +16,19 @@ pub enum ProviderKind {
         model: str
         key: onset.core.ids.SecretRef
     }
+    /// The user's own ChatGPT plan. `key` names the record of the sign-in, not an API key.
+    ChatGpt {
+        model: str
+        key: onset.core.ids.SecretRef
+    }
 }
 
-/// Where its API key is kept.
+/// Where its API key, or its sign-in, is kept.
 pub fn ProviderKind.key(k: ProviderKind) -> Option<onset.core.ids.SecretRef> {
     match k {
         .LocalLlama { .. } => .None
         .OpenAiCompatible { key, .. } => key.clone()
-        .Anthropic { key, .. } | .Gemini { key, .. } => .Some(key.clone())
+        .Anthropic { key, .. } | .Gemini { key, .. } | .ChatGpt { key, .. } => .Some(key.clone())
     }
 }
 
@@ -39,6 +44,8 @@ pub enum ProviderProtocol {
     OpenAiCompatible
     Anthropic
     Gemini
+    /// Signed in to in the browser instead of with a key.
+    ChatGpt
 }
 
 @derive(std.Json, Eq)
@@ -50,7 +57,17 @@ pub struct ProviderPreset {
     pub requires_api_key: bool
 }
 
-pub const PROVIDER_PRESETS: [ProviderPreset; 9] = [
+/// The preset, the provider and the secret of the ChatGPT plan. There is one of each.
+pub const CHATGPT_ID: str = "chatgpt"
+
+pub const PROVIDER_PRESETS: [ProviderPreset; 10] = [
+    ProviderPreset {
+        id: "chatgpt"
+        name: "ChatGPT"
+        base_url: "https://api.openai.com/v1"
+        default_model: "gpt-6-luna"
+        requires_api_key: false
+    },
     ProviderPreset {
         id: "openai"
         name: "OpenAI"
@@ -120,6 +137,7 @@ pub fn ProviderPreset.protocol(p: ProviderPreset) -> ProviderProtocol {
     match p.id {
         "anthropic" => .Anthropic
         "gemini" => .Gemini
+        "chatgpt" => .ChatGpt
         _ => .OpenAiCompatible
     }
 }
@@ -130,10 +148,14 @@ pub fn ProviderPreset.to_config(p: ProviderPreset, move model: Option<str>, move
     let kind: ProviderKind = match p.protocol() {
         .Anthropic => .Anthropic { model: model_name, key: key ?? own_key }
         .Gemini => .Gemini { model: model_name, key: key ?? own_key }
+        .ChatGpt => .ChatGpt { model: model_name, key: chatgpt_secret() }
         .OpenAiCompatible => .OpenAiCompatible { base_url: p.base_url.clone(), model: model_name, key }
     }
     ProviderConfig { id: onset.core.ids.ProviderId { text: p.id.clone() }, name: p.name.clone(), kind }
 }
+
+/// Where the sign-in to ChatGPT is kept.
+pub fn chatgpt_secret() -> onset.core.ids.SecretRef { onset.core.ids.SecretRef { text: "provider.$CHATGPT_ID" } }
 
 pub fn find_provider_preset(id: str) -> Option<ProviderPreset> {
     for preset in PROVIDER_PRESETS { if preset.id == id { return .Some(preset.clone()) } }
@@ -141,10 +163,21 @@ pub fn find_provider_preset(id: str) -> Option<ProviderPreset> {
 }
 
 test "every service speaks its own protocol" {
-    for id in ["openai", "anthropic", "gemini", "groq", "openrouter", "cerebras", "together", "ollama", "lmstudio"] {
+    for id in ["chatgpt", "openai", "anthropic", "gemini", "groq", "openrouter", "cerebras", "together", "ollama", "lmstudio"] {
         let .Some(preset) = find_provider_preset(id) else { fail std.NotFound {} }
         let kind = preset.to_config(.None, .Some(onset.core.ids.SecretRef { text: "test-key" })).kind
         assert (kind is .Anthropic { .. }) == (id == "anthropic") && (kind is .Gemini { .. }) == (id == "gemini")
+        assert (kind is .ChatGpt { model, .. } && model == "gpt-6-luna") == (id == "chatgpt")
         assert !(kind is .LocalLlama { .. })
     }
+}
+
+test "a service saved before ChatGPT still loads" {
+    let old: ProviderConfig = std.json.decode("""
+        {"id":"gemini","name":"Google Gemini","kind":{"Gemini":{"model":"gemini-3.5-flash-lite","key":"provider.gemini"}}}
+        """)?
+    assert old.kind is .Gemini { .. }
+    let .Some(preset) = find_provider_preset(CHATGPT_ID) else { fail std.NotFound {} }
+    let chatgpt = preset.to_config(.None, .None)
+    assert std.json.decode<ProviderConfig>(std.json.encode(chatgpt))? == chatgpt
 }

@@ -40,6 +40,7 @@ priv fn other_value(d: SettingDescriptor, now: SettingValue) -> SettingValue fai
             .Microphones => "usb-mic"
             .SpeechModels => "nano"
             .Languages => "es"
+            .Services => "openai"
         }))
     }
 }
@@ -50,6 +51,9 @@ test "every described setting has its true default and can be changed" {
         let now = get_setting(settings, d.id)?
         assert now == d.default_value
         let other = other_value(d, now)?
+        // For the setting that takes only a connected service.
+        let .Some(openai) = onset.core.provider.find_provider_preset("openai") else { fail std.NotFound {} }
+        settings.providers.push(openai.to_config(.None, .None))
         set_setting(mut settings, d.id, other)?
         assert other != now && get_setting(settings, d.id)? == other
     }
@@ -64,6 +68,8 @@ test "a value that does not fit is refused" {
     assert (try set_setting(mut s, "history.retention_days", .Number(.Some(99_999)))) is .Err(_)
     assert (try set_setting(mut s, "mode", .ListItem(.Some("no-such-mode")))) is .Err(_)
     assert (try set_setting(mut s, "mode", .ListItem(.None))) is .Err(_)
+    // The words go there, so it has to be connected, and not the model on this computer.
+    for id in ["openai", "local"] { assert (try set_setting(mut s, "fix_slips", .ListItem(.Some(id.clone())))) is .Err(_) }
     assert (try set_setting(mut s, "spoken_language", .ListItem(.Some("klingon")))) is .Err(_)
     assert s == onset.core.settings.Settings {}
 }
