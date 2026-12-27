@@ -156,7 +156,8 @@ const PATTERNS: &[&str] = &[
     "G P dot", "G C slash", "cd W slash", "ls slash", "G P slash W", "slash W", "slash W P", "slash W P. W", "W", "W.",
     "G C W slash dark mode W", "W branch W slash P P P", "scp P at example dot com colon slash P", "sudo W P", "G dot W",
     "https colon slash slash W dot P slash W", "W colon slash slash P dot com", "npm run W colon W", "NPM W", "W npm W dash dash W",
-    "the page dot tsx W", "W example dot app", "to W notes dot app and", "the W dot tsx", "in W dot tsx", "main W dot tsx", "W W dot tsx",
+    "the page dot tsx W", "pip W install app", "python W main dot py", "mail W robin at example dot com",
+    "ls star W and git status", "curl dash x W example dot com slash app", "W example dot app", "to W notes dot app and", "the W dot tsx", "in W dot tsx", "main W dot tsx", "W W dot tsx",
     "say W dot W dot com", "get W pop", "git W dash dash source slash app dot ts", "kit W", "get W origin main",
     "P P P P P P P P P P W dot P", "W P P P P P P P P P P dash dash P", "W W dot P", "W W slash P", "W W underscore P",
 ];
