@@ -134,7 +134,7 @@ fn Zone.at(z: Zone, day: i64, minute: i64) -> u64 {
     std.num.max(local - z.offset(local - DAY.to_i64()), 0).to_u64()
 }
 
-priv fn Zone.clock(z: Zone, time: u64) -> str {
+fn Zone.clock(z: Zone, time: u64) -> str {
     let (_, minute) = z.local(time)
     onset.core.copy.clock_time(minute.to_u32(), z.twelve_hours)
 }
@@ -511,7 +511,7 @@ pub fn Agenda.done(mut a: Agenda, id: str) {
 pub fn Agenda.alert(a: Agenda, now: u64) -> Option<onset.engine.helper.Alert> {
     if a.off is .Some(off) {
         let label = if onset.core.settings_schema.setting_descriptor(off.kind.setting()) is .Some(setting) { setting.label.clone() } else { "" }
-        return .Some(onset.engine.helper.Alert { mark: .Off, title: onset.core.copy.AGENDA_OFF, what: "", line: onset.core.copy.agenda_off_about(label), button: onset.core.copy.UNDO, step: .Undo, can_wait: false, can_stop: false })
+        return .Some(onset.engine.helper.Alert { mark: .Off, title: onset.core.copy.AGENDA_OFF, what: "", line: onset.core.copy.agenda_off_about(label), rows: [], button: onset.core.copy.UNDO, step: .Undo, can_wait: false, can_stop: false })
     }
     let nudges = a.on_card(now)
     if nudges.len() == 0 { return .None }
@@ -551,6 +551,7 @@ priv fn Agenda.event_alert(a: Agenda, nudge: Nudge, now: u64) -> onset.engine.he
         title: event.title.clone()
         what
         line
+        rows: []
         button: if has_call { onset.core.copy.AGENDA_JOIN } else { onset.core.copy.HELPER_OPEN }
         step: if has_call { .Join { id } } else { .Event { id } }
         can_wait: false
@@ -560,7 +561,7 @@ priv fn Agenda.event_alert(a: Agenda, nudge: Nudge, now: u64) -> onset.engine.he
 
 priv fn Agenda.reminder_alert(a: Agenda, nudge: Nudge) -> onset.engine.helper.Alert {
     let reminder = a.reminders[nudge.about[0]]
-    let alert = onset.engine.helper.Alert { mark: .Reminder, title: reminder.title.clone(), what: onset.core.copy.AGENDA_TODAY, line: "", button: onset.core.copy.AGENDA_DONE, step: .Done { id: reminder.id.clone() }, can_wait: false, can_stop: true }
+    let alert = onset.engine.helper.Alert { mark: .Reminder, title: reminder.title.clone(), what: onset.core.copy.AGENDA_TODAY, line: "", rows: [], button: onset.core.copy.AGENDA_DONE, step: .Done { id: reminder.id.clone() }, can_wait: false, can_stop: true }
     if nudge.kind is .Due {
         alert.what = onset.core.copy.agenda_at(a.zone.clock(reminder.due), false)
     } else if nudge.about.len() > 1 {
@@ -581,6 +582,7 @@ priv fn Agenda.joined(a: Agenda, nudges: Vec<Nudge>) -> onset.engine.helper.Aler
         title: onset.core.copy.agenda_several(events, nudges.len() - events)
         what: ""
         line: onset.engine.helper.names([a.title(nudge) for nudge in nudges])
+        rows: []
         button: onset.core.copy.HELPER_SHOW
         step: .Show
         can_wait: true
@@ -635,6 +637,27 @@ pub fn Agenda.link(a: Agenda, id: str, joins: bool) -> Option<Link> {
     }
     for reminder in a.reminders { if reminder.id == id { return .Some(.Reminder { id: id.clone() }) } }
     .None
+}
+
+// For a question
+
+/// An event or a reminder, for a list.
+struct Listed { title: str, at: u64, is_whole_day: bool, is_reminder: bool }
+
+/// Whether there is anything to look at.
+fn Agenda.is_read(a: Agenda) -> bool { a.read is .Some(_) }
+
+/// Everything that was read and is not over, by time. An event is over when it has begun.
+fn Agenda.listed(a: Agenda, now: u64) -> Vec<Listed> {
+    let all: Vec<Listed> = []
+    if a.choice.calendar { for event in a.events { if now < event.start + STARTED { all.push(Listed { title: event.title.clone(), at: event.start, is_whole_day: false, is_reminder: false }) } } }
+    if a.choice.reminders { for one in a.reminders { all.push(Listed { title: one.title.clone(), at: one.due, is_whole_day: one.whole_day, is_reminder: true }) } }
+    // Without a time it comes after what has one that day.
+    all.sort_by { x, y =>
+        let (x_day, y_day) = (a.zone.day(x.at), a.zone.day(y.at))
+        if x_day != y_day { x_day.cmp(y_day) } else if x.is_whole_day != y.is_whole_day { x.is_whole_day.cmp(y.is_whole_day) } else { x.at.cmp(y.at) }
+    }
+    all
 }
 
 // When to ask again

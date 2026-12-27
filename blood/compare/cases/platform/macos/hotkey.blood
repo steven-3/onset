@@ -17,7 +17,7 @@ priv bundle System = { onset.os.mac.hotkey.System, std.sys.Threads, Keys }
 priv struct Key { kind: u32, code: u16, flags: u64, is_repeat: bool, is_ours: bool, at_ms: u64 }
 
 @derive(std.Json)
-priv struct Course { hold: str, paste: Option<str>, keys: Vec<Key> }
+priv struct Course { hold: str, paste: Option<str>, talk: Option<str>, keys: Vec<Key> }
 
 @derive(std.Json)
 priv struct Done { passed: Vec<bool>, told: Vec<onset.core.ports.HotkeyEventKind> }
@@ -35,9 +35,10 @@ priv fn event(key: Key, base: u64) -> Option<onset.os.mac.cf.Owned> needs { Syst
     .Some(made)
 }
 
-priv fn begin(hold: str, paste: Option<str>, news: std.sync.Sink<onset.core.ports.HotkeyNews>) -> onset.os.mac.hotkey.Running needs { System } fails { onset.core.error.InflectError, onset.core.settings.HotkeyParseError } {
-    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = if paste is .Some(keys) { .Some(onset.os.mac.hotkey.compile(onset.core.settings.HotkeyBinding.parse(keys)?)?) } else { .None }
-    let shortcuts = onset.platform.hotkey.state.CompiledShortcuts { hold: onset.os.mac.hotkey.compile(onset.core.settings.HotkeyBinding.parse(hold)?)?, paste_last }
+priv fn compiled(keys: Option<str>) -> Option<onset.platform.hotkey.state.CompiledBinding> fails { onset.core.error.InflectError, onset.core.settings.HotkeyParseError } { if keys is .Some(named) { .Some(onset.os.mac.hotkey.compile(onset.core.settings.HotkeyBinding.parse(named)?)?) } else { .None } }
+
+priv fn begin(hold: str, paste: Option<str>, talk: Option<str>, news: std.sync.Sink<onset.core.ports.HotkeyNews>) -> onset.os.mac.hotkey.Running needs { System } fails { onset.core.error.InflectError, onset.core.settings.HotkeyParseError } {
+    let shortcuts = onset.platform.hotkey.state.CompiledShortcuts { hold: onset.os.mac.hotkey.compile(onset.core.settings.HotkeyBinding.parse(hold)?)?, paste_last: compiled(paste)?, talk: compiled(talk)? }
     let running = onset.os.mac.hotkey.begin(shortcuts, onset.platform.hotkey.state.HotkeyConfig {}, news, false)?
     running.tap.with({ t =>
         t.is_active_tap.store(true, .Release)
@@ -52,7 +53,7 @@ priv fn course(c: Course) -> Done needs { System } {
     let sink = news.sink()
     defer std.sync.Sink.release(move sink)
     let done = Done { passed: [], told: [] }
-    let begun: Option<onset.os.mac.hotkey.Running> = move try begin(c.hold, c.paste, sink)
+    let begun: Option<onset.os.mac.hotkey.Running> = move try begin(c.hold, c.paste, c.talk, sink)
     match move begun {
         .Some(running) => {
             let base = base_ns()
@@ -76,7 +77,7 @@ priv fn letter(times: u64) -> str needs { System } {
     defer std.sync.Channel.release(move news)
     let sink = news.sink()
     defer std.sync.Sink.release(move sink)
-    let begun: Option<onset.os.mac.hotkey.Running> = move try begin("Right Option", .Some("Control+Command+V"), sink)
+    let begun: Option<onset.os.mac.hotkey.Running> = move try begin("Right Option", .Some("Control+Command+V"), .Some("Right Command"), sink)
     let .Some(running) = move begun else { return "did not start" }
     let said = "no event"
     let key = Key { kind: 10, code: 0, flags: 0x100, is_repeat: false, is_ours: false, at_ms: 4_400 }

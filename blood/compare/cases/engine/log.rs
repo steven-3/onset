@@ -18,7 +18,7 @@ struct Told {
 
 const WHY: [SecretWhy; 7] = [SecretWhy::SaysSo, SecretWhy::SystemDialog, SecretWhy::Terminal, SecretWhy::OtherWindow, SecretWhy::NotMarked, SecretWhy::ElementUnknown, SecretWhy::FocusUnknown];
 const HOLDERS: [InputHolder; 4] = [InputHolder::NotAsked, InputHolder::Unknown, InputHolder::System, InputHolder::OtherApp];
-const ACTIONS: [(&str, HotkeyLogAction); 5] = [("Down", HotkeyLogAction::Down), ("Up", HotkeyLogAction::Up), ("DoubleTap", HotkeyLogAction::DoubleTap), ("Cancel", HotkeyLogAction::Cancel), ("PasteLast", HotkeyLogAction::PasteLast)];
+const ACTIONS: [(&str, HotkeyLogAction); 6] = [("Down", HotkeyLogAction::Down), ("Up", HotkeyLogAction::Up), ("DoubleTap", HotkeyLogAction::DoubleTap), ("Cancel", HotkeyLogAction::Cancel), ("PasteLast", HotkeyLogAction::PasteLast), ("Talk", HotkeyLogAction::Talk)];
 const STEPS: [(&str, UpdateStep); 13] = [
     ("Waiting", UpdateStep::Waiting), ("Checking", UpdateStep::Checking), ("UpToDate", UpdateStep::UpToDate), ("CheckFailed", UpdateStep::CheckFailed),
     ("NewerFormat", UpdateStep::NewerFormat), ("Downloading", UpdateStep::Downloading), ("DownloadFailed", UpdateStep::DownloadFailed), ("Ready", UpdateStep::Ready),

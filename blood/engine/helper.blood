@@ -2,8 +2,8 @@
 /// waits, and decides what is shown, when, joined with what, and for how long. No clock, process or
 /// screen: whoever asks gives the time in milliseconds since 1970 and says whether the screen is free.
 ///
-/// `agenda` adds what is coming up in the calendar and the reminders. There is one card at a time for
-/// all.
+/// `agenda` adds what is coming up in the calendar and the reminders, and `ask` what the user says to
+/// Onset. There is one card at a time for all.
 namespace onset.engine.helper
 
 /// Later brings an alert back after this long, if the thread still waits.
@@ -94,6 +94,14 @@ pub enum Mark {
     Reminder
     /// The user turned a kind off.
     Off
+    /// A service was asked.
+    Asking
+    /// It answered. The line is the answer, and not only about the title.
+    Answer
+    Shot
+    List
+    /// Onset needs something before it can do that.
+    Hint
 }
 
 /// What the main button of a card does.
@@ -111,6 +119,18 @@ pub enum Step {
     Done { id: str }
     /// Turns the kind on again that was just turned off.
     Undo
+    /// Takes out the reminder that Onset just added.
+    Unmake { id: str }
+    Copy { text: str }
+    /// Shows this file in the Finder.
+    Reveal { path: str }
+    /// Opens the settings of the helper.
+    Settings
+    /// Opens System Settings where macOS allows it to add reminders, or to take screenshots.
+    AllowReminders
+    AllowScreen
+    /// The card has no button.
+    Nothing
 }
 
 /// How the screen is, as the shell sees it.
@@ -118,6 +138,8 @@ pub enum Step {
 pub struct Screen {
     /// No dictation, none of its messages, and nothing that an alert would disturb.
     pub free: bool = false
+    /// Only no dictation and none of its messages, which is enough for an answer to the user.
+    pub bar_free: bool = false
     /// Locked, asleep or with another user.
     pub away: bool = false
     pub menu_open: bool = false
@@ -126,6 +148,13 @@ pub struct Screen {
 }
 
 pub fn Screen.shows(s: Screen) -> bool { s.free && !s.menu_open }
+
+@derive(std.Json, Eq)
+pub struct Row {
+    /// "10:30", "Tomorrow" or "Waits".
+    pub when: str
+    pub title: str
+}
 
 /// What stands on the screen now.
 @derive(std.Json, Eq)
@@ -137,6 +166,8 @@ pub struct Alert {
     pub what: str
     /// The question, or the names of several threads. May be empty.
     pub line: str
+    /// A short list in place of the line.
+    pub rows: Vec<Row>
     /// The word on its main button.
     pub button: str
     pub step: Step
@@ -269,7 +300,7 @@ priv struct Trying { server: str, state: Attempt }
 priv fn Trying.is_open(t: Trying) -> bool { t.state is .Asking | .InBrowser }
 
 pub struct Desk {
-    priv servers: Vec<ServerView> = []
+    servers: Vec<ServerView> = []
     priv attempt: Option<Trying> = .None
     priv leaving: Vec<Leaving> = []
     priv not_revoked: bool = false
@@ -277,10 +308,11 @@ pub struct Desk {
     priv news: Vec<Untold> = []
     priv more: u64 = 0
     priv shown: Option<Shown> = .None
-    priv is_pointed_at: bool = false
+    is_pointed_at: bool = false
     /// The start of a frame whose rest is still to come.
     priv left: Vec<u8> = []
-    priv agenda: onset.engine.helper.agenda.Agenda = onset.engine.helper.agenda.Agenda.new([])
+    agenda: onset.engine.helper.agenda.Agenda = onset.engine.helper.agenda.Agenda.new([])
+    ask: onset.engine.helper.ask.Ask = onset.engine.helper.ask.Ask.new()
 }
 
 /// `servers` and `told` are those of the settings.
@@ -547,31 +579,35 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     d.waiting.retain { there => there.confirm_by is .None || now < (there.confirm_by ?? now) }
     d.news.retain { news => now < news.since + STALE_MS && if news.item.state is .Failed { choice.failed } else { choice.finished } }
     if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }
-    let is_free = screen.shows()
+    d.ask.end_shown(screen, d.is_pointed_at, now)
+    // An answer goes before all news, which then waits as it does for a dictation.
+    let around = Screen { free: screen.free && !d.ask.is_shown(), ..screen }
+    let is_free = around.shows()
     d.end_shown(is_free, screen.menu_open, now)
-    d.agenda.end_shown(screen, d.is_pointed_at, now)
+    d.agenda.end_shown(around, d.is_pointed_at, now)
     // One card at a time: first what stands at a time, then the threads, then what can wait.
     for turn in 0..3 {
         if !is_free || d.shown is .Some(_) || d.agenda.is_shown() { break }
         d.is_pointed_at = false
-        if turn == 1 { d.show_next(now) } else { d.agenda.show_next(screen, turn == 0, now) }
+        if turn == 1 { d.show_next(now) } else { d.agenda.show_next(around, turn == 0, now) }
     }
-    let wake_at = d.agenda.wake_at(screen, d.is_pointed_at, now)
+    let wake_at = d.agenda.wake_at(around, d.is_pointed_at, now)
     let is_due = false
     for there in d.waiting {
         if there.due is .Some(due) { if due > now { wake_at = sooner(wake_at, due) } else { is_due = true } }
         if there.confirm_by is .Some(by) { wake_at = sooner(wake_at, by) }
     }
     if !d.is_pointed_at && d.shown is .Some(shown) { wake_at = sooner(wake_at, shown.until) }
-    let (is_agenda_held_back, wants_somebody) = d.agenda.waits(screen, now)
+    if d.ask.wake_at(d.is_pointed_at) is .Some(time) { wake_at = sooner(wake_at, time) }
+    let (is_agenda_held_back, wants_somebody) = d.agenda.waits(around, now)
     let are_threads_held_back = d.shown is .None && (d.news.len() > 0 || is_due)
     View {
         servers: d.servers.clone()
         attempt: if d.attempt is .Some(trying) { .Some(trying.state.clone()) } else { .None }
         not_revoked: d.not_revoked
-        waiting: newest_first([there.item.clone() for there in d.waiting])
+        waiting: d.waiting_items()
         coming: d.agenda.coming(now)
-        alert: if d.shown is .Some(shown) { .Some(alert(shown)) } else { d.agenda.alert(now) }
+        alert: if d.ask.alert() is .Some(answer) { .Some(answer) } else if d.shown is .Some(shown) { .Some(alert(shown)) } else { d.agenda.alert(now) }
         held_back: !is_free && (are_threads_held_back || is_agenda_held_back)
         wake_at
         wants_somebody
@@ -579,6 +615,8 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
         told: d.agenda.take_unsaved()
     }
 }
+
+fn Desk.waiting_items(d: Desk) -> Vec<Item> { newest_first([there.item.clone() for there in d.waiting]) }
 
 priv fn sooner(a: Option<u64>, b: u64) -> Option<u64> { .Some(std.num.min(a ?? b, b)) }
 
@@ -641,13 +679,14 @@ priv fn Desk.show_next(mut d: Desk, now: u64) {
 
 /// The pointer came onto the alert or left it. It stays while the pointer does.
 pub fn Desk.pointed(mut d: Desk, over: bool, now: u64) {
-    d.is_pointed_at = over && (d.shown is .Some(_) || d.agenda.is_shown())
+    d.is_pointed_at = over && (d.shown is .Some(_) || d.agenda.is_shown() || d.ask.is_shown())
     if over { return }
     if d.shown.take() is .Some(shown) {
         shown.until = std.num.max(shown.until, now + READ_MS)
         d.shown = .Some(shown)
     }
     d.agenda.stay(now)
+    d.ask.stay(now)
 }
 
 /// The user chose Later: what still waits then comes back.
@@ -661,6 +700,7 @@ pub fn Desk.later(mut d: Desk, now: u64) {
 pub fn Desk.opened(mut d: Desk) {
     d.close()
     d.agenda.close()
+    d.ask.close()
 }
 
 /// What the calendar and the reminders hold in `agenda.span`. Give it again when they change.
@@ -744,13 +784,14 @@ priv fn alert(shown: Shown) -> Alert {
             .Finished => onset.core.copy.HELPER_FINISHED
             .Failed => onset.core.copy.HELPER_FAILED
         }
-        return Alert { mark, title: first.title.clone(), what, line: if waiting > 0 { first.line.clone() } else { "" }, button: onset.core.copy.HELPER_OPEN, step: .Open { id: first.id.clone() }, can_wait: waiting > 0, can_stop: false }
+        return Alert { mark, title: first.title.clone(), what, line: if waiting > 0 { first.line.clone() } else { "" }, rows: [], button: onset.core.copy.HELPER_OPEN, step: .Open { id: first.id.clone() }, can_wait: waiting > 0, can_stop: false }
     }
     Alert {
         mark
         title: onset.core.copy.helper_count(waiting, shown.items.len() - waiting - failed, failed, shown.more)
         what: ""
         line: names([item.title.clone() for item in shown.items])
+        rows: []
         button: if waiting == 0 { onset.core.copy.HELPER_OPEN } else { onset.core.copy.HELPER_SHOW }
         step: if waiting == 0 { .Open { id: first.id.clone() } } else { .Show }
         can_wait: waiting > 0

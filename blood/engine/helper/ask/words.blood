@@ -1,0 +1,233 @@
+/// The words of a sentence without their punctuation, and small patterns to hold them against.
+namespace onset.engine.helper.ask.words
+
+struct Word {
+    /// In lower case and without apostrophes.
+    low: str
+    /// As it was written, with its punctuation.
+    written: view str
+}
+
+priv fn is_hesitation(word: str) -> bool {
+    match word {
+        "um" | "uh" | "uhm" | "umm" | "er" | "erm" | "hmm" | "hm" | "ah" => true
+        _ => false
+    }
+}
+
+priv fn is_outer(c: std.text.Char) -> bool { !std.text.is_alphanumeric(c) && c != '@' && c != '%' && c != '$' && c != '€' && c != '#' }
+
+priv fn is_gap(c: std.text.Char) -> bool { std.text.is_whitespace(c) || c == '—' || c == '–' || c == '…' }
+
+priv fn low_of(word: str) -> str {
+    let low = ""
+    for c in word.chars() { if c != '\'' && c != '’' && c != '‘' && c != '`' { onset.core.chars.push_lowercase(mut low, c) } }
+    // "p.m" of "p.m."
+    if low.contains(".m") { low.replace(".m", "m") } else { low }
+}
+
+fn words_of(text: str) -> Vec<Word> {
+    let words: Vec<Word> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let to = from
+        let after = text.len()
+        while to < text.len() {
+            let next = std.text.decode_char(text, to)
+            if is_gap(next.c) {
+                after = to + next.len
+                break
+            }
+            to += next.len
+        }
+        let written: view str = text[from..to]
+        let low = low_of(onset.core.strings.trim_where(written, is_outer))
+        if onset.core.strings.any(written, { c => !is_outer(c) }) && !is_hesitation(low) { words.push(Word { low, written }) }
+        from = after
+    }
+    words
+}
+
+/// "" after the end.
+fn at(words: [Word], i: u64) -> view str from { words } { if i < words.len() { words[i].low } else { "" } }
+
+/// "Reminder: call the bank."
+fn pauses_before(words: [Word], i: u64) -> bool { i > 0 && i <= words.len() && onset.core.strings.ends_with_any(words[i - 1].written, ":,.;") }
+
+/// The words as they were written.
+fn written(words: [Word]) -> str {
+    let all = ""
+    for i in 0..words.len() {
+        if i > 0 { all.push(" ") }
+        all.push(words[i].written)
+    }
+    onset.core.strings.trim_where(all, { c => onset.core.strings.in_set(".,;:!?-", c) || onset.core.chars.is_control(c) }).to_owned()
+}
+
+fn has(words: [Word], word: str) -> bool {
+    for it in words { if it.low == word { return true } }
+    false
+}
+
+/// Whether these words stand at `from`, and where they end. Between them stands a space or `_`.
+fn reads(words: [Word], from: u64, wanted: str) -> Option<u64> {
+    let place = from
+    let start: u64 = 0
+    for i in 0..=wanted.len() {
+        if i == wanted.len() || wanted.byte(i) == ' ' || wanted.byte(i) == '_' {
+            if at(words, place) != wanted[start..i] { return .None }
+            place += 1
+            start = i + 1
+        }
+    }
+    .Some(place)
+}
+
+/// Where `pattern` ends when it starts at `from`, the furthest. In a pattern `|` separates words of which
+/// one stands there, `_` joins several, and `?` after them says that they may be missing. `named` gives
+/// what a word in capitals stands for.
+fn follows(words: [Word], from: u64, pattern: str) -> Option<u64> { follow(words, from, pattern, 0) }
+
+priv fn follow(words: [Word], from: u64, pattern: str, start: u64) -> Option<u64> {
+    if start >= pattern.len() { return .Some(from) }
+    let stop = next_of(pattern, start, ' ')
+    let furthest: Option<u64> = .None
+    let end = stop
+    if pattern.byte(stop - 1) == '?' {
+        end = stop - 1
+        furthest = follow(words, from, pattern, stop + 1)
+    }
+    let part: view str = pattern[start..end]
+    let stands_for = named(part)
+    let some: view str = if stands_for.is_empty() { part } else { stands_for }
+    let choice: u64 = 0
+    while choice < some.len() {
+        let choice_end = next_of(some, choice, '|')
+        if reads(words, from, some[choice..choice_end]) is .Some(next) && follow(words, next, pattern, stop + 1) is .Some(last) { furthest = .Some(std.num.max(furthest ?? last, last)) }
+        choice = choice_end + 1
+    }
+    furthest
+}
+
+priv fn next_of(text: str, from: u64, sign: u8) -> u64 {
+    let i = from
+    while i < text.len() && text.byte(i) != sign { i += 1 }
+    i
+}
+
+/// Stands for what comes after a thread.
+priv const WAITS: str = "that_waits|thats_waiting|that_is_waiting|which_waits|which_is_waiting|waiting|that_needs_me|that_needs_an_answer|that_waits_for_me|thats_waiting_for_me|that_is_waiting_for_me|waiting_for_me|which_is_waiting_for_me|that_needs_my_answer|that_asked_me_something|with_the_question|that_has_a_question|that_is_open|in_t3|in_t3_code"
+priv const FOR: str = "for_me|for_today|for_the_day|for|on_my_calendar|on_the_calendar|in_my_calendar|on_my_agenda|on_my_schedule|in_t3|in_t3_code|for_me_to_do|on_me"
+priv const DAYS: str = "today|tomorrow|tonight|for_today|for_tomorrow|for_tonight|this_morning|this_afternoon|this_evening|tomorrow_morning|tomorrow_afternoon|tomorrow_evening|still_today|later_today|right_now|now|at_the_moment|the_rest_of_the_day|for_the_rest_of_the_day"
+
+/// What a word in capitals stands for. "" for all others.
+priv fn named(part: str) -> str {
+    match part {
+        "WAITS" => WAITS
+        "FOR" => FOR
+        "DAY" => DAYS
+        _ => ""
+    }
+}
+
+/// All of them together are one of the patterns.
+fn are(words: [Word], patterns: [str]) -> bool {
+    for pattern in patterns { if follows(words, 0, pattern) is .Some(end) && end == words.len() { return true } }
+    false
+}
+
+/// The furthest end of any of the patterns at `from`.
+fn furthest(words: [Word], from: u64, patterns: [str]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for pattern in patterns { if follows(words, from, pattern) is .Some(end) { best = .Some(std.num.max(best ?? end, end)) } }
+    best
+}
+
+@derive(Copy, Eq)
+struct Number { value: i64, end: u64 }
+
+priv fn small(word: str) -> Option<i64> {
+    match word {
+        "zero" => .Some(0)
+        "one" => .Some(1)
+        "two" => .Some(2)
+        "three" => .Some(3)
+        "four" => .Some(4)
+        "five" => .Some(5)
+        "six" => .Some(6)
+        "seven" => .Some(7)
+        "eight" => .Some(8)
+        "nine" => .Some(9)
+        "ten" => .Some(10)
+        "eleven" => .Some(11)
+        "twelve" => .Some(12)
+        "thirteen" => .Some(13)
+        "fourteen" => .Some(14)
+        "fifteen" => .Some(15)
+        "sixteen" => .Some(16)
+        "seventeen" => .Some(17)
+        "eighteen" => .Some(18)
+        "nineteen" => .Some(19)
+        _ => .None
+    }
+}
+
+priv fn tens(word: str) -> Option<i64> {
+    match word {
+        "twenty" => .Some(20)
+        "thirty" => .Some(30)
+        "forty" => .Some(40)
+        "fifty" => .Some(50)
+        _ => .None
+    }
+}
+
+/// "five" of "twenty-five".
+priv fn one_of_ten(word: str) -> Option<i64> { if small(word) is .Some(n) && n >= 1 && n < 10 { .Some(n) } else { .None } }
+
+/// A count in digits or in words, up to 9999.
+fn number(words: [Word], from: u64) -> Option<Number> {
+    let word = at(words, from)
+    if word.len() <= 4 && are_digits(word) && whole(word) is .Some(value) { return .Some(Number { value, end: from + 1 }) }
+    if small(word) is .Some(value) { return .Some(Number { value, end: from + 1 }) }
+    for i in 0..word.len() {
+        if word.byte(i) == '-' {
+            if tens(word[..i]) is .Some(ten) && one_of_ten(word[i + 1..]) is .Some(one) { return .Some(Number { value: ten + one, end: from + 1 }) }
+            return .None
+        }
+    }
+    if word == "sixty" { return .Some(Number { value: 60, end: from + 1 }) }
+    let .Some(ten) = tens(word) else { return .None }
+    if one_of_ten(at(words, from + 1)) is .Some(one) { .Some(Number { value: ten + one, end: from + 2 }) } else { .Some(Number { value: ten, end: from + 1 }) }
+}
+
+fn are_digits(word: str) -> bool {
+    for i in 0..word.len() { if !std.text.is_ascii_digit(word.byte(i)) { return false } }
+    word.len() > 0
+}
+
+/// As Rust reads a `u64`: zeros before it are fine.
+fn natural(word: str) -> Option<u64> {
+    if !are_digits(word) { return .None }
+    let value: u64 = 0
+    for i in 0..word.len() {
+        let digit = (word.byte(i) - '0').to_u64()
+        if value > (std.u64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
+    }
+    .Some(value)
+}
+
+/// As Rust reads an `i64`: a sign and zeros before it are fine.
+fn whole(word: str) -> Option<i64> {
+    let is_negative = word.starts_with("-")
+    let from: u64 = if is_negative || word.starts_with("+") { 1 } else { 0 }
+    if !are_digits(word[from..]) { return .None }
+    let value: i64 = 0
+    for i in from..word.len() {
+        let digit = (word.byte(i) - '0').to_i64()
+        if value > (std.i64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
+    }
+    .Some(if is_negative { -value } else { value })
+}

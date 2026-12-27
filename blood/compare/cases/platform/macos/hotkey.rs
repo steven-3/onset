@@ -23,6 +23,7 @@ struct Key {
 struct Course {
     hold: String,
     paste: Option<String>,
+    talk: Option<String>,
     keys: Vec<Key>,
 }
 
@@ -58,6 +59,7 @@ pub fn cases(module: &mut Module) {
     let mut random = module.random();
     let holds = ["Right Option", "Option", "Fn", "Left Control", "Option+Space", "Control+Option+F1", "Right Command+D", "F18", "Shift+Command+Left", "Fn+Tab"];
     let pastes = ["Control+Command+V", "Option+Command+V", "F19", "Fn+Space"];
+    let talks = ["Right Command", "Right Control", "Control+Space", "F18"];
     let codes = [0x31_u16, 0x7a, 0x02, 0x4f, 0x7b, 0x30, 0x09, 0x50, 0x35, 0x00, 0x24];
     let courses: Vec<Course> = (0..12_000)
         .map(|_| {
@@ -87,17 +89,18 @@ pub fn cases(module: &mut Module) {
                     key
                 })
                 .collect();
-            Course { hold: (*random.pick(&holds)).to_owned(), paste: random.one_in(2).then(|| (*random.pick(&pastes)).to_owned()), keys }
+            Course { hold: (*random.pick(&holds)).to_owned(), paste: random.one_in(2).then(|| (*random.pick(&pastes)).to_owned()), talk: random.one_in(2).then(|| (*random.pick(&talks)).to_owned()), keys }
         })
         .collect();
     module.case("course", courses, |course| {
-        let paste = course.paste.as_ref().map(|keys| HotkeyBinding::parse(keys).unwrap());
-        let mut tap = pretend(&HotkeyBinding::parse(&course.hold).unwrap(), paste.as_ref());
+        let parse = |keys: &Option<String>| keys.as_ref().map(|keys| HotkeyBinding::parse(keys).unwrap());
+        let (paste, talk) = (parse(&course.paste), parse(&course.talk));
+        let mut tap = pretend(&HotkeyBinding::parse(&course.hold).unwrap(), paste.as_ref(), talk.as_ref());
         let base = base_ns();
         let passed: Vec<bool> = course.keys.iter().map(|key| tap.passes(&event(key, base), key.kind)).collect();
         json!({"passed": passed, "told": tap.told()})
     });
-    let mut tap = pretend(&HotkeyBinding::parse("Right Option").unwrap(), Some(&HotkeyBinding::parse("Control+Command+V").unwrap()));
+    let mut tap = pretend(&HotkeyBinding::parse("Right Option").unwrap(), Some(&HotkeyBinding::parse("Control+Command+V").unwrap()), Some(&HotkeyBinding::parse("Right Command").unwrap()));
     let letter = |kind| event(&Key { kind, code: 0, flags: 0x100, is_repeat: false, is_ours: false, at_ms: 4_400 }, base_ns());
     let events = [(letter(DOWN), DOWN), (letter(UP), UP)];
     let mut took: Vec<u64> = (0..200_000)

@@ -1,0 +1,285 @@
+/// What the user says to Onset with the talk shortcut, and the card that answers it.
+///
+/// `wish` finds out what is wanted, by rules and without a language model. Lists and hints are done here
+/// at once. For a screenshot, a reminder, a thread or a question the shell gets an order, and says how it
+/// went. Nothing here deletes, sends or buys anything, and nothing said is kept: the words are gone with the
+/// card.
+namespace onset.engine.helper.ask
+
+const TITLE_CHARS: u64 = 200
+/// More than this many are told by their number.
+const ROWS: u64 = 5
+/// This close, an event is something not to forget.
+const SOON: u64 = 60 * 60 * 1000
+
+/// Why a service gave no answer.
+@derive(std.Json, Copy, Eq)
+pub enum NoAnswer {
+    /// No service may answer.
+    Off
+    TooSlow
+    Offline
+    /// The service refused, or wrote nothing.
+    Failed
+}
+
+/// What the shell has to do. It tells how it went with `Desk.talk_done`.
+@derive(std.Json, Eq)
+pub enum Order {
+    Nothing
+    /// With the system's own screenshots. `copies`: to the clipboard, and into no file.
+    Shot { of: onset.engine.helper.ask.wish.ShotOf, copies: bool }
+    Remind { title: str, due: u64, whole_day: bool }
+    /// Takes out this reminder, which Onset added.
+    Unmake { id: str }
+    Open { id: str }
+    /// With `Engine.answer`. `id` comes back with the answer.
+    Ask { id: u64, system: str, user: str }
+}
+
+/// How an order went.
+@derive(std.Json, Eq)
+pub enum Done {
+    Reminded { id: str }
+    RemindersRefused
+    ReminderFailed
+    Unmade { removed: bool }
+    ShotSaved { path: str }
+    ShotCopied
+    /// The user pressed Escape instead of picking a part.
+    ShotCancelled
+    ShotRefused
+    ShotFailed
+    Answered { id: u64, answer: str }
+    NotAnswered { id: u64, why: NoAnswer }
+}
+
+priv struct Card {
+    alert: onset.engine.helper.Alert
+    /// None while a service is asked.
+    until: Option<u64>
+    /// It was on the screen.
+    is_seen: bool = false
+}
+
+/// The question a service is asked now.
+priv struct Asking { id: u64, question: str, service: str }
+
+/// The reminder being added, what stands behind its title, and whether a time was said.
+priv struct Adding { title: str, what: str, is_clear: bool }
+
+struct Ask {
+    card: Option<Card> = .None
+    asking: Option<Asking> = .None
+    asked: u64 = 0
+    adding: Option<Adding> = .None
+    /// The last reminder that was added, for "undo that".
+    made: Option<str> = .None
+}
+
+fn Ask.new() -> Ask { Ask {} }
+
+priv fn card(mark: onset.engine.helper.Mark, title: str, line: str) -> onset.engine.helper.Alert { onset.engine.helper.Alert { mark, title: title.clone(), what: "", line: line.clone(), rows: [], button: "", step: .Nothing, can_wait: false, can_stop: false } }
+
+priv fn with_button(alert: onset.engine.helper.Alert, button: str, step: onset.engine.helper.Step) -> onset.engine.helper.Alert { onset.engine.helper.Alert { button: button.clone(), step: step.clone(), ..alert.clone() } }
+
+priv fn words_in(text: str) -> u64 { onset.core.strings.words(text).len() }
+
+/// Long enough to read it twice without hurry.
+priv fn reading_ms(alert: onset.engine.helper.Alert) -> u64 {
+    let all = words_in(alert.title) + words_in(alert.what) + words_in(alert.line)
+    for row in alert.rows { all += 1 + words_in(row.title) }
+    onset.core.tokens.duration_ms.HELPER_ANSWER + all * onset.core.tokens.duration_ms.HELPER_ANSWER_WORD
+}
+
+priv fn Ask.show(mut a: Ask, alert: onset.engine.helper.Alert, now: u64) { a.card = .Some(Card { alert: alert.clone(), until: .Some(now + reading_ms(alert)) }) }
+
+fn Ask.is_shown(a: Ask) -> bool { a.card is .Some(_) }
+
+fn Ask.alert(a: Ask) -> Option<onset.engine.helper.Alert> { if a.card is .Some(card) && card.is_seen { .Some(card.alert.clone()) } else { .None } }
+
+/// It waits for the end of a dictation to be shown, and is gone when one took its place.
+fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
+    let .Some(card) = a.card.take() else { return }
+    if !screen.bar_free {
+        if card.is_seen && card.until is .Some(_) { return }
+        card.is_seen = false
+    } else if !card.is_seen {
+        card.is_seen = true
+        if card.until is .Some(_) { card.until = .Some(now + reading_ms(card.alert)) }
+    } else if !is_pointed_at && card.until is .Some(until) && now >= until {
+        return
+    }
+    a.card = .Some(card)
+}
+
+fn Ask.wake_at(a: Ask, is_pointed_at: bool) -> Option<u64> { if a.card is .Some(card) && card.is_seen && !is_pointed_at { card.until } else { .None } }
+
+fn Ask.stay(mut a: Ask, now: u64) {
+    let .Some(card) = a.card.take() else { return }
+    if card.until is .Some(until) { card.until = .Some(std.num.max(until, now + onset.engine.helper.READ_MS)) }
+    a.card = .Some(card)
+}
+
+/// Also ends the wait for an answer.
+fn Ask.close(mut a: Ask) {
+    a.card = .None
+    a.asking = .None
+}
+
+/// The question and the service, if it is still waited for.
+priv fn Ask.answered(mut a: Ask, id: u64) -> Option<Asking> {
+    if a.asking is .Some(asking) && asking.id == id { a.asking.take() } else { .None }
+}
+
+priv fn no_service() -> onset.engine.helper.Alert { with_button(card(.Hint, onset.core.copy.ASK_NO_SERVICE, onset.core.copy.ASK_NO_SERVICE_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings) }
+
+/// The user said `words` to Onset. `service` is the name of the one that may answer questions.
+pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
+    d.is_pointed_at = false
+    d.ask.close()
+    if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    let alert = match onset.engine.helper.ask.wish.understand(words) {
+        .Nothing | .NeverMind => return .Nothing
+        .Undo => {
+            if d.ask.made.take() is .Some(id) { return .Unmake { id } }
+            card(.Hint, onset.core.copy.ASK_NOTHING_TO_UNDO, "")
+        }
+        .Shot { of, copies } => return .Shot { of, copies }
+        .RemindOfNothing => card(.Hint, onset.core.copy.ASK_REMINDER_EMPTY, onset.core.copy.ASK_REMINDER_EMPTY_ABOUT)
+        .RemindAgainAndAgain => card(.Hint, onset.core.copy.ASK_REMINDER_REPEATS, onset.core.copy.ASK_REMINDER_REPEATS_ABOUT)
+        .Remind { title: said, when } => {
+            let line = onset.engine.helper.tidy(said, TITLE_CHARS)
+            let title = if line.is_empty() { onset.core.copy.ASK_REMINDER_UNTITLED } else { line }
+            let due = when.due(zone, now)
+            let clock: Option<str> = if due.whole_day { .None } else { .Some(zone.clock(due.at)) }
+            let what = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(zone.day(due.at), zone.day(now)), clock)
+            d.ask.adding = .Some(Adding { title: title.clone(), what, is_clear: when.is_clear() })
+            return .Remind { title, due: due.at, whole_day: due.whole_day }
+        }
+        .OpenThread => {
+            let waiting = d.waiting_items()
+            if waiting.len() > 0 { return .Open { id: waiting[0].id.clone() } }
+            card(.List, onset.core.copy.ASK_NOTHING_WAITS, "")
+        }
+        .List(list) => if d.agenda.is_read() || d.servers.len() > 0 {
+            listed(list, d.agenda, d.waiting_items(), zone, now)
+        } else {
+            with_button(card(.Hint, onset.core.copy.ASK_NO_SOURCES, onset.core.copy.ASK_NO_SOURCES_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings)
+        }
+        .Question => {
+            if service is .Some(name) {
+                let today: Option<onset.engine.helper.ask.question.Today> = if onset.engine.helper.ask.question.is_about_the_day(words) { .Some(today(d.agenda, d.waiting_items(), zone, now)) } else { .None }
+                let asked = onset.engine.helper.ask.question.ask(words, today, zone, now)
+                d.ask.asked += 1
+                d.ask.asking = .Some(Asking { id: d.ask.asked, question: onset.engine.helper.tidy(words, TITLE_CHARS), service: name.clone() })
+                d.ask.card = .Some(Card { alert: card(.Asking, onset.core.copy.ask_service(name), ""), until: .None })
+                return .Ask { id: d.ask.asked, system: asked.system.clone(), user: asked.user.clone() }
+            }
+            no_service()
+        }
+    }
+    d.ask.show(alert, now)
+    .Nothing
+}
+
+pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
+    let alert = match done {
+        .Reminded { id } => {
+            let .Some(added) = d.ask.adding.take() else { return }
+            d.ask.made = .Some(id.clone())
+            let made = card(.Reminder, added.title, if added.is_clear { onset.core.copy.ASK_REMINDER_ADDED } else { onset.core.copy.ASK_REMINDER_NO_TIME })
+            onset.engine.helper.Alert { what: added.what.clone(), ..with_button(made, onset.core.copy.UNDO, .Unmake { id: id.clone() }) }
+        }
+        .RemindersRefused => with_button(card(.Failed, onset.core.copy.ASK_REMINDER_REFUSED, onset.core.copy.ASK_REMINDER_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowReminders)
+        .ReminderFailed => card(.Failed, onset.core.copy.ASK_REMINDER_FAILED, "")
+        .Unmade { removed } => if removed {
+            d.ask.made = .None
+            card(.Finished, onset.core.copy.ASK_REMINDER_REMOVED, "")
+        } else {
+            card(.Failed, onset.core.copy.ASK_REMINDER_NOT_REMOVED, "")
+        }
+        .ShotSaved { path } => with_button(card(.Shot, onset.core.copy.ASK_SHOT_SAVED, ""), onset.core.copy.HELPER_SHOW, .Reveal { path: path.clone() })
+        .ShotCopied => card(.Finished, onset.core.copy.ASK_SHOT_COPIED, "")
+        .ShotCancelled => return
+        .ShotRefused => with_button(card(.Failed, onset.core.copy.ASK_SHOT_REFUSED, onset.core.copy.ASK_SHOT_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowScreen)
+        .ShotFailed => card(.Failed, onset.core.copy.ASK_SHOT_FAILED, onset.core.copy.ASK_TRY_AGAIN)
+        .Answered { id, answer } => {
+            let .Some(asked) = d.ask.answered(id) else { return }
+            let text = onset.engine.helper.ask.question.shown(answer)
+            if text.is_empty() { card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN) } else { with_button(card(.Answer, asked.question, text), onset.core.copy.COPY, .Copy { text: text.clone() }) }
+        }
+        .NotAnswered { id, why } => {
+            let .Some(asked) = d.ask.answered(id) else { return }
+            match why {
+                .Off => no_service()
+                .TooSlow => card(.Failed, onset.core.copy.ask_too_slow(asked.service), onset.core.copy.ASK_TRY_AGAIN)
+                .Offline => card(.Failed, onset.core.copy.ASK_OFFLINE, onset.core.copy.ask_offline_about(asked.service))
+                .Failed => card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
+            }
+        }
+    }
+    d.is_pointed_at = false
+    d.ask.show(alert, now)
+}
+
+/// Escape takes away what Onset said, and gives up a question. Alerts that came by themselves stay: the
+/// key was for the app in front. `true` when something changed.
+pub fn onset.engine.helper.Desk.escape(mut d: onset.engine.helper.Desk) -> bool {
+    let was = d.ask.is_shown()
+    d.ask.close()
+    was
+}
+
+priv fn is_wanted(list: onset.engine.helper.ask.wish.List, one: onset.engine.helper.agenda.Listed, day: i64, now: u64) -> bool {
+    let is_late = one.is_reminder && !one.is_whole_day && one.at <= now
+    match list {
+        .Next => day >= 0 && day <= 1 && !is_late
+        .Today | .Open => day == 0 || (one.is_reminder && day < 0)
+        .Tomorrow => day == 1
+        .Forgotten => (one.is_reminder && (is_late || (one.is_whole_day && day <= 0))) || (one.at > now && one.at <= now + SOON && !one.is_whole_day)
+    }
+}
+
+/// A short list from the calendar, the reminders and the waiting threads.
+priv fn listed(list: onset.engine.helper.ask.wish.List, agenda: onset.engine.helper.agenda.Agenda, waiting: [onset.engine.helper.Item], zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
+    let today = zone.day(now)
+    let rows: Vec<onset.engine.helper.Row> = []
+    let threads = [onset.engine.helper.Row { when: onset.core.copy.ASK_WAITS, title: item.title.clone() } for item in waiting]
+    if list is .Open | .Forgotten { for row in threads { rows.push(row.clone()) } }
+    for one in agenda.listed(now) {
+        let day = zone.day(one.at) - today
+        if is_wanted(list, one, day, now) {
+            let clock = zone.clock(one.at)
+            let when = if day < 0 { onset.core.copy.ASK_YESTERDAY } else if day == 1 && one.is_whole_day { onset.core.copy.ASK_TOMORROW } else if one.is_whole_day { onset.core.copy.ASK_TODAY } else if day == 1 && !(list is .Tomorrow) { "${onset.core.copy.ASK_TOMORROW} $clock" } else { clock }
+            rows.push(onset.engine.helper.Row { when, title: one.title.clone() })
+        }
+    }
+    if list is .Next | .Today { for row in threads { rows.push(row.clone()) } }
+    if rows.len() > ROWS {
+        let more = rows.len() - ROWS + 1
+        rows.truncate(ROWS - 1)
+        rows.push(onset.engine.helper.Row { when: "", title: onset.core.copy.helper_more(more) })
+    }
+    let is_empty = rows.is_empty()
+    let title = match list {
+        .Next => if is_empty { onset.core.copy.ASK_NOTHING_NEXT } else { onset.core.copy.ASK_NEXT }
+        .Today => if is_empty { onset.core.copy.ASK_NOTHING_TODAY } else { onset.core.copy.ASK_TODAY }
+        .Tomorrow => if is_empty { onset.core.copy.ASK_NOTHING_TOMORROW } else { onset.core.copy.ASK_TOMORROW }
+        .Open => if is_empty { onset.core.copy.ASK_NOTHING_OPEN } else { onset.core.copy.ASK_OPEN }
+        .Forgotten => if is_empty { onset.core.copy.ASK_NOTHING_FORGOTTEN } else { onset.core.copy.ASK_FORGOTTEN }
+    }
+    onset.engine.helper.Alert { rows, ..card(.List, title, "") }
+}
+
+/// What a question about the day may send: titles and times, no places, notes or addresses.
+priv fn today(agenda: onset.engine.helper.agenda.Agenda, waiting: [onset.engine.helper.Item], zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.question.Today {
+    let all = onset.engine.helper.ask.question.Today { waiting_threads: [onset.engine.helper.ask.question.Item { title: item.title.clone(), at: "" } for item in waiting] }
+    for one in agenda.listed(now) {
+        if zone.day(one.at) == zone.day(now) {
+            let item = onset.engine.helper.ask.question.Item { title: one.title.clone(), at: if one.is_whole_day { "" } else { zone.clock(one.at) } }
+            if one.is_reminder { all.reminders.push(item) } else { all.events.push(item) }
+        }
+    }
+    all
+}

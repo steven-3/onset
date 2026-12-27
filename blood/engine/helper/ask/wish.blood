@@ -1,0 +1,456 @@
+/// What somebody wants who talks to Onset, by rules alone. A command has to be a whole sentence of nothing
+/// else. Whatever has a word too many is a question.
+namespace onset.engine.helper.ask.wish
+
+@derive(std.Json, Copy, Eq)
+pub enum ShotOf {
+    Window
+    /// The user picks a part of the screen.
+    Part
+    Screen
+}
+
+@derive(std.Json, Copy, Eq)
+enum List { Next, Today, Tomorrow, Open, Forgotten }
+
+@derive(Eq)
+enum Wish {
+    Nothing
+    NeverMind
+    Undo
+    Shot { of: ShotOf, copies: bool }
+    /// The title is empty when only a time was said.
+    Remind { title: str, when: onset.engine.helper.ask.when.When }
+    /// "Remind me", and neither what nor when.
+    RemindOfNothing
+    /// "Every day at 9", which Onset does not do.
+    RemindAgainAndAgain
+    OpenThread
+    List(List)
+    Question
+}
+
+// Before and after what is meant.
+
+priv const BEFORE: [str; 10] = [
+    "hey|hi|hello there?"
+    "ok|okay|so|well|now|alright|right|yeah|yes|and|also|then|oh|actually|just|maybe|quick|quickly|sorry"
+    "onset|on_set"
+    "please|kindly"
+    "can|could|would|will you"
+    "i want|need|would_like|d_like you to"
+    "id_like you to"
+    "go_ahead and"
+    "lets|let_us"
+    "do me a favor|favour and?"
+]
+
+priv const AFTER: [str; 7] = [
+    "please|thanks|cheers"
+    "thank_you|thank_you_very_much|thanks_a_lot"
+    "for me"
+    "ok|okay|onset"
+    "real_quick|really_quick|quickly|right_now|right_away|now"
+    "if_you_can|will_you|would_you|can_you|could_you"
+    "or_something|or_something_like_that"
+]
+
+/// The end of a reminder may be a part of it.
+priv const AFTER_TITLE: [str; 1] = [
+    "please|thanks|thank_you|onset"
+]
+
+priv const NEVER_MIND: [str; 17] = [
+    "never_mind|nevermind"
+    "never_mind|nevermind that|this|it"
+    "forget it|that|this|about_it|about_that"
+    "forget i|that_i asked|said anything|that|it?"
+    "cancel that|this|it?"
+    "stop that|it?"
+    "nothing"
+    "no|nope nothing|never_mind|nevermind|thanks|thank_you?"
+    "ignore that|it|me"
+    "scratch|drop that|it"
+    "oops never_mind|nevermind?"
+    "its fine|nothing|okay|ok"
+    "it doesnt matter"
+    "dont worry about_it?"
+    "leave it"
+    "close this|that|it?"
+    "go away"
+]
+
+priv const UNDO: [str; 3] = [
+    "undo that|this|it|the_reminder|that_reminder|the_last_one?"
+    "take that|it|the_reminder back"
+    "remove|delete that|this|the_last reminder"
+]
+
+priv const THREAD: [str; 3] = [
+    "open|show|answer|see? me? the|that|my? waiting|open|t3|t3_code? thread|chat|conversation|session|agent WAITS?"
+    "open|show|go_to|take_me_to|bring_me_to|jump_to|bring_up|pull_up|switch_to the|that|my|whichever|which? waiting|next|t3|t3_code? thread|chat|conversation|session|agent|one|question WAITS?"
+    "open|show|go_to|take_me_to|bring_up me? what|whatever|who|whoever|the_one|whats|whos waiting|is_waiting|waits|needs_me|is_waiting_for_me|waits_for_me|waiting_for_me|thats_waiting|that_is_waiting|that_waits|that_needs_me"
+]
+
+priv const NEXT: [str; 14] = [
+    "whats|what_is|whats_up next|coming|coming_up|coming_up_next FOR? DAY?"
+    "whats|what_is up next|for_me FOR?"
+    "next|upcoming thing|event|meeting|appointment|call|events|meetings|appointments"
+    "whats|what_is|whens|when_is|what_time_is|wheres my|the next|upcoming thing|event|meeting|appointment|call|reminder|one FOR?"
+    "what|when are my next|upcoming? things|events|meetings|appointments|calls"
+    "what do|have i have|got next|coming_up|up_next|up FOR? DAY?"
+    "what have i got next|coming_up|up_next|up FOR? DAY?"
+    "what comes next FOR?"
+    "do i have anything|something|any_meetings|any_events|any_appointments|a_meeting coming_up|next|soon|planned FOR?"
+    "have i got anything|something|any_meetings|any_events coming_up|next|soon|planned FOR?"
+    "is there anything|something coming_up|next|soon|planned FOR?"
+    "anything|something coming_up|next|soon|planned FOR?"
+    "what should i do next"
+    "whats|what_is after_this|after_that"
+]
+
+/// Of one day.
+priv const DAY: [str; 19] = [
+    "whats|what_is on|planned|happening|scheduled|up|left|going_on|coming_up FOR? DAY"
+    "whats|what_is on|in my|the calendar|agenda|schedule|plate|day DAY?"
+    "whats|what_is my|the day|agenda|schedule|plan|calendar|program|programme like|look_like|looking_like? DAY?"
+    "whats|what_is my|the plan|agenda|schedule for DAY"
+    "what do i have|have_going_on|have_planned|have_scheduled|have_on|have_left|got|got_on|need_to_do|have_to_do FOR? DAY"
+    "what have i got|planned|got_on|got_planned FOR? DAY"
+    "what do i have on|in my calendar|agenda|schedule|plate DAY?"
+    "what does|do my? day|calendar|schedule|agenda|today|tomorrow look_like DAY?"
+    "how does|is my? day|calendar|schedule|agenda|today|tomorrow look|looking? DAY?"
+    "hows my day|calendar|schedule|agenda looking|look? DAY?"
+    "do i have anything|something|any_meetings|any_events|any_appointments|any_plans|any_calls|meetings on|planned|scheduled|left? DAY"
+    "have i got anything|something|any_meetings|any_events|any_plans on|planned|left? DAY"
+    "is there anything|something on|planned|scheduled|left? FOR? DAY"
+    "anything|something|any_meetings|any_events|any_plans on|planned|scheduled|left|else? FOR? DAY"
+    "what meetings|events|appointments|reminders|calls do_i_have|are_there|have_i_got DAY"
+    "what are my meetings|events|appointments|plans|calls|reminders FOR? DAY"
+    "my|the? day|agenda|schedule|calendar|plan|meetings|events for? DAY?"
+    "whats today|tomorrow look_like|looking_like"
+    "what am i doing DAY"
+]
+
+priv const OPEN: [str; 17] = [
+    "whats|what_is still? open|left|outstanding|pending|undone|unfinished|not_done|to_do FOR? DAY?"
+    "whats|what_is still left_to_do|to_do|there"
+    "whats|what_is on my? list|todo_list|to_do_list|to-do_list|todos|to-dos|reminders"
+    "what do i still have_to_do|need_to_do|have_open|have_left|owe DAY?"
+    "what do i have|have_left|still_have open|outstanding|pending|to_do|left|left_to_do DAY?"
+    "what have i got left|open|left_to_do|to_do DAY?"
+    "what else is|do there|i_have_to_do|i_need_to_do|i_have? open|left|to_do?"
+    "what|which things|reminders|threads|tasks|todos|to-dos are|do_i_have still? open|left|pending|due|waiting? FOR?"
+    "what are my open? reminders|tasks|todos|to-dos|threads"
+    "whats|what_is|whos|who_is|which_thread_is|is_anything|is_anyone|is_anybody|is_something|is_a_thread|are_any_threads|which_threads_are waiting FOR? DAY?"
+    "any|my? open|waiting|pending|my threads|reminders|tasks|todos|to-dos|things"
+    "any reminders|tasks|todos|to-dos|threads left|open|waiting|due? DAY?"
+    "do i have any|anything open|waiting|pending|outstanding? threads|reminders|tasks|todos|to-dos? open|left|waiting? DAY?"
+    "is there? anything|something still? open|left|outstanding|pending|to_do|left_to_do|waiting FOR? DAY?"
+    "anything|something still? open|left_to_do|outstanding|pending|waiting FOR?"
+    "still open"
+    "my? reminders|tasks|todos|to-dos"
+]
+
+priv const FORGOTTEN: [str; 10] = [
+    "did|have|am|do i forget|forgotten|forgetting|forgot|miss|missed|missing|overlook|overlooked anything|something|anything_important|something_important|anything_else|any_reminders|a_reminder|a_meeting DAY?"
+    "what did|have|am|do i forget|forgotten|forgetting|forgot|miss|missed|missing DAY?"
+    "is there anything|something|anything_important|anything_else i|that_i|im|that_im|i_am|that_i_am forgot|forgetting|missed|missing|have_forgotten|ive_forgotten|should_know|need_to_know|should_remember|should_not_forget|shouldnt_forget|might_have_forgotten|may_have_forgotten"
+    "is there anything|something ive|that_ive forgotten|missed"
+    "anything|something i|that_i|im|ive|that_im|that_ive forgot|forgetting|missed|missing|forgotten|should_know|should_remember"
+    "i forgot|forget something|what_i_had_to_do|what_i_have_to_do|what_i_was_supposed_to_do|what_i_need_to_do"
+    "i think|feel_like|guess|believe i|im|ive|i_have forgot|forgotten|forgetting|missed|missing something"
+    "have i forgotten|missed"
+    "what was|did i supposed_to|have_to|need_to|want_to do|remember DAY?"
+    "what was i supposed_to|going_to|meant_to do|remember|forget DAY?"
+]
+
+/// "Remind me", in its many forms.
+priv const REMIND: [str; 7] = [
+    "remind me again|also|please?"
+    "set|make|create|add|put|give|schedule|get|do me|up|in? a|another|one|the? new|quick? reminder for_me?"
+    "i need|want|would_like|d_like a|another new|quick? reminder"
+    "id_like a reminder"
+    "a|new|another? reminder"
+    "dont|do_not let me forget"
+    "make sure i|that_i dont|do_not forget"
+]
+
+fn understand(text: str) -> Wish {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let end = words.len()
+    if end == 0 { return .Nothing }
+    if remind(words) is .Some(wish) { return wish }
+    let meant = trimmed(words, 0, end, AFTER)
+    // Never mind goes first: "no thanks" is all of what stands before something else.
+    if onset.engine.helper.ask.words.are(words, NEVER_MIND) || onset.engine.helper.ask.words.are(words[meant.from..meant.to], NEVER_MIND) { return .NeverMind }
+    if meant.from >= meant.to { return .Nothing }
+    if shot(words[meant.from..meant.to]) is .Some(wish) { return wish }
+    // "Now" and "today" can also be a part of a pattern.
+    for to in [meant.to, end] {
+        if listed(words[meant.from..to]) is .Some(wish) { return wish }
+        // "Tell me what's next" is "what's next".
+        if onset.engine.helper.ask.words.follows(words, meant.from, "tell|show|give|read me|us") is .Some(told) && listed(words[std.num.min(told, to)..to]) is .Some(wish) { return wish }
+    }
+    .Question
+}
+
+priv fn listed(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    if onset.engine.helper.ask.words.are(words, UNDO) { return .Some(.Undo) }
+    if onset.engine.helper.ask.words.are(words, THREAD) { return .Some(.OpenThread) }
+    if onset.engine.helper.ask.words.are(words, FORGOTTEN) { return .Some(.List(.Forgotten)) }
+    let is_tomorrow = onset.engine.helper.ask.words.has(words, "tomorrow")
+    if onset.engine.helper.ask.words.are(words, NEXT) { return .Some(.List(if is_tomorrow { .Tomorrow } else { .Next })) }
+    if onset.engine.helper.ask.words.are(words, DAY) { return .Some(.List(if is_tomorrow { .Tomorrow } else { .Today })) }
+    if onset.engine.helper.ask.words.are(words, OPEN) { return .Some(.List(.Open)) }
+    .None
+}
+
+@derive(Copy)
+priv struct Range { from: u64, to: u64 }
+
+/// Without the polite words around what is meant.
+priv fn trimmed(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, after: [str]) -> Range {
+    let from = start
+    while onset.engine.helper.ask.words.furthest(words, from, BEFORE) is .Some(next) {
+        if next > end { break }
+        from = next
+    }
+    let to = end
+    while to > from {
+        let shorter = to
+        for at in from..to {
+            if ends_at(words, at, after, to) {
+                shorter = at
+                break
+            }
+        }
+        if shorter == to { break }
+        to = shorter
+    }
+    Range { from, to }
+}
+
+priv fn ends_at(words: [onset.engine.helper.ask.words.Word], from: u64, patterns: [str], end: u64) -> bool {
+    for pattern in patterns { if onset.engine.helper.ask.words.follows(words, from, pattern) is .Some(last) && last == end { return true } }
+    false
+}
+
+// Screenshots
+
+priv const NOUN: str = "screenshot|screen_shot|screen-shot|screengrab|screen_grab|screencap|screen_cap|screen_capture|screenshots"
+
+/// "Take", "make", "do" and "grab" make a new one also behind "the".
+priv fn makes(word: str) -> bool { word is "take" | "make" | "do" | "grab" }
+
+priv fn is_plain(word: str) -> bool {
+    match word {
+        "take" | "make" | "grab" | "get" | "do" | "capture" | "snap" | "shoot" | "i" | "want" | "need" | "to" | "a" | "an" | "the" | "this" |
+            "that" | "my" | "of" | "whole" | "entire" | "full" | "complete" | "everything" | "all" | "screen" | "window" | "front" | "current" |
+            "active" | "app" | "part" | "area" | "section" | "region" | "piece" | "bit" | "selection" | "portion" | "corner" | "just" | "only" |
+            "clipboard" | "desktop" | "on" | "onto" | "put" | "it" | "save" | "copy" | "and" | "in" | "into" | "me" | "for" | "let" | "pick" |
+            "select" | "choose" | "here" | "display" | "monitor" | "new" | "quick" | "what" | "im" | "looking" | "at" | "page" | "one" | "picture" |
+            "photo" | "image" | "shot" | "so" | "can" | "paste" | "with" | "as" | "file" | "another" | "please" | "be" | "id" | "like" | "now" |
+            "right" | "small" | "open" | "from" | "see" | "lets" => true
+        _ => false
+    }
+}
+
+priv fn is_part(word: str) -> bool { word is "part" | "area" | "section" | "region" | "piece" | "bit" | "selection" | "portion" | "corner" | "pick" | "select" | "choose" }
+
+priv fn is_whole(word: str) -> bool { word is "screen" | "whole" | "entire" | "full" | "everything" | "all" | "display" | "monitor" | "complete" }
+
+priv fn shot(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    let at: u64 = 0
+    let noun: Option<Range> = .None
+    while at < words.len() {
+        if onset.engine.helper.ask.words.follows(words, at, NOUN) is .Some(end) {
+            if noun is .None { noun = .Some(Range { from: at, to: end }) }
+            at = end
+        } else if is_plain(words[at].low) {
+            at += 1
+        } else {
+            return .None
+        }
+    }
+    let first = words[0].low.clone()
+    if noun is .Some(there) {
+        // "The screenshot" and "copy that screenshot" are about one that is there already.
+        let is_there = there.from > 0 && words[there.from - 1].low is "the" | "this" | "that" | "my"
+        for i in 0..there.from { if makes(words[i].low) { is_there = false } }
+        if is_there || first is "what" | "here" | "see" | "open" | "save" | "put" { return .None }
+    } else {
+        // "Capture this window", "take a picture of the screen"
+        let captures = first == "capture"
+        let of_screen = false
+        let makes_one = makes(first) || first is "snap" | "get" | "shoot"
+        for it in words {
+            if makes_one && it.low is "picture" | "photo" | "image" | "shot" | "snap" { captures = true }
+            if it.low is "screen" | "window" | "display" | "monitor" | "desktop" { of_screen = true }
+        }
+        if !captures || !of_screen { return .None }
+    }
+    let has_part = false
+    let has_window = false
+    let has_screen = false
+    let has_this = false
+    let copies = false
+    for i in 0..words.len() {
+        if noun is .Some(there) && i >= there.from && i < there.to { continue }
+        let word = words[i].low.clone()
+        if is_part(word) { has_part = true }
+        if word is "window" | "app" | "page" { has_window = true }
+        if is_whole(word) { has_screen = true }
+        if word is "this" | "that" | "what" | "here" { has_this = true }
+        if word is "clipboard" | "copy" | "paste" { copies = true }
+    }
+    for i in 0..words.len() { if onset.engine.helper.ask.words.follows(words, i, "of my|the|this desktop") is .Some(_) { has_screen = true } }
+    // "Screenshot it", and not "take a screenshot and save it".
+    if noun is .Some(there) && there.to < words.len() && words[there.to].low == "it" { has_this = true }
+    let of: ShotOf = if has_part { .Part } else if has_window { .Window } else if has_screen { .Screen } else if has_this { .Window } else { .Screen }
+    .Some(.Shot { of, copies })
+}
+
+// Reminders
+
+priv fn trigger(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<u64> { onset.engine.helper.ask.words.furthest(words, from, REMIND) }
+
+priv fn remind(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    let Range { from, to: end } = trimmed(words, 0, words.len(), AFTER_TITLE)
+    let when: Option<onset.engine.helper.ask.when.When> = .None
+    // "Tomorrow at 5, remind me to …"
+    if onset.engine.helper.ask.when.read(words, from) is .Some(said) && said.when.is_clear() {
+        let after = trimmed(words, said.end, end, []).from
+        if trigger(words, after) is .Some(_) {
+            when = .Some(said.when)
+            from = after
+        }
+    }
+    // "Add milk to my reminders"
+    if onset.engine.helper.ask.words.follows(words, from, "add|put") is .Some(title) && trigger(words, from) is .None {
+        for tail in title + 1..end {
+            if ends_at(words, tail, ["to|on|in|into my|the reminders|reminder_list|reminders_list|list|to-do_list|todo_list|to_do_list"], end) { return .Some(of_title(words, title, tail, when)) }
+        }
+    }
+    let .Some(start) = trigger(words, from) else { return .None }
+    if start >= end { return .Some(if when is .Some(known) { .Remind { title: "", when: known } } else { .RemindOfNothing }) }
+    for i in start..end { if repeats(words, i) { return .Some(.RemindAgainAndAgain) } }
+    let reminds = words[from].low == "remind"
+    // "Remind me how this works" wants an answer.
+    if reminds && when is .None && is_asking(words[start].low) {
+        if gets_there(words, start, end) is .Some(wish) { return .Some(wish) }
+        let is_clear = for i in start + 1..end {
+            if onset.engine.helper.ask.when.read(words, i) is .Some(said) && said.end == end && said.when.has_clock() && (said.when.is_strong || words[start].low == "of") { break true }
+        } else {
+            false
+        }
+        if !is_clear { return .None }
+    }
+    if !reminds && !starts_a_reminder(words, start) { return .None }
+    .Some(of_title(words, start, end, when))
+}
+
+priv fn is_asking(word: str) -> bool {
+    match word {
+        "what" | "whats" | "who" | "whos" | "whose" | "how" | "hows" | "why" | "where" | "wheres" | "which" | "whether" | "if" | "of" | "when" | "whens" => true
+        _ => false
+    }
+}
+
+/// "Remind me when I get home to feed the cat"
+priv fn gets_there(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64) -> Option<Wish> {
+    if words[start].low != "when" || !(onset.engine.helper.ask.words.at(words, start + 1) is "i" | "im" | "ive") { return .None }
+    for to in start + 2..end {
+        if words[to].low == "to" {
+            if to + 1 >= end { return .None }
+            let place = onset.core.chars.lowercase(onset.engine.helper.ask.words.written(words[start..to]))
+            let title = "${onset.engine.helper.ask.words.written(words[to + 1..end])} ${place.replace(" i ", " I ")}"
+            return .Some(.Remind { title: capital(title), when: onset.engine.helper.ask.when.When.none() })
+        }
+    }
+    .None
+}
+
+/// "Reminder emails are spam" is no reminder.
+priv fn starts_a_reminder(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool {
+    if onset.engine.helper.ask.words.pauses_before(words, from) || words[from].low is "to" | "for" | "about" | "that" | "saying" | "called" | "at" | "in" | "on" { return true }
+    onset.engine.helper.ask.when.read(words, from) is .Some(_)
+}
+
+priv fn repeats(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool {
+    let next = onset.engine.helper.ask.words.at(words, from + 1)
+    let is_last = from + 1 == words.len()
+    match words[from].low {
+        "every" | "each" => {
+            if next is "day" | "morning" | "evening" | "night" | "afternoon" | "week" | "weekday" | "month" | "year" | "hour" | "other" | "few" | "single" | "couple" | "weekend" { return true }
+            if onset.engine.helper.ask.words.number(words, from + 1) is .Some(_) { return true }
+            for day in onset.engine.helper.ask.when.WEEKDAYS { if next.starts_with(onset.core.chars.ascii_lowercase(day)) { return true } }
+            false
+        }
+        "everyday" => is_last || next == "at"
+        "daily" | "weekly" | "monthly" | "hourly" => is_last || next is "at" | "to"
+        _ => false
+    }
+}
+
+priv const LEADS: [str; 7] = [
+    "to|that|about|of|for|saying|called|and"
+    "i have|need|ought|want|got to"
+    "ive got to"
+    "i must|should|gotta"
+    "im supposed to"
+    "its time to"
+    "me to"
+]
+
+/// Takes the time out of the words from `start` to before `stop`, and makes a title of the rest.
+priv fn of_title(words: [onset.engine.helper.ask.words.Word], start: u64, stop: u64, known: Option<onset.engine.helper.ask.when.When>) -> Wish {
+    let from = start
+    let end = stop
+    let when = known ?? onset.engine.helper.ask.when.When.none()
+    // At the start: "at 5 to call the bank".
+    if onset.engine.helper.ask.when.read(words, from) is .Some(said) && said.end <= end && when.and(said.when) is .Some(both) {
+        when = both
+        from = said.end
+    }
+    let has_first = when.is_clear()
+    // At the end, as long as possible: "call the bank tomorrow at 5".
+    let has_last = for i in from..end {
+        if onset.engine.helper.ask.when.read(words, i) is .Some(said) && said.end == end {
+            // "Book the table for tomorrow" says when the table is.
+            let of_the_thing = (words[i].low == "for" || (i > from && words[i - 1].low == "for")) && !said.when.has_clock()
+            if !of_the_thing && when.and(said.when) is .Some(both) {
+                when = both
+                end = i
+                break true
+            }
+        }
+    } else {
+        false
+    }
+    let out: Option<Range> = .None
+    if !has_last && !has_first {
+        // In the middle, only what can be nothing but a time.
+        for i in from..end {
+            if onset.engine.helper.ask.when.read(words, i) is .Some(said) && said.when.is_strong && words[i].low != "for" {
+                when = said.when
+                out = .Some(Range { from: i, to: said.end })
+                break
+            }
+        }
+    }
+    // Between its two ends stand words that only lead to the title.
+    while onset.engine.helper.ask.words.furthest(words, from, LEADS) is .Some(next) {
+        if next > end { break }
+        from = next
+    }
+    let title = onset.engine.helper.ask.words.written(words[std.num.min(from, end)..end])
+    if out is .Some(gap) && gap.from >= from { title = "${onset.engine.helper.ask.words.written(words[from..gap.from])} ${onset.engine.helper.ask.words.written(words[std.num.min(gap.to, end)..end])}" }
+    .Remind { title: capital(onset.core.chars.trim(title)), when }
+}
+
+priv fn capital(title: str) -> str {
+    let out = ""
+    for c in title.chars() { if out.is_empty() { onset.core.chars.push_uppercase(mut out, c) } else { out.push_char(c) } }
+    out
+}

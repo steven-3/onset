@@ -13,13 +13,15 @@ priv struct Step {
     events: Vec<onset.engine.helper.agenda.Event>
     reminders: Vec<onset.engine.helper.agenda.Reminder>
     zone: onset.engine.helper.agenda.Zone
+    service: Option<str>
+    done: Option<onset.engine.helper.ask.Done>
 }
 
 @derive(std.Json)
 priv struct Run { servers: Vec<onset.core.settings.HelperServer>, told: Vec<onset.core.settings.HelperTold>, start: u64, steps: Vec<Step> }
 
 @derive(std.Json)
-priv struct Said { text: str, view: onset.engine.helper.View, is_needed: bool, link: Option<onset.engine.helper.Link>, agenda_link: Option<onset.engine.helper.agenda.Link> }
+priv struct Said { text: str, order: Option<onset.engine.helper.ask.Order>, view: onset.engine.helper.View, is_needed: bool, link: Option<onset.engine.helper.Link>, agenda_link: Option<onset.engine.helper.agenda.Link> }
 
 priv fn step_said(mut desk: onset.engine.helper.Desk, step: Step, now: u64) -> str {
     match step.what {
@@ -44,6 +46,8 @@ priv fn step_said(mut desk: onset.engine.helper.Desk, step: Step, now: u64) -> s
         "clear_agenda" => desk.clear_agenda()
         "stop_kind" => return desk.stop_kind(now) ?? ""
         "undo_stop" => return desk.undo_stop() ?? ""
+        "talk_done" => if step.done is .Some(done) { desk.talk_done(done, now) }
+        "escape" => return "${desk.escape()}"
         "reminder_done" => desk.reminder_done(step.text)
         _ => ()
     }
@@ -58,11 +62,12 @@ priv fn run_all(all: Run) -> Vec<Said> {
     for step in all.steps {
         now = if step.wakes { wake_at ?? now } else { now + step.after }
         let text = step_said(mut desk, step, now)
+        let order: Option<onset.engine.helper.ask.Order> = if step.what == "talked" { .Some(desk.talked(step.text, step.choice, step.service, step.zone, now)) } else { .None }
         let view = desk.view(step.choice, step.screen, now)
         wake_at = view.wake_at
         let id = if view.waiting.len() > 0 { view.waiting[0].id.clone() } else { step.text.clone() }
         let agenda_link: Option<onset.engine.helper.agenda.Link> = if view.coming.len() > 0 { desk.agenda_link(view.coming[0].id, step.on) } else { .None }
-        said.push(Said { text, is_needed: desk.is_needed(), link: desk.link(id), agenda_link, view })
+        said.push(Said { text, order, is_needed: desk.is_needed(), link: desk.link(id), agenda_link, view })
     }
     said
 }

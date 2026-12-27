@@ -49,6 +49,7 @@ priv fn told(news: std.sync.Channel<onset.core.ports.HotkeyNews>) -> str {
                 .DoubleTap => "DoubleTap "
                 .Cancel => "Cancel "
                 .PasteLast => "PasteLast "
+                .TalkDown => "TalkDown "
             })
         }
     }
@@ -127,6 +128,10 @@ test "a changed shortcut holds from the next key on, and what was held for the o
         listener.set_paste_last(.Some(onset.core.settings.HotkeyBinding.parse("Control+Command+V")?))?
         assert !passes(to, Key { code: V, kind: KEY_DOWN, flags: CONTROL_COMMAND })
         assert told(news) == "DoubleTap PasteLast "
+        listener.set_talk(.Some(onset.core.settings.HotkeyBinding.parse("Control+Space")?))?
+        assert !passes(to, Key { code: SPACE, kind: KEY_DOWN, flags: 0x4_0001 })
+        assert !passes(to, Key { code: SPACE, kind: KEY_UP, flags: 0x4_0001 })
+        assert told(news) == "TalkDown Up "
         assert (try listener.update_binding(onset.core.settings.HotkeyBinding { modifiers: [.Control], key: .Some("pgup") })) is .Err(.Deliver(_))
     }
 }
