@@ -480,3 +480,25 @@ fn professional_refuses_an_edit_that_lost_part_of_what_was_said() {
         );
     }
 }
+
+#[test]
+fn a_service_that_leaves_out_most_of_a_long_dictation_does_not_hold_the_text_back() {
+    let said: Vec<String> = (0..2_000)
+        .map(|n| {
+            format!(
+                "pump{}",
+                "abcdefghij"
+                    .chars()
+                    .cycle()
+                    .skip(n % 10)
+                    .take(1 + n / 200)
+                    .collect::<String>()
+            )
+        })
+        .collect();
+    let kept = said[1_400..].join(" ");
+    let start = std::time::Instant::now();
+    let _ = cuts_from_model(&said.join(" "), &kept, &ModeKind::Clean);
+    // Without a limit on how long a dropped start may be, this takes many times longer.
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
