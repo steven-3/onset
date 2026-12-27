@@ -47,6 +47,16 @@ fn text(text: &str) -> Retained<NSString> {
     NSString::from_str(text)
 }
 
+/// The memory of this process as Activity Monitor counts it, in bytes.
+fn footprint() -> u64 {
+    // SAFETY: a struct of numbers, which the system fills in for this process.
+    unsafe {
+        let mut usage: libc::rusage_info_v4 = std::mem::zeroed();
+        assert_eq!(libc::proc_pid_rusage(own_pid(), libc::RUSAGE_INFO_V4, (&raw mut usage).cast()), 0);
+        usage.ri_phys_footprint
+    }
+}
+
 fn own_pid() -> i32 {
     std::process::id() as i32
 }
@@ -342,6 +352,17 @@ fn window(module: &mut Module, stage: &Stage) {
     reply.setSelectedRange(NSRange::new(900, 3));
     let long = the_field(Some(sentence.encode_utf16().count() as i32)).expect("the reply is there");
     module.case("read_window, long reply", [Asked { budget_ms: 5_000, ..long }], |asked| read(asked, Some(at(asked.field))));
+    let once = serde_json::to_string(&asked).unwrap();
+    let kept = |mut look: Box<dyn FnMut() + '_>| {
+        (0..300).for_each(|_| look());
+        let before = footprint();
+        (0..3_000).for_each(|_| look());
+        footprint().saturating_sub(before) / 1_024
+    };
+    let ours = kept(Box::new(|| drop(read(&asked, Some(at(asked.field))))));
+    let theirs = kept(Box::new(|| drop(module.answer("read_window", &once))));
+    println!("platform.macos.window: 3,000 looks keep {ours} KB in Rust, {theirs} KB in Blood");
+    assert!(theirs < 3_000, "a look must not keep memory");
     module.case("read_window without a field", [asked.clone()], |asked| read(asked, None));
     module.case("read_window without time", [Asked { budget_ms: 0, ..asked }], |asked| read(asked, Some(at(asked.field))));
 }
