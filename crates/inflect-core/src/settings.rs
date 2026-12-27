@@ -757,6 +757,26 @@ impl Settings {
         Ok(())
     }
 
+    /// Gives the shortcut that talks to Onset other keys when another shortcut has its own, so that
+    /// turning it on just works.
+    pub fn free_talk_shortcut(&mut self) {
+        const OTHERS: [Modifier; 3] = [
+            Modifier::RightCommand,
+            Modifier::RightOption,
+            Modifier::RightControl,
+        ];
+        let first = self.helper.talk_shortcut.clone();
+        for other in OTHERS {
+            if self.check_talk().is_ok() {
+                return;
+            }
+            self.helper.talk_shortcut = HotkeyBinding::modifier_only(other);
+        }
+        if self.check_talk().is_err() {
+            self.helper.talk_shortcut = first;
+        }
+    }
+
     /// What is wrong with the shortcuts together, in words for the user.
     pub fn check_shortcuts(&self) -> std::result::Result<(), &'static str> {
         self.check_paste_last()?;
@@ -947,6 +967,28 @@ mod tests {
         // It would paste whenever somebody touches that key.
         let bare = check("Right Option", "Left Option");
         assert_eq!(bare, Err(copy::PASTE_LAST_NEEDS_KEY));
+    }
+
+    #[test]
+    fn talking_to_onset_gets_keys_that_are_free() {
+        for (hold, talk, free) in [
+            ("Right Command", "Right Command", "Right Option"),
+            ("Command", "Right Command", "Right Option"),
+            ("Right Option", "Right Command", "Right Command"),
+            ("Right Option", "Right Option", "Right Command"),
+            ("Control+Space", "F9", "F9"),
+        ] {
+            let mut settings = Settings {
+                hotkey: HotkeyBinding::parse(hold).unwrap(),
+                ..Settings::default()
+            };
+            settings.helper.talk_shortcut = HotkeyBinding::parse(talk).unwrap();
+            settings.helper.talk = true;
+            settings.free_talk_shortcut();
+            let free = HotkeyBinding::parse(free).unwrap();
+            assert_eq!(settings.helper.talk_shortcut, free, "{hold}, {talk}");
+            assert_eq!(settings.check_talk(), Ok(()));
+        }
     }
 
     #[test]

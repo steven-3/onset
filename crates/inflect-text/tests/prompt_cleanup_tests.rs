@@ -102,7 +102,7 @@ fn prompt_rules_keep_what_only_looks_like_fluff() {
         "Okay.",
         "Thanks.",
         "Hello, world should print first.",
-        "The two pages are basically the same.",
+        "The 2 pages are basically the same.",
         "The migration is basically done.",
         "What kind of error is it?",
         "The page looks kind of empty.",

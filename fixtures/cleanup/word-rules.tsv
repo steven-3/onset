@@ -119,7 +119,7 @@ like-stay54	like	Pick a day like Monday.	=
 like-stay55	like	Anything like the old one works.	=
 like-stay56	like	It takes like 20 minutes.	=
 like-stay57	like	We waited for like an hour.	=
-like-stay58	like	I have like three left.	=
+like-stay58	like	I have like three left.	I have like 3 left.
 like-stay59	like	There are like a hundred files.	There are like 100 files.
 like-stay60	like	Come by at like noon.	=
 like-stay61	like	I've said it like a thousand times.	=
@@ -256,7 +256,7 @@ prices-go08	prices	Record it in four K resolution.	Record it in 4K resolution.
 prices-go09	prices	We used $50 K dollars.	We used $50K dollars.
 prices-stay01	prices	It was 50 cents.	=
 prices-stay02	prices	The small one is $14 50 cents less than that.	=
-prices-stay03	prices	Solve two x plus three.	=
+prices-stay03	prices	Solve two x plus three.	Solve 2 x plus 3.
 prices-stay04	prices	Print two x values.	Print 2 x values.
 prices-stay05	prices	Sit in row two K.	Sit in row 2 K.
 prices-stay06	prices	The $14 one is fine.	=
@@ -331,7 +331,7 @@ like-mean-stay02	like	The cat doesn't like walks.	=
 like-mean-stay03	like	They can like photos.	=
 like-mean-stay04	like	My mother doesn't like change anymore.	=
 like-mean-stay05	like	It said like new on the box.	=
-like-mean-stay06	like	He said like three words.	=
+like-mean-stay06	like	He said like three words.	He said like 3 words.
 doubles-mean-go03	doubles	I keep, um, I keep changing my mind.	I keep changing my mind.
 doubles-mean-go04	doubles	And she paints, uh, she paints every day.	And she paints every day.
 doubles-mean-stay02	doubles	I love you, I love you.	=
@@ -551,7 +551,7 @@ hundreds-go05	numbers	It starts two fifty five PM.	It starts 2:55 PM.
 hundreds-stay04	numbers	Bring two twenty five pound plates.	=
 hundreds-stay05	numbers	The flight is three thirty from Seattle.	=
 hundreds-stay06	numbers	Call five five five oh one two three.	Call 555-0123.
-hundreds-stay07	numbers	I took two, oh, five of them.	I took two, oh, five of them.
+hundreds-stay07	numbers	I took two, oh, five of them.	I took 2, oh, 5 of them.
 know-stay01	commas	If you know, you know.	=
 know-stay02	commas	Well, when you know, you know.	=
 know-go01	commas	It was cold, you know.	It was cold.
@@ -599,7 +599,7 @@ alike-stay18	alike	Would you by any chance be free on Friday?	=
 alike-stay19	alike	When I right click on the file, nothing happens.	=
 alike-stay20	alike	We cached the results so it's faster now.	=
 alike-stay21	alike	We painted the whole inside white.	=
-alike-stay22	alike	We have had patients as young as two in the clinic.	=
+alike-stay22	alike	We have had patients as young as two in the clinic.	We have had patients as young as 2 in the clinic.
 alike-stay23	alike	They have had one the last two years.	They have had one the last 2 years.
 alike-stay24	alike	She pulls the role off with charm.	=
 alike-stay25	alike	Boat sale this weekend.	=
@@ -614,7 +614,7 @@ software-paces-go03	software	It copies the text and paces it into the chat.	It c
 software-paces-go04	software	The app freezes and then it paces twice.	The app freezes and then it pastes twice.
 software-paces-stay01	software	He paces around the room when he is on the phone.	=
 software-paces-stay02	software	He paces the floor of the server room until the deploy is done.	=
-software-paces-stay03	software	The two teams work at different paces.	=
+software-paces-stay03	software	The two teams work at different paces.	The 2 teams work at different paces.
 software-paces-stay04	software	The runner paces herself until it hurts.	=
 software-paces-stay05	software	She paces while the tests run.	=
 software-paces-stay06	software	The tiger lies still until it paces the cage again.	=
@@ -671,7 +671,7 @@ software-comets-go02	software	The branch is three comets ahead of main.	The bran
 software-comets-go03	software	Push the comets to the branch.	Push the commits to the branch.
 software-comets-stay01	software	Comets have long tails.	=
 software-comets-stay02	software	The app lists all comets of this year.	=
-software-comets-stay03	software	Two comets were seen last night.	=
+software-comets-stay03	software	Two comets were seen last night.	2 comets were seen last night.
 software-comets-stay04	software	She writes code that tracks comets.	=
 software-comets-stay05	software	The last comets were hard to see with our telescope and the app.	=
 software-bill-go01	software	Run the bill again and send me the output of the script.	Run the build again and send me the output of the script.
@@ -689,7 +689,7 @@ software-bill-stay07	software	The phone bill failed to arrive with the ticket.	=
 software-bill-stay08	software	The bill is wrong, open a ticket.	=
 software-bill-stay09	software	Cancel the bill and close the ticket.	=
 software-bill-stay10	software	Fix the bill in the app before the release.	=
-software-bill-stay11	software	The bill is broken into three parts in the app.	=
+software-bill-stay11	software	The bill is broken into three parts in the app.	The bill is broken into 3 parts in the app.
 software-bill-stay12	software	The bill script the lawyers wrote is long.	=
 software-bills-go01	software	The nightly bills are too slow.	The nightly builds are too slow.
 software-bills-go02	software	The last bills failed because of the script.	The last builds failed because of the script.
@@ -725,7 +725,7 @@ software-lock-go04	software	Tail the lock file.	Tail the log file.
 software-lock-stay01	software	Lock the file.	=
 software-lock-stay02	software	Delete the lock file and run the install again.	=
 software-lock-stay03	software	There is a conflict in the lock file.	=
-software-lock-stay04	software	Look at the lock file, two versions of the package are in there.	=
+software-lock-stay04	software	Look at the lock file, two versions of the package are in there.	Look at the lock file, 2 versions of the package are in there.
 software-lock-stay05	software	Commit the lock file too.	=
 software-lock-stay06	software	The lock file was made by npm.	=
 software-lock-stay07	software	Lock files belong in the repo.	=
@@ -924,7 +924,7 @@ left-open01	join	He says he'll come, but, you know. I don't want to wait.	He say
 left-open03	join	Once you have tasted it, you know.	=
 left-open04	join	If it rains, you know, we stay home.	If it rains, we stay home.
 left-open02	join	It was cold, you know. We went home.	It was cold. We went home.
-modal01	starts	Maybe we could, maybe we should, uh, ask the two shops first.	Maybe we should ask the two shops first.
+modal01	starts	Maybe we could, maybe we should, uh, ask the two shops first.	Maybe we should ask the 2 shops first.
 modal02	starts	We could, we should ask them first.	=
 who-again01	starts	The guests would just, they'd just leave their bags here.	The guests would just leave their bags here.
 who-again02	starts	I would never, he'd never do that.	=

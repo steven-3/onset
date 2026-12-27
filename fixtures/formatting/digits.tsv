@@ -7,17 +7,17 @@ DI001	count	We tested two browsers and three phones.	We tested 2 browsers and 3 
 DI002	count	I made two changes and three tests.	I made 2 changes and 3 tests.		
 DI003	count	She wrote five tests yesterday.	She wrote 5 tests yesterday.	=	
 DI004	count	There are three open tickets.	There are 3 open tickets.	=	
-DI005	count	Two tests failed.	=	=	2 tests failed.
+DI005	count	Two tests failed.	2 tests failed.	=	
 DI006	count	Add two buttons to the header.	Add 2 buttons to the header.	=	
-DI007	count	We hired three people this spring.	=		We hired 3 people this spring.
-DI008	count	I have two questions for you.	=		I have 2 questions for you.
+DI007	count	We hired three people this spring.	We hired 3 people this spring.	=	
+DI008	count	I have two questions for you.	I have 2 questions for you.	=	
 DI009	count	Eleven people signed up.	11 people signed up.	=	
 DI010	count	There were twenty five chairs and four tables.	There were 25 chairs and 4 tables.		
 DI011	count	We need one designer and two engineers.	We need 1 designer and 2 engineers.		
 DI012	count	Show the last three commits.	Show the last 3 commits.	=	
 DI013	count	It failed three times.	It failed 3 times.	=	
-DI014	count	Two of them were late.	=		2 of them were late.
-DI015	count	We have zero errors now.	=		We have 0 errors now.
+DI014	count	Two of them were late.	2 of them were late.	=	
+DI015	count	We have zero errors now.	We have 0 errors now.	=	
 DI016	count	Nine out of ten users liked it.	9 out of 10 users liked it.	=	
 DI017	count	I asked fifteen people and got six answers.	I asked 15 people and got 6 answers.		
 DI018	hundreds	It took a hundred and twenty requests.	It took 120 requests.		
@@ -157,9 +157,9 @@ DI151	label	The Q three numbers look good.	The Q3 numbers look good.
 DI152	label	It runs on the M four chip.	It runs on the M4 chip.		
 DI153	word	Plan B one of us can explain.	=		
 DI154	word	He has two cats, one white and one black.	He has 2 cats, one white and one black.	=	
-DI155	more-digits	The build takes four minutes and the tests take two.	The build takes 4 minutes and the tests take two.		The build takes 4 minutes and the tests take 2.
+DI155	more-digits	The build takes four minutes and the tests take two.	The build takes 4 minutes and the tests take 2.	The build takes 4 minutes and the tests take two.	
 DI156	more-digits	We need a hundred and fifty invitations by the twelfth.	We need 150 invitations by the 12th.		
-DI157	more-digits	Set the padding to twelve pixels and the radius to eight.	Set the padding to 12 pixels and the radius to eight.		Set the padding to 12 pixels and the radius to 8.
+DI157	more-digits	Set the padding to twelve pixels and the radius to eight.	Set the padding to 12 pixels and the radius to 8.	Set the padding to 12 pixels and the radius to eight.	
 DI158	more-digits	The new phone has a six point one inch screen.	The new phone has a 6.1 inch screen.		
 DI159	more-digits	Our revenue grew from two million to three million dollars.	Our revenue grew from 2 million to $3 million.		
 DI160	more-digits	Send it to extension four one two.	Send it to extension 412.		
@@ -168,8 +168,8 @@ DI162	more-digits	It's thirty two degrees and sunny.	It's 32 degrees and sunny.
 DI163	more-digits	He was born in nineteen seventy eight.	He was born in 1978.		
 DI164	more-digits	I bought it for nineteen ninety nine.	I bought it for $19.99.		
 DI165	more-digits	The class runs from ten to eleven thirty.	The class runs from 10 to 11:30.		
-DI166	more-digits	Let's meet Tuesday at quarter past three.	=		
-DI167	more-digits	We scored five goals and they scored one.	=		We scored 5 goals and they scored one.
+DI166	more-digits	Let's meet Tuesday at quarter past three.	Let's meet Tuesday at quarter past 3.	=	
+DI167	more-digits	We scored five goals and they scored one.	We scored 5 goals and they scored one.	=	
 DI168	more-digits	Add a two second delay before the retry.	Add a 2 second delay before the retry.		
 DI169	more-digits	The video is one hour and twenty minutes long.	The video is 1 hour and 20 minutes long.		
 DI170	more-digits	The server has thirty two gigs of memory and eight cores.	The server has 32 gigs of memory and 8 cores.	The server has 32 gigs of memory and eight cores.	
@@ -195,12 +195,24 @@ DI189	more-digits	I need it by the first or second of March.	=
 DI190	more-digits	Resize it to nineteen twenty by ten eighty.	Resize it to 1920 by 1080.		
 DI191	more-digits	The ticket number is one one seven four.	The ticket number is 1174.		
 DI192	more-digits	She ran it in three hours and twelve minutes.	She ran it in 3 hours and 12 minutes.		
-DI193	more-digits	We need five nines of uptime.	=		
+DI193	more-digits	We need five nines of uptime.	We need 5 nines of uptime.	=	
 DI194	more-digits	It is about eight by ten feet.	It is about 8 by 10 feet.		
 DI195	units	Sales fell three and a half percent in the south.	Sales fell 3.5% in the south.		
 DI196	label	Step 1 and two are done, step three is open.	Step 1 and 2 are done, step 3 is open.		
 DI197	label	The icon on the left, the round one, is broken.	=		
-DI198	more-digits	We have three cats and three dogs, four and nine.	We have 3 cats and 3 dogs, four and nine.		
-DI199	more-digits	We asked ten people, and two in three.	We asked 10 people, and two in three.		
-DI200	more-digits	She has two rooms, one is five by six and one is seven.	She has 2 rooms, one is five by six and one is seven.	=	
-DI201	more-digits	We need twenty five cups and four plates, not five.	We need 25 cups and 4 plates, not five.		We need 25 cups and 4 plates, not 5.
+DI198	more-digits	We have three cats and three dogs, four and nine.	We have 3 cats and 3 dogs, 4 and 9.	We have 3 cats and 3 dogs, four and nine.	
+DI199	more-digits	We asked ten people, and two in three.	We asked 10 people, and 2 in 3.	We asked 10 people, and two in three.	
+DI200	more-digits	She has two rooms, one is five by six and one is seven.	She has 2 rooms, one is 5 by 6 and one is 7.	=	
+DI201	more-digits	We need twenty five cups and four plates, not five.	We need 25 cups and 4 plates, not 5.	We need 25 cups and 4 plates, not five.	
+DI202	count	The middle one is best, which I think is three.	The middle one is best, which I think is 3.	=	
+DI203	count	The two of us will be there.	=		
+DI204	count	Give me a high five.	=		
+DI205	count	Put two and two together.	=		
+DI206	count	It breaks in two.	=		
+DI207	count	Set up two factor login.	=		
+DI208	count	I need a day or two.	=		
+DI209	count	The answer is one, not two.	The answer is 1, not 2.	=	
+DI210	count	One, two, three, go.	1, 2, 3, go.	=	
+DI211	count	It was a two- or three-day trip.	=		
+DI212	count	Take number three.	Take number 3.	=	
+DI213	count	We are number one.	=		

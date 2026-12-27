@@ -300,7 +300,7 @@ const TABLE: &[(&str, &str)] = &[
 const SMART_TABLE: &[(&str, &str)] = &[
     (
         "Here's three things you should do. One, book the room. Two, send the invite. Three, order lunch.",
-        "here's three things you should do\n1. book the room\n2. send the invite\n3. order lunch",
+        "here's 3 things you should do\n1. book the room\n2. send the invite\n3. order lunch",
     ),
     ("It cost twenty five dollars.", "it cost $25"),
 ];
