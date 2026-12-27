@@ -1,0 +1,5 @@
+namespace onset.text.fillers.marks
+
+pub fn mend_marks(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }
+
+pub fn drop_a_loose_end(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }

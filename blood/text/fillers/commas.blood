@@ -71,3 +71,5 @@ pub fn clash(word: str, next: str, after: str) -> bool {
     let adverb = (next.len() > 4 && next.ends_with("ly")) || next == "maybe" || next == "also"
     (waits && (asks || asks_what)) || ((leads || has) && subject) || ((waits || leads || has) && adverb && subject_follows)
 }
+
+pub fn settle_commas(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }

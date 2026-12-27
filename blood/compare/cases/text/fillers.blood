@@ -3,6 +3,9 @@ namespace compare.text.fillers
 @derive(std.Json)
 pub struct Beside { pub word: str, pub next: str, pub after: str }
 
+@derive(std.Json)
+pub struct Edit { pub said: str, pub wrote: str }
+
 priv fn one(word: str) -> Vec<bool> {
     [
         onset.text.fillers.is_hesitation_word(word)
@@ -32,6 +35,8 @@ priv fn depths() -> Vec<u8> {
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {
+        "foreign_not" => c.run<Edit, bool> { i => onset.text.fillers.drops_a_foreign_not(i.said, i.wrote) }
+        "hesitation" => c.run<Edit, bool> { i => onset.text.fillers.drops_a_hesitation_word(i.said, i.wrote) }
         "one" => c.run(one)
         "two" => c.run<Beside, Vec<bool>> { i =>
             [onset.text.fillers.opens_with_a_verb(i.word, i.next), onset.text.fillers.starts_subordinate_clause(i.word, i.next)]

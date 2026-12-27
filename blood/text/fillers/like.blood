@@ -41,3 +41,5 @@ priv fn takes_a_thing(word: str) -> bool {
         _ => false
     }
 }
+
+pub fn is_filler_like(_s: onset.text.fillers.tokens.Said, _i: u64) -> bool { onset.text.not_ported.yet() }

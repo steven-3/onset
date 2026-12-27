@@ -1,8 +1,8 @@
 namespace onset.text.fillers
 
 // Takes out what was said and not meant to be written. The port of
-// `crates/inflect-text/src/fillers.rs`, so far only what other modules use. Every word that is asked
-// about here is in lower case. Where Rust takes an `Option<&str>` for the word after, "" is none.
+// `crates/inflect-text/src/fillers.rs`, whose tokens are in `fillers/tokens.blood`. Every word that is
+// asked about here is in lower case. Where Rust takes an `Option<&str>` for the word after, "" is none.
 
 /// How far speech is taken towards what a person would write.
 @derive(Copy, Eq)
@@ -27,16 +27,316 @@ pub fn remove_fillers(text: str) -> str { from_speech(text, .Light) }
 
 /// `text` without what was said and not meant to be written, and with the marks around each cut
 /// mended.
-pub fn from_speech(_text: str, _depth: Depth) -> str { onset.text.not_ported.yet() }
+pub fn from_speech(text: str, depth: Depth) -> str {
+    let lower = onset.text.fillers.tokens.lowered(text)
+    let s = onset.text.fillers.tokens.Said.of(text, lower)
+    if s.tokens.is_empty() { return "" }
+    if !looks_english_for_fillers(s) { return text.clone() }
+
+    // Restarts and marks are read from English word order. A text that may be in another language,
+    // "Ich war in dem Garten, in dem alten Garten", keeps them.
+    let english = !onset.text.smart.english.looks_foreign(text)
+
+    remove_hesitations(mut s)
+    s.compact()
+
+    // "The, like, you know, the": without the second one the first stands before other words.
+    for _ in 0..2 {
+        let said = s.tokens.len()
+        remove_filler_phrases_and_like(mut s)
+        s.compact()
+        if s.tokens.len() == said { break }
+    }
+    if english {
+        onset.text.fillers.asides.remove_asides(mut s, depth)
+        s.compact()
+    }
+    onset.text.fillers.restarts.remove_restarts(mut s)
+    s.compact()
+    onset.text.fillers.commas.settle_commas(mut s)
+
+    // "If, if we, if we could": once "if" stands there once, "if we" stands there twice.
+    for _ in 0..3 {
+        let said = s.tokens.len()
+        onset.text.fillers.repeats.remove_stutters_and_repeats(mut s)
+        s.compact()
+        onset.text.fillers.commas.settle_commas(mut s)
+        if s.tokens.len() == said { break }
+    }
+
+    remove_false_starts(mut s)
+    s.compact()
+    if english {
+        // What stood between two copies of a word may be gone now.
+        if onset.text.fillers.second_try.remove_first_tries(mut s) {
+            s.compact()
+            onset.text.fillers.repeats.remove_stutters_and_repeats(mut s)
+            s.compact()
+        }
+        onset.text.fillers.marks.mend_marks(mut s)
+        onset.text.fillers.marks.drop_a_loose_end(mut s)
+        s.compact()
+    }
+    s.render()
+}
+
+priv fn looks_english_for_fillers(s: onset.text.fillers.tokens.Said) -> bool {
+    let english: u64 = 0
+    let hesitations: u64 = 0
+    let other: u64 = 0
+    let foreign: u64 = 0
+    for i in 0..s.tokens.len() {
+        let w = s.word(i)
+        if w.is_empty() { continue }
+        if w is "um" | "umm" | "ummm" | "uh" | "uhh" | "uhhh" | "erm" | "ermm" | "hmm" | "hmmm" | "hm" {
+            hesitations += 1
+            continue
+        }
+        if w == "i" || is_common_contraction(w) {
+            english += 1
+            continue
+        }
+        let base = onset.core.strings.before(w, "'s") ?? w
+        if base.len() < 2 || !onset.core.strings.all(base, std.text.is_alphabetic) { continue }
+        if s.tokens[i].starts_uppercase() && !s.is_sentence_start(i) { continue }
+        if !onset.core.strings.all(base, is_latin) { continue }
+        if onset.text.smart.english.is_foreign_word(base) {
+            foreign += 1
+            other += 1
+        } else if is_known_word(base) {
+            english += 1
+        } else {
+            other += 1
+        }
+    }
+    if english > 0 { foreign == 0 || english > foreign } else { hesitations > 0 && other == 0 }
+}
+
+priv fn is_latin(c: std.text.Char) -> bool { c < 128 || (c >= 0xc0 && c <= 0x24f) }
+
+/// A common English word, or one of the numbers, units and months.
+pub fn is_known_word(word: str) -> bool {
+    onset.text.common_words.is_common_english_word(word) || onset.text.smart.english.is_spoken_english_word(word)
+}
+
+priv fn is_common_contraction(word: str) -> bool {
+    is_subject_contraction(word) || word is "don't" | "doesn't" | "didn't" | "can't" | "won't" | "wouldn't" | "couldn't"
+        | "shouldn't" | "isn't" | "aren't" | "wasn't" | "weren't" | "haven't" | "hasn't" | "hadn't" | "that's" | "there's"
+        | "here's" | "what's" | "who's" | "where's" | "when's" | "how's" | "let's"
+}
+
+priv fn remove_hesitations(mut s: onset.text.fillers.tokens.Said) {
+    // Read on the first hesitation only: most dictations have none.
+    let talk: Option<TalkAboutWords> = .None
+    for i in 0..s.tokens.len() {
+        if s.tokens[i].protected || !is_hesitation_word(s.word(i)) { continue }
+        if is_the_wanted_word(s, i) {
+            s.tokens[i - 1].strip_trailing_comma()
+            s.tokens[i].strip_trailing_comma()
+            continue
+        }
+        let about = talk ?? talk_about_words(s)
+        talk = .Some(about)
+        match named_by_the_talk(s, i, about) {
+            .Named => {}
+            .NamedAfterAComma => { if s.prev(i) is .Some(p) { s.tokens[p].strip_trailing_comma() } }
+            .No => { if is_hesitation(s, i) { s.cut(i, i + 1) } }
+        }
+    }
+}
+
+/// How sure it is that a dictation talks about words themselves ("the word like", "fillers").
+@derive(Copy, Eq)
+pub enum TalkAboutWords {
+    No
+    /// "Say" or "word" with nothing named after it.
+    Maybe
+    Yes
+}
+
+pub fn talk_about_words(s: onset.text.fillers.tokens.Said) -> TalkAboutWords {
+    let talk: TalkAboutWords = .No
+    for i in 0..s.tokens.len() {
+        let word = s.word(i)
+        if word is "filler" | "fillers" | "hesitation" | "hesitations" { return .Yes }
+        if !(word is "word" | "words" | "say" | "saying" | "says" | "said") { continue }
+        if !s.tokens[i].ends_sentence() && !s.tokens[i].ends_comma() {
+            // "He said um we should go" hesitates, so "said" needs "like" after it.
+            let next = s.word(i + 1)
+            if next == "like" || (is_hesitation_word(next) && word != "said") { return .Yes }
+        }
+        if word != "said" { talk = .Maybe }
+    }
+    talk
+}
+
+@derive(Copy)
+priv enum Named {
+    No
+    Named
+    /// The comma before it is the recognizer's and goes.
+    NamedAfterAComma
+}
+
+/// A hesitation sound the dictation names although no mention word stands right before it: in a
+/// row of named words ("fillers like, um, and uh", "it catches uh"), or as the end of a sentence
+/// that points back at one ("the same idea as, um.").
+priv fn named_by_the_talk(s: onset.text.fillers.tokens.Said, i: u64, talk: TalkAboutWords) -> Named {
+    let .Some(p) = s.prev(i) else { return .No }
+    if s.tokens[p].ends_sentence() || s.tokens[i].has_newline_before() { return .No }
+    let prev = s.word(p)
+    if prev is "and" | "or" && s.prev(p) is .Some(like) && is_mentioned_like(s, like) { return .Named }
+    if talk == .No { return .No }
+    if next_in_line(s, i) is .Some(n) {
+        if talk != .Yes { return .No }
+        if !s.tokens[p].ends_comma() { return if catching_verbs(prev) { .Named } else { .No } }
+        let joins_another = s.word(n) is "and" | "or" && is_hesitation_word(s.word_at(s.next(n)))
+        return if joins_another && is_mentioned_like(s, p) { .NamedAfterAComma } else { .No }
+    }
+    let points_back = false
+    let at = i
+    while at > 0 && !s.tokens[at - 1].ends_sentence() {
+        at -= 1
+        if s.word(at) is "same" | "also" | "too" { points_back = true }
+    }
+    let left_open = leads_to_a_word(prev)
+    let named = if talk == .Yes { points_back || left_open || catching_verbs(prev) } else { points_back && left_open }
+    if named { .NamedAfterAComma } else { .No }
+}
+
+/// The word after `i` in the same sentence and on the same line.
+priv fn next_in_line(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    if s.tokens[i].ends_sentence() { return .None }
+    let next = s.next(i)
+    if next is .Some(n) && s.tokens[n].has_newline_before() { .None } else { next }
+}
+
+/// "I did want the word, um, in it": the sound is the word they wanted. Without it nothing says
+/// which word that was, unlike in "change the word, um, in the title".
+priv fn is_the_wanted_word(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if i < 2 || s.word(i - 1) != "word" || s.word(i - 2) != "the" || !s.tokens[i - 1].ends_comma() { return false }
+    let third = back(s, i, 3)
+    let wanted = wants_a_word(third)
+        || (third is "have" | "keep" | "leave" | "see" && back(s, i, 4) == "to" && wants_a_word(back(s, i, 5)))
+    wanted && (s.tokens[i].ends_sentence() || i + 1 >= s.tokens.len() || s.word(i + 1) == "because"
+        || mention_after_comma_continuations(s.word(i + 1)))
+}
+
+/// The word `by` places before `i`, or "".
+pub fn back(s: onset.text.fillers.tokens.Said, i: u64, by: u64) -> view str { if by <= i { s.word(i - by) } else { "" } }
 
 /// `wrote` says no less often than `said`, in another language than English.
-pub fn drops_a_foreign_not(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+pub fn drops_a_foreign_not(said: str, wrote: str) -> bool { foreign_nots(wrote) < foreign_nots(said) }
+
+priv fn foreign_nots(text: str) -> u64 {
+    let count: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let from = at
+        let next = std.text.decode_char(text, at)
+        while std.text.is_alphanumeric(next.c) {
+            at += next.len
+            if at == text.len() { break }
+            next = std.text.decode_char(text, at)
+        }
+        if at > from && not_in_other_languages(onset.core.chars.lowercase(text[from..at])) { count += 1 }
+        if at < text.len() { at += next.len }
+    }
+    count
+}
+
+/// "Not" and "no" in the languages a phone may name. Where one also means something else, an edit
+/// that cuts it is refused once too often, and the text stays as it was said.
+priv fn not_in_other_languages(word: str) -> bool {
+    match word {
+        "aldri" | "aldrig" | "geen" | "ikke" | "inga" | "ingen" | "inget" | "inte" | "jamais" | "kein" | "keine"
+            | "keinem" | "keinen" | "keiner" | "keines" | "mai" | "nada" | "nenhum" | "nenhuma" | "nessun" | "nessuna"
+            | "nessuno" | "ne" | "nicht" | "nichts" | "nie" | "niemals" | "niemand" | "niente" | "niet" | "niets" | "no"
+            | "non" | "nooit" | "nunca" | "não" | "pas" | "rien" | "sin" | "sans" | "senza" | "sem" | "ohne" | "uden"
+            | "uten" | "utan" | "zonder" => true
+        _ => false
+    }
+}
 
 /// `wrote` has fewer words than `said` that are hesitation sounds in English ("um", "er").
-pub fn drops_a_hesitation_word(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+pub fn drops_a_hesitation_word(said: str, wrote: str) -> bool { hesitations(wrote) < hesitations(said) }
 
-/// `wrote` leaves out a filler that `said` names: "the word um".
-pub fn drops_a_named_word(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+priv fn hesitations(text: str) -> u64 {
+    let lower = onset.text.fillers.tokens.lowered(text)
+    let s = onset.text.fillers.tokens.Said.of(text, lower)
+    let count: u64 = 0
+    for i in 0..s.tokens.len() { if is_hesitation_word(s.word(i)) { count += 1 } }
+    count
+}
+
+/// `wrote`, an edit of `said`, leaves out a word the dictation talks about: a hesitation sound
+/// the rules keep because the speaker names it, or the filler of "the word like" and "don't say
+/// you know", which an edit may cut anywhere else.
+pub fn drops_a_named_word(said: str, wrote: str) -> bool {
+    let said_lower = onset.text.fillers.tokens.lowered(said)
+    let spoken = onset.text.fillers.tokens.Said.of(said, said_lower)
+    let wrote_lower = onset.text.fillers.tokens.lowered(wrote)
+    let edited = onset.text.fillers.tokens.Said.of(wrote, wrote_lower)
+    for i in 1..spoken.tokens.len() {
+        let names = spoken.word(i - 1) is "word" | "words" | "phrase" | "fillers" | "say" | "says" | "saying"
+        if names && filler_starts(spoken.word(i)) && !has_pair(edited, spoken.word(i - 1), spoken.word(i)) { return true }
+    }
+    hesitations(said) > 0 && hesitations(wrote) < hesitations(remove_fillers(said))
+}
+
+priv fn has_pair(s: onset.text.fillers.tokens.Said, first: str, second: str) -> bool {
+    for i in 1..s.tokens.len() { if s.word(i - 1) == first && s.word(i) == second { return true } }
+    false
+}
+
+/// "Like" as the word itself: "the word like", "say like", "remove like".
+pub fn is_mentioned_like(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if s.word(i) != "like" { return false }
+    let .Some(p) = s.prev(i) else { return false }
+    if s.tokens[p].ends_sentence() { return false }
+    s.word(p) == "word" || (!s.tokens[p].ends_comma() && is_mention_word(s.word(p)))
+}
+
+priv fn is_hesitation(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if is_mentioned_hesitation(s, i) || is_half_of_a_word(s, i) { return false }
+    let w = s.word(i)
+    match w {
+        "er" | "err" => {
+            if s.tokens[i].word == "ER" { return false }
+            // "Err on the side of caution."
+            let is_the_verb = w == "err" && s.tokens[i].trailing.is_empty() && s.word_at(s.next(i)) == "on"
+            !is_the_verb && !(s.word_at(s.prev(i)) is "the" | "an" | "to" | "in" | "at")
+        }
+        "mm" | "mmm" => {
+            // "Ten mm of padding", "a few mm too wide": a recognizer sets the sound off with a mark
+            // and writes the unit right after a word.
+            let is_the_unit = s.tokens[i].word == "mm" && s.prev(i) is .Some(p)
+                && (s.tokens[p].is_numeric() || (s.tokens[p].trailing.is_empty() && !s.tokens[p].pauses()))
+            !is_the_unit
+        }
+        _ => true
+    }
+}
+
+/// "Uh oh", "uh huh", "nuh uh" and "mm hmm" are words. So is the sound a sentence is about: "mm is
+/// the unit", "hmm is not an answer".
+priv fn is_half_of_a_word(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    let after: view str = if s.tokens[i].trailing.is_empty() { s.word(i + 1) } else { "" }
+    let before: view str = if i > 0 && s.tokens[i - 1].trailing.is_empty() { s.word(i - 1) } else { "" }
+    if makes_a_word(word, after) || (before == "nuh" && word == "uh") || (before == "mm" && word is "hmm" | "hm") { return true }
+    word is "er" | "mm" | "hmm" | "hm" && after is "is" | "isn't" | "was" | "stands" | "means" && s.is_sentence_start(i)
+        && !(s.word(i + 2) is "it" | "that" | "this" | "there" | "he" | "she" | "they" | "anyone" | "someone")
+        && s.sentence_mark(i) != '?'
+}
+
+priv fn makes_a_word(first: str, second: str) -> bool {
+    match first {
+        "uh" => second is "oh" | "huh"
+        "mm" => second is "hmm" | "hm"
+        _ => false
+    }
+}
 
 pub fn is_hesitation_word(word: str) -> bool {
     match word {
@@ -45,6 +345,346 @@ pub fn is_hesitation_word(word: str) -> bool {
         _ => false
     }
 }
+
+priv fn is_mentioned_hesitation(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if s.tokens[i].has_newline_before() { return false }
+    let .Some(p) = s.prev(i) else { return false }
+    if s.tokens[p].ends_sentence() { return false }
+    let prev = s.word(p)
+
+    // Part of a row of named hesitations that stay: "um and uh", "um, uh, and er".
+    if is_hesitation_word(prev) { return true }
+    let earlier: view str = if s.prev(p) is .Some(e) && !s.tokens[e].ends_sentence() { s.word(e) } else { "" }
+    if prev is "and" | "or" && is_hesitation_word(earlier) { return true }
+
+    let next = s.word_at(next_in_line(s, i))
+    if s.tokens[p].ends_comma() {
+        // Recognizers sometimes put commas around a mentioned filler after "say" ("Just say, um,
+        // if you get stuck."). Keep it when what follows is not a direct object or clause complement.
+        return mention_comma_verbs(prev) && (next_in_line(s, i) is .None || mention_after_comma_continuations(next))
+    }
+    if mention_nouns(prev) { return true }
+    if prev == "like" && mention_nouns(earlier) { return true }
+    if prev == "out" && mention_out_verbs(earlier) { return true }
+    if prev == "for" && mention_for_verbs(earlier) { return true }
+    // Unpunctuated "He said um we should go" still loses "um" when a reported clause opens right
+    // after "said".
+    mention_verbs(prev) && !(prev == "said" && reported_clause_openers(next))
+}
+
+priv fn remove_filler_phrases_and_like(mut s: onset.text.fillers.tokens.Said) {
+    let len = s.tokens.len()
+    let i: u64 = 0
+    while i < len {
+        if s.tokens[i].protected {
+            i += 1
+            continue
+        }
+        let word = s.word(i)
+        let is_pair = word is "you" | "i" | "sort" | "kind" && i + 1 < len
+            && !s.tokens[i + 1].protected
+            && !s.tokens[i].ends_sentence()
+            && !s.tokens[i].ends_comma()
+            && !s.tokens[i + 1].has_newline_before()
+        if is_pair && is_filler_pair(s, i) && !leaves_two_open_words(s, i, i + 1) {
+            s.cut(i, i + 2)
+            i += 2
+            continue
+        }
+        if word == "like" && onset.text.fillers.like.is_filler_like(s, i) && !leaves_two_open_words(s, i, i) {
+            let before = s.prev(i)
+            let paused = before is .Some(p) && s.tokens[p].paused_after_cut
+            s.cut(i, i + 1)
+            // The pause inside "like, like" is no pause before what follows.
+            if before is .Some(p) && s.word_at(s.next(i)) == "like" { s.tokens[p].paused_after_cut = paused }
+        }
+        i += 1
+    }
+}
+
+priv fn is_filler_pair(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    match (s.word(i), s.word(i + 1)) {
+        ("you", "know") => is_filler_you_know(s, i)
+        ("i", "mean") => is_filler_i_mean(s, i)
+        ("sort" | "kind", "of") => is_filler_sort_or_kind_of(s, i)
+        _ => false
+    }
+}
+
+/// Without the words from `first` to `last` the ones around them would not read on.
+priv fn leaves_two_open_words(s: onset.text.fillers.tokens.Said, first: u64, last: u64) -> bool {
+    let .Some(p) = s.prev(first) else { return false }
+    let .Some(n) = s.next(last) else { return false }
+    if s.tokens[p].ends_sentence() || s.tokens[last].ends_sentence() { return false }
+    // Where a pause was heard a comma can stand between them.
+    let paused = s.tokens[p].pauses() || s.tokens[last].pauses()
+    let after: view str = if s.tokens[n].ends_sentence() || s.tokens[n].pauses() { "" } else { s.word_at(s.next(n)) }
+    onset.text.fillers.restarts.collide(s.word(p), s.word(n))
+        || (!paused && onset.text.fillers.commas.clash(s.word(p), s.word(n), after))
+}
+
+priv fn is_filler_you_know(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let second = i + 1
+    if s.tokens[second].trailing.contains("?") { return false }
+    let prev = s.prev(i)
+    let next = s.next(second)
+    let prev_word = s.word_at(prev)
+    let next_word = s.word_at(next)
+    let ends = s.tokens[second].ends_sentence()
+    let prev_comma = prev is .Some(p) && s.tokens[p].pauses()
+    let second_comma = s.tokens[second].pauses()
+    // "She says she'll come, but, you know. I can't wait.": the rest is left to the reader, and
+    // without the end of it two sentences would become one.
+    if ends && next is .Some(_) && prev_word is "but" | "and" | "so" | "because" | "or" { return false }
+    // "If you know, you know".
+    if prev_word == "know" && prev is .Some(p) && s.prev(p) is .Some(subject) && s.word(subject) == "you"
+        && is_subordinate_opener_word(s.word_at(s.prev(subject))) {
+        return false
+    }
+    if prev is .Some(p) && prev_comma && (second_comma || ends || next is .None) {
+        let goes_on = !ends && next is .Some(_) && !joins_clauses(next_word)
+        return goes_on || !waits_for_a_clause(clause_opener(s, p))
+    }
+    if second_comma && (s.is_sentence_start(i) || follows_a_joiner(s, i)) { return true }
+
+    let in_sentence = prev is .Some(p) && !s.tokens[p].ends_sentence()
+    // After a word that must be followed by its object, "you know" cannot open a clause, so
+    // it is a filler even when the recognizer left out the commas.
+    if in_sentence && next is .Some(_) && !ends && you_know_needs_object(prev_word)
+        && !you_know_clause_openers(next_word) {
+        return true
+    }
+    if in_sentence && you_know_prev_blockers(prev_word) { return false }
+    if !ends && you_know_next_blockers(next_word) { return false }
+    prev_comma && next is .None
+}
+
+priv fn joins_clauses(word: str) -> bool { word is "and" | "but" | "so" | "or" }
+
+/// The first word of the clause that `p` ends, past the words that join it to the one before.
+priv fn clause_opener(s: onset.text.fillers.tokens.Said, p: u64) -> view str {
+    let opener: view str = ""
+    let at = p + 1
+    while at > 0 {
+        at -= 1
+        if at != p && (s.tokens[at].pauses() || s.tokens[at].ends_sentence()) { break }
+        let word = s.word(at)
+        if !s.tokens[at].removed && !joins_clauses(word) && word != "even" { opener = word }
+    }
+    opener
+}
+
+priv fn is_filler_i_mean(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let second = i + 1
+    if s.tokens[second].trailing.contains("?") { return false }
+    let prev = s.prev(i)
+    let next_word = s.word_at(s.next(second))
+    let ends = s.tokens[second].ends_sentence()
+    if prev is .Some(p) && !s.tokens[p].ends_sentence() {
+        if s.word(p) is "do" | "did" | "what" | "that" | "which" | "don't" | "didn't" { return false }
+        if !ends && comes_again(s, p, second) { return false }
+    }
+    if !s.tokens[second].ends_comma() && !ends
+        && next_word is "to" | "it" | "what" | "well" | "no" | "business" | "harm" | "that" {
+        return false
+    }
+    let pauses = s.tokens[second].pauses()
+    let prev_comma = prev is .Some(p) && s.tokens[p].pauses()
+    if pauses && (prev_comma || follows_a_joiner(s, i)) { return true }
+    s.is_sentence_start(i) && (pauses || clause_starters(next_word))
+}
+
+const COMES_AGAIN_WITHIN: u64 = 5
+
+/// "I'm cook, I mean, maybe when I cook": the word at `p` is said again in the words after
+/// `marker`, so those correct what stands before it and the marker is no filler.
+priv fn comes_again(s: onset.text.fillers.tokens.Said, p: u64, marker: u64) -> bool {
+    let word = s.word(p)
+    if is_function_stutter_word(word) { return false }
+    let seen: u64 = 0
+    for k in marker + 1..s.tokens.len() {
+        if s.tokens[k].removed { continue }
+        if seen == COMES_AGAIN_WITHIN || (k != marker + 1 && s.tokens[k - 1].ends_sentence()) { return false }
+        if s.word(k) == word { return true }
+        seen += 1
+    }
+    false
+}
+
+/// "And you know, it works": the filler comes right after the word that joins the clauses.
+priv fn follows_a_joiner(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    s.prev(i) is .Some(p) && !s.tokens[p].ends_sentence() && s.word(p) is "and" | "but" | "because" | "well" | "yeah"
+}
+
+/// "Kind of" goes between two pauses and before a plain action ("I kind of want to"). Before an
+/// adjective or a verb of judgement ("he's kind of slow", "I kind of agree") it is a hedge the
+/// speaker means, and so is one before a word these lists do not know.
+priv fn is_filler_sort_or_kind_of(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let second = i + 1
+    let .Some(n) = s.next(second) else { return false }
+    if s.tokens[second].ends_sentence() || s.tokens[n].has_newline_before() { return false }
+    let prev: view str = ""
+    let paused = false
+    if s.prev(i) is .Some(p) && !s.tokens[p].ends_sentence() {
+        prev = s.word(p)
+        paused = s.tokens[p].pauses()
+    }
+    if !paused && kind_of_taxonomic_prev(prev) { return false }
+    if s.tokens[second].pauses() { return paused }
+    let next = s.word(n)
+    if prev == "just" { return next != "like" }
+    is_plain_action(next) && (kind_of_filler_prev(prev) || prev is "to" | "can" | "could" | "gonna")
+}
+
+pub fn is_pronoun_i(word: str) -> bool { word is "i" | "i'm" | "i'll" | "i'd" | "i've" }
+
+/// "Th-" is a try at a word, and so is "the-".
+pub fn stutter_base(t: onset.text.fillers.tokens.Token) -> view str from { t } {
+    let word = t.lower
+    if !t.trailing.is_empty() || !word.ends_with("-") || word.len() == 1 { return word }
+    let stem: view str = word[..word.len() - 1]
+    let bytes: [u8] = stem
+    for b in bytes { if !std.text.is_ascii_alpha(b) && b != '\'' { return word } }
+    stem
+}
+
+pub fn is_stutter_trailing_sep(trailing: str) -> bool { trailing is "" | "," | "—" | "–" }
+
+pub fn is_dash_separator_token(t: onset.text.fillers.tokens.Token) -> bool {
+    !t.removed && !t.protected && !t.has_newline_before() && t.leading.is_empty()
+        && ((t.word.is_empty() && t.trailing is "—" | "–") || (t.trailing.is_empty() && t.word is "-" | "--" | "—" | "–"))
+}
+
+pub fn is_proper_name_repeat(s: onset.text.fillers.tokens.Said, i: u64, j: u64, base: str) -> bool {
+    if !s.tokens[i].starts_uppercase() || !s.tokens[j].starts_uppercase() || is_pronoun_i(base) { return false }
+    !s.is_sentence_start(i) || !is_function_stutter_word(base)
+}
+
+pub fn has_safe_clause_opener_for_comma_content(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let at = start
+    while s.prev(at) is .Some(p) {
+        if s.tokens[p].ends_sentence() || s.tokens[p].ends_comma() || s.tokens[at].has_newline_before() { break }
+        at = p
+    }
+    while at < start {
+        let word = s.word(at)
+        if !is_leading_discourse_opener(word) { return is_safe_comma_content_opener(word) }
+        let .Some(next) = s.next(at) else { return false }
+        at = next
+    }
+    false
+}
+
+pub fn has_subordinate_or_relative_opener(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let first = start
+    while s.prev(first) is .Some(p) {
+        if s.tokens[p].ends_sentence() || s.tokens[first].has_newline_before() { break }
+        if is_subordinate_opener_word(s.word(p)) { return true }
+        first = p
+    }
+    if first == start { return false }
+    let second: view str = if !s.tokens[first].ends_sentence() && s.next(first) is .Some(n) && n < start { s.word(n) } else { "" }
+    starts_subordinate_clause(s.word(first), second)
+}
+
+pub fn has_safe_verb_slot_prev(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    if s.tokens[start].has_newline_before() { return false }
+    let .Some(p) = s.prev(start) else { return false }
+    if s.tokens[p].ends_sentence() || s.tokens[p].ends_comma() { return false }
+    let word = s.word(p)
+    if verb_slot_prev(word) { return true }
+    // Adverbs like "probably", "quickly", "actually" before a verb ("we can probably clean, clean"),
+    // provided the token before the adverb is not a determiner/possessive opening a noun phrase
+    // ("a really clean, clean...").
+    if word.len() <= 4 || !word.ends_with("ly") { return false }
+    let preceded_by_np_opener = s.prev(p) is .Some(b) && !s.tokens[b].ends_sentence()
+        && !s.tokens[p].has_newline_before() && np_openers(s.word(b))
+    !preceded_by_np_opener
+}
+
+pub fn has_double_is_opener(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let at = start
+    for _ in 0..5 {
+        let .Some(p) = s.prev(at) else { return false }
+        if s.tokens[p].ends_sentence() || s.tokens[at].has_newline_before() { return false }
+        if double_is_openers(s.word(p)) { return true }
+        at = p
+    }
+    false
+}
+
+pub fn has_repeat_mention_introducer(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    if s.tokens[start].has_newline_before() { return false }
+    let .Some(p) = s.prev(start) else { return false }
+    if s.tokens[p].ends_sentence() { return false }
+    if is_mention_word(s.word(p)) { return true }
+    s.word(p) is "is" | "was" | "goes" && s.prev(p) is .Some(b) && !s.tokens[b].ends_sentence() && repeat_label_nouns(s.word(b))
+}
+
+priv fn remove_false_starts(mut s: onset.text.fillers.tokens.Said) {
+    let i: u64 = 0
+    while i < s.tokens.len() {
+        let .Some(j) = second_start(s, i) else {
+            i += 1
+            continue
+        }
+        for at in i..j { s.tokens[at].removed = true }
+        if s.tokens[i].starts_uppercase() { s.tokens[j].transfer_cap = true }
+        if s.tokens[i].has_newline_before() && !s.tokens[j].has_newline_before() { s.tokens[j].breaks = s.tokens[i].breaks }
+        i = j
+    }
+}
+
+/// Where the subject at `i` is said again after a first try that was given up.
+priv fn second_start(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let root = subject_root(s.word(i))
+    if root.is_empty() { return .None }
+    for back in 0..3 {
+        let span = 3 - back
+        let j = i + span
+        if j >= s.tokens.len() || subject_root(s.word(j)) != root || !stands_together(s, i, j) { continue }
+        if is_aborted(s, i, span) { return .Some(j) }
+    }
+    .None
+}
+
+/// The words from `i` to `j`, with nothing cut, quoted or ended between them.
+priv fn stands_together(s: onset.text.fillers.tokens.Said, i: u64, j: u64) -> bool {
+    for at in i..j + 1 {
+        if s.tokens[at].removed || s.tokens[at].protected { return false }
+        if at < j && s.tokens[at].ends_sentence() { return false }
+        if at > i && s.tokens[at].has_newline_before() { return false }
+    }
+    true
+}
+
+priv fn is_aborted(s: onset.text.fillers.tokens.Said, i: u64, span: u64) -> bool {
+    let j = i + span
+    let hesitated = s.tokens[j - 1].had_hesitation_after
+    let had_break = hesitated || s.tokens[j - 1].ends_comma() || s.tokens[j - 1].trailing.contains("—")
+        || s.tokens[j - 1].trailing.contains("-")
+    let second = s.word(i + 1)
+    let retry = s.word(j + 1)
+    let aborted_shape = match span {
+        1 => is_subject_contraction(s.word(i)) && had_break
+        // "It is, it just needs a push" answers, so a comma alone is no sign. "You do you."
+        2 => dangling_aux(second) && !s.tokens[i].pauses() && (hesitated || !had_break) && !retry.is_empty()
+            && !s.tokens[j].ends_sentence()
+        // "We have to, we need the money" holds two clauses.
+        _ => second is "want" | "need" | "have" | "had" | "used" | "going" | "try" | "trying" && s.word(i + 2) == "to"
+            && retries(retry) && (hesitated || retry is "gotta" | "wanna" || s.word(j + 2) == "to")
+    }
+    // "If you do, you don't need it" and "can I, do I": two clauses, not one said again.
+    if !aborted_shape || is_negated(retry) || has_subordinate_or_relative_opener(s, i) { return false }
+    let .Some(p) = s.prev(i) else { return true }
+    let word = s.word(p)
+    // "The things we have, um, we keep": the noun before owns the clause.
+    let owned = !s.tokens[p].pauses() && !is_function_stutter_word(word) && !is_leading_discourse_opener(word)
+        && !word.ends_with("ly") && !(word is "maybe" | "think" | "guess" | "mean" | "like")
+    s.tokens[p].ends_sentence() || !(onset.text.fillers.commas.is_auxiliary(word) || owned)
+}
+
+pub fn is_negated(word: str) -> bool { word.ends_with("n't") || word is "not" | "never" | "cannot" | "no" }
 
 /// `word` names a word or says one ("the word", "say"), so the one after it is what it names.
 pub fn is_mention_word(word: str) -> bool { mention_nouns(word) || mention_verbs(word) }
@@ -192,7 +832,7 @@ pub fn plain_verbs(word: str) -> bool {
     }
 }
 
-priv fn imperative_starters(word: str) -> bool {
+pub fn imperative_starters(word: str) -> bool {
     match word {
         "add" | "build" | "check" | "close" | "create" | "delete" | "deploy" | "edit" | "fix" | "go" | "keep" | "list"
             | "make" | "merge" | "move" | "open" | "pull" | "push" | "refactor" | "remove" | "review" | "run" | "send"
@@ -201,7 +841,7 @@ priv fn imperative_starters(word: str) -> bool {
     }
 }
 
-priv fn ambiguous_verbs(word: str) -> bool {
+pub fn ambiguous_verbs(word: str) -> bool {
     match word {
         "call" | "change" | "clean" | "copy" | "do" | "drop" | "get" | "hide" | "leave" | "load" | "look" | "put"
             | "read" | "rename" | "rewrite" | "save" | "set" | "split" | "switch" | "turn" | "wrap" => true
@@ -256,5 +896,251 @@ pub fn subject_root(word: str) -> str {
         "they" | "they're" | "they'll" | "they'd" | "they've" => "they"
         "it" | "it's" | "it'll" | "it'd" => "it"
         _ => ""
+    }
+}
+
+priv fn you_know_prev_blockers(word: str) -> bool {
+    match word {
+        "all" | "as" | "bet" | "can" | "could" | "did" | "didn't" | "do" | "don't" | "hope" | "how" | "if" | "let"
+            | "make" | "should" | "since" | "that" | "think" | "what" | "whether" | "who" | "will" | "would" => true
+        _ => false
+    }
+}
+
+priv fn you_know_needs_object(word: str) -> bool {
+    match word {
+        "a" | "an" | "at" | "for" | "get" | "gets" | "got" | "in" | "my" | "need" | "needed" | "needs" | "of" | "on"
+            | "our" | "the" | "their" | "to" | "use" | "used" | "uses" | "want" | "wanted" | "wants" | "with" | "your" => true
+        _ => false
+    }
+}
+
+priv fn you_know_clause_openers(word: str) -> bool {
+    match word {
+        "how" | "if" | "what" | "when" | "where" | "whether" | "who" | "why" => true
+        _ => false
+    }
+}
+
+priv fn you_know_next_blockers(word: str) -> bool {
+    match word {
+        "a" | "about" | "an" | "anyone" | "anything" | "everyone" | "her" | "him" | "his" | "how" | "if" | "it" | "me"
+            | "my" | "nothing" | "of" | "our" | "someone" | "something" | "that" | "the" | "their" | "them" | "these"
+            | "this" | "those" | "us" | "what" | "when" | "where" | "whether" | "who" | "why" | "your" => true
+        _ => false
+    }
+}
+
+pub fn clause_starters(word: str) -> bool {
+    match word {
+        "he" | "he's" | "honestly" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "if" | "it" | "it's" | "like" | "maybe"
+            | "no" | "obviously" | "personally" | "probably" | "she" | "she's" | "that" | "that's" | "there" | "there's"
+            | "they" | "they're" | "this" | "we" | "we'd" | "we'll" | "we're" | "we've" | "well" | "when" | "yeah" | "yes"
+            | "you" | "you're" => true
+        _ => false
+    }
+}
+
+pub fn kind_of_taxonomic_prev(word: str) -> bool {
+    match word {
+        "a" | "an" | "another" | "any" | "bad" | "best" | "certain" | "different" | "each" | "every" | "good" | "new"
+            | "no" | "one" | "other" | "particular" | "right" | "same" | "some" | "specific" | "that" | "the" | "these"
+            | "this" | "those" | "two" | "what" | "which" | "worst" | "wrong" => true
+        _ => false
+    }
+}
+
+priv fn kind_of_filler_prev(word: str) -> bool {
+    match word {
+        "actually" | "also" | "are" | "he" | "he's" | "i" | "i'm" | "is" | "it" | "it's" | "just" | "really" | "she"
+            | "she's" | "still" | "that's" | "they" | "they're" | "was" | "we" | "we're" | "were" | "you" | "you're" => true
+        _ => false
+    }
+}
+
+pub fn intensifiers(word: str) -> bool {
+    match word {
+        "actually" | "basically" | "completely" | "extremely" | "literally" | "pretty" | "really" | "so" | "super"
+            | "too" | "totally" | "very" | "way" => true
+        _ => false
+    }
+}
+
+/// A verb of saying or doing right after "like" and its subject: "like I said".
+pub fn reported_after_like(word: str) -> bool {
+    match word {
+        "agreed" | "asked" | "described" | "did" | "discussed" | "do" | "does" | "had" | "mentioned" | "planned"
+            | "said" | "say" | "says" | "showed" | "suggested" | "told" | "wrote" => true
+        _ => false
+    }
+}
+
+pub fn like_after_as(word: str) -> bool {
+    match word {
+        "a" | "an" | "her" | "his" | "how" | "my" | "one" | "our" | "some" | "the" | "their" | "this" | "what"
+            | "when" | "where" | "who" | "why" | "your" => true
+        _ => false
+    }
+}
+
+/// How the fillers an edit may cut begin: "basically", "you know", "kind of".
+priv fn filler_starts(word: str) -> bool {
+    match word {
+        "actually" | "basically" | "honestly" | "kind" | "like" | "literally" | "maybe" | "okay" | "please"
+            | "probably" | "sort" | "yeah" | "you" => true
+        _ => false
+    }
+}
+
+/// Verbs whose object is a named word once the dictation talks about words: "it catches uh".
+priv fn catching_verbs(word: str) -> bool {
+    match word {
+        "catches" | "cuts" | "drops" | "ignore" | "ignores" | "keeps" | "miss" | "misses" | "removes" => true
+        _ => false
+    }
+}
+
+/// Words that leave a sentence open for the word it names: "the same idea as um".
+priv fn leads_to_a_word(word: str) -> bool {
+    match word {
+        "about" | "and" | "as" | "for" | "including" | "is" | "like" | "or" | "than" | "to" | "with" => true
+        _ => false
+    }
+}
+
+pub fn keep_doubles(word: str) -> bool {
+    match word {
+        "again" | "bad" | "big" | "blah" | "bye" | "dash" | "deep" | "done" | "dot" | "down" | "etc" | "far" | "fast"
+            | "go" | "gone" | "good" | "great" | "ha" | "had" | "hard" | "hello" | "help" | "hey" | "high" | "hot" | "huge"
+            | "knock" | "la" | "long" | "love" | "many" | "more" | "much" | "never" | "nice" | "no" | "now" | "oh" | "ok"
+            | "okay" | "old" | "please" | "ready" | "really" | "right" | "slow" | "small" | "so" | "sorry" | "stop" | "sure"
+            | "that" | "tiny" | "too" | "up" | "very" | "wait" | "way" | "well" | "yeah" | "yes" => true
+        _ => false
+    }
+}
+
+pub fn that_stutter_followers(word: str) -> bool {
+    match word {
+        "a" | "an" | "he" | "her" | "his" | "i" | "it" | "my" | "our" | "she" | "the" | "their" | "there" | "they"
+            | "we" | "you" | "your" => true
+        _ => false
+    }
+}
+
+pub fn so_opener_followers(word: str) -> bool {
+    match word {
+        "a" | "an" | "he" | "her" | "his" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "if" | "it" | "it's" | "let's"
+            | "my" | "our" | "she" | "that" | "the" | "their" | "there" | "these" | "they" | "this" | "those" | "we"
+            | "we'll" | "we're" | "we've" | "when" | "you" | "your" => true
+        _ => false
+    }
+}
+
+pub fn np_openers(word: str) -> bool {
+    match word {
+        "a" | "an" | "another" | "any" | "each" | "every" | "few" | "her" | "his" | "its" | "many" | "more" | "most"
+            | "my" | "no" | "one" | "other" | "our" | "several" | "some" | "such" | "that" | "the" | "their" | "these"
+            | "this" | "those" | "three" | "two" | "your" => true
+        _ => false
+    }
+}
+
+priv fn verb_slot_prev(word: str) -> bool {
+    match word {
+        "also" | "always" | "am" | "are" | "aren't" | "be" | "been" | "being" | "can" | "can't" | "could" | "couldn't"
+            | "did" | "didn't" | "do" | "does" | "doesn't" | "don't" | "even" | "gonna" | "had" | "has" | "hasn't" | "have"
+            | "haven't" | "he" | "he'd" | "he'll" | "he's" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "is" | "isn't" | "it"
+            | "it'd" | "it'll" | "it's" | "just" | "let's" | "may" | "might" | "must" | "not" | "often" | "please" | "shall"
+            | "she" | "she'd" | "she'll" | "she's" | "should" | "shouldn't" | "still" | "that's" | "they" | "they'd"
+            | "they'll" | "they're" | "they've" | "to" | "wanna" | "was" | "wasn't" | "we" | "we'd" | "we'll" | "we're"
+            | "we've" | "were" | "weren't" | "will" | "won't" | "would" | "wouldn't" | "you" | "you'd" | "you'll" | "you're"
+            | "you've" => true
+        _ => false
+    }
+}
+
+pub fn incomplete_phrase_tails(word: str) -> bool {
+    match word {
+        "a" | "about" | "am" | "an" | "are" | "at" | "be" | "been" | "by" | "can" | "could" | "did" | "do" | "does"
+            | "for" | "from" | "gonna" | "had" | "has" | "have" | "her" | "his" | "in" | "into" | "is" | "its" | "may"
+            | "might" | "must" | "my" | "of" | "on" | "our" | "shall" | "should" | "that" | "the" | "their" | "these"
+            | "this" | "those" | "to" | "wanna" | "was" | "were" | "will" | "with" | "would" | "your" => true
+        _ => false
+    }
+}
+
+priv fn double_is_openers(word: str) -> bool {
+    match word {
+        "all" | "answer" | "catch" | "difference" | "fact" | "goal" | "hope" | "idea" | "issue" | "key" | "part"
+            | "plan" | "point" | "problem" | "question" | "reality" | "reason" | "result" | "rule" | "thing" | "trick"
+            | "trouble" | "truth" | "what" | "whatever" => true
+        _ => false
+    }
+}
+
+priv fn repeat_label_nouns(word: str) -> bool {
+    match word {
+        "answer" | "code" | "lyrics" | "name" | "password" | "phrase" | "song" | "text" | "title" | "word" => true
+        _ => false
+    }
+}
+
+/// Verbs that say "I want to" another way: "I want to, I need to".
+priv fn retries(word: str) -> bool {
+    match word {
+        "am" | "gotta" | "had" | "have" | "need" | "should" | "wanna" | "want" | "wanted" | "will" | "would" => true
+        _ => false
+    }
+}
+
+priv fn dangling_aux(word: str) -> bool {
+    match word {
+        "am" | "are" | "can" | "could" | "did" | "do" | "does" | "gonna" | "had" | "has" | "have" | "is" | "may"
+            | "might" | "must" | "should" | "to" | "wanna" | "was" | "were" | "will" | "would" => true
+        _ => false
+    }
+}
+
+priv fn mention_out_verbs(word: str) -> bool {
+    match word {
+        "call" | "cross" | "cut" | "filter" | "leave" | "print" | "shout" | "spell" | "strip" | "take" | "type"
+            | "write" => true
+        _ => false
+    }
+}
+
+priv fn mention_for_verbs(word: str) -> bool {
+    match word {
+        "check" | "listen" | "look" | "match" | "search" => true
+        _ => false
+    }
+}
+
+priv fn mention_comma_verbs(word: str) -> bool {
+    match word {
+        "said" | "say" | "saying" | "says" | "spell" | "type" | "typed" | "write" | "wrote" => true
+        _ => false
+    }
+}
+
+priv fn wants_a_word(word: str) -> bool {
+    match word {
+        "keep" | "kept" | "leave" | "need" | "needed" | "needs" | "want" | "wanted" | "wants" => true
+        _ => false
+    }
+}
+
+priv fn reported_clause_openers(word: str) -> bool {
+    match word {
+        "he" | "i" | "it" | "she" | "that" | "the" | "there" | "they" | "this" | "we" | "you" => true
+        _ => false
+    }
+}
+
+priv fn mention_after_comma_continuations(word: str) -> bool {
+    match word {
+        "after" | "again" | "and" | "at" | "before" | "during" | "for" | "if" | "in" | "instead" | "into" | "not"
+            | "on" | "or" | "so" | "to" | "twice" | "until" | "when" | "while" => true
+        _ => false
     }
 }

@@ -28,3 +28,5 @@ pub fn two_subjects(prev: str, next: str) -> bool {
         && onset.text.fillers.is_subject(next)
         && first != onset.text.fillers.subject_root(next)
 }
+
+pub fn remove_restarts(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }

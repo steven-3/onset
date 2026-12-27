@@ -1,0 +1,247 @@
+namespace onset.text.fillers.tokens
+
+// The words of a dictation as the rules of `fillers` read and mark them. The first part of
+// `crates/inflect-text/src/fillers.rs`. Rust hands the words in lower case around beside the
+// tokens. Here a token lends its own from the text that `lowered` made.
+
+pub struct Token {
+    /// How many line breaks stand before the word: 0, 1, or 2 for more.
+    pub breaks: u8
+    pub leading: view str
+    pub word: view str
+    /// `word` in lower case, with a straight apostrophe.
+    pub lower: view str
+    pub trailing: view str
+    /// The mark a cut sentence left behind, or 0.
+    pub extra_terminal: u8 = 0
+    /// Stands in quotes or in code.
+    pub protected: bool = false
+    pub removed: bool = false
+    pub had_hesitation_after: bool = false
+    /// The speaker paused after the filler that was cut here.
+    pub paused_after_cut: bool = false
+    /// What was cut here is a phrase ("you know"), which mostly stands between two clauses.
+    pub phrase_after: bool = false
+    /// The last word of a phrase said more than once.
+    pub repeated: bool = false
+    pub transfer_cap: bool = false
+    /// The sentence it opened goes on from the one before.
+    pub lower_first: bool = false
+}
+
+pub fn Token.ends_sentence(t: Token) -> bool { t.extra_terminal != 0 || last_stop(t.trailing) != 0 }
+
+pub fn Token.ends_comma(t: Token) -> bool { t.extra_terminal == 0 && t.trailing.ends_with(",") }
+
+/// A pause follows: a comma, or the comma of a filler that was cut.
+pub fn Token.pauses(t: Token) -> bool { t.ends_comma() || (t.paused_after_cut && !t.ends_sentence()) }
+
+pub fn Token.has_newline_before(t: Token) -> bool { t.breaks != 0 }
+
+pub fn Token.starts_uppercase(t: Token) -> bool { onset.core.strings.starts_upper(t.word) }
+
+pub fn Token.is_numeric(t: Token) -> bool {
+    if t.word.is_empty() { return false }
+    let bytes: [u8] = t.word
+    for b in bytes { if !std.text.is_ascii_digit(b) && b != '.' { return false } }
+    true
+}
+
+pub fn Token.strip_trailing_comma(mut t: Token) {
+    if t.trailing.ends_with(",") { t.trailing = t.trailing[..t.trailing.len() - 1] }
+}
+
+/// The mark that ends the sentence here, or 0.
+pub fn Token.terminal_punct(t: Token) -> u8 { if t.extra_terminal != 0 { t.extra_terminal } else { last_stop(t.trailing) } }
+
+priv fn last_stop(marks: str) -> u8 {
+    let at = marks.len()
+    while at > 0 {
+        at -= 1
+        let b = marks.byte(at)
+        if b == '.' || b == '!' || b == '?' { return b }
+    }
+    0
+}
+
+/// A dictation in tokens. The text and its `lowered` copy lend them.
+pub struct Said { pub tokens: Vec<Token> }
+
+/// `text` in lower case, letter by letter, with straight apostrophes.
+pub fn lowered(text: str) -> str {
+    if text.is_ascii() { return onset.core.chars.ascii_lowercase(text) }
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() { if c == 0x2019 { out.push("'") } else { onset.core.chars.push_lowercase(mut out, c) } }
+    out
+}
+
+priv fn opens_a_word(c: std.text.Char) -> bool {
+    c == '"' || c == '(' || c == '[' || c == '{' || c == 0x201c || c == 0x2018
+}
+
+priv fn closes_a_word(c: std.text.Char) -> bool {
+    c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':' || c == '"' || c == ')' || c == ']' || c == '}'
+        || c == 0x2026 || c == 0x201d || c == 0x2014 || c == 0x2013
+}
+
+priv fn line_breaks(text: str, from: u64, to: u64) -> u8 {
+    let count: u8 = 0
+    for at in from..to { if count < 2 && text.byte(at) == '\n' { count += 1 } }
+    count
+}
+
+/// `lower` is `lowered(text)`: it has the same words, with the same marks around them.
+pub fn Said.of(text: str, lower: str) -> Said from { text, lower } {
+    let tokens: Vec<Token> = Vec.with_capacity(text.len() / 5 + 4)
+    let same_places = text.is_ascii()
+    let quotes = onset.core.strings.has_any(text, "\"`“”")
+    let in_double_quote = false
+    let in_curly_quote = false
+    let in_backtick = false
+    let at: u64 = 0
+    let low: u64 = 0
+    while true {
+        let start = onset.core.chars.skip_spaces(text, at)
+        if start == text.len() { break }
+        let end = onset.core.strings.word_end(text, start)
+        let low_start = if same_places { start } else { onset.core.chars.skip_spaces(lower, low) }
+        let low_end = if same_places { end } else { onset.core.strings.word_end(lower, low_start) }
+        let protected = false
+        if quotes {
+            protected = in_double_quote || in_curly_quote || in_backtick
+            for c in text[start..end].chars() {
+                if c == '"' { in_double_quote = !in_double_quote }
+                else if c == '`' { in_backtick = !in_backtick }
+                else if c == 0x201c { in_curly_quote = true }
+                else if c == 0x201d { in_curly_quote = false }
+                else { continue }
+                protected = true
+            }
+        }
+        let from = end - onset.core.strings.trim_start_where(text[start..end], opens_a_word).len()
+        let to = from + onset.core.strings.trim_end_where(text[from..end], closes_a_word).len()
+        tokens.push(Token {
+            breaks: line_breaks(text, at, start)
+            leading: text[start..from]
+            word: text[from..to]
+            lower: lower[low_start + (from - start)..low_end - (end - to)]
+            trailing: text[to..end]
+            protected: protected
+        })
+        at = end
+        low = low_end
+    }
+    Said { tokens: move tokens }
+}
+
+/// The word at `i` in lower case, or "" past the end.
+pub fn Said.word(s: Said, i: u64) -> view str { if i < s.tokens.len() { s.tokens[i].lower } else { "" } }
+
+/// The word at a place there may be none of.
+pub fn Said.word_at(s: Said, i: Option<u64>) -> view str { if i is .Some(at) { s.tokens[at].lower } else { "" } }
+
+/// The token before `i` that is not cut.
+pub fn Said.prev(s: Said, i: u64) -> Option<u64> {
+    let at = i
+    while at > 0 {
+        at -= 1
+        if !s.tokens[at].removed { return .Some(at) }
+    }
+    .None
+}
+
+/// The token after `i` that is not cut.
+pub fn Said.next(s: Said, i: u64) -> Option<u64> {
+    let at = i + 1
+    while at < s.tokens.len() {
+        if !s.tokens[at].removed { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+pub fn Said.is_sentence_start(s: Said, i: u64) -> bool {
+    if s.tokens[i].has_newline_before() { return true }
+    if s.prev(i) is .Some(p) { s.tokens[p].ends_sentence() } else { true }
+}
+
+/// Where the sentence that `i` stands in starts.
+pub fn Said.sentence_start(s: Said, i: u64) -> u64 {
+    let at = i
+    while at > 0 && !s.is_sentence_start(at) { at -= 1 }
+    at
+}
+
+/// The mark that ends the sentence `i` stands in, or 0 when none does.
+pub fn Said.sentence_mark(s: Said, i: u64) -> u8 {
+    for at in i..s.tokens.len() { if s.tokens[at].ends_sentence() { return s.tokens[at].terminal_punct() } }
+    0
+}
+
+/// Takes the tokens that are cut out of the list.
+pub fn Said.compact(mut s: Said) { s.tokens.retain { t => !t.removed } }
+
+/// Cuts the tokens from `start` to `end`, and hands their pause, mark, capital and line break on.
+pub fn Said.cut(mut s: Said, start: u64, end: u64) {
+    let was_cap = s.tokens[start].starts_uppercase()
+    let starts_boundary = s.is_sentence_start(start)
+    let had_newline = s.tokens[start].has_newline_before()
+    let end_comma = s.tokens[end - 1].pauses()
+    let end_terminal = s.tokens[end - 1].terminal_punct()
+    let before = s.prev(start)
+    let after = s.next(end - 1)
+    for at in start..end { s.tokens[at].removed = true }
+    if before is .Some(p) {
+        s.tokens[p].had_hesitation_after = true
+        if end_comma { s.tokens[p].paused_after_cut = true }
+        if end - start > 1 { s.tokens[p].phrase_after = true }
+        if s.tokens[p].ends_comma() && (end_terminal != 0 || after is .None) { s.tokens[p].strip_trailing_comma() }
+        if end_terminal != 0 && !s.tokens[p].ends_sentence() && s.may_open_a_sentence(after) { s.tokens[p].extra_terminal = end_terminal }
+    }
+    if after is .Some(n) {
+        if had_newline && !s.tokens[n].has_newline_before() { s.tokens[n].breaks = s.tokens[start].breaks }
+        if (was_cap || starts_boundary) && (before is .None || starts_boundary) { s.tokens[n].transfer_cap = true }
+    }
+}
+
+priv fn Said.may_open_a_sentence(s: Said, at: Option<u64>) -> bool {
+    let .Some(n) = at else { return true }
+    let word = s.tokens[n].word
+    s.tokens[n].starts_uppercase()
+        || (!word.is_empty() && std.text.is_ascii_digit(word.byte(0)))
+        || s.tokens[n].transfer_cap
+        || s.tokens[n].has_newline_before()
+}
+
+pub fn Said.render(s: Said) -> str {
+    let out = std.text.with_capacity(s.tokens.len() * 6)
+    for i in 0..s.tokens.len() {
+        if i > 0 {
+            match s.tokens[i].breaks {
+                0 => out.push(" ")
+                1 => out.push("\n")
+                _ => out.push("\n\n")
+            }
+        }
+        let word = s.tokens[i].word
+        out.push(s.tokens[i].leading)
+        if s.tokens[i].transfer_cap && !onset.core.strings.has_inner_upper(word) {
+            if onset.core.chars.first(word) is .Some(first) {
+                onset.core.chars.push_uppercase(mut out, first)
+                out.push(word[std.text.decode_char(word, 0).len..])
+            }
+        } else if s.tokens[i].lower_first && !onset.core.strings.has_inner_upper(word) {
+            for c in word.chars() { onset.core.chars.push_lowercase(mut out, c) }
+        } else {
+            out.push(word)
+        }
+        out.push(s.tokens[i].trailing)
+        match s.tokens[i].extra_terminal {
+            '.' => out.push(".")
+            '!' => out.push("!")
+            '?' => out.push("?")
+            _ => {}
+        }
+    }
+    out
+}
