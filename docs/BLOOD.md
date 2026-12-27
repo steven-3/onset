@@ -105,6 +105,8 @@ On paper, from Blood's `windows-bootstrap.md` and our sources.
 - HTTPS through WinHTTP, and Ed25519 from somewhere. We know of no documented Windows function for it, and Blood's own is unaudited. Check this first.
 - Blood calls Windows experimental, and its tests of windows and of C calls have not run since the compiler's store was rewritten. Run a small program with a tray icon, the keyboard hook and one Direct2D window on a real PC before step 8.
 
+`blood/helper` is the first program for Onset that exists in Blood only. It follows T3 Code over HTTPS and is described in [HELPER.md](HELPER.md).
+
 ## Step 2, who ports what
 
 `text` calls itself in circles, so what nearly everything calls was ported first, and every other call across a module border has its signature (see "Texts between functions" in `blood/AGENTS.md`). Four parts can go side by side now. Nobody writes in a file of another part. Lines are those of the Rust without its tests, less what is ported.

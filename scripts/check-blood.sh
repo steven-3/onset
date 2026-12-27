@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the Blood port: its own tests, the Mac and iPhone libraries, and that every ported module
-# gives the same answers as the Rust it replaces. The app does not use any of it yet.
+# gives the same answers as the Rust it replaces. It also runs the helper of docs/HELPER.md against a
+# made-up server. The app does not use any of it yet.
 #
 # scripts/check-blood.sh [MODULE...]   only these modules, such as `text.phonetic` or all of `core`
 set -eu
@@ -22,6 +23,8 @@ scripts/blood-data.py --check
     blood test
     blood build onset --emit staticlib --target macos-arm64 -o "$out/libonset.a"
     blood build onset --emit staticlib --target ios-arm64 -o "$out/libonset-ios.a"
+    blood build onset_helper.main --release -o "$out/onset-helper"
+    python3 helper/check.py "$out/onset-helper"
     # The comparison is not part of what ships.
     if nm "$out/libonset.a" "$out/libonset-ios.a" 2>/dev/null | grep -q compare; then
         echo "a library that ships contains the comparison" >&2

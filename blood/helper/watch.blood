@@ -1,0 +1,133 @@
+/// What of one T3 Code server is news. No clock, no network: whoever calls gives the time, looks up
+/// what `due` asks for and hands the answer to `judge`.
+namespace onset_helper.watch
+
+/// What a server reported, by its own names.
+@derive(Eq, Show)
+pub enum Event {
+    Ended { thread: str, run: str, failed: bool, time: i64 }
+    /// The user stopped it, or it never got far.
+    Stopped { thread: str }
+    Asks { thread: str, time: i64 }
+    /// Somebody answered, or nobody can any more.
+    Answered { thread: str }
+}
+
+@derive(Eq, Show)
+pub enum Why { Ended { run: str }, Asks }
+
+/// A thread to look at when `due` comes.
+@derive(Eq, Show)
+pub struct Held { pub thread: str, pub why: Why, pub time: i64, pub due: u64 }
+
+/// The present state of a thread, as far as it matters here.
+@derive(Eq, Show)
+pub struct Thread {
+    /// Of an agent, a linked machine or a workflow, or put away by the user.
+    pub of_no_interest: bool = false
+    /// Agents or commands still run for it, and it goes on by itself after them.
+    pub goes_on: bool = false
+    pub ended: bool = false
+    pub failed: bool = false
+    pub last_run: str = ""
+    pub turn_ms: Option<u64> = .None
+    pub waits: bool = false
+    pub line: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { Nothing, Tell { state: onset_helper.item.State }, NoLongerWaits }
+
+pub struct Watch {
+    priv held: Vec<Held> = []
+    /// The threads whose question the app knows, with the question.
+    priv told: Map<str, str> = Map.new()
+}
+
+pub fn Watch.new() -> Watch { Watch {} }
+
+/// Takes in `event`. True when the app has to hear that the thread waits no longer.
+pub fn Watch.note(mut w: Watch, event: Event, now: u64, limits: onset_helper.limits.Limits) -> bool {
+    match event {
+        .Ended { thread, run, failed: _, time } => {
+            w.forget(thread)
+            w.held.push(Held { thread: thread.clone(), why: .Ended { run: run.clone() }, time, due: now + limits.ended_for_ms * 1_000_000 })
+            w.told.remove(thread) is .Some(_)
+        }
+        .Stopped { thread } => {
+            w.forget(thread)
+            w.told.remove(thread) is .Some(_)
+        }
+        .Asks { thread, time } => {
+            w.forget(thread)
+            w.held.push(Held { thread: thread.clone(), why: .Asks, time, due: now + limits.waits_for_ms * 1_000_000 })
+            false
+        }
+        .Answered { thread } => {
+            // It may wait for a second answer, so look. What nobody was told about is looked at anyway.
+            if w.told.contains(thread) {
+                w.forget(thread)
+                w.held.push(Held { thread: thread.clone(), why: .Asks, time: 0, due: now })
+            }
+            false
+        }
+    }
+}
+
+priv fn Watch.forget(mut w: Watch, thread: str) { w.held.retain({ held => held.thread != thread }) }
+
+/// All threads that wait right now, after a start or a gap. Returns those that no longer do.
+pub fn Watch.listed(mut w: Watch, waiting: Vec<str>, times: Vec<i64>, now: u64) -> Vec<str> {
+    let gone: Vec<str> = []
+    for thread in w.told.keys() { if !waiting.contains(thread) { gone.push(thread.clone()) } }
+    for thread in gone { let _ = w.told.remove(thread) }
+    for i in 0..waiting.len() {
+        let thread = waiting[i].clone()
+        if !w.told.contains(thread) && w.held.find_index({ held => held.thread == thread }) is .None {
+            w.held.push(Held { thread, why: .Asks, time: times[i], due: now })
+        }
+    }
+    gone
+}
+
+/// Everything the app was told waits, and forgets it: nobody follows this server any more.
+pub fn Watch.end(mut w: Watch) -> Vec<str> {
+    let gone = w.told.keys()
+    w.held = []
+    w.told = Map.new()
+    gone
+}
+
+pub fn Watch.next_due(w: Watch) -> Option<u64> {
+    let first: Option<u64> = .None
+    for held in w.held { if held.due < (first ?? std.u64.MAX) { first = .Some(held.due) } }
+    first
+}
+
+pub fn Watch.due(mut w: Watch, now: u64) -> Option<Held> {
+    let .Some(at) = w.held.find_index({ held => held.due <= now }) else { return .None }
+    (try w.held.remove(at)).ok()
+}
+
+/// Puts back what could not be looked up, for when the server answers again.
+pub fn Watch.put_back(mut w: Watch, move held: Held) { w.held.push(held) }
+
+pub fn Watch.judge(mut w: Watch, held: Held, thread: Thread, limits: onset_helper.limits.Limits) -> Verdict {
+    match held.why {
+        .Asks => {
+            if !thread.waits || thread.of_no_interest {
+                return if w.told.remove(held.thread) is .Some(_) { .NoLongerWaits } else { .Nothing }
+            }
+            let known = (w.told.lookup(held.thread)) is .Some(line) && line == thread.line
+            if known { return .Nothing }
+            w.told.insert(held.thread.clone(), thread.line.clone())
+            .Tell { state: .Waiting }
+        }
+        .Ended { run } => {
+            let went_on = !thread.ended || thread.last_run != run || thread.goes_on
+            let short = (thread.turn_ms ?? std.u64.MAX) < limits.shortest_turn_ms
+            if went_on || short || thread.of_no_interest { return .Nothing }
+            .Tell { state: if thread.failed { .Failed } else { .Finished } }
+        }
+    }
+}

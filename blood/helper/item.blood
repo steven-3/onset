@@ -1,0 +1,72 @@
+/// One thing worth telling, whatever it came from.
+namespace onset_helper.item
+
+/// Reminders, a calendar and others get their case here.
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Source { T3Code }
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum State { Waiting, Finished, Failed }
+
+/// Every text in it came from outside. It is for showing and is never read as an instruction.
+@derive(std.Json, Eq, Show)
+pub struct Item {
+    /// The same for the same thing, also after the helper started again.
+    pub id: str
+    pub source: Source
+    /// Which account or machine of the source.
+    pub server: str
+    pub state: State
+    /// Where in the source: a project, a calendar.
+    pub place: str
+    pub title: str
+    /// The question, the last words, or what went wrong. May be empty.
+    pub line: str
+    /// Milliseconds since 1970.
+    pub time: i64
+    pub link: Option<str>
+}
+
+/// `text` on one line, without characters that hide or turn around what is shown, and with at most
+/// `most` characters.
+pub fn tidy(text: str, most: u64) -> str {
+    let out = ""
+    let space = false
+    let count: u64 = 0
+    // Where it ends if it turns out to be too long, with room for the sign that says so.
+    let cut: u64 = 0
+    for c in text.chars() {
+        if std.text.is_whitespace(c) || onset.core.chars.is_control(c) {
+            space = true
+        } else if !is_hidden(c) {
+            let needed: u64 = if space && count > 0 { 2 } else { 1 }
+            if count + needed > most { return "${out[..cut]}…" }
+            if count < most { cut = out.len() }
+            if needed == 2 { out.push(" ") }
+            std.text.push_char(mut out, c)
+            space = false
+            count += needed
+            if count < most { cut = out.len() }
+        }
+    }
+    out
+}
+
+/// Without width, or a switch of the writing direction. The joiners inside emoji and some scripts stay.
+priv fn is_hidden(c: std.text.Char) -> bool {
+    c == 0xad || c == 0x61c || c == 0x200b || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e) ||
+        (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || (c >= 0xfff0 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe0fff)
+}
+
+test "text from outside is one short line" {
+    assert tidy("  Mend\n\tthe   fence\r\n", 80) == "Mend the fence"
+    assert tidy("ab\u{202e}cd\u{200b}e\u{7}f", 80) == "abcde f"
+    assert tidy("Müller 🎙 日本", 80) == "Müller 🎙 日本"
+    assert tidy("one two three", 7) == "one tw…"
+    assert tidy("one two three", 8) == "one two…"
+    assert tidy("ab c", 3) == "ab…"
+    assert tidy("one", 3) == "one"
+    assert tidy("\n\n", 3) == ""
+}

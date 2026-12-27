@@ -1,0 +1,415 @@
+/// Follows one T3 Code server, on a thread of its own that sleeps until something arrives or is due.
+namespace onset_helper.server
+
+pub enum Order { Follow { token: str }, SignIn, SignOut, Retry }
+
+/// What the office hears. `server` stands beside it.
+pub enum Report {
+    /// The page to open in the browser.
+    Page { url: str }
+    SignedIn { token: str }
+    NotSignedIn { why: onset_helper.sign_in.Refusal }
+    SignedOut { revoked: bool }
+    Connected { name: str }
+    SignInNeeded
+    Unreachable
+    TooOld
+    News { item: onset_helper.item.Item }
+    NoLongerWaiting { ids: Vec<str> }
+}
+
+/// What the thread is started with.
+pub linear struct Job {
+    server: str
+    limits: onset_helper.limits.Limits
+    orders: Shared<std.sync.Mutex<Vec<Order>>>
+    /// What the network brings, and `Called` when there is an order.
+    inbox: std.sync.Channel<onset.os.mac.http.Arrival>
+    office: std.sync.Sink<onset_helper.Word>
+}
+
+pub fn job(
+    server: str,
+    limits: onset_helper.limits.Limits,
+    move orders: Shared<std.sync.Mutex<Vec<Order>>>,
+    move inbox: std.sync.Channel<onset.os.mac.http.Arrival>,
+    move office: std.sync.Sink<onset_helper.Word>,
+) -> Job {
+    Job { server: server.clone(), limits: limits.clone(), orders, inbox, office }
+}
+
+pub fn drop_job(move job: Job) {
+    let Job { server: _, limits: _, orders, inbox, office } = move job
+    std.sync.Sink.release(move office)
+    std.sync.Channel.release(move inbox)
+    Shared.release_mutex(move orders)
+}
+
+pub bundle System = { onset.os.mac.http.System, std.sys.Net, std.sys.Clock, std.sys.Random }
+
+struct Line {
+    request: u64
+    stream: u64
+    accepted: bool = false
+    open: bool = false
+    reader: onset.net.sse.Reader
+    /// When it counts as lost, unless something comes before.
+    silent_until: u64
+}
+
+@derive(Copy, Eq)
+enum Said { Nothing, Connected, Unreachable, TooOld }
+
+struct Follower {
+    server: str
+    limits: onset_helper.limits.Limits
+    token: Option<str> = .None
+    lines: Vec<Line> = []
+    /// How far each stream was read, so that the next one goes on there.
+    cursors: Vec<Option<str>>
+    next_request: u64 = 1
+    environment: Option<onset_helper.t3.Environment> = .None
+    projects: Map<str, str> = Map.new()
+    watch: onset_helper.watch.Watch
+    /// The present state has to be read, after a start or a gap.
+    must_list: bool = true
+    /// All streams are open, and since when.
+    up: bool = false
+    opened_at: u64 = 0
+    retry_at: u64 = 0
+    pause_ms: u64
+    lost_since: Option<u64> = .None
+    said: Said = .Nothing
+}
+
+fn after(ms: u64) -> u64 { std.perf.now_ns() + ms * 1_000_000 }
+
+/// Runs until the last sink of the inbox is gone.
+pub fn run(move job: Job) needs { System } {
+    let Job { server, limits, orders, inbox, office } = move job
+    let door = inbox.sink()
+    let client = onset.os.mac.http.Client.new()
+    let tasks: Vec<onset.os.mac.http.Task> = Vec.new_linear()
+    let f = Follower { server, pause_ms: limits.first_pause_ms, limits, cursors: [.None, .None, .None], watch: onset_helper.watch.Watch.new() }
+    loop {
+        let taken = Shared.with_mutex(orders, { mut waiting => std.mem.replace(mut waiting, []) })
+        for order in taken {
+            drop_tasks(mut tasks)
+            f.lines = []
+            f.up = false
+            f.obey(order, client, office, orders)
+        }
+        try { f.go_on(client, mut tasks, door, office)? } catch { why => {
+            drop_tasks(mut tasks)
+            f.lines = []
+            f.lost(why, office)
+        } }
+        let wait = f.next_wake().saturating_sub(std.perf.now_ns())
+        match inbox.recv_timeout(wait) {
+            .Err(why) => if why is .Closed { break }
+            .Ok(arrival) => try { f.take_in(arrival, office)? } catch { why => {
+                drop_tasks(mut tasks)
+                f.lines = []
+                f.lost(why, office)
+            } }
+        }
+    }
+    Vec.drain_with(move tasks, { move task => onset.os.mac.http.drop_task(move task) })
+    client.end()
+    std.sync.Sink.release(move door)
+    std.sync.Sink.release(move office)
+    std.sync.Channel.release(move inbox)
+    Shared.release_mutex(move orders)
+}
+
+fn drop_tasks(mut tasks: Vec<onset.os.mac.http.Task>) needs { onset.os.mac.http.System } {
+    let old = std.mem.replace(mut tasks, Vec.new_linear())
+    Vec.drain_with(move old, { move task => onset.os.mac.http.drop_task(move task) })
+}
+
+fn Follower.tell(f: Follower, office: std.sync.Sink<onset_helper.Word>, move report: Report) {
+    let _ = office.try_send(.Report { server: f.server.clone(), report: move report })
+}
+
+fn Follower.obey(
+    mut f: Follower,
+    order: Order,
+    client: onset.os.mac.http.Client,
+    office: std.sync.Sink<onset_helper.Word>,
+    orders: Shared<std.sync.Mutex<Vec<Order>>>,
+) needs { System } {
+    f.retry_at = 0
+    f.pause_ms = f.limits.first_pause_ms
+    match order {
+        .Retry => {}
+        .Follow { token } => { f.token = .Some(token.clone()) }
+        .SignIn => {
+            let old = f.token.clone()
+            let signed_in = try onset_helper.sign_in.run(client, f.server, f.limits,
+                { url => f.tell(office, .Page { url: url.clone() }) },
+                { => Shared.with_mutex(orders, { mut waiting => waiting.any({ next => next is .SignIn | .SignOut }) }) })
+            match signed_in {
+                .Ok(token) => {
+                    // One sign-in for each server, or the old one stays in T3 Code's list.
+                    if old is .Some(before) { let _ = onset_helper.sign_in.revoke(client, f.server, before, f.limits) }
+                    f.token = .Some(token.clone())
+                    f.start_over()
+                    f.tell(office, .SignedIn { token: token.clone() })
+                }
+                .Err(why) => {
+                    f.tell(office, .NotSignedIn { why })
+                    // The sign-in from before still counts, and the app hears that it does.
+                    f.said = .Nothing
+                }
+            }
+        }
+        .SignOut => {
+            let token = std.mem.replace(mut f.token, .None)
+            let revoked = token is .Some(there) && onset_helper.sign_in.revoke(client, f.server, there, f.limits)
+            let _ = f.watch.end()
+            f.start_over()
+            f.tell(office, .SignedOut { revoked })
+        }
+    }
+}
+
+fn Follower.start_over(mut f: Follower) {
+    f.cursors = [.None, .None, .None]
+    f.must_list = true
+    f.lost_since = .None
+    f.said = .Nothing
+}
+
+/// All streams are open, so nothing that happens from now on is missed.
+fn Follower.is_open(f: Follower) -> bool { f.lines.len() > 0 && !f.lines.any({ line => !line.open }) }
+
+fn Follower.next_wake(f: Follower) -> u64 {
+    let at: u64 = std.u64.MAX
+    if f.token is .None { return at }
+    if f.lines.len() == 0 { at = f.retry_at }
+    for line in f.lines { at = std.num.min(at, line.silent_until) }
+    if f.is_open() { at = std.num.min(at, f.watch.next_due() ?? at) }
+    if f.lost_since is .Some(since) && f.said != .Unreachable && f.said != .TooOld { at = std.num.min(at, since + f.limits.gone_for_ms * 1_000_000) }
+    at
+}
+
+/// Does what is due now.
+fn Follower.go_on(
+    mut f: Follower,
+    client: onset.os.mac.http.Client,
+    mut tasks: Vec<onset.os.mac.http.Task>,
+    door: std.sync.Sink<onset.os.mac.http.Arrival>,
+    office: std.sync.Sink<onset_helper.Word>,
+) needs { System } fails { onset_helper.t3.Trouble } {
+    let .Some(token) = f.token.clone() else { return }
+    let access = onset_helper.t3.Access { server: f.server.clone(), token }
+    let now = std.perf.now_ns()
+    if f.lost_since is .Some(since) && f.said != .Unreachable && f.said != .TooOld && now >= since + f.limits.gone_for_ms * 1_000_000 {
+        f.said = .Unreachable
+        f.tell(office, .Unreachable)
+    }
+    if f.lines.len() == 0 {
+        if now < f.retry_at { return }
+        if f.environment is .None {
+            let .Some(found) = f.ask<onset_helper.t3.Environment>(client, onset_helper.t3.environment(access))? else { fail .TooOld }
+            f.environment = .Some(found)
+        }
+        for i in 0..onset_helper.t3.STREAMS.len() {
+            let request = onset_helper.t3.stream(access, onset_helper.t3.STREAMS[i], f.cursors[i], f.limits)
+            let number = f.next_request
+            f.next_request += 1
+            let task = try { client.open(request, number, door)? } catch { _ => fail onset_helper.t3.Trouble.Unreachable }
+            tasks.push_linear(move task)
+            f.lines.push(Line { request: number, stream: i, reader: onset.net.sse.Reader.new(), silent_until: after(f.limits.answer_ms) })
+        }
+        return
+    }
+    if f.lines.any({ line => line.silent_until <= now }) { fail .Unreachable }
+    if !f.is_open() { return }
+    f.lost_since = .None
+    if !f.up {
+        f.up = true
+        f.opened_at = now
+    }
+    if f.said != .Connected {
+        f.said = .Connected
+        let name = match f.environment { .Some(e) => onset_helper.item.tidy(e.label, f.limits.place_chars), .None => "" }
+        f.tell(office, .Connected { name })
+    }
+    if f.must_list { f.list(client, access, office)? }
+    while f.watch.due(std.perf.now_ns()) is .Some(held) {
+        let looked = try f.look(client, access, held, office)
+        // One thread that makes no sense is left out, because the others can be read.
+        if looked is .Err(why) && why != .BadData {
+            f.watch.put_back(held)
+            fail why
+        }
+    }
+}
+
+/// The connection is gone, or never came.
+fn Follower.lost(mut f: Follower, why: onset_helper.t3.Trouble, office: std.sync.Sink<onset_helper.Word>) {
+    let was_up = std.mem.replace(mut f.up, false)
+    match why {
+        .SignIn => {
+            f.token = .None
+            let _ = f.watch.end()
+            f.start_over()
+            f.tell(office, .SignInNeeded)
+        }
+        .TooOld => {
+            f.retry_at = after(f.limits.too_old_pause_ms)
+            if f.said != .TooOld { f.tell(office, .TooOld) }
+            f.said = .TooOld
+        }
+        .Unreachable | .BadData => {
+            let now = std.perf.now_ns()
+            if was_up && now - f.opened_at >= f.limits.steady_ms * 1_000_000 { f.pause_ms = f.limits.first_pause_ms }
+            if f.lost_since is .None { f.lost_since = .Some(now) }
+            f.retry_at = after(f.pause_ms)
+            f.pause_ms = std.num.min(f.pause_ms * 2, f.limits.longest_pause_ms)
+        }
+    }
+}
+
+fn Follower.take_in(mut f: Follower, arrival: onset.os.mac.http.Arrival, office: std.sync.Sink<onset_helper.Word>) needs {} fails { onset_helper.t3.Trouble } {
+    // What is left of a stream that was closed has a number that is not there any more.
+    let .Some(at) = f.lines.find_index({ line => line.request == arrival.request }) else { return }
+    match arrival.step {
+        .Head { status } => {
+            onset_helper.t3.check_status(status)?
+            f.lines[at].accepted = true
+        }
+        .Data { bytes } => {
+            if !f.lines[at].accepted { return }
+            f.lines[at].silent_until = after(f.limits.heartbeat_ms + f.limits.heartbeat_late_ms)
+            let events: Vec<onset.net.sse.Event> = []
+            try { f.lines[at].reader.feed(bytes, mut events)? } catch { _ => fail onset_helper.t3.Trouble.BadData }
+            for event in events { f.hear(at, onset_helper.t3.said(event.data)?, office)? }
+        }
+        .Done | .Failed { .. } => fail .Unreachable
+        .Called => {}
+    }
+}
+
+fn Follower.hear(mut f: Follower, at: u64, said: onset_helper.t3.Said, office: std.sync.Sink<onset_helper.Word>) fails { onset_helper.t3.Trouble } {
+    let stream = f.lines[at].stream
+    match said {
+        .Open { cursor, gap } => {
+            f.lines[at].open = true
+            if gap { f.must_list = true }
+            f.read_to(stream, cursor)
+        }
+        .Beat { cursor } => f.read_to(stream, cursor)
+        .Happened { cursor, event } => {
+            if event is .Some(happened) && f.watch.note(happened, std.perf.now_ns(), f.limits) {
+                f.tell(office, .NoLongerWaiting { ids: [f.wait_id(thread_of(happened))] })
+            }
+            f.read_to(stream, cursor)
+        }
+        .Over { signed_out } => if signed_out { fail .SignIn } else { fail .Unreachable }
+    }
+}
+
+fn thread_of(event: onset_helper.watch.Event) -> str {
+    match event {
+        .Ended { thread, .. } => thread.clone()
+        .Stopped { thread } => thread.clone()
+        .Asks { thread, .. } => thread.clone()
+        .Answered { thread } => thread.clone()
+    }
+}
+
+fn Follower.read_to(mut f: Follower, stream: u64, cursor: Option<str>) { if cursor is .Some(_) { f.cursors[stream] = cursor.clone() } }
+
+fn Follower.wait_id(f: Follower, thread: str) -> str { "t3code ${f.server} $thread" }
+
+/// None when the tool said no.
+fn Follower.ask<T: std.Json>(f: Follower, client: onset.os.mac.http.Client, request: onset.os.mac.http.Request) -> Option<T> needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let answer = onset_helper.web.ask(client, request, f.limits)?
+    onset_helper.t3.check_status(answer.status)?
+    onset_helper.t3.result<T>(answer.body)?
+}
+
+/// Reads which threads wait now.
+fn Follower.list(mut f: Follower, client: onset.os.mac.http.Client, access: onset_helper.t3.Access, office: std.sync.Sink<onset_helper.Word>) needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let waiting: Vec<str> = []
+    let times: Vec<i64> = []
+    let from: u64 = 0
+    // A thousand threads at work at once is more than anybody has.
+    for _ in 0..10 {
+        let .Some(page) = f.ask<onset_helper.t3.Rows>(client, onset_helper.t3.busy_threads(access, from))? else { break }
+        for row in page.threads {
+            if row.waiting_for_input && !row.of_an_agent() {
+                waiting.push(row.thread_id.clone())
+                times.push(onset_helper.t3.millis(row.updated_at) ?? 0)
+            }
+        }
+        let .Some(next) = page.next_cursor else { break }
+        if next <= from { break }
+        from = next
+    }
+    f.must_list = false
+    let gone = f.watch.listed(waiting, times, std.perf.now_ns())
+    if gone.len() > 0 {
+        let ids: Vec<str> = []
+        for thread in gone { ids.push(f.wait_id(thread)) }
+        f.tell(office, .NoLongerWaiting { ids })
+    }
+}
+
+/// Reads a thread and tells the office if it is news.
+fn Follower.look(
+    mut f: Follower,
+    client: onset.os.mac.http.Client,
+    access: onset_helper.t3.Access,
+    held: onset_helper.watch.Held,
+    office: std.sync.Sink<onset_helper.Word>,
+) needs { onset.os.mac.http.System, std.sys.Clock } fails { onset_helper.t3.Trouble } {
+    let run = match held.why { .Ended { run } => run.clone(), .Asks => "" }
+    let reading = f.ask<onset_helper.t3.Reading>(client, onset_helper.t3.thread(access, held.thread))?
+    // A thread that is gone neither waits nor ended.
+    let thread = match reading { .Some(there) => there.state(run), .None => onset_helper.watch.Thread {} }
+    if thread.waits && thread.line == "" { thread.line = f.question(client, access, held.thread)? }
+    let state = match f.watch.judge(held, thread, f.limits) {
+        .Nothing => return
+        .NoLongerWaits => {
+            f.tell(office, .NoLongerWaiting { ids: [f.wait_id(held.thread)] })
+            return
+        }
+        .Tell { state } => state
+    }
+    let .Some(there) = reading else { return }
+    let environment = match f.environment { .Some(e) => e.environment_id.clone(), .None => "" }
+    let limits = f.limits
+    let place = f.project(client, access, there.project())?
+    f.tell(office, .News { item: onset_helper.item.Item {
+        id: if run == "" { f.wait_id(held.thread) } else { "t3code ${f.server} $run" }
+        source: .T3Code
+        server: f.server.clone()
+        state
+        place: onset_helper.item.tidy(place, limits.place_chars)
+        title: onset_helper.item.tidy(there.title(), limits.title_chars)
+        line: onset_helper.item.tidy(thread.line, limits.line_chars)
+        time: if held.time > 0 { held.time } else { std.time.wall_ns() / 1_000_000 }
+        link: if there.link() is .Some(link) { onset_helper.t3.checked_link(link, onset_helper.t3.Target { server: f.server.clone(), environment, thread: held.thread.clone() }) } else { .None }
+    } })
+}
+
+fn Follower.question(f: Follower, client: onset.os.mac.http.Client, access: onset_helper.t3.Access, thread: str) -> str needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let .Some(open) = f.ask<onset_helper.t3.Requests>(client, onset_helper.t3.questions(access, thread))? else { return "" }
+    let .Some(id) = open.request_ids.get_cloned(0) else { return "" }
+    let .Some(asked) = f.ask<onset_helper.t3.Questions>(client, onset_helper.t3.question(access, thread, id))? else { return "" }
+    asked.line()
+}
+
+/// The title of a project. The list is read again only for one that is not in it.
+fn Follower.project(mut f: Follower, client: onset.os.mac.http.Client, access: onset_helper.t3.Access, id: str) -> str needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    if id == "" { return "" }
+    if f.projects.lookup(id) is .Some(title) { return title }
+    if f.ask<onset_helper.t3.Projects>(client, onset_helper.t3.projects(access))? is .Some(all) {
+        f.projects = Map.new()
+        for project in all.projects { f.projects.insert(project.id.clone(), project.title.clone()) }
+    }
+    f.projects.lookup(id) ?? ""
+}

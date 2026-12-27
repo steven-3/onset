@@ -1,0 +1,72 @@
+namespace onset_helper.t3
+
+// The texts are what a real T3 Code 0.1.19 sent, with other names.
+
+priv fn event(data: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/events/event\",\"params\":{\"eventId\":\"evt_1\",\"name\":\"x\",\"timestamp\":\"2026-12-27T11:38:02.370Z\",\"data\":{\"id\":\"i\",\"occurredAt\":\"2026-12-27T11:38:02.370Z\",\"projectId\":\"p\",\"threadId\":\"mcp:7b\",$data},\"cursor\":\"my5.2\"}}"
+}
+
+priv fn event_of(data: str) -> Option<onset_helper.watch.Event> {
+    let read: Option<Said> = try said(event(data))
+    if read is .Some(.Happened { cursor, event }) && cursor == .Some("my5.2") { event.clone() } else { .None }
+}
+
+const AT: i64 = 1798371482370
+
+test "the events that matter are read, those of agents are not" {
+    let own = "\"parentThreadId\":null,\"isSubagentChild\":false"
+    assert event_of("$own,\"type\":\"thread.run_settled\",\"runId\":\"r\",\"outcome\":\"failed\"") == .Some(.Ended { thread: "mcp:7b", run: "r", failed: true, time: AT })
+    assert event_of("$own,\"type\":\"thread.run_settled\",\"runId\":\"r\",\"outcome\":\"interrupted\"") == .Some(.Stopped { thread: "mcp:7b" })
+    assert event_of("$own,\"type\":\"thread.needs_input\",\"requestId\":\"q\",\"kind\":\"approval\"") == .Some(.Asks { thread: "mcp:7b", time: AT })
+    assert event_of("$own,\"type\":\"thread.input_resolved\",\"requestId\":\"q\",\"kind\":\"approval\",\"resolution\":\"expired\"") == .Some(.Answered { thread: "mcp:7b" })
+    assert event_of("\"isSubagentChild\":true,\"type\":\"thread.needs_input\"") is .None
+    assert event_of("$own,\"workflowRunId\":\"w\",\"type\":\"thread.needs_input\"") is .None
+    assert event_of("$own,\"type\":\"thread.something_new\"") is .None
+    assert event_of("\"type\":7") is .None
+}
+
+test "the rest of a stream" {
+    assert said("{\"method\":\"notifications/events/active\",\"params\":{\"_meta\":{},\"cursor\":\"a.1\",\"truncated\":true,\"heartbeatMs\":5000}}")? == .Open { cursor: .Some("a.1"), gap: true }
+    assert said("{\"method\":\"notifications/events/heartbeat\",\"params\":{\"cursor\":\"a.2\"}}")? == .Beat { cursor: .Some("a.2") }
+    assert said("{\"method\":\"notifications/events/terminated\",\"params\":{\"error\":{\"code\":-32024,\"message\":\"Access revoked\"}}}")? == .Over { signed_out: true }
+    assert said("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}")? == .Over { signed_out: false }
+    for bad in ["", "{", "[]", "{\"method\":\"notifications/events/active\"}"] { assert (try said(bad)) == .Err(.BadData) }
+}
+
+priv fn reading(thread: str, items: str) -> Reading fails { Trouble, std.NotFound } {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":false,\"structuredContent\":{\"thread\":{\"threadId\":\"t\",\"title\":\"Gate\",\"projectId\":\"p\",\"latestRunId\":\"r\",\"relationshipToParent\":null,$thread},\"recentRuns\":[{\"runId\":\"r\",\"startedAt\":\"2026-12-27T11:38:00.000Z\",\"completedAt\":\"2026-12-27T11:38:02.500Z\"}],\"items\":[$items],\"nextPosition\":null}}}"
+    let .Some(found) = result<Reading>(std.bytes.of_str(body))? else { fail std.NotFound {} }
+    found
+}
+
+test "a thread is read as what it means" {
+    let done = reading("\"status\":\"completed\"", "{\"type\":\"assistant_message\",\"status\":\"completed\",\"text\":\"Painted.\"},{\"type\":\"checkpoint\",\"text\":\"[]\"}")?.state("r")
+    assert done == onset_helper.watch.Thread { ended: true, last_run: "r", turn_ms: .Some(2_500), line: "Painted." }
+    let failed = reading("\"status\":\"failed\"", "{\"type\":\"error\",\"title\":\"Provider error\",\"text\":\"It broke\"}")?.state("r")
+    assert failed.failed && failed.line == "It broke"
+    let asks = reading("\"status\":\"running\",\"pendingRequestCount\":1", "{\"type\":\"approval_request\",\"status\":\"waiting\",\"text\":\"rm -rf build\"}")?.state("")
+    assert asks.waits && !asks.ended && asks.line == "rm -rf build"
+    let busy = "\"status\":\"completed\",\"pendingBackgroundTasks\":"
+    assert reading("$busy[{\"taskId\":\"1\",\"kind\":\"subagent\"}]", "")?.state("r").goes_on
+    assert reading("$busy[{\"taskId\":\"1\",\"kind\":\"command\",\"awaited\":true}]", "")?.state("r").goes_on
+    assert !reading("$busy[{\"taskId\":\"1\",\"kind\":\"command\"}]", "")?.state("r").goes_on
+    assert reading("\"status\":\"completed\",\"snoozed\":true", "")?.state("r").of_no_interest
+    assert reading("\"status\":\"completed\",\"delegatedFrom\":{\"threadId\":\"x\"}", "")?.state("r").of_no_interest
+}
+
+test "a tool that says no is no bad data" {
+    assert result<Reading>(b"{\"result\":{\"isError\":true,\"content\":[]}}")? is .None
+    assert (try result<Reading>(b"<html>")) is .Err(.BadData)
+    assert (try result<Reading>(b"{\"result\":{\"structuredContent\":{}}}")) is .Err(.BadData)
+}
+
+test "a link opens this thread of this server or nothing" {
+    let server = "https://mini.example.ts.net"
+    let target = Target { server: server.clone(), environment: "env", thread: "mcp:7b" }
+    let good = "https://app.t3.codes/threads/env/mcp%3A7b"
+    assert checked_link(good, target) == .Some(good.clone())
+    assert checked_link("$server/threads/env/mcp%3A7b", target) is .Some(_)
+    for bad in ["https://app.t3.codes/threads/other/mcp%3A7b", "https://app.t3.codes.example.com/threads/env/mcp%3A7b", "file:///etc/hosts", "$good?x=1", ""] {
+        assert checked_link(bad, target) is .None
+    }
+}

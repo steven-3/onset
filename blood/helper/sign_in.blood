@@ -1,0 +1,234 @@
+/// OAuth with T3 Code as a public client that only reads: the page to open, the wait for the
+/// browser to come back to this Mac, and the token.
+namespace onset_helper.sign_in
+
+const SCOPE: str = "orchestration:read"
+const PATH: str = "/callback"
+/// The page that the browser shows at the end. It must not promise that the sign-in worked.
+const LAST_PAGE: str = "<!doctype html><meta charset=utf-8><title>Onset</title><body style='font:16px -apple-system;margin:20vh auto;max-width:24em;text-align:center'>You can close this page and go back to Onset."
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Refusal {
+    /// No address, or one without https to another machine.
+    BadAddress
+    /// Nobody answers there, or it is not T3 Code.
+    NotFound
+    /// The user said no on the page.
+    Denied
+    TimedOut
+    /// T3 Code did not give a token.
+    NoToken
+    TooManyServers
+    /// The Keychain cannot be read, or did not take the sign-in, which then works until the helper ends.
+    Keychain
+    BadCommand
+}
+
+/// The scheme and host that a pasted address starts with, the way T3 Code writes them.
+pub fn origin(pasted: str) -> Option<str> {
+    let text = onset.core.chars.ascii_lowercase(onset.core.chars.trim(pasted))
+    let start: u64 = if text.starts_with("https://") { 8 } else if text.starts_with("http://") { 7 } else { return .None }
+    let end = start
+    while end < text.len() && text.byte(end) != '/' && text.byte(end) != '?' && text.byte(end) != '#' {
+        let c = text.byte(end)
+        let fine = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']'
+        if !fine { return .None }
+        end += 1
+    }
+    if end == start { return .None }
+    let found = text[..end].clone()
+    .Some((found.strip_suffix(if start == 8 { ":443" } else { ":80" }) ?? found).clone())
+}
+
+@derive(std.Json)
+struct Metadata {
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    registration_endpoint: str
+}
+
+@derive(std.Json)
+struct Registered { client_id: str }
+
+@derive(std.Json)
+struct Token { access_token: str }
+
+/// Signs in to `server`, an `origin`. `show` gets the address of the page to open, and `stop` says
+/// whether to give up.
+pub fn run(
+    client: onset.os.mac.http.Client,
+    server: str,
+    limits: onset_helper.limits.Limits,
+    show: str -> () from { show },
+    stop: () -> bool from { stop },
+) -> str needs { onset.os.mac.http.System, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Refusal } {
+    let about = read<Metadata>(client, onset.os.mac.http.Request { url: "$server/.well-known/oauth-authorization-server" }, limits)?
+    // The token goes nowhere but to the server that the user named.
+    let ours = about.authorization_endpoint.starts_with("$server/") && about.token_endpoint.starts_with("$server/") && about.registration_endpoint.starts_with("$server/")
+    if about.issuer != server || !ours { fail .NotFound }
+    let form: Vec<u8> = std.bytes.of_str("{\"client_name\":\"Onset\",\"redirect_uris\":[\"http://127.0.0.1$PATH\"],\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\",\"scope\":\"$SCOPE\"}")
+    let us = read<Registered>(client, onset.os.mac.http.Request { url: about.registration_endpoint.clone(), body: .Some(form), headers: [("content-type", "application/json")] }, limits)?
+
+    let verifier = secret()?
+    let state = secret()?
+    let listener = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })? } catch { _ => fail Refusal.NoToken }
+    defer std.sys.Net.close_quiet(move listener)
+    try { std.sys.Net.set_nonblocking(listener, true)? } catch { _ => fail Refusal.NoToken }
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let back = "http://127.0.0.1:$port$PATH"
+    let challenge = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(verifier)), .UrlNoPad)
+    let asked = query([
+        ("response_type", "code")
+        ("client_id", us.client_id.clone())
+        ("redirect_uri", back.clone())
+        ("scope", SCOPE.clone())
+        ("state", state.clone())
+        ("code_challenge", challenge)
+        ("code_challenge_method", "S256")
+        ("resource", "$server/mcp")
+    ])
+    show("${about.authorization_endpoint}?$asked")
+
+    let code = wait(listener, state, server, limits, stop)?
+    let form = query([
+        ("grant_type", "authorization_code")
+        ("code", code)
+        ("redirect_uri", back)
+        ("client_id", us.client_id.clone())
+        ("code_verifier", verifier)
+        ("resource", "$server/mcp")
+    ])
+    let token = try {
+        read<Token>(client, onset.os.mac.http.Request { url: about.token_endpoint.clone(), body: .Some(std.bytes.of_str(form)), headers: [("content-type", "application/x-www-form-urlencoded")] }, limits)?
+    } catch { _ => fail Refusal.NoToken }
+    // It becomes part of a header.
+    if token.access_token == "" || onset.core.strings.any(token.access_token, { c => c <= 32 || c >= 127 }) { fail .NoToken }
+    token.access_token.clone()
+}
+
+/// Ends the sign-in at the server. True when the server said so.
+pub fn revoke(client: onset.os.mac.http.Client, server: str, token: str, limits: onset_helper.limits.Limits) -> bool needs { onset.os.mac.http.System } {
+    let request = onset.os.mac.http.Request {
+        url: "$server/oauth/mcp/revoke"
+        body: .Some(std.bytes.of_str(query([("token", token.clone())])))
+        headers: [("content-type", "application/x-www-form-urlencoded")]
+    }
+    let answer: Option<onset_helper.web.Answer> = try onset_helper.web.ask(client, request, limits)
+    answer is .Some(there) && there.status == 200
+}
+
+fn read<T: std.Json>(client: onset.os.mac.http.Client, request: onset.os.mac.http.Request, limits: onset_helper.limits.Limits) -> T needs { onset.os.mac.http.System } fails { Refusal } {
+    let answer = try { onset_helper.web.ask(client, request, limits)? } catch { _ => fail Refusal.NotFound }
+    if answer.status < 200 || answer.status > 299 { fail .NotFound }
+    try { std.json.Cursor.new(answer.body).decode<T>()? } catch { _ => fail Refusal.NotFound }
+}
+
+/// 43 letters that nobody can guess.
+fn secret() -> str needs { std.sys.Random } fails { Refusal } {
+    let bytes = try { std.sys.Random.bytes(32)? } catch { _ => fail Refusal.NoToken }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+fn query(fields: Vec<(str, str)>) -> str {
+    let out = ""
+    for (name, value) in fields {
+        if out != "" { out.push("&") }
+        out.push(name)
+        out.push("=")
+        std.enc.push_percent(mut out, value, .Component)
+    }
+    out
+}
+
+/// The code that the browser brings back. Anything else that knocks here is sent away.
+fn wait(listener: std.os.Fd, state: str, server: str, limits: onset_helper.limits.Limits, stop: () -> bool from { stop }) -> str needs { std.sys.Net, std.sys.Clock } fails { Refusal } {
+    let until = std.perf.now_ns() + limits.sign_in_ms * 1_000_000
+    loop {
+        if stop() || std.perf.now_ns() >= until { fail .TimedOut }
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Err(_) => std.time.sleep(std.time.millis(200))
+            .Ok(peer) => {
+                let line = first_line(peer)
+                let came = returned(line, state, server)
+                let page = if came is .None { "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n" } else {
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: ${LAST_PAGE.len()}\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\nconnection: close\r\n\r\n$LAST_PAGE"
+                }
+                std.sys.Net.send(peer, page) ?? ()
+                std.sys.Net.close_quiet(move peer)
+                match came {
+                    .None => ()
+                    .Some(.Code { code }) => return code.clone()
+                    .Some(.Denied) => fail .Denied
+                }
+            }
+        }
+    }
+}
+
+/// `GET /callback?... HTTP/1.1`, or what came of it within two seconds.
+fn first_line(peer: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    let came = std.bytes.Bytes.new()
+    let until = std.perf.now_ns() + 2_000_000_000
+    while !came.view_of().ends_with(b"\r\n\r\n") && came.len() < 16_384 && std.perf.now_ns() < until {
+        let read: Option<u64> = try std.sys.Net.recv(peer, mut came)
+        match read {
+            .Some(0) => break
+            .Some(_) => ()
+            .None => std.time.sleep(std.time.millis(10))
+        }
+    }
+    let parts: Option<std.text.Pair> = try std.text.from_utf8_lossy(came.view_of()).split_once("\r\n")
+    if parts is .Some(pair) { pair.before.clone() } else { "" }
+}
+
+@derive(Eq, Show)
+enum Returned { Code { code: str }, Denied }
+
+/// None when it is not the answer to our page.
+fn returned(line: str, state: str, server: str) -> Option<Returned> {
+    let parts = line.split(" ")
+    if parts.len() != 3 || parts[0] != "GET" { return .None }
+    let .Some(rest) = onset.core.strings.after(parts[1], "$PATH?") else { return .None }
+    let code = ""
+    let same_state = false
+    let same_server = true
+    for field in rest.to_owned().split("&") {
+        let pair: Option<std.text.Pair> = try field.split_once("=")
+        let .Some(p) = pair else { continue }
+        let value = ""
+        std.enc.push_percent_decode_form_lossy(mut value, p.after)
+        match p.before {
+            "state" => { same_state = value == state }
+            "iss" => { same_server = value == server }
+            "code" => { code = value }
+            _ => {}
+        }
+    }
+    if !same_state || !same_server { return .None }
+    .Some(if code == "" { .Denied } else { .Code { code } })
+}
+
+test "an address is cut down to the server" {
+    assert origin(" https://Mini.Example.ts.net/mcp ") == .Some("https://mini.example.ts.net")
+    assert origin("https://a.example:443/x?y") == .Some("https://a.example")
+    assert origin("http://127.0.0.1:3773") == .Some("http://127.0.0.1:3773")
+    for bad in ["", "mini", "https://", "ftp://a", "https://me@a.example", "https://a b", "https://ä.example"] { assert origin(bad) is .None }
+}
+
+test "only the answer to our own page counts" {
+    let server = "http://127.0.0.1:1"
+    let good = "GET /callback?code=a%2Bb&state=s1&iss=http%3A%2F%2F127.0.0.1%3A1 HTTP/1.1"
+    assert returned(good, "s1", server) == .Some(.Code { code: "a+b" })
+    assert returned("GET /callback?error=access_denied&state=s1 HTTP/1.1", "s1", server) == .Some(.Denied)
+    assert returned(good, "s2", server) is .None
+    assert returned(good, "s1", "https://other.example") is .None
+    for bad in ["", "GET / HTTP/1.1", "GET /favicon.ico HTTP/1.1", "POST /callback?code=a&state=s1 HTTP/1.1", "GET /callback?code=a HTTP/1.1"] {
+        assert returned(bad, "s1", server) is .None
+    }
+}
+
+test "the challenge is that of the example in RFC 7636" {
+    assert std.enc.base64_str(std.crypto.sha256(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), .UrlNoPad) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
