@@ -25,7 +25,7 @@ use std::mem::transmute;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 pub type Progress<'a> = &'a mut dyn FnMut(DownloadProgress);
@@ -92,6 +92,17 @@ struct Given {
     sound: Vec<f32>,
 }
 
+/// A fake that panicked under a lock leaves it as it is for the next one who asks.
+trait Open<T> {
+    fn open(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> Open<T> for Mutex<T> {
+    fn open(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 thread_local! {
     /// What `ask` found, until `take`.
     static GIVEN: RefCell<Given> = RefCell::default();
@@ -147,7 +158,7 @@ unsafe extern "C" fn ask(
         eprintln!("{:?} {what} {}", std::thread::current().id(), &input[..input.len().min(200)]);
     }
     let found = catch_unwind(AssertUnwindSafe(|| {
-        let world = WORLDS.lock().unwrap().get(&number).cloned();
+        let world = WORLDS.open().get(&number).cloned();
         world.expect("the world of this engine").answer(what, input, sound)
     }));
     let Ok((text, sound)) = found else { return 1 };
@@ -463,6 +474,7 @@ struct Job<T> {
     /// How often Blood asked for the outcome, and whether its next wait ends at once.
     asked: AtomicU64,
     is_hurried: AtomicBool,
+    has_panicked: AtomicBool,
 }
 
 impl<T: Send + 'static> Job<T> {
@@ -478,14 +490,18 @@ impl<T: Send + 'static> Job<T> {
             writer,
             asked: AtomicU64::new(0),
             is_hurried: AtomicBool::new(false),
+            has_panicked: AtomicBool::new(false),
         });
         let own = Arc::clone(&job);
         std::thread::spawn(move || {
-            let made = work(&mut |news| {
-                own.done.lock().unwrap().0.push(news);
-                own.changed.notify_all();
-            });
-            own.done.lock().unwrap().1 = Some(made);
+            let made = catch_unwind(AssertUnwindSafe(|| {
+                work(&mut |news| {
+                    own.done.open().0.push(news);
+                    own.changed.notify_all();
+                })
+            }));
+            own.has_panicked.store(made.is_err(), Ordering::SeqCst);
+            own.done.open().1 = made.ok();
             own.changed.notify_all();
         });
         job
@@ -493,7 +509,8 @@ impl<T: Send + 'static> Job<T> {
 
     fn wait(&self, ns: u64) -> (Vec<DownloadProgress>, Option<Result<T>>) {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        let done = self.done.lock().unwrap();
+        let done = self.done.open();
+        assert!(!self.has_panicked.load(Ordering::SeqCst), "the made-up model panicked");
         let ns = if self.is_hurried.load(Ordering::SeqCst) { 0 } else { ns };
         let (mut done, _) = self
             .changed
@@ -511,7 +528,7 @@ impl<T: Send + 'static> Job<T> {
         self.changed.notify_all();
         let from = Instant::now();
         while self.asked.load(Ordering::SeqCst) < before + 2 && from.elapsed() < Duration::from_millis(100) {
-            if self.done.lock().unwrap().1.is_some() {
+            if self.done.open().1.is_some() {
                 break;
             }
             std::thread::yield_now();
@@ -608,21 +625,21 @@ impl World {
             pulls: Mutex::default(),
         });
         // For good: a thread that nobody waits for may still ask after the engine is gone.
-        WORLDS.lock().unwrap().insert(world.number, Arc::clone(&world));
+        WORLDS.open().insert(world.number, Arc::clone(&world));
         Ok(world)
     }
 
     fn stream(&self, id: u64) -> Stream {
-        Arc::clone(&self.streams.lock().unwrap()[&id])
+        Arc::clone(&self.streams.open()[&id])
     }
 
     fn writer(&self, id: u64) -> Option<Arc<dyn LlmProvider>> {
-        self.writers.lock().unwrap().get(&id).map(|(writer, _)| Arc::clone(writer))
+        self.writers.open().get(&id).map(|(writer, _)| Arc::clone(writer))
     }
 
     fn keep(&self, writer: Arc<dyn LlmProvider>) -> u64 {
         let id = next();
-        self.writers.lock().unwrap().insert(id, (writer, 1));
+        self.writers.open().insert(id, (writer, 1));
         id
     }
 
@@ -653,24 +670,24 @@ impl World {
             }
             "audio.start" => {
                 let device: Option<String> = read(input);
-                done(self.audio.lock().unwrap().start(device.as_deref()))
+                done(self.audio.open().start(device.as_deref()))
             }
-            "audio.drain" => done(self.audio.lock().unwrap().drain(&mut heard).map(drop)),
-            "audio.stop" => done(self.audio.lock().unwrap().stop().map(|tail| heard = tail)),
-            "audio.level" => write(&self.audio.lock().unwrap().level()),
-            "audio.devices" => tried(self.audio.lock().unwrap().list_devices()),
-            "audio.warm" => done(self.audio.lock().unwrap().set_warm_policy(read::<WarmPolicy>(input))),
+            "audio.drain" => done(self.audio.open().drain(&mut heard).map(drop)),
+            "audio.stop" => done(self.audio.open().stop().map(|tail| heard = tail)),
+            "audio.level" => write(&self.audio.open().level()),
+            "audio.devices" => tried(self.audio.open().list_devices()),
+            "audio.warm" => done(self.audio.open().set_warm_policy(read::<WarmPolicy>(input))),
             "audio.disarm" => {
-                self.audio.lock().unwrap().disarm();
+                self.audio.open().disarm();
                 "{}".to_owned()
             }
-            "audio.exhausted" => write(&self.audio.lock().unwrap().is_exhausted()),
-            "audio.asks" => write(&self.audio.lock().unwrap().requires_microphone_permission()),
-            "audio.microphone" => write(&self.audio.lock().unwrap().microphone()),
-            "memory.total" => write(&self.memory.lock().unwrap().total_bytes()),
+            "audio.exhausted" => write(&self.audio.open().is_exhausted()),
+            "audio.asks" => write(&self.audio.open().requires_microphone_permission()),
+            "audio.microphone" => write(&self.audio.open().microphone()),
+            "memory.total" => write(&self.memory.open().total_bytes()),
             "memory.watch" => {
                 let door: u64 = read(input);
-                let watch = self.memory.lock().unwrap().watch(Box::new(move |pressure| {
+                let watch = self.memory.open().watch(Box::new(move |pressure| {
                     let pressure = match pressure {
                         MemoryPressure::Normal => 0,
                         MemoryPressure::Short => 1,
@@ -680,11 +697,11 @@ impl World {
                     unsafe { (Blood::get().memory)(door, pressure) }
                 }));
                 // A fake that hands out no guard may still call.
-                *self.memory_watch.lock().unwrap() = watch;
+                *self.memory_watch.open() = watch;
                 write(&true)
             }
             "memory.stop" => {
-                *self.memory_watch.lock().unwrap() = None;
+                *self.memory_watch.open() = None;
                 "{}".to_owned()
             }
             _ if what.starts_with("stt.") => self.recognizer(&what[4..], input, sound),
@@ -764,31 +781,31 @@ impl World {
         match what {
             // Blood warms a model up with a load and an unload, and a fake counts those apart.
             "load" if thread_name() == "inflect-stt-warm-up" => {
-                done(self.stt.lock().unwrap().warm_up(&read::<PathBuf>(input)))
+                done(self.stt.open().warm_up(&read::<PathBuf>(input)))
             }
             "unload" if thread_name() == "inflect-stt-warm-up" => "{}".to_owned(),
-            "load" => done(self.stt.lock().unwrap().load(&read::<PathBuf>(input))),
+            "load" => done(self.stt.open().load(&read::<PathBuf>(input))),
             "unload" => {
-                self.stt.lock().unwrap().unload();
+                self.stt.open().unload();
                 "{}".to_owned()
             }
             "own_voice" => {
                 let model: Option<PathBuf> = read(input);
-                self.stt.lock().unwrap().set_own_voice(model.as_deref());
+                self.stt.open().set_own_voice(model.as_deref());
                 "{}".to_owned()
             }
-            "is_loaded" => write(&self.stt.lock().unwrap().is_loaded()),
-            "capabilities" => write(&self.stt.lock().unwrap().capabilities()),
-            "transcribe" => tried(self.stt.lock().unwrap().transcribe(sound, &read::<SttOptions>(input))),
+            "is_loaded" => write(&self.stt.open().is_loaded()),
+            "capabilities" => write(&self.stt.open().capabilities()),
+            "transcribe" => tried(self.stt.open().transcribe(sound, &read::<SttOptions>(input))),
             "start_stream" => {
-                let made = self.stt.lock().unwrap().start_stream(&read(input));
+                let made = self.stt.open().start_stream(&read(input));
                 tried(made.map(|stream| {
                     let id = next();
-                    self.streams.lock().unwrap().insert(id, Arc::new(Mutex::new(stream)));
+                    self.streams.open().insert(id, Arc::new(Mutex::new(stream)));
                     id
                 }))
             }
-            "feed" => done(self.stream(read(input)).lock().unwrap().feed(sound)),
+            "feed" => done(self.stream(read(input)).open().feed(sound)),
             "listen_for" => {
                 #[derive(Deserialize)]
                 struct Listen {
@@ -796,20 +813,20 @@ impl World {
                     names: Vec<String>,
                 }
                 let it: Listen = read(input);
-                done(self.stream(it.id).lock().unwrap().listen_for(&it.names))
+                done(self.stream(it.id).open().listen_for(&it.names))
             }
-            "live" => write(&self.stream(read(input)).lock().unwrap().live()),
+            "live" => write(&self.stream(read(input)).open().live()),
             "finish" => {
-                let stream = self.streams.lock().unwrap().remove(&read(input)).unwrap();
+                let stream = self.streams.open().remove(&read(input)).unwrap();
                 let Some(stream) = Arc::into_inner(stream) else { panic!("the stream is in use") };
                 tried(stream.into_inner().unwrap().finish())
             }
             "drop_stream" => {
-                let stream = self.streams.lock().unwrap().remove(&read(input));
+                let stream = self.streams.open().remove(&read(input));
                 drop(stream);
                 "{}".to_owned()
             }
-            "pid" => write(&self.stt.lock().unwrap().worker_pid()),
+            "pid" => write(&self.stt.open().worker_pid()),
             "transcribe_unless" => {
                 #[derive(Deserialize)]
                 struct Unless {
@@ -834,7 +851,7 @@ impl World {
             binding: Option<HotkeyBinding>,
             door: u64,
         }
-        let mut hotkey = self.hotkey.lock().unwrap();
+        let mut hotkey = self.hotkey.open();
         match what {
             "start" => {
                 let it: Binding = read(input);
@@ -988,16 +1005,16 @@ impl World {
                     _ => unreachable!(),
                 });
                 let id = next();
-                self.pulls.lock().unwrap().insert(id, job);
+                self.pulls.open().insert(id, job);
                 write(&id)
             }
             "cancel" => {
-                (self.pulls.lock().unwrap()[&read::<u64>(input)].stop)();
+                (self.pulls.open()[&read::<u64>(input)].stop)();
                 "{}".to_owned()
             }
             "pulled" => {
                 let it: Timed = read(input);
-                let job = Arc::clone(&self.pulls.lock().unwrap()[&it.id]);
+                let job = Arc::clone(&self.pulls.open()[&it.id]);
                 let (progress, done) = job.wait(it.ns);
                 let done: Vec<_> = done.into_iter().map(answer_of).collect();
                 json!({ "progress": progress, "done": done }).to_string()
@@ -1060,14 +1077,14 @@ impl World {
                 write(&Verdict::from(verdict))
             }
             "hold" => {
-                if let Some((_, held)) = self.writers.lock().unwrap().get_mut(&read(input)) {
+                if let Some((_, held)) = self.writers.open().get_mut(&read(input)) {
                     *held += 1;
                 }
                 "{}".to_owned()
             }
             "let_go" => {
                 let id: u64 = read(input);
-                let mut writers = self.writers.lock().unwrap();
+                let mut writers = self.writers.open();
                 let is_last = writers.get_mut(&id).is_some_and(|(_, held)| {
                     *held -= 1;
                     *held == 0
@@ -1106,26 +1123,26 @@ impl World {
                     writer?.complete_cancellable(&request, &own, &mut |_| {})
                 });
                 let id = next();
-                self.answers.lock().unwrap().insert(id, job);
+                self.answers.open().insert(id, job);
                 write(&id)
             }
             "give_up" => {
-                (self.answers.lock().unwrap()[&read::<u64>(input)].stop)();
+                (self.answers.open()[&read::<u64>(input)].stop)();
                 "{}".to_owned()
             }
             "completed" => {
                 let it: Timed = read(input);
-                let job = Arc::clone(&self.answers.lock().unwrap()[&it.id]);
+                let job = Arc::clone(&self.answers.open()[&it.id]);
                 let (_, done) = job.wait(it.ns);
                 if done.is_some() {
-                    self.answers.lock().unwrap().remove(&it.id);
+                    self.answers.open().remove(&it.id);
                 }
                 write(&done.into_iter().map(answer_of).collect::<Vec<_>>())
             }
             "cancel" => {
                 // As in Rust, a request knows that it is cancelled before its helper hears of it.
                 let id: u64 = read(input);
-                let jobs: Vec<_> = self.answers.lock().unwrap().values().cloned().collect();
+                let jobs: Vec<_> = self.answers.open().values().cloned().collect();
                 for job in jobs.iter().filter(|job| job.writer == id) {
                     job.let_blood_look();
                 }

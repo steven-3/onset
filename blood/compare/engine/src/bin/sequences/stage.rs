@@ -74,6 +74,12 @@ pub struct State {
     pressure: Option<Pressure>,
     secrets: HashMap<SecretRef, String>,
     is_over: bool,
+    /// Every answer comes at once.
+    pub is_instant: bool,
+    /// When a text was last pasted.
+    pub pasted_at: Option<Instant>,
+    /// What panics, once, and how often it goes well before that.
+    pub trap: Option<(&'static str, u32)>,
 }
 
 #[derive(Clone)]
@@ -184,6 +190,9 @@ impl Stage {
                 pressure: None,
                 secrets: HashMap::new(),
                 is_over: false,
+                is_instant: false,
+                pasted_at: None,
+                trap: None,
             }),
             Condvar::new(),
         )))
@@ -211,9 +220,27 @@ impl Stage {
         state
     }
 
+    /// Panics when the sequence wants a trap at `point`. In the Blood engine that traps the errand
+    /// that asked.
+    fn passes(&self, point: &str) {
+        let mut state = self.state();
+        match &mut state.trap {
+            Some((at, 0)) if *at == point => {
+                state.trap = None;
+                state.moves += 1;
+                drop(state);
+                panic!("a trap at {point}");
+            }
+            Some((at, left)) if *at == point => *left -= 1,
+            _ => {}
+        }
+    }
+
     /// What a real one would take, so that two things which start at once always end in the same order.
     fn takes(&self, ms: u64) {
-        std::thread::sleep(Duration::from_millis(ms));
+        if !self.state().is_instant {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
     }
 
     /// Waits while `is_slow`, and goes on in the order in which they came.
@@ -267,6 +294,7 @@ impl Stage {
 
 impl AudioSource for Stage {
     fn start(&mut self, device: Option<&str>) -> Result<()> {
+        self.passes("microphone starts");
         self.takes(8);
         let mut state = self.note("microphone", format!("start {device:?}"));
         if state.mic_refuses {
@@ -278,6 +306,7 @@ impl AudioSource for Stage {
     }
 
     fn drain(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+        self.passes("microphone is read");
         let mut state = self.state();
         if !state.chunks.is_empty() {
             state.moves += 1;
@@ -295,6 +324,7 @@ impl AudioSource for Stage {
     }
 
     fn stop(&mut self) -> Result<Vec<f32>> {
+        self.passes("microphone stops");
         let mut state = self.note("microphone", "stop".to_owned());
         state.capturing = false;
         state.chunks.clear();
@@ -334,6 +364,7 @@ impl Stage {
     }
 
     fn hear(&self, how: &str, samples: usize, loudness: f32) -> Result<Transcript> {
+        self.passes("words are heard");
         self.wait(|s| s.is_hearing_slow);
         self.takes(10);
         let text = self.text_at(loudness);
@@ -361,6 +392,7 @@ fn peak(audio: &[f32]) -> f32 {
 
 impl SttStream for Stream {
     fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        self.stage.passes("sound is fed");
         self.fed += audio.len();
         self.loudness = self.loudness.max(peak(audio));
         self.stage.state().moves += 1;
@@ -373,6 +405,7 @@ impl SttStream for Stream {
     }
 
     fn live(&self) -> LiveText {
+        self.stage.passes("live words are read");
         if self.fed == 0 { LiveText::default() } else { self.stage.state().live.clone() }
     }
 
@@ -392,6 +425,7 @@ impl Drop for Stream {
 
 impl SttEngine for Stage {
     fn load(&mut self, path: &Path) -> Result<()> {
+        self.passes("the model loads");
         self.takes(25);
         let mut state = self.note("recognizer", format!("load {}", file_name(path)));
         if state.load != Outcome::Good {
@@ -411,6 +445,7 @@ impl SttEngine for Stage {
     }
 
     fn capabilities(&self) -> ModelCapabilities {
+        self.passes("the loop asks what the model can");
         ModelCapabilities { vocabulary_hints: true, word_timings: false, streaming: true }
     }
 
@@ -420,6 +455,7 @@ impl SttEngine for Stage {
     }
 
     fn start_stream(&mut self, opts: &SttOptions) -> Result<Box<dyn SttStream>> {
+        self.passes("the stream opens");
         let state = self.note("recognizer", format!("stream {opts:?}"));
         if state.loaded.is_none() {
             return Err(InflectError::Stt("STT worker exited".to_owned()));
@@ -498,8 +534,10 @@ impl HotkeyListener for Stage {
 
 impl TextInjector for Stage {
     fn deliver(&self, text: &str, behavior: &PasteBehavior) -> Result<DeliveryOutcome> {
+        self.passes("the text is pasted");
         self.wait(|s| s.is_pasting_slow);
         self.takes(5);
+        self.state().pasted_at = Some(Instant::now());
         let state = self.note("paste", format!("{text:?} {behavior:?}"));
         if behavior.paste_at_cursor { state.paste.clone() } else { Ok(DeliveryOutcome::CopiedToClipboard) }
     }
@@ -512,6 +550,7 @@ impl TextInjector for Stage {
 
 impl Permissions for Stage {
     fn check(&self, kind: PermissionKind) -> PermissionState {
+        self.passes("the loop checks a right");
         self.state().rights[&kind]
     }
 
@@ -526,6 +565,7 @@ impl Permissions for Stage {
 
 impl FrontApp for Stage {
     fn current(&self) -> Result<Option<AppContext>> {
+        self.passes("the app is looked at");
         self.wait(|s| s.is_looking_slow);
         Ok(self.state().app.clone())
     }
@@ -586,6 +626,7 @@ impl LlmProvider for Writer {
     }
 
     fn is_ready_now(&self) -> bool {
+        self.stage.passes("the loop asks the writer");
         self.stage.state().writer_ready
     }
 
@@ -608,6 +649,7 @@ impl LlmProvider for Writer {
         cancel: &LlmCancel,
         _on_token: &mut dyn FnMut(&str),
     ) -> Result<LlmResponse> {
+        self.stage.passes("the writer writes");
         let asked = asked_about(&request.user_prompt).to_owned();
         self.stage.note(
             "writer is asked",
@@ -786,6 +828,7 @@ pub fn entry_text(entry: &HistoryEntry) -> String {
 
 impl EngineObserver for Ear {
     fn on_status_changed(&self, status: EngineStatus) {
+        self.0.passes("the status is told");
         self.0.note("told", format!("status {status:?}"));
     }
 
@@ -796,6 +839,7 @@ impl EngineObserver for Ear {
     }
 
     fn on_dictation_finished(&self, entry: HistoryEntry) {
+        self.0.passes("the end is told");
         self.0.note("told", format!("finished {}", entry_text(&entry)));
     }
 
