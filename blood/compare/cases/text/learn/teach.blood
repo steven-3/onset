@@ -3,13 +3,63 @@ namespace compare.text.learn.teach
 @derive(std.Json)
 priv struct Within { phrase: str, word: str }
 
+@derive(std.Json)
+priv struct Lesson { entries: Vec<onset.core.vocab.VocabEntry>, heard: str, meant: str, inserted: str }
+
+@derive(std.Json)
+priv struct Taught { learned: Option<onset.core.vocab.LearnedWord>, entries: Vec<onset.core.vocab.VocabEntry>, left: Vec<onset.core.vocab.VocabEntry> }
+
+@derive(std.Json)
+priv struct TakenBack { term: Option<str>, entries: Vec<onset.core.vocab.VocabEntry> }
+
 priv fn edge_of(i: Within) -> Option<Vec<str>> {
     if onset.text.learn.teach.edge_of(i.phrase, i.word) is .Some(edge) { .Some([edge.before.to_owned(), edge.behind.to_owned()]) } else { .None }
+}
+
+priv fn change(heard: str, meant: str) -> onset.text.learn.CorrectionCandidate {
+    onset.text.learn.CorrectionCandidate { heard: heard.clone(), replacement: meant.clone() }
+}
+
+priv fn teach(lesson: Lesson, asked: bool) -> Taught {
+    let entries = lesson.entries.clone()
+    let correction = change(lesson.heard, lesson.meant)
+    let learned = if asked { onset.text.learn.teach.teach_asked(mut entries, correction, lesson.inserted) } else { onset.text.learn.teach.teach(mut entries, correction, lesson.inserted) }
+    let left = entries.clone()
+    if learned is .Some(word) { let _ = onset.text.learn.teach.forget(mut left, word) }
+    Taught { learned, entries, left }
+}
+
+priv fn take_back(lesson: Lesson) -> TakenBack {
+    let entries = lesson.entries.clone()
+    let term = if entries.len() > 0 { entries[0].term.clone() } else { "" }
+    let back = onset.text.learn.teach.take_back(mut entries, change(term, lesson.heard), lesson.inserted)
+    TakenBack { term: back, entries }
+}
+
+priv fn raise_capitals(lesson: Lesson) -> Vec<onset.core.vocab.VocabEntry> {
+    let entries = lesson.entries.clone()
+    let _ = onset.text.learn.teach.raise_capitals(mut entries, lesson.inserted)
+    entries
+}
+
+priv fn guards(lesson: Lesson) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for entry in lesson.entries {
+        for phrase in entry.in_names { out.push(onset.text.learn.teach.is_guard_of(phrase, entry)) }
+        out.push(onset.text.learn.teach.is_guard_of(lesson.heard, entry))
+        out.push(onset.text.learn.teach.is_guard_of("${lesson.meant} ${lesson.heard}", entry))
+    }
+    out
 }
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "edge_of" => c.run(edge_of)
+        "teach" => c.run<Lesson, Taught> { lesson => teach(lesson, false) }
+        "teach_asked" => c.run<Lesson, Taught> { lesson => teach(lesson, true) }
+        "take_back" => c.run(take_back)
+        "raise_capitals" => c.run(raise_capitals)
+        "is_guard_of" => c.run(guards)
         _ => {}
     }
 }
