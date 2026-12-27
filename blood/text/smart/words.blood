@@ -21,6 +21,10 @@ pub fn Word.is_any(w: Word, words: [str]) -> bool {
     false
 }
 
+/// The word in lower case, to ask a list for it with `match` or `is`. A word that is longer than any
+/// in a list is "", which asks for no memory.
+pub fn Word.lower(w: Word) -> str { if w.core.len() > 23 { "" } else { onset.core.chars.ascii_lowercase(w.core) } }
+
 /// The word ends a sentence: a full stop, question mark or exclamation mark follows it.
 pub fn Word.ends_sentence(w: Word) -> bool { onset.core.strings.has_any(w.trail, ".!?") }
 

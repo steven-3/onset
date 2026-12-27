@@ -138,6 +138,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `core/strings` (what Rust's `str` does with a closure or a set of characters) | 72,000 texts, no difference | 5 to 80 ns more a call |
 | `text`: common_words, sounds, phonetic, learn/sound, learn/ordinary, smart/words, smart/english, smart/cues | 9 million, no difference | Word lists 3 to 8 times faster. Reading a text as English 25 % faster, how a word sounds the same, splitting into words 20 to 40 % slower, distance 32 % slower |
 | `text`, so far only what other modules call: accept, casual, fillers, known_names, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
+| `text/smart/spelling`, and `spelled_words` of `smart` | 185,000, no difference | 15 % slower and 15 % faster: 0.4 µs and 1 µs for a dictation |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 

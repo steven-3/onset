@@ -1,0 +1,319 @@
+namespace onset.text.smart.spelling
+
+// A word the speaker spelled right after saying it ("Caitlin, K-A-I-T-L-Y-N") is written the way
+// they spelled it, and the letters go. The port of `crates/inflect-text/src/smart/spelling.rs`.
+//
+// Letters after a word are often an acronym instead ("the app A P I docs", "raw R A M usage"), so a
+// spelling counts only on evidence that the speaker meant to clarify the word:
+//
+// - The letters spell the word exactly ("Jon J O N"). Nothing changes but the letters going.
+// - Or they spell something close to it, and the speaker set the spelling off: a pause or a cue
+//   ("spelled", "that's") between the word and the letters, or letters joined by hyphens, and the
+//   spelling ends at a pause or the end of the dictation. A spelling that sounds like the word
+//   ("comma C O M A.") needs only to end at a pause.
+//
+// The letters end at the first pause that the speaker did not put after every letter, so "Jon J O N,
+// I need him" keeps its "I".
+
+/// The fewest letters that count as a spelling. Two letters are initials too often.
+const MIN_LETTERS: u64 = 3
+
+/// The letter that `word` names, as a recognizer may write it. Nothing for any other word.
+priv fn named_letter(word: str) -> Option<u8> {
+    match word {
+        "ay" => .Some('a')
+        "bee" => .Some('b')
+        "cee" | "see" => .Some('c')
+        "dee" => .Some('d')
+        "ee" => .Some('e')
+        "ef" | "eff" => .Some('f')
+        "gee" => .Some('g')
+        "aitch" => .Some('h')
+        "eye" => .Some('i')
+        "jay" => .Some('j')
+        "kay" => .Some('k')
+        "el" | "ell" => .Some('l')
+        "em" => .Some('m')
+        "en" => .Some('n')
+        "oh" => .Some('o')
+        "pee" => .Some('p')
+        "cue" => .Some('q')
+        "ar" => .Some('r')
+        "ess" => .Some('s')
+        "tee" => .Some('t')
+        "you" => .Some('u')
+        "vee" => .Some('v')
+        "ex" => .Some('x')
+        "why" | "wye" => .Some('y')
+        "zed" | "zee" => .Some('z')
+        _ => .None
+    }
+}
+
+/// Letter names that are no English word, so a run of letter names holds a spelling only when at
+/// least two of these are in it: "see oh em ay", not "I see you are".
+priv fn is_pure_letter_name(word: str) -> bool {
+    match word {
+        "aitch" | "ar" | "ay" | "cee" | "dee" | "ee" | "ef" | "eff" | "el" | "ell" | "em" | "en" | "ess" | "vee"
+            | "wye" | "zed" | "zee" => true
+        _ => false
+    }
+}
+
+/// Words a speaker never spells out to clarify.
+priv fn is_never_spelled(word: str) -> bool {
+    match word {
+        "a" | "all" | "an" | "and" | "any" | "are" | "as" | "at" | "be" | "but" | "by" | "called" | "can" | "did"
+            | "do" | "for" | "from" | "get" | "go" | "got" | "had" | "has" | "have" | "he" | "her" | "his" | "if" | "in"
+            | "initials" | "is" | "it" | "its" | "just" | "let" | "letters" | "like" | "me" | "my" | "name" | "named"
+            | "no" | "not" | "of" | "on" | "or" | "our" | "said" | "say" | "says" | "she" | "so" | "spell" | "spelled"
+            | "than" | "that" | "the" | "their" | "then" | "there" | "they" | "this" | "to" | "up" | "us" | "was" | "we"
+            | "were" | "with" | "word" | "you" | "your" => true
+        _ => false
+    }
+}
+
+/// The text with each clarified word respelled.
+pub struct Respelled {
+    /// What was said for each, and how it is written now.
+    pub pairs: Vec<onset.text.learn.CorrectionCandidate>
+    pub text: str
+    /// The respelled words in lower case, which the vocabulary must not turn into other words.
+    pub words: Vec<str>
+}
+
+/// Letters spelled from word `start` on.
+struct Run {
+    start: u64
+    /// The letters, in lower case, and the index after the word that holds each one.
+    letters: Vec<u8>
+    ends: Vec<u64>
+    /// "C-O-M-A": one word, letters joined by hyphens.
+    hyphenated: bool
+    /// "see oh em ay": letter names, which no acronym is written with.
+    named: bool
+}
+
+priv fn end_of(run: Run) -> u64 { run.ends[run.ends.len() - 1] }
+
+pub fn respell(text: str) -> Option<Respelled> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let spelled: Vec<str> = []
+    let pairs: Vec<onset.text.learn.CorrectionCandidate> = []
+    let written: u64 = 0
+    let j: u64 = 0
+    while j < words.len() {
+        let found = letter_run(words, j)
+        let .Some(run) = found else {
+            j += 1
+            continue
+        }
+        let clear = clarified(words, written, run)
+        let .Some(m) = clear else {
+            // Never read the same letters twice: the scan stays linear.
+            j = end_of(run)
+            continue
+        }
+        for word in words[written..m.start] { out.word(word) }
+        let first = words[m.start]
+        out.gap(first.gap)
+        out.push(first.lead)
+        let plain = std.text.from_utf8_lossy(run.letters[..m.letters])
+        let respelled = ""
+        if first.starts_upper() { onset.text.smart.words.push_capitalized(mut respelled, plain) } else { respelled.push(plain) }
+        spelled.push(plain)
+        out.push(respelled)
+        out.push(m.trail)
+        let said = ""
+        for k in m.start..m.said_end {
+            if k > m.start { said.push(" ") }
+            said.push(words[k].core)
+        }
+        pairs.push(onset.text.learn.CorrectionCandidate { heard: said, replacement: respelled })
+        written = m.end
+        j = m.end
+    }
+    if spelled.len() == 0 { return .None }
+    for word in words[written..] { out.word(word) }
+    .Some(Respelled { pairs, text: out.finish(), words: spelled })
+}
+
+/// The letters spelled from word `j` on, if at least three. A letter followed by punctuation that the
+/// first letter did not have ends the run ("J O N, I" ends at "N,"), so "K, A, I" and "J. O. N."
+/// stay whole.
+priv fn letter_run(words: [onset.text.smart.words.Word], j: u64) -> Option<Run> {
+    let word = words[j]
+    if word.lead.len() > 0 { return .None }
+    if word.core.contains("-") {
+        let letters = hyphenated_letters(word.core)
+        if letters.len() < MIN_LETTERS { return .None }
+        let ends = Vec.filled<u64>(letters.len(), j + 1)
+        return .Some(Run { start: j, letters, ends, hyphenated: true, named: false })
+    }
+    let letters: Vec<u8> = []
+    let ends: Vec<u64> = []
+    let pure_names: u64 = 0
+    let named = false
+    let first_name: u64 = 0
+    for k in j..words.len() {
+        let w = words[k]
+        // The longest name of a letter has five.
+        if w.core.len() > 5 || w.lead.len() > 0 || !onset.core.strings.all(w.trail, { c => c == ',' || c == '.' || c == ';' }) { break }
+        let name = onset.core.chars.ascii_lowercase(w.core)
+        if name.len() == 1 && std.text.is_ascii_alpha(name.byte(0)) {
+            letters.push(name.byte(0))
+        } else if named_letter(name) is .Some(letter) {
+            if !named {
+                named = true
+                first_name = letters.len()
+            }
+            letters.push(letter)
+            if is_pure_letter_name(name) { pure_names += 1 }
+        } else {
+            break
+        }
+        ends.push(k + 1)
+        if w.trail != word.trail { break }
+    }
+    // Letter names that are English words ("I see you are") count only beside two that are not:
+    // otherwise the run ends before the first of them ("K A T E you can").
+    if named && pure_names < 2 {
+        named = false
+        letters.truncate(first_name)
+        ends.truncate(first_name)
+    }
+    if letters.len() < MIN_LETTERS { return .None }
+    .Some(Run { start: j, letters, ends, hyphenated: false, named })
+}
+
+/// "C-O-M-A" spells "coma". Empty when a part is no single letter.
+priv fn hyphenated_letters(core: [u8]) -> Vec<u8> {
+    let letters: Vec<u8> = []
+    if core.len() % 2 == 0 { return letters }
+    for at in 0..core.len() {
+        if at % 2 == 0 {
+            if !std.text.is_ascii_alpha(core[at]) { return [] }
+            letters.push(std.text.ascii_lower(core[at]))
+        } else if core[at] != '-' {
+            return []
+        }
+    }
+    letters
+}
+
+/// A clarified word: words `start..end` become the first `letters` letters of the run, followed by
+/// `trail`.
+struct Clarified {
+    start: u64
+    said_end: u64
+    end: u64
+    letters: u64
+    trail: str
+}
+
+/// How many words right before word `end`, from word `floor` on, set a spelling off.
+priv fn cue_before(words: [onset.text.smart.words.Word], floor: u64, end: u64) -> u64 {
+    if end <= floor || words[end - 1].lead.len() > 0 { return 0 }
+    match words[end - 1].lower() {
+        "it's" | "spelled" | "spelling" | "spelt" | "that's" | "uh" | "um" => 1
+        "is" => if end >= floor + 2 && words[end - 2].is("that") && words[end - 2].lead.len() == 0 { 2 } else { 0 }
+        _ => 0
+    }
+}
+
+/// The word or words right before the letters that the letters clarify. `floor` is the first word not
+/// yet written, so a match never reaches back into text already rewritten.
+priv fn clarified(words: [onset.text.smart.words.Word], floor: u64, run: Run) -> Option<Clarified> {
+    let cue = cue_before(words, floor, run.start)
+    let said_end = run.start - cue
+    let run_end = end_of(run)
+    let ends_at_pause = run.hyphenated || run.named || words[run_end - 1].ends_clause() || run_end == words.len()
+
+    let found = false
+    let best_start: u64 = 0
+    let best_letters: u64 = 0
+    let best_distance: u64 = 0
+    let said: Vec<u8> = []
+    for len in 1..=3 {
+        if said_end < floor + len { break }
+        let start = said_end - len
+        let first = words[start]
+        let last = words[said_end - 1]
+        // Each round adds one word in front, so only that one has not been looked at. A said word is
+        // a word, not a letter of an acronym before it ("P D F. P D F files").
+        if len > 1 && first.trail.len() > 0 { break }
+        if first.lead.len() > 0 || first.core.len() < 2 || !std.bytes.of_str(first.core).all(std.text.is_ascii_alpha) || is_never_spelled(first.lower()) { break }
+        said = []
+        for k in start..said_end {
+            for b in std.bytes.of_str(words[k].core) { said.push(std.text.ascii_lower(b)) }
+        }
+        let set_off = cue > 0 || last.ends_clause() || run.hyphenated || run.named
+        // The letters spell the word: take as many as it has, and leave the rest ("Jon J O N I need
+        // him" keeps the "I").
+        if said.len() >= MIN_LETTERS && starts_with(run.letters, said) && (said.len() == run.letters.len() || !set_off) {
+            found = true
+            best_start = start
+            best_letters = said.len()
+            break
+        }
+        if !ends_at_pause || !onset.core.strings.all(last.trail, { c => c == ',' || c == '.' }) { continue }
+        let likeness = alike(said, run.letters)
+        if likeness is .Some(like) {
+            // Joining words claims more, so the spelling must match them more closely.
+            let close_enough = len == 1 || like.distance * 3 <= 1000
+            if close_enough && (set_off || like.sounds_same) && (!found || like.distance < best_distance) {
+                found = true
+                best_start = start
+                best_letters = run.letters.len()
+                best_distance = like.distance
+            }
+        }
+    }
+    if !found { return .None }
+    let end = run.ends[best_letters - 1]
+    let said_trail = words[said_end - 1].trail
+    let cue_trail: view str = if cue > 0 { words[run.start - 1].trail } else { "" }
+    // Letters written as initials ("J. O. N. to call me") each carry a stop, and the last one is the
+    // letter's own unless a sentence starts after it.
+    let initials = !run.hyphenated
+    for k in run.start..end {
+        if words[k].trail != "." { initials = false }
+    }
+    let sentence_follows = end >= words.len() || !onset.core.strings.starts_lower(words[end].core)
+    let run_trail: view str = if initials && !sentence_follows { "" } else { words[end - 1].trail }
+    let trail = if onset.core.strings.has_any(run_trail, ".!?") {
+        onset.core.strings.trim_start_set(run_trail, ",;").to_owned()
+    } else if onset.core.strings.has_any(said_trail, ".!?") {
+        onset.core.strings.trim_start_set(said_trail, ",;").to_owned()
+    } else if said_trail.len() == 0 && cue_trail.len() == 0 {
+        // "Call Jon J O N, I need him": the pause after the letters stays.
+        run_trail.to_owned()
+    } else {
+        // "the word cash, spelled C-A-C-H-E, in the title": the aside goes with its commas.
+        ""
+    }
+    .Some(Clarified { start: best_start, said_end, end, letters: best_letters, trail })
+}
+
+priv fn starts_with(letters: [u8], start: [u8]) -> bool {
+    letters.len() >= start.len() && letters[..start.len()].eq(start)
+}
+
+@derive(Copy)
+struct Likeness {
+    /// Edits per thousand letters.
+    distance: u64
+    sounds_same: bool
+}
+
+/// How far apart the spoken word and the spelling are, and whether they sound the same, when they are
+/// close enough to be the same word: at most half the letters differ, or they sound the same.
+priv fn alike(said: [u8], spelled: [u8]) -> Option<Likeness> {
+    let edits = onset.text.phonetic.distance(said, spelled)
+    let longest = std.num.max(said.len(), spelled.len())
+    let code = onset.text.phonetic.code(said, true)
+    let sounds_same = code.len() > 0 && code == onset.text.phonetic.code(spelled, true)
+    if edits * 2 > longest && !sounds_same { return .None }
+    .Some(Likeness { distance: edits * 1000 / longest, sounds_same })
+}

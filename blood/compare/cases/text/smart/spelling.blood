@@ -1,0 +1,28 @@
+namespace compare.text.smart.spelling
+
+@derive(std.Json)
+priv struct Pair { heard: str, replacement: str }
+
+@derive(std.Json)
+priv struct Seen { pairs: Vec<Pair>, text: str, words: Vec<str> }
+
+priv fn seen(text: str) -> Option<Seen> {
+    let .Some(found) = onset.text.smart.spelling.respell(text) else { return .None }
+    let pairs = found.pairs.map({ pair => Pair { heard: pair.heard.clone(), replacement: pair.replacement.clone() } })
+    .Some(Seen { pairs, text: found.text.clone(), words: found.words.clone() })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "respell" => c.run(seen)
+        "spelled_words" => c.run<str, Vec<Pair>> { text =>
+            onset.text.smart.spelled_words(text).map({ pair => Pair { heard: pair.heard.clone(), replacement: pair.replacement.clone() } })
+        }
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_spelling")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

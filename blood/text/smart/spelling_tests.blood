@@ -1,0 +1,32 @@
+namespace onset.text.smart.spelling
+
+priv fn assert_written(text: str, want: str) needs { std.test.Asserts } {
+    let got = if respell(text) is .Some(found) { found.text.clone() } else { "as it was" }
+    std.test.assert_eq(text, got, want)
+}
+
+test "a word is written the way it was spelled" {
+    assert_written("Ask Caitlin, K-A-I-T-L-Y-N, about it.", "Ask Kaitlyn about it.")
+    assert_written("Send it to Jon J O N.", "Send it to Jon.")
+    assert_written("the word cash, spelled C-A-C-H-E, in the title", "the word cache in the title")
+    assert_written("The word is comma see oh em ay.", "The word is coma.")
+}
+
+test "the letters end where the sentence goes on" {
+    assert_written("Call Jon J O N, I need him", "Call Jon, I need him")
+    assert_written("Call Jon J O N I need him", "Call Jon I need him")
+    assert_written("Tell Jon. J. O. N. to call me", "Tell Jon. to call me")
+}
+
+test "an acronym and letters of other words stay" {
+    assert_written("the app A P I docs", "as it was")
+    assert_written("raw R A M usage", "as it was")
+    assert_written("I see you are here", "as it was")
+    assert_written("P D F. P D F files", "as it was")
+}
+
+test "what was said and what was spelled are both known" {
+    let found = respell("Meet Caitlin, K-A-I-T-L-Y-N.") ?? Respelled { pairs: [], text: "", words: [] }
+    assert found.pairs.len() == 1 && found.pairs[0].heard == "Caitlin" && found.pairs[0].replacement == "Kaitlyn"
+    assert found.words.len() == 1 && found.words[0] == "kaitlyn"
+}
