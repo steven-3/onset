@@ -1,0 +1,682 @@
+namespace onset.text.smart.lists
+
+// A spoken list ("Here's three things. One, book the room. Two, send the invite.") becomes numbered
+// lines. The port of `crates/inflect-text/src/smart/lists.rs`.
+//
+// "One", "first" and "number two" are ordinary words far more often than they number items, so a list
+// needs positive evidence twice over:
+//
+// - Each marker starts a clause (`Evidence`): the speaker paused on both sides of it ("One, book the
+//   room." or the recognizer's "2. Send the invite."), or it follows no word that takes a number ("the
+//   first day", "by 1", "with one account") and either a pause, a subject or an instruction comes
+//   right after it ("one we ship it", "first call the vendor").
+// - The markers count 1, 2, 3 in order, and the more the speaker did to set the list off, the less else
+//   it takes. Pauses on both sides of every marker are enough, and so are three markers in a row at the
+//   start of a sentence that each open a clause. "Step one", "number one", "first thing" and "bullet"
+//   say themselves that a list is on, so two of them are enough. Otherwise the words just before the
+//   list announce it ("three things", "here are the steps", "the plan is"), and a count they give
+//   matches the items.
+//
+// An item the speaker takes back ("no, two, fix the sidebar") is dropped before filler removal, which
+// takes the "no" (`drop_corrected`).
+//
+// The scan is one pass over the words and one over the markers, so its cost grows with the length of the
+// dictation and no faster.
+
+/// How the speaker numbered an item.
+@derive(Copy, Eq)
+enum Family {
+    /// "One," or "1."
+    Cardinal
+    /// "First," or "Firstly,"
+    Ordinal
+    /// "Number one," or "Number 1."
+    Numbered
+    /// "Step one," or "Point one,"
+    Step
+    /// "First thing," or "The first thing is"
+    Thing
+    /// "A," and "B,": the item keeps its letter, which the speaker may name later.
+    Letter
+    /// "Bullet,": the item gets a dash.
+    Bullet
+}
+
+/// The words of the marker say that a list is on.
+priv fn names_a_list(family: Family) -> bool { family is .Numbered | .Step | .Thing | .Bullet }
+
+/// How sure a marker is that it opens an item.
+@derive(Copy, Eq)
+enum Evidence {
+    /// Nothing before it takes a number, and what follows may be an item: "one milk two eggs".
+    Free
+    /// It starts a clause, but the speaker paused on at most one side of it.
+    Opens
+    /// The speaker paused before and after it.
+    Paused
+}
+
+/// The words that number an item, `len` of them, and the number they name.
+@derive(Copy)
+struct Name { number: u64, family: Family, len: u64 }
+
+/// An item marker: the words from `at` to `end`, naming item `number`.
+@derive(Copy)
+struct Marker {
+    at: u64
+    end: u64
+    number: u64
+    family: Family
+    evidence: Evidence
+    /// The speaker paused before it.
+    set_off: bool
+    /// An instruction follows it: "first call the vendor".
+    instructs: bool
+    /// An instruction or a subject follows it: "one we ship it".
+    opens: bool
+}
+
+/// The words of an item that the speaker took back, and where the marker ends that says it again.
+@derive(Copy)
+struct Dropped { from: u64, to: u64, marker_end: u64 }
+
+/// A list: its markers, the index after its last item, and the items the speaker took back.
+struct List { markers: Vec<Marker>, end: u64, dropped: Vec<Dropped> }
+
+/// The number of "Finally," and "Lastly,", which end a list of ordinals.
+const LAST: u64 = 0
+/// The number of "Next," and "Bullet,", which go on with the list whatever its last number was.
+const NEXT: u64 = 1_000
+
+/// How far before the first marker the announcement may start, in words.
+const ANNOUNCE_WINDOW: u64 = 12
+
+/// Words that make the number after them part of the sentence: "the first day", "by 1", "with one
+/// account", "every second dollar".
+priv fn takes_a_number(word: str) -> bool {
+    match word {
+        "a" | "about" | "an" | "any" | "at" | "by" | "each" | "every" | "for" | "from" | "her" | "his" | "in" | "into"
+            | "its" | "just" | "my" | "no" | "of" | "on" | "only" | "or" | "our" | "than" | "that" | "the" | "their"
+            | "these" | "this" | "those" | "to" | "with" | "your" => true
+        _ => false
+    }
+}
+
+/// Nouns that take a count or a label after them: "issue 2", "room two".
+priv fn is_numbered_noun(word: str) -> bool {
+    match word {
+        "branch" | "chapter" | "figure" | "floor" | "gate" | "issue" | "item" | "level" | "line" | "number" | "option"
+            | "page" | "room" | "section" | "step" | "table" | "version" => true
+        _ => false
+    }
+}
+
+/// Subjects that open an item's clause: "one we ship it".
+priv fn is_subject(word: str) -> bool {
+    match word {
+        "he" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "it's" | "let's" | "she" | "there's" | "they" | "we" | "you" => true
+        _ => false
+    }
+}
+
+/// Instructions that open an item's clause: "first call the vendor".
+priv fn is_instruction_word(word: str) -> bool {
+    match word {
+        "add" | "adjust" | "align" | "allow" | "archive" | "ask" | "attach" | "avoid" | "back" | "book" | "bring"
+            | "build" | "bump" | "buy" | "call" | "cancel" | "center" | "change" | "check" | "choose" | "clean" | "clear"
+            | "click" | "close" | "collect" | "combine" | "compare" | "configure" | "confirm" | "connect" | "convert"
+            | "copy" | "create" | "cut" | "debug" | "decide" | "define" | "delete" | "deploy" | "describe" | "design"
+            | "disable" | "do" | "document" | "don't" | "download" | "draft" | "drop" | "edit" | "email" | "enable"
+            | "ensure" | "explain" | "export" | "extract" | "fill" | "find" | "finish" | "fix" | "follow" | "format"
+            | "generate" | "get" | "give" | "go" | "handle" | "have" | "hide" | "implement" | "import" | "improve"
+            | "include" | "increase" | "install" | "investigate" | "invite" | "keep" | "launch" | "list" | "log" | "look"
+            | "lower" | "make" | "measure" | "meet" | "merge" | "migrate" | "mock" | "move" | "never" | "open" | "order"
+            | "pack" | "paste" | "pay" | "pick" | "plan" | "post" | "prepare" | "press" | "print" | "publish" | "pull"
+            | "push" | "put" | "raise" | "read" | "rebase" | "record" | "redo" | "reduce" | "refactor" | "register"
+            | "release" | "remove" | "rename" | "render" | "reorder" | "repeat" | "replace" | "reply" | "report" | "rerun"
+            | "reset" | "resize" | "restart" | "restore" | "return" | "revert" | "review" | "rewrite" | "run" | "save"
+            | "schedule" | "scroll" | "search" | "select" | "send" | "set" | "share" | "ship" | "show" | "sign" | "simplify"
+            | "sort" | "split" | "start" | "stop" | "submit" | "support" | "swap" | "switch" | "sync" | "tag" | "take"
+            | "talk" | "tell" | "test" | "text" | "thank" | "tidy" | "translate" | "try" | "turn" | "type" | "undo"
+            | "unplug" | "update" | "upgrade" | "upload" | "use" | "validate" | "verify" | "visit" | "wait" | "wash"
+            | "watch" | "wire" | "work" | "wrap" | "write" => true
+        _ => false
+    }
+}
+
+/// Words that a lone marker does not open an item before: "one is red", "two of them", "one more
+/// thing", "first come the drinks".
+priv fn opens_no_item(word: str) -> bool {
+    match word {
+        "after" | "am" | "and" | "another" | "are" | "aren't" | "as" | "at" | "be" | "before" | "but" | "by" | "can"
+            | "come" | "comes" | "could" | "day" | "for" | "from" | "had" | "has" | "hundred" | "if" | "in" | "is" | "isn't"
+            | "last" | "million" | "more" | "of" | "on" | "or" | "other" | "percent" | "person" | "pm" | "point" | "should"
+            | "so" | "than" | "that" | "thing" | "things" | "thousand" | "time" | "times" | "to" | "was" | "wasn't" | "way"
+            | "were" | "weren't" | "which" | "who" | "will" | "with" | "would" => true
+        _ => false
+    }
+}
+
+/// Words that open what an item names: "one the menu flickers".
+priv fn opens_an_item(word: str) -> bool {
+    match word {
+        "a" | "an" | "my" | "no" | "our" | "the" | "their" | "this" | "your" => true
+        _ => false
+    }
+}
+
+/// Nouns that a count before a list names: "three things", "two options".
+priv fn is_list_noun(word: str) -> bool {
+    match word {
+        "changes" | "goals" | "ideas" | "issues" | "items" | "options" | "parts" | "points" | "priorities"
+            | "problems" | "questions" | "reasons" | "rules" | "steps" | "takeaways" | "tasks" | "things" | "tips" | "ways" => true
+        _ => false
+    }
+}
+
+/// Words before a list that announce one without a count: "here are the steps", "the plan is".
+priv fn is_announcer(word: str) -> bool {
+    match word {
+        "agenda" | "following" | "follows" | "goals" | "here" | "here's" | "ideas" | "items" | "left" | "list"
+            | "notes" | "options" | "plan" | "points" | "priorities" | "questions" | "reasons" | "steps" | "takeaways"
+            | "tasks" | "things" | "tips" => true
+        _ => false
+    }
+}
+
+pub fn format_lists(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let lists = find_lists(words, false)
+    if lists.len() == 0 { return .None }
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let next: u64 = 0
+    for list in lists {
+        let first = list.markers[0].at
+        while next < first {
+            if next + 1 == first { write_intro_end(mut out, words[..first]) } else { out.word(words[next]) }
+            next += 1
+        }
+        out.line_break(1)
+        for k in 0..list.markers.len() {
+            let marker = list.markers[k]
+            let stop = if k + 1 < list.markers.len() { list.markers[k + 1].at } else { list.end }
+            match marker.family {
+                .Bullet => { out.push("-") }
+                .Letter => {
+                    // A letter names an item up to "J".
+                    out.push("ABCDEFGHIJ"[k..k + 1])
+                    out.push(".")
+                }
+                _ => {
+                    out.text.push_u64(k + 1)
+                    out.push(".")
+                }
+            }
+            write_item(mut out, words[marker.end..stop])
+            out.line_break(1)
+        }
+        if list.end < words.len() { out.line_break(2) }
+        next = list.end
+    }
+    for word in words[next..] { out.word(word) }
+    out.trim_end_set("\n")
+    .Some(out.finish())
+}
+
+/// Ends every numbered line that ends in a word with a full stop. A language model ends each item so when
+/// it rewrites a list, and an item it must end itself breaks the draft the local model reads ahead from
+/// the transcript, which costs a forward pass per item.
+pub fn end_items(text: str) -> str {
+    let out = std.text.with_capacity(text.len() + 8)
+    let from: u64 = 0
+    while true {
+        let to = text.find_byte_in(from, text.len(), '\n')
+        let line: view str = text[from..to]
+        out.push(line)
+        let digits: u64 = 0
+        while digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) { digits += 1 }
+        let numbered = digits > 0 && line[digits..].starts_with(". ")
+        if numbered && onset.core.chars.last(line) is .Some(c) && std.text.is_alphanumeric(c) { out.push(".") }
+        if to == text.len() { break }
+        out.push("\n")
+        from = to + 1
+    }
+    out
+}
+
+/// Drops a filler that follows a list marker and its pause, before filler removal takes the pause with
+/// it ("One, um, update" would become "One update"). Runs before filler removal, and drops nothing but
+/// the filler, which filler removal drops anyway.
+pub fn keep_marker_pauses(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        out.word(words[i])
+        if i + 1 < words.len() && words[i].trail.starts_with(",") && words[i + 1].lead.len() == 0
+            && words[i + 1].lower() is "um" | "uh" | "er" | "erm" | "ah" && numbers_an_item(words[i]) {
+            changed = true
+            i += 1
+        }
+        i += 1
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+priv fn numbers_an_item(word: onset.text.smart.words.Word) -> bool {
+    cardinal(word).is_some() || ordinal(word).is_some() || adverb(word).is_some() || word.lower() is "finally" | "lastly"
+}
+
+/// Drops an item the speaker took back and said again: "Two, fix the footer. No, two, fix the sidebar."
+/// keeps the second. Runs before filler removal, which may drop the words that say so.
+pub fn drop_corrected(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let dropped: Vec<Dropped> = []
+    for list in find_lists(words, true) {
+        for gone in list.dropped { dropped.push(gone) }
+    }
+    if dropped.len() == 0 { return .None }
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    for i in 0..words.len() {
+        if dropped.any({ gone => gone.from <= i && i < gone.to }) { continue }
+        out.word(words[i])
+        // The pause that set the item off went with the words before it.
+        if words[i].trail.len() == 0 && dropped.any({ gone => gone.marker_end == i + 1 }) { out.push(",") }
+    }
+    .Some(out.finish())
+}
+
+/// The lists in the dictation, each a run of markers numbered 1, 2, 3. With `corrected`, an item said
+/// again after "no" takes the place of the one before it.
+priv fn find_lists(words: [onset.text.smart.words.Word], corrected: bool) -> Vec<List> {
+    let lists: Vec<List> = []
+    let current: Vec<Marker> = []
+    let dropped: Vec<Dropped> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let .Some(marker) = marker_at(words, i) else {
+            i += 1
+            continue
+        }
+        // "Two, add three tests." inside a list set off by pauses: "three" is a count.
+        if current.len() > 0 && (marker.evidence == .Free || (marker.evidence == .Opens && !marker.set_off && !marker.opens)) {
+            let firm = !current.any({ m => m.evidence == .Free })
+            if firm || current[current.len() - 1].family != marker.family {
+                i += 1
+                continue
+            }
+        }
+        i = marker.end
+        if current.len() > 0 && misheard_between(words, current[current.len() - 1], marker) is .Some(missing) { current.push(missing) }
+        let follows = false
+        if current.len() > 0 {
+            let last = current[current.len() - 1]
+            if corrected && last.family == marker.family && last.number == marker.number && takes_back(words, last.end, marker.at) {
+                dropped.push(Dropped { from: last.at, to: marker.at, marker_end: marker.end })
+                // The words that take the item back set it off.
+                current[current.len() - 1] = Marker { evidence: .Paused, ..marker }
+                continue
+            }
+            follows = last.family == marker.family && last.number != LAST && marker.at > last.end
+                && (marker.number == last.number + 1 || marker.number == NEXT || marker.number == LAST || (last.number == NEXT && marker.number > 1))
+        }
+        if !follows {
+            let run = std.mem.take(mut current)
+            let gone = std.mem.take(mut dropped)
+            push_accepted(words, move run, move gone, marker.at, mut lists)
+        }
+        if follows || marker.number == 1 || marker.family == .Bullet { current.push(marker) }
+    }
+    push_accepted(words, move current, move dropped, words.len(), mut lists)
+    lists
+}
+
+/// The marker between two that count on by two: a recognizer writes "one fix the page two update the
+/// price three send it" as "1 fix the page to update the price 3 send it".
+priv fn misheard_between(words: [onset.text.smart.words.Word], prev: Marker, next: Marker) -> Option<Marker> {
+    if prev.family != .Cardinal || next.family != .Cardinal || prev.evidence == .Free || next.evidence == .Free || next.number != prev.number + 2 { return .None }
+    if prev.number != 1 && prev.number != 3 { return .None }
+    let found: Option<u64> = .None
+    for at in prev.end + 1..next.at.saturating_sub(1) {
+        let word = words[at].lower()
+        let sounds_like = if prev.number == 1 { word is "to" | "too" } else { word == "for" }
+        if sounds_like && words[at].lead.len() == 0 && is_instruction(words[at + 1]) {
+            // "To" twice: nobody can tell which one it was.
+            if found.is_some() { return .None }
+            found = .Some(at)
+        }
+    }
+    let .Some(at) = found else { return .None }
+    .Some(Marker { at, end: at + 1, number: prev.number + 1, family: .Cardinal, evidence: .Opens, set_off: false, instructs: true, opens: true })
+}
+
+/// The words before word `at` take back the item whose marker ends at `from`: "no, two, fix the
+/// sidebar".
+priv fn takes_back(words: [onset.text.smart.words.Word], from: u64, at: u64) -> bool {
+    if at < from + 2 { return false }
+    let last = words[at - 1].lower()
+    if words[at - 2].ends_clause() && last is "no" | "wait" | "sorry" | "actually" { return true }
+    if at < from + 3 || !words[at - 3].ends_clause() { return false }
+    let before = words[at - 2].lower()
+    match last {
+        "wait" | "actually" => before == "no"
+        "no" => before == "wait"
+        "sorry" => before is "oh" | "no"
+        "mean" => before == "i"
+        "that" => before is "scratch" | "make"
+        _ => false
+    }
+}
+
+/// Keeps a run of markers when the evidence says it is a list. Its last item never goes past `limit`,
+/// the next marker.
+priv fn push_accepted(words: [onset.text.smart.words.Word], move markers: Vec<Marker>, move dropped: Vec<Dropped>, limit: u64, mut lists: Vec<List>) {
+    if markers.len() < 2 { return }
+    let first = markers[0]
+    let last = markers[markers.len() - 1]
+    let several_sentences = false
+    for k in 1..markers.len() {
+        for word in words[markers[k - 1].end..markers[k].at - 1] { if word.ends_sentence() { several_sentences = true } }
+    }
+    let end = last_item_end(words, last.end, limit, several_sentences)
+    if end <= last.end || !is_a_list(words, markers, first, end) { return }
+    lists.push(List { markers, end, dropped })
+}
+
+priv fn is_a_list(words: [onset.text.smart.words.Word], markers: [Marker], first: Marker, end: u64) -> bool {
+    let instruct = !markers.any({ m => !m.instructs })
+    // "First, we ate. Next, we slept." tells a story.
+    if first.family == .Ordinal && markers.any({ m => m.number == NEXT }) && (markers.len() < 3 || !instruct) { return false }
+    let free = markers.any({ m => m.evidence == .Free })
+    let paused = !markers.any({ m => m.evidence != .Paused })
+    // "First, I'm busy, and second, I'm tired" gives reasons in a sentence.
+    let reasons = first.family == .Ordinal && markers.len() == 2 && markers.any({ m => m.opens && !m.instructs })
+    if paused && !reasons { return true }
+    // "Two arms, one heart and two eyes" counts them, "two bugs one the menu flickers two the search is
+    // slow" lists them.
+    let items = !free || markers.len() >= 3 || !markers.any({ m => !m.opens && !opens_an_item(words[m.end].lower()) })
+    if items && is_announced(words, first.at, markers.len(), free) && are_substantial(markers, end, if free { 1 } else { 2 }) { return true }
+    if free || paused || markers.len() < (if names_a_list(first.family) { 2 } else { 3 }) || !are_substantial(markers, end, 2) { return false }
+    // "I need you to one rename the button two remove ..."
+    let starts = first.set_off || (first.at > 0 && words[first.at - 1].is("to"))
+    starts || instruct || !markers[1..].any({ m => m.evidence != .Paused })
+}
+
+/// An item without pauses around its marker holds at least two words: "one we ship it".
+priv fn are_substantial(markers: [Marker], end: u64, wanted: u64) -> bool {
+    for k in 0..markers.len() {
+        let stop = if k + 1 < markers.len() { markers[k + 1].at } else { end }
+        if markers[k].evidence != .Paused && stop - markers[k].end < wanted { return false }
+    }
+    true
+}
+
+priv fn marker_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Marker> {
+    let .Some(name) = named_marker(words, i) else { return .None }
+    let end = i + name.len
+    if end >= words.len() { return .None }
+    let family = name.family
+    let last = words[end - 1]
+    let next = words[end].lower()
+    let next_is_bare = words[end].lead.len() == 0
+    let paused_after = onset.core.strings.starts_with_any(last.trail, ",.:);")
+    // "And third," and "and third we sign it": the "and" or "then" before a marker opens the item with
+    // it.
+    let joins = i >= 1 && words[i - 1].trail.len() == 0 && words[i - 1].lead.len() == 0 && words[i - 1].lower() is "and" | "then" | "or"
+    let at = if joins { i - 1 } else { i }
+    let set_off = paused_before(words, at)
+    let instructs = next_is_bare && is_instruction_word(next)
+    let opens = instructs || (next_is_bare && is_subject(next))
+    let evidence: Evidence = .Paused
+    if family == .Thing {
+        // "First thing tomorrow" and "the first thing I noticed" open nothing.
+        if !set_off || !(paused_after || last.lower() is "is" | "to" || instructs) || opens_no_item(next) { return .None }
+    } else if family == .Letter || (family == .Ordinal && name.number == NEXT) {
+        // "A. Fix the header B. Update the footer C. Ship it"
+        let initial = family == .Letter && last.trail == "." && instructs
+        if !paused_after || !(set_off || initial) { return .None }
+        if !set_off { evidence = .Opens }
+    } else if !(set_off && paused_after) {
+        let free = set_off || !is_taken(words, at, family, instructs, paused_after)
+        if free && (opens || paused_after) {
+            evidence = .Opens
+        } else if family == .Step && set_off && next == "is" && instructs_after(words, end) {
+            // "Step one is to open the app."
+            evidence = .Opens
+            end += 2
+        } else if free && words[i].trail.len() == 0 && !opens_no_item(next) && cardinal(words[end]).is_none() && !onset.text.smart.counts.is_unit(words[end]) {
+            evidence = .Free
+        } else {
+            return .None
+        }
+    }
+    .Some(Marker { at, end, number: name.number, family, evidence, set_off, instructs, opens })
+}
+
+/// The word before word `at` takes the number there.
+priv fn is_taken(words: [onset.text.smart.words.Word], at: u64, family: Family, instructs: bool, paused_after: bool) -> bool {
+    if at == 0 { return false }
+    let before = words[at - 1].lower()
+    if takes_a_number(before) && !(before == "to" && (instructs || paused_after)) { return true }
+    family == .Cardinal && !instructs && is_numbered_noun(before)
+}
+
+/// The words of a marker at word `i`.
+priv fn named_marker(words: [onset.text.smart.words.Word], i: u64) -> Option<Name> {
+    let word = words[i]
+    if word.lead.len() > 0 { return .None }
+    let lower = word.lower()
+    let joined = word.trail.len() == 0
+    if joined && i + 1 < words.len() && lower is "number" | "step" | "point" | "item" | "task" && cardinal(words[i + 1]) is .Some(number) {
+        return .Some(Name { number, family: if lower == "number" { .Numbered } else { .Step }, len: 2 })
+    }
+    let bullet = if joined && lower is "next" | "new" | "another" { i + 1 } else { i }
+    if bullet < words.len() && words[bullet].is("bullet") {
+        let point = words[bullet].trail.len() == 0 && bullet + 1 < words.len() && words[bullet + 1].is("point")
+        return .Some(Name { number: NEXT, family: .Bullet, len: if point { bullet + 2 - i } else { bullet + 1 - i } })
+    }
+    if cardinal(word) is .Some(number) { return .Some(Name { number, family: .Cardinal, len: 1 }) }
+    let the = joined && lower == "the"
+    let at = if the { i + 1 } else { i }
+    if at >= words.len() { return .None }
+    let place = words[at]
+    if place.trail.len() == 0 && at + 1 < words.len() && words[at + 1].is("thing") && place_of(place) is .Some(number) {
+        // "The first thing is", "First thing is to call".
+        let end = at + 2
+        if words[at + 1].trail.len() == 0 && end < words.len() && words[end].is("is") {
+            end += 1
+            if instructs_after(words, end - 1) { end += 1 }
+        }
+        return .Some(Name { number, family: .Thing, len: end - i })
+    }
+    if the { return .None }
+    if lower is "finally" | "lastly" { return .Some(Name { number: LAST, family: .Ordinal, len: 1 }) }
+    if lower == "next" { return .Some(Name { number: NEXT, family: .Ordinal, len: 1 }) }
+    if lower.len() == 1 && lower.byte(0) >= 'a' && lower.byte(0) <= 'j' { return .Some(Name { number: (lower.byte(0) - 'a').to_u64() + 1, family: .Letter, len: 1 }) }
+    let place = ordinal(word)
+    if place.is_none() { place = adverb(word) }
+    let .Some(number) = place else { return .None }
+    .Some(Name { number, family: .Ordinal, len: 1 })
+}
+
+/// The place that the word before "thing" names.
+priv fn place_of(word: onset.text.smart.words.Word) -> Option<u64> {
+    let number = ordinal(word)
+    if number.is_some() { return number }
+    match word.lower() {
+        "next" => .Some(NEXT)
+        "last" | "final" => .Some(LAST)
+        _ => .None
+    }
+}
+
+/// "is to open": word `at` is "is", and an instruction follows after "to".
+priv fn instructs_after(words: [onset.text.smart.words.Word], at: u64) -> bool {
+    at + 2 < words.len() && words[at].trail.len() == 0 && words[at + 1].is("to") && words[at + 1].trail.len() == 0 && is_instruction(words[at + 2])
+}
+
+priv fn is_instruction(word: onset.text.smart.words.Word) -> bool { is_instruction_word(word.lower()) }
+
+/// The speaker paused before word `at`: it starts the dictation or a line, or punctuation ends the word
+/// before it ("add . Second," counts the lone full stop).
+priv fn paused_before(words: [onset.text.smart.words.Word], at: u64) -> bool {
+    at == 0 || words[at].starts_line() || words[at - 1].ends_clause() || words[at - 1].core is "." | "!" | "?" | ";" | ":"
+}
+
+/// "one" or "1" with nothing else in the word.
+priv fn cardinal(word: onset.text.smart.words.Word) -> Option<u64> {
+    if word.lead.len() > 0 { return .None }
+    match word.lower() {
+        "one" => .Some(1)
+        "two" => .Some(2)
+        "three" => .Some(3)
+        "four" => .Some(4)
+        "five" => .Some(5)
+        "six" => .Some(6)
+        "seven" => .Some(7)
+        "eight" => .Some(8)
+        "nine" => .Some(9)
+        "ten" => .Some(10)
+        _ => if onset.text.smart.words.whole(word.core) is .Some(number) && number >= 1 && number <= 20 { .Some(number) } else { .None }
+    }
+}
+
+priv fn ordinal(word: onset.text.smart.words.Word) -> Option<u64> {
+    if word.lead.len() > 0 { return .None }
+    match word.lower() {
+        "first" => .Some(1)
+        "second" => .Some(2)
+        "third" => .Some(3)
+        "fourth" => .Some(4)
+        "fifth" => .Some(5)
+        "sixth" => .Some(6)
+        "seventh" => .Some(7)
+        "eighth" => .Some(8)
+        "ninth" => .Some(9)
+        "tenth" => .Some(10)
+        _ => .None
+    }
+}
+
+priv fn adverb(word: onset.text.smart.words.Word) -> Option<u64> {
+    if word.lead.len() > 0 { return .None }
+    match word.lower() {
+        "firstly" => .Some(1)
+        "secondly" => .Some(2)
+        "thirdly" => .Some(3)
+        "fourthly" => .Some(4)
+        "fifthly" => .Some(5)
+        "sixthly" => .Some(6)
+        "seventhly" => .Some(7)
+        "eighthly" => .Some(8)
+        "ninthly" => .Some(9)
+        "tenthly" => .Some(10)
+        _ => .None
+    }
+}
+
+/// What the words just before the first marker say about a list, read back at most `ANNOUNCE_WINDOW`
+/// words and no further than the start of the sentence before: that it has `items` items ("three
+/// things"), or that one follows ("here are the steps"). `free` says that a marker has no evidence.
+priv fn is_announced(words: [onset.text.smart.words.Word], at: u64, items: u64, free: bool) -> bool {
+    let start = at.saturating_sub(ANNOUNCE_WINDOW)
+    let sentence_ends: u64 = 0
+    let k = at
+    while k > start {
+        k -= 1
+        if k + 1 < at && words[k].ends_sentence() {
+            sentence_ends += 1
+            if sentence_ends == 2 { start = k + 1 }
+        }
+    }
+    for k in start..at {
+        if words[k].trail.len() == 0 && cardinal(words[k]) is .Some(count) && count >= 2 {
+            for noun in words[k + 1..std.num.min(k + 3, at)] {
+                if is_list_noun(noun.lower()) || (onset.text.smart.counts.is_plural(noun) && !onset.text.smart.counts.is_unit(noun)) { return count == items }
+            }
+        }
+    }
+    if free && items < 3 { return false }
+    for k in start..at {
+        let word = words[k].lower()
+        if is_announcer(word) || (word == "plan" && k + 1 < at && words[k + 1].is("is")) { return true }
+    }
+    false
+}
+
+/// Where the last item ends: with its first sentence when more text follows it, and at `limit`. A
+/// sentence about the item stays with it ("Two, the search is slow. It takes forever."), and words that
+/// close a message do not ("three ship it let me know if that works"). `several_sentences` says an item
+/// before it has more than one.
+priv fn last_item_end(words: [onset.text.smart.words.Word], start: u64, limit: u64, several_sentences: bool) -> u64 {
+    for i in start..limit {
+        if i > start && (words[i].starts_line() || closes_the_message(words[i..])) { return i }
+        if words[i].ends_sentence() && i + 1 < words.len() {
+            let next = words[i + 1].lower()
+            let about_it = next is "it" | "it's" | "its" | "they" | "they're" || (several_sentences && next is "this" | "these" | "because")
+            if !about_it || i + 1 >= limit { return i + 1 }
+        }
+    }
+    limit
+}
+
+/// The words open a sentence after the list, when the speaker made no pause before them.
+priv fn closes_the_message(words: [onset.text.smart.words.Word]) -> bool {
+    match words[0].lower() {
+        "thanks" => true
+        "thank" => says(words, 1, "you")
+        "that's" => says(words, 1, "it") || says(words, 1, "all")
+        "let" => says(words, 1, "me") && says(words, 2, "know")
+        "please" => says(words, 1, "let") && says(words, 2, "me") && says(words, 3, "know")
+        _ => false
+    }
+}
+
+priv fn says(words: [onset.text.smart.words.Word], at: u64, word: str) -> bool { at < words.len() && words[at].is(word) }
+
+/// Writes the last word of `intro`, the words before the list, with a colon after it.
+priv fn write_intro_end(mut out: onset.text.smart.words.Out, intro: [onset.text.smart.words.Word]) {
+    let last = intro[intro.len() - 1]
+    out.gap(last.gap)
+    out.push(last.lead)
+    out.push(last.core)
+    let trail = onset.core.strings.trim_end_set(last.trail, ".,;:")
+    out.push(trail)
+    if trail.ends_with("?") || trail.ends_with("!") { return }
+    out.push(if last.trail.ends_with(".") && !announces_list(intro) { "." } else { ":" })
+}
+
+/// The last sentence of `intro` says that a list follows.
+priv fn announces_list(intro: [onset.text.smart.words.Word]) -> bool {
+    let k = intro.len()
+    while k > 0 {
+        k -= 1
+        if k + 1 < intro.len() && intro[k].ends_sentence() { return false }
+        let word = intro[k].lower()
+        if is_announcer(word) || is_list_noun(word) || word is "these" | "this" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"
+            || onset.text.smart.words.is_digits(intro[k].core) { return true }
+    }
+    false
+}
+
+/// Writes one item after its label: every word the speaker said in it, the first capitalized, without
+/// the pause that ended it.
+priv fn write_item(mut out: onset.text.smart.words.Out, item: [onset.text.smart.words.Word]) {
+    let several_sentences = false
+    let text = ""
+    for i in 0..item.len() {
+        let word = item[i]
+        if i > 0 { text.push(" ") }
+        text.push(word.lead)
+        text.push(word.core)
+        if i + 1 < item.len() {
+            text.push(word.trail)
+            if word.ends_sentence() { several_sentences = true }
+        } else {
+            text.push(if several_sentences { word.trail } else { onset.core.strings.trim_end_set(word.trail, ".,;:") })
+        }
+    }
+    out.push(" ")
+    onset.text.smart.words.push_capitalized(mut out.text, text)
+}

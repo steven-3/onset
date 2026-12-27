@@ -1,0 +1,16 @@
+namespace compare.text.smart.lists
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "format_lists" => c.run(onset.text.smart.lists.format_lists)
+        "drop_corrected" => c.run(onset.text.smart.lists.drop_corrected)
+        "keep_marker_pauses" => c.run(onset.text.smart.lists.keep_marker_pauses)
+        "end_items" => c.run(onset.text.smart.lists.end_items)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_lists")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
