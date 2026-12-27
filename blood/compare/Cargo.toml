@@ -1,0 +1,12 @@
+# Holds each ported module against the Rust it replaces. Run it with `make blood`.
+[package]
+name = "onset-blood-compare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
