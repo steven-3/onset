@@ -150,6 +150,12 @@ pub(crate) fn cut_off() -> InflectError {
     InflectError::Llm("the answer was cut off at its length limit".to_owned())
 }
 
+/// The answer ended and nothing in it said that it is whole, as when the connection broke where
+/// that does not show.
+pub(crate) fn broken_off() -> InflectError {
+    InflectError::Network("the answer stopped before it was complete".to_owned())
+}
+
 pub(crate) fn map_transport_error(err: ureq::Error, deadline: Instant) -> InflectError {
     if Instant::now() >= deadline {
         return InflectError::Network("request deadline expired".to_owned());
