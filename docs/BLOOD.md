@@ -232,8 +232,12 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 | `platform/hotkey`: state, tap_select | 300,000 made-up courses of keys, with reconciling and changed shortcuts, no difference in any step | nearly twice as fast: a course takes 1.1 instead of 2.0 µs |
 | `platform/macos`: browser, clock, keycodes, screen_text, secure_input | 0.5 million, no difference. 200,000 are made-up Macs with password fields, floating panels, a lock screen, an app that answers late | as fast to several times faster, except whether a browser window is private: 0.2 instead of 0.13 µs |
 | `os/mac`: hotkey, ax, page, pasted_field, screen_text, secure_input, front_app, layout, account, permissions, memory | 12,000 courses of keys through the callback of the tap, and 1,300 looks at the same window by both sides, no difference | A look at a window 0.42 ms, a field 0.15 ms, the character before the cursor 3 µs: the same. A key that is no shortcut 84 instead of 42 ns, and it asks for no memory. 3,000 looks keep no memory on either side |
+| `engine`: storage, settings_store, vocab_store, history_store | 44,000 files and courses of changes, no difference: damaged, half written, older and newer files, a file others may read, a full disk, and both sides changing one History at the same time | The newest 50 of 20,000 entries as fast (75 µs), a search in them 35 % faster (10 ms), the vocabulary read 4 times faster. Reading the settings 35 % slower: 1.8 instead of 1.3 ms, with writing the test file. A change is as fast to 25 % slower, nearly all of it the disk |
+| `engine/log` | 61,500 lines and files, no difference | a line takes 0.25 µs on the thread that says it |
+| `engine/helper`, `engine/helper/agenda` | 79,000, no difference. 15,000 are made-up courses of frames in pieces, clicks, switches, clocks and time zones, 3,000 of them over whole days | a course takes less than half the time, a flight or a meeting looked for in an event 10 % less |
+| `cli`: config, metrics | 51,000, no difference | listing the settings twice as fast, changing one 3 times. All of them as JSON 2.5 instead of 1.8 µs |
 
-Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request.
+Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request. A count of alerts from outside that was too large to add to stopped a build with checks, and started again from zero in a release. A paste whose words could not be written lost what was on the clipboard.
 
 ### Updates
 
@@ -281,6 +285,18 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
 - The comparison reads a window of its own, off the screen and behind all others. While the display sleeps macOS shows no window, and then `platform.macos.window` says SKIPPED. `caffeinate -u -t 60` wakes it.
 - Not checked, because this Mac is used while locked and no permission question may be answered: a live tap and keys held back from a real app, Cmd-V arriving in one, sleep and wake, the questions for permissions, real Chromium and Electron fields, and the panel of 1Password.
 
+### Stores, log and helper rules
+
+- `onset.engine.storage` has what the stores share: the lock between processes, the file rights, and writing beside a file before taking its place. The lock files and their names are those of the Rust, so both may run on one folder.
+- **A History line with a broken byte in its words stays**, and shows U+FFFD there, as in Rust. When its id or the name of a field is broken, both leave it out.
+- **The log is formatted by the thread that says something**, and only the finished line goes to the thread that writes. The Rust hands the parts over and formats there. A full queue drops lines and the next one says how many, as before.
+- `log.finish` waits for the disk no longer than it is told, and then leaves its thread behind. A disk that hangs cannot hold up quitting. A test does that with a pipe nobody reads.
+- `onset.engine.adapters` has a layer without state for the services and one for the models, so every thread of the engine may ask them. A search on Hugging Face opens its own connection each time, where the Rust keeps one.
+- `onset.os.homes` finds the folders that no reason of a failure may name. Whoever makes such a reason passes them to `onset.core.failure`.
+- Blood counts how often a word of the vocabulary came up to 4,294,967,295 and stays there. The Rust starts again from zero in a release.
+- Not compared: a path with `..` in it, and an entry of History written as a list instead of an object, which `serde` reads and nothing ever wrote.
+- Not checked: a real second Mac user reading the files, a network drive, and Hugging Face itself.
+
 Waits for step 8, the Windows app:
 
 - In `audio`: WASAPI and what it says when Windows denies the microphone (`(os error 5)`, `0x80070005`), and PipeWire and ALSA on Linux. Both say nothing about how a microphone is connected.
@@ -288,6 +304,7 @@ Waits for step 8, the Windows app:
 
 - In `models`: the free space and the lock file of Windows. In `llm`: an RSA check for Windows.
 - In `platform`: all of `windows/` (account, browsers, clipboard, clipboard_logic, cursor, cursor_logic, front_app, front_app_logic, hotkey, hotkey_logic, inject, input_logic, keycodes, permissions, permissions_logic, secrets, secrets_logic), `linux.rs`, and the Windows and Linux branches of `account`, `front_app`, `hotkey/mod`, `inject`, `language`, `permissions` and `secrets`. With them `active_layout_has_altgr`, and the shortcut that pastes the last dictation on Windows.
+- In `cli/metrics`: the figures of a process, the version, the processor and the graphics cards of Windows, with their tests.
 - `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
 - In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.
 - The shortcut on Windows is the right Control key, and the words say "this PC".
