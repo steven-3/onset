@@ -64,9 +64,7 @@ fn Helper.write(mut h: Helper, bytes: [u8], deadline: u64) fails { Failure } {
 pub fn Helper.receive(mut h: Helper, deadline: u64) -> Vec<u8> fails { Failure } {
     loop {
         if whole(h.left)? is .Some(length) {
-            let bytes = std.mem.replace(mut h.left, std.bytes.Bytes.new()).into_vec()
-            h.left.push_bytes(bytes.view_of()[4 + length..])
-            return bytes.slice(4, 4 + length)
+            return cut(mut h.left, length)
         }
         let now = std.perf.now_ns()
         if now >= deadline { fail .TimedOut }
@@ -76,6 +74,12 @@ pub fn Helper.receive(mut h: Helper, deadline: u64) -> Vec<u8> fails { Failure }
         }
         if read == 0 { fail .Died }
     }
+}
+
+fn cut(mut left: std.bytes.Bytes, length: u64) -> Vec<u8> {
+    let bytes = std.mem.replace(mut left, std.bytes.Bytes.new()).into_vec()
+    left.push_bytes(bytes.view_of()[4 + length..])
+    bytes.slice(4, 4 + length)
 }
 
 /// The length of the first frame in `bytes`, once all of it is there.
@@ -101,6 +105,24 @@ pub fn kill(move h: Helper) needs { std.sys.Process } {
     let _ = stop(move h, 0)
 }
 
+/// The helper's side: the next frame of Onset, or none once Onset has closed the pipe or is gone.
+pub fn next(mut left: std.bytes.Bytes) -> Option<Vec<u8>> needs { std.sys.Stdio } fails { Failure } {
+    loop {
+        if whole(left)? is .Some(length) { return .Some(cut(mut left, length)) }
+        let read: Option<u64> = try std.sys.Stdio.read_in(mut left)
+        if (read ?? 0) == 0 { return .None }
+    }
+}
+
+/// The helper's side: answers with a frame. Nothing else may go to stdout.
+pub fn answer(payload: [u8]) needs { std.sys.Stdio } fails { Failure } {
+    if payload.len() > MAX_FRAME { fail .TooLong { bytes: payload.len() } }
+    let frame = std.bytes.Bytes.new()
+    frame.push_u32_le(payload.len().to_u32())
+    frame.push_bytes(payload)
+    try { std.sys.Stdio.write_out(frame)? } catch { std.sys.IoError { .. } => fail Failure.Died }
+}
+
 test "frames go there and back, also long ones and several at once" {
     provide { std.sys.SystemProcess } {
         // It sends back what it gets, and ends with its stdin.
@@ -114,7 +136,10 @@ test "frames go there and back, also long ones and several at once" {
         assert cat.receive(deadline)?.view_of() == b"one"
         assert cat.receive(deadline)?.len() == 0
         assert cat.receive(deadline)? == long
+        // One that was started later does not hold its pipe open.
+        let other = start("/bin/cat", [])?
         assert stop(move cat, 2_000_000_000)
+        assert stop(move other, 2_000_000_000)
     }
 }
 
