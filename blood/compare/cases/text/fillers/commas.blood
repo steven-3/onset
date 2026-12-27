@@ -1,0 +1,14 @@
+namespace compare.text.fillers.commas
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "is_auxiliary" => c.run(onset.text.fillers.commas.is_auxiliary)
+        "clash" => c.run<compare.text.fillers.Beside, bool> { i => onset.text.fillers.commas.clash(i.word, i.next, i.after) }
+        _ => {}
+    }
+}
+
+@export("compare_text_fillers_commas")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

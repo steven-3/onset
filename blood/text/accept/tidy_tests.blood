@@ -1,0 +1,22 @@
+namespace onset.text.accept.tidy
+
+test "the pieces of a text put together are the text" {
+    let text = "Ask Dr. Hale.  Then go!\n- one. two\n\n 3. x "
+    let again = ""
+    let found = split_sentences(text)
+    for sentence in found {
+        again.push(sentence.marker)
+        again.push(sentence.text)
+        again.push(sentence.gap)
+    }
+    assert again == text
+    assert found[0].text == "Ask Dr. Hale."
+    assert found[2].marker == "- " && found[2].text == "one."
+}
+
+test "a word of code keeps its small letter" {
+    assert capitalized("the door") == "The door"
+    assert capitalized("git push it") == "git push it" && capitalized("git is fine") == "Git is fine"
+    assert capitalized("src/app.ts is long") == "src/app.ts is long"
+    assert capitalized("élan") == "Élan"
+}

@@ -1,0 +1,14 @@
+namespace onset.text.smart.english
+
+test "no message word is English" {
+    for word in ["amigo", "bonne", "danke", "gute", "salut", "ciao"] {
+        assert is_message_word(word) && !onset.text.common_words.is_common_english_word(word) && !is_spoken_english_word(word)
+    }
+}
+
+test "names and other scripts do not count" {
+    assert !looks_english("Conozco New Line Cinema desde niño")
+    assert looks_english("Please ask 李 about the twenty five dollars")
+    assert looks_foreign("Merci beaucoup, bonne nuit.")
+    assert !looks_foreign("ES Lint complains") && !looks_foreign("Cool.")
+}

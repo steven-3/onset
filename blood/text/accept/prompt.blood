@@ -1,0 +1,111 @@
+namespace onset.text.accept.prompt
+
+// Words, sentences and what they ask for. The port of `crates/inflect-text/src/accept/prompt.rs`,
+// so far only what other modules use.
+
+/// `text` asks the assistant to do something: "can you rename it?".
+pub fn asks_for_an_action(_text: str) -> bool { onset.text.not_ported.yet() }
+
+/// `sentence` without the words it only begins with, or as it was.
+pub fn without_opener(_sentence: str) -> str { onset.text.not_ported.yet() }
+
+/// "Dr." and "Mrs." stand before a name, so no sentence ends there.
+pub fn ends_in_a_title(text: str) -> bool {
+    let to = onset.core.chars.skip_spaces_back(text, 0, text.len())
+    let from = to
+    while from > 0 {
+        let before = std.text.char_start_before(text, from)
+        if std.text.is_whitespace(std.text.decode_char(text, before).c) { break }
+        from = before
+    }
+    match onset.core.strings.trim_start_where(text[from..to], { c => !std.text.is_alphanumeric(c) }) {
+        "Dr." | "Mr." | "Mrs." | "Ms." | "Mx." | "Prof." => true
+        _ => false
+    }
+}
+
+/// Where the words of `text` stand: letters, digits and apostrophes inside a word.
+pub fn word_spans(text: str) -> Vec<onset.core.voice.Span> {
+    let spans: Vec<onset.core.voice.Span> = Vec.with_capacity(text.len() / 5 + 1)
+    let start: u64 = 0
+    // Behind the last letter or digit, and 0 between words.
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if std.text.is_alphanumeric(next.c) {
+            if end == 0 { start = at }
+            end = at + next.len
+        } else if end > 0 && next.c != '\'' && next.c != 0x2019 {
+            spans.push(onset.core.voice.Span { start, end })
+            end = 0
+        }
+        at += next.len
+    }
+    if end > 0 { spans.push(onset.core.voice.Span { start, end }) }
+    spans
+}
+
+/// Lowercase words with straight apostrophes kept inside them.
+pub fn lower_words(text: str) -> Vec<str> {
+    let words: Vec<str> = Vec.with_capacity(text.len() / 5 + 1)
+    for span in word_spans(text) { words.push(onset.core.chars.lowercase(onset.core.strings.straight(text[span.start..span.end]))) }
+    words
+}
+
+/// The words after "so" say what something is for: "so it doesn't tip over", "so we can see it".
+/// "So I don't know" and "so we have two lists" only begin.
+pub fn so_says_what_for(rest: [str]) -> bool {
+    let someone = match onset.core.strings.at(rest, 0) {
+        "it" | "we" | "they" | "you" | "he" | "she" | "i" | "nobody" | "everyone" | "people" => true
+        _ => false
+    }
+    if !someone { return false }
+    let may = onset.core.strings.at(rest, 1)
+    let does = onset.core.strings.at(rest, 2)
+    let begins = match does {
+        "think" | "know" | "guess" | "really" | "believe" => true
+        "see" | "want" | "like" => may == "don't"
+        _ => false
+    }
+    if begins { return false }
+    match may {
+        "can" | "can't" | "could" | "couldn't" | "doesn't" | "don't" | "won't" | "will" | "would" | "wouldn't" => true
+        _ => false
+    }
+}
+
+/// `word` without "ing", "ed", "es", "s" or "e", and without the doubled consonant before it
+/// ("running" is "run", "moving" is "move"), when at least three letters remain.
+pub fn word_stem(word: str) -> view str {
+    for ending in ["ing", "ed", "es", "s", "e"] {
+        if !word.ends_with(ending) || word.len() < ending.len() + 3 { continue }
+        let n = word.len() - ending.len()
+        if !std.text.is_ascii(word[..n]) { continue }
+        let doubled = word.byte(n - 1) == word.byte(n - 2)
+        return word[..if doubled && n > 3 && ending != "e" { n - 1 } else { n }]
+    }
+    word
+}
+
+/// The length of a leading "- " or "12. " list marker, with the spaces before it.
+pub fn list_marker_len(line: str) -> u64 {
+    let indent = onset.core.chars.skip_spaces(line, 0)
+    if line.matches_at(indent, "- ") { return indent + 2 }
+    let at = indent
+    while at < line.len() && std.text.is_ascii_digit(line.byte(at)) { at += 1 }
+    if at > indent && line.matches_at(at, ". ") { at + 2 } else { 0 }
+}
+
+/// The length of the first sentence of `text`, with the spaces after its end mark.
+pub fn sentence_len(text: str) -> u64 {
+    let bytes: [u8] = text
+    for at in 0..bytes.len() {
+        let b = bytes[at]
+        if (b != '.' && b != '?' && b != '!') || at + 1 == bytes.len() || bytes[at + 1] != ' ' || ends_in_a_title(text[..at + 1]) { continue }
+        let end = at + 1
+        while end < bytes.len() && bytes[end] == ' ' { end += 1 }
+        return end
+    }
+    text.len()
+}

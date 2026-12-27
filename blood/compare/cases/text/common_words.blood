@@ -1,0 +1,13 @@
+namespace compare.text.common_words
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "is_common_english_word" => c.run(onset.text.common_words.is_common_english_word)
+        _ => {}
+    }
+}
+
+@export("compare_text_common_words")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

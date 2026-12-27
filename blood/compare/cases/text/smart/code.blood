@@ -1,0 +1,17 @@
+namespace compare.text.smart.code
+
+@derive(std.Json)
+priv struct Word { word: str, rest: str }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "is_code" => c.run(onset.text.smart.code.is_code)
+        "keeps_its_case" => c.run<Word, bool> { i => onset.text.smart.code.keeps_its_case(i.word, i.rest) }
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_code")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

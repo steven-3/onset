@@ -1,0 +1,29 @@
+namespace onset.text.sounds
+
+priv fn of(a: str, b: str) -> u32 { apart(Sounds.of(a), Sounds.of(b), 1000) }
+
+test "the tally never says more than there is" {
+    let words = [
+        "Claude", "clawed", "Kubernetes", "cube netties", "Vercel", "versatile", "note", "sector", "thing", "sink"
+        "judge", "church", "measure", "yellow", "whale"
+    ]
+    for one in words {
+        for other in words {
+            let a = Sounds.of(one)
+            let b = Sounds.of(other)
+            let least = Tally.of(a).least(Tally.of(b)) * 1000 / std.num.max(a.weight(), b.weight())
+            assert least <= apart(a, b, 5_000)
+        }
+    }
+}
+
+test "what a recognizer makes of a name sounds like it" {
+    let heard = [
+        ["clawed", "Claude"], ["quen", "Qwen"], ["grock", "Grok"], ["cube netties", "Kubernetes"]
+        ["note sektor", "NoteSector"], ["versel", "Vercel"], ["caitlin", "Kaitlyn"], ["tea three code", "T3 Code"]
+        ["g h l", "GHL"]
+    ]
+    for pair in heard { std.test.assert_eq(pair[0], of(pair[0], pair[1]) <= 200, true) }
+    let others = [["table", "Claude"], ["monday", "Vercel"], ["Dana", "Priya"]]
+    for pair in others { std.test.assert_eq(pair[0], of(pair[0], pair[1]) > 400, true) }
+}

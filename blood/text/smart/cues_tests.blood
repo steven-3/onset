@@ -1,0 +1,12 @@
+namespace onset.text.smart.cues
+
+test "finds the rules a dictation needs" {
+    assert cues("I think we should wait until the numbers come in.") == 0
+    let busy = cues("Here's three things. One, quote hi unquote. New paragraph. Caitlin K A I")
+    for rule in [LISTS, NUMBERS, QUOTES, BREAKS, SPELLING] { assert busy & rule != 0 }
+    assert cues("comma C-O-M-A") & SPELLING != 0
+    assert cues("at 3.30pm") & NUMBERS != 0
+    assert cues("in twenty twenty four") & YEARS != 0
+    assert cues("twenty-four hours") & NUMBERS != 0
+    assert cues("ask chat GPT") & NAMES != 0
+}

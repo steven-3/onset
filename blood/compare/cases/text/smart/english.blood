@@ -1,0 +1,16 @@
+namespace compare.text.smart.english
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "looks_english" => c.run(onset.text.smart.english.looks_english)
+        "looks_foreign" => c.run(onset.text.smart.english.looks_foreign)
+        "is_foreign_word" => c.run(onset.text.smart.english.is_foreign_word)
+        "is_spoken_english_word" => c.run(onset.text.smart.english.is_spoken_english_word)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_english")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

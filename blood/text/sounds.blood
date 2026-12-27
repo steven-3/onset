@@ -1,0 +1,513 @@
+namespace onset.text.sounds
+
+// How a word sounds when an English speaker reads it, and how far apart two of them are. The port of
+// `crates/inflect-text/src/sounds.rs`, which says more.
+
+/// The longest phrase that is compared, in sounds.
+const LONGEST: u64 = 48
+
+/// The sounds of a phrase. Consonants are capitals (`X` sh, `C` ch, `J` j, `0` th, `Q` ng), vowels
+/// are the other marks: `i` see, `I` sit, `e` bed, `E` day, `a` cat, `A` law and lot, `o` go,
+/// `u` too, `U` cup, `1` my, `2` now, `3` boy, `@` the vowel nobody hears.
+@derive(Copy)
+pub struct Sounds {
+    marks: [u8; 48] = [0; 48]
+    len: u8 = 0
+}
+
+pub fn Sounds.of(phrase: str) -> Sounds {
+    let out = Sounds {}
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < phrase.len() {
+        let next = std.text.decode_char(phrase, at)
+        if !std.text.is_alphanumeric(next.c) && next.c != '\'' {
+            out.say(phrase[from..at])
+            from = at + next.len
+        }
+        at += next.len
+    }
+    out.say(phrase[from..])
+    out
+}
+
+/// The marks as text, which is what a test wants to see.
+pub fn Sounds.text(s: Sounds) -> str {
+    let out = ""
+    for i in 0..s.len.to_u64() {
+        let mark = s.marks[i]
+        if mark < 128 { out.push_byte(mark) }
+    }
+    out
+}
+
+pub fn Sounds.extend(mut s: Sounds, other: Sounds) {
+    for i in 0..other.len.to_u64() { put(mut s, other.marks[i]) }
+}
+
+priv fn put(mut s: Sounds, mark: u8) {
+    let at = s.len.to_u64()
+    // Two of the same are said as one, across words too: "note taker".
+    if at < LONGEST && (at == 0 || s.marks[at - 1] != mark) {
+        s.marks[at] = mark
+        s.len += 1
+    }
+}
+
+priv fn put_all(mut s: Sounds, marks: str) {
+    for mark in std.bytes.of_str(marks) { put(mut s, mark) }
+}
+
+/// How much there is to hear, in hundredths of a consonant.
+pub fn Sounds.weight(s: Sounds) -> u32 {
+    let sum: u32 = 0
+    for i in 0..s.len.to_u64() { sum += if is_vowel(s.marks[i]) { 40 } else { 100 } }
+    sum
+}
+
+pub fn Sounds.consonants(s: Sounds) -> u64 {
+    let sum: u64 = 0
+    for i in 0..s.len.to_u64() { if !is_vowel(s.marks[i]) { sum += 1 } }
+    sum
+}
+
+/// Adds how `word` is read. Digits are read one by one, and so are the letters of a word written in
+/// capitals that nobody could say ("GHL").
+pub fn Sounds.say(mut s: Sounds, word: str) {
+    let plain = onset.text.learn.sound.plain_letters(word)
+    let letters: [u8] = plain
+    let has_digit = std.bytes.of_str(word).any(std.text.is_ascii_digit)
+    let is_spelled = letters.len() > 0
+        && (letters.len() == 1
+            || (letters.len() <= 4 && !onset.core.strings.any(word, onset.core.chars.is_lowercase) && !letters.any(vowel)))
+    if is_spelled || has_digit {
+        for c in word.chars() {
+            if c >= 128 { continue }
+            let b = std.text.ascii_lower(c.to_u8())
+            if b >= '0' && b <= '9' {
+                put_all(mut s, DIGITS[(b - '0').to_u64()])
+            } else if b >= 'a' && b <= 'z' && (is_spelled || letters.len() <= 2) {
+                put_all(mut s, LETTERS[(b - 'a').to_u64()])
+            }
+        }
+        if !is_spelled && letters.len() > 2 { read(mut s, letters) }
+        return
+    }
+    let known = irregular(plain)
+    if known.len() > 0 { put_all(mut s, known) } else { read(mut s, letters) }
+}
+
+priv fn read(mut s: Sounds, w: [u8]) {
+    let i: u64 = 0
+    while i < w.len() { i += if vowel(w[i]) { read_vowel(mut s, w, i) } else { read_consonant(mut s, w, i) } }
+}
+
+priv fn vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' }
+
+priv fn soft(b: u8) -> bool { b == 'e' || b == 'i' || b == 'y' }
+
+/// The letter at `i`, or 0 past the end. No letter is 0.
+priv fn letter(w: [u8], i: u64) -> u8 { if i < w.len() { w[i] } else { 0 } }
+
+priv fn starts(w: [u8], i: u64, with: str) -> bool {
+    let wanted: [u8] = with
+    if w.len() - i < wanted.len() { return false }
+    for k in 0..wanted.len() { if w[i + k] != wanted[k] { return false } }
+    true
+}
+
+priv fn ends(w: [u8], i: u64, with: str) -> bool { w.len() - i == with.len() && starts(w, i, with) }
+
+/// Adds `marks`, and says that they took `letters` letters.
+priv fn take(mut s: Sounds, marks: str, letters: u64) -> u64 {
+    put_all(mut s, marks)
+    letters
+}
+
+/// The first two letters of a word when the first is silent, and what they sound like.
+priv fn read_start(mut s: Sounds, w: [u8]) -> u64 {
+    let next = letter(w, 1)
+    match w[0] {
+        'k' | 'g' => { if next == 'n' { return take(mut s, "N", 2) } }
+        'p' => {
+            if next == 'n' { return take(mut s, "N", 2) }
+            if next == 's' { return take(mut s, "S", 2) }
+            if next == 't' { return take(mut s, "T", 2) }
+        }
+        'w' => { if next == 'r' { return take(mut s, "R", 2) } }
+        'x' => { return take(mut s, "Z", 1) }
+        'c' => { if next == 'z' { return take(mut s, "C", 2) } }
+        's' => { if starts(w, 0, "sch") { return take(mut s, "X", 3) } }
+        _ => {}
+    }
+    0
+}
+
+/// Reads the consonant that starts at letter `i`, and says how many letters it took.
+priv fn read_consonant(mut s: Sounds, w: [u8], i: u64) -> u64 {
+    if i == 0 {
+        let taken = read_start(mut s, w)
+        if taken > 0 { return taken }
+    }
+    let next = letter(w, i + 1)
+    let third = letter(w, i + 2)
+    let last = i + 1 == w.len()
+    let before: u8 = if i > 0 { w[i - 1] } else { 0 }
+    let after_vowel = vowel(before)
+    match w[i] {
+        'b' => if last && before == 'm' { 1 } else { take(mut s, "B", 1) }
+        'c' => {
+            if next == 'h' && (third == 'r' || third == 'l') { return take(mut s, "K", 2) }
+            if next == 'h' { return take(mut s, "C", 2) }
+            if next == 'k' { return take(mut s, "K", 2) }
+            if next == 'i' && (third == 'a' || third == 'o') { return take(mut s, "X", 2) }
+            take(mut s, if soft(next) { "S" } else { "K" }, 1)
+        }
+        'd' => if next == 'g' && soft(third) { take(mut s, "J", 2) } else { take(mut s, "D", 1) }
+        'f' => take(mut s, "F", 1)
+        'g' => {
+            if next == 'h' { return if after_vowel { 2 } else { take(mut s, "G", 2) } }
+            if next == 'u' && vowel(third) { return take(mut s, "G", 2) }
+            if ends(w, i, "gn") || ends(w, i, "gne") { return take(mut s, "N", w.len() - i) }
+            take(mut s, if next == 'e' || next == 'y' { "J" } else { "G" }, 1)
+        }
+        'h' => if (i == 0 || after_vowel) && vowel(next) { take(mut s, "H", 1) } else { 1 }
+        'j' => take(mut s, "J", 1)
+        'k' => take(mut s, "K", 1)
+        'l' => if after_vowel && ends(w, i, "lk") { take(mut s, "K", 2) } else { take(mut s, "L", 1) }
+        'm' => take(mut s, "M", 1)
+        'n' => {
+            if next == 'g' && !soft(third) { return take(mut s, "Q", 2) }
+            take(mut s, if next == 'k' || next == 'x' || (next == 'c' && !soft(third)) { "Q" } else { "N" }, 1)
+        }
+        'p' => if next == 'h' { take(mut s, "F", 2) } else { take(mut s, "P", 1) }
+        'q' => {
+            if ends(w, i, "que") { return take(mut s, "K", 3) }
+            if next == 'u' || next == 'w' { take(mut s, "KW", 2) } else { take(mut s, "K", 1) }
+        }
+        'r' => take(mut s, "R", 1)
+        's' => {
+            if next == 'h' { return take(mut s, "X", 2) }
+            if starts(w, i, "sch") { return take(mut s, "SK", 3) }
+            if next == 'c' && soft(third) { return take(mut s, "S", 2) }
+            if starts(w, i, "ssion") { return take(mut s, "X", 3) }
+            if starts(w, i, "sion") || starts(w, i, "sure") { return take(mut s, "J", 2) }
+            let hissed = before == 'p' || before == 't' || before == 'k' || before == 'f' || before == 'c' || before == 's'
+            if last && i > 0 && !hissed && before != 'u' { return take(mut s, "Z", 1) }
+            take(mut s, if after_vowel && vowel(next) { "Z" } else { "S" }, 1)
+        }
+        't' => {
+            if starts(w, i, "tch") { return take(mut s, "C", 3) }
+            if next == 'h' { return take(mut s, "0", 2) }
+            if next == 'i' && (third == 'a' || third == 'o') { return take(mut s, "X", 2) }
+            if starts(w, i, "ture") { take(mut s, "C@R", 4) } else { take(mut s, "T", 1) }
+        }
+        'v' => take(mut s, "V", 1)
+        'w' => {
+            if after_vowel { return 1 }
+            take(mut s, "W", if next == 'h' { 2 } else { 1 })
+        }
+        'x' => take(mut s, "KS", 1)
+        'z' => take(mut s, "Z", 1)
+        _ => 1
+    }
+}
+
+/// Reads the vowel that starts at letter `i`, and says how many letters it took.
+priv fn read_vowel(mut s: Sounds, w: [u8], i: u64) -> u64 {
+    let first = w[i]
+    let next = letter(w, i + 1)
+    let left = w.len() - i
+    if i == 0 && first == 'y' && vowel(next) { return take(mut s, "Y", 1) }
+    for known in LONG_VOWELS { if starts(w, i, known.letters) { return take(mut s, known.marks, known.letters.len()) } }
+    for known in LAST_VOWELS { if i > 0 && ends(w, i, known.letters) { return take(mut s, known.marks, known.letters.len()) } }
+    // "ow" is said both ways, and goes as in "snow" at the end of a longer word.
+    if first == 'o' && next == 'w' { return take(mut s, if left == 2 && w.len() > 3 { "o" } else { "2" }, 2) }
+    if left == 1 {
+        let earlier = w[..i].any(vowel)
+        return match first {
+            'e' => if earlier { 1 } else { take(mut s, "i", 1) }
+            'i' => take(mut s, "i", 1)
+            'a' => take(mut s, if earlier { "@" } else { "A" }, 1)
+            'o' => take(mut s, "o", 1)
+            'u' => take(mut s, "u", 1)
+            _ => take(mut s, if earlier { "i" } else { "1" }, 1)
+        }
+    }
+    if i > 1 && ends(w, i, "ed") {
+        // "clawed", but "wanted".
+        return if w[i - 1] == 't' || w[i - 1] == 'd' { take(mut s, "I", 1) } else { 1 }
+    }
+    if i > 1 && ends(w, i, "es") {
+        let before = w[i - 1]
+        if before != 's' && before != 'x' && before != 'z' && before != 'c' { return 1 }
+    }
+    // An e at the end makes the vowel before it long: "note", "prime".
+    let ends_in_e = letter(w, i + 2) == 'e' && (left == 3 || (left == 4 && (w[i + 3] == 's' || w[i + 3] == 'd')))
+    let long = !vowel(next) && ends_in_e && next != 'x' && next != 'w'
+    let before_r = next == 'r'
+    let mark = match first {
+        'a' => if long && !before_r { "E" } else if before_r || (next == 'l' && left < 5) { "A" } else { "a" }
+        'e' => if long { "i" } else if before_r { "@" } else { "e" }
+        'i' | 'y' => if long { "1" } else if before_r { "@" } else { "I" }
+        'o' => if long || before_r { "o" } else { "A" }
+        _ => if long { "u" } else if before_r { "@" } else { "U" }
+    }
+    take(mut s, mark, 1)
+}
+
+priv struct Vowels {
+    letters: str
+    marks: str
+}
+
+/// Vowels written with several letters, longer ones first.
+const LONG_VOWELS: [Vowels; 29] = [
+    Vowels { letters: "eigh", marks: "E" }
+    Vowels { letters: "augh", marks: "A" }
+    Vowels { letters: "ough", marks: "A" }
+    Vowels { letters: "ious", marks: "i@S" }
+    Vowels { letters: "eau", marks: "o" }
+    Vowels { letters: "igh", marks: "1" }
+    Vowels { letters: "ous", marks: "@S" }
+    Vowels { letters: "air", marks: "eR" }
+    Vowels { letters: "ear", marks: "iR" }
+    Vowels { letters: "oor", marks: "oR" }
+    Vowels { letters: "our", marks: "oR" }
+    Vowels { letters: "aw", marks: "A" }
+    Vowels { letters: "au", marks: "A" }
+    Vowels { letters: "ai", marks: "E" }
+    Vowels { letters: "ay", marks: "E" }
+    Vowels { letters: "ee", marks: "i" }
+    Vowels { letters: "ea", marks: "i" }
+    Vowels { letters: "ei", marks: "E" }
+    Vowels { letters: "eu", marks: "u" }
+    Vowels { letters: "ew", marks: "u" }
+    Vowels { letters: "ie", marks: "i" }
+    Vowels { letters: "oa", marks: "o" }
+    Vowels { letters: "oe", marks: "o" }
+    Vowels { letters: "oi", marks: "3" }
+    Vowels { letters: "oo", marks: "u" }
+    Vowels { letters: "ou", marks: "2" }
+    Vowels { letters: "oy", marks: "3" }
+    Vowels { letters: "ue", marks: "u" }
+    Vowels { letters: "ui", marks: "u" }
+]
+
+/// Vowels at the end of a longer word.
+const LAST_VOWELS: [Vowels; 5] = [
+    Vowels { letters: "ey", marks: "i" }
+    Vowels { letters: "ye", marks: "1" }
+    Vowels { letters: "ah", marks: "@" }
+    Vowels { letters: "er", marks: "@R" }
+    Vowels { letters: "or", marks: "@R" }
+]
+
+const DIGITS: [str; 10] = ["ZIRo", "WUN", "Tu", "0Ri", "FoR", "F1V", "SIKS", "SeVN", "ET", "N1N"]
+
+const LETTERS: [str; 26] = [
+    "E", "Bi", "Si", "Di", "i", "eF", "Ji", "EC", "1", "JE", "KE", "eL", "eM", "eN"
+    "o", "Pi", "KYu", "AR", "eS", "Ti", "Yu", "Vi", "DUBLYu", "eKS", "W1", "Zi"
+]
+
+/// How a word that is not said as it is written is said, or nothing.
+priv fn irregular(word: str) -> str {
+    match word {
+        "above" => "@BUV"
+        "again" => "@GeN"
+        "and" => "aND"
+        "answer" => "aNS@R"
+        "are" => "AR"
+        "as" => "aZ"
+        "been" => "BIN"
+        "blood" => "BLUD"
+        "build" => "BILD"
+        "busy" => "BIZi"
+        "come" => "KUM"
+        "cough" => "KAF"
+        "could" => "KUD"
+        "do" => "Du"
+        "does" => "DUZ"
+        "done" => "DUN"
+        "door" => "DoR"
+        "enough" => "INUF"
+        "eye" => "1"
+        "eyes" => "1Z"
+        "floor" => "FLoR"
+        "friend" => "FReND"
+        "get" => "GeT"
+        "gets" => "GeTS"
+        "give" => "GIV"
+        "gone" => "GAN"
+        "great" => "GRET"
+        "guard" => "GARD"
+        "has" => "HaZ"
+        "have" => "HaV"
+        "he" => "Hi"
+        "heart" => "HART"
+        "his" => "HIZ"
+        "hour" => "2@R"
+        "into" => "INTu"
+        "iron" => "1@RN"
+        "is" => "IZ"
+        "knew" => "Nu"
+        "know" => "No"
+        "laugh" => "LaF"
+        "live" => "LIV"
+        "love" => "LUV"
+        "me" => "Mi"
+        "more" => "MoR"
+        "move" => "MuV"
+        "new" => "Nu"
+        "none" => "NUN"
+        "ocean" => "oX@N"
+        "of" => "UV"
+        "once" => "WUNS"
+        "one" => "WUN"
+        "our" => "2@R"
+        "people" => "PiP@L"
+        "rough" => "RUF"
+        "said" => "SeD"
+        "says" => "SeZ"
+        "science" => "S1@NS"
+        "sew" => "So"
+        "she" => "Xi"
+        "should" => "XUD"
+        "some" => "SUM"
+        "sugar" => "XUG@R"
+        "sure" => "XuR"
+        "the" => "0@"
+        "their" => "0eR"
+        "there" => "0eR"
+        "they" => "0E"
+        "though" => "0o"
+        "through" => "0Ru"
+        "to" => "Tu"
+        "tough" => "TUF"
+        "two" => "Tu"
+        "was" => "WUZ"
+        "we" => "Wi"
+        "were" => "W@R"
+        "who" => "Hu"
+        "word" => "W@RD"
+        "work" => "W@RK"
+        "world" => "W@RLD"
+        "would" => "WUD"
+        "you" => "Yu"
+        "your" => "YoR"
+        _ => ""
+    }
+}
+
+priv fn is_vowel(mark: u8) -> bool {
+    (mark >= 'a' && mark <= 'z') || mark == '1' || mark == '2' || mark == '3' || mark == '@' || mark == 'I' || mark == 'E' || mark == 'A' || mark == 'U'
+}
+
+/// What it costs to hear `mark` where nothing was said, or the other way round.
+priv fn lone(mark: u8) -> u32 {
+    match mark {
+        '@' => 15
+        'I' | 'U' => 25
+        'Y' | 'H' => 30
+        'W' | 'R' => 40
+        'T' | 'D' | 'Q' => 60
+        'N' | 'S' | 'Z' | 'K' | 'G' | 'L' => 75
+        _ => if is_vowel(mark) { 32 } else { 90 }
+    }
+}
+
+const CLOSE: str = "iIIeeEeaaAAoAUouuUUaiE1A2A2o2a3oUIiu1IAaEa"
+const VOICE: str = "PBTDKGFVSZCJNQ"
+const NEAR: str = "0T0F0S0D0VSXZJXCXJZXMNWVBVJGYJ0Z"
+const FAR: str = "CTJDLRLWRWPFKTPTPKBDDGBGMBNDSCMQHFCKKX"
+
+/// Whether `a` and `b` are one of `pairs`, in either order.
+priv fn has(pairs: [u8], a: u8, b: u8) -> bool {
+    let at: u64 = 0
+    while at < pairs.len() {
+        if (pairs[at] == a && pairs[at + 1] == b) || (pairs[at] == b && pairs[at + 1] == a) { return true }
+        at += 2
+    }
+    false
+}
+
+/// What it costs to hear `a` for `b`.
+priv fn swapped(a: u8, b: u8) -> u32 {
+    if a == b { return 0 }
+    let vowels = is_vowel(a)
+    if vowels != is_vowel(b) {
+        // "w" and "oo", "y" and "ee"
+        let v = if vowels { a } else { b }
+        let c = if vowels { b } else { a }
+        let glides = (c == 'W' && (v == 'u' || v == 'o' || v == '2')) || (c == 'Y' && (v == 'i' || v == 'I' || v == '1' || v == 'E'))
+        return if glides { 20 } else if c == 'R' && (v == '@' || v == 'A') { 30 } else { 120 }
+    }
+    if vowels { return if a == '@' || b == '@' { 12 } else if has(CLOSE, a, b) { 18 } else { 36 } }
+    if has(VOICE, a, b) { 22 } else if has(NEAR, a, b) { 40 } else if has(FAR, a, b) { 65 } else { 100 }
+}
+
+/// How often each consonant is in a phrase, the ones that are easily heard for each other together,
+/// for seeing at once that two phrases cannot sound alike.
+@derive(Copy)
+pub struct Tally { counts: [u8; 10] }
+
+pub fn Tally.of(sounds: Sounds) -> Tally {
+    let counts: [u8; 10] = [0; 10]
+    for i in 0..sounds.len.to_u64() {
+        let group: u64 = match sounds.marks[i] {
+            'P' | 'B' => 0
+            'T' | 'D' => 1
+            'K' | 'G' => 2
+            'F' | 'V' => 3
+            'S' | 'Z' => 4
+            'C' | 'J' => 5
+            'N' | 'Q' => 6
+            'M' => 7
+            'L' => 8
+            'X' | '0' => 9
+            _ => 10
+        }
+        if group < 10 { counts[group] += 1 }
+    }
+    Tally { counts }
+}
+
+/// The least that `apart` can find for phrases with these, in hundredths of a consonant.
+pub fn Tally.least(a: Tally, b: Tally) -> u32 {
+    let more: u32 = 0
+    let less: u32 = 0
+    for i in 0..10u64 {
+        more += a.counts[i].to_u32().saturating_sub(b.counts[i].to_u32())
+        less += b.counts[i].to_u32().saturating_sub(a.counts[i].to_u32())
+    }
+    // Each one that is left over is swapped for one of another group, or stands alone.
+    std.num.max(more, less) * 40
+}
+
+/// How far apart `a` and `b` sound, in thousandths of the longer one: 0 for "Claude" and "clawed",
+/// about 1000 for two that share nothing. Stops counting once it is over `limit`.
+pub fn apart(a: Sounds, b: Sounds, limit: u32) -> u32 {
+    let whole = std.num.max(a.weight(), b.weight())
+    if whole == 0 { return 1000 }
+    let most = limit.saturating_mul(whole) / 1000
+    let n = b.len.to_u64()
+    let row: [u32; 49] = [0; 49]
+    for j in 0..n { row[j + 1] = row[j] + lone(b.marks[j]) }
+    for i in 0..a.len.to_u64() {
+        let x = a.marks[i]
+        let alone = lone(x)
+        let corner = row[0]
+        row[0] += alone
+        let least = row[0]
+        for j in 0..n {
+            let y = b.marks[j]
+            let swap = corner + swapped(x, y)
+            corner = row[j + 1]
+            let best = std.num.min(std.num.min(swap, row[j + 1] + alone), row[j] + lone(y))
+            row[j + 1] = best
+            least = std.num.min(least, best)
+        }
+        if least > most { return 1000 }
+    }
+    row[n] * 1000 / whole
+}

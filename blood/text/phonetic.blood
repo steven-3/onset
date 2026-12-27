@@ -25,7 +25,7 @@ priv fn put(mut out: [u8], len: u64, b: u8, cap: u64) -> u64 {
     len + 1
 }
 
-pub fn code(letters: [u8], fold: bool, mut out: [u8]) -> u64 {
+priv fn code_into(letters: [u8], fold: bool, mut out: [u8]) -> u64 {
     let n = letters.len()
     if n == 0 { return 0 }
     let len: u64 = 0
@@ -113,7 +113,7 @@ pub fn code(letters: [u8], fold: bool, mut out: [u8]) -> u64 {
     len
 }
 
-pub fn normalize(letters: [u8], mut out: [u8]) -> u64 {
+priv fn normalize_into(letters: [u8], mut out: [u8]) -> u64 {
     let n = letters.len()
     let len: u64 = 0
     let i: u64 = 0
@@ -144,6 +144,7 @@ pub fn normalize(letters: [u8], mut out: [u8]) -> u64 {
     len
 }
 
+/// How many letters are missing, added, other or swapped (`damerau_levenshtein` in Rust). Takes a `str`.
 pub fn distance(a: [u8], b: [u8]) -> u64 {
     let m = a.len()
     let n = b.len()
@@ -170,24 +171,57 @@ pub fn distance(a: [u8], b: [u8]) -> u64 {
     prev1[n].to_u64()
 }
 
+/// ASCII letters as a text. Up to 23 of them ask for no memory.
+priv fn text_of(letters: [u8]) -> str {
+    let out = ""
+    for b in letters { if b < 128 { out.push_byte(b) } }
+    out
+}
+
+/// The letters a to z of `s` in lower case, the first 64 of them (`ascii_letters_lower`).
+pub fn letters(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s) {
+        if out.len() == LETTERS_CAP { break }
+        if std.text.is_ascii_alpha(b) { out.push_byte(std.text.ascii_lower(b)) }
+    }
+    out
+}
+
+/// How `letters` sound, as up to 16 capitals: what is a `PhoneticCode` in Rust. With `fold`, voiced
+/// and unvoiced consonants are the same. Takes a `str` of small ASCII letters.
+pub fn code(letters: [u8], fold: bool) -> str {
+    let out: [u8; 16] = [0; 16]
+    let n = code_into(letters, fold, mut out)
+    text_of(out[..n])
+}
+
+/// `letters` with one spelling for what is said the same (`normalize_spelling`), 64 at most.
+/// Takes a `str` of small ASCII letters.
+pub fn normalize(letters: [u8]) -> str {
+    let out: [u8; 64] = [0; 64]
+    let n = normalize_into(letters, mut out)
+    text_of(out[..n])
+}
+
 @export("onset_phonetic_code")
-pub fn c_code(letters: [u8], fold: bool, mut out: [u8]) -> u64 { code(letters, fold, mut out) }
+pub fn c_code(letters: [u8], fold: bool, mut out: [u8]) -> u64 { code_into(letters, fold, mut out) }
 
 @export("onset_phonetic_normalize")
-pub fn c_normalize(letters: [u8], mut out: [u8]) -> u64 { normalize(letters, mut out) }
+pub fn c_normalize(letters: [u8], mut out: [u8]) -> u64 { normalize_into(letters, mut out) }
 
 @export("onset_phonetic_distance")
 pub fn c_distance(a: [u8], b: [u8]) -> u64 { distance(a, b) }
 
 test "a misheard name differs from the name by the one sound that was heard" {
-    let name: [u8; 16] = [0; 16]
-    let heard: [u8; 16] = [0; 16]
-    let n = code(std.bytes.of_str("claude"), true, mut name)
-    let k = code(std.bytes.of_str("clawed"), true, mut heard)
-    assert name[0..n].eq(std.bytes.of_str("KLT"))
-    assert heard[0..k].eq(std.bytes.of_str("KLWT"))
+    assert code("claude", true) == "KLT"
+    assert code("clawed", true) == "KLWT"
 }
 
 test "swapped letters are one step apart" {
-    assert distance(std.bytes.of_str("kaitlyn"), std.bytes.of_str("kaitlny")) == 1
+    assert distance("kaitlyn", "kaitlny") == 1
+}
+
+test "accents and marks are no letters" {
+    assert letters("Zoë-2's") == "zos"
 }

@@ -1,0 +1,88 @@
+namespace onset.text.smart.cues
+
+// Which rules have anything to read. One scan over the words finds the cue words of every rule, and
+// a rule with no cue in the text does not run: most dictations hold no spoken command, letter run
+// or list marker, and those rules then cost nothing. The port of
+// `crates/inflect-text/src/smart/cues.rs`.
+
+/// A set of rules, one bit each: `found & LISTS != 0`.
+pub const SPELLING: u32 = 1
+pub const YEARS: u32 = 2
+pub const BREAKS: u32 = 4
+pub const QUOTES: u32 = 8
+pub const NUMBERS: u32 = 16
+pub const LISTS: u32 = 32
+pub const NAMES: u32 = 64
+pub const UNITS: u32 = 128
+pub const RUNS: u32 = 256
+pub const CODE: u32 = 512
+/// A number in digits.
+pub const DIGITS: u32 = 1024
+
+const COUNT: u32 = NUMBERS | YEARS | LISTS | RUNS
+/// The second word of "two fifty five" and "three oh two".
+const TENS: u32 = COUNT | UNITS
+const ORDINAL: u32 = NUMBERS | LISTS
+const DATE: u32 = NUMBERS | YEARS
+const MONEY: u32 = NUMBERS | UNITS
+
+/// The rules that read `word`, in lower case.
+priv fn read_by(word: str) -> u32 {
+    match word {
+        "aitch" | "ar" | "ay" | "cee" | "dee" | "ee" | "ef" | "eff" | "el" | "ell" | "em" | "en" | "ess" | "vee"
+            | "wye" | "zed" | "zee" => SPELLING
+        "am" | "billion" | "dollar" | "dollars" | "eighteenth" | "eightieth" | "eleventh" | "fifteenth" | "fiftieth"
+            | "fortieth" | "fourteenth" | "hundred" | "million" | "nineteenth" | "ninetieth" | "percent" | "pm" | "point"
+            | "seventeenth" | "seventieth" | "sixteenth" | "sixtieth" | "thirteenth" | "thirtieth" | "thousand" | "twelfth"
+            | "twentieth" => NUMBERS
+        "april" | "august" | "december" | "february" | "january" | "july" | "june" | "march" | "may" | "november"
+            | "october" | "september" => DATE
+        "bullet" | "eighthly" | "fifthly" | "finally" | "firstly" | "fourthly" | "lastly" | "ninthly" | "number"
+            | "secondly" | "seventhly" | "sixthly" | "tenthly" | "thirdly" => LISTS
+        "call" | "called" | "camel" | "dash" | "dot" | "hook" | "hooks" | "host" | "hyphen" | "kebab" | "localhost"
+            | "named" | "npm" | "npx" | "pascal" | "pnpm" | "port" | "ports" | "slash" | "snake" | "underscore" => CODE
+        "cent" | "cents" => MONEY
+        "claud" | "clawed" | "cloud" | "gpt" | "hog" | "hub" | "script" => NAMES
+        "eight" | "eighteen" | "eleven" | "fifteen" | "five" | "four" | "fourteen" | "nine" | "nineteen" | "one"
+            | "seven" | "seventeen" | "six" | "sixteen" | "ten" | "thirteen" | "three" | "twelve" | "two" => COUNT
+        "eighth" | "fifth" | "first" | "fourth" | "ninth" | "second" | "seventh" | "sixth" | "tenth" | "third" => ORDINAL
+        "eighty" | "fifty" | "forty" | "ninety" | "seventy" | "sixty" | "thirty" | "twenty" | "zero" => TENS
+        "k" | "o" | "oh" | "x" => UNITS
+        "line" | "paragraph" => BREAKS
+        "paren" | "parentheses" | "parenthesis" | "quotation" | "quotations" | "quote" | "quotes" | "unquote" => QUOTES
+        _ => 0
+    }
+}
+
+/// The rules that have a cue in `text`.
+pub fn cues(text: str) -> u32 {
+    let found: u32 = 0
+    let single_letter_before = false
+    for chunk in onset.core.strings.words(text) {
+        let word = onset.core.strings.bare(chunk)
+        let bytes: [u8] = word
+        let single_letter = bytes.len() == 1 && std.text.is_ascii_alpha(bytes[0])
+        // "A, fix the header."
+        if single_letter && chunk.len() > 1 { found |= LISTS }
+        // Two letters in a row may start a spelling.
+        if single_letter && single_letter_before { found |= SPELLING }
+        single_letter_before = single_letter
+        if bytes.any(std.text.is_ascii_digit) {
+            found |= ORDINAL | RUNS | DIGITS
+            continue
+        }
+        // "Billing at example.com" and "camelCase user id".
+        if word.contains(".") && word.len() > 4 { found |= CODE }
+        if word.eq_ignore_ascii_case("camelcase") || word.eq_ignore_ascii_case("pascalcase") { found |= CODE }
+        // "C-O-M-A"
+        if bytes.len() >= 3 && bytes[1] == '-' { found |= SPELLING }
+        // "twenty-four" holds two cue words. The longest one has 11 letters.
+        let from: u64 = 0
+        while from <= bytes.len() {
+            let to = word.find_byte_in(from, bytes.len(), '-')
+            if to - from <= 16 { found |= read_by(onset.core.chars.ascii_lowercase(word[from..to])) }
+            from = to + 1
+        }
+    }
+    found
+}

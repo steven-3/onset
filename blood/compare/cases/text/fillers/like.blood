@@ -1,0 +1,14 @@
+namespace compare.text.fillers.like
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "is_plain_verb" => c.run(onset.text.fillers.like.is_plain_verb)
+        "names_what_it_takes" => c.run(onset.text.fillers.like.names_what_it_takes)
+        _ => {}
+    }
+}
+
+@export("compare_text_fillers_like")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

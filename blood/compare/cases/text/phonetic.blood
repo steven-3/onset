@@ -6,22 +6,11 @@ priv struct Code { letters: Vec<u8>, fold: bool }
 @derive(std.Json)
 priv struct Pair { a: Vec<u8>, b: Vec<u8> }
 
-priv fn code(i: Code) -> Vec<u8> {
-    let out: [u8; 16] = [0; 16]
-    let n = onset.text.phonetic.code(i.letters, i.fold, mut out)
-    std.slice.to_vec(out[0..n])
-}
-
-priv fn normalize(letters: Vec<u8>) -> Vec<u8> {
-    let out: [u8; 64] = [0; 64]
-    let n = onset.text.phonetic.normalize(letters, mut out)
-    std.slice.to_vec(out[0..n])
-}
-
 priv fn table(name: str, mut c: compare.Call) {
     match name {
-        "code" => c.run(code)
-        "normalize" => c.run(normalize)
+        "letters" => c.run(onset.text.phonetic.letters)
+        "code" => c.run<Code, str> { i => onset.text.phonetic.code(i.letters, i.fold) }
+        "normalize" => c.run<Vec<u8>, str> { letters => onset.text.phonetic.normalize(letters) }
         "distance" => c.run<Pair, u64> { i => onset.text.phonetic.distance(i.a, i.b) }
         _ => {}
     }

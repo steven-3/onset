@@ -1,0 +1,13 @@
+namespace compare.text.nearby.sound
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "number_words" => c.run(onset.text.nearby.sound.number_words)
+        _ => {}
+    }
+}
+
+@export("compare_text_nearby_sound")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,215 @@
+namespace onset.core.strings
+
+// Rust's `str` methods that take a set of characters or a closure, for texts of any script.
+// `std.text` has them for ASCII, or gives a copy. What is lent here is a part of the text that was
+// given. A set of characters is a text of them: `",.;"`.
+
+/// `c` is one of the characters of `set`.
+pub fn in_set(set: str, c: std.text.Char) -> bool {
+    if c < 128 { return set.find_byte_in(0, set.len(), c.to_u8()) < set.len() }
+    for one in set.chars() { if one == c { return true } }
+    false
+}
+
+/// `str::split_whitespace`.
+pub fn words(s: str) -> Vec<view str> {
+    let out: Vec<view str> = Vec.with_capacity(s.len() / 6 + 1)
+    let at = onset.core.chars.skip_spaces(s, 0)
+    while at < s.len() {
+        let end = word_end(s, at)
+        let word: view str = s[at..end]
+        out.push(word)
+        at = onset.core.chars.skip_spaces(s, end)
+    }
+    out
+}
+
+/// Where the word that starts at `from` ends: at the next space, or with the text.
+pub fn word_end(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        if std.text.is_whitespace(next.c) { break }
+        at += next.len
+    }
+    at
+}
+
+/// The first word of `s`, or nothing.
+pub fn first_word(s: str) -> view str {
+    let from = onset.core.chars.skip_spaces(s, 0)
+    s[from..word_end(s, from)]
+}
+
+/// `str::find` with a closure.
+pub fn find(s: str, wanted: std.text.Char -> bool) -> Option<u64> {
+    let at: u64 = 0
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        if wanted(next.c) { return .Some(at) }
+        at += next.len
+    }
+    .None
+}
+
+/// `str::rfind` with a closure: where the last such character starts.
+pub fn rfind(s: str, wanted: std.text.Char -> bool) -> Option<u64> {
+    let at = s.len()
+    while at > 0 {
+        at = std.text.char_start_before(s, at)
+        if wanted(std.text.decode_char(s, at).c) { return .Some(at) }
+    }
+    .None
+}
+
+/// `s.contains(closure)`, and `s.chars().any(closure)`.
+pub fn any(s: str, wanted: std.text.Char -> bool) -> bool {
+    for c in s.chars() { if wanted(c) { return true } }
+    false
+}
+
+/// `s.chars().all(closure)`.
+pub fn all(s: str, wanted: std.text.Char -> bool) -> bool {
+    for c in s.chars() { if !wanted(c) { return false } }
+    true
+}
+
+/// `s.contains(['.', '!'])`.
+pub fn has_any(s: str, set: str) -> bool {
+    for c in s.chars() { if in_set(set, c) { return true } }
+    false
+}
+
+/// `s.starts_with(['.', '!'])`.
+pub fn starts_with_any(s: str, set: str) -> bool {
+    if onset.core.chars.first(s) is .Some(c) { in_set(set, c) } else { false }
+}
+
+/// `s.ends_with(['.', '!'])`.
+pub fn ends_with_any(s: str, set: str) -> bool {
+    if onset.core.chars.last(s) is .Some(c) { in_set(set, c) } else { false }
+}
+
+/// `s.starts_with(char::is_uppercase)`.
+pub fn starts_upper(s: str) -> bool {
+    if onset.core.chars.first(s) is .Some(c) { onset.core.chars.is_uppercase(c) } else { false }
+}
+
+/// `s.starts_with(char::is_lowercase)`.
+pub fn starts_lower(s: str) -> bool {
+    if onset.core.chars.first(s) is .Some(c) { onset.core.chars.is_lowercase(c) } else { false }
+}
+
+/// `s.chars().skip(1).any(char::is_uppercase)`: written like "iPhone" or "NASA".
+pub fn has_inner_upper(s: str) -> bool {
+    if s.len() == 0 { return false }
+    any(s[std.text.decode_char(s, 0).len..], onset.core.chars.is_uppercase)
+}
+
+/// `str::trim_start_matches` with a closure.
+pub fn trim_start_where(s: str, cut: std.text.Char -> bool) -> view str from { s } {
+    let at: u64 = 0
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        if !cut(next.c) { break }
+        at += next.len
+    }
+    s[at..]
+}
+
+/// `str::trim_end_matches` with a closure.
+pub fn trim_end_where(s: str, cut: std.text.Char -> bool) -> view str from { s } {
+    let to = s.len()
+    while to > 0 {
+        let before = std.text.char_start_before(s, to)
+        if !cut(std.text.decode_char(s, before).c) { break }
+        to = before
+    }
+    s[..to]
+}
+
+/// `str::trim_matches` with a closure.
+pub fn trim_where(s: str, cut: std.text.Char -> bool) -> view str from { s } {
+    let from = s.len() - trim_start_where(s, cut).len()
+    s[from..from + trim_end_where(s[from..], cut).len()]
+}
+
+/// `s.trim_start_matches([',', ' '])`.
+pub fn trim_start_set(s: str, set: str) -> view str from { s } { trim_start_where(s, { c => in_set(set, c) }) }
+
+/// `s.trim_end_matches([',', ' '])`.
+pub fn trim_end_set(s: str, set: str) -> view str from { s } { trim_end_where(s, { c => in_set(set, c) }) }
+
+/// `s.trim_matches([',', ' '])`.
+pub fn trim_set(s: str, set: str) -> view str from { s } { trim_where(s, { c => in_set(set, c) }) }
+
+/// `s.trim_matches(|c| !c.is_alphanumeric())`: a word without the marks around it.
+pub fn bare(s: str) -> view str { trim_where(s, { c => !std.text.is_alphanumeric(c) }) }
+
+/// `s.replace('’', "'")`.
+pub fn straight(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let from: u64 = 0
+    while std.text.find_sub_in(s, from, s.len(), "’") is .Some(at) {
+        out.push(s[from..at])
+        out.push("'")
+        from = at + 3
+    }
+    out.push(s[from..])
+    out
+}
+
+/// `str::strip_prefix`.
+pub fn after(s: str, start: str) -> Option<view str> from { s } {
+    if s.starts_with(start) { .Some(s[start.len()..]) } else { .None }
+}
+
+/// `str::strip_suffix`.
+pub fn before(s: str, end: str) -> Option<view str> from { s } {
+    if s.ends_with(end) { .Some(s[..s.len() - end.len()]) } else { .None }
+}
+
+/// `str::split_inclusive('\n')`: each line with its break.
+pub fn whole_lines(s: str) -> Vec<view str> {
+    let out: Vec<view str> = Vec.new()
+    let at: u64 = 0
+    while at < s.len() {
+        let end = s.find_byte_in(at, s.len(), '\n')
+        let next = if end < s.len() { end + 1 } else { end }
+        let line: view str = s[at..next]
+        out.push(line)
+        at = next
+    }
+    out
+}
+
+/// `words.get(at).map_or("", String::as_str)`.
+pub fn at(words: [str], i: u64) -> view str from { words } { if i < words.len() { words[i] } else { "" } }
+
+/// Whether `sorted`, a text with one word a line in the order of their bytes, has the line `word`.
+/// For lists of more than 1,000 words. Shorter ones are a `match`, see `AGENTS.md`.
+pub fn has_line(sorted: str, word: str) -> bool {
+    let lines: [u8] = sorted
+    let wanted: [u8] = word
+    if wanted.len() == 0 { return false }
+    let low: u64 = 0
+    let high = lines.len()
+    while low < high {
+        let start = low + (high - low) / 2
+        while start > low && lines[start - 1] != '\n' { start -= 1 }
+        let same: u64 = 0
+        while same < wanted.len() && start + same < high && lines[start + same] == wanted[same] && wanted[same] != '\n' { same += 1 }
+        let at = start + same
+        let ends = at >= high || lines[at] == '\n'
+        if same == wanted.len() {
+            if ends { return true }
+            high = start
+        } else if ends || lines[at] < wanted[same] {
+            while at < high && lines[at] != '\n' { at += 1 }
+            low = at + 1
+        } else {
+            high = start
+        }
+    }
+    false
+}

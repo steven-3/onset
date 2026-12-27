@@ -1,0 +1,13 @@
+namespace compare.text.smart.cues
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "cues" => c.run(onset.text.smart.cues.cues)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_cues")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

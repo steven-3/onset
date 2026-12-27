@@ -1,0 +1,58 @@
+namespace compare.text.smart.words
+
+@derive(std.Json)
+priv struct Seen { parts: Vec<str>, ends_sentence: bool, ends_clause: bool, starts_line: bool, starts_upper: bool }
+
+@derive(std.Json)
+priv struct Written { text: str, steps: Vec<u8> }
+
+@derive(std.Json)
+priv struct Wrote { text: str, figures: u64, line: str }
+
+priv fn seen(word: onset.text.smart.words.Word) -> Seen {
+    Seen {
+        parts: [word.gap.to_owned(), word.lead.to_owned(), word.core.to_owned(), word.trail.to_owned()]
+        ends_sentence: word.ends_sentence()
+        ends_clause: word.ends_clause()
+        starts_line: word.starts_line()
+        starts_upper: word.starts_upper()
+    }
+}
+
+priv fn written(input: Written) -> Wrote {
+    let out = onset.text.smart.words.Out.with_capacity(input.text.len())
+    let figures: u64 = 0
+    let at: u64 = 0
+    for word in onset.text.smart.words.split(input.text) {
+        match input.steps[at % input.steps.len()] {
+            0 => { out.word_starting_line(word) }
+            1 => { out.line_break(1) }
+            2 => { out.line_break(2) }
+            3 => { out.trim_end_set(",;”") }
+            4 => { out.push(word.core) }
+            _ => { out.word(word) }
+        }
+        if out.ends_in_a_figure() { figures += 1 }
+        at += 1
+    }
+    let line = out.current_line().to_owned()
+    Wrote { text: out.finish(), figures, line }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "split" => c.run<str, Vec<Seen>> { text => onset.text.smart.words.split(text).map({ word => seen(word) }) }
+        "written" => c.run(written)
+        "push_capitalized" => c.run<str, str> { text =>
+            let out = "é "
+            onset.text.smart.words.push_capitalized(mut out, text)
+            out
+        }
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_words")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

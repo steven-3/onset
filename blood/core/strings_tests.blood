@@ -1,0 +1,31 @@
+namespace onset.core.strings
+
+test "what is lent outlives the set and the words it was cut with" {
+    let said = "\u{201c}Ship it, please!\u{201d}"
+    let word = trim_set(said, "\u{201c}\u{201d}!")
+    assert word == "Ship it, please"
+    let .Some(rest) = after(word, "Ship ") else { assert false
+        return }
+    assert rest == "it, please"
+    assert bare("(\u{201c}né\u{201d})") == "né"
+    assert (before("née", "e") ?? "") == "né"
+    assert before("née", "x").is_none()
+}
+
+test "words are split at spaces of every script" {
+    let found = words(" one\u{a0}two\u{3000}\nthree ")
+    assert found.len() == 3
+    assert found[1] == "two"
+    assert first_word("\n  né  x") == "né"
+}
+
+test "a word is found in a sorted text only when it is a whole line" {
+    let sorted = """
+        a
+        about
+        above
+        zoo
+        """
+    for word in ["a", "about", "above", "zoo"] { assert has_line(sorted, word) }
+    for word in ["", "ab", "abov", "abovee", "zo", "zooo", "a\nabout", "b", "zz"] { assert !has_line(sorted, word) }
+}

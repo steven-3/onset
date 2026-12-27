@@ -1,0 +1,260 @@
+namespace onset.text.fillers
+
+// Takes out what was said and not meant to be written. The port of
+// `crates/inflect-text/src/fillers.rs`, so far only what other modules use. Every word that is asked
+// about here is in lower case. Where Rust takes an `Option<&str>` for the word after, "" is none.
+
+/// How far speech is taken towards what a person would write.
+@derive(Copy, Eq)
+pub enum Depth {
+    /// A message to a friend: hesitations and restarts go, the way someone talks stays.
+    Tone
+    /// What no reader misses goes too.
+    Light
+    /// A text that comes to the point.
+    Deep
+}
+
+pub fn Depth.of(mode: onset.core.mode.ModeKind) -> Depth {
+    match mode {
+        .Casual => .Tone
+        .Prompt | .Professional => .Deep
+        .Raw | .Clean | .Custom { .. } => .Light
+    }
+}
+
+pub fn remove_fillers(text: str) -> str { from_speech(text, .Light) }
+
+/// `text` without what was said and not meant to be written, and with the marks around each cut
+/// mended.
+pub fn from_speech(_text: str, _depth: Depth) -> str { onset.text.not_ported.yet() }
+
+/// `wrote` says no less often than `said`, in another language than English.
+pub fn drops_a_foreign_not(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+
+/// `wrote` has fewer words than `said` that are hesitation sounds in English ("um", "er").
+pub fn drops_a_hesitation_word(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+
+/// `wrote` leaves out a filler that `said` names: "the word um".
+pub fn drops_a_named_word(_said: str, _wrote: str) -> bool { onset.text.not_ported.yet() }
+
+pub fn is_hesitation_word(word: str) -> bool {
+    match word {
+        "um" | "umm" | "ummm" | "uh" | "uhh" | "uhhh" | "erm" | "ermm" | "hmm" | "hmmm" | "hm" | "er" | "err" | "mm"
+            | "mmm" => true
+        _ => false
+    }
+}
+
+/// `word` names a word or says one ("the word", "say"), so the one after it is what it names.
+pub fn is_mention_word(word: str) -> bool { mention_nouns(word) || mention_verbs(word) }
+
+priv fn mention_nouns(word: str) -> bool {
+    match word {
+        "example" | "filler" | "fillers" | "hesitation" | "hesitations" | "letter" | "letters" | "phrase" | "sound"
+            | "sounds" | "string" | "term" | "text" | "token" | "word" | "words" => true
+        _ => false
+    }
+}
+
+priv fn mention_verbs(word: str) -> bool {
+    match word {
+        "call" | "called" | "catch" | "delete" | "deleted" | "deletes" | "detect" | "emit" | "filter" | "hear"
+            | "heard" | "hearing" | "insert" | "keep" | "keeps" | "kept" | "match" | "mumble" | "named" | "output" | "print"
+            | "pronounce" | "pronounced" | "remove" | "removed" | "removes" | "removing" | "said" | "say" | "saying"
+            | "says" | "shout" | "spell" | "spelled" | "spelling" | "spells" | "spelt" | "strip" | "stripped" | "strips"
+            | "type" | "typed" | "types" | "typing" | "use" | "used" | "uses" | "using" | "whisper" | "write" | "writes"
+            | "writing" | "wrote" => true
+        _ => false
+    }
+}
+
+/// A plain action, which nobody hedges with "kind of".
+pub fn is_plain_action(word: str) -> bool {
+    match word {
+        "did" | "do" | "get" | "go" | "going" | "gonna" | "got" | "had" | "have" | "hoping" | "just" | "made" | "make"
+            | "move" | "moved" | "need" | "needed" | "realized" | "said" | "saying" | "start" | "started" | "stop"
+            | "thinking" | "took" | "trying" | "wanna" | "want" | "wanted" | "went" | "wondering" => true
+        _ => false
+    }
+}
+
+pub fn is_function_stutter_word(word: str) -> bool {
+    match word {
+        "a" | "about" | "after" | "all" | "also" | "although" | "am" | "an" | "and" | "any" | "are" | "aren't" | "as"
+            | "at" | "be" | "because" | "been" | "before" | "being" | "between" | "both" | "but" | "by" | "can" | "can't"
+            | "could" | "couldn't" | "did" | "didn't" | "do" | "does" | "doesn't" | "don't" | "during" | "each" | "every"
+            | "for" | "from" | "gonna" | "has" | "hasn't" | "have" | "haven't" | "he" | "he'd" | "he'll" | "he's" | "her"
+            | "here" | "here's" | "him" | "his" | "how" | "how's" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "if" | "in"
+            | "into" | "is" | "isn't" | "it" | "it'd" | "it'll" | "it's" | "its" | "just" | "let's" | "may" | "me" | "might"
+            | "must" | "my" | "nor" | "not" | "of" | "on" | "once" | "onto" | "or" | "other" | "our" | "over" | "per"
+            | "shall" | "she" | "she'd" | "she'll" | "she's" | "should" | "shouldn't" | "since" | "some" | "still" | "such"
+            | "than" | "that's" | "the" | "their" | "them" | "then" | "there" | "there's" | "these" | "they" | "they'd"
+            | "they'll" | "they're" | "they've" | "this" | "those" | "though" | "through" | "to" | "toward" | "towards"
+            | "under" | "unless" | "until" | "us" | "via" | "wanna" | "was" | "wasn't" | "we" | "we'd" | "we'll" | "we're"
+            | "we've" | "were" | "weren't" | "what" | "what's" | "when" | "when's" | "where" | "where's" | "whereas"
+            | "whether" | "which" | "while" | "who" | "who's" | "whom" | "whose" | "why" | "why's" | "will" | "with"
+            | "within" | "without" | "won't" | "would" | "wouldn't" | "you" | "you'd" | "you'll" | "you're" | "you've"
+            | "your" => true
+        _ => false
+    }
+}
+
+pub fn is_leading_discourse_opener(word: str) -> bool {
+    match word {
+        "actually" | "alright" | "and" | "anyway" | "basically" | "but" | "hey" | "hi" | "honestly" | "listen"
+            | "look" | "no" | "ok" | "okay" | "or" | "right" | "so" | "sure" | "well" | "yeah" | "yes" => true
+        _ => false
+    }
+}
+
+pub fn is_safe_comma_content_opener(word: str) -> bool {
+    match word {
+        "can" | "can't" | "could" | "couldn't" | "did" | "didn't" | "do" | "does" | "doesn't" | "don't" | "he"
+            | "he'd" | "he'll" | "he's" | "here" | "here's" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "it" | "it'd"
+            | "it'll" | "it's" | "just" | "let's" | "maybe" | "perhaps" | "please" | "probably" | "she" | "she'd" | "she'll"
+            | "she's" | "shouldn't" | "there" | "there's" | "they" | "they'd" | "they'll" | "they're" | "they've" | "we"
+            | "we'd" | "we'll" | "we're" | "we've" | "will" | "won't" | "would" | "wouldn't" | "you" | "you'd" | "you'll"
+            | "you're" | "you've" => true
+        _ => false
+    }
+}
+
+pub fn is_subordinate_opener_word(word: str) -> bool {
+    match word {
+        "after" | "all" | "although" | "any" | "anybody" | "anyone" | "anything" | "anywhere" | "as" | "assuming"
+            | "because" | "before" | "considering" | "even" | "every" | "everybody" | "everyone" | "everything"
+            | "everywhere" | "given" | "how" | "however" | "if" | "lest" | "no" | "nobody" | "nothing" | "nowhere" | "once"
+            | "provided" | "providing" | "since" | "somebody" | "someone" | "something" | "somewhere" | "supposing" | "than"
+            | "that" | "though" | "till" | "unless" | "until" | "what" | "whatever" | "when" | "whenever" | "where"
+            | "whereas" | "wherever" | "whether" | "which" | "whichever" | "while" | "whilst" | "who" | "whoever" | "whom"
+            | "whomever" | "whose" | "why" => true
+        _ => false
+    }
+}
+
+/// "One" to "ninety", "hundred", "million".
+pub fn is_number_word(word: str) -> bool {
+    match word {
+        "billion" | "eight" | "eighteen" | "eighty" | "eleven" | "fifteen" | "fifty" | "five" | "forty" | "four"
+            | "fourteen" | "hundred" | "million" | "nine" | "nineteen" | "ninety" | "one" | "seven" | "seventeen"
+            | "seventy" | "six" | "sixteen" | "sixty" | "ten" | "thirteen" | "thirty" | "thousand" | "three" | "twelve"
+            | "twenty" | "two" | "zero" => true
+        _ => false
+    }
+}
+
+pub fn is_modal(word: str) -> bool {
+    match word {
+        "can" | "can't" | "could" | "couldn't" | "didn't" | "doesn't" | "don't" | "might" | "must" | "should"
+            | "shouldn't" | "will" | "won't" | "would" | "wouldn't" => true
+        _ => false
+    }
+}
+
+pub fn is_subject(word: str) -> bool {
+    match word {
+        "he" | "he's" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "it" | "it's" | "she" | "she's" | "there's" | "they"
+            | "they're" | "we" | "we'd" | "we'll" | "we're" | "we've" | "you" | "you'd" | "you'll" | "you're" | "you've" => true
+        _ => false
+    }
+}
+
+/// Opens a clause that says when the rest is so: "if you've been there, you know".
+pub fn waits_for_a_clause(word: str) -> bool {
+    match word {
+        "if" | "when" | "whenever" | "once" | "after" | "as" | "until" => true
+        _ => false
+    }
+}
+
+/// `word` is a verb in its plain form. One that is also a noun or an adjective ("push", "open")
+/// counts when its object follows ("push the", not "push notifications"). `after` is the word
+/// after it.
+pub fn opens_with_a_verb(word: str, after: str) -> bool {
+    plain_verbs(word) || ((imperative_starters(word) || ambiguous_verbs(word)) && (like_object_followers(after) || follows_a_verb(after)))
+}
+
+priv fn follows_a_verb(word: str) -> bool {
+    match word {
+        "all" | "both" | "every" | "everything" | "up" | "out" | "through" | "back" | "rid" | "stuck" | "started"
+            | "into" | "on" | "if" | "whether" => true
+        _ => false
+    }
+}
+
+/// Verbs in their plain form that are nothing else.
+pub fn plain_verbs(word: str) -> bool {
+    match word {
+        "be" | "become" | "bring" | "figure" | "find" | "give" | "have" | "keep" | "know" | "let" | "make" | "see"
+            | "take" | "tell" | "think" | "try" | "understand" | "want" => true
+        _ => false
+    }
+}
+
+priv fn imperative_starters(word: str) -> bool {
+    match word {
+        "add" | "build" | "check" | "close" | "create" | "delete" | "deploy" | "edit" | "fix" | "go" | "keep" | "list"
+            | "make" | "merge" | "move" | "open" | "pull" | "push" | "refactor" | "remove" | "review" | "run" | "send"
+            | "ship" | "show" | "start" | "stop" | "test" | "update" | "use" | "write" => true
+        _ => false
+    }
+}
+
+priv fn ambiguous_verbs(word: str) -> bool {
+    match word {
+        "call" | "change" | "clean" | "copy" | "do" | "drop" | "get" | "hide" | "leave" | "load" | "look" | "put"
+            | "read" | "rename" | "rewrite" | "save" | "set" | "split" | "switch" | "turn" | "wrap" => true
+        _ => false
+    }
+}
+
+pub fn like_object_followers(word: str) -> bool {
+    match word {
+        "a" | "an" | "her" | "him" | "his" | "it" | "me" | "my" | "our" | "that" | "the" | "their" | "them" | "these"
+            | "this" | "those" | "to" | "us" | "your" => true
+        _ => false
+    }
+}
+
+/// `second` is the word after `first`.
+pub fn starts_subordinate_clause(first: str, second: str) -> bool {
+    match first {
+        "to" | "had" | "should" | "were" | "those" | "these" | "each" => true
+        "in" => second == "case"
+        "the" => follows_the(second) || (second.len() >= 5 && second.ends_with("er"))
+        _ => first.len() >= 5 && first.ends_with("ing")
+    }
+}
+
+priv fn follows_the(word: str) -> bool {
+    match word {
+        "more" | "less" | "only" | "first" | "last" | "next" | "one" | "thing" | "person" | "people" | "way" | "moment"
+            | "minute" | "second" | "day" | "time" => true
+        _ => false
+    }
+}
+
+/// "I'll", "they've": a subject with its verb.
+pub fn is_subject_contraction(word: str) -> bool {
+    match word {
+        "i'm" | "i'll" | "i'd" | "i've" | "we're" | "we'll" | "we'd" | "we've" | "you're" | "you'll" | "you'd"
+            | "you've" | "he's" | "he'll" | "he'd" | "she's" | "she'll" | "she'd" | "they're" | "they'll" | "they'd"
+            | "they've" | "it's" | "it'll" | "it'd" => true
+        _ => false
+    }
+}
+
+/// The subject in "we" and "we'll", or "" for another word.
+pub fn subject_root(word: str) -> str {
+    match word {
+        "i" | "i'm" | "i'll" | "i'd" | "i've" => "i"
+        "we" | "we're" | "we'll" | "we'd" | "we've" => "we"
+        "you" | "you're" | "you'll" | "you'd" | "you've" => "you"
+        "he" | "he's" | "he'll" | "he'd" => "he"
+        "she" | "she's" | "she'll" | "she'd" => "she"
+        "they" | "they're" | "they'll" | "they'd" | "they've" => "they"
+        "it" | "it's" | "it'll" | "it'd" => "it"
+        _ => ""
+    }
+}

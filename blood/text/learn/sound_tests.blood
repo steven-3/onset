@@ -1,0 +1,81 @@
+namespace onset.text.learn.sound
+
+test "one name in two spellings sounds alike" {
+    let same = [
+        ["Katelyn", "Kaitlyn"]
+        ["Mark", "Marc"]
+        ["Jon", "John"]
+        ["Steven", "Stephen"]
+        ["Catherine", "Kathryn"]
+        ["Shawn", "Sean"]
+        ["Sara", "Sarah"]
+        ["Sofia", "Sophia"]
+        ["Pria", "Priya"]
+        ["Bryan", "Brian"]
+        ["Jeff", "Geoff"]
+        ["Reese", "Rhys"]
+        ["Marlow", "Marlowe"]
+        ["Ann", "Anne"]
+        ["Ashley", "Ashleigh"]
+        ["Michaela", "Mikayla"]
+        ["Lucas", "Lukas"]
+        ["Jose", "José"]
+        ["Muller", "Müller"]
+        ["Hana", "Hannah"]
+        ["Shivon", "Siobhan"]
+        ["Dillon", "Dylan"]
+        ["Mohamed", "Muhammad"]
+        ["Caroline", "Carolyn"]
+        ["Madeline", "Madelyn"]
+        ["Yousef", "Yusuf"]
+        ["cloud", "Claude"]
+        ["name", "Naim"]
+        ["Zoe", "Zoey"]
+        ["Chloe", "Khloe"]
+        ["Rhea", "Ria"]
+    ]
+    for pair in same {
+        std.test.assert_eq("${pair[0]} ${pair[1]}", names_sound_alike(pair[0], pair[1]), true)
+        std.test.assert_eq("${pair[1]} ${pair[0]}", names_sound_alike(pair[1], pair[0]), true)
+    }
+}
+
+test "two names do not" {
+    let two = [
+        ["Dana", "Priya"]
+        ["Tim", "Tom"]
+        ["Dan", "Dana"]
+        ["Dan", "Don"]
+        ["Mike", "Michael"]
+        ["Kate", "Katie"]
+        ["Sam", "Samuel"]
+        ["Rob", "Robert"]
+        ["Paul", "Paula"]
+        ["Mary", "Maria"]
+        ["Marie", "Maria"]
+        ["Jake", "Jack"]
+        ["Dina", "Tina"]
+        ["Daniel", "Danielle"]
+        ["Michael", "Michelle"]
+        ["Christian", "Christine"]
+        ["Anna", "Hannah"]
+        ["GitHub", "GitLab"]
+        ["Ross", "Rose"]
+        ["Jess", "Jessie"]
+        ["Kristen", "Kirsten"]
+        ["Kristin", "Kristine"]
+        ["Dennis", "Denise"]
+        ["Louis", "Louise"]
+        ["Louis", "Lois"]
+        ["Kelly", "Kylie"]
+        ["Robbie", "Ruby"]
+        ["Elsa", "Elisa"]
+        ["Ben", "Bob"]
+        ["", "Ann"]
+        ["李", "Lee"]
+    ]
+    for pair in two {
+        std.test.assert_eq("${pair[0]} ${pair[1]}", names_sound_alike(pair[0], pair[1]), false)
+        std.test.assert_eq("${pair[1]} ${pair[0]}", names_sound_alike(pair[1], pair[0]), false)
+    }
+}

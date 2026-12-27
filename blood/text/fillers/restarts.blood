@@ -1,0 +1,30 @@
+namespace onset.text.fillers.restarts
+
+// Sentences the speaker began twice. The port of `crates/inflect-text/src/fillers/restarts.rs`, so
+// far only what other modules use.
+
+/// Taking the filler out between `prev` and `next` would set two words side by side that both wait
+/// for something else: "it seems to, like, with the lid".
+pub fn collide(prev: str, next: str) -> bool {
+    match prev {
+        "to" | "the" | "a" | "an" | "my" | "your" | "our" | "their" | "its" | "every" => stands_elsewhere(next) || onset.text.fillers.is_subject(next)
+        _ => false
+    }
+}
+
+priv fn stands_elsewhere(word: str) -> bool {
+    match word {
+        "in" | "on" | "with" | "for" | "of" | "at" | "from" | "by" | "into" | "and" | "but" | "or" | "so" | "because"
+            | "if" | "when" | "is" | "are" | "was" | "were" | "that's" => true
+        _ => false
+    }
+}
+
+/// Two subjects in a row that no rule could choose between: "you, I need a hand".
+pub fn two_subjects(prev: str, next: str) -> bool {
+    let first = onset.text.fillers.subject_root(prev)
+    first.len() > 0
+        && !onset.text.fillers.is_subject_contraction(prev)
+        && onset.text.fillers.is_subject(next)
+        && first != onset.text.fillers.subject_root(next)
+}

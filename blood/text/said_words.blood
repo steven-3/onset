@@ -1,0 +1,7 @@
+namespace onset.text.said_words
+
+// Words that someone is to say. The port of `crates/inflect-text/src/said_words.rs`, so far only what
+// other modules use.
+
+/// `text` with quotation marks around the words someone is to say, or `None` without any.
+pub fn quote_said_words(_text: str) -> Option<str> { onset.text.not_ported.yet() }

@@ -1,0 +1,73 @@
+namespace onset.text.fillers.commas
+
+// The commas around what was cut. The port of `crates/inflect-text/src/fillers/commas.rs`, so far
+// only what other modules use.
+
+/// On which side of what was cut a comma stood.
+@derive(Copy)
+pub struct Pauses {
+    pub before: bool
+    pub after: bool
+}
+
+/// How the text before a cut and the text after it are joined: with a comma, or with nothing.
+pub fn joins_with_a_comma(_left: str, _right: str, _paused: Pauses) -> bool { onset.text.not_ported.yet() }
+
+pub fn is_auxiliary(word: str) -> bool {
+    if onset.text.fillers.is_modal(word) { return true }
+    match word {
+        "am" | "is" | "are" | "was" | "were" | "be" | "been" | "do" | "does" | "did" | "have" | "has" | "had"
+            | "isn't" | "aren't" | "wasn't" | "weren't" | "may" => true
+        _ => false
+    }
+}
+
+/// The words on the two sides of a cut do not fit together: the first waits for something, and what
+/// follows is a clause or a question of its own ("it's | is that wrong", "without being | clearly
+/// we need a roof", "when | with the lid open"). `after` is the word after `next`.
+pub fn clash(word: str, next: str, after: str) -> bool {
+    if onset.text.fillers.restarts.collide(word, next) || onset.text.fillers.restarts.two_subjects(word, next) { return true }
+    let subject_follows = onset.text.fillers.is_subject(after)
+    match word {
+        "when" | "if" | "because" | "while" | "until" => { return next == "with" }
+        // "Which is, I mean, that's just odd".
+        "is" | "was" | "are" | "were" => {
+            match next {
+                "that's" | "it's" | "they're" | "he's" | "she's" | "we're" | "i'm" | "there's" => { return true }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    let is_be = (onset.text.fillers.is_subject_contraction(word) && (word.ends_with("'s") || word.ends_with("'m")))
+        || word.ends_with("'re")
+        || word == "that's"
+        || word == "there's"
+    // "A way to | do that" reads on, "a way to | do you know one" does not.
+    let subject_after = if next == "do" {
+        after == "i" || after == "we" || after == "you" || after == "they"
+    } else {
+        subject_follows || after == "this" || after == "that" || after == "there"
+    }
+    let asks = is_auxiliary(next) && subject_after
+    if is_be { return asks }
+    let asks_what = (next == "how" || next == "what" || next == "why" || next == "where" || next == "who") && is_auxiliary(after)
+    let waits = match word {
+        "to" | "the" | "a" | "an" | "my" | "your" | "our" | "their" | "its" | "every" | "being" => true
+        _ => false
+    }
+    // "The gate must be | it is too low" and "they want | they need a list".
+    let leads = match word {
+        "without" | "with" | "into" | "from" | "of" | "being" | "be" | "been" => true
+        _ => false
+    }
+    let has = match word {
+        "have" | "has" | "want" | "wants" | "need" | "needs" => true
+        _ => false
+    }
+    // "Without it" and "with you" are whole; "without it is" is not. "Where have they been" asks.
+    let whole = next == "it" || next == "you"
+    let subject = onset.text.fillers.is_subject(next) && (!whole || (leads && is_auxiliary(after))) && !(has && after == "been")
+    let adverb = (next.len() > 4 && next.ends_with("ly")) || next == "maybe" || next == "also"
+    (waits && (asks || asks_what)) || ((leads || has) && subject) || ((waits || leads || has) && adverb && subject_follows)
+}

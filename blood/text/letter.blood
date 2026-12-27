@@ -1,0 +1,11 @@
+namespace onset.text.letter
+
+// Lays a dictation out as a letter. The port of `crates/inflect-text/src/letter.rs`, so far only
+// what other modules use.
+
+/// Where the name of who writes stands at the end of `text`: in a sign-off, or alone. "Thanks, Dana"
+/// with no greeting signs a mail (`to_mail`), and thanks Dana anywhere else.
+pub fn signed_name(_text: str, _to_mail: bool) -> Option<onset.core.voice.Span> { onset.text.not_ported.yet() }
+
+/// Where a named sign-off at the end of `text` starts, or the end of the text.
+pub fn sign_off_start(_text: str) -> u64 { onset.text.not_ported.yet() }

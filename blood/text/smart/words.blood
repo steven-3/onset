@@ -1,0 +1,145 @@
+namespace onset.text.smart.words
+
+// The words of a dictation with what stands around them, and a text built from them word by word.
+// The port of `crates/inflect-text/src/smart/words.rs`.
+
+/// A word as the recognizer wrote it: the space before it, the punctuation around it, and the word
+/// the rules read. "(quote," is lead "(", core "quote", trail ",". "$10,000." is lead "$", core
+/// "10,000", trail ".". The parts are lent by the text that was split.
+@derive(Copy)
+pub struct Word {
+    pub gap: view str
+    pub lead: view str
+    pub core: view str
+    pub trail: view str
+}
+
+pub fn Word.is(w: Word, word: str) -> bool { w.core.eq_ignore_ascii_case(word) }
+
+pub fn Word.is_any(w: Word, words: [str]) -> bool {
+    for word in words { if w.core.eq_ignore_ascii_case(word) { return true } }
+    false
+}
+
+/// The word ends a sentence: a full stop, question mark or exclamation mark follows it.
+pub fn Word.ends_sentence(w: Word) -> bool { onset.core.strings.has_any(w.trail, ".!?") }
+
+/// Punctuation follows the word, so the speaker paused or a sentence ended.
+pub fn Word.ends_clause(w: Word) -> bool { onset.core.strings.has_any(w.trail, ",;:.!?") }
+
+pub fn Word.starts_line(w: Word) -> bool { w.gap.contains("\n") }
+
+pub fn Word.starts_upper(w: Word) -> bool { onset.core.strings.starts_upper(w.core) }
+
+pub fn split(text: str) -> Vec<Word> {
+    let words: Vec<Word> = Vec.with_capacity(text.len() / 5 + 1)
+    let at: u64 = 0
+    while true {
+        let start = onset.core.chars.skip_spaces(text, at)
+        if start == text.len() { break }
+        let end = onset.core.strings.word_end(text, start)
+        let core_from = start
+        let core_to = end
+        while core_from < end {
+            let next = std.text.decode_char(text, core_from)
+            if std.text.is_alphanumeric(next.c) { break }
+            core_from += next.len
+        }
+        if core_from == end {
+            // A word of symbols ("&&", "/", a lone ".") is the word itself, less a pause after it:
+            // "&&." is "&&" and a full stop.
+            core_from = start
+            core_to = start + onset.core.strings.trim_end_set(text[start..end], ",.;:!?").len()
+            if core_to == start { core_to = end }
+        } else {
+            while true {
+                let before = std.text.char_start_before(text, core_to)
+                if std.text.is_alphanumeric(std.text.decode_char(text, before).c) { break }
+                core_to = before
+            }
+        }
+        words.push(Word { gap: text[at..start], lead: text[start..core_from], core: text[core_from..core_to], trail: text[core_to..end] })
+        at = end
+    }
+    words
+}
+
+/// Builds the rewritten text one word at a time.
+pub struct Out { pub text: str }
+
+pub fn Out.with_capacity(len: u64) -> Out { Out { text: std.text.with_capacity(len + 16) } }
+
+/// Appends a word as it was written, with the space or line break before it.
+pub fn Out.word(mut out: Out, word: Word) {
+    out.gap(word.gap)
+    out.text.push(word.lead)
+    out.text.push(word.core)
+    out.text.push(word.trail)
+}
+
+/// Appends a word that starts a line, with its first letter in upper case unless it is written
+/// like a name ("iPhone").
+pub fn Out.word_starting_line(mut out: Out, word: Word) {
+    if onset.core.strings.has_inner_upper(word.core) {
+        out.word(word)
+        return
+    }
+    out.gap(word.gap)
+    out.text.push(word.lead)
+    push_capitalized(mut out.text, word.core)
+    out.text.push(word.trail)
+}
+
+/// Appends the space or line break that separates the next word from the text so far.
+pub fn Out.gap(mut out: Out, gap: str) {
+    if out.text.len() == 0 || out.text.ends_with("\n") { return }
+    let breaks = gap.count("\n")
+    out.text.push(if breaks > 1 { "\n\n" } else if breaks == 1 { "\n" } else { " " })
+}
+
+pub fn Out.push(mut out: Out, text: str) { out.text.push(text) }
+
+/// Ends the current line, dropping spaces before the break.
+pub fn Out.line_break(mut out: Out, breaks: u64) {
+    out.trim_end_set(" ")
+    if out.text.len() == 0 { return }
+    let have = out.text.len() - onset.core.strings.trim_end_set(out.text, "\n").len()
+    for _ in have..std.num.max(have, breaks) { out.text.push("\n") }
+}
+
+/// `trim_end_matches` of the text so far, with the characters of `set`.
+pub fn Out.trim_end_set(mut out: Out, set: str) {
+    let keep = onset.core.strings.trim_end_set(out.text, set).len()
+    if keep < out.text.len() { out.text = out.text[..keep].clone() }
+}
+
+/// The text ends in a figure and a full stop: "55."
+pub fn Out.ends_in_a_figure(out: Out) -> bool {
+    let n = out.text.len()
+    n > 1 && out.text.byte(n - 1) == '.' && std.text.is_ascii_digit(out.text.byte(n - 2))
+}
+
+/// The text written since the last line break.
+pub fn Out.current_line(out: Out) -> view str {
+    let from = out.text.len()
+    while from > 0 && out.text.byte(from - 1) != '\n' { from -= 1 }
+    out.text[from..]
+}
+
+pub fn Out.finish(move out: Out) -> str { move out.text }
+
+/// Writes `text` with its first letter in upper case.
+pub fn push_capitalized(mut out: str, text: str) {
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if std.text.is_alphabetic(next.c) {
+            out.push(text[..at])
+            onset.core.chars.push_uppercase(mut out, next.c)
+            out.push(text[at + next.len..])
+            return
+        }
+        at += next.len
+    }
+    out.push(text)
+}

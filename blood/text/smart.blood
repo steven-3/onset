@@ -1,0 +1,73 @@
+namespace onset.text.smart
+
+// Smart formatting writes spoken lists, numbers, formatting commands and spelled-out words the way
+// the speaker meant them, without a model. The port of `crates/inflect-text/src/smart/mod.rs`, so far
+// only what other modules use. A rule that may leave a text alone answers `None` then, where Rust
+// has a `Cow`. `fired` gets the name of each rule that changed the text.
+
+/// How much the rules do with what the speaker dictated.
+@derive(Copy, Eq)
+pub enum Formatting {
+    /// The vocabulary, and the mode's spacing, sentence capitals and end mark. For a dictation in
+    /// another language than English, where "um" and "er" are words.
+    Foreign
+    /// Filler removal, vocabulary and the mode's spacing, capitals and punctuation.
+    Plain
+    /// Plain, plus lists, numbers, formatting commands and spelled-out words.
+    Smart
+}
+
+/// The formatting for a dictation in `language`, a tag such as `en-US`. No language means nobody
+/// said, and then the rules guess from the words.
+pub fn Formatting.for_language(smart_formatting: bool, language: Option<str>) -> Formatting {
+    if language is .Some(tag) && !(tag.len() >= 2 && tag.is_char_boundary(2) && tag[..2].eq_ignore_ascii_case("en")) { return .Foreign }
+    if smart_formatting { .Smart } else { .Plain }
+}
+
+/// The formatting a dictation gets. The rules read English cues, so a dictation that does not read
+/// as English gets plain formatting. Decided once, on the transcript.
+pub fn for_text(text: str, formatting: Formatting) -> Formatting {
+    if formatting is .Smart && !onset.text.smart.english.looks_english(text) { .Plain } else { formatting }
+}
+
+/// Code said out loud, as code, or `None` when there is none: "config dot py". Decided on the
+/// transcript as heard, since every other rule reads words and may take "dash dash" for a stutter.
+pub fn write_code(_text: str, _formatting: Formatting, _place: onset.core.style.CodePlace) -> Option<str> { onset.text.not_ported.yet() }
+
+/// The command a dictation into a terminal or a coding assistant is from its first word to its last.
+/// It is typed as it is, so no other rule may change it.
+pub fn command_line(_text: str, _formatting: Formatting, _place: onset.core.style.CodePlace) -> Option<str> { onset.text.not_ported.yet() }
+
+/// What the rules before filler removal made of the transcript.
+pub struct Respelled {
+    /// `None` when they changed nothing.
+    pub text: Option<str>
+    /// The words the speaker spelled out, in lower case, which the vocabulary must keep.
+    pub spelled: Vec<str>
+}
+
+/// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting, but
+/// none the vocabulary reads. Runs before the vocabulary, which may overrule a name.
+pub fn repair(_text: str, _vocabulary: onset.text.vocab.VocabMatcher, _place: onset.core.style.CodePlace, mut _fired: Vec<str>) -> Option<str> {
+    onset.text.not_ported.yet()
+}
+
+/// Applies the rules that must read the transcript before filler removal, which takes the doubled
+/// letters of a spelling ("S E E K") and the doubled number of a year ("twenty twenty four") for a
+/// stutter.
+pub fn respell(_text: str, _formatting: Formatting, mut _fired: Vec<str>) -> Respelled { onset.text.not_ported.yet() }
+
+/// The words the speaker spelled out right after saying them: what was said (`heard`), and what they
+/// spelled.
+pub fn spelled_words(_text: str) -> Vec<onset.text.learn.CorrectionCandidate> { onset.text.not_ported.yet() }
+
+/// Applies the spoken formatting commands, numbers and lists. `None` when they change nothing.
+pub fn shape(_text: str, _formatting: Formatting, _figures: onset.text.smart.counts.Figures, mut _fired: Vec<str>) -> Option<str> {
+    onset.text.not_ported.yet()
+}
+
+/// Applies the shaping rules for a language model to rewrite: as `shape`, with every list item ended
+/// with a full stop when `end_items` says the rewrite ends them so.
+pub fn shape_for_model(_text: str, _formatting: Formatting, _figures: onset.text.smart.counts.Figures, _end_items: bool) -> Option<str> {
+    onset.text.not_ported.yet()
+}

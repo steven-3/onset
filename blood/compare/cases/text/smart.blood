@@ -1,0 +1,31 @@
+namespace compare.text.smart
+
+@derive(std.Json)
+priv struct Tag { smart: bool, language: Option<str> }
+
+priv fn name_of(formatting: onset.text.smart.Formatting) -> str {
+    match formatting {
+        .Foreign => "foreign"
+        .Plain => "plain"
+        .Smart => "smart"
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "for_language" => c.run<Tag, str> { tag => name_of(onset.text.smart.Formatting.for_language(tag.smart, tag.language)) }
+        "for_text" => c.run<str, Vec<str>> { text =>
+            [
+                name_of(onset.text.smart.for_text(text, .Foreign))
+                name_of(onset.text.smart.for_text(text, .Plain))
+                name_of(onset.text.smart.for_text(text, .Smart))
+            ]
+        }
+        _ => {}
+    }
+}
+
+@export("compare_text_smart")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

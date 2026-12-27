@@ -1,0 +1,17 @@
+namespace onset.text.format
+
+// The spacing, sentence capitals and end mark of a mode. The port of
+// `crates/inflect-text/src/format.rs`, so far only what other modules use.
+
+/// `text` as `kind` spaces, capitalises and ends it. With smart formatting a numbered list that ends
+/// the text keeps its last item without a full stop, like the items before it. Casual keeps the
+/// capital of a word of a term in `vocabulary` that starts a sentence.
+pub fn format_for(_text: str, _kind: onset.core.mode.ModeKind, _formatting: onset.text.smart.Formatting, _vocabulary: onset.text.vocab.VocabMatcher) -> str {
+    onset.text.not_ported.yet()
+}
+
+pub fn ensure_end_punctuation(_text: str, _formatting: onset.text.smart.Formatting) -> str { onset.text.not_ported.yet() }
+
+/// `sentence` asks something, a person or a day named after its first word included: "Would Tuesday
+/// work", "Does Marcus know".
+pub fn asks(_sentence: str) -> bool { onset.text.not_ported.yet() }

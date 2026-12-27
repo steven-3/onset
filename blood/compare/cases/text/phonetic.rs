@@ -14,6 +14,15 @@ struct Pair {
     b: Vec<u8>,
 }
 
+/// Only ASCII ever gets here, and only that is written on the other side.
+fn text_of(letters: &[u8]) -> String {
+    letters
+        .iter()
+        .filter(|b| b.is_ascii())
+        .map(|&b| char::from(b))
+        .collect()
+}
+
 /// The dictionary, then made-up words of the letters the rules look at, then any bytes at all.
 fn words(module: &Module) -> Vec<Vec<u8>> {
     let dictionary = std::fs::read_to_string("/usr/share/dict/words").expect("a word list");
@@ -40,6 +49,9 @@ fn words(module: &Module) -> Vec<Vec<u8>> {
 }
 
 pub fn cases(module: &mut Module) {
+    module.case("letters", module.texts(), |text| {
+        text_of(ascii_letters_lower(text).as_bytes())
+    });
     let words = words(module);
     let codes = words.iter().flat_map(|letters| {
         [true, false].map(|fold| Code {
@@ -48,10 +60,10 @@ pub fn cases(module: &mut Module) {
         })
     });
     module.case("code", codes, |code| {
-        phonetic_code(&code.letters, code.fold).as_bytes().to_vec()
+        text_of(phonetic_code(&code.letters, code.fold).as_bytes())
     });
     module.case("normalize", words.iter().cloned(), |letters| {
-        normalize_spelling(letters).as_bytes().to_vec()
+        text_of(normalize_spelling(letters).as_bytes())
     });
     let pairs = words.iter().enumerate().map(|(at, a)| Pair {
         a: a.clone(),

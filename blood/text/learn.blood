@@ -1,0 +1,10 @@
+namespace onset.text.learn
+
+// Learns names from corrections. The port of `crates/inflect-text/src/learn/mod.rs`, so far only
+// what other modules use.
+
+@derive(Eq)
+pub struct CorrectionCandidate {
+    pub heard: str
+    pub replacement: str
+}

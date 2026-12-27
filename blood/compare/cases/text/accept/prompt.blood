@@ -1,0 +1,19 @@
+namespace compare.text.accept.prompt
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "word_spans" => c.run(onset.text.accept.prompt.word_spans)
+        "lower_words" => c.run(onset.text.accept.prompt.lower_words)
+        "list_marker_len" => c.run(onset.text.accept.prompt.list_marker_len)
+        "sentence_len" => c.run(onset.text.accept.prompt.sentence_len)
+        "ends_in_a_title" => c.run(onset.text.accept.prompt.ends_in_a_title)
+        "word_stem" => c.run<str, str> { word => onset.text.accept.prompt.word_stem(word).to_owned() }
+        "so_says_what_for" => c.run<Vec<str>, bool> { rest => onset.text.accept.prompt.so_says_what_for(rest) }
+        _ => {}
+    }
+}
+
+@export("compare_text_accept_prompt")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
