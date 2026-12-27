@@ -18,18 +18,23 @@ enum SnapshotRenderer {
         }
     }
 
+    /// One for all pictures. AppKit keeps a closed window until the app handles events, which a run never
+    /// does, so a window for each picture left almost 200 of them with WindowServer.
+    private static let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+
     private static func capture(_ board: some View, size: CGSize, scheme: ColorScheme) throws -> Data {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
         defer { NSAnimationContext.endGrouping() }
         let bounds = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.setContentSize(size)
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: board)
         host.sizingOptions = []
         host.frame = bounds
         window.contentView = host
+        defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         // AppKit text fields can invalidate their intrinsic size on first display.
