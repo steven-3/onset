@@ -1,0 +1,355 @@
+/// Hears who speaks when in a dictation, so that the recognizer gets only the user's words.
+/// `onset.core.own_voice` decides who the user is and which sound to leave out.
+namespace onset.stt.own_voice
+
+/// The most sound one look hears. The model takes up to 27.2 s in a single pass.
+const WINDOW_MS: u32 = 27_000
+/// After this much sound without a look one is due, whether or not anybody pauses. With a television
+/// on, nobody does.
+const OVERDUE_MS: u32 = 20_000
+/// The least sound that can hold two people.
+const LEAST_MS: u32 = 1_500
+/// Sound for the first pass, which compiles the shaders. No dictation is to wait for that.
+const WARM_UP_SAMPLES: u64 = 32_000
+
+/// What the threads of the helper share about voices. The speaker model itself belongs to one thread,
+/// `follow`, which hears one sound at a time.
+pub struct VoiceRoom {
+    priv asks: std.sync.Sink<Ask>
+    priv model: std.sync.Mutex<ModelState>
+    /// How the user sounds, from the dictations in which nobody else spoke. It is in memory only.
+    priv known: std.sync.Mutex<Known>
+    /// The newest dictation. What an older one still asked for is not looked at any more.
+    priv dictation: Atomic<u64>
+}
+
+@derive(Copy)
+priv struct ModelState {
+    /// Counts what was asked for, so that a model that comes too late does not count.
+    asked: u64 = 0
+    ready: bool = false
+}
+
+priv struct Known {
+    sound: Vec<f32> = []
+    /// There is more in `sound` than whoever keeps it was told.
+    news: bool = false
+}
+
+pub linear enum Ask {
+    Load { path: str, asked: u64 }
+    Unload
+    Look { dictation: u64, look: Look, found: std.sync.Sink<Found> }
+    Over { dictation: u64 }
+    Quit
+}
+
+/// Sound to listen to, from sample `start` of the dictation on.
+@derive(std.Json, Eq)
+pub struct Look { pub start: u64, pub sound: Vec<f32> }
+
+pub fn Look.end(l: Look) -> u64 { l.start + l.sound.len() }
+
+/// The start and end of the sound a look heard, and who speaks in it. `None` when the model failed.
+pub struct Found { pub start: u64, pub end: u64, pub voices: Option<onset.core.own_voice.Voices> }
+
+pub fn VoiceRoom.new(move asks: std.sync.Sink<Ask>) -> VoiceRoom {
+    VoiceRoom { asks: move asks, model: Mutex.new(ModelState {}), known: Mutex.new(Known {}), dictation: Atomic.new(0) }
+}
+
+pub fn VoiceRoom.end(move r: VoiceRoom) {
+    let VoiceRoom { asks, model, known, .. } = move r
+    std.sync.Sink.release(move asks)
+    let _ = Mutex.into_inner(move model)
+    let _ = Mutex.into_inner(move known)
+}
+
+priv fn VoiceRoom.ask(r: VoiceRoom, move ask: Ask) -> bool { sent(r.asks, move ask) }
+
+priv fn sent(asks: std.sync.Sink<Ask>, move ask: Ask) -> bool {
+    match move asks.try_send(move ask) {
+        .Ok(_) => true
+        .Err(refused) => {
+            match move refused { .Full { item } => unanswered(move item), .Closed { item } => unanswered(move item) }
+            false
+        }
+    }
+}
+
+pub fn unanswered(move ask: Ask) {
+    match move ask {
+        .Look { found, .. } => std.sync.Sink.release(move found)
+        .Load { .. } | .Unload | .Over { .. } | .Quit => ()
+    }
+}
+
+/// How the user sounds, from an earlier `learned`. While that is unknown everybody is written down.
+pub fn VoiceRoom.set_known(r: VoiceRoom, sound: Vec<f32>) { r.known.with({ mut known => known = Known { sound: sound.clone() } }) }
+
+/// How the user sounds, when the last dictation told more about it.
+pub fn VoiceRoom.learned(r: VoiceRoom) -> Option<Vec<f32>> {
+    r.known.with({ mut known =>
+        if known.news {
+            known.news = false
+            .Some(known.sound.clone())
+        } else {
+            .None
+        }
+    })
+}
+
+priv fn VoiceRoom.remember(r: VoiceRoom, alone: [f32]) {
+    r.known.with({ mut known =>
+        onset.core.own_voice.remember(mut known.sound, alone)
+        known.news = true
+    })
+}
+
+/// Loads the speaker model beside whatever goes on, in place of the one before, or only lets go of
+/// that. A dictation that ends before it is there writes down every voice.
+pub fn VoiceRoom.load(r: VoiceRoom, path: Option<str>) {
+    let asked = r.model.with({ mut state =>
+        state = ModelState { asked: state.asked + 1 }
+        state.asked
+    })
+    let _ = r.ask(match path { .Some(it) => .Load { path: it.clone(), asked }, .None => .Unload })
+}
+
+pub fn VoiceRoom.is_ready(r: VoiceRoom) -> bool { r.model.with({ mut state => state.ready }) }
+
+pub fn VoiceRoom.quit(r: VoiceRoom) { let _ = r.ask(.Quit) }
+
+@derive(Copy)
+priv struct Listener { dictation: u64, session: onset.stt.recognizer.Session }
+
+/// The thread of the speaker model. It ends when nobody can ask any more.
+pub fn follow(room: VoiceRoom, asks: std.sync.Channel<Ask>) needs { onset.stt.recognizer.Recognizer, std.sys.Stdio } {
+    let model: Option<onset.stt.recognizer.Model> = .None
+    let listener: Option<Listener> = .None
+    // Where only others speak, as the look before found.
+    let others: Vec<onset.core.voice.Span> = []
+    loop {
+        match move (try asks.recv()) {
+            .Err(_) => break
+            .Ok(ask) => match move ask {
+                .Quit => break
+                .Unload => free(mut listener, mut model)
+                .Load { path, asked } => {
+                    free(mut listener, mut model)
+                    match try loaded(path) {
+                        .Ok(it) => {
+                            model = .Some(it)
+                            room.model.with({ mut state => state.ready = state.asked == asked })
+                        }
+                        .Err(why) => std.sys.Stdio.eprintln("onset: no speaker model: ${why.message}")
+                    }
+                }
+                .Over { dictation } => if listener is .Some(l) && l.dictation == dictation { quiet(mut listener) }
+                .Look { dictation, look, found } => {
+                    if dictation == room.dictation.load(.Acquire) {
+                        let here = listener is .Some(l) && l.dictation == dictation
+                        if !here {
+                            quiet(mut listener)
+                            others = []
+                            if model is .Some(m) && (try onset.stt.recognizer.Recognizer.open_speakers(m)) is .Ok(session) { listener = .Some(Listener { dictation, session }) }
+                        }
+                        let voices: Option<onset.core.own_voice.Voices> = if listener is .Some(l) { look_at(l.session, look, room, others) } else { .None }
+                        others = []
+                        if voices is .Some(v) { for part in v.others { others.push(later(part, look.start)) } }
+                        let _ = found.try_send(Found { start: look.start, end: look.end(), voices })
+                    }
+                    std.sync.Sink.release(move found)
+                }
+            }
+        }
+    }
+    free(mut listener, mut model)
+}
+
+priv fn quiet(mut listener: Option<Listener>) needs { onset.stt.recognizer.Recognizer } {
+    if listener is .Some(l) { onset.stt.recognizer.Recognizer.close_speakers(l.session) }
+    listener = .None
+}
+
+priv fn free(mut listener: Option<Listener>, mut model: Option<onset.stt.recognizer.Model>) needs { onset.stt.recognizer.Recognizer } {
+    quiet(mut listener)
+    if model is .Some(it) { onset.stt.recognizer.Recognizer.unload(it) }
+    model = .None
+}
+
+priv fn loaded(path: str) -> onset.stt.recognizer.Model needs { onset.stt.recognizer.Recognizer } fails { onset.stt.recognizer.RunError } {
+    let model = onset.stt.recognizer.Recognizer.load_speakers(path)?
+    let session = match try onset.stt.recognizer.Recognizer.open_speakers(model) {
+        .Ok(session) => session
+        .Err(why) => {
+            onset.stt.recognizer.Recognizer.unload(model)
+            fail why.clone()
+        }
+    }
+    let silence: Vec<f32> = Vec.filled(WARM_UP_SAMPLES, 0.0)
+    // The first look is slow. When this one fails, the real one says so.
+    if (try onset.stt.recognizer.Recognizer.speakers(session, silence)) is .Err(_) {}
+    onset.stt.recognizer.Recognizer.close_speakers(session)
+    model
+}
+
+priv fn look_at(session: onset.stt.recognizer.Session, look: Look, room: VoiceRoom, others: [onset.core.voice.Span]) -> Option<onset.core.own_voice.Voices> needs { onset.stt.recognizer.Recognizer } {
+    let known = room.known.with({ mut known => known.sound.clone() })
+    let settled: Vec<onset.core.voice.Span> = []
+    for part in clipped(others, onset.core.voice.Span { start: look.start, end: look.end() }) { settled.push(onset.core.voice.Span { start: part.start - look.start, end: part.end - look.start }) }
+    onset.core.own_voice.voices(look.sound, known, settled, { sound =>
+        // As the recognizer hears it. Unraised, somebody 40 dB softer than the user was no voice to
+        // the speaker model, while the recognizer wrote every word.
+        match try onset.stt.recognizer.Recognizer.speakers(session, onset.stt.loudness.raise_soft_speech(sound)) {
+            .Err(_) => .None
+            .Ok(found) => {
+                let turns: Vec<onset.core.own_voice.Turn> = []
+                for turn in found { turns.push(onset.core.own_voice.Turn { voice: turn.speaker.unsigned_abs(), start: samples_at(turn.start_ms), end: samples_at(turn.end_ms) }) }
+                .Some(turns)
+            }
+        }
+    })
+}
+
+priv fn samples_at(ms: i64) -> u64 { onset.stt.vad.ms_to_samples(onset.stt.recognizer.clamp_ms(ms)) }
+
+/// Follows one dictation.
+pub struct OwnVoice {
+    priv room: Shared<VoiceRoom>
+    /// Somebody asked for it, and the model can do it.
+    priv on: bool
+    priv dictation: u64
+    priv found: std.sync.Channel<Found>
+    /// Kept to the end: a channel that nobody can send to closes for good, also between two looks.
+    priv answers: std.sync.Sink<Found>
+    /// Whether there was a look, from the first moment the speaker model is loaded.
+    priv listens: bool = false
+    /// Looks not answered yet.
+    priv open: u64 = 0
+    priv heard: Heard = Heard.new()
+}
+
+/// One that is not `on` writes down every voice.
+pub fn OwnVoice.new(room: Shared<VoiceRoom>, on: bool) -> OwnVoice {
+    let found = std.sync.Channel.unbounded<Found>()
+    OwnVoice { room: room.share(), on, dictation: room.with({ r => r.dictation.fetch_add(1, .AcqRel) }) + 1, answers: found.sink(), found: move found }
+}
+
+pub fn OwnVoice.is_on(o: OwnVoice) -> bool { o.on }
+
+pub fn OwnVoice.hear(mut o: OwnVoice, samples: [f32]) {
+    if !o.on { return }
+    o.heard.hear(samples)
+    if o.heard.overdue() { o.look(o.heard.end()) }
+}
+
+/// Begins to listen to who speaks up to sample `end` of the dictation.
+pub fn OwnVoice.look(mut o: OwnVoice, end: u64) {
+    if o.on && !o.listens { o.listens = o.room.with({ r => r.is_ready() }) }
+    if !o.listens { return }
+    if o.heard.look(end) is .Some(look) {
+        let ask = Ask.Look { dictation: o.dictation, look, found: o.found.sink() }
+        let asks = o.room.with({ r => r.asks.share() })
+        if sent(asks, move ask) { o.open += 1 }
+        std.sync.Sink.release(move asks)
+    }
+}
+
+/// Waits for the looks under way, until `enough` says not to. Returns whether they changed what is
+/// known about `part` of the dictation.
+pub fn OwnVoice.learn(mut o: OwnVoice, part: onset.core.voice.Span, enough: () -> bool) -> bool {
+    if !o.listens { return false }
+    let before = clipped(o.heard.others, part)
+    while o.open > 0 {
+        match o.found.recv_timeout(2_000_000) {
+            .Ok(it) => {
+                o.open -= 1
+                o.heard.learn(it.start, it.end, it.voices)
+            }
+            .Err(_) => if enough() { break }
+        }
+    }
+    clipped(o.heard.others, part) != before
+}
+
+/// `samples`, which start at sample `start` of the dictation, without the others and with little of
+/// the silence in their place. Only for a decode that needs no times.
+pub fn OwnVoice.users_words(o: OwnVoice, samples: [f32], start: u64) -> Vec<f32> { onset.core.own_voice.without(samples, start, o.heard.others) }
+
+/// `samples`, which start at sample `start` of the dictation, without the others.
+pub fn OwnVoice.only_user(o: OwnVoice, samples: [f32], start: u64) -> Vec<f32> { onset.core.own_voice.silenced(samples, start, o.heard.others) }
+
+/// The dictation is over. When nobody but the user spoke in all of a `complete` one, that is how
+/// they sound.
+pub fn OwnVoice.end(move o: OwnVoice, complete: bool) {
+    let OwnVoice { room, dictation, found, answers, listens, open, heard, .. } = move o
+    if complete && listens && open == 0 && heard.alone is .Some(alone) { room.with({ r => r.remember(alone) }) }
+    if listens { room.with({ r => { let _ = r.ask(.Over { dictation }) } }) }
+    std.sync.Sink.release(move answers)
+    std.sync.Channel.release(move found)
+    Shared.release_with(move room, VoiceRoom.end)
+}
+
+/// The newest sound of a dictation and what is known about it.
+pub struct Heard {
+    /// At least the last `WINDOW_MS`, once there is that much.
+    priv sound: Vec<f32> = []
+    /// Where `sound` starts in the dictation.
+    priv first: u64 = 0
+    /// Up to where the last look heard.
+    priv looked: u64 = 0
+    /// Where only others speak, in samples of the dictation, in order.
+    pub others: Vec<onset.core.voice.Span> = []
+    /// Some of what was said, while one voice said everything.
+    pub alone: Option<Vec<f32>> = .None
+}
+
+pub fn Heard.new() -> Heard { Heard {} }
+
+pub fn Heard.hear(mut h: Heard, samples: [f32]) {
+    let most = onset.stt.vad.ms_to_samples(WINDOW_MS)
+    if h.sound.len() >= 2 * most {
+        let old = h.sound.len() - most
+        h.sound.drop_front(old)
+        h.first += old
+    }
+    h.sound.reserve(samples.len())
+    for s in samples { h.sound.push(s) }
+}
+
+pub fn Heard.end(h: Heard) -> u64 { h.first + h.sound.len() }
+
+pub fn Heard.overdue(h: Heard) -> bool { h.end() - h.looked >= onset.stt.vad.ms_to_samples(OVERDUE_MS) }
+
+/// The newest sound up to `end`, unless a look heard it already.
+pub fn Heard.look(mut h: Heard, end: u64) -> Option<Look> {
+    let last = std.num.min(end, h.end())
+    let start = std.num.max(last.saturating_sub(onset.stt.vad.ms_to_samples(WINDOW_MS)), h.first)
+    if last <= h.looked || last < start + onset.stt.vad.ms_to_samples(LEAST_MS) { return .None }
+    h.looked = last
+    .Some(Look { start, sound: h.sound.view_of()[start - h.first..last - h.first].to_vec() })
+}
+
+/// Takes in who speaks between `start` and `end`, counted from `start`. What is known about other
+/// sound stays, and where the model failed everything does.
+pub fn Heard.learn(mut h: Heard, start: u64, end: u64, found: Option<onset.core.own_voice.Voices>) {
+    // A look at a later part cannot say that nobody else spoke before it.
+    if start == 0 || h.alone is .Some(_) { h.alone = if found is .Some(voices) { voices.alone.clone() } else { .None } }
+    let .Some(voices) = found else { return }
+    let now = clipped(h.others, onset.core.voice.Span { start: 0, end: start })
+    for part in voices.others { now.push(later(part, start)) }
+    for part in clipped(h.others, onset.core.voice.Span { start: end, end: std.u64.MAX }) { now.push(part) }
+    h.others = now
+}
+
+priv fn later(part: onset.core.voice.Span, by: u64) -> onset.core.voice.Span { onset.core.voice.Span { start: part.start + by, end: part.end + by } }
+
+/// What of `parts` lies in `to`.
+priv fn clipped(parts: [onset.core.voice.Span], to: onset.core.voice.Span) -> Vec<onset.core.voice.Span> {
+    let out: Vec<onset.core.voice.Span> = []
+    for part in parts {
+        let one = onset.core.voice.Span { start: std.num.max(part.start, to.start), end: std.num.min(part.end, to.end) }
+        if one.start < one.end { out.push(one) }
+    }
+    out
+}

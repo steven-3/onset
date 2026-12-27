@@ -1,0 +1,506 @@
+/// The speech model on this computer, as the app uses it: a helper process holds it. The app links
+/// none of the recognizer, and all memory of the model is given back when the helper ends.
+///
+/// One thread uses the engine. Only `Turns` is for others.
+namespace onset.stt.proxy
+
+const PROGRAM: str = "inflect-stt-worker"
+const VARIABLE: str = "INFLECT_STT_WORKER"
+/// Small enough that a frame of sound always fits into the pipe, which has to be answered before the
+/// next one.
+const SAMPLES_PER_FRAME: u64 = 4_096
+const ABORT_MS: u64 = 2_000
+
+pub struct Config {
+    /// Where the helper can be. The first of these files that is there is it.
+    pub programs: Vec<str>
+    pub args: Vec<str> = []
+    pub load_ms: u64 = 30_000
+    /// For an answer that takes no decoding. A pass gets more, by its length.
+    pub request_ms: u64 = 30_000
+    /// The first run on a computer compiles for its graphics chip.
+    pub warm_up_ms: u64 = 60_000
+    pub shutdown_ms: u64 = 2_000
+    /// How long the helper may take to end a pass it was told to end. One that takes longer hangs. It
+    /// is ended, and the dictation that waits for the recognizer gets a new one. Whisper's encoder
+    /// ends only when it is done, which takes seconds on a slow computer.
+    pub interrupt_ms: u64 = 10_000
+    pub most_bytes: u64 = onset.stt.framing.MAX_FRAME_BYTES
+    pub shows_errors: bool = false
+}
+
+pub bundle System = { onset.workers.process.System }
+
+/// With the helper that `INFLECT_STT_WORKER` names, or the one beside this program. Only the first
+/// thread may read the environment.
+pub fn Config.here() -> Config needs { std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var(VARIABLE) is .Some(path) && path != "" { return Config { programs: [path] } }
+    Config { programs: places(onset.workers.process.own_program()) }
+}
+
+/// Ends a pass from another thread, by ending its turn. The thread that waits for the pass tells the
+/// helper, so a stream never hears of it.
+pub struct Turns {
+    priv turn: Atomic<u64> = Atomic.new(0)
+    priv is_stopped: Atomic<bool> = Atomic.new(false)
+}
+
+pub fn Turns.new() -> Turns { Turns {} }
+
+pub fn Turns.now(t: Turns) -> u64 { t.turn.load(.Acquire) }
+
+pub fn Turns.interrupt(t: Turns) { let _ = t.turn.fetch_add(1, .AcqRel) }
+
+pub fn Turns.stop(t: Turns) {
+    t.is_stopped.store(true, .Release)
+    t.interrupt()
+}
+
+fn Turns.has_ended(t: Turns, turn: Option<u64>) -> bool { turn is .Some(n) && (t.is_stopped.load(.Acquire) || t.now() != n) }
+
+fn Turns.has_stopped(t: Turns, turn: Option<u64>) -> bool { turn is .Some(_) && t.is_stopped.load(.Acquire) }
+
+linear struct Worker {
+    helper: onset.workers.process.Helper
+    inbox: onset.stt.framing.Inbox
+    model_path: str = ""
+    info: Option<onset.stt.protocol.LoadedInfo> = .None
+    stream: Option<Stream> = .None
+    /// The newest live text, and the stream it belongs to.
+    live: Option<Live> = .None
+}
+
+struct Live { stream: u64, text: onset.core.ports.LiveText }
+
+@derive(Copy)
+struct Stream { id: u64, samples: u64 }
+
+pub linear struct Engine {
+    priv config: Config
+    priv turns: Shared<Turns>
+    /// The speaker model the helper is to use.
+    priv own_voice: Option<str>
+    /// How the user sounds, as a helper learned it. It outlives the helper and is only in memory.
+    priv known_voice: Vec<f32>
+    priv worker: Option<Worker>
+    priv next_stream: u64
+}
+
+pub fn Engine.new(config: Config, turns: Shared<Turns>) -> Engine { Engine { config: config.clone(), turns: turns.share(), own_voice: .None, known_voice: [], worker: .None, next_stream: 1 } }
+
+pub fn Engine.end(move e: Engine) needs { System } {
+    e.unload()
+    let Engine { turns, worker, .. } = move e
+    if move worker is .Some(it) { it.kill() }
+    Shared.release_with(move turns, { move t => t.end() })
+}
+
+pub fn Turns.end(move t: Turns) { let Turns { .. } = move t }
+
+/// Where the helper can be, for a program at `own`: beside it, in the folder above that of a test, or
+/// in the `Helpers` of an app.
+pub fn places(own: str) -> Vec<str> {
+    if !own.contains("/") { return [] }
+    let folder = onset.workers.process.folder_of(own)
+    let above = onset.workers.process.folder_of(folder)
+    let out: Vec<str> = ["$folder/$PROGRAM"]
+    if folder.ends_with("/examples") || folder.ends_with("/deps") { out.push("$above/$PROGRAM") }
+    out.push("$above/Helpers/$PROGRAM")
+    out
+}
+
+fn program_of(config: Config) -> str needs { System } fails { onset.core.error.InflectError } {
+    if onset.workers.process.first_file(config.programs) is .Some(path) { return path }
+    fail .Stt("could not locate $PROGRAM (searched: [${std.text.join(config.programs, ", ")}]); build it with `make helpers` or set $VARIABLE")
+}
+
+fn started(config: Config) -> Worker needs { System } fails { onset.core.error.InflectError } {
+    let program = program_of(config)?
+    match move try onset.workers.process.start(program, config.args, config.shows_errors) {
+        .Ok(helper) => Worker { helper: move helper, inbox: onset.stt.framing.Inbox.new() }
+        .Err(why) => fail .Stt("failed to spawn STT worker $program: $why")
+    }
+}
+
+fn after(ms: u64) -> u64 { std.perf.now_ns().saturating_add(ms * 1_000_000) }
+
+/// How long a pass over `samples` may take before the helper counts as hung. A slow computer needs
+/// longer than the speaker did.
+fn time_to_decode(samples: u64, at_least_ms: u64) -> u64 { at_least_ms + onset.stt.vad.samples_to_ms(samples).to_u64() * 2 }
+
+fn Worker.kill(move w: Worker) needs { System } {
+    let Worker { helper, .. } = move w
+    onset.workers.process.kill(move helper)
+}
+
+fn Worker.write(mut w: Worker, frame: Result<std.bytes.Bytes, onset.stt.framing.FrameError>, ms: u64, is_over: () -> bool) fails { onset.core.error.InflectError } {
+    let why: onset.stt.framing.FrameError = match frame {
+        .Ok(bytes) => match try w.helper.write(bytes, after(ms), is_over) {
+            .Ok(_) => return
+            .Err(.TimedOut { .. }) => .Io("timed out")
+            .Err(.Stopped { .. }) => .Io("stopped")
+            .Err(.Gone) => .Io("broken pipe")
+        }
+        .Err(why) => why.clone()
+    }
+    fail .Stt("failed sending frame to STT worker: $why")
+}
+
+/// The next answer to a request, an error from the helper included. What the helper says on its own is
+/// kept on the way.
+fn Worker.answer(mut w: Worker, config: Config, mut known_voice: Vec<f32>, ms: u64, what: str) -> onset.stt.protocol.Response fails { onset.core.error.InflectError } {
+    let deadline = after(ms)
+    loop {
+        if w.next(config.most_bytes, mut known_voice)? is .Some(answer) { return answer }
+        match try w.helper.read_more(mut w.inbox.bytes, deadline, { => false }) {
+            .Ok(_) => ()
+            .Err(.Gone) => fail w.exited(what)
+            .Err(_) => fail .Stt("STT worker timed out after $ms ms during $what")
+        }
+    }
+}
+
+fn Worker.exited(mut w: Worker, what: str) -> onset.core.error.InflectError {
+    if (try w.inbox.end()) is .Err(why) { return why.into_inflect() }
+    let how = if w.helper.exit() is .Some(exit) { " (exit status: ${onset.workers.process.exit_words(exit)})" } else { "" }
+    .Stt("STT worker exited unexpectedly during $what$how")
+}
+
+/// The next answer among what the helper has said by now.
+fn Worker.next(mut w: Worker, most: u64, mut known_voice: Vec<f32>) -> Option<onset.stt.protocol.Response> fails { onset.core.error.InflectError } {
+    loop {
+        let taken = match try w.inbox.take(most) { .Ok(it) => it, .Err(why) => fail why.into_inflect() }
+        let .Some(frame) = taken else { return .None }
+        match onset.stt.protocol.Response.from_frame(frame)? {
+            .StreamLive { stream_id, live } => {
+                let is_newer = if w.live is .Some(held) { held.stream != stream_id || held.text.revision < live.revision } else { true }
+                if is_newer { w.live = .Some(Live { stream: stream_id, text: live }) }
+            }
+            .LearnedVoice { sound } => { known_voice = sound }
+            answer => return .Some(answer)
+        }
+    }
+}
+
+fn unexpected(answer: onset.stt.protocol.Response, to: str) -> onset.core.error.InflectError {
+    if answer is .Error(why) { return why.into_inflect() }
+    let name = match answer {
+        .Loaded(_) => "Loaded"
+        .WarmedUp => "WarmedUp"
+        .Ack => "Ack"
+        .Transcript(_) => "Transcript"
+        .StreamBegun { .. } => "StreamBegun"
+        .StreamAck { .. } => "StreamAck"
+        .StreamLive { .. } => "StreamLive"
+        .LearnedVoice { .. } => "LearnedVoice"
+        .Error(_) => "Error"
+    }
+    .Stt("unexpected response to $to: $name")
+}
+
+/// Asks for one thing and gives the answer.
+fn Worker.ask(mut w: Worker, config: Config, mut known_voice: Vec<f32>, request: onset.stt.protocol.Request, ms: u64, what: str) -> onset.stt.protocol.Response fails { onset.core.error.InflectError } {
+    w.write(try request.to_frame(config.most_bytes), config.request_ms, { => false })?
+    w.answer(config, mut known_voice, ms, what)?
+}
+
+/// Ends the helper. One that is `asked` may take the time to do it by itself.
+fn Engine.end_worker(mut e: Engine, asked: bool) needs { System } {
+    let .Some(worker) = move std.mem.replace(mut e.worker, .None) else { return }
+    if !asked {
+        worker.kill()
+        return
+    }
+    let is_told = (try worker.write(try onset.stt.protocol.Request.Shutdown.to_frame(e.config.most_bytes), e.config.shutdown_ms, { => false })) is .Ok(_)
+    let Worker { helper, inbox, .. } = move worker
+    onset.workers.process.end(move helper, mut inbox.bytes, if is_told { e.config.shutdown_ms * 1_000_000 } else { 0 })
+    // It may have learned something last.
+    loop {
+        let .Ok(.Some(frame)) = try inbox.take(e.config.most_bytes) else { break }
+        if (try onset.stt.protocol.Response.from_frame(frame)) is .Ok(.LearnedVoice { sound }) { e.known_voice = sound }
+    }
+}
+
+fn Engine.keep(mut e: Engine, move worker: Worker) needs { System } {
+    if move std.mem.replace(mut e.worker, .Some(move worker)) is .Some(old) { old.kill() }
+}
+
+/// Notices a helper that ended by itself.
+fn Engine.look(mut e: Engine) needs { System } {
+    let is_gone = false
+    if move std.mem.replace(mut e.worker, .None) is .Some(worker) {
+        is_gone = worker.helper.has_ended()
+        e.keep(move worker)
+    }
+    if is_gone { e.end_worker(false) }
+}
+
+pub fn Engine.load(mut e: Engine, model_path: str) needs { System } fails { onset.core.error.InflectError } {
+    e.look()
+    if e.worker is .Some(w) && w.stream is .None && w.model_path == model_path { return }
+    e.end_worker(true)
+    let worker = started(e.config)?
+    let result = try e.load_into(mut worker, model_path)
+    if result is .Err(why) {
+        worker.kill()
+        fail why.clone()
+    }
+    e.keep(move worker)
+}
+
+fn Engine.load_into(mut e: Engine, mut worker: Worker, model_path: str) fails { onset.core.error.InflectError } {
+    let config = e.config.clone()
+    if e.own_voice is .Some(_) {
+        worker.tell(config, .OwnVoice { model_path: e.own_voice.clone() })?
+        if e.known_voice.len() > 0 { worker.tell(config, .KnownVoice { sound: e.known_voice.clone() })? }
+    }
+    match worker.ask(config, mut e.known_voice, .Load { model_path: model_path.clone() }, config.load_ms, "load")? {
+        .Loaded(info) => {
+            worker.info = .Some(info)
+            worker.model_path = model_path.clone()
+        }
+        other => fail unexpected(other, "Load")
+    }
+}
+
+/// For what is never answered.
+fn Worker.tell(mut w: Worker, config: Config, request: onset.stt.protocol.Request) fails { onset.core.error.InflectError } { w.write(try request.to_frame(config.most_bytes), config.request_ms, { => false })? }
+
+pub fn Engine.unload(mut e: Engine) needs { System } { e.end_worker(true) }
+
+/// Runs the model once in a helper of its own, so that the next start finds what the computer keeps of
+/// it. No model stays loaded.
+pub fn Engine.warm_up(mut e: Engine, model_path: str) needs { System } fails { onset.core.error.InflectError } {
+    let config = e.config.clone()
+    let worker = started(config)?
+    let nobody: Vec<f32> = []
+    let result = try worker.ask(config, mut nobody, .WarmUp { model_path: model_path.clone() }, config.warm_up_ms, "warm_up")
+    let Worker { helper, inbox, .. } = move worker
+    onset.workers.process.end(move helper, mut inbox.bytes, if result is .Ok(_) { config.shutdown_ms * 1_000_000 } else { 0 })
+    match result? {
+        .WarmedUp => ()
+        other => fail unexpected(other, "WarmUp")
+    }
+}
+
+pub fn Engine.set_own_voice(mut e: Engine, model: Option<str>) needs { System } {
+    if e.own_voice == model { return }
+    e.own_voice = model.clone()
+    if move std.mem.replace(mut e.worker, .None) is .Some(worker) {
+        // What it learned so far is known before all of it is forgotten. A helper that is gone is
+        // noticed by whoever needs it next.
+        worker.helper.read_now(mut worker.inbox.bytes)
+        if (try worker.tell(e.config, .OwnVoice { model_path: model.clone() })) is .Err(_) {}
+        e.keep(move worker)
+    }
+    if model is .None { e.known_voice = [] }
+}
+
+pub fn Engine.is_loaded(mut e: Engine) -> bool needs { System } {
+    e.look()
+    e.worker is .Some(w) && w.info is .Some(_)
+}
+
+pub fn Engine.worker_pid(mut e: Engine) -> Option<u32> needs { System } {
+    e.look()
+    if e.worker is .Some(w) { .Some(w.helper.pid()) } else { .None }
+}
+
+/// What the helper told of the model that is loaded.
+pub fn Engine.loaded_info(e: Engine) -> Option<onset.stt.protocol.LoadedInfo> { if e.worker is .Some(w) { w.info.clone() } else { .None } }
+
+pub fn Engine.capabilities(e: Engine) -> onset.core.model.ModelCapabilities { if e.loaded_info() is .Some(info) { info.capabilities } else { onset.core.model.NO_CAPABILITIES } }
+
+pub fn Engine.transcribe(mut e: Engine, audio: [f32], opts: onset.core.ports.SttOptions) -> onset.core.transcript.Transcript needs { System } fails { onset.core.error.InflectError } {
+    e.pass(audio, opts, .None)? ?? fail onset.core.error.InflectError.Stt("the helper ended a pass nobody interrupted")
+}
+
+/// One pass of the helper over `audio`. With a turn, it ends early, with `None`, once that turn ends.
+pub fn Engine.pass(mut e: Engine, audio: [f32], opts: onset.core.ports.SttOptions, turn: Option<u64>) -> Option<onset.core.transcript.Transcript> needs { System } fails { onset.core.error.InflectError } {
+    let .Some(worker) = move std.mem.replace(mut e.worker, .None) else { fail .NoModel }
+    if worker.stream is .Some(_) {
+        e.keep(move worker)
+        // A pass that may be interrupted gives way to the dictation the stream belongs to.
+        if turn is .Some(_) { return .None }
+        fail .Stt("cannot call transcribe while a stream is active")
+    }
+    let result = try e.pass_with(mut worker, audio, opts, turn)
+    e.keep(move worker)
+    if result is .Err(why) && !(why is .NoModel || why is .Audio(_)) { e.end_worker(false) }
+    result?
+}
+
+fn Engine.pass_with(mut e: Engine, mut worker: Worker, audio: [f32], opts: onset.core.ports.SttOptions, turn: Option<u64>) -> Option<onset.core.transcript.Transcript> fails { onset.core.error.InflectError } {
+    let config = e.config.clone()
+    if e.turns.with({ t => t.has_ended(turn) }) { return .None }
+    expect_ack(worker.ask(config, mut e.known_voice, .TranscribeBegin { opts: opts.clone() }, config.request_ms, "transcribe_begin")?, "TranscribeBegin")?
+    let at: u64 = 0
+    while at < audio.len() {
+        if e.turns.with({ t => t.has_ended(turn) }) { return .None }
+        let end = std.num.min(at + SAMPLES_PER_FRAME, audio.len())
+        worker.write(try onset.stt.protocol.chunk_frame(audio[at..end], config.most_bytes), config.request_ms, { => false })?
+        expect_ack(worker.answer(config, mut e.known_voice, config.request_ms, "transcribe_chunk")?, "TranscribeChunk")?
+        at = end
+    }
+    if e.turns.with({ t => t.has_ended(turn) }) { return .None }
+    worker.tell(config, .TranscribeFinish)?
+    let answer = worker.transcript(config, mut e.known_voice, time_to_decode(audio.len(), config.request_ms), e.turns, turn)?
+    match answer {
+        .Transcript(it) => .Some(it.clone())
+        .Error(why) if why.kind == .Interrupted => .None
+        other => fail unexpected(other, "TranscribeFinish")
+    }
+}
+
+/// The answer to `TranscribeFinish`. When its turn ends, the helper is told to end the pass, and has
+/// `Config.interrupt_ms` left to answer.
+fn Worker.transcript(mut w: Worker, config: Config, mut known_voice: Vec<f32>, ms: u64, turns: Shared<Turns>, turn: Option<u64>) -> onset.stt.protocol.Response fails { onset.core.error.InflectError } {
+    let what = "transcribe_finish"
+    let deadline = after(ms)
+    let is_told = false
+    loop {
+        if w.next(config.most_bytes, mut known_voice)? is .Some(answer) { return answer }
+        let told = is_told
+        match try w.helper.read_more(mut w.inbox.bytes, deadline, { => turns.with({ t => t.has_stopped(turn) || (!told && t.has_ended(turn)) }) }) {
+            .Ok(_) => ()
+            .Err(.Gone) => fail w.exited(what)
+            .Err(.TimedOut { .. }) => fail .Stt(if is_told { "STT worker did not end an interrupted pass" } else { "STT worker timed out after $ms ms during $what" })
+            .Err(.Stopped { .. }) => {
+                if turns.with({ t => t.has_stopped(turn) }) { fail .Stt("STT worker was stopped during $what") }
+                is_told = true
+                deadline = std.num.min(deadline, after(config.interrupt_ms))
+                w.tell(config, .Interrupt)?
+            }
+        }
+    }
+}
+
+fn expect_ack(answer: onset.stt.protocol.Response, to: str) fails { onset.core.error.InflectError } { if !(answer is .Ack) { fail unexpected(answer, to) } }
+
+fn expect_stream_ack(answer: onset.stt.protocol.Response, id: u64, to: str) fails { onset.core.error.InflectError } { if !(answer is .StreamAck { stream_id } && stream_id == id) { fail unexpected(answer, to) } }
+
+pub fn Engine.start_stream(mut e: Engine, opts: onset.core.ports.SttOptions) -> onset.core.ports.SttStream needs { System } fails { onset.core.error.InflectError } {
+    let .Some(worker) = move std.mem.replace(mut e.worker, .None) else { fail .NoModel }
+    let refusal: Option<onset.core.error.InflectError> = .None
+    if worker.stream is .Some(_) {
+        refusal = .Some(.Stt("a stream is already active on this engine"))
+    } else if worker.info is .Some(info) && !info.streams_while_recording() {
+        // Declined here, before the helper is asked. A refusal from the helper counts as a fault of
+        // the helper and restarts it, which would load the model again.
+        refusal = .Some(.NotImplemented("a stream for this model"))
+    }
+    if refusal is .Some(why) {
+        e.keep(move worker)
+        fail why.clone()
+    }
+    let id = e.next_stream
+    e.next_stream += 1
+    let config = e.config.clone()
+    let result = try worker.ask(config, mut e.known_voice, .StreamBegin { stream_id: id, opts: opts.clone() }, config.request_ms, "stream_begin")
+    worker.stream = .Some(Stream { id, samples: 0 })
+    e.keep(move worker)
+    if result is .Ok(.StreamBegun { stream_id }) && stream_id == id { return onset.core.ports.SttStream { id } }
+    e.end_worker(false)
+    fail unexpected(result?, "StreamBegin")
+}
+
+/// Runs `ask` with the helper of this stream. A helper that fails it is gone afterwards.
+fn Engine.of_stream(mut e: Engine, id: u64) -> Worker needs { System } fails { onset.core.error.InflectError } {
+    let .Some(worker) = move std.mem.replace(mut e.worker, .None) else { fail .Stt("STT engine was unloaded during active stream") }
+    if worker.stream is .Some(s) && s.id == id { return worker }
+    e.keep(move worker)
+    fail .Stt("STT stream is no longer active on the current worker")
+}
+
+fn Engine.after_stream<T>(mut e: Engine, move worker: Worker, move result: Result<T, onset.core.error.InflectError>) -> T needs { System } fails { onset.core.error.InflectError } {
+    e.keep(move worker)
+    if result is .Err(_) { e.end_worker(false) }
+    result?
+}
+
+pub fn Engine.feed(mut e: Engine, stream: onset.core.ports.SttStream, audio: [f32]) needs { System } fails { onset.core.error.InflectError } {
+    let worker = e.of_stream(stream.id)?
+    let result = try worker.feed(e.config, mut e.known_voice, stream.id, audio)
+    e.after_stream(move worker, move result)?
+}
+
+fn Worker.feed(mut w: Worker, config: Config, mut known_voice: Vec<f32>, id: u64, audio: [f32]) fails { onset.core.error.InflectError } {
+    let at: u64 = 0
+    while at < audio.len() {
+        let end = std.num.min(at + SAMPLES_PER_FRAME, audio.len())
+        w.write(try onset.stt.protocol.feed_frame(id, audio[at..end], config.most_bytes), config.request_ms, { => false })?
+        expect_stream_ack(w.answer(config, mut known_voice, config.request_ms, "stream_feed")?, id, "StreamFeed")?
+        at = end
+    }
+    if w.stream is .Some(s) { w.stream = .Some(Stream { id, samples: s.samples + audio.len() }) }
+}
+
+pub fn Engine.listen_for(mut e: Engine, stream: onset.core.ports.SttStream, names: [str]) needs { System } fails { onset.core.error.InflectError } {
+    let worker = e.of_stream(stream.id)?
+    let result = try worker.ask(e.config, mut e.known_voice, .StreamNames { stream_id: stream.id, names: names.to_vec() }, e.config.request_ms, "stream_names")
+    expect_stream_ack(e.after_stream(move worker, move result)?, stream.id, "StreamNames")?
+}
+
+pub fn Engine.live(mut e: Engine, stream: onset.core.ports.SttStream) -> onset.core.ports.LiveText {
+    let none = onset.core.ports.LiveText { revision: 0, shown: .None, settled: .None }
+    let .Some(live) = e.newest_live() else { return none }
+    if live.stream == stream.id { live.text.clone() } else { none }
+}
+
+fn Engine.newest_live(mut e: Engine) -> Option<Live> { if e.worker is .Some(w) { w.live.clone() } else { .None } }
+
+pub fn Engine.finish(mut e: Engine, stream: onset.core.ports.SttStream) -> onset.core.transcript.Transcript needs { System } fails { onset.core.error.InflectError } {
+    let worker = e.of_stream(stream.id)?
+    let config = e.config.clone()
+    let samples: u64 = if worker.stream is .Some(s) { s.samples } else { 0 }
+    let result = try worker.ask(config, mut e.known_voice, .StreamFinish { stream_id: stream.id }, time_to_decode(samples, config.request_ms), "stream_finish")
+    if result is .Ok(.Transcript(it)) {
+        worker.stream = .None
+        e.keep(move worker)
+        return it.clone()
+    }
+    e.keep(move worker)
+    e.end_worker(false)
+    fail unexpected(result?, "StreamFinish")
+}
+
+/// Gives up a stream. The helper and its model stay.
+pub fn Engine.drop_stream(mut e: Engine, stream: onset.core.ports.SttStream) needs { System } {
+    let .Ok(worker) = move (try e.of_stream(stream.id)) else { return }
+    let config = e.config.clone()
+    let result = try worker.ask(config, mut e.known_voice, .StreamAbort { stream_id: stream.id }, std.num.min(config.request_ms, ABORT_MS), "stream_abort")
+    let is_good = result is .Ok(.Ack)
+    if is_good { worker.stream = .None }
+    e.keep(move worker)
+    if !is_good { e.end_worker(false) }
+}
+
+pub layer onset.core.ports.SttInterrupt.Helper(turns: Shared<Turns>): onset.core.ports.SttInterrupt {
+    fn turn() -> u64 { turns.with({ t => t.now() }) }
+    fn interrupt() { turns.with({ t => t.interrupt() }) }
+    fn stop() { turns.with({ t => t.stop() }) }
+}
+
+/// `turns` is the one that `SttInterrupt.Helper` gets.
+pub layer onset.core.ports.SttEngine.Helper(config: Config, turns: Shared<Turns>): onset.core.ports.SttEngine needs { System } {
+    let engine: Shared<Mutex<Engine>> = shared(config, turns)
+    defer end_shared(move engine)
+    fn load(model_path: str) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.load(model_path) })? }
+    fn unload() { engine.with_mutex({ mut e => e.unload() }) }
+    fn set_own_voice(model: Option<str>) { engine.with_mutex({ mut e => e.set_own_voice(model) }) }
+    fn is_loaded() -> bool { engine.with_mutex({ mut e => e.is_loaded() }) }
+    fn capabilities() -> onset.core.model.ModelCapabilities { engine.with_mutex({ mut e => e.capabilities() }) }
+    fn transcribe(audio: [f32], opts: onset.core.ports.SttOptions) -> onset.core.transcript.Transcript fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<onset.core.transcript.Transcript, onset.core.error.InflectError>>({ mut e => try e.transcribe(audio, opts) })? }
+    fn start_stream(opts: onset.core.ports.SttOptions) -> onset.core.ports.SttStream fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<onset.core.ports.SttStream, onset.core.error.InflectError>>({ mut e => try e.start_stream(opts) })? }
+    fn feed(stream: onset.core.ports.SttStream, audio: [f32]) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.feed(stream, audio) })? }
+    fn listen_for(stream: onset.core.ports.SttStream, names: [str]) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.listen_for(stream, names) })? }
+    fn live(stream: onset.core.ports.SttStream) -> onset.core.ports.LiveText { engine.with_mutex({ mut e => e.live(stream) }) }
+    fn finish(stream: onset.core.ports.SttStream) -> onset.core.transcript.Transcript fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<onset.core.transcript.Transcript, onset.core.error.InflectError>>({ mut e => try e.finish(stream) })? }
+    fn drop_stream(stream: onset.core.ports.SttStream) { engine.with_mutex({ mut e => e.drop_stream(stream) }) }
+    fn worker_pid() -> Option<u32> { engine.with_mutex({ mut e => e.worker_pid() }) }
+    fn transcribe_unless_interrupted(audio: [f32], opts: onset.core.ports.SttOptions, turn: u64) -> Option<onset.core.transcript.Transcript> fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<Option<onset.core.transcript.Transcript>, onset.core.error.InflectError>>({ mut e => try e.pass(audio, opts, .Some(turn)) })? }
+}
+
+priv fn shared(config: Config, turns: Shared<Turns>) -> Shared<Mutex<Engine>> { Shared.new_mutex<Engine>(Engine.new(config, turns)) }
+
+priv fn end_shared(move engine: Shared<Mutex<Engine>>) needs { System } { Shared.release_mutex_with(move engine, { move e => e.end() }) }

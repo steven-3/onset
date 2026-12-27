@@ -1,0 +1,399 @@
+/// What the recording bar shows while somebody still talks. Never delivered.
+///
+/// A preview decodes only a short window at the end of the pending audio, so that a release never
+/// waits long for one. The words before the window stay as the previews before showed them, until a
+/// decode at a pause, which hears all the pending audio, replaces them.
+namespace onset.stt.preview
+
+/// How long the speaker must be quiet before the unsent audio is decoded ahead of release.
+pub const QUIET_BEFORE_DECODE_MS: u32 = 60
+/// Least time between the starts of two live previews, in nanoseconds.
+pub const PREVIEW_INTERVAL: u64 = 400_000_000
+/// Time to the next preview after one that showed nothing new, which usually means the newest word
+/// was not finished.
+pub const PREVIEW_RETRY: u64 = 150_000_000
+/// Quiet after which a live preview gives the recognizer up, so that the decode at the pause, or at a
+/// release, never waits for it.
+pub const PREVIEW_YIELD_QUIET_MS: u32 = 60
+/// Most audio a preview decodes, counting the silence after it. A release waits for the part of a
+/// preview in flight that cannot be cancelled, the encoder among it: on an M4 about 10 ms up to
+/// 1.25 s of audio, and 18 to 20 ms from 1.35 s to 2 s. A preview catches up with speech that outgrew
+/// its window in pieces of this length.
+const PREVIEW_MAX_AUDIO_MS: u32 = 1_250
+/// A word leaves the preview window once two previews of the window agree on it and the speaker has
+/// gone on this long past its end, so the recognizer heard what follows it.
+const PREVIEW_KEEP_MS: u32 = 300
+/// Speech in a window after which a preview moves it past the words it heard without waiting for the
+/// next preview to agree.
+const PREVIEW_PATIENCE_MS: u32 = 800
+/// Silence a preview hears after the speech. A preview's last word is not shown until a later one
+/// agrees and its full stop is left out, so it needs far less than a decode that counts, and every
+/// millisecond of audio adds to the wait at a release.
+const PREVIEW_TAIL_MS: u32 = 50
+/// How far either way a new window start moves to the quietest 20 ms.
+const PREVIEW_SNAP_MS: u32 = 60
+/// A word the speaker has gone on this long after was heard whole.
+const PREVIEW_WHOLE_MS: u32 = 120
+/// Quiet after which the last word of a decode at a pause is over. Before that the lips may only be
+/// closed for a "p" inside it, and the recognizer guesses the rest of the word.
+const WORD_OVER_MS: u32 = 200
+/// The same when the last word `is_guess`.
+const GUESS_OVER_MS: u32 = 600
+/// What can end a sentence or a part of one.
+const END_MARKS: str = ".!?,;:\u{2026}\u{2014}"
+/// Silence the recognizer hears after the last speech. Only the first `QUIET_BEFORE_DECODE_MS` of it
+/// is recorded audio, so a decode made ahead of release hears exactly what a decode at release would.
+/// With less than this the recognizer's punctuation becomes erratic.
+pub const TAIL_SILENCE_MS: u32 = 300
+
+/// What the recognizers write for a breath, for the beginning of a word and for the silence filled in
+/// behind the speech. People say these too, so one of them shows once a word follows it, or once
+/// nothing did for `GUESS_OVER_MS`.
+priv fn is_guess(word: str) -> bool {
+    match word {
+        "ah" | "hmm" | "mm" | "mm-hmm" | "no" | "oh" | "ok" | "okay" | "right" | "so" | "thank" | "thanks" | "uh" | "um" | "yeah" | "you" => true
+        _ => false
+    }
+}
+
+/// `text` as far as it is known: the recognizer puts a full stop before every silence, and only the
+/// words that follow tell whether a sentence ended there.
+pub fn without_end_marks(text: str) -> view str { onset.core.strings.trim_end_where(text, { c => std.text.is_whitespace(c) || onset.core.strings.in_set(END_MARKS, c) }) }
+
+/// What the bar shows after `text`, a preview, when it shows `shown`. Words that are the same stay as
+/// they stand there, with their commas and capitals, and a word does not go away because a preview,
+/// which hears little, did not hear it again. For a moment of breath the recognizer can also fall into
+/// another language. `None` leaves the bar as it is.
+pub fn steady(shown: str, text: str) -> Option<str> {
+    let before = words_of(shown)
+    let after = words_of(text)
+    let same: u64 = 0
+    while same < before.len() && same < after.len() && fold(before[same]) == fold(after[same]) { same += 1 }
+    if same == after.len() || (before.len() > 0 && !is_foreign(shown) && is_foreign(text)) { return .None }
+    // What stood last was shown without the mark after it.
+    let as_they_were = std.num.min(same, before.len().saturating_sub(1))
+    let out = ""
+    for i in 0..as_they_were { out = onset.stt.vad.join_chunk_text(out, before[i]) }
+    for i in as_they_were..after.len() { out = onset.stt.vad.join_chunk_text(out, after[i]) }
+    .Some(out)
+}
+
+/// The part of a preview worth showing. A preview ends where the speaker is, usually inside a word
+/// the recognizer can only guess, so unless it was `whole`, its last word waits until a later
+/// preview, which heard more of it, ends with the same word. See also `is_guess`.
+pub fn finished_words(text: str, whole: bool, mut last_word: Option<str>) -> view str from { text } {
+    let word = last_folded(text)
+    let sure = whole || (word is .Some(_) && word == last_word)
+    last_word = word
+    let end = if sure { trimmed_len(text) } else { without_last_word_len(text) }
+    // "Thank you" is one guess.
+    while last_folded(text[..end]) is .Some(last) && is_guess(last) { end = without_last_word_len(text[..end]) }
+    text[..end]
+}
+
+/// Whether letters other than Latin ones are in `text`.
+priv fn is_foreign(text: str) -> bool {
+    // Vietnamese letters are Latin ones with two marks.
+    onset.core.strings.any(text, { c => c > 0x24f && !(c >= 0x1e00 && c <= 0x1eff) && std.text.is_alphabetic(c) })
+}
+
+/// A word in lower case without the punctuation around it.
+priv fn fold(word: str) -> str { onset.core.chars.lowercase(onset.core.strings.bare(word)) }
+
+priv fn last_folded(text: str) -> Option<str> {
+    let words = words_of(text)
+    if words.len() == 0 { return .None }
+    .Some(fold(words[words.len() - 1]))
+}
+
+/// The words of `text`, each with the marks around it. Chinese and Japanese put no spaces between
+/// theirs, so there every letter counts as one.
+pub fn words_of(text: str) -> Vec<view str> {
+    let words: Vec<view str> = []
+    let from = onset.core.chars.skip_spaces(text, 0)
+    while from < text.len() {
+        let end = onset.core.strings.word_end(text, from)
+        let start = from
+        let last_unspaced: Option<bool> = .None
+        let at = from
+        while at < end {
+            let next = std.text.decode_char(text, at)
+            if std.text.is_alphanumeric(next.c) {
+                let unspaced = onset.stt.vad.is_unspaced(next.c)
+                if last_unspaced is .Some(before) && (before || unspaced) {
+                    let word: view str = text[start..at]
+                    words.push(word)
+                    start = at
+                }
+                last_unspaced = .Some(unspaced)
+            }
+            at += next.len
+        }
+        let word: view str = text[start..end]
+        words.push(word)
+        from = onset.core.chars.skip_spaces(text, end)
+    }
+    words
+}
+
+priv fn trimmed_len(text: str) -> u64 { onset.core.strings.trim_end_where(text, std.text.is_whitespace).len() }
+
+/// How much of `text` is before its last word and the space there.
+priv fn without_last_word_len(text: str) -> u64 {
+    let words = words_of(text)
+    let end = trimmed_len(text)
+    if words.len() == 0 { return end }
+    trimmed_len(text[..end - words[words.len() - 1].len()])
+}
+
+priv fn samples(ms: u32) -> u64 { onset.stt.vad.ms_to_samples(ms) }
+
+priv fn joined(words: [view str]) -> str {
+    let out = ""
+    for word in words { out = onset.stt.vad.join_chunk_text(out, word) }
+    out
+}
+
+/// `text` without a full stop that the next word, in lower case, says ended no sentence. A short
+/// window can make the recognizer end a sentence where the speaker did not.
+pub fn without_stray_stops(text: str) -> str {
+    let words = onset.core.strings.words(text)
+    let out = ""
+    for i in 0..words.len() {
+        if out.len() > 0 { out.push(" ") }
+        let word: view str = words[i]
+        let goes_on = i + 1 < words.len() && onset.core.strings.starts_lower(words[i + 1])
+        out.push(word[..if goes_on && word.ends_with(".") { word.len() - 1 } else { word.len() }])
+    }
+    out
+}
+
+/// The audio one preview decodes, as absolute sample indices.
+@derive(std.Json, Copy, Eq)
+pub struct PreviewWindow {
+    pub start: u64
+    pub end: u64
+    pub silence_fill: u64
+    /// Speech outgrew the window, which ends before where the speaker is. This preview only moves it
+    /// on, past the words it hears.
+    pub catching_up: bool
+}
+
+/// What a decode heard, as far as a preview needs it.
+@derive(std.Json, Eq)
+pub struct Clause {
+    pub text: str
+    pub segments: Vec<onset.core.transcript.Segment> = []
+    pub language: Option<str> = .None
+    pub words: Vec<onset.stt.vad.TimedWord> = []
+    pub lead_samples: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Due {
+    /// The speaker is quiet, or nothing new was said.
+    Nothing
+    /// So many nanoseconds until a preview is due.
+    Wait(u64)
+    Now(PreviewWindow)
+}
+
+pub struct PreviewSchedule {
+    /// Where speech ended in the audio the last preview heard, as an absolute sample index.
+    pub heard_until: u64 = 0
+    pub next_at: u64 = 0
+    /// The last word of the last preview, folded.
+    priv last_word: Option<str> = .None
+    /// Where the window starts, as an absolute sample index.
+    priv from: u64 = 0
+    /// The start of the pending audio when `kept` was set. A commit moves it, and then the committed
+    /// text holds some of what `kept` held.
+    priv base: u64 = 0
+    /// Text for the pending audio before the window.
+    pub kept: str = ""
+    /// Where the last kept word ends, as an absolute sample index. The window starts on that word, so
+    /// the recognizer hears the new words as the rest of a sentence, and the word itself is left out
+    /// of what the window shows.
+    priv seam_end: Option<u64> = .None
+    /// The words of the last preview of this window, folded.
+    priv window_words: Vec<str> = []
+    /// Words in the text last shown for the pending audio.
+    priv shown_words: u64 = 0
+}
+
+pub fn PreviewSchedule.new() -> PreviewSchedule { PreviewSchedule {} }
+
+/// A decode of all the pending audio up to `end` heard `text`. The next window starts there.
+pub fn PreviewSchedule.restart(mut s: PreviewSchedule, base: u64, end: u64, text: str) {
+    s.base = base
+    s.from = end
+    // The full stop the recognizer puts before the silence it heard. The speaker went on.
+    s.kept = onset.core.strings.trim_end_set(text[..trimmed_len(text)], ".").to_owned()
+    s.seam_end = .None
+    s.window_words.clear()
+    s.shown_words = words_of(s.kept).len()
+}
+
+/// Whether the last preview ended with the last word of `text` too.
+pub fn PreviewSchedule.heard_last(s: PreviewSchedule, text: str) -> bool {
+    let .Some(word) = last_folded(text) else { return false }
+    s.last_word is .Some(last) && last == word && !is_guess(word)
+}
+
+/// The audio the next preview decodes.
+pub fn PreviewSchedule.due(mut s: PreviewSchedule, chunker: onset.stt.vad.PauseChunker, speech_end: Option<u64>, policy: onset.stt.vad.TailPolicy, now: u64) -> Due {
+    let .Some(end) = speech_end else { return .Nothing }
+    if end <= s.heard_until { return .Nothing }
+    if chunker.total_samples().saturating_sub(end) >= samples(PREVIEW_YIELD_QUIET_MS) { return .Nothing }
+    let .Some(cut) = chunker.tail_cut(speech_end, policy) else { return .Nothing }
+    let base = chunker.base_sample()
+    if base != s.base { s.restart(base, base, "") }
+    let start = std.num.max(s.from, base)
+    let pending = chunker.pending_until(cut.end_sample)
+    if start - base >= pending.len() { return .Nothing }
+    // The quiet before the speaker went on is never decoded again.
+    s.from = start + (if onset.stt.vad.trim_silence(pending[start - base..]) is .Some(part) { part.start } else { 0 })
+    if s.next_at > now { return .Wait(s.next_at - now) }
+    let tail = samples(PREVIEW_TAIL_MS)
+    let silence_fill = cut.silence_fill.saturating_sub(samples(TAIL_SILENCE_MS) - tail)
+    let most = samples(PREVIEW_MAX_AUDIO_MS)
+    if cut.end_sample - s.from + silence_fill <= most {
+        .Now(PreviewWindow { start: s.from, end: cut.end_sample, silence_fill, catching_up: false })
+    } else {
+        .Now(PreviewWindow { start: s.from, end: s.from + most - tail, silence_fill: tail, catching_up: true })
+    }
+}
+
+/// The text to show after the committed text once a preview of `window` heard `clause`, or `None` to
+/// leave the bar as it is. Moves the window up to the last of the words this preview and the one
+/// before it agree on, once the speaker has gone on long enough past them, or past the words it heard
+/// when the window is long or catching up.
+pub fn PreviewSchedule.shown_after(mut s: PreviewSchedule, clause: Clause, window: PreviewWindow, speech_end: u64, chunker: onset.stt.vad.PauseChunker) -> Option<str> {
+    // A dash that stands alone is no word and has no time.
+    let tokens: Vec<view str> = []
+    let folded: Vec<str> = []
+    let all = words_of(clause.text)
+    for i in 0..all.len() {
+        let token: view str = all[i]
+        if onset.core.strings.any(token, std.text.is_alphanumeric) {
+            folded.push(fold(token))
+            tokens.push(token)
+        }
+    }
+    let words = clause.words.view_of()
+    let timed = words.len() == tokens.len()
+    if timed { for i in 0..words.len() { if onset.core.chars.trim(words[i].text) != tokens[i] { timed = false } } }
+    let zero = window.start + clause.lead_samples
+
+    // The window starts on the last kept word, or a moment before it. That word is among the first
+    // ones, or the first one was heard as another word that ends where it did.
+    let skip: u64 = 0
+    if last_folded(s.kept) is .Some(seam) {
+        let old = [false; 3]
+        if timed && s.seam_end is .Some(end) {
+            for i in 0..std.num.min(words.len(), 3) { old[i] = zero + samples(words[i].end_ms) <= end + samples(PREVIEW_WHOLE_MS) }
+        }
+        let i = std.num.min(folded.len(), 3)
+        while i > 0 && skip == 0 {
+            i -= 1
+            if folded[i] == seam && (i == 0 || old[i]) { skip = i + 1 }
+        }
+        if skip == 0 && old[0] { skip = 1 }
+    }
+    let whole = timed && words.len() > 0 && zero + samples(words[words.len() - 1].end_ms) + samples(PREVIEW_WHOLE_MS) <= speech_end
+    let shown: Option<str> = .None
+    if !window.catching_up {
+        let heard = joined(tokens.view_of()[skip..])
+        shown = .Some(without_stray_stops(onset.stt.vad.join_chunk_text(s.kept, finished_words(heard, whole, mut s.last_word))))
+    }
+
+    let many = folded.len() - skip
+    let agreed: u64 = 0
+    if timed {
+        // A window catching up ends inside the speech, where nothing was decided: every word but its
+        // last one was heard whole.
+        let keep_before = if window.catching_up { window.end } else { speech_end.saturating_sub(samples(PREVIEW_KEEP_MS)) }
+        // Never the last word, which the window may end inside, unless a window catching up heard the
+        // speaker go quiet after it.
+        let settled: u64 = 0
+        while settled < many {
+            let end = zero + samples(words[skip + settled].end_ms)
+            if end > keep_before || !(settled + 1 < many || (window.catching_up && end + samples(PREVIEW_WHOLE_MS) <= window.end)) { break }
+            settled += 1
+        }
+        while agreed < settled && agreed < s.window_words.len() && s.window_words[agreed] == folded[skip + agreed] { agreed += 1 }
+        if agreed == 0 && (window.catching_up || speech_end.saturating_sub(window.start) > samples(PREVIEW_PATIENCE_MS)) { agreed = settled }
+        if agreed > 0 {
+            let last = skip + agreed - 1
+            s.from = quietest_near(chunker, zero + samples(words[last].start_ms), keep_before)
+            s.seam_end = .Some(zero + samples(words[last].end_ms))
+            s.kept = onset.stt.vad.join_chunk_text(s.kept, joined(tokens.view_of()[skip..skip + agreed]))
+        } else if window.catching_up {
+            // The window heard quiet after the last kept word, and at most one word, which it ends
+            // inside. The next window starts at that word, or after this one.
+            let from = if skip < words.len() { quietest_near(chunker, zero + samples(words[skip].start_ms), window.end) } else { 0 }
+            s.from = if from > window.start { from } else { window.end }
+        }
+    }
+    if window.catching_up && !timed {
+        // Without timings the same window would hear the same again. The last word, which it ends
+        // inside, takes about as long as a word is kept for.
+        agreed = many.saturating_sub(1)
+        s.kept = onset.stt.vad.join_chunk_text(s.kept, joined(tokens.view_of()[skip..skip + agreed]))
+        let last = window.end.saturating_sub(samples(PREVIEW_KEEP_MS))
+        s.from = std.num.max(quietest_near(chunker, last, window.end), window.start + 1)
+        s.seam_end = .None
+    }
+    s.window_words.clear()
+    for i in skip + agreed..folded.len() { s.window_words.push(folded[i].clone()) }
+    // Catching up shows the kept words once they reach past what the bar shows.
+    if shown is .None {
+        if words_of(s.kept).len() <= s.shown_words { return .None }
+        shown = .Some(without_stray_stops(s.kept))
+    }
+    if shown is .Some(text) { s.shown_words = words_of(text).len() }
+    shown
+}
+
+/// The middle of the quietest 20 ms within `PREVIEW_SNAP_MS` of `at`, and before `limit`, as an
+/// absolute sample index. A window that starts there does not cut into a word.
+priv fn quietest_near(chunker: onset.stt.vad.PauseChunker, at: u64, limit: u64) -> u64 {
+    let frame = onset.stt.vad.FRAME_SAMPLES
+    let reach = samples(PREVIEW_SNAP_MS)
+    let base = chunker.base_sample()
+    let audio = chunker.pending_until(limit)
+    let from = std.num.max(at.saturating_sub(reach), base)
+    let to = std.num.min(at + reach, base + audio.len()).saturating_sub(frame)
+    let best = at
+    let least = std.f32.INFINITY
+    let s = from
+    while s <= to {
+        let rms = onset.stt.vad.frame_rms(audio[s - base..s - base + frame])
+        if rms < least {
+            least = rms
+            best = s + frame / 2
+        }
+        s += frame / 4
+    }
+    best
+}
+
+/// What a decode at a pause heard after the committed text.
+@derive(Eq)
+pub struct PauseText {
+    pub committed: str
+    pub text: str
+    /// Where the audio it heard ends, as an absolute sample index.
+    pub end: u64
+}
+
+/// The quiet after which its last word is sure, in samples.
+pub fn PauseText.sure_after(p: PauseText) -> u64 {
+    let guess = last_folded(p.text) is .Some(last) && is_guess(last)
+    samples(if guess { GUESS_OVER_MS } else { WORD_OVER_MS })
+}
+
+/// Without the last word, which began `at` this absolute sample index.
+pub fn PauseText.without_last_word(p: PauseText, at: u64) -> PauseText {
+    PauseText { committed: p.committed.clone(), text: p.text[..without_last_word_len(p.text)].clone(), end: at }
+}

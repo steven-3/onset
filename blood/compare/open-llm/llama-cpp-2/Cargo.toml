@@ -1,0 +1,9 @@
+# The part of `llama-cpp-2` that `inflect-llm` calls. Instead of a model, a script writes.
+[package]
+name = "llama-cpp-2"
+version = "0.1.161"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"

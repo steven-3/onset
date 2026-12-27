@@ -16,6 +16,7 @@ libc = "0.2"
 open-audio = { path = "open-audio" }
 open-llm = { path = "open-llm" }
 open-models = { path = "open-models" }
+open-stt = { path = "open-stt" }
 open-text = { path = "open-text" }
 open-update = { path = "open-update" }
 proc-macro2 = "1"

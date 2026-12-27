@@ -1,0 +1,75 @@
+namespace compare.stt.protocol
+
+priv const MAX: u64 = 4_000
+priv const ENOUGH: u64 = 67_108_864
+
+@derive(std.Json)
+priv struct Again { said: str, bytes: Vec<u8> }
+
+@derive(std.Json)
+priv struct Told { frames: Vec<Again>, ended: str }
+
+@derive(std.Json)
+priv struct Framed { said: str, long: u64 }
+
+priv fn without_details(why: onset.core.error.InflectError) -> str {
+    let text = "$why"
+    if std.text.find_sub_in(text, 0, text.len(), " payload: ") is .Some(at) { text[..at].clone() } else { text }
+}
+
+priv fn request(frame: [u8]) -> std.bytes.Bytes fails { onset.core.error.InflectError } {
+    let it = onset.stt.protocol.Request.from_frame(frame)?
+    match try it.to_frame(ENOUGH) { .Ok(bytes) => bytes, .Err(why) => fail why.into_inflect() }
+}
+
+priv fn response(frame: [u8]) -> std.bytes.Bytes fails { onset.core.error.InflectError } {
+    let it = onset.stt.protocol.Response.from_frame(frame)?
+    match try it.to_frame(ENOUGH) { .Ok(bytes) => bytes, .Err(why) => fail why.into_inflect() }
+}
+
+/// Every frame, written again, and why the pipe ended. It comes in parts of all sizes.
+priv fn read(pipe: Vec<u8>, is_request: bool) -> Told {
+    let inbox = onset.stt.framing.Inbox.new()
+    let out = Told { frames: [], ended: "" }
+    let at: u64 = 0
+    let step: u64 = 1
+    loop {
+        match try inbox.take(MAX) {
+            .Err(why) => {
+                out.ended = "${why.into_inflect()}"
+                return out
+            }
+            .Ok(it) => if it is .Some(frame) {
+                match if is_request { try request(frame) } else { try response(frame) } {
+                    .Ok(bytes) => out.frames.push(Again { said: "", bytes: bytes.view_of().to_vec() })
+                    .Err(why) => out.frames.push(Again { said: without_details(why), bytes: [] })
+                }
+                continue
+            }
+        }
+        if at == pipe.len() { break }
+        let end = std.num.min(at + step, pipe.len())
+        inbox.bytes.push_bytes(pipe.view_of()[at..end])
+        at = end
+        step = step * 3 % 251
+    }
+    if (try inbox.end()) is .Err(why) { out.ended = "${why.into_inflect()}" }
+    out
+}
+
+priv fn oversized(long: u64) -> Framed {
+    let payload: Vec<u8> = Vec.filled(long, 7)
+    match try onset.stt.framing.frame([], payload, MAX) { .Ok(bytes) => Framed { said: "", long: bytes.len() }, .Err(why) => Framed { said: "$why", long: 0 } }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "requests" => c.run<Vec<u8>, Told> { pipe => read(pipe, true) }
+        "responses" => c.run<Vec<u8>, Told> { pipe => read(pipe, false) }
+        "oversized" => c.run(oversized)
+        _ => {}
+    }
+}
+
+@export("compare_stt_protocol")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }

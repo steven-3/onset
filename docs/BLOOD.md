@@ -48,7 +48,7 @@ The same small JSON program is 253 KB in Blood and 425 KB in Rust, with the same
 
 ## What the Mac proof showed
 
-Step 0, measured on 2026-12-27 on an M4 with macOS 27.2. Nothing stops the port on the Mac. The code is in `blood/os`, `blood/audio`, `blood/net`, `blood/ffi` and `blood/llama`, and `blood/proof/run.sh rust` builds, runs and measures it beside the same programs from the Rust crates.
+Step 0, measured on 2026-12-27 on an M4 with macOS 27.2. Nothing stops the port on the Mac. The code is in `blood/os`, `blood/audio`, `blood/net` and `blood/ffi`, and `blood/proof/run.sh rust` builds, runs and measures it beside the same programs from the Rust crates.
 
 | | | |
 |---|---|---|
@@ -60,7 +60,7 @@ Step 0, measured on 2026-12-27 on an M4 with macOS 27.2. Nothing stops the port 
 | Helper over pipes | works | One that hangs is killed, one that dies is noticed, and one whose parent is killed ends, at its next read |
 | HTTPS, streamed events, deadline, open connection | works, with a detour | URLSession wants an Objective-C object, so `http.blood` makes its class at run time |
 | Ed25519 by the system | works, with a detour | Apple documents it for Swift only. The C functions take it by names that are in no header. If one goes, every signature is refused. The safe way is CryptoKit, called back in Swift |
-| llama.cpp | works | A Blood helper links the libraries that Cargo builds and lists the M4 as a device. No model was run |
+| llama.cpp | works | A Blood helper linked the libraries that Cargo builds and listed the M4 as a device. The real helpers are in step 5 |
 
 ### Smaller, but not lighter
 
@@ -188,6 +188,87 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 - A trap inside an engine leaves the engine usable, but it is never freed: about 0.1 MB with 200 words of the user. 2,000 traps in one engine left 0.24 MB.
 - A stack that runs over is a crash and not a trap. The deepest call took 14 KB of stack, of 1 MB, over 12,000 texts.
 
+## Step 5, the two helpers
+
+`blood/worker` is the speech helper and the language helper on the Mac, as one program. Called `inflect-stt-worker` it writes down speech, called `inflect-llm-worker` it answers with a language model. `blood/stt` and `blood/llm` have the rules and the app's side, `blood/workers` starts and ends a helper. The C++ stays in transcribe.cpp and llama.cpp.
+
+**The Mac app still ships the helpers in Rust.** `make helpers` builds the new ones into `target/helpers`, with `cmake`, and checks them with broken input. To try them, name them in `INFLECT_STT_WORKER` and `INFLECT_LLM_WORKER`. Two things have to be decided before the app takes them:
+
+- Blood builds for macOS 14.4 at the lowest, and Onset runs on 14.0. With these helpers a Mac on 14.0 to 14.3 would have no speech.
+- `scripts/build-apple.sh` has to put in one file and a second name for it. Two copies would be larger than today. A link inside a signed app was not tried.
+
+### One ggml
+
+Both runtimes run on one `ggml`, the 1.1.0 that transcribe.cpp 0.6.0 brings, and neither is patched. llama.cpp comes from the same crate as in the Rust helper and leaves its own `ggml` out when a project around it has one, so `blood/runtimes/CMakeLists.txt` is all it takes. `scripts/build-runtimes.sh` builds it.
+
+- **An update of either runtime can break this.** llama.cpp is written for the `ggml` it brings. If it asks for something newer, the build fails or an operation changes. After an update run `check.py speech` and `check.py language` (below) with a model of each family.
+- Speech uses the same `ggml` as before. For the language model it is another version, and its numbers differ in the last digits for Qwen3.5: by 0.011 at most, before a word is chosen. At the temperatures the app uses (0 and 0.2) all answers were the same. At 1.2, 2 of 12 were not.
+
+### Against the Rust
+
+Measured on an M4 with 16 GB, the same recordings and requests to both. Every text was the same.
+
+| | Rust | Blood |
+|---|---|---|
+| Both helpers on disk | 19.7 MB (10.1 and 9.6) | 12.8 MB, one file with two names |
+| Compressed for the download, both together | 5.8 MB | 4.2 MB |
+| Speech, Cohere Nano Q4, memory idle and at its peak | 94 to 95, 198 to 203 MB | 94 to 95, 204 to 207 MB |
+| Speech, Parakeet Q4, the same | 155 to 157, 184 to 191 MB | 152 to 153, 183 to 191 MB |
+| Language, Qwen3 1.7B Q4, the same | 355 to 357, 383 to 386 MB | 359 to 363, 386 to 390 MB |
+| Cohere: first word on screen, and a recording without a preview | 401 to 410, 71 to 81 ms | 400, 63 to 64 ms |
+| Cohere: from release to the text, middle | 0.2 to 34 ms | 0.2 ms |
+| Parakeet: the same three | 1,148, 93, 83 ms | 1,131 to 1,150, 70 to 78, 74 to 78 ms |
+| Qwen3 1.7B: first word, whole answer | 73 to 77, 144 to 181 ms | 73 to 75, 146 to 158 ms |
+
+A range is the middle of a run, in both orders, on a Mac that other work kept busy. Differences of a few milliseconds or megabytes say nothing. One run of the Rust with Parakeet right after it was first started is left out of the times.
+
+The model decides nearly all of the memory and the time, so both languages are alike there. What gets smaller is the download. The first start of a new program takes about 5 s, because macOS then compiles the Metal programs in it. That is so for both, and once after every update.
+
+Texts compared: Cohere Nano, Parakeet and Whisper Turbo on the recordings in `fixtures`, whole and with a preview, and Cohere with the speaker model on two voices of the Mac. Qwen3 1.7B, Qwen3.5 0.8B, Qwen2.5 0.5B, Granite 4.0 350M and Granite 4.0 H 1B with 12 requests each.
+
+### Rust and Blood together
+
+The frames on the pipes are the same, so either side can be the other language.
+
+| App | Helper | Checked with |
+|---|---|---|
+| Rust | Blood | `inflect transcribe` and `dictate`, the eight tests of `live_preview.rs` with a helper process, `the_helper_leaves_cleanly…` of `own_voice.rs`, the five tests of `worker_cancel.rs` |
+| Blood | Rust | `check.py app`, speech and language |
+| Blood | Blood | the same |
+
+### When something goes wrong
+
+| | |
+|---|---|
+| The helper dies, also from too little memory | The dictation gets an error, and the next one starts a new helper |
+| The helper hangs | It is killed when its time is over |
+| A frame that is too long, empty, cut off, unknown or no JSON | The helper says so and ends. The app takes it as a helper that died |
+| The app is killed | Both helpers end |
+| A stop while a model works | It stops at the next step, and the helper stays |
+
+`blood/stt/proxy_tests.blood` and `blood/llm/local_tests.blood` show this with a made-up helper, `blood/workers/fake.py`, and `check.py` with the real one. Too little memory was not provoked: a helper that macOS kills looks to the app like any other that died.
+
+### Different on purpose
+
+- The Rust can also run a speech model inside the app, for its tests. Here there is only the helper.
+- Threads get no layers with state, so what loads beside the recognizer finds it through a number (`onset.os.context`).
+- A `std.sync.Channel` closes for good once its last `Sink` is gone, also between two sends. Whoever waits for later answers keeps one.
+- A program that writes to a pipe calls `std.sys.Process.ignore_sigpipe()` first. Rust does that by itself, and without it a helper dies when the app stops reading.
+- `ports.SttEngine` has no function to warm a model up. `onset.stt.proxy.Engine.warm_up` does it, and the engine of step 6 has to call that.
+
+### Checking it
+
+```sh
+make helpers                                                       # needs no model
+python3 blood/worker/check.py speech MODEL OLD NEW fixtures/*.wav  # texts, speed, memory
+python3 blood/worker/check.py language MODEL OLD NEW
+python3 blood/worker/check.py app target/helpers/ask stt MODEL OLD NEW fixtures/*.wav
+```
+
+`OLD` and `NEW` are two helpers, such as `target/release/inflect-stt-worker` and `target/helpers/inflect-stt-worker`. A run loads a model on the graphics chip, so only one at a time.
+
+Not checked: a real microphone, macOS 14, other Macs than this M4, a Mac that runs out of memory, and Windows, which waits for step 8.
+
 ## Ported
 
 | Module | Comparisons | Speed against Rust |
@@ -230,6 +311,8 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 | `models`: catalog, huggingface, gguf, download, store | 68,000, no difference. 20,000 are GGUF files: good, damaged, cut short, with false counts and lengths. 1,000 are downloads with breaks, resuming, wrong sizes and sums, 700 are stores after any step | Reading a list of Hugging Face, an address or a GGUF file 2 to 5 times faster, reading the catalog 13 instead of 10 µs. A question to a service takes 1.3 to 2.3 ms more, see "Models and services". Memory is in "Updates" |
 | `llm`: http, line_reader, openai, anthropic, gemini, factory, worker_protocol | 106,000, no difference. 3,000 are requests to a server on this Mac: good, slow, cut off, malformed, refused | reading addresses, statuses and what the helper says 2 to 5 times faster. A whole answer takes 8.0 instead of 5.7 ms with the pauses of the server, building a service 89 instead of 25 µs |
 | `llm/chatgpt`: account, callback, failure, id_token, oauth, provider, record | 58,000, no difference. 3,000 are ID tokens, signed by keys made for the test and changed, 700 whole trips to a sign-in, 1,200 accounts in use | the parts 20 % to 3 times faster, an ID token checked in 15 instead of 10 µs. A trip takes 2 ms more in 33 |
+| `stt`: vad, loudness, language, stream, own_voice, protocol, framing | 24,000 pipes full of requests and answers, good and damaged, and the rules of the preview, of loudness and of speakers with a made-up recognizer. No difference, but the edges of speech are the same to one part in a million, because `ln` and `exp` are other functions | Frames 3 times faster. A previewed dictation 5 % and a cut-up one 10 % slower, without the model. Choosing what to keep of a preview takes 32 instead of 8 µs, leaving other speakers out 0.9 instead of 0.55 ms |
+| `llm/local` and the writing in its helper | 1,500 made-up sessions, no difference, down to the size of every pass over the model | 0.5 ms more a session of several answers, without the model |
 
 Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request.
 
@@ -245,7 +328,7 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
 
 ### Models and services
 
-- `onset.models` and `onset.llm` have the modules and names of the crates. The model on this Mac (`local`, its helper) belongs to step 5: `onset.llm.local.LocalLlama` is the service that it will provide.
+- `onset.models` and `onset.llm` have the modules and names of the crates. The model on this Mac (`local`, its helper) came with step 5: `onset.llm.local.LocalLlama` is the service that it provides.
 - **What a cut-off answer looks like.** URLSession tells that a connection broke only for an answer with a length and a good status. For another status `onset.os.mac.http` compares the lengths itself. An answer in chunks over HTTP/1.1 that breaks off comes as if it were whole, so the services look for the word that ends their answer (`[DONE]`, a finish reason, `message_stop`, `response.completed`). The Rust now does so too, because a proxy can end an answer cleanly. When a connection breaks, URLSession may also drop the last piece that came right before. Then the reason is a broken connection where the Rust names what the service said in that piece. Both are errors. A usage limit of a plan that was named there is noticed only at the next request.
 - The reasons in some errors are other words, where they come from a library: a connection that failed, JSON or an address that cannot be read. `onset.core.failure` knows the same kinds in them. The comparison lists them in `compare/wire.blood`.
 - Blood encodes a Gemini model name with a space or an accent in the address and gets the answer of the service. The Rust refuses to send it. A form of the sign-in encodes `( ) ~ ! '`, which the Rust leaves. Both mean the same.
@@ -272,6 +355,7 @@ Waits for step 8, the Windows app:
 
 - In `models`: the free space and the lock file of Windows. In `llm`: an RSA check for Windows.
 - `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
+- In `stt` and `llm/local`: helpers for Windows, with Vulkan, and how they are kept in the job of the app.
 - In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.
 - The shortcut on Windows is the right Control key, and the words say "this PC".
 

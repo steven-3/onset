@@ -1,0 +1,95 @@
+/// What the speech helper asks of transcribe.cpp. The layer with the C calls is in the package of
+/// the helper, so everything else here runs in tests without a model.
+///
+/// Models and sessions are plain numbers that whoever opened them closes. A model outlives its
+/// sessions. A session runs one thing at a time, and so does a speaker model with all of its
+/// sessions.
+namespace onset.stt.recognizer
+
+@derive(Copy, Eq)
+pub struct Model { pub at: u64 }
+
+@derive(Copy, Eq)
+pub struct Session { pub at: u64 }
+
+pub struct Loaded {
+    pub model: Model
+    pub info: onset.stt.protocol.LoadedInfo
+    /// The languages the model lists.
+    pub languages: Vec<str>
+    pub takes_context: bool
+    pub takes_style: bool
+    pub takes_buffered_stream: bool
+}
+
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    /// The model does not do what was asked, such as a language that it lists.
+    Unsupported
+    Aborted
+    Other
+}
+
+@derive(Eq)
+pub struct RunError {
+    pub kind: ErrorKind
+    pub message: str
+}
+
+@derive(Eq)
+pub struct RunOptions {
+    pub language: Option<str> = .None
+    pub timestamps: bool = false
+    pub vocabulary: Vec<str> = []
+    pub prompt: Option<str> = .None
+    /// Without fillers, repeated words and false starts.
+    pub clean: bool = false
+}
+
+@derive(Eq)
+pub struct Timed {
+    pub text: str
+    pub start_ms: i64
+    pub end_ms: i64
+}
+
+@derive(Eq)
+pub struct Heard {
+    pub text: str
+    pub language: Option<str> = .None
+    pub words: Vec<Timed> = []
+    pub segments: Vec<Timed> = []
+}
+
+/// Who speaks from when to when, in milliseconds.
+@derive(Copy, Eq)
+pub struct SpeakerTurn {
+    pub speaker: i32
+    pub start_ms: i64
+    pub end_ms: i64
+}
+
+pub shareable service Recognizer {
+    fn load(path: str) -> Loaded fails { RunError }
+    fn unload(model: Model)
+    /// `stop` is a number that `onset.os.context` lent for an `onset.stt.gate.Gate`, which can end a
+    /// run early. 0 for a session that nobody stops.
+    fn open(model: Model, stop: u64) -> Session fails { RunError }
+    fn close(session: Session)
+    fn run(session: Session, pcm: [f32], opts: RunOptions) -> Heard fails { RunError }
+    /// Whether the last run ended because it was stopped.
+    fn was_stopped(session: Session) -> bool
+    /// The model's own streaming decoder.
+    fn stream_begin(session: Session, opts: RunOptions, buffered: bool) fails { RunError }
+    /// The text that will not change any more, when there is more of it now.
+    fn stream_feed(session: Session, pcm: [f32]) -> Option<str> fails { RunError }
+    fn stream_finish(session: Session) -> Heard fails { RunError }
+    fn stream_drop(session: Session)
+    /// Loads a speaker model. `unload` lets go of it too.
+    fn load_speakers(path: str) -> Model fails { RunError }
+    fn open_speakers(model: Model) -> Session fails { RunError }
+    fn close_speakers(session: Session)
+    fn speakers(session: Session, pcm: [f32]) -> Vec<SpeakerTurn> fails { RunError }
+}
+
+pub fn clamp_ms(ms: i64) -> u32 { if ms < 0 { 0 } else if ms > std.u32.MAX.to_i64() { std.u32.MAX } else { ms.to_u32() } }

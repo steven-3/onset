@@ -1,0 +1,92 @@
+/// Asks the helpers what Onset asks them, through the same code as the app: for `check.py`, which
+/// runs this against the helpers in Rust and in Blood.
+///
+///   ask stt MODEL WAV...   each recording whole, and as a dictation
+///   ask llm MODEL TEXT...  each text cleaned up
+///   ask hold stt|llm MODEL   loads the model, says the number of the helper, and waits
+namespace onset_worker.ask
+
+bundle System = { std.sys.Fs, std.sys.Stdio, std.sys.Clock, onset.core.ports.SttEngine, onset.llm.local.LocalLlama }
+
+@derive(std.Json)
+struct Told {
+    what: str
+    text: str = ""
+    language: Option<str> = .None
+    segments: u64 = 0
+    pieces: u64 = 0
+    ms: u64 = 0
+}
+
+pub fn main() {
+    provide { std.sys.Host } {
+        let turns = Shared.new(onset.stt.proxy.Turns.new())
+        let config = onset.stt.proxy.Config.here()
+        let local = Shared.new(onset.llm.local.Local.new(onset.llm.local.Options.here()))
+        let result: Result<(), onset.core.error.InflectError> = .Ok(())
+        provide { onset.core.ports.SttEngine.Helper(config, turns), onset.llm.local.LocalLlama.Helper(local) } { result = try ask(std.os.args()) }
+        Shared.release_with(move local, { move l => l.end() })
+        Shared.release_with(move turns, { move t => t.end() })
+        if result is .Err(why) {
+            let _ = std.sys.Stdio.eprintln("$why")
+            std.sys.Process.exit(1)
+        }
+    }
+}
+
+fn ask(args: [str]) needs { System } fails { onset.core.error.InflectError } {
+    if args.len() < 2 { fail .Stt("ask stt|llm|hold MODEL ...") }
+    match args[0] {
+        "stt" => {
+            onset.core.ports.SttEngine.load(args[1])?
+            for wav in args[2..] {
+                let sound = onset.audio.wav.read_16k_mono(wav)?
+                let opts = onset.core.ports.SttOptions { language: .Some("en"), hints: [], word_timings: true, live_preview: true }
+                tell("whole", std.perf.now_ns(), onset.core.ports.SttEngine.transcribe(sound, opts)?, 0)
+                dictate(sound, opts)?
+            }
+        }
+        "llm" => for text in args[2..] {
+            let started = std.perf.now_ns()
+            let pieces: u64 = 0
+            let req = onset.core.ports.LlmRequest {
+                system_prompt: "Repeat the text between the tags. Correct its spelling and add punctuation. Write nothing else."
+                user_prompt: "<transcript>\n$text\n</transcript>", max_tokens: 200, temperature: 0.0, deadline_ns: started + 60_000_000_000
+            }
+            let answer = onset.llm.local.LocalLlama.complete(args[1], req, { _ =>
+                pieces += 1
+                true
+            })?
+            say(Told { what: "answer", text: answer.text, pieces, ms: (std.perf.now_ns() - started) / 1_000_000 })
+        }
+        _ => {
+            if args[1] == "stt" { onset.core.ports.SttEngine.load(args[2])? } else { onset.llm.local.LocalLlama.warm(args[2], std.perf.now_ns() + 60_000_000_000)? }
+            let pid = if args[1] == "stt" { onset.core.ports.SttEngine.worker_pid() } else { onset.llm.local.LocalLlama.worker_pid() }
+            line("${pid ?? 0}")
+            std.sys.Clock.sleep(std.time.seconds(60))
+        }
+    }
+}
+
+/// As a microphone brings it, in parts of a tenth of a second, five times as fast.
+fn dictate(sound: [f32], opts: onset.core.ports.SttOptions) needs { System } fails { onset.core.error.InflectError } {
+    let stream = onset.core.ports.SttEngine.start_stream(opts)?
+    let at: u64 = 0
+    while at < sound.len() {
+        let end = std.num.min(at + 1_600, sound.len())
+        onset.core.ports.SttEngine.feed(stream, sound[at..end])?
+        std.sys.Clock.sleep(std.time.millis(20))
+        at = end
+    }
+    let shown = onset.core.ports.SttEngine.live(stream).revision
+    tell("dictated", std.perf.now_ns(), onset.core.ports.SttEngine.finish(stream)?, shown)
+}
+
+fn tell(what: str, started: u64, it: onset.core.transcript.Transcript, pieces: u64) needs { std.sys.Stdio } {
+    say(Told { what: what.clone(), text: it.text.clone(), language: it.language.clone(), segments: it.segments.len(), pieces, ms: (std.perf.now_ns() - started) / 1_000_000 })
+}
+
+fn say(it: Told) needs { std.sys.Stdio } { line(std.json.encode(it)) }
+
+/// Nobody misses a line when nobody reads.
+fn line(text: str) needs { std.sys.Stdio } { if (try std.sys.Stdio.write_out("$text\n")) is .Err(_) {} }

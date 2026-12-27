@@ -51,6 +51,9 @@ fn main() {
         println!("cargo:rerun-if-changed={}", source.join(part).display());
         copy(&source.join(part), &out.join(part));
     }
+    // The speech crate reads two lists of its neighbour by path.
+    let lists = here.join("../../../crates/inflect-text/data");
+    copy(&lists, &out.join("../inflect-text/data"));
     let inside = here.join("inside");
     if inside.exists() {
         println!("cargo:rerun-if-changed={}", inside.display());

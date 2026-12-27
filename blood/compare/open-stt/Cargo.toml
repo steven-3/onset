@@ -1,0 +1,20 @@
+# `inflect-stt` with its private modules open, and `transcribe-cpp` without the C++.
+[package]
+name = "open-stt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../open-text/build.rs"
+
+[lib]
+path = "lib.rs"
+
+[features]
+default = ["native"]
+native = []
+
+[dependencies]
+inflect-core = { path = "../../../crates/inflect-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+transcribe-cpp = { path = "transcribe-cpp" }

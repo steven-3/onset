@@ -1,0 +1,32 @@
+namespace compare.stt.clauses
+
+@derive(std.Json)
+priv struct Recording {
+    /// The name of the file says what the model can.
+    model: str
+    sound: Vec<i16>
+    trims: bool
+    opts: onset.core.ports.SttOptions
+}
+
+@derive(std.Json)
+priv struct Told { info: onset.stt.protocol.LoadedInfo, transcript: Option<onset.core.transcript.Transcript>, said: str }
+
+priv fn transcribed(it: Recording) -> Option<Told> needs { onset.stt.recognizer.Recognizer } {
+    let model = (try onset.stt.recognizer.Recognizer.load(it.model)).ok()?
+    let session = (try onset.stt.recognizer.Recognizer.open(model.model, 0)).ok()?
+    match try onset.stt.clauses.transcribe(session, model, it.trims, compare.core.voice.samples(it.sound), it.opts) {
+        .Ok(transcript) => {
+            transcript.infer_ms = 0
+            .Some(Told { info: model.info.clone(), transcript: .Some(transcript), said: "" })
+        }
+        .Err(why) => .Some(Told { info: model.info.clone(), transcript: .None, said: "$why" })
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.stt.recognizer.Recognizer } { if name == "transcribed" { c.run<Recording, Option<Told>> { it => transcribed(it) } } }
+
+@export("compare_stt_clauses")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.stt.recognizer.Recognizer.Scripted } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

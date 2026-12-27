@@ -1,0 +1,36 @@
+/// Texts and lists between Blood and the runtimes, which are written in C++.
+namespace onset_worker.c
+
+pub shareable extern service Memory {
+    fn length(text: u64) -> std.ffi.CSize = "strlen"
+    fn copy_bytes(@ptr mut to: [u8], from: u64, count: std.ffi.CSize) -> u64 = "memcpy"
+    fn copy_floats(@ptr mut to: [f32], from: u64, bytes: std.ffi.CSize) -> u64 = "memcpy"
+    fn copy_u64s(@ptr mut to: [u64], from: u64, bytes: std.ffi.CSize) -> u64 = "memcpy"
+    // Moving nothing gives back where the list is, for a struct that points to it.
+    fn at_u64(@ptr list: [u64], @ptr same: [u64], nothing: std.ffi.CSize) -> u64 = "memmove"
+    fn at_i32(@ptr list: [i32], @ptr same: [i32], nothing: std.ffi.CSize) -> u64 = "memmove"
+    fn at_i8(@ptr list: [i8], @ptr same: [i8], nothing: std.ffi.CSize) -> u64 = "memmove"
+    fn at_u8(@ptr list: [u8], @ptr same: [u8], nothing: std.ffi.CSize) -> u64 = "memmove"
+}
+
+/// Ends the process without the destructors of C++. They free a graphics device that a thread may
+/// still use, and what they would free is given back anyway.
+pub shareable extern service Process {
+    fn leave(code: i32) = "_exit"
+}
+
+/// A list stays where it is only while it is used, and C does not count: `defer keep(list)`.
+pub fn keep<T>(_v: T) {}
+
+/// The text that starts at `at` and ends with a zero byte. Empty for no text.
+pub fn text_at(at: u64) -> str needs { Memory } {
+    if at == 0 { return "" }
+    text_of(at, Memory.length(at).to_u64())
+}
+
+pub fn text_of(at: u64, length: u64) -> str needs { Memory } {
+    if at == 0 || length == 0 { return "" }
+    let bytes: Vec<u8> = Vec.filled(length, 0)
+    let _ = Memory.copy_bytes(mut bytes, at, std.ffi.CSize.from_u64(length))
+    std.text.from_utf8_lossy(bytes)
+}

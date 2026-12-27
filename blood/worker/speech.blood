@@ -1,0 +1,416 @@
+/// transcribe.cpp, as `onset.stt` uses it.
+namespace onset_worker.speech
+
+// Every struct starts with its size, which the `init` of the struct fills in, with the defaults.
+
+@derive(Copy) @repr(C)
+struct LoadParams { size: u64, backend: i32, device: u64, no_mmap: bool, metadata_only: bool }
+
+@derive(Copy) @repr(C)
+struct SessionParams { size: u64, threads: i32, kv: i32, context: i32 }
+
+@repr(C)
+struct RunParams {
+    size: u64
+    task: i32
+    timestamps: i32
+    pnc: i32
+    itn: i32
+    diarize: i32
+    language: u64
+    target_language: u64
+    keep_special_tags: bool
+    family: u64
+    spec_k_drafts: i32
+    vocabulary: u64
+    n_vocabulary: i32
+    prompt: u64
+    prefix: u64
+    style: i32
+}
+
+@derive(Copy) @repr(C)
+struct StreamParams { size: u64, family: u64, policy: i32, agreement: u32 }
+
+@derive(Copy) @repr(C)
+struct StreamUpdate {
+    size: u64
+    result_changed: bool
+    is_final: bool
+    revision: i32
+    received_ms: i64
+    committed_ms: i64
+    buffered_ms: i64
+    committed_changed: bool
+    tentative_changed: bool
+}
+
+@derive(Copy) @repr(C)
+struct StreamText {
+    size: u64
+    full: u64
+    full_bytes: u64
+    committed: u64
+    committed_bytes: u64
+    tentative: u64
+    tentative_bytes: u64
+    raw_tentative_start: u64
+}
+
+@derive(Copy) @repr(C)
+struct Capabilities {
+    size: u64
+    sample_rate: i32
+    n_languages: i32
+    languages: u64
+    max_timestamps: i32
+    language_detect: bool
+    translate: bool
+    streaming: bool
+    spec_decode: bool
+    max_audio_ms: i64
+    n_targets: i32
+    targets: u64
+}
+
+@derive(Copy) @repr(C)
+struct Segment {
+    size: u64
+    start_ms: i64
+    end_ms: i64
+    first_word: i32
+    n_words: i32
+    first_token: i32
+    n_tokens: i32
+    text: u64
+    speaker: i32
+}
+
+@derive(Copy) @repr(C)
+struct Word {
+    size: u64
+    start_ms: i64
+    end_ms: i64
+    segment: i32
+    first_token: i32
+    n_tokens: i32
+    text: u64
+}
+
+@derive(Copy) @repr(C)
+struct Turn { size: u64, start_ms: i64, end_ms: i64, speaker: i32, sure: f32 }
+
+@derive(Copy) @repr(C)
+struct DiarizeParams { size: u64, family: u64 }
+
+pub shareable extern service Transcribe {
+    fn size_of(which: i32) -> std.ffi.CSize = "transcribe_abi_struct_size"
+    fn be_silent(call: Option<std.ffi.Ptr<()>>, context: Option<std.ffi.Ptr<()>>) = "transcribe_log_set"
+    fn status(code: i32) -> std.ffi.Ptr<u8> = "transcribe_status_string"
+
+    fn load_params(mut p: LoadParams) = "transcribe_model_load_params_init"
+    fn load(path: std.ffi.CStr, p: LoadParams, mut model: u64) -> i32 = "transcribe_model_load_file"
+    fn free(model: u64) = "transcribe_model_free"
+    fn capabilities_init(mut c: Capabilities) = "transcribe_capabilities_init"
+    fn capabilities(model: u64, mut c: Capabilities) -> i32 = "transcribe_model_get_capabilities"
+    fn supports(model: u64, feature: i32) -> bool = "transcribe_model_supports"
+    fn accepts(model: u64, slot: i32, kind: u32) -> bool = "transcribe_model_accepts_ext_kind"
+    fn arch(model: u64) -> Option<std.ffi.Ptr<u8>> = "transcribe_model_arch_string"
+    fn variant(model: u64) -> Option<std.ffi.Ptr<u8>> = "transcribe_model_variant_string"
+    fn backend(model: u64) -> Option<std.ffi.Ptr<u8>> = "transcribe_model_backend"
+
+    fn session_params(mut p: SessionParams) = "transcribe_session_params_init"
+    fn open(model: u64, p: SessionParams, mut session: u64) -> i32 = "transcribe_session_init"
+    fn close(session: u64) = "transcribe_session_free"
+    fn stop_with(session: u64, call: std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>) -> bool>, context: u64) = "transcribe_set_abort_callback"
+    fn was_aborted(session: u64) -> bool = "transcribe_was_aborted"
+
+    fn run_params(mut p: RunParams) = "transcribe_run_params_init"
+    fn run(session: u64, @ptr pcm: [f32], n: i32, p: RunParams) -> i32 = "transcribe_run"
+    fn text(session: u64) -> Option<std.ffi.Ptr<u8>> = "transcribe_full_text"
+    fn language(session: u64) -> Option<std.ffi.Ptr<u8>> = "transcribe_detected_language"
+    fn segments(session: u64) -> i32 = "transcribe_n_segments"
+    fn segment_init(mut s: Segment) = "transcribe_segment_init"
+    fn segment(session: u64, i: i32, mut s: Segment) -> i32 = "transcribe_get_segment"
+    fn words(session: u64) -> i32 = "transcribe_n_words"
+    fn word_init(mut w: Word) = "transcribe_word_init"
+    fn word(session: u64, i: i32, mut w: Word) -> i32 = "transcribe_get_word"
+
+    fn stream_params(mut p: StreamParams) = "transcribe_stream_params_init"
+    fn buffered_init(@ptr mut ext: [u64]) = "transcribe_parakeet_buffered_stream_ext_init"
+    fn stream_begin(session: u64, run: RunParams, p: StreamParams) -> i32 = "transcribe_stream_begin"
+    fn update_init(mut u: StreamUpdate) = "transcribe_stream_update_init"
+    fn stream_feed(session: u64, @ptr pcm: [f32], n: i32, mut u: StreamUpdate) -> i32 = "transcribe_stream_feed"
+    fn stream_finalize(session: u64, mut u: StreamUpdate) -> i32 = "transcribe_stream_finalize"
+    fn stream_reset(session: u64) = "transcribe_stream_reset"
+    fn stream_text_init(mut t: StreamText) = "transcribe_stream_text_init"
+    fn stream_text(session: u64, mut t: StreamText) -> i32 = "transcribe_stream_get_text"
+
+    fn open_speakers(model: u64, defaults: Option<std.ffi.Ptr<()>>, mut session: u64) -> i32 = "transcribe_diarize_session_init"
+    fn close_speakers(session: u64) = "transcribe_diarize_session_free"
+    fn diarize_params(mut p: DiarizeParams) = "transcribe_diarize_params_init"
+    fn best_init(@ptr mut ext: [u64]) = "transcribe_nemotron3_diar_diarize_ext_init"
+    fn diarize(session: u64, @ptr pcm: [f32], n: i32, p: DiarizeParams) -> i32 = "transcribe_diarize_run"
+    fn turns(session: u64) -> i32 = "transcribe_diarize_n_segments"
+    fn turn_init(mut t: Turn) = "transcribe_speaker_segment_init"
+    fn turn(session: u64, i: i32, mut t: Turn) -> i32 = "transcribe_diarize_get_segment"
+
+    @c_symbol("onset_worker_stop") fn stop_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>) -> bool>
+}
+
+const VOCABULARY: i32 = 7
+const CONTEXT_PROMPT: i32 = 8
+const TRANSCRIPT_STYLE: i32 = 11
+const STREAM_SLOT: i32 = 1
+const PARAKEET_BUFFERED: u32 = 0x5342_4b50
+const NO_TIMESTAMPS: i32 = 0
+/// Words where the model knows them, or else sentences, as Whisper does.
+const BEST_TIMESTAMPS: i32 = 1
+const WORD_TIMESTAMPS: i32 = 3
+const TOKEN_TIMESTAMPS: i32 = 4
+const CLEAN: i32 = 2
+
+/// transcribe.cpp asks it between the steps of a run.
+@c_fn("onset_worker_stop")
+fn stop(context: Option<std.ffi.Ptr<()>>) -> bool {
+    let now = false
+    onset.os.context.with<onset.stt.gate.Gate>(context, { gate => { now = gate.is_stopped() } })
+    now
+}
+
+bundle System = { Transcribe, onset_worker.c.Memory }
+
+/// Says nothing on stderr, and checks that the structs here are the library's.
+pub fn start() -> bool needs { Transcribe } {
+    Transcribe.be_silent(.None, .None)
+    let sizes: Vec<u64> = [
+        std.mem.size_of<LoadParams>()
+        std.mem.size_of<SessionParams>()
+        std.mem.size_of<RunParams>()
+        std.mem.size_of<StreamParams>()
+        std.mem.size_of<Capabilities>()
+    ]
+    for i in 0..sizes.len() { if Transcribe.size_of(i.to_i32()).to_u64() != sizes[i] { return false } }
+    Transcribe.size_of(6).to_u64() == std.mem.size_of<Segment>() && Transcribe.size_of(7).to_u64() == std.mem.size_of<Word>() && Transcribe.size_of(9).to_u64() == std.mem.size_of<StreamUpdate>() && Transcribe.size_of(10).to_u64() == std.mem.size_of<StreamText>() && Transcribe.size_of(14).to_u64() == std.mem.size_of<Turn>() && Transcribe.size_of(18).to_u64() == std.mem.size_of<DiarizeParams>()
+}
+
+fn check(code: i32, what: str) needs { System } fails { onset.stt.recognizer.RunError } {
+    if code == 0 { return }
+    let kind = match code {
+        10 | 11 | 12 | 15 | 16 => onset.stt.recognizer.ErrorKind.Unsupported
+        13 => onset.stt.recognizer.ErrorKind.Aborted
+        _ => onset.stt.recognizer.ErrorKind.Other
+    }
+    let about = match code {
+        1 | 9 => "invalid argument: "
+        2 => "not implemented by this model: "
+        3 => "model file not found: "
+        4 | 5 | 6 => "model load failed: "
+        7 => "out of memory: "
+        8 => "backend error: "
+        10 | 11 | 12 | 15 | 16 => "unsupported request: "
+        13 => "operation aborted: "
+        14 => "ABI struct-size mismatch: "
+        17 => "input too long: "
+        18 => "output truncated before end-of-stream: "
+        19 => "output began repeating before end-of-stream: "
+        20 => "unsupported role: "
+        21 => "input too short: "
+        _ => ""
+    }
+    fail onset.stt.recognizer.RunError { kind, message: "$about$what: ${onset_worker.c.text_at(Transcribe.status(code).raw())} (status $code)" }
+}
+
+fn other(move message: str) -> onset.stt.recognizer.RunError { onset.stt.recognizer.RunError { kind: .Other, message } }
+
+fn text(at: Option<std.ffi.Ptr<u8>>) -> str needs { System } { if at is .Some(from) { onset_worker.c.text_at(from.raw()) } else { "" } }
+
+fn count(pcm: [f32]) -> i32 fails { onset.stt.recognizer.RunError } {
+    if pcm.len() > std.i32.MAX.to_u64() { fail other("invalid argument: length ${pcm.len()} exceeds i32::MAX") }
+    pcm.len().to_i32()
+}
+
+fn c_text(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { onset.stt.recognizer.RunError } {
+    match try std.ffi.CStr.from_str(s) {
+        .Ok(it) => it
+        .Err(why) => fail other("invalid argument: string contains an interior NUL byte at ${why.at}")
+    }
+}
+
+/// `at` says where the words of the vocabulary will be listed, and has to live as long as the result.
+fn params_of(opts: onset.stt.recognizer.RunOptions, mut at: Vec<u64>) -> RunParams needs { System, std.mem.Arena } fails { onset.stt.recognizer.RunError } {
+    let p = RunParams { size: 0, task: 0, timestamps: 0, pnc: 0, itn: 0, diarize: 0, language: 0, target_language: 0, keep_special_tags: false, family: 0, spec_k_drafts: 0, vocabulary: 0, n_vocabulary: 0, prompt: 0, prefix: 0, style: 0 }
+    Transcribe.run_params(mut p)
+    p.timestamps = if opts.timestamps { BEST_TIMESTAMPS } else { NO_TIMESTAMPS }
+    if opts.language is .Some(code) { p.language = c_text(code)?.as_ptr() }
+    if opts.prompt is .Some(before) { p.prompt = c_text(before)?.as_ptr() }
+    for word in opts.vocabulary { at.push(c_text(word)?.as_ptr()) }
+    if at.len() > 0 {
+        p.vocabulary = onset_worker.c.Memory.at_u64(at, at, std.ffi.CSize.from_u64(0))
+        p.n_vocabulary = at.len().to_i32()
+    }
+    if opts.clean { p.style = CLEAN }
+    p
+}
+
+fn heard(session: u64) -> onset.stt.recognizer.Heard needs { System } {
+    let language = text(Transcribe.language(session))
+    let out = onset.stt.recognizer.Heard { text: text(Transcribe.text(session)), language: if language.len() > 0 { .Some(language) } else { .None } }
+    let segment = Segment { size: 0, start_ms: 0, end_ms: 0, first_word: 0, n_words: 0, first_token: 0, n_tokens: 0, text: 0, speaker: 0 }
+    for i in 0..Transcribe.segments(session) {
+        Transcribe.segment_init(mut segment)
+        let _ = Transcribe.segment(session, i, mut segment)
+        out.segments.push(onset.stt.recognizer.Timed { text: onset_worker.c.text_at(segment.text), start_ms: segment.start_ms, end_ms: segment.end_ms })
+    }
+    let word = Word { size: 0, start_ms: 0, end_ms: 0, segment: 0, first_token: 0, n_tokens: 0, text: 0 }
+    for i in 0..Transcribe.words(session) {
+        Transcribe.word_init(mut word)
+        let _ = Transcribe.word(session, i, mut word)
+        out.words.push(onset.stt.recognizer.Timed { text: onset_worker.c.text_at(word.text), start_ms: word.start_ms, end_ms: word.end_ms })
+    }
+    out
+}
+
+fn new_update() -> StreamUpdate needs { Transcribe } {
+    let u = StreamUpdate { size: 0, result_changed: false, is_final: false, revision: 0, received_ms: 0, committed_ms: 0, buffered_ms: 0, committed_changed: false, tentative_changed: false }
+    Transcribe.update_init(mut u)
+    u
+}
+
+fn load_file(path: str) -> u64 needs { Transcribe, onset_worker.c.Memory } fails { onset.stt.recognizer.RunError } {
+    let p = LoadParams { size: 0, backend: 0, device: 0, no_mmap: false, metadata_only: false }
+    Transcribe.load_params(mut p)
+    let model: u64 = 0
+    provide { std.mem.Arena } { check(Transcribe.load(c_text(path)?, p, mut model), "load $path")? }
+    model
+}
+
+pub layer onset.stt.recognizer.Recognizer.Cpp: onset.stt.recognizer.Recognizer needs { Transcribe, onset_worker.c.Memory } {
+    fn load(path: str) -> onset.stt.recognizer.Loaded fails { onset.stt.recognizer.RunError } {
+        let model = load_file(path)?
+        let c = Capabilities { size: 0, sample_rate: 0, n_languages: 0, languages: 0, max_timestamps: 0, language_detect: false, translate: false, streaming: false, spec_decode: false, max_audio_ms: 0, n_targets: 0, targets: 0 }
+        Transcribe.capabilities_init(mut c)
+        if (try check(Transcribe.capabilities(model, mut c), "capabilities")) is .Err(why) {
+            Transcribe.free(model)
+            fail why.clone()
+        }
+        let languages: Vec<str> = []
+        if c.languages != 0 {
+            let n = std.num.max(c.n_languages, 0).to_u64()
+            let list: Vec<u64> = Vec.filled(n, 0)
+            let _ = onset_worker.c.Memory.copy_u64s(mut list, c.languages, std.ffi.CSize.from_u64(n * 8))
+            for at in list { languages.push(onset_worker.c.text_at(at)) }
+        }
+        onset.stt.recognizer.Loaded {
+            model: onset.stt.recognizer.Model { at: model }
+            info: onset.stt.protocol.LoadedInfo {
+                capabilities: onset.core.model.ModelCapabilities {
+                    vocabulary_hints: Transcribe.supports(model, VOCABULARY)
+                    word_timings: c.max_timestamps == WORD_TIMESTAMPS || c.max_timestamps == TOKEN_TIMESTAMPS
+                    streaming: c.streaming
+                }
+                arch: text(Transcribe.arch(model))
+                variant: text(Transcribe.variant(model))
+                backend: text(Transcribe.backend(model))
+            }
+            languages
+            takes_context: Transcribe.supports(model, CONTEXT_PROMPT)
+            takes_style: Transcribe.supports(model, TRANSCRIPT_STYLE)
+            takes_buffered_stream: Transcribe.accepts(model, STREAM_SLOT, PARAKEET_BUFFERED)
+        }
+    }
+
+    fn unload(model: onset.stt.recognizer.Model) { Transcribe.free(model.at) }
+
+    fn open(model: onset.stt.recognizer.Model, stop: u64) -> onset.stt.recognizer.Session fails { onset.stt.recognizer.RunError } {
+        let p = SessionParams { size: 0, threads: 0, kv: 0, context: 0 }
+        Transcribe.session_params(mut p)
+        let session: u64 = 0
+        check(Transcribe.open(model.at, p, mut session), "session init")?
+        if stop != 0 { Transcribe.stop_with(session, Transcribe.stop_call(), stop) }
+        onset.stt.recognizer.Session { at: session }
+    }
+
+    fn close(session: onset.stt.recognizer.Session) { Transcribe.close(session.at) }
+
+    fn run(session: onset.stt.recognizer.Session, pcm: [f32], opts: onset.stt.recognizer.RunOptions) -> onset.stt.recognizer.Heard fails { onset.stt.recognizer.RunError } {
+        let n = count(pcm)?
+        let words: Vec<u64> = []
+        provide { std.mem.Arena } {
+            let p = params_of(opts, mut words)?
+            check(Transcribe.run(session.at, pcm, n, p), "run")?
+        }
+        onset_worker.c.keep(words)
+        heard(session.at)
+    }
+
+    fn was_stopped(session: onset.stt.recognizer.Session) -> bool { Transcribe.was_aborted(session.at) }
+
+    fn stream_begin(session: onset.stt.recognizer.Session, opts: onset.stt.recognizer.RunOptions, buffered: bool) fails { onset.stt.recognizer.RunError } {
+        let p = StreamParams { size: 0, family: 0, policy: 0, agreement: 0 }
+        Transcribe.stream_params(mut p)
+        // Its size and kind, then how much sound it hears before, in and after each step.
+        let ext: Vec<u64> = [0, 0, 0, 0]
+        if buffered {
+            Transcribe.buffered_init(mut ext)
+            ext[2] = 5_600 | (560u64 << 32)
+            ext[3] = 560
+            p.family = onset_worker.c.Memory.at_u64(ext, ext, std.ffi.CSize.from_u64(0))
+        }
+        let words: Vec<u64> = []
+        provide { std.mem.Arena } {
+            let run = params_of(opts, mut words)?
+            check(Transcribe.stream_begin(session.at, run, p), "stream begin")?
+        }
+        onset_worker.c.keep(words)
+        onset_worker.c.keep(ext)
+    }
+
+    fn stream_feed(session: onset.stt.recognizer.Session, pcm: [f32]) -> Option<str> fails { onset.stt.recognizer.RunError } {
+        let update = new_update()
+        check(Transcribe.stream_feed(session.at, pcm, count(pcm)?, mut update), "stream feed")?
+        if !update.committed_changed { return .None }
+        let now = StreamText { size: 0, full: 0, full_bytes: 0, committed: 0, committed_bytes: 0, tentative: 0, tentative_bytes: 0, raw_tentative_start: 0 }
+        Transcribe.stream_text_init(mut now)
+        let _ = Transcribe.stream_text(session.at, mut now)
+        .Some(onset_worker.c.text_of(now.committed, now.committed_bytes))
+    }
+
+    fn stream_finish(session: onset.stt.recognizer.Session) -> onset.stt.recognizer.Heard fails { onset.stt.recognizer.RunError } {
+        let update = new_update()
+        check(Transcribe.stream_finalize(session.at, mut update), "stream finalize")?
+        heard(session.at)
+    }
+
+    fn stream_drop(session: onset.stt.recognizer.Session) { Transcribe.stream_reset(session.at) }
+
+    fn load_speakers(path: str) -> onset.stt.recognizer.Model fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Model { at: load_file(path)? } }
+
+    fn open_speakers(model: onset.stt.recognizer.Model) -> onset.stt.recognizer.Session fails { onset.stt.recognizer.RunError } {
+        let session: u64 = 0
+        check(Transcribe.open_speakers(model.at, .None, mut session), "diarize session init")?
+        onset.stt.recognizer.Session { at: session }
+    }
+
+    fn close_speakers(session: onset.stt.recognizer.Session) { Transcribe.close_speakers(session.at) }
+
+    fn speakers(session: onset.stt.recognizer.Session, pcm: [f32]) -> Vec<onset.stt.recognizer.SpeakerTurn> fails { onset.stt.recognizer.RunError } {
+        let p = DiarizeParams { size: 0, family: 0 }
+        Transcribe.diarize_params(mut p)
+        // Its size and kind, then the setting that is most right.
+        let ext: Vec<u64> = [0, 0, 0]
+        Transcribe.best_init(mut ext)
+        ext[2] = 1
+        p.family = onset_worker.c.Memory.at_u64(ext, ext, std.ffi.CSize.from_u64(0))
+        check(Transcribe.diarize(session.at, pcm, count(pcm)?, p), "diarize run")?
+        onset_worker.c.keep(ext)
+        let out: Vec<onset.stt.recognizer.SpeakerTurn> = []
+        let turn = Turn { size: 0, start_ms: 0, end_ms: 0, speaker: 0, sure: 0.0 }
+        for i in 0..Transcribe.turns(session.at) {
+            Transcribe.turn_init(mut turn)
+            let _ = Transcribe.turn(session.at, i, mut turn)
+            out.push(onset.stt.recognizer.SpeakerTurn { speaker: turn.speaker, start_ms: turn.start_ms, end_ms: turn.end_ms })
+        }
+        out
+    }
+}

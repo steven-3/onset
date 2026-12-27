@@ -1,0 +1,235 @@
+/// llama.cpp, as `onset.llm.writer` uses it.
+namespace onset_worker.language
+
+@repr(C)
+struct ModelParams {
+    devices: u64
+    buffer_types: u64
+    gpu_layers: i32
+    split_mode: i32
+    load_mode: i32
+    lazy_mode: i32
+    main_gpu: i32
+    tensor_split: u64
+    progress: u64
+    progress_data: u64
+    overrides: u64
+    vocab_only: bool
+    check_tensors: bool
+    use_extra_bufts: bool
+    no_host: bool
+    no_alloc: bool
+    load_mtp: bool
+}
+
+@repr(C)
+struct ContextParams {
+    n_ctx: u32
+    n_batch: u32
+    n_ubatch: u32
+    n_seq_max: u32
+    n_rs_seq: u32
+    n_outputs_max: u32
+    n_outputs_max_per_seq: u32
+    n_threads: i32
+    n_threads_batch: i32
+    ctx_type: i32
+    rope_scaling_type: i32
+    pooling_type: i32
+    attention_type: i32
+    flash_attn_type: i32
+    rope_freq_base: f32
+    rope_freq_scale: f32
+    yarn_ext_factor: f32
+    yarn_attn_factor: f32
+    yarn_beta_fast: f32
+    yarn_beta_slow: f32
+    yarn_orig_ctx: u32
+    defrag_thold: f32
+    cb_eval: u64
+    cb_eval_data: u64
+    type_k: i32
+    type_v: i32
+    abort: u64
+    abort_data: u64
+    embeddings: bool
+    offload_kqv: bool
+    no_perf: bool
+    op_offload: bool
+    swa_full: bool
+    kv_unified: bool
+    samplers: u64
+    n_samplers: u64
+    other: u64
+}
+
+/// Without a list of sequences every token goes into the first one.
+@derive(Copy) @repr(C)
+struct TokenBatch { n: i32, tokens: u64, embeddings: u64, positions: u64, n_sequences: u64, sequences: u64, wanted: u64 }
+
+pub extern service Llama {
+    fn start() = "llama_backend_init"
+    fn log_with(call: std.ffi.CFn<fn(i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> ()>, context: u64) = "llama_log_set"
+    @c_symbol("onset_worker_quiet") fn quiet_call() -> std.ffi.CFn<fn(i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> ()>
+
+    fn model_params() -> ModelParams = "llama_model_default_params"
+    fn load(path: std.ffi.CStr, move p: ModelParams) -> u64 = "llama_model_load_from_file"
+    fn context_params() -> ContextParams = "llama_context_default_params"
+    fn open(model: u64, move p: ContextParams) -> u64 = "llama_init_from_model"
+    fn vocab(model: u64) -> u64 = "llama_model_get_vocab"
+    fn is_recurrent(model: u64) -> bool = "llama_model_is_recurrent"
+    fn is_hybrid(model: u64) -> bool = "llama_model_is_hybrid"
+    fn template(model: u64, name: u64) -> u64 = "llama_model_chat_template"
+
+    fn n_tokens(vocab: u64) -> i32 = "llama_vocab_n_tokens"
+    fn is_end(vocab: u64, token: i32) -> bool = "llama_vocab_is_eog"
+    fn tokenize(vocab: u64, @ptr text: [u8], length: i32, @ptr mut tokens: [i32], most: i32, add_special: bool, parse_special: bool) -> i32 = "llama_tokenize"
+    fn piece(vocab: u64, token: i32, @ptr mut text: [u8], most: i32, lstrip: i32, special: bool) -> i32 = "llama_token_to_piece"
+    fn chat(template: std.ffi.CStr, @ptr messages: [u64], n: std.ffi.CSize, add_answer: bool, @ptr mut text: [u8], most: i32) -> i32 = "llama_chat_apply_template"
+
+    fn memory(context: u64) -> u64 = "llama_get_memory"
+    fn remove(memory: u64, sequence: i32, from: i32, to: i32) -> bool = "llama_memory_seq_rm"
+    fn copy(memory: u64, from: i32, to: i32, start: i32, end: i32) = "llama_memory_seq_cp"
+    fn clear(memory: u64, data: bool) = "llama_memory_clear"
+    fn decode(context: u64, move batch: TokenBatch) -> i32 = "llama_decode"
+    fn scores(context: u64, row: i32) -> u64 = "llama_get_logits_ith"
+}
+
+/// llama.cpp writes its log to stderr unless something takes it.
+@c_fn("onset_worker_quiet")
+fn quiet(_level: i32, _text: Option<std.ffi.Ptr<u8>>, _context: Option<std.ffi.Ptr<()>>) {}
+
+@derive(Copy)
+pub struct Loaded { model: u64, context: u64, vocab: u64, n_tokens: u64, cannot_step_back: bool }
+
+pub fn load(args: onset.llm.worker.Args) -> Loaded needs { Llama } fails { onset.llm.writer.Failure } {
+    Llama.start()
+    Llama.log_with(Llama.quiet_call(), 0)
+    let mp = Llama.model_params()
+    mp.gpu_layers = std.num.min(args.gpu_layers, std.i32.MAX.to_u32()).to_i32()
+    let model: u64 = 0
+    provide { std.mem.Arena } {
+        let path = (try std.ffi.CStr.from_str(args.model)).ok() ?? fail onset.llm.writer.Failure { message: "failed to load model ${args.model}: null byte in string" }
+        model = Llama.load(path, move mp)
+    }
+    if model == 0 { fail onset.llm.writer.Failure { message: "failed to load model ${args.model}: null result from llama cpp" } }
+
+    let cp = Llama.context_params()
+    cp.n_ctx = args.context
+    cp.n_batch = args.batch()
+    cp.n_ubatch = args.step()
+    let cannot_step_back = Llama.is_recurrent(model) || Llama.is_hybrid(model)
+    if cannot_step_back {
+        cp.n_seq_max = onset.llm.writer.SEQUENCES_WITH_SAVED_STATES
+        cp.kv_unified = true
+    }
+    if args.threads is .Some(n) {
+        cp.n_threads = n
+        cp.n_threads_batch = n
+    }
+    let context = Llama.open(model, move cp)
+    if context == 0 { fail onset.llm.writer.Failure { message: "failed to create llama context: null reference from llama.cpp" } }
+    let vocab = Llama.vocab(model)
+    Loaded { model, context, vocab, n_tokens: Llama.n_tokens(vocab).to_u64(), cannot_step_back }
+}
+
+fn nothing() -> std.ffi.CSize { std.ffi.CSize.from_u64(0) }
+
+pub layer onset.llm.writer.LanguageModel.Cpp(it: Loaded): onset.llm.writer.LanguageModel needs { Llama, onset_worker.c.Memory } {
+    fn tokenize(text: str, special: bool) -> Vec<i32> {
+        let bytes = std.bytes.of_str(text)
+        let n = bytes.len().to_i32()
+        let room = bytes.len() / 2 + 8
+        let tokens: Vec<i32> = Vec.filled(room, 0)
+        let count = Llama.tokenize(it.vocab, bytes, n, mut tokens, room.to_i32(), special, special)
+        if count < 0 {
+            tokens = Vec.filled((-count).to_u64(), 0)
+            count = Llama.tokenize(it.vocab, bytes, n, mut tokens, -count, special, special)
+        }
+        tokens.truncate(std.num.max(count, 0).to_u64())
+        tokens
+    }
+
+    fn piece(token: i32) -> Vec<u8> {
+        let bytes: Vec<u8> = Vec.filled(32, 0)
+        let count = Llama.piece(it.vocab, token, mut bytes, 32, 0, false)
+        if count < 0 {
+            bytes = Vec.filled((-count).to_u64(), 0)
+            count = Llama.piece(it.vocab, token, mut bytes, -count, 0, false)
+        }
+        bytes.truncate(std.num.max(count, 0).to_u64())
+        bytes
+    }
+
+    fn is_end(token: i32) -> bool { Llama.is_end(it.vocab, token) }
+
+    fn cannot_step_back() -> bool { it.cannot_step_back }
+
+    fn keep_until(from: u64) -> bool { Llama.remove(Llama.memory(it.context), 0, from.to_i32(), -1) }
+
+    fn forget() { Llama.clear(Llama.memory(it.context), true) }
+
+    fn copy_state(from: i32, to: i32) {
+        let memory = Llama.memory(it.context)
+        let _ = Llama.remove(memory, to, -1, -1)
+        Llama.copy(memory, from, to, -1, -1)
+    }
+
+    fn read(batch: onset.llm.writer.Batch) -> i32 {
+        let all = TokenBatch {
+            n: batch.tokens.len().to_i32()
+            tokens: onset_worker.c.Memory.at_i32(batch.tokens, batch.tokens, nothing())
+            embeddings: 0
+            positions: onset_worker.c.Memory.at_i32(batch.positions, batch.positions, nothing())
+            n_sequences: 0
+            sequences: 0
+            wanted: onset_worker.c.Memory.at_i8(batch.wanted, batch.wanted, nothing())
+        }
+        let code = Llama.decode(it.context, move all)
+        onset_worker.c.keep(batch)
+        code
+    }
+
+    fn scores(row: u64, mut into: Vec<f32>) {
+        let n = it.n_tokens
+        if into.len() != n { into = Vec.filled(n, 0.0) }
+        let _ = onset_worker.c.Memory.copy_floats(mut into, Llama.scores(it.context, row.to_i32()), std.ffi.CSize.from_u64(n * 4))
+    }
+
+    fn template() -> Option<str> {
+        let at = Llama.template(it.model, 0)
+        if at == 0 { .None } else { .Some(onset_worker.c.text_at(at)) }
+    }
+
+    fn chat(template: Option<str>, system: str, user: str) -> Option<str> {
+        let out: Vec<u8> = Vec.filled((system.len() + user.len() + 10) * 2, 0)
+        let messages: Vec<u64> = []
+        provide { std.mem.Arena } {
+            if system.len() > 0 {
+                messages.push(c"system".as_ptr())
+                messages.push((try std.ffi.CStr.from_str(system)).ok()?.as_ptr())
+            }
+            messages.push(c"user".as_ptr())
+            messages.push((try std.ffi.CStr.from_str(user)).ok()?.as_ptr())
+            let name = (try std.ffi.CStr.from_str(template ?? "chatml")).ok()?
+            let n = std.ffi.CSize.from_u64(messages.len() / 2)
+            let room = out.len().to_i32()
+            let length = Llama.chat(name, messages, n, true, mut out, room)
+            if length > room {
+                out = Vec.filled(length.to_u64(), 0)
+                length = Llama.chat(name, messages, n, true, mut out, length)
+            }
+            if length < 0 { return .None }
+            out.truncate(length.to_u64())
+        }
+        (try std.text.from_utf8_slice(out)).ok()
+    }
+}
+
+// Needs the libraries, so only `make helpers` runs it.
+@tag("runtimes")
+test "the structs are as long as those of llama.cpp" {
+    assert std.mem.size_of<ModelParams>() == 80
+    assert std.mem.size_of<ContextParams>() == 160
+    assert std.mem.size_of<TokenBatch>() == 56
+}

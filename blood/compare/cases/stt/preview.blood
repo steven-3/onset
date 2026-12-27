@@ -1,0 +1,137 @@
+namespace compare.stt.preview
+
+priv fn words(text: str) -> str {
+    let out = ""
+    let all = onset.stt.preview.words_of(text)
+    for i in 0..all.len() {
+        if i > 0 { out.push("|") }
+        out.push(all[i])
+    }
+    out
+}
+
+/// A text that comes in, with what it is or what happens to it.
+@derive(std.Json)
+priv struct Seen { kind: u8, text: str }
+
+priv fn finished(previews: Vec<Seen>) -> Vec<str> {
+    let last: Option<str> = .None
+    let out: Vec<str> = []
+    for it in previews { out.push(onset.stt.preview.finished_words(it.text, it.kind == 1, mut last).to_owned()) }
+    out
+}
+
+@derive(std.Json)
+priv struct Paused { sure_after: u64, before: str }
+
+priv fn paused(text: str) -> Paused {
+    let it = onset.stt.preview.PauseText { committed: "", text: text.clone(), end: 0 }
+    Paused { sure_after: it.sure_after(), before: it.without_last_word(7).text }
+}
+
+/// The live text after each step: 0 settles, 1 shows, 2 shows a preview, and 3 takes back what was
+/// settled.
+priv fn lived(steps: Vec<Seen>) -> Vec<onset.core.ports.LiveText> {
+    let news = std.sync.Channel.unbounded<onset.stt.gate.News>()
+    let gate = onset.stt.gate.Gate.new(news.sink())
+    let out: Vec<onset.core.ports.LiveText> = []
+    for step in steps {
+        if step.kind == 0 {
+            gate.settle(step.text)
+        } else if step.kind == 1 {
+            let _ = gate.show(step.text)
+        } else if step.kind == 2 {
+            let _ = gate.show_preview(step.text)
+        } else {
+            gate.unsettle()
+        }
+        out.push(gate.live())
+    }
+    gate.end()
+    std.sync.Channel.release(move news)
+    out
+}
+
+@derive(std.Json)
+priv struct Previewed {
+    sound: Vec<i16>
+    part: u64
+    words: Vec<onset.stt.vad.TimedWord>
+    faults: Vec<u8>
+    /// After which part a decode at a pause heard everything.
+    pauses: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct Step { window: Vec<u64>, shown: Option<str>, heard_last: bool }
+
+/// What a recognizer writes for `window`: the words in it, the last one as far as it goes.
+priv fn hear(it: Previewed, window: onset.stt.preview.PreviewWindow, n: u64) -> onset.stt.preview.Clause {
+    let from = onset.stt.vad.samples_to_ms(window.start)
+    let to = onset.stt.vad.samples_to_ms(window.end)
+    let words: Vec<onset.stt.vad.TimedWord> = []
+    for word in it.words {
+        if word.end_ms <= from || word.start_ms >= to { continue }
+        words.push(onset.stt.vad.TimedWord { text: word.text.clone(), start_ms: word.start_ms.saturating_sub(from), end_ms: std.num.min(word.end_ms, to) - from })
+    }
+    let fault = it.faults[n % it.faults.len()]
+    let many = words.len()
+    if many > 0 {
+        if fault == 1 { words[many - 1].text = "so" }
+        if fault == 2 { words[0].text = "Then" }
+        if fault == 3 { words[many - 1].text.push(".") }
+        if fault == 4 { words[0].text = "- ${words[0].text}" }
+        if fault == 5 { words.clear() }
+    }
+    let text = ""
+    for word in words { text = onset.stt.vad.join_chunk_text(text, word.text) }
+    if fault == 6 { words.clear() }
+    onset.stt.preview.Clause { text, words, lead_samples: if fault == 7 { 1_280 } else { 0 } }
+}
+
+priv fn previewed(it: Previewed) -> Vec<Step> {
+    let sound = compare.core.voice.samples(it.sound)
+    let chunker = onset.stt.vad.PauseChunker.new(.None)
+    let tracker = onset.stt.vad.SpeechEndTracker.new()
+    let schedule = onset.stt.preview.PreviewSchedule.new()
+    let policy = onset.stt.vad.TailPolicy { quiet_samples: 960, silence_samples: 4_800 }
+    let out: Vec<Step> = []
+    let at: u64 = 0
+    let i: u64 = 0
+    while at < sound.len() {
+        let end = std.num.min(at + it.part, sound.len())
+        let _ = chunker.push(sound[at..end])
+        let _ = tracker.push(sound[at..end])
+        if it.pauses.contains(i) {
+            let heard = hear(it, onset.stt.preview.PreviewWindow { start: 0, end: chunker.total_samples(), silence_fill: 0, catching_up: false }, 0).text
+            out.push(Step { window: [], shown: .None, heard_last: schedule.heard_last(heard) })
+            schedule.restart(chunker.base_sample(), chunker.total_samples(), heard)
+        }
+        if schedule.due(chunker, tracker.speech_end(), policy, 1) is .Now(window) {
+            let speech_end = tracker.speech_end() ?? 0
+            let clause = hear(it, window, out.len())
+            let shown = schedule.shown_after(clause, window, speech_end, chunker)
+            out.push(Step { window: [window.start, window.end, window.silence_fill, if window.catching_up { 1 } else { 0 }], shown, heard_last: schedule.heard_last(clause.text) })
+            schedule.heard_until = speech_end
+        }
+        at = end
+        i += 1
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "words" => c.run(words)
+        "stray_stops" => c.run<str, str> { text => onset.stt.preview.without_stray_stops(text) }
+        "paused" => c.run(paused)
+        "finished" => c.run(finished)
+        "steady" => c.run<Vec<str>, Option<str>> { it => onset.stt.preview.steady(it[0], it[1]) }
+        "live" => c.run(lived)
+        "previewed" => c.run(previewed)
+        _ => {}
+    }
+}
+
+@export("compare_stt_preview")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }
