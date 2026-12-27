@@ -1,0 +1,484 @@
+/// The microphone as the engine uses it: closed, open with the last moment of sound kept, or
+/// recording. Which system opens it is the matter of `Microphones`.
+namespace onset.audio.mic
+
+const RING_SECONDS: u64 = 15
+const MOST_AT_ONCE: u64 = 512
+
+@derive(std.Json, Copy, Eq)
+pub enum Mode {
+    /// Nothing is kept.
+    Stopped
+    /// Only the last moment is kept.
+    PreRoll
+    Recording
+}
+
+priv fn Mode.code(m: Mode) -> u32 {
+    match m {
+        .Stopped => 0
+        .PreRoll => 1
+        .Recording => 2
+    }
+}
+
+/// Why a stream says nothing any more.
+@derive(std.Json, Copy, Eq)
+pub enum Fault {
+    DeviceDisconnected
+    /// The device has another sample rate now.
+    StreamInvalidated
+    PermissionDenied
+    BackendError
+}
+
+priv fn Fault.code(f: Fault) -> u32 {
+    match f {
+        .DeviceDisconnected => 1
+        .StreamInvalidated => 2
+        .PermissionDenied => 3
+        .BackendError => 4
+    }
+}
+
+priv fn Fault.error(f: Fault) -> onset.core.error.InflectError {
+    match f {
+        .DeviceDisconnected => .Audio(onset.core.copy.MIC_DISCONNECTED.clone())
+        .StreamInvalidated => .Audio(onset.core.copy.MIC_CHANGED.clone())
+        .PermissionDenied => .Permission(.Microphone)
+        .BackendError => .Audio("${onset.core.copy.MIC_FAILED}. Try again.")
+    }
+}
+
+/// The last moment of sound, which is written over and over. Only the thread that records writes it,
+/// and it is read only when that thread writes elsewhere.
+priv struct LastMoment {
+    slots: Vec<Atomic<u32>>
+    next: Atomic<u64>
+    length: Atomic<u64>
+}
+
+priv fn LastMoment.new(capacity: u64) -> LastMoment {
+    let slots = Vec.with_capacity<Atomic<u32>>(capacity)
+    for _ in 0..capacity { slots.push(Atomic.new(0)) }
+    LastMoment { slots, next: Atomic.new(0), length: Atomic.new(0) }
+}
+
+priv fn LastMoment.write(m: LastMoment, samples: [f32]) {
+    let size = m.slots.len()
+    if size == 0 { return }
+    let from = samples.len() - std.num.min(samples.len(), size)
+    let at = m.next.load(.Relaxed)
+    for i in from..samples.len() {
+        m.slots[at].store(samples[i].to_bits(), .Relaxed)
+        at += 1
+        if at == size { at = 0 }
+    }
+    m.next.store(at, .Relaxed)
+    m.length.store(std.num.min(m.length.load(.Relaxed) + samples.len(), size), .Relaxed)
+}
+
+/// Moves the sound to the end of `out`, the oldest first.
+priv fn LastMoment.take(m: LastMoment, mut out: Vec<f32>) {
+    let (size, length) = (m.slots.len(), m.length.load(.Relaxed))
+    out.reserve(length)
+    for i in 0..length { out.push(std.f32.from_bits(m.slots[(m.next.load(.Relaxed) + size - length + i) % size].load(.Relaxed))) }
+    m.next.store(0, .Relaxed)
+    m.length.store(0, .Relaxed)
+}
+
+/// What the thread that records shares with the one that reads.
+pub struct Capture {
+    priv mode: Atomic<u32>
+    /// Odd while `hear` runs.
+    priv turns: Atomic<u64>
+    priv fault: Atomic<u32>
+    priv overloads: Atomic<u64>
+    priv level: onset.audio.meter.LevelMeter
+    priv last: LastMoment
+    priv ring: onset.audio.ring.Ring
+}
+
+pub fn Capture.new(sample_rate: u32, preroll_ms: u32, mode: Mode) -> Capture {
+    Capture.with_room(sample_rate, preroll_ms, mode, std.num.max(sample_rate.to_u64() * RING_SECONDS, 16_384))
+}
+
+/// `Capture.new` with room for `capacity` samples that nobody read yet.
+pub fn Capture.with_room(sample_rate: u32, preroll_ms: u32, mode: Mode, capacity: u64) -> Capture {
+    Capture {
+        mode: Atomic.new(mode.code())
+        turns: Atomic.new(0)
+        fault: Atomic.new(0)
+        overloads: Atomic.new(0)
+        level: onset.audio.meter.LevelMeter.new()
+        last: LastMoment.new(preroll_samples(preroll_ms, sample_rate))
+        ring: onset.audio.ring.Ring.new(capacity)
+    }
+}
+
+priv fn preroll_samples(preroll_ms: u32, sample_rate: u32) -> u64 {
+    if preroll_ms == 0 { 0 } else { std.num.max(preroll_ms.to_u64() * sample_rate.to_u64() / 1_000, 1) }
+}
+
+/// Takes `frames` frames of `channels` samples, where `at` gives the sample at a place. For the
+/// real-time thread of the system: it waits for nothing and asks for no memory.
+@inline
+pub fn Capture.hear(c: Capture, frames: u64, channels: u64, at: u64 -> f32 from { at }) {
+    let _ = c.turns.fetch_add(1, .SeqCst)
+    let mode = c.mode.load(.SeqCst)
+    if mode != 0 && channels > 0 && frames > 0 {
+        let mono: [f32; 512] = [0.0; 512]
+        let share = 1.0 / channels.to_f32()
+        // One or two channels keep a zero below zero, as the Rust does.
+        let start: f32 = if channels > 2 { 0.0 } else { -0.0 }
+        let sum: f64 = 0.0
+        let peak: f32 = 0.0
+        let from: u64 = 0
+        while from < frames {
+            let count = std.num.min(frames - from, MOST_AT_ONCE)
+            for i in 0..count {
+                let first = (from + i) * channels
+                let raw = start
+                for k in 0..channels { raw += at(first + k) }
+                raw *= share
+                let sample: f32 = if raw.is_finite() { raw } else { 0.0 }
+                mono[i] = sample
+                if sample.abs() > peak { peak = sample.abs() }
+                sum += sample.to_f64() * sample.to_f64()
+            }
+            if mode == 2 { c.ring.push_all(mono[..count]) } else { c.last.write(mono[..count]) }
+            from += count
+        }
+        c.level.update(onset.core.audio.AudioLevel { rms: (sum / frames.to_f64()).sqrt().to_f32(), peak })
+    }
+    let _ = c.turns.fetch_add(1, .Release)
+}
+
+/// Only the first fault counts.
+pub fn Capture.fail_with(c: Capture, fault: Fault) { let _ = c.fault.compare_exchange(0, fault.code(), .Release, .Relaxed) }
+
+/// The system had no time to deliver some sound.
+pub fn Capture.overloaded(c: Capture) { let _ = c.overloads.fetch_add(1, .Relaxed) }
+
+priv fn Capture.failed(c: Capture) -> Option<Fault> {
+    match c.fault.load(.Acquire) {
+        1 => .Some(.DeviceDisconnected)
+        2 => .Some(.StreamInvalidated)
+        3 => .Some(.PermissionDenied)
+        4 => .Some(.BackendError)
+        _ => .None
+    }
+}
+
+/// Moves what was recorded and not read yet to the end of `out`.
+pub fn Capture.drain(c: Capture, mut out: Vec<f32>) -> u64 { c.ring.drain(mut out) }
+
+/// What the user reads about the fault, or nothing.
+pub fn Capture.fault_text(c: Capture) -> str { if c.failed() is .Some(fault) { "${fault.error()}" } else { "" } }
+
+/// After this, `hear` is done with whatever it began in the mode before.
+priv fn Capture.turn_to(c: Capture, mode: Mode) {
+    c.mode.store(mode.code(), .SeqCst)
+    c.settle()
+}
+
+/// Waits until `hear` does not run, which takes microseconds. A system that stopped in the middle of
+/// it is not waited for.
+priv fn Capture.settle(c: Capture) {
+    if c.turns.load(.SeqCst) % 2 == 0 { return }
+    let give_up = std.perf.now_ns() + 50_000_000
+    while c.turns.load(.SeqCst) % 2 == 1 && std.perf.now_ns() < give_up {}
+}
+
+/// An open microphone, from `Microphones.open`.
+pub linear struct Opened {
+    priv id: u64
+    priv capture: Shared<Capture>
+    priv sample_rate: u32
+    priv kind: onset.core.audio.MicrophoneKind
+}
+
+/// `id` is what `Microphones.close` gets.
+pub fn Opened.new(id: u64, move capture: Shared<Capture>, sample_rate: u32, kind: onset.core.audio.MicrophoneKind) -> Opened requires sample_rate > 0 {
+    Opened { id, capture, sample_rate, kind }
+}
+
+/// The microphones of this computer.
+pub service Microphones {
+    fn list() -> Vec<onset.core.audio.AudioDevice> fails { onset.core.error.InflectError }
+    /// Opens the one that the system uses, or the one with the id or name `device`. Its sound goes to
+    /// a `Capture` in `mode` from now on.
+    fn open(device: Option<str>, preroll_ms: u32, mode: Mode) -> Opened fails { onset.core.error.InflectError }
+    /// After this nothing calls `Capture.hear` any more.
+    fn close(id: u64)
+}
+
+/// A microphone that is open, and the sound on its way to 16 kHz.
+priv linear struct Stream {
+    opened: Opened
+    device: Option<str>
+    resampler: onset.audio.resample.Resampler
+    raw: Vec<f32>
+    /// 16 kHz from before the key press.
+    pending: Vec<f32>
+}
+
+priv linear enum State {
+    Idle
+    PreRoll { stream: Stream }
+    Recording { stream: Stream }
+}
+
+/// `end` it.
+pub linear struct MicSource {
+    priv policy: onset.core.settings.WarmPolicy
+    priv state: State
+    /// What the last recording was made with.
+    priv used: Option<onset.core.audio.Microphone>
+}
+
+pub fn MicSource.new(policy: onset.core.settings.WarmPolicy) -> MicSource { MicSource { policy, state: .Idle, used: .None } }
+
+pub fn MicSource.end(move m: MicSource) needs { Microphones } {
+    let MicSource { policy: _, state, used: _ } = move m
+    shut_state(move state)
+}
+
+priv fn shut_state(move state: State) needs { Microphones } {
+    match move state {
+        .Idle => {}
+        .PreRoll { stream } => shut(move stream)
+        .Recording { stream } => shut(move stream)
+    }
+}
+
+priv fn open(device: Option<str>, preroll_ms: u32, mode: Mode) -> Stream needs { Microphones } fails { onset.core.error.InflectError } {
+    let opened = Microphones.open(device, preroll_ms, mode)?
+    let resampler = onset.audio.resample.Resampler.new(opened.sample_rate)
+    Stream { opened, device: device.clone(), resampler, raw: [], pending: [] }
+}
+
+/// Closes the microphone. What it recorded can still be drained.
+priv fn Stream.close(s: Stream) needs { Microphones } {
+    s.opened.capture.with({ c => c.mode.store(0, .SeqCst) })
+    Microphones.close(s.opened.id)
+    s.opened.capture.with({ c => {
+        c.settle()
+        c.level.reset()
+    } })
+}
+
+priv fn drop_stream(move s: Stream) {
+    let Stream { opened, device: _, resampler: _, raw: _, pending: _ } = move s
+    let Opened { id: _, capture, sample_rate: _, kind: _ } = move opened
+    Shared.release(move capture)
+}
+
+priv fn shut(move s: Stream) needs { Microphones } {
+    s.close()
+    drop_stream(move s)
+}
+
+priv fn Stream.failed(s: Stream) -> Option<Fault> { s.opened.capture.with({ c => c.failed() }) }
+
+/// Whether it can go on for a recording with `device`.
+priv fn Stream.serves(s: Stream, device: Option<str>) -> bool { s.device == device && s.failed() is .None }
+
+/// From keeping the last moment to recording, with that moment in front.
+priv fn Stream.record(mut s: Stream) {
+    let raw = move std.mem.replace(mut s.raw, [])
+    s.opened.capture.with({ c => {
+        // Before the turn, because what comes after it follows the last moment.
+        let _ = c.ring.drain(mut raw)
+        raw.clear()
+        c.turn_to(.Recording)
+        c.last.take(mut raw)
+    } })
+    s.raw = raw
+    s.pending.clear()
+    s.resampler.reset()
+    s.resampler.process(s.raw, mut s.pending)
+    s.raw.clear()
+}
+
+priv fn Stream.drain(mut s: Stream, mut out: Vec<f32>) {
+    for sample in s.pending { out.push(sample) }
+    s.pending.clear()
+    let raw = move std.mem.replace(mut s.raw, [])
+    let _ = s.opened.capture.with({ c => c.ring.drain(mut raw) })
+    s.raw = raw
+    s.resampler.process(s.raw, mut out)
+    s.raw.clear()
+}
+
+/// All that is left of the recording.
+priv fn Stream.finish(mut s: Stream) -> Vec<f32> {
+    let rest: Vec<f32> = []
+    s.drain(mut rest)
+    s.resampler.flush(mut rest)
+    rest
+}
+
+/// Opens the microphone ahead of a dictation, when the policy keeps the sound from before the key
+/// press.
+pub fn MicSource.arm(mut m: MicSource, device: Option<str>) needs { Microphones } fails { onset.core.error.InflectError } {
+    if m.policy.preroll_ms == 0 {
+        m.disarm()
+        return
+    }
+    if m.state is .Recording { .. } { return }
+    if m.state is .PreRoll { stream } && stream.serves(device) { return }
+    m.disarm()
+    let stream = open(device, m.policy.preroll_ms, .PreRoll)?
+    shut_state(move std.mem.replace(mut m.state, .PreRoll { stream }))
+}
+
+pub fn MicSource.disarm(mut m: MicSource) needs { Microphones } {
+    if m.state is .PreRoll { .. } { shut_state(move std.mem.replace(mut m.state, .Idle)) }
+}
+
+pub fn MicSource.set_warm_policy(mut m: MicSource, policy: onset.core.settings.WarmPolicy) needs { Microphones } fails { onset.core.error.InflectError } {
+    let before = m.policy.preroll_ms
+    m.policy = policy
+    if policy.preroll_ms == 0 {
+        m.disarm()
+    } else if policy.preroll_ms != before {
+        let armed = false
+        let device: Option<str> = .None
+        if m.state is .PreRoll { stream } {
+            armed = true
+            device = stream.device.clone()
+        }
+        if armed {
+            m.disarm()
+            m.arm(device)?
+        }
+    }
+}
+
+pub fn MicSource.is_armed(m: MicSource) -> bool { m.state is .PreRoll { .. } }
+
+pub fn MicSource.is_recording(m: MicSource) -> bool { m.state is .Recording { .. } }
+
+pub fn MicSource.start(mut m: MicSource, device: Option<str>) needs { Microphones } fails { onset.core.error.InflectError } {
+    m.used = .None
+    match move std.mem.replace(mut m.state, .Idle) {
+        .PreRoll { stream } => {
+            if stream.serves(device) {
+                stream.record()
+                m.recording(move stream)
+                return
+            }
+            shut(move stream)
+        }
+        .Recording { stream } => shut(move stream)
+        .Idle => {}
+    }
+    m.recording(move open(device, m.policy.preroll_ms, .Recording)?)
+}
+
+priv fn MicSource.recording(mut m: MicSource, move stream: Stream) needs { Microphones } {
+    m.used = .Some(onset.core.audio.Microphone { kind: stream.opened.kind, sample_rate: stream.opened.sample_rate })
+    shut_state(move std.mem.replace(mut m.state, .Recording { stream }))
+}
+
+pub fn MicSource.microphone(m: MicSource) -> Option<onset.core.audio.Microphone> { m.used }
+
+/// Fails only after everything from before the fault was given.
+pub fn MicSource.drain(mut m: MicSource, mut out: Vec<f32>) -> u64 needs { Microphones } fails { onset.core.error.InflectError } {
+    match move std.mem.replace(mut m.state, .Idle) {
+        .Recording { stream } => {
+            let before = out.len()
+            stream.drain(mut out)
+            let fault = stream.failed()
+            if out.len() == before && fault is .Some(_) { stream.resampler.flush(mut out) }
+            if out.len() == before && fault is .Some(why) {
+                shut(move stream)
+                fail why.error()
+            }
+            shut_state(move std.mem.replace(mut m.state, .Recording { stream }))
+            out.len() - before
+        }
+        .PreRoll { stream } => {
+            shut_state(move std.mem.replace(mut m.state, .PreRoll { stream }))
+            0
+        }
+        .Idle => 0
+    }
+}
+
+/// Ends the recording and gives what was not drained yet.
+pub fn MicSource.stop(mut m: MicSource) -> Vec<f32> needs { Microphones } fails { onset.core.error.InflectError } {
+    match move std.mem.replace(mut m.state, .Idle) {
+        .Recording { stream } => {
+            let fault = stream.failed()
+            let wanted = preroll_samples(m.policy.preroll_ms, stream.opened.sample_rate)
+            let fits = stream.opened.capture.with({ c => c.last.slots.len() == wanted })
+            if wanted > 0 && fits && fault is .None {
+                stream.opened.capture.with({ c => c.turn_to(.PreRoll) })
+                let rest = stream.finish()
+                shut_state(move std.mem.replace(mut m.state, .PreRoll { stream }))
+                return rest
+            }
+            stream.close()
+            let rest = stream.finish()
+            let device = stream.device.clone()
+            drop_stream(move stream)
+            if fault is .Some(why) {
+                if rest.len() == 0 { fail why.error() }
+            } else {
+                // A microphone that does not open now is tried again at the next key press.
+                if (try m.arm(device)) is .Err(_) { m.disarm() }
+            }
+            rest
+        }
+        .PreRoll { stream } => {
+            shut_state(move std.mem.replace(mut m.state, .PreRoll { stream }))
+            []
+        }
+        .Idle => []
+    }
+}
+
+pub fn MicSource.level(m: MicSource) -> onset.core.audio.AudioLevel {
+    match m.state {
+        .Idle => onset.core.audio.AudioLevel {}
+        .PreRoll { stream } | .Recording { stream } => stream.opened.capture.with({ c => c.level.current() })
+    }
+}
+
+/// Samples that were lost because nobody drained them in time.
+pub fn MicSource.dropped_samples(m: MicSource) -> u64 {
+    match m.state {
+        .Idle => 0
+        .PreRoll { stream } | .Recording { stream } => stream.opened.capture.with({ c => c.ring.lost() })
+    }
+}
+
+/// How often the system had no time to deliver sound.
+pub fn MicSource.overloads(m: MicSource) -> u64 {
+    match m.state {
+        .Idle => 0
+        .PreRoll { stream } | .Recording { stream } => stream.opened.capture.with({ c => c.overloads.load(.Relaxed) })
+    }
+}
+
+/// The microphone of this computer.
+pub layer onset.core.ports.AudioSource.Mic(policy: onset.core.settings.WarmPolicy): onset.core.ports.AudioSource needs { Microphones } {
+    let source: Shared<Mutex<MicSource>> = shared_source(policy)
+    defer end_shared(move source)
+    fn start(device: Option<str>) fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<(), onset.core.error.InflectError>>({ mut m => try m.start(device) })? }
+    fn drain(mut out: Vec<f32>) -> u64 fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<u64, onset.core.error.InflectError>>({ mut m => try m.drain(mut out) })? }
+    fn stop() -> Vec<f32> fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<Vec<f32>, onset.core.error.InflectError>>({ mut m => try m.stop() })? }
+    fn level() -> onset.core.audio.AudioLevel { source.with_mutex({ mut m => m.level() }) }
+    fn list_devices() -> Vec<onset.core.audio.AudioDevice> fails { onset.core.error.InflectError } { Microphones.list()? }
+    fn set_warm_policy(policy: onset.core.settings.WarmPolicy) fails { onset.core.error.InflectError } { source.with_mutex<MicSource, Result<(), onset.core.error.InflectError>>({ mut m => try m.set_warm_policy(policy) })? }
+    fn disarm() { source.with_mutex({ mut m => m.disarm() }) }
+    fn microphone() -> Option<onset.core.audio.Microphone> { source.with_mutex({ mut m => m.microphone() }) }
+}
+
+priv fn shared_source(policy: onset.core.settings.WarmPolicy) -> Shared<Mutex<MicSource>> { Shared.new_mutex<MicSource>(MicSource.new(policy)) }
+
+priv fn end_shared(move source: Shared<Mutex<MicSource>>) needs { Microphones } {
+    Shared.release_mutex_with(move source, { move m => m.end() })
+}

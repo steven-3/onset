@@ -1,0 +1,53 @@
+/// A microphone that no device feeds, for tests and for the comparison with the Rust.
+namespace onset.audio.pretend
+
+/// What was opened so far.
+pub struct Opened {
+    priv last: Atomic<u64>
+    priv open: Atomic<u64>
+    priv ever: Atomic<u64>
+    priv refuses: Atomic<bool>
+}
+
+pub fn Opened.new() -> Opened { Opened { last: Atomic.new(0), open: Atomic.new(0), ever: Atomic.new(0), refuses: Atomic.new(false) } }
+
+/// How many are open now.
+pub fn Opened.now(o: Opened) -> u64 { o.open.load(.Acquire) }
+
+pub fn Opened.ever(o: Opened) -> u64 { o.ever.load(.Acquire) }
+
+/// Whether the next ones do not open.
+pub fn Opened.refuse(o: Opened, refuses: bool) { o.refuses.store(refuses, .Release) }
+
+/// Plays `samples` to the one that was opened last, `channels` of them for each moment.
+pub fn Opened.play(o: Opened, samples: [f32], channels: u64) requires channels > 0 {
+    o.with_last({ c => c.hear(samples.len() / channels, channels, { i => samples[i] }) })
+}
+
+/// Runs `use` with what the one that was opened last writes to, unless that is closed.
+pub fn Opened.with_last(o: Opened, use_it: onset.audio.mic.Capture -> () from { use_it }) {
+    if move onset.os.context.share_of<onset.audio.mic.Capture>(o.last.load(.Acquire)) is .Some(capture) {
+        capture.with(use_it)
+        Shared.release(move capture)
+    }
+}
+
+/// Microphones with `rate` samples a second and room for `room` that nobody read yet.
+pub layer onset.audio.mic.Microphones.Pretend(rate: u32, room: u64, all: Shared<Opened>): onset.audio.mic.Microphones {
+    fn list() -> Vec<onset.core.audio.AudioDevice> { [onset.core.audio.AudioDevice { id: "pretend", name: "Pretend", is_default: true }] }
+    fn open(_device: Option<str>, preroll_ms: u32, mode: onset.audio.mic.Mode) -> onset.audio.mic.Opened fails { onset.core.error.InflectError } {
+        if all.with({ o => o.refuses.load(.Acquire) }) { fail .Audio("refused") }
+        let capture = Shared.new(onset.audio.mic.Capture.with_room(rate, preroll_ms, mode, room))
+        let id = onset.os.context.lend(capture.share())
+        all.with({ o => {
+            o.last.store(id, .Release)
+            let _ = o.open.fetch_add(1, .AcqRel)
+            let _ = o.ever.fetch_add(1, .AcqRel)
+        } })
+        onset.audio.mic.Opened.new(id, move capture, rate, .Other)
+    }
+    fn close(id: u64) {
+        onset.os.context.take_back<onset.audio.mic.Capture>(id)
+        all.with({ o => { let _ = o.open.fetch_sub(1, .AcqRel) } })
+    }
+}

@@ -1,0 +1,112 @@
+namespace compare.audio.mic
+
+@derive(std.Json)
+priv enum Act {
+    Arm { device: Option<str> }
+    Disarm
+    Start { device: Option<str> }
+    Drain
+    Stop
+    Policy { preroll_ms: u32 }
+    Play { bits: Vec<u32> }
+    PlayWhole { bits: Vec<u32> }
+    Fault { code: u8 }
+    Refuse { refuses: bool }
+}
+
+@derive(std.Json)
+priv struct Script { rate: u32, channels: u16, room: u64, preroll_ms: u32, acts: Vec<Act> }
+
+@derive(std.Json)
+priv struct Told {
+    said: str
+    out: Vec<u32>
+    level: Vec<u32>
+    armed: bool
+    recording: bool
+    dropped: u64
+    overloads: u64
+    microphone: Option<onset.core.audio.Microphone>
+    open: u64
+    ever: u64
+}
+
+pub fn bits(samples: [f32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(samples.len())
+    for s in samples { out.push(s.to_bits()) }
+    out
+}
+
+pub fn floats(bits: [u32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(bits.len())
+    for b in bits { out.push(std.f32.from_bits(b)) }
+    out
+}
+
+priv fn whole(bits: [u32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(bits.len())
+    for b in bits { out.push((std.f32.from_bits(b) * 32768.0).to_i16().to_f32() / 32768.0) }
+    out
+}
+
+priv fn done(act: Act, mut mic: onset.audio.mic.MicSource, all: onset.audio.pretend.Opened, channels: u64, mut out: Vec<f32>) needs { onset.audio.mic.Microphones } fails { onset.core.error.InflectError } {
+    match act {
+        .Arm { device } => mic.arm(device)?
+        .Disarm => mic.disarm()
+        .Start { device } => mic.start(device)?
+        .Drain => { let n = mic.drain(mut out)?; assert n == out.len() }
+        .Stop => { out = mic.stop()? }
+        .Policy { preroll_ms } => mic.set_warm_policy(onset.core.settings.WarmPolicy { preroll_ms })?
+        .Play { bits } => all.play(floats(bits), channels)
+        .PlayWhole { bits } => all.play(whole(bits), channels)
+        .Fault { code } => all.with_last({ c => match code {
+            0 => c.overloaded()
+            1 => c.fail_with(.DeviceDisconnected)
+            2 => c.fail_with(.StreamInvalidated)
+            3 => c.fail_with(.PermissionDenied)
+            _ => c.fail_with(.BackendError)
+        } })
+        .Refuse { refuses } => all.refuse(refuses)
+    }
+}
+
+priv fn script(s: Script) -> Vec<Told> {
+    let told: Vec<Told> = []
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    provide { onset.audio.mic.Microphones.Pretend(s.rate, s.room, all) } {
+        let mic = onset.audio.mic.MicSource.new(onset.core.settings.WarmPolicy { preroll_ms: s.preroll_ms })
+        defer mic.end()
+        for act in s.acts {
+            let out: Vec<f32> = []
+            all.with({ o => {
+                let said = match try done(act, mut mic, o, s.channels.to_u64(), mut out) { .Ok(_) => "", .Err(why) => "$why" }
+                let level = mic.level()
+                told.push(Told {
+                    said
+                    out: bits(out)
+                    level: bits([level.rms, level.peak])
+                    armed: mic.is_armed()
+                    recording: mic.is_recording()
+                    dropped: mic.dropped_samples()
+                    overloads: mic.overloads()
+                    microphone: mic.microphone()
+                    open: o.now()
+                    ever: o.ever()
+                })
+            } })
+        }
+    }
+    Shared.release(move all)
+    told
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "script" => c.run(script)
+        "kind" => c.run<u32, onset.core.audio.MicrophoneKind>(onset.os.mac.mic.kind)
+        _ => {}
+    }
+}
+
+@export("compare_audio_mic")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }

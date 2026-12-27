@@ -1,0 +1,53 @@
+namespace onset.audio.vad
+
+priv const MS: u64 = 16
+
+/// `ms` of a tone that comes and goes like syllables, or of silence for 0.
+priv fn sound(mut all: Vec<f32>, ms: u64, loud: f64) {
+    for i in 0..ms * MS {
+        let on = i % (200 * MS) < 150 * MS
+        all.push(if on { (loud * (i.to_f64() * 0.117_809_724_5).sin()).to_f32() } else { 0.0 })
+    }
+}
+
+priv fn loud(all: [f32]) -> u64 {
+    let n: u64 = 0
+    for sample in all { if sample != 0.0 { n += 1 } }
+    n
+}
+
+priv fn passed(recording: [f32], part: u64, mut gate: SpeechGate) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let at: u64 = 0
+    while at < recording.len() {
+        at = std.num.min(at + part, recording.len())
+        gate.pass(recording[..at], mut out)
+    }
+    out
+}
+
+test "every word passes however soft, and long silence does not" {
+    let said: Vec<f32> = []
+    for (ms, volume) in [(2_000u64, 0.0f64), (1_000, 0.1), (600, 0.004), (5_000, 0.0), (400, 0.002), (3_000, 0.0)] { sound(mut said, ms, volume) }
+    let gate = SpeechGate.new()
+    let out = passed(said, 240, mut gate)
+    assert loud(out) == loud(said) && out.len() < 5_000 * MS
+    assert gate.had_speech() && gate.since_talk() is .Some(ago) && ago >= 3_000 * MS
+    assert gate.speech() == .Some(trim_to_speech(said))
+    for part in [160u64, 777, 100_000] {
+        let again = SpeechGate.new()
+        assert passed(said, part, mut again) == out
+    }
+}
+
+test "a short pause passes whole, and silence passes nothing" {
+    let said: Vec<f32> = []
+    for (ms, volume) in [(600u64, 0.1f64), (700, 0.0), (600, 0.1)] { sound(mut said, ms, volume) }
+    let gate = SpeechGate.new()
+    assert passed(said, 240, mut gate) == said
+    let nothing: Vec<f32> = []
+    sound(mut nothing, 4_000, 0.0)
+    let quiet = SpeechGate.new()
+    assert passed(nothing, 240, mut quiet).len() == 0 && !quiet.had_speech()
+    assert trim_to_speech(nothing) == onset.core.voice.Span { start: 0, end: 0 }
+}

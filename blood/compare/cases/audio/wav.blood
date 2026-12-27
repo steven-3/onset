@@ -1,0 +1,37 @@
+namespace compare.audio.wav
+
+@derive(std.Json)
+priv struct File { path: str, bytes: Vec<u8> }
+
+@derive(std.Json)
+priv struct Written { path: str, sound: Vec<u32> }
+
+@derive(std.Json)
+priv struct Told { out: Vec<u32>, said: str }
+
+priv fn read(f: File) -> Told needs { std.sys.Fs } {
+    // The folder of one of them is not there.
+    if (try std.sys.Fs.write_atomic(f.path, f.bytes)) is .Err(_) && f.bytes.len() > 0 { return Told { out: [], said: "not written" } }
+    match try onset.audio.wav.read_16k_mono(f.path) {
+        .Ok(out) => Told { out: compare.audio.mic.bits(out), said: "" }
+        .Err(why) => Told { out: [], said: "$why" }
+    }
+}
+
+priv fn write(w: Written) -> Vec<u8> needs { std.sys.Fs } {
+    if (try onset.audio.wav.write_16k_mono(w.path, compare.audio.mic.floats(w.sound))) is .Err(_) { return [] }
+    (try std.sys.Fs.read(w.path)).ok() ?? []
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { std.sys.Fs } {
+    match name {
+        "read" => c.run<File, Told> { f => read(f) }
+        "write" => c.run<Written, Vec<u8>> { w => write(w) }
+        _ => {}
+    }
+}
+
+@export("compare_audio_wav")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

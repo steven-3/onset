@@ -1,0 +1,35 @@
+namespace onset.audio.wav
+
+priv fn tone(samples: u64) -> Vec<f32> { [((i.to_f64() * 0.2).sin() * 0.5).to_f32() for i in 0..samples] }
+
+test "what is written reads the same, but for the 16 bits" {
+    let sound = tone(1_600)
+    let back = from_bytes(to_bytes(sound), "a.wav")?
+    assert back.len() == sound.len()
+    for i in 0..sound.len() { assert (back[i] - sound[i]).abs() < 0.001 }
+    assert to_bytes(back) == to_bytes(back.clone())
+}
+
+test "a file that ends too early is refused, and says where" {
+    let bytes = to_bytes(tone(100))
+    assert (try from_bytes(bytes[..60], "a.wav")) is .Err(.Audio(why)) && why.starts_with("invalid wav a.wav: ")
+}
+
+test "a file plays at once or as fast as it was spoken, and its rest comes once" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("onset-wav-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/a.wav"
+        write_16k_mono(path, tone(16_000))?
+        let whole = WavSource.new(path, .Instant)
+        whole.start(0)?
+        assert whole.stop(0).len() == 16_000 && whole.stop(0).len() == 0
+        let source = WavSource.new(path, .Realtime)
+        let out: Vec<f32> = []
+        source.start(1_000)?
+        assert source.drain(mut out, 1_000) == 0
+        assert source.drain(mut out, 80_001_000) == 1_280 && source.level().rms > 0.1
+        assert !source.is_exhausted()
+        assert source.stop(100_001_000).len() == 320 && source.stop(200_001_000).len() == 0
+    }
+}

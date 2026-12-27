@@ -1,0 +1,262 @@
+/// Sound files (WAVE), and one of them in place of the microphone.
+namespace onset.audio.wav
+
+/// What a file says about its sound.
+@derive(Copy)
+priv struct Format { float: bool = false, channels: u16, rate: u32, bits: u16, width: u16 }
+
+/// Reads numbers with the little end first. What is missing at the end is a failure.
+@derive(Copy)
+priv struct Reader { at: u64 = 0 }
+
+priv struct Bad { why: str }
+
+const ENDED: str = "Failed to read enough bytes."
+
+priv fn ill(why: str) -> Bad { Bad { why: "Ill-formed WAVE file: $why" } }
+
+priv fn unsupported() -> Bad { Bad { why: "The wave format of the file is not supported." } }
+
+priv fn Reader.take(mut r: Reader, bytes: [u8], n: u64) -> u64 fails { Bad } {
+    if bytes.len() - r.at < n { fail Bad { why: ENDED.clone() } }
+    let from = r.at
+    r.at += n
+    from
+}
+
+priv fn Reader.u16(mut r: Reader, bytes: [u8]) -> u16 fails { Bad } {
+    let at = r.take(bytes, 2)?
+    bytes[at].to_u16() | (bytes[at + 1].to_u16() << 8)
+}
+
+priv fn Reader.u32(mut r: Reader, bytes: [u8]) -> u32 fails { Bad } {
+    let low = r.u16(bytes)?
+    let high = r.u16(bytes)?
+    low.to_u32() | (high.to_u32() << 16)
+}
+
+priv fn Reader.is(mut r: Reader, bytes: [u8], name: [u8]) -> bool fails { Bad } {
+    let at = r.take(bytes, 4)?
+    bytes[at..at + 4] == name
+}
+
+/// The last twelve bytes of the names that WAVE_FORMAT_EXTENSIBLE has for its formats.
+const SUBFORMAT: [u8; 12] = b"\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+
+priv fn format(mut r: Reader, bytes: [u8], length: u32) -> Format fails { Bad } {
+    if length < 16 { fail ill("invalid fmt chunk size") }
+    let tag = r.u16(bytes)?
+    let channels = r.u16(bytes)?
+    let rate = r.u32(bytes)?
+    let bytes_a_second = r.u32(bytes)?
+    let frame = r.u16(bytes)?
+    let bits = r.u16(bytes)?
+    if channels == 0 { fail ill("file contains zero channels") }
+    let width = frame / channels
+    if bits.to_u32() > width.to_u32() * 8 || width.to_u32() * 8 > 0xffff { fail ill("sample bits exceeds size of sample") }
+    if bytes_a_second.to_u64() != frame.to_u64() * rate.to_u64() { fail ill("inconsistent fmt chunk") }
+    if bits % 8 != 0 { fail ill("bits per sample is not a multiple of 8") }
+    if bits == 0 { fail ill("bits per sample is 0") }
+    let f = Format { channels, rate, bits, width }
+    match tag {
+        1 => {
+            if length != 16 && length != 18 && length != 40 { fail ill("unexpected fmt chunk size") }
+            if length > 16 {
+                let _ = r.u16(bytes)?
+                if bits != 8 && bits != 16 && bits != 24 { fail ill("bits per sample is not 8 or 16") }
+            }
+            if length == 40 { let _ = r.take(bytes, 22)? }
+        }
+        3 => {
+            if length != 16 && length != 18 { fail ill("unexpected fmt chunk size") }
+            if length == 18 && r.u16(bytes)? != 0 { fail ill("unexpected WAVEFORMATEX size") }
+            if bits != 32 { fail ill("bits per sample is not 32") }
+            f.float = true
+        }
+        0xfffe => {
+            if length < 40 { fail ill("unexpected fmt chunk size") }
+            if r.u16(bytes)? != 22 { fail ill("unexpected WAVEFORMATEXTENSIBLE size") }
+            let valid = r.u16(bytes)?
+            let _ = r.u32(bytes)?
+            let kind = r.u32(bytes)?
+            let at = r.take(bytes, 12)?
+            if (kind != 1 && kind != 3) || bytes[at..at + 12] != SUBFORMAT[..] { fail unsupported() }
+            if valid > 0 { f.bits = valid }
+            f.float = kind == 3
+        }
+        _ => fail unsupported()
+    }
+    f
+}
+
+/// The samples of a WAVE file, its channels one after the other, between -1 and 1.
+priv fn samples(bytes: [u8], path: str) -> (Format, Vec<f32>) fails { Bad, onset.core.error.InflectError } {
+    let r = Reader {}
+    if !r.is(bytes, b"RIFF")? { fail ill("no RIFF tag found") }
+    let _ = r.u32(bytes)?
+    if !r.is(bytes, b"WAVE")? { fail ill("no WAVE tag found") }
+    let found: Option<Format> = .None
+    let length: u32 = 0
+    loop {
+        let name = r.take(bytes, 4)?
+        length = r.u32(bytes)?
+        match std.text.from_utf8_lossy(bytes[name..name + 4]) {
+            "data" => break
+            "fmt " => { found = .Some(format(mut r, bytes, length)?) }
+            // It has one number, whatever its length says.
+            "fact" => { r.at = std.num.min(r.at + 4, bytes.len()) }
+            _ => { let _ = r.take(bytes, length.to_u64())? }
+        }
+    }
+    let .Some(f) = found else { fail ill("missing fmt chunk") }
+    let count = length / f.width.to_u32()
+    if count * f.width.to_u32() != length { fail ill("data chunk length is not a multiple of sample size") }
+    if count % f.channels.to_u32() != 0 { fail ill("invalid data chunk length") }
+    if f.rate == 0 { fail onset.core.error.InflectError.Audio("invalid wav $path: sample rate is 0") }
+    if !f.float && f.bits > 32 { fail onset.core.error.InflectError.Audio("unsupported integer bit depth ${f.bits} in $path") }
+    if count == 0 { return (f, []) }
+    let good = match (f.width, f.bits) {
+        (4, 32) => true
+        (1, 8) | (2, 16) | (3, 24) | (4, 24) => !f.float
+        _ => false
+    }
+    if !good { fail if f.width > 4 { Bad { why: "The sample has more bits than the destination type." } } else { unsupported() } }
+    let from = r.take(bytes, length.to_u64())?
+    let scale: f32 = if f.float { 1.0 } else { 1.0 / (1u64 << (f.bits.to_u64() - 1)).to_f32() }
+    let out: Vec<f32> = Vec.with_capacity(count.to_u64())
+    for i in 0..count.to_u64() {
+        let at = from + i * f.width.to_u64()
+        let bits: u32 = 0
+        for k in 0..f.width.to_u64() { bits |= bytes[at + k].to_u32() << (8 * k).to_u32() }
+        if f.float {
+            out.push(std.f32.from_bits(bits))
+            continue
+        }
+        // One byte counts from 0 to 255, more bytes from below zero on. In four bytes, 24 bits leave
+        // the highest unused.
+        let shift = 32 - f.bits.to_u32()
+        let value = if f.width == 1 { bits.to_i32() - 128 } else { (bits << shift).cast_signed() >> shift.to_i32() }
+        out.push(std.f32.clamp(value.to_f32() * scale, -1.0, 1.0))
+    }
+    (f, out)
+}
+
+pub fn read_16k_mono(path: str) -> Vec<f32> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind: .NotFound | .Denied | .NotPermitted, path: _ } => fail onset.core.error.InflectError.Io("failed to open $path")
+        std.sys.IoError { kind, .. } => fail onset.core.error.InflectError.Audio("invalid wav $path: $kind")
+    }
+    from_bytes(bytes, path)?
+}
+
+/// The sound in the WAVE file `bytes`, which came from `path`.
+pub fn from_bytes(bytes: [u8], path: str) -> Vec<f32> fails { onset.core.error.InflectError } {
+    try {
+        let (f, all) = samples(bytes, path)?
+        onset.audio.resample.resample_to_16k_mono(all, f.rate, f.channels)?
+    } catch {
+        Bad { why } => fail onset.core.error.InflectError.Audio("invalid wav $path: $why")
+        _ => ?
+    }
+}
+
+/// `samples` of 16 kHz as a WAVE file with 16 bits a sample.
+pub fn to_bytes(samples: [f32]) -> Vec<u8> {
+    let length = (samples.len() * 2).to_u32()
+    let out = std.bytes.Bytes.with_capacity(44 + samples.len() * 2)
+    out.push_bytes(b"RIFF")
+    out.push_u32_le(length + 36)
+    out.push_bytes(b"WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(onset.core.audio.CHANNELS)
+    out.push_u32_le(onset.core.audio.SAMPLE_RATE)
+    out.push_u32_le(onset.core.audio.SAMPLE_RATE * 2)
+    out.push_u16_le(2)
+    out.push_u16_le(16)
+    out.push_bytes(b"data")
+    out.push_u32_le(length)
+    for sample in samples {
+        let kept: f32 = if sample.is_finite() { std.f32.clamp(sample, -1.0, 1.0) } else { 0.0 }
+        out.push_u16_le((std.f32.round(kept * 32767.0).to_i32().cast_unsigned() & 0xffff).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn write_16k_mono(path: str, samples: [f32]) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    try { std.sys.Fs.write_atomic(path, to_bytes(samples))? } catch {
+        std.sys.IoError { kind, .. } => fail onset.core.error.InflectError.Io("failed to write $path: $kind")
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Pacing {
+    /// All of the file at once.
+    Instant
+    /// As fast as somebody would speak it.
+    Realtime
+}
+
+/// A file that is heard like a microphone. `now` is a time of `std.perf.now_ns`.
+pub struct WavSource {
+    priv path: str
+    priv pacing: Pacing
+    priv samples: Vec<f32> = []
+    priv cursor: u64 = 0
+    priv active: bool = false
+    priv started: u64 = 0
+    priv level: onset.core.audio.AudioLevel = onset.core.audio.AudioLevel {}
+}
+
+pub fn WavSource.new(path: str, pacing: Pacing) -> WavSource { WavSource { path: path.clone(), pacing } }
+
+/// How far the file was heard by now.
+priv fn WavSource.end(w: WavSource, now: u64) -> u64 {
+    if w.pacing is .Instant { return w.samples.len() }
+    let seconds = now.saturating_sub(w.started).to_f64() / 1e9
+    std.num.min((seconds * onset.core.audio.SAMPLE_RATE.to_f64()).to_u64(), w.samples.len())
+}
+
+pub fn WavSource.start(mut w: WavSource, now: u64) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    w.samples = read_16k_mono(w.path)?
+    w.cursor = 0
+    w.active = true
+    w.started = now
+    w.level = onset.core.audio.AudioLevel {}
+}
+
+pub fn WavSource.drain(mut w: WavSource, mut out: Vec<f32>, now: u64) -> u64 {
+    if !w.active { return 0 }
+    let (from, to) = (w.cursor, w.end(now))
+    if to <= from { return 0 }
+    for i in from..to { out.push(w.samples[i]) }
+    w.cursor = to
+    w.level = onset.audio.meter.measure_level(w.samples.view_of()[from..to])
+    to - from
+}
+
+/// What was not drained yet.
+pub fn WavSource.stop(mut w: WavSource, now: u64) -> Vec<f32> {
+    let rest: Vec<f32> = []
+    let _ = w.drain(mut rest, now)
+    w.active = false
+    w.level = onset.core.audio.AudioLevel {}
+    rest
+}
+
+pub fn WavSource.level(w: WavSource) -> onset.core.audio.AudioLevel { w.level }
+
+pub fn WavSource.is_exhausted(w: WavSource) -> bool { w.active && w.cursor >= w.samples.len() }
+
+/// The file at `path` in place of the microphone.
+pub layer onset.core.ports.AudioSource.Wav(path: str, pacing: Pacing): onset.core.ports.AudioSource needs { std.sys.Fs } {
+    let source: Shared<Mutex<WavSource>> = shared_source(path, pacing)
+    fn start(_device: Option<str>) fails { onset.core.error.InflectError } { source.with_mutex<WavSource, Result<(), onset.core.error.InflectError>>({ mut w => try w.start(std.perf.now_ns()) })? }
+    fn drain(mut out: Vec<f32>) -> u64 { source.with_mutex({ mut w => w.drain(mut out, std.perf.now_ns()) }) }
+    fn stop() -> Vec<f32> { source.with_mutex({ mut w => w.stop(std.perf.now_ns()) }) }
+    fn level() -> onset.core.audio.AudioLevel { source.with_mutex({ mut w => w.level() }) }
+    fn is_exhausted() -> bool { source.with_mutex({ mut w => w.is_exhausted() }) }
+    fn requires_microphone_permission() -> bool { false }
+}
+
+priv fn shared_source(path: str, pacing: Pacing) -> Shared<Mutex<WavSource>> { Shared.new_mutex<WavSource>(WavSource.new(path, pacing)) }

@@ -9,6 +9,7 @@ priv shareable extern service Fake {
     /// Copies nothing and returns the address of `to`.
     fn address(@ptr mut to: [f32], @ptr from: [f32], bytes: std.ffi.CSize) -> std.ffi.Ptr<f32> = "memmove"
     fn deliver(device: u32, now: u64, buffers: TwoStreams, input_time: u64, output: u64, output_time: u64, context: u64) -> i32 = "onset_mic_input"
+    fn changed(object: u32, count: u32, addresses: Address, context: u64) -> i32 = "onset_mic_changed"
     @c_symbol("onset_mic_test_cycle") fn cycle_call() -> std.ffi.CFn<fn(u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u32>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>
 }
 
@@ -21,14 +22,14 @@ priv struct Player {
     allocations: Atomic<u64>
 }
 
-/// Delivers `FRAMES` frames of 1 kHz: 0.6 on two channels and nothing on the third, so 0.4 mixed.
+/// Delivers `FRAMES` frames of 1 kHz: 0.6 on one channel and nothing on the other, so 0.3 mixed. A
+/// second stream has nothing.
 priv fn deliver_tone(for_input: u64, from: u64) needs { Fake } {
     let pair: [f32; 1024] = [0.0; 1024]
     let single: [f32; 512] = [0.0; 512]
     for i in 0..FRAMES {
         let value = ((2.0 * std.f64.PI * (from + i).to_f64() / 48.0).sin() * 0.6).to_f32()
         pair[2 * i] = value
-        pair[2 * i + 1] = value
     }
     let first = Buffer { channels: 2, bytes: 4096, data: Fake.address(mut pair, [], std.ffi.CSize.from_u64(0)) }
     let second = Buffer { channels: 1, bytes: 2048, data: Fake.address(mut single, [], std.ffi.CSize.from_u64(0)) }
@@ -57,66 +58,108 @@ priv fn cycle(
     0
 }
 
-/// A microphone at 48 kHz that no device feeds.
-priv fn unplugged() -> Mic {
-    let capture = Capture.new(48_000)
-    Mic {
-        device: 0
-        id: 0
-        for_input: onset.os.context.lend(capture.share())
-        for_changes: onset.os.context.lend(capture.share())
-        capture
-        resampler: onset.audio.resample.Resampler.new(48_000)
-    }
-}
-
 priv fn loudness(samples: [f32]) -> f64 {
     let sum: f64 = 0.0
     for s in samples { sum += s.to_f64() * s.to_f64() }
     (sum / samples.len().to_f64()).sqrt()
 }
 
-test "every channel of every stream is mixed into 16 kHz" {
-    provide { Audio, Fake } {
-        let mic = unplugged()
-        for i in 0u64..100 { deliver_tone(mic.for_input, i * FRAMES) }
-        let heard: Vec<f32> = []
-        mic.read(mut heard)
-        // 51,200 frames, but for the few that wait for what comes after them.
-        assert heard.len() > 17_050 && heard.len() <= 17_067
-        assert (loudness(heard.view_of()[256..]) - 0.4 / 2.0f64.sqrt()).abs() < 0.01
-        let late = mic.for_input
-        stop(move mic)
-        // After the end, a late callback finds nothing and does nothing.
-        deliver_tone(late, 0)
+test "only the first stream is heard, its channels mixed into one" {
+    provide { Fake, System } {
+        for is_i16 in [false, true] {
+            let capture = Shared.new(onset.audio.mic.Capture.new(48_000, 0, .Recording))
+            let number = lent(capture, is_i16)
+            if is_i16 {
+                let pieces: [i16; 4] = [16_384, 0, -32_768, -32_768]
+                let bytes: [f32; 2] = [std.f32.from_bits(16_384), std.f32.from_bits(0x8000_8000)]
+                assert pieces.len() == 4
+                let first = Buffer { channels: 2, bytes: 8, data: Fake.address(mut bytes, [], std.ffi.CSize.from_u64(0)) }
+                let _ = Fake.deliver(0, 0, TwoStreams { count: 1, unused: 0, first, second: first }, 0, 0, 0, number)
+                let _ = std.u64.black_box(bytes.len())
+            } else {
+                deliver_tone(number, 0)
+            }
+            let heard: Vec<f32> = []
+            capture.with({ c => { let _ = c.drain(mut heard) } })
+            if is_i16 { assert heard == [0.25, -1.0] } else { assert heard.len() == FRAMES && (loudness(heard) - 0.3 / 2.0f64.sqrt()).abs() < 0.01 }
+            onset.os.context.take_back_with<Listening>(number, forget)
+            // A callback that comes after the end finds nothing and does nothing.
+            deliver_tone(number, 0)
+            Shared.release(move capture)
+        }
         assert mac_frameworks.linked()
     }
 }
 
 test "the real-time thread of CoreAudio delivers without asking for memory" {
-    provide { Audio, Fake } {
+    provide { System, Fake } {
         let speakers: u32 = 0
         let size: u32 = 4
         let _ = Audio.get_u32(SYSTEM, global(0x644f_7574), 0, .None, mut size, mut speakers)
         // A computer without sound can not show this.
         if speakers == 0 { return }
-        let mic = unplugged()
-        let player = Shared.new(Player { for_input: mic.for_input, frames: Atomic.new(0), allocations: Atomic.new(0) })
+        let capture = Shared.new(onset.audio.mic.Capture.new(48_000, 0, .Recording))
+        let for_input = lent(capture, false)
+        let player = Shared.new(Player { for_input, frames: Atomic.new(0), allocations: Atomic.new(0) })
         let for_cycle = onset.os.context.lend(player.share())
         let id: u64 = 0
         assert Audio.input_new(speakers, Fake.cycle_call(), for_cycle, mut id) == 0
         assert Audio.start(speakers, id) == 0
         let heard: Vec<f32> = []
         let give_up = std.perf.now_ns() + 3_000_000_000
-        while heard.len() < 8_000 && std.perf.now_ns() < give_up { mic.read(mut heard) }
+        while heard.len() < 24_000 && std.perf.now_ns() < give_up { capture.with({ c => { let _ = c.drain(mut heard) } }) }
         let _ = Audio.stop(speakers, id)
         let _ = Audio.input_drop(speakers, id)
         onset.os.context.take_back<Player>(for_cycle)
+        onset.os.context.take_back_with<Listening>(for_input, forget)
         let allocations = player.with({ p => p.allocations.load(.Relaxed) })
         Shared.release(move player)
-        stop(move mic)
-        assert heard.len() >= 8_000
-        assert (loudness(heard.view_of()[256..]) - 0.4 / 2.0f64.sqrt()).abs() < 0.01
+        Shared.release(move capture)
+        assert heard.len() >= 24_000
+        assert (loudness(heard) - 0.3 / 2.0f64.sqrt()).abs() < 0.01
         assert allocations == 0
     }
+}
+
+test "a device that goes and one that changes its rate say so" {
+    provide { Fake } {
+        for (selector, words) in [(IS_ALIVE, onset.core.copy.MIC_DISCONNECTED), (SAMPLE_RATE, onset.core.copy.MIC_CHANGED)] {
+            let capture = Shared.new(onset.audio.mic.Capture.new(48_000, 0, .Recording))
+            let number = lent(capture, false)
+            assert Fake.changed(0, 1, global(OVERLOAD), number) == 0
+            assert capture.with({ c => c.fault_text() }) == ""
+            assert Fake.changed(0, 1, global(selector), number) == 0
+            assert capture.with({ c => c.fault_text() }).contains(words)
+            onset.os.context.take_back_with<Listening>(number, forget)
+            Shared.release(move capture)
+        }
+    }
+}
+
+test "the microphones of this Mac are listed, and one that is gone is said in plain words" {
+    provide { System, std.Unsafe } { provide { onset.audio.mic.Microphones.Mac } {
+        for device in onset.audio.mic.Microphones.list()? { assert device.id.starts_with(ID_START) && device.name.len() > 0 }
+        let mic = onset.audio.mic.MicSource.new(onset.core.settings.WarmPolicy {})
+        defer mic.end()
+        let gone = try mic.start(.Some("coreaudio:onset-no-such-microphone"))
+        assert gone is .Err(.Audio(why)) && why == onset.core.copy.MIC_CHOSEN_GONE
+    } }
+}
+
+test "a chosen microphone is found by its id, then its name, then its name in other letters" {
+    let all: [onset.core.audio.AudioDevice] = [
+        onset.core.audio.AudioDevice { id: "coreaudio:1", name: "Desk", is_default: false }
+        onset.core.audio.AudioDevice { id: "coreaudio:2", name: "desk", is_default: true }
+        onset.core.audio.AudioDevice { id: "desk", name: "Third", is_default: false }
+    ]
+    assert pick(all, "desk") == .Some(2)
+    assert pick(all, "Desk") == .Some(0)
+    assert pick(all, "DESK") == .Some(0)
+    assert pick(all, "Fourth") is .None
+}
+
+test "what the system refuses is said in words for the person" {
+    assert refused(-54) is .Permission(.Microphone)
+    assert refused(-10875) is .Audio(why) && why == onset.core.copy.MIC_DISCONNECTED
+    assert refused(560947818) is .Audio(why) && why.starts_with(onset.core.copy.MIC_FAILED) && why.contains("560947818")
 }

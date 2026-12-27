@@ -1,0 +1,113 @@
+namespace compare.audio.sound
+
+@derive(std.Json)
+priv struct Interleaved { sound: Vec<u32>, rate: u32, channels: u16 }
+
+@derive(std.Json)
+priv struct Parts { rate: u32, parts: Vec<Vec<u32>>, reset: u64 }
+
+@derive(std.Json)
+priv struct InParts { out: Vec<u32>, lengths: Vec<u64> }
+
+@derive(std.Json)
+priv struct Told { out: Vec<u32>, said: str }
+
+@derive(std.Json)
+priv struct Heard { sound: Vec<i16>, part: u64 }
+
+@derive(std.Json)
+priv struct Gated {
+    out: Vec<u32>
+    passed: Vec<u64>
+    since_talk: Vec<Option<u64>>
+    had_speech: bool
+    speech: Option<onset.core.voice.Span>
+    without_a_voice: Option<onset.core.voice.Span>
+    trimmed: onset.core.voice.Span
+}
+
+priv fn level(l: onset.core.audio.AudioLevel) -> Vec<u32> { compare.audio.mic.bits([l.rms, l.peak]) }
+
+priv fn measure(sound: Vec<u32>) -> Vec<u32> { level(onset.audio.meter.measure_level(compare.audio.mic.floats(sound))) }
+
+priv fn meter(at: Vec<u32>) -> Vec<u32> {
+    let m = onset.audio.meter.LevelMeter.new()
+    m.update(onset.core.audio.AudioLevel { rms: std.f32.from_bits(at[0]), peak: std.f32.from_bits(at[1]) })
+    level(m.current())
+}
+
+priv fn fold(it: Interleaved) -> Told {
+    let out: Vec<f32> = [1.0]
+    match try onset.audio.resample.fold_to_mono(compare.audio.mic.floats(it.sound), it.channels, mut out) {
+        .Ok(_) => Told { out: compare.audio.mic.bits(out), said: "" }
+        .Err(why) => Told { out: [], said: "$why" }
+    }
+}
+
+priv fn resample(it: Interleaved) -> Told {
+    match try onset.audio.resample.resample_to_16k_mono(compare.audio.mic.floats(it.sound), it.rate, it.channels) {
+        .Ok(out) => Told { out: compare.audio.mic.bits(out), said: "" }
+        .Err(why) => Told { out: [], said: "$why" }
+    }
+}
+
+priv fn resample_parts(it: Parts) -> InParts {
+    let resampler = onset.audio.resample.Resampler.new(it.rate)
+    let out: Vec<f32> = []
+    let lengths: Vec<u64> = []
+    for i in 0..it.parts.len() {
+        resampler.process(compare.audio.mic.floats(it.parts[i]), mut out)
+        if i == it.reset { resampler.reset() }
+        lengths.push(out.len())
+    }
+    resampler.flush(mut out)
+    InParts { out: compare.audio.mic.bits(out), lengths }
+}
+
+priv fn gate(it: Heard) -> Gated {
+    let sound = compare.core.voice.samples(it.sound)
+    let gate = onset.audio.vad.SpeechGate.new()
+    let out: Vec<f32> = []
+    let passed: Vec<u64> = []
+    let since_talk: Vec<Option<u64>> = []
+    let at: u64 = 0
+    while at < sound.len() {
+        at = std.num.min(at + it.part, sound.len())
+        gate.pass(sound[..at], mut out)
+        if passed.len() < 500 {
+            passed.push(out.len())
+            since_talk.push(gate.since_talk())
+        }
+    }
+    let marks: Vec<u32> = []
+    for i in 0..out.len() {
+        if i % 97 == 0 { marks.push(0) }
+        let last = marks.len() - 1
+        marks[last] = std.u32.rotate_left(marks[last], 5) ^ out[i].to_bits()
+    }
+    let kept = onset.audio.vad.trim_to_speech(sound)
+    Gated {
+        out: marks
+        passed
+        since_talk
+        had_speech: gate.had_speech()
+        speech: gate.speech()
+        without_a_voice: gate.sound_without_a_voice()
+        trimmed: kept
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "measure" => c.run(measure)
+        "meter" => c.run(meter)
+        "fold" => c.run(fold)
+        "resample" => c.run(resample)
+        "resample_parts" => c.run(resample_parts)
+        "gate" => c.run(gate)
+        _ => {}
+    }
+}
+
+@export("compare_audio_sound")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }

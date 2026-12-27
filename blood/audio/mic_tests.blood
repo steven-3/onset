@@ -1,0 +1,166 @@
+namespace onset.audio.mic
+
+priv fn source(preroll_ms: u32) -> MicSource { MicSource.new(onset.core.settings.WarmPolicy { preroll_ms }) }
+
+/// `from`, `from + 1` and so on.
+priv fn numbers(from: u64, to: u64) -> Vec<f32> { [i.to_f32() for i in from..to] }
+
+test "a dictation closes the microphone when nothing is kept from before it" {
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    defer Shared.release(move all)
+    provide { Microphones.Pretend(16_000, 64_000, all) } {
+        let mic = source(0)
+        defer mic.end()
+        let out: Vec<f32> = []
+        assert mic.drain(mut out)? == 0 && mic.stop()?.len() == 0
+        mic.start(.None)?
+        assert mic.is_recording() && all.with({ o => o.now() }) == 1
+        assert mic.stop()?.len() == 0
+        assert !mic.is_recording() && !mic.is_armed() && all.with({ o => o.now() }) == 0
+    }
+}
+
+test "a start brings the last moment along, without a gap or a repeat" {
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    defer Shared.release(move all)
+    provide { Microphones.Pretend(16_000, 64_000, all) } {
+        let mic = source(100)
+        defer mic.end()
+        mic.arm(.None)?
+        for i in 0u64..15 { all.with({ o => o.play(numbers(i * 320, (i + 1) * 320), 1) }) }
+        mic.start(.None)?
+        assert all.with({ o => o.ever() }) == 1
+        let out: Vec<f32> = []
+        assert mic.drain(mut out)? == 1_600
+        all.with({ o => o.play(numbers(4_800, 5_440), 1) })
+        for sample in mic.stop()? { out.push(sample) }
+        assert out == numbers(3_200, 5_440)
+        assert mic.is_armed() && all.with({ o => o.now() }) == 1
+        // Nothing of it is in the next one.
+        mic.start(.None)?
+        assert mic.stop()?.len() == 0
+        mic.disarm()
+        assert all.with({ o => o.now() }) == 0
+    }
+}
+
+test "what was heard before the microphone went is kept" {
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    defer Shared.release(move all)
+    provide { Microphones.Pretend(16_000, 64_000, all) } {
+        let mic = source(0)
+        defer mic.end()
+        mic.start(.None)?
+        all.with({ o => {
+            o.play(numbers(0, 800), 1)
+            o.with_last({ c => {
+                c.fail_with(.DeviceDisconnected)
+                c.fail_with(.PermissionDenied)
+            } })
+        } })
+        let out: Vec<f32> = []
+        assert mic.drain(mut out)? == 800
+        assert (try mic.drain(mut out)) is .Err(.Audio(why)) && why == onset.core.copy.MIC_DISCONNECTED
+        assert !mic.is_recording() && all.with({ o => o.now() }) == 0
+        assert mic.stop()?.len() == 0
+    }
+}
+
+test "closing the idle microphone leaves a recording alone" {
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    defer Shared.release(move all)
+    provide { Microphones.Pretend(16_000, 64_000, all) } {
+        let mic = source(100)
+        defer mic.end()
+        mic.start(.None)?
+        all.with({ o => o.play(numbers(0, 800), 1) })
+        mic.disarm()
+        assert mic.stop()? == numbers(0, 800)
+    }
+}
+
+test "what nobody drained in time is counted, and the start of it is kept" {
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    defer Shared.release(move all)
+    provide { Microphones.Pretend(16_000, 64, all) } {
+        let mic = source(0)
+        defer mic.end()
+        mic.start(.None)?
+        all.with({ o => o.play(numbers(0, 100), 1) })
+        assert mic.dropped_samples() == 36
+        assert mic.stop()? == numbers(0, 64)
+    }
+}
+
+priv struct Feeding { all: Shared<onset.audio.pretend.Opened>, played: Atomic<u64>, ends: Atomic<bool> }
+
+/// Plays like a device, until it is told to end.
+priv fn feed(f: Feeding) {
+    let tone: Vec<f32> = []
+    for i in 0u64..512 {
+        let sample = ((i.to_f64() / 8.0).sin() * 0.5).to_f32()
+        tone.push(sample)
+        tone.push(sample)
+    }
+    while !f.ends.load(.Acquire) {
+        f.all.with({ o => o.play(tone, 2) })
+        let _ = f.played.fetch_add(1, .Release)
+        // As often as that would never come from a device.
+        let until = std.perf.now_ns() + 200_000
+        while std.perf.now_ns() < until {}
+    }
+}
+
+/// Waits for sound that began to play after the call.
+priv fn wait_for_sound(f: Feeding) -> bool {
+    let seen = f.played.load(.Acquire)
+    let give_up = std.perf.now_ns() + 10_000_000_000
+    while f.played.load(.Acquire) < seen + 2 {
+        if std.perf.now_ns() > give_up { return false }
+    }
+    true
+}
+
+test "dictations one after the other all have sound from before and after the key press" {
+    let all = Shared.new(onset.audio.pretend.Opened.new())
+    defer Shared.release(move all)
+    provide { Microphones.Pretend(48_000, 240_000, all), std.sys.Threads.Live } {
+        let mic = source(100)
+        defer mic.end()
+        mic.arm(.None)?
+        let feeding = Shared.new(Feeding { all: all.share(), played: Atomic.new(0), ends: Atomic.new(false) })
+        let device = match move std.sys.Thread.spawn(feeding.share(), { move f =>
+            f.with(feed)
+            Shared.release_with(move f, forget)
+        }) {
+            .Ok(thread) => thread
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error } = move refused
+                Shared.release_with(move arg, forget)
+                Shared.release_with(move feeding, forget)
+                fail error
+            }
+        }
+        let good = feeding.with(wait_for_sound)
+        for _ in 0..15 {
+            let out: Vec<f32> = []
+            let before: u64 = 0
+            if (try mic.start(.None)) is .Err(_) { good = false }
+            if (try mic.drain(mut out)) is .Ok(n) { before = n }
+            good = feeding.with(wait_for_sound) && good
+            if (try mic.stop()) is .Ok(rest) { good = good && before > 0 && rest.len() > 0 }
+            good = feeding.with(wait_for_sound) && good
+        }
+        feeding.with({ f => f.ends.store(true, .Release) })
+        std.sys.Thread.join(move device)
+        Shared.release_with(move feeding, forget)
+        assert good
+        mic.set_warm_policy(onset.core.settings.WarmPolicy {})?
+        assert !mic.is_armed() && all.with({ o => o.now() }) == 0
+    }
+}
+
+priv fn forget(move f: Feeding) {
+    let Feeding { all, played: _, ends: _ } = move f
+    Shared.release(move all)
+}

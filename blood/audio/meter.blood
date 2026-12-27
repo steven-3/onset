@@ -1,0 +1,38 @@
+/// How loud it is, for the bar that moves while somebody talks.
+namespace onset.audio.meter
+
+/// The level of the newest sound. One thread sets it and any other reads it, and both values are
+/// always of the same moment.
+pub struct LevelMeter { priv packed: Atomic<u64> }
+
+pub fn LevelMeter.new() -> LevelMeter { LevelMeter { packed: Atomic.new(0) } }
+
+pub fn LevelMeter.update(m: LevelMeter, level: onset.core.audio.AudioLevel) {
+    let (rms, peak) = (magnitude(level.rms).to_bits().to_u64(), magnitude(level.peak).to_bits().to_u64())
+    m.packed.store(rms | (peak << 32), .Relaxed)
+}
+
+pub fn LevelMeter.current(m: LevelMeter) -> onset.core.audio.AudioLevel {
+    let packed = m.packed.load(.Relaxed)
+    onset.core.audio.AudioLevel { rms: std.f32.from_bits((packed & 0xffff_ffff).to_u32()), peak: std.f32.from_bits((packed >> 32).to_u32()) }
+}
+
+pub fn LevelMeter.reset(m: LevelMeter) { m.packed.store(0, .Relaxed) }
+
+/// What is no number, or below zero, counts as silence.
+priv fn magnitude(x: f32) -> f32 { if x.is_finite() && x > 0.0 { x } else { 0.0 } }
+
+/// The level of `samples`, without those that are no number.
+pub fn measure_level(samples: [f32]) -> onset.core.audio.AudioLevel {
+    let sum: f64 = 0.0
+    let peak: f32 = 0.0
+    let count: u64 = 0
+    for sample in samples {
+        if !sample.is_finite() { continue }
+        if sample.abs() > peak { peak = sample.abs() }
+        sum += sample.to_f64() * sample.to_f64()
+        count += 1
+    }
+    if count == 0 { return onset.core.audio.AudioLevel {} }
+    onset.core.audio.AudioLevel { rms: (sum / count.to_f64()).sqrt().to_f32(), peak }
+}
