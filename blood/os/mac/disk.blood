@@ -1,0 +1,44 @@
+/// How much room a disk has left.
+namespace onset.os.mac.disk
+
+/// `struct statvfs` of the Mac.
+@derive(Copy) @repr(C) struct Info {
+    block: u64
+    unit: u64
+    all: u32
+    free: u32
+    available: u32
+    files: u32
+    free_files: u32
+    available_files: u32
+    id: u64
+    flags: u64
+    longest_name: u64
+}
+
+@target(os: "macos")
+pub shareable extern service Disk {
+    fn ask(path: std.ffi.CStr, mut info: Info) -> i32 fails { std.os.Errno } = "statvfs"
+}
+
+/// The bytes that this user may still write to the disk that `folder` is on.
+pub fn available(folder: str) -> u64 needs { Disk } fails { std.sys.IoError } {
+    let info = Info { block: 0, unit: 0, all: 0, free: 0, available: 0, files: 0, free_files: 0, available_files: 0, id: 0, flags: 0, longest_name: 0 }
+    provide { std.mem.Arena } {
+        try {
+            let _ = Disk.ask(std.ffi.CStr.from_str(folder)?, mut info)?
+        } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, folder)
+            std.Malformed { .. } => fail std.sys.io_of(std.os.EINVAL, folder)
+        }
+    }
+    info.unit * info.available.to_u64()
+}
+
+test "a disk has room, and a folder that is not there has none" {
+    provide { Disk } {
+        assert available("/")? > 1_000_000
+        assert (try available("/none/of/these")) is .Err(_)
+        assert (try available("a\0b")) is .Err(_)
+    }
+}

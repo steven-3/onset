@@ -1,0 +1,60 @@
+/// Why a request to the plan was not answered.
+namespace onset.llm.chatgpt.failure
+
+/// Holds words of ours and codes, never what the server wrote, which could repeat a token or the
+/// dictation.
+@derive(Eq, Show)
+pub enum Failure {
+    Deadline
+    Cancelled
+    SignedOut
+    SignInAgain
+    PlanOff
+    LimitReached
+    NotEligible
+    CutOff
+    /// OpenAI has no such model for this account.
+    WrongModel { detail: str }
+    /// Worth another try later.
+    Unreachable { detail: str }
+    Refused { detail: str }
+}
+
+fn Failure.detail(why: Failure) -> str {
+    match why {
+        .Deadline => "request deadline expired"
+        .Cancelled => "request cancelled"
+        .SignedOut => onset.core.copy.CHATGPT_SIGNED_OUT
+        .SignInAgain => onset.core.copy.CHATGPT_SIGN_IN_AGAIN_ABOUT
+        .PlanOff => onset.core.copy.CHATGPT_PLAN_OFF_ABOUT
+        .LimitReached => "${onset.core.copy.CHATGPT_LIMIT}. ${onset.core.copy.CHATGPT_LIMIT_ABOUT}"
+        .NotEligible => onset.core.copy.CHATGPT_NOT_ELIGIBLE
+        .CutOff => "${onset.llm.http.cut_off()}"
+        .WrongModel { detail } | .Unreachable { detail } | .Refused { detail } => detail.clone()
+    }
+}
+
+pub fn Failure.verdict(why: Failure) -> onset.llm.http.Verdict {
+    let detail = why.detail()
+    match why {
+        .WrongModel { .. } => .WrongModel { detail }
+        .Deadline | .Unreachable { .. } => .Unreachable { detail }
+        _ => .NotAvailable { detail }
+    }
+}
+
+pub fn Failure.error(why: Failure) -> onset.core.error.InflectError {
+    match why {
+        .CutOff => onset.llm.http.cut_off()
+        .Deadline | .Unreachable { .. } => .Network(why.detail())
+        _ => .Llm(why.detail())
+    }
+}
+
+/// Of an error of `onset.llm.http`, whose words are ours.
+pub fn of(why: onset.core.error.InflectError) -> Failure {
+    match why {
+        .Network(message) => if message.contains("deadline expired") { .Deadline } else { .Unreachable { detail: message.clone() } }
+        _ => .Refused { detail: "$why" }
+    }
+}

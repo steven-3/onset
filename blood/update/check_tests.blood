@@ -37,6 +37,8 @@ pub struct Page {
     pub body: str = ""
     pub status: u64 = 200
     pub location: str = ""
+    /// More lines of the head, each with its end.
+    pub head: str = ""
     /// What `content-length` says, when that is not the truth.
     pub length: Option<u64> = .None
     /// A pause before each of so many pieces of the body.
@@ -87,11 +89,22 @@ priv fn serve(move s: Serving) needs { std.sys.Net, std.sys.Clock } {
     Shared.release_mutex(move asked)
 }
 
+/// The head, and a body as long as it says.
+priv fn is_whole(request: str) -> bool {
+    let .Some(end) = std.text.find_sub_in(request, 0, request.len(), "\r\n\r\n") else { return false }
+    let length: u64 = 0
+    let head = request[..end].clone()
+    for line in head.split("\r\n") {
+        if std.text.ascii_lower_str(line).starts_with("content-length: ") { length = std.num.parse_u64(line[16..]) ?? 0 }
+    }
+    request.len() >= end + 4 + length
+}
+
 priv fn answer_one(listener: std.os.Fd, pages: Vec<Page>, asked: Shared<Mutex<Vec<str>>>) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let peer = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move peer)
     let came = std.bytes.Bytes.new()
-    while !came.view_of().ends_with(b"\r\n\r\n") {
+    while !is_whole(std.text.from_utf8_lossy(came.view_of())) {
         if std.sys.Net.recv(peer, mut came)? == 0 { return true }
     }
     let request = std.text.from_utf8_lossy(came.view_of())
@@ -102,7 +115,7 @@ priv fn answer_one(listener: std.os.Fd, pages: Vec<Page>, asked: Shared<Mutex<Ve
         if page.path != path { continue }
         let moved = if page.location == "" { "" } else { "location: ${page.location}\r\n" }
         // Without a type the system keeps back the head until 512 bytes came, to guess one.
-        std.sys.Net.send(peer, "HTTP/1.1 ${page.status} Said\r\n${moved}content-type: application/octet-stream\r\ncontent-length: ${page.length ?? page.body.len()}\r\nconnection: close\r\n\r\n")?
+        std.sys.Net.send(peer, "HTTP/1.1 ${page.status} Said\r\n${moved}${page.head}content-type: application/octet-stream\r\ncontent-length: ${page.length ?? page.body.len()}\r\nconnection: close\r\n\r\n")?
         let body: [u8] = page.body
         for i in 0..page.pieces {
             if page.pause_ms > 0 { std.time.sleep(std.time.millis(page.pause_ms.to_i64())) }

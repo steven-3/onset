@@ -1,0 +1,21 @@
+# `inflect-models` with its private modules open.
+[package]
+name = "open-models"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../open-text/build.rs"
+
+[lib]
+path = "lib.rs"
+
+[features]
+test-origin = []
+
+[dependencies]
+fs4 = "1.1"
+inflect-core = { path = "../../../crates/inflect-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }

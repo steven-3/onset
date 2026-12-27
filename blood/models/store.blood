@@ -1,0 +1,365 @@
+/// The folder with the models, and the list of what is in it: `manifest.json`. A model that the user
+/// brought stays where it is and is only listed.
+namespace onset.models.store
+
+const VERSION: u32 = 1
+const MANIFEST: str = "manifest.json"
+
+@derive(std.Json, Copy, Eq)
+pub struct DiskUsage {
+    pub managed_bytes: u64 = 0
+    pub partial_bytes: u64 = 0
+    pub external_bytes: u64 = 0
+    pub models_dir_bytes: u64 = 0
+    pub total_bytes: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Manifest {
+    version: u32
+    entries: Vec<Entry> = []
+}
+
+@derive(std.Json)
+pub struct Entry {
+    model: onset.core.model.InstalledModel
+    /// Onset downloaded the file, so it may delete it.
+    managed_file: bool
+}
+
+pub struct Store {
+    priv dir: str
+    priv downloader: onset.models.download.Downloader
+}
+
+pub bundle System = { onset.models.download.System, std.sys.Clock }
+
+pub fn Store.new(paths: onset.core.paths.DataPaths, move downloader: onset.models.download.Downloader) -> Store { Store { dir: paths.models_dir(), downloader } }
+
+pub fn Store.models_dir(s: Store) -> str { s.dir.clone() }
+
+/// What is installed, by id: what the list names, and the files of catalog models that came here
+/// some other way.
+pub fn Store.installed(s: Store) -> Vec<onset.core.model.InstalledModel> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let all: Vec<onset.core.model.InstalledModel> = []
+    for entry in s.read_manifest()?.entries {
+        if onset.models.download.file_size(entry.model.path) is .Some(_) { all.push(entry.model.clone()) }
+    }
+    for spec in onset.models.catalog.builtin()? {
+        if all.any({ model => model.spec.id == spec.id }) { continue }
+        let .HuggingFace { filename, .. } = spec.source else { continue }
+        let path = onset.core.paths.join(s.dir, file_name_of(filename))
+        let .Ok(about) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) else { continue }
+        if !(about.kind is .File) || (spec.size_bytes > 0 && about.len != spec.size_bytes) { continue }
+        all.push(onset.core.model.InstalledModel { spec: spec.clone(), path, size_bytes: about.len, sha256: spec.sha256.clone(), installed_at: seconds(about.modified) })
+    }
+    all.sort_by({ a, b => a.spec.id.text.cmp(b.spec.id.text) })
+    all
+}
+
+pub fn Store.find(s: Store, id: onset.core.ids.ModelId) -> Option<onset.core.model.InstalledModel> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    for model in move s.installed()? { if model.spec.id == id { return .Some(model) } }
+    .None
+}
+
+pub fn Store.resolve_path(s: Store, id: onset.core.ids.ModelId) -> Option<str> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    match s.find(id)? { .Some(model) => .Some(model.path.clone()), .None => .None }
+}
+
+/// Whether the disk has too little room for the rest of `spec`.
+pub fn Store.space_short(s: Store, spec: onset.core.model.ModelSpec) -> Option<onset.models.download.SpaceShort> needs { std.sys.Fs, onset.os.mac.disk.Disk } fails { onset.core.error.InflectError } {
+    make_folder(s.dir)?
+    s.downloader.space_short(spec, s.destination(spec))?
+}
+
+/// Downloads a model of the catalog.
+pub fn Store.pull(s: Store, id: onset.core.ids.ModelId, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel needs { System } fails { onset.core.error.InflectError } {
+    let .Some(spec) = onset.models.catalog.find(id)? else { fail .Io("model '$id' not found in catalog") }
+    s.pull_spec(spec, cancelled, on_progress)?
+}
+
+pub fn Store.pull_spec(s: Store, spec: onset.core.model.ModelSpec, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel needs { System } fails { onset.core.error.InflectError } {
+    if spec.source is .LocalFile { path } { return s.import_as(path, spec.kind)? }
+    make_folder(s.dir)?
+    let destination = s.destination(spec)
+    // Until the list names the model. `remove` refuses while this is held, so it deletes neither a
+    // file that is being written nor one that is about to be listed.
+    let lock = onset.models.download.lock_target(destination)?
+    defer onset.os.lock.release(move lock)
+    let got = s.downloader.download_locked(spec, destination, cancelled, on_progress)?
+    let model = onset.core.model.InstalledModel { spec: spec.clone(), path: got.path, size_bytes: got.size_bytes, sha256: .Some(got.sha256), installed_at: now() }
+    // An older Onset that reads the same folder does not know this kind, and could not read a list
+    // that names it. The checked file under its own name says enough.
+    if spec.kind is .Speaker { return model }
+
+    let list = s.lock_manifest()?
+    defer onset.os.lock.release(move list)
+    let manifest = s.read_manifest()?
+    let was_managed = manifest.entries.any({ entry => entry.model.spec.id == spec.id && entry.managed_file })
+    manifest.entries.retain({ entry => entry.model.spec.id != spec.id })
+    manifest.entries.push(Entry { model: model.clone(), managed_file: !got.already_installed || was_managed })
+    s.write_manifest(manifest)?
+    model
+}
+
+/// Lists the model in the file at `path`, of the kind that the file says.
+pub fn Store.import(s: Store, path: str) -> onset.core.model.InstalledModel needs { std.sys.Fs, std.sys.Clock } fails { onset.core.error.InflectError } {
+    let file = real_file(path)?
+    let inspection = onset.models.gguf.inspect_file(file)?
+    let .Some(kind) = inspection.kind.as_model_kind() else { fail .Io("cannot import '$file': ${inspection.reason}") }
+    s.register(file, kind, inspection)?
+}
+
+pub fn Store.import_as(s: Store, path: str, kind: onset.core.model.ModelKind) -> onset.core.model.InstalledModel needs { std.sys.Fs, std.sys.Clock } fails { onset.core.error.InflectError } {
+    let file = real_file(path)?
+    let inspection = onset.models.gguf.inspect_file(file)?
+    s.register(file, kind, inspection)?
+}
+
+/// Takes a model off the list, and deletes its file if Onset downloaded that. False when there was
+/// no such model.
+pub fn Store.remove(s: Store, id: onset.core.ids.ModelId) -> bool needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if onset.models.catalog.find(id)? is .Some(spec) && spec.kind is .Speaker {
+        let path = s.destination(spec)
+        let lock = lock_for_removal(id, path)?
+        defer onset.os.lock.release(move lock)
+        let _ = delete(onset.models.download.part_path(path))?
+        return delete(path)?
+    }
+    let listed = listed_as(s.read_manifest()?, id)
+    // A catalog model whose file came from elsewhere is known by its file name alone.
+    if listed is .None && s.find(id)? is .Some(model) && is_inside(model.path, s.dir) {
+        let lock = lock_for_removal(id, model.path)?
+        defer onset.os.lock.release(move lock)
+        return delete(model.path)?
+    }
+    if onset.models.download.file_size(s.manifest_path()) is .None { return false }
+
+    // A download of this model holds the lock on its file. Waiting would freeze the caller for as
+    // long as that takes. First the file, then the list, as when it is downloaded.
+    if listed is .Some(entry) && entry.managed_file && is_inside(entry.model.path, s.dir) {
+        let lock = lock_for_removal(id, entry.model.path)?
+        defer onset.os.lock.release(move lock)
+        return s.remove_listed(id)?
+    }
+    s.remove_listed(id)?
+}
+
+priv fn Store.remove_listed(s: Store, id: onset.core.ids.ModelId) -> bool needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let list = s.lock_manifest()?
+    defer onset.os.lock.release(move list)
+    let manifest = s.read_manifest()?
+    let .Some(at) = manifest.entries.find_index({ entry => entry.model.spec.id == id }) else { return false }
+    let entry = manifest.entries[at].clone()
+    let deleted = false
+    if entry.managed_file && is_inside(entry.model.path, s.dir) {
+        // Before the list, so that a file that cannot be deleted stays on it.
+        let _ = delete(onset.models.download.part_path(entry.model.path))?
+        deleted = delete(entry.model.path)?
+    }
+    let _ = (try manifest.entries.remove(at)).is_ok()
+    // The model is gone once its file is. An entry that stays on the list then is not shown, and goes
+    // with the next removal.
+    match try s.write_manifest(manifest) {
+        .Ok(_) => true
+        .Err(why) => if deleted { true } else { fail why }
+    }
+}
+
+pub fn Store.disk_usage(s: Store) -> DiskUsage needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let manifest = s.read_manifest()?
+    let usage = DiskUsage {}
+    if is_folder(s.dir) {
+        let entries = try { std.sys.Fs.list(s.dir)? } catch { why => fail onset.models.download.io(why) }
+        for entry in entries {
+            if entry.name == ".locks" || entry.name == MANIFEST || (entry.name.starts_with(".manifest.") && entry.name.ends_with(".tmp")) { continue }
+            let .Ok(about) = try std.sys.Fs.lstat(onset.core.paths.join(s.dir, entry.name)) else { continue }
+            if !(about.kind is .File) { continue }
+            usage.models_dir_bytes = usage.models_dir_bytes.saturating_add(about.len)
+            if entry.name.ends_with(".part") { usage.partial_bytes = usage.partial_bytes.saturating_add(about.len) }
+        }
+    }
+    for entry in manifest.entries {
+        let .Some(size) = onset.models.download.file_size(entry.model.path) else { continue }
+        if !is_inside(entry.model.path, s.dir) {
+            usage.external_bytes = usage.external_bytes.saturating_add(size)
+        } else if entry.managed_file {
+            usage.managed_bytes = usage.managed_bytes.saturating_add(size)
+        }
+    }
+    usage.total_bytes = usage.models_dir_bytes.saturating_add(usage.external_bytes)
+    usage
+}
+
+priv fn Store.register(s: Store, file: str, kind: onset.core.model.ModelKind, inspection: onset.models.gguf.Inspection) -> onset.core.model.InstalledModel needs { std.sys.Fs, std.sys.Clock } fails { onset.core.error.InflectError } {
+    let size = onset.models.download.file_size(file) ?? 0
+    let stem = file_stem(file)
+    make_folder(s.dir)?
+    let list = s.lock_manifest()?
+    defer onset.os.lock.release(move list)
+    let manifest = s.read_manifest()?
+    let known = manifest.entries.find_index({ entry => !entry.managed_file && entry.model.path == file })
+    let id = match known {
+        .Some(at) => manifest.entries[at].model.spec.id.clone()
+        .None => free_id("local-${component(stem)}", manifest.entries)
+    }
+    let spec = onset.core.model.ModelSpec {
+        id: id.clone()
+        kind
+        name: filled(inspection.name, stem)
+        source: .LocalFile { path: file.clone() }
+        sha256: .None
+        size_bytes: size
+        license: filled(inspection.license, "local")
+        languages: inspection.languages.clone()
+        capabilities: if kind is .Speech { onset.models.huggingface.capabilities(inspection) } else { onset.core.model.NO_CAPABILITIES }
+        description: .Some("Imported from $file")
+        benchmarks: .None
+    }
+    let model = onset.core.model.InstalledModel { spec, path: file.clone(), size_bytes: size, sha256: .None, installed_at: now() }
+    manifest.entries.retain({ entry => entry.model.spec.id != id })
+    manifest.entries.push(Entry { model: model.clone(), managed_file: false })
+    s.write_manifest(manifest)?
+    model
+}
+
+priv fn filled(value: Option<str>, or: str) -> str {
+    if value is .Some(text) && !onset.models.huggingface.is_blank(text) { text.clone() } else { or.clone() }
+}
+
+priv fn Store.manifest_path(s: Store) -> str { onset.core.paths.join(s.dir, MANIFEST) }
+
+priv fn Store.read_manifest(s: Store) -> Manifest needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let path = s.manifest_path()
+    if onset.models.download.file_size(path) is .None { return Manifest { version: VERSION } }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail onset.core.error.InflectError.Io("$kind")
+        std.Malformed { .. } => fail onset.core.error.InflectError.Io("stream did not contain valid UTF-8")
+    }
+    try { std.json.decode<Manifest>(text)? } catch { why => fail onset.core.error.InflectError.Io("corrupt model manifest '$path': ${why.format()}") }
+}
+
+priv fn Store.lock_manifest(s: Store) -> onset.os.lock.Lock needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let folder = onset.core.paths.join(s.dir, ".locks")
+    make_folder(folder)?
+    let path = onset.core.paths.join(folder, "manifest.lock")
+    match move (try onset.os.lock.wait(path)) {
+        .Ok(lock) => lock
+        .Err(why) => fail .Io("failed acquiring manifest lock '$path': ${why.kind}")
+    }
+}
+
+priv fn Store.write_manifest(s: Store, manifest: Manifest) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let (process, number) = std.sys.Fs.temp_seed(MANIFEST)
+    let temporary = onset.core.paths.join(s.dir, ".manifest.$process.$number.tmp")
+    try {
+        errdefer { let _: Option<()> = try std.sys.Fs.remove(temporary) }
+        let file = std.sys.Fs.open(temporary, .Truncate)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, std.json.encode_pretty(manifest))?
+        std.sys.Fs.sync(file, .Stable)?
+        std.sys.Fs.rename(temporary, s.manifest_path())?
+    } catch { why => fail onset.models.download.io(why) }
+}
+
+/// Where the file of `spec` goes.
+priv fn Store.destination(s: Store, spec: onset.core.model.ModelSpec) -> str {
+    match spec.source {
+        .HuggingFace { repo, filename, .. } => {
+            let known: Option<Option<onset.core.model.ModelSpec>> = try onset.models.catalog.find(spec.id)
+            let name = file_name_of(filename)
+            let is_ours = known is .Some(.Some(_))
+            onset.core.paths.join(s.dir, if is_ours { name } else { "${component(repo)}__$name" })
+        }
+        .Url { .. } => {
+            let name = component(spec.id.text)
+            onset.core.paths.join(s.dir, if name.ends_with(".gguf") { name } else { "${name}.gguf" })
+        }
+        .LocalFile { path } => path.clone()
+    }
+}
+
+priv fn listed_as(manifest: Manifest, id: onset.core.ids.ModelId) -> Option<Entry> {
+    for entry in manifest.entries { if entry.model.spec.id == id { return .Some(entry.clone()) } }
+    .None
+}
+
+priv fn free_id(base: str, entries: Vec<Entry>) -> onset.core.ids.ModelId {
+    let id = base.clone()
+    let n: u64 = 2
+    while entries.any({ entry => entry.model.spec.id.text == id }) {
+        id = "$base-$n"
+        n += 1
+    }
+    onset.core.ids.ModelId { text: id }
+}
+
+priv fn real_file(path: str) -> str needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let file = try {
+        let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        std.sys.Fs.resolve(path)?
+    } catch { why => fail onset.core.error.InflectError.Io("cannot access '$path': ${why.kind}") }
+    if onset.models.download.file_size(file) is .None { fail .Io("'$file' is not a regular file") }
+    file
+}
+
+/// Whether `path` is in `folder`, wherever links lead. The file need not be there any more.
+priv fn is_inside(path: str, folder: str) -> bool needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) ?? path.clone()
+    let place = std.sys.Fs.resolve(folder) ?? folder.clone()
+    if !place.ends_with("/") { place.push("/") }
+    real.starts_with(place) || "$real/" == place
+}
+
+priv fn lock_for_removal(id: onset.core.ids.ModelId, path: str) -> onset.os.lock.Lock needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    match move onset.models.download.try_lock_target(path)? {
+        .Some(lock) => lock
+        .None => fail .Io("model '$id' is being downloaded; cancel the download before removing it")
+    }
+}
+
+/// Whether there was a file to delete.
+priv fn delete(path: str) -> bool needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    match try std.sys.Fs.remove(path) {
+        .Ok(_) => true
+        .Err(why) => if why.kind is .NotFound { false } else { fail onset.models.download.io(why) }
+    }
+}
+
+priv fn make_folder(path: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    try { std.sys.Fs.make_dir_all(path)? } catch { why => fail onset.models.download.io(why) }
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(about) && about.kind is .Dir
+}
+
+/// `Path::file_stem`, with a name for a file that has none.
+priv fn file_stem(path: str) -> str {
+    let name = onset.core.paths.file_name(path) ?? ""
+    let dot = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { dot = i } }
+    let stem = name[..dot].clone()
+    if onset.models.huggingface.is_blank(stem) { "local-model" } else { stem }
+}
+
+/// A part of a file name or of an id, from any text.
+priv fn component(text: str) -> str {
+    let out = onset.core.strings.trim_set(onset.models.huggingface.slug(text), "-.").to_owned()
+    if out.len() == 0 { "model" } else { out }
+}
+
+/// The last part of `path`, as a file name that every disk takes.
+priv fn file_name_of(path: str) -> str {
+    let parts = path.split("/")
+    let out = ""
+    for c in parts[parts.len() - 1].chars() {
+        if (c < 128 && onset.models.huggingface.is_alphanumeric(c.to_u8())) || c == '.' || c == '-' || c == '_' { std.text.push_char(mut out, c) } else { out.push("_") }
+    }
+    let name = onset.core.strings.trim_start_set(out, ".").to_owned()
+    if name.len() == 0 { "model.gguf" } else { name }
+}
+
+priv fn now() -> u64 needs { std.sys.Clock } { seconds(std.sys.Clock.wall()) }
+
+priv fn seconds(time: std.time.Timestamp) -> u64 { if time.ns < 0 { 0 } else { time.ns.to_u64() / 1_000_000_000 } }

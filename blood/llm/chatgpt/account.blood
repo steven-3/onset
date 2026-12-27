@@ -1,0 +1,578 @@
+/// A ChatGPT plan that the user signed in to: "Sign in with ChatGPT" for open-source apps,
+/// <https://developers.openai.com/siwc/token-sharing-open-source>.
+///
+/// `Account` owns the sign-in. Its tokens change while they are used, so there is one for the engine,
+/// and everything that reads or replaces them goes through it.
+namespace onset.llm.chatgpt.account
+
+/// How long the browser may take. The user may have to look for a password.
+const SIGN_IN_LIMIT: u64 = 10 * 60 * 1_000_000_000
+/// No request is made for this long after the plan ran into a limit. OpenAI does not say when it ends,
+/// and each dictation would wait for the same answer.
+const LIMIT_PAUSE: u64 = 5 * 60 * 1_000_000_000
+const NOT_ELIGIBLE_PAUSE: u64 = 60 * 60 * 1_000_000_000
+
+/// Where OpenAI is. Tests give their own server.
+pub struct Endpoints {
+    pub issuer: str = "https://auth.openai.com"
+    pub api: str = "https://api.openai.com/v1"
+}
+
+@derive(Copy, Eq, Show)
+pub enum State {
+    SignedOut
+    WaitingForBrowser
+    /// Without `plan_use` the user is signed in and did not let Onset use the plan.
+    Connected { plan_use: bool }
+    SignInAgain
+}
+
+@derive(Eq)
+pub struct Status {
+    pub state: State
+    /// Of the account in use, or of the one that the next sign-in goes to.
+    pub email: Option<str>
+    /// An account was signed in to before. Another one takes a new registration.
+    pub knows_account: bool
+    pub limit_reached: bool
+    /// Why the last sign-in did not work, for the user.
+    pub problem: Option<str>
+}
+
+/// `end` it.
+pub linear struct Account { priv core: Shared<Core> }
+
+/// What the threads share.
+struct Core {
+    key: onset.core.ids.SecretRef
+    /// Held while the tokens are replaced. The app and the command line can run side by side, and a
+    /// refresh token works once.
+    lock_file: str
+    server: onset.llm.chatgpt.oauth.Server
+    api: onset.llm.http.BaseUrl
+    inner: Mutex<Inner>
+}
+
+linear struct Inner {
+    /// `record` is what the store holds, or none with nothing there.
+    read: bool = false
+    record: Option<onset.llm.chatgpt.record.Record> = .None
+    /// The store did not take the record. The one here is newer.
+    unsaved: bool = false
+    /// Somebody replaces the record. See `Turn`.
+    busy: bool = false
+    renewing: bool = false
+    /// How the last renewal ended.
+    renewal: Option<onset.llm.chatgpt.failure.Failure> = .None
+    disconnecting: bool = false
+    sign_ins: u64 = 0
+    /// The number of the sign-in under way. It ends when another number or none is here.
+    sign_in: Option<u64> = .None
+    problem: Option<str> = .None
+    /// Until when.
+    pause: Option<(u64, onset.llm.chatgpt.failure.Failure)> = .None
+    threads: Vec<std.sys.Thread<()>>
+}
+
+pub bundle Net = { onset.os.mac.http.System, onset.os.mac.digest.Digest, std.sys.Fs, std.sys.Clock, std.sys.Random, onset.core.ports.SecretStore }
+
+pub bundle System = { Net, std.sys.Threads }
+
+bundle SignIn = { Net, std.sys.Net, onset.os.mac.rsa.System }
+
+pub fn Account.new(key: onset.core.ids.SecretRef, lock_file: str, endpoints: Endpoints) -> Account fails { onset.core.error.InflectError } {
+    let api = onset.llm.http.BaseUrl.parse(endpoints.api)?
+    let server = onset.llm.chatgpt.oauth.Server.new(endpoints.issuer)?
+    let inner = Mutex.new(Inner { threads: Vec.new_linear() })
+    Account { core: Shared.new(Core { key: key.clone(), lock_file: lock_file.clone(), server, api, inner }) }
+}
+
+/// Waits for a renewal under way: stopped half way, it would lose the only refresh token that works.
+pub fn end(move a: Account) {
+    a.cancel_sign_in()
+    let threads = a.core.with({ c => c.inner.with({ mut i => std.mem.replace(mut i.threads, Vec.new_linear()) }) })
+    Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+    let Account { core } = move a
+    let_go(move core)
+}
+
+fn let_go(move core: Shared<Core>) {
+    Shared.release_with(move core, { move c =>
+        let Core { key: _, lock_file: _, server: _, api: _, inner } = move c
+        let Inner { threads, .. } = move Mutex.into_inner(move inner)
+        Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+    })
+}
+
+/// The first call reads the store, which can take a moment.
+pub fn Account.status(a: Account) -> Status needs { onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    let told: Result<Status, onset.core.error.InflectError> = a.core.with({ c => try c.status() })
+    told?
+}
+
+/// Gives the page to open in the browser, and waits for it to come back on a thread of its own. `word`
+/// goes to `door` once Onset may use the plan, before `status` says so.
+pub fn Account.start_sign_in<W: std.Portable>(a: Account, another_account: bool, move door: std.sync.Sink<W>, move word: W) -> str needs { System, SignIn } fails { onset.core.error.InflectError } {
+    let began: Result<Trip, onset.core.error.InflectError> = a.core.with({ c => try c.start_trip(another_account) })
+    match move began {
+        .Ok(trip) => {
+            let page = trip.page.clone()
+            let number = trip.number
+            match move std.sys.Thread.spawn(Waiting { core: a.core.share(), trip, door, word }, std.sys.Thread.Options { name: .Some("onset-chatgpt-sign-in") }, { move w => wait_for_browser(move w) }) {
+                .Ok(thread) => keep(a.core, move thread)
+                .Err(refused) => {
+                    let std.sys.Thread.SpawnError { arg, error } = move refused
+                    let Waiting { core, trip, door: unused, word: _ } = move arg
+                    end_trip(move trip)
+                    std.sync.Sink.release(move unused)
+                    let_go(move core)
+                    a.core.with({ c => c.end_sign_in(number, .None) })
+                    fail no_wait("$error")
+                }
+            }
+            page
+        }
+        .Err(why) => {
+            std.sync.Sink.release(move door)
+            fail why
+        }
+    }
+}
+
+pub fn Account.cancel_sign_in(a: Account) { a.core.with({ c => c.cancel_sign_in() }) }
+
+/// Ends the sign-in at OpenAI and forgets the tokens. The account is remembered, for the next sign-in.
+/// False when OpenAI did not confirm it.
+pub fn Account.disconnect(a: Account) -> bool needs { Net } fails { onset.core.error.InflectError } {
+    let is_confirmed: Result<bool, onset.core.error.InflectError> = a.core.with({ c => try c.disconnect() })
+    is_confirmed?
+}
+
+/// Where requests go.
+pub fn Account.api(a: Account) -> onset.llm.http.BaseUrl { a.core.with({ c => c.api.clone() }) }
+
+/// A token to send now. `rejected` is one that OpenAI did not take. Waits for a renewal until
+/// `deadline`. The renewal itself goes on after that: stopped half way, it would lose the only refresh
+/// token that still works.
+pub fn Account.access_token(a: Account, deadline: u64, rejected: Option<str>) -> str needs { System } fails { onset.llm.chatgpt.failure.Failure } {
+    let token: Result<str, onset.llm.chatgpt.failure.Failure> = a.core.with({ c => try c.access_token(a.core, deadline, rejected) })
+    token?
+}
+
+/// Makes no request for a while after some failures.
+pub fn Account.pause_after(a: Account, why: onset.llm.chatgpt.failure.Failure) {
+    let time = match why { .LimitReached => LIMIT_PAUSE, .NotEligible => NOT_ELIGIBLE_PAUSE, _ => return }
+    a.core.with({ c => c.inner.with({ mut i => i.pause = .Some((std.perf.now_ns() + time, why.clone())) }) })
+}
+
+pub fn Account.paused(a: Account) -> Option<onset.llm.chatgpt.failure.Failure> { a.core.with({ c => c.inner.with({ mut i => i.paused() }) }) }
+
+pub fn Account.end_pause(a: Account) { a.core.with({ c => c.inner.with({ mut i => i.pause = .None }) }) }
+
+fn Core.status(c: Core) -> Status needs { onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    let read: Result<(), onset.core.error.InflectError> = c.inner.with({ mut i => try c.read_once(mut i) })
+    read?
+    c.inner.with({ mut i => i.status() })
+}
+
+fn Inner.status(i: Inner) -> Status {
+    let account: Option<onset.llm.chatgpt.record.Account> = match i.record { .Some(record) => record.account.clone(), .None => .None }
+    let state: State = match account {
+        .Some(known) => match known.session {
+            .SignedOut => .SignedOut
+            .Ended(_) => .SignInAgain
+            .Active(tokens) => .Connected { plan_use: tokens.plan_use() }
+        }
+        .None => .SignedOut
+    }
+    Status {
+        state: if i.sign_in is .Some(_) { .WaitingForBrowser } else if i.disconnecting { .SignedOut } else { state }
+        email: match account { .Some(known) => known.email.clone(), .None => .None }
+        knows_account: account is .Some(_)
+        limit_reached: i.paused() is .Some(.LimitReached)
+        problem: i.problem.clone()
+    }
+}
+
+/// One trip of the user to the browser. `end_trip` it.
+linear struct Trip {
+    number: u64
+    page: str
+    listener: std.os.Fd
+    attempt: onset.llm.chatgpt.oauth.Attempt
+    known: Option<onset.llm.chatgpt.record.Account>
+}
+
+fn end_trip(move trip: Trip) needs { std.sys.Net } {
+    let Trip { number: _, page: _, listener, attempt: _, known: _ } = move trip
+    std.sys.Net.close_quiet(move listener)
+}
+
+linear struct Waiting<W> { core: Shared<Core>, trip: Trip, door: std.sync.Sink<W>, word: W }
+
+fn Core.start_trip(c: Core, another_account: bool) -> Trip needs { Net, std.sys.Net } fails { onset.core.error.InflectError } {
+    c.cancel_sign_in()
+    let turn = c.take_turn()?
+    let record = turn.record.clone()
+    if (try c.give_turn(move turn, true)) is .Err(_) { fail .Io(onset.core.copy.CHATGPT_NOT_KEPT) }
+    let known: Option<onset.llm.chatgpt.record.Account> = if another_account { .None } else { record.account.clone() }
+    let client_id = onset.llm.chatgpt.oauth.NEW_CLIENT.clone()
+    if known is .Some(account) { client_id = account.client_id.clone() } else if !another_account && record.unfinished_client is .Some(unfinished) { client_id = unfinished.clone() }
+
+    let listener = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 128 })? } catch { why => fail no_wait("${why.kind}") }
+    errdefer std.sys.Net.close_quiet(move listener)
+    let port = try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        std.sys.Net.local_port(listener)?
+    } catch { why => fail no_wait("${why.kind}") }
+    let attempt = onset.llm.chatgpt.oauth.Attempt {
+        client_id
+        redirect_uri: "http://127.0.0.1:$port${onset.llm.chatgpt.callback.PATH}"
+        state: onset.llm.chatgpt.oauth.random_text()?
+        nonce: onset.llm.chatgpt.oauth.random_text()?
+        verifier: onset.llm.chatgpt.oauth.random_text()?
+    }
+    let plan_is_off = record.tokens() is .Some(tokens) && !tokens.plan_use()
+    let page = c.server.authorize_url(attempt, record.host_id, known, plan_is_off)
+    let number = c.inner.with({ mut i =>
+        i.sign_ins += 1
+        i.problem = .None
+        i.sign_in = .Some(i.sign_ins)
+        i.sign_ins
+    })
+    Trip { number, page, listener, attempt, known }
+}
+
+fn no_wait(why: str) -> onset.core.error.InflectError { .Io("wait for the browser: $why") }
+
+fn wait_for_browser<W: std.Portable>(move w: Waiting<W>) needs { SignIn } {
+    let Waiting { core, trip, door, word } = move w
+    let Trip { number, page: _, listener, attempt, known } = move trip
+    let waited: Result<onset.llm.chatgpt.callback.Callback, onset.llm.chatgpt.callback.Unanswered> = core.with({ c =>
+        try onset.llm.chatgpt.callback.wait(listener, attempt.state, std.perf.now_ns() + SIGN_IN_LIMIT, { => c.is_current(number) })
+    })
+    std.sys.Net.close_quiet(move listener)
+    match move waited {
+        .Err(.Cancelled) => ()
+        .Err(.TimedOut) => core.with({ c => c.end_sign_in(number, .Some(onset.core.copy.CHATGPT_TIMED_OUT.clone())) })
+        .Ok(back) => {
+            let browser = move back
+            let problem: Option<str> = core.with({ c => match try c.finish_sign_in(number, attempt, known, browser) { .Ok(_) => Option.None, .Err(why) => .Some(why.text.clone()) } })
+            if core.with({ c => c.may_use_plan() }) { let _ = door.try_send(move word).is_ok() }
+            core.with({ c => c.end_sign_in(number, problem) })
+            onset.llm.chatgpt.callback.finish(move browser, problem is .None)
+        }
+    }
+    std.sync.Sink.release(move door)
+    let_go(move core)
+}
+
+fn Core.cancel_sign_in(c: Core) { c.inner.with({ mut i => i.sign_in = .None }) }
+
+fn Core.is_current(c: Core, number: u64) -> bool { c.inner.with({ mut i => i.sign_in is .Some(now) && now == number }) }
+
+fn Core.may_use_plan(c: Core) -> bool { c.inner.with({ mut i => (try i.active()).is_ok() }) }
+
+fn Core.end_sign_in(c: Core, number: u64, problem: Option<str>) {
+    c.inner.with({ mut i =>
+        if i.sign_in is .Some(now) && now == number {
+            i.sign_in = .None
+            i.problem = problem.clone()
+        }
+    })
+}
+
+fn Core.disconnect(c: Core) -> bool needs { Net } fails { onset.core.error.InflectError } {
+    c.cancel_sign_in()
+    c.inner.with({ mut i => i.disconnecting = true })
+    let ended = try c.forget()
+    c.inner.with({ mut i =>
+        i.disconnecting = false
+        i.problem = .None
+        i.pause = .None
+    })
+    ended?
+}
+
+fn Core.forget(c: Core) -> bool needs { Net } fails { onset.core.error.InflectError } {
+    let turn = c.take_turn()?
+    let is_confirmed = true
+    if turn.record.account is .Some(known) {
+        let account = known.clone()
+        if account.session is .Active(tokens) && tokens.refresh_token is .Some(token) {
+            let client = onset.os.mac.http.Client.new()
+            is_confirmed = c.server.revoke(client, account.client_id, token)
+            client.end()
+        }
+        account.session = .SignedOut
+        turn.record.account = .Some(account)
+    }
+    c.give_turn(move turn, true)?
+    is_confirmed
+}
+
+/// What the user reads about a sign-in that did not work.
+struct Why { text: str }
+
+fn failed(why: str) -> Why { Why { text: "${onset.core.copy.CHATGPT_SIGN_IN_FAILED} ($why)" } }
+
+fn Core.finish_sign_in(
+    c: Core,
+    number: u64,
+    attempt: onset.llm.chatgpt.oauth.Attempt,
+    known: Option<onset.llm.chatgpt.record.Account>,
+    browser: onset.llm.chatgpt.callback.Callback,
+) needs { Net, onset.os.mac.rsa.System } fails { Why } {
+    if browser.param("error") is .Some(error) {
+        if error == "access_denied" { fail Why { text: onset.core.copy.CHATGPT_DECLINED } }
+        fail failed(onset.llm.chatgpt.oauth.as_code(error))
+    }
+    let is_new = attempt.client_id == onset.llm.chatgpt.oauth.NEW_CLIENT
+    // A new registration has to come with its id, and a known one may not change.
+    let given = browser.param("client_id") ?? (if is_new { "" } else { attempt.client_id.clone() })
+    if given == "" || (given == attempt.client_id) == is_new { fail failed("client id") }
+    let .Some(code) = browser.param("code") else { fail failed("no code") }
+    // The registration is there now. When the rest fails, the next try goes on with it.
+    if is_new { c.keep_unfinished(.Some(given.clone())) }
+
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let tokens = try { c.server.exchange(client, attempt, given, code)? } catch {
+        onset.llm.chatgpt.oauth.TokenError.Unusable => fail failed("invalid_grant")
+        onset.llm.chatgpt.oauth.TokenError.InvalidClient => {
+            c.keep_unfinished(.None)
+            fail failed("invalid_client")
+        }
+        onset.llm.chatgpt.oauth.TokenError.Other(.Refused { detail }) => fail failed(detail)
+        onset.llm.chatgpt.oauth.TokenError.Other(_) => fail Why { text: onset.core.copy.CHATGPT_SIGN_IN_OFFLINE }
+    }
+    let keys = try { c.server.keys(client)? } catch { _ => fail Why { text: onset.core.copy.CHATGPT_SIGN_IN_OFFLINE } }
+    let expected = onset.llm.chatgpt.id_token.Expected { issuer: c.server.name(), client_id: given.clone(), nonce: attempt.nonce.clone() }
+    let identity = try { onset.llm.chatgpt.id_token.validate(tokens.id_token, keys, expected, onset.llm.chatgpt.record.now())? } catch { check => fail failed("ID token, ${check.name()}") }
+    if known is .Some(before) && (before.subject != identity.subject || before.issuer != identity.issuer) { fail Why { text: onset.core.copy.CHATGPT_WRONG_ACCOUNT } }
+
+    let not_kept = Why { text: onset.core.copy.CHATGPT_NOT_KEPT }
+    let turn = try { c.take_turn()? } catch { _ => fail not_kept }
+    let goes_on = c.is_current(number)
+    turn.record.unfinished_client = .None
+    turn.record.account = .Some(onset.llm.chatgpt.record.Account {
+        client_id: given
+        issuer: identity.issuer.clone()
+        subject: identity.subject.clone()
+        email: identity.email.clone()
+        session: .Active(tokens)
+    })
+    if (try c.give_turn(move turn, goes_on)) is .Err(_) { fail not_kept }
+    if !goes_on { fail Why { text: "" } }
+    c.inner.with({ mut i => i.pause = .None })
+}
+
+fn Core.keep_unfinished(c: Core, client_id: Option<str>) needs { Net } {
+    match move (try c.take_turn()) {
+        .Ok(got) => {
+            let turn = move got
+            if turn.record.account is .None { turn.record.unfinished_client = client_id.clone() }
+            let _ = (try c.give_turn(move turn, true)).is_ok()
+        }
+        .Err(_) => ()
+    }
+}
+
+/// What to do for a token.
+struct Look { token: Option<str>, starts: bool }
+
+fn Core.access_token(c: Core, me: Shared<Core>, deadline: u64, rejected: Option<str>) -> str needs { System } fails { onset.llm.chatgpt.failure.Failure } {
+    let read: Result<(), onset.core.error.InflectError> = c.inner.with({ mut i => try c.read_once(mut i) })
+    if read is .Err(why) { fail onset.llm.chatgpt.failure.of(why) }
+    let now = onset.llm.chatgpt.record.now()
+    let looked: Result<Look, onset.llm.chatgpt.failure.Failure> = c.inner.with({ mut i => try i.look(rejected, now) })
+    let look = looked?
+    if look.starts { c.renew(me, if look.token is .None { rejected } else { .None }) }
+    if look.token is .Some(token) { return token.clone() }
+    while c.inner.with({ mut i => i.renewing }) {
+        if std.perf.now_ns() >= deadline { fail .Deadline }
+        pause()
+    }
+    let renewed: Result<str, onset.llm.chatgpt.failure.Failure> = c.inner.with({ mut i => try i.renewed_token() })
+    renewed?
+}
+
+/// Says with `starts` that a renewal is due, and that whoever asked has to start it.
+fn Inner.look(mut i: Inner, rejected: Option<str>, now: u64) -> Look fails { onset.llm.chatgpt.failure.Failure } {
+    let tokens = i.active()?
+    let is_good = tokens.is_usable(now) && !(rejected is .Some(bad) && bad == tokens.access_token)
+    let starts = !i.renewing && (!is_good || tokens.is_due(now))
+    if starts { i.renewing = true }
+    Look { token: if is_good { .Some(tokens.access_token.clone()) } else { .None }, starts }
+}
+
+fn Inner.renewed_token(i: Inner) -> str fails { onset.llm.chatgpt.failure.Failure } {
+    if i.renewal is .Some(why) { fail why.clone() }
+    i.active()?.access_token.clone()
+}
+
+/// Between two looks at what another thread does.
+fn pause() needs { std.sys.Clock } { std.time.sleep(std.time.millis(2)) }
+
+struct Renewal { core: Shared<Core>, rejected: Option<str> }
+
+/// Starts the renewal that `renewing` already tells of.
+fn Core.renew(c: Core, me: Shared<Core>, rejected: Option<str>) needs { System } {
+    match move std.sys.Thread.spawn(Renewal { core: me.share(), rejected: rejected.clone() }, std.sys.Thread.Options { name: .Some("onset-chatgpt-renew") }, { move r =>
+        let Renewal { core, rejected: bad } = move r
+        core.with({ c =>
+            let done = try c.renew_now(bad)
+            c.end_renewal(match done { .Ok(_) => .None, .Err(why) => .Some(why.clone()) })
+        })
+        let_go(move core)
+    }) {
+        .Ok(thread) => keep(me, move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+            let Renewal { core, rejected: _ } = move arg
+            let_go(move core)
+            c.end_renewal(.Some(.Unreachable { detail: "no thread to renew on" }))
+        }
+    }
+}
+
+fn Core.end_renewal(c: Core, why: Option<onset.llm.chatgpt.failure.Failure>) {
+    c.inner.with({ mut i =>
+        i.renewing = false
+        i.renewal = why.clone()
+    })
+}
+
+fn Core.renew_now(c: Core, rejected: Option<str>) needs { Net } fails { onset.llm.chatgpt.failure.Failure } {
+    // This reads the store again: another Onset may have renewed the tokens meanwhile.
+    let turn = try { c.take_turn()? } catch { why => return c.without_store(why)? }
+    let made = try c.renewed(turn.record, rejected)
+    if made is .Ok(session) && turn.record.account is .Some(known) {
+        let account = known.clone()
+        account.session = session.clone()
+        turn.record.account = .Some(account)
+    }
+    let kept = try c.give_turn(move turn, made.is_ok())
+    if kept is .Err(why) { return c.without_store(why)? }
+    if made? is .Ended(_) { fail .SignInAgain }
+}
+
+/// The tokens may be here and work. The store is asked again at the next change.
+fn Core.without_store(c: Core, why: onset.core.error.InflectError) needs { std.sys.Clock } fails { onset.llm.chatgpt.failure.Failure } {
+    let now = onset.llm.chatgpt.record.now()
+    if !c.inner.with({ mut i => (try i.active()) is .Ok(tokens) && tokens.is_usable(now) }) { fail onset.llm.chatgpt.failure.of(why) }
+}
+
+/// The session after a renewal, or as it is when somebody else did it.
+fn Core.renewed(c: Core, record: onset.llm.chatgpt.record.Record, rejected: Option<str>) -> onset.llm.chatgpt.record.Session needs { Net } fails { onset.llm.chatgpt.failure.Failure } {
+    let .Some(account) = record.account else { fail .SignedOut }
+    match account.session {
+        .SignedOut => fail .SignedOut
+        .Ended(_) => fail .SignInAgain
+        .Active(tokens) => {
+            let now = onset.llm.chatgpt.record.now()
+            if tokens.is_usable(now) && !tokens.is_due(now) && !(rejected is .Some(bad) && bad == tokens.access_token) { return account.session.clone() }
+            let client = onset.os.mac.http.Client.new()
+            defer client.end()
+            try { .Active(c.server.refresh(client, account.client_id, tokens)?) } catch {
+                onset.llm.chatgpt.oauth.TokenError.Other(why) => fail why
+                onset.llm.chatgpt.oauth.TokenError.Unusable | onset.llm.chatgpt.oauth.TokenError.InvalidClient => .Ended(onset.llm.chatgpt.record.Ended { id_token: tokens.id_token.clone() })
+            }
+        }
+    }
+}
+
+/// The right to replace the record, in this process and among all that share the lock file, and the
+/// newest record, to be changed. `give_turn` it.
+linear struct Turn {
+    file: Option<onset.os.lock.Lock>
+    before: onset.llm.chatgpt.record.Record
+    record: onset.llm.chatgpt.record.Record
+    is_new: bool
+}
+
+fn Core.take_turn(c: Core) -> Turn needs { std.sys.Fs, std.sys.Clock, std.sys.Random, onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    while !c.inner.with({ mut i =>
+        let is_free = !i.busy
+        i.busy = true
+        is_free
+    }) { pause() }
+    // Without the file there is still one turn at a time here.
+    let file: Option<onset.os.lock.Lock> = move (try onset.os.lock.wait(c.lock_file))
+    errdefer c.free(move file)
+    let ours: Option<onset.llm.chatgpt.record.Record> = c.inner.with({ mut i => if i.unsaved { i.record.clone() } else { .None } })
+    let stored = if ours is .Some(_) { ours } else { c.load()? }
+    let is_new = stored is .None
+    let record = match stored { .Some(there) => there.clone(), .None => onset.llm.chatgpt.record.Record { host_id: onset.llm.chatgpt.oauth.new_host_id()?, unfinished_client: .None, account: .None } }
+    Turn { file, before: record.clone(), record, is_new }
+}
+
+fn Core.free(c: Core, move file: Option<onset.os.lock.Lock>) needs { std.sys.Fs } {
+    if move file is .Some(lock) { onset.os.lock.release(move lock) }
+    c.inner.with({ mut i => i.busy = false })
+}
+
+/// Keeps the record of the turn, or the one from before it. When the store does not take it, it counts
+/// until Onset quits.
+fn Core.give_turn(c: Core, move t: Turn, is_kept: bool) needs { std.sys.Fs, onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    let Turn { file, before, record, is_new } = move t
+    defer c.free(move file)
+    let now = if is_kept { record } else { before.clone() }
+    let must_save = c.inner.with({ mut i =>
+        i.read = true
+        i.unsaved = i.unsaved || is_new || now != before
+        i.record = .Some(now.clone())
+        i.unsaved
+    })
+    if must_save {
+        onset.core.ports.SecretStore.set(c.key, std.json.encode(now))?
+        c.inner.with({ mut i => i.unsaved = false })
+    }
+}
+
+fn Core.read_once(c: Core, mut i: Inner) needs { onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    if i.read { return }
+    i.record = c.load()?
+    i.read = true
+}
+
+/// One that cannot be read counts as none: there is nothing to do but to sign in again.
+fn Core.load(c: Core) -> Option<onset.llm.chatgpt.record.Record> needs { onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    let .Some(json) = onset.core.ports.SecretStore.get(c.key)? else { return .None }
+    (try std.json.decode<onset.llm.chatgpt.record.Record>(json)).ok()
+}
+
+fn Inner.paused(i: Inner) -> Option<onset.llm.chatgpt.failure.Failure> {
+    if i.pause is .Some((until, why)) && std.perf.now_ns() < until { return .Some(why.clone()) }
+    .None
+}
+
+fn Inner.active(i: Inner) -> onset.llm.chatgpt.record.Tokens fails { onset.llm.chatgpt.failure.Failure } {
+    if i.disconnecting { fail .SignedOut }
+    let .Some(record) = i.record else { fail .SignedOut }
+    let .Some(account) = record.account else { fail .SignedOut }
+    match account.session {
+        .SignedOut => fail .SignedOut
+        .Ended(_) => fail .SignInAgain
+        .Active(tokens) => {
+            if !tokens.plan_use() { fail .PlanOff }
+            tokens.clone()
+        }
+    }
+}
+
+/// Keeps a thread until `end`, and lets go of those that are done.
+fn keep(core: Shared<Core>, move thread: std.sys.Thread<()>) {
+    let threads = core.with({ c => c.inner.with({ mut i => std.mem.replace(mut i.threads, Vec.new_linear()) }) })
+    let at: u64 = 0
+    while at < threads.len_linear() {
+        if !threads.view_linear()[at].is_finished() {
+            at += 1
+            continue
+        }
+        if move threads.try_remove(at) is .Some(old) { std.sys.Thread.join(move old) }
+    }
+    threads.push_linear(move thread)
+    core.with({ c => c.inner.with({ mut i => while move threads.try_pop() is .Some(one) { i.threads.push_linear(move one) } }) })
+    Vec.drain_with(move threads, { move none => std.sys.Thread.join(move none) })
+}

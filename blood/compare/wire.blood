@@ -1,0 +1,50 @@
+namespace compare.wire
+
+// The other side of `src/wire.rs`.
+
+@derive(std.Json)
+pub struct Seen { method: str, path: str, headers: Vec<Vec<str>>, body: str }
+
+@derive(std.Json)
+pub struct Told<T> { value: Option<T>, said: str, seen: Vec<Seen> }
+
+priv const STARTS: [str; 12] = [
+    "invalid provider base URL",
+    "invalid UTF-8 in SSE stream",
+    "malformed OpenAI-compatible SSE chunk: ",
+    "malformed Anthropic SSE event: ",
+    "malformed Gemini SSE chunk: ",
+    "invalid UTF-8 in URL path '", "invalid model catalog json: ", "invalid Hugging Face JSON from '", "corrupt model manifest '", "failed to open GGUF '", "cannot access '", " margin), only "]
+priv const BREAKS: [str; 6] = ["HTTP request failed: ", "failed reading response stream: ", "HTTP request failed for '", "failed reading Hugging Face response: ", "stream read error for '", "failed reading GGUF prefix from '"]
+pub const BROKE: str = "the connection broke"
+
+pub fn plain(text: str) -> str {
+    for start in BREAKS {
+        if std.text.find_sub_in(text, 0, text.len(), start) is .Some(at) { return "${text[..at]}$BROKE" }
+    }
+    let end = text.len()
+    for start in STARTS {
+        if std.text.find_sub_in(text, 0, text.len(), start) is .Some(at) { end = std.num.min(end, at + start.len()) }
+    }
+    text[..end].clone()
+}
+
+pub fn told<T>(move result: Result<T, onset.core.error.InflectError>, move seen: Vec<Seen>) -> Told<T> {
+    match move result {
+        .Ok(value) => Told { value: .Some(value), said: "", seen }
+        .Err(why) => Told { value: .None, said: plain("$why"), seen }
+    }
+}
+
+/// What this side asked below `base`.
+pub fn seen(client: onset.os.mac.http.Client, base: str) -> Vec<Seen> needs { onset.os.mac.http.System } {
+    let body: Vec<u8> = []
+    try {
+        let answer = client.send(onset.os.mac.http.Request { url: "$base/seen" }, std.perf.now_ns() + 5_000_000_000)?
+        defer onset.os.mac.http.close(move answer)
+        while answer.read(mut body, std.perf.now_ns() + 5_000_000_000)? {}
+    } catch { why => return unknown("$why") }
+    try { std.json.decode(std.text.from_utf8_lossy(body))? } catch { why => unknown(why.format()) }
+}
+
+priv fn unknown(why: str) -> Vec<Seen> { [Seen { method: "the server does not say", path: why.clone(), headers: [], body: "" }] }

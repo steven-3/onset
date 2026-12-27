@@ -17,7 +17,7 @@ pub struct Reader {
 
 pub fn Reader.new() -> Reader { Reader {} }
 
-/// Adds the events that `bytes` completes to `out`.
+/// Adds the events that `bytes` completes to `out`, also those before a failure.
 pub fn Reader.feed(mut r: Reader, bytes: [u8], mut out: Vec<Event>) fails { Failure } {
     r.left.push_bytes(bytes)
     let from: u64 = 0
@@ -26,13 +26,15 @@ pub fn Reader.feed(mut r: Reader, bytes: [u8], mut out: Vec<Event>) fails { Fail
         if r.left[at] == '\n' {
             if at + 1 - from > MAX_LINE { fail .LineTooLong }
             let line = try { std.text.from_utf8(r.left.slice(from, at))? } catch { _ => fail Failure.NotUtf8 }
-            r.line(line.strip_suffix("\r") ?? line, mut out)
+            let end = line.len()
+            while end > 0 && line.byte(end - 1) == '\r' { end -= 1 }
+            r.line(line[..end], mut out)
             from = at + 1
         }
         at += 1
     }
     if r.left.len() - from > MAX_LINE { fail .LineTooLong }
-    r.left = r.left.slice(from, r.left.len())
+    if from > 0 { r.left = r.left.slice(from, r.left.len()) }
     r.searched = r.left.len()
 }
 

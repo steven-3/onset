@@ -1,0 +1,126 @@
+/// Reads the lines that a helper writes, each until a deadline, so that a helper that hangs does not
+/// hang the app.
+namespace onset.llm.line_reader
+
+const MAX_LINE: u64 = 4 * 1024 * 1024
+const PIECE: u64 = 4096
+
+@derive(Eq, Show)
+pub enum TimedLine {
+    Line(str)
+    Eof
+    TimedOut
+}
+
+/// `end` it.
+pub linear struct LineReader {
+    priv from: std.os.Fd
+    priv poller: std.sys.Poller
+    priv lines: Lines
+    priv ended: bool = false
+}
+
+/// Cuts what comes into lines. A failure is told after the lines before it, and nothing after it.
+struct Lines {
+    ready: Vec<str> = []
+    next: u64 = 0
+    left: std.bytes.Bytes
+    failure: Option<onset.core.error.InflectError> = .None
+    has_failed: bool = false
+    most: u64
+}
+
+pub bundle System = { std.sys.Fs, std.sys.Poll }
+
+pub fn LineReader.new(move from: std.os.Fd) -> LineReader needs { System } fails { onset.core.error.InflectError } { with_limit(move from, MAX_LINE)? }
+
+fn with_limit(move from: std.os.Fd, most: u64) -> LineReader needs { System } fails { onset.core.error.InflectError } {
+    let fd = move from
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let poller = try { std.sys.Poll.open()? } catch { why => fail unreadable(why) }
+    try { std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))? } catch { why => fail unreadable(why) }
+    LineReader { from: fd, poller, lines: Lines { left: std.bytes.Bytes.new(), most } }
+}
+
+pub fn end(move r: LineReader) needs { System } {
+    let LineReader { from, poller, lines: _, ended: _ } = move r
+    let _ = (try std.sys.Poll.close(mut poller)).is_ok()
+    std.sys.Fs.close_quiet(move from)
+}
+
+/// The next line. One that is there already comes also when the deadline has passed.
+pub fn LineReader.next(mut r: LineReader, deadline: u64) -> TimedLine needs { System } fails { onset.core.error.InflectError } {
+    let events: Vec<std.sys.PollEvent> = []
+    let piece = std.bytes.Bytes.with_capacity(PIECE)
+    loop {
+        if r.lines.take()? is .Some(line) { return .Line(line) }
+        if r.ended || r.lines.has_failed { return .Eof }
+        let now = std.perf.now_ns()
+        let n = try { std.sys.Poll.wait(mut r.poller, mut events, .Some(deadline.saturating_sub(now)))? } catch { why => fail unreadable(why) }
+        if n == 0 {
+            if now >= deadline { return .TimedOut }
+            continue
+        }
+        piece.clear()
+        match try std.sys.Fs.read_some_max(r.from, mut piece, PIECE) {
+            .Ok(0) => {
+                r.ended = true
+                r.lines.close()
+            }
+            .Ok(_) => r.lines.feed(piece.view_of())
+            .Err(why) => {
+                r.ended = true
+                r.lines.stop(unreadable(why))
+            }
+        }
+    }
+}
+
+fn unreadable(why: std.sys.IoError) -> onset.core.error.InflectError { .Io("failed reading llama worker output: ${why.kind}") }
+
+fn Lines.take(mut l: Lines) -> Option<str> fails { onset.core.error.InflectError } {
+    if l.next < l.ready.len() {
+        l.next += 1
+        return .Some(l.ready[l.next - 1].clone())
+    }
+    l.ready.clear()
+    l.next = 0
+    let why = l.failure.clone()
+    l.failure = .None
+    if why is .Some(failure) { fail failure.clone() }
+    .None
+}
+
+fn Lines.feed(mut l: Lines, bytes: [u8]) {
+    let from: u64 = 0
+    for at in 0..=bytes.len() {
+        if l.has_failed { return }
+        if at < bytes.len() && bytes[at] != '\n' { continue }
+        if l.left.len() + (at - from) > l.most {
+            l.stop(.Llm("local llama worker line exceeded maximum allowed length"))
+            return
+        }
+        l.left.push_bytes(bytes[from..at])
+        if at < bytes.len() { l.cut() }
+        from = at + 1
+    }
+}
+
+fn Lines.stop(mut l: Lines, move why: onset.core.error.InflectError) {
+    l.failure = .Some(why)
+    l.has_failed = true
+}
+
+/// What is left is a line.
+fn Lines.cut(mut l: Lines) {
+    let end = l.left.len()
+    while end > 0 && l.left.view_of()[end - 1] == '\r' { end -= 1 }
+    match try std.text.from_utf8(l.left.view_of()[..end].to_vec()) {
+        .Ok(line) => l.ready.push(line)
+        .Err(_) => l.stop(.Llm("invalid UTF-8 from llama worker"))
+    }
+    l.left.clear()
+}
+
+/// The end came: a line without its end counts too.
+fn Lines.close(mut l: Lines) { if !l.has_failed && l.left.len() > 0 { l.cut() } }

@@ -1,0 +1,195 @@
+namespace compare.llm.chatgpt
+
+@derive(std.Json, Copy)
+priv struct Age { ago: i64, expires_in: u64, refresh: bool, earliest_in: Option<i64> }
+
+@derive(std.Json)
+priv struct Check { token: str, keys: str, issuer: str, client_id: str, nonce: str }
+
+@derive(std.Json)
+priv struct Page { client_id: str, text: str, state: str, account: Option<onset.llm.chatgpt.record.Account>, ask_again: bool }
+
+@derive(std.Json)
+priv struct Shown { who: str, status: i64, code: Option<str>, request: Option<str> }
+
+@derive(std.Json)
+priv struct Trip { base: str, what: str, text: str, before: onset.llm.chatgpt.record.Tokens }
+
+@derive(std.Json)
+priv struct Trod { value: std.json.Value, seen: Vec<compare.wire.Seen> }
+
+@derive(std.Json)
+priv struct Work { base: str, record: str, lock_file: str, model: str, system: str, user: str, steps: Vec<str> }
+
+@derive(std.Json)
+priv struct Step { said: str, tokens: Vec<str>, state: str, email: Option<str>, limit: bool, knows: bool }
+
+@derive(std.Json)
+priv struct Told { told: std.json.Value, seen: Vec<compare.wire.Seen> }
+
+/// Every account reads the same record, whatever was written: the name of the secret is the record.
+priv layer onset.core.ports.SecretStore.Written: onset.core.ports.SecretStore {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { .Some(key.text.clone()) }
+    fn set(_key: onset.core.ids.SecretRef, _secret: str) fails { onset.core.error.InflectError } { }
+    fn delete(_key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { }
+}
+
+priv bundle Mac = { onset.llm.chatgpt.account.System, onset.os.mac.rsa.System }
+
+/// Any value as the general one.
+priv fn value<T: std.Json>(it: T) -> std.json.Value { std.json.decode<std.json.Value>(std.json.encode(it)) ?? .Null }
+
+priv fn at(now: u64, seconds: i64) -> u64 { (now.to_i64() + seconds).to_u64() }
+
+priv fn age(a: Age) -> Vec<bool> needs { std.sys.Clock } {
+    let now = onset.llm.chatgpt.record.now()
+    let tokens = onset.llm.chatgpt.record.Tokens {
+        id_token: ""
+        access_token: ""
+        refresh_token: if a.refresh { .Some("") } else { .None }
+        scopes: []
+        saved_at: at(now, 0 - a.ago)
+        expires_in: a.expires_in
+        earliest_refresh_at: match a.earliest_in { .Some(seconds) => .Some(at(now, seconds)), .None => .None }
+    }
+    [tokens.is_usable(now), tokens.is_due(now)]
+}
+
+priv fn id_token(c: Check) -> std.json.Value needs { Mac } {
+    let .Ok(keys) = try std.json.decode<onset.llm.chatgpt.id_token.KeySet>(c.keys) else { return value("no keys") }
+    let expected = onset.llm.chatgpt.id_token.Expected { issuer: c.issuer.clone(), client_id: c.client_id.clone(), nonce: c.nonce.clone() }
+    match try onset.llm.chatgpt.id_token.validate(c.token, keys, expected, onset.llm.chatgpt.record.now()) {
+        .Ok(it) => {
+            let all: Vec<Option<str>> = [.Some(it.issuer.clone()), .Some(it.subject.clone()), it.email.clone()]
+            value(all)
+        }
+        .Err(why) => value(why.name())
+    }
+}
+
+priv fn params(target: str) -> Option<Map<str, str>> {
+    let .Some(all) = onset.llm.chatgpt.callback.params_of(target) else { return .None }
+    let sorted = all.clone()
+    sorted.sort_by({ a, b => a.0.cmp(b.0) })
+    let out: Map<str, str> = Map.new()
+    for (name, value) in sorted { out.insert(name.clone(), value.clone()) }
+    .Some(out)
+}
+
+priv fn page(p: Page) -> str needs { onset.os.mac.digest.Digest } {
+    let attempt = onset.llm.chatgpt.oauth.Attempt { client_id: p.client_id.clone(), redirect_uri: "http://127.0.0.1:5000/auth/callback", state: p.state.clone(), nonce: p.text.clone(), verifier: p.text.clone() }
+    match try onset.llm.chatgpt.oauth.Server.new("https://auth.openai.com") {
+        .Ok(server) => server.authorize_url(attempt, p.text, p.account, p.ask_again)
+        .Err(why) => "$why"
+    }
+}
+
+priv fn wrong(why: onset.llm.chatgpt.oauth.TokenError) -> std.json.Value {
+    match why {
+        .Unusable => value("Unusable")
+        .InvalidClient => value("InvalidClient")
+        .Other(it) => value(compare.wire.plain("${it.error()}"))
+    }
+}
+
+/// When it came depends on the clock.
+priv fn timeless(tokens: Result<onset.llm.chatgpt.record.Tokens, onset.llm.chatgpt.oauth.TokenError>) -> std.json.Value {
+    match tokens {
+        .Ok(it) => {
+            let all = it.clone()
+            all.saved_at = 0
+            value(all)
+        }
+        .Err(why) => wrong(why)
+    }
+}
+
+priv fn trip(t: Trip) -> Trod needs { Mac } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let attempt = onset.llm.chatgpt.oauth.Attempt { client_id: t.text.clone(), redirect_uri: "http://127.0.0.1:5000/auth/callback", state: "", nonce: "", verifier: t.text.clone() }
+    let told = match try onset.llm.chatgpt.oauth.Server.new(t.base) {
+        .Ok(server) => match t.what {
+            "exchange" => timeless(try server.exchange(client, attempt, "oaiapp_1", t.text))
+            "refresh" => timeless(try server.refresh(client, "oaiapp_1", t.before))
+            "keys" => match try server.keys(client) { .Ok(_) => value("keys"), .Err(why) => wrong(.Other(why.clone())) }
+            _ => value(server.revoke(client, "oaiapp_1", t.text))
+        }
+        .Err(why) => value("$why")
+    }
+    Trod { value: told, seen: compare.wire.seen(client, t.base) }
+}
+
+priv fn number(n: Option<u32>) -> str { match n { .Some(it) => "$it", .None => "None" } }
+
+priv fn verdict(v: onset.llm.http.Verdict) -> str { std.json.encode(compare.llm.http.plain_verdict(v)) }
+
+priv fn run(w: Work) -> Vec<Step> needs { Mac } fails { onset.core.error.InflectError } {
+    let account = onset.llm.chatgpt.account.Account.new(onset.core.ids.SecretRef { text: w.record.clone() }, w.lock_file, onset.llm.chatgpt.account.Endpoints { issuer: w.base.clone(), api: "${w.base}/v1" })?
+    defer onset.llm.chatgpt.account.end(move account)
+    let luna = onset.llm.chatgpt.provider.ChatGpt.new(onset.core.ids.ProviderId { text: "chatgpt" }, w.model)?
+    defer onset.llm.chatgpt.provider.end(move luna)
+    let told: Vec<Step> = []
+    for step in w.steps {
+        let tokens: Vec<str> = []
+        let said = match step {
+            "check" => {
+                let shown = verdict(luna.check(account, 5_000_000_000))
+                if shown.contains(compare.wire.BROKE) { compare.wire.BROKE.clone() } else { shown }
+            }
+            "warm" => match try luna.warm(account, std.perf.now_ns() + 5_000_000_000) { .Ok(_) => "warm", .Err(why) => compare.wire.plain("$why") }
+            _ => {
+                let req = onset.core.ports.LlmRequest { system_prompt: w.system.clone(), user_prompt: w.user.clone(), max_tokens: 64, temperature: 0.2, deadline_ns: std.perf.now_ns() + 5_000_000_000 }
+                let done = try luna.complete(account, req, { => false }, { token =>
+                    tokens.push(token.clone())
+                    true
+                })
+                match done {
+                    .Ok(it) => "${it.text} ${number(it.prompt_tokens)} ${number(it.completion_tokens)}"
+                    .Err(why) => compare.wire.plain("$why")
+                }
+            }
+        }
+        if said.contains(compare.wire.BROKE) {
+            tokens.clear()
+            said = compare.wire.BROKE.clone()
+        }
+        let status = account.status()?
+        let state = match status.state {
+            .SignedOut => "out"
+            .WaitingForBrowser => "waiting"
+            .Connected { plan_use } => if plan_use { "in" } else { "no plan" }
+            .SignInAgain => "again"
+        }
+        told.push(Step { said, tokens, state, email: status.email.clone(), limit: status.limit_reached, knows: status.knows_account })
+    }
+    told
+}
+
+priv fn requests(w: Work) -> Told needs { Mac } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let told = match try run(w) { .Ok(steps) => value(steps), .Err(why) => value(compare.wire.plain("$why")) }
+    Told { told, seen: compare.wire.seen(client, w.base) }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { Mac } {
+    match name {
+        "record" => c.saved<onset.llm.chatgpt.record.Record>()
+        "age" => c.run<Age, Vec<bool>>(age)
+        "id_token" => c.run<Check, std.json.Value>(id_token)
+        "params" => c.run<str, Option<Map<str, str>>>(params)
+        "page" => c.run<Page, str>(page)
+        "as_code" => c.run(onset.llm.chatgpt.oauth.as_code)
+        "error_code" => c.run<str, Option<str>>(onset.llm.chatgpt.oauth.error_code)
+        "describe" => c.run<Shown, str> { s => onset.llm.chatgpt.oauth.describe(s.who, s.status, s.code, s.request) }
+        "trip" => c.run<Trip, Trod>(trip)
+        "requests" => c.run<Work, Told>(requests)
+        _ => {}
+    }
+}
+
+@export("compare_llm_chatgpt")
+pub fn run_all(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.signature.Keys, onset.core.ports.SecretStore.Written } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

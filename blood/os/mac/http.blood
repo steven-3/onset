@@ -1,11 +1,25 @@
 /// HTTP through URLSession, which trusts what the system trusts, keeps connections open between
 /// requests and speaks HTTP/2 by itself. An answer is read in pieces, as they come, on the thread
 /// that asked.
+///
+/// URLSession hands over what came by calling back, one call at a time for all requests of a
+/// client. It reads on only while that call returns, so the call waits here for the reader. That
+/// keeps a file of gigabytes out of memory. It also means that an answer nobody reads holds up the
+/// others of its client: whoever leaves one waiting has a client of its own.
+///
+/// An answer in chunks over HTTP/1.1 that breaks off looks like one that is whole.
 namespace onset.os.mac.http
 
 pub const MAX_ERROR: u64 = 64 * 1024
 
+/// How much of an answer is handed over at once, and how many such pieces wait for the reader.
+const PIECE: i64 = 64 * 1024
+const WAITING: u64 = 8
+
 const ALLOW: i64 = 1
+
+/// `NSURLErrorNetworkConnectionLost`.
+const CUT_OFF: i64 = -1005
 
 @repr(transparent) linear struct Pool { priv raw: u64 }
 
@@ -31,7 +45,7 @@ pub shareable extern service Http {
     @c_symbol("onset_http_head") fn head_call() -> std.ffi.CFn<fn(onset.os.mac.cf.Ref, u64, u64, u64, onset.os.mac.cf.Ref, std.ffi.Ptr<Block>)>
     @c_symbol("onset_http_moved") fn moved_call() -> std.ffi.CFn<fn(onset.os.mac.cf.Ref, u64, u64, u64, u64, u64, std.ffi.Ptr<Block>)>
     @c_symbol("onset_http_data") fn data_call() -> std.ffi.CFn<fn(onset.os.mac.cf.Ref, u64, u64, u64, onset.os.mac.cf.Ref)>
-    @c_symbol("onset_http_done") fn done_call() -> std.ffi.CFn<fn(onset.os.mac.cf.Ref, u64, u64, u64, Option<onset.os.mac.cf.Ref>)>
+    @c_symbol("onset_http_done") fn done_call() -> std.ffi.CFn<fn(onset.os.mac.cf.Ref, u64, u64, onset.os.mac.cf.Ref, Option<onset.os.mac.cf.Ref>)>
 
     @objc_class("NSURLSessionConfiguration") fn configurations() -> onset.os.mac.cf.Ref
     @objc("ephemeralSessionConfiguration") fn ephemeral(configurations: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref
@@ -61,6 +75,8 @@ pub shareable extern service Http {
     @objc("statusCode") fn status(response: onset.os.mac.cf.Ref) -> i64
     @objc("valueForHTTPHeaderField:") fn header(response: onset.os.mac.cf.Ref, name: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
     @objc("response") fn response(task: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref>
+    @objc("countOfBytesReceived") fn received(task: onset.os.mac.cf.Ref) -> i64
+    @objc("countOfBytesExpectedToReceive") fn expected(task: onset.os.mac.cf.Ref) -> i64
     @objc("code") fn error_code(error: onset.os.mac.cf.Ref) -> i64
     @objc("localizedDescription") fn error_text(error: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref
 }
@@ -85,22 +101,27 @@ pub enum Failure {
     Network { code: i64, text: str }
 }
 
-/// What to say about a request to `url` that got no answer.
-pub fn failure_text(url: str, why: Failure) -> str {
+/// Why, in a few words for the end of a sentence. `onset.core.failure` knows a certificate that is out
+/// of date, not trusted, of an unknown maker or not valid yet by the words the Rust has for it.
+pub fn Failure.words(why: Failure) -> str {
     match why {
-        // A certificate that is out of date, not trusted, of an unknown maker, or not valid yet.
-        .Network { code: -1201 | -1202 | -1203 | -1204, .. } => onset.core.copy.NET_NOT_TRUSTED.clone()
-        .Network { text, .. } => onset.core.failure.web_request_failure(url, text)
-        .TimedOut => onset.core.failure.web_request_failure(url, "timeout")
-        .BadAddress => onset.core.failure.web_request_failure(url, "invalid address")
+        .Network { code: -1201 | -1202 | -1203 | -1204, text } => "invalid peer certificate: $text"
+        .Network { text, .. } => text.clone()
+        .TimedOut => "timeout"
+        .BadAddress => "invalid address"
     }
 }
+
+/// What to say about a request to `url` that got no answer.
+pub fn failure_text(url: str, why: Failure) -> str { onset.core.failure.web_request_failure(url, why.words()) }
 
 pub struct Request {
     pub url: str
     /// Without one this is a GET, else a POST.
     pub body: Option<Vec<u8>> = .None
     pub headers: Vec<(str, str)> = []
+    /// Holds no secret and what comes is checked, so any server may be asked, also without https.
+    pub is_public: bool = false
 }
 
 /// What the session tells the thread that asked.
@@ -118,8 +139,19 @@ pub struct Arrival { pub request: u64, pub step: Step }
 
 struct Flight { request: u64, door: std.sync.Sink<Arrival> }
 
-fn Flight.tell(flight: Flight, move step: Step) {
-    let _ = flight.door.try_send(Arrival { request: flight.request, step: move step })
+/// Waits while the queue is full. False when nobody reads it any more.
+fn Flight.tell(flight: Flight, move step: Step) -> bool {
+    move flight.door.send(Arrival { request: flight.request, step: move step }) is .Ok(_)
+}
+
+fn Flight.pour(flight: Flight, data: onset.os.mac.cf.Ref) needs { onset.os.mac.cf.Cf } {
+    let length = onset.os.mac.cf.Cf.data_length(data)
+    let at: i64 = 0
+    while at < length {
+        let size = std.num.min(length - at, PIECE)
+        if !flight.tell(.Data { bytes: onset.os.mac.cf.part_of(data, at, size) }) { return }
+        at += size
+    }
 }
 
 /// One for the whole app: it holds the open connections.
@@ -174,7 +206,9 @@ fn head(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, re
     provide { std.Unsafe } {
         provide { Http, Blocks } {
             let status = Http.status(response)
-            onset.os.context.with<Flight>(flight_of(this), { flight => flight.tell(.Head { status }) })
+            onset.os.context.with<Flight>(flight_of(this), { flight => {
+                let _ = flight.tell(.Head { status })
+            } })
             Blocks.allow(answer.read().call, answer, ALLOW)
         }
     }
@@ -189,19 +223,22 @@ fn moved(_this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, 
 @c_fn("onset_http_data")
 fn data(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, data: onset.os.mac.cf.Ref) {
     provide { std.Unsafe, System } {
-        let bytes = onset.os.mac.cf.bytes_of(data)
-        onset.os.context.with<Flight>(flight_of(this), { flight => flight.tell(.Data { bytes: bytes.clone() }) })
+        onset.os.context.with<Flight>(flight_of(this), { flight => flight.pour(data) })
     }
 }
 
 @c_fn("onset_http_done")
-fn done(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, error: Option<onset.os.mac.cf.Ref>) {
+fn done(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, task: onset.os.mac.cf.Ref, error: Option<onset.os.mac.cf.Ref>) {
     provide { std.Unsafe, System } {
         let step: Step = match error {
-            .None => .Done
+            // The system takes an answer for whole that is shorter than it said, unless its status is
+            // a good one. When it came in chunks nothing tells, so whoever reads one needs its end.
+            .None => if Http.received(task) < Http.expected(task) { .Failed { code: CUT_OFF, text: "the connection ended before all of the answer came" } } else { .Done }
             .Some(why) => .Failed { code: Http.error_code(why), text: onset.os.mac.cf.text_of(Http.error_text(why)) ?? "" }
         }
-        onset.os.context.with<Flight>(flight_of(this), { flight => flight.tell(step.clone()) })
+        onset.os.context.with<Flight>(flight_of(this), { flight => {
+            let _ = flight.tell(step.clone())
+        } })
     }
 }
 
@@ -226,7 +263,7 @@ pub linear struct Answer {
 pub fn Client.open(client: Client, request: Request, request_id: u64, door: std.sync.Sink<Arrival>) -> Task needs { System } fails { Failure } {
     let pool = Http.pool_push()
     defer end_pool(move pool)
-    let made = Http.request(Http.requests(), address(request.url)?)
+    let made = Http.request(Http.requests(), address(request.url, request.is_public)?)
     if request.body is .Some(bytes) {
         set_text(made, "POST", { to, method => Http.set_method(to, method) })
         let body = onset.os.mac.cf.data(bytes)
@@ -234,6 +271,8 @@ pub fn Client.open(client: Client, request: Request, request_id: u64, door: std.
         onset.os.mac.cf.release(move body)
     }
     for (name, value) in request.headers {
+        // A line break would begin a header of its own.
+        if onset.core.strings.any(value, { c => (c < 32 && c != '\t') || c == 127 }) { fail .Network { code: 0, text: "a header holds what no header can" } }
         let name = onset.os.mac.cf.string(name)
         defer onset.os.mac.cf.release(move name)
         set_text(made, value, { to, value => Http.set_header(to, value, name.as_ref()) })
@@ -260,7 +299,7 @@ pub fn drop_task(move task: Task) needs { System } {
 
 /// Sends `request` and waits for the head of the answer. `deadline` is a time of `std.perf.now_ns`.
 pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer needs { System } fails { Failure } {
-    let steps: std.sync.Channel<Arrival> = std.sync.Channel.unbounded()
+    let steps: std.sync.Channel<Arrival> = std.sync.Channel.new(WAITING)
     let door = steps.sink()
     let opened = try client.open(request, 0, door)
     std.sync.Sink.release(move door)
@@ -288,20 +327,20 @@ fn set_text(on: onset.os.mac.cf.Ref, text: str, set: (onset.os.mac.cf.Ref, onset
 
 /// The address as the system reads it. Without https a key would be readable on the way, so that is
 /// only for a model on this Mac.
-fn address(text: str) -> onset.os.mac.cf.Ref needs { System } fails { Failure } {
+fn address(text: str, is_public: bool) -> onset.os.mac.cf.Ref needs { System } fails { Failure } {
     let made = onset.os.mac.cf.string(text)
     defer onset.os.mac.cf.release(move made)
     let .Some(url) = Http.url(Http.urls(), made.as_ref()) else { fail .BadAddress }
     let scheme = lower(Http.scheme(url))
     let host = lower(Http.host(url))
     if host == "" || Http.user(url) is .Some(_) { fail .BadAddress }
-    if scheme != "https" && !(scheme == "http" && is_this_mac(host)) { fail .BadAddress }
+    if scheme != "https" && !(scheme == "http" && (is_public || is_this_mac(host))) { fail .BadAddress }
     url
 }
 
 /// Whether a request there can carry a secret: over https, or to this Mac.
 pub fn is_safe(url: str) -> bool needs { System } {
-    let found: Option<onset.os.mac.cf.Ref> = try address(url)
+    let found: Option<onset.os.mac.cf.Ref> = try address(url, false)
     found is .Some(_)
 }
 
@@ -309,7 +348,8 @@ fn lower(part: Option<onset.os.mac.cf.Ref>) -> str needs { onset.os.mac.cf.Cf } 
     match part { .Some(text) => std.text.ascii_lower_str(onset.os.mac.cf.text_of(text) ?? ""), .None => "" }
 }
 
-fn is_this_mac(host: str) -> bool {
+fn is_this_mac(named: str) -> bool {
+    let host = onset.core.strings.trim_end_set(named, ".").to_owned()
     if host == "localhost" || host.ends_with(".localhost") || host == "::1" { return true }
     let parts = host.split(".")
     if parts.len() != 4 || parts[0] != "127" { return false }
@@ -322,9 +362,9 @@ fn is_this_mac(host: str) -> bool {
 
 fn Answer.step(mut answer: Answer, deadline: u64) -> Step fails { Failure } {
     let wait = deadline.saturating_sub(std.perf.now_ns())
-    match answer.steps.recv_timeout(wait) {
+    match move answer.steps.recv_timeout(wait) {
         .Ok(arrival) => {
-            let step = arrival.step.clone()
+            let Arrival { request: _, step } = move arrival
             if step is .Failed { code, text } { fail .Network { code, text: text.clone() } }
             step
         }
@@ -335,12 +375,16 @@ fn Answer.step(mut answer: Answer, deadline: u64) -> Step fails { Failure } {
 /// Adds the next piece to `out`. False when there is none any more.
 pub fn Answer.read(mut answer: Answer, mut out: Vec<u8>, deadline: u64) -> bool fails { Failure } {
     if answer.ended { return false }
-    if answer.step(deadline)? is .Data { bytes } {
-        out.append_cloned(bytes)
-        return true
+    match move answer.step(deadline)? {
+        .Data { bytes } => {
+            out.append_move(move bytes)
+            true
+        }
+        _ => {
+            answer.ended = true
+            false
+        }
     }
-    answer.ended = true
-    false
 }
 
 pub fn Answer.header(answer: Answer, name: str) -> Option<str> needs { System } {
@@ -355,6 +399,8 @@ pub fn Answer.header(answer: Answer, name: str) -> Option<str> needs { System } 
 
 pub fn close(move answer: Answer) needs { System } {
     let Answer { status: _, task, steps, ended: _ } = move answer
+    // First, because a call that waits for a place in the queue holds what `drop_task` takes back.
+    steps.close()
     drop_task(move task)
     std.sync.Channel.release(move steps)
 }

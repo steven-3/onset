@@ -1,0 +1,382 @@
+/// Brings the file of a model to its place. It is written beside that as `.part`, goes on there after
+/// a break, and gets its name only when its size and its SHA-256 are right.
+namespace onset.models.download
+
+const CHUNK: u64 = 64 * 1024
+const CONNECT_NS: u64 = 15 * onset.models.web.SECOND
+/// How long a cancelled download may go on where nothing arrives.
+const LOOK_UP_NS: u64 = 100_000_000
+
+/// When a download that lost its network is taken up again, in seconds from the last bytes that came.
+/// After these it waits for a click.
+pub const RETRY_DELAYS: [u64; 3] = [15, 60, 300]
+
+@derive(std.Json, Eq)
+pub struct Outcome {
+    pub path: str
+    pub size_bytes: u64
+    pub sha256: str
+    pub already_installed: bool
+}
+
+/// The bytes a download still needs on its disk, and the fewer bytes that are free there.
+@derive(std.Json, Copy, Eq)
+pub struct SpaceShort { pub needed: u64, pub free: u64 }
+
+pub struct Downloader {
+    pub progress_ns: u64 = 100_000_000
+    /// What has to stay free on the disk.
+    pub margin: u64 = 16_777_216
+    /// How long nothing may come. The whole download has no limit, so that a slow connection gets there.
+    pub stall_ns: u64 = 30_000_000_000
+    /// Home folders, which no reason of a failure may name: `onset.core.failure.home_prefixes`.
+    pub homes: Vec<str> = []
+}
+
+pub bundle System = { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk }
+
+/// Why it ended, and what the window shows then, unless nothing had begun.
+priv struct Stopped { error: onset.core.error.InflectError, shown: Option<(u64, Option<u64>)> }
+
+priv fn network(why: str, bytes: u64, total: Option<u64>) -> Stopped { Stopped { error: .Network(why.clone()), shown: .Some((bytes, total)) } }
+
+/// Whether the disk has too little room for what is left to download of `spec`.
+pub fn Downloader.space_short(d: Downloader, spec: onset.core.model.ModelSpec, destination: str) -> Option<SpaceShort> needs { std.sys.Fs, onset.os.mac.disk.Disk } fails { onset.core.error.InflectError } {
+    let have = file_size(part_path(destination)) ?? 0
+    let needed = spec.size_bytes.saturating_sub(have).saturating_add(d.margin)
+    let free = try { onset.os.mac.disk.available(folder_of(destination))? } catch { why => fail io(why) }
+    if free < needed { .Some(SpaceShort { needed, free }) } else { .None }
+}
+
+/// Downloads `spec` to `destination`, or finds it there. Only one program at a time does that for one
+/// file. `cancelled` is asked between the pieces.
+pub fn Downloader.download(
+    d: Downloader,
+    spec: onset.core.model.ModelSpec,
+    destination: str,
+    cancelled: () -> bool,
+    on_progress: onset.core.model.DownloadProgress -> (),
+) -> Outcome needs { System } fails { onset.core.error.InflectError } {
+    let lock = lock_target(destination)?
+    defer onset.os.lock.release(move lock)
+    d.download_locked(spec, destination, cancelled, on_progress)?
+}
+
+/// `download` for who holds the lock on `destination` already.
+pub fn Downloader.download_locked(
+    d: Downloader,
+    spec: onset.core.model.ModelSpec,
+    destination: str,
+    cancelled: () -> bool,
+    on_progress: onset.core.model.DownloadProgress -> (),
+) -> Outcome needs { System } fails { onset.core.error.InflectError } {
+    match try d.run(spec, destination, cancelled, on_progress) {
+        .Ok(outcome) => outcome.clone()
+        .Err(stopped) => {
+            if stopped.shown is .Some(at) {
+                let message = onset.core.failure.FailureReason.from_error(stopped.error, d.homes).detail()
+                tell(spec, at.0, at.1, .Failed { message }, on_progress)
+            }
+            fail stopped.error.clone()
+        }
+    }
+}
+
+priv fn Downloader.run(
+    d: Downloader,
+    spec: onset.core.model.ModelSpec,
+    destination: str,
+    cancelled: () -> bool,
+    on_progress: onset.core.model.DownloadProgress -> (),
+) -> Outcome needs { System } fails { Stopped } {
+    if installed(spec, destination)? is .Some(sum) {
+        let size = file_size(destination) ?? 0
+        tell(spec, size, .Some(size), .Completed, on_progress)
+        return Outcome { path: destination.clone(), size_bytes: size, sha256: sum, already_installed: true }
+    }
+    if cancelled() { fail Stopped { error: onset.models.web.cancelled_failure(), shown: .Some((0, hint(spec))) } }
+
+    let part = part_path(destination)
+    let have = file_size(part) ?? 0
+    if spec.size_bytes > 0 && have > spec.size_bytes {
+        remove(part)
+        have = 0
+    }
+    if spec.size_bytes > 0 && have == spec.size_bytes {
+        if finish(spec, part, destination, have, on_progress)? is .Some(outcome) { return outcome }
+        remove(part)
+        have = 0
+    }
+    if spec.size_bytes > 0 { d.check_space(destination, spec.size_bytes - have, have, hint(spec))? }
+    let url = try { onset.models.huggingface.download_url(spec.source)? } catch { error => fail Stopped { error, shown: .None } }
+    tell(spec, have, hint(spec), .Resolving, on_progress)
+    // Of its own, because a download keeps its client busy.
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    d.fetch(client, url, spec, destination, part, have, cancelled, on_progress)?
+}
+
+/// Asks for what is missing after the first `start` bytes, and writes it.
+priv fn Downloader.fetch(
+    d: Downloader,
+    client: onset.os.mac.http.Client,
+    url: str,
+    spec: onset.core.model.ModelSpec,
+    destination: str,
+    part: str,
+    start: u64,
+    cancelled: () -> bool,
+    on_progress: onset.core.model.DownloadProgress -> (),
+) -> Outcome needs { System } fails { Stopped } {
+    let have = start
+    let range: Option<str> = if have > 0 { .Some("bytes=$have-") } else { .None }
+    let answer = match move (try onset.models.web.follow(client, url, range, CONNECT_NS + d.stall_ns, cancelled)) {
+        .Ok(answer) => answer
+        .Err(error) => fail Stopped { error, shown: .Some((have, hint(spec))) }
+    }
+    let status = answer.status
+    let length = header_number(answer.header("content-length"))
+    let given = answer.header("content-range")
+    let total = length
+    if have > 0 && (status == 416 || status == 206) {
+        let next: Option<(u64, Option<u64>)> = if status == 206 { range_start(given) } else { .None }
+        if next is .Some(from) && from.0 == have {
+            total = from.1
+            if total is .None && length is .Some(more) && more <= std.u64.MAX - have { total = .Some(have + more) }
+        } else {
+            onset.os.mac.http.close(move answer)
+            // Nothing is missing, or the server has another file than the one this began with.
+            if status == 416 && whole_range(given) is .Some(all) && all == have && finish(spec, part, destination, have, on_progress)? is .Some(outcome) { return outcome }
+            remove(part)
+            return d.fetch(client, url, spec, destination, part, 0, cancelled, on_progress)?
+        }
+    } else if status == 200 {
+        have = 0
+    } else {
+        onset.os.mac.http.close(move answer)
+        fail network(onset.core.copy.net_refused(status.to_u16()), have, hint(spec))
+    }
+    defer onset.os.mac.http.close(move answer)
+    if total is .None { total = hint(spec) }
+    if total is .Some(all) {
+        if spec.size_bytes > 0 && all != spec.size_bytes {
+            remove(part)
+            fail network("size mismatch for '${spec.id}': expected ${spec.size_bytes} bytes, server reported $all bytes", 0, hint(spec))
+        }
+        if spec.size_bytes == 0 { d.check_space(destination, all.saturating_sub(have), have, total)? }
+    }
+    d.write(mut answer, url, spec, destination, part, have, total, cancelled, on_progress)?
+}
+
+/// Writes the body of `answer` behind the first `have` bytes of the part, and gives that its name.
+priv fn Downloader.write(
+    d: Downloader,
+    mut answer: onset.os.mac.http.Answer,
+    url: str,
+    spec: onset.core.model.ModelSpec,
+    destination: str,
+    part: str,
+    have: u64,
+    total: Option<u64>,
+    cancelled: () -> bool,
+    on_progress: onset.core.model.DownloadProgress -> (),
+) -> Outcome needs { System } fails { Stopped } {
+    let file = try { std.sys.Fs.open(part, if have > 0 { .ReadWrite } else { .Truncate })? } catch { why => fail quiet(why) }
+    defer std.sys.Fs.close_quiet(move file)
+    let sum = onset.os.mac.digest.Sha256.new()
+    if have > 0 { add_start(file, have, total, cancelled, mut sum)? }
+    let got = have
+    tell(spec, got, total, .Downloading, on_progress)
+    let told_at = std.perf.now_ns()
+    let piece: Vec<u8> = []
+    let patience = std.perf.now_ns() + d.stall_ns
+    loop {
+        if cancelled() { fail Stopped { error: onset.models.web.cancelled_failure(), shown: .Some((got, total)) } }
+        let more = try { answer.read(mut piece, std.num.min(patience, std.perf.now_ns() + LOOK_UP_NS))? } catch {
+            why => {
+                if why is .TimedOut && std.perf.now_ns() < patience { continue }
+                fail network("stream read error for '$url': ${why.words()}", got, total)
+            }
+        }
+        if !more { break }
+        try { std.sys.Fs.write_at(file, got, piece)? } catch { why => fail quiet(why) }
+        sum.add(piece)
+        got += piece.len()
+        piece.clear()
+        // Nothing that comes now can make it right, and it could fill the disk.
+        if spec.size_bytes > 0 && got > spec.size_bytes { break }
+        let now = std.perf.now_ns()
+        patience = now + d.stall_ns
+        if now - told_at >= d.progress_ns {
+            tell(spec, got, total, .Downloading, on_progress)
+            told_at = now
+        }
+    }
+
+    if total is .Some(all) && got < all { fail network("incomplete download for '${spec.id}': received $got of $all bytes", got, total) }
+    if spec.size_bytes > 0 && got != spec.size_bytes {
+        remove(part)
+        fail network("size mismatch for '${spec.id}': expected ${spec.size_bytes} bytes, got more", got, hint(spec))
+    }
+    tell(spec, got, .Some(got), .Verifying, on_progress)
+    let sha256 = sum.hex()
+    if spec.sha256 is .Some(expected) && !is_same_sum(expected, sha256) {
+        remove(part)
+        fail network("SHA-256 mismatch for '${spec.id}': expected ${onset.core.chars.trim(expected)}, got $sha256", got, .Some(got))
+    }
+    give_name(part, destination)?
+    tell(spec, got, .Some(got), .Completed, on_progress)
+    Outcome { path: destination.clone(), size_bytes: got, sha256, already_installed: false }
+}
+
+/// Adds what an earlier try left in `file` to `sum`.
+priv fn add_start(file: std.os.Fd, have: u64, total: Option<u64>, cancelled: () -> bool, mut sum: onset.os.mac.digest.Sha256) needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { Stopped } {
+    let piece = std.bytes.Bytes.with_capacity(CHUNK)
+    let at: u64 = 0
+    while at < have {
+        if cancelled() { fail Stopped { error: onset.models.web.cancelled_failure(), shown: .Some((have, total)) } }
+        piece.clear()
+        let n = try { std.sys.Fs.read_at(file, at, std.num.min(have - at, CHUNK), mut piece)? } catch { why => fail Stopped { error: io(why), shown: .Some((have, total)) } }
+        if n == 0 { fail Stopped { error: .Io("partial file shrank while hashing prefix"), shown: .Some((have, total)) } }
+        sum.add(piece.view_of())
+        at += n
+    }
+}
+
+/// A part that is whole gets its name, if it is the right one.
+priv fn finish(spec: onset.core.model.ModelSpec, part: str, destination: str, have: u64, on_progress: onset.core.model.DownloadProgress -> ()) -> Option<Outcome> needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { Stopped } {
+    tell(spec, have, .Some(have), .Verifying, on_progress)
+    let (size, sha256) = try { measured(part)? } catch { why => fail quiet(why) }
+    if (spec.size_bytes > 0 && size != spec.size_bytes) || !fits(spec, sha256) { return .None }
+    give_name(part, destination)?
+    tell(spec, size, .Some(size), .Completed, on_progress)
+    .Some(Outcome { path: destination.clone(), size_bytes: size, sha256, already_installed: false })
+}
+
+/// The SHA-256 of the file that is at `destination` already, if it is the right one.
+priv fn installed(spec: onset.core.model.ModelSpec, destination: str) -> Option<str> needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { Stopped } {
+    let .Some(size) = file_size(destination) else { return .None }
+    if spec.size_bytes > 0 && size != spec.size_bytes { return .None }
+    let (_, sha256) = try { measured(destination)? } catch { why => fail quiet(why) }
+    if fits(spec, sha256) { .Some(sha256) } else { .None }
+}
+
+priv fn Downloader.check_space(d: Downloader, destination: str, needed: u64, have: u64, total: Option<u64>) needs { onset.os.mac.disk.Disk } fails { Stopped } {
+    let folder = folder_of(destination)
+    let free = try { onset.os.mac.disk.available(folder)? } catch {
+        why => fail Stopped { error: .Io("failed checking free disk space for '$folder': ${why.kind}"), shown: .Some((have, total)) }
+    }
+    let required = needed.saturating_add(d.margin)
+    if free < required {
+        let why = "insufficient disk space in '$folder': need $required bytes ($needed plus ${d.margin} margin), only $free bytes available"
+        fail Stopped { error: .Io(why), shown: .Some((have, total)) }
+    }
+}
+
+/// It is on the disk first: a computer that loses power right after would otherwise have a model
+/// under that name with holes in it.
+priv fn give_name(part: str, destination: str) needs { std.sys.Fs } fails { Stopped } {
+    try {
+        let file = std.sys.Fs.open(part, .WriteOnly)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.sync(file, .Stable)?
+        std.sys.Fs.rename(part, destination)?
+    } catch { why => fail quiet(why) }
+}
+
+/// The size of the file at `path` and its SHA-256.
+pub fn measured(path: str) -> (u64, str) needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let sum = onset.os.mac.digest.Sha256.new()
+    let size: u64 = 0
+    let piece = std.bytes.Bytes.with_capacity(CHUNK)
+    while std.sys.Fs.read_some_max(file, mut piece, CHUNK)? > 0 {
+        size += piece.len()
+        sum.add(piece.view_of())
+        piece.clear()
+    }
+    (size, sum.hex())
+}
+
+pub fn part_path(destination: str) -> str { "${destination}.part" }
+
+/// Waits for the lock on `destination`. A download holds it for as long as it runs.
+pub fn lock_target(destination: str) -> onset.os.lock.Lock needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let path = lock_path(destination)?
+    match move (try onset.os.lock.wait(path)) {
+        .Ok(lock) => lock
+        .Err(why) => fail .Io("failed acquiring download lock '$path': ${why.kind}")
+    }
+}
+
+/// None when a download of that file is running.
+pub fn try_lock_target(destination: str) -> Option<onset.os.lock.Lock> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let path = lock_path(destination)?
+    match move (try onset.os.lock.now(path)) {
+        .Ok(lock) => lock
+        .Err(why) => fail .Io("failed checking download lock '$path': ${why.kind}")
+    }
+}
+
+priv fn lock_path(destination: str) -> str needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let folder = onset.core.paths.join(folder_of(destination), ".locks")
+    try { std.sys.Fs.make_dir_all(folder)? } catch { why => fail io(why) }
+    onset.core.paths.join(folder, "${onset.core.paths.file_name(destination) ?? "model"}.lock")
+}
+
+/// `Path::parent`, with `.` where there is none.
+priv fn folder_of(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    if end == 0 { return "." }
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[..end].clone()
+}
+
+/// What `?` makes of a failed file operation in the Rust.
+pub fn io(why: std.sys.IoError) -> onset.core.error.InflectError { .Io("${why.kind}") }
+
+priv fn quiet(why: std.sys.IoError) -> Stopped { Stopped { error: io(why), shown: .None } }
+
+/// The size of the file at `path`, or where a link there leads. None for anything but a file.
+pub fn file_size(path: str) -> Option<u64> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(about) && about.kind is .File { .Some(about.len) } else { .None }
+}
+
+/// What stays is found again by the next try.
+priv fn remove(path: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove(path)).is_ok() }
+
+priv fn hint(spec: onset.core.model.ModelSpec) -> Option<u64> { if spec.size_bytes > 0 { .Some(spec.size_bytes) } else { .None } }
+
+priv fn is_same_sum(expected: str, sum: str) -> bool { onset.core.chars.ascii_lowercase(onset.core.chars.trim(expected)) == sum }
+
+priv fn fits(spec: onset.core.model.ModelSpec, sum: str) -> bool {
+    match spec.sha256 { .Some(expected) => is_same_sum(expected, sum), .None => true }
+}
+
+priv fn tell(spec: onset.core.model.ModelSpec, bytes: u64, total: Option<u64>, move phase: onset.core.model.DownloadPhase, on_progress: onset.core.model.DownloadProgress -> ()) {
+    on_progress(onset.core.model.DownloadProgress { model_id: spec.id.clone(), downloaded_bytes: bytes, total_bytes: total, phase })
+}
+
+priv fn header_number(value: Option<str>) -> Option<u64> {
+    let .Some(text) = value else { return .None }
+    onset.update.whole_number(onset.core.chars.trimmed(text))
+}
+
+/// Where the part in `bytes 5-9/10` starts, and how large the file is, unless that says `*`.
+priv fn range_start(value: Option<str>) -> Option<(u64, Option<u64>)> {
+    let .Some(text) = value else { return .None }
+    let .Some(rest) = onset.core.strings.after(onset.core.chars.trim(text), "bytes ") else { return .None }
+    let .Ok(sides) = try std.text.split_once(rest, "/") else { return .None }
+    let .Ok(ends) = try sides.before.split_once("-") else { return .None }
+    let .Some(from) = onset.update.whole_number(onset.core.chars.trimmed(ends.before)) else { return .None }
+    .Some((from, onset.update.whole_number(onset.core.chars.trimmed(sides.after))))
+}
+
+/// The size in `bytes */10`.
+priv fn whole_range(value: Option<str>) -> Option<u64> {
+    let .Some(text) = value else { return .None }
+    let .Some(rest) = onset.core.strings.after(onset.core.chars.trim(text), "bytes */") else { return .None }
+    onset.update.whole_number(onset.core.chars.trimmed(rest))
+}

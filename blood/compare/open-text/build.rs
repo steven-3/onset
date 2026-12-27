@@ -54,13 +54,22 @@ fn main() {
     let inside = here.join("inside");
     if inside.exists() {
         println!("cargo:rerun-if-changed={}", inside.display());
-        for entry in std::fs::read_dir(inside).unwrap() {
-            let entry = entry.unwrap();
-            let module = out.join("src").join(entry.file_name());
-            let more = std::fs::read_to_string(entry.path()).unwrap();
-            let all = std::fs::read_to_string(&module).unwrap();
-            let all = format!("{all}\npub mod inside {{\nuse super::*;\n{more}}}\n");
-            std::fs::write(module, all).unwrap();
+        open(&inside, &out.join("src"));
+    }
+}
+
+/// Adds each file below `inside` to the module of the same place.
+fn open(inside: &Path, modules: &Path) {
+    for entry in std::fs::read_dir(inside).unwrap() {
+        let entry = entry.unwrap();
+        let module = modules.join(entry.file_name());
+        if entry.path().is_dir() {
+            open(&entry.path(), &module);
+            continue;
         }
+        let more = std::fs::read_to_string(entry.path()).unwrap();
+        let all = std::fs::read_to_string(&module).unwrap();
+        let all = format!("{all}\npub mod inside {{\nuse super::*;\n{more}}}\n");
+        std::fs::write(module, all).unwrap();
     }
 }

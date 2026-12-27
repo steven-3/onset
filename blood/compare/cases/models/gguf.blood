@@ -1,0 +1,27 @@
+namespace compare.models.gguf
+
+@derive(std.Json)
+priv struct Remote { base: str, path: str }
+
+priv bundle Mac = { std.sys.Fs, onset.os.mac.http.System }
+
+priv fn remote(it: Remote) -> compare.wire.Told<onset.models.gguf.Inspection> needs { Mac } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let result = try onset.models.gguf.inspect_remote(client, "${it.base}${it.path}")
+    compare.wire.told(move result, compare.wire.seen(client, it.base))
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { Mac } {
+    match name {
+        "bytes" => c.run<str, compare.wire.Told<onset.models.gguf.Inspection>> { text => compare.wire.told(try onset.models.gguf.inspect_bytes(std.enc.base64_decode_vec(text, .Standard) ?? []), []) }
+        "file" => c.run<str, compare.wire.Told<onset.models.gguf.Inspection>> { path => compare.wire.told(try onset.models.gguf.inspect_file(path), []) }
+        "remote" => c.run<Remote, compare.wire.Told<onset.models.gguf.Inspection>>(remote)
+        _ => {}
+    }
+}
+
+@export("compare_models_gguf")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, onset.os.mac.http.System } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

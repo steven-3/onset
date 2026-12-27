@@ -1,0 +1,141 @@
+/// Gemini, over Google's own API.
+namespace onset.llm.gemini
+
+pub const BASE_URL: str = "https://generativelanguage.googleapis.com"
+
+pub struct Gemini {
+    id: onset.core.ids.ProviderId
+    base: onset.llm.http.BaseUrl
+    model: str
+    key: str
+    client: onset.os.mac.http.Client
+}
+
+@derive(std.Json)
+struct Part { text: str }
+
+@derive(std.Json)
+struct Content {
+    @std.Json(omit_empty)
+    role: Option<str>
+    parts: Vec<Part>
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+struct Limits {
+    @std.Json(omit_empty)
+    max_output_tokens: Option<u32>
+    temperature: f32
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Payload {
+    @std.Json(omit_empty)
+    system_instruction: Option<Content>
+    contents: Vec<Content>
+    generation_config: Limits
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Chunk { candidates: Vec<Candidate> = [], usage_metadata: Option<Usage>, error: Option<Fault> }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Candidate { content: Option<Said>, finish_reason: Option<str> }
+
+@derive(std.Json)
+struct Said { parts: Vec<SaidPart> = [] }
+
+@derive(std.Json)
+struct SaidPart { text: Option<str>, thought: Option<bool> }
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+struct Usage { prompt_token_count: Option<u32>, candidates_token_count: Option<u32> }
+
+@derive(std.Json)
+struct Fault { message: Option<str> }
+
+/// `base_url` is `BASE_URL`, or the address of a test's own server.
+pub fn Gemini.new(id: onset.core.ids.ProviderId, base_url: str, model: str, key: str) -> Gemini needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let base = onset.llm.http.BaseUrl.parse(base_url)?
+    let named = onset.core.chars.trimmed(model)
+    let name = named.strip_prefix("models/") ?? named
+    if name.len() == 0 { fail .Llm("model name must not be empty") }
+    let word = onset.core.chars.trimmed(key)
+    if word.len() == 0 { fail .Llm("Gemini API key must not be empty") }
+    Gemini { id: id.clone(), base, model: name, key: word, client: onset.os.mac.http.Client.new() }
+}
+
+pub fn Gemini.end(move p: Gemini) needs { onset.os.mac.http.System } {
+    let Gemini { id: _, base: _, model: _, key: _, client } = move p
+    client.end()
+}
+
+fn payload(system: str, user: str, max_tokens: u32, temperature: f32) -> str {
+    std.json.encode(Payload {
+        system_instruction: if system == "" { .None } else { .Some(Content { role: .None, parts: [Part { text: system.clone() }] }) }
+        contents: [Content { role: .Some("user"), parts: [Part { text: user.clone() }] }]
+        generation_config: Limits { max_output_tokens: if max_tokens > 0 { .Some(max_tokens) } else { .None }, temperature }
+    })
+}
+
+fn Gemini.headers(p: Gemini, streams: bool) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("content-type", "application/json"), ("x-goog-api-key", p.key.clone())]
+    if streams { all.push(("accept", "text/event-stream")) }
+    all
+}
+
+pub fn Gemini.check(p: Gemini, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System } {
+    onset.llm.http.probe(p.client, p.base.endpoint("v1beta/models/${p.model}:generateContent"), payload("", "ping", 1, 0.0), p.headers(false), true, timeout_ns)
+}
+
+pub fn Gemini.complete(p: Gemini, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let started = std.perf.now_ns()
+    if started >= req.deadline_ns { fail onset.llm.http.expired() }
+    let url = p.base.endpoint("v1beta/models/${p.model}:streamGenerateContent?alt=sse")
+    let answer = onset.llm.http.send(p.client, url, .Some(payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature)), p.headers(true), req.deadline_ns)?
+    if !onset.llm.http.is_good(answer.status) {
+        defer onset.os.mac.http.close(move answer)
+        fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
+    }
+    let events = onset.llm.http.events(move answer, req.deadline_ns)
+    defer onset.llm.http.end_events(move events)
+
+    let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
+    let has_any = false
+    let is_whole = false
+    while events.take()? is .Some(event) {
+        let data = onset.core.chars.trimmed(event.data)
+        if data == "" { continue }
+        let chunk: Chunk = try { std.json.decode(data)? } catch { why => fail onset.core.error.InflectError.Llm("malformed Gemini SSE chunk: ${why.format()}") }
+        if chunk.error is .Some(fault) { fail .Llm(fault.message ?? "Gemini stream returned error") }
+        has_any = true
+        if chunk.usage_metadata is .Some(usage) {
+            if usage.prompt_token_count is .Some(_) { out.prompt_tokens = usage.prompt_token_count }
+            if usage.candidates_token_count is .Some(_) { out.completion_tokens = usage.candidates_token_count }
+        }
+        for candidate in chunk.candidates {
+            if candidate.content is .Some(said) {
+                for part in said.parts {
+                    if part.thought ?? false { continue }
+                    if part.text is .Some(text) && text != "" {
+                        out.text.push(text)
+                        if !on_token(text) { fail onset.llm.http.cancelled() }
+                    }
+                }
+            }
+            if candidate.finish_reason is .Some(why) {
+                if why == "MAX_TOKENS" { fail onset.llm.http.cut_off() }
+                is_whole = true
+            }
+        }
+    }
+    if !has_any { fail .Llm("Gemini stream ended without any response chunks") }
+    if !is_whole && out.text != "" { fail onset.llm.http.broken_off() }
+    out.infer_ms = onset.llm.http.ms_since(started)
+    out
+}

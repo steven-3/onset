@@ -1,0 +1,14 @@
+namespace compare.llm.worker_protocol
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "request" => c.saved<onset.llm.worker_protocol.Request>()
+        "event" => c.saved<onset.llm.worker_protocol.Event>()
+        _ => {}
+    }
+}
+
+@export("compare_llm_worker_protocol")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

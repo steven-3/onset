@@ -1,0 +1,60 @@
+namespace onset.llm.http
+
+// Against a small server on this Mac. `blood/compare/cases/llm` holds the answers against the Rust.
+
+priv fn piece(service: str) -> str {
+    let one = match service {
+        "anthropic" => "{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"I think\"}}"
+        "gemini" => "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"I think\"}]}}]}"
+        _ => "{\"choices\":[{\"delta\":{\"content\":\"I think\"}}]}"
+    }
+    "data: $one\n\ndata: $one\n\n"
+}
+
+/// What is said when `on_token` ends the request at its first piece, and how many it got.
+priv fn stopped(service: str, base: str) -> str needs { onset.os.mac.http.System } {
+    let heard: u64 = 0
+    let id = onset.core.ids.ProviderId { text: service.clone() }
+    let req = onset.core.ports.LlmRequest { system_prompt: "", user_prompt: "um", max_tokens: 9, temperature: 0.0, deadline_ns: std.perf.now_ns() + 5_000_000_000 }
+    let said = try {
+        match service {
+            "anthropic" => {
+                let p = onset.llm.anthropic.Anthropic.new(id, base, "m", "sk-secret")?
+                defer p.end()
+                p.complete(req, { _ =>
+                    heard += 1
+                    false
+                })?.text
+            }
+            "gemini" => {
+                let p = onset.llm.gemini.Gemini.new(id, base, "m", "sk-secret")?
+                defer p.end()
+                p.complete(req, { _ =>
+                    heard += 1
+                    false
+                })?.text
+            }
+            _ => {
+                let p = onset.llm.openai.OpenAi.new(id, "$base/v1", "m", .Some("sk-secret"))?
+                defer p.end()
+                p.complete(req, { _ =>
+                    heard += 1
+                    false
+                })?.text
+            }
+        }
+    } catch { why => "$why" }
+    "$said after $heard"
+}
+
+test "a request ends at the piece where it is told to" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for (service, path) in [("openai", "/v1/chat/completions"), ("anthropic", "/v1/messages"), ("gemini", "/v1beta/models/m:streamGenerateContent?alt=sse")] {
+            let page = onset.update.check.Page { path: path.clone(), body: piece(service) }
+            let asked = onset.update.check.with_server([page], { base =>
+                std.test.assert_eq(service, stopped(service, base), "language model error: request cancelled after 1")
+            })?
+            assert asked.len() == 1
+        }
+    }
+}

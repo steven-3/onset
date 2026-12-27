@@ -442,7 +442,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "updates.auto_check"
             group: .Updates
             label: "Check automatically"
-            help: "Looks for a new version in the background: every 30 minutes on Nightly, once a day on Stable."
+            help: "Looks for a new version in the background: every 15 minutes on Nightly, once a day on Stable."
             kind: .Switch
             default_value: .Bool(defaults.updates.auto_check)
             platforms: desktop()

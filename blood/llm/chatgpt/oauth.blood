@@ -1,0 +1,247 @@
+/// The requests of a sign-in to OpenAI's authorization server.
+namespace onset.llm.chatgpt.oauth
+
+/// Stands in for a client id until the first sign-in brings one.
+pub const NEW_CLIENT: str = "dynamic_agent_client"
+const APP_NAME: str = "Onset"
+const SCOPES: str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+/// What the tokens are for, wherever the requests of a test go.
+const RESOURCE: str = "https://api.openai.com/v1"
+const REQUEST_LIMIT: u64 = 20_000_000_000
+const REVOKE_LIMIT: u64 = 5_000_000_000
+const REVOKE_AGAIN_MS: [i64; 2] = [300, 900]
+const TOKEN_BYTES: u64 = 256 * 1024
+
+pub struct Server { issuer: str, base: onset.llm.http.BaseUrl }
+
+/// One trip to the browser. Every value is fresh.
+pub struct Attempt {
+    pub client_id: str
+    pub redirect_uri: str
+    pub state: str
+    pub nonce: str
+    pub verifier: str
+}
+
+@derive(Eq, Show)
+pub enum TokenError {
+    /// The code or the refresh token is of no use any more.
+    Unusable
+    /// OpenAI does not know the client id.
+    InvalidClient
+    Other(onset.llm.chatgpt.failure.Failure)
+}
+
+@derive(std.Json)
+struct TokenAnswer {
+    access_token: str
+    refresh_token: Option<str>
+    id_token: Option<str>
+    token_type: str
+    expires_in: Option<u64>
+    scope: Option<str>
+    earliest_refresh_at: Option<std.json.Value>
+}
+
+@derive(std.Json)
+struct Discovery { revocation_endpoint: str }
+
+pub bundle System = { onset.os.mac.http.System, std.sys.Clock }
+
+pub fn Server.new(issuer: str) -> Server fails { onset.core.error.InflectError } {
+    Server { issuer: issuer.clone(), base: onset.llm.http.BaseUrl.parse(issuer)? }
+}
+
+pub fn Server.name(s: Server) -> str { s.issuer.clone() }
+
+/// The page to open. `ask_again` has the user asked for the plan once more.
+pub fn Server.authorize_url(s: Server, attempt: Attempt, host_id: str, account: Option<onset.llm.chatgpt.record.Account>, ask_again: bool) -> str needs { onset.os.mac.digest.Digest } {
+    let fields: Vec<(str, str)> = [("client_id", attempt.client_id.clone())]
+    if attempt.client_id == NEW_CLIENT { fields.push(("agent_name_hint", APP_NAME)) }
+    fields.push(("ext_agent_host_id", host_id.clone()))
+    if account is .Some(known) {
+        match known.session {
+            .Ended(it) => fields.push(("id_token_hint", it.id_token.clone()))
+            .Active(it) => fields.push(("id_token_hint", it.id_token.clone()))
+            .SignedOut => ()
+        }
+        if known.email is .Some(email) { fields.push(("login_hint", email.clone())) }
+    }
+    fields.push(("response_type", "code"))
+    fields.push(("redirect_uri", attempt.redirect_uri.clone()))
+    fields.push(("scope", SCOPES))
+    fields.push(("resource", RESOURCE))
+    fields.push(("state", attempt.state.clone()))
+    fields.push(("nonce", attempt.nonce.clone()))
+    fields.push(("code_challenge_method", "S256"))
+    fields.push(("code_challenge", challenge(attempt.verifier)))
+    if ask_again { fields.push(("prompt", "consent")) }
+    "${s.base.endpoint("api/accounts/authorize")}?${form(fields)}"
+}
+
+pub fn Server.exchange(s: Server, client: onset.os.mac.http.Client, attempt: Attempt, client_id: str, code: str) -> onset.llm.chatgpt.record.Tokens needs { System } fails { TokenError } {
+    let answer = s.token(client, [
+        ("grant_type", "authorization_code")
+        ("client_id", client_id.clone())
+        ("code", code.clone())
+        ("code_verifier", attempt.verifier.clone())
+        ("redirect_uri", attempt.redirect_uri.clone())
+        ("resource", RESOURCE)
+    ])?
+    let .Some(id_token) = answer.id_token else { fail no_sense() }
+    answer.tokens(id_token, answer.refresh_token, split_scopes(answer.scope ?? ""))
+}
+
+/// `before` with everything of it replaced that the answer replaces.
+pub fn Server.refresh(s: Server, client: onset.os.mac.http.Client, client_id: str, before: onset.llm.chatgpt.record.Tokens) -> onset.llm.chatgpt.record.Tokens needs { System } fails { TokenError } {
+    let .Some(refresh_token) = before.refresh_token else { fail .Unusable }
+    let answer = s.token(client, [
+        ("grant_type", "refresh_token")
+        ("client_id", client_id.clone())
+        ("refresh_token", refresh_token.clone())
+        ("resource", RESOURCE)
+    ])?
+    let scopes = match answer.scope { .Some(scope) => split_scopes(scope), .None => before.scopes.clone() }
+    // This ID token was checked when it came. One in this answer was not.
+    let next: Option<str> = match answer.refresh_token { .Some(new) => .Some(new.clone()), .None => .Some(refresh_token.clone()) }
+    answer.tokens(before.id_token, next, scopes)
+}
+
+pub fn Server.keys(s: Server, client: onset.os.mac.http.Client) -> onset.llm.chatgpt.id_token.KeySet needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+    s.get<onset.llm.chatgpt.id_token.KeySet>(client, ".well-known/jwks.json", std.perf.now_ns() + REQUEST_LIMIT)?
+}
+
+/// Whether OpenAI confirmed that the sign-in has ended.
+pub fn Server.revoke(s: Server, client: onset.os.mac.http.Client, client_id: str, refresh_token: str) -> bool needs { System } {
+    for wait in REVOKE_AGAIN_MS {
+        if (try s.revoke_once(client, client_id, refresh_token)) is .Ok(confirmed) { return confirmed }
+        std.time.sleep(std.time.millis(wait))
+    }
+    (try s.revoke_once(client, client_id, refresh_token)) is .Ok(true)
+}
+
+fn Server.revoke_once(s: Server, client: onset.os.mac.http.Client, client_id: str, refresh_token: str) -> bool needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+    let deadline = std.perf.now_ns() + REVOKE_LIMIT
+    let found = s.get<Discovery>(client, ".well-known/openid-configuration", deadline)?
+    let endpoint = try { onset.llm.http.BaseUrl.parse(found.revocation_endpoint)? } catch { why => fail onset.llm.chatgpt.failure.of(why) }
+    let (status, _) = post(client, endpoint.text, [
+        ("token", refresh_token.clone())
+        ("token_type_hint", "refresh_token")
+        ("client_id", client_id.clone())
+    ], deadline)?
+    if status >= 500 { fail .Unreachable { detail: "HTTP $status" } }
+    status == 200
+}
+
+fn Server.token(s: Server, client: onset.os.mac.http.Client, fields: Vec<(str, str)>) -> TokenAnswer needs { onset.os.mac.http.System } fails { TokenError } {
+    let (status, body) = try { post(client, s.base.endpoint("api/accounts/oauth/token"), fields, std.perf.now_ns() + REQUEST_LIMIT)? } catch { why => fail TokenError.Other(why) }
+    if status == 200 {
+        let .Ok(answer) = try std.json.decode<TokenAnswer>(body) else { fail no_sense() }
+        if onset.core.chars.ascii_lowercase(answer.token_type) != "bearer" { fail no_sense() }
+        return answer
+    }
+    let code = error_code(body)
+    match code ?? "" {
+        "invalid_grant" | "invalid_refresh_token" | "token_expired" | "refresh_token_expired" | "refresh_token_invalidated" | "refresh_token_reused" => fail .Unusable
+        "invalid_client" => fail .InvalidClient
+        _ => {
+            let detail = describe("The sign-in at OpenAI", status, code, .None)
+            fail .Other(if status >= 500 || status == 429 { .Unreachable { detail } } else { .Refused { detail } })
+        }
+    }
+}
+
+fn post(client: onset.os.mac.http.Client, url: str, fields: Vec<(str, str)>, deadline: u64) -> (i64, str) needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+    ask(client, url, .Some(form(fields)), [("content-type", "application/x-www-form-urlencoded")], TOKEN_BYTES, deadline)?
+}
+
+fn Server.get<T: std.Json>(s: Server, client: onset.os.mac.http.Client, path: str, deadline: u64) -> T needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+    let (status, body) = ask(client, s.base.endpoint(path), .None, [], onset.llm.http.MAX_ERROR, deadline)?
+    if status != 200 { fail .Unreachable { detail: describe("OpenAI", status, .None, .None) } }
+    try { std.json.decode<T>(body)? } catch { _ => fail onset.llm.chatgpt.failure.Failure.Unreachable { detail: "OpenAI sent an unreadable answer" } }
+}
+
+fn ask(client: onset.os.mac.http.Client, url: str, body: Option<str>, move headers: Vec<(str, str)>, most: u64, deadline: u64) -> (i64, str) needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+    match move (try onset.llm.http.send(client, url, body, move headers, deadline)) {
+        .Ok(got) => {
+            let answer = move got
+            defer onset.os.mac.http.close(move answer)
+            (answer.status, onset.llm.http.whole_text(mut answer, most, deadline))
+        }
+        .Err(why) => fail onset.llm.chatgpt.failure.of(why)
+    }
+}
+
+fn TokenAnswer.tokens(a: TokenAnswer, id_token: str, refresh_token: Option<str>, scopes: Vec<str>) -> onset.llm.chatgpt.record.Tokens needs { std.sys.Clock } {
+    onset.llm.chatgpt.record.Tokens {
+        id_token: id_token.clone()
+        access_token: a.access_token.clone()
+        refresh_token: refresh_token.clone()
+        scopes: scopes.clone()
+        saved_at: onset.llm.chatgpt.record.now()
+        expires_in: a.expires_in ?? 3_600
+        earliest_refresh_at: match a.earliest_refresh_at { .Some(at) => at.as_u64(), .None => .None }
+    }
+}
+
+fn no_sense() -> TokenError { .Other(.Refused { detail: "OpenAI answered the sign-in without the tokens for it" }) }
+
+fn split_scopes(scope: str) -> Vec<str> { [word.to_owned() for word in onset.core.strings.words(scope)] }
+
+fn challenge(verifier: str) -> str needs { onset.os.mac.digest.Digest } {
+    let sum = onset.os.mac.digest.Sha256.new()
+    sum.add(std.bytes.of_str(verifier))
+    std.enc.base64_str(sum.sum(), .UrlNoPad)
+}
+
+fn form(fields: Vec<(str, str)>) -> str {
+    let out = ""
+    for (name, value) in fields {
+        if out != "" { out.push("&") }
+        std.url.encode_form(mut out, name)
+        out.push("=")
+        std.url.encode_form(mut out, value)
+    }
+    out
+}
+
+/// 256 random bits, as text for an address.
+pub fn random_text() -> str needs { std.sys.Random } fails { onset.core.error.InflectError } { std.enc.base64_str(random(32)?, .UrlNoPad) }
+
+/// A random UUID (version 4) in the form OpenAI asks for.
+pub fn new_host_id() -> str needs { std.sys.Random } fails { onset.core.error.InflectError } {
+    let bytes = random(16)?
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    let hex = std.enc.hex_str(bytes)
+    "urn:uuid:${hex[..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..]}"
+}
+
+fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { onset.core.error.InflectError } {
+    try { std.sys.Random.bytes(n)? } catch { _ => fail onset.core.error.InflectError.Io("no random numbers") }
+}
+
+/// The code of an error, in the form of OAuth or in that of the API.
+pub fn error_code(body: str) -> Option<str> {
+    let value = (try std.json.decode<std.json.Value>(body)).ok()?
+    let error = (try value.get("error")).ok()?
+    let code = error.as_str() ?? (try error.get("code")).ok()?.as_str()?
+    let shown = as_code(code)
+    if shown == "" { .None } else { .Some(shown) }
+}
+
+/// Codes are safe to show. Anything longer or with other signs is no code.
+pub fn as_code(text: str) -> str {
+    if text.len() > 80 { return "" }
+    for c in std.bytes.of_str(text) {
+        let fine = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '[' || c == ']'
+        if !fine { return "" }
+    }
+    text.clone()
+}
+
+pub fn describe(who: str, status: i64, code: Option<str>, request: Option<str>) -> str {
+    let id = as_code(request ?? "")
+    let named = if id == "" { "" } else { ", request $id" }
+    "$who answered with an error (HTTP $status, ${code ?? "no code"}$named)"
+}

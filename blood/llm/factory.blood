@@ -1,0 +1,97 @@
+/// The language model that a provider in the settings stands for.
+namespace onset.llm.factory
+
+/// A key can be read each time. The tokens of a ChatGPT plan change while they are used, so all its
+/// requests go through one `onset.llm.chatgpt.account.Account`, which whoever runs the engine holds.
+const NEEDS_ACCOUNT: str = "a ChatGPT plan is used through its account"
+
+/// `end` it.
+pub linear enum Provider {
+    OpenAi(onset.llm.openai.OpenAi)
+    Anthropic(onset.llm.anthropic.Anthropic)
+    Gemini(onset.llm.gemini.Gemini)
+    /// The file of the model.
+    Local(str)
+}
+
+pub bundle System = { std.sys.Fs, onset.os.mac.http.System, onset.core.ports.SecretStore }
+
+/// `models_dir` is where the models are.
+pub fn build(config: onset.core.provider.ProviderConfig, models_dir: str) -> Provider needs { System } fails { onset.core.error.InflectError } {
+    match config.kind {
+        .LocalLlama { model } => .Local(model_path(model, models_dir)?)
+        .OpenAiCompatible { base_url, model, key } => {
+            let word: Option<str> = match key { .Some(name) => .Some(secret(name)?), .None => .None }
+            .OpenAi(onset.llm.openai.OpenAi.new(config.id, base_url, model, word)?)
+        }
+        .Anthropic { model, key } => .Anthropic(onset.llm.anthropic.Anthropic.new(config.id, onset.llm.anthropic.BASE_URL, model, secret(key)?)?)
+        .Gemini { model, key } => .Gemini(onset.llm.gemini.Gemini.new(config.id, onset.llm.gemini.BASE_URL, model, secret(key)?)?)
+        .ChatGpt { .. } => fail .Llm(NEEDS_ACCOUNT)
+    }
+}
+
+pub fn end(move p: Provider) needs { onset.os.mac.http.System } {
+    match move p {
+        .OpenAi(it) => it.end()
+        .Anthropic(it) => it.end()
+        .Gemini(it) => it.end()
+        .Local(_) => ()
+    }
+}
+
+pub fn Provider.complete(p: Provider, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } fails { onset.core.error.InflectError } {
+    match p {
+        .OpenAi(it) => it.complete(req, on_token)?
+        .Anthropic(it) => it.complete(req, on_token)?
+        .Gemini(it) => it.complete(req, on_token)?
+        .Local(path) => onset.llm.local.LocalLlama.complete(path, req, on_token)?
+    }
+}
+
+fn Provider.check(p: Provider, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } {
+    match p {
+        .OpenAi(it) => it.check(timeout_ns)
+        .Anthropic(it) => it.check(timeout_ns)
+        .Gemini(it) => it.check(timeout_ns)
+        .Local(path) => onset.llm.local.LocalLlama.check(path, timeout_ns)
+    }
+}
+
+/// Whether the service takes the key and has the model.
+pub fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict needs { System, onset.llm.local.LocalLlama } {
+    if config.kind is .LocalLlama { model } {
+        return match try model_path(model, models_dir) {
+            .Ok(path) => onset.llm.local.LocalLlama.check(path, timeout_ns)
+            .Err(why) => .WrongModel { detail: "$why" }
+        }
+    }
+    // First alone, because a key that is missing is told apart from an address that is wrong.
+    if !(config.kind is .ChatGpt { .. }) && config.kind.key() is .Some(name) && (try secret(name)) is .Err(why) { return .BadKey { detail: "$why" } }
+    match move (try build(config, models_dir)) {
+        .Ok(made) => {
+            let provider = move made
+            defer end(move provider)
+            provider.check(timeout_ns)
+        }
+        .Err(why) => .Unreachable { detail: if config.kind is .ChatGpt { .. } { NEEDS_ACCOUNT.clone() } else { "$why" } }
+    }
+}
+
+priv fn secret(name: onset.core.ids.SecretRef) -> str needs { onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
+    let .Some(kept) = onset.core.ports.SecretStore.get(name)? else { fail .Llm("missing API key for secret reference '$name'") }
+    let word = onset.core.chars.trimmed(kept)
+    if word.len() == 0 { fail .Llm("API key for secret reference '$name' is empty") }
+    word
+}
+
+/// The file of `model`: a path, or a name in `models_dir`, with or without its `.gguf`.
+priv fn model_path(model: onset.core.ids.ModelId, models_dir: str) -> str needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let name = onset.core.chars.trimmed(model.text)
+    if name.len() == 0 { fail .Llm("local model id must not be empty") }
+    if name.starts_with("/") || is_there(name) { return name }
+    let path = onset.core.paths.join(models_dir, name)
+    if is_there(path) || name.ends_with(".gguf") { path } else { "${path}.gguf" }
+}
+
+/// `Path::exists`, which follows links.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }

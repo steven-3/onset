@@ -1,0 +1,30 @@
+namespace onset.llm.openai
+
+// What only the real addresses get. Nothing is sent.
+
+priv fn body(host: str, model: str, max_tokens: u32) -> str needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let p = OpenAi.new(onset.core.ids.ProviderId { text: "service" }, "https://$host/v1", model, .Some("key"))?
+    defer p.end()
+    p.payload("Edit.", "so um hello", max_tokens, 0.0, true)
+}
+
+priv const START: str = "\"messages\":[{\"role\":\"system\",\"content\":\"Edit.\"},{\"role\":\"user\",\"content\":\"so um hello\"}],\"stream\":true"
+
+test "models that would think first are asked not to" {
+    provide { onset.os.mac.http.System } {
+        std.test.assert_eq("Cerebras", body("api.cerebras.ai", "qwen-3.8-27b", 1_024)?, "{\"model\":\"qwen-3.8-27b\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        std.test.assert_eq("OpenRouter", body("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", 1_024)?, "{\"model\":\"deepseek/deepseek-v4.1-flash-1214\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning\":{\"effort\":\"none\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}")
+        for model in ["gpt-5-mini", "o1", "o3-mini", "o4-mini"] {
+            std.test.assert_eq("OpenAI", body("api.openai.com", model, 1_024)?, "{\"model\":\"$model\",$START,\"max_completion_tokens\":1024}")
+        }
+    }
+}
+
+// Some models answer a setting they do not know with an error.
+test "no other model or service gets the setting" {
+    provide { onset.os.mac.http.System } {
+        for (host, model) in [("api.cerebras.ai", "gpt-oss-120b"), ("api.groq.com", "qwen-3.8-27b"), ("api.openai.com", "gpt-4.1-mini"), ("openrouter.ai", "openai/gpt-6-luna"), ("api.together.ai", "deepseek/deepseek-v4.1-flash-1214"), ("example.com", "gpt-5-mini")] {
+            std.test.assert_eq(host, body(host, model, 0)?, "{\"model\":\"$model\",$START,\"temperature\":0.0}")
+        }
+    }
+}

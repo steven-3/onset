@@ -1,0 +1,53 @@
+/// The requests for models: to Hugging Face, and to where it sends us. They hold no secret, and what
+/// comes is checked against a size and a sum, so any server will do.
+namespace onset.models.web
+
+pub const SECOND: u64 = 1_000_000_000
+/// The name and version that the crate sends.
+const AGENT: str = "inflect-models/0.1.0"
+const MAX_REDIRECTS: u64 = 10
+/// To connect in 15 seconds, and 30 until the answer starts.
+pub const HEAD_NS: u64 = 45 * SECOND
+/// The whole of a small answer.
+pub const BODY_NS: u64 = 30 * SECOND
+
+/// Asks for `first` and goes where the answers lead. The answer it gives is no redirect. `range` is
+/// what to ask for of a file, such as `bytes=5-`.
+pub fn follow(client: onset.os.mac.http.Client, first: str, range: Option<str>, head_ns: u64, cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let url = first.clone()
+    for _ in 0..=MAX_REDIRECTS {
+        if cancelled() { fail cancelled_failure() }
+        let answer = asked(client, url, range, .None, head_ns)?
+        if !(answer.status is 301 | 302 | 303 | 307 | 308) { return answer }
+        let status = answer.status
+        let location = answer.header("location")
+        onset.os.mac.http.close(move answer)
+        let .Some(to) = location else { fail .Network("redirect HTTP $status missing Location header for '$url'") }
+        url = redirected(url, to)?
+    }
+    fail .Network("too many redirects downloading '$first'")
+}
+
+pub fn cancelled_failure() -> onset.core.error.InflectError { .Io("download cancelled") }
+
+/// Asks once. A redirect is an answer.
+pub fn asked(client: onset.os.mac.http.Client, url: str, range: Option<str>, accept: Option<str>, head_ns: u64) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let headers: Vec<(str, str)> = [("User-Agent", AGENT), ("Accept-Language", "*")]
+    if range is .Some(part) { headers.push(("Range", part.clone())) }
+    if accept is .Some(kind) { headers.push(("Accept", kind.clone())) }
+    match move (try client.send(onset.os.mac.http.Request { url: url.clone(), headers, is_public: true }, std.perf.now_ns() + head_ns)) {
+        .Ok(answer) => answer
+        .Err(why) => fail .Network(onset.os.mac.http.failure_text(url, why))
+    }
+}
+
+/// Where a redirect from `base` leads.
+pub fn redirected(base: str, location: str) -> str fails { onset.core.error.InflectError } {
+    let to = onset.core.chars.trimmed(location)
+    if to.starts_with("https://") || to.starts_with("http://") { return to }
+    let .Some(scheme) = std.text.find_sub_in(base, 0, base.len(), "://") else { fail .Network("cannot resolve relative redirect '$to' against '$base'") }
+    let end = scheme + 3
+    while end < base.len() && base.byte(end) != '/' { end += 1 }
+    let origin: view str = base[..end]
+    if to.starts_with("/") { "$origin$to" } else { "$origin/$to" }
+}

@@ -13,9 +13,12 @@ inflect-core = { path = "../../crates/inflect-core" }
 base64 = "0.23"
 libc = "0.2"
 open-audio = { path = "open-audio" }
+open-llm = { path = "open-llm" }
+open-models = { path = "open-models" }
 open-text = { path = "open-text" }
 open-update = { path = "open-update" }
 proc-macro2 = "1"
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"

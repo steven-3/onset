@@ -11,6 +11,8 @@
 mod table;
 #[allow(dead_code)]
 mod texts;
+#[allow(dead_code)]
+mod wire;
 
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicUsize, Ordering};

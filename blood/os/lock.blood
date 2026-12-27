@@ -1,0 +1,57 @@
+/// The right to change something, held through a file and shared among all programs that ask for
+/// the same file. The system gives it back when its holder is gone.
+namespace onset.os.lock
+
+pub linear struct Lock { priv file: std.os.Fd }
+
+/// Waits until nobody else holds it.
+pub fn wait(path: str) -> Lock needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreate)?
+    errdefer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.lock(file, .Exclusive)?
+    Lock { file }
+}
+
+/// None when somebody else holds it.
+pub fn now(path: str) -> Option<Lock> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreate)?
+    match try std.sys.Fs.lock(file, .ExclusiveNonBlocking) {
+        .Ok(_) => .Some(Lock { file })
+        .Err(why) => {
+            std.sys.Fs.close_quiet(move file)
+            if why.kind != .WouldBlock { fail why }
+            .None
+        }
+    }
+}
+
+pub fn release(move lock: Lock) needs { std.sys.Fs } {
+    let Lock { file } = move lock
+    std.sys.Fs.close_quiet(move file)
+}
+
+priv fn is_free(path: str) -> bool needs { std.sys.Fs } {
+    match move (try now(path)) {
+        .Ok(got) => match move got {
+            .Some(lock) => {
+                release(move lock)
+                true
+            }
+            .None => false
+        }
+        .Err(_) => false
+    }
+}
+
+test "one at a time, and the next one when it is given back" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("onset-lock-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/a.lock"
+        let mine = wait(path)?
+        let free = is_free(path)
+        release(move mine)
+        assert !free && is_free(path)
+        assert !is_free("${folder.path()}/none/a.lock")
+    }
+}
