@@ -254,7 +254,7 @@ The frames on the pipes are the same, so either side can be the other language.
 - Threads get no layers with state, so what loads beside the recognizer finds it through a number (`onset.os.context`).
 - A `std.sync.Channel` closes for good once its last `Sink` is gone, also between two sends. Whoever waits for later answers keeps one.
 - A program that writes to a pipe calls `std.sys.Process.ignore_sigpipe()` first. Rust does that by itself, and without it a helper dies when the app stops reading.
-- `ports.SttEngine` has no function to warm a model up. `onset.stt.proxy.Engine.warm_up` does it, and the engine of step 6 has to call that.
+- `ports.SttEngine.warm_up` has no default, as an operation cannot have one. Every layer says what it does.
 
 ### Checking it
 
@@ -268,6 +268,79 @@ python3 blood/worker/check.py app target/helpers/ask stt MODEL OLD NEW fixtures/
 `OLD` and `NEW` are two helpers, such as `target/release/inflect-stt-worker` and `target/helpers/inflect-stt-worker`. A run loads a model on the graphics chip, so only one at a time.
 
 Not checked: a real microphone, macOS 14, other Macs than this M4, a Mac that runs out of memory, and Windows, which waits for step 8.
+
+## Step 6, the engine
+
+`blood/engine/runtime` is the actor that runs a dictation from the key press to the paste. One thread decides, as in Rust, and the same threads beside it wait for the microphone, the models, the app in front and the disk, with the same time limits. `Engine.open` in `front.blood` starts it, and every call of the Rust engine has its counterpart there.
+
+**No app uses it yet.** What is missing is the program around it: the C functions for Swift, with the layers of the Mac in them.
+
+### A program around it
+
+```blood
+let shelf = onset.engine.runtime.lend(move onset.engine.runtime.Shelf.new(paths, endpoints)?)     // the first thread, it reads the environment
+let engine = onset.engine.runtime.Engine.open(Caller { call, world, shelf }, paths, .File, language)?
+```
+
+- `call` is the address of a C function `(errand: u64, step: u32) -> i32`. It provides `onset.engine.runtime.Ports`, calls `run_errand(errand, step)` and returns 1. Every thread of the engine does its work through it, because Blood stops a trap only where C calls in. `world_of(errand)` gives back `world`, a number that means something to the program alone.
+- `Writers.Real` and `Plan.Real` are the language models, the services and the ChatGPT plan. They find what they need through the number of the shelf, because a layer with something in it may not reach a thread (`compiler-bugs/thread-in-a-layer-with-a-parameter.md`). `ShelfAt.end` comes after the engine has ended.
+- `blood/compare/engine/bridge.blood` is such a program, for the tests.
+
+### What a trap costs
+
+| It traps in | What happens |
+|---|---|
+| The recording | What was heard so far is transcribed and kept in History, and an error is shown |
+| The recognizer or the language model | The same as when the helper dies: the recording is tried again and kept, or the text goes out by the built-in rules |
+| The paste, a look at the field, what the app shows | An error, and the text is in History. A look that trapped counts as one that found a password field |
+| Saving to History | The entry stays in memory and is saved again, at the latest at quit |
+| The engine's own thread | A new one starts within milliseconds. The dictation under way goes to History, the shortcut works again, and an error is shown |
+
+- The words are outside of the thread that works with them: the sound in `Live`, what is kept and saved in `Kept` and `Desk`, the dictation under way in `Rescue`. A thread that traps cannot take them along.
+- After five traps of the engine's own thread without a good dictation in between, it stays off. The app then has to be started again.
+- **When the engine's own thread traps before a word was said, that recording is over**, and the user sees the error at once. What they go on to say is not recorded.
+- A trap leaves behind what the thread had in memory.
+
+### Checking it
+
+`make blood` does all of this, and `make blood MODULE=engine.runtime` this alone, in about two minutes. The made-up microphones, models and apps are in Rust and the engine calls them through JSON.
+
+| | |
+|---|---|
+| The tests of the Rust engine, unchanged | 240 of 240 pass: `engine_runtime`, `chatgpt`, `diagnostics_and_logging`, `hotkey_lifecycle`, `local_llm_cancel`, `model_selection`. `chatgpt` also with the sign-in and the requests of Blood |
+| Random events on both engines | Keys, sound, slow, wrong and dying models, changed settings, apps, password fields, downloads, short memory, a full disk, a computer that slept, quitting. Every message, question to a model, paste, answer, line of the log, History and settings are compared. No difference in the last 337 sequences with 20,985 events |
+| `traps.rs` | A trap in each of 13 places, and at quit. The words are in History, and the next dictation is pasted |
+
+```sh
+target/blood/engine/debug/sequences --seconds 60 --from 5000     # other events
+target/blood/engine/debug/sequences --seed 5004 --write FOLDER   # one of them, and what both engines did
+target/blood/engine/release/measure rust|blood 100               # speed and memory, cargo build --release first
+```
+
+All three want `ONSET_BLOOD_LIB=target/blood/libcompare.dylib`. The events run in real time, so a sequence that differs is played once more, and only one that differs again counts. Three things are left out because a race decides them in the Rust too: whether a look at the field or a rewrite misses its common time limit first, which of two looks that end together is written down, and which of two threads gets a busy recognizer first.
+
+### Against the Rust
+
+Models that answer at once, 5 s of sound, release builds, on an M4 that other work kept busy.
+
+| | Rust | Blood |
+|---|---|---|
+| From the key coming up to the paste, middle of 100, two runs | 64.5 and 64.0 ms | 64.3 and 63.4 ms |
+| Memory of the engine at rest | 0.8 to 0.9 MB | 1.8 to 2.0 MB |
+| After 100 dictations | 3.2 to 3.3 MB | 6.9 to 7.1 MB |
+| After 400 dictations | 2.5 MB | 3.1 MB |
+
+- 60 of the 64 ms are the wait for the last sound of the microphone, which both have. The rest is the same within what a run differs from the next, and the Blood engine spends part of it on the JSON to the made-up computer.
+- Memory goes up and down with the sound of the last dictations, and does not grow from 100 to 400.
+
+### Different on purpose
+
+- A look-up on Hugging Face, a download and the size of the models are asked on the thread that calls, not on the engine's.
+- The computer's language is given to `Engine.open`, so that the engine asks no system for it.
+- `HotkeyListener.check_binding` is new: a shortcut has to be one that this system can take before the engine keeps it. Rust asks the same of its listener.
+- A client of a service belongs to one thread at a time. Two requests at once use two, and both stay connected.
+
+Not checked: real models, microphones and apps with the whole engine, a model on this computer through `Writers.Real` (its parts are tested in `llm/local`), `prompt_models.rs`, which needs a model, hours of use, and Windows.
 
 ## Ported
 
@@ -316,8 +389,13 @@ Not checked: a real microphone, macOS 14, other Macs than this M4, a Mac that ru
 | `os/mac`: hotkey, ax, page, pasted_field, screen_text, secure_input, front_app, layout, account, permissions, memory | 12,000 courses of keys through the callback of the tap, and 1,300 looks at the same window by both sides, no difference | A look at a window 0.42 ms, a field 0.15 ms, the character before the cursor 3 µs: the same. A key that is no shortcut 84 instead of 42 ns, and it asks for no memory. 3,000 looks keep no memory on either side |
 | `stt`: vad, loudness, language, stream, own_voice, protocol, framing | 24,000 pipes full of requests and answers, good and damaged, and the rules of the preview, of loudness and of speakers with a made-up recognizer. No difference, but the edges of speech are the same to one part in a million, because `ln` and `exp` are other functions | Frames 3 times faster. A previewed dictation 5 % and a cut-up one 10 % slower, without the model. Choosing what to keep of a preview takes 32 instead of 8 µs, leaving other speakers out 0.9 instead of 0.55 ms |
 | `llm/local` and the writing in its helper | 1,500 made-up sessions, no difference, down to the size of every pass over the model | 0.5 ms more a session of several answers, without the model |
+| `engine`: storage, settings_store, vocab_store, history_store | 44,000 files and courses of changes, no difference: damaged, half written, older and newer files, a file others may read, a full disk, and both sides changing one History at the same time | The newest 50 of 20,000 entries as fast (75 µs), a search in them 35 % faster (10 ms). Reading the settings 35 % slower: 1.8 instead of 1.3 ms, with writing the test file. Reading the others and every change as fast: nearly all of it is the disk, and it differs by 25 % from run to run |
+| `engine/log` | 61,500 lines and files, no difference | a line takes 0.25 µs on the thread that says it |
+| `engine/helper`, `engine/helper/agenda` | 79,000, no difference. 15,000 are made-up courses of frames in pieces, clicks, switches, clocks and time zones, 3,000 of them over whole days | a course takes less than half the time, a flight or a meeting looked for in an event 10 % less |
+| `engine/runtime` | the tests of the Rust and random events, see "Step 6" | see "Step 6" |
+| `cli`: config, metrics | 51,000, no difference | listing the settings twice as fast, changing one 3 times. All of them as JSON 2.5 instead of 1.8 µs |
 
-Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request.
+Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for. A download took all that a server sent, also far more than the model holds. A service's answer that ended without the word that it is whole was used. A sign-in with an endless `expires_in` renewed its token at every request. A count of alerts from outside that was too large to add to stopped a build with checks, and started again from zero in a release. A paste whose words could not be written lost what was on the clipboard.
 
 ### Updates
 
@@ -360,10 +438,23 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
   - Everything else runs later in the same loop, woken by a source: news about the tap, and asking the keyboard what is still held.
   - A trap ends only the inner of two calls. The outer one then lets the key go on to the app. The state machine is out of its slot while a key is worked on, so the next key starts with a new one, and a recording that ran gets its `Up`.
 - Blood puts the clipboard back in one case where the Rust does not: when a copy goes to another board while a paste is pending. When the text of a paste cannot be written, both put the old content back at once. When a plain copy cannot be written, such as one from History, both lose what was there.
+- Stopping the shortcut holds on to the run loop of its thread until it has woken it. Without that the thread could be gone first, which crashed one in five runs of the comparison.
 - When no thread can be started, the paste waits on the spot until the clipboard is back. In the Rust it then stays as it is.
 - Text that the system cuts in the middle of an emoji comes with U+FFFD for the half, as in Rust. The Blood code of step 0 gave no text at all.
 - The comparison reads a window of its own, off the screen and behind all others. While the display sleeps macOS shows no window, and then `platform.macos.window` says SKIPPED. `caffeinate -u -t 60` wakes it.
 - Not checked, because this Mac is used while locked and no permission question may be answered: a live tap and keys held back from a real app, Cmd-V arriving in one, sleep and wake, the questions for permissions, real Chromium and Electron fields, and the panel of 1Password.
+
+### Stores, log and helper rules
+
+- `onset.engine.storage` has what the stores share: the lock between processes, the file rights, and writing beside a file before taking its place. The lock files and their names are those of the Rust, so both may run on one folder.
+- **A History line with a broken byte in its words stays**, and shows U+FFFD there, as in Rust. When its id or the name of a field is broken, both leave it out.
+- **The log is formatted by the thread that says something**, and only the finished line goes to the thread that writes. The Rust hands the parts over and formats there. A full queue drops lines and the next one says how many, as before.
+- `log.finish` waits for the disk no longer than it is told, and then leaves its thread behind. A disk that hangs cannot hold up quitting. A test does that with a pipe nobody reads.
+- `onset.engine.adapters` has a layer without state for the services and one for the models, so every thread of the engine may ask them. A search on Hugging Face opens its own connection each time, where the Rust keeps one.
+- `onset.os.homes` finds the folders that no reason of a failure may name. Whoever makes such a reason passes them to `onset.core.failure`.
+- Blood counts how often a word of the vocabulary came up to 4,294,967,295 and stays there. The Rust starts again from zero in a release.
+- Not compared: a path with `..` in it, and an entry of History written as a list instead of an object, which `serde` reads and nothing ever wrote.
+- Not checked: a real second Mac user reading the files, a network drive, and Hugging Face itself.
 
 Waits for step 8, the Windows app:
 
@@ -372,6 +463,7 @@ Waits for step 8, the Windows app:
 
 - In `models`: the free space and the lock file of Windows. In `llm`: an RSA check for Windows.
 - In `platform`: all of `windows/` (account, browsers, clipboard, clipboard_logic, cursor, cursor_logic, front_app, front_app_logic, hotkey, hotkey_logic, inject, input_logic, keycodes, permissions, permissions_logic, secrets, secrets_logic), `linux.rs`, and the Windows and Linux branches of `account`, `front_app`, `hotkey/mod`, `inject`, `language`, `permissions` and `secrets`. With them `active_layout_has_altgr`, and the shortcut that pastes the last dictation on Windows.
+- In `cli/metrics`: the figures of a process, the version, the processor and the graphics cards of Windows, with their tests.
 - `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
 - In `stt` and `llm/local`: helpers for Windows, with Vulkan, and how they are kept in the job of the app.
 - In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.

@@ -779,11 +779,7 @@ impl World {
 
     fn recognizer(&self, what: &str, input: &str, sound: &[f32]) -> String {
         match what {
-            // Blood warms a model up with a load and an unload, and a fake counts those apart.
-            "load" if thread_name() == "inflect-stt-warm-up" => {
-                done(self.stt.open().warm_up(&read::<PathBuf>(input)))
-            }
-            "unload" if thread_name() == "inflect-stt-warm-up" => "{}".to_owned(),
+            "warm_up" => done(self.stt.open().warm_up(&read::<PathBuf>(input))),
             "load" => done(self.stt.open().load(&read::<PathBuf>(input))),
             "unload" => {
                 self.stt.open().unload();

@@ -243,6 +243,7 @@ pub fn memory_is(door: u64, pressure: u32) {
 
 layer onset.core.ports.SttEngine.Remote(r: Rust): onset.core.ports.SttEngine needs { Host } {
     fn load(model_path: str) fails { onset.core.error.InflectError } { r.do("stt.load", model_path)? }
+    fn warm_up(model_path: str) fails { onset.core.error.InflectError } { r.do("stt.warm_up", model_path)? }
     fn unload() { let _: Nothing = r.get("stt.unload", NOTHING) }
     fn set_own_voice(model: Option<str>) { let _: Nothing = r.get("stt.own_voice", model) }
     fn is_loaded() -> bool { r.get("stt.is_loaded", NOTHING) }

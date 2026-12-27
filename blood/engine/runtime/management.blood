@@ -293,7 +293,7 @@ fn Actor.warm_up_speech(mut a: Actor, model: onset.core.model.InstalledModel) ne
 
 fn warm_up_the_model(e: Errand, h: House, path: str) needs { onset.core.ports.SttEngine } {
     h.take_recognizer(e.number)
-    let ok = (try onset.core.ports.warm_up(path)).is_ok()
+    let ok = (try onset.core.ports.SttEngine.warm_up(path)).is_ok()
     h.give_back_recognizer()
     h.send(move Msg.WarmUpFinished { path: path.clone(), ok })
 }
