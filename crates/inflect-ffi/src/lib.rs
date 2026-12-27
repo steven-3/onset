@@ -741,11 +741,12 @@ pub fn shared_copy() -> FfiSharedCopy {
         fix_slips_written: copy::FIX_SLIPS_WRITTEN.to_owned(),
         model_change: copy::MODEL_CHANGE.to_owned(),
         model_show_less: copy::MODEL_SHOW_LESS.to_owned(),
-        model_recommended: copy::MODEL_RECOMMENDED.to_owned(),
         model_use: copy::MODEL_USE.to_owned(),
         model_download: copy::MODEL_DOWNLOAD.to_owned(),
         rewriting_times: copy::REWRITING_TIMES.to_owned(),
         model_in_use: copy::MODEL_IN_USE.to_owned(),
+        model_delete: copy::MODEL_DELETE.to_owned(),
+        model_delete_about: copy::MODEL_DELETE_ABOUT.to_owned(),
         service_settings: copy::SERVICE_SETTINGS.to_owned(),
         service_manage: copy::SERVICE_MANAGE.to_owned(),
         service_setup: copy::SERVICE_SETUP.to_owned(),
@@ -934,6 +935,11 @@ pub fn model_license(license: String) -> Option<FfiModelLicense> {
 #[uniffi::export]
 pub fn models_services_about(connected: bool) -> String {
     copy::models_services_about(connected).to_owned()
+}
+
+#[uniffi::export]
+pub fn model_best_for(id: String) -> Option<String> {
+    copy::model_best_for(&id).map(str::to_owned)
 }
 
 #[uniffi::export]

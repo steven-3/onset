@@ -2,6 +2,8 @@ import InflectCore
 import SwiftUI
 
 extension ModelSpec {
+    /// When to pick it, in a few words. Nothing when it is best at nothing.
+    var bestFor: String? { modelBestFor(id: id.value) }
     var rewritingGuide: String? {
         kind == .llm ? rewritingModelAbout(id: id.value, size: size) : nil
     }

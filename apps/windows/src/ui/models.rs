@@ -18,8 +18,8 @@ use crate::model_setup::{ModelRole, ModelState, Problem};
 use crate::settings_menu::SettingChange;
 use inflect_core::copy::{
     CANCEL, DELETE, MODEL_CHECKING, MODEL_CONNECTING, MODEL_DELETE, MODEL_DELETE_ABOUT,
-    MODEL_DOWNLOAD, MODEL_IN_USE, MODEL_NEXT, MODEL_RECOMMENDED, MODEL_USE, MODELS_REWRITING,
-    MODELS_SPEECH, ModelLicense, PAGE_MODELS, TRY_AGAIN, delete_question, model_about,
+    MODEL_DOWNLOAD, MODEL_IN_USE, MODEL_NEXT, MODEL_USE, MODELS_REWRITING, MODELS_SPEECH,
+    ModelLicense, PAGE_MODELS, TRY_AGAIN, delete_question, model_about, model_best_for,
     model_license, models_rewriting_about, models_speech_about,
 };
 use inflect_core::tokens::{colors, layout, space};
@@ -217,8 +217,8 @@ fn missing_row(model: &Model, spec: &ModelSpec, role: ModelRole) -> Node {
     let id = spec.id.as_str();
     let state = model.host.models.state(role);
     let mut name = vec![words(&spec.name, Type::Label, colors::TEXT)];
-    if spec.recommended && spec.kind == ModelKind::Speech {
-        name.push(badge(MODEL_RECOMMENDED));
+    if let Some(best_for) = model_best_for(id) {
+        name.push(badge(best_for));
     }
     let mut said = vec![about_line(spec)];
     let is_on_its_way = state.is_busy() || state == ModelState::Queued;

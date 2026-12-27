@@ -340,7 +340,6 @@ pub const MODELS_SERVICES: &str = "Connected services";
 pub const MODEL_DOWNLOAD: &str = "Download";
 pub const MODEL_USE: &str = "Use";
 pub const MODEL_IN_USE: &str = "In use";
-pub const MODEL_RECOMMENDED: &str = "Recommended";
 pub const MODEL_NEXT: &str = "Waiting for the other download";
 pub const MODEL_CONNECTING: &str = "Preparing…";
 pub const MODEL_CHECKING: &str = "Checking…";
@@ -365,20 +364,35 @@ pub fn models_rewriting_about(installed: LanguageModels) -> &'static str {
     }
 }
 
+/// The label beside a model's name that says when to pick it, from our own measurements. A model
+/// without one is never the best choice, or was added by the user.
+pub fn model_best_for(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "cohere-transcribe-2.0-nano" => "Best for most people",
+        "cohere-transcribe-2.0" => "Most accurate",
+        "parakeet-unified-en-0.6b" => "Fastest",
+        "whisper-large-v3-turbo" => "Most languages",
+        "openwhispr-text-edit-0.8b-v1-q4_k_m" => "Best for Clean and Professional",
+        "qwen3.5-4b-q4_k_m" => "Best for your own modes",
+        _ => return None,
+    })
+}
+
 pub const REWRITING_TIMES: &str = "Typical times for one sentence on an M4.";
 
 /// Only the three downloads measured on the M4 have a time. Imported models keep their own details.
 pub fn rewriting_model_about(id: &str, size: &str) -> Option<String> {
     let (time, modes) = match id {
-        "qwen2.5-1.5b-instruct-q4_k_m" => ("0.2 s", "For simple modes you write yourself."),
+        "qwen2.5-1.5b-instruct-q4_k_m" => {
+            ("0.2 s", "Short instructions in modes you write yourself.")
+        }
         "qwen3.5-4b-q4_k_m" => (
             "0.6 s",
-            "For longer instructions in modes you write yourself.",
+            "Follows long instructions in modes you write yourself.",
         ),
-        "openwhispr-text-edit-0.8b-v1-q4_k_m" => (
-            "0.2 s",
-            "Best for Clean and Professional. English only, and not for modes you write yourself.",
-        ),
+        "openwhispr-text-edit-0.8b-v1-q4_k_m" => {
+            ("0.2 s", "English only. Not for modes you write yourself.")
+        }
         _ => return None,
     };
     Some(format!("{time} · {size} · {modes}"))

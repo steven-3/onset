@@ -23,7 +23,7 @@
         "word_timings": true,
         "streaming": false
       },
-      "description": "Fast, accurate dictation in a small download.",
+      "description": "Fast and accurate, in a small download.",
       "recommended": true,
       "benchmarks": {
         "label": "Recommended",
@@ -55,7 +55,7 @@
         "word_timings": true,
         "streaming": false
       },
-      "description": "The fewest errors in our English test. A larger download.",
+      "description": "Gets more names right, and hears you better in noise. About twice the wait.",
       "recommended": false,
       "benchmarks": {
         "label": "Best accuracy",
@@ -84,7 +84,7 @@
         "word_timings": true,
         "streaming": true
       },
-      "description": "Uses your saved names and terms to recognize English speech.",
+      "description": "Listens for your saved names and terms.",
       "recommended": false,
       "benchmarks": {
         "label": "Custom vocabulary",
@@ -124,7 +124,7 @@
         "word_timings": false,
         "streaming": false
       },
-      "description": "Knows the most languages and uses your saved names and terms. Slower.",
+      "description": "Listens for your saved names and terms. The slowest, over a second each time.",
       "recommended": false,
       "benchmarks": {
         "label": "Most languages",

@@ -10,7 +10,7 @@ final class MockEngineClient: EngineClient {
     var status = EngineStatus.ready { didSet { observer?(.statusChanged(status)) } }
     var settings = Settings(
         hotkey: HotkeyBinding(modifiers: [.option], key: "Space"),
-        speechModel: "nano",
+        speechModel: "cohere-transcribe-2.0-nano",
         modes: [
             Mode(id: "casual", name: "Casual", kind: .casual),
             Mode(id: "clean", name: "Clean", kind: .clean, polish: .llm("local")),
@@ -36,7 +36,7 @@ final class MockEngineClient: EngineClient {
                    _ mode: ModeId = "clean", raw: String? = nil) -> HistoryEntry {
             let date = Calendar.current.date(byAdding: .minute, value: minutes, to: day) ?? day
             return HistoryEntry(createdAt: UInt64(date.timeIntervalSince1970 * 1000), rawText: raw ?? text,
-                                finalText: text, mode: mode, model: "nano", app: AppContext(bundleId: ids[app], appName: app),
+                                finalText: text, mode: mode, model: "cohere-transcribe-2.0-nano", app: AppContext(bundleId: ids[app], appName: app),
                                 audioMs: seconds * 1000)
         }
         return [
@@ -48,18 +48,18 @@ final class MockEngineClient: EngineClient {
         ]
     }()
     var catalog: [ModelSpec] = [
-        .init(id: "nano", kind: .speech, name: "Cohere Transcribe 2 Nano",
+        .init(id: "cohere-transcribe-2.0-nano", kind: .speech, name: "Cohere Transcribe 2 Nano",
               source: .huggingFace(repo: "CohereLabs/cohere-transcribe-2-nano", revision: "main", filename: "model.gguf"),
               sizeBytes: 528_000_000, license: "Apache 2.0",
               languages: ["en","es","fr","de","it","pt","nl","pl","el","ar","ja","ko","zh","vi"],
               capabilities: .init(vocabularyHints: false, wordTimings: true, streaming: false)),
-        .init(id: "parakeet", kind: .speech, name: "Parakeet Unified English",
+        .init(id: "parakeet-unified-en-0.6b", kind: .speech, name: "Parakeet Unified English",
               source: .huggingFace(repo: "nvidia/parakeet-unified-en", revision: "main", filename: "model.gguf"),
               sizeBytes: 731_000_000, license: "License", languages: ["en"]),
-        .init(id: "transcribe", kind: .speech, name: "Cohere Transcribe 2",
+        .init(id: "cohere-transcribe-2.0", kind: .speech, name: "Cohere Transcribe 2",
               source: .huggingFace(repo: "CohereLabs/cohere-transcribe-2", revision: "main", filename: "model.gguf"),
               sizeBytes: 2_350_000_000, license: "License", languages: []),
-        .init(id: "whisper", kind: .speech, name: "Whisper large-v3-turbo",
+        .init(id: "whisper-large-v3-turbo", kind: .speech, name: "Whisper large-v3-turbo",
               source: .huggingFace(repo: "openai/whisper-large-v3-turbo", revision: "main", filename: "model.gguf"),
               sizeBytes: 886_000_000, license: "MIT", languages: []),
         .init(id: "qwen", kind: .llm, name: "Qwen2.5 1.5B Instruct",
@@ -296,7 +296,7 @@ final class MockEngineClient: EngineClient {
             guard !Task.isCancelled else { return }
             let entry = HistoryEntry(createdAt: UInt64(Date().timeIntervalSince1970 * 1000),
                                       rawText: "see you this afternoon", finalText: "See you this afternoon.",
-                                      mode: chosen.map { ModeId($0.modeId) } ?? settings.mode, model: settings.speechModel ?? "nano",
+                                      mode: chosen.map { ModeId($0.modeId) } ?? settings.mode, model: settings.speechModel ?? "cohere-transcribe-2.0-nano",
                                       app: front, audioMs: 3000, style: chosen?.style)
             if settings.history.enabled { entries.insert(entry, at: 0) }
             observer?(.dictationFinished(entry))

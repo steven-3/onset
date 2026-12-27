@@ -242,7 +242,7 @@ struct Setup: View {
                     HStack(spacing: Space.small) {
                         Text(item.name).lineLimit(1).truncationMode(.tail).help(item.name)
                             .font(Type.label.weight(chosen ? DesignTokens.TypeWeight.medium : DesignTokens.TypeWeight.regular))
-                        if item.recommended { Text("Recommended").pill().besideName() }
+                        if let bestFor = item.bestFor { Text(bestFor).pill().besideName() }
                     }
                     Text(item.facts).font(Type.body).muted().lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)

@@ -99,12 +99,12 @@ struct ModelsPage: View {
             let active = store.activeModel
             let others = store.catalog.filter { $0.kind == .speech && $0.id != active?.id }
             if let active {
-                ModelRow(model: active, recommend: false, expanded: others.isEmpty ? nil : $showSpeech)
+                ModelRow(model: active, expanded: others.isEmpty ? nil : $showSpeech)
             }
             let choices = others.filter { active == nil || showSpeech || store.progress[$0.id] != nil }
             ForEach(choices) { model in
                 if active != nil || model.id != choices.first?.id { Rule() }
-                ModelRow(model: model, recommend: !installed && model.recommended)
+                ModelRow(model: model)
             }
         }
     }
@@ -116,7 +116,7 @@ struct ModelsPage: View {
         return CardGroup(CoreCopy.modelsRewriting, about: timed ? "\(about) \(CoreCopy.rewritingTimes)" : about) {
             ForEach(models) { model in
                 if model.id != models.first?.id { Rule() }
-                ModelRow(model: model, recommend: false)
+                ModelRow(model: model)
             }
             if let active = store.languageModel {
                 Rule()
@@ -130,8 +130,8 @@ struct ModelsPage: View {
 private struct ModelRow: View {
     @Environment(Store.self) private var store
     let model: ModelSpec
-    let recommend: Bool
     var expanded: Binding<Bool>?
+    @State private var deleting: ModelSpec?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.gap) {
@@ -139,15 +139,26 @@ private struct ModelRow: View {
                 VStack(alignment: .leading, spacing: Space.unit) {
                     HStack(spacing: Space.small) {
                         Text(model.name).font(Type.label).lineLimit(2).help(model.license)
-                        if recommend { Text(CoreCopy.modelRecommended).pill().besideName() }
+                        if let bestFor = model.bestFor { Text(bestFor).pill().besideName() }
                     }
                     let about = model.rewritingGuide ?? model.about
                     Text(about).font(Type.body).muted().lineLimit(2).help(about)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                control.fixedSize()
+                HStack(spacing: Space.small) {
+                    control
+                    if canGo {
+                        Button("Delete \(model.name)", systemImage: "trash") { deleting = model }.buttonStyle(.icon)
+                            .help(CoreCopy.modelDelete).rowEnd()
+                    }
+                }.fixedSize()
             }
             ModelDownloadStatus(model: model).motion(store.progress[model.id] != nil)
-        }.cardRow()
+        }.cardRow().confirmsDeletion(of: $deleting)
+    }
+
+    /// It is on the disk, and Onset can dictate without it.
+    private var canGo: Bool {
+        model.id != store.activeModel?.id && store.installed.contains { $0.spec.id == model.id }
     }
 
     @ViewBuilder private var control: some View {
@@ -352,6 +363,24 @@ struct AddModel: View {
     }
 }
 
+private struct DeletionQuestion: ViewModifier {
+    @Environment(Store.self) private var store
+    @Binding var model: ModelSpec?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Delete \(model?.name ?? "model")?", isPresented: Binding(
+            get: { model != nil }, set: { if !$0 { model = nil } }
+        ), presenting: model) { model in
+            Button(CoreCopy.modelDelete, role: .destructive) { store.perform { try $0.deleteModel(model.id) } }
+        } message: { _ in Text(CoreCopy.modelDeleteAbout) }
+    }
+}
+
+private extension View {
+    /// Asks before `model` is deleted from the disk.
+    func confirmsDeletion(of model: Binding<ModelSpec?>) -> some View { modifier(DeletionQuestion(model: model)) }
+}
+
 struct StorageManager: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -371,11 +400,7 @@ struct StorageManager: View {
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
         }
         .motion(store.installed.map(\.spec.id))
-        .confirmationDialog("Delete \(deleting?.name ?? "model")?", isPresented: Binding(
-            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-        ), presenting: deleting) { model in
-            Button("Delete model", role: .destructive) { store.perform { try $0.deleteModel(model.id) } }
-        }
+        .confirmsDeletion(of: $deleting)
     }
 
     private var installedModels: some View {

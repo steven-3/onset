@@ -373,7 +373,7 @@ struct Behavior {
         guard let another = alone.needed, another != needed, alone.about != none.about else {
             throw EngineFailure(message: "A model made for dictation passes for one that follows instructions, or for none")
         }
-        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model", "Best for Clean and Professional"],
+        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model", "Best for most people"],
                    "Models with a model made for dictation alone")
         try expect(await words(ModesPage()), shows: [another], "Modes with a model made for dictation alone")
         try expect(await words(ModeEditor(mode: custom)), shows: [another, download], hides: [keepsText],
@@ -385,6 +385,8 @@ struct Behavior {
         engine.install(model)
         store.reload()
         precondition(store.languageModelOffer == nil && store.languageModel?.id == model.id, "The model made for dictation comes first")
+        try expect(await words(ModelsPage()), shows: ["Delete \(model.name)"], hides: ["Delete \(store.activeModel?.name ?? "")"],
+                   "A downloaded model, and the speech model in use")
         store.useLanguageModel(editor)
         precondition(store.languageModelOffer == nil && store.languageModel?.id == editor.id && store.languageModels.needed == nil,
                      "With both installed, the chosen one edits and the other follows instructions")
@@ -572,7 +574,7 @@ struct Behavior {
         let start = UInt64(Date().timeIntervalSince1970 * 1000)
         engine.entries = (0..<450).map { i in
             HistoryEntry(createdAt: start - UInt64(i) * 60_000, rawText: "note \(i)", finalText: "Note \(i).",
-                         mode: "clean", model: "nano", app: AppContext(appName: "Notes"), audioMs: 1000)
+                         mode: "clean", model: "cohere-transcribe-2.0-nano", app: AppContext(appName: "Notes"), audioMs: 1000)
         }
         let store = Store(engine)
         precondition(store.history.count == Store.historyPage && store.hasOlderHistory)
@@ -586,7 +588,7 @@ struct Behavior {
         // The oldest row shown is open. A dictation is saved meanwhile.
         let opened = store.history[store.history.count - 1].id
         let saved = HistoryEntry(createdAt: start + 60_000, rawText: "new", finalText: "New.", mode: "clean",
-                                 model: "nano", app: AppContext(appName: "Notes"), audioMs: 1000)
+                                 model: "cohere-transcribe-2.0-nano", app: AppContext(appName: "Notes"), audioMs: 1000)
         engine.entries.insert(saved, at: 0)
         engine.observer?(.dictationSaved(saved))
         precondition(store.history.first?.id == saved.id)
