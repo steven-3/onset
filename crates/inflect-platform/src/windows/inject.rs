@@ -9,8 +9,8 @@ use crate::windows::front_app_logic::executable_filename;
 use crate::windows::input_logic::{
     ClipboardLock, DeliveryBackend, DeliveryConfig, ForegroundTarget, KeyAction,
     MODIFIER_POLL_INTERVAL, MODIFIER_RELEASE_TIMEOUT, ModifierSnapshot, SelfPrivilege,
-    TargetTokenProbe, UipiAccess, deliver_with_backend, evaluate_uipi_access, send_actions_with,
-    should_block_self_target,
+    TargetTokenProbe, UipiAccess, deliver_with_backend, evaluate_uipi_access,
+    paste_and_put_back_with_backend, send_actions_with, should_block_self_target,
 };
 use inflect_core::{DeliveryOutcome, PasteBehavior, Result};
 use std::mem::{align_of, size_of};
@@ -187,6 +187,23 @@ impl WindowsTextInjector {
     }
 
     pub fn deliver(&self, text: &str, behavior: &PasteBehavior) -> Result<DeliveryOutcome> {
+        let is_private_copy = !behavior.paste_at_cursor && self.copy_board.is_some();
+        self.with_backend(!is_private_copy, |backend, config| {
+            deliver_with_backend(backend, &self.coordinator.state, text, behavior, config)
+        })
+    }
+
+    pub fn paste_and_put_back(&self, text: &str) -> Result<DeliveryOutcome> {
+        self.with_backend(true, |backend, config| {
+            paste_and_put_back_with_backend(backend, &self.coordinator.state, text, config)
+        })
+    }
+
+    fn with_backend(
+        &self,
+        uses_the_clipboard: bool,
+        deliver: impl FnOnce(&Win32DeliveryBackend<'_>, &DeliveryConfig<'_>) -> Result<DeliveryOutcome>,
+    ) -> Result<DeliveryOutcome> {
         let backend = Win32DeliveryBackend {
             coordinator: &self.coordinator,
             allow_self_target: self.allow_self_target,
@@ -198,9 +215,8 @@ impl WindowsTextInjector {
             pasteboard_base_dir: &self.pasteboard_base_dir,
             pasteboard_env: self.copy_board.as_deref(),
         };
-        let res = deliver_with_backend(&backend, &self.coordinator.state, text, behavior, &config);
-        let is_private_copy = !behavior.paste_at_cursor && self.copy_board.is_some();
-        if !is_private_copy {
+        let res = deliver(&backend, &config);
+        if uses_the_clipboard {
             self.coordinator.notify_state_changed();
         }
         res

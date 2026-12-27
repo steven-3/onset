@@ -3,12 +3,12 @@ use inflect_core::{
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HistoryEntry, HistoryId,
     HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError, InstalledModel, LanguageMenu,
     LearnedWord, Mode, ModeId, ModeKind, ModePick, ModelBenchmarks, ModelCapabilities, ModelId,
-    ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PermissionKind,
-    PermissionState, PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset,
-    ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup,
-    SettingKind, SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice,
-    StyleRule, Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource,
-    WarmPolicy, copy,
+    ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason, PasteBehavior, PasteLast,
+    PermissionKind, PermissionState, PolishBackend, ProviderConfig, ProviderId, ProviderKind,
+    ProviderPreset, ProviderProtocol, RecordingTrigger, SecretRef, SettingChoice,
+    SettingDescriptor, SettingGroup, SettingKind, SettingListSource, SettingPlatform, SettingValue,
+    Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel, UpdateSettings, VocabEntry,
+    VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ChatGptState, ChatGptStatus, ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate,
@@ -446,6 +446,14 @@ mirror! { both PasteBehavior:
     }
 }
 
+mirror! { both PasteLast:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiPasteLast {
+        pub enabled: bool,
+        pub shortcut: FfiHotkeyBinding,
+    }
+}
+
 mirror! { both WarmPolicy:
     #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
     pub struct FfiWarmPolicy {
@@ -810,6 +818,7 @@ pub struct FfiSettings {
     pub modes: Vec<FfiMode>,
     pub providers: Vec<FfiProviderConfig>,
     pub paste: FfiPasteBehavior,
+    pub paste_last: FfiPasteLast,
     pub warm: FfiWarmPolicy,
     pub history: FfiHistoryPolicy,
     pub llm_timeout_ms: u32,
@@ -838,6 +847,7 @@ impl From<Settings> for FfiSettings {
             modes: value.modes.into_iter().map(Into::into).collect(),
             providers: value.providers.into_iter().map(Into::into).collect(),
             paste: value.paste.into(),
+            paste_last: value.paste_last.into(),
             warm: value.warm.into(),
             history: value.history.into(),
             llm_timeout_ms: value.llm_timeout_ms,
@@ -868,6 +878,7 @@ impl From<FfiSettings> for Settings {
             modes: value.modes.into_iter().map(Into::into).collect(),
             providers: value.providers.into_iter().map(Into::into).collect(),
             paste: value.paste.into(),
+            paste_last: value.paste_last.into(),
             warm: value.warm.into(),
             history: value.history.into(),
             llm_timeout_ms: value.llm_timeout_ms,
@@ -1539,6 +1550,7 @@ pub struct FfiSharedCopy {
     pub undo: String,
     pub learn_needs_history: String,
     pub fix_slips_off: String,
+    pub paste_last_record: String,
     pub fix_slips_connect: String,
     pub language_model_offer: String,
     pub language_model_without: String,

@@ -366,6 +366,15 @@ windows = { status = "done", note = "under Wine. \"After dictation\" in Settings
 ios = { status = "partial", note = "new notes, modes that are tried out and dictations from the Action Button go to the clipboard. What you dictate with the keyboard does not, and leaves a text that is still on Onset's screen alone", checked = "Tests on the Mac: `TalkTests.swift`, `ListenerTests.swift`, with a fake clipboard" }
 
 [[features]]
+id = "paste-last"
+group = "delivery"
+title = "A shortcut that pastes the last dictation again"
+settings = ["paste_last.enabled", "paste_last.shortcut"]
+mac = { status = "done", note = "off at first. Control + Command + V, or one the user records. Takes the newest dictation that was not cancelled from History, also one that was only copied or not pasted. With History off its words stay in memory until the next one. What was on the clipboard always comes back. A password field gets nothing, and the bar says so. Does nothing while a dictation runs", checked = "Engine tests with a fake injector (`engine_runtime.rs`), key logic tests (`hotkey_state.rs`), unit tests of the Command + V it sends (`inflect-platform/src/macos/inject.rs`), and pictures of the settings. No real key press" }
+windows = { status = "partial", note = "same as above, with Win + Alt + V, or Ctrl + Shift + Win + V. In a remote desktop the clipboard comes back after 3 s", checked = "Engine tests, and unit tests with a fake keyboard and clipboard (`windows_hotkey.rs`, `windows_input_logic.rs`). Not run on Windows" }
+ios = { status = "not-applicable", note = "a keyboard has no shortcuts. It has Insert last", checked = "" }
+
+[[features]]
 id = "refuse-password-field"
 group = "delivery"
 title = "Refuse to paste into a password field"

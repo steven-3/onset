@@ -303,6 +303,7 @@ extension SnapshotRenderer {
                          model: scenario == .fresh ? nil : store.catalog.last(where: { $0.kind == .speech }))
             }
             try render("shortcut") { ShortcutRecorder() }
+            try render("shortcut-paste-last") { ShortcutRecorder(use: .pasteLast) }
             try render("license") { LicenseView(close: {}) }
 
             if scenario == .typical {
@@ -339,6 +340,9 @@ extension SnapshotRenderer {
                     try workspace("general-" + name, .settings, height: Self.wholePage)
                 }
                 store.engine.observer?(.updateStateChanged(.idle))
+                store.update { $0.pasteLast.enabled = true }
+                try workspace("general-paste-last", .settings, height: Self.wholePage)
+                store.update { $0.pasteLast.enabled = false }
                 if let client = store.engine as? MockEngineClient,
                    let model = store.catalog.first(where: { $0.kind == .speaker }),
                    let other = store.catalog.first(where: { $0.kind == .speech && !$0.capabilities.wordTimings }) {

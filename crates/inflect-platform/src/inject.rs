@@ -49,4 +49,9 @@ impl TextInjector for PlatformTextInjector {
             ))
         }
     }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn paste_and_put_back(&self, text: &str) -> Result<DeliveryOutcome> {
+        self.inner.paste_and_put_back(text)
+    }
 }

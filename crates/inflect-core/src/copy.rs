@@ -74,6 +74,14 @@ pub const BLOCKED_BY_SYSTEM: &str = "A macOS password window";
 /// It may be the app in front as well as one behind it.
 pub const BLOCKED_BY_UNKNOWN: &str = "An app";
 
+/// The shortcut that pastes the last dictation: under it in Settings, and in the bar.
+pub const PASTE_LAST_ABOUT: &str =
+    "Puts your last dictation where the cursor is now. Your clipboard stays as it was.";
+pub const PASTE_LAST_RECORD: &str = "Press the keys that paste your last dictation.";
+pub const PASTE_LAST_NEEDS_KEY: &str = "Add a letter or another key to this shortcut.";
+pub const PASTE_LAST_SAME_KEYS: &str = "Hold to talk uses these keys. Choose other ones.";
+pub const PASTE_LAST_NOTHING: &str = "No dictation to paste";
+
 pub const HISTORY_STATUS_CANCELLED: &str = "Cancelled";
 pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";

@@ -96,21 +96,39 @@ struct SettingToggle: View {
     }
 }
 
-/// The shortcut, on the button that records another one.
+/// The shortcuts the user can record.
+enum ShortcutUse {
+    case holdToTalk, pasteLast
+
+    var id: String { self == .holdToTalk ? "hotkey" : "paste_last.shortcut" }
+    var path: WritableKeyPath<Settings, HotkeyBinding> { self == .holdToTalk ? \.hotkey : \.pasteLast.shortcut }
+    var about: String {
+        switch self {
+        case .holdToTalk: "Press the keys you want to hold while dictating. You’ll use the same shortcut twice for hands-free recording."
+        case .pasteLast: CoreCopy.pasteLastRecord
+        }
+    }
+    var example: String { self == .holdToTalk ? "Try Right Option or Control and Space" : "Try Control, Command and V" }
+}
+
+/// A shortcut, on the button that records another one.
 struct ShortcutRow: View {
     @Environment(Store.self) private var store
     @State private var recording = false
+    var use = ShortcutUse.holdToTalk
+    var help: String?
 
     var body: some View {
-        SettingItem("hotkey", help: store.settings.paste.pasteAtCursor ? nil : "Release to copy text. Esc cancels.") {
+        let shortcut = store.settings[keyPath: use.path].display
+        SettingItem(use.id, help: help) {
             Button { recording = true } label: {
                 HStack(spacing: Space.small) {
-                    Text(store.settings.hotkey.display)
+                    Text(shortcut)
                     Image(systemName: "pencil").muted()
                 }
-            }.accessibilityLabel("Record shortcut").accessibilityValue(store.settings.hotkey.display)
-                .accessibilityIdentifier("hotkey").help("Record shortcut")
-        }.sheet(isPresented: $recording) { ShortcutRecorder() }
+            }.accessibilityLabel("Record shortcut").accessibilityValue(shortcut)
+                .accessibilityIdentifier(use.id).help("Record shortcut")
+        }.sheet(isPresented: $recording) { ShortcutRecorder(use: use) }
     }
 }
 
@@ -222,7 +240,7 @@ struct SettingsPage: View {
 
     @ViewBuilder private var general: some View {
         CardGroup(SettingMeta.groupLabel("hotkey")) {
-            ShortcutRow()
+            ShortcutRow(help: store.settings.paste.pasteAtCursor ? nil : "Release to copy text. Esc cancels.")
             Rule()
             SettingToggle("activation", store.handsFree)
             Rule()
@@ -267,6 +285,10 @@ struct SettingsPage: View {
             Rule()
             SettingToggle("paste.restore_clipboard", plain: true, store.binding(\.paste.restoreClipboard))
                 .disabled(!store.settings.paste.pasteAtCursor)
+            Rule()
+            SettingToggle("paste_last.enabled", store.binding(\.pasteLast.enabled))
+            Rule()
+            ShortcutRow(use: .pasteLast).disabled(!store.settings.pasteLast.enabled)
         }
         CardGroup(SettingMeta.groupLabel("launch_at_login")) {
             SettingToggle("launch_at_login", plain: true, Binding(get: { store.settings.launchAtLogin },
@@ -464,17 +486,29 @@ struct ShortcutRecorder: View {
     @State private var pendingModifier: (UInt16, HotkeyBinding)?
     @State private var invalid = false
     @State private var monitor: Any?
+    var use = ShortcutUse.holdToTalk
+
+    /// Why the recorded keys cannot be used, as when the other shortcut has them.
+    private var problem: String? {
+        guard let shortcut else { return nil }
+        var settings = store.settings
+        settings[keyPath: use.path] = shortcut
+        return shortcutProblem(settings: settings.record)
+    }
+
     var body: some View {
+        let problem = problem
         SheetPage("Record a shortcut") {
-            Text("Press the keys you want to hold while dictating. You’ll use the same shortcut twice for hands-free recording.")
+            Text(use.about)
                 .muted().fixedSize(horizontal: false, vertical: true)
-            Label(shortcut?.display ?? (invalid ? "Try Right Option or Control and Space" : "Press a shortcut…"),
+            Label(shortcut?.display ?? (invalid ? use.example : "Press a shortcut…"),
                   systemImage: "keyboard").font(Type.label)
                 .frame(maxWidth: .infinity, minHeight: LayoutSize.settingRowHelp)
                 .modifier(FieldOutline()).environment(\.previewInteraction, .focus)
+            if let problem { Text(problem).foregroundStyle(Onset.warning).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Text("Current shortcut")
-                Keycap(text: store.settings.hotkey.display)
+                Keycap(text: store.settings[keyPath: use.path].display)
                 Spacer()
                 Text("Esc to cancel").muted()
             }
@@ -483,9 +517,12 @@ struct ShortcutRecorder: View {
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             Button("Save shortcut") {
                 if let shortcut {
-                    if store.update({ $0.hotkey = shortcut }) { store.showHint(); dismiss() }
+                    if store.update({ $0[keyPath: use.path] = shortcut }) {
+                        if use == .holdToTalk { store.showHint() }
+                        dismiss()
+                    }
                 }
-            }.keyboardShortcut(.defaultAction).buttonStyle(.main).disabled(shortcut == nil)
+            }.keyboardShortcut(.defaultAction).buttonStyle(.main).disabled(shortcut == nil || problem != nil)
         }
         .onAppear {
             store.setRecordingShortcut(true)

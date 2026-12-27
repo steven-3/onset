@@ -8,7 +8,7 @@
 //! entry kept passes the retention window, when History starts, and before a delete. When the
 //! policy changes, what the old one hid goes first, so loosening it never brings words back.
 
-use super::{EngineMsg, Reply, epoch_ms};
+use super::{EngineMsg, Reply, epoch_ms, paste_last};
 use crate::history_store::{HistoryQuery, HistoryStore};
 use crate::log::{LogEvent, LogSender, ReasonLogPayload};
 use inflect_core::{
@@ -31,6 +31,9 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 /// When a save that failed is tried again on its own.
 const RETRY_AFTER: Duration = Duration::from_secs(10);
 
+/// Entries read at once to find one that was not cancelled. Nearly always the first is.
+const TO_PASTE_PAGE: u32 = 8;
+
 pub(super) enum HistoryCmd {
     Save(Box<HistoryEntry>),
     Query {
@@ -39,6 +42,10 @@ pub(super) enum HistoryCmd {
     },
     Get {
         id: HistoryId,
+        reply: Reply<Result<Option<HistoryEntry>>>,
+    },
+    /// The newest entry the shortcut for the last dictation may paste.
+    ToPaste {
         reply: Reply<Result<Option<HistoryEntry>>>,
     },
     Delete {
@@ -197,6 +204,9 @@ impl Keeper {
             HistoryCmd::Get { id, reply } => {
                 let _ = reply.send(self.store.get(&id, &self.policy));
             }
+            HistoryCmd::ToPaste { reply } => {
+                let _ = reply.send(self.newest_to_paste());
+            }
             HistoryCmd::Delete { id, reply } => {
                 // What the policy hides goes first, so the delete cannot bring it into view.
                 self.tidy(self.policy);
@@ -213,6 +223,25 @@ impl Keeper {
                 }
                 self.tidy(old);
                 self.tidy(self.policy);
+            }
+        }
+    }
+
+    fn newest_to_paste(&self) -> Result<Option<HistoryEntry>> {
+        let mut query = HistoryQuery {
+            limit: Some(TO_PASTE_PAGE),
+            ..HistoryQuery::default()
+        };
+        loop {
+            let page = self.store.query(&query, &self.policy)?;
+            let Some(last) = page.last() else {
+                return Ok(None);
+            };
+            query.before = Some(last.id.clone());
+            // One that failed is written down late, after dictations made since.
+            let newest = page.into_iter().rev().filter(paste_last::counts);
+            if let Some(entry) = newest.max_by_key(|entry| entry.created_at) {
+                return Ok(Some(entry));
             }
         }
     }
