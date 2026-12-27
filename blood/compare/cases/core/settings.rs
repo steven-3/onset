@@ -115,7 +115,9 @@ pub fn cases(module: &mut Module) {
         })
         .collect();
     module.case("shortcuts", shortcuts, |s| {
-        json!({"trouble": s.check_shortcuts().err(), "paste": s.paste_last_shortcut(), "talk": s.talk_shortcut()})
+        let mut freed = s.clone();
+        freed.free_talk_shortcut();
+        json!({"trouble": s.check_shortcuts().err(), "paste": s.paste_last_shortcut(), "talk": s.talk_shortcut(), "freed": freed.helper.talk_shortcut})
     });
     let refs: Vec<&str> = files.iter().map(String::as_str).collect();
     let ids: Vec<ModeId> = Mode::built_in().into_iter().map(|m| m.id).chain([ModeId::raw(), ModeId::new("mode-1"), ModeId::new("x")]).collect();

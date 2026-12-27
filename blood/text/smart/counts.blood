@@ -1,9 +1,10 @@
 namespace onset.text.smart.counts
 
-// When a number under ten is a figure. People type "5 minutes", "step 3", "3 or 4 tests" and "2 bugs
-// and 3 typos", and leave "one of them", "the two of us" and "my two cents" as words. In between the
-// mode decides (`Figures`). Numbers from ten on are always figures and are written in `numbers`. The
-// port of `crates/inflect-text/src/smart/counts.rs`.
+// When a number under ten is a figure. From two on it nearly always is one: "3 or 4 tests", "the 2
+// designs", "I think it is 3". "The two of us", "my two cents" and "high five" stay words, and so does
+// "one" where it is no count: "the middle one", "one of them". Professional writes fewer figures
+// (`Figures`). Numbers from ten on are always figures and are written in `numbers`. The port of
+// `crates/inflect-text/src/smart/counts.rs`.
 
 /// How far a mode goes towards figures.
 @derive(Copy, Eq)
@@ -11,10 +12,8 @@ pub enum Figures {
     /// Professional: a lone count of something stays a word ("I wrote five tests"), and so does a
     /// number that starts a sentence.
     Formal
-    /// Clean: counts are figures, but for people and for words such as "things" and "reasons".
+    /// Every other mode: figures but for what is always said in words.
     Plain
-    /// Prompt and Casual: every count is a figure.
-    Terse
 }
 
 /// What a number counts.
@@ -129,7 +128,7 @@ priv fn is_determiner(word: str) -> bool {
 priv fn is_idiom(number: str, noun: str) -> bool {
     match number {
         "two" => match noun {
-            "birds" | "cents" | "faces" | "heads" | "peas" | "sides" | "ways" | "wrongs" => true
+            "birds" | "cents" | "faces" | "heads" | "peas" | "sides" | "factor" | "way" | "ways" | "wrongs" => true
             _ => false
         }
         "three" => match noun {
@@ -178,36 +177,53 @@ pub fn is_figure(words: [onset.text.smart.words.Word], i: u64, value: u64, figur
         // "Two or three ways" counts them.
         if is_share(noun) || (no_range && is_idiom(words[i].lower(), noun)) { return false }
     }
-    if i > 0 && words[i - 1].lower() is "square" | "cloud" | "number" | "high" { return false }
-    // "One or two" is a few.
+    if i > 0 && words[i - 1].lower() is "square" | "cloud" | "high" { return false }
+    if i > 0 && words[i - 1].is("number") && (value == 1 || figures == .Formal) { return false }
+    // "A 2- or three-day trip" would write one of them as a word.
+    if words[i].trail.starts_with("-") { return false }
+    // "Three oh two" is read digit by digit.
+    if has_next && words[i + 1].is("oh") && words[i + 1].trail.len() == 0 { return false }
+    if i > 1 && words[i - 1].is("oh") && words[i - 1].trail.len() == 0 && onset.text.smart.numbers.is_number(words[i - 2]) { return false }
+    // "A day or two" is a few, and so is "one or two".
+    if i > 2 && words[i - 1].is("or") && words[i].is("two") && words[i - 3].lower() is "a" | "an" { return false }
     if no_range && i > 1 && words[i - 1].is("or") && words[i - 2].is("one") { return false }
     if range is .Some(from) { return figures != .Formal || !starts_sentence(words, from) }
     if is_label(words, i, value) || goes_on_a_label(words, i) { return true }
-    let starts = starts_sentence(words, i)
-    if starts_item(words, i) || (starts && figures == .Formal) || (leads_a_list && !ends_before_the_last(words[i..])) { return false }
-    if counted_together(words, i, value) { return true }
-    if starts && figures != .Terse { return false }
-    if !has_next {
-        // "It retries 5 times, it should only retry three."
-        let last = words[i].ends_sentence() || i + 1 == words.len()
-        return figures == .Terse && value > 1 && last && figures_before(words, i)
+    if starts_item(words, i) { return false }
+    if figures == .Plain && value == 1 && beside_a_figure(words, i) { return true }
+    if figures == .Plain && value > 1 {
+        return (has_next && what_it_counts(words, i + 1).is_some()) || !is_said_in_words(words, i, value, has_next)
     }
+    let starts = starts_sentence(words, i)
+    if (starts && figures == .Formal) || (leads_a_list && !ends_before_the_last(words[i..])) { return false }
+    if counted_together(words, i, value) { return true }
+    if starts || !has_next { return false }
     let next = words[i + 1]
     if value == 1 { return is_exact_unit(next.lower()) }
-    let before = if i > 0 { words[i - 1].lower() } else { "" }
-    if what_it_counts(words, i + 1) is .Some(counted) {
-        if counted.counts == .Unit { return value > 0 || next.core.ends_with("s") }
-        // "The two designs" are both.
-        let known = is_determiner(before) || (counted.counts == .Vague && is_pronoun(before))
-        let least = match figures {
-            .Formal => false
-            .Plain => value > 0 && counted.counts == .Noun
-            .Terse => true
-        }
-        return (least && !known) || (value > 0 && beside_a_large_count(words, i))
-    }
-    // "2 of them were late", but "the two of us".
-    figures == .Terse && value > 0 && next.is("of") && !is_determiner(before) && !is_pronoun(before)
+    let .Some(counted) = what_it_counts(words, i + 1) else { return false }
+    if counted.counts == .Unit { return value > 0 || next.core.ends_with("s") }
+    // "Zero errors" is "0 errors", but "zero reasons" stays.
+    if counted.counts == .Noun && figures == .Plain { return true }
+    value > 0 && beside_a_large_count(words, i)
+}
+
+/// "The two of us", "you two" and "between the two" are both, "in two" is apart, and "two and two" is a
+/// saying. For a number that counts nothing.
+priv fn is_said_in_words(words: [onset.text.smart.words.Word], i: u64, value: u64, has_next: bool) -> bool {
+    let word = words[i].core
+    if i > 1 && words[i - 1].lower() is "and" | "by" && words[i - 2].is(word) { return true }
+    if has_next && i + 2 < words.len() && words[i + 1].lower() is "and" | "by" && words[i + 2].is(word) { return true }
+    if i == 0 { return false }
+    let before = words[i - 1].lower()
+    if value < 4 && words[i - 1].trail.len() == 0 && (is_determiner(before) || is_pronoun(before)) { return true }
+    value == 2 && !has_next && before == "in"
+}
+
+/// "One, not two" and "one, two, three": the "one" is a number like those after it.
+priv fn beside_a_figure(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    if words[i].trail != "," || i + 1 >= words.len() { return false }
+    let at = if words[i + 1].lower() is "not" | "maybe" { i + 2 } else { i + 1 }
+    at < words.len() && (onset.text.smart.numbers.small_cardinal(words[at]) ?? 0) > 1
 }
 
 priv fn is_pronoun(word: str) -> bool { word is "we" | "you" | "us" | "them" | "they" }
@@ -390,24 +406,6 @@ priv fn goes_on_a_label(words: [onset.text.smart.words.Word], i: u64) -> bool {
     if !(words[i - 1].lower() is "and" | "or") || !onset.text.smart.numbers.is_number(words[i - 2]) || !follows_label(words, i - 2) { return false }
     if words[i].trail.len() > 0 || i + 1 >= words.len() { return true }
     may_follow_a_label(words[i + 1].lower()) && !counts_something(words, i + 1)
-}
-
-/// The numbers before word `i` in its sentence are all figures, and one of them counts something.
-/// "Two kids, five and eight" and "two in three" have one that stays a word, and numbers that belong
-/// together are written alike.
-priv fn figures_before(words: [onset.text.smart.words.Word], i: u64) -> bool {
-    let counts = false
-    let k = i
-    while k > 0 {
-        k -= 1
-        if words[k].ends_sentence() { break }
-        if !onset.text.smart.numbers.is_number(words[k]) { continue }
-        // The "five" of "twenty five".
-        let inside = k > 0 && words[k - 1].trail.len() == 0 && onset.text.smart.numbers.is_number(words[k - 1])
-        if !inside && onset.text.smart.numbers.small_cardinal(words[k]) is .Some(value) && !is_figure(words, k, value, .Terse, false) { return false }
-        if noun_of_count(words, k, 2).is_some() { counts = true }
-    }
-    counts
 }
 
 pub fn follows_label(words: [onset.text.smart.words.Word], i: u64) -> bool {

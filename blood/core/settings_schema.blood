@@ -780,6 +780,7 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "helper.talk" => {
                     let changed = s.clone()
                     changed.helper.talk = on
+                    changed.free_talk_shortcut()
                     s = without_clash(changed)?
                 }
                 "launch_at_login" => { s.launch_at_login = on }

@@ -54,9 +54,14 @@ priv struct Shortcuts {
     trouble: Option<str>
     paste: Option<onset.core.settings.HotkeyBinding>
     talk: Option<onset.core.settings.HotkeyBinding>
+    freed: onset.core.settings.HotkeyBinding
 }
 
-priv fn shortcuts(s: onset.core.settings.Settings) -> Shortcuts { Shortcuts { trouble: s.shortcut_trouble(), paste: s.paste_last_shortcut(), talk: s.talk_shortcut() } }
+priv fn shortcuts(s: onset.core.settings.Settings) -> Shortcuts {
+    let freed = s.clone()
+    freed.free_talk_shortcut()
+    Shortcuts { trouble: s.shortcut_trouble(), paste: s.paste_last_shortcut(), talk: s.talk_shortcut(), freed: freed.helper.talk_shortcut }
+}
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {

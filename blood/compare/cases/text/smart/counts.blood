@@ -21,8 +21,8 @@ priv fn read(text: str) -> Vec<Read> {
             figure = .Some([
                 onset.text.smart.counts.is_figure(words, i, value, .Formal, false)
                 onset.text.smart.counts.is_figure(words, i, value, .Plain, false)
-                onset.text.smart.counts.is_figure(words, i, value, .Terse, false)
-                onset.text.smart.counts.is_figure(words, i, value, .Terse, true)
+                onset.text.smart.counts.is_figure(words, i, value, .Formal, true)
+                onset.text.smart.counts.is_figure(words, i, value, .Plain, true)
             ])
         }
         out.push(Read {

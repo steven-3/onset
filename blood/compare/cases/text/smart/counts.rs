@@ -31,8 +31,8 @@ pub fn cases(module: &mut Module) {
                     [
                         is_figure(&words, i, value, Figures::Formal, false),
                         is_figure(&words, i, value, Figures::Plain, false),
-                        is_figure(&words, i, value, Figures::Terse, false),
-                        is_figure(&words, i, value, Figures::Terse, true),
+                        is_figure(&words, i, value, Figures::Formal, true),
+                        is_figure(&words, i, value, Figures::Plain, true),
                     ]
                 }),
                 range: range_around(&words, i).map(|range| range.from),

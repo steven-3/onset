@@ -493,6 +493,17 @@ pub fn Settings.talk_trouble(s: Settings) -> Option<str> {
     .None
 }
 
+/// Gives the shortcut that talks to Onset other keys when another shortcut has its own, so that turning
+/// it on just works.
+pub fn Settings.free_talk_shortcut(mut s: Settings) {
+    let first = s.helper.talk_shortcut.clone()
+    for other in [Modifier.RightCommand, Modifier.RightOption, Modifier.RightControl] {
+        if s.talk_trouble() is .None { return }
+        s.helper.talk_shortcut = HotkeyBinding.modifier_only(other)
+    }
+    if s.talk_trouble() is .Some(_) { s.helper.talk_shortcut = first }
+}
+
 /// What is wrong with the shortcuts together, in words for the user.
 pub fn Settings.shortcut_trouble(s: Settings) -> Option<str> {
     if s.paste_last_trouble() is .Some(why) { return .Some(why) }

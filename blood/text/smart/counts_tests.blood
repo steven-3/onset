@@ -1,26 +1,27 @@
 namespace onset.text.smart.counts
 
-priv fn assert_written(said: str, formal: str, plain: str, terse: str) needs { std.test.Asserts } {
+priv fn assert_written(said: str, formal: str, plain: str) needs { std.test.Asserts } {
     std.test.assert_eq("formal: $said", onset.text.smart.numbers.format_numbers(said, .Formal) ?? said.clone(), formal)
     std.test.assert_eq("plain: $said", onset.text.smart.numbers.format_numbers(said, .Plain) ?? said.clone(), plain)
-    std.test.assert_eq("terse: $said", onset.text.smart.numbers.format_numbers(said, .Terse) ?? said.clone(), terse)
 }
 
 test "the mode decides about a lone count" {
-    assert_written("I wrote five tests", "I wrote five tests", "I wrote 5 tests", "I wrote 5 tests")
-    assert_written("we have three things", "we have three things", "we have three things", "we have 3 things")
-    assert_written("Two tests failed", "Two tests failed", "Two tests failed", "2 tests failed")
+    assert_written("I wrote five tests", "I wrote five tests", "I wrote 5 tests")
+    assert_written("we have three things", "we have three things", "we have 3 things")
+    assert_written("I think it is three", "I think it is three", "I think it is 3")
+    assert_written("one, not two", "one, not two", "1, not 2")
+    assert_written("Two tests failed", "Two tests failed", "2 tests failed")
 }
 
 test "units, labels, ranges and counts side by side are figures in every mode" {
-    assert_written("wait five minutes", "wait 5 minutes", "wait 5 minutes", "wait 5 minutes")
-    assert_written("look at step three", "look at step 3", "look at step 3", "look at step 3")
-    assert_written("run three or four tests", "run 3 or 4 tests", "run 3 or 4 tests", "run 3 or 4 tests")
-    assert_written("fix two bugs and three typos", "fix 2 bugs and 3 typos", "fix 2 bugs and 3 typos", "fix 2 bugs and 3 typos")
+    assert_written("wait five minutes", "wait 5 minutes", "wait 5 minutes")
+    assert_written("look at step three", "look at step 3", "look at step 3")
+    assert_written("run three or four tests", "run 3 or 4 tests", "run 3 or 4 tests")
+    assert_written("fix two bugs and three typos", "fix 2 bugs and 3 typos", "fix 2 bugs and 3 typos")
 }
 
 test "words that are no count stay words" {
-    for said in ["that is one of them", "for the two of us", "here are my two cents", "one or two ideas", "only two thirds of it", "one by one"] {
-        assert_written(said, said, said, said)
+    for said in ["that is one of them", "for the two of us", "a high five", "in a day or two", "here are my two cents", "one or two ideas", "only two thirds of it", "one by one"] {
+        assert_written(said, said, said)
     }
 }

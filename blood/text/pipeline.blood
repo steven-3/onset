@@ -131,8 +131,7 @@ priv fn polish_words(text: str, mode: onset.core.mode.ModeKind, matcher: onset.t
 priv fn figures_for(mode: onset.core.mode.ModeKind) -> onset.text.smart.counts.Figures {
     match mode {
         .Professional => .Formal
-        .Raw | .Clean | .Custom { .. } => .Plain
-        .Prompt | .Casual => .Terse
+        _ => .Plain
     }
 }
 

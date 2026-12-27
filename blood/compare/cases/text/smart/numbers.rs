@@ -186,9 +186,6 @@ pub fn cases(module: &mut Module) {
     module.case("plain", texts.iter().cloned(), |text| {
         format_numbers(text, Figures::Plain)
     });
-    module.case("terse", texts.iter().cloned(), |text| {
-        format_numbers(text, Figures::Terse)
-    });
     module.case("years", texts.iter().cloned(), |text| {
         format_spoken_years(text)
     });

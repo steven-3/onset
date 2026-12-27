@@ -27,7 +27,6 @@ priv fn table(name: str, mut c: compare.Call) {
         "read" => c.run(read)
         "formal" => c.run<str, Option<str>> { text => onset.text.smart.numbers.format_numbers(text, .Formal) }
         "plain" => c.run<str, Option<str>> { text => onset.text.smart.numbers.format_numbers(text, .Plain) }
-        "terse" => c.run<str, Option<str>> { text => onset.text.smart.numbers.format_numbers(text, .Terse) }
         "years" => c.run(onset.text.smart.numbers.format_spoken_years)
         "units" => c.run(onset.text.smart.numbers.join_units)
         "grouped" => c.run<u64, str> { value =>

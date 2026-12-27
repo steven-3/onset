@@ -49,7 +49,7 @@ impl Asked {
     }
 
     fn figures(&self) -> Figures {
-        [Figures::Formal, Figures::Plain, Figures::Terse][self.figures]
+        [Figures::Formal, Figures::Plain, Figures::Plain][self.figures]
     }
 }
 

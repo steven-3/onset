@@ -62,8 +62,10 @@ fn Actor.let_go_of_built(a: Actor, writer: Writer) needs { Writers } {
 }
 
 /// Checks `settings`, and applies them. `save` is off for a command whose options hold for one run.
-fn Actor.apply_settings(mut a: Actor, settings: onset.core.settings.Settings, save: bool) needs { Ports } fails { onset.core.error.InflectError } {
+fn Actor.apply_settings(mut a: Actor, asked: onset.core.settings.Settings, save: bool) needs { Ports } fails { onset.core.error.InflectError } {
     let before = a.settings.clone()
+    let settings = asked.clone()
+    if settings.helper.talk && !before.helper.talk && settings.helper.talk_shortcut == before.helper.talk_shortcut { settings.free_talk_shortcut() }
     let is_hotkey_new = settings.hotkey != before.hotkey
     let is_paste_last_new = is_hotkey_new || settings.paste_last != before.paste_last
     let are_shortcuts_new = is_paste_last_new || settings.helper.talk != before.helper.talk || settings.helper.talk_shortcut != before.helper.talk_shortcut
