@@ -1,0 +1,27 @@
+namespace compare.core.recording_sounds
+
+@derive(std.Json, Copy)
+priv struct Heard {
+    event: onset.core.recording_sounds.RecordingSoundEvent
+    at_ms: u64
+    enabled: bool
+}
+
+priv fn cues(events: Vec<Heard>) -> Vec<Option<onset.core.recording_sounds.RecordingCue>> {
+    let sounds = onset.core.recording_sounds.RecordingSounds.new()
+    let out: Vec<Option<onset.core.recording_sounds.RecordingCue>> = []
+    for e in events { out.push(sounds.receive(e.event, e.at_ms, e.enabled)) }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "receive" => c.run(cues)
+        _ => {}
+    }
+}
+
+@export("compare_core_recording_sounds")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

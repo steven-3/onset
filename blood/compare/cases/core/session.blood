@@ -1,0 +1,91 @@
+namespace compare.core.session
+
+/// `SessionState` as Rust writes it.
+@derive(std.Json)
+priv enum State {
+    Idle
+    Recording {
+        session: onset.core.ids.SessionId
+        trigger: onset.core.session.RecordingTrigger
+        started_at_ms: u64
+        first_sample_at_ms: Option<u64>
+    }
+    Transcribing {
+        session: onset.core.ids.SessionId
+        started_at_ms: u64
+        first_sample_at_ms: Option<u64>
+        released_at_ms: u64
+    }
+    Polishing {
+        session: onset.core.ids.SessionId
+        transcript: onset.core.transcript.Transcript
+        started_at_ms: u64
+        first_sample_at_ms: Option<u64>
+        released_at_ms: u64
+    }
+    Delivering {
+        session: onset.core.ids.SessionId
+        raw_text: str
+        final_text: str
+        audio_ms: u32
+        stt_ms: u32
+        polish_ms: u32
+        started_at_ms: u64
+        first_sample_at_ms: Option<u64>
+        released_at_ms: u64
+    }
+}
+
+priv fn as_rust(s: onset.core.session.SessionState) -> State {
+    match s {
+        .Idle => .Idle
+        .Recording { session, trigger, begun } => .Recording { session, trigger, started_at_ms: begun.started_at_ms, first_sample_at_ms: begun.first_sample_at_ms }
+        .Transcribing { session, begun } => .Transcribing { session, started_at_ms: begun.started_at_ms, first_sample_at_ms: begun.first_sample_at_ms, released_at_ms: begun.released_at_ms }
+        .Polishing { session, transcript, begun } => .Polishing { session, transcript: transcript.clone(), started_at_ms: begun.started_at_ms, first_sample_at_ms: begun.first_sample_at_ms, released_at_ms: begun.released_at_ms }
+        .Delivering { session, text, begun } => .Delivering {
+            session
+            raw_text: text.raw_text.clone()
+            final_text: text.final_text.clone()
+            audio_ms: text.audio_ms
+            stt_ms: text.stt_ms
+            polish_ms: text.polish_ms
+            started_at_ms: begun.started_at_ms
+            first_sample_at_ms: begun.first_sample_at_ms
+            released_at_ms: begun.released_at_ms
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct After {
+    state: State
+    phase: onset.core.session.SessionPhase
+    session: Option<onset.core.ids.SessionId>
+    effects: Vec<onset.core.session.Effect>
+}
+
+priv fn run_events(events: Vec<onset.core.session.SessionEvent>) -> Vec<After> {
+    let state: onset.core.session.SessionState = .Idle
+    let out: Vec<After> = []
+    for event in events {
+        let effects: Vec<onset.core.session.Effect> = []
+        if onset.core.session.transition(state, event) is .Some(step) {
+            effects = step.effects.clone()
+            state = step.state.clone()
+        }
+        out.push(After { state: as_rust(state), phase: state.phase(), session: state.session_id(), effects })
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "runs" => c.run(run_events)
+        _ => {}
+    }
+}
+
+@export("compare_core_session")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

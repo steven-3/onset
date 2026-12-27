@@ -1,0 +1,63 @@
+namespace onset.core.settings
+
+/// Why `input` is no shortcut.
+priv fn refused(input: str) -> Option<HotkeyParseError> {
+    if (try HotkeyBinding.parse(input)) is .Err(why) { .Some(why) } else { .None }
+}
+
+test "one modifier alone is a shortcut under all its names" {
+    let cases: Vec<(str, Modifier)> = [
+        ("Right Option", .RightOption),
+        ("ropt", .RightOption),
+        ("right-alt", .RightOption),
+        ("Left Option", .LeftOption),
+        ("Right Command", .RightCommand),
+        ("rcmd", .RightCommand),
+        ("Right Control", .RightControl),
+        ("rctrl", .RightControl),
+        ("Left Control", .LeftControl),
+        ("Left Shift", .LeftShift),
+        ("Right Shift", .RightShift),
+        ("Fn", .Fn),
+        ("Globe", .Fn),
+        ("globe", .Fn),
+    ]
+    for case in cases {
+        let parsed = HotkeyBinding.parse(case.0)?
+        assert parsed == HotkeyBinding.modifier_only(case.1) && parsed.is_modifier_only()
+    }
+}
+
+test "a combination is put in order and written one way" {
+    let space = HotkeyBinding.parse("  opt + CTRL + space ")?
+    assert space == HotkeyBinding { modifiers: [.Control, .Option], key: .Some("Space") } && !space.is_modifier_only()
+    assert HotkeyBinding.parse("shift+cmd+k")? == HotkeyBinding { modifiers: [.Shift, .Command], key: .Some("K") }
+    assert HotkeyBinding.parse("Right Option + Return")? == HotkeyBinding { modifiers: [.RightOption], key: .Some("Return") }
+    assert HotkeyBinding.parse("f12")? == HotkeyBinding { modifiers: [], key: .Some("F12") }
+}
+
+test "what a shortcut is shown as reads back as the same" {
+    for text in ["Right Option", "Fn", "Right Command", "Right Control", "Left Control+Shift+Command+D", "F18", "Control+Option+Space"] {
+        assert "${HotkeyBinding.parse(text)?}" == text
+    }
+    assert "${HotkeyBinding {}}" == "Right Option"
+    assert HotkeyBinding {}.display_symbols() == "Right ⌥"
+    assert HotkeyBinding.parse("Control+Option+Space")?.display_symbols() == "⌃⌥Space"
+    assert HotkeyBinding.parse("RightCtrl+RightAlt+Space")?.display_symbols() == "Right ⌃ Right ⌥ Space"
+}
+
+test "a shortcut that cannot work says why" {
+    assert refused("") == .Some(.Empty) && refused("   ") == .Some(.Empty)
+    for text in ["Control++Space", "+Space", "Control+"] { assert refused(text) == .Some(.EmptyToken) }
+    assert refused("Control+Banana") == .Some(.UnknownToken("Banana"))
+    assert refused("Option+Option+Space") == .Some(.DuplicateModifier(.Option))
+    assert refused("Option+Right Option+Space") == .Some(.DuplicateModifier(.RightOption))
+    assert refused("Left Command+Right Command+K") == .Some(.DuplicateModifier(.RightCommand))
+    assert refused("Control+A+B") == .Some(.MultipleKeys("B"))
+    assert refused("Control+Escape") == .Some(.ReservedKey("Escape"))
+    assert refused("Esc") == .Some(.ReservedKey("Esc"))
+    assert refused("CapsLock") == .Some(.ReservedKey("CapsLock"))
+    assert refused("Space") == .Some(.MissingModifier("Space"))
+    assert refused("Shift+A") == .Some(.MissingModifier("A"))
+    assert refused("Control+Option") == .Some(.MultipleStandaloneModifiers)
+}

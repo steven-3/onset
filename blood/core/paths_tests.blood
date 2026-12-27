@@ -1,0 +1,40 @@
+namespace onset.core.paths
+
+priv fn from(vars: [(str, str)]) -> Option<DataPaths> {
+    (try DataPaths.resolve({ name =>
+        let found: Option<str> = .None
+        for (key, value) in vars { if key == name { found = .Some(value.clone()) } }
+        found
+    })).ok()
+}
+
+test "everything lies in one folder and the models may lie in another" {
+    let base = DataPaths.from_root("/tmp/home")
+    assert base.root == "/tmp/home" && base.local_root == "/tmp/home"
+    assert base.models_dir() == "/tmp/home/models"
+    let shared = base.with_models_dir("/tmp/shared")
+    assert shared.models_dir() == "/tmp/shared"
+    assert shared.settings_path() == "/tmp/home/settings.json" && shared.vocab_path() == "/tmp/home/vocab.json"
+    assert shared.history_path() == "/tmp/home/history.jsonl" && shared.legacy_history_path() == "/tmp/home/history.json"
+    assert shared.logs_dir() == "/tmp/home/logs" && shared.log_path() == "/tmp/home/logs/inflect.log"
+    assert shared.updates_dir() == "/tmp/home/updates"
+}
+
+test "settings and vocabulary follow the root and all else the local one" {
+    let split = DataPaths.from_roots("/r", "/l")
+    assert split.settings_path() == "/r/settings.json" && split.vocab_path() == "/r/vocab.json"
+    assert split.history_path() == "/l/history.jsonl" && split.legacy_history_path() == "/l/history.json"
+    assert split.log_path() == "/l/logs/inflect.log" && split.models_dir() == "/l/models"
+}
+
+test "the environment names another home and other models, each by itself" {
+    let .Some(usual) = from([("HOME", "/Users/alice")]) else { fail std.NotFound {} }
+    assert usual == DataPaths.from_root("/Users/alice/Library/Application Support/Onset")
+    let .Some(both) = from([("INFLECT_HOME", " /tmp/tree "), ("INFLECT_MODELS_DIR", "  /tmp/shared  ")]) else { fail std.NotFound {} }
+    assert both.root == "/tmp/tree" && both.local_root == "/tmp/tree" && both.models_dir() == "/tmp/shared"
+    let .Some(blank) = from([("HOME", "/Users/alice"), ("INFLECT_HOME", "  "), ("INFLECT_MODELS_DIR", " ")]) else { fail std.NotFound {} }
+    assert blank == usual
+    // A folder may end in a space, so the home of the system is taken as it is.
+    assert from([("HOME", "/Users/alice ")]) is .Some(odd) && odd.root == "/Users/alice /Library/Application Support/Onset"
+    assert from([]) is .None && from([("HOME", " ")]) is .None
+}

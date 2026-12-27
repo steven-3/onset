@@ -1,0 +1,97 @@
+namespace onset.core.recording_sounds
+
+struct Recorder {
+    sounds: RecordingSounds = RecordingSounds {}
+    at: u64 = 100_000
+    enabled: bool = true
+    /// What played since `took`, `+` for a start and `-` for a stop.
+    played: str = ""
+}
+
+priv fn Recorder.hear(mut r: Recorder, event: RecordingSoundEvent) {
+    if r.sounds.receive(event, r.at, r.enabled) is .Some(cue) { r.played.push(if cue is .Start { "+" } else { "-" }) }
+}
+
+/// A recording with sound that lasts `ms`.
+priv fn Recorder.record(mut r: Recorder, ms: u64) {
+    r.hear(.Recording)
+    r.hear(.AudioLevel)
+    r.at += ms
+    r.hear(.NotRecording)
+    r.hear(.NotRecording)
+}
+
+priv fn Recorder.took(mut r: Recorder) -> str {
+    let played = r.played.clone()
+    r.played = ""
+    played
+}
+
+test "a recording plays a start at its first sound and a stop at its end" {
+    let r = Recorder {}
+    r.hear(.Recording)
+    assert r.took() == ""
+    r.hear(.AudioLevel)
+    assert r.took() == "+"
+    // It goes on hands-free.
+    r.hear(.Recording)
+    r.hear(.AudioLevel)
+    r.at += 2_000
+    assert r.took() == ""
+    r.hear(.NotRecording)
+    assert r.took() == "-"
+    r.hear(.NotRecording)
+    assert r.took() == ""
+    assert RecordingSoundEvent.of(.Recording { trigger: .HandsFree }) is .Recording
+    let others: Vec<onset.core.session.EngineStatus> = [.Ready, .NoModel, .Transcribing, .NeedsPermission(.Microphone)]
+    for status in others { assert RecordingSoundEvent.of(status) is .NotRecording }
+}
+
+test "the switch counts at once" {
+    let r = Recorder { enabled: false }
+    r.record(2_000)
+    assert r.took() == ""
+    for enabled in [true, false] {
+        r.at += 2_000
+        r.enabled = enabled
+        r.hear(.Recording)
+        r.hear(.AudioLevel)
+        r.enabled = !enabled
+        r.at += 2_000
+        r.hear(.NotRecording)
+        assert r.took() == (if enabled { "+" } else { "-" })
+    }
+}
+
+test "a start that failed before any sound plays nothing" {
+    let r = Recorder {}
+    r.hear(.Recording)
+    r.hear(.NotRecording)
+    r.hear(.AudioLevel)
+    assert r.took() == ""
+}
+
+test "a tap is under 350 ms and is joined for under 600 ms" {
+    let r = Recorder {}
+    r.record(349)
+    assert r.took() == "+"
+    r.at += 599
+    r.record(350)
+    assert r.took() == "-"
+    r.at += 2_000
+    r.record(349)
+    r.at += 600
+    r.record(350)
+    assert r.took() == "++-"
+}
+
+test "an attempt without sound ends a pending tap" {
+    let r = Recorder {}
+    r.record(150)
+    r.at += 100
+    r.hear(.Recording)
+    r.hear(.NotRecording)
+    r.at += 100
+    r.record(2_000)
+    assert r.took() == "++-"
+}

@@ -1,0 +1,96 @@
+namespace onset.core.mode
+
+@derive(std.Json, Eq)
+pub enum ModeKind {
+    Raw
+    Clean
+    Professional
+    Custom { instructions: str }
+    /// A text message: the speaker's own words with fillers out and relaxed punctuation. Rules.
+    Casual
+    /// A request to a coding assistant or a terminal, laid out as a prompt. Rules.
+    Prompt
+}
+
+@derive(Eq)
+pub enum PolishBackend {
+    Rules
+    Llm(onset.core.ids.ProviderId)
+}
+
+impl std.Json for PolishBackend {
+    fn to_json(x: PolishBackend, mut out: [u8], mut at: u64) {
+        match x {
+            .Rules => onset.core.wire.put_name(mut out, mut at, "Rules")
+            .Llm(id) => onset.core.wire.put_variant(mut out, mut at, "Llm", id)
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> PolishBackend fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> PolishBackend fails { std.json.Bad } {
+        let from = at
+        let it = onset.core.wire.open_variant(bytes, mut at, depth)?
+        if it.name == "Rules" && !it.has_value { return .Rules }
+        if !(it.name == "Llm" && it.has_value) { fail onset.core.wire.unknown(from, "PolishBackend") }
+        let id: onset.core.ids.ProviderId = std.Json.from_json_at(bytes, mut at, depth + 1)?
+        onset.core.wire.close_variant(bytes, mut at)?
+        .Llm(id)
+    }
+    fn absent() -> PolishBackend fails { std.json.Bad } { fail onset.core.wire.missing("PolishBackend") }
+}
+
+@derive(std.Json, Eq)
+pub struct Mode {
+    pub id: onset.core.ids.ModeId
+    pub name: str
+    pub kind: ModeKind
+    pub polish: PolishBackend
+}
+
+/// Every word as it was heard. Not in the mode list since Casual took its place: History entries
+/// from before, and the CLI, still name it.
+pub fn Mode.raw() -> Mode { Mode { id: onset.core.ids.ModeId.raw(), name: "Raw", kind: .Raw, polish: .Rules } }
+
+pub fn Mode.clean() -> Mode { Mode { id: onset.core.ids.ModeId.clean(), name: "Clean", kind: .Clean, polish: .Rules } }
+
+pub fn Mode.professional() -> Mode {
+    Mode {
+        id: onset.core.ids.ModeId.professional()
+        name: "Professional"
+        kind: .Professional
+        polish: .Llm(onset.core.ids.ProviderId.local())
+    }
+}
+
+/// A text message, written the way people text. First in the mode list, and the style an app rule
+/// picks for messages.
+pub fn Mode.casual() -> Mode { Mode { id: onset.core.ids.ModeId.casual(), name: "Casual", kind: .Casual, polish: .Rules } }
+
+/// Rules write it. A model on this computer may, where the user picks one for the mode: it says
+/// some lines better, and takes seconds for it.
+pub fn Mode.prompt() -> Mode { Mode { id: onset.core.ids.ModeId.prompt(), name: "Prompt", kind: .Prompt, polish: .Rules } }
+
+/// Whether a model has to follow the instructions of the mode. One made for dictation does only
+/// what Clean and Professional ask for.
+pub fn Mode.needs_instructions_followed(m: Mode) -> bool { !(m.kind is .Clean | .Professional) }
+
+/// Whether the mode cannot do what it says without the language model on this computer. Word rules
+/// write the built-in modes by themselves. Nothing but a model follows the instructions of a mode
+/// the user wrote.
+pub fn Mode.needs_local_model(m: Mode) -> bool {
+    if m.kind is .Custom { .. } && m.polish is .Llm(id) { id.text == "local" } else { false }
+}
+
+/// The modes the list shows, in order.
+pub fn Mode.built_in() -> Vec<Mode> { [Mode.casual(), Mode.clean(), Mode.professional(), Mode.prompt()] }
+
+/// A built-in mode by its id, including the unlisted Raw.
+pub fn Mode.built_in_by_id(id: onset.core.ids.ModeId) -> Option<Mode> {
+    match id.text {
+        "casual" => .Some(Mode.casual())
+        "clean" => .Some(Mode.clean())
+        "professional" => .Some(Mode.professional())
+        "prompt" => .Some(Mode.prompt())
+        "raw" => .Some(Mode.raw())
+        _ => .None
+    }
+}

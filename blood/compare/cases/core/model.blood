@@ -1,0 +1,26 @@
+namespace compare.core.model
+
+@derive(std.Json)
+priv struct Wanted {
+    installed: Vec<onset.core.model.InstalledModel>
+    chosen: Option<onset.core.ids.ModelId>
+    instructions: bool
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "installed" => c.saved<onset.core.model.InstalledModel>()
+        "progress" => c.saved<onset.core.model.DownloadProgress>()
+        "error_rate" => c.run<onset.core.model.ModelBenchmarks, Option<f64>> { b => b.word_error_rate() }
+        "made_for_dictation" => c.run(onset.core.model.is_made_for_dictation)
+        "can_leave_out_others" => c.run<onset.core.model.ModelCapabilities, bool> { m => m.can_leave_out_others() }
+        "language_model" => c.run<Wanted, Option<u64>> { w => onset.core.model.language_model(w.installed, w.chosen, w.instructions) }
+        "language_models" => c.run<Wanted, onset.core.model.LanguageModels> { w => onset.core.model.LanguageModels.of(w.installed) }
+        _ => {}
+    }
+}
+
+@export("compare_core_model")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,81 @@
+namespace onset.core.recording_sounds
+
+// When a recording's start and stop sounds play. The app says what the engine's observer reported and
+// when, and plays the cue it gets back. Every time is in milliseconds since any fixed moment.
+
+/// A recording shorter than this is a tap. The first tap of a double-tap is one.
+const TAP_MS: u64 = 350
+/// A recording that starts this soon after a tap continues it.
+const REJOIN_MS: u64 = 600
+
+@derive(std.Json, Copy, Eq)
+pub enum RecordingCue {
+    /// The microphone is open and delivering.
+    Start
+    /// The microphone closed, whatever happens to the words.
+    Stop
+}
+
+/// What an `EngineObserver` learns that the sounds depend on.
+@derive(std.Json, Copy, Eq)
+pub enum RecordingSoundEvent {
+    /// `on_status_changed` with a recording status.
+    Recording
+    /// `on_audio_level`. The pump sends levels only after the first sample, even on a silent input.
+    AudioLevel
+    /// `on_status_changed` with any other status.
+    NotRecording
+}
+
+pub fn RecordingSoundEvent.of(status: onset.core.session.EngineStatus) -> RecordingSoundEvent {
+    if status is .Recording { .. } { .Recording } else { .NotRecording }
+}
+
+@derive(Copy)
+enum Phase {
+    Idle
+    WaitingForAudio
+    Recording { since: u64 }
+}
+
+@derive(Copy)
+pub struct RecordingSounds {
+    priv phase: Phase = .Idle
+    priv tap_ended: Option<u64> = .None
+}
+
+pub fn RecordingSounds.new() -> RecordingSounds { RecordingSounds {} }
+
+priv fn since(at: u64, before: u64) -> u64 { if at > before { at - before } else { 0 } }
+
+/// The cue to play now, if any. `enabled` is `Settings.sounds` now: turning it off or on in the middle of
+/// a recording counts at once.
+pub fn RecordingSounds.receive(mut r: RecordingSounds, event: RecordingSoundEvent, at_ms: u64, enabled: bool) -> Option<RecordingCue> {
+    let cue: Option<RecordingCue> = .None
+    match r.phase {
+        .Idle => { if event is .Recording { r.phase = .WaitingForAudio } }
+        .WaitingForAudio => {
+            if event is .AudioLevel {
+                r.phase = .Recording { since: at_ms }
+                // Double-tap to lock is a tap and then a recording. It gets one start and one stop, not
+                // start, stop, start on top of each other.
+                let continued = if r.tap_ended is .Some(ended) { since(at_ms, ended) < REJOIN_MS } else { false }
+                r.tap_ended = .None
+                if !continued { cue = .Some(.Start) }
+            } else if event is .NotRecording {
+                // An attempt came between, so the next recording does not continue the tap.
+                r.phase = .Idle
+                r.tap_ended = .None
+            }
+        }
+        .Recording { since: started } => {
+            if event is .NotRecording {
+                r.phase = .Idle
+                let tap = since(at_ms, started) < TAP_MS
+                r.tap_ended = if tap { .Some(at_ms) } else { .None }
+                if !tap { cue = .Some(.Stop) }
+            }
+        }
+    }
+    if enabled { cue } else { .None }
+}

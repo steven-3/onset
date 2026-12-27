@@ -1,0 +1,82 @@
+namespace onset.core.copy
+
+test "a model made for dictation is not said to follow instructions" {
+    let about = models_rewriting_about(.ForDictation)
+    assert about.contains("Installed.") && about.contains("need another model") && !about.contains("instructions")
+    assert language_model_needed(.ForDictation).is_some() && language_model_needed(.FollowInstructions) is .None
+}
+
+test "write only my voice says when it cannot work" {
+    let cohere = onset.core.model.ModelCapabilities { vocabulary_hints: false, word_timings: true, streaming: false }
+    let now = OwnVoiceNow { on: false, model: .Some("Cohere"), abilities: cohere, downloaded: false }
+    assert own_voice_about(now).works && own_voice_about(now).text.ends_with(OWN_VOICE_MODEL)
+    now.on = true
+    assert own_voice_about(now).text == "Everybody is written down until the download is done."
+    now.downloaded = true
+    for on in [false, true] {
+        now.on = on
+        now.abilities.streaming = false
+        assert own_voice_about(now) == OwnVoiceAbout { text: OWN_VOICE_ABOUT.clone(), works: true }
+        now.abilities.streaming = true
+        assert !own_voice_about(now).works && own_voice_about(now).text.starts_with("Does not work with Cohere.")
+    }
+    // Before a speech model is chosen nothing speaks against it.
+    now.model = .None
+    assert own_voice_about(now).works
+}
+
+test "the menu says what a dictation here becomes" {
+    assert mode_in_use(true, "Prompt", .Some("Terminal")) == "Prompt in Terminal"
+    assert mode_in_use(true, "Clean", .None) == MODE_AUTO_ABOUT
+    assert mode_in_use(false, "Casual", .Some("Mail")) == "Casual in every app"
+    assert style_origin(.Prompt, "Terminals", false) == "Auto picked Prompt for Terminals"
+    assert style_origin(.Prompt, "Terminals", true).starts_with("Not Prompt")
+    for rule in (onset.core.style.AppStyles {}).rules() { assert style_examples_on_windows(rule.id).is_some() }
+}
+
+test "History says how a rewrite went" {
+    let rewrite = onset.core.history.Rewrite.here(.Used)
+    assert rewrite_label(rewrite) == "Rewritten on this Mac"
+    rewrite.service = true
+    assert rewrite_label(rewrite) == "Rewritten by a connected service"
+    rewrite.outcome = .PartlyUsed
+    assert rewrite_label(rewrite) == "Partly rewritten by a connected service"
+    rewrite.outcome = .Refused("dropped_content")
+    assert rewrite_label(rewrite) == "Word rules only: the rewrite did not match your words"
+    rewrite.outcome = .NoModel
+    assert rewrite_label(rewrite) == "Word rules only: no language model for this mode"
+}
+
+test "each failure of an update names the step that failed" {
+    assert update_check_failed("offline") == "Could not check: offline"
+    assert update_download_failed("offline") == "Could not download the update: offline"
+    assert update_install_failed("offline") == "Could not install the update: offline"
+    assert !UPDATE_REPLACE_BY_HAND.contains("Could not check") && UPDATE_REPLACE_BY_HAND.contains("cannot update itself")
+    assert UPDATE_REPLACE_BY_HAND.contains("Releases page")
+}
+
+test "a size is rounded up and reads like a download page" {
+    assert size_label(0) == "0 MB" && size_label(1) == "1 MB" && size_label(527_797_280) == "528 MB"
+    assert size_label(999_000_001) == "1.0 GB" && size_label(1_117_320_736) == "1.1 GB"
+}
+
+test "words that were not pasted say why and where they are" {
+    assert not_pasted_line(.SecureField, .Some("1Password"), true) == "1Password is blocking typing. Your words are in History."
+    assert not_pasted_line(.SecureField, .None, true) == "Password field · Saved in History"
+    assert not_pasted_line(.DeliveryFailed, .None, true) == "Not pasted · Saved in History"
+    // Nothing is promised before the words are saved, or while History is off.
+    assert !not_pasted_line(.SecureField, .Some("1Password"), false).contains("History")
+    assert !not_pasted_line(.SecureField, .None, false).contains("History")
+    assert !not_pasted_line(.DeliveryFailed, .None, false).contains("History")
+    assert not_pasted_reason(.SecureField, .Some("1Password")) == "1Password was blocking typing"
+}
+
+test "the line after a dictation says where the text went" {
+    assert format_delivery_confirmation(true, .Some("Notes"), .None) == "Added to Notes"
+    assert format_delivery_confirmation(true, .None, .None) == "Text inserted"
+    assert format_delivery_confirmation(false, .Some("Notes"), .None) == "Copied to clipboard"
+    assert format_delivery_confirmation(true, .Some("Terminal"), .Some(.Prompt)) == "Prompt · Added to Terminal"
+    assert history_status_label(.Delivered) is .None
+    assert history_status_label(.NotPasted(.DeliveryFailed)) == .Some("Not pasted")
+    assert history_status_label(.Cancelled) == .Some("Cancelled")
+}

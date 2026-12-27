@@ -1,0 +1,40 @@
+namespace compare.core.language
+
+@derive(std.Json)
+priv struct Asked {
+    choice: Option<str>
+    computer: Option<str>
+    model: Vec<str>
+}
+
+@derive(std.Json, Copy)
+priv struct Told {
+    foreign: onset.core.language.ForeignScript
+    is_any: bool
+    is_most: bool
+    /// Than the other text.
+    is_less: bool
+}
+
+priv fn in_text(t: Vec<str>) -> Told {
+    let one = onset.core.language.ForeignScript.in_text(t[0], t[2])
+    let other = onset.core.language.ForeignScript.in_text(t[1], t[2])
+    Told { foreign: one, is_any: one.is_any(), is_most: one.is_most(), is_less: one.is_less_than(other) }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "name" => c.run(onset.core.language.language_name)
+        "is_choice" => c.run(onset.core.language.is_language_choice)
+        "wanted" => c.run<Asked, Option<str>> { a => onset.core.language.wanted_language(a.choice, a.computer) }
+        "of_model" => c.run<Asked, Option<str>> { a => onset.core.language.model_language(a.choice ?? "", a.model) }
+        "menu" => c.run<Asked, onset.core.language.LanguageMenu> { a => onset.core.language.language_menu(a.choice, a.computer, a.model) }
+        "in_text" => c.run(in_text)
+        _ => {}
+    }
+}
+
+@export("compare_core_language")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,13 @@
+namespace compare.core.spacing
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "needs_space_before" => c.run<Vec<str>, bool> { t => onset.core.spacing.needs_space_before(onset.core.chars.last(t[0]), t[1]) }
+        _ => {}
+    }
+}
+
+@export("compare_core_spacing")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

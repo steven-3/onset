@@ -1,0 +1,107 @@
+namespace onset.core.settings_schema
+
+/// Every field of the saved settings, as `history.enabled`. A shortcut is one field.
+priv fn collect(value: std.json.Value, at: str, mut out: Vec<str>) {
+    let whole = if setting_descriptor(at) is .Some(d) { d.kind is .Shortcut } else { false }
+    if !whole && value is .Object { keys, values } && (keys.len() > 0 || at.len() == 0) {
+        for i in 0..keys.len() { collect(values[i], if at.len() == 0 { keys[i].clone() } else { "$at.${keys[i]}" }, mut out) }
+        return
+    }
+    out.push(at.clone())
+}
+
+test "every field of the settings is described or says why not" {
+    let fields: Vec<str> = []
+    collect(std.json.decode(std.json.encode(onset.core.settings.Settings {}))?, "", mut fields)
+    fields.sort()
+    let known: Vec<str> = []
+    for d in setting_descriptors() {
+        assert onset.core.chars.trim(d.label).len() > 0 && onset.core.chars.trim(d.help).len() > 0 && d.platforms.len() > 0
+        known.push(d.id.clone())
+    }
+    for it in NON_USER_FACING_SETTINGS {
+        assert onset.core.chars.trim(it.reason).len() > 0
+        known.push(it.id.clone())
+    }
+    known.sort()
+    // The same list also says that none is there twice.
+    assert known == fields
+}
+
+/// Another value than `now` that the setting takes.
+priv fn other_value(d: SettingDescriptor, now: SettingValue) -> SettingValue fails { onset.core.settings.HotkeyParseError } {
+    match d.kind {
+        .Switch => .Bool(now == SettingValue.Bool(false))
+        .Choice(choices) => .Choice(if now == SettingValue.Choice(choices[0].id.clone()) { choices[1].id.clone() } else { choices[0].id.clone() })
+        .Number { min, max, .. } => .Number(.Some(if now == SettingValue.Number(.Some(min)) { max } else { min }))
+        .Shortcut => .Shortcut(onset.core.settings.HotkeyBinding.parse("Control+Option+Space")?)
+        .PlatformList { source, .. } => .ListItem(.Some(match source {
+            .Modes => "casual"
+            .Microphones => "usb-mic"
+            .SpeechModels => "nano"
+            .Languages => "es"
+        }))
+    }
+}
+
+test "every described setting has its true default and can be changed" {
+    for d in setting_descriptors() {
+        let settings = onset.core.settings.Settings {}
+        let now = get_setting(settings, d.id)?
+        assert now == d.default_value
+        let other = other_value(d, now)?
+        set_setting(mut settings, d.id, other)?
+        assert other != now && get_setting(settings, d.id)? == other
+    }
+}
+
+test "a value that does not fit is refused" {
+    let s = onset.core.settings.Settings {}
+    assert (try get_setting(s, "does_not_exist")) is .Err(_)
+    assert (try set_setting(mut s, "does_not_exist", .Bool(true))) is .Err(_)
+    assert (try set_setting(mut s, "sounds", .Number(.Some(1)))) is .Err(_)
+    assert (try set_setting(mut s, "updates.channel", .Choice("beta"))) is .Err(_)
+    assert (try set_setting(mut s, "history.retention_days", .Number(.Some(99_999)))) is .Err(_)
+    assert (try set_setting(mut s, "mode", .ListItem(.Some("no-such-mode")))) is .Err(_)
+    assert (try set_setting(mut s, "mode", .ListItem(.None))) is .Err(_)
+    assert (try set_setting(mut s, "spoken_language", .ListItem(.Some("klingon")))) is .Err(_)
+    assert s == onset.core.settings.Settings {}
+}
+
+test "the iPhone gets only the settings that do something there" {
+    let there: Vec<str> = []
+    for d in setting_descriptors() {
+        if d.platforms.any({ p => p is .Ios }) { there.push(d.id.clone()) }
+        assert d.platforms.any({ p => p is .MacOs })
+    }
+    assert there == ["smart_formatting", "mode", "history.enabled", "history.retention_days"]
+    for d in setting_descriptors() { there.push(d.id.clone()) }
+    for own in IOS_SETTINGS {
+        assert !there.contains(own.id) && own.label.len() > 0 && own.help.len() > 0
+        there.push(own.id.clone())
+    }
+}
+
+test "help names the device it is read on" {
+    for d in setting_descriptors() {
+        assert d.help_on(.MacOs) == d.help
+        if d.platforms.any({ p => p is .Windows }) { assert !d.help_on(.Windows).contains("Mac") }
+        if d.platforms.any({ p => p is .Ios }) {
+            for wrong in ["Mac", "PC", "shortcut", "app style"] { assert !d.help_on(.Ios).contains(wrong) }
+        }
+    }
+    let .Some(history) = setting_descriptor("history.enabled") else { fail std.NotFound {} }
+    assert history.help == "Your history is stored on this Mac."
+    assert history.help_on(.Ios) == "Your history is stored on this iPhone."
+}
+
+test "the parity list names every setting, mode and style group" {
+    provide { std.sys.Host } {
+        let parity = std.sys.Fs.read_text("../docs/parity.toml")?
+        for d in setting_descriptors() { assert parity.contains("\"${d.id}\"") }
+        for own in IOS_SETTINGS { assert parity.contains("\"${own.id}\"") }
+        assert parity.contains("\"raw\"")
+        for mode in onset.core.mode.Mode.built_in() { assert parity.contains("\"${mode.id}\"") }
+        for rule in (onset.core.style.AppStyles {}).rules() { assert parity.contains("\"${rule.id}\"") }
+    }
+}

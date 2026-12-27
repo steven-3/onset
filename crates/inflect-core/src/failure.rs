@@ -419,11 +419,12 @@ fn strip_relative_path_queries(input: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'?' {
             // Strip query strings attached to path-like tokens (e.g. '/redirect?sig=SECRET').
+            let ends_token = |c: char| {
+                c.is_whitespace() || matches!(c, '\'' | '"' | '(' | '[' | '<' | ',' | ';')
+            };
             let token_start = input[..i]
-                .rfind(|c: char| {
-                    c.is_whitespace() || matches!(c, '\'' | '"' | '(' | '[' | '<' | ',' | ';')
-                })
-                .map_or(0, |pos| pos + 1);
+                .rfind(ends_token)
+                .map_or(0, |at| input.ceil_char_boundary(at + 1));
             let token_prefix = &input[token_start..i];
             if token_prefix.contains('/') {
                 let end = find_url_end(bytes, i + 1);
@@ -723,6 +724,11 @@ mod tests {
         );
         assert!(!relative.detail().contains("SECRET123"));
         assert!(relative.detail().contains("https://hf.co"));
+
+        // A no-break space takes two bytes, and the path starts right behind it.
+        let after_wide_space =
+            FailureReason::new(FailureKind::Network, "moved to\u{a0}/signed?sig=SECRET123");
+        assert_eq!(after_wide_space.detail(), "moved to\u{a0}/signed");
     }
 
     #[test]

@@ -1,0 +1,37 @@
+namespace compare.core.ports
+
+@derive(std.Json)
+priv struct Screen {
+    window_title: Option<str>
+    before: str
+    after: str
+    pieces: Vec<str>
+}
+
+priv fn shown(s: Screen) -> str {
+    let text = onset.core.ports.ScreenText { window_title: s.window_title.clone(), before_cursor: s.before.clone(), after_cursor: s.after.clone(), pieces: s.pieces.clone() }
+    let field = onset.core.ports.FieldText { text: s.before.clone() }
+    "$text ${text.is_empty()} $field"
+}
+
+priv fn validate(b: onset.core.settings.HotkeyBinding) -> Option<onset.core.error.InflectError> {
+    (try onset.core.ports.validate_binding(b)).err()
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "stt_options" => c.saved<onset.core.ports.SttOptions>()
+        "live_text" => c.saved<onset.core.ports.LiveText>()
+        "llm_response" => c.saved<onset.core.ports.LlmResponse>()
+        "hotkey_event" => c.saved<onset.core.ports.HotkeyEvent>()
+        "outcome" => c.saved<onset.core.ports.DeliveryOutcome>()
+        "shown" => c.run(shown)
+        "validate" => c.run(validate)
+        _ => {}
+    }
+}
+
+@export("compare_core_ports")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

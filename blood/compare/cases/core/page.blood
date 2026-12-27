@@ -1,0 +1,22 @@
+namespace compare.core.page
+
+@derive(std.Json)
+priv struct Pages {
+    now: Vec<str>
+    earlier: Vec<str>
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "web_host" => c.run(onset.core.page.web_host)
+        "is_browser" => c.run(onset.core.page.is_browser)
+        "from_addresses" => c.run<Vec<str>, onset.core.page.WebPage> { a => onset.core.page.WebPage.from_addresses(true, a) }
+        "may_be" => c.run<Pages, bool> { p => onset.core.page.WebPage.from_addresses(true, p.now).may_be(onset.core.page.WebPage.from_addresses(false, p.earlier)) }
+        _ => {}
+    }
+}
+
+@export("compare_core_page")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

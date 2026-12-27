@@ -1,0 +1,334 @@
+namespace onset.core.history
+
+/// Any latency above 10 minutes says that a clock jumped, and not how long a dictation took.
+pub const MAX_VALID_LATENCY_MS: u64 = 600_000
+
+/// `end_ms - start_ms`, or `None` when a clock went backwards or the result is above
+/// `MAX_VALID_LATENCY_MS`.
+pub fn checked_latency_ms(end_ms: u64, start_ms: u64) -> Option<u32> {
+    if end_ms < start_ms || end_ms - start_ms > MAX_VALID_LATENCY_MS { .None } else { .Some((end_ms - start_ms).to_u32()) }
+}
+
+@derive(Eq)
+pub struct AppContext {
+    pub bundle_id: Option<str> = .None
+    pub app_name: str = ""
+    pub window_title: Option<str> = .None
+    pub is_secure_field: bool = false
+    /// Why `is_secure_field` is set, where the platform can say. It is never saved.
+    pub secret: Option<onset.core.secret_field.SecretField> = .None
+    /// The web page the cursor is in, for the style. `None` in an app that shows none. It is never
+    /// saved.
+    pub page: Option<onset.core.page.WebPage> = .None
+}
+
+/// What is saved of an app.
+@derive(std.Json)
+priv struct SavedAppContext {
+    bundle_id: Option<str>
+    app_name: str
+    window_title: Option<str>
+    is_secure_field: bool
+}
+
+impl std.Json for AppContext {
+    fn to_json(x: AppContext, mut out: [u8], mut at: u64) {
+        let o = onset.core.wire.Object.new()
+        o.put(mut out, mut at, "bundle_id", x.bundle_id)
+        o.put(mut out, mut at, "app_name", x.app_name)
+        o.put(mut out, mut at, "window_title", x.window_title)
+        o.put(mut out, mut at, "is_secure_field", x.is_secure_field)
+        o.close(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> AppContext fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> AppContext fails { std.json.Bad } {
+        let r: SavedAppContext = std.Json.from_json_at(bytes, mut at, depth)?
+        AppContext { bundle_id: r.bundle_id, app_name: r.app_name, window_title: r.window_title, is_secure_field: r.is_secure_field }
+    }
+    fn absent() -> AppContext fails { std.json.Bad } { fail onset.core.wire.missing("AppContext") }
+}
+
+/// Why the words may not go into the focused field. `None` for an ordinary one.
+pub fn AppContext.secret_field(a: AppContext) -> Option<onset.core.secret_field.SecretField> {
+    if !a.is_secure_field { return .None }
+    .Some(a.secret.clone() ?? onset.core.secret_field.SecretField.password())
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct Timings {
+    pub key_down_to_first_sample_ms: Option<u32> = .None
+    pub stt_ms: Option<u32> = .None
+    pub polish_ms: Option<u32> = .None
+    pub deliver_ms: Option<u32> = .None
+    pub release_to_insert_ms: Option<u32> = .None
+}
+
+/// What happened to a dictation's text. History keeps every dictation that produced text, whether or
+/// not it reached the app the user was typing in.
+@derive(Copy, Eq)
+pub enum HistoryStatus {
+    /// Pasted into the app, or left on the clipboard as the settings asked.
+    Delivered
+    /// The text never reached the app.
+    NotPasted(NotPastedReason)
+    /// The user cancelled the dictation. Its text was never pasted or copied.
+    Cancelled
+}
+
+impl std.Json for HistoryStatus {
+    fn to_json(x: HistoryStatus, mut out: [u8], mut at: u64) {
+        match x {
+            .Delivered => onset.core.wire.put_name(mut out, mut at, "delivered")
+            .NotPasted(reason) => onset.core.wire.put_variant(mut out, mut at, "not_pasted", reason)
+            .Cancelled => onset.core.wire.put_name(mut out, mut at, "cancelled")
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> HistoryStatus fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> HistoryStatus fails { std.json.Bad } {
+        let from = at
+        let it = onset.core.wire.open_variant(bytes, mut at, depth)?
+        if it.has_value && it.name == "not_pasted" {
+            let reason: NotPastedReason = std.Json.from_json_at(bytes, mut at, depth + 1)?
+            onset.core.wire.close_variant(bytes, mut at)?
+            return .NotPasted(reason)
+        }
+        if !it.has_value && it.name == "delivered" { return .Delivered }
+        if !it.has_value && it.name == "cancelled" { return .Cancelled }
+        fail onset.core.wire.unknown(from, "HistoryStatus")
+    }
+    fn absent() -> HistoryStatus fails { std.json.Bad } { fail onset.core.wire.missing("HistoryStatus") }
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum NotPastedReason {
+    /// The text never reached the app or the clipboard. Pasting and copying failed, or the dictation
+    /// did, and its recording was turned into text afterwards.
+    DeliveryFailed
+    /// The focused field takes passwords, or Onset could not tell whether it does
+    /// (`HistoryEntry.blocked_by`), so nothing was pasted into it.
+    SecureField
+}
+
+/// How the rewrite a dictation's mode asks a language model for went. Holds none of its words.
+@derive(Eq)
+pub struct Rewrite {
+    pub outcome: RewriteOutcome
+    /// A connected service was asked, not the model on this computer.
+    pub service: bool = false
+}
+
+@derive(std.Json)
+priv struct ReadRewrite {
+    outcome: RewriteOutcome
+    service: bool = false
+}
+
+impl std.Json for Rewrite {
+    fn to_json(x: Rewrite, mut out: [u8], mut at: u64) {
+        let o = onset.core.wire.Object.new()
+        o.put(mut out, mut at, "outcome", x.outcome)
+        o.put_true(mut out, mut at, "service", x.service)
+        o.close(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Rewrite fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Rewrite fails { std.json.Bad } {
+        let r: ReadRewrite = std.Json.from_json_at(bytes, mut at, depth)?
+        Rewrite { outcome: r.outcome, service: r.service }
+    }
+    fn absent() -> Rewrite fails { std.json.Bad } { fail onset.core.wire.missing("Rewrite") }
+}
+
+/// A rewrite that was up to the model on this computer.
+pub fn Rewrite.here(outcome: RewriteOutcome) -> Rewrite { Rewrite { outcome: outcome.clone() } }
+
+@derive(Eq)
+pub enum RewriteOutcome {
+    /// The model's text went out.
+    Used
+    /// Parts of the model's text went out, and the rules' text for the rest.
+    PartlyUsed
+    /// No language model was there that can do what the mode asks for.
+    NoModel
+    /// The model's text was turned down, with the short reason the log gives.
+    Refused(str)
+    TooSlow
+    ModelError
+    /// The model was still being loaded when the time was up.
+    StillLoading
+}
+
+priv fn RewriteOutcome.saved_name(o: RewriteOutcome) -> str {
+    match o {
+        .Used => "used"
+        .PartlyUsed => "partly_used"
+        .NoModel => "no_model"
+        .Refused(_) => "refused"
+        .TooSlow => "too_slow"
+        .ModelError => "model_error"
+        .StillLoading => "still_loading"
+    }
+}
+
+impl std.Json for RewriteOutcome {
+    fn to_json(x: RewriteOutcome, mut out: [u8], mut at: u64) {
+        if x is .Refused(reason) {
+            onset.core.wire.put_variant(mut out, mut at, "refused", reason)
+        } else {
+            onset.core.wire.put_name(mut out, mut at, x.saved_name())
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> RewriteOutcome fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> RewriteOutcome fails { std.json.Bad } {
+        let from = at
+        let it = onset.core.wire.open_variant(bytes, mut at, depth)?
+        if it.has_value {
+            if it.name != "refused" { fail onset.core.wire.unknown(from, "RewriteOutcome") }
+            let reason: str = std.Json.from_json_at(bytes, mut at, depth + 1)?
+            onset.core.wire.close_variant(bytes, mut at)?
+            return .Refused(reason)
+        }
+        match it.name {
+            "used" => .Used
+            "partly_used" => .PartlyUsed
+            "no_model" => .NoModel
+            "too_slow" => .TooSlow
+            "model_error" => .ModelError
+            "still_loading" => .StillLoading
+            _ => fail onset.core.wire.unknown(from, "RewriteOutcome")
+        }
+    }
+    fn absent() -> RewriteOutcome fails { std.json.Bad } { fail onset.core.wire.missing("RewriteOutcome") }
+}
+
+/// Why the rules' text went out instead, as the log says it. `None` when the model's did.
+pub fn RewriteOutcome.fell_back(o: RewriteOutcome) -> Option<str> {
+    match o {
+        .Used | .PartlyUsed => .None
+        .NoModel => .Some("no_model")
+        .Refused(reason) => .Some(reason.clone())
+        .TooSlow => .Some("too_slow")
+        .ModelError => .Some("model_error")
+        .StillLoading => .Some("model_loading")
+    }
+}
+
+/// What made a dictation, besides its speech model: so that records of different versions and
+/// microphones can be told apart. Holds no words, and no name anybody gave a device.
+@derive(std.Json, Eq)
+pub struct Made {
+    /// The version of the app, with its build and channel.
+    pub version: str = ""
+    @std.Json(omit_empty)
+    pub microphone: Option<onset.core.audio.Microphone> = .None
+    /// The language the recognizer named, when it names one.
+    @std.Json(omit_empty)
+    pub language: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct HistoryEntry {
+    pub id: onset.core.ids.HistoryId
+    pub created_at: u64
+    pub raw_text: str
+    pub final_text: str
+    pub mode: onset.core.ids.ModeId
+    pub model: onset.core.ids.ModelId
+    pub app: Option<AppContext>
+    pub audio_ms: u32
+    pub timings: Timings
+    /// Entries written before this field existed were all delivered.
+    pub status: HistoryStatus = .Delivered
+    /// A password field was focused at some point of the dictation: at key down, at release, at
+    /// cancel or at the paste. Its words reach no language model, and the menu never shows them,
+    /// wherever they were pasted. Also set when Onset could not tell to the end.
+    pub sensitive: bool = false
+    /// The app that kept typing private when the words were not pasted, in words for the user. Absent
+    /// when the field itself takes passwords.
+    pub blocked_by: Option<str> = .None
+    /// The style an app rule chose. `mode` is then that style's mode. Absent when the selected mode
+    /// applied.
+    pub style: Option<onset.core.style.AppliedStyle> = .None
+    /// How the language model's rewrite went. Absent in a mode that rules alone write, in a dictation
+    /// cancelled before its rewrite ended, and in entries written before this field.
+    pub rewrite: Option<Rewrite> = .None
+    /// Absent in entries written before this field existed.
+    pub made: Option<Made> = .None
+}
+
+/// A later version may say something about a rewrite this one does not know. The entry still loads,
+/// without it.
+priv struct KnownRewrite { it: Option<Rewrite> = .None }
+
+impl std.Json for KnownRewrite {
+    fn to_json(x: KnownRewrite, mut out: [u8], mut at: u64) { std.Json.to_json(x.it, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> KnownRewrite fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> KnownRewrite fails { std.json.Bad } {
+        let any: std.json.Value = std.Json.from_json_at(bytes, mut at, depth)?
+        KnownRewrite { it: (try std.json.decode<Rewrite>(std.json.encode(any))).ok() }
+    }
+    fn absent() -> KnownRewrite fails { std.json.Bad } { KnownRewrite {} }
+}
+
+@derive(std.Json)
+priv struct ReadHistoryEntry {
+    id: onset.core.ids.HistoryId
+    created_at: u64
+    raw_text: str
+    final_text: str
+    mode: onset.core.ids.ModeId
+    model: onset.core.ids.ModelId
+    app: Option<AppContext>
+    audio_ms: u32
+    timings: Timings
+    status: HistoryStatus = .Delivered
+    sensitive: bool = false
+    blocked_by: Option<str>
+    style: Option<onset.core.style.AppliedStyle>
+    rewrite: KnownRewrite = KnownRewrite {}
+    made: Option<Made>
+}
+
+impl std.Json for HistoryEntry {
+    fn to_json(x: HistoryEntry, mut out: [u8], mut at: u64) {
+        let o = onset.core.wire.Object.new()
+        o.put(mut out, mut at, "id", x.id)
+        o.put(mut out, mut at, "created_at", x.created_at)
+        o.put(mut out, mut at, "raw_text", x.raw_text)
+        o.put(mut out, mut at, "final_text", x.final_text)
+        o.put(mut out, mut at, "mode", x.mode)
+        o.put(mut out, mut at, "model", x.model)
+        o.put(mut out, mut at, "app", x.app)
+        o.put(mut out, mut at, "audio_ms", x.audio_ms)
+        o.put(mut out, mut at, "timings", x.timings)
+        o.put(mut out, mut at, "status", x.status)
+        o.put_true(mut out, mut at, "sensitive", x.sensitive)
+        o.put_some(mut out, mut at, "blocked_by", x.blocked_by)
+        o.put_some(mut out, mut at, "style", x.style)
+        o.put_some(mut out, mut at, "rewrite", x.rewrite)
+        o.put_some(mut out, mut at, "made", x.made)
+        o.close(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> HistoryEntry fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> HistoryEntry fails { std.json.Bad } {
+        let r: ReadHistoryEntry = std.Json.from_json_at(bytes, mut at, depth)?
+        HistoryEntry {
+            id: r.id
+            created_at: r.created_at
+            raw_text: r.raw_text
+            final_text: r.final_text
+            mode: r.mode
+            model: r.model
+            app: r.app
+            audio_ms: r.audio_ms
+            timings: r.timings
+            status: r.status
+            sensitive: r.sensitive
+            blocked_by: r.blocked_by
+            style: r.style
+            rewrite: r.rewrite.it
+            made: r.made
+        }
+    }
+    fn absent() -> HistoryEntry fails { std.json.Bad } { fail onset.core.wire.missing("HistoryEntry") }
+}

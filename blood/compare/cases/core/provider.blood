@@ -1,0 +1,29 @@
+namespace compare.core.provider
+
+@derive(std.Json)
+priv struct Chosen {
+    preset: str
+    model: Option<str>
+    key: Option<onset.core.ids.SecretRef>
+}
+
+priv fn config(c: Chosen) -> Option<onset.core.provider.ProviderConfig> {
+    let .Some(preset) = onset.core.provider.find_provider_preset(c.preset) else { return .None }
+    .Some(preset.to_config(c.model.clone(), c.key.clone()))
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.provider.ProviderConfig>()
+        "key" => c.run<onset.core.provider.ProviderConfig, Option<onset.core.ids.SecretRef>> { p => p.kind.key() }
+        "presets" => c.run<bool, Vec<onset.core.provider.ProviderPreset>> { _ => onset.core.provider.PROVIDER_PRESETS.to_vec() }
+        "protocol" => c.run<str, Option<onset.core.provider.ProviderProtocol>> { id => if onset.core.provider.find_provider_preset(id) is .Some(p) { .Some(p.protocol()) } else { .None } }
+        "config" => c.run(config)
+        _ => {}
+    }
+}
+
+@export("compare_core_provider")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

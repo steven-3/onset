@@ -1,6 +1,8 @@
 #!/bin/sh
 # Checks the Blood port: its own tests, the Mac and iPhone libraries, and that every ported module
 # gives the same answers as the Rust it replaces. The app does not use any of it yet.
+#
+# scripts/check-blood.sh [MODULE...]   only these modules, such as `text.phonetic` or all of `core`
 set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH"
@@ -14,10 +16,16 @@ mkdir -p "$out"
     cd blood
     blood check
     blood lint
+    blood build compare --emit cdylib -o "$out/libcompare.dylib"
+    [ $# -eq 0 ] || exit 0
     blood test
     blood build onset --emit staticlib --target macos-arm64 -o "$out/libonset.a"
     blood build onset --emit staticlib --target ios-arm64 -o "$out/libonset-ios.a"
+    # The comparison is not part of what ships.
+    if nm "$out/libonset.a" "$out/libonset-ios.a" 2>/dev/null | grep -q compare; then
+        echo "a library that ships contains the comparison" >&2
+        exit 1
+    fi
 )
-# `onset.os.mac` calls Objective-C, so every program with the whole library needs its runtime.
-RUSTFLAGS="${RUSTFLAGS:-} -lobjc" ONSET_BLOOD_LIB_DIR="$out" cargo run --quiet --release \
-    --manifest-path blood/compare/Cargo.toml --target-dir "$out/compare"
+ONSET_BLOOD_LIB="$out/libcompare.dylib" cargo run --quiet --release \
+    --manifest-path blood/compare/Cargo.toml --target-dir "$out/compare" -- "$@"

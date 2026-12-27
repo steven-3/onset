@@ -1,0 +1,15 @@
+namespace compare.core.audio
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "shown" => c.run<onset.core.audio.AudioLevel, onset.core.audio.AudioLevel> { l => l.shown_while_talking() }
+        "device" => c.saved<onset.core.audio.AudioDevice>()
+        "microphone" => c.saved<onset.core.audio.Microphone>()
+        _ => {}
+    }
+}
+
+@export("compare_core_audio")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

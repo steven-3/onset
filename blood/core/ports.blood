@@ -1,0 +1,403 @@
+namespace onset.core.ports
+
+// What the engine asks of the system around it. `blood/AGENTS.md` says why these are services.
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum PermissionState {
+    Granted
+    Denied
+    NotDetermined
+}
+
+pub fn PermissionState.as_str(s: PermissionState) -> str {
+    match s {
+        .Granted => "granted"
+        .Denied => "denied"
+        .NotDetermined => "not_determined"
+    }
+}
+
+/// What the system allows, from asking it once for each.
+@derive(std.Json, Copy, Eq)
+pub struct PermissionStates {
+    pub microphone: PermissionState
+    pub accessibility: PermissionState
+    pub input_monitoring: PermissionState
+}
+
+pub fn PermissionStates.get(s: PermissionStates, kind: onset.core.error.PermissionKind) -> PermissionState {
+    match kind {
+        .Microphone => s.microphone
+        .Accessibility => s.accessibility
+        .InputMonitoring => s.input_monitoring
+    }
+}
+
+/// How much memory the computer has left for everybody.
+@derive(std.Json, Copy, Eq)
+pub enum MemoryPressure {
+    Normal
+    /// The system asks programs to give back what they can do without.
+    Short
+    /// The system is about to end programs.
+    Critical
+}
+
+@derive(std.Json, Eq)
+pub struct SttOptions {
+    pub language: Option<str> = .None
+    /// The words the user taught Onset, for a recognizer with a vocabulary of its own.
+    pub hints: Vec<str>
+    /// The names among those words and in the window in front, for a recognizer that takes them in place of
+    /// `hints`: one that they make neither slower nor worse at other words.
+    pub names: Vec<str> = []
+    pub word_timings: bool
+    /// Leave out fillers, repeated words and false starts, where the recognizer can. It hears the voice, so it
+    /// tells a slip from a word that was meant better than rules that read the text.
+    pub without_slips: bool = false
+    /// Decode display-only previews of continuing speech for `LiveText.shown`. They take recognizer time, and a
+    /// release waits for one in flight, so the engine asks only when the user turned live words on and its
+    /// observer shows them. Pause decodes and `LiveText.settled` do not depend on it.
+    pub live_preview: bool = false
+}
+
+/// What a stream can show while the key is held. Never delivered.
+@derive(std.Json, Eq)
+pub struct LiveText {
+    /// Increases whenever `shown` or `settled` changes.
+    pub revision: u64
+    /// The newest transcript of everything heard so far, for the recording bar.
+    pub shown: Option<str>
+    /// The transcript a release now would deliver, decoded once the speaker went quiet. Cleared when speech
+    /// resumes.
+    pub settled: Option<str>
+}
+
+@derive(Eq)
+pub struct LlmRequest {
+    pub system_prompt: str
+    pub user_prompt: str
+    pub max_tokens: u32
+    pub temperature: f32
+    /// On the clock of `std.time.Clock`.
+    pub deadline_ns: u64
+}
+
+pub fn LlmRequest.remaining_ns(r: LlmRequest, now_ns: u64) -> u64 { r.deadline_ns.saturating_sub(now_ns) }
+
+pub fn LlmRequest.is_expired(r: LlmRequest, now_ns: u64) -> bool { now_ns >= r.deadline_ns }
+
+@derive(std.Json, Eq)
+pub struct LlmResponse {
+    pub text: str
+    pub infer_ms: u32
+    pub prompt_tokens: Option<u32>
+    pub completion_tokens: Option<u32>
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum HotkeyEventKind {
+    Down
+    Up
+    DoubleTap
+    Cancel
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct HotkeyEvent {
+    pub kind: HotkeyEventKind
+    pub at_ms: u64
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum DeliveryOutcome {
+    Pasted
+    CopiedToClipboard
+    /// The focused field takes secret text, or may take it. Nothing was pasted or copied, and nothing may be:
+    /// the words stay out of the clipboard.
+    RefusedSecureInput
+}
+
+/// What the window in front shows. It lives as long as one dictation: it has no `std.Json`, so that it gets into
+/// no file, log or message, and `Show` says only how much there is.
+@derive(Eq)
+pub struct ScreenText {
+    pub app_name: str = ""
+    pub window_title: Option<str> = .None
+    /// The text of the focused field right before the cursor, and right after it.
+    pub before_cursor: str = ""
+    pub after_cursor: str = ""
+    /// The visible text in pieces, those nearest to the cursor first.
+    pub pieces: Vec<str> = []
+}
+
+pub fn ScreenText.is_empty(t: ScreenText) -> bool {
+    t.window_title is .None && t.before_cursor.len() == 0 && t.after_cursor.len() == 0 && t.pieces.len() == 0
+}
+
+impl Show for ScreenText {
+    fn show(x: ScreenText, mut s: str) {
+        let bytes = x.before_cursor.len() + x.after_cursor.len()
+        for piece in x.pieces { bytes += piece.len() }
+        s.push("ScreenText(${x.pieces.len()} pieces, $bytes bytes)")
+    }
+}
+
+/// A part of the text in a field. It is the user's: never log it or keep it.
+@derive(Eq)
+pub struct FieldText {
+    pub text: str = ""
+    /// Where `text` starts in the field, in UTF-16 units.
+    pub start: u64 = 0
+    /// `text` goes on to the end of the field.
+    pub at_end: bool = false
+    /// Where the cursor is in the field, in UTF-16 units. `None` when text is selected.
+    pub cursor: Option<u64> = .None
+}
+
+/// Says how much there is, and none of it, so that no log or test output can hold it.
+impl Show for FieldText { fn show(x: FieldText, mut s: str) { s.push("FieldText(${x.text.len()} bytes)") } }
+
+@derive(Eq)
+pub enum FieldRead {
+    Text(FieldText)
+    /// The app did not answer in time, or not with text.
+    Unreadable
+    /// The user is in another field or app now, or the field takes secret text by now.
+    Left
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum FieldNews {
+    /// The time is up.
+    Nothing
+    /// The app says that the text or the cursor changed.
+    Changed
+    /// The user went to another field or app.
+    Left
+}
+
+pub service AudioSource {
+    fn start(device: Option<str>) fails { onset.core.error.InflectError }
+    /// Adds what was recorded since the last call to `out`, and gives how much that was.
+    fn drain(mut out: Vec<f32>) -> u64 fails { onset.core.error.InflectError }
+    fn stop() -> Vec<f32> fails { onset.core.error.InflectError }
+    fn level() -> onset.core.audio.AudioLevel
+    fn list_devices() -> Vec<onset.core.audio.AudioDevice> fails { onset.core.error.InflectError } { [] }
+    fn set_warm_policy(_policy: onset.core.settings.WarmPolicy) fails { onset.core.error.InflectError } {}
+    fn disarm() {}
+    fn is_exhausted() -> bool { false }
+    fn requires_microphone_permission() -> bool { true }
+    /// The microphone the last `start` opened.
+    fn microphone() -> Option<onset.core.audio.Microphone> { .None }
+}
+
+/// The computer's memory, so that models stay loaded only where there is room for them.
+pub service ComputerMemory {
+    /// All of it, in bytes. `None` when it cannot be read; models then leave memory when idle.
+    fn total_bytes() -> Option<u64> { .None }
+    /// Sends the pressure to `changed` whenever it changes, from any thread.
+    fn watch(move changed: std.sync.Sink<MemoryPressure>) { changed.release() }
+}
+
+/// A computer whose memory nobody knows.
+pub layer ComputerMemory.Unknown: ComputerMemory {}
+
+/// A stream that `SttEngine.start_stream` opened.
+@derive(Copy, Eq)
+pub struct SttStream { pub id: u64 }
+
+pub service SttEngine {
+    fn load(model_path: str) fails { onset.core.error.InflectError }
+    fn unload()
+    /// The speaker model with which dictations leave out what others say, for speech models that can
+    /// (`ModelCapabilities.can_leave_out_others`). It is loaded and unloaded together with the speech model, and
+    /// at once when that is loaded already. `None` writes down every voice. Recorded files always do.
+    fn set_own_voice(_model: Option<str>) {}
+    fn is_loaded() -> bool
+    fn capabilities() -> onset.core.model.ModelCapabilities
+    fn transcribe(audio: [f32], opts: SttOptions) -> onset.core.transcript.Transcript fails { onset.core.error.InflectError }
+    fn start_stream(opts: SttOptions) -> SttStream fails { onset.core.error.InflectError }
+    fn feed(stream: SttStream, audio: [f32]) fails { onset.core.error.InflectError }
+    /// `SttOptions.names`, for a stream that was opened before they were read.
+    fn listen_for(_stream: SttStream, _names: [str]) fails { onset.core.error.InflectError } {}
+    /// Returns at once: never waits for the recognizer or a helper process.
+    fn live(_stream: SttStream) -> LiveText { LiveText { revision: 0, shown: .None, settled: .None } }
+    /// Ends the stream. Every stream ends here or in `drop_stream`.
+    fn finish(stream: SttStream) -> onset.core.transcript.Transcript fails { onset.core.error.InflectError }
+    fn drop_stream(stream: SttStream)
+    fn worker_pid() -> Option<u32> { .None }
+    /// Like `transcribe`, for work that can wait, such as a cancelled dictation for History. `None` once
+    /// `SttInterrupt.interrupt` has ended `turn`.
+    fn transcribe_unless_interrupted(audio: [f32], opts: SttOptions, turn: u64) -> Option<onset.core.transcript.Transcript> fails { onset.core.error.InflectError }
+}
+
+/// Loads the model, so that the next `load` finds it in the computer's cache.
+pub fn warm_up(model_path: str) needs { SttEngine } fails { onset.core.error.InflectError } {
+    let was_loaded = SttEngine.is_loaded()
+    SttEngine.load(model_path)?
+    if !was_loaded { SttEngine.unload() }
+}
+
+/// Hands the recognizer back the moment a dictation needs it. A service of its own, because it is called from
+/// another thread than the one that waits in `transcribe_unless_interrupted`.
+pub shareable service SttInterrupt {
+    /// The current turn. A pass that was started in it ends early once `interrupt` is called.
+    fn turn() -> u64
+    /// Ends the current turn. A pass started in it gives `None` as soon as it can, and one not yet started does
+    /// not start.
+    fn interrupt()
+    /// Stops whatever runs the recognizer, for quitting when a pass will not end. The next `load` starts it
+    /// again.
+    fn stop() {}
+}
+
+/// Every language model, by the id of its provider.
+pub service LlmProvider {
+    fn warm(_id: onset.core.ids.ProviderId, _deadline_ns: u64) fails { onset.core.error.InflectError } {}
+    fn unload(_id: onset.core.ids.ProviderId) {}
+    fn worker_pid(_id: onset.core.ids.ProviderId) -> Option<u32> { .None }
+    /// Whether this provider is loaded and idle right now, so that a pass that cannot wait can ask it. One that
+    /// keeps nothing on this computer always is.
+    fn is_ready_now(_id: onset.core.ids.ProviderId) -> bool { true }
+    /// Whether the model only edits dictations (`onset.core.model.is_made_for_dictation`).
+    fn is_made_for_dictation(_id: onset.core.ids.ProviderId) -> bool { false }
+    /// Reads the start of a request that is about to come, so that the request itself has less to read. `req`
+    /// holds the instructions and no transcript.
+    fn prime(_id: onset.core.ids.ProviderId, _req: LlmRequest) fails { onset.core.error.InflectError } {}
+    /// Gives every piece of the answer to `on_token` as it comes, and ends early when that says `false`.
+    fn complete(id: onset.core.ids.ProviderId, req: LlmRequest, on_token: str -> bool) -> LlmResponse fails { onset.core.error.InflectError }
+}
+
+/// Ends a request from another thread than the one that waits in `LlmProvider.complete`.
+pub shareable service LlmInterrupt {
+    /// Ends the request that runs or waits, without unloading the model. That one then fails.
+    fn cancel(_id: onset.core.ids.ProviderId) {}
+}
+
+/// What the thread that listens for the shortcut has to say. All but the press is for the log.
+@derive(Copy, Eq)
+pub enum HotkeyNews {
+    Pressed(HotkeyEvent)
+    FirstEvent {
+        tap_kind: onset.core.diagnostics.HotkeyTapKind
+        unit: onset.core.diagnostics.HotkeyTimestampUnit
+    }
+    /// The system had turned the listener off, and it is on again for the `count`th time.
+    Reenabled { count: u64 }
+}
+
+pub service HotkeyListener {
+    /// Sends to `news` from then on, from a thread of its own.
+    fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<HotkeyNews>) fails { onset.core.error.InflectError }
+    fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError }
+    fn stop() fails { onset.core.error.InflectError }
+    fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { onset.core.diagnostics.HotkeyTapStats {} }
+    fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { .AlreadyEnabled }
+}
+
+/// The check that every listener makes before it takes a shortcut.
+pub fn validate_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } {
+    if (try binding.validate()) is .Err(why) { fail .Deliver("invalid hotkey binding: $why") }
+}
+
+pub service TextInjector { fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> DeliveryOutcome fails { onset.core.error.InflectError } }
+
+pub service Permissions {
+    fn check(kind: onset.core.error.PermissionKind) -> PermissionState
+    fn request(kind: onset.core.error.PermissionKind) -> PermissionState fails { onset.core.error.InflectError }
+    fn open_settings(_kind: onset.core.error.PermissionKind) fails { onset.core.error.InflectError } { fail .NotImplemented("Permissions::open_settings") }
+    fn can_post_events() -> bool
+    fn is_secure_keyboard_input_enabled() -> bool { false }
+}
+
+/// A field that `FrontApp.pasted_field` found.
+@derive(Copy, Eq)
+pub struct PastedField { pub id: u64 }
+
+/// The app in front.
+pub struct FrontNow {
+    pub app: Option<onset.core.history.AppContext>
+    /// The character right before the cursor. It is the user's: never log it or keep it.
+    pub before_cursor: Option<std.text.Char>
+}
+
+pub service FrontApp {
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError }
+    /// Why the focused field counts as one for secret text, or `None` for an ordinary one. Cheaper than `current`
+    /// where the platform can skip what it does not need.
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError }
+    /// `current`, and the character right before the cursor in the focused field, for the space between that text
+    /// and a dictation. No character when there is none, when text is selected, in a field that takes secret text,
+    /// or when the app does not tell in time. Read while a dictation waits to be pasted, so a platform answers fast
+    /// or not at all.
+    fn current_and_char_before_cursor() -> FrontNow fails { onset.core.error.InflectError }
+    /// The web page in `app`, asked again for a short while. For a browser that did not tell its address to
+    /// `current`: some build what they tell only once they are asked. `None` when it still does not tell, or when
+    /// another app or a secret field has the focus by then. Called on a thread of its own that no dictation waits
+    /// for.
+    fn web_page(_app: onset.core.history.AppContext) -> Option<onset.core.page.WebPage> { .None }
+    /// The full name on the account of the person at this computer, to spell it right where they sign a mail. It is
+    /// theirs: never log it, keep it or show it.
+    fn account_name() -> Option<str> { .None }
+    /// The names of the apps that run, the one in front first, so that a dictation can spell them. No window titles,
+    /// and none where the platform cannot tell. Read at key down on a thread of its own, held for that dictation and
+    /// never logged.
+    fn app_names() -> Vec<str> { [] }
+    /// The text of the window in front, what is nearest to the cursor first, for the names a dictation may be about.
+    /// Takes up to `budget_ms`, and is never called on the way of a dictation. `None` when nothing may be read there
+    /// (a password field, a private browser window, a password manager, secure input) and where the platform cannot
+    /// read windows.
+    fn screen_text(_budget_ms: u64) -> Option<ScreenText> { .None }
+    /// The text field that has just taken a paste in `app`, to see whether the user corrects a name in it. `None` when
+    /// another app is in front by now, when the field takes secret text, and where the platform cannot read fields.
+    /// Called after the paste, on a thread of its own that also uses it and drops it with `forget_field`. Every call
+    /// with a field has a time budget of its own, so an app that hangs holds up only the thread that asks.
+    fn pasted_field(_app: onset.core.history.AppContext) -> Option<PastedField> { .None }
+    /// Where the cursor is, in UTF-16 units. `None` when that is not known.
+    fn field_cursor(_field: PastedField) -> Option<u64> { .None }
+    /// The text in `range`, in UTF-16 units, as far as the field goes. Reads nothing outside it, and nothing at all once
+    /// the user has left the field.
+    fn read_field(_field: PastedField, _range: onset.core.voice.Span) -> FieldRead { .Unreadable }
+    /// One last read after `FieldNews.Left`, for a user who went to another field of the same app. `None` when they left
+    /// the app.
+    fn read_field_after_leaving(_field: PastedField, _range: onset.core.voice.Span) -> Option<FieldText> { .None }
+    /// After `FieldNews.Left`: whether the user has come back to the very same field, so that it may be read again. Reads
+    /// no text.
+    fn is_back_in_field(_field: PastedField) -> bool { false }
+    /// Waits for news, at most `at_most_ms`. A platform whose apps do not tell only waits.
+    fn wait_for_field(_field: PastedField, _at_most_ms: u64) -> FieldNews { .Left }
+    fn forget_field(_field: PastedField) {}
+}
+
+pub service SecretStore {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError }
+    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError }
+    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError }
+}
+
+pub service EngineObserver {
+    fn on_status_changed(status: onset.core.session.EngineStatus)
+    fn on_audio_level(level: onset.core.audio.AudioLevel)
+    fn on_partial_text(text: str)
+    /// A dictation was delivered. `entry` is what History holds for it.
+    fn on_dictation_finished(entry: onset.core.history.HistoryEntry)
+    /// History kept a dictation that was not delivered: its text was not pasted, or the user cancelled it. `entry.status`
+    /// says which. When the text could not be pasted, this follows the `on_error` for the same dictation. A cancelled
+    /// dictation can arrive after the next one has started, because its text is worked out in the background.
+    fn on_dictation_saved(_entry: onset.core.history.HistoryEntry) {}
+    /// A dictation was not pasted and History does not hold it either, because it is off or could not be written. The app
+    /// has the only copy of the words. Follows the `on_error` for the same dictation.
+    fn on_dictation_unsaved(_entry: onset.core.history.HistoryEntry) {}
+    /// The style of the dictation under way is known: once per dictation while app styles are on, shortly after the key
+    /// goes down.
+    fn on_style_chosen(_choice: onset.core.style.StyleChoice) {}
+    /// The user corrected a name in the text field, and Onset added it to the vocabulary. Never sent while a dictation runs.
+    fn on_word_learned(_word: onset.core.vocab.LearnedWord) {}
+    fn on_download_progress(progress: onset.core.model.DownloadProgress)
+    fn on_error(error: onset.core.error.InflectError)
+    /// Whether this observer shows `on_partial_text` while the speaker is still talking. Streams decode display-only
+    /// previews only for one that does, and only when the user turned `Settings.live_words` on.
+    fn shows_live_text() -> bool { false }
+}

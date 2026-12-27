@@ -1,0 +1,361 @@
+namespace onset.core.failure
+
+pub const MAX_FAILURE_DETAIL_CHARS: u64 = 160
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum FailureKind {
+    Permission
+    NoModel
+    Audio
+    Stt
+    Llm
+    Delivery
+    Io
+    Network
+    NotImplemented
+    Other
+}
+
+pub fn FailureKind.as_str(k: FailureKind) -> str {
+    match k {
+        .Permission => "permission"
+        .NoModel => "no_model"
+        .Audio => "audio"
+        .Stt => "stt"
+        .Llm => "llm"
+        .Delivery => "delivery"
+        .Io => "io"
+        .Network => "network"
+        .NotImplemented => "not_implemented"
+        .Other => "other"
+    }
+}
+
+/// A failure reason safe for logs and diagnostics snapshots.
+///
+/// Every one passes through a single sanitizer that keeps URLs to scheme and host only, replaces home
+/// folders with `~`, drops HTTP response bodies, and caps the length.
+@derive(Eq)
+pub struct FailureReason {
+    priv kind: FailureKind
+    priv detail: str
+}
+
+@derive(std.Json)
+priv struct SavedFailureReason {
+    kind: FailureKind
+    detail: str
+}
+
+impl std.Json for FailureReason {
+    fn to_json(x: FailureReason, mut out: [u8], mut at: u64) {
+        let o = onset.core.wire.Object.new()
+        o.put(mut out, mut at, "kind", x.kind)
+        o.put(mut out, mut at, "detail", x.detail)
+        o.close(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> FailureReason fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    /// The one who wrote it left out the home folders already.
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> FailureReason fails { std.json.Bad } {
+        let r: SavedFailureReason = std.Json.from_json_at(bytes, mut at, depth)?
+        FailureReason.new(r.kind, r.detail, [])
+    }
+    fn absent() -> FailureReason fails { std.json.Bad } { fail onset.core.wire.missing("FailureReason") }
+}
+
+/// `homes` is what `home_prefixes` found once for this process.
+pub fn FailureReason.new(kind: FailureKind, raw_detail: str, homes: [str]) -> FailureReason {
+    FailureReason { kind, detail: sanitize(raw_detail, homes) }
+}
+
+pub fn FailureReason.from_error(err: onset.core.error.InflectError, homes: [str]) -> FailureReason {
+    match err {
+        .Permission(kind) => FailureReason.new(.Permission, "missing $kind permission", homes)
+        .NoModel => FailureReason.new(.NoModel, "no speech model configured or installed", homes)
+        .Audio(why) => FailureReason.new(.Audio, why, homes)
+        .Stt(why) => FailureReason.new(.Stt, why, homes)
+        .Llm(why) => FailureReason.new(.Llm, why, homes)
+        .Deliver(why) => FailureReason.new(.Delivery, why, homes)
+        .Io(why) => FailureReason.new(.Io, why, homes)
+        .Network(why) => FailureReason.new(.Network, why, homes)
+        .NotImplemented(what) => FailureReason.new(.NotImplemented, what, homes)
+    }
+}
+
+pub fn FailureReason.kind(r: FailureReason) -> FailureKind { r.kind }
+
+pub fn FailureReason.detail(r: FailureReason) -> str { r.detail.clone() }
+
+impl Show for FailureReason {
+    fn show(x: FailureReason, mut s: str) {
+        s.push(x.kind.as_str())
+        if x.detail.len() > 0 {
+            s.push(": ")
+            s.push(x.detail)
+        }
+    }
+}
+
+/// What went wrong with a web request, read from the message this module gave it.
+@derive(std.Json, Copy, Eq)
+pub enum WebFault {
+    /// A server answered that nothing on this computer vouches for.
+    NotTrusted
+    /// The server answered with an error.
+    Refused
+    /// No answer, or one that broke off.
+    NoAnswer
+}
+
+pub fn WebFault.of(message: str) -> WebFault {
+    if message == onset.core.copy.NET_NOT_TRUSTED { return .NotTrusted }
+    if message.starts_with(onset.core.copy.NET_REFUSED) { .Refused } else { .NoAnswer }
+}
+
+/// What to report about a web request that got no answer. `err` is the HTTP library's own words.
+pub fn web_request_failure(url: str, err: str) -> str {
+    // How rustls starts every complaint about a certificate, whoever checked it.
+    if err.contains("invalid peer certificate") { onset.core.copy.NET_NOT_TRUSTED.clone() } else { "HTTP request failed for '$url': $err" }
+}
+
+priv fn sanitize(raw: str, homes: [str]) -> str {
+    let text = strip_relative_path_queries(redact_urls(drop_response_bodies(single_line(raw))))
+    for home in homes { text = replace_home(text, home) }
+    cap_chars(onset.core.chars.trimmed(text))
+}
+
+/// `input` on one line, with one space where several were and no control characters.
+priv fn single_line(input: str) -> str {
+    let out = std.text.with_capacity(input.len())
+    let space = false
+    for c in input.chars() {
+        if c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+            space = out.len() > 0
+            continue
+        }
+        if onset.core.chars.is_control(c) { continue }
+        if space { out.push(" ") }
+        space = false
+        out.push_char(c)
+    }
+    out
+}
+
+priv fn drop_response_bodies(input: str) -> str {
+    let text = onset.core.chars.trim(input).to_owned()
+    if text.starts_with("{") || text.starts_with("[") || text.starts_with("<") { return "response body omitted" }
+    let bytes: [u8] = text
+    let cut = bytes.len()
+    // "... (HTTP 401): <body>" or "... (HTTP 429, retry-after 30s): <body>"
+    if (try std.text.find_fold_from(text, "(http ", 0)).ok() is .Some(pos) && digits_at(bytes, pos + 6) == 3 {
+        let close = std.bytes.find_byte(bytes, pos + 9, bytes.len(), ')')
+        if close < bytes.len() && std.text.matches_at(text, onset.core.chars.skip_spaces(text, close + 1), ":") { cut = close + 1 }
+    }
+    // "HTTP 500: <body>"
+    for i in 0..bytes.len() {
+        if i + 8 >= bytes.len() { break }
+        if (i == 0 || !std.text.is_ascii_alnum(bytes[i - 1])) && std.text.ascii_lower(bytes[i]) == 'h'
+            && is_fold_at(bytes, i, "http ") && digits_at(bytes, i + 5) == 3 && bytes[i + 8] == ':' {
+            cut = std.num.min(cut, i + 8)
+            break
+        }
+    }
+    for marker in ["response body:", "response body=", "response:", "body:"] {
+        if (try std.text.find_fold_from(text, marker, 0)).ok() is .Some(pos) { cut = std.num.min(cut, pos) }
+    }
+    // JSON or HTML after a colon.
+    for i in 0..bytes.len() {
+        if bytes[i] != ':' { continue }
+        let next = i + 1
+        while next < bytes.len() && bytes[next] == ' ' { next += 1 }
+        if next < bytes.len() && (bytes[next] == '{' || bytes[next] == '[' || bytes[next] == '<') {
+            cut = std.num.min(cut, i)
+            break
+        }
+    }
+    while cut > 0 {
+        let before = std.text.char_start_before(text, cut)
+        let c = std.text.decode_char(text, before).c
+        if !(std.text.is_whitespace(c) || c == ':' || c == ';' || c == ',' || c == '-') { break }
+        cut = before
+    }
+    text[..cut].clone()
+}
+
+priv fn digits_at(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() && std.text.is_ascii_digit(bytes[at]) { at += 1 }
+    if at > from { at - from } else { 0 }
+}
+
+/// Whether the ASCII `word` in small letters is at `at`, in any case.
+priv fn is_fold_at(bytes: [u8], at: u64, word: str) -> bool {
+    if at + word.len() > bytes.len() { return false }
+    for i in 0..word.len() { if std.text.ascii_lower(bytes[at + i]) != word.byte(i) { return false } }
+    true
+}
+
+priv fn redact_urls(input: str) -> str {
+    let bytes: [u8] = input
+    let out = std.text.with_capacity(input.len())
+    let cursor: u64 = 0
+    while std.text.find_sub_in(input, cursor, input.len(), "://") is .Some(sep) {
+        let start = sep
+        while start > cursor && is_scheme_byte(bytes[start - 1]) { start -= 1 }
+        if start == sep || !std.text.is_ascii_alpha(bytes[start]) {
+            out.push(input[cursor..sep + 3])
+            cursor = sep + 3
+            continue
+        }
+        out.push(input[cursor..start])
+        let end = url_end(bytes, sep + 3)
+        while end > sep + 3 && (bytes[end - 1] == '.' || bytes[end - 1] == ':') { end -= 1 }
+        out.push(onset.core.chars.ascii_lowercase(input[start..sep]))
+        out.push("://")
+        out.push(host_only(input[sep + 3..end]))
+        cursor = end
+    }
+    out.push(input[cursor..])
+    out
+}
+
+priv fn is_scheme_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '+' || b == '-' || b == '.' }
+
+priv fn url_end(bytes: [u8], start: u64) -> u64 {
+    let at = start
+    let in_bracket = false
+    while at < bytes.len() {
+        let b = bytes[at]
+        if b == '[' {
+            in_bracket = true
+        } else if b == ']' && in_bracket {
+            in_bracket = false
+        } else if b == ' ' || b == '\t' || b == '\n' || b == 12 || b == '\r' || b == '\'' || b == '"' || b == ')' || b == ']' || b == '>' || b == ',' || b == ';' {
+            break
+        }
+        at += 1
+    }
+    at
+}
+
+priv fn host_only(rest: str) -> str {
+    let bytes: [u8] = rest
+    let end: u64 = 0
+    let from: u64 = 0
+    while end < bytes.len() && bytes[end] != '/' && bytes[end] != '?' && bytes[end] != '#' {
+        if bytes[end] == '@' { from = end + 1 }
+        end += 1
+    }
+    if from < end && bytes[from] == '[' {
+        let close = std.bytes.find_byte(bytes, from, end, ']')
+        return rest[from..std.num.min(close + 1, end)].clone()
+    }
+    rest[from..std.bytes.find_byte(bytes, from, end, ':')].clone()
+}
+
+/// Leaves out what follows a `?` in a path, such as `/redirect?sig=SECRET`.
+priv fn strip_relative_path_queries(input: str) -> str {
+    let bytes: [u8] = input
+    let out = std.text.with_capacity(input.len())
+    let from: u64 = 0
+    let at: u64 = 0
+    // Whether the word that `at` is in has a `/` before it.
+    let in_path = false
+    while at < bytes.len() {
+        let b = bytes[at]
+        if b == '?' && in_path {
+            out.push(input[from..at])
+            at = url_end(bytes, at + 1)
+            from = at
+            continue
+        }
+        if b >= 128 {
+            let next = std.text.decode_char(input, at)
+            if std.text.is_whitespace(next.c) { in_path = false }
+            at += next.len
+            continue
+        }
+        if b == '/' {
+            in_path = true
+        } else if (b == 32 || (b >= 9 && b <= 13)) || b == '\'' || b == '"' || b == '(' || b == '[' || b == '<' || b == ',' || b == ';' {
+            in_path = false
+        }
+        at += 1
+    }
+    out.push(input[from..])
+    out
+}
+
+/// Every way a home folder is written in a message, the longest first. `homes` are `HOME`,
+/// `INFLECT_HOME` and any others, and `real` gives the path behind the links of one that exists.
+pub fn home_prefixes(homes: [str], real: str -> Option<str>) -> Vec<str> {
+    let found: Vec<str> = []
+    for home in homes {
+        push_home(home, mut found)
+        if real(home) is .Some(path) { push_home(path, mut found) }
+        // macOS keeps /var and /tmp in /private, and either name may be in a message.
+        let end = home.len()
+        while end > 0 && home.byte(end - 1) == '/' { end -= 1 }
+        let path = home[..end].clone()
+        if path.starts_with("/var/") || path.starts_with("/tmp/") {
+            push_home("/private$path", mut found)
+        } else if path.starts_with("/private/var/") || path.starts_with("/private/tmp/") {
+            push_home(path[8..], mut found)
+        }
+    }
+    found.sort_by { a, b => if a.len() != b.len() { b.len().cmp(a.len()) } else { std.text.cmp(a, b) } }
+    found.dedup()
+    found
+}
+
+priv fn push_home(raw: str, mut found: Vec<str>) {
+    let path = single_line(raw)
+    let end = path.len()
+    while end > 0 && (path.byte(end - 1) == '/' || path.byte(end - 1) == '\\') { end -= 1 }
+    if end >= 2 { found.push(path[..end].clone()) }
+}
+
+/// `text` with `~` for the folder `home` where it stands as a path of its own.
+priv fn replace_home(text: str, home: str) -> str {
+    if !text.contains(home) { return text.clone() }
+    let bytes: [u8] = text
+    let out = std.text.with_capacity(text.len())
+    let cursor: u64 = 0
+    while std.text.find_sub_in(text, cursor, text.len(), home) is .Some(start) {
+        let end = start + home.len()
+        let before_ok = start == 0 || !is_path_byte(bytes[start - 1])
+        if before_ok && ends_folder(onset.core.chars.first(text[end..])) {
+            out.push(text[cursor..start])
+            out.push("~")
+            cursor = end
+        } else {
+            let next = start + std.text.decode_char(text, start).len
+            out.push(text[cursor..next])
+            cursor = next
+        }
+    }
+    out.push(text[cursor..])
+    out
+}
+
+priv fn is_path_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '-' || b == '.' || b == '/' || b == '\\' }
+
+priv fn ends_folder(next: Option<std.text.Char>) -> bool {
+    let .Some(c) = next else { return true }
+    std.text.is_whitespace(c) || c == '/' || c == '\\' || c == '\'' || c == '"' || c == ')' || c == ']' || c == '}' || c == ',' || c == ';' || c == ':'
+}
+
+priv fn cap_chars(input: str) -> str {
+    if input.len() <= MAX_FAILURE_DETAIL_CHARS { return input.clone() }
+    let count: u64 = 0
+    let kept: u64 = 0
+    let at: u64 = 0
+    while at < input.len() {
+        if count == MAX_FAILURE_DETAIL_CHARS - 3 { kept = at }
+        if count == MAX_FAILURE_DETAIL_CHARS { return "${input[..kept]}..." }
+        at += std.text.decode_char(input, at).len
+        count += 1
+    }
+    input.clone()
+}

@@ -1,0 +1,25 @@
+namespace compare.core.ids
+
+@derive(std.Json)
+priv struct Parts {
+    prefix: str
+    ms: u64
+    process: u64
+    seq: u64
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "unique_id" => c.run<Parts, str> { p => onset.core.ids.unique_id(p.prefix, p.ms, p.process, p.seq) }
+        "next" => c.run<onset.core.ids.SessionId, onset.core.ids.SessionId> { id => id.next() }
+        "show" => c.run<onset.core.ids.SessionId, str> { id => "$id" }
+        "mode" => c.saved<onset.core.ids.ModeId>()
+        "session" => c.saved<onset.core.ids.SessionId>()
+        _ => {}
+    }
+}
+
+@export("compare_core_ids")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,67 @@
+namespace compare.core.settings
+
+@derive(std.Json)
+priv struct Shortcut {
+    binding: Option<onset.core.settings.HotkeyBinding>
+    error: Option<str>
+    text: str
+    symbols: str
+}
+
+priv fn parse(input: str) -> Shortcut {
+    match try onset.core.settings.HotkeyBinding.parse(input) {
+        .Ok(b) => {
+            let text = "$b"
+            let symbols = b.display_symbols()
+            Shortcut { binding: .Some(b), error: .None, text, symbols }
+        }
+        .Err(e) => Shortcut { binding: .None, error: .Some("$e"), text: "", symbols: "" }
+    }
+}
+
+@derive(std.Json)
+priv struct Checked {
+    error: Option<str>
+    text: str
+    symbols: str
+    modifier_only: bool
+}
+
+priv fn check(b: onset.core.settings.HotkeyBinding) -> Checked {
+    Checked {
+        error: if (try b.validate()) is .Err(e) { .Some("$e") } else { .None }
+        text: "$b"
+        symbols: b.display_symbols()
+        modifier_only: b.is_modifier_only()
+    }
+}
+
+priv fn modifier(text: str) -> str {
+    match try onset.core.settings.Modifier.parse(text) {
+        .Ok(m) => "$m ${m.symbol()} ${m.is_side_specific()}"
+        .Err(e) => "$e"
+    }
+}
+
+@derive(std.Json)
+priv struct Wanted {
+    settings: onset.core.settings.Settings
+    id: onset.core.ids.ModeId
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.settings.Settings>()
+        "new" => c.run<bool, onset.core.settings.Settings> { _ => onset.core.settings.Settings {} }
+        "parse" => c.run(parse)
+        "modifier" => c.run(modifier)
+        "check" => c.run(check)
+        "find_mode" => c.run<Wanted, Option<onset.core.mode.Mode>> { w => w.settings.find_mode(w.id) }
+        _ => {}
+    }
+}
+
+@export("compare_core_settings")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,48 @@
+namespace compare.core.tokens
+
+@derive(std.Json)
+priv struct Told {
+    light: Vec<u8>
+    dark: Vec<u8>
+}
+
+/// One of each kind of number.
+@derive(std.Json, Copy)
+priv struct Some {
+    rail: onset.core.tokens.ColorPair
+    unit: f32
+    card: f32
+    tracking: f32
+    bold: u16
+    hint: u64
+    scale: f64
+    stroke: f32
+    rows: f32
+}
+
+priv fn some() -> Some {
+    Some {
+        rail: onset.core.tokens.colors.RAIL
+        unit: onset.core.tokens.space.UNIT
+        card: onset.core.tokens.radius.CARD
+        tracking: onset.core.tokens.type_size.TRACKING_PAGE
+        bold: onset.core.tokens.type_weight.BOLD
+        hint: onset.core.tokens.duration_ms.HINT
+        scale: onset.core.tokens.motion.PRESSED_SCALE
+        stroke: onset.core.tokens.bar.SYMBOL_STROKE
+        rows: onset.core.tokens.layout.SETTING_ROW
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "rgb" => c.run<onset.core.tokens.ColorPair, Told> { p => Told { light: p.rgb(false).to_vec(), dark: p.rgb(true).to_vec() } }
+        "some" => c.run<bool, Some> { _ => some() }
+        _ => {}
+    }
+}
+
+@export("compare_core_tokens")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

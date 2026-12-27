@@ -1,0 +1,102 @@
+namespace compare.core.own_voice
+
+/// One recording, and what is known. The twin of `Heard` in `own_voice.rs`.
+@derive(std.Json)
+priv struct Heard {
+    sound: Vec<i16>
+    /// Earlier dictations by one person each.
+    before: Vec<Vec<i16>>
+    settled: Vec<onset.core.voice.Span>
+    /// Which look fails, when one does.
+    fails_at: Option<u64>
+}
+
+/// Tells people apart by how often the sound crosses zero, as well as the speaker model does with real ones.
+priv fn ear(sound: [f32]) -> Vec<onset.core.own_voice.Turn> {
+    let part: u64 = 800
+    let turns: Vec<onset.core.own_voice.Turn> = []
+    let start: u64 = 0
+    while start + part <= sound.len() {
+        let end = start + part
+        let sum: f32 = 0.0
+        for i in start..end { sum += sound[i] * sound[i] }
+        let power = sum / part.to_f32()
+        if power >= 0.00002 {
+            // From the first loud sample to the last, and how often those change sides.
+            let first: Option<u64> = .None
+            let last: u64 = 0
+            let crossed: u64 = 0
+            let above = false
+            for i in start..end {
+                let s = sound[i]
+                if s * s <= power / 4.0 { continue }
+                if first is .None { first = .Some(i) } else if (s > 0.0) != above { crossed += 1 }
+                last = i
+                above = s > 0.0
+            }
+            let long = last - (first ?? last)
+            let rate = if long > 0 { crossed * part / long } else { 0 }
+            let voice: u32 = if rate < 15 { 0 } else if rate < 26 { 1 } else { 2 }
+            let n = turns.len()
+            if n > 0 && turns[n - 1].voice == voice && start - turns[n - 1].end <= 2 * part {
+                turns[n - 1].end = end
+            } else {
+                turns.push(onset.core.own_voice.Turn { voice, start, end })
+            }
+        }
+        start = end
+    }
+    turns
+}
+
+/// What was given to a look: its length, and the power of every tenth of a second.
+@derive(std.Json)
+priv struct LookedAt {
+    long: u64
+    power: Vec<f32>
+}
+
+@derive(std.Json)
+priv struct Told {
+    voices: Option<onset.core.own_voice.Voices>
+    looks: Vec<LookedAt>
+}
+
+priv fn tell(h: Heard) -> Told {
+    let known: Vec<f32> = []
+    for one in h.before { onset.core.own_voice.remember(mut known, compare.core.voice.samples(one)) }
+    let looks: Vec<LookedAt> = []
+    let voices = onset.core.own_voice.voices(compare.core.voice.samples(h.sound), known, h.settled, { heard =>
+        let power: Vec<f32> = []
+        for i in 0..heard.len() / 1_600 {
+            let sum: f32 = 0.0
+            for s in heard[i * 1_600..(i + 1) * 1_600] { sum += s * s }
+            power.push(sum / 1600.0)
+        }
+        let failed = if h.fails_at is .Some(n) { looks.len() == n } else { false }
+        looks.push(LookedAt { long: heard.len(), power })
+        if failed { .None } else { .Some(ear(heard)) }
+    })
+    Told { voices, looks }
+}
+
+@derive(std.Json)
+priv struct Cut {
+    sound: Vec<i16>
+    start: u64
+    parts: Vec<onset.core.voice.Span>
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "voices" => c.run(tell)
+        "silenced" => c.run<Cut, Vec<f32>> { q => onset.core.own_voice.silenced(compare.core.voice.samples(q.sound), q.start, q.parts) }
+        "without" => c.run<Cut, Vec<f32>> { q => onset.core.own_voice.without(compare.core.voice.samples(q.sound), q.start, q.parts) }
+        _ => {}
+    }
+}
+
+@export("compare_core_own_voice")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

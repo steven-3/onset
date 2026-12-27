@@ -1,0 +1,28 @@
+namespace compare.core.chars
+
+priv fn first(s: str) -> std.text.Char { std.text.decode_char(s, 0).c }
+
+priv fn number(c: Option<std.text.Char>) -> Option<u32> { if c is .Some(n) { .Some(n) } else { .None } }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "is_alphanumeric" => c.run<str, bool> { s => std.text.is_alphanumeric(first(s)) }
+        "is_alphabetic" => c.run<str, bool> { s => std.text.is_alphabetic(first(s)) }
+        "is_whitespace" => c.run<str, bool> { s => std.text.is_whitespace(first(s)) }
+        "is_lowercase" => c.run<str, bool> { s => onset.core.chars.is_lowercase(first(s)) }
+        "is_uppercase" => c.run<str, bool> { s => onset.core.chars.is_uppercase(first(s)) }
+        "is_numeric" => c.run<str, bool> { s => onset.core.chars.is_numeric(first(s)) }
+        "is_control" => c.run<str, bool> { s => onset.core.chars.is_control(first(s)) }
+        "lowercase" => c.run(onset.core.chars.lowercase)
+        "uppercase" => c.run(onset.core.chars.uppercase)
+        "trim" => c.run<str, str> { s => onset.core.chars.trim(s).to_owned() }
+        "first" => c.run<str, Option<u32>> { s => number(onset.core.chars.first(s)) }
+        "last" => c.run<str, Option<u32>> { s => number(onset.core.chars.last(s)) }
+        _ => {}
+    }
+}
+
+@export("compare_core_chars")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

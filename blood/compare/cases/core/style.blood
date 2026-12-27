@@ -1,0 +1,93 @@
+namespace compare.core.style
+
+/// An app with the page it shows, which is never saved. The twin of `App` in `style.rs`.
+@derive(std.Json)
+pub struct App {
+    pub bundle_id: Option<str>
+    pub app_name: str
+    pub window_title: Option<str>
+    pub is_secure_field: bool
+    /// Whether it is certain that the field is secret, where the platform said why.
+    pub certain: Option<bool>
+    pub in_browser: Option<bool>
+    pub addresses: Vec<str>
+}
+
+pub fn App.context(a: App) -> onset.core.history.AppContext {
+    let page: Option<onset.core.page.WebPage> = .None
+    if a.in_browser is .Some(in_browser) { page = .Some(onset.core.page.WebPage.from_addresses(in_browser, a.addresses)) }
+    let secret: Option<onset.core.secret_field.SecretField> = .None
+    if a.certain is .Some(certain) { secret = .Some(onset.core.secret_field.SecretField { certain, ..onset.core.secret_field.SecretField.password() }) }
+    onset.core.history.AppContext {
+        bundle_id: a.bundle_id.clone()
+        app_name: a.app_name.clone()
+        window_title: a.window_title.clone()
+        is_secure_field: a.is_secure_field
+        secret
+        page
+    }
+}
+
+@derive(std.Json)
+priv struct Asked {
+    styles: onset.core.style.AppStyles
+    selected: onset.core.mode.Mode
+    app: Option<App>
+}
+
+@derive(std.Json)
+priv struct Told {
+    style: Option<onset.core.style.AppliedStyle>
+    can_choose: Option<bool>
+    is_mail: Option<bool>
+    code: onset.core.style.CodePlace
+    wants_model: bool
+}
+
+priv fn told(a: Asked) -> Told {
+    let app: Option<onset.core.history.AppContext> = .None
+    let can_choose: Option<bool> = .None
+    let is_mail: Option<bool> = .None
+    if a.app is .Some(given) {
+        let context = given.context()
+        can_choose = .Some(a.styles.can_choose_for(context))
+        is_mail = .Some(onset.core.style.is_mail(context))
+        app = .Some(context)
+    }
+    Told {
+        style: a.styles.style_for(a.selected.kind, app)
+        can_choose
+        is_mail
+        code: onset.core.style.CodePlace.of(app, a.selected.kind)
+        wants_model: a.styles.want_local_model(a.selected)
+    }
+}
+
+@derive(std.Json)
+priv struct Named {
+    name: str
+    text: str
+    mode: onset.core.mode.Mode
+    mode_id: onset.core.ids.ModeId
+}
+
+priv fn named(s: onset.core.style.Style) -> Named { Named { name: s.name(), text: s.as_str(), mode: s.mode(), mode_id: s.mode_id() } }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.style.AppStyles>()
+        "applied" => c.saved<onset.core.style.AppliedStyle>()
+        "told" => c.run(told)
+        "rules" => c.run<onset.core.style.AppStyles, Vec<onset.core.style.StyleRule>> { s => s.rules() }
+        "with_rules" => c.run<Vec<onset.core.style.StyleRule>, onset.core.style.AppStyles> { r => onset.core.style.AppStyles.with_rules(false, r) }
+        "is_terminal" => c.run(onset.core.style.is_terminal)
+        "named" => c.run(named)
+        "from_mode_id" => c.run<onset.core.ids.ModeId, Option<onset.core.style.Style>>(onset.core.style.Style.from_mode_id)
+        _ => {}
+    }
+}
+
+@export("compare_core_style")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

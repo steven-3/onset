@@ -1,0 +1,36 @@
+namespace onset.core.spacing
+
+// The space between a dictation and the text already in the field. Every app follows this rule.
+
+/// Marks that belong to the word behind them.
+const OPENING: str = "([{\"'“‘/@#"
+/// Marks that belong to the word before them.
+const CLOSING: str = ".,;:!?%…)]}”’»。、，．！？：；）］｝」』】》"
+
+priv fn is_one_of(marks: str, c: std.text.Char) -> bool {
+    for mark in marks.chars() { if mark == c { return true } }
+    false
+}
+
+/// Whether a space goes in front of `text` when it is written right behind `before`, the last
+/// character before the cursor. `None` stands for an empty field, selected text, or a field that
+/// cannot be read: nothing is added then.
+pub fn needs_space_before(before: Option<std.text.Char>, text: str) -> bool {
+    let .Some(last) = before else { return false }
+    let .Some(first) = onset.core.chars.first(text) else { return false }
+    let open = std.text.is_whitespace(last) || is_no_text(last) || is_one_of(OPENING, last) || is_written_without_spaces(last)
+    !open && !std.text.is_whitespace(first) && !is_one_of(CLOSING, first)
+}
+
+/// Editors keep a zero-width character in an empty line, and an object replacement character stands
+/// for a picture or a widget. Neither says that a word ends here.
+priv fn is_no_text(c: std.text.Char) -> bool {
+    onset.core.chars.is_control(c) || c == 0x200b || c == 0x2060 || c == 0xfeff || c == 0xfffc
+}
+
+/// Thai, Lao, Burmese, Khmer, Chinese and Japanese put no spaces between words.
+priv fn is_written_without_spaces(c: std.text.Char) -> bool {
+    (c >= 0xe00 && c <= 0xeff) || (c >= 0x1000 && c <= 0x109f) || (c >= 0x1780 && c <= 0x17ff)
+        || (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef)
+        || (c >= 0x20000 && c <= 0x3ffff)
+}

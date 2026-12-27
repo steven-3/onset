@@ -1,0 +1,181 @@
+namespace onset.core.chars
+
+// What Rust's `char` and `str` know about letters and `std.text` does not know, or does in another
+// way: `std.text.trim` and `split_whitespace` see only ASCII spaces, and `std.text.lower` and
+// `upper` give one character for one.
+
+/// Whether `c` is in one of `runs`, which `compare/src/bin/char-tables.rs` explains.
+priv fn in_runs(runs: [u32], c: u32) -> bool {
+    let low: u64 = 0
+    let high = runs.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if (runs[middle] & 0x1f_ffff) <= c { low = middle + 1 } else { high = middle }
+    }
+    if low == 0 { return false }
+    let run = runs[low - 1]
+    let past = c - (run & 0x1f_ffff)
+    let two_apart = (run >> 21) & 1
+    if two_apart == 1 { past % 2 == 0 && past / 2 <= run >> 22 } else { past <= run >> 22 }
+}
+
+/// `char::is_lowercase`.
+pub fn is_lowercase(c: std.text.Char) -> bool {
+    if c < 128 { c >= 'a' && c <= 'z' } else { in_runs(onset.core.char_tables.LOWERCASE, c) }
+}
+
+/// `char::is_uppercase`.
+pub fn is_uppercase(c: std.text.Char) -> bool {
+    if c < 128 { c >= 'A' && c <= 'Z' } else { in_runs(onset.core.char_tables.UPPERCASE, c) }
+}
+
+/// `char::is_numeric`.
+pub fn is_numeric(c: std.text.Char) -> bool {
+    if c < 128 { c >= '0' && c <= '9' } else { in_runs(onset.core.char_tables.NUMERIC, c) }
+}
+
+/// `char::is_control`.
+pub fn is_control(c: std.text.Char) -> bool { c < 32 || (c >= 127 && c < 160) }
+
+/// `char::to_lowercase`, added to `out`.
+pub fn push_lowercase(mut out: str, c: std.text.Char) {
+    if c == 0x130 { out.push("i\u{307}") } else { out.push_char(std.text.lower_char(c)) }
+}
+
+/// `char::to_uppercase`, added to `out`.
+pub fn push_uppercase(mut out: str, c: std.text.Char) {
+    if c >= 0xdf {
+        let many: [u32] = onset.core.char_tables.UPPER_MANY
+        let low: u64 = 0
+        let high = many.len() / 4
+        while low < high {
+            let middle = (low + high) / 2
+            if many[middle * 4] < c { low = middle + 1 } else { high = middle }
+        }
+        if low * 4 < many.len() && many[low * 4] == c {
+            for at in low * 4 + 1..low * 4 + 4 {
+                if many[at] != 0 { out.push_scalar(many[at]) }
+            }
+            return
+        }
+    }
+    out.push_char(std.text.upper_char(c))
+}
+
+/// Characters that are cased and neither large nor small, such as `ǅ`.
+priv fn is_titlecase(c: std.text.Char) -> bool {
+    c == 0x1c5 || c == 0x1c8 || c == 0x1cb || c == 0x1f2 || (c >= 0x1f88 && c <= 0x1faf && c % 16 >= 8)
+        || c == 0x1fbc || c == 0x1fcc || c == 0x1ffc
+}
+
+priv fn is_ignorable(c: std.text.Char) -> bool {
+    if c < 128 { c == '\'' || c == '.' || c == ':' || c == '^' || c == '`' } else { in_runs(onset.core.char_tables.CASE_IGNORABLE, c) }
+}
+
+priv fn is_cased(c: std.text.Char) -> bool { is_lowercase(c) || is_uppercase(c) || is_titlecase(c) }
+
+/// Whether the sigma at `at` ends a word: a letter with a case before it, and none after it.
+priv fn ends_word(s: str, at: u64) -> bool {
+    let i = at
+    let after_letter = false
+    while i > 0 {
+        i = std.text.char_start_before(s, i)
+        let c = std.text.decode_char(s, i).c
+        if is_ignorable(c) { continue }
+        after_letter = is_cased(c)
+        break
+    }
+    if !after_letter { return false }
+    i = at + 2
+    while i < s.len() {
+        let next = std.text.decode_char(s, i)
+        if !is_ignorable(next.c) { return !is_cased(next.c) }
+        i += next.len
+    }
+    true
+}
+
+/// `str::to_lowercase`.
+pub fn lowercase(s: str) -> str {
+    if s.is_ascii() { return std.text.ascii_lower_str(s) }
+    let out = std.text.with_capacity(s.len())
+    let at: u64 = 0
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        if next.c == 0x3a3 { out.push(if ends_word(s, at) { "ς" } else { "σ" }) } else { push_lowercase(mut out, next.c) }
+        at += next.len
+    }
+    out
+}
+
+/// `str::to_uppercase`.
+pub fn uppercase(s: str) -> str {
+    if s.is_ascii() { return std.text.ascii_upper_str(s) }
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { push_uppercase(mut out, c) }
+    out
+}
+
+/// `str::trim_start`: where the text starts.
+pub fn skip_spaces(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        if !std.text.is_whitespace(next.c) { break }
+        at += next.len
+    }
+    at
+}
+
+/// `str::trim_end`: where the text that starts at `from` ends.
+pub fn skip_spaces_back(s: str, from: u64, to: u64) -> u64 {
+    let at = to
+    while at > from {
+        let before = std.text.char_start_before(s, at)
+        if !std.text.is_whitespace(std.text.decode_char(s, before).c) { break }
+        at = before
+    }
+    at
+}
+
+/// `str::trim`.
+pub fn trim(s: str) -> view str {
+    let from = skip_spaces(s, 0)
+    s[from..skip_spaces_back(s, from, s.len())]
+}
+
+/// `trim`, for a text that is kept or handed on to a function that gives a new one.
+pub fn trimmed(s: str) -> str { trim(s).to_owned() }
+
+/// `str::to_ascii_lowercase` of a `view str` too: `std.text.ascii_lower_str` may lend what it is given.
+pub fn ascii_lowercase(s: str) -> str {
+    let out = ""
+    out.push(std.text.ascii_lower_str(s))
+    out
+}
+
+pub fn ascii_uppercase(s: str) -> str {
+    let out = ""
+    out.push(std.text.ascii_upper_str(s))
+    out
+}
+
+/// `s.chars().next()`.
+pub fn first(s: str) -> Option<std.text.Char> {
+    if s.len() == 0 { .None } else { .Some(std.text.decode_char(s, 0).c) }
+}
+
+/// `s.chars().next_back()`.
+pub fn last(s: str) -> Option<std.text.Char> {
+    if s.len() == 0 { .None } else { .Some(std.text.decode_char(s, std.text.char_start_before(s, s.len())).c) }
+}
+
+test "a capital sigma is written in the way its place in the word asks for" {
+    assert lowercase("ΟΔΟΣ ΣΑΣ. Σ") == "οδος σας. σ"
+    assert uppercase("Straße") == "STRASSE"
+}
+
+test "spaces of every script are trimmed" {
+    assert trim("\u{3000} a b\u{a0}\n") == "a b"
+    assert trim(" \u{2003}") == ""
+}

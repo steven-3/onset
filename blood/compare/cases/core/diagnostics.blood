@@ -1,0 +1,26 @@
+namespace compare.core.diagnostics
+
+@derive(std.Json)
+priv struct Delivery {
+    kind: str
+    reason: Option<onset.core.failure.FailureReason>
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "saved" => c.saved<onset.core.diagnostics.DiagnosticsSnapshot>()
+        "delivery" => c.run<onset.core.diagnostics.LastDelivery, Delivery> { d => Delivery { kind: d.kind_str(), reason: d.reason() } }
+        "process" => c.run<onset.core.diagnostics.DiagnosticsProcess, str> { p => p.as_str() }
+        "unit" => c.run<onset.core.diagnostics.HotkeyTimestampUnit, str> { u => u.as_str() }
+        "tap" => c.run<onset.core.diagnostics.HotkeyTapKind, str> { k => k.as_str() }
+        "arm" => c.run<onset.core.diagnostics.HotkeyArmState, str> { s => s.as_str() }
+        "outcome" => c.run<onset.core.diagnostics.DictationOutcome, str> { o => o.as_str() }
+        "permission" => c.run<onset.core.ports.PermissionState, str> { s => s.as_str() }
+        _ => {}
+    }
+}
+
+@export("compare_core_diagnostics")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

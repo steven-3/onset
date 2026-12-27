@@ -4,8 +4,18 @@ name = "onset-blood-compare"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "onset-blood-compare"
 
 [workspace]
+
+[dependencies]
+inflect-core = { path = "../../crates/inflect-core" }
+libc = "0.2"
+open-text = { path = "open-text" }
+proc-macro2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+syn = { version = "2", default-features = false, features = ["parsing", "printing"] }
 
 [profile.release]
 lto = "thin"
