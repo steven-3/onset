@@ -509,6 +509,13 @@ fn the_request_is_the_one_the_model_was_made_for() {
 }
 
 #[test]
+fn no_text_takes_no_edit() {
+    refused("", "Bring the ladder.");
+    refused("- ", "Bring the ladder.");
+    refused("Bring the ladder.", "");
+}
+
+#[test]
 fn other_languages_and_a_word_or_two_are_not_for_the_model() {
     assert!(!dictation_model_may_help("Yes please."));
     assert!(!dictation_model_may_help(
