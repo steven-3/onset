@@ -49,6 +49,8 @@ pub fn build_correction_prompt(heard: &str) -> PromptPair {
 const AGAIN_WITHIN: usize = 6;
 /// The most words an abandoned start may lose for good.
 const LOST_IN_A_RESTART: usize = 3;
+/// How many of the words that went are compared by sound with one that came.
+const MISHEARD_WITHIN: usize = 24;
 /// How far apart, in thousandths, two words may sound of which one was misheard.
 const SOUNDS_LIKE: u32 = 300;
 
@@ -254,7 +256,10 @@ impl<'a> Check<'a> {
             let end = (from..self.kept.len())
                 .find(|&k| self.came[k])
                 .unwrap_or(self.kept.len());
-            let gone = self.gone_before(from, end);
+            let mut gone = self.gone_before(from, end);
+            // A word that was misheard stands close by. An answer about something else entirely
+            // would have every word compared with every other.
+            gone.start = gone.start.max(gone.end.saturating_sub(MISHEARD_WITHIN));
             let mut new = from;
             while new < end {
                 new += self.pair(new, end, gone.clone()).max(1);

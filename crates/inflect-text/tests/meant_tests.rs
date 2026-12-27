@@ -133,6 +133,20 @@ fn a_correction_that_was_missed_is_no_reason_to_refuse() {
     }
 }
 
+/// The engine waits for the check, also after ten minutes of speech and an answer about something
+/// else.
+#[test]
+fn a_long_dictation_is_checked_at_once() {
+    let heard = "the harbour tour starts at nine and nobody told the guide about it. ".repeat(110);
+    let wrote = "Soft paws walk past seven quiet windows while a poem hums. ".repeat(110);
+    let started = std::time::Instant::now();
+    assert!(meant_by_model(&heard, &wrote).is_err());
+    assert!(meant_by_model(&heard, &heard).is_ok());
+    let took = started.elapsed();
+    assert!(took.as_secs() < 5, "{took:?} without optimization");
+    println!("took {took:?}");
+}
+
 #[test]
 fn a_word_that_sounds_like_what_was_heard_may_take_its_place() {
     for (heard, wrote) in [
