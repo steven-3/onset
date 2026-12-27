@@ -239,6 +239,8 @@ struct FakeSttControl {
     survives: Arc<AtomicBool>,
     /// A pass that is interrupted ends its helper, as one that hangs does.
     dies_interrupted: Arc<AtomicBool>,
+    /// Whoever asks a recognizer without a model whether it has one keeps it for a moment.
+    slow_to_miss_its_model: Arc<AtomicBool>,
     /// The next audio sent to a stream finds the helper dead.
     dies_while_fed: Arc<AtomicBool>,
     unloaded: Arc<Mutex<Option<mpsc::Sender<()>>>>,
@@ -373,6 +375,7 @@ impl FakeSttControl {
             failing_passes: Arc::new(AtomicUsize::new(0)),
             survives: Arc::new(AtomicBool::new(false)),
             dies_interrupted: Arc::new(AtomicBool::new(false)),
+            slow_to_miss_its_model: Arc::new(AtomicBool::new(false)),
             dies_while_fed: Arc::new(AtomicBool::new(false)),
             unloaded: Arc::new(Mutex::new(None)),
             loaded_path: Arc::new(Mutex::new(None)),
@@ -569,7 +572,11 @@ impl SttEngine for FakeSttEngine {
 
     fn is_loaded(&self) -> bool {
         let _slot = self.ctrl.slot.lock().unwrap();
-        self.ctrl.loaded.load(Ordering::SeqCst)
+        let loaded = self.ctrl.loaded.load(Ordering::SeqCst);
+        if !loaded && self.ctrl.slow_to_miss_its_model.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        loaded
     }
 
     fn capabilities(&self) -> ModelCapabilities {
@@ -2928,7 +2935,18 @@ fn a_helper_that_dies_just_before_the_release_costs_time_and_no_paste() {
 
 #[test]
 fn a_dictation_gets_a_new_helper_when_the_old_one_hung_on_words_kept_earlier() {
-    let rig = Rig::new("hung-on-kept", "unheard");
+    new_helper_after_one_hung_on_kept_words("hung-on-kept", false);
+}
+
+/// The engine asks about the helper while the new dictation has it to open its stream.
+#[test]
+fn a_dictation_gets_a_new_helper_when_its_stream_finds_the_old_one_dead() {
+    new_helper_after_one_hung_on_kept_words("stream-finds-dead", true);
+}
+
+fn new_helper_after_one_hung_on_kept_words(label: &str, busy: bool) {
+    let rig = Rig::new(label, "unheard");
+    rig.stt.slow_to_miss_its_model.store(busy, Ordering::SeqCst);
     rig.stt.say(0.3, "um the kept words");
     rig.stt.say(0.4, "um the new words");
     rig.stt.turns.hold();
@@ -2937,7 +2955,20 @@ fn a_dictation_gets_a_new_helper_when_the_old_one_hung_on_words_kept_earlier() {
     rig.engine.cancel_dictation().unwrap();
     assert!(rig.stt.turns.wait_until(|t| t.passes == 1));
 
-    press(&rig, voice(3_200, 0.4));
+    if busy {
+        // The engine waits for the list of models until the thread that opens the stream has the
+        // recognizer, and only then hears that the words kept earlier found no model.
+        let models = rig.models.installed.lock().unwrap();
+        rig.audio.push_chunk(voice(3_200, 0.4));
+        rig.hotkey.emit(HotkeyEventKind::Down, now_ms());
+        while rig.stt.loaded.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        drop(models);
+    } else {
+        press(&rig, voice(3_200, 0.4));
+    }
     // Only a failing test waits this long. A busy machine needs more than 3 seconds now and then.
     let deadline = Instant::now() + Duration::from_secs(30);
     while rig.stt.load_count.load(Ordering::SeqCst) < 2 {

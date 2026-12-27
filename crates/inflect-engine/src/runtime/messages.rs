@@ -131,7 +131,7 @@ pub(crate) enum EngineMsg {
     },
     /// Nothing cancelled waits for the recognizer any more.
     KeptIdle,
-    /// The kept worker found the recognizer without a model.
+    /// The kept worker, or the thread that opens a stream, found the recognizer without a model.
     KeptNeedsModel,
     DeliverDone {
         session: SessionId,
