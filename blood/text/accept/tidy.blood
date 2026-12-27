@@ -1,13 +1,39 @@
 namespace onset.text.accept.tidy
 
-// The Prompt style's own cuts, for a dictation no model rewrites. The port of
-// `crates/inflect-text/src/accept/tidy.rs`, so far only what other modules use.
+// The Prompt style's own cuts, for a dictation no model rewrites: greetings, sign-offs, the words a sentence
+// starts with while the speaker thinks ("okay so", "oh yeah"), and softeners that say nothing ("honestly",
+// "basically"). A small part of what a model may cut: frames such as "can you" and hedges such as "maybe" stay,
+// and so does any cut the acceptance check would refuse. The port of `crates/inflect-text/src/accept/tidy.rs`.
 
-/// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the
-/// check a model's edit of the same text must pass.
-pub fn cut_spoken_fluff(_rules: str, _formatting: onset.text.smart.Formatting) -> Option<str> { onset.text.not_ported.yet() }
+/// `rules` without its spoken fluff, or `None` when nothing goes or the edit would not pass the check a model's
+/// edit of the same text must pass. What the word rules cut before is no part of it: a "right?" they took out is
+/// no question this lost.
+pub fn cut_spoken_fluff(rules: str, formatting: onset.text.smart.Formatting) -> Option<str> {
+    let sentences = split_sentences(rules)
+    let cuts = cut_each(sentences)
+    if !cuts.any({ cut => cut.is_some() }) || onset.text.accept.prompt.corrects_itself(rules) { return .None }
+    let whole = join(sentences, cuts)
+    if passes(rules, whole, formatting) { return .Some(whole) }
+    let kept: Vec<Option<str>> = []
+    for at in 0..cuts.len() {
+        if cuts[at] is .Some(cut) && (cut.len() == 0 || passes(sentences[at].text, cut, formatting)) { kept.push(.Some("$cut")) } else { kept.push(.None) }
+    }
+    let some = join(sentences, kept)
+    if some != rules && passes(rules, some, formatting) { .Some(some) } else { .None }
+}
 
-pub fn cut(_text: str) -> str { onset.text.not_ported.yet() }
+/// The check of a Prompt edit without its search for a tidier text, which this is. A dictation of greetings only
+/// ("Hello. Hi there.") goes out as it was said.
+priv fn passes(said: str, wrote: str, formatting: onset.text.smart.Formatting) -> bool {
+    onset.core.strings.any(wrote, std.text.is_alphanumeric)
+        && onset.text.accept.prompt.refusal(onset.core.chars.trim(said), onset.core.chars.trim(wrote), formatting).is_none()
+}
+
+/// `text` with every cut the rules would make, for a caller that checks the result.
+pub fn cut(text: str) -> str {
+    let sentences = split_sentences(text)
+    join(sentences, cut_each(sentences))
+}
 
 /// One sentence of a text and what stands around it, lent by the text. The pieces of a text, put
 /// back together, are the text.
@@ -54,4 +80,338 @@ pub fn capitalized(text: str) -> str {
     onset.core.chars.push_uppercase(mut out, first.c)
     out.push(text[first.len..])
     out
+}
+
+/// The text with each sentence as `cuts` has it, or as it was.
+pub fn join(sentences: [Sentence], cuts: [Option<str>]) -> str {
+    let out = ""
+    for at in 0..sentences.len() {
+        let sentence = sentences[at]
+        let text: view str = if cuts[at] is .Some(cut) { cut } else { sentence.text }
+        // A dropped sentence takes its space with it, not its line break.
+        if text.len() == 0 && sentence.marker.len() == 0 && !sentence.gap.contains("\n") { continue }
+        out.push(sentence.marker)
+        out.push(text)
+        out.push(sentence.gap)
+    }
+    out[..onset.core.chars.skip_spaces_back(out, 0, out.len())].clone()
+}
+
+/// Quote marks in `text`, straight and curly.
+pub fn quote_count(text: str) -> u64 {
+    let n: u64 = 0
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        if b == '"' || b == '`' || (b == 0xE2 && (text.matches_at(at, "“") || text.matches_at(at, "”"))) { n += 1 }
+    }
+    n
+}
+
+/// What each sentence becomes: `None` when nothing goes, an empty text when all of it does.
+priv fn cut_each(sentences: [Sentence]) -> Vec<Option<str>> {
+    let words: Vec<Vec<str>> = []
+    for sentence in sentences { words.push(onset.text.accept.prompt.lower_words(sentence.text)) }
+    // In a dictation about words, a softener may be one of them.
+    let about_words = words.any({ words => words.any({ word => word is "word" | "words" | "filler" | "fillers" | "phrase" | "phrases" }) })
+    let out: Vec<Option<str>> = []
+    let in_quote = false
+    for at in 0..sentences.len() {
+        let quotes = quote_count(sentences[at].text)
+        let quoted = in_quote || quotes > 0
+        if quotes % 2 == 1 { in_quote = !in_quote }
+        if quoted {
+            out.push(.None)
+            continue
+        }
+        let ends = at + 1 == sentences.len()
+        let cut = cut_sentence(sentences[at].text, words[at], Place { first: at == 0, about_words, next: if ends { .None } else { .Some(sentences[at + 1].text) } })
+        // "What should the sign say? Hello."
+        let must_stay = sentences.len() == 1 || (at > 0 && sentences[at - 1].text.ends_with("?"))
+        if cut is .Some(text) && text.len() == 0 && must_stay { cut = .None }
+        out.push(cut)
+    }
+    out
+}
+
+/// Where a sentence stands.
+@derive(Copy)
+priv struct Place {
+    first: bool
+    about_words: bool
+    next: Option<view str>
+}
+
+priv fn cut_sentence(sentence: str, words: [str], place: Place) -> Option<str> {
+    if sentence.len() == 0 { return .Some("") }
+    let text = "$sentence"
+    if cut_openers(sentence, words, place) is .Some(opened) {
+        if opened.len() == 0 { return .Some(opened) }
+        text = opened
+    }
+    if !place.about_words {
+        text = cut_tail(cut_softeners(text), place.next ?? "")
+        // "And yeah, you know what I mean?" leaves "And yeah."
+        if text != sentence && only_leads_in(text) { return .Some("") }
+    }
+    if place.next.is_none() { text = cut_sign_off(text) }
+    if text == sentence { .None } else { .Some(text) }
+}
+
+/// Nothing is left of a sentence but the words that joined it to the one before: "And yeah." A "yeah" alone may
+/// be an answer.
+pub fn only_leads_in(text: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    words.len() > 1 && (words[0] == "and" || words[0] == "but" || words[0] == "so")
+        && words[1..].all({ word => word is "yeah" | "okay" | "right" | "so" | "like" })
+}
+
+/// A clause with its own subject starts with these words, so an adverb before it says how the speaker takes it.
+/// Without one ("obviously, bring another chair") the adverb is the only sign that the words are no order.
+pub fn has_a_subject(words: [str]) -> bool {
+    let first = onset.core.strings.at(words, 0)
+    if onset.text.fillers.opens_with_a_verb(first, onset.core.strings.at(words, 1)) { return false }
+    if starts_a_clause(first, false) && !(first is "for" | "here" | "in" | "on" | "please") { return true }
+    for at in 1..std.num.min(words.len(), 5) {
+        if words[at] is "that" | "which" | "who" | "what" | "how" | "where" | "if" | "when" { return false }
+        if onset.text.fillers.commas.is_auxiliary(words[at]) { return true }
+    }
+    false
+}
+
+/// A sentence, its words in lower case and where they stand.
+priv struct Said {
+    text: view str
+    words: [str]
+    spans: Vec<onset.core.voice.Span>
+}
+
+priv fn Said.word(s: Said, at: u64) -> view str { onset.core.strings.at(s.words, at) }
+
+/// What stands between the words at `at - 1` and `at`.
+priv fn Said.gap(s: Said, at: u64) -> str { s.text[s.spans[at - 1].end..s.spans[at].start] }
+
+priv fn Said.comma(s: Said, at: u64) -> bool { at < s.spans.len() && s.text.matches_at(s.spans[at - 1].end, ",") }
+
+/// Only spaces stand before the word at `at`.
+priv fn Said.plain(s: Said, at: u64) -> bool { at < s.spans.len() && onset.core.chars.trim(s.gap(at)).len() == 0 }
+
+/// An opener: how many words it takes, and whether it is a greeting or an announcement that may be a sentence of
+/// its own.
+@derive(Copy)
+priv struct Opener { len: u64, greets: bool = false }
+
+/// `sentence` without the openers it starts with, its new first word capitalized, or `None`. Empty when it holds
+/// nothing else ("Hey Claude, quick question.").
+priv fn cut_openers(sentence: str, words: [str], place: Place) -> Option<str> {
+    // Most sentences start with something else.
+    if words.len() == 0 || !may_open(words[0]) { return .None }
+    let s = Said { text: sentence, words, spans: onset.text.accept.prompt.word_spans(sentence) }
+    if s.spans[0].start != 0 { return .None }
+    let asks = sentence.ends_with("?")
+    let at: u64 = 0
+    // Only greetings and "quick question" may take a whole sentence with them: "Okay." and "Yeah." can be answers.
+    let only_greetings = true
+    while opener(s, at, place.first, asks) is .Some(found) {
+        if place.about_words && (s.word(at) == "honestly" || s.word(at) == "basically") { break }
+        at += found.len
+        if !found.greets { only_greetings = false }
+    }
+    if at == 0 { return .None }
+    if at == words.len() { return if only_greetings && !asks { .Some("") } else { .None } }
+    .Some(capitalized(sentence[s.spans[at].start..]))
+}
+
+/// The first words of what `opener` finds.
+priv fn may_open(word: str) -> bool {
+    match word {
+        "hey" | "hi" | "quick" | "heads" | "just" | "thanks" | "thank" | "yo" | "hello" | "the" | "oh" | "okay" | "ok" | "alright"
+            | "yeah" | "so" | "honestly" | "basically" | "anyway" | "anyways" => true
+        _ => false
+    }
+}
+
+priv fn opener(s: Said, at: u64, first: bool, asks: bool) -> Option<Opener> {
+    let next = s.word(at + 1)
+    let third = s.word(at + 2)
+    match s.word(at) {
+        "hey" | "hi" => {
+            if next is "claude" | "codex" | "chatgpt" | "there" { return greeting(s, at, 2, asks) }
+            greeting(s, at, 1, asks)
+        }
+        "quick" => if next == "question" || next == "thing" { announcement(s, at, 2) } else { .None }
+        "heads" => if next == "up" { announcement(s, at, 2) } else { .None }
+        "just" => if next == "a" && third == "heads" && s.word(at + 3) == "up" { announcement(s, at, 4) } else { .None }
+        "thanks" => {
+            if at + 1 == s.words.len() { return .Some(Opener { len: 1, greets: true }) }
+            if next == "in" && third == "advance" && at + 3 == s.words.len() { .Some(Opener { len: 3, greets: true }) } else { .None }
+        }
+        "thank" => if next == "you" && at + 2 == s.words.len() { .Some(Opener { len: 2, greets: true }) } else { .None }
+        "yo" => if s.comma(at + 1) { .Some(Opener { len: 1, greets: true }) } else { .None }
+        "hello" => if next == "world" || s.plain(at + 1) { .None } else { greeting(s, at, 1, asks) }
+        "the" => opens(next == "thing" && third == "is" && s.comma(at + 3), 3)
+        "oh" => opens(next == "yeah" && (s.comma(at + 2) || third == "so"), 2)
+        // "Okay, but only until six" answers.
+        "okay" | "ok" | "alright" =>
+            opens(if s.comma(at + 1) { next != "but" } else { s.plain(at + 1) && (next == "so" || clause_at(s, at + 1, asks) || asks_politely(next)) }, 1)
+        // A "yeah" may answer a question, also one that was only told. "So yeah" and "yeah, so" do not.
+        "yeah" => {
+            let ends = s.comma(at + 1) || (s.plain(at + 1) && next == "so")
+            opens(ends && (at > 0 || (next == "so" && !first)) && !(next is "but" | "no" | "not" | "only" | "except"), 1)
+        }
+        "so" => {
+            if (next == "yeah" || next == "basically") && s.plain(at + 1) {
+                return opens(s.comma(at + 2) || (s.plain(at + 2) && clause_at(s, at + 2, asks)), 2)
+            }
+            // Later in a dictation "so" draws a conclusion from the sentence before. "So what?" asks.
+            if (!first && at == 0) || s.words.len() == at + 2 { return .None }
+            let goes = if s.comma(at + 1) {
+                next != "far"
+            } else if !s.plain(at + 1) {
+                false
+            } else if at > 0 {
+                // "Okay so" opens whatever follows it.
+                !(next is "that" | "far" | "much" | "many" | "long" | "be" | "as") && (asks || !verbs_first(next))
+            } else {
+                clause_at(s, 1, asks)
+            }
+            opens(goes && !onset.text.accept.prompt.so_says_what_for(s.words[at + 1..]), 1)
+        }
+        "anyway" | "anyways" => opens(s.comma(at + 1), 1)
+        "honestly" | "basically" => {
+            let comma = s.comma(at + 1)
+            if !comma && !(at > 0 && s.word(at) == "basically" && s.plain(at + 1) && clause_at(s, at + 1, asks)) { return .None }
+            opens(has_a_subject(s.words[at + 1..]), 1)
+        }
+        _ => .None
+    }
+}
+
+priv fn opens(goes: bool, len: u64) -> Option<Opener> { if goes { .Some(Opener { len }) } else { .None } }
+
+/// The `len` words at `at` stand alone, or a comma follows them.
+priv fn announcement(s: Said, at: u64, len: u64) -> Option<Opener> {
+    if at + len == s.words.len() || s.comma(at + len) { .Some(Opener { len, greets: true }) } else { .None }
+}
+
+priv fn greeting(s: Said, at: u64, len: u64, asks: bool) -> Option<Opener> {
+    let next = at + len
+    if next == s.words.len() || s.comma(next) || clause_at(s, next, asks) || asks_politely(s.word(next)) { .Some(Opener { len, greets: true }) } else { .None }
+}
+
+/// "So basically the same" says how much.
+priv fn clause_at(s: Said, at: u64, asks: bool) -> bool { starts_a_clause(s.word(at), asks) && s.word(at + 1) != "same" }
+
+priv fn asks_politely(word: str) -> bool { word == "can" || word == "could" || word == "would" }
+
+/// `word` can be the first of a clause, so the opener before it is not part of what it says: "so the page" and
+/// "so why does", not "so far", "so that" or "so good".
+priv fn starts_a_clause(word: str, asks: bool) -> bool {
+    match word {
+        "a" | "an" | "for" | "he" | "he's" | "here" | "here's" | "how" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "if" | "in" | "it"
+            | "it's" | "let's" | "my" | "on" | "our" | "please" | "she" | "she's" | "the" | "there" | "there's" | "these" | "they"
+            | "they're" | "this" | "those" | "we" | "we'd" | "we'll" | "we're" | "we've" | "what" | "when" | "where" | "which" | "who"
+            | "why" | "you" | "you're" | "your" => true
+        _ => asks && verbs_first(word)
+    }
+}
+
+/// Verbs that stand before their subject in a question ("so does it"), and after "so" in an answer that names one
+/// ("so does the client").
+priv fn verbs_first(word: str) -> bool {
+    match word {
+        "are" | "can" | "could" | "did" | "do" | "does" | "is" | "should" | "was" | "were" | "will" | "would" => true
+        _ => false
+    }
+}
+
+/// `text` without the softeners inside it.
+priv fn cut_softeners(whole: str) -> str {
+    let text = "$whole"
+    // "Honestly", "basically" and "you know".
+    let words = onset.text.accept.prompt.lower_words(text)
+    let from: u64 = 1
+    while words.any({ word => word == "honestly" || word == "basically" || word == "you" }) {
+        let s = Said { text, words, spans: onset.text.accept.prompt.word_spans(text) }
+        let len: u64 = 0
+        while from < words.len() {
+            len = softener_len(s, from)
+            if len > 0 { break }
+            from += 1
+        }
+        if len == 0 { return text }
+        let made = without_words(s, from, len)
+        text = made
+        words = onset.text.accept.prompt.lower_words(text)
+    }
+    text
+}
+
+/// How many words the softener at `at` takes, or 0.
+priv fn softener_len(s: Said, at: u64) -> u64 {
+    let word = s.word(at)
+    if word != "honestly" && word != "basically" && word != "you" { return 0 }
+    let prev = s.word(at - 1)
+    if onset.text.fillers.is_mention_word(prev) { return 0 }
+    let next = s.word(at + 1)
+    if word == "honestly" { return if s.comma(at) && (s.comma(at + 1) || at + 1 == s.words.len()) { 1 } else { 0 } }
+    if word == "basically" {
+        // "Basically the same" and "it's basically done" say how much: those stay.
+        let between = s.comma(at) && s.comma(at + 1) && !be(prev)
+        let before_a_verb = (prev is "gonna" | "wanna" | "to" | "just" | "should") && s.plain(at + 1)
+            && onset.text.fillers.opens_with_a_verb(next, s.word(at + 2))
+        return if between || before_a_verb { 1 } else { 0 }
+    }
+    let then = s.word(at + 2)
+    let says_nothing = then.len() > 0 && !noun_openers(then) && !(then is "who" | "what" | "how" | "why" | "where" | "when" | "if")
+    if next == "know" && !s.comma(at) && s.plain(at + 2) && says_nothing && be(prev) { 2 } else { 0 }
+}
+
+priv fn be(word: str) -> bool {
+    match word {
+        "is" | "was" | "are" | "were" | "it's" | "that's" => true
+        _ => false
+    }
+}
+
+priv fn noun_openers(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "this" | "that" | "these" | "those" | "it" | "them" | "him" | "her" | "my" | "your"
+            | "our" | "their" | "his" | "me" | "us" | "about" => true
+        _ => false
+    }
+}
+
+/// `s` without the `len` words at `at`, joined as the word rules join two sides of a cut.
+priv fn without_words(s: Said, at: u64, len: u64) -> str {
+    let left = s.text[..s.spans[at - 1].end]
+    let end = s.spans[at + len - 1].end
+    if at + len == s.spans.len() { return "$left${s.text[end..]}" }
+    let right = s.text[s.spans[at + len].start..]
+    let paused = onset.text.fillers.commas.Pauses { before: s.text.matches_at(left.len(), ","), after: s.text.matches_at(end, ",") }
+    if onset.text.fillers.commas.joins_with_a_comma(left, right, paused) { "$left, $right" } else { "$left $right" }
+}
+
+/// `text` without the words at its end that ask or add nothing: "it's big, you know what I mean?", "paint it blue
+/// or whatever".
+priv fn cut_tail(text: str, next: str) -> str {
+    if onset.text.accept.prompt.empty_tag(text, next) is .Some(at) { return "${text[..at]}." }
+    let end = onset.core.strings.trim_end_set(text, ".").len()
+    if ending_at(text[..end], " or whatever") is .Some(at) { return "${onset.core.strings.trim_end_set(text[..at], ",")}${text[end..]}" }
+    "$text"
+}
+
+/// `text` without the thanks its last words add after a comma ("rename the file, thanks").
+priv fn cut_sign_off(text: str) -> str {
+    let end = onset.core.strings.trim_end_set(text, ".!").len()
+    for sign_off in [", thanks in advance", ", thank you", ", thanks"] {
+        if ending_at(text[..end], sign_off) is .Some(at) { return "${text[..at]}${text[end..]}" }
+    }
+    "$text"
+}
+
+/// Where `ending` starts, in whatever case, when `body` ends with it and has something before it.
+priv fn ending_at(body: str, ending: str) -> Option<u64> {
+    if body.len() <= ending.len() { return .None }
+    let at = body.len() - ending.len()
+    if body.is_char_boundary(at) && body[at..].eq_ignore_ascii_case(ending) { .Some(at) } else { .None }
 }

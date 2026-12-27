@@ -743,7 +743,7 @@ const REFUSAL_PHRASES: [str; 15] = [
     "i'm sorry, i", "i'm unable to", "let me help"
 ]
 
-priv fn is_negation_word(word: str) -> bool {
+pub fn is_negation_word(word: str) -> bool {
     match word {
         "neither" | "never" | "no" | "nobody" | "none" | "nor" | "not" | "nothing" | "nowhere" | "without" => true
         _ => false

@@ -1,8 +1,8 @@
 use crate::table::Module;
 use crate::texts::Random;
 
-use open_text::RejectReason;
-use open_text::accept::has_added_markup;
+use open_text::accept::{AcceptanceDecision, check_model_output, has_added_markup};
+use open_text::{Formatting, RejectReason};
 use inflect_core::ModeKind;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +31,39 @@ const REASONS: [RejectReason; 17] = [
 pub struct Edit {
     pub raw: String,
     pub wrote: String,
+}
+
+/// What came of an edit: the text that goes out, and why not all of the edit does.
+#[derive(Serialize)]
+pub struct Judged {
+    pub text: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Checked {
+    raw: String,
+    wrote: String,
+    mode: String,
+    formatting: u8,
+}
+
+/// The modes whose text a model edits, the ones with rules of their own more often.
+pub const MODES: &[&str] = &["clean", "clean", "professional", "professional", "prompt", "prompt", "prompt", "casual", "raw", "custom"];
+
+pub fn mode(name: &str) -> ModeKind {
+    match name {
+        "clean" => ModeKind::Clean,
+        "professional" => ModeKind::Professional,
+        "prompt" => ModeKind::Prompt,
+        "casual" => ModeKind::Casual,
+        "raw" => ModeKind::Raw,
+        _ => ModeKind::Custom { instructions: "Write it as a poem.".to_owned() },
+    }
+}
+
+pub fn formatting(number: u8) -> Formatting {
+    [Formatting::Smart, Formatting::Plain, Formatting::Foreign][usize::from(number)]
 }
 
 /// Every string in the tests of `inflect-text` that call this module or `request`, and in the source
@@ -154,6 +187,20 @@ pub fn cases(module: &mut Module) {
         REASONS.map(|reason| [reason.as_str(), reason.as_str_for_part()])
     });
     let mut random = module.random();
+    let mut checked = edits(module, 20_000);
+    checked.extend(crate::text_accept_cuts::talked(module, 15_000));
+    let checked = checked.into_iter().map(|edit| Checked {
+        raw: edit.raw,
+        wrote: edit.wrote,
+        mode: (*random.pick(MODES)).to_owned(),
+        formatting: u8::from(random.one_in(6)) + u8::from(random.one_in(6)),
+    });
+    module.case("check_model_output", checked.collect::<Vec<_>>(), |it| {
+        match check_model_output(&it.raw, &it.wrote, &mode(&it.mode), formatting(it.formatting)) {
+            AcceptanceDecision::Accept(text) => Judged { text: Some(text), reason: None },
+            AcceptanceDecision::Reject(reason) => Judged { text: None, reason: Some(reason.as_str().to_owned()) },
+        }
+    });
     let edits = module.some_texts(3_000).into_iter().map(|raw| {
         let mark = random.pick(&["```", "**", "*", "<strong>", "</strong>", ""]);
         Edit {
