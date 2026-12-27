@@ -10,7 +10,7 @@ struct Times {
 }
 
 /// Entries as every version wrote them, down to the first, and one of a later version.
-const ENTRIES: &[&str] = &[
+pub const ENTRIES: &[&str] = &[
     r#"{"id":"dictation-1","created_at":1780000000000,"raw_text":"um hello\nthere","final_text":"Hello there 👋.","mode":"casual","model":"m-1","app":{"bundle_id":"com.apple.mail","app_name":"Mail","window_title":"Inbox \"3\"","is_secure_field":false},"audio_ms":1200,"timings":{"key_down_to_first_sample_ms":40,"stt_ms":90,"polish_ms":3,"deliver_ms":12,"release_to_insert_ms":140},"status":{"not_pasted":"secure_field"},"sensitive":true,"blocked_by":"An app","style":{"style":"casual","rule":"chat","app_changed":true},"rewrite":{"outcome":{"refused":"too_long"},"service":true},"made":{"version":"0.2.0 nightly 202612270100","microphone":{"kind":"built_in","sample_rate":48000},"language":"en"}}"#,
     r#"{"id":"dictation-2","created_at":1780000000001,"raw_text":"a","final_text":"A.","mode":"clean","model":"m-1","app":null,"audio_ms":0,"timings":{"key_down_to_first_sample_ms":null,"stt_ms":null,"polish_ms":null,"deliver_ms":null,"release_to_insert_ms":null},"status":"cancelled","rewrite":{"outcome":"used"},"made":{"version":""}}"#,
     r#"{"id":"dictation-3","created_at":0,"raw_text":"","final_text":"","mode":"raw","model":"","app":{"bundle_id":null,"app_name":"","window_title":null,"is_secure_field":true},"audio_ms":1,"timings":{}}"#,

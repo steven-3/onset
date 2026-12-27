@@ -1,0 +1,22 @@
+# `inflect-engine` with its private modules open.
+[package]
+name = "open-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../open-text/build.rs"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+inflect-audio = { path = "../../../crates/inflect-audio" }
+inflect-core = { path = "../../../crates/inflect-core" }
+inflect-llm = { path = "../../../crates/inflect-llm" }
+inflect-models = { path = "../../../crates/inflect-models" }
+inflect-platform = { path = "../../../crates/inflect-platform" }
+inflect-stt = { path = "../../../crates/inflect-stt" }
+inflect-text = { path = "../../../crates/inflect-text" }
+memchr = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

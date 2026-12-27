@@ -1,6 +1,14 @@
 /// `vocab.json`: the words the user taught Onset, and those it learned and the user took back.
 namespace onset.engine.vocab_store
 
+@derive(std.Json)
+priv struct Document {
+    schema_version: u32 = onset.engine.storage.SCHEMA_VERSION
+    entries: Vec<onset.core.vocab.VocabEntry> = []
+    @std.Json(omit_empty)
+    undone: Vec<Undone> = []
+}
+
 /// A word Onset wrote a term for by itself, and the user took that back: with Undo, or by writing
 /// the word again.
 @derive(std.Json, Eq)
@@ -8,15 +16,34 @@ pub struct Undone { pub heard: str, pub term: str, pub times: u32 }
 
 pub struct Store { pub path: str }
 
-pub fn Store.list(_s: Store) -> Vec<onset.core.vocab.VocabEntry> needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn Store.list(s: Store) -> Vec<onset.core.vocab.VocabEntry> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    match onset.engine.storage.read_json<Document>(s.path)? { .Some(it) => it.entries.clone(), .None => [] }
+}
 
-pub fn Store.save(_s: Store, _entries: [onset.core.vocab.VocabEntry]) needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn Store.save(s: Store, entries: Vec<onset.core.vocab.VocabEntry>) needs { std.sys.Fs } fails { onset.core.error.InflectError } { s.write(entries, s.put_back())? }
 
 /// How often the user has undone learning `term` for `heard`.
-pub fn Store.undone(_s: Store, _heard: str, _term: str) -> u32 needs { std.sys.Fs } { onset.engine.not_ported.yet() }
+pub fn Store.undone(s: Store, heard: str, term: str) -> u32 needs { std.sys.Fs } {
+    for word in s.put_back() { if word.heard == heard && word.term == term { return word.times } }
+    0
+}
 
 /// Saves `entries`, from which the user has just taken `term` learned for `heard`.
-pub fn Store.save_undone(_s: Store, _entries: [onset.core.vocab.VocabEntry], _heard: str, _term: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn Store.save_undone(s: Store, entries: Vec<onset.core.vocab.VocabEntry>, heard: str, term: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let undone = s.put_back()
+    match undone.find_index({ word => word.heard == heard && word.term == term }) {
+        .Some(at) => undone[at].times = undone[at].times.saturating_add(1)
+        .None => undone.push(Undone { heard: heard.clone(), term: term.clone(), times: 1 })
+    }
+    s.write(entries, undone)?
+}
 
-/// Every word the user has put back, with the term that had been written for it.
-pub fn Store.put_back(_s: Store) -> Vec<Undone> needs { std.sys.Fs } { onset.engine.not_ported.yet() }
+/// Every word the user has put back, with the term that had been written for it. None from a file that
+/// cannot be read.
+pub fn Store.put_back(s: Store) -> Vec<Undone> needs { std.sys.Fs } {
+    match try onset.engine.storage.read_json<Document>(s.path) { .Ok(.Some(it)) => it.undone.clone(), _ => [] }
+}
+
+priv fn Store.write(s: Store, entries: Vec<onset.core.vocab.VocabEntry>, undone: Vec<Undone>) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    onset.engine.storage.write_text(s.path, "${std.json.encode_pretty(Document { entries: entries.clone(), undone: undone.clone() })}\n")?
+}

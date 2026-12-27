@@ -1,0 +1,32 @@
+namespace compare.engine.settings_store
+
+@derive(std.Json)
+priv struct Answer { said: str, left: Vec<compare.engine.storage.Left> }
+
+priv fn load(place: compare.engine.storage.Place) -> str needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    let store = onset.engine.settings_store.Store { path: "${place.make()?}/settings.json" }
+    place.said(try store.load())
+}
+
+priv fn load_and_save(place: compare.engine.storage.Place) -> Answer needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    let store = onset.engine.settings_store.Store { path: "${place.make()?}/settings.json" }
+    let said = place.said(try {
+        store.save(store.load()?)?
+        true
+    })
+    let end = (try said.find(".tmp.")).ok() ?? said.len()
+    Answer { said: said[..end].clone(), left: place.left()? }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.engine.storage.Files } {
+    match name {
+        "load" => c.run<compare.engine.storage.Place, Option<str>> { place => (try load(place)).ok() }
+        "load_and_save" => c.run<compare.engine.storage.Place, Option<Answer>> { place => (try load_and_save(place)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_engine_settings_store")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, onset.os.rights.Rights } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

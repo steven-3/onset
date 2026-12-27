@@ -1,11 +1,87 @@
 /// `settings.json`.
 namespace onset.engine.settings_store
 
+/// Version 2 changed the default of `warm.preroll_ms` from 250 to 0. Every version 1 file carries the
+/// old default, and no screen ever offered the setting, so it is reset on load.
+/// Version 3 changed the default of `history.max_entries` from 1,000 to no limit, for the same reasons,
+/// so a 1,000 saved before it is cleared on load.
+/// Version 4 put Casual in Raw's place at the top of the mode list. A list saved before it loads with
+/// Casual first and without Raw, and Raw selected moves to Casual (see `move_raw_to_casual`). The version
+/// keeps Raw chosen after the change, which the command line can still do.
+/// Version 5 adds Prompt to the end of the list, including lists saved by version 4 builds.
+/// Version 6 adds `updates` (`channel` and `auto_check`). Older files load with the installed build's
+/// channel and `auto_check` on.
+/// Version 7 changed the default of `smart_formatting` from off to on. Older files carry the old
+/// default, so it is turned on once on load. A switch turned off after that stays off.
+/// Version 8 made "automatic" the start value of `warm.unload_after_idle_secs`. Every file held the old
+/// one, five minutes, whether or not the user ever saw it, so five minutes saved before it becomes
+/// automatic. Any other choice stays, and so does five minutes chosen after it.
+/// Version 9 made `live_words` start on. Every older file carries the old start value, chosen or not, so
+/// it is turned on once. Turned off after that, it stays off.
+/// Version 10 made word rules the start value of what writes Prompt. Every older file names the built-in
+/// model there, chosen or not, so it changes once. A connected service stays, and so does the built-in
+/// model chosen after it.
+/// `spoken_language` and `read_screen` needed no version: a file without them gets their defaults.
 pub const SCHEMA_VERSION: u32 = 10
+const OLD_HISTORY_CAP: u32 = 1_000
 
 pub struct Store { pub path: str }
 
-/// The settings, brought up to date from any older version. Those of a new user without a file.
-pub fn Store.load(_s: Store) -> onset.core.settings.Settings needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+@derive(std.Json, Copy)
+priv struct Version { schema_version: u32 = onset.engine.storage.SCHEMA_VERSION }
 
-pub fn Store.save(_s: Store, _settings: onset.core.settings.Settings) needs { std.sys.Fs } fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+/// The settings, brought up to date from any older version. Those of a new user without a file.
+pub fn Store.load(s: Store) -> onset.core.settings.Settings needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let .Some(bytes) = onset.engine.storage.read_if_there(s.path)? else { return onset.core.settings.Settings {} }
+    let saved: Version = onset.engine.storage.parsed(s.path, bytes)?
+    updated(onset.engine.storage.parsed(s.path, bytes)?, saved.schema_version)
+}
+
+pub fn Store.save(s: Store, settings: onset.core.settings.Settings) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    // The version stands among the settings, as the first of them.
+    onset.engine.storage.write_text(s.path, "{\n  \"schema_version\": $SCHEMA_VERSION,${std.json.encode_pretty(settings)[1..]}\n")?
+}
+
+priv fn updated(from: onset.core.settings.Settings, version: u32) -> onset.core.settings.Settings {
+    let settings = from.clone()
+    if version < 2 { settings.warm.preroll_ms = 0 }
+    if version < 3 && settings.history.max_entries is .Some(cap) && cap == OLD_HISTORY_CAP { settings.history.max_entries = .None }
+    if version < 4 { move_raw_to_casual(mut settings) }
+    if version < 5 { let _ = insert_missing_mode(mut settings.modes, onset.core.mode.Mode.prompt(), settings.modes.len()) }
+    if version < 7 { settings.smart_formatting = true }
+    if version < 8 && settings.warm.unload_after_idle_secs is .Some(secs) && secs == onset.core.settings.WARM_IDLE_SECS {
+        settings.warm.unload_after_idle_secs = .Some(onset.core.settings.WARM_AUTOMATIC)
+    }
+    if version < 9 { settings.live_words = true }
+    if version < 10 {
+        for mode in mut settings.modes {
+            if mode.kind is .Prompt && mode.polish is .Llm(id) && id == onset.core.ids.ProviderId.local() { mode.polish = .Rules }
+        }
+    }
+    settings
+}
+
+/// Moves a mode list saved before version 4 from Raw to Casual. Modes are told apart by kind, because a
+/// custom mode may hold the id "raw" or "casual". The built-in Raw leaves the list. The built-in Casual
+/// joins it first, under the first of "casual", "casual-2", "casual-3"... that no mode holds. A selection
+/// that was the built-in Raw becomes the built-in Casual. A custom mode keeps its id, its name and its
+/// selection.
+priv fn move_raw_to_casual(mut settings: onset.core.settings.Settings) {
+    let is_raw_selected = settings.find_mode(settings.mode) is .Some(mode) && mode.kind is .Raw
+    settings.modes.retain { mode => !(mode.kind is .Raw) }
+    let casual = insert_missing_mode(mut settings.modes, onset.core.mode.Mode.casual(), 0)
+    if is_raw_selected { settings.mode = casual }
+}
+
+/// Built-ins are matched by kind. A custom mode can own the usual id and must keep it.
+priv fn insert_missing_mode(mut modes: Vec<onset.core.mode.Mode>, built_in: onset.core.mode.Mode, at: u64) -> onset.core.ids.ModeId {
+    for mode in modes { if mode.kind == built_in.kind { return mode.id.clone() } }
+    let id = built_in.id.clone()
+    let n: u64 = 2
+    while modes.any({ mode => mode.id == id }) {
+        id = onset.core.ids.ModeId { text: "${built_in.id.text}-$n" }
+        n += 1
+    }
+    let _ = (try modes.insert(at, onset.core.mode.Mode { id: id.clone(), ..built_in.clone() })).is_ok()
+    id
+}

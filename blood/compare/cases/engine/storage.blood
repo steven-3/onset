@@ -1,0 +1,102 @@
+namespace compare.engine.storage
+
+@derive(std.Json, Copy)
+pub struct Spoil { at: u64, byte: u8 }
+
+@derive(std.Json)
+pub struct File { name: str, text: str, spoiled: Vec<Spoil>, mode: Option<u32> }
+
+@derive(std.Json)
+pub struct Place { folder: str, files: Vec<File>, mode: u32 }
+
+@derive(std.Json)
+pub struct Left { name: str, mode: str, size: u64, text: str }
+
+pub fn Place.root(p: Place) -> str { "${p.folder}/blood" }
+
+pub fn Place.make(p: Place) -> str needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    let root = p.root()
+    std.sys.Fs.remove_tree(root)?
+    std.sys.Fs.make_dir_all(root)?
+    for file in p.files {
+        let path = "$root/${file.name}"
+        if file.mode is .Some(mode) {
+            let bytes = std.bytes.of_str(file.text)
+            for spoil in file.spoiled { if spoil.at < bytes.len() { bytes[spoil.at] = spoil.byte } }
+            std.sys.Fs.write_atomic(path, bytes)?
+            onset.os.rights.set(path, mode)?
+        } else {
+            std.sys.Fs.make_dir_all(path)?
+        }
+    }
+    onset.os.rights.set(root, p.mode)?
+    root
+}
+
+priv fn octal(n: u64) -> str { "${n / 64 % 8}${n / 8 % 8}${n % 8}" }
+
+pub fn Place.left(p: Place) -> Vec<Left> needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    let root = p.root()
+    onset.os.rights.set(root, 448)?
+    let all: Vec<Left> = []
+    for entry in std.sys.Fs.list(root)? {
+        let path = "$root/${entry.name}"
+        let name = entry.name.clone()
+        if (try name.find(".unreadable-")) is .Ok(at) { name = name[..at + 12].clone() }
+        let about = std.sys.Fs.lstat(path)?
+        if about.kind is .File {
+            onset.os.rights.set(path, 384)?
+            let bytes = std.sys.Fs.read(path)?
+            all.push(Left { name, mode: octal(about.mode.to_u64() % 512), size: bytes.len(), text: std.text.from_utf8_lossy(bytes) })
+        } else {
+            all.push(Left { name, mode: "a folder", size: 0, text: "" })
+        }
+    }
+    all.sort_by { a, b => if a.name == b.name { a.text.cmp(b.text) } else { a.name.cmp(b.name) } }
+    all
+}
+
+pub fn Place.said<T: std.Json>(p: Place, result: Result<T, onset.core.error.InflectError>) -> str {
+    match result {
+        .Ok(value) => std.json.encode_pretty(value)
+        .Err(why) => {
+            let text = "$why".replace(p.root(), "{root}")
+            let parse: Option<u64> = (try text.find("error: parse ")).ok()
+            if parse is .Some(at) {
+                let end = (try text.find_from(": ", at + 13)).ok() ?? text.len()
+                text[..end].clone()
+            } else {
+                text
+            }
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Write { place: Place, path: str, text: str }
+
+@derive(std.Json)
+priv struct Written { said: str, left: Vec<Left> }
+
+priv fn write(w: Write) -> Written needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    let path = "${w.place.make()?}/${w.path}"
+    let result: Result<Option<u64>, onset.core.error.InflectError> = match (try onset.engine.storage.write_text(path, w.text)) {
+        .Ok(_) => .Ok(.None)
+        .Err(why) => .Err(why)
+    }
+    let said = w.place.said(result)
+    let end = (try said.find(".tmp.")).ok() ?? said.len()
+    Written { said: said[..end].clone(), left: w.place.left()? }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.engine.storage.Files } {
+    match name {
+        "write" => c.run<Write, Option<Written>> { w => (try write(w)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_engine_storage")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, onset.os.rights.Rights } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

@@ -1,0 +1,74 @@
+namespace compare.engine.history_store
+
+@derive(std.Json)
+priv struct Step {
+    what: str
+    query: onset.engine.history_store.Query
+    policy: onset.core.settings.HistoryPolicy
+    entry: Option<onset.core.history.HistoryEntry>
+    id: onset.core.ids.HistoryId
+    now: u64
+}
+
+@derive(std.Json)
+priv struct Steps { place: compare.engine.storage.Place, has_legacy: bool, steps: Vec<Step> }
+
+@derive(std.Json)
+priv struct Answer { said: Vec<str>, left: Vec<compare.engine.storage.Left> }
+
+@derive(std.Json)
+priv struct Page { folder: str, query: onset.engine.history_store.Query, policy: onset.core.settings.HistoryPolicy }
+
+priv fn store(folder: str, has_legacy: bool) -> onset.engine.history_store.Store {
+    onset.engine.history_store.Store { path: "$folder/history.jsonl", legacy_path: if has_legacy { .Some("$folder/history.json") } else { .None } }
+}
+
+priv fn said(place: compare.engine.storage.Place, s: onset.engine.history_store.Store, step: Step) -> str needs { onset.engine.history_store.System } {
+    match step.what {
+        "query" => place.said(try s.query(step.query, step.policy))
+        "get" => place.said(try s.get(step.id, step.policy))
+        "append" => if step.entry is .Some(entry) { place.said(try s.append(entry, step.policy)) } else { "" }
+        "delete" => place.said(try s.delete(step.id))
+        "clear" => place.said(try {
+            s.clear()?
+            true
+        })
+        _ => place.said(try s.apply_policy(step.policy, step.now))
+    }
+}
+
+priv fn steps(all: Steps) -> Answer needs { onset.engine.history_store.System } fails { std.sys.IoError } {
+    let s = store(all.place.make()?, all.has_legacy)
+    let answers: Vec<str> = []
+    for step in all.steps {
+        let text = said(all.place, s, step)
+        let end = (try text.find(".tmp.")).ok() ?? text.len()
+        answers.push(text[..end].clone())
+    }
+    Answer { said: answers, left: all.place.left()? }
+}
+
+/// The steps that did not do what they should, in a folder that another process writes in too.
+priv fn on_shared(all: Steps) -> Vec<str> needs { onset.engine.history_store.System } {
+    let s = store(all.place.folder, false)
+    let odd: Vec<str> = []
+    for step in all.steps {
+        let text = said(all.place, s, step)
+        if !text.starts_with("true") && !text.starts_with("{") { odd.push("${step.what} ${step.id.text}: $text") }
+    }
+    odd
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.engine.history_store.System } {
+    match name {
+        "read" | "change" => c.run<Steps, Option<Answer>> { all => (try steps(all)).ok() }
+        "on_shared" => c.run<Steps, Vec<str>> { all => on_shared(all) }
+        "newest_50_of_20000" | "search_20000" | "page_after_10000" => c.run<Page, Option<Vec<onset.core.history.HistoryEntry>>> { page => (try store(page.folder, false).query(page.query, page.policy)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_engine_history_store")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, onset.os.rights.Rights } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

@@ -1,0 +1,126 @@
+namespace onset.engine.settings_store
+
+priv fn mode(id: str, name: str, instructions: str, polish: onset.core.mode.PolishBackend) -> onset.core.mode.Mode {
+    onset.core.mode.Mode { id: onset.core.ids.ModeId { text: id.clone() }, name: name.clone(), kind: .Custom { instructions: instructions.clone() }, polish: polish.clone() }
+}
+
+priv fn local() -> onset.core.mode.PolishBackend { .Llm(onset.core.ids.ProviderId.local()) }
+
+/// What `text` loads as, and that it loads the same once it was saved.
+priv fn loaded(text: str) -> onset.core.settings.Settings needs { std.sys.Host } fails { std.sys.IoError, onset.core.error.InflectError } {
+    let folder = std.r#test.TempDir.with_prefix("onset-settings-")?
+    defer { let _: Option<()> = try folder.close() }
+    let s = Store { path: "${folder.path()}/sub/settings.json" }
+    std.sys.Fs.make_dir_all("${folder.path()}/sub")?
+    std.sys.Fs.write_atomic(s.path, text)?
+    let settings = s.load()?
+    s.save(settings)?
+    if s.load()? != settings || std.sys.Fs.list("${folder.path()}/sub")?.len() != 1 { fail onset.core.error.InflectError.Io("saved settings load otherwise") }
+    settings
+}
+
+test "without a file there are the start settings, and saved ones come back" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("onset-settings-")?
+        defer { let _: Option<()> = try folder.close() }
+        let s = Store { path: "${folder.path()}/sub/settings.json" }
+        assert s.load()? == onset.core.settings.Settings {} && std.sys.Fs.list(folder.path())?.is_empty()
+        let mine = onset.core.settings.Settings { activation: .Toggle, speech_model: .Some(onset.core.ids.ModelId { text: "whisper-tiny" }), llm_timeout_ms: 1_750 }
+        mine.modes.push(mode("slack", "Slack", "Keep it brief.", .Llm(onset.core.ids.ProviderId { text: "openai" })))
+        mine.warm.preroll_ms = 250
+        mine.history.max_entries = .Some(1_000)
+        s.save(mine)?
+        assert s.load()? == mine && std.sys.Fs.read_text(s.path)?.starts_with("{\n  \"schema_version\": 10,\n  \"hotkey\"")
+        assert std.sys.Fs.list("${folder.path()}/sub")?.len() == 1 && std.sys.Fs.stat(s.path)?.mode % 512 == 384
+    }
+}
+
+test "start values nobody chose are changed once" {
+    provide { std.sys.Host } {
+        let old = loaded(r#"{ "schema_version": 1, "warm": { "unload_after_idle_secs": 600, "preroll_ms": 250 }, "history": { "enabled": true, "max_entries": 1000 } }"#)?
+        assert old.warm.preroll_ms == 0 && old.warm.unload_after_idle_secs == .Some(600) && old.history.max_entries is .None
+        let second = loaded(r#"{ "schema_version": 2, "history": { "enabled": true, "max_entries": 1000, "retention_days": 30 } }"#)?
+        assert second.history.max_entries is .None && second.history.retention_days == .Some(30) && second.history.enabled
+        assert loaded(r#"{ "live_words": false }"#)?.live_words
+        let sixth = loaded(r#"{ "schema_version": 6, "updates": { "channel": "nightly" } }"#)?
+        assert sixth.updates.channel is .Nightly && sixth.updates.auto_check
+    }
+}
+
+test "Raw moves to Casual, and a mode of the user keeps its id and its choice" {
+    provide { std.sys.Host } {
+        let plain = loaded(r#"{ "schema_version": 3, "mode": "raw", "llm_timeout_ms": 1750, "modes": [
+            { "id": "raw", "name": "Raw", "kind": "Raw", "polish": "Rules" },
+            { "id": "clean", "name": "Clean", "kind": "Clean", "polish": { "Llm": "local" } },
+            { "id": "meeting", "name": "Meeting notes", "kind": { "Custom": { "instructions": "Action items." } }, "polish": { "Llm": "local" } } ] }"#)?
+        assert plain.mode == onset.core.ids.ModeId.casual() && plain.llm_timeout_ms == 1_750
+        assert plain.modes == [onset.core.mode.Mode.casual(), onset.core.mode.Mode { polish: local(), ..onset.core.mode.Mode.clean() }, mode("meeting", "Meeting notes", "Action items.", local()), onset.core.mode.Mode.prompt()]
+        let own_casual = loaded(r#"{ "schema_version": 3, "mode": "raw", "modes": [
+            { "id": "raw", "name": "Raw", "kind": "Raw", "polish": "Rules" },
+            { "id": "casual", "name": "Casual", "kind": { "Custom": { "instructions": "Use bullets." } }, "polish": { "Llm": "local" } } ] }"#)?
+        let casual = onset.core.mode.Mode { id: onset.core.ids.ModeId { text: "casual-2" }, ..onset.core.mode.Mode.casual() }
+        assert own_casual.mode == casual.id && own_casual.modes == [casual, mode("casual", "Casual", "Use bullets.", local()), onset.core.mode.Mode.prompt()]
+        let own_raw = loaded(r#"{ "schema_version": 3, "mode": "raw", "modes": [
+            { "id": "raw", "name": "Archive", "kind": { "Custom": { "instructions": "Keep it all." } }, "polish": { "Llm": "local" } } ] }"#)?
+        assert own_raw.mode == onset.core.ids.ModeId.raw() && own_raw.modes == [onset.core.mode.Mode.casual(), mode("raw", "Archive", "Keep it all.", local()), onset.core.mode.Mode.prompt()]
+    }
+}
+
+test "Prompt joins once, beside a mode of the user with its id" {
+    provide { std.sys.Host } {
+        let own = loaded(r#"{ "schema_version": 4, "mode": "prompt", "app_styles": {"enabled":false}, "modes": [
+            { "id": "prompt", "name": "My prompt", "kind": { "Custom": { "instructions": "Keep it short." } }, "polish": "Rules" },
+            { "id": "clean", "name": "Clean", "kind": "Clean", "polish": "Rules" } ] }"#)?
+        assert !own.app_styles.enabled && own.mode == onset.core.ids.ModeId.prompt()
+        assert own.modes == [mode("prompt", "My prompt", "Keep it short.", .Rules), onset.core.mode.Mode.clean(), onset.core.mode.Mode { id: onset.core.ids.ModeId { text: "prompt-2" }, ..onset.core.mode.Mode.prompt() }]
+        let there = loaded(r#"{ "schema_version": 4, "mode": "raw", "modes": [ { "id": "ask", "name": "Prompt", "kind": "Prompt", "polish": "Rules" } ] }"#)?
+        assert there.app_styles.enabled && there.mode == onset.core.ids.ModeId.raw() && there.modes.len() == 1 && there.modes[0].id.text == "ask"
+    }
+}
+
+test "versions seven to nine each change one value and lose nothing" {
+    provide { std.sys.Host } {
+        let steps: Vec<(u32, bool, u32, bool)> = [(6, true, onset.core.settings.WARM_AUTOMATIC, true), (7, false, onset.core.settings.WARM_AUTOMATIC, true), (8, false, 300, true), (9, false, 300, false)]
+        for (version, has_formatting, idle, has_words) in steps {
+            let settings = loaded("{ \"schema_version\": $version, \"mode\": \"casual\", \"mode_for_other_apps\": \"professional\", \"smart_formatting\": false, \"live_words\": false, \"read_screen\": false, \"sounds\": false, \"app_styles\": { \"enabled\": false }, \"warm\": { \"unload_after_idle_secs\": 300, \"preroll_ms\": 40 } }")?
+            let want = onset.core.settings.Settings { mode: onset.core.ids.ModeId.casual(), mode_for_other_apps: .Some(onset.core.ids.ModeId.professional()), smart_formatting: has_formatting, live_words: has_words, read_screen: false, sounds: false }
+            want.app_styles.enabled = false
+            want.warm = onset.core.settings.WarmPolicy { unload_after_idle_secs: .Some(idle), preroll_ms: 40 }
+            assert settings == want
+        }
+    }
+}
+
+test "what the user chose comes through from every older version" {
+    provide { std.sys.Host } {
+        for version in 0..11 {
+            let number = if version == 0 { "" } else { "\"schema_version\": $version, " }
+            let settings = loaded("{ $number\"mode\": \"professional\", \"sounds\": false, \"learn_from_edits\": false, \"read_screen\": false, \"live_words\": true, \"spoken_language\": \"de\", \"speech_model\": \"whisper-tiny\", \"app_styles\": { \"enabled\": false }, \"history\": { \"enabled\": false, \"retention_days\": 7, \"max_entries\": 40 }, \"warm\": { \"unload_after_idle_secs\": 60, \"preroll_ms\": 0 } }")?
+            assert settings.mode == onset.core.ids.ModeId.professional() && !settings.sounds && !settings.learn_from_edits && !settings.read_screen && settings.live_words
+            assert !settings.app_styles.enabled && settings.history == onset.core.settings.HistoryPolicy { enabled: false, retention_days: .Some(7), max_entries: .Some(40) }
+            assert settings.spoken_language == .Some("de") && settings.speech_model is .Some(model) && model.text == "whisper-tiny" && settings.warm.unload_after_idle_secs == .Some(60)
+        }
+    }
+}
+
+/// What writes Prompt in a file of `version` that names `polish` there.
+priv fn prompt_of(version: u32, polish: str) -> onset.core.mode.PolishBackend needs { std.sys.Host } fails { std.sys.IoError, onset.core.error.InflectError } {
+    loaded("{ \"schema_version\": $version, \"modes\": [ { \"id\": \"prompt\", \"name\": \"Prompt\", \"kind\": \"Prompt\", \"polish\": { \"Llm\": \"$polish\" } } ] }")?.modes[0].polish.clone()
+}
+
+test "an older file gets a prompt by word rules once" {
+    provide { std.sys.Host } {
+        assert prompt_of(9, "local")? is .Rules && prompt_of(10, "local")? == local()
+        assert prompt_of(9, "openai")? == onset.core.mode.PolishBackend.Llm(onset.core.ids.ProviderId { text: "openai" })
+    }
+}
+
+test "fields it does not know are passed over, and a broken file is told" {
+    provide { std.sys.Host } {
+        let later = loaded(r#"{ "schema_version": 99, "unknown_future_flag": true, "mode": "raw", "paste": { "paste_at_cursor": false, "future_paste_field": 42 }, "warm": { "unload_after_idle_secs": 120 } }"#)?
+        assert later.mode == onset.core.ids.ModeId.raw() && !later.paste.paste_at_cursor && later.paste.restore_clipboard
+        assert later.warm == onset.core.settings.WarmPolicy { unload_after_idle_secs: .Some(120), preroll_ms: 0 } && later.llm_timeout_ms == 2_500
+        let broken: Option<onset.core.settings.Settings> = try loaded("{ not valid json")
+        assert broken is .None
+    }
+}

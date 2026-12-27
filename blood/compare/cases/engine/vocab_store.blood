@@ -1,0 +1,52 @@
+namespace compare.engine.vocab_store
+
+@derive(std.Json)
+priv struct Step { what: str, heard: str, term: str, entries: Vec<onset.core.vocab.VocabEntry> }
+
+@derive(std.Json)
+priv struct Steps { place: compare.engine.storage.Place, steps: Vec<Step> }
+
+@derive(std.Json)
+priv struct Answer { said: Vec<str>, left: Vec<compare.engine.storage.Left> }
+
+@derive(std.Json)
+priv struct Pair { heard: str, term: str }
+
+priv fn said(place: compare.engine.storage.Place, store: onset.engine.vocab_store.Store, step: Step) -> str needs { std.sys.Fs } {
+    match step.what {
+        "list" => place.said(try store.list())
+        "undone" => "${store.undone(step.heard, step.term)}"
+        "put_back" => std.json.encode_pretty([Pair { heard: word.heard.clone(), term: word.term.clone() } for word in store.put_back()])
+        "save" => place.said(try {
+            store.save(step.entries)?
+            true
+        })
+        _ => place.said(try {
+            store.save_undone(step.entries, step.heard, step.term)?
+            true
+        })
+    }
+}
+
+priv fn steps(all: Steps) -> Answer needs { onset.engine.storage.Files } fails { std.sys.IoError } {
+    let store = onset.engine.vocab_store.Store { path: "${all.place.make()?}/vocab.json" }
+    let answers: Vec<str> = []
+    for step in all.steps {
+        let text = said(all.place, store, step)
+        let end = (try text.find(".tmp.")).ok() ?? text.len()
+        answers.push(text[..end].clone())
+    }
+    Answer { said: answers, left: all.place.left()? }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.engine.storage.Files } {
+    match name {
+        "read" | "change" => c.run<Steps, Option<Answer>> { all => (try steps(all)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_engine_vocab_store")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, onset.os.rights.Rights } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}
