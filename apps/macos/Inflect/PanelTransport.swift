@@ -1,8 +1,10 @@
 import Foundation
 import InflectCore
 
+#if !ONSET_BLOOD
 // Private pipes connect two instances of this exact executable. Reuse the generated
 // binary codecs so no second description of a UniFFI record can drift from Rust.
+// The records of the Blood engine are Codable themselves.
 private nonisolated protocol BindingRecord {
     static var readValue: (inout (data: Data, offset: Int)) throws -> Self { get }
     static var writeValue: (Self, inout [UInt8]) -> Void { get }
@@ -130,6 +132,7 @@ extension FfiUpdateSettings: BindingRecord, @retroactive Codable {
     nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiUpdateSettings.read }
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiUpdateSettings.write }
 }
+#endif
 
 nonisolated struct PanelRequest: Codable {
     let id: UUID

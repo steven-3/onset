@@ -1,0 +1,437 @@
+/// What the app asks without an engine, by name as in `onset.ffi.mac.calls`: shared words, settings as values, shortcuts
+/// and updates.
+namespace onset.ffi.mac.words
+
+@derive(std.Json) priv struct Build { info: onset.core.build_info.BuildInfo, is_dev: bool }
+@derive(std.Json) priv struct Fetch { update: onset.update.check.AvailableUpdate, staging_dir: str }
+@derive(std.Json) priv struct Pick { settings: onset.ffi.mac.records.AppSettings, pick: onset.core.pick.ModePick }
+@derive(std.Json) priv struct OtherApps { settings: onset.ffi.mac.records.AppSettings, id: onset.core.ids.ModeId }
+@derive(std.Json) priv struct InApp { settings: onset.ffi.mac.records.AppSettings, app: Option<onset.core.history.AppContext> }
+@derive(std.Json) priv struct Wants { selected: onset.core.mode.Mode, styles: onset.ffi.mac.records.Styles }
+@derive(std.Json) priv struct Preset { preset: onset.core.provider.ProviderPreset, protocol: onset.core.provider.ProviderProtocol }
+@derive(std.Json) priv struct Descriptor { descriptor: onset.core.settings_schema.SettingDescriptor, group_label: str }
+@derive(std.Json) priv struct Languages { choice: Option<str>, model_languages: Vec<str> }
+@derive(std.Json) priv struct Menu { choices: Vec<onset.core.settings_schema.SettingChoice>, current: str, note: Option<str> }
+@derive(std.Json) priv struct OwnVoice { on: bool, model: Option<onset.core.model.ModelSpec>, installed: Vec<str> }
+@derive(std.Json) priv struct OwnVoiceAbout { help: str, available: bool, model_id: str }
+@derive(std.Json) priv struct InUse { auto: bool, mode: str, app: Option<str> }
+@derive(std.Json) priv struct Origin { style: onset.core.style.Style, rule: str, app_changed: bool }
+@derive(std.Json) priv struct NotPasted { reason: onset.core.history.NotPastedReason, blocked_by: Option<str>, saved: bool = false }
+@derive(std.Json) priv struct Fix { text: str, heard: str, meant: str }
+@derive(std.Json) priv struct Hint { shortcut: str, activation: onset.core.settings.Activation }
+@derive(std.Json, Copy) priv struct SpeechModels { installed: bool, in_use: bool }
+@derive(std.Json) priv struct Installed { installed: Vec<onset.core.model.InstalledModel>, chosen: Option<onset.core.ids.ModelId> }
+@derive(std.Json) priv struct LanguageModels { in_use: Option<onset.core.ids.ModelId>, about: str, needed: Option<str> }
+@derive(std.Json) priv struct Rewriting { id: str, size: str }
+@derive(std.Json) priv struct Consent { name: str, replaces: Option<str> }
+@derive(std.Json) priv struct Usage { modes: Vec<str>, fixes_slips: bool }
+@derive(std.Json) priv struct Delivered { pasted: bool, app_name: Option<str>, style: Option<onset.core.style.Style> }
+@derive(std.Json) priv struct AgendaAt { zone: onset.engine.helper.agenda.Zone, now: u64 }
+@derive(std.Json, Copy) priv struct Span { from: u64, to: u64 }
+@derive(std.Json, Copy) priv struct Done {}
+
+/// A step of an update, for `update_line`.
+@derive(std.Json)
+priv enum Line {
+    CheckWaits
+    Checking
+    UpToDate
+    Downloading { version: str }
+    Ready { version: str }
+    InstallWaits { version: str }
+    Installing { version: str }
+    NewerFormat
+    CheckFailed { reason: str }
+    DownloadFailed { reason: str }
+    InstallFailed { reason: str }
+    ReplaceByHand
+    Reopen
+    Done { version: str }
+}
+
+pub shareable extern service CryptoKit {
+    /// 1 when `signature` is the one that the owner of `key` made over `signed`.
+    @indirect fn fits(at: u64, key: [u8], signed: [u8], signature: [u8]) -> i32
+}
+
+/// Apple documents Ed25519 for Swift alone, so the app looks at the signature of an update.
+pub layer onset.os.mac.signature.Proof.InSwift(at: u64): onset.os.mac.signature.Proof needs { CryptoKit } {
+    fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool { CryptoKit.fits(at, key, signed, signature) == 1 }
+}
+
+bundle Needs = { onset.ffi.host.Host, onset.os.mac.signature.Proof, std.sys.Env, std.sys.Fs, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.layout.Layouts, onset.os.mac.account.Account }
+
+/// Fails with the words the app shows.
+fn updated<T: std.Clone>(it: Result<T, onset.update.UpdateError>) -> T fails { onset.core.error.InflectError } {
+    match it {
+        .Ok(value) => value.clone()
+        .Err(why) => fail .Network(why.reason())
+    }
+}
+
+/// 0 for a name that is no call.
+pub fn call(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } fails { onset.core.error.InflectError } {
+    match what {
+        "build_info" => {
+            let info = onset.core.build_info.BuildInfo.current()
+            to.say(Build { is_dev: info.is_dev(), info })
+        }
+        "default_update_settings" => to.say(onset.core.settings.UpdateSettings {})
+        "releases_page_url" => to.say(onset.update.REPO_RELEASES_URL)
+        "updates_dir" => to.say(onset.ffi.mac.app.paths_of(onset.ffi.mac.calls.read<Option<str>>(input)?)?.updates_dir())
+        "check_for_update" => {
+            let channel: onset.core.build_info.UpdateChannel = onset.ffi.mac.calls.read(input)?
+            let policy = updated(try onset.update.check.Policy.production({ name => (try std.os.env(name)).ok() }))?
+            let client = onset.os.mac.http.Client.new()
+            defer client.end()
+            to.say(updated(try onset.update.check.check(client, channel, onset.core.build_info.BuildInfo.current(), policy))?)
+        }
+        "update_check_interval_secs" => to.say(onset.update.check_interval(onset.ffi.mac.calls.read(input)?))
+        "update_retry_delay_secs" => to.say(onset.update.retry_delay(onset.ffi.mac.calls.read(input)?))
+        "download_update" => {
+            let it: Fetch = onset.ffi.mac.calls.read(input)?
+            let policy = updated(try onset.update.check.Policy.production({ name => (try std.os.env(name)).ok() }))?
+            let client = onset.os.mac.http.Client.new()
+            defer client.end()
+            to.say(updated(try onset.update.download.download(client, it.update, it.staging_dir, onset.core.build_info.BuildInfo.current(), policy))?)
+        }
+        "verify_staged_update" => {
+            let staged: onset.update.download.StagedUpdate = onset.ffi.mac.calls.read(input)?
+            updated(try onset.update.download.verify_staged(staged))?
+            to.say(Done {})
+        }
+        "app_bundle_id" => to.say(onset.core.paths.APP_BUNDLE_ID)
+        "helper_restart_pause_ms" => to.say(onset.engine.helper.restart_pause_ms(onset.ffi.mac.calls.read(input)?))
+        "agenda_span" => {
+            let it: AgendaAt = onset.ffi.mac.calls.read(input)?
+            let (from, until) = onset.engine.helper.agenda.span(it.zone, it.now)
+            to.say(Span { from, to: until })
+        }
+        _ => call_about_settings(what, input, to)?
+    }
+}
+
+fn call_about_settings(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } fails { onset.core.error.InflectError } {
+    match what {
+        "automatic_idle_secs" => to.say(onset.core.settings.WARM_AUTOMATIC)
+        "default_app_styles" => to.say(onset.ffi.mac.records.of_styles(onset.core.style.AppStyles {}))
+        "default_settings" => to.say(onset.ffi.mac.records.of_settings(onset.core.settings.Settings {}))
+        "picked_mode" => to.say(onset.core.pick.picked(onset.ffi.mac.calls.read<onset.ffi.mac.records.AppSettings>(input)?.read()))
+        "pick_mode" => {
+            let it: Pick = onset.ffi.mac.calls.read(input)?
+            let settings = it.settings.read()
+            onset.core.pick.pick(mut settings, it.pick)
+            to.say(onset.ffi.mac.records.of_settings(settings))
+        }
+        "other_apps_mode" => to.say(onset.core.pick.other_apps_mode(onset.ffi.mac.calls.read<onset.ffi.mac.records.AppSettings>(input)?.read()))
+        "set_other_apps_mode" => {
+            let it: OtherApps = onset.ffi.mac.calls.read(input)?
+            let settings = it.settings.read()
+            onset.core.pick.set_other_apps_mode(mut settings, it.id)
+            to.say(onset.ffi.mac.records.of_settings(settings))
+        }
+        "auto_choice" => {
+            let it: InApp = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.pick.auto_choice(it.settings.read(), it.app))
+        }
+        "needs_local_model" => to.say(onset.ffi.mac.calls.read<onset.core.mode.Mode>(input)?.needs_local_model())
+        "wants_local_model" => {
+            let it: Wants = onset.ffi.mac.calls.read(input)?
+            to.say(it.styles.read().want_local_model(it.selected))
+        }
+        "provider_presets" => {
+            let all: Vec<Preset> = []
+            for preset in onset.core.provider.PROVIDER_PRESETS { all.push(Preset { protocol: preset.protocol(), preset: preset.clone() }) }
+            to.say(all)
+        }
+        "setting_descriptors" => {
+            let all: Vec<Descriptor> = [Descriptor { group_label: it.group.label(), descriptor: it.clone() } for it in onset.core.settings_schema.setting_descriptors()]
+            to.say(all)
+        }
+        "parse_hotkey_binding" => match try onset.core.settings.HotkeyBinding.parse(onset.ffi.mac.calls.read<str>(input)?) {
+            .Ok(binding) => to.say(binding)
+            .Err(why) => fail .Io("$why")
+        }
+        "format_hotkey_binding" => {
+            let binding: onset.core.settings.HotkeyBinding = onset.ffi.mac.calls.read(input)?
+            to.say("$binding")
+        }
+        "format_hotkey_symbols" => {
+            let binding: onset.core.settings.HotkeyBinding = onset.ffi.mac.calls.read(input)?
+            // What stands on the key of this keyboard.
+            if binding.key is .Some(key) && onset.os.mac.layout.label(key) is .Some(label) { binding = onset.core.settings.HotkeyBinding { key: .Some(label.clone()), ..binding } }
+            to.say(binding.display_symbols())
+        }
+        "shortcut_problem" => to.say(onset.ffi.mac.calls.read<onset.ffi.mac.records.AppSettings>(input)?.read().shortcut_trouble())
+        "hotkey_key_name" => to.say(onset.os.mac.layout.key_name(onset.ffi.mac.calls.read(input)?))
+        "language_menu" => {
+            let it: Languages = onset.ffi.mac.calls.read(input)?
+            let menu = onset.engine.runtime.language_menu(it.choice, it.model_languages)
+            to.say(Menu { choices: [onset.core.settings_schema.SettingChoice { id: one.code.clone(), label: one.name.clone() } for one in menu.choices], current: menu.current.clone(), note: menu.note.clone() })
+        }
+        _ => call_about_words(what, input, to)?
+    }
+}
+
+fn call_about_words(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { onset.ffi.host.Host } fails { onset.core.error.InflectError } {
+    match what {
+        "shared_copy" => to.say(shared_copy())
+        "own_voice_about" => {
+            let it: OwnVoice = onset.ffi.mac.calls.read(input)?
+            let model: Option<str> = if it.model is .Some(spec) { .Some(spec.name.clone()) } else { .None }
+            let abilities = if it.model is .Some(spec) { spec.capabilities } else { onset.core.model.NO_CAPABILITIES }
+            let about = onset.core.copy.own_voice_about(onset.core.copy.OwnVoiceNow { on: it.on, model, abilities, downloaded: it.installed.contains(onset.core.own_voice.SPEAKER_MODEL) })
+            to.say(OwnVoiceAbout { help: about.text.clone(), available: about.works, model_id: onset.core.own_voice.SPEAKER_MODEL.clone() })
+        }
+        "answers_with" => to.say(onset.core.copy.answers_with(onset.ffi.mac.calls.read(input)?))
+        "answers_consent" => to.say(onset.core.copy.answers_consent(onset.ffi.mac.calls.read(input)?))
+        "update_line" => to.say(update_line(onset.ffi.mac.calls.read(input)?))
+        "mode_summary" => to.say(onset.core.copy.mode_summary(onset.ffi.mac.calls.read(input)?))
+        "auto_mode_in" => to.say(onset.core.copy.auto_mode_in(onset.ffi.mac.calls.read(input)?))
+        "auto_apps_not_in_use" => to.say(onset.core.copy.auto_apps_not_in_use(onset.ffi.mac.calls.read(input)?))
+        "mode_in_use" => {
+            let it: InUse = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.mode_in_use(it.auto, it.mode, it.app))
+        }
+        "style_origin" => {
+            let it: Origin = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.style_origin(it.style, it.rule, it.app_changed))
+        }
+        "not_pasted_line" => {
+            let it: NotPasted = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.not_pasted_line(it.reason, it.blocked_by, it.saved))
+        }
+        "not_pasted_reason" => {
+            let it: NotPasted = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.not_pasted_reason(it.reason, it.blocked_by))
+        }
+        "learned_word" => to.say(onset.core.copy.learned_word(onset.ffi.mac.calls.read(input)?))
+        "fix_word" => {
+            let it: Fix = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.fix_word.fix_word(it.text, it.heard, it.meant))
+        }
+        "shortcut_hint" => {
+            let it: Hint = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.shortcut_hint(it.shortcut, it.activation))
+        }
+        "format_delivery_confirmation" => {
+            let it: Delivered = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.format_delivery_confirmation(it.pasted, it.app_name, it.style))
+        }
+        "helper_connected" => to.say(onset.core.copy.helper_connected(onset.ffi.mac.calls.read(input)?))
+        "helper_more" => to.say(onset.core.copy.helper_more(onset.ffi.mac.calls.read(input)?))
+        "helper_waiting_count" => to.say(onset.core.copy.helper_waiting_count(onset.ffi.mac.calls.read(input)?))
+        _ => call_about_models(what, input, to)?
+    }
+}
+
+fn call_about_models(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { onset.ffi.host.Host } fails { onset.core.error.InflectError } {
+    match what {
+        "models_speech_about" => {
+            let it: SpeechModels = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.models_speech_about(if it.in_use { .InUse } else if it.installed { .Installed } else { .None }))
+        }
+        "language_models" => {
+            let it: Installed = onset.ffi.mac.calls.read(input)?
+            let can = onset.core.model.LanguageModels.of(it.installed)
+            let in_use: Option<onset.core.ids.ModelId> = if onset.core.model.language_model(it.installed, it.chosen, false) is .Some(at) { .Some(it.installed[at].spec.id.clone()) } else { .None }
+            to.say(LanguageModels { in_use, about: onset.core.copy.models_rewriting_about(can), needed: onset.core.copy.language_model_needed(can) })
+        }
+        "model_license" => to.say(onset.core.copy.model_license(onset.ffi.mac.calls.read(input)?))
+        "models_services_about" => to.say(onset.core.copy.models_services_about(onset.ffi.mac.calls.read(input)?))
+        "model_best_for" => to.say(onset.core.copy.model_best_for(onset.ffi.mac.calls.read(input)?))
+        "rewriting_model_about" => {
+            let it: Rewriting = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.rewriting_model_about(it.id, it.size))
+        }
+        "fix_slips_consent" => {
+            let it: Consent = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.fix_slips_consent(it.name, it.replaces))
+        }
+        "service_usage" => {
+            let it: Usage = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.service_usage(it.modes, it.fixes_slips))
+        }
+        "service_disconnect_question" => to.say(onset.core.copy.service_disconnect_question(onset.ffi.mac.calls.read(input)?))
+        "service_used_for" => to.say(onset.core.copy.service_used_for(onset.ffi.mac.calls.read(input)?))
+        _ => 0
+    }
+}
+
+fn update_line(line: Line) -> str {
+    match line {
+        .CheckWaits => onset.core.copy.UPDATE_CHECK_WAITS.clone()
+        .Checking => onset.core.copy.UPDATE_CHECKING.clone()
+        .UpToDate => onset.core.copy.UPDATE_UP_TO_DATE.clone()
+        .Downloading { version } => onset.core.copy.update_downloading(version)
+        .Ready { version } => onset.core.copy.update_ready(version)
+        .InstallWaits { version } => onset.core.copy.update_install_waits(version)
+        .Installing { version } => onset.core.copy.update_installing(version)
+        .NewerFormat => onset.core.copy.UPDATE_NEWER_FORMAT.clone()
+        .CheckFailed { reason } => onset.core.copy.update_check_failed(reason)
+        .DownloadFailed { reason } => onset.core.copy.update_download_failed(reason)
+        .InstallFailed { reason } => onset.core.copy.update_install_failed(reason)
+        .ReplaceByHand => onset.core.copy.UPDATE_REPLACE_BY_HAND.clone()
+        .Reopen => onset.core.copy.UPDATE_REOPEN.clone()
+        .Done { version } => onset.core.copy.update_done(version)
+    }
+}
+
+/// Every word the app shows that has no blank in it, by the name of its field in `FfiSharedCopy`.
+fn shared_copy() -> Map<str, str> {
+    let all: Map<str, str> = Map.new()
+    all.insert("status_ready", onset.core.copy.STATUS_READY.clone())
+    all.insert("status_paused", onset.core.copy.STATUS_PAUSED.clone())
+    all.insert("status_listening", onset.core.copy.STATUS_LISTENING.clone())
+    all.insert("status_listening_ellipsis", onset.core.copy.STATUS_LISTENING_ELLIPSIS.clone())
+    all.insert("status_transcribing", onset.core.copy.STATUS_TRANSCRIBING.clone())
+    all.insert("status_rewriting", onset.core.copy.STATUS_REWRITING.clone())
+    all.insert("status_inserting", onset.core.copy.STATUS_INSERTING.clone())
+    all.insert("status_copying", onset.core.copy.STATUS_COPYING.clone())
+    all.insert("status_no_speech_model", onset.core.copy.STATUS_NO_SPEECH_MODEL.clone())
+    all.insert("status_no_speech_model_selected", onset.core.copy.STATUS_NO_SPEECH_MODEL_SELECTED.clone())
+    all.insert("confirm_text_inserted", onset.core.copy.CONFIRM_TEXT_INSERTED.clone())
+    all.insert("confirm_copied_to_clipboard", onset.core.copy.CONFIRM_COPIED_TO_CLIPBOARD.clone())
+    all.insert("copy", onset.core.copy.COPY.clone())
+    all.insert("history_status_not_pasted", onset.core.copy.HISTORY_STATUS_NOT_PASTED.clone())
+    all.insert("mode_auto", onset.core.copy.MODE_AUTO.clone())
+    all.insert("mode_auto_about", onset.core.copy.MODE_AUTO_ABOUT.clone())
+    all.insert("auto_apps", onset.core.copy.AUTO_APPS.clone())
+    all.insert("auto_apps_show", onset.core.copy.AUTO_APPS_SHOW.clone())
+    all.insert("auto_apps_hide", onset.core.copy.AUTO_APPS_HIDE.clone())
+    all.insert("auto_other_apps", onset.core.copy.AUTO_OTHER_APPS.clone())
+    all.insert("auto_as_other_apps", onset.core.copy.AUTO_AS_OTHER_APPS.clone())
+    all.insert("auto_add_app", onset.core.copy.STYLE_ADD_APP.clone())
+    all.insert("auto_add_app_about", onset.core.copy.AUTO_ADD_APP_ABOUT.clone())
+    all.insert("auto_choose_app", onset.core.copy.STYLE_CHOOSE_APP.clone())
+    all.insert("auto_no_apps", onset.core.copy.STYLE_NO_APPS.clone())
+    all.insert("history_status_cancelled", onset.core.copy.HISTORY_STATUS_CANCELLED.clone())
+    all.insert("history_off", onset.core.copy.HISTORY_OFF.clone())
+    all.insert("history_empty_paste", onset.core.copy.HISTORY_EMPTY_PASTE.clone())
+    all.insert("history_empty_copy", onset.core.copy.HISTORY_EMPTY_COPY.clone())
+    all.insert("undo", onset.core.copy.UNDO.clone())
+    all.insert("learn_needs_history", onset.core.copy.LEARN_NEEDS_HISTORY.clone())
+    all.insert("fix_slips_off", onset.core.copy.FIX_SLIPS_OFF.clone())
+    all.insert("paste_last_record", onset.core.copy.PASTE_LAST_RECORD.clone())
+    all.insert("fix_slips_connect", onset.core.copy.FIX_SLIPS_CONNECT.clone())
+    all.insert("language_model_offer", onset.core.copy.LANGUAGE_MODEL_OFFER.clone())
+    all.insert("language_model_without", onset.core.copy.LANGUAGE_MODEL_WITHOUT.clone())
+    all.insert("language_model_keeps_text", onset.core.copy.language_model_keeps_text())
+    all.insert("models_speech", onset.core.copy.MODELS_SPEECH.clone())
+    all.insert("models_rewriting", onset.core.copy.MODELS_REWRITING.clone())
+    all.insert("models_services", onset.core.copy.MODELS_SERVICES.clone())
+    all.insert("fix_slips_on", onset.core.copy.FIX_SLIPS_ON.clone())
+    all.insert("fix_slips_paused", onset.core.copy.FIX_SLIPS_PAUSED.clone())
+    all.insert("fix_slips_say", onset.core.copy.FIX_SLIPS_SAY.clone())
+    all.insert("fix_slips_type", onset.core.copy.FIX_SLIPS_TYPE.clone())
+    all.insert("fix_slips_spoken", onset.core.copy.FIX_SLIPS_SPOKEN.clone())
+    all.insert("fix_slips_written", onset.core.copy.FIX_SLIPS_WRITTEN.clone())
+    all.insert("model_change", onset.core.copy.MODEL_CHANGE.clone())
+    all.insert("model_show_less", onset.core.copy.MODEL_SHOW_LESS.clone())
+    all.insert("model_use", onset.core.copy.MODEL_USE.clone())
+    all.insert("model_download", onset.core.copy.MODEL_DOWNLOAD.clone())
+    all.insert("rewriting_times", onset.core.copy.REWRITING_TIMES.clone())
+    all.insert("model_in_use", onset.core.copy.MODEL_IN_USE.clone())
+    all.insert("model_delete", onset.core.copy.MODEL_DELETE.clone())
+    all.insert("model_delete_about", onset.core.copy.MODEL_DELETE_ABOUT.clone())
+    all.insert("service_settings", onset.core.copy.SERVICE_SETTINGS.clone())
+    all.insert("service_manage", onset.core.copy.SERVICE_MANAGE.clone())
+    all.insert("service_setup", onset.core.copy.SERVICE_SETUP.clone())
+    all.insert("service_key_about", onset.core.copy.SERVICE_KEY_ABOUT.clone())
+    all.insert("service_advanced", onset.core.copy.SERVICE_ADVANCED.clone())
+    all.insert("service_connect_one", onset.core.copy.SERVICE_CONNECT_ONE.clone())
+    all.insert("service_connect_another", onset.core.copy.SERVICE_CONNECT_ANOTHER.clone())
+    all.insert("service_choose", onset.core.copy.SERVICE_CHOOSE.clone())
+    all.insert("service_connect", onset.core.copy.SERVICE_CONNECT.clone())
+    all.insert("service_disconnect", onset.core.copy.SERVICE_DISCONNECT.clone())
+    all.insert("service_disconnect_about", onset.core.copy.SERVICE_DISCONNECT_ABOUT.clone())
+    all.insert("service_url", onset.core.copy.SERVICE_URL.clone())
+    all.insert("service_key", onset.core.copy.SERVICE_KEY.clone())
+    all.insert("service_keep_key", onset.core.copy.SERVICE_KEEP_KEY.clone())
+    all.insert("service_model", onset.core.copy.SERVICE_MODEL.clone())
+    all.insert("service_needs_url", onset.core.copy.SERVICE_NEEDS_URL.clone())
+    all.insert("service_needs_key", onset.core.copy.SERVICE_NEEDS_KEY.clone())
+    all.insert("service_needs_model", onset.core.copy.SERVICE_NEEDS_MODEL.clone())
+    all.insert("service_test", onset.core.copy.SERVICE_TEST.clone())
+    all.insert("service_testing", onset.core.copy.SERVICE_TESTING.clone())
+    all.insert("service_test_name", onset.core.copy.SERVICE_TEST_NAME.clone())
+    all.insert("service_test_about", onset.core.copy.SERVICE_TEST_ABOUT.clone())
+    all.insert("service_test_save_first", onset.core.copy.SERVICE_TEST_SAVE_FIRST.clone())
+    all.insert("service_test_passed", onset.core.copy.SERVICE_TEST_PASSED.clone())
+    all.insert("service_bad_key", onset.core.copy.SERVICE_BAD_KEY.clone())
+    all.insert("service_wrong_model", onset.core.copy.SERVICE_WRONG_MODEL.clone())
+    all.insert("service_unreachable", onset.core.copy.SERVICE_UNREACHABLE.clone())
+    all.insert("service_connected", onset.core.copy.SERVICE_CONNECTED.clone())
+    all.insert("chatgpt_plan_limits", onset.core.copy.CHATGPT_PLAN_LIMITS.clone())
+    all.insert("service_not_available", onset.core.copy.SERVICE_NOT_AVAILABLE.clone())
+    all.insert("chatgpt_continue", onset.core.copy.CHATGPT_CONTINUE.clone())
+    all.insert("chatgpt_about", onset.core.copy.CHATGPT_ABOUT.clone())
+    all.insert("chatgpt_signed_out", onset.core.copy.CHATGPT_SIGNED_OUT.clone())
+    all.insert("chatgpt_waiting", onset.core.copy.CHATGPT_WAITING.clone())
+    all.insert("chatgpt_waiting_about", onset.core.copy.CHATGPT_WAITING_ABOUT.clone())
+    all.insert("chatgpt_plan_off", onset.core.copy.CHATGPT_PLAN_OFF.clone())
+    all.insert("chatgpt_plan_off_about", onset.core.copy.CHATGPT_PLAN_OFF_ABOUT.clone())
+    all.insert("chatgpt_allow_plan", onset.core.copy.CHATGPT_ALLOW_PLAN.clone())
+    all.insert("chatgpt_sign_in_again", onset.core.copy.CHATGPT_SIGN_IN_AGAIN.clone())
+    all.insert("chatgpt_sign_in_again_about", onset.core.copy.CHATGPT_SIGN_IN_AGAIN_ABOUT.clone())
+    all.insert("chatgpt_other_account", onset.core.copy.CHATGPT_OTHER_ACCOUNT.clone())
+    all.insert("chatgpt_manage_usage", onset.core.copy.CHATGPT_MANAGE_USAGE.clone())
+    all.insert("chatgpt_usage_page", onset.core.copy.CHATGPT_USAGE_PAGE.clone())
+    all.insert("chatgpt_limit", onset.core.copy.CHATGPT_LIMIT.clone())
+    all.insert("chatgpt_limit_about", onset.core.copy.CHATGPT_LIMIT_ABOUT.clone())
+    all.insert("chatgpt_slips_cost", onset.core.copy.CHATGPT_SLIPS_COST.clone())
+    all.insert("chatgpt_test_about", onset.core.copy.CHATGPT_TEST_ABOUT.clone())
+    all.insert("chatgpt_not_revoked", onset.core.copy.CHATGPT_NOT_REVOKED.clone())
+    all.insert("mic_not_connected", onset.core.copy.MIC_NOT_CONNECTED.clone())
+    all.insert("update_ready", onset.core.copy.UPDATE_READY.clone())
+    all.insert("update_now", onset.core.copy.UPDATE_NOW.clone())
+    all.insert("update_restart", onset.core.copy.UPDATE_RESTART.clone())
+    all.insert("update_open_releases", onset.core.copy.UPDATE_OPEN_RELEASES.clone())
+    all.insert("update_dictation_unsaved", onset.core.copy.UPDATE_DICTATION_UNSAVED.clone())
+    all.insert("update_current", onset.core.copy.UPDATE_CURRENT.clone())
+    all.insert("update_stuck", onset.core.copy.UPDATE_STUCK.clone())
+    all.insert("update_goes_on", onset.core.copy.UPDATE_GOES_ON.clone())
+    all.insert("update_restarts", onset.core.copy.UPDATE_RESTARTS.clone())
+    all.insert("update_later", onset.core.copy.UPDATE_LATER.clone())
+    all.insert("update_close", onset.core.copy.UPDATE_CLOSE.clone())
+    all.insert("helper_waits", onset.core.copy.HELPER_WAITS.clone())
+    all.insert("helper_open", onset.core.copy.HELPER_OPEN.clone())
+    all.insert("helper_show", onset.core.copy.HELPER_SHOW.clone())
+    all.insert("helper_later", onset.core.copy.HELPER_LATER.clone())
+    all.insert("helper_waiting", onset.core.copy.HELPER_WAITING.clone())
+    all.insert("helper_about", onset.core.copy.HELPER_ABOUT.clone())
+    all.insert("helper_connect", onset.core.copy.HELPER_CONNECT.clone())
+    all.insert("helper_connect_title", onset.core.copy.HELPER_CONNECT_TITLE.clone())
+    all.insert("helper_connect_another", onset.core.copy.HELPER_CONNECT_ANOTHER.clone())
+    all.insert("helper_address", onset.core.copy.HELPER_ADDRESS.clone())
+    all.insert("helper_address_example", onset.core.copy.HELPER_ADDRESS_EXAMPLE.clone())
+    all.insert("helper_address_about", onset.core.copy.HELPER_ADDRESS_ABOUT.clone())
+    all.insert("helper_asking", onset.core.copy.HELPER_ASKING.clone())
+    all.insert("helper_in_browser", onset.core.copy.HELPER_IN_BROWSER.clone())
+    all.insert("helper_in_browser_about", onset.core.copy.HELPER_IN_BROWSER_ABOUT.clone())
+    all.insert("helper_sign_in_again", onset.core.copy.HELPER_SIGN_IN_AGAIN.clone())
+    all.insert("helper_disconnect_about", onset.core.copy.HELPER_DISCONNECT_ABOUT.clone())
+    all.insert("helper_not_revoked", onset.core.copy.HELPER_NOT_REVOKED.clone())
+    all.insert("helper_old_system", onset.core.copy.HELPER_OLD_SYSTEM.clone())
+    all.insert("helper_not_built", onset.core.copy.HELPER_NOT_BUILT.clone())
+    all.insert("agenda_join", onset.core.copy.AGENDA_JOIN.clone())
+    all.insert("agenda_done", onset.core.copy.AGENDA_DONE.clone())
+    all.insert("agenda_stop", onset.core.copy.AGENDA_STOP.clone())
+    all.insert("agenda_more", onset.core.copy.AGENDA_MORE.clone())
+    all.insert("agenda_coming", onset.core.copy.AGENDA_COMING.clone())
+    all.insert("agenda_about", onset.core.copy.AGENDA_ABOUT.clone())
+    all.insert("agenda_allow", onset.core.copy.AGENDA_ALLOW.clone())
+    all.insert("agenda_system_settings", onset.core.copy.AGENDA_SYSTEM_SETTINGS.clone())
+    all.insert("agenda_asking", onset.core.copy.AGENDA_ASKING.clone())
+    all.insert("agenda_calendar_unasked", onset.core.copy.AGENDA_CALENDAR_UNASKED.clone())
+    all.insert("agenda_calendar_refused", onset.core.copy.AGENDA_CALENDAR_REFUSED.clone())
+    all.insert("agenda_calendar_limited", onset.core.copy.AGENDA_CALENDAR_LIMITED.clone())
+    all.insert("agenda_reminders_unasked", onset.core.copy.AGENDA_REMINDERS_UNASKED.clone())
+    all.insert("agenda_reminders_refused", onset.core.copy.AGENDA_REMINDERS_REFUSED.clone())
+    all.insert("agenda_not_done", onset.core.copy.AGENDA_NOT_DONE.clone())
+    all.insert("talk_to_onset", onset.core.copy.TALK_TO_ONSET.clone())
+    all.insert("talk_record", onset.core.copy.TALK_RECORD.clone())
+    all.insert("answers_about", onset.core.copy.ANSWERS_ABOUT.clone())
+    all.insert("answers_connect", onset.core.copy.ANSWERS_CONNECT.clone())
+    all
+}

@@ -48,14 +48,6 @@ pub bundle Parts = {
 /// Everything of the system that the engine may ask.
 pub bundle Mac = { std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Stdio, std.os.Libc, std.Unsafe, Parts }
 
-/// The sign-ins of the app. The thread that renews the one of a ChatGPT plan gets only layers without anything in
-/// them, so this one has no name of its own.
-pub layer OfOnset: onset.core.ports.SecretStore needs { onset.os.mac.keychain.System } {
-    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { provide { onset.core.ports.SecretStore.Keychain(onset.core.paths.APP_BUNDLE_ID) } { onset.core.ports.SecretStore.get(key)? } }
-    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { provide { onset.core.ports.SecretStore.Keychain(onset.core.paths.APP_BUNDLE_ID) } { onset.core.ports.SecretStore.set(key, secret)? } }
-    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { provide { onset.core.ports.SecretStore.Keychain(onset.core.paths.APP_BUNDLE_ID) } { onset.core.ports.SecretStore.delete(key)? } }
-}
-
 /// For the first thread alone: it reads the environment.
 pub fn open(paths: onset.core.paths.DataPaths, move choices: Choices) -> Here needs { Mac, onset.core.ports.SecretStore } fails { onset.core.error.InflectError } {
     let warm = (try onset.engine.settings_store.Store { path: paths.settings_path() }.load()).ok() ?? onset.core.settings.Settings {}
@@ -133,7 +125,7 @@ fn deliver_with(w: World, errand: u64, step: u32) needs { Mac, onset.core.ports.
 
 fn work_with(w: World, errand: u64, step: u32) needs { Mac, onset.core.ports.FrontApp, onset.core.ports.TextInjector } {
     let shortcut = onset.os.mac.hotkey.shared_listener()
-    provide { OfOnset, onset.audio.mic.Microphones.Mac } {
+    provide { onset.core.ports.SecretStore.OfOnset, onset.audio.mic.Microphones.Mac } {
         provide {
             onset.core.ports.AudioSource.Mic(w.microphone), onset.core.ports.SttEngine.Helper(w.speech), onset.core.ports.SttInterrupt.Helper(w.turns)
             // No command listens for the shortcut. The settings are only checked with it.

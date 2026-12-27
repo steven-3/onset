@@ -86,7 +86,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         self.item = item
         item.button?.target = self
         item.button?.action = #selector(menu)
-        item.button?.setAccessibilityLabel("Onset")
+        item.button?.setAccessibilityLabel(Application.name)
         pill.onCompletionChange = { [weak self] in
             guard let self else { return }
             update(lastStatus)
@@ -131,13 +131,15 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         if arguments.contains("--record") { engine.playDemo() }
         #if WALKTHROUGH
         if arguments.contains("--verify-live"),
-           arguments.contains("--dictate") || arguments.contains("--measure") || arguments.contains("--diagnostics"),
+           arguments.contains("--dictate") || arguments.contains("--measure") || arguments.contains("--diagnostics") || arguments.contains("--endurance"),
            let button = item.button {
             Task {
                 do {
                     if arguments.contains("--dictate") {
                         try await DictationCheck(engine: engine, button: button,
                                                  showedPanels: { self.showedPanels }, state: { self.pill.state }).run()
+                    } else if let at = arguments.firstIndex(of: "--endurance") {
+                        try await Endurance(engine: engine).run(arguments.dropFirst(at + 1).first.flatMap { Int($0) } ?? 100)
                     } else if arguments.contains("--diagnostics") {
                         try await runDiagnosticsCheck()
                     } else {
@@ -372,7 +374,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             item?.button?.image = Glyph(status, paused: paused).image(waiting: waiting > 0)
         }
         let whole = waiting > 0 ? label + " · " + helperWaitingCount(count: UInt64(waiting)) : label
-        item?.button?.toolTip = "Onset · " + whole
+        item?.button?.toolTip = Application.name + " · " + whole
         item?.button?.setAccessibilityValue(whole)
     }
 

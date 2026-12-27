@@ -1,0 +1,26 @@
+namespace onset.os.threads
+
+@derive(Copy) priv struct Work { millis: i64, answer: i32 }
+
+priv fn work(move it: Work) -> i32 needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(it.millis))
+    it.answer
+}
+
+/// What `leave` gives back for a thread that works `millis`, after `wait` for it.
+priv fn left(millis: i64, wait: bool) -> Option<i32> needs { std.sys.Clock, std.sys.Threads } {
+    match move std.sys.Thread.spawn(Work { millis, answer: 7 }, std.sys.Thread.Options {}, { move it => work(move it) }) {
+        .Ok(thread) => {
+            while wait && !std.sys.Thread.is_finished(thread) { std.sys.Clock.sleep(std.time.millis(1)) }
+            leave(move thread)
+        }
+        .Err(_) => .Some(-1)
+    }
+}
+
+test "a thread that is done is joined, one that still works is left alone" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        assert left(0, true) == .Some(7)
+        assert left(300, false) is .None
+    }
+}

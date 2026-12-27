@@ -1,8 +1,19 @@
 namespace onset.core.build_values
 
-// What `ONSET_VERSION`, `ONSET_BUILD` and `ONSET_CHANNEL` are for the Rust build. A release build
-// writes this file; these are the values of a build on somebody's own computer.
+// What `ONSET_VERSION`, `ONSET_BUILD` and `ONSET_CHANNEL` are for the Rust build. A release builds from a
+// copy with others (`scripts/blood-source.sh`); these are the values of a build on somebody's own computer.
 
 pub const VERSION: str = "0.1.0"
 pub const BUILD: u64 = 0
 pub const CHANNEL: str = "dev"
+
+// Which app this is. `scripts/blood-source.sh` writes others for "Onset Blood", which stands beside
+// Onset on one Mac and shares nothing with it.
+
+/// The bundle id, which is also the name of the sign-ins in the Keychain.
+pub const APP_ID: str = "app.onset.mac"
+/// The folder in `Library/Application Support`.
+pub const DATA_FOLDER: str = "Onset"
+/// The shortcut of somebody who has no settings yet, or "" for the usual one. Two apps cannot listen
+/// for the same one.
+pub const FIRST_SHORTCUT: str = ""

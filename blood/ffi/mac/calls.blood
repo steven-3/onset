@@ -1,0 +1,173 @@
+/// The calls that the app makes on its engine, by name. The input of each is JSON: the one value it takes, or a struct
+/// with a field for each. `InflectCore.swift` has the other side.
+namespace onset.ffi.mac.calls
+
+/// What a call without an answer gives back.
+@derive(std.Json, Copy)
+priv struct Done {}
+
+/// Only a fault in the Swift side makes this fail.
+pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError } {
+    match move (try std.json.decode_bytes<T>(input)) {
+        .Ok(it) => move it
+        .Err(bad) => fail .Io("the app asked for something the engine cannot read: ${bad.format()}")
+    }
+}
+
+@derive(std.Json) priv struct Learn { id: onset.core.ids.HistoryId, edited: str }
+@derive(std.Json) priv struct Value { id: str, value: onset.core.settings_schema.SettingValue }
+@derive(std.Json) priv struct Question { id: u64, system: str, user: str }
+@derive(std.Json) priv struct Import { path: str, kind: Option<onset.core.model.ModelKind> }
+@derive(std.Json) priv struct Search { query: str, limit: u64 }
+@derive(std.Json) priv struct Describe { candidate: onset.models.huggingface.Candidate, kind: onset.core.model.ModelKind }
+@derive(std.Json) priv struct Key { key: onset.core.ids.SecretRef, secret: str }
+@derive(std.Json) priv struct Polish { text: str, mode: Option<onset.core.ids.ModeId> }
+@derive(std.Json) priv struct ArmState { state: onset.core.diagnostics.HotkeyArmState, reason: Option<str> }
+@derive(std.Json) priv struct Update { step: onset.engine.log.UpdateStep, version: Option<str>, reason: Option<str> }
+@derive(std.Json) priv struct InFront { bundle_id: Option<str>, name: str }
+
+@derive(std.Json)
+priv struct Access { permissions: onset.core.ports.PermissionStates, status: onset.core.session.EngineStatus }
+
+bundle Needs = { onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.runtime.Plan, onset.engine.runtime.Hands }
+
+fn done(to: onset.ffi.host.Reply, it: Result<(), onset.core.error.InflectError>) -> i32 needs { onset.ffi.host.Host } {
+    match it {
+        .Ok(_) => to.say(Done {})
+        .Err(why) => {
+            let refused: Result<Done, onset.core.error.InflectError> = .Err(why.clone())
+            to.give(refused)
+        }
+    }
+}
+
+/// 0 for a name that is no call.
+pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } {
+    match what {
+        "start" => done(to, try { e.start()? })
+        "stop" => done(to, try { e.stop()? })
+        "stop_if_nothing_waits" => to.give<bool, onset.core.error.InflectError>(try { e.stop_if_nothing_waits()? })
+        "ensure_hotkey_active" => done(to, try { e.ensure_hotkey_active()? })
+        "shutdown" => {
+            e.shutdown()
+            to.say(Done {})
+        }
+        "status" => to.say(e.status())
+        "diagnostics" => to.say(e.diagnostics())
+        "diagnostics_json" => to.say(std.json.encode_pretty(e.diagnostics()))
+        "app_in_front" => done(to, try {
+            let app: InFront = read(input)?
+            e.app_in_front(app.bundle_id, app.name)
+        })
+        "log_hotkey_arm_state" => done(to, try {
+            let it: ArmState = read(input)?
+            e.log_hotkey_arm_state(it.state, it.reason)
+        })
+        "log_update" => done(to, try {
+            let it: Update = read(input)?
+            e.log_update(it.step, it.version, it.reason)
+        })
+        "set_observer" => done(to, try { e.set_observer(read<bool>(input)?) })
+        "settings" => to.say(onset.ffi.mac.records.of_settings(e.settings()))
+        "update_settings" => done(to, try { e.update_settings(read<onset.ffi.mac.records.AppSettings>(input)?.read())? })
+        "get_setting" => to.give<onset.core.settings_schema.SettingValue, onset.core.error.InflectError>(try { onset.core.settings_schema.get_setting(e.settings(), read<str>(input)?)? })
+        "set_setting" => done(to, try {
+            let it: Value = read(input)?
+            let settings = e.settings()
+            onset.core.settings_schema.set_setting(mut settings, it.id, it.value)?
+            e.update_settings(settings)?
+        })
+        "answer" => to.give<onset.engine.helper.ask.Done, onset.core.error.InflectError>(try {
+            let it: Question = read(input)?
+            match e.answer(it.system, it.user) {
+                .Ok(answer) => .Answered { id: it.id, answer }
+                .Err(why) => .NotAnswered { id: it.id, why }
+            }
+        })
+        _ => call_about_words(e, what, input, to)
+    }
+}
+
+/// Modes, vocabulary and History.
+fn call_about_words(e: onset.engine.runtime.Engine, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } {
+    match what {
+        "list_modes" => to.say(e.list_modes())
+        "create_mode" => to.give<onset.core.mode.Mode, onset.core.error.InflectError>(try { e.create_mode(read(input)?)? })
+        "update_mode" => to.give<onset.core.mode.Mode, onset.core.error.InflectError>(try { e.update_mode(read(input)?)? })
+        "delete_mode" => done(to, try { e.delete_mode(read(input)?)? })
+        "auto_here" => to.give<onset.core.style.StyleChoice, onset.core.error.InflectError>(try { e.auto_here()? })
+        "polish_text" => to.give<onset.engine.runtime.PolishRun, onset.core.error.InflectError>(try {
+            let it: Polish = read(input)?
+            e.polish_text(it.text, it.mode, .None, .None)?
+        })
+        "list_vocab" => to.give<Vec<onset.core.vocab.VocabEntry>, onset.core.error.InflectError>(try { e.list_vocab()? })
+        "create_vocab" => to.give<onset.core.vocab.VocabEntry, onset.core.error.InflectError>(try { e.create_vocab(read(input)?)? })
+        "update_vocab" => to.give<onset.core.vocab.VocabEntry, onset.core.error.InflectError>(try { e.update_vocab(read(input)?)? })
+        "delete_vocab" => to.give<bool, onset.core.error.InflectError>(try { e.delete_vocab(read(input)?)? })
+        "learn_from_correction" => to.give<Option<onset.core.vocab.VocabEntry>, onset.core.error.InflectError>(try {
+            let it: Learn = read(input)?
+            e.learn_from_correction(it.id, it.edited)?
+        })
+        "undo_learned" => to.give<bool, onset.core.error.InflectError>(try { e.undo_learned(read(input)?)? })
+        "query_history" => to.give<Vec<onset.ffi.mac.records.Entry>, onset.core.error.InflectError>(try { onset.ffi.mac.records.entries(e.query_history(read(input)?)?) })
+        "history_entry" => to.give<Option<onset.ffi.mac.records.Entry>, onset.core.error.InflectError>(try { if e.history_entry(read(input)?)? is .Some(it) { .Some(onset.ffi.mac.records.entry(it)) } else { .None } })
+        "delete_history_entry" => to.give<bool, onset.core.error.InflectError>(try { e.delete_history_entry(read(input)?)? })
+        "clear_history" => done(to, try { e.clear_history()? })
+        _ => call_about_models(e, what, input, to)
+    }
+}
+
+fn call_about_models(e: onset.engine.runtime.Engine, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } {
+    match what {
+        "list_models" => to.give<onset.engine.runtime.ModelList, onset.core.error.InflectError>(try { e.list_models()? })
+        "catalog_models" => to.give<Vec<onset.core.model.ModelSpec>, onset.core.error.InflectError>(try { e.catalog_models()? })
+        "installed_models" => to.give<Vec<onset.core.model.InstalledModel>, onset.core.error.InflectError>(try { e.installed_models()? })
+        "start_model_spec_download" => done(to, try { e.start_model_spec_download(read(input)?)? })
+        "cancel_model_download" => to.give<bool, onset.core.error.InflectError>(try { e.cancel_model_download(read(input)?)? })
+        "delete_model" => done(to, try { e.delete_model(read(input)?)? })
+        "import_local_model" => to.give<onset.core.model.InstalledModel, onset.core.error.InflectError>(try {
+            let it: Import = read(input)?
+            e.import_local_model(it.path, it.kind)?
+        })
+        "model_disk_usage" => to.give<onset.models.store.DiskUsage, onset.core.error.InflectError>(try { e.model_disk_usage()? })
+        "lookup_huggingface_model" => to.give<onset.models.huggingface.Repo, onset.core.error.InflectError>(try { e.lookup_huggingface_model(read<str>(input)?)? })
+        "search_huggingface_models" => to.give<Vec<onset.models.huggingface.SearchResult>, onset.core.error.InflectError>(try {
+            let it: Search = read(input)?
+            e.search_huggingface_models(it.query, it.limit)?
+        })
+        "describe_huggingface_candidate" => to.give<onset.core.model.ModelSpec, onset.core.error.InflectError>(try {
+            let it: Describe = read(input)?
+            let found = e.inspect_huggingface_candidate(it.candidate)?
+            it.candidate.to_spec_of(found.kind.as_model_kind() ?? it.kind, found)
+        })
+        "select_model" => done(to, try { e.select_model(read(input)?)? })
+        _ => call_about_services(e, what, input, to)
+    }
+}
+
+/// Services, permissions, microphones and dictating by hand.
+fn call_about_services(e: onset.engine.runtime.Engine, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } {
+    match what {
+        "create_provider" => to.give<onset.core.provider.ProviderConfig, onset.core.error.InflectError>(try { e.create_provider(read(input)?)? })
+        "update_provider" => to.give<onset.core.provider.ProviderConfig, onset.core.error.InflectError>(try { e.update_provider(read(input)?)? })
+        "delete_provider" => done(to, try { e.delete_provider(read(input)?)? })
+        "test_provider" => to.give<onset.llm.http.Verdict, onset.core.error.InflectError>(try { e.test_provider(read(input)?)? })
+        "chatgpt_status" => to.give<onset.llm.chatgpt.account.Status, onset.core.error.InflectError>(try { e.chatgpt_status()? })
+        "start_chatgpt_sign_in" => to.give<str, onset.core.error.InflectError>(try { e.start_chatgpt_sign_in(read<bool>(input)?)? })
+        "cancel_chatgpt_sign_in" => done(to, try { e.cancel_chatgpt_sign_in()? })
+        "disconnect_chatgpt" => to.give<bool, onset.core.error.InflectError>(try { e.disconnect_chatgpt()? })
+        "set_provider_api_key" => done(to, try {
+            let it: Key = read(input)?
+            e.set_provider_api_key(it.key, it.secret)?
+        })
+        "check_permission" => to.give<onset.core.ports.PermissionState, onset.core.error.InflectError>(try { e.check_permission(read(input)?) })
+        "access" => to.say<Option<Access>>(if e.access() is .Some(it) { .Some(Access { permissions: it.permissions, status: it.status.clone() }) } else { .None })
+        "request_permission" => to.give<onset.core.ports.PermissionState, onset.core.error.InflectError>(try { e.request_permission(read(input)?)? })
+        "open_permission_settings" => done(to, try { e.open_permission_settings(read(input)?)? })
+        "list_microphones" => to.give<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>(try { e.list_microphones()? })
+        "begin_dictation" => done(to, try { e.begin_dictation(read(input)?)? })
+        "end_dictation" => done(to, try { e.end_dictation()? })
+        "cancel_dictation" => done(to, try { e.cancel_dictation()? })
+        _ => 0
+    }
+}

@@ -24,7 +24,8 @@ pub fn plain(why: onset.update.UpdateError) -> str {
 
 priv fn judge(f: Feed) -> Told needs { onset.os.mac.signature.System, std.Unsafe } {
     let text = std.enc.base64_decode_vec(f.text, .Standard) ?? []
-    match try onset.update.check.judge(f.key, text, std.bytes.of_str(f.signature), f.channel, f.build, f.platform) {
+    let told: Result<onset.update.check.CheckOutcome, onset.update.UpdateError> = provide { onset.os.mac.signature.Proof.Security } { try onset.update.check.judge(f.key, text, std.bytes.of_str(f.signature), f.channel, f.build, f.platform) }
+    match told {
         .Ok(outcome) => Told { outcome: .Some(outcome.clone()), said: "", reason: "" }
         .Err(why) => Told { outcome: .None, said: plain(why), reason: why.reason() }
     }

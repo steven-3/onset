@@ -23,6 +23,17 @@ pub shareable extern service Keys {
 
 pub bundle System = { onset.os.mac.cf.Cf, Keys }
 
+/// Who says whether a signature fits. The Mac app asks CryptoKit (`onset.ffi.words`), which Apple documents.
+pub service Proof {
+    /// Whether `signature` is the one that the owner of `key` made over exactly `signed`.
+    fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool
+}
+
+/// For what has no Swift in it.
+pub layer Proof.Security: Proof needs { System, std.Unsafe } {
+    fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool { onset.os.mac.signature.fits(key, signed, signature) }
+}
+
 /// Whether `signature` is the one that the owner of `key` made over exactly `signed`.
 pub fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool needs { System, std.Unsafe } {
     if key.len() != 32 || signature.len() != 64 { return false }

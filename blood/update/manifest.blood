@@ -33,11 +33,11 @@ pub enum Verified {
 }
 
 /// Looks at `text` only after `signature` (base64) proves that the owner of `key` (base64) made it.
-pub fn verified(key: str, text: [u8], signature: [u8]) -> Verified needs { onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+pub fn verified(key: str, text: [u8], signature: [u8]) -> Verified needs { onset.os.mac.signature.Proof } fails { onset.update.UpdateError } {
     let .Some(owner) = decoded(key) else { fail .InvalidSignature }
     let .Ok(written) = try std.text.from_utf8_slice(signature) else { fail .InvalidSignature }
     let .Some(proof) = decoded(written) else { fail .InvalidSignature }
-    if !onset.os.mac.signature.fits(owner, text, proof) { fail .InvalidSignature }
+    if !onset.os.mac.signature.Proof.fits(owner, text, proof) { fail .InvalidSignature }
 
     let only: SchemaOnly = parsed(text, "schema")?
     if only.schema == 0 { fail .InvalidManifest("manifest schema must be >= 1") }

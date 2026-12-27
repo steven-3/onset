@@ -1542,9 +1542,25 @@ struct Behavior {
         precondition(!MacBundleApplier.firstStartAfterUpdate(updatesRoot: updatedRoot, runningBundle: running), "Told twice")
         print("PASS a new version is named once, at its first start")
 
+        let fm = FileManager.default
+        // An update that this macOS cannot start is refused, and says why.
+        let newer = updatedRoot.appending(path: "Newer.app", directoryHint: .isDirectory)
+        try fm.createDirectory(at: newer.appending(path: "Contents"), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["LSMinimumSystemVersion": "14.4"], format: .xml, options: 0)
+            .write(to: newer.appending(path: "Contents/Info.plist"))
+        for (major, minor, starts) in [(14, 0, false), (14, 3, false), (14, 4, true), (15, 0, true), (13, 9, false)] {
+            let system = OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)
+            do {
+                try MacBundleApplier.checkSystem(for: newer, running: system)
+                precondition(starts, "An update for 14.4 went onto \(major).\(minor)")
+            } catch {
+                precondition(!starts && error.localizedDescription == "The update needs macOS 14.4 or later.", "\(error)")
+            }
+        }
+        print("PASS an update for a newer macOS is refused")
+
         // 6. Post-move verification catches a swapped unpacked bundle, restores rollback, and reports
         //    failed restores with the rollback path; unpackAndVerify catches tampered staged zips (Items 1, 8, 10).
-        let fm = FileManager.default
         let swapDir = home.appending(path: "swap-test", directoryHint: .isDirectory)
         let installBundle = swapDir.appending(path: "Onset.app", directoryHint: .isDirectory)
         let swapRoot = swapDir.appending(path: "updates", directoryHint: .isDirectory)

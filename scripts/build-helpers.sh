@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the speech and the language helper in Blood, one program under two names, and checks that
 # broken input ends neither of them badly. The first time it also builds the runtimes in C++.
-# Prints the folder. The Mac app still ships the helpers in Rust, see docs/BLOOD.md.
+# Prints the folder. apps/macos/build.sh puts them into the app when ONSET_ENGINE is blood.
 set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$PATH"
@@ -11,10 +11,11 @@ command -v blood >/dev/null || {
 }
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.4}"
 libs="$(scripts/build-runtimes.sh)"
+source="$(scripts/blood-source.sh)"
 out="${CARGO_TARGET_DIR:-$PWD/target}/helpers"
 mkdir -p "$out"
 (
-    cd blood
+    cd "$source"
     export LIBRARY_PATH="$libs"
     blood test onset_worker
     blood build onset_worker.main --release -o "$out/inflect-stt-worker"

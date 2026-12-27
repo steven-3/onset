@@ -1,0 +1,92 @@
+/// What the app wants in another shape than the engine has it. Everything else crosses as the JSON it has anyway.
+namespace onset.ffi.mac.records
+
+@derive(std.Json)
+pub struct Entry {
+    entry: onset.core.history.HistoryEntry
+    /// How the language model's rewrite went, in words for the user.
+    rewrite: Option<str>
+}
+
+pub fn entry(it: onset.core.history.HistoryEntry) -> Entry { Entry { entry: it.clone(), rewrite: if it.rewrite is .Some(rewrite) { .Some(onset.core.copy.rewrite_label(rewrite)) } else { .None } } }
+
+pub fn entries(all: [onset.core.history.HistoryEntry]) -> Vec<Entry> { [entry(it) for it in all] }
+
+/// The settings, with every rule of the app styles instead of what differs from the built-in table.
+@derive(std.Json)
+pub struct AppSettings { settings: onset.core.settings.Settings, rules: Vec<onset.core.style.StyleRule> }
+
+pub fn of_settings(s: onset.core.settings.Settings) -> AppSettings { AppSettings { settings: s.clone(), rules: s.app_styles.rules() } }
+
+pub fn AppSettings.read(s: AppSettings) -> onset.core.settings.Settings { onset.core.settings.Settings { app_styles: onset.core.style.AppStyles.with_rules(s.settings.app_styles.enabled, s.rules), ..s.settings.clone() } }
+
+@derive(std.Json)
+pub struct Styles { enabled: bool, rules: Vec<onset.core.style.StyleRule> }
+
+pub fn of_styles(s: onset.core.style.AppStyles) -> Styles { Styles { enabled: s.enabled, rules: s.rules() } }
+
+pub fn Styles.read(s: Styles) -> onset.core.style.AppStyles { onset.core.style.AppStyles.with_rules(s.enabled, s.rules) }
+
+/// A connected machine of `onset-helper`, with the sentence that says how it stands.
+@derive(std.Json)
+pub struct Machine {
+    server: str
+    name: str
+    line: str
+    needs_sign_in: bool
+    /// The line is about something that does not work.
+    trouble: bool
+}
+
+pub fn machine(it: onset.engine.helper.ServerView) -> Machine {
+    Machine {
+        server: it.server.clone()
+        name: it.name.clone()
+        line: onset.engine.helper.standing_line(it.standing, it.server)
+        needs_sign_in: it.standing is .SignInNeeded
+        trouble: it.standing is .SignInNeeded | .Unreachable | .TooOld | .Locked
+    }
+}
+
+@derive(std.Json)
+pub enum Attempt { Asking, InBrowser, Refused { why: str }, Done { name: str } }
+
+pub fn attempt(it: onset.engine.helper.Attempt) -> Attempt {
+    match it {
+        .Asking => .Asking
+        .InBrowser => .InBrowser
+        .Refused(why) => .Refused { why: onset.engine.helper.refusal_line(why) }
+        .Done { name } => .Done { name: name.clone() }
+    }
+}
+
+@derive(std.Json)
+pub struct View {
+    machines: Vec<Machine>
+    attempt: Option<Attempt>
+    not_revoked: bool
+    waiting: Vec<onset.engine.helper.Item>
+    coming: Vec<onset.engine.helper.agenda.Item>
+    alert: Option<onset.engine.helper.Alert>
+    held_back: bool
+    wake_at: Option<u64>
+    wants_somebody: bool
+    read_again: bool
+    told: Option<Vec<onset.core.settings.HelperTold>>
+}
+
+pub fn view(it: onset.engine.helper.View) -> View {
+    View {
+        machines: [machine(one) for one in it.servers]
+        attempt: if it.attempt is .Some(trying) { .Some(attempt(trying)) } else { .None }
+        not_revoked: it.not_revoked
+        waiting: it.waiting.clone()
+        coming: it.coming.clone()
+        alert: it.alert.clone()
+        held_back: it.held_back
+        wake_at: it.wake_at
+        wants_somebody: it.wants_somebody
+        read_again: it.read_again
+        told: it.told.clone()
+    }
+}

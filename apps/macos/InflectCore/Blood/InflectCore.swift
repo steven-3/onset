@@ -1,0 +1,761 @@
+// The Swift side of blood/ffi/mac.blood, with the names and shapes that UniFFI makes for the Rust engine
+// (crates/inflect-ffi), so that the app cannot tell the two engines apart. scripts/build-apple.sh copies this folder into
+// Sources/InflectCore when ONSET_ENGINE is blood.
+//
+// Every call has a name, takes one value as JSON and gives one back. A trap in Blood ends the call and not the app. A call
+// that can throw then throws `FfiError.Internal`, and every other one has an answer here that does no harm.
+import CryptoKit
+import Foundation
+import InflectCoreFFI
+import os
+
+/// What the engine tells. It comes from threads of the engine, one call at a time.
+public protocol FfiEngineObserver: AnyObject, Sendable {
+    func onStatusChanged(status: FfiEngineStatus)
+    func onAudioLevel(level: FfiAudioLevel)
+    func onPartialText(text: String)
+    func onDictationFinished(entry: FfiHistoryEntry)
+    /// A dictation that was not pasted (see `entry.status`) was saved to History.
+    func onDictationSaved(entry: FfiHistoryEntry)
+    /// A dictation was not pasted and is not in History: `entry` has the last copy of its words.
+    func onDictationUnsaved(entry: FfiHistoryEntry)
+    /// See `EngineObserver` in blood/core/ports.blood: what is said now is for Onset, what was said, and Escape at rest.
+    func onTalkStarted()
+    func onTalk(words: String)
+    func onEscape()
+    /// The style of the dictation under way is known. Once per dictation while app styles are
+    /// on, shortly after the key goes down.
+    func onStyleChosen(choice: FfiStyleChoice)
+    /// Somebody corrected a name in the text Onset had just pasted, and Onset spells it that way
+    /// from now on. Never sent while a dictation runs.
+    func onWordLearned(word: FfiLearnedWord)
+    func onDownloadProgress(progress: FfiDownloadProgress)
+    func onError(error: FfiError)
+}
+
+/// The engine of the app.
+public final class InflectHandle: Sendable {
+    /// What Blood knows the engine by.
+    private let number: UInt64
+    private let shell: Shell
+    private let known: OSAllocatedUnfairLock<FfiSettings>
+
+    /// `dataDir` or the usual folder.
+    public init(dataDir: String?) throws {
+        let shell = Shell()
+        self.shell = shell
+        // The engine calls until it has ended, so it has a share of its own.
+        let context = Unmanaged.passRetained(shell)
+        do {
+            let folder = try written(dataDir)
+            number = try result("open") { reply in
+                lend(folder) { folder, length in
+                    var calls = onset_ffi_mac_app_Shell(context: context.toOpaque(), level: levelCame, told: newsCame)
+                    return onset_mac_open(folder, length, &calls, reply)
+                }
+            }
+        } catch {
+            context.release()
+            throw error
+        }
+        do {
+            let first: SettingsOnTheWire = try engine(number, "settings", true)
+            known = OSAllocatedUnfairLock(initialState: first.whole)
+        } catch {
+            // An app without the user's settings would save others over them.
+            end(number, shell)
+            throw error
+        }
+    }
+
+    deinit { end(number, shell) }
+
+    private func ask<Value: Decodable>(_ call: String) throws -> Value { try ask(call, true) }
+
+    private func ask<Value: Decodable>(_ call: String, _ input: some Encodable) throws -> Value { try engine(number, call, input) }
+
+    private func order(_ call: String) throws { let _: Done = try ask(call) }
+
+    private func order(_ call: String, _ input: some Encodable) throws { let _: Done = try ask(call, input) }
+
+    /// Every permission and the status from one read. The system is asked once for each
+    /// permission, which `checkPermission` for each and then `status` does many times over.
+    /// `nil` when the engine has shut down.
+    public func access() -> FfiAccess? { (try? ask("access") as FfiAccess?) ?? nil }
+
+    /// Asks the service that may answer questions, and answers for `FfiHelperDesk.talkDone`.
+    /// Takes seconds.
+    public func answer(id: UInt64, system: String, user: String) -> FfiTalkDone {
+        (try? ask("answer", ["id": id, "system": system, "user": user] as Fields)) ?? .notAnswered(id: id, why: .failed)
+    }
+
+    /// Another app came to the front: the next words go there, and so do the ones being spoken.
+    /// Returns at once. The engine reads the app itself when a dictation needs it.
+    public func appInFront(bundleId: String?, name: String) {
+        try? order("app_in_front", ["bundle_id": bundleId, "name": name] as Fields)
+    }
+
+    /// The mode Auto uses, or would use, in the app in front. Can take half a second in a browser.
+    public func autoHere() throws -> FfiStyleChoice { try ask("auto_here") }
+
+    public func beginDictation(trigger: FfiRecordingTrigger) throws { try order("begin_dictation", trigger) }
+
+    public func cancelChatgptSignIn() throws { try order("cancel_chatgpt_sign_in") }
+
+    public func cancelDictation() throws { try order("cancel_dictation") }
+
+    public func cancelModelDownload(id: String) throws -> Bool { try ask("cancel_model_download", id) }
+
+    public func catalogModels() throws -> [FfiModelSpec] { try ask("catalog_models") }
+
+    /// The first call reads the Keychain. Call these four away from the main thread.
+    public func chatgptStatus() throws -> FfiChatGptStatus { try ask("chatgpt_status") }
+
+    public func checkPermission(kind: FfiPermissionKind) -> FfiPermissionState {
+        (try? ask("check_permission", kind)) ?? .notDetermined
+    }
+
+    public func clearHistory() throws { try order("clear_history") }
+
+    public func createMode(mode: FfiMode) throws -> FfiMode { try ask("create_mode", mode) }
+
+    public func createProvider(config: FfiProviderConfig) throws -> FfiProviderConfig { try ask("create_provider", config) }
+
+    public func createVocab(entry: FfiVocabEntry) throws -> FfiVocabEntry { try ask("create_vocab", entry) }
+
+    public func deleteHistoryEntry(id: String) throws -> Bool { try ask("delete_history_entry", id) }
+
+    public func deleteMode(id: String) throws { try order("delete_mode", id) }
+
+    public func deleteModel(id: String) throws { try order("delete_model", id) }
+
+    public func deleteProvider(id: String) throws { try order("delete_provider", id) }
+
+    public func deleteVocab(id: String) throws -> Bool { try ask("delete_vocab", id) }
+
+    /// The model as it would be installed. `kind` counts when the file does not say what it is.
+    public func describeHuggingfaceCandidate(candidate: FfiHuggingFaceCandidate, kind: FfiModelKind) throws -> FfiModelSpec {
+        try ask("describe_huggingface_candidate", ["candidate": candidate, "kind": kind] as Fields)
+    }
+
+    public func diagnostics() -> FfiDiagnosticsSnapshot {
+        (try? ask("diagnostics"))
+            ?? FfiDiagnosticsSnapshot(
+                process: .app, microphone: .notDetermined, accessibilityTrusted: false, listenEventAccess: false,
+                postEventAccess: false, secureKeyboardInput: false, hotkey: .notStarted, tapReceivedEvent: false,
+                tapReenableCount: 0, speechModel: nil, speechModelLoaded: false, lastDictation: nil)
+    }
+
+    public func diagnosticsJson() throws -> String { try ask("diagnostics_json") }
+
+    /// `false` when OpenAI did not confirm that the sign-in has ended there.
+    public func disconnectChatgpt() throws -> Bool { try ask("disconnect_chatgpt") }
+
+    public func endDictation() throws { try order("end_dictation") }
+
+    public func ensureHotkeyActive() throws { try order("ensure_hotkey_active") }
+
+    public func getSetting(id: String) throws -> FfiSettingValue { try ask("get_setting", id) }
+
+    public func historyEntry(id: String) throws -> FfiHistoryEntry? { try ask("history_entry", id) }
+
+    public func importLocalModel(path: String, kind: FfiModelKind?) throws -> FfiInstalledModel {
+        try ask("import_local_model", ["path": path, "kind": kind] as Fields)
+    }
+
+    public func installedModels() throws -> [FfiInstalledModel] { try ask("installed_models") }
+
+    public func learnFromCorrection(historyId: String, editedText: String) throws -> FfiVocabEntry? {
+        try ask("learn_from_correction", ["id": historyId, "edited": editedText] as Fields)
+    }
+
+    public func listMicrophones() throws -> [FfiAudioDevice] { try ask("list_microphones") }
+
+    public func listModels() throws -> FfiModelList { try ask("list_models") }
+
+    public func listModes() -> [FfiMode] { (try? ask("list_modes")) ?? [] }
+
+    public func listVocab() throws -> [FfiVocabEntry] { try ask("list_vocab") }
+
+    public func logHotkeyArmState(state: FfiHotkeyArmState, reason: String?) {
+        try? order("log_hotkey_arm_state", ["state": state, "reason": reason] as Fields)
+    }
+
+    public func logUpdate(step: FfiUpdateStep, version: String?, reason: String?) {
+        try? order("log_update", ["step": step, "version": version, "reason": reason] as Fields)
+    }
+
+    public func lookupHuggingfaceModel(urlOrRef: String) throws -> FfiHuggingFaceRepo {
+        try ask("lookup_huggingface_model", urlOrRef)
+    }
+
+    public func modelDiskUsage() throws -> FfiDiskUsage { try ask("model_disk_usage") }
+
+    public func openPermissionSettings(kind: FfiPermissionKind) throws { try order("open_permission_settings", kind) }
+
+    public func polishText(text: String, modeId: String?) throws -> FfiPolishRun {
+        try ask("polish_text", ["text": text, "mode": modeId] as Fields)
+    }
+
+    public func queryHistory(query: FfiHistoryQuery) throws -> [FfiHistoryEntry] { try ask("query_history", query) }
+
+    public func requestPermission(kind: FfiPermissionKind) throws -> FfiPermissionState { try ask("request_permission", kind) }
+
+    public func searchHuggingfaceModels(query: String, limit: UInt32) throws -> [FfiHuggingFaceSearchResult] {
+        try ask("search_huggingface_models", ["query": query, "limit": limit] as Fields)
+    }
+
+    public func selectModel(id: String) throws { try order("select_model", id) }
+
+    public func setObserver(observer: FfiEngineObserver?) {
+        if observer != nil { shell.set(observer) }
+        try? order("set_observer", observer != nil)
+        if observer == nil { shell.set(nil) }
+    }
+
+    public func setProviderApiKey(keyRef: String, secret: String) throws {
+        try order("set_provider_api_key", ["key": keyRef, "secret": secret] as Fields)
+    }
+
+    public func setSetting(id: String, value: FfiSettingValue) throws {
+        try order("set_setting", ["id": id, "value": value] as Fields)
+    }
+
+    /// When the engine cannot say, these are the last ones it said. The app changes one of them and saves them all, so
+    /// the defaults in their place would cost the user the others.
+    public func settings() -> FfiSettings {
+        guard let now: SettingsOnTheWire = try? ask("settings") else { return known.withLock { $0 } }
+        let settings = now.whole
+        known.withLock { $0 = settings }
+        return settings
+    }
+
+    public func shutdown() throws { try order("shutdown") }
+
+    public func start() throws { try order("start") }
+
+    /// The page to open in the browser. It can hold a token that names the account: open it, and
+    /// neither show nor log it.
+    public func startChatgptSignIn(anotherAccount: Bool) throws -> String { try ask("start_chatgpt_sign_in", anotherAccount) }
+
+    public func startModelSpecDownload(spec: FfiModelSpec) throws { try order("start_model_spec_download", spec) }
+
+    public func status() -> FfiEngineStatus { (try? ask("status")) ?? .noModel }
+
+    public func stop() throws { try order("stop") }
+
+    /// Turns the shortcut off, as `stop` does, but only when no dictation is in progress and none
+    /// still waits to be transcribed or saved. Returns whether it did. After `true` the app can be
+    /// closed without losing words.
+    public func stopIfNothingWaits() throws -> Bool { try ask("stop_if_nothing_waits") }
+
+    public func testProvider(id: String) throws -> FfiConnectionVerdict { try ask("test_provider", id) }
+
+    /// Takes back exactly what `onWordLearned` told. Returns whether it was still there.
+    public func undoLearned(word: FfiLearnedWord) throws -> Bool { try ask("undo_learned", word) }
+
+    public func updateMode(mode: FfiMode) throws -> FfiMode { try ask("update_mode", mode) }
+
+    public func updateProvider(config: FfiProviderConfig) throws -> FfiProviderConfig { try ask("update_provider", config) }
+
+    public func updateSettings(settings: FfiSettings) throws { try order("update_settings", SettingsOnTheWire(settings)) }
+
+    public func updateVocab(entry: FfiVocabEntry) throws -> FfiVocabEntry { try ask("update_vocab", entry) }
+}
+
+/// See `Desk` in blood/engine/helper.blood. Every `now` is in milliseconds since 1970.
+public final class FfiHelperDesk: Sendable {
+    /// 0 is none, and then every answer is the one of a desk without a machine.
+    private let number: UInt64
+
+    public init(servers: [FfiHelperServer], told: [FfiHelperTold]) {
+        let start = (try? written(["servers": servers, "told": told] as Fields)) ?? Data()
+        number = lend(start) { start, length in checked("desk") { onset_mac_desk_new(start, length) } } ?? 0
+    }
+
+    deinit { if number != 0 { _ = checked("desk") { onset_mac_desk_end(number) } } }
+
+    private func call<Value>(_ call: String, _ input: some Encodable, _ read: (Data) throws -> Value) throws -> Value {
+        let input = try written(input)
+        return try read(answered(call) { reply in
+            lend(Data(call.utf8)) { name, nameLength in
+                lend(input) { onset_mac_desk(number, name, nameLength, $0, $1, reply) }
+            }
+        })
+    }
+
+    private func ask<Value: Decodable>(_ call: String, _ input: some Encodable = true) throws -> Value {
+        try self.call(call, input) { try InflectCore.read($0) }
+    }
+
+    /// Bytes for the helper.
+    private func frame(_ call: String, _ input: some Encodable = true) throws -> Data { try self.call(call, input) { $0 } }
+
+    private func order(_ call: String, _ input: some Encodable = true) throws { let _: Done = try ask(call, input) }
+
+    public func agendaLink(id: String, joins: Bool) -> FfiAgendaLink? {
+        (try? ask("agenda_link", ["id": id, "joins": joins] as Fields) as FfiAgendaLink?) ?? nil
+    }
+
+    public func clearAgenda() { try? order("clear_agenda") }
+
+    public func connect(address: String) -> Data { (try? frame("connect", address)) ?? Data() }
+
+    public func disconnect(server: String) -> Data { (try? frame("disconnect", server)) ?? Data() }
+
+    public func ended() { try? order("ended") }
+
+    public func escape() -> Bool { (try? ask("escape")) ?? false }
+
+    public func isNeeded() -> Bool { (try? ask("is_needed")) ?? false }
+
+    public func known() -> [FfiHelperServer] { (try? ask("known")) ?? [] }
+
+    public func later(now: UInt64) { try? order("later", now) }
+
+    public func link(id: String) -> FfiHelperLink? { (try? ask("link", id) as FfiHelperLink?) ?? nil }
+
+    public func opened() { try? order("opened") }
+
+    public func pointed(over: Bool, now: UInt64) { try? order("pointed", ["over": over, "now": now] as Fields) }
+
+    public func receive(bytes: Data, now: UInt64) -> FfiHelperOrders {
+        let orders: FfiHelperOrders? = try? result("receive") { reply in
+            lend(bytes) { onset_mac_desk_receive(number, $0, $1, now, reply) }
+        }
+        return orders ?? FfiHelperOrders(open: nil, save: nil, restart: false)
+    }
+
+    public func reminderDone(id: String) { try? order("reminder_done", id) }
+
+    public func retry() -> Data { (try? frame("retry")) ?? Data() }
+
+    public func setAgenda(events: [FfiAgendaEvent], reminders: [FfiAgendaReminder], zone: FfiAgendaZone, now: UInt64) {
+        try? order("set_agenda", ["events": events, "reminders": reminders, "zone": zone, "now": now] as Fields)
+    }
+
+    public func started() -> Data { (try? frame("started")) ?? Data() }
+
+    public func stopConnecting() -> Data { (try? frame("stop_connecting")) ?? Data() }
+
+    /// Answers with the setting to turn off.
+    public func stopKind(now: UInt64) -> String? { (try? ask("stop_kind", now) as String?) ?? nil }
+
+    public func talkDone(done: FfiTalkDone, now: UInt64) { try? order("talk_done", ["done": done, "now": now] as Fields) }
+
+    /// See `Desk.talked` in blood/engine/helper. `zone` covers the next 400 days here.
+    public func talked(words: String, choice: FfiHelperSettings, service: String?, zone: FfiAgendaZone, now: UInt64) -> FfiTalkOrder {
+        (try? ask("talked", ["words": words, "choice": choice, "service": service, "zone": zone, "now": now] as Fields)) ?? .nothing
+    }
+
+    /// Answers with the setting to turn on again.
+    public func undoStop() -> String? { (try? ask("undo_stop") as String?) ?? nil }
+
+    public func view(choice: FfiHelperSettings, screen: FfiHelperScreen, now: UInt64) -> FfiHelperView {
+        (try? ask("view", ["choice": choice, "screen": screen, "now": now] as Fields))
+            ?? FfiHelperView(
+                machines: [], attempt: nil, notRevoked: false, waiting: [], coming: [], alert: nil, heldBack: false,
+                wakeAt: nil, wantsSomebody: false, readAgain: false, told: nil)
+    }
+}
+
+public func answersConsent(service: String) -> String { (try? words("answers_consent", service)) ?? "" }
+
+/// The label of the switch that lets this service answer questions, and what it then gets.
+public func answersWith(service: String) -> String { (try? words("answers_with", service)) ?? "" }
+
+public func appBundleId() -> String { (try? words("app_bundle_id")) ?? "" }
+
+/// Above the apps of Auto while another mode is picked.
+public func autoAppsNotInUse(mode: String) -> String { (try? words("auto_apps_not_in_use", mode)) ?? "" }
+
+/// The mode Auto uses, or would use, in `app`.
+public func autoChoice(settings: FfiSettings, app: FfiAppContext?) -> FfiStyleChoice {
+    (try? words("auto_choice", ["settings": SettingsOnTheWire(settings), "app": app] as Fields)) ?? FfiStyleChoice(appName: nil, style: nil, modeId: settings.mode)
+}
+
+/// The name of the control that sets the mode in `app`.
+public func autoModeIn(app: String) -> String { (try? words("auto_mode_in", app)) ?? "" }
+
+/// The value of `warm.unload_after_idle_secs` that says "automatic".
+public func automaticIdleSecs() -> UInt32 { (try? words("automatic_idle_secs")) ?? 0 }
+
+public func buildInfo() -> FfiBuildInfo { (try? words("build_info")) ?? FfiBuildInfo(version: "", build: 0, channel: .dev, isDev: true) }
+
+public func checkForUpdate(channel: FfiUpdateChannel) throws -> FfiUpdateCheckOutcome { try words("check_for_update", channel) }
+
+public func coreVersion() -> String { buildInfo().version }
+
+/// The built-in app style rules and switch setting for a fresh install.
+public func defaultAppStyles() -> FfiAppStyles { (try? words("default_app_styles")) ?? FfiAppStyles(enabled: true, rules: []) }
+
+/// The settings of a fresh install, for a shell that keeps its own copy of them.
+public func defaultSettings() -> FfiSettings {
+    let found: SettingsOnTheWire? = try? words("default_settings")
+    return found?.whole ?? noSettings
+}
+
+public func defaultUpdateSettings() -> FfiUpdateSettings { (try? words("default_update_settings")) ?? FfiUpdateSettings(channel: .stable, autoCheck: true) }
+
+public func downloadUpdate(update: FfiAvailableUpdate, stagingDir: String) throws -> FfiStagedUpdate {
+    try words("download_update", ["update": update, "staging_dir": stagingDir] as Fields)
+}
+
+public func fixSlipsConsent(name: String, replaces: String?) -> String {
+    (try? words("fix_slips_consent", ["name": name, "replaces": replaces] as Fields)) ?? ""
+}
+
+public func fixWord(text: String, heard: String, meant: String) -> String? {
+    (try? words("fix_word", ["text": text, "heard": heard, "meant": meant] as Fields) as String?) ?? nil
+}
+
+public func formatDeliveryConfirmation(pasted: Bool, appName: String?, style: FfiStyle?) -> String {
+    (try? words("format_delivery_confirmation", ["pasted": pasted, "app_name": appName, "style": style] as Fields)) ?? ""
+}
+
+public func formatHotkeyBinding(binding: FfiHotkeyBinding) -> String { (try? words("format_hotkey_binding", binding)) ?? "" }
+
+public func formatHotkeySymbols(binding: FfiHotkeyBinding) -> String { (try? words("format_hotkey_symbols", binding)) ?? "" }
+
+public func helperConnected(name: String) -> String { (try? words("helper_connected", name)) ?? "" }
+
+public func helperMore(count: UInt64) -> String { (try? words("helper_more", count)) ?? "" }
+
+public func helperWaitingCount(count: UInt64) -> String { (try? words("helper_waiting_count", count)) ?? "" }
+
+/// The name a shortcut has for a key, from the number macOS gives its place on the keyboard.
+public func hotkeyKeyName(keyCode: UInt16) -> String? { (try? words("hotkey_key_name", keyCode) as String?) ?? nil }
+
+/// The languages to choose from with a speech model that lists `modelLanguages`, and the one in
+/// use when `choice` is what the settings hold.
+public func languageMenu(choice: String?, modelLanguages: [String]) -> FfiLanguageMenu {
+    (try? words("language_menu", ["choice": choice, "model_languages": modelLanguages] as Fields)) ?? FfiLanguageMenu(choices: [], current: choice ?? "", note: nil)
+}
+
+/// `chosen` is the model that the settings name for this computer.
+public func languageModels(installed: [FfiInstalledModel], chosen: String?) -> FfiLanguageModels {
+    (try? words("language_models", ["installed": installed, "chosen": chosen] as Fields)) ?? FfiLanguageModels(inUse: nil, about: "", needed: nil)
+}
+
+public func learnedWord(term: String) -> String { (try? words("learned_word", term)) ?? "" }
+
+/// What Onset does in the app in front, under the modes of the menu.
+public func modeInUse(onAuto: Bool, mode: String, app: String?) -> String {
+    (try? words("mode_in_use", ["auto": onAuto, "mode": mode, "app": app] as Fields)) ?? ""
+}
+
+public func modeSummary(kind: FfiModeKind) -> String { (try? words("mode_summary", kind)) ?? "" }
+
+public func modelBestFor(id: String) -> String? { (try? words("model_best_for", id) as String?) ?? nil }
+
+/// What to show before a model with this license is downloaded, when its license asks for it.
+public func modelLicense(license: String) -> FfiModelLicense? { (try? words("model_license", license) as FfiModelLicense?) ?? nil }
+
+public func modelsServicesAbout(connected: Bool) -> String { (try? words("models_services_about", connected)) ?? "" }
+
+public func modelsSpeechAbout(installed: Bool, inUse: Bool) -> String {
+    (try? words("models_speech_about", ["installed": installed, "in_use": inUse] as Fields)) ?? ""
+}
+
+/// Whether the mode cannot do what it says without the built-in language model.
+public func needsLocalModel(mode: FfiMode) -> Bool { (try? words("needs_local_model", mode)) ?? false }
+
+/// What became of words that were not pasted, for the bar.
+public func notPastedLine(reason: FfiNotPastedReason, blockedBy: String?, saved: Bool) -> String {
+    (try? words("not_pasted_line", ["reason": reason, "blocked_by": blockedBy, "saved": saved] as Fields)) ?? ""
+}
+
+/// Why words were not pasted, for History.
+public func notPastedReason(reason: FfiNotPastedReason, blockedBy: String?) -> String {
+    (try? words("not_pasted_reason", ["reason": reason, "blocked_by": blockedBy] as Fields)) ?? ""
+}
+
+/// The mode Auto uses, or would use, in the apps no rule names.
+public func otherAppsMode(settings: FfiSettings) -> String { (try? words("other_apps_mode", SettingsOnTheWire(settings))) ?? "" }
+
+/// `model` is the speech model in use, and `installed` the ids of the models that are there.
+public func ownVoiceAbout(on: Bool, model: FfiModelSpec?, installed: [String]) -> FfiOwnVoiceAbout {
+    (try? words("own_voice_about", ["on": on, "model": model, "installed": installed] as Fields)) ?? FfiOwnVoiceAbout(help: "", available: false, modelId: "")
+}
+
+public func parseHotkeyBinding(input: String) throws -> FfiHotkeyBinding { try words("parse_hotkey_binding", input) }
+
+/// The settings after the user picks Auto, or one mode for every app.
+public func pickMode(settings: FfiSettings, pick: FfiModePick) -> FfiSettings {
+    let picked: SettingsOnTheWire? = try? words("pick_mode", ["settings": SettingsOnTheWire(settings), "pick": pick] as Fields)
+    return picked?.whole ?? settings
+}
+
+/// What every list of modes marks as picked: Auto, or one mode.
+public func pickedMode(settings: FfiSettings) -> FfiModePick { (try? words("picked_mode", SettingsOnTheWire(settings))) ?? .mode(id: settings.mode) }
+
+public func providerPresets() -> [FfiProviderPreset] { (try? words("provider_presets")) ?? [] }
+
+public func releasesPageUrl() -> String { (try? words("releases_page_url")) ?? "" }
+
+public func rewritingModelAbout(id: String, size: String) -> String? {
+    (try? words("rewriting_model_about", ["id": id, "size": size] as Fields) as String?) ?? nil
+}
+
+public func serviceDisconnectQuestion(name: String) -> String { (try? words("service_disconnect_question", name)) ?? "" }
+
+public func serviceUsage(modes: [String], fixesSlips: Bool) -> String {
+    (try? words("service_usage", ["modes": modes, "fixes_slips": fixesSlips] as Fields)) ?? ""
+}
+
+/// Under a connected service: when Onset uses it.
+public func serviceUsedFor(name: String) -> String { (try? words("service_used_for", name)) ?? "" }
+
+/// The settings with another mode for the apps no rule names. What is picked stays.
+public func setOtherAppsMode(settings: FfiSettings, id: String) -> FfiSettings {
+    let chosen: SettingsOnTheWire? = try? words("set_other_apps_mode", ["settings": SettingsOnTheWire(settings), "id": id] as Fields)
+    return chosen?.whole ?? settings
+}
+
+public func settingDescriptors() -> [FfiSettingDescriptor] { (try? words("setting_descriptors")) ?? [] }
+
+public func sharedCopy() -> FfiSharedCopy { (try? words("shared_copy")) ?? FfiSharedCopy() }
+
+public func shortcutHint(shortcut: String, activation: FfiActivation) -> String {
+    (try? words("shortcut_hint", ["shortcut": shortcut, "activation": activation] as Fields)) ?? ""
+}
+
+/// What is wrong with the shortcuts in `settings` together, in words for the user.
+public func shortcutProblem(settings: FfiSettings) -> String? {
+    (try? words("shortcut_problem", SettingsOnTheWire(settings)) as String?) ?? nil
+}
+
+/// How a dictation in History got its mode from Auto.
+public func styleOrigin(style: FfiStyle, rule: String, appChanged: Bool) -> String {
+    (try? words("style_origin", ["style": style, "rule": rule, "app_changed": appChanged] as Fields)) ?? ""
+}
+
+/// When the next automatic check starts after one that got its answer.
+public func updateCheckIntervalSecs(channel: FfiUpdateChannel) -> UInt64 {
+    (try? words("update_check_interval_secs", channel)) ?? 24 * 60 * 60
+}
+
+/// The words for one step of an update.
+public func updateLine(line: FfiUpdateLine) -> String { (try? words("update_line", line)) ?? "" }
+
+/// When the next automatic check starts after `failures` in a row that got no answer.
+public func updateRetryDelaySecs(failures: UInt32) -> UInt64 { (try? words("update_retry_delay_secs", failures)) ?? 15 * 60 }
+
+public func updatesDir(dataDir: String?) throws -> String { try words("updates_dir", dataDir) }
+
+public func verifyStagedUpdate(staged: FfiStagedUpdate) throws { let _: Done = try words("verify_staged_update", staged) }
+
+/// Whether the selected mode, or a style a rule may choose, needs the built-in language model.
+public func wantsLocalModel(selected: FfiMode, styles: FfiAppStyles) -> Bool {
+    (try? words("wants_local_model", ["selected": selected, "styles": styles] as Fields)) ?? false
+}
+
+/// What to read from the calendar and the reminders at this time.
+public func agendaSpan(zone: FfiAgendaZone, now: UInt64) -> FfiAgendaSpan {
+    (try? words("agenda_span", ["zone": zone, "now": now] as Fields)) ?? FfiAgendaSpan(from: now, to: now)
+}
+
+/// The pause before a helper that ended by itself is started again.
+public func helperRestartPauseMs(ends: UInt32) -> UInt64 { (try? words("helper_restart_pause_ms", ends)) ?? 60_000 }
+
+
+// The way into Blood.
+
+private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "app.onset.mac", category: "engine")
+
+/// What the user reads after a trap. It cannot come from the engine like every other word.
+private let trapped = FfiError.Internal(message: "Something went wrong inside Onset. Try again.")
+
+private func engine<Value: Decodable>(_ number: UInt64, _ call: String, _ input: some Encodable) throws -> Value {
+    let input = try written(input)
+    return try result(call) { reply in
+        lend(Data(call.utf8)) { name, nameLength in
+            lend(input) { onset_mac_engine(number, name, nameLength, $0, $1, reply) }
+        }
+    }
+}
+
+private func end(_ number: UInt64, _ shell: Shell) {
+    // A call that trapped keeps its share of the engine, and then the end waits for nobody. This stops it all the same.
+    let stopped: Done? = try? engine(number, "shutdown", true)
+    guard stopped != nil, checked("end", { onset_mac_end(number) }) != nil else { return }
+    Unmanaged.passUnretained(shell).release()
+}
+
+/// For the first pages of a new installation, when even the defaults do not come.
+private let noSettings = FfiSettings(
+    hotkey: FfiHotkeyBinding(modifiers: [.rightOption], key: nil), activation: .holdAndDoubleTap, micDevice: nil,
+    speechModel: nil, spokenLanguage: nil, mode: "clean", modeForOtherApps: nil, modes: [], providers: [],
+    paste: FfiPasteBehavior(pasteAtCursor: true, restoreClipboard: true),
+    pasteLast: FfiPasteLast(enabled: false, shortcut: FfiHotkeyBinding(modifiers: [.control, .command], key: "V")),
+    warm: FfiWarmPolicy(unloadAfterIdleSecs: nil, prerollMs: 0),
+    history: FfiHistoryPolicy(enabled: true, maxEntries: nil, retentionDays: nil), llmTimeoutMs: 8_000, sounds: true,
+    launchAtLogin: false, learnFromEdits: true, smartFormatting: true, readScreen: true,
+    appStyles: FfiAppStyles(enabled: true, rules: []), liveWords: true, fixSlips: nil, ownVoice: false,
+    updates: FfiUpdateSettings(channel: .stable, autoCheck: true),
+    helper: FfiHelperSettings(
+        waiting: true, finished: true, failed: true, servers: [], calendar: false, events: true, flights: true, evening: true,
+        reminders: false, due: true, today: true, told: [], talk: false,
+        talkShortcut: FfiHotkeyBinding(modifiers: [.rightCommand], key: nil), answers: nil))
+
+/// Several values for one call.
+private struct Fields: Encodable, ExpressibleByDictionaryLiteral {
+    let all: [(String, any Encodable)]
+
+    init(dictionaryLiteral all: (String, any Encodable)...) { self.all = all }
+
+    func encode(to encoder: Encoder) throws {
+        var it = encoder.container(keyedBy: WireKey.self)
+        for (name, value) in all { try it.encode(value, forKey: WireKey(stringValue: name)) }
+    }
+}
+
+/// The answer of a call that has none.
+private struct Done: Decodable {}
+
+private func words<Value: Decodable>(_ call: String) throws -> Value { try words(call, true) }
+
+/// A call that needs no engine.
+private func words<Value: Decodable>(_ call: String, _ input: some Encodable) throws -> Value {
+    let input = try written(input)
+    let look = UInt64(UInt(bitPattern: unsafeBitCast(signatureFits, to: UnsafeRawPointer.self)))
+    return try result(call) { reply in
+        lend(Data(call.utf8)) { name, nameLength in
+            lend(input) { onset_mac_words(name, nameLength, $0, $1, look, reply) }
+        }
+    }
+}
+
+/// Runs a call, or says why there is no result. The record of a trap is of this thread and of the last call on it.
+private func checked<Result>(_ name: String, _ call: () -> Result) -> Result? {
+    let result = call()
+    guard onset_last_trap_code() != 0 else { return result }
+    // Where in the code and which numbers, never a text.
+    log.fault("Blood trapped in \(name, privacy: .public): \(String(cString: onset_last_trap_msg()), privacy: .public)")
+    return nil
+}
+
+/// The bytes a call hands to its reply. Throws what the engine says no with.
+private func answered(_ name: String, _ call: (UnsafePointer<onset_ffi_host_Reply>) -> Int32) throws -> Data {
+    var bytes = Data()
+    let status = withUnsafeMutablePointer(to: &bytes) { bytes in
+        var reply = onset_ffi_host_Reply(context: bytes) { context, piece, length in
+            guard let context, let piece else { return }
+            context.assumingMemoryBound(to: Data.self).pointee.append(piece, count: length)
+        }
+        return checked(name) { call(&reply) }
+    }
+    switch status {
+    case 1: return bytes
+    case 2:
+        let why: FfiError = try readOrSay(name, bytes)
+        throw why
+    default: throw trapped
+    }
+}
+
+private func result<Value: Decodable>(_ name: String, _ call: (UnsafePointer<onset_ffi_host_Reply>) -> Int32) throws -> Value {
+    try readOrSay(name, answered(name, call))
+}
+
+/// Only a fault in this folder makes this fail, so it names the place and not the text.
+private func readOrSay<Value: Decodable>(_ name: String, _ json: Data) throws -> Value {
+    do { return try read(json) } catch {
+        log.fault("the answer to \(name, privacy: .public) is no \(String(describing: Value.self), privacy: .public)")
+        assertionFailure("\(name): \(error)")
+        throw trapped
+    }
+}
+
+/// The bytes of `data`, for as long as `use` runs.
+private func lend<Result>(_ data: Data, _ use: (UnsafePointer<UInt8>?, Int) -> Result) -> Result {
+    #if DEBUG
+    // No bytes, but a length: Blood refuses that with a trap as it does any fault of its own.
+    if let mark = ProcessInfo.processInfo.environment["ONSET_TRAP_IN"], data == Data(mark.utf8) { return use(nil, 1) }
+    #endif
+    return data.withUnsafeBytes { use($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+}
+
+/// Ed25519 by CryptoKit, for the signature of an update.
+private let signatureFits: @convention(c) (
+    UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int
+) -> Int32 = { key, keyLength, signed, signedLength, signature, signatureLength in
+    guard let key = try? Curve25519.Signing.PublicKey(rawRepresentation: UnsafeBufferPointer(start: key, count: keyLength))
+    else { return 0 }
+    let fits = key.isValidSignature(
+        UnsafeBufferPointer(start: signature, count: signatureLength), for: UnsafeBufferPointer(start: signed, count: signedLength))
+    return fits ? 1 : 0
+}
+
+/// Whom the engine calls. It lives as long as the engine does.
+private final class Shell: Sendable {
+    private let observer = OSAllocatedUnfairLock<FfiEngineObserver?>(initialState: nil)
+
+    func set(_ new: FfiEngineObserver?) { observer.withLock { $0 = new } }
+
+    /// The call happens outside of the lock.
+    var now: FfiEngineObserver? { observer.withLock { $0 } }
+
+    static func at(_ context: UnsafeMutableRawPointer?) -> Shell? {
+        context.map { Unmanaged<Shell>.fromOpaque($0).takeUnretainedValue() }
+    }
+}
+
+private let levelCame: @convention(c) (UnsafeMutableRawPointer?, Float, Float) -> Void = { context, rms, peak in
+    Shell.at(context)?.now?.onAudioLevel(level: FfiAudioLevel(rms: rms, peak: peak))
+}
+
+private let newsCame: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = { context, bytes, length in
+    guard let observer = Shell.at(context)?.now, let bytes else { return }
+    // No thread of Blood has a pool of its own.
+    autoreleasepool {
+        guard let news: News = try? readOrSay("news", Data(bytes: bytes, count: length)) else { return }
+        news.tell(observer)
+    }
+}
+
+/// See `Told` in blood/ffi/mac/app.blood.
+private enum News: Decodable {
+    case status(FfiEngineStatus), partialText(String), finished(FfiHistoryEntry), saved(FfiHistoryEntry), unsaved(FfiHistoryEntry)
+    case style(FfiStyleChoice), learned(FfiLearnedWord), talkStarted, talk(String), escape
+    case download(FfiDownloadProgress), error(FfiError)
+
+    private enum CodingKeys: CodingKey { case what, it }
+
+    init(from decoder: Decoder) throws {
+        let all = try decoder.container(keyedBy: CodingKeys.self)
+        func it<Value: Decodable>() throws -> Value { try all.decode(Value.self, forKey: .it) }
+        switch try all.decode(String.self, forKey: .what) {
+        case "status": self = .status(try it())
+        case "partial_text": self = .partialText(try it())
+        case "finished": self = .finished(try it())
+        case "saved": self = .saved(try it())
+        case "unsaved": self = .unsaved(try it())
+        case "style": self = .style(try it())
+        case "learned": self = .learned(try it())
+        case "talk_started": self = .talkStarted
+        case "talk": self = .talk(try it())
+        case "escape": self = .escape
+        case "download": self = .download(try it())
+        case "error": self = .error(try it())
+        default: throw DecodingError.dataCorruptedError(forKey: .what, in: all, debugDescription: "nobody knows these news")
+        }
+    }
+
+    func tell(_ observer: FfiEngineObserver) {
+        switch self {
+        case let .status(status): observer.onStatusChanged(status: status)
+        case let .partialText(text): observer.onPartialText(text: text)
+        case let .finished(entry): observer.onDictationFinished(entry: entry)
+        case let .saved(entry): observer.onDictationSaved(entry: entry)
+        case let .unsaved(entry): observer.onDictationUnsaved(entry: entry)
+        case let .style(choice): observer.onStyleChosen(choice: choice)
+        case let .learned(word): observer.onWordLearned(word: word)
+        case .talkStarted: observer.onTalkStarted()
+        case let .talk(words): observer.onTalk(words: words)
+        case .escape: observer.onEscape()
+        case let .download(progress): observer.onDownloadProgress(progress: progress)
+        case let .error(error): observer.onError(error: error)
+        }
+    }
+}

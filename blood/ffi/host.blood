@@ -60,3 +60,15 @@ pub fn Reply.give<T: std.Json, E: std.Json>(to: Reply, answer: std.Result<T, E>)
         }
     }
 }
+
+/// Hands over what cannot fail.
+pub fn Reply.say<T: std.Json>(to: Reply, value: T) -> i32 needs { Host } {
+    Host.text(to.call.raw(), .Some(to.context), std.json.encode<T>(value))
+    ANSWERED
+}
+
+/// Hands over bytes as they are.
+pub fn Reply.bytes(to: Reply, bytes: [u8]) -> i32 needs { Host } {
+    Host.text(to.call.raw(), .Some(to.context), bytes)
+    ANSWERED
+}

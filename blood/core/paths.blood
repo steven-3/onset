@@ -1,6 +1,6 @@
 namespace onset.core.paths
 
-pub const APP_BUNDLE_ID: str = "app.onset.mac"
+pub const APP_BUNDLE_ID: str = onset.core.build_values.APP_ID
 pub const INFLECT_HOME_ENV: str = "INFLECT_HOME"
 pub const INFLECT_MODELS_DIR_ENV: str = "INFLECT_MODELS_DIR"
 
@@ -20,7 +20,7 @@ pub fn DataPaths.resolve(env: str -> Option<str>) -> DataPaths fails { onset.cor
     }
     let home = env("HOME") ?? ""
     if onset.core.chars.trim(home).len() == 0 { fail .Io("HOME environment variable is not set") }
-    let dir = join(join(join(home, "Library"), "Application Support"), "Onset")
+    let dir = join(join(join(home, "Library"), "Application Support"), onset.core.build_values.DATA_FOLDER)
     DataPaths { root: dir.clone(), local_root: dir, models_dir_override: models }
 }
 

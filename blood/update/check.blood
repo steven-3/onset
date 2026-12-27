@@ -83,7 +83,7 @@ pub fn check(
     channel: onset.core.build_info.UpdateChannel,
     current: onset.core.build_info.BuildInfo,
     policy: Policy,
-) -> CheckOutcome needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+) -> CheckOutcome needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.signature.Proof } fails { onset.update.UpdateError } {
     let url = policy.feed_url(channel)
     let manifest = small_file(client, url, current.version, MAX_MANIFEST_BYTES)?
     let signature = small_file(client, "$url.sig", current.version, MAX_SIGNATURE_BYTES)?
@@ -98,7 +98,7 @@ pub fn judge(
     channel: onset.core.build_info.UpdateChannel,
     build: u64,
     platform: str,
-) -> CheckOutcome needs { onset.os.mac.signature.System, std.Unsafe } fails { onset.update.UpdateError } {
+) -> CheckOutcome needs { onset.os.mac.signature.Proof } fails { onset.update.UpdateError } {
     let manifest = match onset.update.manifest.verified(key, text, signature)? {
         .UnsupportedSchema { schema } => return .UnsupportedSchema { schema, releases_url: onset.update.REPO_RELEASES_URL.clone() }
         .V1(manifest) => manifest.clone()

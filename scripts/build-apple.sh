@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Builds the engine for the Mac app, its Swift side and the two model helpers into apps/macos/InflectCore.
+#
+#   ONSET_ENGINE=blood scripts/build-apple.sh
+#
+# takes the engine in Blood (blood/ffi/mac.blood) in place of the one in Rust (crates/inflect-ffi). The app is the same
+# for both, and so are its settings, History, words, models and sign-ins. Everything that builds the app reads the
+# variable: apps/macos/build.sh, its checks and scripts/release.sh.
 set -euo pipefail
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
@@ -18,56 +25,92 @@ LLM_WORKER_BIN="${TARGET_RELEASE_DIR}/inflect-llm-worker"
 
 cd "${REPO_ROOT}"
 
-echo "==> Building libinflect_ffi.a for ${TARGET} (release)"
-CARGO_PROFILE_RELEASE_STRIP=none cargo build \
-    --release \
-    --target "${TARGET}" \
-    -p inflect-ffi
-
-echo "==> Building inflect-stt-worker for ${TARGET} (release)"
-cargo build \
-    --release \
-    --target "${TARGET}" \
-    -p inflect-stt \
-    --features native \
-    --bin inflect-stt-worker
-
-echo "==> Building inflect-llm-worker for ${TARGET} (release)"
-cargo build \
-    --release \
-    --target "${TARGET}" \
-    -p inflect-llm \
-    --features local-llama-worker \
-    --bin inflect-llm-worker
-
 STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/inflect-apple-build.XXXXXX")"
 trap 'rm -rf "${STAGING_DIR}"' EXIT
-
-BINDGEN_OUT="${STAGING_DIR}/bindgen"
 HEADERS_DIR="${STAGING_DIR}/headers"
-mkdir -p "${BINDGEN_OUT}" "${HEADERS_DIR}" "${ARTIFACTS_DIR}" "${HELPERS_DIR}" "${SWIFT_SOURCES_DIR}"
+SWIFT_DIR="${STAGING_DIR}/swift"
+mkdir -p "${HEADERS_DIR}" "${SWIFT_DIR}" "${ARTIFACTS_DIR}" "${HELPERS_DIR}" "${SWIFT_SOURCES_DIR}"
 
-echo "==> Generating Swift bindings via UniFFI"
-cargo run \
-    -p inflect-bindgen \
-    --features cli \
-    --bin uniffi-bindgen-swift -- \
-    --swift-sources \
-    --headers \
-    --modulemap \
-    --module-name InflectCoreFFI \
-    --modulemap-filename module.modulemap \
-    "${STATIC_LIB}" \
-    "${BINDGEN_OUT}"
+with_rust() {
+    echo "==> Building libinflect_ffi.a for ${TARGET} (release)"
+    CARGO_PROFILE_RELEASE_STRIP=none cargo build \
+        --release \
+        --target "${TARGET}" \
+        -p inflect-ffi
+
+    echo "==> Building inflect-stt-worker for ${TARGET} (release)"
+    cargo build \
+        --release \
+        --target "${TARGET}" \
+        -p inflect-stt \
+        --features native \
+        --bin inflect-stt-worker
+
+    echo "==> Building inflect-llm-worker for ${TARGET} (release)"
+    cargo build \
+        --release \
+        --target "${TARGET}" \
+        -p inflect-llm \
+        --features local-llama-worker \
+        --bin inflect-llm-worker
+
+    echo "==> Generating Swift bindings via UniFFI"
+    BINDGEN_OUT="${STAGING_DIR}/bindgen"
+    mkdir -p "${BINDGEN_OUT}"
+    cargo run \
+        -p inflect-bindgen \
+        --features cli \
+        --bin uniffi-bindgen-swift -- \
+        --swift-sources \
+        --headers \
+        --modulemap \
+        --module-name InflectCoreFFI \
+        --modulemap-filename module.modulemap \
+        "${STATIC_LIB}" \
+        "${BINDGEN_OUT}"
+    cp "${BINDGEN_OUT}/InflectCore.swift" "${SWIFT_DIR}/"
+    cp "${BINDGEN_OUT}"/*.h "${BINDGEN_OUT}/module.modulemap" "${HEADERS_DIR}/"
+}
+
+with_blood() {
+    export PATH="${HOME}/.blood/bin:${PATH}"
+    # The oldest macOS that Blood builds for.
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.4}"
+    STATIC_LIB="${STAGING_DIR}/libonset_mac.a"
+    local source helpers
+    # Also says when Blood is not installed.
+    helpers="$(scripts/build-helpers.sh)"
+    source="$(scripts/blood-source.sh)"
+    echo "==> Building libonset_mac.a (release)"
+    # From this namespace, so that nothing of the iPhone library comes along. Small before fast: what takes time in a
+    # dictation is in the helpers.
+    (cd "${source}" && blood build onset.ffi.mac --emit staticlib --target macos-arm64 --rt-prefix onset --opt z \
+        --emit-header "${HEADERS_DIR}/InflectCoreFFI.h" -o "${STATIC_LIB}")
+    echo 'module InflectCoreFFI { header "InflectCoreFFI.h" export * }' >"${HEADERS_DIR}/module.modulemap"
+    cp "${PKG_DIR}/Blood/"*.swift "${SWIFT_DIR}/"
+    STT_WORKER_BIN="${helpers}/inflect-stt-worker"
+    LLM_WORKER_BIN=""
+}
+
+case "${ONSET_ENGINE:-rust}" in
+rust) with_rust ;;
+blood) with_blood ;;
+*)
+    echo "ONSET_ENGINE is rust or blood, not ${ONSET_ENGINE}" >&2
+    exit 1
+    ;;
+esac
 
 # Xcode goes by dates. A new date on the same Swift file or header makes it compile the whole app
-# again, so what did not change is left alone. After most Rust edits only the library is new, and
+# again, so what did not change is left alone. After most edits only the library is new, and
 # then Xcode only links.
-if ! cmp -s "${BINDGEN_OUT}/InflectCore.swift" "${SWIFT_SOURCES_DIR}/InflectCore.swift"; then
-    cp "${BINDGEN_OUT}/InflectCore.swift" "${SWIFT_SOURCES_DIR}/InflectCore.swift"
-fi
-cp "${BINDGEN_OUT}"/*.h "${HEADERS_DIR}/"
-cp "${BINDGEN_OUT}/module.modulemap" "${HEADERS_DIR}/module.modulemap"
+for file in "${SWIFT_SOURCES_DIR}"/*.swift; do
+    # InflectCorePackage.swift is in git.
+    [[ -f "${SWIFT_DIR}/${file##*/}" || "${file##*/}" == InflectCorePackage.swift ]] || rm -f "${file}"
+done
+for file in "${SWIFT_DIR}"/*.swift; do
+    cmp -s "${file}" "${SWIFT_SOURCES_DIR}/${file##*/}" || cp "${file}" "${SWIFT_SOURCES_DIR}/"
+done
 
 SLICE="${XCFRAMEWORK_PATH}/macos-arm64"
 SLICE_LIB="${SLICE}/$(basename "${STATIC_LIB}")"
@@ -84,8 +127,14 @@ else
 fi
 
 echo "==> Staging helper binaries into ${HELPERS_DIR}"
+rm -f "${HELPERS_DIR}/inflect-stt-worker" "${HELPERS_DIR}/inflect-llm-worker"
 cp "${STT_WORKER_BIN}" "${HELPERS_DIR}/inflect-stt-worker"
-cp "${LLM_WORKER_BIN}" "${HELPERS_DIR}/inflect-llm-worker"
+if [[ -n "${LLM_WORKER_BIN}" ]]; then
+    cp "${LLM_WORKER_BIN}" "${HELPERS_DIR}/inflect-llm-worker"
+else
+    # One program, which goes by the name it is called with.
+    ln -s inflect-stt-worker "${HELPERS_DIR}/inflect-llm-worker"
+fi
 chmod +x "${HELPERS_DIR}/inflect-stt-worker" "${HELPERS_DIR}/inflect-llm-worker"
 
 echo "==> Built local Swift package at ${PKG_DIR}"

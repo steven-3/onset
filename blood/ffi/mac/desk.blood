@@ -1,0 +1,71 @@
+/// The app's side of `onset-helper`, by name as in `onset.ffi.mac.calls`.
+namespace onset.ffi.mac.desk
+
+@derive(std.Json) priv struct Start { servers: Vec<onset.core.settings.HelperServer>, told: Vec<onset.core.settings.HelperTold> }
+@derive(std.Json) priv struct Look { choice: onset.core.settings.HelperSettings, screen: onset.engine.helper.Screen, now: u64 }
+@derive(std.Json) priv struct Talk { words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64 }
+@derive(std.Json) priv struct TalkDone { done: onset.engine.helper.ask.Done, now: u64 }
+@derive(std.Json, Copy) priv struct Pointed { over: bool, now: u64 }
+@derive(std.Json) priv struct Agenda { events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64 }
+@derive(std.Json) priv struct Linked { id: str, joins: bool }
+@derive(std.Json, Copy) priv struct Done {}
+
+pub fn new(input: [u8]) -> onset.engine.helper.Desk fails { onset.core.error.InflectError } {
+    let start: Start = onset.ffi.mac.calls.read(input)?
+    onset.engine.helper.Desk.new(start.servers, start.told)
+}
+
+/// A frame for the helper is an answer in bytes, everything else JSON.
+pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { onset.ffi.host.Host } fails { onset.core.error.InflectError } {
+    match what {
+        "is_needed" => to.say(d.is_needed())
+        "started" => to.bytes(d.started())
+        "connect" => to.bytes(d.connect(onset.ffi.mac.calls.read<str>(input)?))
+        "stop_connecting" => to.bytes(d.stop_connecting())
+        "disconnect" => to.bytes(d.disconnect(onset.ffi.mac.calls.read<str>(input)?))
+        "retry" => to.bytes(d.retry())
+        "known" => to.say(d.known())
+        "view" => {
+            let it: Look = onset.ffi.mac.calls.read(input)?
+            to.say(onset.ffi.mac.records.view(d.view(it.choice, it.screen, it.now)))
+        }
+        "talked" => {
+            let it: Talk = onset.ffi.mac.calls.read(input)?
+            to.say(d.talked(it.words, it.choice, it.service, it.zone, it.now))
+        }
+        "escape" => to.say(d.escape())
+        "stop_kind" => to.say(d.stop_kind(onset.ffi.mac.calls.read<u64>(input)?))
+        "undo_stop" => to.say(d.undo_stop())
+        "agenda_link" => {
+            let it: Linked = onset.ffi.mac.calls.read(input)?
+            to.say(d.agenda_link(it.id, it.joins))
+        }
+        "link" => to.say(d.link(onset.ffi.mac.calls.read<str>(input)?))
+        _ => tell(mut d, what, input, to)?
+    }
+}
+
+/// What has no answer.
+fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { onset.ffi.host.Host } fails { onset.core.error.InflectError } {
+    match what {
+        "ended" => d.ended()
+        "talk_done" => {
+            let it: TalkDone = onset.ffi.mac.calls.read(input)?
+            d.talk_done(it.done, it.now)
+        }
+        "pointed" => {
+            let it: Pointed = onset.ffi.mac.calls.read(input)?
+            d.pointed(it.over, it.now)
+        }
+        "later" => d.later(onset.ffi.mac.calls.read<u64>(input)?)
+        "opened" => d.opened()
+        "set_agenda" => {
+            let it: Agenda = onset.ffi.mac.calls.read(input)?
+            d.set_agenda(it.events, it.reminders, it.zone, it.now)
+        }
+        "clear_agenda" => d.clear_agenda()
+        "reminder_done" => d.reminder_done(onset.ffi.mac.calls.read<str>(input)?)
+        _ => return 0
+    }
+    to.say(Done {})
+}

@@ -26,10 +26,10 @@ struct Row {
     release_ms: Option<u32> = .None
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 struct Memory { app: Option<u64>, speech: Option<u64>, rewrite: Option<u64> }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 struct Last { done: bool, memory_mb: Memory }
 
 struct Options {
