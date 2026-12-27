@@ -283,15 +283,32 @@ struct Behavior {
         defer { panel.orderOut(nil) }
         func words(_ view: some View) async throws -> String {
             let page = NSHostingView(rootView: view.onset(store))
+            page.sizingOptions = []
+            page.frame = CGRect(origin: .zero, size: LayoutSize.window)
+            panel.setContentSize(LayoutSize.window)
             panel.contentView = page
             await Task.detached {
                 var windows: CFTypeRef?
                 _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
             }.value
             try await Task.sleep(for: .milliseconds(250))
+            return visibleWords()
+        }
+        func visibleWords() -> String {
+            guard let page = panel.contentView else { return "" }
             return elements(page).flatMap { element in
                 ["accessibilityLabel", "accessibilityValue"].compactMap { element.value(forKey: $0) as? String }
             }.joined(separator: "\n")
+        }
+        func clickControl(_ name: String) async throws {
+            guard let page = panel.contentView, let control = elements(page).first(where: {
+                $0.value(forKey: "accessibilityIdentifier") as? String == name ||
+                    $0.value(forKey: "accessibilityLabel") as? String == name
+            }), let frame = control.value(forKey: "accessibilityFrame") as? CGRect, !frame.isEmpty else {
+                throw EngineFailure(message: "Missing \(name) in\n\(visibleWords())")
+            }
+            click(panel.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), in: panel)
+            try await Task.sleep(for: .milliseconds(250))
         }
         func expect(_ page: String, shows shown: [String] = [], hides hidden: [String] = [], _ when: String) throws {
             for text in shown where !page.contains(text) { throw EngineFailure(message: "\(when): missing \(text) in\n\(page)") }
@@ -302,6 +319,14 @@ struct Behavior {
         let none = languageModels(installed: [], chosen: nil)
         guard let needed = none.needed else { throw EngineFailure(message: "Nothing is said without a language model") }
         guard let custom = store.settings.modes.last(where: \.custom) else { throw EngineFailure(message: "No custom mode") }
+
+        guard let activeSpeech = store.activeModel, let alternative = store.catalog.first(where: {
+            $0.kind == .speech && $0.id != activeSpeech.id
+        }) else { throw EngineFailure(message: "Need a choice of speech models") }
+        let change = "Change " + activeSpeech.name
+        try expect(await words(ModelsPage()), shows: [change], hides: [alternative.name], "Current speech model")
+        try await clickControl(change)
+        try expect(visibleWords(), shows: ["Download " + alternative.name], "Other speech models")
 
         store.openLanguageModels()
         precondition(store.section == .models && store.modelKind == .llm, "The language model is set up on Models")
@@ -348,7 +373,8 @@ struct Behavior {
         guard let another = alone.needed, another != needed, alone.about != none.about else {
             throw EngineFailure(message: "A model made for dictation passes for one that follows instructions, or for none")
         }
-        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model"], "Models with a model made for dictation alone")
+        try expect(await words(ModelsPage()), shows: [alone.about, download, "Test the model", "Recommended"],
+                   "Models with a model made for dictation alone")
         try expect(await words(ModesPage()), shows: [another], "Modes with a model made for dictation alone")
         try expect(await words(ModeEditor(mode: custom)), shows: [another, download], hides: [keepsText],
                    "Mode editor with a model made for dictation alone")
@@ -369,29 +395,32 @@ struct Behavior {
         try expect(await words(ModeEditor(mode: custom)), shows: [keepsText], "Mode editor with the model")
 
         guard let openai = ProviderPreset.services.first(where: { $0.id == "openai" }) else { throw EngineFailure(message: "No OpenAI preset") }
-        try expect(await words(ServiceSheet(preset: openai, saved: nil)), shows: ["API key", "Connect"],
-                   hides: ["Test connection", "Disconnect"], "A service before it is connected")
+        try expect(await words(ServiceSheet(preset: openai, saved: nil)), shows: ["API key", "Connect", "Advanced"],
+                   hides: ["Test connection", "Disconnect", "Model"], "A service before it is connected")
         store.perform { try $0.createProvider(ProviderConfig(id: openai.id, name: openai.rawValue,
             kind: .openAiCompatible(baseUrl: openai.endpoint, model: openai.defaultModel, key: "sample"))) }
         store.perform { try $0.updateMode({ var mode = custom; mode.polish = .llm(openai.id); return mode }()) }
-        try expect(await words(ModelsPage()), shows: [modelsServicesAbout(connected: true), "Edit OpenAI", "Rewrites \(custom.name)."],
+        try expect(await words(ModelsPage()), shows: [modelsServicesAbout(connected: true), "Manage OpenAI", "Rewrites \(custom.name)."],
                    "Models with a connected service")
         try expect(await words(ServiceSheet(preset: openai, saved: store.service(openai))),
-                   shows: ["API key", "Test connection", "Disconnect"], "A connected service")
+                   shows: ["Fix my slips", "Connection settings"], hides: ["Test connection", "Save", "API key"], "A connected service")
+        try await clickControl("Connection settings")
+        try expect(visibleWords(), shows: ["API key", "Test connection", "Disconnect", "Model"], hides: ["Save"], "Service settings")
 
-        // ChatGPT is signed in to instead: no key, and one main button for each state.
-        try expect(await words(ModelsPage()), shows: [CoreCopy.chatgptAbout, CoreCopy.chatgptContinue], hides: ["Edit ChatGPT"],
+        // ChatGPT connects in the browser. Only the user's switch may enable correction.
+        try expect(await words(ModelsPage()), shows: [CoreCopy.chatgptAbout, "Set up ChatGPT…"], hides: ["Manage ChatGPT"],
                    "Models before a ChatGPT sign-in")
         let plan = ProviderConfig(id: .chatgpt, name: "ChatGPT", kind: .chatGpt(model: "gpt-6-luna", key: "sample"))
         let states: [(FfiChatGptState, limit: Bool, shows: [String], hides: [String])] = [
-            (.signedOut, false, [CoreCopy.chatgptSignedOut, CoreCopy.chatgptContinue], ["API key", "Disconnect"]),
+            (.signedOut, false, [CoreCopy.chatgptSignedOut, CoreCopy.chatgptContinue, CoreCopy.fixSlipsWritten], ["API key", "Disconnect"]),
             (.waitingForBrowser, false, [CoreCopy.chatgptWaiting, "Cancel"], [CoreCopy.chatgptContinue]),
-            (.connected(planUse: false), false, [CoreCopy.chatgptPlanOff, CoreCopy.chatgptAllowPlan, "Disconnect"], [CoreCopy.chatgptInUse]),
-            (.signInAgain, false, [CoreCopy.chatgptSignInAgain, CoreCopy.chatgptOtherAccount], [CoreCopy.chatgptInUse]),
-            (.connected(planUse: true), true, [CoreCopy.chatgptLimit, CoreCopy.chatgptManageUsage], [CoreCopy.chatgptInUse]),
-            (.connected(planUse: true), false, [CoreCopy.chatgptInUse, CoreCopy.chatgptManageUsage, CoreCopy.chatgptSlips, "Test connection",
-                                                      "Disconnect", "Done"],
-             ["API key", CoreCopy.chatgptContinue, "Save"])
+            (.connected(planUse: false), false, [CoreCopy.chatgptPlanOff, CoreCopy.chatgptAllowPlan, "Connection settings"], ["Fix my slips"]),
+            (.signInAgain, false, [CoreCopy.chatgptSignInAgain, "Connection settings"], ["Fix my slips"]),
+            (.connected(planUse: true), true, [CoreCopy.chatgptLimit, CoreCopy.chatgptManageUsage], ["Fixes your slips"]),
+            (.connected(planUse: true), false, [CoreCopy.serviceConnected, "Fix my slips", "Off", "Done", "Connection settings",
+                                                "ChatGPT gets your text only when you seem to correct yourself", "about a second",
+                                                "Never audio or text from password fields", "plan’s limits"],
+             ["API key", CoreCopy.chatgptContinue, "Save", "Test connection", "Disconnect", "gpt-6-luna"])
         ]
         for (state, limit, shown, hidden) in states {
             let known = state != .signedOut && state != .waitingForBrowser
@@ -403,8 +432,31 @@ struct Behavior {
             await store.readChatgpt()
             try expect(await words(ChatGptSheet()), shows: shown, hides: hidden, "ChatGPT, \(state)")
         }
-        try expect(await words(ModelsPage()), shows: ["Edit ChatGPT", CoreCopy.chatgptInUse], hides: [CoreCopy.chatgptContinue],
-                   "Models with a ChatGPT plan")
+        // Simulate the browser returning while the same sheet remains open.
+        engine.deleteProvider(plan.id)
+        engine.chatgpt = ChatGptStatus(state: .waitingForBrowser, email: nil, knowsAccount: false, limitReached: false, problem: nil)
+        await store.readChatgpt()
+        try expect(await words(ChatGptSheet()), shows: [CoreCopy.chatgptWaiting], "Browser open")
+        engine.createProvider(plan)
+        engine.chatgpt = ChatGptStatus(state: .connected(planUse: true), email: "person@example.com", knowsAccount: true,
+                                       limitReached: false, problem: nil)
+        try await Task.sleep(for: .milliseconds(750))
+        try expect(visibleWords(), shows: ["Fix my slips", "Off"], hides: ["Save"], "Browser returned")
+        precondition(engine.settings.record.fixSlips == nil, "Signing in enabled corrections without permission")
+        try await clickControl("fix_slips")
+        precondition(engine.settings.record.fixSlips == "chatgpt", "Fix my slips did not select ChatGPT")
+        try expect(visibleWords(), shows: ["\nOn\n", "Done"], hides: ["Save", "Off"], "Fix my slips on")
+        try expect(await words(ModelsPage()), shows: ["Manage ChatGPT", "Fixes your slips when you correct yourself."],
+                   hides: [CoreCopy.chatgptContinue], "Models with ChatGPT in use")
+        try expect(await words(FixSlipsRow()), shows: ["ChatGPT", "Fix my slips"], "General with ChatGPT in use")
+        try expect(await words(ChatGptSheet()), shows: ["Fix my slips", "\nOn\n"], "Reopened ChatGPT")
+        try await clickControl("fix_slips")
+        precondition(engine.settings.record.fixSlips == nil, "Fix my slips did not turn off")
+        try expect(visibleWords(), shows: ["Off"], "Fix my slips off")
+        try await clickControl("Connection settings")
+        try expect(visibleWords(), shows: ["gpt-6-luna", "Test connection", "Disconnect", CoreCopy.chatgptOtherAccount, CoreCopy.chatgptManageUsage],
+                   hides: ["Save"], "ChatGPT settings")
+        print("PASS ChatGPT needs consent and the switch sets and clears fix_slips")
         engine.deleteProvider(plan.id)
         store.reload()
 

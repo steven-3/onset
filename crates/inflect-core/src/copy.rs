@@ -123,13 +123,30 @@ pub fn own_voice_about(
     }
 }
 
-/// Under "Fix slips with a service". Picking one is the consent, so this says where the words go.
-pub const FIX_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. Only a dictation in which you seem to take something back leaves your Mac, whatever the app or the mode, and takes a second longer. Never one in a password field.";
-
-/// The choice that sends nothing.
+/// Choosing a service lets it see a dictation that may contain a correction.
+pub const FIX_SLIPS_ABOUT: &str = "Onset sends text to the service only when you seem to correct yourself. \
+    This adds about a second. Never audio or text from password fields.";
 pub const FIX_SLIPS_OFF: &str = "Off";
-/// In place of the choices while no service is connected.
-pub const FIX_SLIPS_CONNECT: &str = "Connect a service";
+pub const FIX_SLIPS_ON: &str = "On";
+pub const FIX_SLIPS_PAUSED: &str = "Paused";
+pub const FIX_SLIPS_CONNECT: &str = "Set up ChatGPT…";
+pub const FIX_SLIPS_SAY: &str = "You say";
+pub const FIX_SLIPS_TYPE: &str = "Onset types";
+pub const FIX_SLIPS_SPOKEN: &str = "Meet on Tuesday, I meant Wednesday.";
+pub const FIX_SLIPS_WRITTEN: &str = "Meet on Wednesday.";
+pub const FIX_SLIPS_ACTIVE: &str = "Fixes your slips when you correct yourself.";
+pub const FIX_SLIPS_INACTIVE: &str = "Connected. Fix my slips is off here.";
+
+pub fn fix_slips_consent(name: &str, replaces: Option<&str>) -> String {
+    let mut text = format!(
+        "{name} gets your text only when you seem to correct yourself. \
+         Never audio or text from password fields."
+    );
+    if let Some(other) = replaces {
+        text.push_str(&format!(" This replaces {other}."));
+    }
+    text
+}
 
 /// Under "Learn from your corrections" while nothing may be kept.
 pub const LEARN_NEEDS_HISTORY: &str = "Off while dictations are not saved.";
@@ -330,32 +347,43 @@ pub const MODEL_CHECKING: &str = "Checking…";
 pub const MODEL_DELETE: &str = "Delete model";
 pub const MODEL_DELETE_ABOUT: &str = "You can download it again.";
 
-// The line under each group says what it does, whether it is there, and what happens without it.
 pub fn models_speech_about(installed: bool, in_use: bool) -> &'static str {
     match (installed, in_use) {
-        (_, true) => "Turns your voice into text. Installed. Onset cannot dictate without it.",
-        (true, false) => {
-            "Turns your voice into text. Installed, but none is in use, so Onset cannot dictate yet."
-        }
-        (false, false) => "Turns your voice into text. Not installed, so Onset cannot dictate yet.",
+        (_, true) => "Turns your voice into text on this device.",
+        (true, false) => "Choose a speech model to start dictating.",
+        (false, false) => "Onset cannot dictate yet. Download a speech model to get started.",
     }
 }
 
 pub fn models_rewriting_about(installed: LanguageModels) -> &'static str {
     match installed {
-        LanguageModels::FollowInstructions => {
-            "Follows the instructions of modes you write yourself, and also edits in Clean and \
-             Professional. Installed. The built-in modes work without it."
-        }
+        LanguageModels::FollowInstructions => "Built-in modes work without a model.",
         LanguageModels::ForDictation => {
-            "Edits in Clean and Professional. Installed. Modes you write yourself need another \
-             model. The built-in modes work without one."
+            "Installed. Modes you write yourself need another model. Built-in modes work without one."
         }
-        LanguageModels::None => {
-            "Only modes you write yourself need a language model. Not installed. The built-in \
-             modes work without it."
-        }
+        LanguageModels::None => "Optional. Built-in modes work without a download.",
     }
+}
+
+pub const REWRITING_TIMES: &str = "Typical times for one sentence on an M4.";
+
+/// Only the three downloads measured on the M4 have a time. Imported models keep their own details.
+pub fn rewriting_model_about(id: &str, size: &str) -> Option<String> {
+    let (time, modes) = match id {
+        "qwen2.5-1.5b-instruct-q4_k_m" => {
+            ("0.2 s", "For simple custom modes, Clean and Professional.")
+        }
+        "qwen3.5-4b-q4_k_m" => (
+            "0.6 s",
+            "Better for complex custom modes. Also works in Clean and Professional.",
+        ),
+        "openwhispr-text-edit-0.8b-v1-q4_k_m" => (
+            "0.2 s",
+            "Smallest download. English edits in Clean and Professional only.",
+        ),
+        _ => return None,
+    };
+    Some(format!("{time} · {size} · {modes}"))
 }
 
 /// What a person reads before a model whose license asks something of them is downloaded.
@@ -381,11 +409,9 @@ pub fn model_license(license: &str) -> Option<ModelLicense> {
 
 pub fn models_services_about(connected: bool) -> &'static str {
     if connected {
-        "Rewrite with a service you have, in the modes you choose. Connected. Without one, \
-         word rules do the work."
+        "To rewrite text in a specific mode, choose a service in Modes."
     } else {
-        "Rewrite with a service you have, in the modes you choose. None is connected, and Onset \
-         works without one."
+        "Optional. Connect a service to fix slips or rewrite text in a mode you choose."
     }
 }
 
@@ -401,6 +427,15 @@ pub fn model_about(description: &str, languages: usize, bytes: u64) -> String {
 }
 
 // The sheet of a connected service.
+pub const MODEL_CHANGE: &str = "Change";
+pub const MODEL_SHOW_LESS: &str = "Show less";
+pub const SERVICE_CONNECTED: &str = "Connected";
+pub const SERVICE_SETTINGS: &str = "Connection settings";
+pub const SERVICE_MANAGE: &str = "Manage";
+pub const SERVICE_SETUP: &str = "Set up…";
+pub const SERVICE_KEY_ABOUT: &str =
+    "Connect with your API key, then choose whether to fix slips or rewrite text in a mode.";
+pub const SERVICE_ADVANCED: &str = "Advanced";
 pub const SERVICE_CONNECT_ONE: &str = "Connect a service";
 pub const SERVICE_CONNECT_ANOTHER: &str = "Connect another service";
 pub const SERVICE_CHOOSE: &str = "Choose service";
@@ -428,37 +463,32 @@ pub const SERVICE_NOT_AVAILABLE: &str = "Not available";
 
 // The sheet of a ChatGPT plan, which is signed in to in the browser.
 pub const CHATGPT_CONTINUE: &str = "Continue with ChatGPT";
-pub const CHATGPT_ABOUT: &str = "Rewrite with the ChatGPT plan you have. It counts toward the \
-    limits of your plan, and Onset charges nothing.";
-pub const CHATGPT_SIGNED_OUT: &str = "Not signed in";
-pub const CHATGPT_WAITING: &str = "Waiting for your browser";
-pub const CHATGPT_WAITING_ABOUT: &str = "Sign in and allow Onset to use your plan there.";
-pub const CHATGPT_IN_USE: &str = "Using ChatGPT plan";
-pub const CHATGPT_PLAN_OFF: &str = "Signed in, plan use is off";
+pub const CHATGPT_ABOUT: &str = "Fix spoken mistakes with your ChatGPT plan.";
+pub const CHATGPT_SIGNED_OUT: &str =
+    "After sign-in, you choose whether to turn on Fix my slips. Onset charges nothing.";
+pub const CHATGPT_WAITING: &str = "Finish signing in to ChatGPT";
+pub const CHATGPT_WAITING_ABOUT: &str =
+    "Allow Onset to use your plan in the browser, then return here.";
+pub const CHATGPT_PLAN_OFF: &str = "Allow Onset to use your plan";
 pub const CHATGPT_PLAN_OFF_ABOUT: &str =
-    "Onset may not use your ChatGPT plan yet. Allow it, or connect another service with a key.";
+    "You’re signed in. Give Onset permission in your browser to continue.";
 pub const CHATGPT_ALLOW_PLAN: &str = "Allow plan use";
 pub const CHATGPT_SIGN_IN_AGAIN: &str = "Sign in again";
 pub const CHATGPT_SIGN_IN_AGAIN_ABOUT: &str =
-    "ChatGPT ended the sign-in. Until you sign in again, word rules do the work.";
+    "Your ChatGPT session ended. You can keep dictating while ChatGPT is off.";
 pub const CHATGPT_OTHER_ACCOUNT: &str = "Use another account";
 pub const CHATGPT_MANAGE_USAGE: &str = "Manage usage";
 pub const CHATGPT_USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
-pub const CHATGPT_LIMIT: &str = "Usage limit reached";
+pub const CHATGPT_LIMIT: &str = "ChatGPT usage limit reached";
 pub const CHATGPT_LIMIT_ABOUT: &str =
-    "Review the limit of your plan or of Onset in ChatGPT. Until then, word rules do the work.";
+    "You can keep dictating. Onset uses word rules until your limit resets.";
 pub const CHATGPT_NOT_ELIGIBLE: &str =
     "OpenAI does not offer plan use in other apps for this ChatGPT account.";
-/// The switch in the sheet of ChatGPT that picks it for `fix_slips`.
-pub const CHATGPT_SLIPS: &str = "Fix my slips";
-pub const CHATGPT_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. \
-    Only a dictation in which you seem to take something back goes to ChatGPT, and takes a second \
-    longer. Never your audio, and never from a password field.";
+pub const CHATGPT_PLAN_LIMITS: &str = "ChatGPT use counts toward your plan’s limits.";
+pub const CHATGPT_SLIPS_COST: &str =
+    "This adds about a second and counts toward your plan’s limits.";
 pub const CHATGPT_TEST_ABOUT: &str = "Checks the sign-in and the model.";
-pub const CHATGPT_WELCOME: &str = "You're using your ChatGPT plan";
-pub const CHATGPT_WELCOME_ABOUT: &str = "Rewriting in the modes you pick ChatGPT for uses your \
-    ChatGPT plan. You can manage usage in ChatGPT settings.";
-pub const CHATGPT_WELCOME_DONE: &str = "Got it";
+
 pub const CHATGPT_NOT_REVOKED: &str = "Onset forgot the sign-in, but could not tell OpenAI. To end \
     it there too, disconnect Onset in ChatGPT settings.";
 
@@ -572,10 +602,23 @@ pub fn language_model_needed(installed: LanguageModels) -> Option<&'static str> 
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
     format!(
-        "Onset sends your words to {name} in the modes you pick it for, and when you take \
-         something back if you pick it to fix slips. Never your audio. Otherwise styles chosen by app use only the \
-         built-in model."
+        "Onset sends text to {name} in the modes you choose. If you turn on Fix my slips, \
+         it also sends dictations that sound like corrections. Never audio or text from password fields."
     )
+}
+
+/// Status on the Models page, including the modes the service rewrites independently.
+pub fn service_usage(modes: &[String], fixes_slips: bool) -> String {
+    let status = if fixes_slips {
+        FIX_SLIPS_ACTIVE
+    } else {
+        FIX_SLIPS_INACTIVE
+    };
+    if modes.is_empty() {
+        status.to_owned()
+    } else {
+        format!("{status} {}", service_rewrites(modes))
+    }
 }
 
 pub fn language_model_keeps_text() -> String {

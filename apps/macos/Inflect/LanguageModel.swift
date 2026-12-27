@@ -1,4 +1,11 @@
+import InflectCore
 import SwiftUI
+
+extension ModelSpec {
+    var rewritingGuide: String? {
+        kind == .llm ? rewritingModelAbout(id: id.value, size: size) : nil
+    }
+}
 
 /// One quiet line where the user is anyway: what the language model is for, its download, and a way
 /// to send the line away for good. `compact` stacks it for the menu.

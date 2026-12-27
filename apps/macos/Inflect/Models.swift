@@ -40,6 +40,7 @@ struct ModelsPage: View {
     @State private var adding = false
     @State private var storage = false
     @State private var importing = false
+    @State private var showSpeech = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -53,8 +54,8 @@ struct ModelsPage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.section) {
                         speech.id(ModelKind.speech)
-                        rewriting.id(ModelKind.llm)
-                        ConnectedServices()
+                        ConnectedServices().id(ModelKind.llm)
+                        rewriting
                         if store.diskBytes > 0 {
                             HStack {
                                 Text("\(ModelSpec.format(store.diskBytes)) on this Mac").muted()
@@ -66,6 +67,7 @@ struct ModelsPage: View {
                 }.scrollerInMargin()
                     .task(id: store.modelKind) {
                         guard let kind = store.modelKind else { return }
+                        if kind == .speech { showSpeech = true }
                         // The groups have no place yet when the page has only just appeared.
                         try? await Task.sleep(for: .milliseconds(50))
                         reader.scrollTo(kind, anchor: .top)
@@ -94,25 +96,32 @@ struct ModelsPage: View {
     private var speech: some View {
         let installed = store.installed.contains { $0.spec.kind == .speech }
         return CardGroup(CoreCopy.modelsSpeech, about: modelsSpeechAbout(installed: installed, inUse: store.activeModel != nil)) {
-            rows(.speech, recommend: !installed)
-        }
-    }
-
-    private var rewriting: some View {
-        CardGroup(CoreCopy.modelsRewriting, about: store.languageModels.about) {
-            rows(.llm, recommend: false)
-            if store.languageModel != nil {
-                Rule()
-                ConnectionTest(service: "local", title: "Test the model", idle: "Checks that it loads and answers.")
+            let active = store.activeModel
+            let others = store.catalog.filter { $0.kind == .speech && $0.id != active?.id }
+            if let active {
+                ModelRow(model: active, recommend: false, expanded: others.isEmpty ? nil : $showSpeech)
+            }
+            let choices = others.filter { active == nil || showSpeech || store.progress[$0.id] != nil }
+            ForEach(choices) { model in
+                if active != nil || model.id != choices.first?.id { Rule() }
+                ModelRow(model: model, recommend: !installed && model.recommended)
             }
         }
     }
 
-    private func rows(_ kind: ModelKind, recommend: Bool) -> some View {
-        let models = store.catalog.filter { $0.kind == kind }
-        return ForEach(models) { model in
-            if model.id != models.first?.id { Rule() }
-            ModelRow(model: model, recommend: recommend && model.recommended)
+    private var rewriting: some View {
+        let models = store.catalog.filter { $0.kind == .llm }
+        let about = store.languageModels.about
+        let timed = models.contains { $0.rewritingGuide != nil }
+        return CardGroup(CoreCopy.modelsRewriting, about: timed ? "\(about) \(CoreCopy.rewritingTimes)" : about) {
+            ForEach(models) { model in
+                if model.id != models.first?.id { Rule() }
+                ModelRow(model: model, recommend: model.recommended)
+            }
+            if let active = store.languageModel {
+                Rule()
+                ConnectionTest(service: "local", title: "Test the model", idle: "Checks that it loads and answers.").id(active.id)
+            }
         }
     }
 }
@@ -122,6 +131,7 @@ private struct ModelRow: View {
     @Environment(Store.self) private var store
     let model: ModelSpec
     let recommend: Bool
+    var expanded: Binding<Bool>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.gap) {
@@ -129,9 +139,10 @@ private struct ModelRow: View {
                 VStack(alignment: .leading, spacing: Space.unit) {
                     HStack(spacing: Space.small) {
                         Text(model.name).font(Type.label).lineLimit(2).help(model.license)
-                        if recommend { Text("Recommended").pill().besideName() }
+                        if recommend { Text(CoreCopy.modelRecommended).pill().besideName() }
                     }
-                    Text(model.about).font(Type.body).muted().lineLimit(2).help(model.about)
+                    let about = model.rewritingGuide ?? model.about
+                    Text(about).font(Type.body).muted().lineLimit(2).help(about)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 control.fixedSize()
             }
@@ -142,10 +153,16 @@ private struct ModelRow: View {
     @ViewBuilder private var control: some View {
         let speech = model.kind == .speech
         if model.id == (speech ? store.activeModel : store.languageModel)?.id {
-            Image(systemName: "checkmark").font(Type.control)
-                .accessibilityLabel("\(model.name) is in use")
+            HStack(spacing: Space.gap) {
+                Label(CoreCopy.modelInUse, systemImage: "checkmark").font(Type.control)
+                    .foregroundStyle(Onset.success).accessibilityLabel("\(model.name) is in use")
+                if let expanded {
+                    Button(expanded.wrappedValue ? CoreCopy.modelShowLess : CoreCopy.modelChange) { expanded.wrappedValue.toggle() }
+                        .accessibilityLabel(expanded.wrappedValue ? CoreCopy.modelShowLess : "\(CoreCopy.modelChange) \(model.name)")
+                }
+            }
         } else if store.installed.contains(where: { $0.spec.id == model.id }) {
-            Button("Use") {
+            Button(CoreCopy.modelUse) {
                 if speech { store.perform { try $0.selectModel(model.id) } } else { store.useLanguageModel(model) }
             }.accessibilityLabel("Use \(model.name)")
         } else {
@@ -159,7 +176,7 @@ struct ModelDownloadButton: View {
     @Environment(Store.self) private var store
     @State private var license: FfiModelLicense?
     let model: ModelSpec
-    var title = "Download"
+    var title = CoreCopy.modelDownload
 
     var body: some View {
         if let progress = store.progress[model.id] {

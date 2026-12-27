@@ -33,10 +33,10 @@ extension ProviderConfig {
 extension ConnectionVerdict {
     var title: String {
         switch self {
-        case .works: "Test passed"
-        case .badKey: "Bad API key"
-        case .wrongModel: "Wrong model"
-        case .unreachable: "Unreachable"
+        case .works: CoreCopy.serviceTestPassed
+        case .badKey: CoreCopy.serviceBadKey
+        case .wrongModel: CoreCopy.serviceWrongModel
+        case .unreachable: CoreCopy.serviceUnreachable
         case .notAvailable: CoreCopy.serviceNotAvailable
         }
     }
@@ -58,18 +58,22 @@ struct ConnectedServices: View {
         let connected = services.filter { $0.1 != nil }.map(\.0)
         let chatgpt = store.settings.providers.contains { $0.id == .chatgpt }
         CardGroup(CoreCopy.modelsServices, about: modelsServicesAbout(connected: chatgpt || !connected.isEmpty)) {
-            ChatGptRow(use: use(of: .chatgpt))
-            Rule()
+            ChatGptRow()
             ForEach(connected) { service in
-                SettingRow(service.rawValue, help: use(of: service.id)) {
-                    Button("Edit") { sheet = service }.accessibilityLabel("Edit \(service.rawValue)")
-                }
                 Rule()
+                SettingRow(service.rawValue, help: store.usage(of: service.id)) {
+                    Button(CoreCopy.serviceManage) { sheet = service }.accessibilityLabel("\(CoreCopy.serviceManage) \(service.rawValue)")
+                }
             }
-            SettingRow(connected.isEmpty ? "Connect a service" : "Connect another service") {
-                MenuButton("Connect a service", value: "Choose service") {
-                    ForEach(services.filter { $0.1 == nil }.map(\.0)) { service in
-                        Button(service.rawValue) { sheet = service }
+            let available = services.filter { $0.1 == nil }.map(\.0)
+            if !available.isEmpty {
+                Rule()
+                let label = connected.isEmpty && !chatgpt ? CoreCopy.serviceConnectOne : CoreCopy.serviceConnectAnother
+                SettingRow(label) {
+                    MenuButton(label, value: CoreCopy.serviceChoose) {
+                        ForEach(available) { service in
+                            Button(service.rawValue) { sheet = service }
+                        }
                     }
                 }
             }
@@ -77,13 +81,77 @@ struct ConnectedServices: View {
         .motion(connected)
         .sheet(item: $sheet) { ServiceSheet(preset: $0, saved: store.service($0)) }
     }
+}
 
-    private func use(of service: ProviderId) -> String {
-        let modes = store.settings.modes.filter { $0.polish == .llm(service) }.map(\.name)
-        let fixes = store.settings.fixSlips == service ? "Fixes your slips." : nil
-        let rewrites = modes.isEmpty ? nil : "Rewrites \(modes.formatted(.list(type: .and)))."
-        let uses = [fixes, rewrites].compactMap(\.self)
-        return uses.isEmpty ? "Not in use yet. Choose it for a mode in Modes." : uses.joined(separator: " ")
+extension Store {
+    func usage(of service: ProviderId) -> String {
+        let modes = settings.modes.filter { $0.polish == .llm(service) }.map(\.name)
+        return serviceUsage(modes: modes, fixesSlips: settings.fixSlips == service)
+    }
+}
+
+struct ConnectedAccount: View {
+    var email: String?
+
+    var body: some View {
+        HStack(spacing: Space.small) {
+            Image(systemName: "checkmark.circle").foregroundStyle(Onset.success)
+            Text(CoreCopy.serviceConnected).font(Type.control)
+            if let email { Text(email).muted().lineLimit(1).truncationMode(.middle).help(email) }
+        }
+    }
+}
+
+struct SlipExample: View {
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: Space.row, verticalSpacing: Space.small) {
+            GridRow {
+                Text(CoreCopy.fixSlipsSay).muted()
+                Text(CoreCopy.fixSlipsSpoken).foregroundStyle(Onset.secondary)
+            }
+            GridRow {
+                Text(CoreCopy.fixSlipsType).muted()
+                Text(CoreCopy.fixSlipsWritten).font(Type.label)
+            }
+        }.cardRow()
+    }
+}
+
+/// One provider at a time. The switch writes the same choice as Settings > General.
+struct ServiceSlips: View {
+    @Environment(Store.self) private var store
+    let service: ProviderConfig
+    var paused = false
+
+    private var selected: Bool { store.settings.fixSlips == service.id }
+    private var consent: String {
+        let other = selected ? nil : store.settings.providers.first { $0.id == store.settings.fixSlips }
+        let text = fixSlipsConsent(name: service.name, replaces: other?.name)
+        return service.id == .chatgpt ? "\(text) \(CoreCopy.chatgptSlipsCost)" : text
+    }
+
+    var body: some View {
+        let label = SettingMeta.label("fix_slips")
+        let help = consent
+        let value = selected ? (paused ? CoreCopy.fixSlipsPaused : CoreCopy.fixSlipsOn) : CoreCopy.fixSlipsOff
+        Card {
+            VStack(alignment: .leading, spacing: Space.small) {
+                HStack(spacing: Space.small) {
+                    Text(label).font(Type.label)
+                    Spacer()
+                    Text(value).foregroundStyle(selected && !paused ? Onset.text : Onset.secondary)
+                    Toggle(label, isOn: Binding(get: { selected }, set: { on in
+                        store.update { $0.fixSlips = on ? service.id : nil }
+                    }))
+                    .labelsHidden().accessibilityIdentifier("fix_slips")
+                    .accessibilityHint(help)
+                    .disabled(paused && !selected)
+                }
+                Text(help).muted().fixedSize(horizontal: false, vertical: true)
+            }.cardRow()
+            Rule()
+            SlipExample()
+        }
     }
 }
 
@@ -91,7 +159,7 @@ struct ConnectedServices: View {
 struct ConnectionTest: View {
     @Environment(Store.self) private var store
     let service: ProviderId
-    var title = "Test connection"
+    var title = CoreCopy.serviceTestName
     let idle: String
     var blocked = false
     @State var result: ConnectionVerdict?
@@ -110,7 +178,7 @@ struct ConnectionTest: View {
                     } else { Text(message ?? idle).muted() }
                 }.font(Type.body).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Button(testing ? "Testing…" : "Test") { Task { await test() } }
+            Button(testing ? CoreCopy.serviceTesting : CoreCopy.serviceTest) { Task { await test() } }
                 .disabled(testing || blocked).accessibilityLabel(title)
         }.cardRow()
     }
@@ -137,22 +205,25 @@ struct ServiceSheet: View {
     @State private var reveal = false
     @State private var problem: String?
     @State private var disconnecting = false
+    @State private var managing = false
+    @State private var advanced = false
     /// An answer is about the settings it was asked with, so each change starts the test over.
     @State private var edition = 0
 
     init(preset: ProviderPreset, saved: ProviderConfig?, example: ConnectionVerdict? = nil) {
         self.preset = preset
         self.example = example
+        _managing = State(initialValue: example != nil)
+        let fields = Self.fields(preset, saved)
+        _endpoint = State(initialValue: fields.endpoint)
+        _model = State(initialValue: fields.model)
+    }
+
+    private static func fields(_ preset: ProviderPreset, _ saved: ProviderConfig?) -> (endpoint: String, model: String) {
         switch saved?.kind {
-        case let .openAiCompatible(url, name, _):
-            _endpoint = State(initialValue: url)
-            _model = State(initialValue: name)
-        case let .anthropic(name, _), let .gemini(name, _):
-            _endpoint = State(initialValue: preset.endpoint)
-            _model = State(initialValue: name)
-        default:
-            _endpoint = State(initialValue: preset.endpoint)
-            _model = State(initialValue: preset.defaultModel)
+        case let .openAiCompatible(url, name, _): (url, name)
+        case let .anthropic(name, _), let .gemini(name, _): (preset.endpoint, name)
+        default: (preset.endpoint, preset.defaultModel)
         }
     }
 
@@ -169,57 +240,100 @@ struct ServiceSheet: View {
     private var changed: Bool { config != saved || !key.isEmpty }
 
     var body: some View {
+        Group {
+            if let saved, !managing {
+                SheetPage(preset.rawValue) {
+                    ConnectedAccount()
+                    ServiceSlips(service: saved)
+                } buttons: {
+                    Button(CoreCopy.serviceSettings) { managing = true }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+                    Spacer()
+                    Button("Done") { dismiss() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
+                }.onExitCommand { dismiss() }
+            } else {
+                editor
+            }
+        }
+        .motion(saved != nil)
+        .motion(managing)
+        .onChange(of: [key, endpoint, model]) {
+            edition += 1
+            if changed { problem = nil }
+        }
+        .confirmationDialog(serviceDisconnectQuestion(name: preset.rawValue), isPresented: $disconnecting) {
+            Button(CoreCopy.serviceDisconnect, role: .destructive) {
+                if store.perform({ try $0.deleteProvider(preset.id) }) { dismiss() }
+            }
+        } message: { Text(CoreCopy.serviceDisconnectAbout) }
+    }
+
+    private var editor: some View {
         SheetPage(preset.rawValue) {
-            Text(serviceUsedFor(name: preset == .custom ? "this service" : preset.rawValue))
-                .muted().fixedSize(horizontal: false, vertical: true)
             if preset.local || preset == .custom {
-                LineField("Base URL", text: $endpoint).labeled("Base URL")
+                LineField(CoreCopy.serviceUrl, text: $endpoint).labeled(CoreCopy.serviceUrl)
+            } else if saved == nil {
+                Text(CoreCopy.serviceKeyAbout).muted().fixedSize(horizontal: false, vertical: true)
             }
-            if !preset.local {
-                HStack {
-                    let prompt = Text(saved?.keyRef == nil ? "" : "Leave blank to keep existing key").foregroundColor(Onset.muted)
-                    if reveal { TextField("API key", text: $key, prompt: prompt).accessibilityLabel("API key") }
-                    else { SecureField("API key", text: $key, prompt: prompt).accessibilityLabel("API key") }
-                    Button(reveal ? "Hide key" : "Show key", systemImage: reveal ? "eye.slash" : "eye") {
-                        reveal.toggle()
-                    }.buttonStyle(.icon).fieldEnd().help(reveal ? "Hide key" : "Show key")
-                }.field().labeled("API key", group: true)
+            if !preset.local { keyField }
+            if saved != nil || preset.local || preset == .custom || preset.defaultModel.isEmpty {
+                modelField
+            } else {
+                DisclosureGroup(CoreCopy.serviceAdvanced, isExpanded: $advanced) { modelField.padding(.top, Space.small) }
             }
-            LineField("Model", text: $model).labeled("Model")
             if saved != nil {
                 Card {
-                    ConnectionTest(service: preset.id, idle: changed ? "Save your changes before testing." : "Checks the address, the key and the model.",
-                                   blocked: changed, result: example).id(edition)
+                    ConnectionTest(service: preset.id, idle: changed ? CoreCopy.serviceTestSaveFirst : CoreCopy.serviceTestAbout,
+                                   blocked: changed, result: edition == 0 ? example : nil).id(edition)
                 }
             }
             if let problem { Text(problem).foregroundStyle(Onset.danger) }
         } buttons: {
             if saved != nil {
-                Button("Disconnect…", role: .destructive) { disconnecting = true }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+                Button(CoreCopy.serviceDisconnect + "…", role: .destructive) { disconnecting = true }
+                    .buttonStyle(.quiet).padding(.leading, -Space.gap)
             }
             Spacer()
-            Button(saved == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            Button(saved == nil ? "Connect" : "Save") { save() }.buttonStyle(.main).keyboardShortcut(.defaultAction).disabled(!changed)
-        }
-        .motion(saved != nil)
-        .onChange(of: [key, endpoint, model]) {
-            edition += 1
-            if changed { problem = nil }
-        }
-        .confirmationDialog("Disconnect \(preset.rawValue)?", isPresented: $disconnecting) {
-            Button("Disconnect", role: .destructive) {
-                if store.perform({ try $0.deleteProvider(preset.id) }) { dismiss() }
+            if changed {
+                Button("Cancel") { cancel() }.keyboardShortcut(.cancelAction)
+                Button(saved == nil ? CoreCopy.serviceConnect : "Save") { save() }
+                    .buttonStyle(.main).keyboardShortcut(.defaultAction)
+            } else {
+                Button("Back") { cancel() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
             }
-        } message: { Text("Modes that use it go back to word rules.") }
+        }.onExitCommand { cancel() }
+    }
+
+    private var modelField: some View {
+        LineField(CoreCopy.serviceModel, text: $model).labeled(CoreCopy.serviceModel)
+    }
+
+    private var keyField: some View {
+        HStack {
+            let prompt = Text(saved?.keyRef == nil ? "" : CoreCopy.serviceKeepKey).foregroundColor(Onset.muted)
+            if reveal { TextField(CoreCopy.serviceKey, text: $key, prompt: prompt).accessibilityLabel(CoreCopy.serviceKey) }
+            else { SecureField(CoreCopy.serviceKey, text: $key, prompt: prompt).accessibilityLabel(CoreCopy.serviceKey) }
+            Button(reveal ? "Hide key" : "Show key", systemImage: reveal ? "eye.slash" : "eye") {
+                reveal.toggle()
+            }.buttonStyle(.icon).fieldEnd().help(reveal ? "Hide key" : "Show key")
+        }.field().labeled(CoreCopy.serviceKey, group: true)
+    }
+
+    private func cancel() {
+        if saved == nil { dismiss() } else { managing = false }
+        key = ""
+        reveal = false
+        problem = nil
+        (endpoint, model) = Self.fields(preset, saved)
     }
 
     private func save() {
         if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            problem = "Enter a model name."
+            advanced = true
+            problem = CoreCopy.serviceNeedsModel
         } else if !preset.local && preset != .custom && saved?.keyRef == nil && key.isEmpty {
-            problem = "Enter an API key to connect."
+            problem = CoreCopy.serviceNeedsKey
         } else if (preset == .custom || preset.local) && URL(string: endpoint)?.host == nil {
-            problem = "Enter a valid base URL."
+            problem = CoreCopy.serviceNeedsUrl
         } else if store.perform({ engine in
             if !key.isEmpty, let ref = config.keyRef { try engine.saveAPIKey(key, for: ref) }
             if saved == nil { try engine.createProvider(config) } else { try engine.updateProvider(config) }
@@ -227,6 +341,7 @@ struct ServiceSheet: View {
             key = ""
             reveal = false
             problem = nil
+            managing = false
         }
     }
 }

@@ -365,7 +365,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "fix_slips",
             group: SettingGroup::Dictation,
-            label: "Fix slips with a service",
+            label: "Fix my slips",
             help: FIX_SLIPS_ABOUT,
             kind: SettingKind::PlatformList {
                 source: SettingListSource::Services,

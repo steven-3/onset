@@ -733,13 +733,54 @@ pub fn shared_copy() -> FfiSharedCopy {
         models_speech: copy::MODELS_SPEECH.to_owned(),
         models_rewriting: copy::MODELS_REWRITING.to_owned(),
         models_services: copy::MODELS_SERVICES.to_owned(),
+        fix_slips_on: copy::FIX_SLIPS_ON.to_owned(),
+        fix_slips_paused: copy::FIX_SLIPS_PAUSED.to_owned(),
+        fix_slips_say: copy::FIX_SLIPS_SAY.to_owned(),
+        fix_slips_type: copy::FIX_SLIPS_TYPE.to_owned(),
+        fix_slips_spoken: copy::FIX_SLIPS_SPOKEN.to_owned(),
+        fix_slips_written: copy::FIX_SLIPS_WRITTEN.to_owned(),
+        model_change: copy::MODEL_CHANGE.to_owned(),
+        model_show_less: copy::MODEL_SHOW_LESS.to_owned(),
+        model_recommended: copy::MODEL_RECOMMENDED.to_owned(),
+        model_use: copy::MODEL_USE.to_owned(),
+        model_download: copy::MODEL_DOWNLOAD.to_owned(),
+        rewriting_times: copy::REWRITING_TIMES.to_owned(),
+        model_in_use: copy::MODEL_IN_USE.to_owned(),
+        service_settings: copy::SERVICE_SETTINGS.to_owned(),
+        service_manage: copy::SERVICE_MANAGE.to_owned(),
+        service_setup: copy::SERVICE_SETUP.to_owned(),
+        service_key_about: copy::SERVICE_KEY_ABOUT.to_owned(),
+        service_advanced: copy::SERVICE_ADVANCED.to_owned(),
+        service_connect_one: copy::SERVICE_CONNECT_ONE.to_owned(),
+        service_connect_another: copy::SERVICE_CONNECT_ANOTHER.to_owned(),
+        service_choose: copy::SERVICE_CHOOSE.to_owned(),
+        service_connect: copy::SERVICE_CONNECT.to_owned(),
+        service_disconnect: copy::SERVICE_DISCONNECT.to_owned(),
+        service_disconnect_about: copy::SERVICE_DISCONNECT_ABOUT.to_owned(),
+        service_url: copy::SERVICE_URL.to_owned(),
+        service_key: copy::SERVICE_KEY.to_owned(),
+        service_keep_key: copy::SERVICE_KEEP_KEY.to_owned(),
+        service_model: copy::SERVICE_MODEL.to_owned(),
+        service_needs_url: copy::SERVICE_NEEDS_URL.to_owned(),
+        service_needs_key: copy::SERVICE_NEEDS_KEY.to_owned(),
+        service_needs_model: copy::SERVICE_NEEDS_MODEL.to_owned(),
+        service_test: copy::SERVICE_TEST.to_owned(),
+        service_testing: copy::SERVICE_TESTING.to_owned(),
+        service_test_name: copy::SERVICE_TEST_NAME.to_owned(),
+        service_test_about: copy::SERVICE_TEST_ABOUT.to_owned(),
+        service_test_save_first: copy::SERVICE_TEST_SAVE_FIRST.to_owned(),
+        service_test_passed: copy::SERVICE_TEST_PASSED.to_owned(),
+        service_bad_key: copy::SERVICE_BAD_KEY.to_owned(),
+        service_wrong_model: copy::SERVICE_WRONG_MODEL.to_owned(),
+        service_unreachable: copy::SERVICE_UNREACHABLE.to_owned(),
+        service_connected: copy::SERVICE_CONNECTED.to_owned(),
+        chatgpt_plan_limits: copy::CHATGPT_PLAN_LIMITS.to_owned(),
         service_not_available: copy::SERVICE_NOT_AVAILABLE.to_owned(),
         chatgpt_continue: copy::CHATGPT_CONTINUE.to_owned(),
         chatgpt_about: copy::CHATGPT_ABOUT.to_owned(),
         chatgpt_signed_out: copy::CHATGPT_SIGNED_OUT.to_owned(),
         chatgpt_waiting: copy::CHATGPT_WAITING.to_owned(),
         chatgpt_waiting_about: copy::CHATGPT_WAITING_ABOUT.to_owned(),
-        chatgpt_in_use: copy::CHATGPT_IN_USE.to_owned(),
         chatgpt_plan_off: copy::CHATGPT_PLAN_OFF.to_owned(),
         chatgpt_plan_off_about: copy::CHATGPT_PLAN_OFF_ABOUT.to_owned(),
         chatgpt_allow_plan: copy::CHATGPT_ALLOW_PLAN.to_owned(),
@@ -750,12 +791,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         chatgpt_usage_page: copy::CHATGPT_USAGE_PAGE.to_owned(),
         chatgpt_limit: copy::CHATGPT_LIMIT.to_owned(),
         chatgpt_limit_about: copy::CHATGPT_LIMIT_ABOUT.to_owned(),
-        chatgpt_slips: copy::CHATGPT_SLIPS.to_owned(),
-        chatgpt_slips_about: copy::CHATGPT_SLIPS_ABOUT.to_owned(),
+        chatgpt_slips_cost: copy::CHATGPT_SLIPS_COST.to_owned(),
         chatgpt_test_about: copy::CHATGPT_TEST_ABOUT.to_owned(),
-        chatgpt_welcome: copy::CHATGPT_WELCOME.to_owned(),
-        chatgpt_welcome_about: copy::CHATGPT_WELCOME_ABOUT.to_owned(),
-        chatgpt_welcome_done: copy::CHATGPT_WELCOME_DONE.to_owned(),
         chatgpt_not_revoked: copy::CHATGPT_NOT_REVOKED.to_owned(),
         mic_not_connected: copy::MIC_NOT_CONNECTED.to_owned(),
         update_ready: copy::UPDATE_READY.to_owned(),
@@ -897,6 +934,26 @@ pub fn model_license(license: String) -> Option<FfiModelLicense> {
 #[uniffi::export]
 pub fn models_services_about(connected: bool) -> String {
     copy::models_services_about(connected).to_owned()
+}
+
+#[uniffi::export]
+pub fn rewriting_model_about(id: String, size: String) -> Option<String> {
+    copy::rewriting_model_about(&id, &size)
+}
+
+#[uniffi::export]
+pub fn fix_slips_consent(name: String, replaces: Option<String>) -> String {
+    copy::fix_slips_consent(&name, replaces.as_deref())
+}
+
+#[uniffi::export]
+pub fn service_usage(modes: Vec<String>, fixes_slips: bool) -> String {
+    copy::service_usage(&modes, fixes_slips)
+}
+
+#[uniffi::export]
+pub fn service_disconnect_question(name: String) -> String {
+    copy::service_disconnect_question(&name)
 }
 
 /// Under a connected service: when Onset uses it.
