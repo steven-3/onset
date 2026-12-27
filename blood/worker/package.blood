@@ -11,7 +11,7 @@ Package {
     ffi: Ffi {
         symbols: ["onset_worker_*", "transcribe_*", "llama_*", "memcpy", "memmove", "strlen", "_exit"]
         macos: Link {
-            libs: ["transcribe", "llama", "ggml", "ggml-metal", "ggml-cpu", "ggml-base", "c++"]
+            libs: ["transcribe", "llama", "ggml", "ggml-metal", "ggml-cpu", "ggml-base", "c++", "compression"]
             frameworks: ["Foundation", "Metal", "MetalKit", "Accelerate"]
         }
     }

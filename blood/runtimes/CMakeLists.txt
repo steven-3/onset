@@ -19,3 +19,6 @@ add_subdirectory("${TRANSCRIBE_SOURCE}" transcribe EXCLUDE_FROM_ALL)
 target_include_directories(transcribe PUBLIC "${TRANSCRIBE_SOURCE}/include")
 add_subdirectory("${LLAMA_SOURCE}" llama EXCLUDE_FROM_ALL)
 add_custom_target(runtimes ALL DEPENDS transcribe llama)
+
+# The Metal programs come compiled, from scripts/metal-pack.py, and not as text that every Mac compiles.
+target_compile_definitions(ggml-metal PRIVATE GGML_METAL_PACKED=1)

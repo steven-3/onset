@@ -34,4 +34,14 @@ for lib in transcribe/src/libtranscribe llama/src/libllama transcribe/ggml/src/l
     transcribe/ggml/src/libggml-base transcribe/ggml/src/libggml-cpu transcribe/ggml/src/ggml-metal/libggml-metal; do
     cp "$out/$lib.a" "$out/lib/"
 done
+# A minute of compiling, so only when what goes in is another. The version of the compiler counts too.
+pack="$out/metal"
+key="$(cat scripts/metal-pack.py vendor/transcribe-cpp-sys/ggml/src/ggml-common.h vendor/transcribe-cpp-sys/ggml/src/ggml-metal/*.[hm] \
+    vendor/transcribe-cpp-sys/ggml/src/ggml-metal/kernels/* | cat - "$(xcrun -f metal)" | shasum -a 256)"
+if [ "$(cat "$pack/key" 2>/dev/null)" != "$key" ] || [ ! -f "$pack/pack.o" ]; then
+    python3 scripts/metal-pack.py vendor/transcribe-cpp-sys/ggml "$pack" >/dev/null
+    echo "$key" >"$pack/key"
+fi
+ar -q "$out/lib/libggml-metal.a" "$pack/pack.o" 2>/dev/null
+ranlib "$out/lib/libggml-metal.a" 2>/dev/null
 echo "$out/lib"
