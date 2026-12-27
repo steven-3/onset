@@ -1,0 +1,192 @@
+/// Makes 16 kHz out of what a microphone delivers.
+namespace onset.audio.resample
+
+pub const SAMPLE_RATE: u32 = 16_000
+
+const PHASES: u64 = 128
+const ZERO_CROSSINGS: f64 = 10.0
+const KAISER_BETA: f64 = 6.0
+
+struct Kernel {
+    half_taps: u64
+    taps: u64
+    step: f64
+    table: Vec<f32>
+}
+
+fn Kernel.new(input_rate: u32) -> Kernel {
+    let input = input_rate.to_f64()
+    let output = SAMPLE_RATE.to_f64()
+    let cutoff = if input > output { 0.45 * (output / input) } else { 0.45 }
+    let half_taps = std.num.clamp((ZERO_CROSSINGS / (2.0 * cutoff)).ceil().to_u64(), 8, 96)
+    let taps = 2 * half_taps
+    let table: Vec<f32> = Vec.filled((PHASES + 1) * taps, 0.0)
+    let inverse_i0 = 1.0 / bessel_i0(KAISER_BETA)
+    for phase in 0..=PHASES {
+        let fraction = phase.to_f64() / PHASES.to_f64()
+        let sum: f64 = 0.0
+        for k in 0..taps {
+            let d = (k.to_f64() - (half_taps - 1).to_f64()) - fraction
+            let u = d / half_taps.to_f64()
+            let weight = if u.abs() < 1.0 {
+                let window = bessel_i0(KAISER_BETA * (1.0 - u * u).sqrt()) * inverse_i0
+                sinc(2.0 * cutoff * d) * window
+            } else {
+                0.0
+            }
+            table[phase * taps + k] = weight.to_f32()
+            sum += weight
+        }
+        if sum.abs() > 1e-12 {
+            let inverse = (1.0 / sum).to_f32()
+            for k in 0..taps { table[phase * taps + k] *= inverse }
+        }
+    }
+    Kernel { half_taps, taps, step: input / output, table }
+}
+
+fn Kernel.at(k: Kernel, window: [f32], fraction: f64) -> f32 {
+    let scaled = fraction * PHASES.to_f64()
+    let phase = std.num.min(scaled.to_u64(), PHASES - 1)
+    let alpha = (scaled - phase.to_f64()).to_f32()
+    let rows = k.table.view_of()
+    let a = dot(window, rows[phase * k.taps..(phase + 1) * k.taps])
+    if alpha < 1e-6 { return a }
+    let b = dot(window, rows[(phase + 1) * k.taps..(phase + 2) * k.taps])
+    a + alpha * (b - a)
+}
+
+fn dot(a: [f32], b: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..a.len() { sum += a[i] * b[i] }
+    sum
+}
+
+fn sinc(x: f64) -> f64 {
+    if x.abs() < 1e-12 { return 1.0 }
+    let px = std.f64.PI * x
+    px.sin() / px
+}
+
+fn bessel_i0(x: f64) -> f64 {
+    let half = 0.5 * x
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    for k in 1u64..=24 {
+        let factor = half / k.to_f64()
+        term *= factor * factor
+        sum += term
+        if term < 1e-16 * sum { break }
+    }
+    sum
+}
+
+/// Takes one channel in pieces of any size and gives the same samples as if it came in one.
+pub struct Resampler {
+    // None when the microphone delivers 16 kHz already.
+    priv kernel: Option<Kernel>
+    priv history: Vec<f32>
+    priv next: f64
+    priv has_input: bool
+}
+
+pub fn Resampler.new(input_rate: u32) -> Resampler requires input_rate > 0 {
+    let kernel: Option<Kernel> = if input_rate == SAMPLE_RATE { .None } else { .Some(Kernel.new(input_rate)) }
+    let r = Resampler { kernel, history: [], next: 0.0, has_input: false }
+    r.reset()
+    r
+}
+
+pub fn Resampler.reset(mut r: Resampler) {
+    let lead = if r.kernel is .Some(kernel) { kernel.half_taps - 1 } else { 0 }
+    r.history = Vec.filled(lead, 0.0)
+    r.next = lead.to_f64()
+    r.has_input = false
+}
+
+pub fn Resampler.process(mut r: Resampler, samples: [f32], mut out: Vec<f32>) {
+    if samples.len() == 0 { return }
+    r.has_input = true
+    let .Some(kernel) = r.kernel else {
+        for sample in samples { out.push(sample) }
+        return
+    }
+    for sample in samples { r.history.push(sample) }
+    r.next = run(kernel, r.history, r.next, r.history.len().to_f64(), mut out)
+    let keep_from = r.next.to_u64().saturating_sub(kernel.half_taps - 1)
+    if keep_from > 0 {
+        r.history = r.history.slice(keep_from, r.history.len())
+        r.next -= keep_from.to_f64()
+    }
+}
+
+/// Gives the last samples, which waited for what comes after them.
+pub fn Resampler.flush(mut r: Resampler, mut out: Vec<f32>) {
+    if r.has_input && r.kernel is .Some(kernel) {
+        let end = r.history.len()
+        for _ in 0..kernel.half_taps + 1 { r.history.push(0.0) }
+        let _ = run(kernel, r.history, r.next, end.to_f64(), mut out)
+    }
+    r.reset()
+}
+
+/// Every output sample from `next` on that lies before `end` and has all its neighbours. Returns
+/// where the next one lies.
+fn run(kernel: Kernel, history: [f32], next: f64, end: f64, mut out: Vec<f32>) -> f64 {
+    let at = next
+    while at < end {
+        let center = at.to_u64()
+        let start = center - (kernel.half_taps - 1)
+        if start + kernel.taps > history.len() { break }
+        out.push(kernel.at(history[start..start + kernel.taps], at - center.to_f64()))
+        at += kernel.step
+    }
+    at
+}
+
+fn tone(rate: u32, hertz: f64) -> Vec<f32> {
+    [((2.0 * std.f64.PI * hertz * i.to_f64() / rate.to_f64()).sin() * 0.8).to_f32() for i in 0..rate.to_u64() / 2]
+}
+
+fn loudness(samples: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for s in samples { sum += s.to_f64() * s.to_f64() }
+    (sum / samples.len().to_f64()).sqrt()
+}
+
+fn converted(input: [f32], rate: u32, piece: u64) -> Vec<f32> {
+    let r = Resampler.new(rate)
+    let out: Vec<f32> = []
+    let at: u64 = 0
+    while at < input.len() {
+        let to = std.num.min(at + piece, input.len())
+        r.process(input[at..to], mut out)
+        at = to
+    }
+    r.flush(mut out)
+    out
+}
+
+test "a voice keeps its length and loudness, and what 16 kHz cannot hold is gone" {
+    for rate in [48_000u32, 44_100, 8_000] {
+        let out = converted(tone(rate, 440.0), rate, 1_000_000)
+        assert out.len() >= 7_998 && out.len() <= 8_002
+        let steady = loudness(out.view_of()[256..out.len() - 256])
+        assert (steady - 0.8 / 2.0f64.sqrt()).abs() < 0.03
+    }
+    let high = converted(tone(48_000, 12_000.0), 48_000, 1_000_000)
+    assert loudness(high.view_of()[256..high.len() - 256]) < 0.004
+}
+
+test "pieces give the same as the whole" {
+    let input = tone(44_100, 880.0)
+    let whole = converted(input, 44_100, 1_000_000)
+    let pieces = converted(input, 44_100, 137)
+    assert whole.len() == pieces.len()
+    for i in 0..whole.len() { assert (whole[i] - pieces[i]).abs() < 1e-5 }
+}
+
+test "16 kHz stays as it is" {
+    let input = tone(16_000, 440.0)
+    assert converted(input, 16_000, 100) == input
+}

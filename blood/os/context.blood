@@ -1,0 +1,35 @@
+/// The context pointer of C callbacks. C gets a number instead of an address: `std.hot` checks it at
+/// every call, so a callback that comes too late finds nothing instead of freed memory. One callback
+/// at a time can use a number, so give each callback its own.
+namespace onset.os.context
+
+pub fn lend<T: std.Portable + std.Storable + std.Shareable>(move value: Shared<T>) -> u64 {
+    match move std.hot.try_box_new_shared<Shared<T>>(move value) {
+        .Ok(number) => number
+        .Err(back) => {
+            // 65,535 are lent at once, which only a leak can reach.
+            Shared.release(move back)
+            assert false
+            0
+        }
+    }
+}
+
+/// Runs `use` with what was lent, unless it was taken back.
+@inline
+pub fn with<T: std.Portable + std.Storable + std.Shareable>(context: Option<std.ffi.Ptr<()>>, use_it: T -> () from { use_it }) {
+    if context is .Some(at) {
+        let _ = std.hot.try_with_box<Shared<T>, ()>(at.raw(), { shared => shared.with(use_it) })
+    }
+}
+
+/// Takes back what was lent. Waits for the callback that may still run with it, so call it after
+/// the system was told to stop calling.
+pub fn take_back<T: std.Portable + std.Storable + std.Shareable>(number: u64) {
+    loop {
+        if move std.hot.try_box_into_inner<Shared<T>>(number) is .Some(value) {
+            Shared.release(move value)
+            break
+        }
+    }
+}

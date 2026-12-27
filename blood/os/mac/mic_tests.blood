@@ -1,0 +1,122 @@
+namespace onset.os.mac.mic
+
+/// An `AudioBufferList` with two streams, the first with two channels.
+@derive(Copy) @repr(C)
+priv struct TwoStreams { count: u32, unused: u32, first: Buffer, second: Buffer }
+
+@target(os: "macos")
+priv shareable extern service Fake {
+    /// Copies nothing and returns the address of `to`.
+    fn address(@ptr mut to: [f32], @ptr from: [f32], bytes: std.ffi.CSize) -> std.ffi.Ptr<f32> = "memmove"
+    fn deliver(device: u32, now: u64, buffers: TwoStreams, input_time: u64, output: u64, output_time: u64, context: u64) -> i32 = "onset_mic_input"
+    @c_symbol("onset_mic_test_cycle") fn cycle_call() -> std.ffi.CFn<fn(u32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u32>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<()>>) -> i32>
+}
+
+priv const FRAMES: u64 = 512
+
+/// What a cycle of the speakers needs to play a microphone.
+priv struct Player {
+    for_input: u64
+    frames: Atomic<u64>
+    allocations: Atomic<u64>
+}
+
+/// Delivers `FRAMES` frames of 1 kHz: 0.6 on two channels and nothing on the third, so 0.4 mixed.
+priv fn deliver_tone(for_input: u64, from: u64) needs { Fake } {
+    let pair: [f32; 1024] = [0.0; 1024]
+    let single: [f32; 512] = [0.0; 512]
+    for i in 0..FRAMES {
+        let value = ((2.0 * std.f64.PI * (from + i).to_f64() / 48.0).sin() * 0.6).to_f32()
+        pair[2 * i] = value
+        pair[2 * i + 1] = value
+    }
+    let first = Buffer { channels: 2, bytes: 4096, data: Fake.address(mut pair, [], std.ffi.CSize.from_u64(0)) }
+    let second = Buffer { channels: 1, bytes: 2048, data: Fake.address(mut single, [], std.ffi.CSize.from_u64(0)) }
+    let _ = Fake.deliver(0, 0, TwoStreams { count: 2, unused: 0, first, second }, 0, 0, 0, for_input)
+    let _ = std.u64.black_box(pair.len() + single.len())
+}
+
+/// One cycle of the speakers, on the real-time thread of CoreAudio. It leaves them silent.
+@c_fn("onset_mic_test_cycle")
+priv fn cycle(
+    _device: u32,
+    _now: Option<std.ffi.Ptr<u8>>,
+    _input: Option<std.ffi.Ptr<u32>>,
+    _input_time: Option<std.ffi.Ptr<u8>>,
+    _output: Option<std.ffi.Ptr<u8>>,
+    _output_time: Option<std.ffi.Ptr<u8>>,
+    context: Option<std.ffi.Ptr<()>>,
+) -> i32 {
+    provide { Fake } {
+        onset.os.context.with<Player>(context, { player =>
+            let before = std.perf.heap_allocs()
+            deliver_tone(player.for_input, player.frames.fetch_add(FRAMES, .Relaxed))
+            let _ = player.allocations.fetch_add(std.perf.heap_allocs() - before, .Relaxed)
+        })
+    }
+    0
+}
+
+/// A microphone at 48 kHz that no device feeds.
+priv fn unplugged() -> Mic {
+    let capture = Capture.new(48_000)
+    Mic {
+        device: 0
+        id: 0
+        for_input: onset.os.context.lend(capture.share())
+        for_changes: onset.os.context.lend(capture.share())
+        capture
+        resampler: onset.audio.resample.Resampler.new(48_000)
+    }
+}
+
+priv fn loudness(samples: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for s in samples { sum += s.to_f64() * s.to_f64() }
+    (sum / samples.len().to_f64()).sqrt()
+}
+
+test "every channel of every stream is mixed into 16 kHz" {
+    provide { Audio, Fake } {
+        let mic = unplugged()
+        for i in 0u64..100 { deliver_tone(mic.for_input, i * FRAMES) }
+        let heard: Vec<f32> = []
+        mic.read(mut heard)
+        // 51,200 frames, but for the few that wait for what comes after them.
+        assert heard.len() > 17_050 && heard.len() <= 17_067
+        assert (loudness(heard.view_of()[256..]) - 0.4 / 2.0f64.sqrt()).abs() < 0.01
+        let late = mic.for_input
+        stop(move mic)
+        // After the end, a late callback finds nothing and does nothing.
+        deliver_tone(late, 0)
+        assert mac_frameworks.linked()
+    }
+}
+
+test "the real-time thread of CoreAudio delivers without asking for memory" {
+    provide { Audio, Fake } {
+        let speakers: u32 = 0
+        let size: u32 = 4
+        let _ = Audio.get_u32(SYSTEM, global(0x644f_7574), 0, .None, mut size, mut speakers)
+        // A computer without sound can not show this.
+        if speakers == 0 { return }
+        let mic = unplugged()
+        let player = Shared.new(Player { for_input: mic.for_input, frames: Atomic.new(0), allocations: Atomic.new(0) })
+        let for_cycle = onset.os.context.lend(player.share())
+        let id: u64 = 0
+        assert Audio.input_new(speakers, Fake.cycle_call(), for_cycle, mut id) == 0
+        assert Audio.start(speakers, id) == 0
+        let heard: Vec<f32> = []
+        let give_up = std.perf.now_ns() + 3_000_000_000
+        while heard.len() < 8_000 && std.perf.now_ns() < give_up { mic.read(mut heard) }
+        let _ = Audio.stop(speakers, id)
+        let _ = Audio.input_drop(speakers, id)
+        onset.os.context.take_back<Player>(for_cycle)
+        let allocations = player.with({ p => p.allocations.load(.Relaxed) })
+        Shared.release(move player)
+        stop(move mic)
+        assert heard.len() >= 8_000
+        assert (loudness(heard.view_of()[256..]) - 0.4 / 2.0f64.sqrt()).abs() < 0.01
+        assert allocations == 0
+    }
+}
