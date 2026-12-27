@@ -1,0 +1,35 @@
+namespace onset.text.nearby.pick
+
+priv fn check(screen: str, has: [str], has_not: [str]) needs { std.test.Asserts } {
+    let found = pick([screen.clone()])
+    for name in has { std.test.assert_eq(name, found.any({ term => term.text == name }), true) }
+    for name in has_not { std.test.assert_eq(name, found.any({ term => term.text == name }), false) }
+}
+
+test "products keep their version" {
+    check("Assistant   Opus 5.6   High effort\nHaiku 4.9 answers in a second.", ["Opus 5.6", "Haiku 4.9"], ["High", "Assistant"])
+}
+
+test "a product can start with a letter and a digit" {
+    check("T3 Code Settings\nGPT-6 Astra   MacBook Pro   README.md", ["T3 Code", "T3", "GPT-6 Astra", "MacBook Pro", "README.md"], [])
+}
+
+test "people and streets are names" {
+    check(
+        "From: Kaitlyn Meyers <kaitlyn@fernhollow.example>\nThe Thessaly Street office opens on Tuesday."
+        ["Kaitlyn Meyers", "Kaitlyn", "Meyers", "Thessaly Street"]
+        ["From", "The", "Tuesday", "office"]
+    )
+}
+
+test "code is taken in one piece" {
+    check(
+        "export const useAuthStore = create<AuthState>((set) => {})\ncat src/ledger_test.py invoice_0423.pdf 4c1e9ab"
+        ["useAuthStore", "AuthState", "ledger_test.py", "invoice_0423.pdf"]
+        ["4c1e9ab"]
+    )
+}
+
+test "another language gives only its names" {
+    check("Danke für die schnelle Antwort, wir treffen uns bei Wrenfield am Montag.", ["Wrenfield"], ["schnelle"])
+}

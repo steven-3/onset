@@ -1,11 +1,297 @@
 namespace onset.text.nearby
 
-// Words of the window in front that the recognizer wrote as something that sounds like them. The
-// port of `crates/inflect-text/src/nearby/mod.rs`, so far only what other modules use.
+// Words that are likely now: what the window in front shows, and other names somebody hands in. When a
+// dictation has something that sounds like one of them and cannot be right as it is, the word from the
+// screen goes there. The port of `crates/inflect-text/src/nearby/mod.rs`.
+//
+// The list is made for one dictation and dropped with it. It holds the user's screen, so its `Show`
+// says only how many words there are, and nothing here logs or keeps a word of it.
+
+/// The most names a recognizer listens for. In 1,246 clips a list of 50 wrote one of them for another
+/// name that sounds like it, and longer ones did so more often.
+const MAX_NAMES: u64 = 50
+/// How many of them the window has room for, however many words the user taught Onset.
+const ROOM_FOR_THE_WINDOW: u64 = 20
+/// The most words of the window a language model is told.
+const MAX_HINTS: u64 = 60
+
+/// What a recognizer that hears names better when it knows them listens for: of the words the user
+/// `taught` Onset, in their order, those that are names, then the names the window shows. A name that
+/// is an ordinary word too ("Linear", "Corrections") is not among them: the recognizer knows the word,
+/// and would write it for others that sound like it. Nor is one that nobody can say, with a control
+/// character in it. Without a window `nearby` is one that is empty.
+pub fn names_to_hear(taught: [str], nearby: Nearby) -> Vec<str> {
+    let shown = nearby.names()
+    let room = MAX_NAMES - std.num.min(shown.len(), ROOM_FOR_THE_WINDOW)
+    let out: Vec<str> = []
+    for name in taught {
+        if out.len() == room { break }
+        if onset.core.strings.any(name, onset.core.chars.is_control) { continue }
+        if has_digit(name) || !onset.text.learn.ordinary.is_ordinary_phrase(name) { out.push(name.clone()) }
+    }
+    for name in shown {
+        if out.len() == MAX_NAMES { break }
+        out.push(name.clone())
+    }
+    out
+}
 
 /// The words worth knowing of a window, and the names that are likely without one.
-pub struct Nearby { words: Vec<str> }
+pub struct Nearby {
+    priv words: Vec<Likely>
+    priv away: onset.text.nearby.sound.Distances
+}
+
+/// A word that is likely now, with the ways to say it.
+pub struct Likely {
+    pub text: str
+    pub kind: onset.text.nearby.pick.Kind
+    /// Its letters and digits in lower case.
+    pub plain: str
+    pub ways: Vec<Way>
+}
+
+pub struct Way {
+    pub goal: onset.text.nearby.place.Goal
+    /// The digits in it, which a text for it must not contradict.
+    pub digits: str
+    /// The words it is said in: "use auth store".
+    pub words: Vec<str>
+}
+
+impl Show for Nearby {
+    fn show(n: Nearby, mut s: str) { s.push("Nearby(${n.words.len()} words)") }
+}
+
+/// The words worth knowing of `screen`, and `names` that are likely without it
+/// (`known_names.names_to_know`). A word has to sound more like one of those.
+pub fn Nearby.new(screen: Option<onset.core.ports.ScreenText>, names: [str]) -> Nearby {
+    let terms: Vec<onset.text.nearby.pick.Term> = []
+    if screen is .Some(seen) {
+        let pieces: Vec<str> = [seen.before_cursor.clone(), seen.after_cursor.clone()]
+        for piece in seen.pieces { pieces.push(piece.clone()) }
+        if seen.window_title is .Some(title) { pieces.push(title.clone()) }
+        terms = onset.text.nearby.pick.pick(pieces)
+    }
+    let shown: Set<str> = Set.new()
+    for term in terms { shown.insert(onset.core.chars.lowercase(term.text)) }
+    for name in names {
+        if !shown.contains(onset.core.chars.lowercase(name)) { terms.push(onset.text.nearby.pick.Term { text: name.clone(), kind: .Known }) }
+    }
+    let words: Vec<Likely> = Vec.with_capacity(terms.len())
+    for term in terms {
+        let ways = ways_to_say(term.text)
+        if ways.len() > 0 { words.push(Likely { text: term.text.clone(), kind: term.kind, plain: onset.text.nearby.place.plain(term.text), ways }) }
+    }
+    Nearby { words, away: onset.text.nearby.sound.Distances.new() }
+}
+
+/// The names Onset knows without a window, for a dictation whose window was not read. The app makes it
+/// once and keeps it.
+pub fn Nearby.without_a_window() -> Nearby { Nearby.new(.None, onset.text.known_names.names_to_know([])) }
 
 /// The words the window shows that are no ordinary ones, in lower case and sorted. No rule may take
 /// one of them for another name.
-pub fn Nearby.shown_words(_nearby: Nearby) -> Vec<str> { onset.text.not_ported.yet() }
+pub fn Nearby.shown_words(nearby: Nearby) -> Vec<str> {
+    let words: Vec<str> = []
+    for likely in nearby.words {
+        if likely.kind == .Known { continue }
+        for part in likely.text.split(" ") {
+            let word = onset.core.chars.lowercase(part)
+            if !onset.text.learn.ordinary.is_ordinary(word) { words.push(word) }
+        }
+    }
+    words.sort()
+    let out: Vec<str> = Vec.with_capacity(words.len())
+    for word in words { if out.len() == 0 || out[out.len() - 1] != word { out.push(word.clone()) } }
+    out
+}
+
+pub fn Nearby.is_empty(nearby: Nearby) -> bool { nearby.words.len() == 0 }
+
+/// For a language model that is told how words are spelled, the most likely ones first.
+pub fn Nearby.hints(nearby: Nearby) -> Vec<str> {
+    let hints: Vec<str> = []
+    for likely in nearby.words[..std.num.min(nearby.words.len(), MAX_HINTS)] { hints.push(likely.text.clone()) }
+    hints
+}
+
+/// The names the window shows, those nearest to the cursor first. Not what is said in other words than
+/// it is written in, like a file, and not a name with the number that only stands beside it
+/// ("Kaitlyn 10" in a chat).
+priv fn Nearby.names(nearby: Nearby) -> Vec<str> {
+    let names: Vec<str> = []
+    for likely in nearby.words { if likely.kind == .Name && !ends_in_a_count(likely.text) { names.push(likely.text.clone()) } }
+    names
+}
+
+/// `text` with the words of the screen where it has something that sounds like them. `None` when
+/// nothing changes. `taught` says which words the user's own vocabulary has: those stay for it. Reads
+/// English, so a text in another language stays.
+pub fn Nearby.put_right(nearby: Nearby, text: str, taught: str -> bool) -> Option<str> {
+    if nearby.words.len() == 0 || onset.text.smart.english.looks_foreign(text) { return .None }
+    onset.text.nearby.place.put_right(text, nearby.words, nearby.away, taught)
+}
+
+priv fn has_digit(text: str) -> bool { std.bytes.of_str(text).any(std.text.is_ascii_digit) }
+
+/// "Kaitlyn 10", not "Opus 5.6".
+priv fn ends_in_a_count(name: str) -> bool {
+    let at = name.len()
+    while at > 0 && std.text.is_ascii_digit(name.byte(at - 1)) { at -= 1 }
+    at == 0 || name.byte(at - 1) == ' '
+}
+
+/// The words `term` is said in, for each way to say it.
+priv fn ways_to_say(term: str) -> Vec<Way> {
+    let parts = parts(term)
+    if parts.len() == 0 || parts.len() > 12 { return [] }
+    let ways: Vec<Vec<str>> = [[]]
+    for at in 0..parts.len() {
+        let text = term[parts[at].start..parts[at].end]
+        let said: Vec<Vec<str>> = match parts[at].kind {
+            .Word => [[onset.core.chars.lowercase(text)]]
+            .Letters => [letters_of(onset.core.chars.lowercase(text))]
+            .Number => numbers(text)
+            // "pyproject dot toml", or without the dot.
+            .Dot => if at > 0 { [["dot"], []] } else { [[]] }
+        }
+        let longer: Vec<Vec<str>> = []
+        for way in ways {
+            for more in said {
+                if longer.len() == 8 { break }
+                let words = way.clone()
+                for word in more { words.push(word.clone()) }
+                longer.push(words)
+            }
+        }
+        ways = longer
+    }
+    let digits = onset.text.nearby.place.digits_of(term)
+    let out: Vec<Way> = Vec.with_capacity(ways.len())
+    for words in ways {
+        let sounds = sounds_of(words)
+        if sounds.len() >= 3 { out.push(Way { goal: onset.text.nearby.place.Goal.of(sounds), digits: digits.clone(), words: words.clone() }) }
+    }
+    out
+}
+
+priv fn letters_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = at + std.text.decode_char(text, at).len
+        out.push(text[at..end].clone())
+        at = end
+    }
+    out
+}
+
+pub fn sounds_of(words: [str]) -> str {
+    let out = ""
+    for word in words { out.push(word_sounds(word)) }
+    out
+}
+
+/// One letter is said by its name, apart from the two that are words.
+pub fn word_sounds(word: str) -> str {
+    if word.len() == 1 && word != "a" { onset.text.nearby.sound.spelled_out(word) } else { onset.text.nearby.sound.of_word(word) }
+}
+
+@derive(Copy, Eq)
+pub enum PartKind {
+    Word
+    /// Read letter by letter: "PDF".
+    Letters
+    Number
+    Dot
+}
+
+/// A piece of a term, and where it is.
+@derive(Copy)
+pub struct Part { pub kind: PartKind, pub start: u64, pub end: u64 }
+
+/// "useAuthStore" is "use", "Auth", "Store". "Qwen3.5" is "Qwen", "3.5".
+pub fn parts(term: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let at: u64 = 0
+    while at < term.len() {
+        let start = at
+        let first = std.text.decode_char(term, at)
+        if is_digit_at(term, at) {
+            while is_digit_at(term, at) || (at < term.len() && term.byte(at) == '.' && is_digit_at(term, at + 1)) { at += 1 }
+            out.push(Part { kind: .Number, start, end: at })
+        } else if std.text.is_alphabetic(first.c) {
+            let capitals: u64 = 0
+            let last_capital = at
+            let goes_on_small = false
+            while at < term.len() {
+                let next = std.text.decode_char(term, at)
+                if !onset.core.chars.is_uppercase(next.c) {
+                    goes_on_small = onset.core.chars.is_lowercase(next.c)
+                    break
+                }
+                last_capital = at
+                capitals += 1
+                at += next.len
+            }
+            // "HTMLParser": the last capital belongs to the next word.
+            if capitals > 1 && goes_on_small {
+                at = last_capital
+                capitals -= 1
+            }
+            if capitals <= 1 {
+                while at < term.len() {
+                    let next = std.text.decode_char(term, at)
+                    if next.c != '\'' && (!std.text.is_alphabetic(next.c) || onset.core.chars.is_uppercase(next.c)) { break }
+                    at += next.len
+                }
+            }
+            let is_after_dot = out.len() > 0 && out[out.len() - 1].kind == .Dot
+            let is_letters = (capitals > 1 && capitals <= 4) || (is_after_dot && is_file_ending(term[start..at]))
+            out.push(Part { kind: if is_letters { .Letters } else { .Word }, start, end: at })
+        } else {
+            at += first.len
+            if first.c == '.' { out.push(Part { kind: .Dot, start, end: at }) }
+        }
+    }
+    out
+}
+
+priv fn is_digit_at(text: str, at: u64) -> bool { at < text.len() && std.text.is_ascii_digit(text.byte(at)) }
+
+/// An ending that is read letter by letter.
+priv fn is_file_ending(word: str) -> bool {
+    match word {
+        "ts" | "js" | "md" | "csv" | "pdf" | "py" | "rs" => true
+        _ => false
+    }
+}
+
+/// "5.6" is "five point six". "0423" is said with a zero or an "oh", and "7718" also as two numbers.
+priv fn numbers(number: str) -> Vec<Vec<str>> {
+    if number.contains(".") {
+        let with: Vec<str> = []
+        let without: Vec<str> = []
+        for part in number.split(".") {
+            if without.len() > 0 { with.push("point") }
+            for word in onset.text.nearby.sound.number_words(part) {
+                with.push(word.clone())
+                without.push(word.clone())
+            }
+        }
+        return [with, without]
+    }
+    let plain = onset.text.nearby.sound.number_words(number)
+    let out: Vec<Vec<str>> = [plain.clone()]
+    if number.len() > 1 && plain.any({ word => word == "zero" }) { out.push(plain.map({ word => if word == "zero" { "o" } else { word.clone() } })) }
+    if (number.len() == 3 || number.len() == 4) && number.byte(0) != '0' {
+        let cut = number.len() - 2
+        if number.byte(cut) != '0' {
+            let pair = onset.text.nearby.sound.number_words(number[..cut])
+            for word in onset.text.nearby.sound.number_words(number[cut..]) { pair.push(word.clone()) }
+            out.push(pair)
+        }
+    }
+    out
+}

@@ -1,7 +1,438 @@
 namespace onset.text.nearby.sound
 
-// How words and numbers are said. The port of `crates/inflect-text/src/nearby/sound.rs`, so far only
-// what other modules use.
+// How a word or a run of words sounds, and how far apart two sounds are. The port of
+// `crates/inflect-text/src/nearby/sound.rs`.
+//
+// The spelling rules are the common ones of English. They do not have to be right about every word:
+// both sides of a comparison go through them, and vowels, which spelling says least about, count for
+// little.
+//
+// A sound is one letter here, and what a word sounds like is a text of them. Most consonants are
+// themselves. The others are T in "thin", S in "ship", C in "chip", J in "jam" and N in "sing". The
+// vowels are i in "see", I in "sit", e in "say", E in "set", a in "sat", A in "car", O in "law",
+// o in "go", U in "put", u in "too", @ in "about", Y in "my", W in "now", Q in "boy" and R in "her".
+
+const ALL: str = "iIeEaAOoUu@YWQRpbtdkgfvTszSCJmnNlrwyh"
+
+/// Where a vowel is said: how open the mouth is, and how far back.
+@derive(Copy)
+priv struct Place { open: f32, back: f32 }
+
+priv fn vowel(sound: u8) -> Option<Place> {
+    match sound {
+        'i' => .Some(Place { open: 0.0, back: 0.0 })
+        'I' => .Some(Place { open: 0.2, back: 0.1 })
+        'e' => .Some(Place { open: 0.35, back: 0.05 })
+        'E' => .Some(Place { open: 0.5, back: 0.15 })
+        'a' => .Some(Place { open: 0.8, back: 0.1 })
+        'A' => .Some(Place { open: 1.0, back: 0.6 })
+        'O' => .Some(Place { open: 0.75, back: 0.9 })
+        'o' => .Some(Place { open: 0.45, back: 0.95 })
+        'U' => .Some(Place { open: 0.25, back: 0.8 })
+        'u' => .Some(Place { open: 0.0, back: 1.0 })
+        '@' => .Some(Place { open: 0.6, back: 0.5 })
+        'Y' => .Some(Place { open: 0.75, back: 0.35 })
+        'W' => .Some(Place { open: 0.85, back: 0.65 })
+        'Q' => .Some(Place { open: 0.5, back: 0.7 })
+        'R' => .Some(Place { open: 0.5, back: 0.5 })
+        _ => .None
+    }
+}
+
+/// What it costs to miss this sound, or to have it too much.
+pub fn weight(sound: u8) -> f32 {
+    match sound {
+        '@' | 'I' => 0.25
+        // Dropped and added all the time in fast speech.
+        'h' => 0.3
+        't' | 'd' | 'r' | 'y' | 'w' => 0.5
+        'i' | 'e' | 'E' | 'a' | 'A' | 'O' | 'o' | 'U' | 'u' | 'Y' | 'W' | 'Q' | 'R' => 0.4
+        _ => 0.8
+    }
+}
+
+/// The kind of consonant it is, one bit for each kind. Those that are taken for each other share a bit.
+priv fn kind(sound: u8) -> u8 {
+    match sound {
+        'p' | 'b' | 'f' | 'v' => 1
+        't' | 'd' => 2
+        'k' | 'g' => 4
+        's' | 'z' | 'S' | 'C' => 8
+        'm' | 'n' | 'N' => 16
+        'l' | 'r' | 'w' | 'y' | 'R' => 32
+        'T' => 1 | 2 | 8
+        'J' => 4 | 8
+        _ => 0
+    }
+}
+
+/// The kinds of the first two consonants. Runs that share none with a word do not sound like it, and
+/// need no closer look.
+@derive(Copy)
+pub struct Opening { first: u8, second: u8 }
+
+/// Of `sounds` and what comes after them.
+pub fn Opening.of(sounds: str, after: Opening) -> Opening {
+    let first: u8 = 0
+    for sound in std.bytes.of_str(sounds) {
+        let one = kind(sound)
+        if one == 0 { continue }
+        if first > 0 { return Opening { first, second: one } }
+        first = one
+    }
+    if first > 0 { Opening { first, second: after.first } } else { after }
+}
+
+pub fn Opening.none() -> Opening { Opening { first: 0, second: 0 } }
+
+pub fn Opening.kinds(o: Opening) -> u8 { o.first | o.second }
+
+priv struct Near { pair: str, cost: f32 }
+
+/// Consonants that are taken for each other.
+const NEAR: [Near; 27] = [
+    Near { pair: "pb", cost: 0.2 }
+    Near { pair: "td", cost: 0.15 }
+    Near { pair: "kg", cost: 0.2 }
+    Near { pair: "fv", cost: 0.2 }
+    Near { pair: "sz", cost: 0.1 }
+    Near { pair: "CJ", cost: 0.25 }
+    Near { pair: "SC", cost: 0.35 }
+    Near { pair: "Ss", cost: 0.4 }
+    Near { pair: "Jg", cost: 0.5 }
+    Near { pair: "Jz", cost: 0.45 }
+    Near { pair: "Tt", cost: 0.35 }
+    Near { pair: "Td", cost: 0.35 }
+    Near { pair: "Tf", cost: 0.3 }
+    Near { pair: "Ts", cost: 0.45 }
+    Near { pair: "mn", cost: 0.3 }
+    Near { pair: "nN", cost: 0.15 }
+    Near { pair: "lr", cost: 0.5 }
+    Near { pair: "wv", cost: 0.4 }
+    Near { pair: "rw", cost: 0.5 }
+    Near { pair: "bv", cost: 0.45 }
+    Near { pair: "pf", cost: 0.5 }
+    Near { pair: "tk", cost: 0.6 }
+    Near { pair: "pt", cost: 0.6 }
+    Near { pair: "pk", cost: 0.6 }
+    Near { pair: "bd", cost: 0.6 }
+    Near { pair: "dg", cost: 0.6 }
+    Near { pair: "fs", cost: 0.5 }
+]
+
+/// "er" is a vowel and an r at once, and a y is a short "ee".
+const NEARLY_VOWELS: [str; 4] = ["Rr", "yi", "yI", "wu"]
+
+/// How far every sound is from every other one.
+pub struct Distances { priv rows: Vec<f32> }
+
+pub fn Distances.new() -> Distances {
+    let all = Distances { rows: Vec.filled(64 * 64, 1.0) }
+    let sounds: [u8] = ALL
+    for a in sounds {
+        all.set(a, a, 0.0)
+        let .Some(one) = vowel(a) else { continue }
+        for b in sounds {
+            // Each two of them once.
+            if a >= b { continue }
+            let .Some(other) = vowel(b) else { continue }
+            let open = one.open - other.open
+            let back = one.back - other.back
+            all.set(a, b, std.num.min(0.08 + 0.45 * std.f32.sqrt(open * open + back * back), 0.5))
+        }
+    }
+    for near in NEAR { all.set(near.pair.byte(0), near.pair.byte(1), near.cost) }
+    for pair in NEARLY_VOWELS { all.set(pair.byte(0), pair.byte(1), 0.2) }
+    all
+}
+
+priv fn Distances.set(mut d: Distances, a: u8, b: u8, away: f32) {
+    d.rows[(a & 63).to_u64() * 64 + (b & 63).to_u64()] = away
+    d.rows[(b & 63).to_u64() * 64 + (a & 63).to_u64()] = away
+}
+
+pub fn Distances.between(d: Distances, a: u8, b: u8) -> f32 { d.rows[(a & 63).to_u64() * 64 + (b & 63).to_u64()] }
+
+/// Common words that do not sound as they are spelled, or "".
+priv fn as_said(word: str) -> view str from {} {
+    match word {
+        "a" => "@"
+        "again" => "@gEn"
+        "any" => "Eni"
+        "api" => "epiY"
+        "are" => "Ar"
+        "been" => "bIn"
+        "build" => "bIld"
+        "busy" => "bIzi"
+        "by" => "bY"
+        "cloud" => "klWd"
+        "come" => "k@m"
+        "could" => "kUd"
+        "do" => "du"
+        "does" => "d@z"
+        "done" => "d@n"
+        "eight" => "et"
+        "eye" | "i" => "Y"
+        "give" => "gIv"
+        "go" => "go"
+        "great" => "gret"
+        "has" => "haz"
+        "have" => "hav"
+        "he" => "hi"
+        "heart" => "hArt"
+        "his" => "hIz"
+        "how" => "hW"
+        "id" => "Ydi"
+        "is" => "Iz"
+        "know" => "no"
+        "live" => "lIv"
+        "love" => "l@v"
+        "many" => "mEni"
+        "me" => "mi"
+        "my" => "mY"
+        "now" => "nW"
+        "of" => "@v"
+        "on" => "An"
+        "one" => "w@n"
+        "pretty" => "prIti"
+        "put" => "pUt"
+        "said" => "sEd"
+        "says" => "sEz"
+        "she" => "Si"
+        "should" => "SUd"
+        "so" => "so"
+        "some" => "s@m"
+        "sure" => "SUr"
+        "the" => "T@"
+        "their" | "there" => "TEr"
+        "they" => "Te"
+        "to" | "two" => "tu"
+        "use" => "yuz"
+        "used" => "yuzd"
+        "user" => "yuzR"
+        "was" => "wAz"
+        "we" => "wi"
+        "were" => "wR"
+        "what" => "w@t"
+        "where" => "wEr"
+        "who" => "hu"
+        "why" => "wY"
+        "woman" => "wUm@n"
+        "word" => "wRd"
+        "work" => "wRk"
+        "world" => "wRld"
+        "would" => "wUd"
+        "you" => "yu"
+        "your" => "yOr"
+        _ => ""
+    }
+}
+
+/// The names of the letters a to z.
+const LETTERS: [str; 26] = [
+    "e", "bi", "si", "di", "i", "Ef", "Ji", "eC", "Y", "Je", "ke", "El", "Em", "En", "o", "pi", "kyu", "Ar", "Es"
+    "ti", "yu", "vi", "d@b@lyu", "Eks", "wY", "zi"
+]
+
+/// The sounds of one word in lower case. Letters of other scripts have none.
+pub fn of_word(word: str) -> str {
+    let letters = onset.text.learn.sound.plain_letters(word)
+    if letters.len() == 0 { return letters }
+    let known = as_said(letters)
+    if known.len() > 0 { return known.to_owned() }
+    if !std.bytes.of_str(letters).any({ b => is_vowel(b) }) { return spelled_out(letters) }
+    by_the_letters(onset.text.learn.sound.said_as(letters) ?? letters)
+}
+
+/// The sounds of `letters` read one by one: "PDF".
+pub fn spelled_out(letters: str) -> str {
+    let out = ""
+    let bytes: [u8] = letters
+    for b in bytes { if std.text.is_ascii_alpha(b) { out.push(LETTERS[((b | 32) - 'a').to_u64()]) } }
+    out
+}
+
+priv fn is_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' }
+
+/// Letters that make one sound together, and that sound. The most letters that do count.
+@derive(Copy)
+priv struct Together { letters: u64, sounds: view str }
+
+priv fn together(rest: str) -> Together {
+    if rest.len() >= 4 {
+        let sounds = four(rest[..4])
+        if sounds.len() > 0 { return Together { letters: 4, sounds } }
+    }
+    if rest.len() >= 3 {
+        let sounds = three(rest[..3])
+        if sounds.len() > 0 { return Together { letters: 3, sounds } }
+    }
+    Together { letters: 2, sounds: if rest.len() >= 2 { two(rest[..2]) } else { "" } }
+}
+
+priv fn four(letters: str) -> view str from {} {
+    match letters {
+        "eigh" => "e"
+        "ough" => "o"
+        "augh" => "O"
+        "tion" | "sion" => "S@n"
+        "ture" => "CR"
+        _ => ""
+    }
+}
+
+priv fn three(letters: str) -> view str from {} {
+    match letters {
+        "igh" => "Y"
+        "tch" => "C"
+        "dge" => "J"
+        "sch" => "S"
+        "cia" => "S@"
+        "air" => "Er"
+        "ear" | "eer" => "ir"
+        "our" => "Wr"
+        "oor" => "Or"
+        "que" => "k"
+        _ => ""
+    }
+}
+
+priv fn two(letters: str) -> view str from {} {
+    match letters {
+        "ch" | "cz" => "C"
+        "sh" | "sz" => "S"
+        "th" => "T"
+        "ph" => "f"
+        "wh" => "w"
+        "ck" => "k"
+        "qu" => "kw"
+        "ng" => "N"
+        "gh" => "g"
+        "ce" => "sE"
+        "ci" | "cy" => "sI"
+        "ge" => "JE"
+        "gi" | "gy" => "JI"
+        "ee" | "ea" | "ey" | "ie" => "i"
+        "ai" | "ay" | "ei" => "e"
+        "oa" | "ow" => "o"
+        "oo" | "eu" | "ew" | "ue" | "ui" => "u"
+        "ou" => "W"
+        "oi" | "oy" => "Q"
+        "au" | "aw" => "O"
+        "ar" => "Ar"
+        "er" | "ir" | "ur" => "R"
+        "or" => "Or"
+        _ => ""
+    }
+}
+
+/// Adds a sound, unless it is the last one again.
+priv fn add(mut out: str, sound: u8) {
+    if out.len() > 0 && out.byte(out.len() - 1) == sound { return }
+    if sound < 128 { out.push_byte(sound) }
+}
+
+priv fn is_vowel_at(word: str, at: u64) -> bool { at < word.len() && is_vowel(word.byte(at)) }
+
+/// A vowel stands before `at`.
+priv fn has_vowel_before(word: str, at: u64) -> bool {
+    for i in 0..at { if is_vowel(word.byte(i)) { return true } }
+    false
+}
+
+priv fn by_the_letters(word: str) -> str {
+    let n = word.len()
+    let out = std.text.with_capacity(n)
+    let i: u64 = if is_silent_start(word) { 1 } else { 0 }
+    while i < n {
+        let one = word.byte(i)
+        let found = together(word[i..])
+        if found.sounds.len() > 0 {
+            // "city", "gem": the vowel after it is read by itself.
+            if (one == 'c' || one == 'g') && found.letters == 2 && found.sounds.len() == 2 {
+                add(mut out, found.sounds.byte(0))
+                i += 1
+                continue
+            }
+            // "her" but "hero", "car" but "care".
+            let is_before_vowel = one != 'y' && is_vowel(one) && word.byte(i + found.letters - 1) == 'r' && is_vowel_at(word, i + found.letters)
+            if !is_before_vowel {
+                let sounds: [u8] = found.sounds
+                for sound in sounds { add(mut out, sound) }
+                i += found.letters
+                continue
+            }
+        }
+        add_letter(mut out, word, i)
+        i += 1
+    }
+    out
+}
+
+/// The first letter is not said: "knight", "wrong", "psalm".
+priv fn is_silent_start(word: str) -> bool {
+    if word.len() < 2 { return false }
+    match word[..2] {
+        "kn" | "gn" | "pn" | "wr" | "ps" => true
+        _ => false
+    }
+}
+
+/// The sound of the letter at `i` by itself.
+priv fn add_letter(mut out: str, word: str, i: u64) {
+    let n = word.len()
+    let is_last = i + 1 == n
+    // One consonant and a vowel after it make the vowel long: "make", "Nova".
+    let is_long = !is_last && !is_vowel_at(word, i + 1) && is_vowel_at(word, i + 2) && word.byte(i + 1) != 'x'
+    let is_magic = is_long && i + 3 == n && word.byte(i + 2) == 'e'
+    let before: u8 = if i > 0 { word.byte(i - 1) } else { 0 }
+    match word.byte(i) {
+        'a' => add(mut out, if is_magic { 'e' } else if is_last { '@' } else { 'a' })
+        'e' => {
+            if is_last && has_vowel_before(word, i) { return }
+            add(mut out, if is_last || is_magic { 'i' } else { 'E' })
+        }
+        'i' => add(mut out, if is_magic { 'Y' } else if is_last { 'i' } else { 'I' })
+        'o' => add(mut out, if is_last || is_long { 'o' } else { 'A' })
+        'u' => add(mut out, if is_last || is_long { 'u' } else { '@' })
+        'y' => {
+            if i == 0 && is_vowel_at(word, 1) {
+                add(mut out, 'y')
+            } else if is_last {
+                add(mut out, if has_vowel_before(word, i) { 'i' } else { 'Y' })
+            } else {
+                add(mut out, 'I')
+            }
+        }
+        'b' => if !is_last || before != 'm' { add(mut out, 'b') }
+        'c' | 'k' | 'q' => add(mut out, 'k')
+        'h' => if i == 0 || (is_vowel(before) && is_vowel_at(word, i + 1)) { add(mut out, 'h') }
+        'j' => add(mut out, 'J')
+        's' => {
+            let is_soft = is_last && i > 0 && !(before == 'p' || before == 't' || before == 'k' || before == 'f' || before == 's' || before == 'u')
+            add(mut out, if is_soft { 'z' } else { 's' })
+        }
+        'x' => {
+            if i == 0 {
+                add(mut out, 'z')
+            } else {
+                add(mut out, 'k')
+                add(mut out, 's')
+            }
+        }
+        // d, f, g, l, m, n, p, r, t, v, w and z are written as they sound.
+        other => add(mut out, other)
+    }
+}
+
+pub fn is_number_word(word: str) -> bool {
+    for one in ONES { if one == word { return true } }
+    for ten in TENS { if ten == word { return true } }
+    false
+}
+
+/// The number from 0 to 19 that `word` is.
+pub fn small_number(word: str) -> Option<u64> { ONES.find_index({ one => one == word }) }
 
 const ONES: [str; 20] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen"

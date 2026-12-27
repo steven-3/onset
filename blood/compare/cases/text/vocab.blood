@@ -9,6 +9,9 @@ priv struct Large { entries: Vec<onset.core.vocab.VocabEntry>, texts: Vec<str> }
 @derive(std.Json)
 priv struct Written { text: str, ids: Vec<str> }
 
+@derive(std.Json)
+priv struct Shown { text: Option<str>, shown: Vec<bool> }
+
 priv fn written(move result: onset.text.vocab.VocabMatchResult) -> Written {
     Written { ids: result.matched_ids.map({ id => id.text.clone() }), text: result.text }
 }
@@ -19,6 +22,12 @@ priv fn leaving(said: Said) -> str {
     let m = matcher(said)
     for i in 0..said.words.len() / 2 { m.leave(said.words[i * 2], said.words[i * 2 + 1]) }
     m.apply(said.text)
+}
+
+priv fn shown(said: Said) -> Shown {
+    let window = onset.text.nearby.Nearby.new(.Some(onset.core.ports.ScreenText { pieces: said.words.clone() }), [])
+    let m = matcher(said).with_words_shown(window)
+    Shown { text: onset.text.known_names.write_names(said.text, m), shown: said.text.split(" ").map({ word => m.is_shown(word) }) }
 }
 
 priv fn reads(said: Said) -> Vec<Vec<bool>> {
@@ -42,6 +51,7 @@ priv fn table(name: str, mut c: compare.Call) {
         "keeping" => c.run<Said, Written> { said => written(matcher(said).apply_with_hits_keeping(said.text, said.words)) }
         "as_written" => c.run<Said, Written> { said => written(matcher(said).apply_as_written(said.text)) }
         "leaving" => c.run(leaving)
+        "shown" => c.run(shown)
         "reads" => c.run(reads)
         "write_names" => c.run<Said, Option<str>> { said => onset.text.known_names.write_names(said.text, matcher(said)) }
         "hints" => c.run<Vec<onset.core.vocab.VocabEntry>, Vec<str>> { entries => onset.text.vocab.vocabulary_hints(entries) }

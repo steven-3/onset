@@ -1,0 +1,521 @@
+namespace onset.text.nearby.place
+
+// Puts a likely word where the text has something that sounds like it and is not right as it is. The
+// port of `crates/inflect-text/src/nearby/place.rs`.
+
+/// The most words a run may have. "Hope it's top and six" has five.
+const MAX_RUN: u64 = 9
+/// How far a part of a term may be from what was heard for it.
+const PART: f32 = 0.55
+/// No sound is as far as this.
+const NO_LIMIT: f32 = 1_000_000.0
+
+/// Sounds to look for.
+pub struct Goal {
+    pub sounds: str
+    weights: Vec<f32>
+    pub weight: f32
+    /// The kinds of the first two consonants.
+    opening: u8
+    limit: f32
+    /// The cost of having heard the first n sounds and nothing else. What is over the limit stays over
+    /// it, so only the first `near` of them are worked out.
+    first_row: Vec<f32>
+    near: u64
+}
+
+pub fn Goal.of(sounds: str) -> Goal {
+    let weights: Vec<f32> = Vec.with_capacity(sounds.len())
+    let weight: f32 = 0.0
+    for sound in std.bytes.of_str(sounds) {
+        let one = onset.text.nearby.sound.weight(sound)
+        weights.push(one)
+        weight += one
+    }
+    let limit = weight * farthest(weight)
+    let first_row: Vec<f32> = Vec.filled(sounds.len() + 1, NO_LIMIT)
+    first_row[0] = 0.0
+    let near: u64 = 1
+    let cost: f32 = 0.0
+    for one in weights {
+        cost += one
+        if cost > limit { break }
+        first_row[near] = cost
+        near += 1
+    }
+    Goal { sounds: sounds.clone(), weights, weight, opening: onset.text.nearby.sound.Opening.of(sounds, onset.text.nearby.sound.Opening.none()).kinds(), limit, first_row, near }
+}
+
+/// Nothing farther than this is looked at: the widest limit in `sounds_meant` for a word of that
+/// weight.
+priv fn farthest(weight: f32) -> f32 { if weight >= 7.0 { 0.42 } else if weight >= 5.0 { 0.36 } else if weight >= 4.0 { 0.3 } else { 0.25 } }
+
+priv struct Token {
+    /// The word without the punctuation around it, and without "'s".
+    word: view str
+    start: u64
+    end: u64
+    lower: str
+    /// Its letters and digits in lower case.
+    plain: str
+    sounds: str
+    /// The kinds of the first two consonants from here on.
+    opening: u8
+    digits: str
+    ends_sentence: bool
+    /// A comma, a bracket or a quotation mark stands between it and the next word, so the two are no
+    /// one name.
+    set_apart: bool
+    starts_sentence: bool
+    /// The recognizer may have made it up: no ordinary English word, no number, no name everybody
+    /// knows and no abbreviation.
+    unusual: bool
+    /// People are called this, or everybody knows the name: it was heard right.
+    known: bool
+}
+
+priv fn Token.has_capital(t: Token) -> bool { onset.core.strings.starts_upper(t.word) }
+
+/// It stands for somebody or something with a name of its own.
+priv fn Token.is_a_name(t: Token) -> bool { t.known || (t.has_capital() && (t.unusual || !t.starts_sentence)) }
+
+/// `words[at]` in place of the tokens from `from` to `to`.
+@derive(Copy)
+priv struct Swap {
+    at: u64
+    from: u64
+    to: u64
+    /// How far the sound is from the word's, as a part of what the word weighs.
+    away: f32
+}
+
+/// Tokens that sound like something, and how far they are from it.
+@derive(Copy)
+priv struct Run { from: u64, to: u64, away: f32 }
+
+pub fn put_right(text: str, words: [onset.text.nearby.Likely], sounds: onset.text.nearby.sound.Distances, taught: str -> bool) -> Option<str> {
+    let tokens = tokens(text)
+    if tokens.len() == 0 || words.len() == 0 { return .None }
+    let taken: Vec<Run> = []
+    for at in 0..tokens.len() { if (tokens[at].unusual || tokens[at].known) && taught(tokens[at].word.to_owned()) { taken.push(Run { from: at, to: at + 1, away: 0.0 }) } }
+    let code: u64 = 0
+    for likely in words { if likely.kind == .Code { code += 1 } }
+    let is_software = code > 2 || tokens.any({ t => onset.text.known_names.is_about_software(t.word) || is_more_software(t.lower) })
+    let swaps: Vec<Swap> = []
+    let row: Vec<f32> = []
+    for at in 0..words.len() {
+        for way in words[at].ways {
+            for found in runs_like(way.goal, tokens, sounds, mut row) {
+                let run = tokens[found.from..found.to]
+                if is_about_another(way, run) || drops_a_no(way, run) { continue }
+                if reads(run, words[at].plain) {
+                    if text[run[0].start..run[run.len() - 1].end] != words[at].text && restyles(words[at], way, run) {
+                        swaps.push(Swap { at, from: found.from, to: found.to, away: 0.0 })
+                    } else {
+                        // Right as it is. Nothing else may go there.
+                        taken.push(found)
+                    }
+                } else if sounds_meant(words[at], way, run, found.away, sounds)
+                    && !(words[at].kind == .Known && (names_somebody(tokens, found.from) || (run[0].has_capital() && !is_software))) {
+                    swaps.push(Swap { at, from: found.from, to: found.to, away: found.away })
+                }
+            }
+        }
+    }
+    if swaps.len() == 0 { return .None }
+    // The nearest sound first, and of two that are as near the longer one.
+    swaps.sort_by { a, b =>
+        if a.away < b.away {
+            .Less
+        } else if a.away > b.away {
+            .Greater
+        } else if a.to - a.from != b.to - b.from {
+            (b.to - b.from).cmp(a.to - a.from)
+        } else if words[a.at].text.len() != words[b.at].text.len() {
+            words[b.at].text.len().cmp(words[a.at].text.len())
+        } else {
+            a.at.cmp(b.at)
+        }
+    }
+    let chosen: Vec<Swap> = []
+    for swap in swaps {
+        if taken.any({ run => swap.from < run.to && run.from < swap.to }) || chosen.any({ run => swap.from < run.to && run.from < swap.to }) { continue }
+        chosen.push(swap)
+    }
+    if chosen.len() == 0 { return .None }
+    chosen.sort_by { a, b => a.from.cmp(b.from) }
+    let out = std.text.with_capacity(text.len() + 16)
+    let done: u64 = 0
+    for swap in chosen {
+        out.push(text[done..tokens[swap.from].start])
+        out.push(words[swap.at].text)
+        done = tokens[swap.to - 1].end
+    }
+    out.push(text[done..])
+    if out == text { .None } else { .Some(out) }
+}
+
+/// "Kurt is here" spells "Kurtis", and is about Kurt.
+priv fn is_about_another(way: onset.text.nearby.Way, run: [Token]) -> bool {
+    way.words.len() == 1 && run.len() > 1 && run[..run.len() - 1].any({ t => t.known }) && !run.all({ t => t.is_a_name() })
+}
+
+/// The runs of tokens whose sound is near to `goal`, one for each start at most. `row` is room to work
+/// in.
+priv fn runs_like(goal: Goal, tokens: [Token], sounds: onset.text.nearby.sound.Distances, mut row: Vec<f32>) -> Vec<Run> {
+    let found: Vec<Run> = []
+    for from in 0..tokens.len() {
+        if tokens[from].opening & goal.opening == 0 || tokens[from].sounds.len() == 0 { continue }
+        row.clear()
+        for cost in goal.first_row { row.push(cost) }
+        let near = goal.near
+        let best: Option<Run> = .None
+        for to in from..std.num.min(tokens.len(), from + MAX_RUN) {
+            for heard in std.bytes.of_str(tokens[to].sounds) {
+                near = hear(heard, goal, mut row, near, goal.limit, sounds)
+                if near == 0 { break }
+            }
+            if near == 0 { break }
+            let cost = row[goal.sounds.len()]
+            if cost <= goal.limit {
+                let is_nearer = if best is .Some(least) { cost < least.away } else { true }
+                if is_nearer { best = .Some(Run { from, to: to + 1, away: cost }) }
+            }
+            if tokens[to].ends_sentence || tokens[to].set_apart { break }
+        }
+        if best is .Some(run) { found.push(Run { from, to: run.to, away: run.away / goal.weight }) }
+    }
+    found
+}
+
+/// Works one more sound into `row`, whose cells from `near` on are over the limit. Gives how many
+/// cells reach up to the last one that is still within it.
+priv fn hear(heard: u8, goal: Goal, mut row: Vec<f32>, near: u64, limit: f32, sounds: onset.text.nearby.sound.Distances) -> u64 {
+    let more = onset.text.nearby.sound.weight(heard)
+    let corner = row[0]
+    let last = corner + more
+    row[0] = last
+    let within: u64 = if last <= limit { 1 } else { 0 }
+    let wanted: [u8] = goal.sounds
+    for n in 0..wanted.len() {
+        if n >= near && last > limit { break }
+        let old = row[n + 1]
+        last = std.num.min(std.num.min(corner + sounds.between(heard, wanted[n]), last + goal.weights[n]), old + more)
+        corner = old
+        row[n + 1] = last
+        if last <= limit { within = n + 2 }
+    }
+    within
+}
+
+/// How far the sound of `heard` is from `goal`, as a part of what `goal` weighs.
+priv fn apart(heard: str, goal: Goal, sounds: onset.text.nearby.sound.Distances) -> f32 {
+    let row: Vec<f32> = Vec.with_capacity(goal.sounds.len() + 1)
+    let cost: f32 = 0.0
+    row.push(cost)
+    for one in goal.weights {
+        cost += one
+        row.push(cost)
+    }
+    for sound in std.bytes.of_str(heard) { hear(sound, goal, mut row, goal.sounds.len() + 1, NO_LIMIT, sounds) }
+    row[goal.sounds.len()] / std.num.max(goal.weight, 0.1)
+}
+
+/// With "node.js" on the screen "there is no JS file" would say the opposite.
+priv fn drops_a_no(way: onset.text.nearby.Way, run: [Token]) -> bool { run.any({ t => is_a_no(t.lower) && !way.words.contains(t.lower) }) }
+
+priv fn is_a_no(word: str) -> bool {
+    match word {
+        "no" | "not" | "nor" | "never" | "none" => true
+        _ => false
+    }
+}
+
+/// Whether `run` is what the recognizer made of `likely`.
+priv fn sounds_meant(likely: onset.text.nearby.Likely, way: onset.text.nearby.Way, run: [Token], away: f32, sounds: onset.text.nearby.sound.Distances) -> bool {
+    let weight = way.goal.weight
+    let heard_digits = ""
+    for token in run { heard_digits.push(token.digits) }
+    if !is_part_of(heard_digits, way.digits) { return false }
+    // "Python 3.14" is another version than 3.14.1, and was heard whole.
+    if heard_digits != way.digits && run.any({ t => t.digits.len() > 0 && t.word.contains(".") }) { return false }
+    // A word that is a part of the term was heard right: "kiln" for "kiln-photos.zip". And a
+    // recognizer does not lose the start of a word and write the rest without a mistake.
+    let is_unusual = false
+    for token in run {
+        if !token.unusual || way.words.contains(token.plain) { continue }
+        if likely.kind != .Code && token.plain.len() >= 4 && token.plain != likely.plain && likely.plain.ends_with(token.plain) { return false }
+        is_unusual = true
+    }
+    let is_several = run.len() > 1
+    // "The average is five point six": the verb belongs to the sentence.
+    if is_several && run.any({ t => onset.text.fillers.commas.is_auxiliary(t.lower) && !way.words.contains(t.lower) }) { return false }
+    // The word itself is in the run, with something beside it that belongs to the sentence.
+    if is_several && run.any({ t => t.unusual && t.word.eq_ignore_ascii_case(likely.text) }) { return false }
+    // "GPT Astra" is no "GPT-6.3": a number leaves something of itself.
+    if heard_digits.len() == 0 && way.digits.len() > 0 && away > 0.2 { return false }
+    let is_near = if likely.kind == .Known {
+        // Nothing says that it is about this name now, so only a word that does not exist and sounds
+        // nearly like it is one.
+        is_unusual && weight >= 2.5 && away <= 0.15 && !run.any({ t => onset.text.known_names.may_be_a_name(t.word) })
+    } else {
+        away <= farthest_for(likely.kind, weight, run, is_unusual, heard_digits.len() > 0)
+    }
+    is_near && !is_somebody_else(likely, way, run, sounds) && every_part_is_heard(likely, way, run, sounds)
+}
+
+/// How far a run may be from a word of the screen, or less than nothing. Measured on 2,620 sentences
+/// read from books, each with twelve windows that had nothing to do with it: with these limits about
+/// one sentence in a thousand has something put in.
+priv fn farthest_for(kind: onset.text.nearby.pick.Kind, weight: f32, run: [Token], is_unusual: bool, has_digits: bool) -> f32 {
+    // The recognizer wrote a word that does not exist, so it was guessing.
+    if is_unusual { return if weight >= 5.0 { 0.36 } else if weight >= 4.0 { 0.3 } else if weight >= 3.0 { 0.25 } else { 0.05 } }
+    if run.len() > 1 {
+        // Only ordinary words. The longer the run, the less likely it is that they sound like a name by
+        // chance, and a number that is right makes it less likely still.
+        if weight >= 7.0 && has_digits { return 0.42 }
+        // The parts of an identifier are mostly ordinary words themselves, so "fetchSession" is near to
+        // "the session".
+        if kind == .Code { return 0.15 }
+        return if weight >= 7.0 { 0.34 } else if weight >= 5.0 { 0.25 } else if weight >= 4.0 { 0.1 } else { -1.0 }
+    }
+    // One ordinary word is right, unless it has the capital of a name inside a sentence.
+    if run[0].has_capital() && !run[0].starts_sentence && weight >= 3.0 { 0.12 } else { -1.0 }
+}
+
+/// More words of a dictation about software: a capital inside it is a product's more often than a
+/// person's.
+priv fn is_more_software(word: str) -> bool {
+    match word {
+        "api" | "cluster" | "container" | "deployment" | "domain" | "env" | "folder" | "hosted" | "hosting" | "logs"
+            | "pipeline" | "pod" | "pods" | "production" | "staging" => true
+        _ => false
+    }
+}
+
+/// "Hi Quinn", "Dear Mr. Kwan": the word at `at` is somebody.
+priv fn names_somebody(tokens: [Token], at: u64) -> bool {
+    at > 0 && match tokens[at - 1].lower {
+        "hi" | "hello" | "hey" | "dear" | "mr" | "mrs" | "ms" | "miss" | "dr" | "aunt" | "uncle" | "thanks" | "best"
+            | "regards" => true
+        _ => false
+    }
+}
+
+/// The window names Jonas, and somebody spoke of Jonah. A name that people have was heard right unless
+/// it is said just as the one in the window ("Caitlin", "Kaitlyn"). Another word with a capital must
+/// sound nearly like it.
+priv fn is_somebody_else(likely: onset.text.nearby.Likely, way: onset.text.nearby.Way, run: [Token], sounds: onset.text.nearby.sound.Distances) -> bool {
+    if likely.kind != .Name || way.digits.len() > 0 { return false }
+    if run.len() == way.words.len() {
+        for at in 0..run.len() { if run[at].is_a_name() && differs(run[at], way.words[at], sounds) { return true } }
+        return false
+    }
+    // "Jonah is late" with "Jonas" in the window. "Raghu Nathan" are the halves of one name.
+    way.words.len() == 1 && run.any({ t => t.known }) && !run.all({ t => t.is_a_name() })
+}
+
+priv fn differs(token: Token, word: str, sounds: onset.text.nearby.sound.Distances) -> bool {
+    if is_another_form(token.plain, plain(word)) { return true }
+    if onset.text.learn.sound.names_sound_alike(token.word, word) { return false }
+    token.known || apart(token.sounds, Goal.of(onset.text.nearby.word_sounds(word)), sounds) > 0.15
+}
+
+/// "Ivanov" and "Ivanova", "Henrik" and "Henrike" are two people.
+priv fn is_another_form(one: str, other: str) -> bool {
+    // "Christian" and "Christin", "Cristiana" and "Cristina".
+    if ends_open(one) != ends_open(other) || one.contains("ia") != other.contains("ia") { return true }
+    if one.len() < other.len() { is_longer_form(one, other) } else { is_longer_form(other, one) }
+}
+
+priv fn ends_open(name: str) -> bool { onset.core.strings.ends_with_any(name, "aiou") }
+
+priv fn is_longer_form(short: str, long: str) -> bool {
+    if short.len() <= 5 || !long.starts_with(short) { return false }
+    match long[short.len()..] {
+        "e" | "le" | "ne" => true
+        _ => false
+    }
+}
+
+priv fn is_said_as_a_number(word: str) -> bool { word == "point" || onset.text.nearby.sound.is_number_word(word) }
+
+/// A right number does not make up for a name nobody said ("it took five point six seconds"), and two
+/// words of an identifier not for the third ("use the store" is no `useAuthStore`).
+priv fn every_part_is_heard(likely: onset.text.nearby.Likely, way: onset.text.nearby.Way, run: [Token], sounds: onset.text.nearby.sound.Distances) -> bool {
+    if likely.kind == .Code && run.len() > 1 {
+        for word in way.words {
+            if word.len() > 2 && !is_said_as_a_number(word) && !is_heard_in(word, run, sounds) { return false }
+        }
+        return true
+    }
+    let name: u64 = way.words.find_index({ word => is_said_as_a_number(word) }) ?? way.words.len()
+    if way.digits.len() == 0 || name == 0 { return true }
+    let goal = Goal.of(onset.text.nearby.sounds_of(way.words[..name]))
+    let heard = ""
+    for token in run {
+        if token.digits.len() > 0 && (!onset.core.strings.any(token.word, std.text.is_alphabetic) || is_said_as_a_number(token.lower)) { break }
+        heard.push(token.sounds)
+        // "VX9" holds both.
+        if token.digits.len() > 0 || apart(heard, goal, sounds) <= PART { return true }
+    }
+    false
+}
+
+priv fn is_heard_in(word: str, run: [Token], sounds: onset.text.nearby.sound.Distances) -> bool {
+    let goal = Goal.of(onset.text.nearby.word_sounds(word))
+    for at in 0..run.len() {
+        if run[at].word.eq_ignore_ascii_case(word) { return true }
+        if !is_article(run[at].lower) && apart(run[at].sounds, goal, sounds) <= PART { return true }
+        if at + 1 < run.len() && apart("${run[at].sounds}${run[at + 1].sounds}", goal, sounds) <= PART { return true }
+    }
+    false
+}
+
+priv fn is_article(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "of" => true
+        _ => false
+    }
+}
+
+/// Whether the words in `run`, which are those of `likely`, are to be written as on the screen.
+priv fn restyles(likely: onset.text.nearby.Likely, way: onset.text.nearby.Way, run: [Token]) -> bool {
+    match likely.kind {
+        .Name => true
+        // `known_names` knows when these letters are the name and when they are words.
+        .Rare | .Known => false
+        // "The refresh token" can be the thing or `refreshToken`. Three words in the order of an
+        // identifier are no accident, and neither is a word that English does not have.
+        .Code => way.words.len() >= 3 || way.digits.len() > 0 || run.any({ t => t.unusual }) || way.words.any({ word => !onset.text.learn.ordinary.is_ordinary(word) })
+    }
+}
+
+/// Whether `run` has the letters and digits in `term`, whatever stands between them.
+priv fn reads(run: [Token], term: str) -> bool {
+    let at: u64 = 0
+    for token in run {
+        if !term[at..].starts_with(token.plain) { return false }
+        at += token.plain.len()
+    }
+    at == term.len()
+}
+
+/// The letters and digits of `text`, in lower case.
+pub fn plain(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() { if std.text.is_alphanumeric(c) { onset.core.chars.push_lowercase(mut out, c) } }
+    out
+}
+
+pub fn digits_of(text: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(text) { if b >= '0' && b <= '9' { out.push_byte(b) } }
+    out
+}
+
+/// Whether `part` is `whole` with digits left out: a recognizer misses one, but does not hear another.
+priv fn is_part_of(part: str, whole: str) -> bool {
+    let at: u64 = 0
+    for digit in std.bytes.of_str(part) {
+        while at < whole.len() && whole.byte(at) != digit { at += 1 }
+        if at == whole.len() { return false }
+        at += 1
+    }
+    true
+}
+
+priv fn is_apart(c: std.text.Char) -> bool { onset.core.strings.in_set(",()[]\"“”…", c) }
+
+priv fn is_mark(c: std.text.Char) -> bool { !std.text.is_alphanumeric(c) }
+
+/// Where the word without "'s" ends.
+priv fn owner_end(word: str) -> Option<u64> {
+    for end in ["'s", "’s", "'S"] { if word.ends_with(end) { return .Some(word.len() - end.len()) } }
+    .None
+}
+
+priv fn tokens(text: str) -> Vec<Token> {
+    let out: Vec<Token> = Vec.with_capacity(text.len() / 5 + 1)
+    let starts_sentence = true
+    let at: u64 = 0
+    while at < text.len() {
+        let end = onset.core.strings.word_end(text, at)
+        let from = end - onset.core.strings.trim_start_where(text[at..end], is_mark).len()
+        let to = from + onset.core.strings.trim_end_where(text[from..end], is_mark).len()
+        let is_new_line = end < text.len() && text.byte(end) == '\n'
+        let ends_sentence = is_new_line || onset.core.strings.has_any(text[to..end], ".!?:;…")
+        let last = out.len()
+        if last > 0 && from > at && onset.core.strings.any(text[at..from], is_apart) { out[last - 1].set_apart = true }
+        if from == to {
+            if ends_sentence && last > 0 {
+                out[last - 1].ends_sentence = true
+                starts_sentence = true
+            }
+        } else {
+            let owner = owner_end(text[from..to])
+            let base = to
+            // "it's" is no owner.
+            if owner is .Some(cut) { if !onset.text.learn.ordinary.is_function_word(onset.core.chars.lowercase(text[from..from + cut])) { base = from + cut } }
+            let is_contraction = owner.is_none() && has_apostrophe(text[from..to])
+            let word: view str = text[from..base]
+            let letters = onset.text.learn.sound.plain_letters(word)
+            let digits = if onset.text.nearby.sound.small_number(letters) is .Some(n) { "$n" } else { digits_of(word) }
+            let is_known = onset.text.learn.ordinary.is_somebodys_name(letters)
+            out.push(Token {
+                word
+                start: from
+                end: base
+                lower: onset.core.chars.lowercase(word)
+                plain: plain(word)
+                sounds: heard_sounds(word)
+                opening: 0
+                unusual: digits.len() == 0 && !is_contraction && !is_known && letters.len() >= 3 && !onset.core.strings.all(word, onset.core.chars.is_uppercase)
+                    && !has_apostrophe(word) && !onset.text.learn.ordinary.is_function_word(letters) && !onset.text.learn.ordinary.is_ordinary(letters)
+                known: is_known
+                digits
+                ends_sentence
+                set_apart: onset.core.strings.any(text[to..end], is_apart)
+                starts_sentence
+            })
+            starts_sentence = ends_sentence
+        }
+        if end == text.len() { break }
+        at = end + std.text.decode_char(text, end).len
+    }
+    let opening = onset.text.nearby.sound.Opening.none()
+    let i = out.len()
+    while i > 0 {
+        i -= 1
+        opening = onset.text.nearby.sound.Opening.of(out[i].sounds, opening)
+        out[i].opening = opening.kinds()
+    }
+    out
+}
+
+priv fn has_apostrophe(text: str) -> bool { text.contains("'") || text.contains("’") }
+
+/// The sounds of one word of the text, which can be a number or "VX9".
+priv fn heard_sounds(word: str) -> str {
+    if onset.core.strings.all(word, { c => onset.core.chars.is_lowercase(c) || c == '\'' || c == 0x2019 }) {
+        return if has_apostrophe(word) { onset.text.nearby.word_sounds(word.replace("'", "").replace("’", "")) } else { onset.text.nearby.word_sounds(word) }
+    }
+    let out = ""
+    for part in onset.text.nearby.parts(word) {
+        let text = word[part.start..part.end].clone()
+        match part.kind {
+            .Word => out.push(onset.text.nearby.word_sounds(onset.core.chars.lowercase(text)))
+            .Letters => out.push(onset.text.nearby.sound.spelled_out(text))
+            .Number => {
+                let is_first = true
+                for piece in text.split(".") {
+                    if !is_first { out.push(onset.text.nearby.word_sounds("point")) }
+                    is_first = false
+                    out.push(onset.text.nearby.sounds_of(onset.text.nearby.sound.number_words(piece)))
+                }
+            }
+            .Dot => out.push(onset.text.nearby.word_sounds("dot"))
+        }
+    }
+    out
+}

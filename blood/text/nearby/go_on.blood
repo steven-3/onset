@@ -1,0 +1,71 @@
+namespace onset.text.nearby.go_on
+
+// A dictation into the middle of a sentence is a part of that sentence: no capital at its start, no
+// full stop where the text goes on behind it, and a space on both sides. The port of
+// `crates/inflect-text/src/nearby/go_on.rs`.
+
+/// `text` as it goes between `before`, the text up to the cursor, and `after`, the text behind it.
+pub fn go_on(text: str, before: str, after: str) -> str {
+    let line: u64 = if onset.core.strings.rfind(before, is_line_end) is .Some(at) { at + std.text.decode_char(before, at).len } else { 0 }
+    let behind: view str = after[..onset.core.strings.find(after, is_line_end) ?? after.len()]
+    // More than one sentence stays as it is, apart from its edges.
+    let out = if is_in_a_sentence(before[line..]) { in_lower_case(text) ?? text.clone() } else { text.clone() }
+    let next: std.text.Char = if onset.core.strings.find(behind, { c => !std.text.is_whitespace(c) }) is .Some(at) { std.text.decode_char(behind, at).c } else { ' ' }
+    let goes_on = onset.core.chars.is_lowercase(next) || onset.core.strings.in_set(",;.!?)", next)
+    // "Etc." keeps its own full stop, unless one stands there already.
+    if goes_on && out.ends_with(".") && !out.ends_with("..") && (next == '.' || !ends_in_an_abbreviation(out)) { out = out[..out.len() - 1].clone() }
+    if onset.core.chars.last(out) is .Some(last) {
+        if onset.core.chars.first(behind) is .Some(first) {
+            if !std.text.is_whitespace(last) && std.text.is_alphanumeric(first) && onset.core.spacing.needs_space_before(.Some(last), behind) { out.push(" ") }
+        }
+    }
+    out
+}
+
+priv fn is_line_end(c: std.text.Char) -> bool { c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029 }
+
+/// The last word of `text`, which ends in a full stop, is an abbreviation.
+priv fn ends_in_an_abbreviation(text: str) -> bool {
+    let from: u64 = if onset.core.strings.rfind(text, std.text.is_whitespace) is .Some(at) { at + std.text.decode_char(text, at).len } else { 0 }
+    onset.text.casual.is_abbreviation(text[from..text.len() - 1])
+}
+
+/// Whether the sentence that `line` ends in is not over: it ends in a word or in a mark after which it
+/// goes on.
+priv fn is_in_a_sentence(line: str) -> bool {
+    let end = onset.core.chars.skip_spaces_back(line, 0, line.len())
+    let .Some(last) = onset.core.chars.last(line[..end]) else { return false }
+    // One word on its own is a name, a label or a greeting, and a bullet is no text.
+    let words: u64 = 0
+    let is_counted = false
+    for c in line[..end].chars() {
+        if std.text.is_whitespace(c) {
+            is_counted = false
+        } else if !is_counted && std.text.is_alphabetic(c) {
+            words += 1
+            if words == 2 { break }
+            is_counted = true
+        }
+    }
+    (words >= 2 && (std.text.is_alphanumeric(last) || last == '\'' || last == 0x2019)) || (words >= 1 && onset.core.strings.in_set(",;(–—", last))
+}
+
+/// `text` with its first word in lower case, or `None` when that word keeps its capital.
+priv fn in_lower_case(text: str) -> Option<str> {
+    let .Some(first) = onset.core.chars.first(text) else { return .None }
+    if !onset.core.chars.is_uppercase(first) { return .None }
+    let first_end = onset.core.strings.word_end(text, 0)
+    let word: view str = text[..onset.core.strings.trim_end_where(text[..first_end], { c => !std.text.is_alphanumeric(c) }).len()]
+    let start = std.text.decode_char(text, 0).len
+    if onset.core.strings.any(word[start..], onset.core.chars.is_uppercase) { return .None }
+    let plain = onset.text.learn.sound.plain_letters(word[..onset.core.strings.find(word, { c => c == '\'' || c == 0x2019 }) ?? word.len()])
+    let is_small = onset.text.learn.ordinary.is_function_word(plain)
+    if plain == "i" || !(is_small || onset.text.learn.ordinary.is_ordinary(plain)) || onset.text.learn.judge.is_calendar_word(plain) { return .None }
+    // "Will Smith": a name goes on with a capital.
+    let second = onset.core.strings.first_word(text[first_end..])
+    if onset.core.strings.starts_upper(second) && second != "I" && !second.starts_with("I'") && (plain == "will" || !is_small) { return .None }
+    let out = ""
+    onset.core.chars.push_lowercase(mut out, first)
+    out.push(text[start..])
+    .Some(out)
+}

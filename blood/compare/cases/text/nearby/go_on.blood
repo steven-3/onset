@@ -1,0 +1,13 @@
+namespace compare.text.nearby.go_on
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "go_on" => c.run<Vec<str>, str> { said => onset.text.nearby.go_on.go_on(said[0], said[1], said[2]) }
+        _ => {}
+    }
+}
+
+@export("compare_text_nearby_go_on")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

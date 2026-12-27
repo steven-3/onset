@@ -1,11 +1,290 @@
 namespace onset.text.casual
 
-// The Casual mode: the speaker's own words with relaxed punctuation. The port of
-// `crates/inflect-text/src/casual.rs`, so far only what other modules use.
+// Casual: the Clean text written the way people text. An ordinary word (letters, digits, apostrophes,
+// hyphens), a number or a dotted abbreviation loses the full stops, commas, semicolons and colons
+// after it, so sentences run on with one space between them, and a sentence starts in lower case
+// unless its first word keeps a capital for its own sake. Any other word (an emoticon, a `:name:`
+// code, a URL, a path, a file name, code, an emoji) stays as Clean wrote it, case included, but for
+// the full stop that ends its sentence. The port of `crates/inflect-text/src/casual.rs`.
+
+/// The marks Casual takes off the end of an ordinary word.
+const MARKS: str = ".,;:"
+/// Characters that open a word before its letters: `"hey` and `(maybe`.
+const OPENERS: str = "\"“'‘([¿¡"
+/// Characters that close a word after its letters: `way."` and `(later).`.
+const CLOSERS: str = "\"”'’)]"
+/// The marks, those that end a sentence and stay, and the closers.
+const AFTER: str = ".,;:?!…\"”'’)]"
 
 /// Casual's text for `clean`, the Clean text of a dictation. Text in another language comes out as
-/// Clean wrote it, and so does any text these rules would empty or change in more than they may.
-pub fn write(_clean: str, _vocabulary: onset.text.vocab.VocabMatcher) -> str { onset.text.not_ported.yet() }
+/// Clean wrote it, and so does any text these rules would empty or change in more than they may (see
+/// `keeps_what_was_said`).
+pub fn write(clean: str, vocabulary: onset.text.vocab.VocabMatcher) -> str {
+    if onset.text.smart.english.looks_foreign(clean) { return clean.clone() }
+    let words = split(clean)
+    let casual = relax(words, clean.len(), vocabulary)
+    if casual.len() == 0 || !keeps_what_was_said(words, casual) { clean.clone() } else { casual }
+}
+
+/// A word of the text and the whitespace before it.
+@derive(Copy)
+priv struct Word {
+    gap: view str
+    text: view str
+    /// The word starts a sentence or a line.
+    starts: bool
+    /// The word is part of code: a call such as `foo(x, y);`, from its name to its `)`.
+    is_code: bool
+}
+
+/// Where the core of a word starts, behind the quotes and brackets that open it, and where it ends,
+/// before the punctuation, quotes and brackets after it.
+@derive(Copy)
+priv struct Core { start: u64, end: u64 }
+
+priv fn core_of(word: str) -> Core {
+    let start = word.len() - onset.core.strings.trim_start_set(word, OPENERS).len()
+    Core { start, end: start + onset.core.strings.trim_end_set(word[start..], AFTER).len() }
+}
+
+/// Whether a core may lose marks and case: a word of letters, digits, apostrophes and hyphens, a
+/// number ("$12.50", "7:30", "1,200", "15%"), or a dotted abbreviation ("p.m", "U.S").
+priv fn is_ordinary(core: str) -> bool { is_plain_word(core) || is_number(core) || is_dotted(core) }
+
+priv fn is_plain_word(core: str) -> bool {
+    let .Some(first) = onset.core.chars.first(core) else { return false }
+    std.text.is_alphanumeric(first) && onset.core.strings.all(core, { c => std.text.is_alphanumeric(c) || c == '\'' || c == 0x2019 || c == '-' })
+}
+
+priv fn is_number(core: str) -> bool {
+    let digits: u64 = 0
+    for c in onset.core.strings.trim_end_set(onset.core.strings.trim_start_set(core, "$€£"), "%").chars() {
+        if c >= '0' && c <= '9' {
+            digits += 1
+        } else {
+            if digits == 0 || !(c == '.' || c == ',' || c == ':') { return false }
+            digits = 0
+        }
+    }
+    digits > 0
+}
+
+/// "J" of "J. R. Miller".
+priv fn is_initial(core: str) -> bool {
+    let .Some(first) = onset.core.chars.first(core) else { return false }
+    onset.core.chars.is_uppercase(first) && core.len() == std.text.decode_char(core, 0).len
+}
+
+/// "report.pdf." and "&&.": a word that ends in one full stop. An ellipsis is not one.
+priv fn ends_in_stop(word: str) -> bool { word.len() > 1 && word.ends_with(".") && !word.ends_with("..") }
+
+priv fn starts_with_capital(word: str) -> bool {
+    if onset.core.strings.find(word, std.text.is_alphanumeric) is .Some(at) { onset.core.chars.is_uppercase(std.text.decode_char(word, at).c) } else { false }
+}
+
+/// What comes after a word on its line.
+@derive(Copy, Eq)
+priv enum Next { Nothing, Capital, Small }
+
+priv fn next_on_line(words: [Word], i: u64) -> Next {
+    if i + 1 >= words.len() || words[i + 1].gap.contains("\n") { return .Nothing }
+    if starts_with_capital(words[i + 1].text) { .Capital } else { .Small }
+}
+
+/// Whether an ordinary core's tail is not punctuation to drop: it holds an emoticon (":)", ";)"), or
+/// the core is a drive letter ("C:").
+priv fn keeps_marks(core: str, tail: str) -> bool {
+    for at in 1..tail.len() { if (tail.byte(at) == ')' || tail.byte(at) == ']') && (tail.byte(at - 1) == ':' || tail.byte(at - 1) == ';') { return true } }
+    tail.starts_with(":") && core.len() > 0 && core.len() == std.text.decode_char(core, 0).len
+}
+
+/// Adds the tail Casual writes after an ordinary core that keeps none of its marks. `is_name_next`
+/// says a capitalised word comes next on the line, so an initial's full stop belongs to a name ("J.
+/// Smith"), not to the sentence ("plan B.").
+priv fn relax_tail(mut out: str, core: str, tail: str, is_name_next: bool) {
+    if tail.len() == 0 { return }
+    if tail.contains("..") || !onset.core.strings.has_any(tail, MARKS) {
+        out.push(tail)
+        return
+    }
+    let keeps_stop = tail.contains(".") && (is_dotted(core) || (is_name_next && is_initial(core)) || keep_stop_after(onset.core.chars.lowercase(core)))
+    for c in tail.chars() {
+        if c == '.' && keeps_stop {
+            out.push(".")
+            keeps_stop = false
+        } else if !onset.core.strings.in_set(MARKS, c) {
+            out.push_char(c)
+        }
+    }
+}
+
+priv fn relax(words: [Word], len: u64, vocabulary: onset.text.vocab.VocabMatcher) -> str {
+    let out = std.text.with_capacity(len)
+    for i in 0..words.len() {
+        let word = words[i]
+        if i > 0 { out.push(word.gap) }
+        let next = next_on_line(words, i)
+        if next != .Nothing && (i == 0 || word.gap.contains("\n")) && is_list_marker(word.text) {
+            out.push(word.text)
+            continue
+        }
+        let core = core_of(word.text)
+        if !word.is_code && is_ordinary(word.text[core.start..core.end]) && !keeps_marks(word.text[core.start..core.end], word.text[core.end..]) {
+            push_word(mut out, word.text[..core.end], word.starts && !keeps_capital(words, word.text, vocabulary))
+            relax_tail(mut out, word.text[core.start..core.end], word.text[core.end..], next == .Capital)
+        } else if next != .Small && ends_in_stop(word.text) {
+            // No word comes after it on its line, or one that Clean wrote as the first of a sentence.
+            out.push(word.text[..word.text.len() - 1])
+        } else {
+            out.push(word.text)
+        }
+    }
+    out
+}
+
+priv fn split(text: str) -> Vec<Word> {
+    let words: Vec<Word> = Vec.with_capacity(text.len() / 5 + 1)
+    let depth: u64 = 0
+    // The sentence of the word before is over, or has no word yet.
+    let is_open = true
+    let at: u64 = 0
+    while true {
+        let start = onset.core.chars.skip_spaces(text, at)
+        if start == text.len() { break }
+        let end = onset.core.strings.word_end(text, start)
+        // A word with no letter or digit, such as an emoji or a "-" bullet, hands the start of its
+        // sentence to the word after it.
+        let starts = is_open || text[at..start].contains("\n")
+        let is_code = depth > 0 || opens_call(text[start..end])
+        if is_code {
+            for b in std.bytes.of_str(text[start..end]) { if b == '(' { depth += 1 } }
+            for b in std.bytes.of_str(text[start..end]) { if b == ')' { depth = depth.saturating_sub(1) } }
+        }
+        is_open = ends_sentence(text[start..end]) || (starts && !onset.core.strings.any(text[start..end], std.text.is_alphanumeric))
+        let gap: view str = text[at..start]
+        let word: view str = text[start..end]
+        words.push(Word { gap, text: word, starts, is_code })
+        at = end
+    }
+    words
+}
+
+/// "foo(x,": a bracket right after a name.
+priv fn opens_call(word: str) -> bool {
+    let before: std.text.Char = ' '
+    for c in word.chars() {
+        if c == '(' && (before == '_' || std.text.is_alphanumeric(before)) { return true }
+        before = c
+    }
+    false
+}
+
+/// Whether the word after `word` starts a sentence, as Clean saw it: Clean capitalised it. A title or
+/// an initial ends none.
+priv fn ends_sentence(word: str) -> bool {
+    let end = onset.core.strings.trim_end_set(word, CLOSERS).len()
+    if onset.core.strings.ends_with_any(word[..end], "!?:…") { return true }
+    if !word[..end].ends_with(".") { return false }
+    let stem = onset.core.strings.bare(word[..end - 1])
+    !is_title(onset.core.chars.lowercase(stem)) && !is_initial(stem)
+}
+
+/// "1." at the start of a line of a numbered list.
+priv fn is_list_marker(word: str) -> bool { word.len() > 1 && word.ends_with(".") && std.bytes.of_str(word[..word.len() - 1]).all(std.text.is_ascii_digit) }
+
+/// Titles: the name after one is inside the sentence, and one that starts a sentence keeps its
+/// capital.
+priv fn is_title(word: str) -> bool {
+    match word {
+        "mr" | "mrs" | "ms" | "dr" | "prof" | "st" => true
+        _ => false
+    }
+}
+
+/// "Sarah" of "Sarah's".
+priv fn stem(word: str) -> str {
+    let bare = onset.core.strings.bare(word)
+    let cut: u64 = if bare.ends_with("'s") { 2 } else if bare.ends_with("’s") { 4 } else { 0 }
+    bare[..bare.len() - cut].clone()
+}
+
+/// Whether the first word of a sentence keeps its capital: "I" in any form, a word with a capital
+/// inside (an acronym, "McDonald's"), a title, an initial, a word of a vocabulary term, or a word the
+/// recognizer capitalised inside a sentence somewhere in the text.
+priv fn keeps_capital(words: [Word], word: str, vocabulary: onset.text.vocab.VocabMatcher) -> bool {
+    if !starts_with_capital(word) { return true }
+    let bare = onset.core.strings.bare(word)
+    if bare == "I" || bare.starts_with("I'") || bare.starts_with("I’") || onset.core.strings.has_inner_upper(bare) || is_title(onset.core.chars.lowercase(bare)) { return true }
+    if is_initial(bare) && word[core_of(word).end..].starts_with(".") { return true }
+    let own = stem(word)
+    if vocabulary.has_term_word(own) { return true }
+    let small = in_small_letters(own)
+    for i in 0..words.len() { if !words[i].starts && starts_with_capital(words[i].text) && in_small_letters(stem(words[i].text.to_owned())) == small { return true } }
+    false
+}
+
+priv fn in_small_letters(word: str) -> str {
+    if word.is_ascii() { return onset.core.chars.ascii_lowercase(word) }
+    let out = ""
+    for c in word.chars() { onset.core.chars.push_lowercase(mut out, c) }
+    out
+}
+
+/// Adds `word`, with its first letter in lower case when `is_small` says so and the word starts with
+/// a letter.
+priv fn push_word(mut out: str, word: str, is_small: bool) {
+    if is_small {
+        if onset.core.strings.find(word, std.text.is_alphanumeric) is .Some(at) {
+            let first = std.text.decode_char(word, at)
+            if onset.core.chars.is_uppercase(first.c) {
+                out.push(word[..at])
+                onset.core.chars.push_lowercase(mut out, first.c)
+                out.push(word[at + first.len..])
+                return
+            }
+        }
+    }
+    out.push(word)
+}
+
+/// Whether `casual` says what the words of Clean say: the same whitespace and the same words, each one
+/// written as `may_write` allows.
+priv fn keeps_what_was_said(words: [Word], casual: str) -> bool {
+    let at: u64 = 0
+    for i in 0..words.len() {
+        let start = onset.core.chars.skip_spaces(casual, at)
+        if start == casual.len() || casual[at..start] != words[i].gap { return false }
+        at = onset.core.strings.word_end(casual, start)
+        if casual[start..at] != words[i].text && !may_write(words[i], casual[start..at], next_on_line(words, i)) { return false }
+    }
+    onset.core.chars.skip_spaces(casual, at) == casual.len()
+}
+
+/// Whether Casual may write `word` as `to`, which is another text: without the full stop that ends its
+/// sentence; or, for an ordinary word outside code, with marks gone from after its core (never an
+/// emoticon's or a drive letter's) and, when it starts a sentence, its first letter in lower case.
+priv fn may_write(word: Word, to: str, next: Next) -> bool {
+    let from = word.text
+    if next != .Small && ends_in_stop(from) && from[..from.len() - 1] == to { return true }
+    let core = core_of(from)
+    if word.is_code || !is_ordinary(from[core.start..core.end]) || keeps_marks(from[core.start..core.end], from[core.end..]) { return false }
+    let at = core.end
+    if !to.starts_with(from[..core.end]) {
+        let small = ""
+        push_word(mut small, from[..core.end], true)
+        if !word.starts || !to.starts_with(small) { return false }
+        at = small.len()
+    }
+    for c in from[core.end..].chars() {
+        let kept: std.text.Char = if at < to.len() { std.text.decode_char(to, at).c } else { 0 }
+        if kept == c && at < to.len() {
+            at += std.text.decode_char(to, at).len
+        } else if !onset.core.strings.in_set(MARKS, c) {
+            return false
+        }
+    }
+    at == to.len()
+}
 
 /// A word whose full stop is its own: the "etc" of "etc.", the "a.m" of "a.m.".
 pub fn is_abbreviation(core: str) -> bool { keep_stop_after(onset.core.chars.ascii_lowercase(core)) || is_dotted(core) }

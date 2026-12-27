@@ -3,6 +3,13 @@ namespace compare.text.nearby.sound
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "number_words" => c.run(onset.text.nearby.sound.number_words)
+        "of_word" => c.run(onset.text.nearby.sound.of_word)
+        "is_number_word" => c.run(onset.text.nearby.sound.is_number_word)
+        "spelled_out" => c.run(onset.text.nearby.sound.spelled_out)
+        "distance" => {
+            let all = onset.text.nearby.sound.Distances.new()
+            c.run<Vec<u8>, f64> { pair => all.between(pair[0], pair[1]).to_f64() }
+        }
         _ => {}
     }
 }

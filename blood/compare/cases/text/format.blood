@@ -1,0 +1,35 @@
+namespace compare.text.format
+
+@derive(std.Json)
+priv struct Said { text: str, mode: str, formatting: str, entries: Vec<onset.core.vocab.VocabEntry> }
+
+priv fn written(said: Said) -> str {
+    let mode: onset.core.mode.ModeKind = match said.mode {
+        "raw" => .Raw
+        "clean" => .Clean
+        "professional" => .Professional
+        "casual" => .Casual
+        "prompt" => .Prompt
+        _ => .Custom { instructions: "" }
+    }
+    let formatting: onset.text.smart.Formatting = match said.formatting {
+        "foreign" => .Foreign
+        "plain" => .Plain
+        _ => .Smart
+    }
+    onset.text.format.format_for(said.text, mode, formatting, onset.text.vocab.VocabMatcher.compile(said.entries))
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "clean" | "professional" | "casual" => c.run(written)
+        "asks" => c.run(onset.text.format.asks)
+        "ensure_end_punctuation" => c.run<str, str> { text => onset.text.format.ensure_end_punctuation(text, .Smart) }
+        _ => {}
+    }
+}
+
+@export("compare_text_format")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,43 @@
+namespace compare.text.nearby
+
+@derive(std.Json)
+priv struct Said { title: Option<str>, before: str, after: str, pieces: Vec<str>, names: Vec<str>, taught: Vec<str>, texts: Vec<str> }
+
+@derive(std.Json)
+priv struct Shown { empty: bool, hints: Vec<str>, shown: Vec<str>, heard: Vec<str> }
+
+priv fn nearby(said: Said) -> onset.text.nearby.Nearby {
+    let screen = onset.core.ports.ScreenText { window_title: said.title.clone(), before_cursor: said.before.clone(), after_cursor: said.after.clone(), pieces: said.pieces.clone() }
+    onset.text.nearby.Nearby.new(.Some(screen), said.names)
+}
+
+priv fn put_right(said: Said) -> Vec<Option<str>> {
+    let near = nearby(said)
+    said.texts.map({ text => near.put_right(text, { word => said.taught.contains(word) }) })
+}
+
+priv fn shown(said: Said) -> Shown {
+    let near = nearby(said)
+    Shown { empty: near.is_empty(), hints: near.hints(), shown: near.shown_words(), heard: onset.text.nearby.names_to_hear(said.taught, near) }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "put_right" | "ordinary_words" | "texts_100" => c.run(put_right)
+        "new" => c.run(shown)
+        "without_a_window" => {
+            let near = onset.text.nearby.Nearby.without_a_window()
+            c.run<Vec<str>, Vec<Option<str>>> { texts => texts.map({ text => near.put_right(text, { _ => false }) }) }
+        }
+        "names_to_hear" => {
+            let nothing = onset.text.nearby.Nearby.new(.None, [])
+            c.run<Vec<str>, Vec<str>> { taught => onset.text.nearby.names_to_hear(taught, nothing) }
+        }
+        _ => {}
+    }
+}
+
+@export("compare_text_nearby")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
