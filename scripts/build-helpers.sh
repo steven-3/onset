@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the speech and the language helper in Blood, one program under two names, and checks that
-# broken input ends neither of them badly. The runtimes in C++ take minutes the first time.
+# broken input ends neither of them badly. The first time it also builds the runtimes in C++.
 # Prints the folder. The Mac app still ships the helpers in Rust, see docs/BLOOD.md.
 set -eu
 cd "$(dirname "$0")/.."

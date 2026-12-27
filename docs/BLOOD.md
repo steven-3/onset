@@ -192,7 +192,7 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 
 `blood/worker` is the speech helper and the language helper on the Mac, as one program. Called `inflect-stt-worker` it writes down speech, called `inflect-llm-worker` it answers with a language model. `blood/stt` and `blood/llm` have the rules and the app's side, `blood/workers` starts and ends a helper. The C++ stays in transcribe.cpp and llama.cpp.
 
-**The Mac app still ships the helpers in Rust.** `make helpers` builds the new ones into `target/helpers`, with `cmake`, and checks them with broken input. To try them, name them in `INFLECT_STT_WORKER` and `INFLECT_LLM_WORKER`. Two things have to be decided before the app takes them:
+**The Mac app still ships the helpers in Rust.** `make helpers` builds the new ones into `target/helpers`, with `cmake`, and checks them with broken input. From nothing that takes 41 s on an M4. To try them, name them in `INFLECT_STT_WORKER` and `INFLECT_LLM_WORKER`. Two things have to be decided before the app takes them:
 
 - Blood builds for macOS 14.4 at the lowest, and Onset runs on 14.0. With these helpers a Mac on 14.0 to 14.3 would have no speech.
 - `scripts/build-apple.sh` has to put in one file and a second name for it. Two copies would be larger than today. A link inside a signed app was not tried.
@@ -215,6 +215,7 @@ Measured on an M4 with 16 GB, the same recordings and requests to both. Every te
 | Speech, Cohere Nano Q4, memory idle and at its peak | 94 to 95, 198 to 203 MB | 94 to 95, 204 to 207 MB |
 | Speech, Parakeet Q4, the same | 155 to 157, 184 to 191 MB | 152 to 153, 183 to 191 MB |
 | Language, Qwen3 1.7B Q4, the same | 355 to 357, 383 to 386 MB | 359 to 363, 386 to 390 MB |
+| Language, Qwen2.5 0.5B Q4, the same | 153, 175 MB | 161, 182 MB |
 | Cohere: first word on screen, and a recording without a preview | 401 to 410, 71 to 81 ms | 400, 63 to 64 ms |
 | Cohere: from release to the text, middle | 0.2 to 34 ms | 0.2 ms |
 | Parakeet: the same three | 1,148, 93, 83 ms | 1,131 to 1,150, 70 to 78, 74 to 78 ms |
