@@ -1,0 +1,20 @@
+namespace compare.text.learn.said_again
+
+priv fn spelled(text: str) -> Vec<compare.text.learn.Correction> {
+    onset.text.learn.said_again.spelled_out(text).map({ one => compare.text.learn.Correction { heard: one.heard.clone(), replacement: one.replacement.clone() } })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "said_again" => c.run<compare.text.learn.Edit, Option<compare.text.learn.Correction>> { edit =>
+            compare.text.learn.correction(onset.text.learn.said_again.said_again(edit.inserted, edit.edited))
+        }
+        "spelled_out" => c.run(spelled)
+        _ => {}
+    }
+}
+
+@export("compare_text_learn_said_again")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

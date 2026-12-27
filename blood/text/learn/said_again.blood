@@ -1,0 +1,43 @@
+namespace onset.text.learn.said_again
+
+// What a dictation teaches by itself: one that is said again right after with one word different, and a
+// name that is spelled out loud. The port of `crates/inflect-text/src/learn/said_again.rs`.
+
+/// The word that came out wrong in `first`, when `again` says the same and differs in one name.
+///
+/// Nobody said that the second one is right, so it has to be plain: the rest is the same, and only the
+/// second one has a name there. "Katelyn" and then "Kaitlyn" teaches nothing.
+pub fn said_again(first: str, again: str) -> Option<onset.text.learn.CorrectionCandidate> {
+    let old = onset.text.learn.judge.words(first)
+    let new = onset.text.learn.judge.words(again)
+    if old.len() < 3 || new.len() < 3 { return .None }
+    let old_small: Vec<str> = old.map({ word => onset.core.chars.lowercase(word.text) })
+    let new_small: Vec<str> = new.map({ word => onset.core.chars.lowercase(word.text) })
+    let same = onset.text.learn.watch.same_words(old.len(), new.len(), { a, b => old_small[a] == new_small[b] })
+    let n = same.len()
+    if n < 3 { return .None }
+    // Either may go on before or after what both have.
+    let whole = std.num.max(same[n - 1].old - same[0].old, same[n - 1].new - same[0].new) + 1
+    if n * 4 < whole * 3 || n * 2 < new.len() { return .None }
+    let telling: u64 = 0
+    for pair in same { if !onset.text.learn.ordinary.is_function_word(old_small[pair.old]) { telling += 1 } }
+    if telling < 2 { return .None }
+    let changed: Option<onset.text.learn.watch.Hunk> = .None
+    for hunk in onset.text.learn.watch.hunks(same, old.len(), new.len()) {
+        if hunk.old.len() == 0 || hunk.new.len() == 0 { continue }
+        if changed.is_some() { return .None }
+        changed = .Some(hunk)
+    }
+    let .Some(hunk) = changed else { return .None }
+    let correction = onset.text.learn.judge.judge(old[hunk.old.start..hunk.old.end], new[hunk.new.start..hunk.new.end], first)
+    if correction is .Some(found) && is_name(found.replacement) && !is_name(found.heard) { correction } else { .None }
+}
+
+priv fn is_name(word: str) -> bool { onset.core.strings.any(word, onset.core.chars.is_uppercase) && !onset.text.learn.ordinary.is_ordinary_phrase(word) }
+
+/// The names in `said` that the speaker spelled right after saying them.
+pub fn spelled_out(said: str) -> Vec<onset.text.learn.CorrectionCandidate> {
+    let found = onset.text.smart.spelled_words(said)
+    found.retain { pair => pair.heard != pair.replacement && !onset.text.learn.ordinary.is_ordinary_phrase(pair.replacement) }
+    found
+}
