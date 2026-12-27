@@ -17,6 +17,7 @@ local-llama = []
 base64 = "0.23"
 inflect-core = { path = "../../../crates/inflect-core" }
 libc = "0.2"
+llama-cpp-2 = { path = "llama-cpp-2" }
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

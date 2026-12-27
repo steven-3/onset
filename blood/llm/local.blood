@@ -1,9 +1,456 @@
-/// The language model on this Mac, as the rest of `onset.llm` sees it. The part that starts the
-/// helper, loads the model and answers is not ported yet: it brings a layer for this service.
+/// The language model on this computer: starts the helper that holds it, asks it, and ends it. The
+/// helper also ends by itself after some minutes without a request, and with Onset.
 namespace onset.llm.local
+
+pub const PROGRAM: str = "inflect-llm-worker"
+pub const PROGRAM_VARIABLE: str = "INFLECT_LLM_WORKER"
+/// The helper of the Mac app for Apple's own model (apps/macos/AppleModel). It speaks the same and
+/// has no model file.
+const APPLE_PROGRAM: str = "inflect-apple-worker"
+const APPLE_VARIABLE: str = "INFLECT_APPLE_WORKER"
+/// How an error of that helper starts where this Mac cannot run the model.
+pub const APPLE_MODEL_UNAVAILABLE: str = "apple model unavailable"
+
+const SHUTDOWN_NS: u64 = 500_000_000
+const SHUTDOWN_WRITE_NS: u64 = 100_000_000
+const LOOK_AGAIN_MS: u64 = 2
 
 pub service LocalLlama {
     fn complete(model_path: str, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError }
-    /// Loads the model and asks for one word.
+    /// Whether the model and its helper are there. Loads nothing.
     fn check(model_path: str, timeout_ns: u64) -> onset.llm.http.Verdict
+    /// Starts the helper with the model, so that the next request finds it loaded.
+    fn warm(_model_path: str, _deadline_ns: u64) fails { onset.core.error.InflectError } {}
+    /// Has the helper read the instructions of a request that is about to come.
+    fn prime(_model_path: str, _req: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } {}
+    /// Ends the helper, also in the middle of a request of another thread, which then fails.
+    fn unload() {}
+    fn worker_pid() -> Option<u32> { .None }
+    /// Whether the model is loaded and nobody asks it.
+    fn is_ready_now(_model_path: str) -> bool { false }
+}
+
+pub struct Options {
+    pub unload_after_idle_ms: Option<u64> = .Some(300_000)
+    pub context: u32 = 2048
+    pub gpu_layers: u32 = std.u32.MAX
+    pub threads: Option<i32> = .None
+    /// Where the helper can be. The first of these files that is there is it.
+    pub programs: Vec<str>
+    /// Whether it is Apple's model, which needs no file.
+    pub is_apple: bool = false
+}
+
+pub bundle System = { onset.workers.process.System, std.sys.Clock }
+
+/// With the helper that `INFLECT_LLM_WORKER` names, or the one beside this program. Only the first
+/// thread may read the environment.
+pub fn Options.here() -> Options needs { std.sys.Env, System } { Options { programs: candidates(PROGRAM, PROGRAM_VARIABLE) } }
+
+/// Apple's own model, when its helper is beside this program. Whether this Mac can run the model is
+/// known once the helper has started.
+pub fn Options.apple() -> Option<Options> needs { std.sys.Env, System } {
+    let program = onset.workers.process.first_file(candidates(APPLE_PROGRAM, APPLE_VARIABLE)) ?? return .None
+    .Some(Options { unload_after_idle_ms: .None, programs: [program], is_apple: true })
+}
+
+fn candidates(name: str, variable: str) -> Vec<str> needs { std.sys.Env, System } {
+    let named = std.sys.Env.var(variable) ?? ""
+    let out: Vec<str> = if named == "" { [] } else { [named] }
+    for path in places(onset.workers.process.own_program(), name, std.sys.Env.var("PATH") ?? "") { out.push(path.clone()) }
+    out
+}
+
+/// One helper at the most, for every thread that wants the model. One asks at a time.
+pub struct Local {
+    priv options: Options
+    priv slot: Mutex<Slot>
+    /// The helper that runs, or 0.
+    priv pid: Atomic<u32>
+    /// Counts the calls to `cancel` and `unload`. Whoever began before one of them is to stop.
+    priv cancels: Atomic<u64>
+    priv unloads: Atomic<u64>
+}
+
+/// Empty while a request has the helper.
+linear struct Slot { hold: Option<Hold> }
+
+linear struct Hold { worker: Option<Worker>, next_id: u64 }
+
+linear struct Worker {
+    helper: onset.workers.process.Helper
+    /// What it said that nobody took yet.
+    said: std.bytes.Bytes
+    model_path: str
+    /// The instructions of the last request it finished. It still holds their state.
+    held: Option<str>
+}
+
+pub fn Local.new(move options: Options) -> Local { Local { options, slot: Mutex.new(Slot { hold: .Some(Hold { worker: .None, next_id: 1 }) }), pid: Atomic.new(0), cancels: Atomic.new(0), unloads: Atomic.new(0) } }
+
+pub fn Local.end(move l: Local) needs { System } {
+    let Local { slot, .. } = move l
+    let Slot { hold } = Mutex.into_inner(move slot)
+    if move hold is .Some(it) { it.end() }
+}
+
+/// Ends the request that runs or waits. The model stays loaded.
+pub fn Local.cancel(l: Local) { let _ = l.cancels.fetch_add(1, .AcqRel) }
+
+@derive(Copy)
+struct Turn { cancels: u64, unloads: u64, can_cancel: bool }
+
+fn Local.turn(l: Local, can_cancel: bool) -> Turn { Turn { cancels: l.cancels.load(.Acquire), unloads: l.unloads.load(.Acquire), can_cancel } }
+
+fn Local.is_cancelled(l: Local, turn: Turn) -> bool { turn.can_cancel && l.cancels.load(.Acquire) != turn.cancels }
+
+fn Local.is_unloaded(l: Local, turn: Turn) -> bool { l.unloads.load(.Acquire) != turn.unloads }
+
+fn Local.is_over(l: Local, turn: Turn) -> bool { l.is_cancelled(turn) || l.is_unloaded(turn) }
+
+fn cancelled() -> onset.core.error.InflectError { .Llm("local llama request cancelled") }
+
+fn unloaded() -> onset.core.error.InflectError { .Llm("local llama worker unloaded") }
+
+fn Local.why_over(l: Local, turn: Turn) -> onset.core.error.InflectError { if l.is_cancelled(turn) { cancelled() } else { unloaded() } }
+
+/// Takes the helper for one request, as soon as nobody else has it. `give_back` has to follow.
+fn Local.take(l: Local, turn: Turn, deadline: u64) -> Hold needs { System } fails { onset.core.error.InflectError } {
+    loop {
+        if l.is_over(turn) { fail l.why_over(turn) }
+        if std.perf.now_ns() >= deadline { fail onset.llm.http.expired() }
+        let hold = l.slot.with({ mut slot => slot.take() })
+        if move hold is .Some(it) { return it }
+        std.sys.Clock.sleep(std.time.millis(LOOK_AGAIN_MS.to_i64()))
+    }
+}
+
+fn Local.give_back(l: Local, turn: Turn, move hold: Hold) needs { System } {
+    hold.drop_dead()
+    // Whoever unloads waits for this.
+    if l.is_unloaded(turn) { hold.drop_worker() }
+    l.pid.store(hold.pid(), .Release)
+    l.slot.with({ mut slot => slot.put(move hold) })
+}
+
+fn Slot.take(mut s: Slot) -> Option<Hold> { if move std.mem.replace(mut s.hold, .None) is .Some(it) { .Some(move it) } else { .None } }
+
+fn Slot.put(mut s: Slot, move hold: Hold) needs { System } { if move std.mem.replace(mut s.hold, .Some(move hold)) is .Some(old) { old.end() } }
+
+fn Hold.end(move h: Hold) needs { System } {
+    let Hold { worker, .. } = move h
+    if move worker is .Some(it) { shut_down(move it) }
+}
+
+fn Hold.pid(s: Hold) -> u32 { if s.worker is .Some(w) { w.helper.pid() } else { 0 } }
+
+fn Hold.keep(mut s: Hold, move worker: Worker) needs { System } {
+    if move std.mem.replace(mut s.worker, .Some(move worker)) is .Some(old) { shut_down(move old) }
+}
+
+/// Ends the helper at once.
+fn Hold.kill(mut s: Hold) needs { System } {
+    if move std.mem.replace(mut s.worker, .None) is .Some(worker) {
+        let Worker { helper, .. } = move worker
+        onset.workers.process.kill(move helper)
+    }
+}
+
+fn Hold.drop_worker(mut s: Hold) needs { System } { if move std.mem.replace(mut s.worker, .None) is .Some(worker) { shut_down(move worker) } }
+
+fn shut_down(move w: Worker) needs { System } {
+    let Worker { helper, said, .. } = move w
+    let asked = (try helper.write(std.bytes.of_str(line_of(.Shutdown)), std.perf.now_ns() + SHUTDOWN_WRITE_NS, { => false })) is .Ok(_)
+    onset.workers.process.end(move helper, mut said, if asked { SHUTDOWN_NS } else { 0 })
+}
+
+fn line_of(request: onset.llm.worker_protocol.Request) -> str {
+    let line = std.json.encode(request)
+    line.push("\n")
+    line
+}
+
+fn Local.check_model(l: Local, path: str) needs { System } fails { onset.llm.writer.Failure } {
+    if l.options.is_apple { return }
+    if !onset.workers.process.is_file(path) { fail onset.llm.writer.Failure { message: "local GGUF model not found at $path" } }
+    let head = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        defer { if (try std.sys.Fs.close(move file)) is .Err(_) {} }
+        let _ = std.sys.Fs.read_at(file, 0, 4, mut head)?
+    } catch { why => fail onset.llm.writer.Failure { message: "failed to open local model $path: $why" } }
+    if head.view_of() != b"GGUF" { fail onset.llm.writer.Failure { message: "file $path is not a valid GGUF model (missing GGUF magic header)" } }
+}
+
+fn Local.program(l: Local) -> str needs { System } fails { onset.core.error.InflectError } {
+    onset.workers.process.first_file(l.options.programs) ?? fail onset.core.error.InflectError.Llm("local llama worker binary '$PROGRAM' not found; build it with `make helpers`")
+}
+
+/// Where a helper can be: beside `own`, one folder up, in the `Helpers` of an app, then on the PATH.
+pub fn places(own: str, name: str, search_path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if own.contains("/") {
+        let folder = onset.workers.process.folder_of(own)
+        let above = onset.workers.process.folder_of(folder)
+        out.push("$folder/$name")
+        out.push("$above/$name")
+        out.push("$above/Helpers/$name")
+    }
+    for folder in search_path.split(":") { if folder != "" { out.push("$folder/$name") } }
+    out
+}
+
+fn args_of(o: Options, model_path: str) -> Vec<str> {
+    let args: Vec<str> = ["--model", model_path.clone(), "--ctx", "${o.context}", "--gpu-layers", "${o.gpu_layers}"]
+    if o.threads is .Some(n) {
+        args.push("--threads")
+        args.push("$n")
+    }
+    if o.unload_after_idle_ms is .Some(ms) {
+        args.push("--idle-timeout-ms")
+        args.push("${std.num.max(ms, 1)}")
+    }
+    args
+}
+
+/// Has the helper run with this model.
+fn Local.ready(l: Local, mut hold: Hold, model_path: str, turn: Turn, deadline: u64) needs { System } fails { onset.core.error.InflectError } {
+    let is_good = false
+    let is_other = false
+    if move std.mem.replace(mut hold.worker, .None) is .Some(worker) {
+        is_good = !worker.helper.has_ended()
+        is_other = worker.model_path != model_path
+        hold.keep(move worker)
+    }
+    if is_good && !is_other { return }
+    if is_good { hold.drop_worker() } else { hold.kill() }
+
+    let program = l.program()?
+    let helper = match move try onset.workers.process.start(program, args_of(l.options, model_path), false) {
+        .Ok(it) => it
+        .Err(why) => fail .Llm("failed to start local llama worker $program: $why")
+    }
+    l.pid.store(helper.pid(), .Release)
+    let worker = Worker { helper: move helper, said: std.bytes.Bytes.new(), model_path: model_path.clone(), held: .None }
+    let greeting = try l.greeting(mut worker, turn, deadline)
+    hold.keep(move worker)
+    if greeting is .Err(why) {
+        hold.kill()
+        fail why.clone()
+    }
+}
+
+fn Local.greeting(l: Local, mut worker: Worker, turn: Turn, deadline: u64) needs { System } fails { onset.core.error.InflectError } {
+    // A cancelled request still waits for the model that the next one needs, as long as nobody
+    // unloads it.
+    let line = match try worker.next_line(deadline, { => l.is_unloaded(turn) }) {
+        .Ok(it) => it
+        .Err(.Gone) => fail .Llm("local llama worker exited before becoming ready")
+        .Err(.Stopped { .. }) => fail unloaded()
+        .Err(.TimedOut { .. }) => fail onset.llm.http.expired()
+    }
+    let event = match try std.json.decode<onset.llm.worker_protocol.Event>(line) {
+        .Ok(it) => it
+        .Err(why) => fail .Llm("invalid ready handshake from local llama worker: ${why.format()}")
+    }
+    match event {
+        .Ready { .. } => ()
+        .Error { message } => fail .Llm(message.clone())
+        other => fail .Llm("unexpected startup event from local llama worker: ${std.json.encode(other)}")
+    }
+}
+
+/// The next whole line it says.
+fn Worker.next_line(mut w: Worker, deadline: u64, is_over: () -> bool) -> str fails { onset.workers.process.Trouble } {
+    let looked: u64 = 0
+    loop {
+        let all = w.said.view_of()
+        while looked < all.len() && all[looked] != '\n' { looked += 1 }
+        if looked < all.len() {
+            let line = std.text.from_utf8_lossy(all[..looked])
+            w.said.consume(looked + 1)
+            return line
+        }
+        w.helper.read_more(mut w.said, deadline, is_over)?
+    }
+}
+
+pub fn Local.warm(l: Local, model_path: str, deadline: u64) needs { System } fails { onset.core.error.InflectError } {
+    if std.perf.now_ns() >= deadline { fail onset.llm.http.expired() }
+    l.model_or_fail(model_path)?
+    let turn = l.turn(false)
+    let hold = l.take(turn, deadline)?
+    let result = try l.ready(mut hold, model_path, turn, deadline)
+    l.give_back(turn, move hold)
+    result?
+}
+
+fn Local.model_or_fail(l: Local, path: str) needs { System } fails { onset.core.error.InflectError } { if (try l.check_model(path)) is .Err(why) { fail .Llm(why.message.clone()) } }
+
+/// Waits for a request under way to notice, which takes milliseconds. One that hangs in what it calls
+/// ends the helper itself when it goes on.
+pub fn Local.unload(l: Local) needs { System } {
+    let turn = Turn { cancels: 0, unloads: l.unloads.fetch_add(1, .AcqRel) + 1, can_cancel: false }
+    if move (try l.take(turn, std.perf.now_ns() + SHUTDOWN_NS)) is .Ok(hold) {
+        hold.drop_worker()
+        l.give_back(turn, move hold)
+    }
+}
+
+/// The helper that runs, also while it is asked.
+pub fn Local.worker_pid(l: Local) -> Option<u32> needs { System } {
+    l.look()
+    let pid = l.pid.load(.Acquire)
+    if pid == 0 { .None } else { .Some(pid) }
+}
+
+/// Notices a helper that ended, unless a request has it.
+fn Local.look(l: Local) needs { System } {
+    l.slot.with({ mut slot =>
+        if move slot.take() is .Some(hold) {
+            hold.drop_dead()
+            l.pid.store(hold.pid(), .Release)
+            slot.put(move hold)
+        }
+    })
+}
+
+fn Hold.drop_dead(mut s: Hold) needs { System } {
+    let is_dead = false
+    if move std.mem.replace(mut s.worker, .None) is .Some(worker) {
+        is_dead = worker.helper.has_ended()
+        s.keep(move worker)
+    }
+    if is_dead { s.kill() }
+}
+
+pub fn Local.is_ready_now(l: Local, model_path: str) -> bool needs { System } {
+    l.look()
+    l.slot.with({ mut slot => slot.hold is .Some(hold) && hold.worker is .Some(w) && w.model_path == model_path })
+}
+
+pub fn Local.check(l: Local, model_path: str) -> onset.llm.http.Verdict needs { System } {
+    if (try l.check_model(model_path)) is .Err(why) { return .WrongModel { detail: why.message.clone() } }
+    match try l.program() {
+        .Ok(_) => .Works
+        .Err(why) => .Unreachable { detail: "$why" }
+    }
+}
+
+/// The helper keeps the state of the last prompt and uses the part again that a new prompt shares
+/// with it. A request that stops after one token leaves the instructions read.
+pub fn Local.prime(l: Local, model_path: str, req: onset.core.ports.LlmRequest) needs { System } fails { onset.core.error.InflectError } {
+    let started = std.perf.now_ns()
+    if started >= req.deadline_ns { fail onset.llm.http.expired() }
+    l.model_or_fail(model_path)?
+    let turn = l.turn(false)
+    let only_read = req.clone()
+    only_read.max_tokens = 1
+    let hold = l.take(turn, req.deadline_ns)?
+    hold.drop_dead()
+    let is_read = hold.worker is .Some(w) && w.model_path == model_path && w.held is .Some(held) && held == req.system_prompt
+    let failure: Option<onset.core.error.InflectError> = .None
+    if !is_read && (try l.ask(mut hold, model_path, only_read, turn, started, { _ => true })) is .Err(why) { failure = .Some(why.clone()) }
+    l.give_back(turn, move hold)
+    if failure is .Some(why) { fail why.clone() }
+}
+
+/// Gives every piece of the answer to `on_token` as it comes. That one can end the request, like
+/// `cancel`.
+pub fn Local.complete(l: Local, model_path: str, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { System } fails { onset.core.error.InflectError } {
+    let started = std.perf.now_ns()
+    let turn = l.turn(true)
+    if started >= req.deadline_ns { fail onset.llm.http.expired() }
+    l.model_or_fail(model_path)?
+    let hold = l.take(turn, req.deadline_ns)?
+    let result = try l.ask(mut hold, model_path, req, turn, started, on_token)
+    l.give_back(turn, move hold)
+    result?
+}
+
+fn Local.ask(l: Local, mut hold: Hold, model_path: str, req: onset.core.ports.LlmRequest, turn: Turn, started: u64, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { System } fails { onset.core.error.InflectError } {
+    l.ready(mut hold, model_path, turn, req.deadline_ns)?
+    if l.is_over(turn) { fail l.why_over(turn) }
+    let id = hold.next_id
+    hold.next_id += 1
+    let .Some(worker) = move std.mem.replace(mut hold.worker, .None) else { fail unloaded() }
+    let (answer, is_good) = l.exchange(mut worker, id, req, turn, started, on_token)
+    hold.keep(move worker)
+    // What a helper still writes for a request that was given up belongs to no other one.
+    if !is_good { hold.kill() }
+    answer?
+}
+
+/// The answer, and whether the helper can take another request.
+fn Local.exchange(l: Local, mut worker: Worker, id: u64, req: onset.core.ports.LlmRequest, turn: Turn, started: u64, on_token: str -> bool) -> (Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>, bool) needs { System } {
+    let now = std.perf.now_ns()
+    if now >= req.deadline_ns { return (.Err(onset.llm.http.expired()), true) }
+    let request = onset.llm.worker_protocol.Request.Complete {
+        id
+        system_prompt: req.system_prompt.clone()
+        user_prompt: req.user_prompt.clone()
+        max_tokens: std.num.max(req.max_tokens, 1)
+        temperature: req.temperature
+        timeout_ms: std.num.max((req.deadline_ns - now) / 1_000_000, 1)
+    }
+    match try worker.helper.write(std.bytes.of_str(line_of(request)), req.deadline_ns, { => l.is_over(turn) }) {
+        .Ok(_) => ()
+        .Err(.TimedOut { written }) => return (.Err(onset.llm.http.expired()), !written)
+        .Err(.Stopped { written }) => return (.Err(l.why_over(turn)), !written && !l.is_unloaded(turn))
+        .Err(.Gone) => return (.Err(.Llm("failed to write to llama worker: it is gone")), false)
+    }
+    // What the helper has read is known again once it is done with this request.
+    if worker.held is .Some(held) && held != req.system_prompt { worker.held = .None }
+
+    let text = ""
+    let asked_to_stop = false
+    let wants_no_more = false
+    loop {
+        if !asked_to_stop && (wants_no_more || l.is_cancelled(turn)) {
+            match try worker.helper.write(std.bytes.of_str(line_of(.Cancel { id })), std.perf.now_ns() + LOOK_AGAIN_MS * 1_000_000, { => l.is_unloaded(turn) }) {
+                .Ok(_) => { asked_to_stop = true }
+                .Err(.TimedOut { written }) if !written => ()
+                .Err(_) => return (.Err(cancelled()), false)
+            }
+        }
+        let has_to_ask = asked_to_stop
+        let line = match try worker.next_line(req.deadline_ns, { => l.is_unloaded(turn) || (!has_to_ask && (wants_no_more || l.is_cancelled(turn))) }) {
+            .Ok(it) => it
+            .Err(.TimedOut { .. }) => return (.Err(onset.llm.http.expired()), false)
+            .Err(.Stopped { .. }) => {
+                if l.is_unloaded(turn) { return (.Err(unloaded()), false) }
+                continue
+            }
+            .Err(.Gone) => return (.Err(if l.is_unloaded(turn) { unloaded() } else { .Llm("local llama worker exited unexpectedly mid-generation") }), false)
+        }
+        let event = match try std.json.decode<onset.llm.worker_protocol.Event>(line) {
+            .Ok(it) => it
+            .Err(why) => return (.Err(.Llm("malformed response from local llama worker: ${why.format()}")), false)
+        }
+        match event {
+            .Token { text: piece } => if piece != "" {
+                text.push(piece)
+                if !on_token(piece) { wants_no_more = true }
+            }
+            .Done { infer_ms, prompt_tokens, completion_tokens } => {
+                worker.held = .Some(req.system_prompt.clone())
+                if wants_no_more { return (.Err(cancelled()), true) }
+                return (.Ok(onset.core.ports.LlmResponse { text, infer_ms: std.num.max(onset.llm.http.ms_since(started), infer_ms), prompt_tokens, completion_tokens }), true)
+            }
+            .Cancelled => return (.Err(cancelled()), true)
+            .Error { message } => return (.Err(.Llm(message.clone())), false)
+            .Ready { .. } => ()
+        }
+    }
+}
+
+/// The helper behind `local`, which other threads may share.
+pub layer LocalLlama.Helper(local: Shared<Local>): LocalLlama needs { System } {
+    fn complete(model_path: str, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } { local.with<Local, Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>>({ l => try l.complete(model_path, req, on_token) })? }
+    fn check(model_path: str, _timeout_ns: u64) -> onset.llm.http.Verdict { local.with({ l => l.check(model_path) }) }
+    fn warm(model_path: str, deadline_ns: u64) fails { onset.core.error.InflectError } { local.with<Local, Result<(), onset.core.error.InflectError>>({ l => try l.warm(model_path, deadline_ns) })? }
+    fn prime(model_path: str, req: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } { local.with<Local, Result<(), onset.core.error.InflectError>>({ l => try l.prime(model_path, req) })? }
+    fn unload() { local.with({ l => l.unload() }) }
+    fn worker_pid() -> Option<u32> { local.with({ l => l.worker_pid() }) }
+    fn is_ready_now(model_path: str) -> bool { local.with({ l => l.is_ready_now(model_path) }) }
 }

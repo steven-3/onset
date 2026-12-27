@@ -1,0 +1,187 @@
+/// The helper with the language model: loads one model, says that it is ready, and answers one request
+/// after the other, all in lines of JSON. A thread of its own reads the pipe, so that a request can be
+/// cancelled while it runs.
+///
+/// It ends with its stdin, so also when Onset is killed, and after the idle time it was given.
+namespace onset.llm.worker
+
+pub struct Args {
+    pub model: str = ""
+    pub context: u32 = 2048
+    pub gpu_layers: u32 = std.u32.MAX
+    pub threads: Option<i32> = .None
+    pub idle_timeout_ms: Option<u64> = .None
+}
+
+pub fn Args.parse(args: [str]) -> Args fails { onset.llm.writer.Failure } {
+    let out = Args {}
+    let model: Option<str> = .None
+    let at: u64 = 0
+    while at < args.len() {
+        let name = args[at].clone()
+        let what = match name {
+            "--model" => "a path"
+            "--ctx" | "--gpu-layers" | "--threads" | "--idle-timeout-ms" => "a number"
+            _ => fail onset.llm.writer.Failure { message: "unknown argument '$name'" }
+        }
+        if at + 1 >= args.len() { fail onset.llm.writer.Failure { message: "$name requires $what" } }
+        let value = args[at + 1].clone()
+        let bad = "invalid $name '$value'"
+        match name {
+            "--model" => { model = .Some(value) }
+            "--ctx" => { out.context = u32_of(value) ?? fail onset.llm.writer.Failure { message: bad } }
+            "--gpu-layers" => { out.gpu_layers = u32_of(value) ?? fail onset.llm.writer.Failure { message: bad } }
+            "--threads" => { out.threads = .Some(i32_of(value) ?? fail onset.llm.writer.Failure { message: bad }) }
+            _ => { out.idle_timeout_ms = .Some((try std.text.parse_u64(value)).ok() ?? fail onset.llm.writer.Failure { message: bad }) }
+        }
+        at += 2
+    }
+    let .Some(path) = model else { fail onset.llm.writer.Failure { message: "missing required --model <path>" } }
+    out.model = path
+    out.context = std.num.max(out.context, 256)
+    out
+}
+
+fn u32_of(s: str) -> Option<u32> {
+    let n = (try std.text.parse_u64(s)).ok() ?? return .None
+    if n > std.u32.MAX.to_u64() { return .None }
+    .Some(n.to_u32())
+}
+
+fn i32_of(s: str) -> Option<i32> {
+    let n = (try std.text.parse_i64(s)).ok() ?? return .None
+    if n < std.i32.MIN.to_i64() || n > std.i32.MAX.to_i64() { return .None }
+    .Some(n.to_i32())
+}
+
+/// How many tokens one pass takes at most.
+pub fn Args.batch(a: Args) -> u32 { std.num.min(a.context, 512) }
+
+/// llama.cpp keeps memory for the scores of every token it takes in one step, over 300 MB for 512. A
+/// pass while writing takes 88 at most, so 128 never splits one.
+pub fn Args.step(a: Args) -> u32 { std.num.min(a.batch(), 128) }
+
+pub fn emit(event: onset.llm.worker_protocol.Event) needs { std.sys.Stdio } {
+    let line = std.json.encode(event)
+    line.push("\n")
+    // Without a reader the pipe that is read ends as well.
+    if (try std.sys.Stdio.write_out(line)) is .Err(_) {}
+}
+
+enum Input { Request(onset.llm.worker_protocol.Request), Bad(str) }
+
+struct Reader { cancelled: Shared<Atomic<u64>>, inputs: std.sync.Sink<Input> }
+
+fn Reader.end(move r: Reader) {
+    let Reader { cancelled, inputs } = move r
+    std.sync.Sink.release(move inputs)
+    Shared.release_atomic(move cancelled)
+}
+
+/// Answers until Onset closes the pipe or asks for the end, or nothing was asked for the idle time.
+/// `load_started` is when the program began to load the model. `leave` ends the process, because
+/// nothing else ends a thread that waits for its pipe.
+pub fn serve(args: Args, load_started: u64, leave: () -> ()) needs { onset.llm.writer.LanguageModel, std.sys.Stdio, std.sys.Threads } {
+    let cancelled = Shared.new_atomic<u64>(0)
+    let inputs = std.sync.Channel.unbounded<Input>()
+    match move std.sys.Thread.spawn(move Reader { cancelled: cancelled.share(), inputs: inputs.sink() }, std.sys.Thread.Options { name: .Some("onset-stdin") }, { move r =>
+        r.read()
+        r.end()
+    }) {
+        .Ok(thread) => {
+            emit(.Ready { load_ms: (std.perf.now_ns() - load_started) / 1_000_000 })
+            answer_all(args, inputs, cancelled)
+            leave()
+            std.sys.Thread.join(move thread)
+        }
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            arg.end()
+            emit(.Error { message: "failed to start stdin reader thread: ${error.kind}" })
+        }
+    }
+    std.sync.Channel.release(move inputs)
+    Shared.release_atomic(move cancelled)
+}
+
+fn answer_all(args: Args, inputs: std.sync.Channel<Input>, cancelled: Shared<Atomic<u64>>) needs { onset.llm.writer.LanguageModel, std.sys.Stdio } {
+    let kept = onset.llm.writer.Kept.new()
+    loop {
+        let input: Option<Input> = if args.idle_timeout_ms is .Some(ms) {
+            match move inputs.recv_timeout(ms * 1_000_000) { .Ok(it) => .Some(it), .Err(_) => .None }
+        } else {
+            (try inputs.recv()).ok()
+        }
+        let .Some(it) = input else { return }
+        match it {
+            .Bad(message) => emit(.Error { message })
+            .Request(request) => match request {
+                .Shutdown => return
+                .Cancel { .. } => ()
+                .Complete { id, system_prompt, user_prompt, max_tokens, temperature, timeout_ms } => {
+                    let started = std.perf.now_ns()
+                    let ask = onset.llm.writer.Ask { system: system_prompt, user: user_prompt, max_tokens, temperature }
+                    let deadline = started.saturating_add(timeout_ms.saturating_mul(1_000_000))
+                    let limits = onset.llm.writer.Limits { context: args.context.to_u64(), batch: args.batch().to_u64(), cancelled: cancelled.share(), id, deadline }
+                    match try onset.llm.writer.answer(ask, limits, mut kept, { text => emit(.Token { text: text.clone() }) }) {
+                        .Ok(end) => if end is .Some(written) {
+                            let infer_ms = std.num.min((std.perf.now_ns() - started) / 1_000_000, std.u32.MAX.to_u64()).to_u32()
+                            emit(.Done { infer_ms, prompt_tokens: .Some(written.prompt_tokens.to_u32()), completion_tokens: .Some(written.tokens) })
+                        } else {
+                            emit(.Cancelled)
+                        }
+                        .Err(why) => emit(.Error { message: why.message.clone() })
+                    }
+                    let onset.llm.writer.Limits { cancelled: shared, .. } = move limits
+                    Shared.release_atomic(move shared)
+                }
+            }
+        }
+    }
+}
+
+fn Reader.read(r: Reader) needs { std.sys.Stdio } {
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let .Some(line) = next_line(mut bytes) else {
+            // Nobody waits for an answer any more.
+            r.cancelled.with({ up_to => up_to.store(std.u64.MAX, .Release) })
+            return
+        }
+        let text = onset.core.chars.trimmed(line)
+        if text.len() == 0 { continue }
+        match try std.json.decode<onset.llm.worker_protocol.Request>(text) {
+            .Ok(request) => {
+                if request is .Cancel { id } {
+                    // Only this thread writes it.
+                    r.cancelled.with({ up_to => if id > up_to.load(.Acquire) { up_to.store(id, .Release) } })
+                    continue
+                }
+                let last = request is .Shutdown
+                if r.inputs.try_send(.Request(request)) is .Err(_) || last { return }
+            }
+            .Err(why) => if r.inputs.try_send(.Bad("invalid worker request JSON: expected ${why.expected} at byte ${why.at}")) is .Err(_) { return }
+        }
+    }
+}
+
+/// `None` once the pipe is closed, or with something in it that is no text.
+fn next_line(mut bytes: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } {
+    let looked: u64 = 0
+    loop {
+        let all = bytes.view_of()
+        while looked < all.len() && all[looked] != '\n' { looked += 1 }
+        if looked < all.len() {
+            let line = (try std.text.from_utf8_slice(all[..looked])).ok()
+            bytes.consume(looked + 1)
+            return line
+        }
+        let read = (try std.sys.Stdio.read_in(mut bytes)).ok() ?? 0
+        if read == 0 {
+            if looked == 0 { return .None }
+            let line = (try std.text.from_utf8_slice(bytes.view_of())).ok()
+            bytes.clear()
+            return line
+        }
+    }
+}

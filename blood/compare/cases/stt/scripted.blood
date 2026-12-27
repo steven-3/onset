@@ -1,0 +1,98 @@
+/// The twin of `open-stt/transcribe-cpp`: hears a word in every tenth of a second that is not silent.
+namespace compare.stt.scripted
+
+priv const LANGUAGES: [str; 4] = ["en", "de", "zh", "fil"]
+priv const WORDS: [str; 8] = ["so", "um,", "we", "ship", "it.", "Größe", "你好", "Then"]
+
+priv fn mix(hash: u32, bits: u32) -> u32 { (hash ^ bits).wrapping_mul(0x0100_0193) }
+
+priv fn hex(n: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for i in 0u32..8 {
+        let at = ((n >> (28 - 4 * i)) & 15).to_u64()
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+priv fn joined(all: [str], mark: str) -> str {
+    let out = ""
+    for i in 0..all.len() {
+        if i > 0 { out.push(mark) }
+        out.push(all[i])
+    }
+    out
+}
+
+/// As Rust writes a text for a programmer.
+priv fn quoted(text: str) -> str { "\"${text.replace("\n", "\\n")}\"" }
+
+priv fn failure(kind: onset.stt.recognizer.ErrorKind, move message: str) -> onset.stt.recognizer.RunError { onset.stt.recognizer.RunError { kind, message } }
+
+pub layer onset.stt.recognizer.Recognizer.Scripted: onset.stt.recognizer.Recognizer {
+    fn load(path: str) -> onset.stt.recognizer.Loaded fails { onset.stt.recognizer.RunError } {
+        let languages: Vec<str> = []
+        if path.contains("languages") { for l in LANGUAGES { languages.push(l.clone()) } }
+        let from: u64 = 0
+        for i in 0..path.len() { if path.byte(i) == 47 { from = i + 1 } }
+        let to = from
+        while to < path.len() && path.byte(to) != 46 { to += 1 }
+        onset.stt.recognizer.Loaded {
+            model: onset.stt.recognizer.Model { at: 1 }
+            info: onset.stt.protocol.LoadedInfo {
+                capabilities: onset.core.model.ModelCapabilities { vocabulary_hints: path.contains("vocabulary"), word_timings: path.contains("times"), streaming: path.contains("streams") }
+                arch: path[from..to].clone(), variant: "scripted", backend: "none"
+            }
+            languages
+            takes_context: path.contains("context")
+            takes_style: path.contains("style")
+            takes_buffered_stream: path.contains("streams")
+        }
+    }
+    fn unload(_model: onset.stt.recognizer.Model) {}
+    fn open(_model: onset.stt.recognizer.Model, _stop: u64) -> onset.stt.recognizer.Session fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Session { at: 1 } }
+    fn close(_session: onset.stt.recognizer.Session) {}
+    fn run(_session: onset.stt.recognizer.Session, pcm: [f32], opts: onset.stt.recognizer.RunOptions) -> onset.stt.recognizer.Heard fails { onset.stt.recognizer.RunError } {
+        if opts.language == .Some("zh") { fail failure(.Unsupported, "unsupported request: run") }
+        if pcm.len() == 1_600 { fail failure(.Other, "input too short: run") }
+        let hash: u32 = 0x811c_9dc5
+        let said: Vec<str> = []
+        let words: Vec<onset.stt.recognizer.Timed> = []
+        let at: u64 = 0
+        while at < pcm.len() {
+            let end = std.num.min(at + 1_600, pcm.len())
+            let loud = false
+            let sum: f32 = 0.0
+            for s in pcm[at..end] {
+                sum += s.abs()
+                if s.abs() > 0.01 { loud = true }
+            }
+            hash = mix(mix(hash, (end - at).to_u32()), sum.to_u32())
+            if loud {
+                let text = WORDS[((hash >> 8) % 8).to_u64()].clone()
+                let start_ms = (at / 16).to_i64() - 20
+                words.push(onset.stt.recognizer.Timed { text: text.clone(), start_ms, end_ms: start_ms + 90 })
+                said.push(text)
+            }
+            at = end
+        }
+        let all = joined(said, " ")
+        let asked = "${hex(hash)} ${opts.timestamps} ${quoted(opts.language ?? "-")} ${quoted(joined(opts.vocabulary, "|"))} ${quoted(opts.prompt ?? "-")} ${opts.clean}"
+        onset.stt.recognizer.Heard {
+            text: " $all [$asked] "
+            language: if hash % 4 == 0 { .None } else { .Some(LANGUAGES[(hash % 4).to_u64()].clone()) }
+            words
+            segments: [onset.stt.recognizer.Timed { text: " $all ", start_ms: -5, end_ms: (pcm.len() / 16).to_i64() }]
+        }
+    }
+    fn was_stopped(_session: onset.stt.recognizer.Session) -> bool { false }
+    fn stream_begin(_session: onset.stt.recognizer.Session, _opts: onset.stt.recognizer.RunOptions, _buffered: bool) fails { onset.stt.recognizer.RunError } {}
+    fn stream_feed(_session: onset.stt.recognizer.Session, _pcm: [f32]) -> Option<str> fails { onset.stt.recognizer.RunError } { .None }
+    fn stream_finish(_session: onset.stt.recognizer.Session) -> onset.stt.recognizer.Heard fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Heard { text: "" } }
+    fn stream_drop(_session: onset.stt.recognizer.Session) {}
+    fn load_speakers(_path: str) -> onset.stt.recognizer.Model fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Model { at: 1 } }
+    fn open_speakers(_model: onset.stt.recognizer.Model) -> onset.stt.recognizer.Session fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Session { at: 1 } }
+    fn close_speakers(_session: onset.stt.recognizer.Session) {}
+    fn speakers(_session: onset.stt.recognizer.Session, _pcm: [f32]) -> Vec<onset.stt.recognizer.SpeakerTurn> fails { onset.stt.recognizer.RunError } { [] }
+}

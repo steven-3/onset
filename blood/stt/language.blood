@@ -1,0 +1,49 @@
+/// Which language the model is told, and what happens to a text that came out in another one.
+namespace onset.stt.language
+
+/// The language of a dictation, as the loaded model names it.
+pub struct PassLanguage {
+    /// What the model is told: a code from its own list, and nothing when it knows one language.
+    pub asked: Option<str>
+    /// What its text has to be in. `None` when any language may be spoken.
+    pub expected: Option<str>
+}
+
+pub fn PassLanguage.new(language: Option<str>, model_languages: [str]) -> PassLanguage {
+    if model_languages.len() == 1 { return PassLanguage { asked: .None, expected: .Some(model_languages[0].clone()) } }
+    let wanted = onset.core.chars.trimmed(language ?? "")
+    if wanted.len() == 0 || onset.core.chars.ascii_lowercase(wanted) == "auto" { return PassLanguage { asked: .None, expected: .None } }
+    let known = onset.core.language.model_language(wanted, model_languages)
+    PassLanguage { asked: known.clone(), expected: known }
+}
+
+/// Runs the model over `pcm`. A text with letters of another script than the language's is decoded
+/// once more: without what led the model there, the vocabulary and the text before, or else without
+/// the language it was told. The one with less of the other script is the transcript. When both are
+/// in the other script, that is what was spoken: somebody who left the setting on English and speaks
+/// Chinese keeps their words.
+pub fn PassLanguage.run(l: PassLanguage, session: onset.stt.recognizer.Session, pcm: [f32], move opts: onset.stt.recognizer.RunOptions) -> onset.stt.recognizer.Heard needs { onset.stt.recognizer.Recognizer } fails { onset.stt.recognizer.RunError } {
+    let first = match move (try onset.stt.recognizer.Recognizer.run(session, pcm, opts)) {
+        .Ok(heard) => heard
+        .Err(why) => {
+            // A model may list a language and still not take it. It guesses then.
+            if opts.language is .None || why.kind != .Unsupported { fail why }
+            opts.language = .None
+            onset.stt.recognizer.Recognizer.run(session, pcm, opts)?
+        }
+    }
+    let .Some(expected) = l.expected else { return first }
+    let strayed = onset.core.language.ForeignScript.in_text(first.text, expected)
+    if !strayed.is_any() { return first }
+    if opts.prompt is .Some(_) || opts.vocabulary.len() > 0 {
+        opts.prompt = .None
+        opts.vocabulary = []
+    } else if opts.language is .Some(_) {
+        opts.language = .None
+    } else {
+        return first
+    }
+    let second = onset.stt.recognizer.Recognizer.run(session, pcm, opts)?
+    let again = onset.core.language.ForeignScript.in_text(second.text, expected)
+    if onset.core.chars.trim(second.text).len() > 0 && again.is_less_than(strayed) { second } else { first }
+}

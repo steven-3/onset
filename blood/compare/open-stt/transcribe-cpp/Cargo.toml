@@ -1,0 +1,12 @@
+# The part of `transcribe-cpp` that `inflect-stt` calls. Instead of a model, a script answers.
+[package]
+name = "transcribe-cpp"
+version = "0.6.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+transcribe-cpp-types = "0.6.0"

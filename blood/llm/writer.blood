@@ -1,0 +1,549 @@
+/// Writes the answer of a language model on this computer, as fast as the model allows: it keeps what
+/// the model read for the last request, and guesses that a dictation comes out as it was spoken, so
+/// that one pass checks many words.
+namespace onset.llm.writer
+
+/// What the helper asks of llama.cpp. The layer with the C calls is in the package of the helper. It
+/// holds one model and one context, and belongs to one thread.
+///
+/// The context keeps the state after the tokens it read as numbered sequences. Tokens are read into
+/// sequence 0.
+pub service LanguageModel {
+    /// With `special`, the marks of a chat count as such, and a mark of the start is added where the
+    /// model wants one.
+    fn tokenize(text: str, special: bool) -> Vec<i32>
+    /// What `token` writes, which can be a part of a letter.
+    fn piece(token: i32) -> Vec<u8>
+    /// Whether `token` ends an answer.
+    fn is_end(token: i32) -> bool
+    /// Whether it cannot drop the last tokens again. Some models (Qwen3.5) carry one state from word
+    /// to word.
+    fn cannot_step_back() -> bool
+    /// Drops what was read from position `from` on.
+    fn keep_until(from: u64) -> bool
+    fn forget()
+    /// Has the sequence `to` hold what `from` does.
+    fn copy_state(from: i32, to: i32)
+    /// 0 when all of it was read, or what llama.cpp says went wrong.
+    fn read(batch: Batch) -> i32
+    /// The scores of every token after the `row`th token of the last batch, which has to have asked for
+    /// them. `into` is used again and again, because this is a large list.
+    fn scores(row: u64, mut into: Vec<f32>)
+    /// The template for a chat that the model brings.
+    fn template() -> Option<str>
+    /// The chat as `template` writes it, or as "chatml" does with `None`.
+    fn chat(template: Option<str>, system: str, user: str) -> Option<str>
+}
+
+/// Tokens to read in one pass.
+pub struct Batch {
+    pub tokens: Vec<i32> = []
+    pub positions: Vec<i32> = []
+    /// 1 where the scores after the token are wanted.
+    pub wanted: Vec<i8> = []
+}
+
+fn Batch.clear(mut b: Batch) {
+    b.tokens.clear()
+    b.positions.clear()
+    b.wanted.clear()
+}
+
+fn Batch.add(mut b: Batch, token: i32, position: u64, wanted: bool) {
+    b.tokens.push(token)
+    b.positions.push(position.to_i32())
+    b.wanted.push(if wanted { 1 } else { 0 })
+}
+
+// A GPU works on 8, 16, 32 or 64 tokens at a time, and one token more costs as much as the next step:
+// on an M4 a pass with the 1.5B model takes 17 ms for 2 to 8 tokens, 27 ms up to 16, 45 ms up to 32
+// and 70 ms up to 64. With the token before it, a draft fills one of these steps.
+const MOST_DRAFT: u64 = 63
+const LEAST_DRAFT: u64 = 7
+const DRAFT_AFTER_ONE_WORD: u64 = 12
+/// The first draft fills the last pass over the prompt up to a multiple of this.
+const PROMPT_PASS_STEP: u64 = 32
+
+// The sequences of a model that cannot step back: the one it writes in, a copy of the state before
+// the draft under way, and one of the state after the instructions every request of a mode starts
+// with.
+const WRITING: i32 = 0
+const BEFORE_DRAFT: i32 = 1
+const INSTRUCTIONS: i32 = 2
+pub const SEQUENCES_WITH_SAVED_STATES: u32 = 3
+/// After a draft that was wrong, the tokens since the saved state are read again beside the next
+/// draft. Past this many they are read without one, and the state after them is saved.
+const MOST_READ_AGAIN: u64 = 24
+
+/// The next draft's length: twice as long after one that was right to its end, and short after one
+/// that was not. Where a model leaves words out it often does so again soon.
+pub fn next_draft_window(window: u64, all_right: bool) -> u64 { if all_right { std.num.min(window * 2 + 1, MOST_DRAFT) } else { LEAST_DRAFT } }
+
+/// How many draft tokens fit beside `prompt` tokens in the pass that ends the prompt.
+pub fn first_draft_window(prompt: u64) -> u64 {
+    let least = prompt + LEAST_DRAFT
+    (least + PROMPT_PASS_STEP - 1) / PROMPT_PASS_STEP * PROMPT_PASS_STEP - prompt
+}
+
+/// How many tokens a model that cannot step back writes without a draft after `wrong` drafts in a row
+/// that were mostly wrong. One that puts a text into its own words would pay for each and gain
+/// nothing.
+priv fn tokens_without_a_draft(wrong: u32) -> u64 { if wrong < 2 { 0 } else { 1u64 << std.num.min(wrong, 5).to_u64() } }
+
+/// Why there is no answer, in words for the log.
+pub struct Failure { pub message: str }
+
+/// What was asked, as `worker_protocol.Request.Complete` has it.
+pub struct Ask {
+    pub system: str
+    pub user: str
+    pub max_tokens: u32
+    pub temperature: f32
+}
+
+pub struct Limits {
+    pub context: u64
+    pub batch: u64
+    /// Whether somebody cancelled the request.
+    pub cancelled: Shared<Atomic<u64>>
+    pub id: u64
+    /// On the clock of `std.perf.now_ns`.
+    pub deadline: u64
+}
+
+@derive(Copy, Eq)
+pub enum Stop {
+    Cancelled
+    Failed
+}
+
+@derive(Copy)
+pub struct Written { pub prompt_tokens: u64, pub tokens: u32 }
+
+/// Whether to go on. The two ways to stop differ: a cancelled request leaves what was read for the
+/// next one.
+fn Limits.check(l: Limits) -> bool fails { Failure } {
+    if l.is_cancelled() { return false }
+    if std.perf.now_ns() >= l.deadline { fail Failure { message: "request deadline expired" } }
+    true
+}
+
+pub fn Limits.is_cancelled(l: Limits) -> bool { l.cancelled.with({ up_to => up_to.load(.Acquire) >= l.id }) }
+
+/// What the context holds from the last request. For a model that cannot step back, the tokens whose
+/// state is saved in `INSTRUCTIONS`.
+pub struct Kept { priv tokens: Vec<i32> = [] }
+
+pub fn Kept.new() -> Kept { Kept {} }
+
+/// Writes the answer, piece by piece, to `write`. `None` when it was cancelled.
+pub fn answer(ask: Ask, limits: Limits, mut kept: Kept, write: str -> ()) -> Option<Written> needs { LanguageModel } fails { Failure } {
+    if !limits.check()? { return .None }
+    let template = LanguageModel.template()
+    let prompt = format_prompt(template, ask.system, ask.user)?
+    let tokens = LanguageModel.tokenize(prompt, true)
+    let total = tokens.len()
+    if total == 0 { fail Failure { message: "prompt tokenized to zero tokens" } }
+    if total >= limits.context { fail Failure { message: "prompt length ($total tokens) exceeds context size (${limits.context})" } }
+
+    // Most edits keep the spoken words, so the tokens of the transcript are a draft of the answer that
+    // the same pass checks.
+    let saves_states = LanguageModel.cannot_step_back()
+    let inner = transcript_in(ask.user)
+    let source: Vec<i32> = if ask.max_tokens > 1 && inner.len() > 0 { LanguageModel.tokenize(ask.user[inner.start..inner.end].clone(), false) } else { [] }
+
+    // Every request for a mode starts with the same instructions. What the context already holds of
+    // them stays. The last token of the prompt is always read again, because its scores are needed.
+    let at: u64 = 0
+    if saves_states {
+        let head: u64 = 0
+        if ask.user.len() == 0 {
+            // Only the instructions, to be read ahead: up to where any words would begin.
+            head = shared_start_of(prompt, format_prompt(template, ask.system, "x")?)
+        } else if (try prompt.find(ask.user)) is .Ok(from) {
+            head = from + inner.start
+        }
+        let instructions = std.num.min(shared_start(LanguageModel.tokenize(prompt[..head].clone(), true), tokens), total - 1)
+        at = read_instructions(tokens, instructions, limits.batch, mut kept)?
+    } else {
+        at = reuse(tokens, mut kept)
+    }
+
+    let w = Writing { source, held: tokens, position: total, saves_states }
+    if !w.read_prompt(ask, limits, at, mut kept)? { return .None }
+    let goes_on = w.write(ask, limits, write)?
+    if !saves_states { kept.tokens = w.held.clone() }
+    if !goes_on { return .None }
+    if w.unwritten.len() > 0 { write(std.text.from_utf8_lossy(w.unwritten)) }
+    .Some(Written { prompt_tokens: total, tokens: w.generated })
+}
+
+fn failed(what: str, code: i32) -> str {
+    match code {
+        1 => "$what failed: Decode Error 1: NoKvCacheSlot"
+        -1 => "$what failed: Decode Error -1: n_tokens == 0"
+        _ => "$what failed: Decode Error $code: unknown"
+    }
+}
+
+fn copy_state(from: i32, to: i32) needs { LanguageModel } { LanguageModel.copy_state(from, to) }
+
+/// Has the context hold the first tokens of `prompt`, the instructions, and gives how many.
+fn read_instructions(prompt: [i32], instructions: u64, batch_size: u64, mut kept: Kept) -> u64 needs { LanguageModel } fails { Failure } {
+    let saved = kept.tokens.len()
+    // The last token may be written together with the first words of a transcript.
+    if saved > 0 && shared_start(kept.tokens, prompt) == saved && saved + 4 >= instructions {
+        copy_state(INSTRUCTIONS, WRITING)
+        return saved
+    }
+    kept.tokens.clear()
+    LanguageModel.forget()
+    let batch = Batch {}
+    let at: u64 = 0
+    while at < instructions {
+        batch.clear()
+        let end = std.num.min(at + batch_size, instructions)
+        for i in at..end { batch.add(prompt[i], i, false) }
+        let code = LanguageModel.read(batch)
+        if code != 0 { fail Failure { message: failed("prompt decode", code) } }
+        at = end
+    }
+    copy_state(WRITING, INSTRUCTIONS)
+    kept.tokens = prompt[..instructions].to_vec()
+    instructions
+}
+
+/// Keeps what the context holds of `prompt` from the last request, and gives how much that is.
+fn reuse(prompt: [i32], mut kept: Kept) -> u64 needs { LanguageModel } {
+    let shared = std.num.min(shared_start(kept.tokens, prompt), prompt.len() - 1)
+    // Until the request finishes cleanly the context holds a state nobody recorded.
+    kept.tokens.clear()
+    if shared > 0 && LanguageModel.keep_until(shared) { return shared }
+    LanguageModel.forget()
+    0
+}
+
+struct Writing {
+    /// The transcript, from which drafts are taken.
+    source: Vec<i32>
+    /// Every token of the prompt and of the answer that is settled.
+    held: Vec<i32>
+    /// Where the next token goes.
+    position: u64
+    saves_states: bool
+    batch: Batch = Batch {}
+    draft: Vec<i32> = []
+    /// Where the draft starts in `source`.
+    cursor: Option<u64> = .None
+    /// The row of the scores after the last settled token.
+    row: u64 = 0
+    scores: Vec<f32> = []
+    /// Where in `held` the state in `BEFORE_DRAFT` is, and how many tokens at its end the context lost
+    /// with a draft that was wrong.
+    saved_at: u64 = 0
+    unread: u64 = 0
+    generated: u32 = 0
+    emitted: Vec<i32> = []
+    /// The start of a letter whose rest is in the next token.
+    unwritten: Vec<u8> = []
+}
+
+/// Reads the prompt from token `at` on, with a first draft of the answer behind it. `false` when it
+/// was cancelled.
+fn Writing.read_prompt(mut w: Writing, ask: Ask, limits: Limits, from: u64, mut kept: Kept) -> bool needs { LanguageModel } fails { Failure } {
+    let total = w.held.len()
+    let at = from
+    while at < total {
+        if !limits.check()? {
+            if !w.saves_states { kept.tokens = w.held.slice(0, at) }
+            return false
+        }
+        w.batch.clear()
+        let end = std.num.min(at + limits.batch, total)
+        for i in at..end { w.batch.add(w.held[i], i, i + 1 == total) }
+        if end == total {
+            let read = end - at
+            w.row = read - 1
+            if !w.saves_states {
+                let most = std.num.min(first_draft_window(read), limits.batch - read)
+                most = std.num.min(most, limits.context.saturating_sub(total + 1))
+                most = std.num.min(most, ask.max_tokens.to_u64().saturating_sub(1))
+                w.take_draft(propose_draft(w.source, [], .None, most, .Unknown))
+                for i in 0..w.draft.len() { w.batch.add(w.draft[i], total + i, true) }
+            }
+        }
+        let code = LanguageModel.read(w.batch)
+        if code != 0 { fail Failure { message: failed("prompt decode", code) } }
+        at = end
+    }
+    true
+}
+
+/// The token after the `k`th one of the draft.
+fn Writing.pick(mut w: Writing, k: u64, mut sampler: Sampler) -> i32 needs { LanguageModel } {
+    LanguageModel.scores(w.row + k, mut w.scores)
+    sampler.sample(w.scores)
+}
+
+fn Writing.take_draft(mut w: Writing, it: Draft) {
+    w.draft = w.source.slice(it.start, it.end)
+    w.cursor = it.cursor
+}
+
+/// `false` when it was cancelled.
+fn Writing.write(mut w: Writing, ask: Ask, limits: Limits, write: str -> ()) -> bool needs { LanguageModel } fails { Failure } {
+    let sampler = Sampler.new(ask.temperature, 42)
+    let most = ask.max_tokens
+    let window = LEAST_DRAFT
+    let wrong_drafts: u32 = 0
+    let without_a_draft: u64 = 0
+    while w.generated < most && w.position < limits.context {
+        if !limits.check()? {
+            if !w.saves_states && w.draft.len() > 0 { let _ = LanguageModel.keep_until(w.position) }
+            return false
+        }
+        let drafted = w.draft.len()
+        let next: Option<i32> = .None
+        let cursor = w.cursor
+        let place = Place.Unknown
+        let accepted: u64 = 0
+        for k in 0..drafted + 1 {
+            let token = w.pick(k, mut sampler)
+            if LanguageModel.is_end(token) {
+                if k < drafted && !w.saves_states { roll_back(w.position + k)? }
+                break
+            }
+            let piece = LanguageModel.piece(token)
+            w.unwritten.push_bytes(piece)
+            let text = take_text(mut w.unwritten)
+            if text.len() > 0 { write(text) }
+            w.emitted.push(token)
+            w.generated += 1
+
+            if k < drafted && w.draft[k] == token {
+                w.held.push(token)
+                accepted = k + 1
+                if w.generated >= most || w.position + k + 1 >= limits.context {
+                    if k + 1 < drafted && !w.saves_states { roll_back(w.position + k + 1)? }
+                    break
+                }
+                continue
+            }
+            if k < drafted && w.saves_states {
+                copy_state(BEFORE_DRAFT, WRITING)
+                w.unread = w.held.len() - w.saved_at
+            } else if k < drafted {
+                roll_back(w.position + k)?
+            }
+            w.position += k
+            if w.cursor is .Some(c) {
+                cursor = .Some(c + k)
+                if c + k < w.source.len() { place = place_after(piece, LanguageModel.piece(w.source[c + k])) }
+            }
+            if w.generated < most && w.position + 1 < limits.context { next = .Some(token) }
+            break
+        }
+        let .Some(lead) = next else { break }
+
+        if drafted > 0 {
+            window = next_draft_window(window, accepted == drafted)
+            wrong_drafts = if accepted * 2 >= drafted { 0 } else { wrong_drafts + 1 }
+            without_a_draft = tokens_without_a_draft(wrong_drafts)
+        } else {
+            without_a_draft = without_a_draft.saturating_sub(1)
+        }
+        if !limits.check()? { return false }
+
+        let room = std.num.min(window, limits.batch.saturating_sub(1 + w.unread))
+        room = std.num.min(room, limits.context.saturating_sub(w.position + 2))
+        room = std.num.min(room, (most - w.generated).saturating_sub(1).to_u64())
+        w.take_draft(propose_draft(w.source, w.emitted, cursor, room, place))
+        if w.saves_states && (w.unread > MOST_READ_AGAIN || without_a_draft > 0) { w.draft.clear() }
+
+        w.batch.clear()
+        if w.saves_states && w.unread == 0 && w.draft.len() > 0 {
+            copy_state(WRITING, BEFORE_DRAFT)
+            w.saved_at = w.held.len()
+        }
+        let first = w.held.len() - w.unread
+        for i in 0..w.unread { w.batch.add(w.held[first + i], w.saved_at + i, false) }
+        w.batch.add(lead, w.position, true)
+        w.held.push(lead)
+        w.position += 1
+        w.row = w.unread
+        w.unread = 0
+        for i in 0..w.draft.len() { w.batch.add(w.draft[i], w.position + i, true) }
+        let code = LanguageModel.read(w.batch)
+        if code != 0 { fail Failure { message: failed("token decode", code) } }
+    }
+    true
+}
+
+fn roll_back(from: u64) needs { LanguageModel } fails { Failure } { if !LanguageModel.keep_until(from) { fail Failure { message: "failed to roll back KV cache from pos $from" } } }
+
+/// Picks a token by its score. The same seed and scores give the same tokens.
+pub struct Sampler {
+    priv temperature: f32
+    priv state: u64
+    priv tokens: Vec<i32> = []
+    priv weights: Vec<f32> = []
+}
+
+pub fn Sampler.new(temperature: f32, seed: u64) -> Sampler { Sampler { temperature, state: seed } }
+
+/// SplitMix64, as a number from 0 up to 1.
+priv fn Sampler.next_unit(mut s: Sampler) -> f32 {
+    s.state = s.state.wrapping_add(0x9e37_79b9_7f4a_7c15)
+    let z = s.state
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb)
+    z = z ^ (z >> 31)
+    (z >> 40).to_f32() * (1.0 / 16_777_216.0)
+}
+
+pub fn Sampler.sample(mut s: Sampler, scores: [f32]) -> i32 {
+    let best: u64 = 0
+    let most = -std.f32.INFINITY
+    for i in 0..scores.len() {
+        if scores[i] > most {
+            most = scores[i]
+            best = i
+        }
+    }
+    if s.temperature <= 0.0 || !most.is_finite() { return best.to_i32() }
+
+    // A token this far below the best one has a weight of less than 1.4e-11.
+    let per_degree = 1.0 / s.temperature
+    let cutoff = most - 25.0 * s.temperature
+    s.tokens.clear()
+    s.weights.clear()
+    let sum: f32 = 0.0
+    for i in 0..scores.len() {
+        if scores[i] >= cutoff {
+            let weight = ((scores[i] - most) * per_degree).exp()
+            sum += weight
+            s.tokens.push(i.to_i32())
+            s.weights.push(weight)
+        }
+    }
+    let unit = s.next_unit()
+    if s.tokens.len() <= 1 || !(sum > 0.0 && sum.is_finite()) { return best.to_i32() }
+    let target = unit * sum
+    for i in 0..s.tokens.len() {
+        target -= s.weights[i]
+        if target <= 0.0 { return s.tokens[i] }
+    }
+    best.to_i32()
+}
+
+/// Where the words are in a request for a dictation.
+pub fn transcript_in(user: str) -> onset.core.voice.Span {
+    let open = "<transcript>\n"
+    let close = "\n</transcript>"
+    if user.len() >= open.len() + close.len() && user.starts_with(open) && user.ends_with(close) { return onset.core.voice.Span { start: open.len(), end: user.len() - close.len() } }
+    let start = onset.core.chars.skip_spaces(user, 0)
+    if start == user.len() { return onset.core.voice.Span { start: 0, end: 0 } }
+    onset.core.voice.Span { start, end: start + onset.core.chars.trim(user).len() }
+}
+
+/// Where the model is in the transcript once its token was not the transcript's next one.
+@derive(std.Json, Copy, Eq)
+pub enum Place {
+    /// It wrote the next token with more before it (".\n" for a line break after an item it ended), so
+    /// the transcript goes on after that token.
+    After
+    /// It wrote a mark the transcript does not have there. Unless its token is found elsewhere, the
+    /// transcript most likely goes on with the same token.
+    Before
+    /// It wrote something in place of the next token, or left words out.
+    Unknown
+}
+
+pub fn place_after(model: [u8], transcript: [u8]) -> Place {
+    let more = transcript.len() > 0 && model.len() > transcript.len() && model[model.len() - transcript.len()..] == transcript
+    if more { .After } else if is_a_mark(model) && !is_a_mark(transcript) { .Before } else { .Unknown }
+}
+
+priv fn is_a_mark(piece: [u8]) -> bool { !onset.core.strings.any(std.text.from_utf8_lossy(piece), std.text.is_alphanumeric) }
+
+/// A part of the transcript's tokens, and where the model is in it.
+@derive(std.Json, Copy, Eq)
+pub struct Draft { pub start: u64 = 0, pub end: u64 = 0, pub cursor: Option<u64> }
+
+/// The next draft: the transcript's tokens from where the model is in it.
+pub fn propose_draft(source: [i32], emitted: [i32], cursor: Option<u64>, most: u64, place: Place) -> Draft {
+    if source.len() == 0 || most == 0 { return Draft { cursor } }
+    if emitted.len() == 0 { return Draft { end: std.num.min(source.len(), most), cursor: .Some(0) } }
+    if cursor is .Some(c) && c < source.len() && (place == .After || source[c] == emitted[emitted.len() - 1]) { return draft_from(source, c + 1, most) }
+
+    let hint = std.num.min(cursor ?? 0, source.len())
+    let near = hint.saturating_sub(12)
+    let near_end = std.num.min(hint + 32, source.len())
+    // Longer matches near the cursor first, so that a repeated word is no reason to jump. After a
+    // single word the draft is short: a common one is often found in the wrong place.
+    for n in [3u64, 2, 1] {
+        if emitted.len() < n { continue }
+        let needle = emitted[emitted.len() - n..]
+        let length = if n == 1 { std.num.min(most, DRAFT_AFTER_ONE_WORD) } else { most }
+        if find_tokens(source[near..near_end], needle) is .Some(at) { return draft_from(source, near + at + n, length) }
+        if n >= 2 && find_tokens(source, needle) is .Some(at) { return draft_from(source, at + n, length) }
+    }
+
+    // The token is nowhere near: it stands for the transcript's next one, or before it.
+    if cursor is .Some(c) && c < source.len() { return draft_from(source, if place == .Before { c } else { c + 1 }, std.num.min(most, LEAST_DRAFT)) }
+    Draft { cursor }
+}
+
+priv fn draft_from(source: [i32], start: u64, length: u64) -> Draft { Draft { start, end: std.num.min(start + length, source.len()), cursor: .Some(start) } }
+
+priv fn find_tokens(all: [i32], needle: [i32]) -> Option<u64> {
+    if needle.len() > all.len() { return .None }
+    for at in 0..all.len() - needle.len() + 1 { if all[at..at + needle.len()] == needle { return .Some(at) } }
+    .None
+}
+
+priv fn shared_start(a: [i32], b: [i32]) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a[n] == b[n] { n += 1 }
+    n
+}
+
+/// How many bytes both start with, up to the start of a letter.
+priv fn shared_start_of(a: str, b: str) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a.byte(n) == b.byte(n) { n += 1 }
+    while !a.is_char_boundary(n) { n -= 1 }
+    n
+}
+
+priv fn format_prompt(template: Option<str>, system: str, user: str) -> str needs { LanguageModel } fails { Failure } {
+    let raw = template ?? ""
+    let out = ""
+    if raw.contains("<|start_of_role|>") {
+        if system.len() > 0 { out.push("<|start_of_role|>system<|end_of_role|>$system<|end_of_text|>\n") }
+        out.push("<|start_of_role|>user<|end_of_role|>$user<|end_of_text|>\n<|start_of_role|>assistant<|end_of_role|>")
+    } else if raw.contains("<|im_start|>") {
+        if system.len() > 0 { out.push("<|im_start|>system\n$system<|im_end|>\n") }
+        out.push("<|im_start|>user\n$user<|im_end|>\n<|im_start|>assistant\n")
+    } else {
+        if system.contains("\0") { fail Failure { message: "invalid system message: it holds a null character" } }
+        if user.contains("\0") { fail Failure { message: "invalid user message: it holds a null character" } }
+        let own: Option<str> = if template is .Some(_) { LanguageModel.chat(template, system, user) } else { .None }
+        let rendered = if own is .Some(_) { own } else { LanguageModel.chat(.None, system, user) }
+        let .Some(text) = rendered else { fail Failure { message: "failed to apply chat template" } }
+        out = text
+    }
+    if raw.contains("<think>") && !out.ends_with("</think>\n\n") { out.push("<think>\n\n</think>\n\n") }
+    out
+}
+
+/// Takes the whole letters out of the front of `bytes`. What can never become a letter is taken too,
+/// as the mark for that.
+pub fn take_text(mut bytes: Vec<u8>) -> str {
+    let whole = std.bytes.utf8_safe_prefix_len(bytes, bytes.len())
+    if whole < bytes.len() && !std.bytes.is_valid_utf8_range(bytes, 0, whole) { whole = bytes.len() }
+    if whole == 0 { return "" }
+    let text = std.text.from_utf8_lossy(bytes.view_of()[..whole])
+    bytes.drop_front(whole)
+    text
+}

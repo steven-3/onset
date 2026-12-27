@@ -1,0 +1,206 @@
+namespace onset.llm.local
+
+// `workers/fake.py` is the helper. The name of the model says how it starts, and what the user says is
+// what it does with that request.
+
+priv fn deadline(ms: u64) -> u64 { std.perf.now_ns() + ms * 1_000_000 }
+
+priv fn asks(system: str, words: str) -> onset.core.ports.LlmRequest { onset.core.ports.LlmRequest { system_prompt: system.clone(), user_prompt: words.clone(), max_tokens: 9, temperature: 0.0, deadline_ns: deadline(5_000) } }
+
+priv fn runs(pid: u32) -> bool needs { std.sys.Process } {
+    let ps = std.sys.command("/bin/ps")
+    ps.args = ["-p", "$pid"]
+    let found: Option<std.sys.Output> = try std.sys.Process.run(ps)
+    found is .Some(out) && out.status == std.sys.Exit.Code { code: 0 }
+}
+
+/// `words` when `why` has them, so that a failure shows what there was instead.
+priv fn part(why: str, words: str) -> str { if why.contains(words) { words.clone() } else { why.clone() } }
+
+priv fn said<T>(result: Result<T, onset.core.error.InflectError>) -> str { if result is .Err(why) { "$why" } else { "no error" } }
+
+/// The text of the answer, or why there is none.
+priv fn answer(l: Local, model: str, words: str) -> str needs { System } {
+    match try l.complete(model, asks("sys", words), { _ => true }) {
+        .Ok(it) => it.text.clone()
+        .Err(why) => "$why"
+    }
+}
+
+/// Runs `body` with a folder of models. Gives what the helper noted.
+priv fn with_local(idle_ms: Option<u64>, body: (Shared<Local>, str) -> () from { body }) -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.new()?
+    defer dir.close_quiet()
+    for name in ["m", "hangs", "dies", "nonsense", "no model", "never reads"] { std.sys.Fs.write(dir.join("$name.gguf")?, b"GGUF\x03\0\0\0")? }
+    let local = Shared.new(Local.new(Options { unload_after_idle_ms: idle_ms, programs: ["/none/of/these", "workers/fake.py"] }))
+    body(local, dir.path())
+    Shared.release_with(move local, { move l => l.end() })
+    (try std.sys.Fs.read_text(dir.join("log")?)).ok() ?? ""
+}
+
+test "one helper answers request after request, and ends when it is asked" {
+    provide { std.sys.Host } {
+        let pid: Option<u32> = .None
+        let noted = with_local(.None, { local, dir => local.with({ l =>
+            let m = "$dir/m.gguf"
+            assert !l.is_ready_now(m)
+            assert (try l.warm(m, deadline(5_000))) is .Ok(_)
+            assert l.is_ready_now(m) && !l.is_ready_now("$dir/other.gguf")
+            pid = l.worker_pid()
+            let heard = ""
+            let got = try l.complete(m, asks("sys", "hi"), { piece =>
+                heard.push("[$piece]")
+                true
+            })
+            assert heard == "[ok:][hi]"
+            assert got is .Ok(it) && it.text == "ok:hi" && it.prompt_tokens == .Some(5) && it.completion_tokens == .Some(2)
+            assert answer(l, m, "again") == "ok:again"
+            assert l.worker_pid() == pid
+            assert l.check(m) is .Works
+            l.unload()
+            assert l.worker_pid() is .None
+            assert !runs(pid ?? 0)
+            assert answer(l, m, "and again") == "ok:and again"
+            assert l.worker_pid() != pid
+        }) })?
+        assert noted.ends_with("shutdown\n")
+    }
+}
+
+test "instructions that the helper has read are not read again" {
+    provide { std.sys.Host } {
+        let noted = with_local(.None, { local, dir => local.with({ l =>
+            let m = "$dir/m.gguf"
+            for system in ["a", "a", "b"] { assert (try l.prime(m, asks(system, ""))) is .Ok(_) }
+            assert (try l.complete(m, asks("a", "x"), { _ => true })) is .Ok(_)
+            assert (try l.prime(m, asks("a", ""))) is .Ok(_)
+            // One that was cancelled has read other instructions by the time it stopped.
+            assert (try l.complete(m, asks("b", "flood"), { _ => false })) is .Err(_)
+            assert (try l.prime(m, asks("a", ""))) is .Ok(_)
+        }) })?
+        let asked: Vec<str> = []
+        for line in noted.lines() { if line.contains("|") { asked.push(line.clone()) } }
+        assert asked == ["a||1", "b||1", "a|x|9", "b|flood|9", "a||1"]
+    }
+}
+
+test "a helper that crashes, hangs or says nonsense fails its request, and the next one works" {
+    provide { std.sys.Host } {
+        let _ = with_local(.None, { local, dir => local.with({ l =>
+            for (model, words) in [("dies", "local llama worker exited before becoming ready"), ("nonsense", "invalid ready handshake"), ("no model", "failed to load model")] {
+                let why = answer(l, "$dir/$model.gguf", "hi")
+                std.test.assert_eq(model, part(why, words), words)
+                assert l.worker_pid() is .None
+            }
+            let m = "$dir/m.gguf"
+            for (request, words) in [("die", "local llama worker exited unexpectedly mid-generation"), ("nonsense", "malformed response from local llama worker"), ("error", "prompt decode failed")] {
+                let why = answer(l, m, request)
+                std.test.assert_eq(request, part(why, words), words)
+                assert l.worker_pid() is .None
+                assert answer(l, m, "hi") == "ok:hi"
+            }
+            for (model, request) in [("hangs", "hi"), ("m", "hang")] {
+                let late = asks("sys", request)
+                late.deadline_ns = deadline(300)
+                assert (try l.complete("$dir/$model.gguf", late, { _ => true })) == .Err(onset.llm.http.expired())
+                assert l.worker_pid() is .None
+            }
+            // A request that is longer than the pipe holds, for a helper that never reads.
+            let long = asks("sys", "x".repeat(200_000))
+            long.deadline_ns = deadline(400)
+            assert (try l.complete("$dir/never reads.gguf", long, { _ => true })) == .Err(onset.llm.http.expired())
+            assert l.worker_pid() is .None
+        }) })?
+    }
+}
+
+test "what is not there is said before a helper starts" {
+    provide { std.sys.Host } {
+        let noted = with_local(.None, { local, dir => local.with({ l =>
+            assert answer(l, "$dir/none.gguf", "hi").contains("local GGUF model not found at $dir/none.gguf")
+            assert (try std.sys.Fs.write("$dir/text.gguf", b"hello")) is .Ok(_)
+            assert l.check("$dir/text.gguf") is .WrongModel { detail } && detail.contains("missing GGUF magic header")
+            let late = asks("sys", "hi")
+            late.deadline_ns = std.perf.now_ns()
+            assert (try l.complete("$dir/m.gguf", late, { _ => true })) == .Err(onset.llm.http.expired())
+        }) })?
+        assert noted == ""
+        let nowhere = Local.new(Options { programs: ["/none/of/these"] })
+        assert (try nowhere.program()) is .Err(_)
+        nowhere.end()
+    }
+}
+
+priv fn ends_by_itself(l: Local) -> bool needs { System } {
+    for _ in 0..300 {
+        if l.worker_pid() is .None { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "a helper nobody asks ends by itself, and the next request starts another" {
+    provide { std.sys.Host } {
+        let _ = with_local(.Some(100), { local, dir => local.with({ l =>
+            assert answer(l, "$dir/m.gguf", "hi") == "ok:hi"
+            assert ends_by_itself(l)
+            assert answer(l, "$dir/m.gguf", "hi") == "ok:hi"
+        }) })?
+    }
+}
+
+@derive(Copy, Eq)
+enum Then { Cancel, Unload }
+
+struct Later { local: Shared<Local>, log: str, then: Then }
+
+fn Later.end(move x: Later) needs { System } {
+    let Later { local, .. } = move x
+    Shared.release_with(move local, { move l => l.end() })
+}
+
+/// Cancels or unloads from another thread, once the helper waits in a request.
+priv fn later(local: Shared<Local>, log: str, then: Then) -> Option<std.sys.Thread<()>> needs { std.sys.Host, std.sys.Threads } {
+    match move std.sys.Thread.spawn(move Later { local: local.share(), log: log.clone(), then }, std.sys.Thread.Options {}, { move x =>
+        let waited: u64 = 0
+        while waited < 1_000 && !((try std.sys.Fs.read_text(x.log)).ok() ?? "").contains("waiting") {
+            std.sys.Clock.sleep(std.time.millis(2))
+            waited += 1
+        }
+        let cancels = x.then == .Cancel
+        x.local.with({ l => if cancels { l.cancel() } else { l.unload() } })
+        x.end()
+    }) {
+        .Ok(thread) => .Some(move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            arg.end()
+            .None
+        }
+    }
+}
+
+test "another thread cancels a request, which leaves the model loaded, or unloads it" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        for then in [Then.Cancel, Then.Unload] {
+            let noted = with_local(.None, { local, dir =>
+                let other = later(local, "$dir/log", then)
+                let began = std.perf.now_ns()
+                let why = local.with({ l => answer(l, "$dir/m.gguf", "wait") })
+                assert why.contains(if then == .Cancel { "local llama request cancelled" } else { "local llama worker unloaded" })
+                assert std.perf.now_ns() - began < 4_000_000_000
+                if move other is .Some(thread) { std.sys.Thread.join(move thread) }
+                assert local.with({ l => l.worker_pid() is .Some(_) }) == (then == .Cancel)
+                assert local.with({ l => answer(l, "$dir/m.gguf", "hi") }) == "ok:hi"
+            })?
+            assert noted.contains("cancelled") == (then == .Cancel)
+            let starts: u64 = 0
+            for line in noted.lines() { if line.starts_with("start ") { starts += 1 } }
+            assert starts == if then == .Cancel { 1 } else { 2 }
+        }
+    }
+}
+
+test "the helper is looked for beside the program, then on the PATH" {
+    assert places("/A.app/Contents/MacOS/Onset", "h", "/bin::/usr/bin") == ["/A.app/Contents/MacOS/h", "/A.app/Contents/h", "/A.app/Contents/Helpers/h", "/bin/h", "/usr/bin/h"]
+}

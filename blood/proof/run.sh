@@ -1,8 +1,7 @@
 #!/bin/sh
 # Step 0 of docs/BLOOD.md: builds the small Swift app and the small Blood programs, runs what needs
 # no permission, and measures. With `rust`, it builds the same with the Rust crates of Onset and
-# prints both. Needs the static libraries of llama.cpp that `make check-helpers` leaves in
-# target/, or their folder in LLAMA_LIB_DIR.
+# prints both. The helpers with a model in them are measured with blood/worker/check.py.
 set -eu
 cd "$(dirname "$0")/../.."
 PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH"
@@ -27,13 +26,6 @@ if [ "${1:-}" = rust ]; then
     apps="app app-rust"
     tools="tool tool-rust"
 fi
-: "${LLAMA_LIB_DIR:=$(dirname "$(find target -name libllama.a -path '*out/lib*' 2>/dev/null | head -1)")}"
-if [ -f "$LLAMA_LIB_DIR/libllama.a" ]; then
-    (cd blood && LIBRARY_PATH="$LLAMA_LIB_DIR" blood build llama.main --release -o "$out/language-helper")
-else
-    echo "no libllama.a: the language helper is not built" >&2
-fi
-
 "$out/app" traps
 for app in $apps; do
     echo "== $app"
@@ -43,8 +35,7 @@ for app in $apps; do
 done
 
 # A helper has to end when Onset is killed.
-for helper in "$out/tool echo" "$out/language-helper"; do
-    [ -x "${helper%% *}" ] || continue
+for helper in "$out/tool echo"; do
     "$out/tool" parent $helper >"$out/parent.txt" 2>/dev/null &
     parent=$!
     for _ in $(seq 100); do grep -q '^helpers' "$out/parent.txt" && break; sleep 0.1; done
@@ -78,7 +69,7 @@ for app in $apps; do
 done
 wait
 echo "program, bytes, bytes without symbols"
-for program in $apps $tools language-helper; do
+for program in $apps $tools; do
     [ -f "$out/$program" ] || continue
     strip -x "$out/$program" -o "$out/$program.stripped" 2>/dev/null
     echo "$program, $(stat -f %z "$out/$program"), $(stat -f %z "$out/$program.stripped")"

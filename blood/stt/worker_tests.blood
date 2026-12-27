@@ -1,0 +1,428 @@
+namespace onset.stt.worker
+
+// The helper with a made-up recognizer. It writes "me" for each syllable of the user and "them" for
+// one of somebody else, who differ in the pitch of their voice alone.
+
+const MS: u64 = 16
+const ME: f32 = 200.0
+const THEM: f32 = 330.0
+/// Nothing here takes this long unless it hangs.
+const PATIENCE_MS: u64 = 5_000
+
+@derive(Copy, Eq)
+enum Mood { Works, Hangs, Fails }
+
+/// What a test tells the recognizer, and what it did. Threads use a layer only when it holds nothing,
+/// so the name of the model's file is the number under which its ears are lent.
+@derive(Copy)
+struct Ears {
+    mood: Mood = .Works
+    /// Under this number the recognizer asks whether to stop.
+    stop: u64 = 0
+    was_stopped: bool = false
+    /// Runs begun.
+    runs: u64 = 0
+}
+
+fn strength(part: [f32], hz: f32) -> f32 {
+    let along: f32 = 0.0
+    let across: f32 = 0.0
+    for i in 0..part.len() {
+        let at = std.f32.TAU * hz * i.to_f32() / 16_000.0
+        along += part[i] * std.f32.sin(at)
+        across += part[i] * std.f32.cos(at)
+    }
+    along * along + across * across
+}
+
+fn loudness(part: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for s in part { sum += s * s }
+    std.f32.sqrt(sum / part.len().to_f32())
+}
+
+/// Each syllable, and who said it.
+fn turns(pcm: [f32]) -> Vec<onset.stt.recognizer.SpeakerTurn> {
+    let out: Vec<onset.stt.recognizer.SpeakerTurn> = []
+    let step = 20 * MS
+    let from: Option<u64> = .None
+    let at: u64 = 0
+    while at <= pcm.len() {
+        let end = std.num.min(at + step, pcm.len())
+        let loud = end > at && loudness(pcm[at..end]) > 0.004
+        if from is .Some(start) && !loud {
+            if at - start >= 60 * MS {
+                let part = pcm[start..at]
+                out.push(onset.stt.recognizer.SpeakerTurn { speaker: if strength(part, THEM) > strength(part, ME) { 1 } else { 0 }, start_ms: (start / MS).to_i64(), end_ms: (at / MS).to_i64() })
+            }
+            from = .None
+        } else if from is .None && loud {
+            from = .Some(at)
+        }
+        at += step
+    }
+    out
+}
+
+fn refuses(kind: onset.stt.recognizer.ErrorKind) -> onset.stt.recognizer.RunError { onset.stt.recognizer.RunError { kind, message: "it broke" } }
+
+fn number_in(path: str) -> Option<u64> {
+    let found: Option<u64> = try std.num.parse_u64(path)
+    found
+}
+
+/// Reads or changes the ears that are lent as `number`.
+fn ears_at(number: u64, use_them: (mut Ears) -> ()) -> bool {
+    match move onset.os.context.share_of<Mutex<Ears>>(number) {
+        .None => false
+        .Some(ears) => {
+            ears.with_mutex<Ears, ()>(use_them)
+            Shared.release_mutex(move ears)
+            true
+        }
+    }
+}
+
+fn mood_at(number: u64) -> Mood {
+    let found = Mood.Fails
+    let _ = ears_at(number, { mut e => found = e.mood })
+    found
+}
+
+layer onset.stt.recognizer.Recognizer.Fake: onset.stt.recognizer.Recognizer needs { std.sys.Clock } {
+    fn load(path: str) -> onset.stt.recognizer.Loaded fails { onset.stt.recognizer.RunError } {
+        let number = number_in(path) ?? fail refuses(.Other)
+        onset.stt.recognizer.Loaded {
+            model: onset.stt.recognizer.Model { at: number }
+            info: onset.stt.protocol.LoadedInfo { capabilities: onset.core.model.ModelCapabilities { vocabulary_hints: false, word_timings: true, streaming: false }, arch: "cohere_v2", variant: "", backend: "" }
+            languages: ["en"], takes_context: false, takes_style: false, takes_buffered_stream: false
+        }
+    }
+    fn unload(_model: onset.stt.recognizer.Model) {}
+    fn open(model: onset.stt.recognizer.Model, stop: u64) -> onset.stt.recognizer.Session fails { onset.stt.recognizer.RunError } {
+        let _ = ears_at(model.at, { mut e => e.stop = stop })
+        onset.stt.recognizer.Session { at: model.at }
+    }
+    fn close(_session: onset.stt.recognizer.Session) {}
+    fn run(session: onset.stt.recognizer.Session, pcm: [f32], _opts: onset.stt.recognizer.RunOptions) -> onset.stt.recognizer.Heard fails { onset.stt.recognizer.RunError } {
+        let stop: u64 = 0
+        let _ = ears_at(session.at, { mut e =>
+            e.runs += 1
+            e.was_stopped = false
+            stop = e.stop
+        })
+        while mood_at(session.at) == .Hangs {
+            if is_told_to_stop(stop) {
+                let _ = ears_at(session.at, { mut e => e.was_stopped = true })
+                fail refuses(.Aborted)
+            }
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        if mood_at(session.at) == .Fails { fail refuses(.Other) }
+        let words: Vec<onset.stt.recognizer.Timed> = []
+        let text = ""
+        for turn in turns(pcm) {
+            let word = if turn.speaker == 0 { "me" } else { "them" }
+            text.push(" ")
+            text.push(word)
+            words.push(onset.stt.recognizer.Timed { text: word, start_ms: turn.start_ms, end_ms: turn.end_ms })
+        }
+        onset.stt.recognizer.Heard { text, words }
+    }
+    fn was_stopped(session: onset.stt.recognizer.Session) -> bool {
+        let found = false
+        let _ = ears_at(session.at, { mut e => found = e.was_stopped })
+        found
+    }
+    fn stream_begin(_session: onset.stt.recognizer.Session, _opts: onset.stt.recognizer.RunOptions, _buffered: bool) fails { onset.stt.recognizer.RunError } {}
+    fn stream_feed(_session: onset.stt.recognizer.Session, _pcm: [f32]) -> Option<str> fails { onset.stt.recognizer.RunError } { .None }
+    fn stream_finish(_session: onset.stt.recognizer.Session) -> onset.stt.recognizer.Heard fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Heard { text: "" } }
+    fn stream_drop(_session: onset.stt.recognizer.Session) {}
+    fn load_speakers(path: str) -> onset.stt.recognizer.Model fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Model { at: number_in(path) ?? fail refuses(.Other) } }
+    fn open_speakers(_model: onset.stt.recognizer.Model) -> onset.stt.recognizer.Session fails { onset.stt.recognizer.RunError } { onset.stt.recognizer.Session { at: 2 } }
+    fn close_speakers(_session: onset.stt.recognizer.Session) {}
+    fn speakers(_session: onset.stt.recognizer.Session, pcm: [f32]) -> Vec<onset.stt.recognizer.SpeakerTurn> fails { onset.stt.recognizer.RunError } {
+        // A turn goes on through the moment between two syllables.
+        let out: Vec<onset.stt.recognizer.SpeakerTurn> = []
+        for turn in turns(pcm) {
+            let n = out.len()
+            if n > 0 && out[n - 1].speaker == turn.speaker && turn.start_ms - out[n - 1].end_ms <= 100 { out[n - 1].end_ms = turn.end_ms } else { out.push(turn) }
+        }
+        out
+    }
+}
+
+fn is_told_to_stop(number: u64) -> bool {
+    match move onset.os.context.share_of<onset.stt.gate.Gate>(number) {
+        .None => true
+        .Some(gate) => {
+            let stopped = gate.with({ g => g.is_stopped() })
+            Shared.release_with(move gate, onset.stt.gate.Gate.end)
+            stopped
+        }
+    }
+}
+
+/// Syllables of 160 ms with 60 ms between them, in a quiet room.
+fn talk(ms: u64, hz: f32, level: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let state: u32 = 7
+    for i in 0..ms * MS {
+        let at = std.f32.TAU * hz * i.to_f32() / 16_000.0
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+        let room = (state >> 16).to_f32() / 65_536.0 * 0.0002 - 0.0001
+        out.push(room + (if i % (220 * MS) < 160 * MS { level * (0.8 * std.f32.sin(at) + 0.6 * std.f32.sin(3.0 * at)) } else { 0.0 }))
+    }
+    out
+}
+
+fn quiet(ms: u64) -> Vec<f32> { talk(ms, ME, 0.0) }
+
+linear struct Rig { h: Helper, ears: Shared<Mutex<Ears>>, lent: u64, path: str, voices: std.sys.Thread<()>, news: std.sync.Channel<onset.stt.gate.News> }
+
+/// A helper that has loaded its model.
+fn rig() -> Rig needs { System } fails { onset.core.error.InflectError } {
+    let news = std.sync.Channel.unbounded<onset.stt.gate.News>()
+    let gate = Shared.new(onset.stt.gate.Gate.new(news.sink()))
+    let asks = std.sync.Channel.unbounded<onset.stt.own_voice.Ask>()
+    let room = Shared.new(onset.stt.own_voice.VoiceRoom.new(asks.sink()))
+    match move (try follow_voices(room, move asks)) {
+        .Err(why) => {
+            Shared.release_with(move gate, onset.stt.gate.Gate.end)
+            Shared.release_with(move room, onset.stt.own_voice.VoiceRoom.end)
+            std.sync.Channel.release(move news)
+            fail why
+        }
+        .Ok(voices) => {
+            let h = Helper { config: Config {}, stop: onset.os.context.lend(gate.share()), gate: move gate, room: move room }
+            let ears = Shared.new_mutex<Ears>(Ears {})
+            let lent = onset.os.context.lend<Mutex<Ears>>(ears.share())
+            let _ = h.handle(.Load { model_path: "$lent" })
+            Rig { h: move h, ears: move ears, lent, path: "$lent", voices: move voices, news: move news }
+        }
+    }
+}
+
+fn Rig.end(move r: Rig) needs { System } {
+    let Rig { h, ears, voices, news, lent, .. } = move r
+    h.end()
+    std.sys.Thread.join(move voices)
+    std.sync.Channel.release(move news)
+    if move std.hot.try_box_into_inner<Shared<Mutex<Ears>>>(lent) is .Some(shared) { Shared.release_mutex(move shared) }
+    Shared.release_mutex(move ears)
+}
+
+fn opts() -> onset.core.ports.SttOptions { onset.core.ports.SttOptions { language: .None, hints: [], word_timings: false, live_preview: true } }
+
+fn Rig.begin(mut r: Rig) -> onset.stt.protocol.Response needs { System } { r.h.handle(.StreamBegin { stream_id: 1, opts: opts() }) }
+
+/// Feeds sound in parts of a tenth of a second.
+fn Rig.feed(mut r: Rig, sound: [f32]) -> bool needs { System } {
+    let at: u64 = 0
+    let all_taken = true
+    while at < sound.len() {
+        let end = std.num.min(at + 100 * MS, sound.len())
+        if !(r.h.handle(.StreamFeed { stream_id: 1, samples: sound[at..end].to_vec() }) is .StreamAck { .. }) { all_taken = false }
+        at = end
+    }
+    all_taken
+}
+
+fn Rig.live(r: Rig) -> onset.core.ports.LiveText { r.h.gate.with({ g => g.live() }) }
+
+fn Rig.text(mut r: Rig) -> str needs { System } {
+    match r.h.handle(.StreamFinish { stream_id: 1 }) {
+        .Transcript(it) => it.text.clone()
+        .Error(why) => "error: ${why.message}"
+        _ => "?"
+    }
+}
+
+fn Rig.mood(r: Rig, to: Mood) { r.ears.with_mutex<Ears, ()>({ mut e => e.mood = to }) }
+
+fn Rig.runs(r: Rig) -> u64 { runs_of(r.ears) }
+
+fn runs_of(ears: Shared<Mutex<Ears>>) -> u64 { ears.with_mutex<Ears, u64>({ mut e => e.runs }) }
+
+/// Whether `is_so` within a time that nothing takes unless it hangs.
+fn soon(is_so: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..PATIENCE_MS {
+        if is_so() { return true }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    false
+}
+
+test "a pause settles the words, and a release after it decodes nothing" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        assert r.begin() is .StreamBegun { stream_id: 1 }
+        assert r.feed(talk(1_100, ME, 0.1)) && r.feed(quiet(400))
+        assert soon({ => r.live().settled is .Some(_) })
+        let settled = r.live().settled
+        let before = r.runs()
+        let text = r.text()
+        std.test.assert_eq("text", text, "me me me me me")
+        assert settled == .Some(text) && r.runs() == before
+        r.end()
+    }
+}
+
+test "words show while somebody still speaks" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        let _ = r.begin()
+        assert r.feed(talk(1_000, ME, 0.1))
+        assert soon({ => r.live().shown is .Some(_) })
+        assert r.live().settled is .None
+        r.end()
+    }
+}
+
+test "a decode ahead ends when the speaker goes on, and every word is there at the release" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        r.h.config.live_preview = false
+        let _ = r.begin()
+        r.mood( .Hangs)
+        assert r.feed(talk(660, ME, 0.1)) && r.feed(quiet(400))
+        assert soon({ => r.runs() == 1 })
+        assert r.feed(talk(660, ME, 0.1))
+        assert soon({ => r.ears.with_mutex<Ears, bool>({ mut e => e.was_stopped }) })
+        r.mood( .Works)
+        std.test.assert_eq("text", r.text(), "me me me me me me")
+        r.end()
+    }
+}
+
+test "a dropped stream takes its decode with it, and the next one works" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        let _ = r.begin()
+        r.mood( .Hangs)
+        assert r.feed(talk(660, ME, 0.1)) && r.feed(quiet(400))
+        assert soon({ => r.runs() > 0 })
+        assert r.h.handle(.StreamAbort { stream_id: 1 }) is .Ack
+        r.mood( .Works)
+        assert r.begin() is .StreamBegun { .. }
+        assert r.feed(talk(220, ME, 0.1))
+        std.test.assert_eq("text", r.text(), "me")
+        r.end()
+    }
+}
+
+test "a recognizer that fails ends the stream and says why, and the next one works" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        r.h.config.live_preview = false
+        let _ = r.begin()
+        r.mood( .Fails)
+        assert r.feed(talk(660, ME, 0.1))
+        let _ = r.feed(quiet(400))
+        assert soon({ => r.h.gate.with({ g => g.failure() }) is .Some(_) })
+        assert r.h.handle(.StreamFeed { stream_id: 1, samples: [0.0] }) == .Error(onset.stt.protocol.WireError { kind: .Stt, message: "clause transcription failed: it broke" })
+        std.test.assert_eq("after it", r.text(), "error: no active stream with id 1")
+        r.mood( .Works)
+        let _ = r.begin()
+        assert r.feed(talk(220, ME, 0.1))
+        std.test.assert_eq("text", r.text(), "me")
+        r.end()
+    }
+}
+
+struct Later { gate: Shared<onset.stt.gate.Gate>, ears: Shared<Mutex<Ears>> }
+
+test "an interrupt ends the pass that runs, and one that has not begun" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        r.mood(.Hangs)
+        let sound = talk(660, ME, 0.1)
+        for before in [true, false] {
+            r.h.gate.with({ g => g.pass_begins() })
+            let _ = r.h.handle(.TranscribeBegin { opts: opts() })
+            let _ = r.h.handle(.TranscribeChunk { samples: sound.clone() })
+            let had = r.runs()
+            if before {
+                r.h.gate.with({ g => g.interrupt() })
+                assert r.h.handle(.TranscribeFinish) is .Error(why) && why.kind == .Interrupted
+                assert r.runs() == had
+                continue
+            }
+            match move std.sys.Thread.spawn(move Later { gate: r.h.gate.share(), ears: r.ears.share() }, std.sys.Thread.Options {}, { move l =>
+                let Later { gate, ears: theirs } = move l
+                let _ = soon({ => runs_of(theirs) > 0 })
+                gate.with({ g => g.interrupt() })
+                Shared.release_with(move gate, onset.stt.gate.Gate.end)
+                Shared.release_mutex(move theirs)
+            }) {
+                .Err(refused) => {
+                    let std.sys.Thread.SpawnError { arg, .. } = move refused
+                    let Later { gate, ears: theirs } = move arg
+                    Shared.release_with(move gate, onset.stt.gate.Gate.end)
+                    Shared.release_mutex(move theirs)
+                    assert false
+                }
+                .Ok(thread) => {
+                    assert r.h.handle(.TranscribeFinish) is .Error(why) && why.kind == .Interrupted
+                    std.sys.Thread.join(move thread)
+                }
+            }
+        }
+        r.mood( .Works)
+        r.h.gate.with({ g => g.pass_begins() })
+        let _ = r.h.handle(.TranscribeBegin { opts: opts() })
+        let _ = r.h.handle(.TranscribeChunk { samples: sound })
+        assert r.h.handle(.TranscribeFinish) is .Transcript(it) && it.text == "me me me"
+        r.end()
+    }
+}
+
+/// Both speak, the user near and somebody else across the room.
+fn both() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for part in [talk(1_760, ME, 0.1), quiet(500), talk(1_760, THEM, 0.012), quiet(500), talk(1_760, ME, 0.1)] { for s in part { out.push(s) } }
+    out
+}
+
+test "what somebody else says is left out once it is known how the user sounds" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        r.h.config.live_preview = false
+        // Nobody asked for it.
+        let _ = r.begin()
+        assert r.feed(both())
+        assert r.text().contains("them")
+
+        r.h.set_own_voice(.Some(r.path.clone()))
+        assert soon({ => r.h.room.with({ v => v.is_ready() }) })
+        // One dictation alone does not say enough.
+        for _ in 0..2 {
+            let _ = r.begin()
+            assert r.feed(talk(4_000, ME, 0.1)) && r.feed(quiet(400))
+            assert soon({ => r.live().settled is .Some(_) })
+            let _ = r.text()
+            assert r.h.room.with({ v => v.learned() }) is .Some(_)
+        }
+        let _ = r.begin()
+        assert r.feed(both()) && r.feed(quiet(400))
+        // At a release nobody waits long for who spoke, so it is not released before that is known.
+        let without_them = "me me me me me me me me me me me me me me me me"
+        assert soon({ => r.live().settled == .Some(without_them.clone()) })
+        std.test.assert_eq("text", r.text(), without_them)
+        // The dictation with two people in it says nothing new about the user.
+        assert r.h.room.with({ v => v.learned() }) is .None
+        r.end()
+    }
+}
+
+test "a model that is not there is an error, and the helper goes on" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.stt.recognizer.Recognizer.Fake } {
+        let r = rig()?
+        assert r.h.handle(.Load { model_path: "/missing" }) == .Error(onset.stt.protocol.WireError { kind: .Stt, message: "model load failed (/missing): it broke" })
+        assert r.begin() is .Error(why) && why.kind == .NoModel
+        assert r.h.handle(.Load { model_path: r.path.clone() }) is .Loaded(_)
+        assert r.begin() is .StreamBegun { .. }
+        assert r.begin() is .Error(_)
+        r.end()
+    }
+}

@@ -1,0 +1,246 @@
+namespace compare.llm.writer
+
+// The twin of `open-llm/llama-cpp-2`: it writes the prompt again with mistakes.
+
+priv const TWO: [str; 4] = [".\n", "ou", " t", "\u{e9}"]
+priv const END: i32 = 256
+priv const START: i32 = 257
+priv const FIRST_TWO: i32 = 258
+priv const ALL: u64 = 262
+
+@derive(std.Json)
+priv struct Asked {
+    system: str
+    user: str
+    max_tokens: u32
+    temperature: f32
+    /// After how many passes of all requests somebody cancels this one.
+    cancel_after: Option<u64>
+}
+
+/// Requests to one helper, one after the other.
+@derive(std.Json)
+priv struct Script {
+    template: Option<str>
+    cannot_step_back: bool
+    context: u32
+    batch: u64
+    asks: Vec<Asked>
+}
+
+@derive(std.Json)
+priv struct Told {
+    pieces: Vec<str>
+    done: Option<Vec<u64>>
+    cancelled: bool
+    failure: Option<str>
+    passes: Vec<u64>
+}
+
+priv struct State {
+    template: Option<str> = .None
+    cannot_step_back: bool = false
+    /// What each sequence has read.
+    read: Vec<Vec<i32>> = [[], [], []]
+    rows: Vec<Vec<f32>> = []
+    /// Tokens in each pass.
+    passes: Vec<u64> = []
+    id: u64 = 0
+    cancel_after: Option<u64> = .None
+}
+
+priv fn mix(hash: u32, more: u32) -> u32 { (hash ^ more).wrapping_mul(0x0100_0193) }
+
+/// It copies from the transcript, or from all of the prompt when there is none.
+priv fn transcript_start(read: [i32]) -> u64 {
+    let mark: [i32; 4] = [112, 116, 62, 10]
+    let at = read.len() - 1
+    while at >= 4 {
+        if read[at - 4..at] == mark { return at }
+        at -= 1
+    }
+    0
+}
+
+/// What followed the last tokens where they stood first.
+priv fn copied_after(read: [i32], from: u64) -> Option<i32> {
+    let end = read.len()
+    for n in [3u64, 2, 1] {
+        if std.num.max(from, n) >= end { continue }
+        for at in std.num.max(from, n)..end { if read[at - n..at] == read[end - n..] { return .Some(read[at]) } }
+    }
+    .None
+}
+
+priv fn scores(read: [i32]) -> Vec<f32> {
+    let hash: u32 = 0x811c_9dc5
+    for token in read { hash = mix(hash, token.to_u32()) }
+    let end = read.len()
+    let from = transcript_start(read)
+    let wild = read[from + (hash >> 9).to_u64() % std.num.min(end - from, 4)]
+    let copied = copied_after(read, from) ?? wild
+    let kind = (hash >> 4) % 61
+    let next = copied
+    if kind == 0 { next = FIRST_TWO + ((hash >> 12) % 4).to_i32() }
+    if kind == 1 { next = wild }
+    if kind == 2 && end % 5 == 0 { next = END }
+    if kind == 3 { next = 0xc3 }
+    let out: Vec<f32> = []
+    for i in 0..ALL { out.push(-8.0 - (mix(hash, i.to_u32()) >> 24).to_f32() / 64.0) }
+    out[wild.to_u64()] = 1.25
+    out[next.to_u64()] = 2.0
+    out
+}
+
+priv fn bytes_of(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str(text))
+    out
+}
+
+priv layer onset.llm.writer.LanguageModel.Scripted(state: Shared<Mutex<State>>, cancelled: Shared<Atomic<u64>>): onset.llm.writer.LanguageModel {
+    fn tokenize(text: str, special: bool) -> Vec<i32> {
+        let out: Vec<i32> = []
+        if special { out.push(START) }
+        let bytes = std.bytes.of_str(text)
+        let at: u64 = 0
+        while at < bytes.len() {
+            let found: Option<i32> = .None
+            for i in 0..TWO.len() {
+                if found is .None && at + 2 <= bytes.len() && bytes[at..at + 2] == std.bytes.of_str(TWO[i]) { found = .Some(FIRST_TWO + i.to_i32()) }
+            }
+            out.push(found ?? bytes[at].to_i32())
+            at += if found is .Some(_) { 2 } else { 1 }
+        }
+        out
+    }
+    fn piece(token: i32) -> Vec<u8> { if token < 256 { [token.to_u8()] } else if token >= FIRST_TWO { bytes_of(TWO[(token - FIRST_TWO).to_u64()]) } else { [] } }
+    fn is_end(token: i32) -> bool { token == END }
+    fn cannot_step_back() -> bool { state.with_mutex<State, bool>({ mut s => s.cannot_step_back }) }
+    fn keep_until(from: u64) -> bool {
+        state.with_mutex<State, bool>({ mut s =>
+            if s.cannot_step_back && from > 0 { false } else {
+                s.read[0].truncate(from)
+                true
+            }
+        })
+    }
+    fn forget() { state.with_mutex<State, ()>({ mut s => s.read = [[], [], []] }) }
+    fn copy_state(from: i32, to: i32) { state.with_mutex<State, ()>({ mut s => s.read[to.to_u64()] = s.read[from.to_u64()].clone() }) }
+    fn read(batch: onset.llm.writer.Batch) -> i32 {
+        state.with_mutex<State, i32>({ mut s =>
+            s.rows.clear()
+            s.passes.push(batch.tokens.len())
+            for i in 0..batch.tokens.len() {
+                if batch.positions[i].to_u64() != s.read[0].len() { return -7 }
+                s.read[0].push(batch.tokens[i])
+                s.rows.push(if batch.wanted[i] != 0 { scores(s.read[0]) } else { [] })
+            }
+            if s.cancel_after is .Some(n) && n == s.passes.len() {
+                let id = s.id
+                cancelled.with({ up_to => up_to.store(id, .Release) })
+            }
+            0
+        })
+    }
+    fn scores(row: u64, mut into: Vec<f32>) { into = state.with_mutex<State, Vec<f32>>({ mut s => s.rows[row].clone() }) }
+    fn template() -> Option<str> { state.with_mutex<State, Option<str>>({ mut s => s.template.clone() }) }
+    fn chat(template: Option<str>, system: str, user: str) -> Option<str> {
+        let name = template ?? "chatml"
+        if name.contains("unknown") { return .None }
+        let first = if system.len() > 0 { "system=$system\n" } else { "" }
+        .Some("${name.len()}:${first}user=$user\n")
+    }
+}
+
+priv fn answers(script: Script, state: Shared<Mutex<State>>, cancelled: Shared<Atomic<u64>>) -> Vec<Told> needs { onset.llm.writer.LanguageModel } {
+    state.with_mutex<State, ()>({ mut s =>
+        s.template = script.template.clone()
+        s.cannot_step_back = script.cannot_step_back
+        s.read = [[], [], []]
+    })
+    cancelled.with({ up_to => up_to.store(0, .Release) })
+    let kept = onset.llm.writer.Kept.new()
+    let all: Vec<Told> = []
+    for i in 0..script.asks.len() {
+        let it = script.asks[i]
+        state.with_mutex<State, ()>({ mut s =>
+            s.id = i + 1
+            s.cancel_after = it.cancel_after
+            s.passes.clear()
+        })
+        let ask = onset.llm.writer.Ask { system: it.system.clone(), user: it.user.clone(), max_tokens: it.max_tokens, temperature: it.temperature }
+        let limits = onset.llm.writer.Limits { context: script.context.to_u64(), batch: script.batch, cancelled: cancelled.share(), id: i + 1, deadline: std.perf.now_ns() + 60_000_000_000 }
+        let told = Told { pieces: [], done: .None, cancelled: false, failure: .None, passes: [] }
+        match try onset.llm.writer.answer(ask, limits, mut kept, { text => told.pieces.push(text.clone()) }) {
+            .Ok(.Some(done)) => told.done = .Some([done.prompt_tokens, done.tokens.to_u64()])
+            .Ok(.None) => told.cancelled = true
+            .Err(why) => told.failure = .Some(why.message.clone())
+        }
+        let onset.llm.writer.Limits { cancelled: shared, .. } = move limits
+        Shared.release_atomic(move shared)
+        told.passes = state.with_mutex<State, Vec<u64>>({ mut s => s.passes.clone() })
+        all.push(told)
+    }
+    all
+}
+
+@derive(std.Json)
+priv struct Picks { temperature: f32, seed: u64, scores: Vec<Vec<u32>> }
+
+priv fn picks(it: Picks) -> Vec<i32> {
+    let sampler = onset.llm.writer.Sampler.new(it.temperature, it.seed)
+    let out: Vec<i32> = []
+    for row in it.scores { out.push(sampler.sample(compare.audio.mic.floats(row))) }
+    out
+}
+
+@derive(std.Json)
+priv struct Wanted { source: Vec<i32>, emitted: Vec<i32>, cursor: Option<u64>, most: u64, place: u8 }
+
+@derive(std.Json)
+priv struct Drafted { draft: Vec<i32>, cursor: Option<u64> }
+
+priv fn draft(it: Wanted) -> Drafted {
+    let place: onset.llm.writer.Place = if it.place == 0 { .After } else if it.place == 1 { .Before } else { .Unknown }
+    let found = onset.llm.writer.propose_draft(it.source, it.emitted, it.cursor, it.most, place)
+    Drafted { draft: it.source.slice(found.start, found.end), cursor: found.cursor }
+}
+
+priv fn place(it: Vec<Vec<u8>>) -> onset.llm.writer.Place { onset.llm.writer.place_after(it[0], it[1]) }
+
+priv fn texts(parts: Vec<Vec<u8>>) -> Vec<str> {
+    let waiting: Vec<u8> = []
+    let out: Vec<str> = []
+    for part in parts {
+        waiting.push_bytes(part)
+        out.push(onset.llm.writer.take_text(mut waiting))
+    }
+    out
+}
+
+priv fn windows(n: u64) -> Vec<u64> { [onset.llm.writer.next_draft_window(n, true), onset.llm.writer.next_draft_window(n, false), onset.llm.writer.first_draft_window(n)] }
+
+priv fn table(name: str, mut c: compare.Call, state: Shared<Mutex<State>>, cancelled: Shared<Atomic<u64>>) needs { onset.llm.writer.LanguageModel } {
+    match name {
+        "answers" => c.run<Script, Vec<Told>> { script => answers(script, state, cancelled) }
+        "picks" => c.run(picks)
+        "draft" => c.run(draft)
+        "place" => c.run(place)
+        "texts" => c.run(texts)
+        "transcript" => c.run<str, onset.core.voice.Span> { text => onset.llm.writer.transcript_in(text) }
+        "windows" => c.run(windows)
+        _ => {}
+    }
+}
+
+@export("compare_llm_writer")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    let state = Shared.new_mutex<State>(State {})
+    let cancelled = Shared.new_atomic<u64>(0)
+    let length: u64 = 0
+    provide { onset.llm.writer.LanguageModel.Scripted(state, cancelled) } { length = compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c, state, cancelled) }) }
+    Shared.release_atomic(move cancelled)
+    Shared.release_mutex(move state)
+    length
+}

@@ -118,6 +118,9 @@ Traps that cost time:
 - `pow` and `exp` are not the same functions as Rust's and differ in the last bits. `sqrt`, sums and `std.simd.f32x8` in the order of Rust's eight sums are the same.
 - Copying a struct over 64 bytes is a lint finding: lend it. A small one without `@derive(Copy)` is one too. Lint stays at none.
 - A stack overflow is a crash and not a trap.
+- A `std.sync.Channel` closes for good when its last `Sink` goes, also between two sends. Keep one for as long as somebody listens.
+- `Shared` has to be handed on or given back: `.share()`, `Shared.release_with`.
+- A function that fails in two ways needs its type: `let x: Option<T> = try ...`.
 
 ## What the engine asks of the system
 

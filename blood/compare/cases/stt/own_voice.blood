@@ -1,0 +1,42 @@
+namespace compare.stt.own_voice
+
+/// Sound comes in, then a look at it up to some sample that finds others, or fails.
+@derive(std.Json)
+priv struct Step { sound: u64, look: u64, others: Vec<Vec<u64>>, alone: bool, fails: bool }
+
+@derive(std.Json)
+priv struct Told {
+    end: u64
+    overdue: bool
+    look: Option<Vec<u64>>
+    others: Vec<onset.core.voice.Span>
+    alone: Option<Vec<f32>>
+}
+
+priv fn followed(steps: Vec<Step>) -> Vec<Told> {
+    let heard = onset.stt.own_voice.Heard.new()
+    let at: u64 = 0
+    let out: Vec<Told> = []
+    for step in steps {
+        let sound: Vec<f32> = []
+        for i in at..at + step.sound { sound.push((i % 8_191).to_f32()) }
+        at += step.sound
+        heard.hear(sound)
+        let overdue = heard.overdue()
+        let told: Option<Vec<u64>> = .None
+        if heard.look(step.look) is .Some(look) {
+            let others: Vec<onset.core.voice.Span> = []
+            for part in step.others { others.push(onset.core.voice.Span { start: part[0], end: part[1] }) }
+            let alone: Option<Vec<f32>> = if step.alone { .Some([step.look.to_f32()]) } else { .None }
+            heard.learn(look.start, look.end(), if step.fails { .None } else { .Some(onset.core.own_voice.Voices { others, alone }) })
+            told = .Some([look.start, look.end(), look.sound[0].to_u64(), look.sound[look.sound.len() - 1].to_u64()])
+        }
+        out.push(Told { end: heard.end(), overdue, look: told, others: heard.others.clone(), alone: heard.alone.clone() })
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) { if name == "followed" { c.run(followed) } }
+
+@export("compare_stt_own_voice")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }

@@ -1,0 +1,29 @@
+namespace compare.stt.loudness
+
+priv fn some(sound: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let at: u64 = 0
+    while at < sound.len() {
+        out.push(sound[at])
+        at += 97
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "recording" => c.run<Vec<i16>, u32> { sound =>
+            let sound = compare.core.voice.samples(sound)
+            compare.stt.vad.mark(onset.stt.loudness.raise_soft_recording(sound) ?? sound)
+        }
+        "stretches" => c.run<Vec<i16>, Vec<f32>> { sound =>
+            let sound = compare.core.voice.samples(sound)
+            some(onset.stt.loudness.raise_soft_stretches(sound) ?? sound)
+        }
+        "speech" => c.run<Vec<i16>, Vec<f32>> { sound => some(onset.stt.loudness.raise_soft_speech(compare.core.voice.samples(sound))) }
+        _ => {}
+    }
+}
+
+@export("compare_stt_loudness")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }

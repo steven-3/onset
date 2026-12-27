@@ -20,7 +20,7 @@ scripts/blood-data.py --check
     blood lint
     blood build compare --emit cdylib -o "$out/libcompare.dylib"
     [ $# -eq 0 ] || exit 0
-    blood test
+    blood test --skip-tag runtimes
     blood build onset --emit staticlib --target macos-arm64 -o "$out/libonset.a"
     blood build onset.mobile --emit staticlib --target ios-arm64 --rt-prefix onset --opt z -o "$out/libonset-ios.a"
     blood build onset_helper.main --release -o "$out/onset-helper"

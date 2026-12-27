@@ -1,0 +1,184 @@
+/// What the threads of the speech helper share about the run of the recognizer that goes on: who may
+/// end it, and what the bar shows.
+namespace onset.stt.gate
+
+/// What a recognizer run is for, which decides who may interrupt it.
+@derive(Copy, Eq)
+pub enum RunKind {
+    /// Decodes ahead of release at a pause. Worthless once speech resumes.
+    Ahead
+    /// Shows the speaker their words. Gives way to every other decode.
+    Preview
+    /// Its text will be delivered. Nothing interrupts it but closing the stream.
+    Commit
+}
+
+/// What happens beside the requests: the live text of the stream changed, or Onset is gone.
+pub enum News {
+    Request(onset.stt.protocol.Request)
+    Live
+    Eof
+    Broken(onset.core.error.InflectError)
+}
+
+@derive(Copy)
+priv struct Runs {
+    run: Option<RunKind> = .None
+    /// The key is up: no preview may start.
+    finishing: bool = false
+    closing: bool = false
+}
+
+priv struct Shown {
+    live: onset.core.ports.LiveText
+    failed: Option<onset.core.error.InflectError> = .None
+}
+
+/// There is one for the whole helper, because there is one stream and one session at a time.
+///
+/// `stop` is only written while `runs` is held, so a stop meant for one run can never end the next.
+pub struct Gate {
+    priv runs: std.sync.Mutex<Runs>
+    priv shown: std.sync.Mutex<Shown>
+    priv news: std.sync.Sink<News>
+    priv stop: Atomic<bool>
+    /// The pipe is closed, so nobody waits for anything any more.
+    priv quitting: Atomic<bool>
+    /// Transcriptions begun, the one that runs, and the newest one that was interrupted, by number.
+    priv begun: Atomic<u64>
+    priv pass: Atomic<u64>
+    priv interrupted: Atomic<u64>
+}
+
+/// `news` gets `.Live` whenever the live text changes.
+pub fn Gate.new(move news: std.sync.Sink<News>) -> Gate {
+    Gate {
+        runs: Mutex.new(Runs {}), shown: Mutex.new(Shown { live: nothing() }), news: move news
+        stop: Atomic.new(false), quitting: Atomic.new(false)
+        begun: Atomic.new(0), pass: Atomic.new(0), interrupted: Atomic.new(0)
+    }
+}
+
+pub fn Gate.end(move g: Gate) {
+    let Gate { runs, shown, news, .. } = move g
+    let _ = Mutex.into_inner(move runs)
+    let _ = Mutex.into_inner(move shown)
+    std.sync.Sink.release(move news)
+}
+
+priv fn nothing() -> onset.core.ports.LiveText { onset.core.ports.LiveText { revision: 0, shown: .None, settled: .None } }
+
+/// A new stream begins. The one before has ended.
+pub fn Gate.open(g: Gate) {
+    g.runs.with({ mut runs =>
+        runs = Runs {}
+        g.stop.store(false, .SeqCst)
+    })
+    g.shown.with({ mut shown => shown = Shown { live: nothing() } })
+}
+
+/// What the recognizer asks while it runs.
+pub fn Gate.is_stopped(g: Gate) -> bool {
+    let pass = g.pass.load(.SeqCst)
+    g.stop.load(.SeqCst) || g.quitting.load(.SeqCst) || (pass > 0 && g.interrupted.load(.SeqCst) >= pass)
+}
+
+/// Onset is gone. Ends whatever runs, for good.
+pub fn Gate.quit(g: Gate) { g.quitting.store(true, .SeqCst) }
+
+// Transcriptions of a whole recording. The thread that reads counts them, so that an `Interrupt`
+// reaches one that has not started yet.
+
+pub fn Gate.pass_begins(g: Gate) { let _ = g.begun.fetch_add(1, .SeqCst) }
+
+pub fn Gate.interrupt(g: Gate) { g.interrupted.store(g.begun.load(.SeqCst), .SeqCst) }
+
+/// Whether the `pass`th transcription was interrupted.
+pub fn Gate.is_interrupted(g: Gate, pass: u64) -> bool { g.interrupted.load(.SeqCst) >= pass }
+
+/// `pass` runs, or none does with 0.
+pub fn Gate.runs_pass(g: Gate, pass: u64) {
+    g.stop.store(false, .SeqCst)
+    g.pass.store(pass, .SeqCst)
+}
+
+/// Clears a stop that came too late and marks a run as started. `false` when the stream is closing,
+/// and for a preview once the key is up. No run may start then.
+pub fn Gate.begin(g: Gate, kind: RunKind) -> bool {
+    g.runs.with({ mut runs =>
+        if runs.closing || g.quitting.load(.SeqCst) || (kind == .Preview && runs.finishing) {
+            false
+        } else {
+            g.stop.store(false, .SeqCst)
+            runs.run = .Some(kind)
+            true
+        }
+    })
+}
+
+pub fn Gate.done(g: Gate) { g.runs.with({ mut runs => runs.run = .None }) }
+
+/// Speech resumed, so a run that decodes ahead is stale.
+pub fn Gate.speech_resumed(g: Gate) { g.stop_a(.Ahead) }
+
+/// The speaker went quiet, and the decode at the pause will need the recognizer.
+pub fn Gate.speech_paused(g: Gate) { g.stop_a(.Preview) }
+
+priv fn Gate.stop_a(g: Gate, kind: RunKind) { g.runs.with({ mut runs => if runs.run == .Some(kind) { g.stop.store(true, .SeqCst) } }) }
+
+/// The key is up: ends a preview and starts no other, so the release decode runs next.
+pub fn Gate.finish(g: Gate) {
+    g.runs.with({ mut runs =>
+        runs.finishing = true
+        if runs.run == .Some(.Preview) { g.stop.store(true, .SeqCst) }
+    })
+}
+
+pub fn Gate.is_finishing(g: Gate) -> bool { g.runs.with({ mut runs => runs.finishing }) }
+
+/// The stream is dropped: ends any run and refuses new ones.
+pub fn Gate.close(g: Gate) {
+    g.runs.with({ mut runs =>
+        runs.closing = true
+        g.stop.store(true, .SeqCst)
+    })
+}
+
+pub fn Gate.live(g: Gate) -> onset.core.ports.LiveText { g.shown.with({ mut shown => shown.live.clone() }) }
+
+/// Why the stream cannot go on.
+pub fn Gate.failure(g: Gate) -> Option<onset.core.error.InflectError> { g.shown.with({ mut shown => shown.failed.clone() }) }
+
+pub fn Gate.fail_with(g: Gate, why: onset.core.error.InflectError) { g.shown.with({ mut shown => shown.failed = .Some(why.clone()) }) }
+
+/// Applies `change` to the live text. A change that alters it raises its revision and is told, once
+/// the lock is free. Returns whether it altered it.
+priv fn Gate.update(g: Gate, change: (mut onset.core.ports.LiveText) -> ()) -> bool {
+    let changed = g.shown.with({ mut shown =>
+        let before = shown.live.clone()
+        change(mut shown.live)
+        let changed = shown.live != before
+        if changed { shown.live.revision = before.revision + 1 }
+        changed
+    })
+    if changed { let _ = g.news.try_send(.Live) }
+    changed
+}
+
+/// Speech resumed: what a release would deliver is no longer known.
+pub fn Gate.unsettle(g: Gate) { let _ = g.update({ mut live => live.settled = .None }) }
+
+/// A decode of everything heard, made once the speaker went quiet.
+pub fn Gate.settle(g: Gate, text: str) { let _ = g.update({ mut live => live.settled = if text.len() == 0 { .None } else { .Some(text.clone()) } }) }
+
+/// Shows `text`, up to its last word.
+pub fn Gate.show(g: Gate, text: str) -> bool {
+    let known = onset.stt.preview.without_end_marks(text).to_owned()
+    known.len() > 0 && g.update({ mut live => live.shown = .Some(known.clone()) })
+}
+
+/// Shows `text` while nothing is shown.
+pub fn Gate.show_first(g: Gate, text: str) { let _ = g.update({ mut live => if live.shown is .None { live.shown = .Some(text.clone()) } }) }
+
+/// Shows what a preview heard. See `onset.stt.preview.steady`.
+pub fn Gate.show_preview(g: Gate, text: str) -> bool { onset.stt.preview.steady(g.live().shown ?? "", text) is .Some(steady) && g.show(steady) }

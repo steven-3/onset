@@ -1,0 +1,509 @@
+/// The thread that owns the recognizer while a dictation is in flight: it commits clauses at pauses,
+/// decodes ahead of release, and shows previews while the speaker talks.
+namespace onset.stt.clauses
+
+/// How much of what was said before the recognizer is given.
+const CONTEXT_PROMPT_MAX_CHARS: u64 = 240
+/// Longest a release waits for who spoke once the words are there, in nanoseconds. After that every
+/// word stays. A look takes about as long as the decode beside it, and longer only on a busy GPU.
+const LATE_LOOK: u64 = 100_000_000
+/// Uncommitted audio from which on a decode at a pause that may commit runs to its end even if the
+/// speaker resumes, so that short pauses between sentences do not keep every commit from happening.
+const UNINTERRUPTIBLE_COMMIT_MS: u32 = 13_500
+/// More audio before such a decode is tried again when it found no end of a sentence.
+const COMMIT_RETRY_BACKOFF_MS: u32 = 1_500
+
+@derive(Copy)
+pub struct ModelProfile {
+    pub supports_vocabulary: bool
+    /// It takes `SttOptions.names`.
+    pub hears_names: bool
+    pub supports_context_prompt: bool
+    pub supports_buffered_stream: bool
+    pub supports_transcript_style: bool
+    pub is_whisper: bool
+}
+
+pub fn ModelProfile.of(model: onset.stt.recognizer.Loaded) -> ModelProfile {
+    let words = model.info.capabilities.vocabulary_hints
+    ModelProfile {
+        supports_vocabulary: words
+        // Parakeet leaves its streaming decoder for a list, and Whisper reads one as text said
+        // before. Both get what the user taught Onset and nothing of the window.
+        hears_names: words && model.info.arch == "cohere_v2"
+        supports_context_prompt: model.takes_context
+        supports_buffered_stream: model.takes_buffered_stream
+        supports_transcript_style: model.takes_style
+        is_whisper: model.info.arch == "whisper"
+    }
+}
+
+/// How a stream is decoded.
+@derive(Copy)
+pub struct ClausePlan {
+    /// Finished clauses are committed at pauses.
+    pub chunks: Option<onset.stt.vad.PauseChunkConfig> = .None
+    pub trim: bool = true
+    pub decode_ahead: bool = true
+    pub live_preview: bool = false
+    /// With this much uncommitted audio a decode ahead asks for the times of the words, and earlier
+    /// sentences are committed once the words after them prove that they ended.
+    pub sentence_commit_min_ms: Option<u32> = .None
+}
+
+pub enum StreamCmd {
+    Feed {
+        samples: Vec<f32>
+        /// Where speech last ended in the stream, as of the end of these samples.
+        speech_end: Option<u64>
+    }
+    Names(Vec<str>)
+    /// At this time of the clock the key came up.
+    Finish { started_at: u64 }
+    Abort
+}
+
+pub fn build_run_options(opts: onset.core.ports.SttOptions, language: onset.stt.language.PassLanguage, profile: ModelProfile, context_prompt: Option<str>, force_word_timings: bool) -> onset.stt.recognizer.RunOptions {
+    onset.stt.recognizer.RunOptions {
+        language: language.asked.clone()
+        // Whisper decodes natively with segment timestamp tokens (disabling them via
+        // `<|notimestamps|>` saves nothing on its fixed 30 s encoder and slightly alters decoding);
+        // linear-time models like Cohere Nano save about 5.7 ms without.
+        timestamps: opts.word_timings || force_word_timings || profile.is_whisper
+        vocabulary: vocabulary(opts, profile)
+        prompt: if profile.supports_context_prompt { context_prompt.clone() } else { .None }
+        clean: opts.without_slips && profile.supports_transcript_style
+    }
+}
+
+/// The words the model listens for.
+pub fn vocabulary(opts: onset.core.ports.SttOptions, profile: ModelProfile) -> Vec<str> {
+    let out: Vec<str> = []
+    if profile.hears_names {
+        for word in opts.names { if can_be_listed(word) { out.push(word.clone()) } }
+        if out.len() > 0 { out.push(heard_right()) }
+    } else if profile.supports_vocabulary {
+        for word in opts.hints { if can_be_listed(word) { out.push(word.clone()) } }
+    }
+    out
+}
+
+/// The library refuses the whole pass for one word with a null character, and with some models for
+/// one that holds a mark of theirs like `<|en|>`. What was said would be lost.
+priv fn can_be_listed(word: str) -> bool { !onset.core.strings.any(word, { c => c == '<' || c == '[' || onset.core.chars.is_control(c) }) }
+
+/// Words the model writes only when they were said, for `names.h` of the vendored library: "Aaron"
+/// does not become the "Erin" of the window, nor "him" a "Tim". The rules after the recognizer still
+/// write a name as the window or the user does where both sound the same.
+priv fn heard_right() -> str {
+    let out = "\n"
+    for list in [LITTLE_WORDS, onset.text.data.known_names.WORDS, onset.text.data.peoples_names.WORDS] {
+        let at = onset.core.chars.skip_spaces(list, 0)
+        while at < list.len() {
+            let end = onset.core.strings.word_end(list, at)
+            out.push(list[at..end])
+            out.push("\n")
+            at = onset.core.chars.skip_spaces(list, end)
+        }
+    }
+    out
+}
+
+const LITTLE_WORDS: str = "a about after all am an and any are as at be been before but by can could did do does down each for from get go got had has have he her here him his how i if im in into is it its just me more most much must my no not now of off on one or our out over own she should so some than that the their them then there these they this those to too two under until up us was we were what when where which who why will with would yes yet you your"
+
+/// Times are counted from `offset_ms` on.
+pub fn converted(heard: onset.stt.recognizer.Heard, word_timings: bool, language: onset.stt.language.PassLanguage, offset_ms: u32, audio_ms: u32, infer_ms: u32) -> onset.core.transcript.Transcript {
+    let segments: Vec<onset.core.transcript.Segment> = []
+    if word_timings {
+        for one in if heard.words.len() > 0 { heard.words.view_of() } else { heard.segments.view_of() } {
+            segments.push(onset.core.transcript.Segment {
+                text: one.text.clone()
+                start_ms: onset.stt.recognizer.clamp_ms(one.start_ms).saturating_add(offset_ms)
+                end_ms: onset.stt.recognizer.clamp_ms(one.end_ms).saturating_add(offset_ms)
+                confidence: .None
+            })
+        }
+    }
+    let of_text: Option<str> = if heard.language is .Some(it) { .Some(it.clone()) } else { language.expected.clone() }
+    onset.core.transcript.Transcript { text: onset.core.chars.trimmed(heard.text), segments, language: of_text, audio_ms, infer_ms }
+}
+
+pub fn elapsed_ms(started_at: u64) -> u32 { std.num.min(std.perf.now_ns().saturating_sub(started_at) / 1_000_000, std.u32.MAX.to_u64()).to_u32() }
+
+/// Transcribes a whole recording. `trims` leaves out the silence around the speech.
+pub fn transcribe(session: onset.stt.recognizer.Session, model: onset.stt.recognizer.Loaded, trims: bool, audio: [f32], opts: onset.core.ports.SttOptions) -> onset.core.transcript.Transcript needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    let profile = ModelProfile.of(model)
+    let language = onset.stt.language.PassLanguage.new(opts.language, model.languages)
+    let audio_ms = onset.stt.vad.samples_to_ms(audio.len())
+    let part = onset.core.voice.Span { start: 0, end: audio.len() }
+    if trims {
+        // Whisper writes "Thank you." for a noise. The other models write nothing.
+        let speech: Option<onset.core.voice.Span> = if profile.is_whisper && !onset.core.voice.holds_voice(audio) { .None } else { onset.stt.vad.trim_silence(audio) }
+        let .Some(it) = speech else { return nothing_said(language, audio_ms) }
+        // Whisper fills up everything under 30 s to a fixed window, so trimming saves nothing there.
+        if !(profile.is_whisper && audio_ms <= 30_000) { part = it }
+    } else if audio.len() == 0 {
+        return nothing_said(language, 0)
+    }
+    let pcm = onset.stt.loudness.raise_soft_speech(audio[part.start..part.end])
+    let run_opts = build_run_options(opts, language, profile, .None, false)
+    let started_at = std.perf.now_ns()
+    match try language.run(session, pcm, run_opts) {
+        .Ok(it) => converted(it, opts.word_timings, language, onset.stt.vad.samples_to_ms(part.start), audio_ms, elapsed_ms(started_at))
+        .Err(why) => fail .Stt("transcription failed: ${why.message}")
+    }
+}
+
+priv fn nothing_said(language: onset.stt.language.PassLanguage, audio_ms: u32) -> onset.core.transcript.Transcript {
+    onset.core.transcript.Transcript { text: "", segments: [], language: language.expected.clone(), audio_ms, infer_ms: 0 }
+}
+
+enum Decoded {
+    Clause(onset.stt.preview.Clause)
+    /// The audio held no speech.
+    Silent
+    /// The run was interrupted before it produced a transcript.
+    Cancelled
+}
+
+/// Runs the recognizer one clause at a time and keeps the transcript committed so far.
+struct ClauseDecoder {
+    session: onset.stt.recognizer.Session
+    opts: onset.core.ports.SttOptions
+    language: onset.stt.language.PassLanguage
+    profile: ModelProfile
+    trim: bool
+    text: str = ""
+    segments: Vec<onset.core.transcript.Segment> = []
+    /// The language of the first clause that has one.
+    heard_language: Option<str> = .None
+}
+
+/// Decodes `samples`, followed by `silence_fill` samples of silence, as the clause that follows
+/// `context`. The caller has called `Gate.begin`.
+fn ClauseDecoder.decode(c: ClauseDecoder, samples: [f32], start_ms: u32, silence_fill: u64, force_word_timings: bool, context: str) -> Decoded needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    if samples.len() == 0 { return .Silent }
+    let part = onset.core.voice.Span { start: 0, end: samples.len() }
+    // Only sound that seemed to hold speech reaches a stream, so in doubt the recognizer decides.
+    if c.trim && onset.stt.vad.trim_silence(samples) is .Some(speech) { part = speech }
+
+    let prompt: Option<str> = if c.profile.supports_context_prompt { onset.stt.vad.context_prompt_tail(context, CONTEXT_PROMPT_MAX_CHARS) } else { .None }
+    let run_opts = build_run_options(c.opts, c.language, c.profile, prompt, force_word_timings)
+    let pcm = onset.stt.loudness.raise_soft_speech(samples[part.start..part.end])
+    for _ in 0..silence_fill { pcm.push(0.0) }
+    let heard = match try c.language.run(c.session, pcm, run_opts) {
+        .Ok(heard) => heard
+        .Err(why) => {
+            if onset.stt.recognizer.Recognizer.was_stopped(c.session) { return .Cancelled }
+            fail .Stt("clause transcription failed: ${why.message}")
+        }
+    }
+    let words: Vec<onset.stt.vad.TimedWord> = []
+    if force_word_timings {
+        for word in heard.words { words.push(onset.stt.vad.TimedWord { text: word.text.clone(), start_ms: onset.stt.recognizer.clamp_ms(word.start_ms), end_ms: onset.stt.recognizer.clamp_ms(word.end_ms) }) }
+    }
+    let it = converted(heard, c.opts.word_timings, c.language, start_ms.saturating_add(onset.stt.vad.samples_to_ms(part.start)), 0, 0)
+    .Clause(onset.stt.preview.Clause { text: it.text, segments: it.segments, language: it.language, words, lead_samples: part.start })
+}
+
+/// Decodes like `decode`, from sample `start` of the dictation on, but only what the user says. Who
+/// speaks is heard while the recognizer runs, so where the user is alone this takes no longer. Where
+/// somebody else turns up the recognizer runs again without them.
+fn ClauseDecoder.decode_user(c: ClauseDecoder, mut voice: onset.stt.own_voice.OwnVoice, gate: onset.stt.gate.Gate, samples: [f32], start: u64, silence_fill: u64, force_word_timings: bool) -> Decoded needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    let start_ms = onset.stt.vad.samples_to_ms(start)
+    if !voice.is_on() { return c.decode(samples, start_ms, silence_fill, force_word_timings, c.text)? }
+    let timed = c.opts.word_timings || force_word_timings
+    let part = onset.core.voice.Span { start, end: start + samples.len() }
+    voice.look(part.end)
+    let first = try c.decode(users(voice, samples, start, timed), start_ms, silence_fill, force_word_timings, c.text)
+    let decoded_at = std.perf.now_ns()
+    let changed = voice.learn(part, { => gate.is_stopped() || (gate.is_finishing() && std.perf.now_ns() - decoded_at >= LATE_LOOK) })
+    if changed && first is .Ok(heard) && !(heard is .Cancelled) {
+        // When the recognizer fails now, the words it heard before stay.
+        if (try c.decode(users(voice, samples, start, timed), start_ms, silence_fill, force_word_timings, c.text)) is .Ok(again) { return again }
+    }
+    match move first {
+        .Ok(heard) => heard
+        .Err(why) => fail why
+    }
+}
+
+fn users(voice: onset.stt.own_voice.OwnVoice, samples: [f32], start: u64, timed: bool) -> Vec<f32> { if timed { voice.only_user(samples, start) } else { voice.users_words(samples, start) } }
+
+fn ClauseDecoder.commit(mut c: ClauseDecoder, move clause: onset.stt.preview.Clause) {
+    c.text = onset.stt.vad.join_chunk_text(c.text, clause.text)
+    let onset.stt.preview.Clause { segments, language, .. } = move clause
+    if c.heard_language is .None { c.heard_language = language }
+    c.segments.append_move(move segments)
+}
+
+/// Decodes a clause that will not be decoded again and appends it to the transcript.
+fn ClauseDecoder.decode_and_commit(mut c: ClauseDecoder, mut voice: onset.stt.own_voice.OwnVoice, gate: onset.stt.gate.Gate, samples: [f32], start: u64, silence_fill: u64) needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    if !gate.begin(.Commit) { fail cancelled() }
+    let decoded = try c.decode_user(mut voice, gate, samples, start, silence_fill, false)
+    gate.done()
+    match move decoded {
+        .Ok(it) => match it {
+            .Clause(clause) => c.commit(clause)
+            .Silent => ()
+            .Cancelled => fail cancelled()
+        }
+        .Err(why) => fail why
+    }
+}
+
+fn cancelled() -> onset.core.error.InflectError { .Stt("clause transcription was cancelled") }
+
+/// What a decode ahead of release found: the audio it heard, and `None` where that held no speech.
+struct Ahead { cut: onset.stt.vad.TailCut, clause: Option<onset.stt.preview.Clause> }
+
+/// One dictation, in pieces.
+pub struct ClauseLoop {
+    priv clauses: ClauseDecoder
+    priv plan: ClausePlan
+    priv voice: onset.stt.own_voice.OwnVoice
+    priv chunker: onset.stt.vad.PauseChunker
+    priv speech_end: Option<u64> = .None
+    /// The unsent audio, decoded while the speaker was quiet.
+    priv ahead: Option<Ahead> = .None
+    priv next_forced_commit: u64
+    priv previews: onset.stt.preview.PreviewSchedule = onset.stt.preview.PreviewSchedule.new()
+    /// What a decode at a pause heard, not shown yet because its last word may not be over.
+    priv unsure: Option<onset.stt.preview.PauseText> = .None
+    priv failed: Option<onset.core.error.InflectError> = .None
+}
+
+pub fn ClauseLoop.new(session: onset.stt.recognizer.Session, move opts: onset.core.ports.SttOptions, move language: onset.stt.language.PassLanguage, profile: ModelProfile, plan: ClausePlan, move voice: onset.stt.own_voice.OwnVoice) -> ClauseLoop {
+    ClauseLoop {
+        clauses: ClauseDecoder { session, opts, language, profile, trim: plan.trim }
+        plan
+        voice: move voice
+        chunker: onset.stt.vad.PauseChunker.new(plan.chunks)
+        next_forced_commit: onset.stt.vad.ms_to_samples(UNINTERRUPTIBLE_COMMIT_MS)
+    }
+}
+
+const TAIL: onset.stt.vad.TailPolicy = onset.stt.vad.TailPolicy { quiet_samples: 960, silence_samples: 4_800 }
+
+/// Follows the dictation to its end and gives the transcript. `None` when it was dropped.
+pub fn ClauseLoop.run(mut l: ClauseLoop, gate: onset.stt.gate.Gate, cmds: std.sync.Channel<StreamCmd>) -> Option<onset.core.transcript.Transcript> needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    loop {
+        // Commands come first. Only an empty queue leaves time to decode ahead or to preview.
+        match l.next(gate, cmds) {
+            .None => return .None
+            .Some(cmd) => match cmd {
+                .Names(names) => {
+                    if l.clauses.opts.names != names {
+                        l.clauses.opts.names = names
+                        // It was decoded without them.
+                        l.ahead = .None
+                    }
+                }
+                .Feed { samples, speech_end } => if l.failed is .None { l.hear(gate, samples, speech_end) }
+                .Finish { started_at } => return .Some(l.finish(gate, started_at)?)
+                .Abort => return .None
+            }
+        }
+    }
+}
+
+/// The next command. While there is none it decodes what may be needed soon. `None` when nobody can
+/// send one any more.
+fn ClauseLoop.next(mut l: ClauseLoop, gate: onset.stt.gate.Gate, cmds: std.sync.Channel<StreamCmd>) -> Option<StreamCmd> needs { onset.stt.recognizer.Recognizer } {
+    loop {
+        if l.quiet_tail() is .Some(cut) {
+            let force = l.plan.sentence_commit_min_ms is .Some(_) && l.chunker.pending_until(cut.end_sample).len() >= l.next_forced_commit
+            // The run is marked before the queue is looked at, so sound that comes after that ends it.
+            if gate.begin(if force { .Commit } else { .Ahead }) {
+                match move cmds.try_recv() {
+                    .Ok(cmd) => {
+                        gate.done()
+                        return .Some(cmd)
+                    }
+                    .Err(why) => if why is .Closed { return .None }
+                }
+                l.decode_ahead(gate, cut, force)
+                continue
+            }
+        } else if l.preview_due() is .Now(window) {
+            if gate.begin(.Preview) {
+                match move cmds.try_recv() {
+                    .Ok(cmd) => {
+                        gate.done()
+                        return .Some(cmd)
+                    }
+                    .Err(why) => if why is .Closed { return .None }
+                }
+                l.preview(gate, window)
+                continue
+            }
+        } else if l.preview_due() is .Wait(wait) {
+            match move cmds.recv_timeout(wait) {
+                .Ok(cmd) => return .Some(cmd)
+                .Err(why) => {
+                    if why is .Closed { return .None }
+                    continue
+                }
+            }
+        }
+        return (try cmds.recv()).ok()
+    }
+}
+
+/// The unsent audio, once the speaker went quiet and nobody decoded it yet.
+fn ClauseLoop.quiet_tail(l: ClauseLoop) -> Option<onset.stt.vad.TailCut> {
+    if !l.plan.trim || !l.plan.decode_ahead || l.failed is .Some(_) { return .None }
+    let .Some(cut) = l.chunker.tail_cut(l.speech_end, TAIL) else { return .None }
+    if !cut.settled || (l.ahead is .Some(done) && done.cut == cut) { .None } else { .Some(cut) }
+}
+
+fn ClauseLoop.preview_due(mut l: ClauseLoop) -> onset.stt.preview.Due {
+    if l.failed is .Some(_) || !l.plan.live_preview || !l.plan.trim { return .Nothing }
+    l.previews.due(l.chunker, l.speech_end, TAIL, std.perf.now_ns())
+}
+
+fn ClauseLoop.fail_with(mut l: ClauseLoop, gate: onset.stt.gate.Gate, move why: onset.core.error.InflectError) {
+    gate.fail_with(why)
+    l.failed = .Some(why)
+}
+
+fn ClauseLoop.decode_ahead(mut l: ClauseLoop, gate: onset.stt.gate.Gate, cut: onset.stt.vad.TailCut, force: bool) needs { onset.stt.recognizer.Recognizer } {
+    let pending = l.chunker.pending_until(cut.end_sample)
+    let long = pending.len()
+    let may_commit = l.plan.sentence_commit_min_ms is .Some(least) && onset.stt.vad.samples_to_ms(long) >= least
+    let decoded = try l.clauses.decode_user(mut l.voice, gate, pending, cut.start_sample, cut.silence_fill, may_commit)
+    gate.done()
+    match move decoded {
+        .Err(why) => l.fail_with(gate, why)
+        .Ok(it) => match it {
+            // Speech resumed or the stream is closing. The next command says which.
+            .Cancelled => gate.unsettle()
+            .Silent => {
+                gate.settle(l.clauses.text)
+                let base = l.chunker.base_sample()
+                l.previews.restart(base, cut.end_sample, "")
+                l.ahead = .Some(Ahead { cut, clause: .None })
+            }
+            .Clause(clause) => l.take_ahead(gate, cut, clause, force, may_commit, long)
+        }
+    }
+}
+
+priv fn ClauseLoop.take_ahead(mut l: ClauseLoop, gate: onset.stt.gate.Gate, cut: onset.stt.vad.TailCut, move clause: onset.stt.preview.Clause, force: bool, may_commit: bool, long: u64) {
+    let active = cut
+    let last_word_at: Option<u64> = if clause.words.len() == 0 { .None } else { .Some(cut.start_sample + clause.lead_samples + onset.stt.vad.ms_to_samples(clause.words[clause.words.len() - 1].start_ms)) }
+    let committed = false
+    if may_commit && clause.words.len() > 0 {
+        let found = onset.stt.vad.find_confirmed_sentence_commit(clause.text, clause.words, l.chunker.pending_until(cut.end_sample), clause.lead_samples, onset.stt.vad.SentenceCommitConfig {})
+        if found is .Some(commit) && l.speech_end is .Some(end) && end > l.chunker.base_sample() + commit.split_sample {
+            let segments: Vec<onset.core.transcript.Segment> = []
+            if clause.segments.len() == clause.words.len() {
+                segments = clause.segments.slice(0, commit.committed_word_count)
+                clause.segments.drop_front(commit.committed_word_count)
+            }
+            l.clauses.commit(onset.stt.preview.Clause { text: commit.committed_text.clone(), segments, language: clause.language.clone() })
+            let _ = l.chunker.discard_prefix(commit.split_sample)
+            clause.text = commit.remainder_text.clone()
+            clause.words.clear()
+            active.start_sample = l.chunker.base_sample()
+            committed = true
+        }
+    }
+    if force { l.next_forced_commit = if committed { onset.stt.vad.ms_to_samples(UNINTERRUPTIBLE_COMMIT_MS) } else { long + onset.stt.vad.ms_to_samples(COMMIT_RETRY_BACKOFF_MS) } }
+    gate.settle(onset.stt.vad.join_chunk_text(l.clauses.text, clause.text))
+    let heard = onset.stt.preview.PauseText { committed: l.clauses.text.clone(), text: clause.text.clone(), end: active.end_sample }
+    let is_over = !l.plan.live_preview || !l.plan.trim || l.previews.heard_last(heard.text)
+    if is_over {
+        l.show(gate, heard)
+    } else {
+        // The committed words have left the pending audio, and the previews go on after them.
+        if committed && last_word_at is .Some(at) { l.show(gate, heard.without_last_word(at)) }
+        l.unsure = .Some(heard)
+    }
+    l.ahead = .Some(Ahead { cut: active, clause: .Some(clause) })
+}
+
+/// Shows what a decode at a pause heard, and lets the previews go on from there.
+fn ClauseLoop.show(mut l: ClauseLoop, gate: onset.stt.gate.Gate, heard: onset.stt.preview.PauseText) {
+    let _ = gate.show(onset.stt.vad.join_chunk_text(heard.committed, heard.text))
+    let base = l.chunker.base_sample()
+    l.previews.restart(base, heard.end, heard.text)
+}
+
+fn ClauseLoop.preview(mut l: ClauseLoop, gate: onset.stt.gate.Gate, window: onset.stt.preview.PreviewWindow) needs { onset.stt.recognizer.Recognizer } {
+    let started = std.perf.now_ns()
+    let audio = l.voice.only_user(l.chunker.pending_until(window.end)[window.start - l.chunker.base_sample()..], window.start)
+    let decoded = try l.clauses.decode(audio, onset.stt.vad.samples_to_ms(window.start), window.silence_fill, true, onset.stt.vad.join_chunk_text(l.clauses.text, l.previews.kept))
+    gate.done()
+    let heard = l.speech_end ?? 0
+    let wait = onset.stt.preview.PREVIEW_RETRY
+    match decoded {
+        // A preview is only shown. The decode that counts reports a failure.
+        .Err(_) => { wait = onset.stt.preview.PREVIEW_INTERVAL }
+        .Ok(it) => match it {
+            // The speaker paused or the key came up, and the decode that counts runs next.
+            .Cancelled => return
+            .Silent => ()
+            .Clause(clause) => {
+                let tail = l.previews.shown_after(clause, window, heard, l.chunker)
+                let shown = tail is .Some(text) && gate.show_preview(onset.stt.vad.join_chunk_text(l.clauses.text, text))
+                if shown && !window.catching_up { wait = onset.stt.preview.PREVIEW_INTERVAL }
+            }
+        }
+    }
+    l.previews.heard_until = heard
+    l.previews.next_at = started + wait
+}
+
+fn ClauseLoop.hear(mut l: ClauseLoop, gate: onset.stt.gate.Gate, samples: [f32], speech_end: Option<u64>) needs { onset.stt.recognizer.Recognizer } {
+    if speech_end != l.speech_end {
+        gate.unsettle()
+        l.unsure = .None
+    }
+    l.speech_end = speech_end
+    l.voice.hear(samples)
+    for chunk in l.chunker.push(samples) {
+        if (try l.clauses.decode_and_commit(mut l.voice, gate, chunk.samples, chunk.start_sample, 0)) is .Err(why) {
+            l.fail_with(gate, why.clone())
+            break
+        }
+        if l.clauses.text.len() > 0 { gate.show_first(l.clauses.text) }
+    }
+    if l.unsure is .Some(heard) && speech_end is .Some(end) && l.chunker.total_samples().saturating_sub(end) >= heard.sure_after() {
+        let sure = heard.clone()
+        l.unsure = .None
+        l.show(gate, sure)
+    }
+}
+
+fn ClauseLoop.finish(mut l: ClauseLoop, gate: onset.stt.gate.Gate, started_at: u64) -> onset.core.transcript.Transcript needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    if l.failed is .Some(why) { fail why.clone() }
+    let cut: Option<onset.stt.vad.TailCut> = if l.plan.trim { l.chunker.tail_cut(l.speech_end, TAIL) } else { .None }
+    let audio_ms = onset.stt.vad.samples_to_ms(l.chunker.total_samples())
+    let ahead = std.mem.replace(mut l.ahead, .None)
+    if cut is .Some(now) && ahead is .Some(done) && done.cut == now {
+        if done.clause is .Some(clause) { l.clauses.commit(clause.clone()) }
+    } else if cut is .None && l.speech_end is .Some(_) {
+        // Nobody spoke since the words before were committed.
+    } else if l.chunker.take_remaining() is .Some(tail) {
+        let fill: u64 = 0
+        if cut is .Some(now) {
+            tail.samples.truncate(now.end_sample.saturating_sub(tail.start_sample))
+            fill = now.silence_fill
+        }
+        l.clauses.decode_and_commit(mut l.voice, gate, tail.samples, tail.start_sample, fill)?
+    }
+    let language: Option<str> = if l.clauses.heard_language is .Some(it) { .Some(it.clone()) } else { l.clauses.language.expected.clone() }
+    onset.core.transcript.Transcript {
+        text: std.mem.replace(mut l.clauses.text, "")
+        segments: std.mem.replace(mut l.clauses.segments, [])
+        language, audio_ms
+        infer_ms: elapsed_ms(started_at)
+    }
+}
+
+/// Lets go of what the loop holds. `complete` when the dictation was finished and not dropped.
+pub fn ClauseLoop.end(move l: ClauseLoop, complete: bool) {
+    let ClauseLoop { voice, .. } = move l
+    voice.end(complete)
+}
