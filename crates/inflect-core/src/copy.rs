@@ -1063,6 +1063,7 @@ pub fn answers_consent(service: &str) -> String {
     )
 }
 
+pub const ASK_THINKING: &str = "Thinking…";
 pub const ASK_NOT_HEARD: &str = "Onset did not get that. Please say it again.";
 pub const ASK_NOTHING_WAITS: &str = "No thread waits for you";
 pub const ASK_NOTHING_NEXT: &str = "Nothing is coming up";
@@ -1111,7 +1112,7 @@ pub const ASK_NO_SERVICE: &str = "Onset cannot answer this yet";
 pub const ASK_NO_SERVICE_ABOUT: &str =
     "Turn on “Answer questions” in Settings, under Helper. Your question was not sent.";
 pub fn ask_service(_service: &str) -> String {
-    "Thinking…".to_owned()
+    ASK_THINKING.to_owned()
 }
 pub fn ask_too_slow(_service: &str) -> String {
     "Onset took too long".to_owned()

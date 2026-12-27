@@ -879,6 +879,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         agenda_reminders_unasked: copy::AGENDA_REMINDERS_UNASKED.to_owned(),
         agenda_reminders_refused: copy::AGENDA_REMINDERS_REFUSED.to_owned(),
         agenda_not_done: copy::AGENDA_NOT_DONE.to_owned(),
+        ask_thinking: copy::ASK_THINKING.to_owned(),
         talk_to_onset: copy::TALK_TO_ONSET.to_owned(),
         talk_record: copy::TALK_RECORD.to_owned(),
         answers_about: copy::ANSWERS_ABOUT.to_owned(),

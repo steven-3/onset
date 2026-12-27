@@ -35,15 +35,16 @@ enum PillState: Equatable {
     /// News of a T3 Code thread, the calendar or the reminders. It gives way to everything else.
     case alert(HelperAlert)
 
-    var buddy: Buddy? {
+    var badge: Buddy.Badge? {
         switch self {
-        case .talking: .listening
         case .heard: .thinking
         case .missed: .failed
-        case .alert(let alert): Buddy(alert)
+        case .alert(let alert): .forAlert(alert)
         default: nil
         }
     }
+
+    var buddy: Buddy? { self == .talking ? .listening : badge?.pose }
 
     var listening: Bool {
         switch self {
@@ -63,7 +64,7 @@ enum PillState: Equatable {
         case let .listening(trigger, mode): (trigger == .handsFree ? "Listening hands-free, " : "Listening, ") + mode
         case .working(let stage): stage
         case .talking: CoreCopy.talkToOnset + ", " + CoreCopy.statusListening
-        case .heard: CoreCopy.statusTranscribing
+        case .heard: CoreCopy.askThinking
         case .missed(let reason): reason
         case .inserted(let destination, let style): destination.title(style: style)
         case .learned(let word): learnedWord(term: word.term)
@@ -208,6 +209,7 @@ final class RecordingPill {
         case .statusChanged(let status):
             switch status {
             case .recording(let trigger):
+                if state == .talking { return }
                 if case .listening(let previous, _) = state {
                     if previous == trigger { return }
                 } else {
@@ -308,9 +310,12 @@ final class RecordingPill {
         }
         let display = panel.currentScreen()
         view.wrap(around: notch(on: display))
+        let size = view.intrinsicContentSize
         view.show(value, words: question.isEmpty ? words : Self.preview(question), levels: waveform.levels, appearing: !panel.isVisible)
         panel.ignoresMouseEvents = !view.hasActions
-        place(on: display)
+        if !panel.isVisible || previous?.buddy == nil || value.buddy == nil || view.intrinsicContentSize != size {
+            place(on: display)
+        }
         if (previous?.completed == true) != value.completed || previous?.buddy != value.buddy { onIndicatorChange?() }
         if let duration {
             dismissal = Task { [weak self] in

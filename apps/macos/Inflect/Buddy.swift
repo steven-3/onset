@@ -5,16 +5,37 @@ import InflectCore
 enum Buddy: CaseIterable {
     case idle, listening, thinking, answering, done, failed, waiting
 
-    init(_ alert: HelperAlert) {
-        switch alert.mark {
-        case .asking: self = .thinking
-        case .answer: self = alert.button.isEmpty ? .answering : .done
-        case .finished, .shot, .off: self = .done
-        case .failed: self = .failed
-        case .reminder:
-            if case .unmake = alert.step { self = .done } else { self = .waiting }
-        case .list: self = .answering
-        case .event, .evening, .flight, .waiting, .hint: self = .waiting
+    struct Badge {
+        let pose: Buddy
+        let symbol: String
+        let ink: NSColor
+
+        static let thinking = Badge(pose: .thinking, symbol: "ellipsis.bubble.fill", ink: Ink.buddyAnswer)
+        static let failed = Badge(pose: .failed, symbol: "exclamationmark.triangle.fill", ink: Ink.barWarning)
+
+        static func forAlert(_ alert: HelperAlert) -> Badge {
+            switch alert.mark {
+            case .asking: return .thinking
+            case .answer:
+                return Badge(pose: alert.button.isEmpty ? .answering : .done, symbol: "text.bubble.fill", ink: Ink.buddyAnswer)
+            case .waiting: return Badge(pose: .waiting, symbol: "questionmark.bubble.fill", ink: Ink.buddyWaiting)
+            case .finished: return Badge(pose: .done, symbol: "checkmark.circle.fill", ink: Ink.barSuccess)
+            case .failed:
+                switch alert.step {
+                case .open, .show: return Badge(pose: .failed, symbol: "xmark.circle.fill", ink: Ink.buddyFailure)
+                default: return .failed
+                }
+            case .event: return Badge(pose: .waiting, symbol: "calendar", ink: Ink.buddyEvent)
+            case .flight: return Badge(pose: .waiting, symbol: "airplane", ink: Ink.buddyFlight)
+            case .evening: return Badge(pose: .waiting, symbol: "moon.stars.fill", ink: Ink.buddyEvening)
+            case .reminder:
+                if case .unmake = alert.step { return Badge(pose: .done, symbol: "checklist", ink: Ink.buddyAdded) }
+                return Badge(pose: .waiting, symbol: "bell.fill", ink: Ink.buddyDue)
+            case .off: return Badge(pose: .done, symbol: "bell.slash.fill", ink: Ink.barMuted)
+            case .shot: return Badge(pose: .done, symbol: "camera.fill", ink: Ink.buddyShot)
+            case .list: return Badge(pose: .answering, symbol: "calendar.badge.clock", ink: Ink.buddySchedule)
+            case .hint: return Badge(pose: .waiting, symbol: "lightbulb.fill", ink: Ink.buddyHint)
+            }
         }
     }
 
@@ -42,15 +63,20 @@ enum Buddy: CaseIterable {
             path.addRoundedRect(in: CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h),
                                 cornerWidth: r, cornerHeight: r)
         }
-        let level = self == .listening ? voice : 0
+        let listening = self == .listening
+        let pads: CGFloat = listening ? 0.34 + voice * 0.18 : 0.2
         round(0, 0, 0.8, 0.68, 0.26)
         round(0, -0.025, 0.63, 0.4, 0.18)
         for side: CGFloat in [-1, 1] {
-            round(side * 0.46, -0.015, 0.08, 0.22 + level * 0.22, 0.04)
+            round(side * 0.46, -0.015, 0.08, pads, 0.04)
         }
         context.setFillColor(ink.cgColor)
         context.addPath(path)
         context.fillPath(using: .evenOdd)
+        func eye(_ x: CGFloat, _ y: CGFloat, _ height: CGFloat) {
+            context.move(to: CGPoint(x: x, y: y - height / 2))
+            context.addLine(to: CGPoint(x: x, y: y + height / 2))
+        }
         context.setStrokeColor(ink.cgColor)
         context.setLineWidth(0.09)
         context.setLineCap(.round)
@@ -63,16 +89,11 @@ enum Buddy: CaseIterable {
             case .failed:
                 context.move(to: CGPoint(x: x - side * 0.045, y: 0.005))
                 context.addLine(to: CGPoint(x: x + side * 0.045, y: -0.055))
-            default:
-                let (dx, y, height): (CGFloat, CGFloat, CGFloat) = switch self {
-                case .listening: (0, -0.02 + level * 0.025, 0.11 + level * 0.09)
-                case .thinking: (0.055, 0.055, 0.035)
-                case .answering: (0.05, -0.045, 0.105)
-                case .waiting: (0, 0, side < 0 ? 0.055 : 0.16)
-                default: (0, -0.025, 0.085)
-                }
-                context.move(to: CGPoint(x: x + dx, y: y - height / 2))
-                context.addLine(to: CGPoint(x: x + dx, y: y + height / 2))
+            case .idle: eye(x, -0.025, 0.05)
+            case .listening: eye(x, -0.02 + voice * 0.025, 0.12 + voice * 0.08)
+            case .thinking: eye(x + 0.055, 0.055, 0.035)
+            case .answering: eye(x + 0.05, -0.045, 0.105)
+            case .waiting: eye(x, side < 0 ? -0.04 : 0.015, side < 0 ? 0.035 : 0.175)
             }
         }
         context.strokePath()

@@ -354,7 +354,8 @@ final class PillView: NSView {
                 guard copy || state == .talking else { return [] }
                 let side = notch == nil ? AlertLayout.button : NotchLayout.stop
                 let width = copy ? Self.copyWidth : side
-                let x = notch == nil ? rect.maxX - NotchLayout.inset - width : rect.maxX - (max(NotchLayout.ear, width + Space.gap) + width) / 2
+                let inset = notch.map { min(AlertLayout.pad, ((rect.width - $0.width) / 2 - width) / 2) } ?? NotchLayout.inset
+                let x = rect.maxX - inset - width
                 let y = rect.maxY - (notch.map { $0.height / 2 } ?? top + AlertLayout.title / 2) - side / 2
                 let frame = CGRect(x: x, y: y, width: width, height: side)
                 if copy { return [Control(name: CoreCopy.copy, action: .copyAnswer, frame: frame)] }
@@ -559,7 +560,7 @@ final class PillView: NSView {
 
     private func configure() {
         setAccessibilityLabel(face.label)
-        setAccessibilityValue(face.words.isEmpty ? nil : face.words)
+        setAccessibilityValue(face.words.isEmpty || face.card?.mark == .answer ? nil : face.words)
         toolTip = face.label
         let controls = face.controls(in: rect(width: face.width, height: face.height))
         followPointer()
@@ -728,7 +729,7 @@ final class PillView: NSView {
     }
 
     private func draw(_ face: Face, around notch: CGSize, in rect: CGRect, context: CGContext) {
-        if face.scene == .buddy { return draw(card: face, in: rect, context: context) }
+        if face.scene == .buddy { return draw(card: face, context: context) }
         let ink = dimmed(Ink.barText)
         let ear = CGPoint(x: rect.minX + NotchLayout.ear / 2, y: rect.maxY - notch.height / 2)
         if let symbol = face.symbol {
@@ -754,7 +755,7 @@ final class PillView: NSView {
         }
     }
 
-    private func draw(card face: Face, in rect: CGRect, context: CGContext) {
+    private func draw(card face: Face, context: CGContext) {
         guard let buddy = face.state.buddy else { return }
         // The panel grows downwards around the final text, with the face and controls pinned.
         let rect = self.rect(width: face.width, height: face.height)
@@ -762,14 +763,17 @@ final class PillView: NSView {
         let title = top - AlertLayout.title / 2
         let center = face.notch.map { CGPoint(x: rect.minX + NotchLayout.ear / 2, y: rect.maxY - $0.height / 2) }
             ?? CGPoint(x: rect.minX + NotchLayout.inset + Buddy.width / 2, y: title)
-        let voice = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : min(1, sqrt(max(0, CGFloat(levels.last ?? 0)) * 3))
+        let voice = buddy == .listening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? Waveform.strength(levels.last ?? 0) : 0
         let width = min(Buddy.width, face.notch?.height ?? Buddy.width)
-        let tint = switch buddy {
-        case .failed: Ink.barWarning
-        case .done where face.card?.mark != .answer: Ink.barSuccess
-        default: Ink.barText
+        buddy.draw(at: center, width: width, ink: Ink.barText, voice: voice, in: context)
+        if let badge = face.state.badge {
+            let size = DesignTokens.Bar.buddyBadge
+            let point = CGPoint(x: center.x + width / 2, y: center.y - width * 0.30)
+            (face.notch == nil ? Ink.barSurface : Ink.barNotch).setFill()
+            NSBezierPath(ovalIn: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)).fill()
+            Glyphs.draw(badge.symbol, color: badge.ink, at: point, fit: DesignTokens.Bar.buddySymbol)
         }
-        buddy.draw(at: center, width: width, ink: tint, voice: voice, in: context)
         let left = rect.minX + face.leading
         let end = rect.maxX - NotchLayout.inset
         if face.conversation {
@@ -807,13 +811,13 @@ final class PillView: NSView {
         let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
         for (index, row) in card.rows.enumerated() {
             let start = left + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
-            label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.barMuted, middle: middle)
+            label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
             label(row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
         }
     }
 
     private func draw(_ face: Face, in rect: CGRect, context: CGContext) {
-        if face.scene == .buddy { return draw(card: face, in: rect, context: context) }
+        if face.scene == .buddy { return draw(card: face, context: context) }
         let quiet = 1 - displayed.controls
         let ink = dimmed(Ink.barText)
         func wave(_ count: Int, _ x: CGFloat) {
@@ -910,15 +914,16 @@ private enum Glyphs {
         name == "checkmark" ? Ink.barSuccess : Ink.barWarning
     }
 
-    static func draw(_ name: String, color: NSColor, at center: CGPoint) {
+    static func draw(_ name: String, color: NSColor, at center: CGPoint, fit: CGFloat? = nil) {
         if made[name] == nil {
             let config = NSImage.SymbolConfiguration(pointSize: TypeSize.label, weight: .semibold)
                 .applying(.init(paletteColors: [color]))
             made[name] = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
         }
         guard let image = made[name] else { return }
-        image.draw(at: CGPoint(x: center.x - image.size.width / 2, y: center.y - image.size.height / 2),
-                   from: .zero, operation: .sourceOver, fraction: 1)
+        let scale = fit.map { $0 / max(image.size.width, image.size.height) } ?? 1
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(in: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
     }
 }
 

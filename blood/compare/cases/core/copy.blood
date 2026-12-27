@@ -304,6 +304,7 @@ priv fn words() -> Vec<Word> {
         Word { name: "TALK_SAME_AS_PASTE_LAST", text: onset.core.copy.TALK_SAME_AS_PASTE_LAST.clone() },
         Word { name: "ANSWERS_ABOUT", text: onset.core.copy.ANSWERS_ABOUT.clone() },
         Word { name: "ANSWERS_CONNECT", text: onset.core.copy.ANSWERS_CONNECT.clone() },
+        Word { name: "ASK_THINKING", text: onset.core.copy.ASK_THINKING.clone() },
         Word { name: "ASK_NOT_HEARD", text: onset.core.copy.ASK_NOT_HEARD.clone() },
         Word { name: "ASK_NOTHING_WAITS", text: onset.core.copy.ASK_NOTHING_WAITS.clone() },
         Word { name: "ASK_NOTHING_NEXT", text: onset.core.copy.ASK_NOTHING_NEXT.clone() },

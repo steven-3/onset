@@ -25,6 +25,9 @@ struct Waveform {
         CGFloat(count - 1) * DesignTokens.Bar.waveformStep + DesignTokens.Bar.waveformStrokeMac
     }
 
+    /// Speech is quiet beside the loudest sound a microphone can take.
+    static func strength(_ level: Float) -> CGFloat { min(1, sqrt(max(0, CGFloat(level)) * 3)) }
+
     /// `at` is the middle of the left end. At `voice` 0 every bar is as short as in silence.
     static func draw(_ levels: [Float], count: Int, voice: CGFloat, at start: CGPoint, color: NSColor,
                      most: CGFloat = DesignTokens.Bar.waveformMax, in context: CGContext) {
@@ -34,8 +37,7 @@ struct Waveform {
         let path = CGMutablePath()
         for index in 0..<count {
             let heard = index - (count - newest.count)
-            // Speech is quiet beside the loudest sound a microphone can take.
-            let level = heard < 0 ? 0 : min(1, sqrt(max(0, CGFloat(newest[heard])) * 3))
+            let level = heard < 0 ? 0 : strength(newest[heard])
             let height = least + (most - least) * level * voice
             path.addRoundedRect(in: CGRect(x: start.x + CGFloat(index) * DesignTokens.Bar.waveformStep, y: start.y - height / 2,
                                            width: stroke, height: height),

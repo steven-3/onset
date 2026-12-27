@@ -570,8 +570,9 @@ extension SnapshotRenderer {
         let long = "Quarterly planning with everybody from design, sales and support, and the new office"
         let day = AgendaItems(events: [Sample.event(0, "10:30", "Design review", call: true), Sample.event(0, "15:30", long), Sample.event(1, "7:10", "Flight to Lisbon")],
                               reminders: [Sample.reminder("9:00", "Water the plants"), Sample.reminder("14:00", "Call the bank"), Sample.reminder(nil, "Pay rent")])
-        let answer = "The moon is about 384,000 km away. That is about thirty times the width of the Earth, and light needs a little more than a second to get there."
-        try conversation(to: folder, question: "How far is the moon?", answer: answer)
+        let question = "How far is the moon?"
+        let answer = "About 384,400 km on average. Light takes just over a second to travel from the moon to Earth."
+        try conversation(to: folder, question: question, answer: answer)
         let said: [(String, ((UInt64) -> FfiTalkDone)?, String?)] = [
             ("What’s next?", nil, nil),
             ("Did I forget something?", nil, nil),
@@ -583,12 +584,12 @@ extension SnapshotRenderer {
             ("Take a screenshot", { _ in .shotSaved(path: "/made-up.png") }, nil),
             ("Copy a screenshot of this window", { _ in .shotCopied }, nil),
             ("Take a screenshot", { _ in .shotRefused }, nil),
-            ("How far is the moon?", nil, "OpenRouter"),
-            ("How far is the moon?", { .answered(id: $0, answer: answer) }, "OpenRouter"),
+            (question, nil, "OpenRouter"),
+            (question, { .answered(id: $0, answer: answer) }, "OpenRouter"),
             ("What is seventeen times twenty-three, and is that a prime number or not?", { .answered(id: $0, answer: "391. It is 17 × 23, so it is no prime.") }, "OpenRouter"),
-            ("How far is the moon?", { .notAnswered(id: $0, why: .offline) }, "OpenRouter"),
-            ("How far is the moon?", { .notAnswered(id: $0, why: .tooSlow) }, "OpenRouter"),
-            ("How far is the moon?", nil, nil),
+            (question, { .notAnswered(id: $0, why: .offline) }, "OpenRouter"),
+            (question, { .notAnswered(id: $0, why: .tooSlow) }, "OpenRouter"),
+            (question, nil, nil),
         ]
         let alerts = said.compactMap { words, done, service in
             let sample = HelperSample()
@@ -607,7 +608,7 @@ extension SnapshotRenderer {
                             VStack(spacing: Space.section) {
                                 ForEach(alerts.indices.filter { $0 % 3 == column }, id: \.self) { index in
                                     let alert = alerts[index]
-                                    let bar = BarPicture(.alert(alert), words: alert.mark == .asking ? "How far is the moon?" : "")
+                                    let bar = BarPicture(.alert(alert), words: alert.mark == .asking ? question : "")
                                     if let notch { bar.around(notch).fixedSize() } else { bar.floating }
                                 }
                             }

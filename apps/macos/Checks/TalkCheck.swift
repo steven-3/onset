@@ -123,6 +123,7 @@ extension Behavior {
         precondition(SystemScreenshots.window(of: 7, in: windows) == 4 && SystemScreenshots.window(of: 9, in: windows) == nil)
         print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, Escape")
     }
+
     private static func checkConversation() async throws {
         defer { ScreenLayout.pretendNotch = nil }
         let question = "How far is the moon?"
@@ -144,6 +145,7 @@ extension Behavior {
             let width = view.displayed.width
             precondition(view.accessibilityValue() as? String == question && width == AlertLayout.width)
             pill.receive(.statusChanged(.transcribing))
+            precondition(view.accessibilityLabel() == thinking.title)
             pill.receive(.statusChanged(.ready))
             pill.tell(thinking, question: question)
             precondition(view.accessibilityLabel() == "Thinking…" && view.accessibilityValue() as? String == question)

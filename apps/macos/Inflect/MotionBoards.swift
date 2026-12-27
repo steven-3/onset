@@ -1,3 +1,4 @@
+import InflectCore
 import SwiftUI
 
 // Only the camera housing is illustrative. The app uses AppKit's safe areas.
@@ -82,6 +83,8 @@ extension SnapshotRenderer {
         thread.news("waiting")
         guard let failed = sample.view().alert, let waiting = thread.view().alert else { throw CocoaError(.fileReadCorruptFile) }
 
+        try buddyBoards(to: directory, question: question, thinking: thinking, reply: reply, waiting: waiting, failed: failed)
+
         func part(_ count: Int) -> BarPicture {
             var partial = reply
             partial.line = answer.split(separator: " ").prefix(count).joined(separator: " ")
@@ -94,7 +97,7 @@ extension SnapshotRenderer {
             ("02-speaking", BarPicture(.talking, words: "How far", levels: [0.16])),
             ("03-question", BarPicture(.talking, words: question, levels: [0.06])),
             ("04-thinking", BarPicture(.alert(thinking), words: question)),
-            ("05-answering", part(7)), ("06-answering", part(17)),
+            ("05-answering", part(5)), ("06-answering", part(13)),
             ("07-answer", BarPicture(.alert(reply))),
             ("08-failed", BarPicture(.alert(failed))), ("09-waiting", BarPicture(.alert(waiting)))
         ]
@@ -113,6 +116,147 @@ extension SnapshotRenderer {
                     Image(nsImage: buddy.image).renderingMode(.template)
                 }
             }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.desktop)
+        }
+    }
+
+    /// All pictures use the bar's own drawing and alerts from the sample desk.
+    private static func buddyBoards(to directory: URL, question: String, thinking: HelperAlert, reply: HelperAlert,
+                                    waiting: HelperAlert, failed: HelperAlert) throws {
+        typealias Sample = AgendaSample
+        func show(_ sample: HelperSample) throws -> BarPicture {
+            guard let alert = sample.view().alert, let badge = PillState.alert(alert).badge,
+                  NSImage(systemSymbolName: badge.symbol, accessibilityDescription: nil) != nil else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return BarPicture(.alert(alert))
+        }
+        func say(_ words: String, _ done: FfiTalkDone? = nil) throws -> BarPicture {
+            let sample = HelperSample()
+            sample.agenda("9:00", AgendaItems(events: [
+                Sample.event(0, "10:30", "Design review"), Sample.event(0, "13:15", "Lunch with Ada"),
+                Sample.event(0, "16:00", "Studio visit")
+            ]))
+            sample.say(words, done.map { result in { _ in result } })
+            return try show(sample)
+        }
+        func upcoming(_ clock: String, _ items: AgendaItems, _ mark: HelperMark) throws -> BarPicture {
+            let sample = HelperSample(nil)
+            sample.agenda(clock, items)
+            guard sample.view().alert?.mark == mark else { throw CocoaError(.fileReadCorruptFile) }
+            return try show(sample)
+        }
+        func news(_ state: String, _ index: Int) throws -> BarPicture {
+            let sample = HelperSample()
+            sample.news(state, index)
+            return try show(sample)
+        }
+        let listening = BarPicture(.talking, words: question, levels: [0.12])
+        let thinking = BarPicture(.alert(thinking), words: question)
+        let answer = BarPicture(.alert(reply))
+        let examples: [(name: String, label: String, bar: BarPicture)] = [
+            ("listening", "Listening", listening), ("thinking", "Thinking", thinking), ("answer", "Answer", answer),
+            ("meeting", "Calendar event", try upcoming("9:50", AgendaItems(events: [Sample.event(0, "10:00", "Design review", call: true)]), .event)),
+            ("flight", "Flight", try upcoming("10:10", AgendaItems(events: [Sample.event(0, "14:10", "Flight to Lisbon")]), .flight)),
+            ("evening", "Early start tomorrow", try upcoming("21:00", AgendaItems(events: [Sample.event(1, "7:10", "Flight to Lisbon")]), .evening)),
+            ("due", "Reminder due", try upcoming("14:00", AgendaItems(reminders: [Sample.reminder("14:00", "Water the plants")]), .reminder)),
+            ("added", "Reminder added", try say("Remind me at 5 to call the bank", .reminded(id: "made"))),
+            ("schedule", "What’s next?", try say("What’s next?")),
+            ("waiting", "T3 Code is waiting", BarPicture(.alert(waiting))),
+            ("finished", "T3 Code finished", try news("finished", 2)),
+            ("thread-failed", "T3 Code failed", try news("failed", 1)),
+            ("screenshot", "Screenshot saved", try say("Take a screenshot", .shotSaved(path: "/made-up.png"))),
+            ("hint", "Missing a detail", try say("Remind me")),
+            ("timeout", "Answer timed out", BarPicture(.alert(failed)))
+        ]
+        let cases = directory.appending(path: "use-cases", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: cases, withIntermediateDirectories: true)
+        for example in examples {
+            for screen in [display, book] {
+                let notch = screen.notch?.size
+                let picture = notch.map { example.bar.around($0) } ?? example.bar
+                try writePair(to: cases, name: example.name + (notch == nil ? "" : "-notch"), size: CGSize(width: 624, height: 244)) {
+                    ScreenTop(bar: picture, screen: screen)
+                }
+            }
+        }
+        try writePair(to: directory, name: "overview", size: CGSize(width: 1404, height: 1032)) {
+            ZStack {
+                Onset.desktop
+                VStack(alignment: .leading, spacing: Space.group) {
+                    Text("Onset on your Mac").font(Type.page)
+                    Grid(alignment: .topLeading, horizontalSpacing: Space.group, verticalSpacing: Space.section) {
+                        ForEach(0..<5, id: \.self) { row in
+                            GridRow {
+                                ForEach(0..<3, id: \.self) { column in
+                                    let example = examples[row * 3 + column]
+                                    VStack(alignment: .leading, spacing: Space.gap) {
+                                        Text(example.label).font(Type.label.weight(.medium))
+                                        example.bar.floating.frame(width: AlertLayout.width)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }.foregroundStyle(Onset.text)
+            }
+        }
+        let dictation = [
+            BarPicture(.listening(.hold, "Clean"), words: question),
+            BarPicture(.working(CoreCopy.statusTranscribing), words: question),
+            BarPicture(.inserted(.app("Notes")))
+        ]
+        let talking = [listening, thinking, answer]
+        for (name, notch) in [("flow", nil), ("flow-notch", book.notch?.size)] {
+            try writePair(to: directory, name: name, size: CGSize(width: 1176, height: 592)) {
+                ZStack {
+                    Onset.desktop
+                    Grid(horizontalSpacing: Space.group, verticalSpacing: Space.section) {
+                        GridRow {
+                            Text("Dictation")
+                            Text(CoreCopy.talkToOnset)
+                        }.font(Type.section)
+                        ForEach(0..<3, id: \.self) { index in
+                            GridRow {
+                                ForEach(0..<2, id: \.self) { side in
+                                    let bar = side == 0 ? dictation[index] : talking[index]
+                                    if let notch { bar.around(notch).fixedSize() } else { bar.floating }
+                                }
+                            }
+                        }
+                    }.foregroundStyle(Onset.text)
+                }
+            }
+        }
+        try write(to: directory, name: "alternatives-dark", size: CGSize(width: 864, height: 340), scheme: .dark) {
+            ZStack {
+                Onset.desktop
+                VStack(spacing: Space.group) {
+                    Text("Two faces for Onset").font(Type.page)
+                    HStack(spacing: Space.group) {
+                        ForEach(["Visor", "Eyes only"], id: \.self) { name in
+                            VStack(spacing: Space.row) {
+                                Text(name).font(Type.label.weight(.medium))
+                                HStack(spacing: Space.group) {
+                                    ForEach([Buddy.idle, .listening, .thinking, .done], id: \.self) { pose in
+                                        Canvas { context, size in
+                                            context.withCGContext { cg in
+                                                cg.translateBy(x: size.width / 2, y: size.height / 2)
+                                                cg.scaleBy(x: 1, y: -1)
+                                                if name == "Eyes only" {
+                                                    cg.clip(to: CGRect(x: -size.width * 0.22, y: -size.height * 0.16,
+                                                                       width: size.width * 0.44, height: size.height * 0.30))
+                                                }
+                                                pose.draw(at: .zero, width: size.width, ink: Ink.barText, voice: 0.8, in: cg)
+                                            }
+                                        }.frame(width: Buddy.width, height: Buddy.width)
+                                    }
+                                }.padding(Space.section).background(Onset.canvas, in: .rect(cornerRadius: Radius.card))
+                            }
+                        }
+                    }
+                    Text("The visor keeps Onset recognizable at menu bar size, even when the eyes change.").font(Type.entry)
+                }.foregroundStyle(Onset.text)
+            }
         }
     }
 
