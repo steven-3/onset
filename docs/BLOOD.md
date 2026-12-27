@@ -146,8 +146,8 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/smart/runs` | 152,000, no difference | 15 % faster |
 | `text/smart/halves` | 182,000, no difference | 40 % faster |
 | `text`: learn, learn/judge, learn/teach, learn/watch, learn/said_again | 0.48 million, no difference | A correction judged, looked for in a field and taught in 1.5 to 7 µs, 5 to 50 % faster than the Rust. Splitting a text into words 15 % slower (0.31 to 0.36 µs), looking for one corrected word 8 % slower |
-| `text`: nearby, nearby/pick, nearby/place, nearby/sound, nearby/go_on | 0.24 million, no difference | A window read and a dictation put right 15 to 50 % faster: 60 µs and 27 µs. How a word sounds 5 times faster. `go_on` 30 ns slower (0.12 to 0.16 µs) |
-| `text/format`, `text/casual` | 0.76 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 3.2 µs for Casual. Looking for a question 35 % faster |
+| `text`: nearby, nearby/pick, nearby/place, nearby/sound, nearby/go_on | 0.36 million, no difference | A window read and a dictation put right 15 to 50 % faster: 60 µs and 27 µs. How a word sounds 5 times faster. `go_on` 30 ns slower (0.12 to 0.16 µs) |
+| `text/format`, `text/casual` | 0.67 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 3.2 µs for Casual. Looking for a question 35 % faster |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 
