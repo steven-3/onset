@@ -1617,7 +1617,8 @@ fn corrected(line: &str, sentence: &str) -> Option<String> {
     }
     let (from, thing) = thing_of(line, &old)?;
     let before = &old[..from];
-    let after = &old[from + thing.split_whitespace().count()..];
+    // A mark that stands alone counts in the thing, but is no word.
+    let after = old.get(from + thing.split_whitespace().count()..)?;
     // Nothing goes but where the thing was to be.
     let says_only_where = before.iter().all(|word| {
         matches!(
