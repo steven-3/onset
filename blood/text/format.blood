@@ -1,17 +1,585 @@
 namespace onset.text.format
 
 // The spacing, sentence capitals and end mark of a mode. The port of
-// `crates/inflect-text/src/format.rs`, so far only what other modules use.
+// `crates/inflect-text/src/format.rs`.
 
 /// `text` as `kind` spaces, capitalises and ends it. With smart formatting a numbered list that ends
 /// the text keeps its last item without a full stop, like the items before it. Casual keeps the
 /// capital of a word of a term in `vocabulary` that starts a sentence.
-pub fn format_for(_text: str, _kind: onset.core.mode.ModeKind, _formatting: onset.text.smart.Formatting, _vocabulary: onset.text.vocab.VocabMatcher) -> str {
-    onset.text.not_ported.yet()
+pub fn format_for(text: str, kind: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting, vocabulary: onset.text.vocab.VocabMatcher) -> str {
+    if kind is .Raw { return text.clone() }
+    if onset.core.chars.skip_spaces(text, 0) == text.len() { return "" }
+    let is_foreign = formatting is .Foreign
+    match kind {
+        .Professional | .Custom { .. } => {
+            // "Im", "ive" and "i" are words in other languages.
+            let written = if is_foreign { normalize_spacing(text) } else { fix_contractions(spaced_with_marks(text)) }
+            ensure_end_punctuation(capitalize_sentences(written), formatting)
+        }
+        // A Prompt rewrite that is not used falls back to the Clean text, less its spoken fluff.
+        _ => {
+            let spaced = normalize_spacing(text)
+            if is_foreign { return capitalize_sentences(spaced) }
+            let clean = capitalize_sentences(fix_standalone_i(spaced))
+            if kind is .Casual { onset.text.casual.write(clean, vocabulary) } else { clean }
+        }
+    }
 }
 
-pub fn ensure_end_punctuation(_text: str, _formatting: onset.text.smart.Formatting) -> str { onset.text.not_ported.yet() }
+priv fn spaced_with_marks(text: str) -> str { if is_unmarked(text) { normalize_spacing(apply_spoken_commands(text)) } else { normalize_spacing(text) } }
+
+/// The recognizer wrote words and no marks, so the marks are the ones the speaker said. One that
+/// writes them itself hears "comma" and "period" as marks, and the words that are left are words: "The
+/// training period next week is full."
+priv fn is_unmarked(text: str) -> bool {
+    let at = onset.core.chars.skip_spaces(text, 0)
+    if onset.core.strings.starts_upper(text[at..]) { return false }
+    while at < text.len() {
+        let end = onset.core.strings.word_end(text, at)
+        match text.byte(end - 1) {
+            ',' | '.' | '!' | '?' | ';' | ':' => { return false }
+            _ => {}
+        }
+        at = onset.core.chars.skip_spaces(text, end)
+    }
+    true
+}
+
+/// A word between two spaces.
+priv struct Token {
+    gap: view str
+    raw: view str
+    /// The word without the marks around it, in lower case and with straight apostrophes.
+    lower: str
+    /// It stands in quotation marks or is code.
+    protected: bool
+    ends_comma: bool
+    ends_terminal: bool
+}
+
+priv fn split_tokens(text: str) -> Vec<Token> {
+    let out: Vec<Token> = Vec.with_capacity(text.len() / 5 + 4)
+    let in_straight = false
+    let in_curly = false
+    let in_code = false
+    let at: u64 = 0
+    while true {
+        let start = onset.core.chars.skip_spaces(text, at)
+        if start == text.len() { break }
+        let end = onset.core.strings.word_end(text, start)
+        let protected = in_straight || in_curly || in_code
+        for c in text[start..end].chars() {
+            match c {
+                '"' => in_straight = !in_straight
+                0x201c => in_curly = true
+                0x201d => in_curly = false
+                '`' => in_code = !in_code
+                _ => continue
+            }
+            protected = true
+        }
+        let gap: view str = text[at..start]
+        let raw: view str = text[start..end]
+        out.push(Token {
+            gap
+            raw
+            lower: lower_core(text[start..end])
+            protected
+            ends_comma: text.byte(end - 1) == ','
+            ends_terminal: is_terminal(text.byte(end - 1))
+        })
+        at = end
+    }
+    out
+}
+
+priv fn is_terminal(b: u8) -> bool { b == '.' || b == '!' || b == '?' }
+
+/// `word` without the marks around it, in lower case and with straight apostrophes.
+priv fn lower_core(word: str) -> str {
+    let out = ""
+    for c in onset.core.strings.trim_where(word, { c => !std.text.is_alphanumeric(c) && c != '\'' && c != 0x2019 }).chars() {
+        if c == 0x2019 { out.push("'") } else { onset.core.chars.push_lowercase(mut out, c) }
+    }
+    out
+}
+
+/// Writes the marks and breaks that were said as words: "comma", "new line".
+priv fn apply_spoken_commands(text: str) -> str {
+    let tokens = split_tokens(text)
+    let out = std.text.with_capacity(text.len())
+    let i: u64 = 0
+    while i < tokens.len() {
+        let pair = pair_command(tokens, i)
+        let command: view str = if pair.len() > 0 { pair } else { word_command(tokens, i) }
+        if command.len() > 0 {
+            out = onset.core.strings.trim_end_set(out, " ").to_owned()
+            if command.byte(0) == '\n' || !out.ends_with(command) { out.push(command) }
+            i += if pair.len() > 0 { 2 } else { 1 }
+            continue
+        }
+        if out.len() > 0 && !out.ends_with("\n") {
+            let breaks: u64 = 0
+            for b in std.bytes.of_str(tokens[i].gap) { if b == '\n' { breaks += 1 } }
+            out.push(if breaks == 0 { " " } else if breaks == 1 { "\n" } else { "\n\n" })
+        }
+        out.push(tokens[i].raw)
+        i += 1
+    }
+    out
+}
+
+/// The word at `i`, or "".
+priv fn word_at(tokens: [Token], i: u64) -> view str from { tokens } { if i < tokens.len() { tokens[i].lower } else { "" } }
+
+/// What the two words at `i` command, or "".
+priv fn pair_command(tokens: [Token], i: u64) -> view str from {} {
+    // "When the tank is full, stop the pump" is no "full stop".
+    if i == 0 || i + 1 >= tokens.len() || tokens[i].protected || tokens[i + 1].protected || tokens[i].ends_terminal || tokens[i].ends_comma { return "" }
+    let before = if tokens[i - 1].ends_terminal { "" } else { tokens[i - 1].lower.clone() }
+    let after = word_at(tokens, i + 2)
+    match tokens[i].lower {
+        "new" | "next" => match tokens[i + 1].lower {
+            "paragraph" => if names_a_paragraph_before(before) || names_a_paragraph_after(after) { "" } else { "\n\n" }
+            "line" => if names_a_line_before(before) || names_a_line_after(after) { "" } else { "\n" }
+            _ => ""
+        }
+        "question" => if tokens[i + 1].lower == "mark" && is_mark_said(before, after) { "?" } else { "" }
+        "exclamation" => if (tokens[i + 1].lower == "mark" || tokens[i + 1].lower == "point") && is_mark_said(before, after) { "!" } else { "" }
+        "full" => if tokens[i + 1].lower == "stop" && is_mark_said(before, after) { "." } else { "" }
+        _ => ""
+    }
+}
+
+priv fn is_mark_said(before: str, after: str) -> bool {
+    !names_a_mark_before(before) && match after {
+        "is" | "was" | "in" | "at" | "on" => false
+        _ => true
+    }
+}
+
+/// What the word at `i` commands, or "".
+priv fn word_command(tokens: [Token], i: u64) -> view str from {} {
+    if i == 0 || tokens[i].protected || tokens[i - 1].ends_comma || tokens[i - 1].ends_terminal { return "" }
+    let after = word_at(tokens, i + 1)
+    let mark: view str = match tokens[i].lower {
+        "period" => { return if tokens[i].ends_terminal || names_a_period_before(tokens[i - 1].lower) || names_a_period_after(after) { "" } else { "." } }
+        "comma" => ","
+        "semicolon" => ";"
+        "colon" => if after == "cancer" || after == "screening" || after == "health" { "" } else { ":" }
+        _ => ""
+    }
+    if mark.len() == 0 || names_a_comma_before(tokens[i - 1].lower) || names_a_comma_after(after) { "" } else { mark }
+}
+
+/// A word before "new paragraph" that makes it a thing the speaker talks about.
+priv fn names_a_paragraph_before(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "this" | "that" | "each" | "every" | "first" | "second" | "third" | "last" | "one"
+            | "my" | "your" | "start" | "add" | "write" | "insert" => true
+        _ => false
+    }
+}
+
+/// A word after "new paragraph" that makes it a thing the speaker talks about.
+priv fn names_a_paragraph_after(word: str) -> bool {
+    match word {
+        "is" | "was" | "looks" | "starts" | "ends" | "has" | "after" | "before" => true
+        _ => false
+    }
+}
+
+/// A word before "new line" that makes it a thing the speaker talks about.
+priv fn names_a_line_before(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "this" | "that" | "each" | "every" | "on" | "in" | "at" | "of" | "with" | "first"
+            | "second" | "last" | "one" | "single" | "blank" | "empty" | "extra" | "add" | "insert" => true
+        _ => false
+    }
+}
+
+/// A word after "new line" that makes it a thing the speaker talks about.
+priv fn names_a_line_after(word: str) -> bool {
+    match word {
+        "character" | "characters" | "char" | "code" | "item" | "of" | "in" | "is" | "was" | "for" | "at"
+            | "break" | "breaks" | "feed" | "feeds" => true
+        _ => false
+    }
+}
+
+/// A word before "question mark" that makes it a thing the speaker talks about.
+priv fn names_a_mark_before(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "this" | "that" | "no" | "extra" | "add" | "put" | "with" | "without" | "missing"
+            | "use" | "insert" => true
+        _ => false
+    }
+}
+
+/// A word before "period" that makes it a time.
+priv fn names_a_period_before(word: str) -> bool {
+    match word {
+        "a" | "after" | "an" | "at" | "before" | "billing" | "brief" | "by" | "certain" | "cooling" | "during"
+            | "each" | "entire" | "every" | "for" | "given" | "grace" | "in" | "into" | "long" | "notice" | "of"
+            | "one" | "over" | "pay" | "per" | "probation" | "retention" | "same" | "short" | "study" | "that"
+            | "the" | "this" | "three" | "time" | "trial" | "two" | "waiting" | "whole" | "within" => true
+        _ => false
+    }
+}
+
+/// A word after "period" that makes it a time.
+priv fn names_a_period_after(word: str) -> bool {
+    match word {
+        "between" | "during" | "ended" | "ends" | "for" | "from" | "has" | "have" | "in" | "is" | "lasted"
+            | "lasts" | "of" | "started" | "starts" | "to" | "was" | "were" | "when" | "where" => true
+        _ => false
+    }
+}
+
+/// A word before "comma" that makes it a thing the speaker talks about.
+priv fn names_a_comma_before(word: str) -> bool {
+    match word {
+        "a" | "add" | "after" | "an" | "and" | "before" | "by" | "delete" | "extra" | "insert" | "missing"
+            | "no" | "of" | "or" | "oxford" | "put" | "remove" | "serial" | "that" | "the" | "this" | "trailing"
+            | "use" | "with" | "without" => true
+        _ => false
+    }
+}
+
+/// A word after "comma" that makes it a thing the speaker talks about.
+priv fn names_a_comma_after(word: str) -> bool {
+    match word {
+        "after" | "at" | "before" | "delimited" | "here" | "in" | "is" | "on" | "separated" | "splice"
+            | "splices" | "there" | "was" => true
+        _ => false
+    }
+}
+
+/// A verb that opens a question, or comes second in one.
+priv fn is_question_verb(word: str) -> bool {
+    match word {
+        "am" | "are" | "aren't" | "can" | "can't" | "could" | "couldn't" | "did" | "didn't" | "do" | "does"
+            | "doesn't" | "don't" | "had" | "has" | "hasn't" | "have" | "haven't" | "is" | "isn't" | "may"
+            | "might" | "should" | "shouldn't" | "was" | "wasn't" | "were" | "weren't" | "will" | "won't"
+            | "would" | "wouldn't" => true
+        _ => false
+    }
+}
+
+priv fn is_question_subject(word: str) -> bool {
+    match word {
+        "anyone" | "anybody" | "anything" | "everyone" | "he" | "i" | "it" | "she" | "someone" | "that" | "the"
+            | "there" | "these" | "they" | "this" | "those" | "we" | "you" => true
+        _ => false
+    }
+}
+
+/// One space between words, none before a mark, and one after it.
+priv fn normalize_spacing(text: str) -> str {
+    let n = text.len()
+    let out = std.text.with_capacity(n + 8)
+    // How many backticks `out` has.
+    let ticks: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let from = i
+        while i < n && is_plain(text.byte(i)) { i += 1 }
+        if i > from {
+            out.push(text[from..i])
+            continue
+        }
+        let next = std.text.decode_char(text, i)
+        let last: u8 = if out.len() > 0 { out.byte(out.len() - 1) } else { 0 }
+        if next.c == '\n' {
+            if last == ' ' { out = onset.core.strings.trim_end_set(out, " ").to_owned() }
+            out.push("\n")
+            i += 1
+            while i < n && text.byte(i) == ' ' { i += 1 }
+            continue
+        }
+        if std.text.is_whitespace(next.c) {
+            if last == 0 && out.len() == 0 || last == ' ' || last == '\n' {
+                i += next.len
+                continue
+            }
+            i = onset.core.chars.skip_spaces(text, i)
+            if i == n { break }
+            if !is_tight(text, i, out) { out.push(" ") }
+            continue
+        }
+        if (next.c == '.' || next.c == ',' || next.c == ':') && std.text.is_ascii_digit(last) && i + 1 < n && text.byte(i + 1) == ' ' {
+            let digits = i + 1
+            while digits < n && text.byte(digits) == ' ' { digits += 1 }
+            let count: u64 = 0
+            while digits + count < n && std.text.is_ascii_digit(text.byte(digits + count)) { count += 1 }
+            let was_apart = i > 0 && text.byte(i - 1) == ' '
+            let is_one_number = count > 0 && match next.c {
+                // "3 . 14" is one number. In "There were 25. 15 more came." a sentence ends.
+                '.' => was_apart
+                ':' => count == 2
+                // "1 , 000" is one number, "200, 300" are two.
+                _ => count == 3 && was_apart
+            }
+            if is_one_number {
+                out.push(text[i..i + 1])
+                i = digits
+                continue
+            }
+        }
+        out.push(text[i..i + next.len])
+        i += next.len
+        if next.c == '`' { ticks += 1 }
+        if (next.c == ',' || next.c == '!' || next.c == '?' || next.c == ';') && i < n && std.text.is_alphabetic(std.text.decode_char(text, i).c)
+            && ticks % 2 == 0 && !is_in_code_or_a_link(out) {
+            out.push(" ")
+        }
+    }
+    if out.ends_with(" ") { onset.core.strings.trim_end_set(out, " ").to_owned() } else { out }
+}
+
+/// A letter, a digit, or another character that stands as it is.
+priv fn is_plain(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '\'' || b == '-' }
+
+/// No space goes between `out` and what is at `i`, where there was one.
+priv fn is_tight(text: str, i: u64, out: str) -> bool {
+    let c = text.byte(i)
+    let last: std.text.Char = if onset.core.chars.last(out) is .Some(c) { c } else { ' ' }
+    match c {
+        ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' => { return true }
+        '.' => {
+            // " .env" and " ../lib" start a name.
+            let after = i
+            while after < text.len() && text.byte(after) == '.' { after += 1 }
+            let starts_a_name = after < text.len() && (std.text.is_ascii_alpha(text.byte(after)) || text.byte(after) == '/')
+            if !starts_a_name { return true }
+        }
+        '%' => if last >= '0' && last <= '9' { return true }
+        _ => {}
+    }
+    match last {
+        '(' | '[' | '{' => { return true }
+        '$' | 0x20ac | 0xa3 => if std.text.is_ascii_digit(c) { return true }
+        _ => {}
+    }
+    if c != '\'' || i + 1 == text.len() || !std.text.is_alphabetic(last) { return false }
+    match text.byte(i + 1) | 32 {
+        't' | 'm' | 's' | 'r' | 'v' | 'l' | 'd' => std.text.is_ascii_alpha(text.byte(i + 1))
+        _ => false
+    }
+}
+
+/// The last word of `out` is a link or has code in it.
+priv fn is_in_code_or_a_link(out: str) -> bool {
+    let start = out.len()
+    while start > 0 && out.byte(start - 1) != ' ' && out.byte(start - 1) != '\n' { start -= 1 }
+    out[start..].contains("://") || out[start..].contains("`")
+}
+
+priv fn fix_standalone_i(text: str) -> str {
+    map_words(text, { word =>
+        if word.len() == 0 || word.byte(0) != 'i' { return .None }
+        match word {
+            "i" | "i'm" | "i've" | "i'll" | "i'd" | "i’m" | "i’ve" | "i’ll" | "i’d" => .Some("I${word[1..]}")
+            _ => .None
+        }
+    })
+}
+
+priv fn fix_contractions(text: str) -> str { map_words(text, contracted) }
+
+/// `word` with the apostrophe it lacks.
+priv fn contracted(word: str) -> Option<str> {
+    if word.len() == 0 || word.len() > 10 { return .None }
+    let lower = if word.is_ascii() { onset.core.chars.ascii_lowercase(word) } else { onset.core.chars.lowercase(onset.core.strings.straight(word)) }
+    let target: view str = match lower {
+        "i" => { return .Some("I") }
+        "i'm" | "im" => { return .Some("I'm") }
+        "i've" | "ive" => { return .Some("I've") }
+        "i'll" => { return .Some("I'll") }
+        "i'd" => { return .Some("I'd") }
+        "dont" => "don't"
+        "doesnt" => "doesn't"
+        "didnt" => "didn't"
+        "cant" => "can't"
+        "wont" => "won't"
+        "isnt" => "isn't"
+        "arent" => "aren't"
+        "wasnt" => "wasn't"
+        "werent" => "weren't"
+        "hasnt" => "hasn't"
+        "havent" => "haven't"
+        "hadnt" => "hadn't"
+        "wouldnt" => "wouldn't"
+        "couldnt" => "couldn't"
+        "shouldnt" => "shouldn't"
+        "mustnt" => "mustn't"
+        "youre" => "you're"
+        "youve" => "you've"
+        "youll" => "you'll"
+        "youd" => "you'd"
+        "theyre" => "they're"
+        "theyve" => "they've"
+        "theyll" => "they'll"
+        "theyd" => "they'd"
+        "weve" => "we've"
+        "hes" => "he's"
+        "shes" => "she's"
+        "thats" => "that's"
+        "whats" => "what's"
+        "whos" => "who's"
+        "heres" => "here's"
+        "theres" => "there's"
+        _ => { return .None }
+    }
+    if onset.core.strings.all(word, { c => !std.text.is_alphabetic(c) || onset.core.chars.is_uppercase(c) }) { return .Some(onset.core.chars.uppercase(target)) }
+    if onset.core.strings.starts_upper(word) { return .Some("${onset.core.chars.uppercase(target[..1])}${target[1..]}") }
+    .Some(target.to_owned())
+}
+
+/// `text` with the words that `written` has another text for. Code, links and paths stay.
+priv fn map_words(text: str, written: str -> Option<str>) -> str {
+    let out = std.text.with_capacity(text.len() + 8)
+    let done: u64 = 0
+    let is_code = false
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if next.c == '`' { is_code = !is_code }
+        if is_code || next.c == '`' || std.text.is_whitespace(next.c) {
+            at += next.len
+            continue
+        }
+        let start = at
+        let is_path = false
+        while at < text.len() {
+            let c = std.text.decode_char(text, at)
+            if std.text.is_whitespace(c.c) || c.c == '`' { break }
+            if c.c == '/' || c.c == '_' { is_path = true }
+            at += c.len
+        }
+        // The "-i" of "git rebase -i" is no "I".
+        if is_path || (at > start + 1 && text.byte(start) == '-' && std.text.is_ascii_alpha(text.byte(start + 1))) { continue }
+        let from = at - onset.core.strings.trim_start_where(text[start..at], { c => !std.text.is_alphanumeric(c) }).len()
+        let to = from + onset.core.strings.trim_end_where(text[from..at], { c => !std.text.is_alphanumeric(c) && c != '\'' && c != 0x2019 }).len()
+        if written(text[from..to].clone()) is .Some(word) {
+            out.push(text[done..from])
+            out.push(word)
+            done = to
+        }
+    }
+    out.push(text[done..])
+    out
+}
+
+priv fn capitalize_sentences(text: str) -> str {
+    let out = std.text.with_capacity(text.len() + 8)
+    let done: u64 = 0
+    let needs_capital = true
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if std.text.is_whitespace(next.c) {
+            if next.c == '\n' { needs_capital = true }
+            at += next.len
+            continue
+        }
+        let start = at
+        at = onset.core.strings.word_end(text, at)
+        if needs_capital {
+            if keeps_small(text[start..at]) || onset.text.smart.code.keeps_its_case(text[start..at], text[at..]) {
+                needs_capital = !onset.core.strings.any(text[start..at], std.text.is_alphanumeric)
+            } else {
+                needs_capital = false
+                if onset.core.strings.find(text[start..at], std.text.is_alphabetic) is .Some(letter) {
+                    let first = std.text.decode_char(text, start + letter)
+                    out.push(text[done..start + letter])
+                    onset.core.chars.push_uppercase(mut out, first.c)
+                    done = start + letter + first.len
+                }
+            }
+        }
+        if ends_a_sentence(text[start..at]) { needs_capital = true }
+    }
+    out.push(text[done..])
+    out
+}
+
+/// Marks that close a word behind its full stop.
+const CLOSERS: str = "\"”'’)]"
+
+priv fn ends_a_sentence(word: str) -> bool {
+    let end = onset.core.strings.trim_end_set(word, CLOSERS).len()
+    if end == 0 || !is_terminal(word.byte(end - 1)) { return false }
+    // "Bring cups, plates, etc. and a cloth": the recognizer wrote no capital there.
+    word.byte(end - 1) != '.' || !onset.text.casual.is_abbreviation(onset.core.strings.trim_start_set(word[..end - 1], "(\"“"))
+}
+
+/// A path, a link, code, or a word with a capital inside.
+priv fn keeps_small(word: str) -> bool {
+    if word.contains("/") || word.contains("_") || word.starts_with("`") { return true }
+    let from = word.len() - onset.core.strings.trim_start_where(word, { c => !std.text.is_alphanumeric(c) }).len()
+    onset.core.strings.has_inner_upper(word[from..])
+}
+
+pub fn ensure_end_punctuation(text: str, formatting: onset.text.smart.Formatting) -> str {
+    let end = onset.core.chars.skip_spaces_back(text, 0, text.len())
+    if end == 0 { return "" }
+    let line = end
+    while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+    if formatting is .Smart && is_list_item(text[line..end]) { return text[..end].clone() }
+    if onset.core.strings.ends_with_any(onset.core.strings.trim_end_set(text[..end], CLOSERS), ".!?:…") { return text[..end].clone() }
+    let start = end
+    while start > 0 && !is_terminal(text.byte(start - 1)) && text.byte(start - 1) != '\n' { start -= 1 }
+    start = onset.core.chars.skip_spaces(text, start)
+    if start >= end { return text[..end].clone() }
+    // A dictation stopped in the middle of a sentence may end with a comma.
+    let kept = end
+    while kept > 0 && (text.byte(kept - 1) == ',' || text.byte(kept - 1) == ';') { kept -= 1 }
+    "${text[..kept]}${if asks(text[start..end]) { "?" } else { "." }}"
+}
+
+/// "3. Order lunch": a numbered line, whose items carry no full stop.
+priv fn is_list_item(line: str) -> bool {
+    let digits: u64 = 0
+    while digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) { digits += 1 }
+    digits > 0 && line[digits..].starts_with(". ")
+}
 
 /// `sentence` asks something, a person or a day named after its first word included: "Would Tuesday
 /// work", "Does Marcus know".
-pub fn asks(_sentence: str) -> bool { onset.text.not_ported.yet() }
+pub fn asks(sentence: str) -> bool {
+    if looks_like_question(sentence) { return true }
+    let from = onset.core.chars.skip_spaces(sentence, 0)
+    let to = onset.core.strings.word_end(sentence, from)
+    if !onset.core.strings.starts_upper(onset.core.strings.first_word(sentence[to..])) { return false }
+    match onset.core.chars.lowercase(sentence[from..to]) {
+        "are" | "can" | "could" | "did" | "does" | "is" | "should" | "was" | "were" | "would" => true
+        _ => false
+    }
+}
+
+/// The `n`th word of `sentence` without the marks around it, in lower case, or "".
+priv fn nth_word(sentence: str, n: u64) -> str {
+    let at = onset.core.chars.skip_spaces(sentence, 0)
+    for _ in 0..n { at = onset.core.chars.skip_spaces(sentence, onset.core.strings.word_end(sentence, at)) }
+    lower_core(sentence[at..onset.core.strings.word_end(sentence, at)])
+}
+
+priv fn looks_like_question(sentence: str) -> bool {
+    let first = nth_word(sentence, 0)
+    match first {
+        "what's" | "where's" | "when's" | "who's" | "why's" | "how's" => true
+        "who" | "what" | "where" | "when" | "why" | "how" | "which" => {
+            let second = nth_word(sentence, 1)
+            if is_question_verb(second) { return true }
+            match second {
+                "many" | "much" | "long" | "often" | "far" | "old" | "time" | "one" => {
+                    let third = nth_word(sentence, 2)
+                    is_question_verb(third) || is_question_subject(third)
+                }
+                _ => false
+            }
+        }
+        _ => is_question_verb(first) && is_question_subject(nth_word(sentence, 1))
+    }
+}

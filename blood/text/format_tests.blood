@@ -1,0 +1,64 @@
+namespace onset.text.format
+
+priv fn written(text: str, kind: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting) -> str {
+    format_for(text, kind, formatting, onset.text.vocab.VocabMatcher.compile([]))
+}
+
+test "Professional writes capitals, marks and apostrophes" {
+    for case in [
+        ["ship the release build", "Ship the release build."]
+        ["can you review this pull request", "Can you review this pull request?"]
+        ["why did the build fail", "Why did the build fail?"]
+        ["have a great weekend", "Have a great weekend."]
+        ["do not merge yet", "Do not merge yet."]
+        ["what we need is more tests", "What we need is more tests."]
+        ["how to configure the server", "How to configure the server."]
+        ["hi Sarah comma please review the PR period new paragraph thanks", "Hi Sarah, please review the PR.\n\nThanks."]
+        ["first item new line second item", "First item\nSecond item."]
+        ["are we ready question mark", "Are we ready?"]
+        ["great work exclamation point", "Great work!"]
+        ["there is a grace period of 30 days", "There is a grace period of 30 days."]
+        ["add a trailing comma here", "Add a trailing comma here."]
+        ["insert a new line of code", "Insert a new line of code."]
+        ["start a new paragraph after the quote", "Start a new paragraph after the quote."]
+        ["the billing period ends Friday", "The billing period ends Friday."]
+        ["i dont think youre ready and we cant wait", "I don't think you're ready and we can't wait."]
+        ["im sure thats why it didnt work", "I'm sure that's why it didn't work."]
+        ["i feel ill when he lets us wait", "I feel ill when he lets us wait."]
+        ["hello , world ! the cost is $ 50 or 25 % off at 10 : 30 .", "Hello, world! The cost is $50 or 25% off at 10:30."]
+        ["pi is 3 . 14 and count is 1 , 000", "Pi is 3.14 and count is 1,000."]
+        ["check ( staging ) and https://example.com/v1.2/status", "Check (staging) and https://example.com/v1.2/status."]
+        ["iPhone and macOS run NoteSector fast", "iPhone and macOS run NoteSector fast."]
+        ["Can we move the meeting to two,", "Can we move the meeting to two?"]
+        ["The boxes are in the hall,", "The boxes are in the hall."]
+        ["Bring the ladder; ", "Bring the ladder."]
+    ] { std.test.assert_eq(case[0], written(case[0], .Professional, .Plain), case[1]) }
+}
+
+test "Clean writes spaces and capitals and no end mark" {
+    for case in [
+        ["i think i'm late . call me", "I think I'm late. Call me"]
+        ["bring cups, plates, etc. and a cloth", "Bring cups, plates, etc. and a cloth"]
+        ["run git rebase -i in ../lib", "Run git rebase -i in ../lib"]
+        ["use `i , j` here", "Use `i, j` here"]
+        ["one,two https://a.example/b,c", "One, two https://a.example/b,c"]
+        ["iPhone first", "iPhone first"]
+        ["   ", ""]
+    ] { std.test.assert_eq(case[0], written(case[0], .Clean, .Plain), case[1]) }
+    assert written("  as it is ", .Raw, .Smart) == "  as it is "
+}
+
+test "another language keeps its own small words" {
+    assert written("im haus . ive", .Clean, .Foreign) == "Im haus. Ive"
+    assert written("im haus", .Professional, .Foreign) == "Im haus."
+}
+
+test "a list that ends the text has no last full stop" {
+    assert ensure_end_punctuation("To do:\n1. Milk\n2. Bread", .Smart) == "To do:\n1. Milk\n2. Bread"
+    assert ensure_end_punctuation("To do:\n1. Milk\n2. Bread", .Plain) == "To do:\n1. Milk\n2. Bread."
+}
+
+test "a sentence that asks" {
+    for said in ["Would Tuesday work", "Does Marcus know", "how many are there", "what's next", "can we go"] { std.test.assert_eq(said, asks(said), true) }
+    for said in ["What we need is time", "Can openers are cheap", "how to do it", "It would work", ""] { std.test.assert_eq(said, asks(said), false) }
+}
