@@ -222,7 +222,7 @@ impl<W: UpdateWork> Worker<W> {
                 } => {
                     let answered = self.check(channel, generation);
                     failures = if answered { 0 } else { failures + 1 };
-                    next_automatic = started.elapsed() + next_check_after(failures);
+                    next_automatic = started.elapsed() + next_check_after(failures, channel);
                 }
                 Job::Install(staged) => self.install(&staged),
             }
@@ -409,7 +409,7 @@ enum Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update_model::{DAILY_INTERVAL, INITIAL_DELAY};
+    use crate::update_model::INITIAL_DELAY;
     use inflect_core::BuildChannel;
     use inflect_update::Asset;
     use std::collections::VecDeque;
@@ -951,8 +951,8 @@ mod tests {
     }
 
     #[test]
-    fn the_first_check_waits_and_the_next_one_is_a_day_later() {
-        assert!(INITIAL_DELAY > Duration::ZERO && DAILY_INTERVAL > INITIAL_DELAY);
+    fn the_first_check_waits_and_the_next_one_comes_later() {
+        assert!(INITIAL_DELAY > Duration::ZERO);
         let work = Fake::new();
         let updater = updater(&work, Duration::from_millis(100));
         work.wait_for("clean up", 1);

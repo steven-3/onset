@@ -643,6 +643,8 @@ pub const UPDATE_CHECK: &str = "Check for updates";
 pub const UPDATE_CHECKING: &str = "Checking for updates…";
 pub const UPDATE_UP_TO_DATE: &str = "Up to date.";
 pub const UPDATE_READY: &str = "Update ready";
+/// The button beside "Update ready" in the Mac's menu bar popover.
+pub const UPDATE_NOW: &str = "Update";
 pub const UPDATE_RESTART: &str = "Restart to update";
 pub const UPDATE_NEWER_FORMAT: &str =
     "This update uses a newer format. Download it from GitHub Releases.";

@@ -61,16 +61,8 @@ struct MenuPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.row) {
             header
+            if updating { update }
             if blocked && !store.paused { blocker } else { modes }
-            if updating {
-                if store.updateState.stuck {
-                    Notice("exclamationmark.triangle", store.updateState.line, tint: Onset.warning) {} more: {
-                        UpdateActions().padding(.leading, Space.menu + Space.inset)
-                    }
-                } else {
-                    Notice("arrow.down.circle", store.updateState.line) { UpdateActions() }
-                }
-            }
             if let error = store.error {
                 Notice("exclamationmark.triangle", error, tint: Onset.warning, dismiss: ("Dismiss", { store.error = nil })) {}
             }
@@ -90,6 +82,21 @@ struct MenuPopover: View {
                 try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))
                 if !Task.isCancelled { copied = nil }
             }
+    }
+
+    @ViewBuilder private var update: some View {
+        let state = store.updateState
+        if case .ready(let update) = state {
+            Notice("arrow.down.circle", CoreCopy.updateReady, detail: update.version, tint: Onset.text) {
+                UpdateActions(install: CoreCopy.updateNow).help(CoreCopy.updateRestarts)
+            }
+        } else if state.stuck {
+            Notice("exclamationmark.triangle", state.line, tint: Onset.warning) {} more: {
+                UpdateActions().padding(.leading, Space.menu + Space.inset)
+            }
+        } else {
+            Notice("arrow.down.circle", state.line) { UpdateActions(install: CoreCopy.updateNow) }
+        }
     }
 
     /// The modes, and under them what a dictation started now becomes.

@@ -526,7 +526,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "updates.auto_check",
             group: SettingGroup::Updates,
             label: "Check automatically",
-            help: "Checks once a day in the background.",
+            help: "Looks for a new version in the background: every hour on Nightly, once a day on Stable.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.updates.auto_check),
             platforms: SettingPlatform::DESKTOP,

@@ -1569,6 +1569,8 @@ pub struct FfiSharedCopy {
     pub chatgpt_welcome_done: String,
     pub chatgpt_not_revoked: String,
     pub mic_not_connected: String,
+    pub update_ready: String,
+    pub update_now: String,
     pub update_restart: String,
     pub update_open_releases: String,
     pub update_dictation_unsaved: String,

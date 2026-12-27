@@ -91,15 +91,17 @@ struct SettingRow<Control: View>: View {
 struct Notice<Action: View, More: View>: View {
     let symbol: String
     let text: String
+    var detail: String?
     var tint = Onset.secondary
     var dismiss: (name: String, act: () -> Void)?
     @ViewBuilder let action: () -> Action
     @ViewBuilder let more: () -> More
 
-    init(_ symbol: String, _ text: String, tint: Color = Onset.secondary, dismiss: (name: String, act: () -> Void)? = nil,
+    init(_ symbol: String, _ text: String, detail: String? = nil, tint: Color = Onset.secondary, dismiss: (name: String, act: () -> Void)? = nil,
          @ViewBuilder action: @escaping () -> Action, @ViewBuilder more: @escaping () -> More = { EmptyView() }) {
         self.symbol = symbol
         self.text = text
+        self.detail = detail
         self.tint = tint
         self.dismiss = dismiss
         self.action = action
@@ -112,8 +114,10 @@ struct Notice<Action: View, More: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: Space.inset) {
                     Image(systemName: symbol).font(Type.label).foregroundStyle(tint).frame(width: Space.menu)
                         .accessibilityHidden(true)
-                    Text(text).font(Type.body).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: Space.optical) {
+                        Text(text).font(detail == nil ? Type.body : Type.label.weight(DesignTokens.TypeWeight.medium))
+                        if let detail { Text(detail).font(Type.body).muted() }
+                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 action().fixedSize()
                 if let dismiss {

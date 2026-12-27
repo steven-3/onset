@@ -1037,7 +1037,7 @@ struct Behavior {
         store.updateChannelChoice.wrappedValue = .stable
         precondition(engine.settings.updates.channel == .stable, "Channel binding did not switch back to stable")
 
-        // 3. Faked core state `.ready` shows "Update ready" and "Restart to update" in Settings and Popover.
+        // 3. Faked core state `.ready` shows "Update ready" and "Restart to update" in Settings, and "Update" in the popover.
         var applyRequested = false
         engine.onApplyUpdate = { applyRequested = true }
         let staged = StagedUpdate(
@@ -1071,10 +1071,10 @@ struct Behavior {
             throw EngineFailure(message: "Popover did not open for Update ready check")
         }
         let popoverStrings = textAndLabels(in: popHost)
-        guard popoverStrings.contains("Update ready: 0.2.0-nightly.20261221"),
-              popoverStrings.contains("Restart to update")
+        guard popoverStrings.contains("Update ready"), popoverStrings.contains("0.2.0-nightly.20261221"),
+              popoverStrings.contains("Update")
         else {
-            throw EngineFailure(message: "Popover did not show Update ready and Restart to update: \(popoverStrings)")
+            throw EngineFailure(message: "Popover did not show Update ready, the version and Update: \(popoverStrings)")
         }
         store.restartToUpdate()
         precondition(applyRequested, "Restart to update did not invoke applyUpdate")
@@ -1138,7 +1138,7 @@ struct Behavior {
             checkFn: { _ in .upToDate },
             downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
             initialDelay: .milliseconds(10),
-            dailyInterval: .seconds(60),
+            checkInterval: { _ in .seconds(60) },
             dictationRetryDelay: .milliseconds(20),
             onStateChange: { coordinatorStates.append($0) },
             onLog: { step, _, _ in logs.append(step) }
@@ -1498,7 +1498,7 @@ struct Behavior {
             },
             downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
             initialDelay: .milliseconds(10),
-            dailyInterval: .seconds(60),
+            checkInterval: { _ in .seconds(60) },
             retryDelay: { failures.append($0); return .milliseconds(20) },
             onStateChange: { _ in },
             onLog: { _, _, _ in }
@@ -1512,6 +1512,7 @@ struct Behavior {
         coordinator.settingsChanged(FfiUpdateSettings(channel: .nightly, autoCheck: true), allowAutoSchedule: true)
         try await Task.sleep(for: .milliseconds(300))
         precondition(feed.all.dropFirst(3) == [.nightly], "\(feed.all)")
+        precondition(updateCheckIntervalSecs(channel: .nightly) == 3600 && updateCheckIntervalSecs(channel: .stable) == 86_400)
         precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 3600, 3600])
         print("PASS a check without an answer is tried again soon, and a new channel is checked at once")
     }

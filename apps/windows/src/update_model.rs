@@ -3,19 +3,18 @@
 
 use crate::recent::{escape_mnemonics, one_line_preview};
 use crate::tray_model::{TrayCommand, TrayMenuItem};
-use inflect_core::UpdateSettings;
 pub use inflect_core::copy::UPDATE_DICTATION_UNSAVED as DICTATION_WAITS;
 use inflect_core::copy::{
     UPDATE_CHECK, UPDATE_CHECKING, UPDATE_NEWER_FORMAT, UPDATE_OPEN_RELEASES, UPDATE_RESTART,
     UPDATE_UP_TO_DATE, update_check_failed, update_downloading, update_installing, update_ready,
 };
-use inflect_update::{UpdateError, retry_delay};
+use inflect_core::{UpdateChannel, UpdateSettings};
+use inflect_update::{UpdateError, check_interval, retry_delay};
 use std::path::Path;
 use std::time::Duration;
 
-/// How long after its start Onset first checks on its own, and how long until it does again.
+/// How long after its start Onset first checks on its own.
 pub const INITIAL_DELAY: Duration = Duration::from_secs(15);
-pub const DAILY_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// When a check that a dictation holds up looks again.
 pub const DICTATION_RETRY: Duration = Duration::from_secs(5);
 /// The longest sleep. Windows does not count the time a PC sleeps towards a wait, so a wait for
@@ -142,9 +141,9 @@ pub enum Step {
 
 /// How long after a check the next automatic one is due, when `failures` in a row, that one
 /// included, got no answer.
-pub fn next_check_after(failures: u32) -> Duration {
+pub fn next_check_after(failures: u32, channel: UpdateChannel) -> Duration {
     if failures == 0 {
-        DAILY_INTERVAL
+        check_interval(channel)
     } else {
         retry_delay(failures)
     }
@@ -180,7 +179,6 @@ pub fn is_installed_copy(exe: &Path, local_app_data: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inflect_core::UpdateChannel;
     use inflect_core::copy;
 
     // Failure modes covered:
@@ -358,7 +356,7 @@ mod tests {
     #[test]
     fn no_sleep_is_longer_than_an_hour() {
         let tomorrow = Situation {
-            next_automatic: INITIAL_DELAY + DAILY_INTERVAL,
+            next_automatic: INITIAL_DELAY + check_interval(UpdateChannel::Stable),
             ..situation()
         };
         assert_eq!(next_step(&tomorrow), Step::Sleep(MAX_SLEEP));
@@ -384,8 +382,15 @@ mod tests {
 
     #[test]
     fn a_check_without_an_answer_is_not_put_off_for_a_day() {
-        let minutes = |failures| next_check_after(failures).as_secs() / 60;
+        let minutes = |failures| next_check_after(failures, UpdateChannel::Stable).as_secs() / 60;
         assert_eq!([1, 2, 3, 4, 50].map(minutes), [1, 5, 15, 60, 60]);
-        assert_eq!(next_check_after(0), DAILY_INTERVAL);
+        assert_eq!(
+            [UpdateChannel::Nightly, UpdateChannel::Stable].map(|channel| next_check_after(
+                0, channel
+            )
+            .as_secs()
+                / 60),
+            [60, 24 * 60]
+        );
     }
 }

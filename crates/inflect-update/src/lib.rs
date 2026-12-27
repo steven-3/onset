@@ -23,6 +23,16 @@ use inflect_core::{UpdateChannel, WebFault};
 use std::time::Duration;
 use thiserror::Error;
 
+/// How long after an automatic check that got its answer the next one starts. A Nightly can come out
+/// several times a day. A check reads two small files, so an hour costs next to nothing.
+pub fn check_interval(channel: UpdateChannel) -> Duration {
+    const HOUR: u64 = 60 * 60;
+    Duration::from_secs(match channel {
+        UpdateChannel::Nightly => HOUR,
+        UpdateChannel::Stable => 24 * HOUR,
+    })
+}
+
 /// How long after an automatic check that got no answer the app checks again by itself, when
 /// `failures` in a row got none. A Mac or PC that starts without a network is not left without
 /// updates for a day.

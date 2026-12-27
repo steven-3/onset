@@ -508,6 +508,12 @@ pub fn check_for_update(channel: FfiUpdateChannel) -> Result<FfiUpdateCheckOutco
     Ok(outcome.into())
 }
 
+/// When the next automatic check starts after one that got its answer.
+#[uniffi::export]
+pub fn update_check_interval_secs(channel: FfiUpdateChannel) -> u64 {
+    inflect_update::check_interval(channel.into()).as_secs()
+}
+
 /// When the next automatic check starts after `failures` in a row that got no answer.
 #[uniffi::export]
 pub fn update_retry_delay_secs(failures: u32) -> u64 {
@@ -750,6 +756,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         chatgpt_welcome_done: copy::CHATGPT_WELCOME_DONE.to_owned(),
         chatgpt_not_revoked: copy::CHATGPT_NOT_REVOKED.to_owned(),
         mic_not_connected: copy::MIC_NOT_CONNECTED.to_owned(),
+        update_ready: copy::UPDATE_READY.to_owned(),
+        update_now: copy::UPDATE_NOW.to_owned(),
         update_restart: copy::UPDATE_RESTART.to_owned(),
         update_open_releases: copy::UPDATE_OPEN_RELEASES.to_owned(),
         update_dictation_unsaved: copy::UPDATE_DICTATION_UNSAVED.to_owned(),

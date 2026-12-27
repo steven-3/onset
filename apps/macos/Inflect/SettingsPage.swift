@@ -399,12 +399,13 @@ struct SettingsPage: View {
 struct UpdateActions: View {
     @Environment(Store.self) private var store
     var offersCheck = false
+    var install = CoreCopy.updateRestart
 
     var body: some View {
         HStack(spacing: Space.small) {
             switch store.updateState {
             case .ready, .waitingToInstall:
-                Button(CoreCopy.updateRestart) { store.restartToUpdate() }
+                Button(install) { store.restartToUpdate() }
                     .buttonStyle(.main).disabled(store.updateState.busy)
             case .unsupportedSchema(_, let releases), .failed(_, let releases):
                 Button(CoreCopy.updateOpenReleases + " ↗") {

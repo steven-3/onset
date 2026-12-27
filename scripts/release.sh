@@ -187,7 +187,8 @@ resolve_commit_metadata() {
             echo "release.sh: nightly computes its version automatically; do not pass '$version_arg'" >&2
             exit 1
         fi
-        version="${base_version}-nightly.${commit_date}"
+        # With the time (UTC), so that two Nightlies of one day differ in name and in file.
+        version="${base_version}-nightly.${commit_date}-${build:8}"
         tag="nightly"
     fi
 }

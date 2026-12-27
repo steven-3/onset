@@ -525,7 +525,6 @@ nonisolated enum MacBundleApplier {
     typealias Log = (FfiUpdateStep, _ version: String?, _ reason: String?) -> Void
 
     static let defaultInitialDelay: Duration = .seconds(15)
-    static let defaultDailyInterval: Duration = .seconds(86_400)
     static let defaultDictationRetryDelay: Duration = .milliseconds(500)
     static let defaultRollbackCleanupDelay: Duration = .seconds(30)
     /// How long an install waits for words that are not in History yet. A model that does not load or
@@ -545,7 +544,7 @@ nonisolated enum MacBundleApplier {
     private let onStateChange: (UpdateState) -> Void
     private let onLog: Log
     private let initialDelay: Duration
-    private let dailyInterval: Duration
+    private let checkInterval: (UpdateChannel) -> Duration
     private let retryDelay: (_ failures: UInt32) -> Duration
     private let dictationRetryDelay: Duration
     private let unsavedWait: Duration
@@ -574,7 +573,7 @@ nonisolated enum MacBundleApplier {
             try MacBundleApplier.unpackAndVerify(staged: $0, updatesRoot: $1, targetBundle: $2)
         },
         initialDelay: Duration = UpdateCoordinator.defaultInitialDelay,
-        dailyInterval: Duration = UpdateCoordinator.defaultDailyInterval,
+        checkInterval: @escaping (UpdateChannel) -> Duration = { .seconds(updateCheckIntervalSecs(channel: $0)) },
         retryDelay: @escaping (_ failures: UInt32) -> Duration = { .seconds(updateRetryDelaySecs(failures: $0)) },
         dictationRetryDelay: Duration = UpdateCoordinator.defaultDictationRetryDelay,
         unsavedWait: Duration = UpdateCoordinator.defaultUnsavedWait,
@@ -589,7 +588,7 @@ nonisolated enum MacBundleApplier {
         self.downloadFn = downloadFn
         self.prepareFn = prepareFn
         self.initialDelay = initialDelay
-        self.dailyInterval = dailyInterval
+        self.checkInterval = checkInterval
         self.retryDelay = retryDelay
         self.dictationRetryDelay = dictationRetryDelay
         self.unsavedWait = unsavedWait
@@ -636,7 +635,9 @@ nonisolated enum MacBundleApplier {
             while !Task.isCancelled {
                 await self.runAutomaticCheckOnce()
                 let failures = self.unansweredChecks
-                try? await Task.sleep(for: failures == 0 ? self.dailyInterval : self.retryDelay(failures))
+                let wait = failures == 0 ? self.checkInterval(self.currentSettings().channel) : self.retryDelay(failures)
+                // The tolerance lets macOS join this with other work instead of waking the Mac for it.
+                try? await Task.sleep(for: wait, tolerance: wait / 10)
             }
         }
     }
@@ -668,7 +669,7 @@ nonisolated enum MacBundleApplier {
                 abandonCheck()
                 enter(.idle)
             }
-            // The new channel does not wait for the day of the old one to pass.
+            // The new channel does not wait for the next check of the old one.
             scheduleTask?.cancel()
             scheduleTask = nil
         }

@@ -19,6 +19,10 @@ extension SnapshotRenderer {
         try board("popover", 440, 526, store: normal) { menu() }
         try board("popover-fresh", 440, 394, store: fixtures.store(.noModel)) { menu() }
         try board("popover-permission", 440, 414, store: fixtures.store(.microphone)) { menu() }
+        let updatable = try fixtures.store(.typical)
+        updatable.engine.observer?(.updateStateChanged(.ready(StagedUpdate(
+            channel: .nightly, version: "0.2.0-nightly.20261221", build: 1, commit: "", notesUrl: "", assetPath: "", size: 0, sha256: ""))))
+        try board("popover-update", 440, 600, store: updatable) { menu() }
         let denied = try fixtures.store(.microphone)
         let needsModel = try fixtures.store(.noModel)
         try board("popover-accents", 1272, 582, store: normal, paired: false) {
