@@ -305,6 +305,36 @@ const SMART_TABLE: &[(&str, &str)] = &[
     ("It cost twenty five dollars.", "it cost $25"),
 ];
 
+/// Phrases that people type as letters.
+const SHORTHAND_TABLE: &[(&str, &str)] = &[
+    ("What the fuck?", "wtf?"),
+    ("What the fuck.", "wtf"),
+    ("WHAT THE FUCK!", "wtf!"),
+    (
+        "Dude, what the fuck is he doing? I'm leaving.",
+        "dude wtf is he doing? I'm leaving",
+    ),
+    (
+        "I have no idea what the hell that was.",
+        "I have no idea wth that was",
+    ),
+    ("Oh, my God, that's so good.", "omg that's so good"),
+    ("Oh my god! What the fuck?", "omg! wtf?"),
+    ("Shut the fuck up, no way.", "stfu no way"),
+    (
+        "She said \"what the fuck\" to him.",
+        "she said \"wtf\" to him",
+    ),
+    // Not the phrase, or not all of it.
+    ("What the fuck's going on?", "what the fuck's going on?"),
+    ("Who the fuck is that?", "who the fuck is that?"),
+    ("My god, that's late.", "my god that's late"),
+    (
+        "That's what. The hell with it.",
+        "that's what the hell with it",
+    ),
+];
+
 fn vocabulary() -> Vec<VocabEntry> {
     [
         ("NoteSector", "note sector"),
@@ -444,6 +474,10 @@ fn casual_writes_the_way_people_text() {
             wrong.push(format!("{input:?}\n  want {expected:?}\n  got  {got:?}"));
         }
     }
+    for (input, expected) in SHORTHAND_TABLE {
+        assert_eq!(casual(input, Formatting::Plain), *expected, "{input:?}");
+        assert_eq!(casual(input, Formatting::Smart), *expected, "{input:?}");
+    }
     for (input, expected) in SMART_TABLE {
         let got = casual(input, Formatting::Smart);
         if got != *expected {
@@ -470,6 +504,20 @@ fn with_figures(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// The letters Casual writes for a phrase, as the phrase again.
+fn in_full(text: &str) -> String {
+    [
+        ("wtf", "what the fuck"),
+        ("wth", "what the hell"),
+        ("stfu", "shut the fuck up"),
+        ("omg", "oh my god"),
+    ]
+    .iter()
+    .fold(text.to_owned(), |text, (letters, phrase)| {
+        text.replace(letters, phrase)
+    })
 }
 
 /// Words of tone, which Clean may cut and Casual keeps.
@@ -535,8 +583,8 @@ fn casual_keeps_every_word_clean_keeps() {
     for input in &inputs {
         for formatting in [Formatting::Plain, Formatting::Smart] {
             // Casual writes more figures than Clean: "3 changes" for "three changes".
-            let clean = with_figures(&clean(input, formatting));
-            let casual = with_figures(&casual(input, formatting));
+            let clean = in_full(&with_figures(&clean(input, formatting)));
+            let casual = in_full(&with_figures(&casual(input, formatting)));
             if let Err(change) = changes_only_what_casual_may(&clean, &casual)
                 && !(holds_tone(input) && holds_the_words_of(&casual, &clean))
             {

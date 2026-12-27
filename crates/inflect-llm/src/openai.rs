@@ -151,7 +151,21 @@ impl OpenAiCompatibleProvider {
             max_tokens: max_tokens_field,
             max_completion_tokens: max_completion_tokens_field,
             reasoning_effort: self.reasoning_effort(),
+            reasoning: self
+                .is_openrouters_default()
+                .then_some(Reasoning { effort: "none" }),
+            provider: self.is_openrouters_default().then_some(Hosts {
+                order: &["primeintellect"],
+                zdr: true,
+            }),
         }
+    }
+
+    /// OpenRouter's default model thinks before it answers unless asked not to, and some sixty
+    /// companies run it. The first in the order answers a dictation in a quarter of a second.
+    /// Another one takes over only while that one is down, and only one that keeps no text.
+    fn is_openrouters_default(&self) -> bool {
+        self.base_url.host() == "openrouter.ai" && self.model == "deepseek/deepseek-v4.1-flash-1214"
     }
 
     /// Cerebras runs its default model with high reasoning unless asked not to. That takes the
@@ -299,6 +313,23 @@ struct ChatCompletionsRequest<'a> {
     max_completion_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Reasoning>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<Hosts>,
+}
+
+#[derive(Serialize)]
+struct Reasoning {
+    effort: &'static str,
+}
+
+/// Which companies OpenRouter may send a request to.
+#[derive(Serialize)]
+struct Hosts {
+    order: &'static [&'static str],
+    /// Only those that keep nothing of it.
+    zdr: bool,
 }
 
 #[derive(Serialize)]
@@ -360,6 +391,15 @@ mod tests {
         assert_eq!(body["max_tokens"], 1_024);
     }
 
+    #[test]
+    fn openrouters_default_goes_to_a_fast_host_that_keeps_nothing() {
+        let preset = inflect_core::find_provider_preset("openrouter").expect("preset");
+        let body = request("openrouter.ai", preset.default_model);
+        assert_eq!(body["reasoning"]["effort"], "none");
+        assert_eq!(body["provider"]["zdr"], true);
+        assert_eq!(body["provider"]["order"][0], "primeintellect");
+    }
+
     /// Some models answer a setting they do not know with an error.
     #[test]
     fn no_other_model_or_service_gets_the_setting() {
@@ -368,9 +408,13 @@ mod tests {
             ("api.together.ai", "Qwen/Qwen3.5-9B"),
             ("api.groq.com", "qwen-3.8-27b"),
             ("api.openai.com", "gpt-4.1-mini"),
+            ("openrouter.ai", "openai/gpt-6-luna"),
+            ("api.together.ai", "deepseek/deepseek-v4.1-flash-1214"),
         ] {
             let body = request(host, model);
-            assert!(body.get("reasoning_effort").is_none(), "{host} {model}");
+            for setting in ["reasoning_effort", "reasoning", "provider"] {
+                assert!(body.get(setting).is_none(), "{host} {model} {setting}");
+            }
         }
     }
 }

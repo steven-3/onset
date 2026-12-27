@@ -286,6 +286,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     }
 
     private func handleSystemWakeOrSessionActive() {
+        updater.lookNow()
         guard shouldArmHotkey else { return }
         if !hotkeyArmed {
             attemptArmHotkey()
@@ -475,6 +476,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
                 let response: Data
                 switch request.operation {
                 case .menuFrame(let frame):
+                    if frame != nil { updater.lookNow() }
                     pill.menuFrame = frame
                     return
                 case .windowOpen(let open):

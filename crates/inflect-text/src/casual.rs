@@ -3,7 +3,8 @@
 //! semicolons and colons after it, so sentences run on with one space between them, and a
 //! sentence starts in lower case unless its first word keeps a capital for its own sake. Any
 //! other word (an emoticon, a `:name:` code, a URL, a path, a file name, code, an emoji) stays as
-//! Clean wrote it, case included, but for the full stop that ends its sentence.
+//! Clean wrote it, case included, but for the full stop that ends its sentence. Last, a phrase that
+//! people type as letters is written that way ([`SHORTHAND`]).
 
 use crate::smart;
 use crate::vocab::VocabMatcher;
@@ -33,6 +34,15 @@ const KEEP_STOP_AFTER: &[&str] = &[
 /// capital.
 const TITLES: &[&str] = &["mr", "mrs", "ms", "dr", "prof", "st"];
 
+/// What people say in full and type as letters, always in lower case. Only exclamations that have
+/// one short form everybody reads.
+const SHORTHAND: &[(&[&str], &str)] = &[
+    (&["what", "the", "fuck"], "wtf"),
+    (&["what", "the", "hell"], "wth"),
+    (&["shut", "the", "fuck", "up"], "stfu"),
+    (&["oh", "my", "god"], "omg"),
+];
+
 /// Casual's text for `clean`, the Clean text of a dictation. Text in another language comes out
 /// as Clean wrote it, and so does any text these rules would empty or change in more than they
 /// may (see [`keeps_what_was_said`]).
@@ -44,7 +54,43 @@ pub(crate) fn write(clean: &str, vocabulary: &VocabMatcher) -> String {
     if casual.is_empty() || !keeps_what_was_said(clean, &casual) {
         return clean.to_owned();
     }
-    casual
+    shorten(clean, &casual)
+}
+
+/// `casual` with each phrase of [`SHORTHAND`] as its letters. `clean` has the same words and still
+/// says where a sentence ends, and a phrase never runs over that.
+fn shorten(clean: &str, casual: &str) -> String {
+    let (said, words) = (split(clean), split(casual));
+    let mut out = String::with_capacity(casual.len());
+    let mut i = 0;
+    while let Some(word) = words.get(i) {
+        out.push_str(word.gap);
+        if let Some((phrase, letters)) = SHORTHAND
+            .iter()
+            .find(|(phrase, _)| says(&said[i..], phrase))
+        {
+            i += phrase.len();
+            out.push_str(parts(word.text).lead);
+            out.push_str(letters);
+            out.push_str(parts(words[i - 1].text).tail);
+        } else {
+            i += 1;
+            out.push_str(word.text);
+        }
+    }
+    out
+}
+
+/// Whether `words` open with `phrase`, on one line and with nothing but a comma between its words.
+fn says(words: &[Word<'_>], phrase: &[&str]) -> bool {
+    words.len() >= phrase.len()
+        && phrase.iter().enumerate().all(|(i, wanted)| {
+            let Parts { lead, core, tail } = parts(words[i].text);
+            core.eq_ignore_ascii_case(wanted)
+                && !words[i].code
+                && (i == 0 || lead.is_empty() && !words[i].gap.contains('\n'))
+                && (i + 1 == phrase.len() || matches!(tail, "" | ","))
+        })
 }
 
 /// A word of the text and the whitespace before it.

@@ -28,7 +28,7 @@ use thiserror::Error;
 pub fn check_interval(channel: UpdateChannel) -> Duration {
     const MINUTE: u64 = 60;
     Duration::from_secs(match channel {
-        UpdateChannel::Nightly => 30 * MINUTE,
+        UpdateChannel::Nightly => 15 * MINUTE,
         UpdateChannel::Stable => 24 * 60 * MINUTE,
     })
 }
@@ -37,7 +37,7 @@ pub fn check_interval(channel: UpdateChannel) -> Duration {
 /// `failures` in a row got none. A Mac or PC that starts without a network is not left without
 /// updates for a day.
 pub fn retry_delay(failures: u32) -> Duration {
-    const MINUTES: [u64; 4] = [1, 5, 15, 30];
+    const MINUTES: [u64; 3] = [1, 5, 15];
     let step = (failures.saturating_sub(1) as usize).min(MINUTES.len() - 1);
     Duration::from_secs(MINUTES[step] * 60)
 }
