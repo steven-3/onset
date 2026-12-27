@@ -69,21 +69,24 @@ pub fn element(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Own
     }
 }
 
-/// The first of the elements that the attribute `name` lists.
-pub fn first(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
+/// The elements that the attribute `name` lists.
+pub fn elements(of: onset.os.mac.cf.Ref, name: str) -> Vec<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
+    let found: Vec<onset.os.mac.cf.Owned> = Vec.new_linear()
     match move value(of, name) {
         .Some(list) => {
             defer onset.os.mac.cf.release(move list)
-            if onset.os.mac.cf.Cf.type_id(list.as_ref()) != Access.array_type() { return .None }
-            if Access.array_length(list.as_ref()) == 0 { return .None }
-            if Access.array_at(list.as_ref(), 0) is .Some(found) {
-                let _ = Access.set_timeout(found, TIMEOUT)
-                return .Some(onset.os.mac.cf.Cf.retain_object(found))
+            if onset.os.mac.cf.Cf.type_id(list.as_ref()) == Access.array_type() {
+                for i in 0..Access.array_length(list.as_ref()) {
+                    if Access.array_at(list.as_ref(), i) is .Some(element) {
+                        let _ = Access.set_timeout(element, TIMEOUT)
+                        found.push_linear(move onset.os.mac.cf.Cf.retain_object(element))
+                    }
+                }
             }
-            .None
         }
-        .None => .None
+        .None => ()
     }
+    found
 }
 
 pub fn text(of: onset.os.mac.cf.Ref, name: str) -> Option<str> needs { System, std.Unsafe } { text_in(move value(of, name)) }

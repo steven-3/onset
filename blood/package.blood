@@ -2,5 +2,22 @@ Package {
     name: "onset"
     version: "0.1.0"
     test_deps: [Dep { name: "mac_frameworks", allow_ffi: true }]
-    ffi: Ffi { symbols: ["onset_*", "AudioDevice*", "AudioObject*", "AX*", "CF*", "CG*", "kCF*", "Sec*", "kSec*", "memmove", "@indirect"] }
+    ffi: Ffi {
+        symbols: [
+            "onset_*", "@indirect", "memmove"
+            "AX*", "AudioDevice*", "AudioObject*", "CF*", "CG*", "Sec*", "kCF*", "kSec*"
+            "objc_autoreleasePool*"
+            "NSPasteboard", "NSPasteboardItem"
+            "changeCount", "clearContents", "dataForType:", "generalPasteboard", "new", "pasteboardItems"
+            "pasteboardWithName:", "prepareForNewContentsWithOptions:", "releaseGlobally", "setData:forType:"
+            "types", "writeObjects:"
+            "objc_getClass", "objc_allocateClassPair", "objc_registerClassPair", "class_add*", "sel_registerName"
+            "object_setInstanceVariable", "object_getInstanceVariable"
+            "NSURL*", "NSMutableURLRequest"
+            "URLWithString:", "cancel", "code", "dataTaskWithRequest:", "ephemeralSessionConfiguration", "host"
+            "invalidateAndCancel", "localizedDescription", "requestWithURL:", "response", "resume", "scheme"
+            "sessionWithConfiguration:", "setDelegate:", "setHTTP*", "setTimeoutInterval:", "setURL*"
+            "setValue:forHTTPHeaderField:", "statusCode", "user", "valueForHTTPHeaderField:"
+        ]
+    }
 }
