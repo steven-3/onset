@@ -1,0 +1,79 @@
+namespace compare.text.learn.watch
+
+@derive(std.Json)
+priv struct Field { inserted: str, whole: str, terms: Vec<str>, told: bool, looks: Vec<Shown>, leaves: bool }
+
+@derive(std.Json)
+priv struct Shown { text: str, after: u64 }
+
+priv fn units(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+priv fn field(text: str) -> onset.core.ports.FieldText {
+    let at = text.find_byte_in(0, text.len(), '|')
+    if at == text.len() { return onset.core.ports.FieldText { text: text.clone(), start: 0, at_end: true, cursor: .None } }
+    onset.core.ports.FieldText { text: "${text[..at]}${text[at + 1..]}", start: 0, at_end: true, cursor: .Some(units(text[..at])) }
+}
+
+priv fn cut(whole: onset.core.ports.FieldText, range: onset.core.voice.Span) -> onset.core.ports.FieldText {
+    let text = ""
+    let at: u64 = 0
+    let start: Option<u64> = .None
+    for c in whole.text.chars() {
+        let n: u64 = if c > 0xffff { 2 } else { 1 }
+        if at >= range.start && at + n <= range.end {
+            if start.is_none() { start = .Some(at) }
+            text.push_char(c)
+        }
+        at += n
+    }
+    onset.core.ports.FieldText { text, start: start ?? std.num.min(range.start, at), at_end: range.end >= at, cursor: whole.cursor }
+}
+
+priv fn say(noticed: Vec<onset.text.learn.watch.Noticed>, how: str) -> str {
+    let out = how.clone()
+    for n in noticed { out.push(" ${n.correction.heard}>${n.correction.replacement} ${n.is_spelling} ${n.replaces_last}") }
+    out
+}
+
+priv fn show(range: onset.core.voice.Span) -> str { "${range.start}..${range.end}" }
+
+priv fn follow(case: Field) -> Vec<str> {
+    let whole = field(case.whole)
+    let cursor = whole.cursor ?? units(whole.text)
+    let .Some(range) = onset.text.learn.watch.Watched.first_range(case.inserted, cursor) else { return ["too long"] }
+    let found = onset.text.learn.watch.Watched.find(case.inserted, cut(whole, range))
+    let .Some(watched) = found else { return ["not there ${show(range)}"] }
+    watched.knows(case.terms)
+    if case.told { watched.app_tells() }
+    let out: Vec<str> = []
+    let now: u64 = 1_000_000_000_000
+    for look in case.looks {
+        now += look.after * 1_000_000
+        let next = watched.range()
+        let said = match watched.look(cut(field(look.text), next), now) {
+            .There(noticed) => say(noticed, "there")
+            .Gone(noticed) => say(noticed, "gone")
+        }
+        out.push("${show(next)} $said ${watched.is_waiting()}")
+    }
+    let before = if watched.range_before(case.inserted) is .Some(earlier) { "Some(${show(earlier)})" } else { "None" }
+    let end = if case.leaves { watched.left() } else { watched.lost(now) }
+    out.push("$before ${say(end, "end")}")
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "follow" => c.run(follow)
+        _ => {}
+    }
+}
+
+@export("compare_text_learn_watch")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

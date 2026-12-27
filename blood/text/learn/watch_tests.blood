@@ -1,0 +1,218 @@
+namespace onset.text.learn.watch
+
+const SAID: str = "Please ask Katelyn about the keys."
+const FIXED: str = "Please ask Kaitlyn| about the keys."
+const NOW: u64 = 1_000_000_000_000
+const SECOND: u64 = 1_000_000_000
+
+/// A field that holds `text`, with the cursor where `|` stands, or nowhere.
+priv fn field(text: str) -> onset.core.ports.FieldText {
+    let at = text.find_byte_in(0, text.len(), '|')
+    if at == text.len() { return onset.core.ports.FieldText { text: text.clone(), start: 0, at_end: true, cursor: .None } }
+    onset.core.ports.FieldText { text: "${text[..at]}${text[at + 1..]}", start: 0, at_end: true, cursor: .Some(utf16(text[..at])) }
+}
+
+/// The part of `whole` that a platform would read for `range`.
+priv fn cut(whole: onset.core.ports.FieldText, range: onset.core.voice.Span) -> onset.core.ports.FieldText {
+    let text = ""
+    let at: u64 = 0
+    for c in whole.text.chars() {
+        if at >= range.start && at < range.end { text.push_char(c) }
+        at += if c > 0xffff { 2 } else { 1 }
+    }
+    onset.core.ports.FieldText { text, start: std.num.min(range.start, at), at_end: range.end >= at, cursor: whole.cursor }
+}
+
+priv fn watch(inserted: str, whole: str) -> Watched needs { std.test.Asserts } {
+    let all = field(whole)
+    let range = Watched.first_range(inserted, all.cursor ?? utf16(all.text)) ?? span(0, 0)
+    let found = Watched.find(inserted, cut(all, range))
+    std.test.assert_eq(whole, found.is_some(), true)
+    found ?? empty()
+}
+
+/// Stands for an insertion that was not found, after the test has failed.
+priv fn empty() -> Watched {
+    Watched { inserted: "", old: [], current: [], ours: span(0, 0), offsets: [], start: 0, length: 0, edges: Edges {} }
+}
+
+priv fn pairs(noticed: [Noticed]) -> str {
+    let out = ""
+    for n in noticed { out.push("${n.correction.heard}>${n.correction.replacement} ") }
+    out
+}
+
+/// What a look finds: "there" or "gone", and the corrections.
+priv fn look(mut w: Watched, text: str, now: u64) -> str {
+    let range = w.range()
+    match w.look(cut(field(text), range), now) {
+        .There(noticed) => "there ${pairs(noticed)}"
+        .Gone(noticed) => "gone ${pairs(noticed)}"
+    }
+}
+
+priv fn learned(inserted: str, edited: str) -> str needs { std.test.Asserts } {
+    let w = watch(inserted, inserted)
+    let found: Vec<onset.text.learn.CorrectionCandidate> = []
+    for wait in [0u64, 4] {
+        let range = w.range()
+        match w.look(cut(field(edited), range), NOW + wait * SECOND) {
+            .There(noticed) | .Gone(noticed) => for n in noticed { found.push(n.correction.clone()) }
+        }
+    }
+    if found.len() == 0 { return "-" }
+    std.test.assert_eq(edited, found.len(), 1)
+    let entries: Vec<onset.core.vocab.VocabEntry> = []
+    let .Some(word) = onset.text.learn.teach.teach(mut entries, found[0], inserted) else { return "-" }
+    "${word.heard}>${word.term}"
+}
+
+test "the table of edits teaches what it says" {
+    provide { std.sys.Host } {
+        let read: u64 = 0
+        for line in std.sys.Fs.read_text("../crates/inflect-text/tests/data/edits.txt")?.split("\n") {
+            let cells = line.split("|")
+            if line == "" || line.starts_with("#") { continue }
+            assert cells.len() == 3
+            std.test.assert_eq(line, learned(cells[0], cells[1]), if cells[2].starts_with("-") { "-" } else { cells[2].clone() })
+            read += 1
+        }
+        assert read > 200
+    }
+}
+
+test "text typed around the insertion does not matter" {
+    for case in [
+        ["Hi there. Please ask Katelyn about the keys.|", "Hi there. Please ask Kaitlyn| about the keys. She has two."]
+        ["Please ask Katelyn about the keys.| Bye.", "Good morning! Please ask Kaitlyn| about the keys. Bye."]
+        ["One\nPlease ask Katelyn about the keys.|\nTwo", "One more line\nPlease ask Kaitlyn| about the keys.\nTwo and three"]
+        ["Please ask Katelyn about the keys.|", "Please ask Kaitlyn| about the keys. Please ask Dana about the car."]
+    ] {
+        let w = watch(SAID, case[0])
+        std.test.assert_eq(case[1], look(mut w, case[1], NOW), "there ")
+        assert w.is_waiting()
+        std.test.assert_eq(case[1], look(mut w, case[1], NOW + 3 * SECOND), "there Katelyn>Kaitlyn ")
+        std.test.assert_eq(case[1], look(mut w, case[1], NOW + 3 * SECOND), "there ")
+        assert !w.is_waiting()
+    }
+}
+
+test "an insertion far down is followed when text before it grows" {
+    let before = "Many words stand before it here. ".repeat(40)
+    let w = watch(SAID, "$before$SAID|")
+    let now = NOW
+    let typed = ""
+    for letter in "Forty more letters come in at the very top. ".repeat(3).chars() {
+        typed.push_char(letter)
+        assert look(mut w, "$typed|$before$SAID", now) == "there "
+        now += SECOND / 10
+    }
+    assert look(mut w, "$typed${before}Please ask Kaitlyn about the keys.|", now) == "there Katelyn>Kaitlyn "
+}
+
+test "a word counts once the cursor has left it" {
+    let w = watch(SAID, "$SAID|")
+    for typing in [
+        "Please ask Katelyn| about the keys."
+        "Please ask Ka|telyn about the keys."
+        "Please ask Kai|telyn about the keys."
+        "Please ask Kait|elyn about the keys."
+        "Please ask Kait|lyn about the keys."
+        "Please ask Kaitlyn| about the keys."
+    ] { std.test.assert_eq(typing, look(mut w, typing, NOW), "there ") }
+    assert look(mut w, "Please ask Kaitlyn about the keys.|", NOW) == "there Katelyn>Kaitlyn "
+}
+
+test "a word somebody goes on with is learned as it ends up" {
+    let w = watch(SAID, "$SAID|")
+    assert look(mut w, "Please ask Kaitelyn| about the keys.", NOW) == "there "
+    let .There(first) = w.look(field("Please ask Kaitelyn| about the keys."), NOW + 5 * SECOND) else { return assert false }
+    assert first.len() == 1 && !first[0].replaces_last
+    let .There(second) = w.look(field("Please ask Kaitlyn about the keys.|"), NOW + 6 * SECOND) else { return assert false }
+    assert pairs(second) == "Katelyn>Kaitlyn " && second[0].replaces_last
+}
+
+test "a message that is sent counts as it was last seen" {
+    let told = watch(SAID, "$SAID|")
+    told.app_tells()
+    assert look(mut told, FIXED, NOW) == "there "
+    assert look(mut told, "|", NOW + SECOND * 4 / 10) == "gone Katelyn>Kaitlyn "
+    // In an app that does not tell, letters may have come after the only look at it.
+    let once = watch(SAID, "$SAID|")
+    assert look(mut once, FIXED, NOW) == "there "
+    assert look(mut once, "|", NOW + SECOND * 4 / 10) == "gone "
+    let twice = watch(SAID, "$SAID|")
+    assert look(mut twice, FIXED, NOW) == "there "
+    assert look(mut twice, FIXED, NOW + SECOND) == "there "
+    assert look(mut twice, "|", NOW + 2 * SECOND) == "gone Katelyn>Kaitlyn "
+    // Sent in the same moment: letters may be missing.
+    let quick = watch(SAID, "$SAID|")
+    quick.app_tells()
+    assert look(mut quick, FIXED, NOW) == "there "
+    assert look(mut quick, "|", NOW + SECOND / 25) == "gone "
+    // Another message in the same field is not the one that was dictated.
+    let other = watch(SAID, "$SAID|")
+    assert look(mut other, "Lunch at noon with Kaitlyn and the others?|", NOW) == "gone "
+}
+
+test "a field the user leaves counts as it was last seen" {
+    let w = watch(SAID, "$SAID|")
+    assert look(mut w, FIXED, NOW) == "there "
+    assert pairs(w.left()) == "Katelyn>Kaitlyn "
+    assert w.left().len() == 0
+    let lost = watch(SAID, "$SAID|")
+    assert look(mut lost, FIXED, NOW) == "there "
+    assert lost.lost(NOW).len() == 0
+}
+
+test "a single name alone and two corrections in one text are followed" {
+    let alone = watch("Katelyn", "Katelyn|")
+    assert look(mut alone, "Kaitlyn is late|", NOW) == "there Katelyn>Kaitlyn "
+    let said = "Tell Katelyn that Steven has the ladder."
+    let w = watch(said, said)
+    assert look(mut w, "Tell Kaitlyn that |Steven has the ladder.", NOW) == "there Katelyn>Kaitlyn "
+    assert look(mut w, "Tell Kaitlyn that Stephen has the ladder.|", NOW) == "there Steven>Stephen "
+    assert look(mut w, "Tell Kaitlyn that Stephen has a big ladder.|", NOW) == "there "
+}
+
+test "an insertion is found only where it is" {
+    assert Watched.find(SAID, field("Something else is here.|")).is_none()
+    assert Watched.find(SAID, field("|")).is_none()
+    assert Watched.find("...", field("...|")).is_none()
+    assert Watched.first_range("word ".repeat(2_000), 10_000).is_none()
+    // Twice in the field: the one at the cursor is the new one.
+    let w = watch("Hi Katelyn", "Hi Katelyn and Hi Katelyn|")
+    assert look(mut w, "Hi Kaitlyn and Hi Katelyn|", NOW) == "there "
+}
+
+/// Chromium leaves the breaks between paragraphs out of what it reads.
+test "an insertion glued to the paragraphs around it is followed" {
+    for case in [
+        ["Hi team,", SAID, "", "Please ask Kaitlyn about the keys."]
+        ["First line", SAID, "Best wishes", "Please ask Kaitlyn about the keys."]
+        ["", SAID, "Best wishes", "Please ask Kaitlyn about the keys."]
+        ["Hi team,", "Katelyn will bring the keys.", "", "Kaitlyn will bring the keys."]
+        ["First line", "Katelyn will bring the keys.", "Best wishes", "Kaitlyn will bring the keys."]
+        ["Hi team,", "I will ask Katelyn", "Best wishes", "I will ask Kaitlyn"]
+    ] {
+        let w = watch(case[1], "${case[0]}${case[1]}|${case[2]}")
+        let edited = "${case[0]}${case[3]}${case[2]}"
+        let first = look(mut w, edited, NOW)
+        let second = look(mut w, edited, NOW + 4 * SECOND)
+        std.test.assert_eq(edited, first == "there Katelyn>Kaitlyn " || second == "there Katelyn>Kaitlyn ", true)
+    }
+    let typed = watch(SAID, "Hi team,$SAID|Best wishes")
+    for text in ["Hi teams,${SAID}Best wishes", "Hi teams,${SAID}Kind wishes", "Hi teams,${SAID}Marta"] {
+        std.test.assert_eq(text, look(mut typed, text, NOW), "there ")
+    }
+}
+
+test "paragraphs read without their breaks are followed" {
+    let glued = "Hello there my friend.${SAID}See you."
+    let w = watch("Hello there my friend.\n\n$SAID\n\nSee you.", "$glued|")
+    assert look(mut w, "Hello there my friend.Please ask Kaitlyn| about the keys.See you.", NOW) == "there "
+    assert look(mut w, "|", NOW + SECOND) == "gone "
+    // The last word of a paragraph.
+    let last = watch("Please ask Katelyn\nShe has the keys.", "Please ask KatelynShe has the keys.|")
+    assert look(mut last, "Please ask KaitlynShe has the keys.|", NOW) == "there Katelyn>Kaitlyn "
+}

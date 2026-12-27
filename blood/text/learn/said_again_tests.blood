@@ -1,0 +1,26 @@
+namespace onset.text.learn.said_again
+
+test "the same said again with one name right teaches it" {
+    for case in [
+        ["Move the files to versel before lunch.", "Move the files to Vercel before lunch.", "versel", "Vercel"]
+        ["So can you run it with clawed code for me?", "Can you run it with Claude code for me", "clawed", "Claude"]
+        ["We render the video with hicks field today.", "We render the video with Higgsfield today.", "hicks field", "Higgsfield"]
+    ] {
+        std.test.assert_eq(case[1], said_again(case[0], case[1]), .Some(onset.text.learn.CorrectionCandidate { heard: case[2].clone(), replacement: case[3].clone() }))
+    }
+    for case in [
+        ["Please ask Katelyn about the keys.", "Please ask Kaitlyn about the keys.", "either may be right"]
+        ["Move the files to Vercel before lunch.", "Move the files to versel before lunch.", "worse"]
+        ["Please ask Dana about the keys.", "Please ask Priya about the keys.", "another person"]
+        ["Move the files to versel before lunch.", "Move the boxes to Vercel after lunch.", "another sentence"]
+        ["Take it to the garden.", "Take it to the garden.", "the same"]
+        ["The clawed thing", "Claude", "too short"]
+        ["Is it the versel?", "Is it the Vercel?", "nothing around it but small words"]
+    ] { std.test.assert_eq(case[2], said_again(case[0], case[1]), .None) }
+}
+
+test "a name spelled out loud is a correction and an ordinary word is none" {
+    assert spelled_out("Ask Caitlin, K-A-I-T-L-Y-N, about it.") == [onset.text.learn.CorrectionCandidate { heard: "Caitlin", replacement: "Kaitlyn" }]
+    assert spelled_out("Clear the cash, spelled C-A-C-H-E, first.").len() == 0
+    assert spelled_out("Give me the keys.").len() == 0
+}

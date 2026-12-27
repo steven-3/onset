@@ -1,44 +1,338 @@
 namespace onset.text.known_names
 
 // Names of the tools, models and apps that people who work with software say, written right without
-// anybody teaching them. The port of `crates/inflect-text/src/known_names/mod.rs`, so far only what
-// other modules use.
+// anybody teaching them: "T three code" is "T3 Code" and "a pen 2.5 model" is "Qwen 2.5". The
+// built-in names are in `list`. The names of the apps that run on this computer come with each
+// dictation and are matched the same way. The port of `crates/inflect-text/src/known_names/mod.rs`.
+//
+// Many of them are ordinary words too, or are heard as one. Such a word becomes the name only where
+// the words beside it say so (see `signs`). In doubt it stays as heard. The user's own words come
+// first: what their vocabulary reads or writes is left to it.
+
+/// The most words one name is heard as: "graph Q L", "P N P M", "you eye are L".
+const MOST_WORDS: u64 = 5
+/// More letters than any name has.
+const LONGEST: u64 = 24
+
+/// How a running app is heard, and how it is written.
+priv struct Way { heard: str, write: str }
 
 /// The apps a dictation may name: the one its words go to and the others that run.
 pub struct AppNames {
-    /// The letters of every app, the one the words go to first.
-    running: Vec<str>
+    /// The names that are no ordinary words.
+    priv ways: Vec<Way>
+    /// The letters of every app, as `key` gives them, the one the words go to first.
+    priv running: Vec<str>
 }
 
+pub fn AppNames.none() -> AppNames { AppNames { ways: [], running: [] } }
+
 /// `names` as the system gives them, the app the words go to first.
-pub fn AppNames.new(names: [str]) -> AppNames { if names.len() == 0 { AppNames { running: [] } } else { onset.text.not_ported.yet() } }
+pub fn AppNames.new(names: [str]) -> AppNames {
+    let ways: Vec<Way> = []
+    let running: Vec<str> = []
+    for full in names {
+        let name = plain_name(full)
+        if name.len() == 0 { continue }
+        let letters = key(name)
+        // A built-in name knows better how it is heard.
+        if !is_ordinary_name(name) && letters.len() >= 4 && onset.text.known_names.list.heard(letters).is_none() {
+            for heard in spoken(letters) {
+                if !ways.any({ known => known.heard == heard }) { ways.push(Way { heard: heard.clone(), write: name.to_owned() }) }
+            }
+        }
+        running.push(letters)
+    }
+    AppNames { ways, running }
+}
 
 /// The names a dictation is likely to have whatever its window shows: the built-in ones that mean
 /// nothing else, and `apps`, the running apps as the system names them.
-pub fn names_to_know(_apps: [str]) -> Vec<str> { onset.text.not_ported.yet() }
+pub fn names_to_know(apps: [str]) -> Vec<str> {
+    let names: Vec<str> = Vec.with_capacity(onset.text.known_names.list.SURE.len() + apps.len())
+    for name in onset.text.known_names.list.SURE { names.push(name.clone()) }
+    for full in apps {
+        let name = plain_name(full)
+        if name.len() > 0 && !is_ordinary_name(name) { names.push(name.to_owned()) }
+    }
+    names
+}
+
+/// "Notes" and "System Settings" are words first. `name` is ASCII.
+priv fn is_ordinary_name(name: str) -> bool {
+    let at: u64 = 0
+    while at < name.len() {
+        let from = at
+        while at < name.len() && std.text.is_ascii_alnum(name.byte(at)) { at += 1 }
+        if at > from && !onset.text.learn.ordinary.is_ordinary(onset.core.chars.ascii_lowercase(name[from..at])) { return false }
+        at += 1
+    }
+    true
+}
+
+/// An app's name without what a build adds to it: "T3 Code" of "T3 Code (Nightly)". Empty for one
+/// that is not written in ASCII, or longer than a name.
+priv fn plain_name(full: str) -> view str {
+    let open = std.num.min(full.find_byte_in(0, full.len(), '('), full.find_byte_in(0, full.len(), '['))
+    let from = onset.core.chars.skip_spaces(full[..open], 0)
+    let to = onset.core.chars.skip_spaces_back(full, from, open)
+    while true {
+        let space = to
+        while space > from && full.byte(space - 1) != ' ' { space -= 1 }
+        if space == from || !is_build(onset.core.chars.ascii_lowercase(full[space..to])) { break }
+        to = onset.core.chars.skip_spaces_back(full, from, space - 1)
+    }
+    let name: [u8] = full[from..to]
+    if name.len() <= 40 && name.all({ b => b < 128 }) { full[from..to] } else { "" }
+}
+
+priv fn is_build(word: str) -> bool {
+    match word {
+        "alpha" | "beta" | "canary" | "dev" | "insiders" | "nightly" | "preview" | "-" => true
+        _ => false
+    }
+}
+
+/// The ways a name with these `letters` is heard, spelled as `AppNames.named` looks it up. A digit may
+/// be written as its word and the letter before it as its name: "T3" is "tea three".
+priv fn spoken(letters: str) -> Vec<str> {
+    let ways: Vec<str> = [""]
+    for at in 0..letters.len() {
+        let byte = letters.byte(at)
+        let says: view str = if std.text.is_ascii_digit(byte) {
+            digit_words(byte)
+        } else if at == 0 && letters.len() > 1 && std.text.is_ascii_digit(letters.byte(1)) {
+            letter_names(byte)
+        } else {
+            ""
+        }
+        if says.len() == 0 {
+            for way in mut ways { way.push(letters[at..at + 1]) }
+            continue
+        }
+        let longer: Vec<str> = []
+        for way in ways {
+            if longer.len() == 32 { break }
+            let one = way.clone()
+            one.push(letters[at..at + 1])
+            longer.push(one)
+            for say in onset.core.strings.words(says) { if longer.len() < 32 { longer.push("$way$say") } }
+        }
+        ways = longer
+    }
+    ways.map({ way => onset.text.phonetic.normalize(way) })
+}
+
+priv fn digit_words(digit: u8) -> view str from {} {
+    match digit {
+        '0' => "zero oh"
+        '1' => "one"
+        '2' => "two to too"
+        '3' => "three"
+        '4' => "four for"
+        '5' => "five"
+        '6' => "six"
+        '7' => "seven"
+        '8' => "eight"
+        _ => "nine"
+    }
+}
+
+priv fn letter_names(letter: u8) -> view str from {} {
+    match letter {
+        'b' => "be bee"
+        'c' => "see sea"
+        'g' => "gee"
+        'k' => "kay"
+        'p' => "pea pee"
+        'q' => "cue queue"
+        'r' => "are"
+        't' => "tea tee"
+        'x' => "ex"
+        _ => ""
+    }
+}
+
+/// Adds the letters and digits of `text` in lower case.
+priv fn push_key(mut out: str, text: str) {
+    let bytes: [u8] = text
+    for b in bytes { if std.text.is_ascii_alnum(b) { out.push_byte(std.text.ascii_lower(b)) } }
+}
+
+/// The letters and digits of `text`, in lower case.
+priv fn key(text: str) -> str {
+    let out = ""
+    push_key(mut out, text)
+    out
+}
 
 /// `text` with the names in it written right, or `None` when there is none to write.
-pub fn write_names(_text: str, _own: onset.text.vocab.VocabMatcher) -> Option<str> { onset.text.not_ported.yet() }
+pub fn write_names(text: str, own: onset.text.vocab.VocabMatcher) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out { text: "" }
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < words.len() {
+        if name_at(words, i, own) is .Some(found) {
+            if out.text.len() == 0 { out = onset.text.smart.words.Out.with_capacity(text.len()) }
+            for at in copied..i { out.word(words[at]) }
+            out.gap(words[i].gap)
+            out.push(words[i].lead)
+            out.push(found.write)
+            out.push(words[found.end - 1].trail)
+            i = found.end
+            copied = i
+        } else {
+            i += 1
+        }
+    }
+    if copied == 0 { return .None }
+    for at in copied..words.len() { out.word(words[at]) }
+    .Some(out.finish())
+}
 
-/// Whether `word` is a word of a built-in name and no ordinary word, spelled as the name is.
-pub fn is_word_of_a_name(_word: str) -> bool { onset.text.not_ported.yet() }
+/// A name to write in place of the words before `end`.
+priv struct Found { end: u64, write: str }
+
+/// The name that starts at `i` and the word after it, unless it is written right already.
+priv fn name_at(words: [onset.text.smart.words.Word], i: u64, own: onset.text.vocab.VocabMatcher) -> Option<Found> {
+    if !onset.core.strings.all(words[i].lead, { c => onset.core.strings.in_set("\"'“‘([", c) }) { return .None }
+    let letters = ""
+    let best = Found { end: 0, write: "" }
+    for end in i + 1..std.num.min(words.len(), i + MOST_WORDS) + 1 {
+        let word = words[end - 1]
+        if end > i + 1 && (!joins(words[end - 2]) || word.lead.len() > 0 || word.starts_line()) { break }
+        // "vercel.json", "api_key" and "docker/build" are code.
+        if onset.core.strings.starts_with_any(word.trail, "/_\\(=@") { break }
+        if onset.core.strings.any(word.core, { c => !std.text.is_alphanumeric(c) && !onset.core.strings.in_set(".-'’", c) }) { break }
+        let before = letters.len()
+        push_key(mut letters, word.core)
+        let part = letters.len() - before
+        // "Z-A-P-I-E-R" is a spelling, which has a rule of its own.
+        if part == 0 || letters.len() > LONGEST || (part > 4 && is_split_all_over(word.core, '-')) { break }
+        let around = onset.text.known_names.signs.Around { words, start: i, end }
+        if read(letters, around, own.apps()) is .Some(name) {
+            best = Found { end, write: name.to_owned() }
+            continue
+        }
+        if possessive(word.core) is .Some(at) {
+            let one: view str = letters[..before + key(word.core[..at]).len()]
+            if read(one, around, own.apps()) is .Some(name) {
+                best = Found { end, write: name.to_owned() }
+                best.write.push(word.core[at..])
+            }
+        } else if end == i + 1 && letters.ends_with("s") && letters != "cis" {
+            if onset.text.known_names.list.heard(letters[..letters.len() - 1]) is .Some(heard) && heard.kind is .Letters && !around.is_being_spelled() {
+                best = Found { end, write: heard.write.to_owned() }
+                best.write.push("s")
+            }
+        }
+    }
+    if best.end == 0 { return .None }
+    let around = onset.text.known_names.signs.Around { words, start: i, end: best.end }
+    // "npm install react": a package has small letters.
+    if around.is_typed_as_a_package() {
+        if onset.core.strings.has_any(best.write, " .") { return .None }
+        best.write = onset.core.chars.lowercase(best.write)
+    }
+    let said = words[i].core.to_owned()
+    for at in i + 1..best.end {
+        said.push(" ")
+        said.push(words[at].core)
+    }
+    if said == best.write || is_own(words[i..best.end], said, best.write, own) { return .None }
+    .Some(best)
+}
+
+/// Every part of `word` between two of `mark` is one character: "Z-A-P", "E.S".
+priv fn is_split_all_over(word: str, mark: u8) -> bool {
+    if word.len() % 2 == 0 { return false }
+    for at in 0..word.len() { if (word.byte(at) == mark) == (at % 2 == 0) { return false } }
+    true
+}
+
+/// Whether the word after `word` may be of the same name: "E.S. lint" goes on, "Next. JS" does not.
+priv fn joins(word: onset.text.smart.words.Word) -> bool {
+    word.trail.len() == 0 || (word.trail == "." && word.core.len() > 1 && is_split_all_over(word.core, '.'))
+}
+
+/// The name that `letters` are heard for, when the words around them allow it.
+priv fn read(letters: str, around: onset.text.known_names.signs.Around, apps: AppNames) -> Option<view str> from { apps } {
+    let .Some(heard) = onset.text.known_names.list.heard(letters) else { return apps.named(letters) }
+    let .Some(sense) = sense_of(heard, letters, around) else { return .None }
+    let runs = apps.running.len() > 0 && apps.running.contains(key(heard.write))
+    if around.shows(heard, sense, runs) { .Some(heard.write) } else { .None }
+}
+
+priv fn AppNames.named(apps: AppNames, letters: str) -> Option<view str> from { apps } {
+    if apps.ways.len() == 0 || letters.len() < 4 { return .None }
+    let folded = onset.text.phonetic.normalize(letters)
+    for way in apps.ways { if way.heard == folded { return .Some(way.write) } }
+    .None
+}
+
+/// How sure these very words are the name, or nothing when they cannot be: `letters` alone do not
+/// tell "superbase" from "super base".
+priv fn sense_of(heard: onset.text.known_names.list.Heard, letters: str, around: onset.text.known_names.signs.Around) -> Option<onset.text.known_names.list.Sense> {
+    if around.is_being_spelled() { return .None }
+    let parts = around.words[around.start..around.end]
+    if parts.len() == 1 {
+        // Two words mean something else, "superbase" does not.
+        let joined = heard.spaced && !heard.own && !parts[0].core.contains("-")
+        return .Some(if joined && heard.sense is .Thing { .Always } else { heard.sense })
+    }
+    if !heard.own { return .Some(heard.sense) }
+    let spelled = true
+    let ordinary = true
+    let holds_on = false
+    for part in parts {
+        if part.core.len() == 1 {
+            ordinary = false
+            continue
+        }
+        spelled = false
+        let word = onset.core.chars.ascii_lowercase(part.core)
+        if onset.text.learn.ordinary.is_function_word(word) { holds_on = true }
+        if ordinary && !onset.text.learn.ordinary.is_ordinary(word) { ordinary = false }
+    }
+    // A whole word spelled out has a rule of its own. "When I phone her", "export it from my SQL file".
+    let another = if spelled { letters.len() > 4 } else { heard.kind is .Letters || holds_on || (parts[0].is("i") && !around.has_an_article()) }
+    if another { .None } else if ordinary { .Some(.Thing) } else { .Some(heard.sense) }
+}
 
 /// Whether `word` is a built-in name in some sentences and none in others: `write_names` knows from
 /// the words around it when "quinn" is "Qwen" and when it is somebody.
-pub fn may_be_a_name(_word: str) -> bool { onset.text.not_ported.yet() }
+pub fn may_be_a_name(word: str) -> bool {
+    if onset.text.known_names.list.heard(key(word)) is .Some(heard) { !(heard.sense is .Always) } else { false }
+}
 
 /// Whether `word` is one of somebody who works with software, or always a built-in name.
-pub fn is_about_software(_word: str) -> bool { onset.text.not_ported.yet() }
+pub fn is_about_software(word: str) -> bool {
+    if onset.text.known_names.signs.is_software(onset.core.chars.ascii_lowercase(word)) { return true }
+    if onset.text.known_names.list.heard(key(word)) is .Some(heard) { heard.sense is .Always } else { false }
+}
 
 /// Whether `word`, in any case, is a verb that a "to" and a place follow: "push it to GitHub".
-pub fn leads_to_a_place(word: str) -> bool { leads_to(onset.core.chars.ascii_lowercase(word)) }
+pub fn leads_to_a_place(word: str) -> bool { onset.text.known_names.signs.leads_to(onset.core.chars.ascii_lowercase(word)) }
 
-priv fn leads_to(word: str) -> bool {
-    match word {
-        "add" | "added" | "back" | "connect" | "deploy" | "export" | "forward" | "import" | "log" | "migrate"
-            | "migrated" | "move" | "moved" | "moving" | "port" | "ported" | "post" | "posted" | "publish" | "push"
-            | "pushed" | "send" | "sent" | "set" | "ship" | "switch" | "switched" | "switching" | "sync" | "upload"
-            | "uploaded" => true
-        _ => false
-    }
+/// Where the "'s" of "Vercel's" starts.
+priv fn possessive(core: str) -> Option<u64> {
+    if core.ends_with("'s") { return .Some(core.len() - 2) }
+    if core.ends_with("’s") { return .Some(core.len() - 4) }
+    .None
+}
+
+/// The user's vocabulary writes these words itself, or reads them as they are, or the window in
+/// front shows them so. `said` are the words with a space between them.
+priv fn is_own(words: [onset.text.smart.words.Word], said: str, name: str, own: onset.text.vocab.VocabMatcher) -> bool {
+    let parts = onset.core.strings.words(name)
+    for word in words { if own.is_shown(word.core) && !parts.any({ part => word.is(part) }) { return true } }
+    if own.is_empty() { return false }
+    if own.apply(said) != said { return true }
+    !parts.all({ part => own.has_own_word(part) }) && words.all({ word => own.reads(word.core) })
+}
+
+/// Whether `word` is a word of a built-in name and no ordinary word, spelled as the name is.
+pub fn is_word_of_a_name(word: str) -> bool {
+    onset.text.known_names.list.is_word(word) && !onset.text.learn.ordinary.is_ordinary(onset.core.chars.ascii_lowercase(word))
 }

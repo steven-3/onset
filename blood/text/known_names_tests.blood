@@ -1,0 +1,105 @@
+namespace onset.text.known_names
+
+priv fn written(said: str, apps: [str]) -> str {
+    write_names(said, onset.text.vocab.VocabMatcher.empty().with_apps(apps)) ?? said.clone()
+}
+
+test "names nobody taught" {
+    let said = [
+        ["Open the T three code window.", "Open the T3 Code window."]
+        ["I closed T3 code.", "I closed T3 Code."]
+        ["Quen is loading.", "Qwen is loading."]
+        ["Pull the Quinn model.", "Pull the Qwen model."]
+        ["The Penn model needs an update.", "The Qwen model needs an update."]
+        ["Try pen 2.5 on this.", "Try Qwen 2.5 on this."]
+        ["I have pen installed on the server.", "I have Qwen installed on the server."]
+        ["Ask cloud to rename the file.", "Ask Claude to rename the file."]
+        ["Start clawed code and wait.", "Start Claude Code and wait."]
+        ["Open it in cursor and run it.", "Open it in Cursor and run it."]
+        ["Install the cursor extension.", "Install the Cursor extension."]
+        ["Add a linear ticket for Ana.", "Add a Linear ticket for Ana."]
+        ["Move the issue to done in linear.", "Move the issue to done in Linear."]
+        ["Post it in slack when the build is done.", "Post it in Slack when the build is done."]
+        ["Write it as a react component.", "Write it as a React component."]
+        ["Build the docker image.", "Build the Docker image."]
+        ["The Superbase logs are empty.", "The Supabase logs are empty."]
+        ["It breaks on versal's side.", "It breaks on Vercel's side."]
+        ["Two A P I calls and three prs.", "Two API calls and three PRs."]
+        ["We get a cause error in the browser.", "We get a CORS error in the browser."]
+        ["Fix the E.S. Lint warnings.", "Fix the ESLint warnings."]
+        ["Run NPM install.", "Run npm install."]
+        ["Run npm install react and superbase.", "Run npm install react and Supabase."]
+        ["npm install Superbase vite", "npm install supabase vite"]
+        ["Sudo brew install docker.", "Sudo brew install docker."]
+        ["Use npm install for superbase.", "Use npm install for Supabase."]
+        ["Call me on my I phone.", "Call me on my iPhone."]
+        ["Generate the drizzle migration.", "Generate the Drizzle migration."]
+    ]
+    for pair in said { std.test.assert_eq(pair[0], written(pair[0], []), pair[1]) }
+}
+
+test "ordinary words stay" {
+    let said = [
+        "My pen ran out of ink."
+        "Use pen and paper for the first prototype."
+        "Tell me when the model is ready."
+        "Penn Station was packed."
+        "Tell Quinn I said hello."
+        "Ask Gwen about the login test."
+        "Move the cursor to the end of the line."
+        "The cursor keeps blinking in the editor."
+        "It is a linear model of the growth."
+        "The search runs in linear time."
+        "Give the server team some slack."
+        "How did they react to the update?"
+        "I had no notion of what the app does."
+        "The shirt has a red stripe on the sleeve."
+        "Please whisper in the library."
+        "The docker waved from the pier."
+        "His grandfather was a docker."
+        "She read a haiku about the snow."
+        "The llama spat at my brother."
+        "See you next week."
+        "There is rust on the car door."
+        "We serve granola with milk."
+        "There is not a cloud in the sky."
+        "The cloud app is down."
+        "The cat clawed the sofa."
+        "When I phone her, she never answers."
+        "The apple cores go in the compost."
+        "Of course the policy is new."
+        "A super base for the lamp."
+        "We drank home brew at his place."
+        "I listen to N P R in the car."
+        "Run docker/build.sh and read vercel.json."
+        "The street is D U N S M U I R."
+        "Send the prompt to Gwen and ask her to try it."
+        "The root cause errors are listed in the ticket."
+        "Test flight tickets are in the app."
+        "Let codecs of old files stay in the library."
+        "The copilot of the plane tested the app."
+    ]
+    for one in said { std.test.assert_eq(one, written(one, []), one) }
+}
+
+test "a running app is written as the system names it" {
+    let apps = ["Ghostfox Nightly", "K9 Mailer (Beta)", "T3 Code (Nightly)", "Notes", "Zed"]
+    let said = [
+        ["Close ghost fox and open it again.", "Close Ghostfox and open it again."]
+        ["Open K nine mailer.", "Open K9 Mailer."]
+        ["Restart E3 code now.", "Restart T3 Code now."]
+        ["Take notes on this.", "Take notes on this."]
+        ["I opened it in zed.", "I opened it in Zed."]
+    ]
+    for pair in said { std.test.assert_eq(pair[0], written(pair[0], apps), pair[1]) }
+    assert written("Restart E3 code now.", []) == "Restart E3 code now."
+    assert written("From a to zed.", []) == "From a to zed."
+}
+
+test "every name that means nothing else is heard as itself" {
+    for name in onset.text.known_names.list.SURE {
+        let heard = onset.text.known_names.list.heard(key(name))
+        assert heard is .Some(found) && found.write == name
+        for word in onset.core.strings.words(name) { assert onset.text.known_names.list.is_word(word) }
+    }
+}

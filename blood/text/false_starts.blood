@@ -1,11 +1,616 @@
 namespace onset.text.false_starts
 
-// Restarts that the rules alone cannot tell from what was meant. The port of
-// `crates/inflect-text/src/false_starts.rs`, so far only what other modules use.
+// False starts the rules leave to a model, and the strict check of what it cuts. The port of
+// `crates/inflect-text/src/false_starts.rs`.
+//
+// `fillers/taken_back` applies every correction whose shape says what it replaces. For the rest,
+// mid-phrase restarts ("deploy those temp those workers"), corrections nothing fits ("Open the
+// staging, sorry, production dashboard.") and ambiguous stutters ("The build, build failed on
+// Linux."), `has_false_start_candidate` flags the dictation, which then counts as messy, so the
+// engine asks a local model. `accept_clean_false_start_output` takes the model's answer only when it
+// leaves out one abandoned stretch at such a place, and builds the text from the words of the rules,
+// so that nothing outside that stretch can change.
+
+@derive(Copy)
+priv enum Kind {
+    /// A determiner, or a preposition and a determiner, said again. The cut is `start..end`.
+    Restart
+    /// A word said twice with a comma between. The cut is `start..end`, the first of the two.
+    Stutter
+    /// "scratch that" at `start..end`. The cut starts before `start` and ends at `end`.
+    StrongCue
+    /// "I mean", "sorry" or "actually". Like `StrongCue`, and what is cut is one word or starts with
+    /// the word the sentence goes on with.
+    SoftCue
+}
+
+@derive(Copy)
+priv struct Candidate { kind: Kind, start: u64, end: u64 }
+
+priv struct Token {
+    gap: view str
+    lead: view str
+    word: view str
+    trail: view str
+    /// The word in lower case with straight apostrophes.
+    lower: str
+    /// In quotation marks or backticks.
+    quoted: bool
+    ends_sentence: bool
+    ends_pause: bool
+    starts_line: bool
+}
 
 /// Whether `rules_text` has a false start worth asking the local language model about.
-pub fn has_false_start_candidate(_rules_text: str) -> bool { onset.text.not_ported.yet() }
+pub fn has_false_start_candidate(rules_text: str) -> bool {
+    may_have_one(rules_text) && onset.text.smart.english.looks_english(rules_text) && candidates(tokenize(rules_text)).len() > 0
+}
+
+/// Most dictations have none of the words, and need no closer look.
+priv fn may_have_one(text: str) -> bool {
+    let last: view str = ""
+    let second: view str = ""
+    let third: view str = ""
+    let comma = false
+    let at = onset.core.chars.skip_spaces(text, 0)
+    while at < text.len() {
+        let end = onset.core.strings.word_end(text, at)
+        // The word from its first plain letter to its last.
+        let from = at
+        let to = end
+        while from < to && !std.text.is_ascii_alpha(text.byte(from)) { from += 1 }
+        while to > from && !std.text.is_ascii_alpha(text.byte(to - 1)) { to -= 1 }
+        let word: view str = text[from..to]
+        let bytes: [u8] = word
+        if bytes.len() > 0 && bytes.len() <= 24 && bytes.all({ b => b < 128 }) {
+            if bytes.len() <= 8 {
+                let low = onset.core.chars.ascii_lowercase(word)
+                if is_cue_word(low) { return true }
+                if (is_determiner(low) || is_preposition(low)) && (word.eq_ignore_ascii_case(second) || word.eq_ignore_ascii_case(third)) { return true }
+            }
+            if comma && word.eq_ignore_ascii_case(last) { return true }
+        } else {
+            word = ""
+        }
+        third = second
+        second = last
+        last = word
+        comma = word.len() > 0 && text.byte(end - 1) == ','
+        at = onset.core.chars.skip_spaces(text, end)
+    }
+    false
+}
+
+priv fn is_cue_word(word: str) -> bool {
+    match word {
+        "scratch" | "mind" | "wait" | "actually" | "sorry" | "mean" | "meant" | "rather" => true
+        _ => false
+    }
+}
 
 /// Accepts `candidate` only when its words are those of `rules_text` less one abandoned stretch at
 /// a false start. What comes back is made of `rules_text`, so nothing outside the cut changes.
-pub fn accept_clean_false_start_output(_rules_text: str, _candidate: str) -> Option<str> { onset.text.not_ported.yet() }
+pub fn accept_clean_false_start_output(rules_text: str, candidate: str) -> Option<str> {
+    if adds_markup(rules_text, candidate) { return .None }
+    let tokens = tokenize(rules_text)
+    let found = candidates(tokens)
+    if found.len() == 0 { return .None }
+    let words = bare_words(tokens)
+    let wrote_tokens = tokenize(candidate)
+    let kept = bare_words(wrote_tokens)
+    if kept.len() == 0 || kept.len() >= words.len() { return .None }
+    for c in found {
+        if cut_start(tokens, words, kept, c) is .Some(start) {
+            let text = without(tokens, start, c.end)
+            if onset.core.chars.trim(text).len() > 0 { return .Some(text) }
+        }
+    }
+    .None
+}
+
+/// Where the cut starts that makes the words of `tokens` into `kept` at the candidate `c`, when it is
+/// one that may be made.
+priv fn cut_start(tokens: [Token], words: [view str], kept: [view str], c: Candidate) -> Option<u64> {
+    if c.kind is .Restart | .Stutter {
+        if c.kind is .Restart && second_clause_follows(tokens, c.start, c.end) { return .None }
+        let fits = kept.len() == words.len() - (c.end - c.start) && same(words[..c.start], kept[..c.start]) && same(words[c.end..], kept[c.start..])
+        return if fits { .Some(c.start) } else { .None }
+    }
+    let tail = words[c.end..]
+    if tail.len() == 0 || kept.len() < tail.len() { return .None }
+    let cut = kept.len() - tail.len()
+    // "The cook was like, scratch that": the cue is what someone said.
+    if cut >= c.start || words[c.start - 1] == "like" { return .None }
+    if !same(kept[cut..], tail) || !same(words[..cut], kept[..cut]) { return .None }
+    for i in cut..c.start {
+        if tokens[i].ends_sentence || tokens[i].quoted || tokens[i + 1].starts_line { return .None }
+    }
+    // "I thought ..." before the replacement ("I thought it is fine.") reverses what was meant.
+    let sentence = sentence_start(tokens, c.start)
+    if cut == sentence && !stands_alone(tokens, sentence, c.end) { return .None }
+    if cut > sentence && is_belief(tokens[cut - 1].lower) { return .None }
+    if c.kind is .SoftCue {
+        let replaced = c.start - cut
+        if replaced > 1 && words[cut] != words[c.end] { return .None }
+        // "Bright, actually, like a lamp" goes on.
+        if replaced == 1 && (words[c.end] == "like" || !is_content(words[c.end])) { return .None }
+    }
+    // "Not the header, I meant the footer" would deny the footer.
+    for i in std.num.max(sentence, cut.saturating_sub(4))..cut {
+        if words[i] == "not" || words[i].ends_with("n't") { return .None }
+    }
+    if cut > sentence && words[cut - 1] == words[c.end] { return .None }
+    .Some(cut)
+}
+
+priv fn same(a: [view str], b: [view str]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// Whether what starts at `from` can be a sentence of its own, and is not the other half of one:
+/// "for Saturday." or "the water bill.".
+priv fn stands_alone(tokens: [Token], sentence: u64, from: u64) -> bool {
+    if from + 1 >= tokens.len() { return false }
+    let first: view str = tokens[from].lower
+    if first.len() == 0 || tokens[from].ends_sentence || tokens[from + 1].starts_line { return false }
+    // It opens with the very word the sentence started with ("Send ... send", "Make ... make").
+    (is_content(first) && tokens[sentence].lower == first) || opens_with_somebody(first) || opens_with_an_order(first)
+}
+
+priv fn is_content(word: str) -> bool { word.len() > 0 && !is_glue(word) }
+
+priv fn candidates(tokens: [Token]) -> Vec<Candidate> {
+    let found: Vec<Candidate> = []
+    if tokens.len() < 4 { return found }
+    cues(tokens, mut found)
+    restarts(tokens, mut found)
+    found
+}
+
+/// Corrections in the middle of a sentence, the longest first.
+priv fn cues(tokens: [Token], mut found: Vec<Candidate>) {
+    let i: u64 = 1
+    while i < tokens.len() {
+        let before = tokens[i - 1]
+        if tokens[i].quoted || before.ends_sentence || tokens[i].starts_line {
+            i += 1
+            continue
+        }
+        let strong = strong_cue(tokens, i)
+        let end = i + if strong > 0 { strong } else if before.ends_pause { soft_cue(tokens, i) } else { 0 }
+        if end == i {
+            i += 1
+            continue
+        }
+        if end < tokens.len() && !tokens[end].starts_line {
+            if strong > 0 {
+                if is_a_retraction(tokens, i, end) { found.push(Candidate { kind: .StrongCue, start: i, end }) }
+            } else if is_a_correction(tokens, i, end) {
+                found.push(Candidate { kind: .SoftCue, start: i, end })
+            }
+        }
+        i = end
+    }
+}
+
+/// The word at `i` as a part of a cue that started before it, or "".
+priv fn cue_word(tokens: [Token], i: u64) -> view str {
+    if i >= tokens.len() || tokens[i].quoted || tokens[i].ends_sentence || tokens[i].starts_line { "" } else { tokens[i].lower }
+}
+
+/// How many words from `i` say that what stands before is not meant.
+priv fn strong_cue(tokens: [Token], i: u64) -> u64 {
+    if tokens[i].ends_sentence { return 0 }
+    let next = cue_word(tokens, i + 1)
+    let fits = match tokens[i].lower {
+        "wait" => {
+            if next == "never" && cue_word(tokens, i + 2) == "mind" { return 3 }
+            next == "no"
+        }
+        "no" => next == "wait" || next == "actually" || next == "sorry"
+        "oh" => next == "wait"
+        "scratch" => next == "that"
+        "never" => next == "mind"
+        "sorry" => next == "no"
+        "i" => next == "meant"
+        "or" => next == "rather"
+        _ => false
+    }
+    if fits { 2 } else { 0 }
+}
+
+/// How many words from `i` may say so.
+priv fn soft_cue(tokens: [Token], i: u64) -> u64 {
+    if tokens[i].ends_sentence { return 0 }
+    match tokens[i].lower {
+        "i" => if cue_word(tokens, i + 1) == "mean" { 2 } else { 0 }
+        "sorry" | "actually" => 1
+        _ => 0
+    }
+}
+
+priv fn is_a_retraction(tokens: [Token], start: u64, end: u64) -> bool {
+    let paused = tokens[start - 1].ends_pause
+    let pauses = tokens[end - 1].ends_pause
+    if end - start != 2 { return paused }
+    let first: view str = tokens[start].lower
+    let second: view str = tokens[start + 1].lower
+    // "scratch that area" is something to scratch.
+    if first == "scratch" { return paused && pauses }
+    if first == "never" {
+        return paused || (pauses && !(match tokens[start - 1].lower {
+            "say" | "says" | "said" | "saying" => true
+            _ => false
+        }))
+    }
+    if first == "no" && second == "actually" {
+        // "I thought it was broken, no, actually it is fine." tells a story.
+        let believed = false
+        for i in sentence_start(tokens, start)..start { if is_belief(tokens[i].lower) { believed = true } }
+        return paused && !(believed && tokens[start].ends_pause && !pauses)
+    }
+    paused
+}
+
+priv fn is_a_correction(tokens: [Token], start: u64, end: u64) -> bool {
+    if end - start == 2 {
+        return match tokens[end].lower {
+            "it" | "what" | "to" | "that" => false
+            _ => true
+        }
+    }
+    tokens[start].ends_pause && !(tokens[start].lower == "sorry" && tokens[start - 1].lower == "sorry")
+}
+
+/// Restarts within a phrase, and words said twice that the rules kept:
+/// - "in the first, in the second folder"
+/// - "those temp those workers", "the staging, the production config"
+/// - "The build, build failed.", "Open, open..."
+priv fn restarts(tokens: [Token], mut found: Vec<Candidate>) {
+    let n = tokens.len()
+    for i in 0..n {
+        if tokens[i].quoted { continue }
+        let word: view str = tokens[i].lower
+        if is_stutter(tokens, i) {
+            found.push(Candidate { kind: .Stutter, start: i, end: i + 1 })
+        } else if is_preposition(word) && is_restart_with_a_preposition(tokens, i) {
+            found.push(Candidate { kind: .Restart, start: i, end: i + 3 })
+        } else if i + 3 < n && is_determiner(word) && is_restart(tokens, i) {
+            found.push(Candidate { kind: .Restart, start: i, end: i + 2 })
+        }
+    }
+}
+
+priv fn is_restart_with_a_preposition(tokens: [Token], i: u64) -> bool {
+    if i + 5 >= tokens.len() || !is_determiner(tokens[i + 1].lower) { return false }
+    if tokens[i + 3].lower != tokens[i].lower || tokens[i + 4].lower != tokens[i + 1].lower || tokens[i + 2].lower == tokens[i + 5].lower { return false }
+    for at in i..i + 5 { if tokens[at].quoted || (at > i && tokens[at].starts_line) || (at < i + 3 && tokens[at].ends_sentence) { return false } }
+    tokens[i + 2].ends_pause && !tokens[i + 5].ends_pause && !joins_more(tokens, i + 6, i + 10)
+}
+
+/// Whether an "and" or "or" stands in `from..to`.
+priv fn joins_more(tokens: [Token], from: u64, to: u64) -> bool {
+    for i in from..std.num.max(from, std.num.min(to, tokens.len())) { if tokens[i].lower == "and" || tokens[i].lower == "or" { return true } }
+    false
+}
+
+/// Whether the determiner at `i` is said again two words on, with another noun.
+priv fn is_restart(tokens: [Token], i: u64) -> bool {
+    let n = tokens.len()
+    let j = i + 2
+    let word: view str = tokens[i].lower
+    // "He kicked the ball, the ball hit the window." says the same noun again.
+    if tokens[j].lower != word || tokens[i + 1].lower == tokens[j + 1].lower { return false }
+    for at in i..j + 2 { if tokens[at].quoted { return false } }
+    if tokens[i].ends_sentence || tokens[i + 1].ends_sentence || tokens[i + 1].starts_line || tokens[j].starts_line { return false }
+    if i > 0 && !tokens[i - 1].ends_sentence {
+        // A single "A" in a sentence is a letter: "S A R A".
+        if tokens[i].word == "A" { return false }
+        // "send the client the invoice"
+        if !tokens[i - 1].ends_pause && gives_to_somebody(tokens[i - 1].lower) { return false }
+    }
+    // "by the way the ..."
+    if word == "the" && i > 0 && tokens[i - 1].lower == "by" && tokens[i + 1].lower == "way" { return false }
+    let paused = tokens[i + 1].ends_pause
+    // "The man the dog bit ran away."
+    if !paused && (i == 0 || tokens[i - 1].ends_sentence || tokens[i].starts_line) { return false }
+    if !paused {
+        // "Delete the file the script created last night.", "It's the one the help page uses."
+        let next = tokens[j + 1]
+        if (word == "the" || word == "a" || word == "an") && j + 2 < n && !next.ends_sentence && !next.ends_pause && !tokens[j + 2].starts_line {
+            let after = tokens[j + 2]
+            if is_finite_verb(after.lower) { return false }
+            if !after.ends_sentence && !after.ends_pause && j + 3 < n && is_finite_verb(tokens[j + 3].lower) { return false }
+        }
+        return true
+    }
+    // "The founder, the CEO, joined", "the logs, the metrics, and the traces" and "Fix the bug, the
+    // release can wait."
+    if tokens[j + 1].ends_pause || (j + 2 < n && tokens[j + 2].ends_pause) { return false }
+    !second_clause_follows(tokens, i, j) && !joins_more(tokens, j + 1, j + 5)
+}
+
+/// Whether a comma stands between the nouns of `start..end` and those from `end`, and a verb makes
+/// what follows a clause of its own: "Fix the bug, the release can wait.", "Pack the tent, the car is
+/// outside."
+priv fn second_clause_follows(tokens: [Token], start: u64, end: u64) -> bool {
+    if end <= start || end + 1 >= tokens.len() || !tokens[end - 1].ends_pause { return false }
+    // Only where a clause was open before `start`.
+    if start == sentence_start(tokens, start) { return false }
+    // "the car's outside", "the battery's dead"
+    let head: view str = tokens[end + 1].lower
+    if head.ends_with("'s") || head.ends_with("'re") || head.ends_with("'ll") || head.ends_with("'ve") || head.ends_with("'d") { return true }
+    let at = end + 2
+    while at < tokens.len() && at < end + 5 {
+        let next = tokens[at]
+        if next.starts_line || opens_a_side_clause(next.lower) { return false }
+        if next.lower.ends_with("n't") || is_finite_verb(next.lower) { return true }
+        if next.ends_sentence || next.ends_pause { return false }
+        at += 1
+    }
+    false
+}
+
+priv fn opens_a_side_clause(word: str) -> bool {
+    match word {
+        "that" | "which" | "who" | "whom" | "whose" | "where" | "when" | "while" | "if" | "because" | "although" | "since"
+            | "before" | "after" | "unless" | "until" => true
+        _ => false
+    }
+}
+
+priv fn is_finite_verb(word: str) -> bool { is_verb(word) || (word.len() >= 4 && (word.ends_with("ed") || word.ends_with("es"))) }
+
+/// "The files you need to copy, copy them": a noun with a clause of its own in front.
+priv fn opens_with_a_noun_and_its_clause(tokens: [Token], sentence: u64, i: u64) -> bool {
+    let from = i
+    while from > sentence && !tokens[from - 1].ends_pause { from -= 1 }
+    while from < i && onset.text.fillers.is_leading_discourse_opener(tokens[from].lower) { from += 1 }
+    if from + 2 > i || onset.text.fillers.is_safe_comma_content_opener(tokens[from].lower) { return false }
+    for at in from + 1..i { if opens_an_inner_clause(tokens[at].lower) || onset.core.strings.starts_upper(tokens[at].word) { return true } }
+    false
+}
+
+/// Whether the word at `i` is said again after a comma, and nothing says it is meant twice.
+priv fn is_stutter(tokens: [Token], i: u64) -> bool {
+    // Nobody repeats the last word of a sentence by mistake, and then stops.
+    if i + 2 >= tokens.len() || tokens[i].trail != "," { return false }
+    let word: view str = tokens[i].lower
+    let again = tokens[i + 1]
+    if again.lower != word || again.quoted || again.starts_line || again.lead.len() > 0 || again.ends_sentence { return false }
+    let bytes: [u8] = word
+    if bytes.len() < 2 || !bytes.all({ b => std.text.is_ascii_alpha(b) || b == '\'' }) { return false }
+    // "If you're going to fail, fail fast.", "Whatever you build, build it to last.", "Things I
+    // should buy, buy them tonight."
+    let sentence = sentence_start(tokens, i)
+    if sentence < i {
+        for at in sentence..i { if onset.text.fillers.is_subordinate_opener_word(tokens[at].lower) { return false } }
+        let second: view str = if sentence + 1 < i { tokens[sentence + 1].lower } else { "" }
+        if onset.text.fillers.starts_subordinate_clause(tokens[sentence].lower, second) { return false }
+        if opens_with_a_noun_and_its_clause(tokens, sentence, i) { return false }
+    }
+    // "Row, row, row", "Work, work, work"
+    if (i > 0 && tokens[i - 1].lower == word) || (again.trail == "," && tokens[i + 2].lower == word) { return false }
+    if word == "going" && tokens[i + 2].lower == "gone" { return false }
+    // "New York, New York"
+    if onset.core.strings.starts_upper(tokens[i].word) && onset.core.strings.starts_upper(again.word) { return false }
+    if word == "is" || is_said_twice(word) || onset.text.smart.english.is_foreign_word(word) { return false }
+    // "say stop, stop"
+    !(i > 0 && !tokens[i - 1].ends_sentence && names_a_word(tokens[i - 1].lower))
+}
+
+priv fn names_a_word(word: str) -> bool {
+    match word {
+        "say" | "says" | "said" | "saying" | "word" | "type" | "spell" | "write" => true
+        _ => false
+    }
+}
+
+priv fn sentence_start(tokens: [Token], at: u64) -> u64 {
+    let k = at
+    while k > 0 && !tokens[k].starts_line && !tokens[k - 1].ends_sentence { k -= 1 }
+    k
+}
+
+/// The text of `tokens` less those of `from..to`.
+priv fn without(tokens: [Token], from: u64, to: u64) -> str {
+    let opens = from == 0 || tokens[from - 1].ends_sentence || tokens[from].starts_line
+    let out = std.text.with_capacity(tokens.len() * 6)
+    let first = true
+    for i in 0..tokens.len() {
+        if i >= from && i < to { continue }
+        let token = tokens[i]
+        if !first {
+            let gap: view str = if i == to && !token.starts_line { tokens[from].gap } else { token.gap }
+            let breaks = gap.count("\n")
+            out.push(if breaks > 1 { "\n\n" } else if breaks == 1 { "\n" } else { " " })
+        }
+        first = false
+        out.push(token.lead)
+        if i == to && opens && token.word.len() > 0 && !onset.core.strings.has_inner_upper(token.word) {
+            let letter = std.text.decode_char(token.word, 0)
+            onset.core.chars.push_uppercase(mut out, letter.c)
+            out.push(token.word[letter.len..])
+        } else {
+            out.push(token.word)
+        }
+        out.push(token.trail)
+    }
+    out
+}
+
+priv fn tokenize(text: str) -> Vec<Token> from { text } {
+    let tokens: Vec<Token> = Vec.with_capacity(text.len() / 5 + 4)
+    let straight = false
+    let curly = false
+    let ticks = false
+    let at: u64 = 0
+    while true {
+        let start = onset.core.chars.skip_spaces(text, at)
+        if start == text.len() { break }
+        let end = onset.core.strings.word_end(text, start)
+        let chunk: view str = text[start..end]
+        let quoted = straight || curly || ticks
+        for c in chunk.chars() {
+            if c == '"' {
+                straight = !straight
+                quoted = true
+            } else if c == '`' {
+                ticks = !ticks
+                quoted = true
+            } else if c == 0x201C || c == 0x201D {
+                curly = c == 0x201C
+                quoted = true
+            }
+        }
+        let rest = onset.core.strings.trim_start_set(chunk, "\"“‘([{")
+        let word = onset.core.strings.trim_end_set(rest, ".,!?;:…\"”)]}—–")
+        let trail: view str = rest[word.len()..]
+        let ends_sentence = onset.core.strings.has_any(trail, ".!?")
+        tokens.push(Token {
+            gap: text[at..start]
+            lead: chunk[..chunk.len() - rest.len()]
+            word
+            trail
+            lower: if word.contains("’") { onset.core.chars.lowercase(onset.core.strings.straight(word)) } else { onset.core.chars.lowercase(word) }
+            quoted
+            ends_sentence
+            ends_pause: !ends_sentence && onset.core.strings.ends_with_any(trail, ",—–;")
+            starts_line: text[at..start].contains("\n")
+        })
+        at = end
+    }
+    tokens
+}
+
+/// The words of `tokens` in lower case, without the apostrophes around them.
+priv fn bare_words(tokens: [Token]) -> Vec<view str> {
+    let words: Vec<view str> = Vec.with_capacity(tokens.len())
+    for i in 0..tokens.len() {
+        let word = onset.core.strings.trim_set(tokens[i].lower, "'")
+        words.push(word)
+    }
+    words
+}
+
+priv fn adds_markup(raw: str, wrote: str) -> bool {
+    let before = onset.core.chars.lowercase(raw)
+    let after = onset.core.chars.lowercase(wrote)
+    for mark in ["<transcript>", "</transcript>", "```", "**"] { if after.contains(mark) && !before.contains(mark) { return true } }
+    false
+}
+
+priv fn opens_an_inner_clause(word: str) -> bool {
+    match word {
+        "a" | "an" | "he" | "he'd" | "he'll" | "he's" | "her" | "his" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "it"
+            | "it'd" | "it'll" | "it's" | "its" | "my" | "our" | "she" | "she'd" | "she'll" | "she's" | "that" | "the"
+            | "their" | "these" | "they" | "they'd" | "they'll" | "they're" | "they've" | "this" | "those" | "we" | "we'd"
+            | "we'll" | "we're" | "we've" | "you" | "you'd" | "you'll" | "you're" | "you've" | "your" => true
+        _ => false
+    }
+}
+
+priv fn opens_with_somebody(word: str) -> bool {
+    match word {
+        "don't" | "he" | "he'd" | "he'll" | "he's" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "it" | "it'd" | "it'll"
+            | "it's" | "let's" | "please" | "she" | "she'd" | "she'll" | "she's" | "they" | "they'd" | "they'll" | "they're"
+            | "they've" | "we" | "we'd" | "we'll" | "we're" | "we've" | "you" | "you'd" | "you'll" | "you're" | "you've" => true
+        _ => false
+    }
+}
+
+priv fn opens_with_an_order(word: str) -> bool {
+    match word {
+        "add" | "archive" | "ask" | "book" | "build" | "buy" | "call" | "cancel" | "check" | "clean" | "close"
+            | "copy" | "create" | "delete" | "deploy" | "disable" | "drop" | "edit" | "email" | "enable" | "find" | "fix"
+            | "forget" | "get" | "give" | "go" | "keep" | "kill" | "launch" | "leave" | "list" | "make" | "merge" | "move"
+            | "open" | "page" | "pay" | "ping" | "pull" | "push" | "put" | "read" | "reboot" | "rebuild" | "refactor"
+            | "remove" | "rename" | "reply" | "reset" | "restart" | "revert" | "review" | "run" | "save" | "schedule"
+            | "send" | "set" | "share" | "ship" | "show" | "skip" | "start" | "stop" | "switch" | "take" | "tell" | "test"
+            | "try" | "update" | "upload" | "use" | "wait" | "write" => true
+        _ => false
+    }
+}
+
+priv fn is_glue(word: str) -> bool {
+    match word {
+        "a" | "an" | "and" | "are" | "as" | "at" | "be" | "but" | "by" | "can" | "could" | "did" | "do" | "does"
+            | "for" | "from" | "had" | "has" | "have" | "he" | "her" | "him" | "his" | "i" | "if" | "in" | "into" | "is"
+            | "it" | "its" | "may" | "me" | "might" | "must" | "my" | "no" | "not" | "of" | "on" | "or" | "our" | "she"
+            | "should" | "so" | "that" | "the" | "their" | "them" | "then" | "there" | "these" | "they" | "this" | "those"
+            | "to" | "us" | "was" | "we" | "were" | "will" | "with" | "would" | "you" | "your" => true
+        _ => false
+    }
+}
+
+/// Before one of these what follows was only believed.
+priv fn is_belief(word: str) -> bool {
+    match word {
+        "assumed" | "believed" | "expected" | "feared" | "figured" | "guessed" | "heard" | "hoped" | "meant"
+            | "remembered" | "supposed" | "thought" | "wished" | "wondered" | "worried" => true
+        _ => false
+    }
+}
+
+priv fn is_verb(word: str) -> bool {
+    match word {
+        "am" | "are" | "became" | "began" | "begins" | "bought" | "bound" | "breaks" | "broke" | "brought" | "builds"
+            | "built" | "calls" | "came" | "can" | "caught" | "checks" | "chose" | "comes" | "could" | "did" | "dies" | "do"
+            | "does" | "done" | "drank" | "drops" | "drove" | "ends" | "fails" | "falls" | "feels" | "fell" | "felt"
+            | "finds" | "flew" | "forgot" | "found" | "froze" | "gave" | "gets" | "gives" | "goes" | "got" | "grew"
+            | "grows" | "had" | "has" | "have" | "heard" | "held" | "hid" | "holds" | "is" | "keeps" | "kept" | "knew"
+            | "knows" | "leads" | "led" | "left" | "looks" | "made" | "makes" | "may" | "means" | "met" | "might" | "must"
+            | "needs" | "paid" | "put" | "puts" | "ran" | "read" | "reads" | "rode" | "rose" | "runs" | "said" | "sang"
+            | "sank" | "saw" | "says" | "seems" | "sends" | "sent" | "set" | "sets" | "shall" | "shook" | "should" | "shows"
+            | "sits" | "sold" | "spent" | "spoke" | "sprang" | "stands" | "starts" | "stays" | "stole" | "stood" | "stops"
+            | "swam" | "swore" | "takes" | "taught" | "tells" | "thinks" | "thought" | "threw" | "told" | "took" | "waits"
+            | "wants" | "was" | "went" | "were" | "will" | "woke" | "won" | "wore" | "works" | "would" | "writes" | "wrote" => true
+        _ => false
+    }
+}
+
+/// Words people say twice on purpose, and numbers.
+priv fn is_said_twice(word: str) -> bool {
+    match word {
+        "again" | "billion" | "blah" | "bye" | "done" | "down" | "eight" | "eighteen" | "eighty" | "eleven" | "etc"
+            | "far" | "fifteen" | "fifty" | "five" | "forty" | "four" | "fourteen" | "go" | "gone" | "ha" | "had" | "hello"
+            | "help" | "hey" | "hundred" | "knock" | "la" | "long" | "love" | "many" | "million" | "more" | "much" | "never"
+            | "nine" | "nineteen" | "ninety" | "no" | "now" | "oh" | "ok" | "okay" | "one" | "please" | "ready" | "really"
+            | "seven" | "seventeen" | "seventy" | "six" | "sixteen" | "sixty" | "so" | "sorry" | "stop" | "sure" | "ten"
+            | "that" | "thirteen" | "thirty" | "thousand" | "three" | "too" | "twelve" | "twenty" | "two" | "up" | "very"
+            | "wait" | "way" | "well" | "yes" | "zero" => true
+        _ => false
+    }
+}
+
+priv fn is_determiner(word: str) -> bool {
+    match word {
+        "a" | "an" | "her" | "his" | "its" | "my" | "our" | "that" | "the" | "their" | "these" | "this" | "those"
+            | "your" => true
+        _ => false
+    }
+}
+
+
+/// Verbs with two objects: "send the client the invoice".
+priv fn gives_to_somebody(word: str) -> bool {
+    match word {
+        "appoint" | "appointed" | "ask" | "asked" | "assign" | "assigned" | "award" | "bought" | "bring" | "brought"
+            | "buy" | "call" | "called" | "consider" | "considered" | "cook" | "cost" | "declare" | "declared" | "deny"
+            | "elect" | "elected" | "email" | "emailed" | "find" | "found" | "gave" | "get" | "give" | "given" | "got"
+            | "grant" | "hand" | "handed" | "keep" | "kept" | "leave" | "left" | "lend" | "lent" | "made" | "mail"
+            | "mailed" | "make" | "name" | "named" | "offer" | "offered" | "owe" | "owed" | "paid" | "pass" | "passed"
+            | "pay" | "promise" | "read" | "save" | "saved" | "sell" | "send" | "sent" | "serve" | "show" | "showed"
+            | "sold" | "spare" | "taught" | "teach" | "tell" | "text" | "texted" | "throw" | "told" | "write" | "wrote" => true
+        _ => false
+    }
+}
+
+priv fn is_preposition(word: str) -> bool {
+    match word {
+        "at" | "for" | "from" | "in" | "into" | "of" | "on" | "to" | "with" => true
+        _ => false
+    }
+}

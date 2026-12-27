@@ -1,0 +1,57 @@
+namespace onset.text.learn
+
+test "one name written right is the correction" {
+    for case in [
+        ["Open note secret and check the crawl errors.", "Open NoteSector and check the crawl errors.", "note secret", "NoteSector"]
+        ["Check note secret's crawl errors.", "Check NoteSector's crawl errors.", "note secret", "NoteSector"]
+        ["Open notesector and check logs.", "Open NoteSector and check logs.", "notesector", "NoteSector"]
+        ["notesector is running slow.", "NoteSector is running slow.", "notesector", "NoteSector"]
+        ["Open note sector right now.", "Open NoteSector right now.", "note sector", "NoteSector"]
+        ["Ask cloud to refactor this.", "Ask Claude to refactor this.", "cloud", "Claude"]
+        ["Deploy on cube netties today.", "Deploy on Kubernetes today.", "cube netties", "Kubernetes"]
+        ["Use rip grip to search the repo.", "Use ripgrep to search the repo.", "rip grip", "ripgrep"]
+        ["Open Note secret today.", "Open Note Sector today.", "Note secret", "Note Sector"]
+        ["note secret", "NoteSector", "note secret", "NoteSector"]
+    ] {
+        std.test.assert_eq(case[0], extract_correction(case[0], case[1]), .Some(CorrectionCandidate { heard: case[2].clone(), replacement: case[3].clone() }))
+    }
+}
+
+test "any other edit is no correction" {
+    for case in [
+        ["Open NoteSector now.", "Open NoteSector now."]
+        ["Open NoteSector now", "Open NoteSector now."]
+        ["I really like coffee.", "I like coffee."]
+        ["Open note secret now.", "Open now."]
+        ["Open the dashboard.", "Open the staging dashboard."]
+        ["I went to the store yesterday.", "We drove to the park today."]
+        ["The cat sat on the mat.", "A dog ran in the yard."]
+        ["We should ship it today.", "We should send it today."]
+        ["The cat is sleeping.", "The dog is sleeping."]
+        ["That is a big house.", "That is a large house."]
+        ["Put it over their desk.", "Put it over there desk."]
+        ["It is better then before.", "It is better than before."]
+        ["hello world today.", "Hello world today."]
+        ["the build passed.", "The build passed."]
+        ["We need 5 servers.", "We need 6 servers."]
+        ["Ship the build.", "Ship the build.\nThanks!"]
+    ] { std.test.assert_eq(case[0], extract_correction(case[0], case[1]), .None) }
+}
+
+priv fn change(heard: str, meant: str) -> CorrectionCandidate { CorrectionCandidate { heard: heard.clone(), replacement: meant.clone() } }
+
+test "a correction joins the entry of its term, once, or makes a new one" {
+    let entries: Vec<onset.core.vocab.VocabEntry> = [onset.core.vocab.VocabEntry {
+        id: onset.core.ids.VocabId { text: "manual-1" }, term: "NoteSector", heard_as: ["note secret"], source: .Manual, enabled: true, hits: 3, in_names: []
+    }]
+    assert merge_correction(mut entries, change("knote secret", "NoteSector")) == .AddedAlias(onset.core.ids.VocabId { text: "manual-1" })
+    assert merge_correction(mut entries, change("NOTE SECRET", "NoteSector")) == .AlreadyPresent(onset.core.ids.VocabId { text: "manual-1" })
+    assert entries.len() == 1
+    assert entries[0].heard_as == ["note secret", "knote secret"]
+    let made = merge_correction(mut entries, change("fast api", "FastAPI"))
+    assert entries.len() == 2
+    let new = entries[1]
+    assert made == .CreatedEntry(new.id.clone())
+    assert new.id.text != ""
+    assert new.term == "FastAPI" && new.heard_as == ["fast api"] && new.source == .Learned && new.enabled && new.hits == 0
+}

@@ -1,7 +1,164 @@
 namespace onset.text.learn.teach
 
-// Puts a correction into the vocabulary and takes it out again. The port of
-// `crates/inflect-text/src/learn/teach.rs`, so far only what other modules use.
+// Puts a correction somebody made into the vocabulary, and takes it out again. The port of
+// `crates/inflect-text/src/learn/teach.rs`.
+
+/// Adds `correction` to `entries`, and says what was added. `inserted` is the text it was made in.
+///
+/// `None`, with nothing added, when it would not help: Onset says it learned a word only when it
+/// would now write that very sentence the way the user did. An ordinary word ("mark" for "Marc") is
+/// replaced only where the text around it shows a name, or stands as it stood here
+/// (`VocabEntry.in_names`).
+pub fn teach(mut entries: Vec<onset.core.vocab.VocabEntry>, correction: onset.text.learn.CorrectionCandidate, inserted: str) -> Option<onset.core.vocab.LearnedWord> {
+    let next = entries.clone()
+    let learned = add(mut next, correction, inserted)
+    if learned.is_none() || !writes_it_now(next, correction.replacement, inserted) { return .None }
+    entries = next
+    learned
+}
+
+/// `teach` for somebody who said that it is a correction ("Fix a word" in History). It is kept also
+/// when the text it was made in does not show how it will help.
+pub fn teach_asked(mut entries: Vec<onset.core.vocab.VocabEntry>, correction: onset.text.learn.CorrectionCandidate, inserted: str) -> Option<onset.core.vocab.LearnedWord> {
+    let next = entries.clone()
+    let learned = add(mut next, correction, inserted)
+    if learned.is_some() { entries = next }
+    learned
+}
+
+/// Whether the vocabulary `entries` writes `term` in `text` more often than it stands there.
+priv fn writes_it_now(entries: [onset.core.vocab.VocabEntry], term: str, text: str) -> bool {
+    times_in(term, onset.text.vocab.VocabMatcher.compile_for_apply(entries).apply(text)) > times_in(term, text)
+}
+
+/// Puts `correction` into `entries`, and says what is new in them. They are of no use after `None`.
+priv fn add(mut entries: Vec<onset.core.vocab.VocabEntry>, correction: onset.text.learn.CorrectionCandidate, inserted: str) -> Option<onset.core.vocab.LearnedWord> {
+    let heard = correction.heard.clone()
+    let meant = correction.replacement.clone()
+    let only_capitals = same(heard, meant)
+    // The vocabulary writes the word already, only not the way the user does.
+    for at in 0..entries.len() {
+        if !entries[at].enabled || !same(entries[at].term, heard) || !(only_capitals || entries[at].source is .Learned) { continue }
+        for i in 0..entries.len() { if i != at && is_taken(entries[i], meant) { return .None } }
+        if entries[at].term == meant || (only_capitals && has_capital(entries[at].term)) { return .None }
+        let term = entries[at].term.clone()
+        if !only_capitals {
+            entries[at].heard_as.retain { word => !same(word, meant) }
+            entries[at].heard_as.push(term)
+        }
+        entries[at].term = meant
+        return .Some(told(entries[at], heard, false))
+    }
+    // Off in Vocabulary stays off. And a word the user has as the wrong one of another entry, or as an
+    // entry of its own, is one they write both ways.
+    for entry in entries {
+        if same(entry.term, meant) {
+            if !entry.enabled { return .None }
+        } else if same(entry.term, heard) || entry.heard_as.any({ word => same(word, heard) || same(word, meant) }) {
+            return .None
+        }
+    }
+    let created = false
+    let id = match onset.text.learn.merge_correction(mut entries, correction) {
+        .CreatedEntry(id) => {
+            created = true
+            id.text.clone()
+        }
+        .AddedAlias(id) => id.text.clone()
+        // The word is known, and was left alone in this text because nothing in it shows a name.
+        .AlreadyPresent(id) => {
+            let .Some(at) = entries.find_index({ entry => entry.id.text == id.text }) else { return .None }
+            let .Some(place) = place_of(heard, inserted) else { return .None }
+            if !entries[at].in_names.any({ word => same(word, heard) }) || entries[at].in_names.contains(place) { return .None }
+            entries[at].in_names.push(place)
+            return .Some(told(entries[at], heard, false))
+        }
+    }
+    let .Some(at) = entries.find_index({ entry => entry.id.text == id }) else { return .None }
+    let is_word = is_said_without_the_name(heard)
+    if is_word { entries[at].in_names.push(heard.clone()) }
+    if created && !only_capitals && is_said_without_the_name(meant) { entries[at].in_names.push(meant.clone()) }
+    if is_word && !writes_it_now(entries, meant, inserted) {
+        if place_of(heard, inserted) is .Some(place) { entries[at].in_names.push(place.clone()) }
+    }
+    .Some(told(entries[at], heard, created))
+}
+
+priv fn told(entry: onset.core.vocab.VocabEntry, heard: str, created: bool) -> onset.core.vocab.LearnedWord {
+    onset.core.vocab.LearnedWord { entry_id: entry.id.clone(), term: entry.term.clone(), heard: heard.clone(), created }
+}
+
+/// Takes out exactly what `teach` added. An entry the user has added to since keeps the rest. `false`
+/// when nothing of it is left.
+pub fn forget(mut entries: Vec<onset.core.vocab.VocabEntry>, learned: onset.core.vocab.LearnedWord) -> bool {
+    let .Some(at) = entries.find_index({ entry => entry.id == learned.entry_id }) else { return false }
+    if learned.created && entries[at].term == learned.term && entries[at].heard_as.all({ word => word == learned.heard }) {
+        return (try entries.remove(at)).is_ok()
+    }
+    drop_heard(mut entries[at], learned.heard)
+}
+
+/// Takes `heard` out of what `entry` is written for, and where. `false` when it was not in it.
+priv fn drop_heard(mut entry: onset.core.vocab.VocabEntry, heard: str) -> bool {
+    let before = entry.heard_as.len()
+    entry.heard_as.retain { word => !same(word, heard) }
+    entry.in_names.retain { phrase => !same(phrase, heard) && edge_of(phrase, heard).is_none() }
+    entry.heard_as.len() < before
+}
+
+/// The user put another word in the place of one the vocabulary had written. When that is the word they
+/// said (`said` is the transcript), the vocabulary was wrong there: an entry Onset learned loses it,
+/// and goes when nothing is left of it. Returns the term that is not to be written for that word again.
+pub fn take_back(mut entries: Vec<onset.core.vocab.VocabEntry>, change: onset.text.learn.CorrectionCandidate, said: str) -> Option<str> {
+    let term: view str = change.heard
+    let back: view str = change.replacement
+    if same(term, back) { return .None }
+    let .Some(at) = entries.find_index({ entry => entry.enabled && entry.term == term }) else { return .None }
+    let phrase = onset.text.learn.ordinary.plain_words(back)
+    if phrase.len() == 0 || !holds(onset.text.learn.ordinary.plain_words(said), phrase) { return .None }
+    if entries[at].heard_as.any({ word => same(word, back) }) {
+        // The user has typed it in as a wrong one.
+        if entries[at].source is .Manual { return .None }
+        let _ = drop_heard(mut entries[at], back)
+        if entries[at].heard_as.len() == 0 && (try entries.remove(at)).is_err() { return .None }
+    }
+    .Some(term.to_owned())
+}
+
+/// Whether `part` stands in `words`, one word after the other.
+priv fn holds(words: [str], part: [str]) -> bool {
+    for from in part.len()..words.len() + 1 { if words[from - part.len()..from].eq(part) { return true } }
+    false
+}
+
+/// Gives an entry Onset learned in small letters the capital the recognizer writes in the middle of a
+/// sentence: whoever typed "claude" in a hurry still means "Claude".
+pub fn raise_capitals(mut entries: [onset.core.vocab.VocabEntry], said: str) -> bool {
+    if !entries.any(is_small) { return false }
+    let words = onset.text.learn.judge.words(said)
+    let raised = false
+    for i in 0..entries.len() {
+        if !is_small(entries[i]) { continue }
+        for word in words {
+            let name = bare(word.text)
+            if word.starts_sentence || !has_capital(name) || !onset.core.strings.any(name, onset.core.chars.is_lowercase) || !same(name, entries[i].term) { continue }
+            while name.ends_with("'s") { name = bare(name) }
+            entries[i].term = name.to_owned()
+            raised = true
+            break
+        }
+    }
+    raised
+}
+
+priv fn is_small(entry: onset.core.vocab.VocabEntry) -> bool { entry.source is .Learned && !has_capital(entry.term) }
+
+/// Whether `phrase` of `VocabEntry.in_names` belongs to a word that `entry` still has.
+pub fn is_guard_of(phrase: str, entry: onset.core.vocab.VocabEntry) -> bool {
+    is_of(phrase, entry.term) || entry.heard_as.any({ word => is_of(phrase, word) })
+}
+
+priv fn is_of(phrase: str, word: str) -> bool { same(word, phrase) || edge_of(phrase, word).is_some() }
 
 /// What stands before and behind a word in a phrase that starts or ends with it.
 @derive(Copy)
@@ -23,4 +180,84 @@ pub fn edge_of(phrase: str, word: str) -> Option<Edge> from { phrase } {
     .None
 }
 
+/// `heard` with the word next to it that says the most, in lower case: "rock four", or "switch the
+/// model to rock". Only the words between two pauses count.
+priv fn place_of(heard: str, inserted: str) -> Option<str> {
+    let all = onset.text.learn.judge.words(inserted)
+    let wanted = heard.split(" ")
+    if all.len() < wanted.len() { return .None }
+    let at = for from in 0..all.len() - wanted.len() + 1 {
+        let fits = for i in 0..wanted.len() { if !same(bare(all[from + i].text), wanted[i]) { break false } } else { true }
+        if fits { break from }
+    } else {
+        return .None
+    }
+    let end = at + wanted.len()
+    let last: view str = all[end - 1].text
+    if end < all.len() && has_only_space_between(all, end, inserted) && says_much(all[end].text) && bare(last).len() == last.len() {
+        return .Some(onset.core.chars.lowercase("$heard ${all[end].text}"))
+    }
+    let from = at
+    while from > 0 && at - from < 4 && has_only_space_between(all, from, inserted) {
+        from -= 1
+        if says_much(all[from].text) { return .Some(onset.core.chars.lowercase("${onset.text.learn.judge.joined(all[from..at])} $heard")) }
+    }
+    .None
+}
+
+/// Whether only spaces stand between the word before `i` and the one at `i`.
+priv fn has_only_space_between(words: [onset.text.learn.judge.Word], i: u64, text: str) -> bool {
+    onset.core.chars.trim(text[words[i - 1].end..words[i].start]).len() == 0
+}
+
+priv fn says_much(word: str) -> bool {
+    let lower = onset.core.chars.lowercase(word)
+    lower.len() > 1 && !onset.text.learn.ordinary.is_function_word(lower)
+}
+
+/// "Vercel" of "Vercel's".
+priv fn bare(word: str) -> view str { onset.core.strings.before(word, "'s") ?? word }
+
+/// Whether people say `phrase` without meaning a name: an ordinary word, or two that stand next to each
+/// other in ordinary sentences ("on set"). Three ordinary words that happen to sound like a term
+/// ("swift you eye") are rare enough.
+priv fn is_said_without_the_name(phrase: str) -> bool {
+    let words = onset.text.learn.ordinary.plain_words(phrase)
+    let glue: u64 = 0
+    let everyday = true
+    for word in words {
+        if word.len() != 1 && !onset.text.learn.ordinary.is_ordinary(word) { return false }
+        if onset.text.learn.ordinary.is_function_word(word) { glue += 1 } else if !onset.text.learn.ordinary.is_everyday(word) { everyday = false }
+    }
+    match words.len() {
+        0 => false
+        1 => true
+        2 => glue > 0 && everyday
+        _ => glue > 1
+    }
+}
+
+/// Whether another entry has `word` already.
+priv fn is_taken(entry: onset.core.vocab.VocabEntry, word: str) -> bool { same(entry.term, word) || entry.heard_as.any({ heard => same(heard, word) }) }
+
 priv fn same(a: str, b: str) -> bool { a.eq_ignore_ascii_case(b) || onset.core.chars.lowercase(a) == onset.core.chars.lowercase(b) }
+
+priv fn has_capital(word: str) -> bool { onset.core.strings.any(word, onset.core.chars.is_uppercase) }
+
+/// How often `text` holds `name`, "Kaitlyn's" and "Kaitlyns" included.
+priv fn times_in(name: str, text: str) -> u64 {
+    let parts = name.split(" ")
+    let words = onset.text.learn.judge.words(text)
+    let times: u64 = 0
+    for end in parts.len()..words.len() + 1 {
+        let from = end - parts.len()
+        let fits = for i in 0..parts.len() {
+            let .Some(rest) = onset.core.strings.after(words[from + i].text, parts[i]) else { break false }
+            if rest.len() > 0 && !(i + 1 == parts.len() && (rest == "s" || rest == "'s" || rest == "s'")) { break false }
+        } else {
+            true
+        }
+        if fits { times += 1 }
+    }
+    times
+}

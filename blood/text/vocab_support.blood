@@ -1,0 +1,410 @@
+namespace onset.text.vocab_support
+
+// The words of a text as the vocabulary reads them, and what the words around an ordinary word say
+// about it. The port of `crates/inflect-text/src/vocab_support.rs`.
+
+/// When a phrase is a term.
+@derive(Copy, Eq)
+pub enum Guard {
+    Always
+    /// "note secret". Not where something is kept secret.
+    Secret
+    /// "secret" alone.
+    OneSecret
+    /// "cloud". Not where it is one.
+    Cloud
+    /// An ordinary word too. Only where the text shows a name.
+    InNames
+    /// An ordinary word that people hardly ever say ("clawed"). Not where the text shows that they
+    /// did.
+    RareWord
+}
+
+/// How a word says that something belongs to it.
+@derive(Copy, Eq)
+pub enum Owner {
+    None
+    /// "Ana's"
+    Straight
+    /// "Ana’s"
+    Curly
+    /// "the servers'"
+    TrailingStraight
+    /// "the servers’"
+    TrailingCurly
+}
+
+/// A word in the text, or a part of one with hyphens. Its space, or its hyphen, starts at `from`,
+/// and what is written up to `to` is its own.
+pub struct Token {
+    pub from: u64
+    pub word_from: u64
+    pub word_to: u64
+    pub to: u64
+    /// The word in lower case with straight apostrophes, without what makes it an owner.
+    pub base: str
+    pub owner: Owner
+    pub opens: bool
+    pub has_trail: bool
+    pub ends_clause: bool
+    pub ends_sentence: bool
+    pub starts_line: bool
+    /// Written with a capital, and not only capitals.
+    pub capital: bool
+}
+
+/// Whether the words before and after a space may be of one phrase.
+pub fn can_bridge(before: Token, after: Token) -> bool { !before.has_trail && !after.starts_line && !after.opens }
+
+/// Whether `tokens[start..end]` may be one phrase.
+pub fn is_continuous(tokens: [Token], start: u64, end: u64) -> bool {
+    for i in start + 1..std.num.max(start + 1, end) { if !can_bridge(tokens[i - 1], tokens[i]) { return false } }
+    true
+}
+
+pub fn tokenize(text: str) -> Vec<Token> {
+    let tokens: Vec<Token> = Vec.with_capacity(text.len() / 5 + 4)
+    let gap: u64 = 0
+    while true {
+        let start = onset.core.chars.skip_spaces(text, gap)
+        if start == text.len() { break }
+        let end = onset.core.strings.word_end(text, start)
+        if comes_apart(text, start, end) {
+            let from = gap
+            let part = start
+            while part <= end {
+                let to = text.find_byte_in(part, end, '-')
+                push_token(text, from, part, to, mut tokens)
+                from = to
+                part = to + 1
+            }
+        } else {
+            push_token(text, gap, start, end, mut tokens)
+        }
+        gap = end
+    }
+    tokens
+}
+
+/// Whether `text[from..to]` is words with hyphens between them, and no address or path.
+priv fn comes_apart(text: str, from: u64, to: u64) -> bool {
+    if text.find_byte_in(from, to, '-') == to || text.find_byte_in(from, to, '/') < to || text.find_byte_in(from, to, '_') < to { return false }
+    let has_letter = false
+    for c in text[from..to].chars() {
+        if c == '-' {
+            if !has_letter { return false }
+            has_letter = false
+        } else if !has_letter && std.text.is_alphanumeric(c) {
+            has_letter = true
+        }
+    }
+    has_letter
+}
+
+pub fn is_leading_mark(c: std.text.Char) -> bool { onset.core.strings.in_set("\"“‘'([{", c) }
+
+pub fn is_trailing_mark(c: std.text.Char) -> bool { onset.core.strings.in_set(".,!?;:…\"”)]}—–", c) }
+
+priv fn push_token(text: str, gap: u64, from: u64, to: u64, mut tokens: Vec<Token>) {
+    let word_from = to - onset.core.strings.trim_start_where(text[from..to], is_leading_mark).len()
+    let word_to = word_from + onset.core.strings.trim_end_where(text[word_from..to], is_trailing_mark).len()
+    let ends_clause = false
+    let ends_sentence = false
+    if word_to < to {
+        ends_clause = onset.core.strings.has_any(text[word_to..to], ".,!?;:—–…")
+        ends_sentence = ends_clause && onset.core.strings.has_any(text[word_to..to], ".!?:…")
+    }
+    let capital = false
+    if onset.core.strings.starts_upper(text[word_from..word_to]) {
+        capital = std.text.decode_char(text, word_from).len == word_to - word_from
+            || onset.core.strings.any(text[word_from..word_to], onset.core.chars.is_lowercase)
+    }
+    let owner = owner_of(text[word_from..word_to])
+    let base_to = word_to - match owner {
+        .None => 0
+        .Straight => 2
+        .Curly => 4
+        .TrailingStraight => 1
+        .TrailingCurly => 3
+    }
+    let base = ""
+    push_lower(mut base, text[word_from..base_to])
+    tokens.push(Token {
+        from: gap
+        word_from
+        word_to
+        to
+        base
+        owner
+        opens: word_from > from
+        has_trail: word_to < to
+        ends_clause
+        ends_sentence
+        starts_line: text.find_byte_in(gap, from, '\n') < from
+        capital
+    })
+}
+
+/// Adds `text` in lower case with straight apostrophes.
+pub fn push_lower(mut out: str, text: str) {
+    let bytes: [u8] = text
+    if bytes.all({ b => b < 128 }) {
+        out.push(onset.core.chars.ascii_lowercase(text))
+        return
+    }
+    for c in text.chars() { if c == 0x2019 { out.push("'") } else { onset.core.chars.push_lowercase(mut out, c) } }
+}
+
+priv fn owner_of(word: str) -> Owner {
+    let n = word.len()
+    if n == 0 { return .None }
+    let last = word.byte(n - 1)
+    if last == 's' || last == 'S' {
+        if n > 2 && word.byte(n - 2) == '\'' { return .Straight }
+        return if n > 4 && word[..n - 1].ends_with("’") { .Curly } else { .None }
+    }
+    let mark: u64 = if last == '\'' { 1 } else if word.ends_with("’") { 3 } else { return .None }
+    if n < mark + 3 || (word.byte(n - mark - 1) != 's' && word.byte(n - mark - 1) != 'S') { return .None }
+    if mark == 1 { .TrailingStraight } else { .TrailingCurly }
+}
+
+/// How much of `word` is the word that it is more than one of, or 0: "secrets", "boxes".
+pub fn singular_len(word: str) -> u64 {
+    let n = word.len()
+    if n <= 3 || !word.ends_with("s") { return 0 }
+    if word.ends_with("ses") || word.ends_with("xes") || word.ends_with("zes") || word.ends_with("ches") || word.ends_with("shes") { return n - 2 }
+    if word.ends_with("ss") || word.ends_with("us") || word.ends_with("is") { 0 } else { n - 1 }
+}
+
+/// What has to be so around a phrase of `words` words that ends with `last`, for `term` in lower case.
+pub fn guard_for(last: str, words: u64, term: str) -> Guard {
+    if (last == "secret" || last == "secrets") && !term.contains("secret") { return if words == 1 { .OneSecret } else { .Secret } }
+    if last == "cloud" && !term.contains("cloud") { .Cloud } else { .Always }
+}
+
+/// Whether `tokens[start..end]` may be the term of a phrase with this guard.
+pub fn Guard.allows(guard: Guard, tokens: [Token], start: u64, end: u64) -> bool {
+    match guard {
+        .Always => true
+        .Secret => is_no_secret(tokens, start, end, false)
+        .OneSecret => is_no_secret(tokens, start, end, true)
+        .Cloud => is_no_cloud(tokens, start, end)
+        .InNames => shows_a_name(tokens, start, end)
+        .RareWord => shows_a_name(tokens, start, end) || !shows_the_word(tokens, start, end)
+    }
+}
+
+/// The word after the phrase that ends before `end`, when nothing ends between them.
+priv fn right_word(tokens: [Token], end: u64) -> Option<view str> from { tokens } {
+    if end >= tokens.len() || tokens[end - 1].ends_clause || tokens[end].starts_line { .None } else { .Some(tokens[end].base) }
+}
+
+/// The word before `start`, when nothing ends between them.
+priv fn left_word(tokens: [Token], start: u64) -> Option<view str> from { tokens } {
+    if start == 0 || tokens[start - 1].ends_clause || tokens[start].starts_line { .None } else { .Some(tokens[start - 1].base) }
+}
+
+priv fn is_no_secret(tokens: [Token], start: u64, end: u64, one_word: bool) -> bool {
+    if follows_a_secret(right_word(tokens, end) ?? "") { return false }
+    if one_word && has_a_secret(left_word(tokens, start) ?? "") { return false }
+    let at = start
+    for _ in 0u64..3 {
+        let .Some(word) = left_word(tokens, at) else { return true }
+        if keeps_a_secret(word) { return false }
+        if !stands_before_a_secret(word) { return true }
+        at -= 1
+    }
+    true
+}
+
+priv fn is_no_cloud(tokens: [Token], start: u64, end: u64) -> bool {
+    let next: view str = right_word(tokens, end) ?? ""
+    let prev: view str = left_word(tokens, start) ?? ""
+    if follows_a_cloud(next) || is_a_kind_of_cloud(prev) { return false }
+    prev != "the" || match next {
+        "code" | "desktop" | "api" | "model" | "app" => true
+        _ => false
+    }
+}
+
+/// Whether the text around an ordinary word shows that a name was said there: "ask Mark" and
+/// "Mark said", not "mark the date". Says no unless something plainly speaks for a name, because a
+/// name in its other spelling is a small mistake and a wrong name in place of a word is a big one.
+priv fn shows_a_name(tokens: [Token], start: u64, end: u64) -> bool {
+    let first = tokens[start]
+    let last = tokens[end - 1]
+    let left = left_word(tokens, start)
+    let next = right_word(tokens, end)
+    if left is .Some(word) && stands_before_a_noun(word) { return false }
+    let starts_sentence = start == 0 || first.starts_line || tokens[start - 1].ends_sentence || first.opens
+    // The recognizer writes a name with a capital. A month has one too.
+    if first.capital && !starts_sentence && !onset.text.learn.judge.is_calendar_word(first.base) { return true }
+    if left is .Some(word) {
+        if greets(word) { return if next is .Some(after) { !stands_before_a_noun(after) } else { true } }
+        if stands_before_a_person(word) {
+            let is_noun = start >= 2 && stands_before_a_noun(left_word(tokens, start - 1) ?? "")
+            // In "ask frank questions" a small letter and the next word speak for the word.
+            let may_be_a_name = first.capital || if next is .Some(after) { onset.text.learn.ordinary.is_function_word(after) } else { true }
+            if !is_noun && may_be_a_name { return true }
+        }
+    }
+    if !first.capital || !starts_sentence { return false }
+    if last.owner != .None { return true }
+    // "Mark, can you …"
+    if last.ends_clause { return !last.ends_sentence && end < tokens.len() && follows_an_address(tokens[end].base) }
+    // "Mark Olsen", "Mark said", "Mark is coming"
+    let .Some(after) = next else { return false }
+    if (tokens[end].capital && after != "i" && !after.starts_with("i'")) || people_do(after) { return true }
+    match after {
+        "is" | "was" | "will" | "isn't" | "wasn't" | "has" => people_are(right_word(tokens, end + 1) ?? "")
+        _ => false
+    }
+}
+
+/// Whether the text around a rare ordinary word shows that it was meant: "the cat clawed the sofa",
+/// "a crock of soup".
+priv fn shows_the_word(tokens: [Token], start: u64, end: u64) -> bool {
+    let word: view str = tokens[start].base
+    let left: view str = left_word(tokens, start) ?? ""
+    let next = right_word(tokens, end)
+    if next is .Some(after) {
+        if after == "of" { return true }
+    } else if left == "a" || left == "an" || left == "to" {
+        return true
+    }
+    if !word.ends_with("ed") && !word.ends_with("ing") { return false }
+    // Something somebody did, with who did it before or with what they did it to behind.
+    if did_it(left) { return true }
+    let after: view str = next ?? ""
+    (stands_before_a_noun(after) || follows_a_deed(after)) && left_word(tokens, start).is_some() && !stands_before_a_person(left) && !gives_to(left)
+}
+
+priv fn did_it(word: str) -> bool {
+    match word {
+        "be" | "been" | "being" | "had" | "has" | "have" | "he" | "i" | "it" | "she" | "they" | "was" | "we" | "were"
+            | "who" | "you" => true
+        _ => false
+    }
+}
+
+priv fn follows_a_deed(word: str) -> bool {
+    match word {
+        "at" | "away" | "back" | "down" | "it" | "me" | "off" | "open" | "out" | "them" | "through" | "up" | "us" => true
+        _ => false
+    }
+}
+
+/// Verbs and prepositions with a name behind them, and something else behind the name.
+priv fn gives_to(word: str) -> bool {
+    match word {
+        "about" | "and" | "at" | "by" | "for" | "from" | "gave" | "give" | "giving" | "in" | "into" | "let" | "like"
+            | "of" | "on" | "or" | "open" | "send" | "sent" | "show" | "showed" | "than" | "through" | "to" | "use" | "used"
+            | "using" | "via" | "with" | "without" => true
+        _ => false
+    }
+}
+
+/// What stands before a noun or an object, and not before a person's name.
+priv fn stands_before_a_noun(word: str) -> bool {
+    match word {
+        "a" | "an" | "any" | "each" | "every" | "her" | "his" | "its" | "my" | "no" | "our" | "some" | "that" | "the"
+            | "their" | "these" | "this" | "those" | "what" | "which" | "your" => true
+        _ => false
+    }
+}
+
+priv fn greets(word: str) -> bool {
+    match word {
+        "dear" | "hello" | "hey" | "hi" | "thanks" => true
+        _ => false
+    }
+}
+
+priv fn stands_before_a_person(word: str) -> bool {
+    match word {
+        "ask" | "asked" | "asking" | "email" | "emailed" | "invite" | "invited" | "meet" | "met" | "remind" | "tell"
+            | "telling" | "told" => true
+        _ => false
+    }
+}
+
+priv fn follows_an_address(word: str) -> bool {
+    match word {
+        "are" | "can" | "could" | "did" | "do" | "have" | "how" | "please" | "thank" | "thanks" | "what" | "when"
+            | "where" | "why" | "will" | "would" | "you" | "your" => true
+        _ => false
+    }
+}
+
+priv fn people_do(word: str) -> bool {
+    match word {
+        "agreed" | "agrees" | "asked" | "asks" | "called" | "came" | "emailed" | "forgot" | "joined" | "knew"
+            | "knows" | "left" | "liked" | "likes" | "loved" | "loves" | "mentioned" | "replied" | "said" | "says" | "sent"
+            | "suggested" | "texted" | "thinks" | "thought" | "told" | "wanted" | "wants" | "went" | "wrote" => true
+        _ => false
+    }
+}
+
+/// Not "still" or "not": "Rice is still cooking."
+priv fn people_are(word: str) -> bool {
+    match word {
+        "asked" | "asking" | "away" | "bringing" | "calling" | "coming" | "getting" | "going" | "here" | "joining"
+            | "late" | "leaving" | "looking" | "out" | "running" | "sick" | "taking" | "talking" | "trying" | "waiting"
+            | "working" => true
+        _ => false
+    }
+}
+
+priv fn follows_a_secret(word: str) -> bool {
+    match word {
+        "agent" | "code" | "credential" | "credentials" | "door" | "env" | "file" | "files" | "garden" | "identity"
+            | "key" | "keys" | "location" | "manager" | "menu" | "message" | "mission" | "passage" | "password"
+            | "passwords" | "plan" | "plans" | "project" | "recipe" | "room" | "santa" | "sauce" | "store" | "token"
+            | "tokens" | "value" | "values" | "var" | "variable" | "variables" | "vars" | "vault" | "weapon" => true
+        _ => false
+    }
+}
+
+priv fn keeps_a_secret(word: str) -> bool {
+    match word {
+        "expose" | "exposed" | "hid" | "hide" | "hiding" | "hold" | "held" | "holding" | "keep" | "keeping" | "kept"
+            | "leak" | "leaked" | "leaking" | "leave" | "leaving" | "left" | "made" | "make" | "making" | "remain"
+            | "remained" | "remaining" | "reveal" | "revealed" | "rotate" | "rotated" | "share" | "shared" | "spill"
+            | "spilled" | "stay" | "stayed" | "staying" => true
+        _ => false
+    }
+}
+
+priv fn stands_before_a_secret(word: str) -> bool {
+    match word {
+        "a" | "all" | "an" | "both" | "completely" | "entire" | "her" | "his" | "its" | "my" | "new" | "our"
+            | "staging" | "still" | "strictly" | "that" | "the" | "their" | "these" | "this" | "those" | "whole" | "your" => true
+        _ => false
+    }
+}
+
+priv fn has_a_secret(word: str) -> bool {
+    match word {
+        "a" | "an" | "api" | "best" | "big" | "client" | "dark" | "deep" | "dirty" | "her" | "his" | "its" | "little"
+            | "my" | "open" | "our" | "private" | "shared" | "the" | "their" | "top" | "trade" | "your" => true
+        _ => false
+    }
+}
+
+priv fn follows_a_cloud(word: str) -> bool {
+    match word {
+        "backup" | "backups" | "burst" | "computing" | "cover" | "deck" | "drive" | "formation" | "formations"
+            | "function" | "functions" | "hosting" | "infrastructure" | "layer" | "native" | "platform" | "provider"
+            | "providers" | "run" | "server" | "servers" | "service" | "services" | "storage" | "sync" => true
+        _ => false
+    }
+}
+
+priv fn is_a_kind_of_cloud(word: str) -> bool {
+    match word {
+        "alibaba" | "apple" | "aws" | "azure" | "cirrus" | "cumulus" | "dark" | "dust" | "gas" | "google" | "gray"
+            | "grey" | "hybrid" | "ibm" | "multi" | "mushroom" | "oracle" | "private" | "public" | "rain" | "smoke"
+            | "storm" | "stratus" | "thunder" | "white" => true
+        _ => false
+    }
+}
