@@ -330,9 +330,32 @@ fn Draft.edit_of(d: Draft, ask: Piece, wrote: str) -> onset.text.accept.cuts.Mod
     onset.text.accept.cuts.rewrite_from_model(onset.text.accept.cuts.Texts { raw: ask.source, wrote, rules: ask.rules }, d.mode.kind, d.formatting)
 }
 
+/// As History has always written it.
+fn name_of(reason: onset.text.accept.RejectReason) -> str {
+    match reason {
+        .Empty => "Empty"
+        .PreambleOrMeta => "PreambleOrMeta"
+        .AnsweredInput => "AnsweredInput"
+        .LengthDrift => "LengthDrift"
+        .ChangedNumbers => "ChangedNumbers"
+        .ChangedNegation => "ChangedNegation"
+        .ChangedLiteral => "ChangedLiteral"
+        .LostLayout => "LostLayout"
+        .ChangedListItem => "ChangedListItem"
+        .DroppedName => "DroppedName"
+        .DroppedContent => "DroppedContent"
+        .AddedContent => "AddedContent"
+        .AddedMarkup => "AddedMarkup"
+        .ChangedCertainty => "ChangedCertainty"
+        .ChangedActor => "ChangedActor"
+        .ChangedOrder => "ChangedOrder"
+        .SelfCorrection => "SelfCorrection"
+    }
+}
+
 /// Why not all of the rewrite was used: for the log, and in words.
 fn why_not_all(rejected: Option<onset.text.accept.RejectReason>, miss: Option<Miss>) -> (Option<str>, Option<str>) {
-    if rejected is .Some(reason) { return (.Some(reason.as_str_for_part()), .Some("model output rejected (${reason.as_str()})")) }
+    if rejected is .Some(reason) { return (.Some(reason.as_str_for_part()), .Some("model output rejected (${name_of(reason)})")) }
     match miss {
         .Some(.TooSlow) => (.Some("partly_too_slow"), .Some("deadline exceeded"))
         .Some(.PasswordField) => (.Some("partly_password_field"), .Some(PASSWORD_FIELD.clone()))

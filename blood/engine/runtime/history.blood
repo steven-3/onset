@@ -76,7 +76,12 @@ fn drop_desk(move d: Desk) {
 
 fn Desk.policy(d: Desk) -> onset.core.settings.HistoryPolicy { d.held.with({ mut held => held.policy }) }
 
-fn Actor.send_to_history(a: Actor, move job: HistoryJob) { in_house<HistoryJob>(a.house, move job, { h, move it => h.history.send(move it) }, drop_history_job) }
+fn Actor.send_to_history(a: Actor, move job: HistoryJob) {
+    // A closure cannot take along what has to be used once, so it finds it in a slot.
+    let slot: Option<HistoryJob> = .Some(job)
+    a.house.with({ h => if move std.mem.replace(mut slot, .None) is .Some(it) { h.history.send(move it) } })
+    if move slot is .Some(it) { drop_history_job(move it) }
+}
 
 fn Desk.send(d: Desk, move job: HistoryJob) {
     if job is .Save(_) { let _ = d.not_saved.fetch_add(1, .SeqCst) }

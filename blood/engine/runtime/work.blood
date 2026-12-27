@@ -64,10 +64,18 @@ fn do_work(e: Errand, move work: Option<Work>) needs { Ports } {
     }
     match move it {
         .Standing => e.stand()
-        .Transcribe(job) => in_house<Transcribing>(e.house, move job, { h, move it => transcribe_the_recording(e, h, move it) }, drop_transcribing)
+        .Transcribe(job) => {
+            let slot: Option<Transcribing> = .Some(job)
+            e.house.with({ h => if move std.mem.replace(mut slot, .None) is .Some(it) { transcribe_the_recording(e, h, move it) } })
+            if move slot is .Some(it) { drop_transcribing(move it) }
+        }
         .TranscribeFile(job) => transcribe_a_file(e, move job)
         .PolishText(job) => polish_a_text(e.house, move job)
-        other => in_house<Work>(e.house, move other, { h, move it => do_in(e, h, move it) }, drop_work)
+        other => {
+            let slot: Option<Work> = .Some(other)
+            e.house.with({ h => if move std.mem.replace(mut slot, .None) is .Some(it) { do_in(e, h, move it) } })
+            if move slot is .Some(it) { drop_work(move it) }
+        }
     }
 }
 

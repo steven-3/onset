@@ -152,7 +152,9 @@ fn Kept.take_oldest_audio(mut k: Kept) -> Option<Shared<KeptJob>> {
 /// Queues what a dictation produced. Audio past the bounds pushes out the oldest.
 fn Actor.keep(a: Actor, move context: KeptContext, move text: KeptText) needs { std.sys.Clock } {
     let job = Shared.new(KeptJob { context, text, attempts: Atomic.new(0) })
-    in_house<Shared<KeptJob>>(a.house, move job, { h, move it => h.keep_job(move it) }, leave_job)
+    let slot: Option<Shared<KeptJob>> = .Some(job)
+    a.house.with({ h => if move std.mem.replace(mut slot, .None) is .Some(it) { h.keep_job(move it) } })
+    if move slot is .Some(it) { leave_job(move it) }
 }
 
 fn House.keep_job(h: House, move job: Shared<KeptJob>) needs { std.sys.Clock } {

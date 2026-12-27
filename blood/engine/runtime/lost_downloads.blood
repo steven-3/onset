@@ -70,7 +70,7 @@ fn Actor.plan_lost_download(mut a: Actor, download: Download, why: onset.core.er
     if !is_network || download.is_complete || download.id == speaker_model() { return }
     let times: u64 = if lost is .Some(it) && !download.has_moved { it.times } else { 0 }
     let delays = onset.engine.adapters.Models.retry_delays()
-    if times < 3 { a.lost_downloads.push(LostDownload { id: download.id.clone(), spec: download.spec.clone(), times: times + 1, again: .Some(std.perf.now_ns() + delays[times] * SECOND) }) }
+    if times < delays.len() { a.lost_downloads.push(LostDownload { id: download.id.clone(), spec: download.spec.clone(), times: times + 1, again: .Some(std.perf.now_ns() + delays[times]) }) }
 }
 
 fn Actor.next_lost_download(a: Actor) -> Option<u64> {

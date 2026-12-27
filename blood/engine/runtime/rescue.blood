@@ -44,7 +44,9 @@ fn Actor.note_for_rescue(a: Actor) {
         _ => .None
     }
     let it = Rescued { session, live: a.meta.live.share(), is_recording: a.session is .Recording { .. }, words, mode: a.meta.mode.clone(), model: a.meta.model.clone(), app: a.meta.app.clone() }
-    in_house(a.house, move it, { h, move it => h.set_rescue(move Option<Rescued>.Some(it)) }, drop_rescued)
+    let slot: Option<Rescued> = .Some(it)
+    a.house.with({ h => h.set_rescue(move std.mem.replace(mut slot, .None)) })
+    if move slot is .Some(left) { drop_rescued(move left) }
 }
 
 /// Ends what the last actor left running. Runs before the next one is made.

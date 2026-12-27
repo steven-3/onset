@@ -2,6 +2,7 @@
 /// model on a thread of its own.
 namespace onset.engine.runtime
 
+@derive(std.Json)
 pub struct TranscriptionRun {
     pub raw_text: str
     pub final_text: str
@@ -9,6 +10,7 @@ pub struct TranscriptionRun {
     pub timings: onset.core.history.Timings
 }
 
+@derive(std.Json)
 pub struct PolishRun {
     pub raw_text: str
     pub final_text: str

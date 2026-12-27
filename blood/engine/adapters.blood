@@ -23,8 +23,12 @@ pub shareable service Models {
     /// `cancelled` is asked while it loads.
     fn pull(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
     fn pull_spec(paths: onset.core.paths.DataPaths, spec: onset.core.model.ModelSpec, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
-    /// In seconds, see `onset.models.download.RETRY_DELAYS`.
-    fn retry_delays() -> [u64; 3] { onset.models.download.RETRY_DELAYS }
+    /// In nanoseconds, see `onset.models.download.RETRY_DELAYS`.
+    fn retry_delays() -> Vec<u64> {
+        let all: Vec<u64> = []
+        for secs in onset.models.download.RETRY_DELAYS { all.push(secs * 1_000_000_000) }
+        all
+    }
     /// Of the kind that the file says when `kind` is none.
     fn import(paths: onset.core.paths.DataPaths, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError }
     fn remove(paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> bool fails { onset.core.error.InflectError }

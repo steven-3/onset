@@ -183,13 +183,6 @@ fn House.give_back_recognizer(h: House) {
     let _ = h.recognizer.try_send(())
 }
 
-/// Lets `use_it` take `item` along into the house. A closure cannot take what has to be used once.
-fn in_house<T: ?Discard + std.Storable>(house: Shared<House>, move item: T, use_it: (House, move T) -> (), left: (move T) -> ()) {
-    let slot: Option<T> = .Some(item)
-    house.with({ h => if move std.mem.replace(mut slot, .None) is .Some(it) { use_it(h, move it) } })
-    if move slot is .Some(it) { left(move it) }
-}
-
 fn epoch_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / MS }
 
 fn elapsed_ms(started_at: u64) -> u32 { std.num.min(std.perf.now_ns().saturating_sub(started_at) / MS, std.u32.MAX.to_u64()).to_u32() }
