@@ -40,6 +40,14 @@ One graphics chip does all speech and language model work, and one run can keep 
 - A script that calls a model writes each answer as it comes and skips the finished ones when it starts again. Split work that takes longer than 20 minutes: agents lose background jobs at a time limit.
 - Start long work in the background and end the turn. Its end wakes you. Do not wait for your own job in a `sleep` loop.
 
+## Runs that open windows
+
+`--render-scenarios`, `--render-snapshots`, `--render-motion`, the Mac behaviour check and every start of the app use WindowServer. When it ends, macOS logs the user out and closes all their apps. That happened on 2026-12-27 during a picture run beside a speech model run.
+
+- Run one at a time on the whole Mac, and never beside a model run: `heavy sim <command>`, after `pgrep -f 'score.py|inflect-(stt|llm)-worker'` finds nothing.
+- Commit or save your work before it.
+- Do not leave windows open: use one again instead of making one for each picture.
+
 ## Design
 
 - `design/DESIGN.md` says how every screen looks on all three platforms. Read it before you touch a view. A new colour, size or duration goes into `design/tokens.toml` first, a new part into `design/DESIGN.md`.
