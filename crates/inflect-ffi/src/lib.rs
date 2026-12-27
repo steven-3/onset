@@ -750,6 +750,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         chatgpt_usage_page: copy::CHATGPT_USAGE_PAGE.to_owned(),
         chatgpt_limit: copy::CHATGPT_LIMIT.to_owned(),
         chatgpt_limit_about: copy::CHATGPT_LIMIT_ABOUT.to_owned(),
+        chatgpt_slips: copy::CHATGPT_SLIPS.to_owned(),
+        chatgpt_slips_about: copy::CHATGPT_SLIPS_ABOUT.to_owned(),
         chatgpt_test_about: copy::CHATGPT_TEST_ABOUT.to_owned(),
         chatgpt_welcome: copy::CHATGPT_WELCOME.to_owned(),
         chatgpt_welcome_about: copy::CHATGPT_WELCOME_ABOUT.to_owned(),

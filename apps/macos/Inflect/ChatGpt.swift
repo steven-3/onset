@@ -99,7 +99,13 @@ struct ChatGptSheet: View {
     private var savedModel: String? {
         if case let .chatGpt(model, _) = saved?.kind { model } else { nil }
     }
-    private var changed: Bool { savedModel != nil && model != savedModel }
+    /// An empty field is no change: it is so until the saved name is read, and it cannot be saved.
+    private var changed: Bool { savedModel != nil && !model.isEmpty && model != savedModel }
+    private var connected: Bool { savedModel != nil && status?.state == .connected(planUse: true) }
+    private var fixesSlips: Binding<Bool> {
+        Binding(get: { store.settings.fixSlips == .chatgpt },
+                set: { on in store.update { $0.fixSlips = on ? .chatgpt : nil } })
+    }
     private var waiting: Bool { status?.state == .waitingForBrowser }
 
     var body: some View {
@@ -130,12 +136,17 @@ struct ChatGptSheet: View {
 
     private var page: some View {
         SheetPage("ChatGPT") {
-            Text("\(CoreCopy.chatgptAbout) \(serviceUsedFor(name: "ChatGPT"))")
+            // Once it is connected, the switch says what is sent.
+            Text(connected ? CoreCopy.chatgptAbout : "\(CoreCopy.chatgptAbout) \(serviceUsedFor(name: "ChatGPT"))")
                 .muted().fixedSize(horizontal: false, vertical: true)
             if let status {
                 Card {
                     state(status)
-                    if savedModel != nil, status.state == .connected(planUse: true) {
+                    if connected {
+                        Rule()
+                        SettingRow(CoreCopy.chatgptSlips, help: CoreCopy.chatgptSlipsAbout) {
+                            Toggle(CoreCopy.chatgptSlips, isOn: fixesSlips).accessibilityIdentifier("chatgpt_slips")
+                        }
                         Rule()
                         ConnectionTest(service: .chatgpt, idle: changed ? "Save your changes before testing." : CoreCopy.chatgptTestAbout,
                                        blocked: changed).id(model)
@@ -146,7 +157,7 @@ struct ChatGptSheet: View {
             if let problem = message ?? status?.problem {
                 Text(problem).foregroundStyle(Onset.danger).fixedSize(horizontal: false, vertical: true)
             }
-        } buttons: { buttons }
+        } buttons: { buttons }.onExitCommand { dismiss() }
     }
 
     private func state(_ status: ChatGptStatus) -> some View {
@@ -176,14 +187,17 @@ struct ChatGptSheet: View {
         if waiting {
             Button("Cancel") { Task { await cancel() } }.keyboardShortcut(.cancelAction)
         } else {
-            Button(saved == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            let next = status?.signIn != nil || status?.limitReached == true || changed
+            // Nothing is left to do, so Done is the main button.
+            Button(saved == nil || changed ? "Cancel" : "Done") { dismiss() }.buttonStyle(next ? .other : .main)
+                .keyboardShortcut(next ? .cancelAction : .defaultAction)
             if let title = status?.signIn {
                 Button(title) { signIn(another: false) }.buttonStyle(.main).keyboardShortcut(.defaultAction).disabled(working)
             } else if status?.limitReached == true && !changed {
                 Button("\(CoreCopy.chatgptManageUsage) ↗") { if let page = URL(string: CoreCopy.chatgptUsagePage) { NSWorkspace.shared.open(page) } }
                     .buttonStyle(.main).keyboardShortcut(.defaultAction)
-            } else if savedModel != nil {
-                Button("Save") { save() }.buttonStyle(.main).keyboardShortcut(.defaultAction).disabled(!changed)
+            } else if changed {
+                Button("Save") { save() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
             }
         }
     }

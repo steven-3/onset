@@ -1563,6 +1563,8 @@ pub struct FfiSharedCopy {
     pub chatgpt_usage_page: String,
     pub chatgpt_limit: String,
     pub chatgpt_limit_about: String,
+    pub chatgpt_slips: String,
+    pub chatgpt_slips_about: String,
     pub chatgpt_test_about: String,
     pub chatgpt_welcome: String,
     pub chatgpt_welcome_about: String,

@@ -449,6 +449,10 @@ pub const CHATGPT_LIMIT_ABOUT: &str =
     "Review the limit of your plan or of Onset in ChatGPT. Until then, word rules do the work.";
 pub const CHATGPT_NOT_ELIGIBLE: &str =
     "OpenAI does not offer plan use in other apps for this ChatGPT account.";
+/// The switch in the sheet of ChatGPT that picks it for `fix_slips`.
+pub const CHATGPT_SLIPS: &str = "Fix my slips";
+pub const CHATGPT_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. \
+    For that, the words of every dictation go to ChatGPT. Never your audio, and never from a password field.";
 pub const CHATGPT_TEST_ABOUT: &str = "Checks the sign-in and the model.";
 pub const CHATGPT_WELCOME: &str = "You're using your ChatGPT plan";
 pub const CHATGPT_WELCOME_ABOUT: &str = "Rewriting in the modes you pick ChatGPT for uses your \

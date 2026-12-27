@@ -389,8 +389,9 @@ struct Behavior {
             (.connected(planUse: false), false, [CoreCopy.chatgptPlanOff, CoreCopy.chatgptAllowPlan, "Disconnect"], [CoreCopy.chatgptInUse]),
             (.signInAgain, false, [CoreCopy.chatgptSignInAgain, CoreCopy.chatgptOtherAccount], [CoreCopy.chatgptInUse]),
             (.connected(planUse: true), true, [CoreCopy.chatgptLimit, CoreCopy.chatgptManageUsage], [CoreCopy.chatgptInUse]),
-            (.connected(planUse: true), false, [CoreCopy.chatgptInUse, CoreCopy.chatgptManageUsage, "Test connection", "Disconnect"],
-             ["API key", CoreCopy.chatgptContinue])
+            (.connected(planUse: true), false, [CoreCopy.chatgptInUse, CoreCopy.chatgptManageUsage, CoreCopy.chatgptSlips, "Test connection",
+                                                      "Disconnect", "Done"],
+             ["API key", CoreCopy.chatgptContinue, "Save"])
         ]
         for (state, limit, shown, hidden) in states {
             let known = state != .signedOut && state != .waitingForBrowser
