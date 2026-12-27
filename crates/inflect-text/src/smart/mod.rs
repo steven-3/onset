@@ -114,11 +114,12 @@ pub(crate) struct Respelled<'a> {
 
 /// Puts right what the recognizer wrote in pieces or for another word, whatever the formatting:
 /// product names ("post hog"), numbers with their unit ("$14 50 cents"), hundreds ("two fifty
-/// five") and words that sound like the one meant ("we cell shoes"), but none the vocabulary
-/// reads. Runs before the vocabulary, which may overrule a name.
+/// five") and words that sound like the one meant ("we cell shoes", "push the comet"), but none
+/// the vocabulary reads. Runs before the vocabulary, which may overrule a name.
 pub(crate) fn repair<'a>(
     text: &'a str,
     vocabulary: &VocabMatcher,
+    place: CodePlace,
     fired: &mut Vec<&'static str>,
 ) -> Cow<'a, str> {
     let found = cues(text);
@@ -152,7 +153,7 @@ pub(crate) fn repair<'a>(
     {
         out = Cow::Owned(changed);
     }
-    if let Some(changed) = sound_alikes::right_words(&out, |word| vocabulary.reads(word)) {
+    if let Some(changed) = sound_alikes::right_words(&out, place, |word| vocabulary.reads(word)) {
         out = Cow::Owned(changed);
     }
     out
