@@ -1,0 +1,243 @@
+namespace onset.text.fillers.asides
+
+// Words said to the listener that tell a reader nothing: a tag that waits for a nod ("right?", "you
+// know what I mean?"), a word set off between two pauses ("we, basically, sold it"), a "yeah" after
+// the word that joins two sentences. Where such a word answers, asks, limits or says how much, it
+// stays. The port of `crates/inflect-text/src/fillers/asides.rs`.
+
+/// From the third on, the tags of one dictation are a habit and ask nothing. Only the ones before
+/// it count, so that what comes later does not change a text already written.
+const A_HABIT: u64 = 3
+
+pub fn remove_asides(mut s: onset.text.fillers.tokens.Said, depth: onset.text.fillers.Depth) {
+    if depth == .Tone { return }
+    let deep = depth == .Deep
+    let tags: u64 = 0
+    if deep { cut_the_run_up(mut s) }
+    for i in 0..s.tokens.len() {
+        if s.tokens[i].removed || s.tokens[i].protected { continue }
+        match s.word(i) {
+            "right" => {
+                if s.trailing(i) == "?" {
+                    if i > 0 && s.tokens[i - 1].ends_comma() { tags += 1 }
+                    cut_tag(mut s, i, i + 1, tags >= A_HABIT)
+                }
+            }
+            "you" => { if asks_if_followed(s, i) { cut_tag(mut s, i, i + 5, true) } }
+            "basically" | "honestly" => { if adds_nothing(s, i, deep) { s.cut(i, i + 1) } }
+            "yeah" => { if only_joins(s, i) { s.cut(i, i + 1) } }
+            "kind" | "sort" => { if softens(s, i) { s.cut(i, i + 2) } }
+            "or" | "and" => { if deep && trails_off(s, i) { s.cut(i, i + 2) } }
+            "actually" | "clearly" | "obviously" | "literally" | "probably" => { if said_better_later(s, i) { s.cut(i, i + 1) } }
+            _ => {}
+        }
+    }
+}
+
+/// "Okay, so my neighbor", "alright so we": the first words of a dictation, before it says
+/// anything.
+priv fn cut_the_run_up(mut s: onset.text.fillers.tokens.Said) {
+    if !(s.word(0) is "okay" | "ok" | "alright") || s.word(1) != "so" || s.tokens.len() < 4 || s.tokens[2].protected { return }
+    for at in 0..2 {
+        if s.tokens[at].protected || s.tokens[at].ends_sentence() || !(s.trailing(at) is "" | ",") { return }
+    }
+    // "Okay, so it doesn't tip over": "so" says what for.
+    let rest: Vec<str> = [s.word(2).to_owned(), s.word(3).to_owned(), s.word(4).to_owned()]
+    s.cut(0, if onset.text.accept.prompt.so_says_what_for(rest) { 1 } else { 2 })
+}
+
+/// The word before `i` in the same sentence.
+priv fn before(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> { if s.is_sentence_start(i) { .None } else { s.prev(i) } }
+
+/// The word after `i` in the same sentence.
+priv fn after(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> { onset.text.fillers.next_in_line(s, i) }
+
+/// "You know what I mean?" and "you see what I mean?" after a pause: five words from `i` on.
+priv fn asks_if_followed(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if i == 0 || i + 4 >= s.tokens.len() || !s.tokens[i - 1].pauses() { return false }
+    let says = s.word(i + 1) is "know" | "see" | "get" && s.word(i + 2) == "what" && s.word(i + 3) == "i"
+        && s.word(i + 4) is "mean" | "meant" | "mean?"
+    if !says { return false }
+    for k in i..i + 4 { if !s.tokens[k].is_bare() || s.tokens[k].protected { return false } }
+    s.tokens[i + 4].ends_sentence() || s.tokens[i + 4].ends_comma()
+}
+
+/// Cuts a tag that asks nothing: the speaker goes on without an answer. The sentence before it
+/// ends with a full stop, or goes on when it was only a condition.
+priv fn cut_tag(mut s: onset.text.fillers.tokens.Said, from: u64, to: u64, habit: bool) {
+    if from == 0 { return }
+    let last = from - 1
+    if s.tokens[last].removed || s.trailing(last) != "," || s.tokens[from].has_newline_before() { return }
+    let start = last
+    while !s.is_sentence_start(start) { start = s.prev(start) ?? start }
+    let opener = start
+    while opener < last && s.word(opener) is "so" | "and" | "but" | "because" | "then" | "like" | "okay" | "well" {
+        opener = s.next(opener) ?? last
+    }
+    let first = s.word(opener)
+    // "Is it full, right?" asks.
+    let what = first is "what" | "how" | "why" | "when" | "where" | "who"
+    if onset.text.fillers.commas.is_auxiliary(first) || (what
+        && onset.text.fillers.commas.is_auxiliary(s.word_at(after(s, opener)))) {
+        return
+    }
+    if s.tokens[to - 1].ends_comma() {
+        if habit { s.cut(from, to) }
+        return
+    }
+    let next = s.next(to - 1)
+    let condition = first is "if" | "when" | "whenever" | "once" && !pauses_between(s, start, last)
+    let goes_on = next is .Some(n) && s.word(n) is "so" | "and" | "because" | "but" | "then" && !asks(s, n)
+    let is_tag_of_meaning = to - from > 1
+    if !is_tag_of_meaning && (next is .None || !(habit || condition || goes_on)) { return }
+    // "And yeah, you know what I mean?" leaves nothing.
+    let leaves_nothing = start > 0 && only_leads_in(s, start, from)
+    for at in if leaves_nothing { start } else { from }..to { s.tokens[at].removed = true }
+    if condition && next is .Some(n) && !s.tokens[n].has_newline_before() {
+        // "If it rains, right? We stay in": the main clause comes after the tag.
+        onset.text.fillers.marks.lower(mut s, n, false)
+    } else if !leaves_nothing {
+        s.tokens[last].set_mark('.')
+    }
+}
+
+priv fn pauses_between(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for at in from..to { if !s.tokens[at].removed && s.tokens[at].pauses() { return true } }
+    false
+}
+
+priv fn only_leads_in(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for at in from..to {
+        if !s.tokens[at].removed && !(s.word(at) is "and" | "but" | "so" | "yeah" | "okay" | "well" | "like") { return false }
+    }
+    true
+}
+
+/// The sentence that starts at `start` ends with a question mark.
+priv fn asks(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    for at in start..s.tokens.len() {
+        if !s.tokens[at].removed && s.tokens[at].ends_sentence() { return s.tokens[at].terminal_punct() == '?' }
+    }
+    false
+}
+
+/// "Basically" and "honestly" that say neither how much ("basically the same", "it's basically
+/// done") nor how ("she answered honestly").
+priv fn adds_nothing(s: onset.text.fillers.tokens.Said, i: u64, deep: bool) -> bool {
+    let p = before(s, i)
+    let .Some(n) = after(s, i) else { return false }
+    let prev = s.word_at(p)
+    let next = s.word(n)
+    let then = s.word_at(after(s, n))
+    if onset.text.fillers.is_mention_word(prev) || onset.text.fillers.is_mention_word(next) || talks_of_words(s) { return false }
+    let pause_before = p is .Some(at) && s.tokens[at].pauses()
+    let pause_after = s.tokens[i].pauses()
+    let is_be = prev is "is" | "was" | "are" | "were" | "be" | "it's" | "that's"
+    let honest = s.word(i) == "honestly"
+    if pause_before && pause_after {
+        // "It is, basically, done" says how much. "What we do is, basically, wait" does not.
+        if honest || !is_be || onset.text.fillers.like.is_plain_verb(next) || onset.text.fillers.opens_with_a_verb(next, then) {
+            return true
+        }
+        let .Some(at) = p else { return false }
+        return s.word_at(before(s, at)) is "do" | "does" | "did"
+    }
+    // "Which is honestly lovely".
+    if honest { return deep && is_be && !pause_after && onset.text.fillers.like.is_quality(next) }
+    let clause = opens_a_statement(s, n) && !(next == "the" && then == "same")
+    let opens = p is .None || prev is "and" | "but" | "so" | "because"
+    let is_first = if p is .Some(at) { before(s, at) is .None || !pause_before } else { true }
+    if (opens && is_first) || (is_be && pause_after) { return clause }
+    if pause_before || pause_after { return false }
+    // "By basically cooking at home", "us basically sending it".
+    if onset.text.fillers.like.is_ing_form(next) { return prev is "by" | "of" | "for" | "without" | "us" | "them" | "me" | "you" }
+    prev is "gonna" | "wanna" | "to" | "just" | "should" && (onset.text.fillers.like.is_plain_verb(next)
+        || onset.text.fillers.opens_with_a_verb(next, then))
+}
+
+priv fn talks_of_words(s: onset.text.fillers.tokens.Said) -> bool {
+    for i in 0..s.tokens.len() { if s.word(i) is "word" | "words" | "filler" | "fillers" | "phrase" | "phrases" { return true } }
+    false
+}
+
+/// A clause with its own subject and verb starts at `start`, and is no order.
+priv fn opens_a_statement(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let first = s.word(start)
+    if onset.text.fillers.is_subject(first) || first is "there" | "that's" | "what" | "when" | "if" | "people" | "every"
+        | "everyone" | "here's" {
+        return true
+    }
+    if !onset.text.fillers.like.starts_a_noun_phrase(first) && !(first is "this" | "that" | "these" | "those") { return false }
+    let at = start
+    for _ in 0..5 {
+        let .Some(next) = after(s, at) else { return false }
+        if onset.text.fillers.commas.is_auxiliary(s.word(next)) { return true }
+        at = next
+    }
+    false
+}
+
+/// "But yeah, the paint", "and, yeah, it fits": it opens what follows. "Yeah" alone answers.
+priv fn only_joins(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if !s.tokens[i].pauses() { return false }
+    let .Some(p) = before(s, i) else { return false }
+    if !(s.word(p) is "and" | "but" | "so" | "because") { return false }
+    // "It's like, and yeah": what someone said.
+    if s.word_at(before(s, p)) is "like" | "said" | "says" { return false }
+    // "And yeah, you know what I mean?" is a tag and nothing else.
+    if s.next(i) is .Some(n) && asks_if_followed(s, n) { return false }
+    !(s.word_at(after(s, i)) is "" | "yeah" | "right" | "no" | "but")
+}
+
+/// "She's kind of running the shop": what someone is doing is under way or not. Before a quality
+/// ("kind of slow") and a finished action ("it kind of worked") it says how much, and a reader
+/// would miss it.
+priv fn softens(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let of = i + 1
+    if s.word(of) != "of" || s.tokens[of].removed || s.tokens[of].protected || s.tokens[of].has_newline_before()
+        || !s.tokens[i].is_bare() || !s.tokens[of].is_bare() {
+        return false
+    }
+    let .Some(p) = before(s, i) else { return false }
+    let .Some(n) = after(s, of) else { return false }
+    let prev = s.word(p)
+    let next = s.word(n)
+    // "Is", "was", "she's".
+    let is_be = onset.text.fillers.commas.is_auxiliary(prev) || onset.text.fillers.is_subject_contraction(prev) || prev.ends_with("'s")
+    let who = onset.text.fillers.is_subject(prev) || onset.text.fillers.commas.is_auxiliary(prev) || prev == "that's"
+    if !is_be || !who || s.tokens[p].pauses() || onset.text.fillers.kind_of_taxonomic_prev(prev) || talks_of_words(s) { return false }
+    // "Kind of raining, kind of snowing": said of both on purpose.
+    for k in 1..s.tokens.len() { if k != of && s.word(k) == "of" && s.word(k - 1) == s.word(i) { return false } }
+    // "Kind of interesting to watch", "kind of hoping you would".
+    let judges = next is "interesting" | "boring" | "annoying" | "confusing" | "amazing" | "exciting" | "surprising"
+        | "disappointing" | "embarrassing" | "frustrating" | "tempting" | "relaxing" | "misleading" | "charming" | "daunting"
+        | "depressing" | "distracting" | "exhausting" | "overwhelming" | "satisfying" | "shocking" | "terrifying"
+        | "underwhelming" | "liking" | "loving" | "hating" | "hoping" | "feeling" | "wanting" | "looking" | "missing"
+        | "enjoying" | "struggling"
+    onset.text.fillers.like.is_ing_form(next) && !onset.text.fillers.like.is_quality(next) && !judges
+}
+
+/// "Milk or whatever", "paper and whatever", at the end of a clause: it names nothing.
+priv fn trails_off(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let last = i + 1
+    if s.word(last) != "whatever" || s.tokens[last].removed || s.tokens[last].protected { return false }
+    let .Some(p) = before(s, i) else { return false }
+    if s.tokens[p].protected || !s.tokens[i].is_bare() { return false }
+    // "Or whatever he drives" says which. "Or whatever, whatever it is": the second one says which.
+    if s.tokens[last].ends_comma() { return s.word(i + 2) != "whatever" }
+    if s.tokens[last].ends_sentence() || i + 2 >= s.tokens.len() { return true }
+    !s.tokens[i + 2].has_newline_before() && s.word(i + 2) is "on" | "and" | "so" | "because" | "but"
+}
+
+/// "Actually, the test is actually still running": the same word comes back in the sentence and
+/// does its work there.
+priv fn said_better_later(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if before(s, i) is .Some(p) && !(s.word(p) is "well" | "but" | "and" | "so" | "because") { return false }
+    let at = i
+    for steps in 0..8 {
+        let .Some(next) = after(s, at) else { return false }
+        at = next
+        if s.word(at) == s.word(i) { return steps > 0 }
+    }
+    false
+}

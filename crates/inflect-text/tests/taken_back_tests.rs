@@ -183,3 +183,12 @@ fn a_model_may_settle_what_the_rules_left() {
         ));
     }
 }
+
+/// The recording may end where another name was to come.
+#[test]
+fn a_correction_that_breaks_off_after_and_is_no_crash() {
+    assert_eq!(
+        without_what_was_taken_back("She lives in lisbon i mean porto and"),
+        "She lives in porto and",
+    );
+}

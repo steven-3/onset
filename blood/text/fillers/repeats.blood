@@ -1,0 +1,614 @@
+namespace onset.text.fillers.repeats
+
+// Words and short phrases said twice in a row. The last copy stays, with the punctuation after it,
+// and takes over the first copy's place in the sentence. The port of
+// `crates/inflect-text/src/fillers/repeats.rs`.
+
+pub fn remove_stutters_and_repeats(mut s: onset.text.fillers.tokens.Said) {
+    let len = s.tokens.len()
+    let i: u64 = 0
+    while i < len {
+        if s.tokens[i].removed || s.tokens[i].protected {
+            i += 1
+            continue
+        }
+        if breaks_off(s, i) {
+            s.tokens[i].removed = true
+            if s.tokens[i].starts_uppercase() { s.tokens[i + 1].transfer_cap = true }
+            i += 1
+            continue
+        }
+        let run = copies_of(s, i)
+        if run.copies >= 2 && !should_keep_single_repeat(s, i, run) {
+            keep_last_copy(mut s, i, run.last, 1)
+            i = run.last
+            // "I, I, I'm" goes on.
+            if !restarts_as_contraction(s, i) { i += 1 }
+            continue
+        }
+        if run.copies >= 3 {
+            i = run.last + 1
+            continue
+        }
+        if restarts_as_contraction(s, i) {
+            keep_last_copy(mut s, i, i + 1, 1)
+            i += 1
+            continue
+        }
+        if said_three_times(s, i) is .Some(end) {
+            i = end
+            continue
+        }
+        if repeated_phrase(s, i) is .Some(phrase) {
+            keep_last_copy(mut s, i, phrase.end - phrase.span, phrase.span)
+            i = phrase.end
+            continue
+        }
+        if restart_after_opening(s, i) is .Some(start) {
+            s.tokens[start].breaks = s.tokens[i].breaks
+            if s.tokens[i].starts_uppercase() { s.tokens[start].transfer_cap = true }
+            for at in i..start { s.tokens[at].removed = true }
+            i = start
+            continue
+        }
+        i += 1
+    }
+}
+
+/// "Conf- conference": the start of a word, and the word.
+priv fn breaks_off(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    if !word.ends_with("-") || word.len() == 1 || i + 1 >= s.tokens.len() || !s.tokens[i].is_bare() { return false }
+    let stem = word[..word.len() - 1]
+    let bytes: [u8] = stem
+    for b in bytes { if !std.text.is_ascii_alpha(b) { return false } }
+    let next = s.word(i + 1)
+    !s.tokens[i + 1].protected && !s.tokens[i + 1].has_newline_before() && next.starts_with(stem) && next.len() > stem.len()
+}
+
+/// One word said `copies` times in a row, the last time at `last`.
+@derive(Copy)
+priv struct Run {
+    last: u64
+    copies: u64 = 1
+    has_comma: bool = false
+    has_dash: bool = false
+}
+
+priv fn copies_of(s: onset.text.fillers.tokens.Said, i: u64) -> Run {
+    let run = Run { last: i }
+    let base = onset.text.fillers.stutter_base(s, i)
+    if base.is_empty() { return run }
+    while run.last + 1 < s.tokens.len() {
+        let at = run.last
+        let marks = s.trailing(at)
+        let has_attached_dash = marks.is_empty() && s.word(at).ends_with("-")
+        if s.tokens[at].ends_sentence() || !(onset.text.fillers.is_stutter_trailing_sep(marks) || has_attached_dash) { break }
+        let standalone_dash = marks.is_empty() && !has_attached_dash && at + 2 < s.tokens.len()
+            && onset.text.fillers.is_dash_separator_token(s, at + 1)
+        let next = if standalone_dash { at + 2 } else { at + 1 }
+        if s.tokens[next].removed || s.tokens[next].protected || s.tokens[next].has_newline_before()
+            || !s.tokens[next].opens_bare() || onset.text.fillers.stutter_base(s, next) != base {
+            break
+        }
+        if s.tokens[at].ends_comma() { run.has_comma = true }
+        if has_attached_dash || standalone_dash || marks is "—" | "–" { run.has_dash = true }
+        run.last = next
+        run.copies += 1
+    }
+    run
+}
+
+/// Cuts the copies before the last one, which starts at `kept`. A capital in any copy stays: the
+/// first copy may open the sentence, and the recognizer may write a name right only once.
+priv fn keep_last_copy(mut s: onset.text.fillers.tokens.Said, first: u64, kept: u64, span: u64) {
+    for k in 0..span {
+        let copy = first + k
+        while copy < kept {
+            if s.tokens[copy].starts_uppercase() { s.tokens[kept + k].transfer_cap = true }
+            copy += span
+        }
+    }
+    s.tokens[kept].breaks = s.tokens[first].breaks
+    if s.tokens[kept].opens_bare() { s.tokens[kept].open_as(s.tokens[first]) }
+    let last = kept + span - 1
+    s.drop_dash(last)
+    s.tokens[last].repeated = true
+    for at in first..kept { s.tokens[at].removed = true }
+}
+
+/// A pronoun said again as its contraction: "I, I'm not sure", "so it it's done".
+priv fn restarts_as_contraction(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    if i + 1 >= s.tokens.len() || !(word is "i" | "we" | "you" | "he" | "she" | "they" | "it" | "there" | "that") { return false }
+    let next = s.word(i + 1)
+    if !next.starts_with(word) || !(next[word.len()..] is "'m" | "'re" | "'s" | "'ve" | "'ll" | "'d") { return false }
+    if s.tokens[i + 1].protected || s.tokens[i + 1].has_newline_before() || !s.tokens[i + 1].opens_bare()
+        || !onset.text.fillers.is_stutter_trailing_sep(s.trailing(i)) {
+        return false
+    }
+    !ends_a_clause(s, i) && !answers(s, i)
+}
+
+/// "It", "you" and "there" at `i` may be the object that ends a clause, so the copy after it
+/// opens the next one: "when you open it, it crashes".
+priv fn ends_a_clause(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    s.word(i) is "it" | "you" | "there" | "here" | "that" && !onset.text.fillers.commas.needs_more(s, i)
+}
+
+/// "So do I, I think": the pronoun ends an answer.
+priv fn answers(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    i >= 2 && onset.text.fillers.commas.is_auxiliary(s.word(i - 1)) && s.word(i - 2) is "so" | "neither" | "nor"
+}
+
+/// Where the second try starts when the same three or more opening words come again after a first
+/// try that stopped at a word that needs more: "I'm not sure if the, I'm not sure if we".
+priv fn restart_after_opening(s: onset.text.fillers.tokens.Said, start: u64) -> Option<u64> {
+    let opens = s.is_sentence_start(start) || (s.prev(start) is .Some(p)
+        && (s.tokens[p].ends_comma() || s.word(p) is "and" | "but" | "so" | "because"))
+    if !opens { return .None }
+    // "The more we have, the more we want".
+    if s.word(start) == "the" && s.word(start + 1) is "more" | "less" { return .None }
+    for less in 0..3 {
+        let span = 5 - less
+        for extra in 1..3 {
+            let again = start + span + extra
+            if again + span < s.tokens.len() && s.word(again) == s.word(start) && opens_again(s, start, again, span) { return .Some(again) }
+        }
+    }
+    .None
+}
+
+priv fn opens_again(s: onset.text.fillers.tokens.Said, start: u64, again: u64, span: u64) -> bool {
+    for k in 0..span { if s.word(start + k) != s.word(again + k) { return false } }
+    for k in start + span..again {
+        let word = s.word(k)
+        if !onset.text.fillers.incomplete_phrase_tails(word)
+            && !(word is "that's" | "it's" | "i'm" | "we're" | "you're" | "they're" | "i" | "we" | "if") {
+            return false
+        }
+    }
+    if !onset.text.fillers.is_stutter_trailing_sep(s.trailing(again - 1)) { return false }
+    for k in start..again + span - 1 {
+        if s.tokens[k].removed || s.tokens[k].protected || s.tokens[k].ends_sentence() || s.tokens[k + 1].has_newline_before() {
+            return false
+        }
+        if k + 1 != again && !s.tokens[k].is_bare() { return false }
+    }
+    // "I know what it is, I know what it does": "what" is what it is, and the clause is whole.
+    if !onset.text.fillers.commas.is_auxiliary(s.word(again - 1)) { return true }
+    for k in start..again - 1 { if s.word(k) is "what" | "where" | "who" | "how" | "that" | "all" | "as" | "than" { return false } }
+    true
+}
+
+/// The word after `last` in the same sentence, or "".
+priv fn follower(s: onset.text.fillers.tokens.Said, last: u64) -> view str {
+    if s.tokens[last].ends_sentence() { "" } else { s.word_at(s.next(last)) }
+}
+
+priv fn should_keep_single_repeat(s: onset.text.fillers.tokens.Said, start: u64, run: Run) -> bool {
+    let w = onset.text.fillers.stutter_base(s, start)
+    let last = run.last
+    if s.tokens[start].is_numeric() || onset.text.fillers.is_number_word(w) { return true }
+    if w == "whatever" { return false }
+    if onset.text.fillers.restarts.gives_up_a_denial(s, start) { return true }
+    let after = follower(s, last)
+    if w == "that" { return !run.has_dash && !onset.text.fillers.that_stutter_followers(after) }
+    // "So so, I've seen better."
+    if w == "so" {
+        return !s.is_sentence_start(start) || !onset.text.fillers.so_opener_followers(after) || (!run.has_comma && s.tokens[last].ends_comma())
+    }
+    if onset.text.fillers.keep_doubles(w) {
+        // "Very, um, very good" looked for a word. "No, um, no" is said twice.
+        let stresses = w is "bad" | "big" | "deep" | "down" | "far" | "good" | "great" | "hard" | "high" | "huge" | "long"
+            | "many" | "more" | "much" | "nice" | "old" | "really" | "slow" | "small" | "tiny" | "too" | "up" | "very"
+        let goes_on = !s.tokens[last].ends_sentence() && s.next(last) is .Some(_)
+        return !(stresses && goes_on && s.tokens[start].had_hesitation_after)
+    }
+    if onset.text.fillers.is_proper_name_repeat(s, start, last, w) { return true }
+    // "It's fine when you open it, it works", "I told you, you can": the first copy ends a clause.
+    if ends_a_clause(s, start) || (w == "i" && answers(s, start)) { return true }
+    // "There, there, it's only a scratch."
+    if ((!run.has_comma && !run.has_dash) || w is "there" | "here") && !s.tokens[start].had_hesitation_after
+        && belongs_twice(s, start, last) {
+        return true
+    }
+    if run.has_comma && ends_and_opens(s, start, w, after) { return true }
+    // Single letters being listed or spelled ("A, A, B", "X, X, Y", "H, I, I, J").
+    if is_letter(w) {
+        let prev_is_letter = s.prev(start) is .Some(p) && !s.tokens[p].ends_sentence() && is_letter(s.raw(p))
+        let next_is_letter = !s.tokens[last].ends_sentence() && s.next(last) is .Some(n) && is_letter(s.raw(n))
+        if prev_is_letter || next_is_letter { return true }
+        if w != "i" && s.tokens[start].starts_uppercase() && s.tokens[last].starts_uppercase() { return true }
+    }
+    // Grammatical double "is" ("What it is is a caching bug"). `second_try` knows which are not.
+    if w == "is" && onset.text.fillers.has_double_is_opener(s, start) { return true }
+    // Idiomatic three-part countdown ("It's going, going, gone.").
+    if w == "going" && after == "gone" { return true }
+    !onset.text.fillers.is_function_stutter_word(w) && keeps_content(s, start, run)
+}
+
+priv fn is_letter(word: str) -> bool { word.len() == 1 && std.text.is_ascii_alpha(word.byte(0)) }
+
+/// The first of two copies with a comma between them ends a clause, and the second opens one.
+priv fn ends_and_opens(s: onset.text.fillers.tokens.Said, start: u64, w: str, after: str) -> bool {
+    let before = s.word_at(s.prev(start))
+    match w {
+        // "Should we, we could wait" asks, then answers.
+        "i" | "we" | "you" | "he" | "she" | "they" | "it" => onset.text.fillers.commas.is_auxiliary(before)
+            && onset.text.fillers.commas.is_auxiliary(after)
+        "this" | "these" | "those" => onset.text.fillers.commas.is_auxiliary(after)
+        // "Instead of her, her sister came", "one for all, all for one".
+        "her" => !before.is_empty()
+        "all" => leads(before)
+        // "Whatever you do, do it soon."
+        // "Those who can't, can't."
+        _ => onset.text.fillers.commas.is_auxiliary(w) && onset.text.fillers.has_subordinate_or_relative_opener(s, start)
+    }
+}
+
+/// Content words (not function words) are kept when standalone, sentence-final, or introduced
+/// as a mentioned/code word ("Banana banana", "The code word is banana banana.").
+/// Only collapse a content word in a clear mid-clause verb/adverb slot (never at sentence start,
+/// never 3+ emphatic copies, and never when the first copy could be the head of a noun phrase
+/// after a determiner, possessive, or adjective).
+priv fn keeps_content(s: onset.text.fillers.tokens.Said, start: u64, run: Run) -> bool {
+    // Said three times, a word is meant: "test test test".
+    if run.copies >= 3 || s.next(run.last) is .None || s.tokens[run.last].ends_sentence() { return true }
+    if onset.text.fillers.has_repeat_mention_introducer(s, start) { return true }
+    // "Add, add in the photo", not "run, run to the gate".
+    if run.has_comma && takes_up_the_order(s, start, run.last) { return false }
+    // "We should check check the logs". Anywhere else the word may be meant twice: "press tab
+    // tab enter", "it's not blue blue", "the people who came came late".
+    if is_a_finite_verb(s, start) { return false }
+    s.is_sentence_start(start)
+        || onset.text.fillers.has_subordinate_or_relative_opener(s, start)
+        || !onset.text.fillers.has_safe_clause_opener_for_comma_content(s, start)
+        || !onset.text.fillers.has_safe_verb_slot_prev(s, start)
+        || (!run.has_comma && stresses(s, start))
+}
+
+/// "The corner gets gets sun": only a verb, right after its subject, and no clause before it that
+/// the first copy could end: "the pay she gets gets smaller".
+priv fn is_a_finite_verb(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let finite = s.word(start) is "gets" | "goes" | "makes" | "needs" | "wants" | "says" | "takes" | "gives" | "keeps"
+        | "comes" | "seems" | "knows"
+    if !finite { return false }
+    let at = start
+    while at > 0 && !s.tokens[at - 1].ends_sentence() && !s.tokens[at - 1].ends_comma() {
+        at -= 1
+        if onset.text.fillers.is_subject(s.word(at)) { return false }
+    }
+    at < start && !onset.text.fillers.is_function_stutter_word(s.word(start - 1))
+        && !onset.text.fillers.has_subordinate_or_relative_opener(s, start)
+}
+
+/// "It's not blue blue", "I'm home home": after a form of "be" only an "-ing" word is a verb.
+priv fn stresses(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    if s.word(start).ends_with("ing") { return false }
+    let .Some(p) = s.prev(start) else { return false }
+    let before = if onset.text.fillers.like.is_ly_adverb(s.word(p)) { s.word_at(s.prev(p)) } else { s.word(p) }
+    before is "am" | "is" | "are" | "was" | "were" | "be" | "been" | "being" | "not" | "isn't" | "aren't" | "wasn't"
+        | "weren't" | "it" | "that's"
+        || before.ends_with("'s") || before.ends_with("'m") || before.ends_with("'re")
+}
+
+/// "Have one, have one helper": a verb and a count whose noun only the second try says. "Get one,
+/// get one free" says both.
+priv fn counts_a_thing(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let noun = s.word(start + 4)
+    s.word(start) is "have" | "has" | "need" | "want" | "make" | "add"
+        && s.word(start + 1) is "one" | "some" | "another"
+        && s.tokens[start + 1].ends_comma()
+        && noun.len() > 3
+        && s.tokens[start + 3].is_bare()
+        && !onset.text.fillers.is_function_stutter_word(noun)
+        && !noun.ends_with("ly")
+        && !noun.ends_with("self")
+        && !(noun is "again" | "already" | "back" | "each" | "free" | "home" | "instead" | "later" | "left" | "more" | "ready"
+            | "that" | "today" | "tomorrow" | "tonight" | "when" | "which")
+}
+
+/// An order that stops after its verb and is given again with its object. Only verbs of work
+/// on something: of others the first may be meant ("look, look at the moon").
+priv fn takes_up_the_order(s: onset.text.fillers.tokens.Said, start: u64, last: u64) -> bool {
+    if !(s.word(start) is "add" | "build" | "change" | "copy" | "create" | "delete" | "edit" | "fix" | "make" | "merge"
+        | "put" | "remove" | "rename" | "replace" | "rewrite" | "save" | "send" | "set" | "update" | "use" | "write") {
+        return false
+    }
+    let next: view str = if s.tokens[last].ends_comma() { "" } else { follower(s, last) }
+    (next == "in" || onset.text.fillers.like_object_followers(next))
+        && (s.is_sentence_start(start) || s.word_at(s.prev(start)) is "and" | "then" | "please" | "so")
+}
+
+/// The word before `at`, with no comma or sentence end between them.
+priv fn right_before(s: onset.text.fillers.tokens.Said, at: u64) -> Option<u64> {
+    let prev = s.prev(at)
+    if prev is .Some(p) && (s.tokens[p].ends_sentence() || s.tokens[p].ends_comma()) { .None } else { prev }
+}
+
+priv fn someone(word: str) -> bool { word is "it" | "them" | "that" | "this" | "him" | "her" | "us" | "me" | "you" }
+
+priv fn asks(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    let at = start
+    while at > 0 && !s.tokens[at - 1].ends_sentence() {
+        at -= 1
+        if s.word(at) is "what" | "whatever" | "who" | "whoever" | "which" | "whichever" | "where" | "wherever" | "how" | "all" {
+            return true
+        }
+    }
+    false
+}
+
+/// "I gave her her keys back", "turn it on on Monday", "what he does does not matter": the first
+/// copy ends one part of the sentence and the second opens the next.
+priv fn belongs_twice(s: onset.text.fillers.tokens.Said, start: u64, last: u64) -> bool {
+    let before: view str = ""
+    let earlier: view str = ""
+    if right_before(s, start) is .Some(p) {
+        before = s.word(p)
+        earlier = s.word_at(right_before(s, p))
+    }
+    let after: view str = if s.tokens[last].ends_comma() { "" } else { follower(s, last) }
+    let doubled = s.word(start)
+    match doubled {
+        "her" => { return !after.is_empty() && !before.is_empty()
+            && (!onset.text.fillers.is_function_stutter_word(before) || leads(before)) }
+        // "Tell him him being late is a problem".
+        "him" | "them" | "us" | "me" => { return true }
+        // "The light is on on the second floor", "zoom in in small steps", not "the page in in
+        // the menu".
+        "in" | "on" | "off" | "over" | "up" | "down" | "out" | "by" | "around" | "through" | "along" => {
+            return someone(before)
+                || before is "be" | "been"
+                || (before is "is" | "are" | "was" | "were" | "it's" && doubled != "in")
+                || (!before.is_empty() && !onset.text.fillers.is_function_stutter_word(before) && !onset.text.fillers.np_openers(earlier))
+                || says_when(s, last)
+        }
+        // "The friend I gave it to to look after".
+        "to" => { return someone(before) || asks(s, start) }
+        // "I've been looking for for a very long time".
+        "at" | "for" | "with" | "from" | "about" | "of" => { return before.ends_with("ing") || asks(s, start) }
+        // "There there, don't cry."
+        "there" | "here" => { return !((onset.text.fillers.commas.is_auxiliary(after) && after != "don't") || after is "seems"
+            | "might" | "comes" | "goes") }
+        // "The type is maybe maybe string".
+        "maybe" => { return !after.is_empty() && !onset.text.fillers.is_function_stutter_word(after) }
+        // "The text has the the in it": the word itself is meant.
+        "the" | "a" | "an" => {
+            return after is "" | "in" | "on" | "at" | "from" | "with" | "and" | "or" | "twice" | "again"
+                || onset.text.fillers.commas.is_auxiliary(after)
+        }
+        _ => {}
+    }
+    // "The things you do do matter", "whatever you do do it fast". "How many are are you
+    // taking" only asks.
+    if !onset.text.fillers.commas.is_auxiliary(doubled) || (onset.text.fillers.is_subject(after)
+        && !onset.text.fillers.is_subject(before)) {
+        return false
+    }
+    let left_out = onset.text.fillers.is_subject(before) && !earlier.is_empty() && !onset.text.fillers.is_function_stutter_word(earlier)
+    left_out || asks(s, start)
+}
+
+/// "I took the letters in in the morning".
+priv fn says_when(s: onset.text.fillers.tokens.Said, last: u64) -> bool {
+    for k in last + 1..last + 4 {
+        if s.word(k) is "morning" | "afternoon" | "evening" | "day" | "week" | "month" | "year" | "spring" | "summer" | "autumn"
+            | "winter" {
+            return true
+        }
+    }
+    false
+}
+
+/// "I love you I love you I love you": said three times, a whole phrase is meant. Where it ends.
+priv fn said_three_times(s: onset.text.fillers.tokens.Said, start: u64) -> Option<u64> {
+    for span in 2..6 {
+        let end = start + 3 * span
+        if end > s.tokens.len() { return .None }
+        let same = true
+        let says_something = false
+        for k in start..end - span {
+            if s.word(k) != s.word(k + span) || s.tokens[k].protected {
+                same = false
+                break
+            }
+            if k < start + span && !onset.text.fillers.is_function_stutter_word(s.word(k)) { says_something = true }
+        }
+        if !same || !says_something { continue }
+        let last = s.word(start + span - 1)
+        if !onset.text.fillers.incomplete_phrase_tails(last) && !onset.text.fillers.like.names_what_it_takes(last)
+            && !(last is "think" | "guess" | "suppose" | "mean") {
+            return .Some(end)
+        }
+    }
+    .None
+}
+
+/// A preposition that ties one thing to another.
+priv fn leads(word: str) -> bool {
+    word is "about" | "around" | "at" | "by" | "for" | "from" | "in" | "inside" | "into" | "of" | "on" | "over" | "to" | "under"
+        | "with" | "within"
+}
+
+/// A phrase of `span` words said more than once, and where the last copy ends.
+@derive(Copy)
+priv struct Phrase {
+    span: u64
+    end: u64
+}
+
+priv fn repeated_phrase(s: onset.text.fillers.tokens.Said, i: u64) -> Option<Phrase> {
+    for less in 0..4 {
+        let span = 5 - less
+        if phrase_repeat_end(s, i, span) is .Some(end) { return .Some(.{ span, end }) }
+    }
+    .None
+}
+
+/// The word at `at`, the last of its phrase without the dash it broke off with.
+priv fn phrase_word(s: onset.text.fillers.tokens.Said, at: u64, is_last: bool) -> view str {
+    if is_last { onset.text.fillers.stutter_base(s, at) } else { s.word(at) }
+}
+
+/// Nothing stands between the word at `at` and the next one.
+priv fn runs_on(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    !s.tokens[at].ends_sentence() && !s.tokens[at].ends_comma() && !s.tokens[at + 1].has_newline_before()
+        && s.tokens[at + 1].opens_bare()
+}
+
+priv fn phrase_repeat_end(s: onset.text.fillers.tokens.Said, start: u64, span: u64) -> Option<u64> {
+    let len = s.tokens.len()
+    if start + span * 2 > len { return .None }
+    // Most words do not come again: look for the first one where a second copy would start.
+    if s.word(start + span) != s.word(start) && s.word(start + span + 1) != s.word(start) { return .None }
+
+    let all_keep_or_num = true
+    let all_function = true
+    for k in 0..span {
+        let at = start + k
+        let word = phrase_word(s, at, k + 1 == span)
+        if s.tokens[at].removed || s.tokens[at].protected || s.tokens[at].is_numeric() || word.is_empty() { return .None }
+        if k > 0 && s.tokens[at].starts_uppercase() && !onset.text.fillers.is_pronoun_i(word) { return .None }
+        if k + 1 < span && !runs_on(s, at) { return .None }
+        if !onset.text.fillers.keep_doubles(word) && !onset.text.fillers.is_number_word(word) { all_keep_or_num = false }
+        if !onset.text.fillers.is_function_stutter_word(word) && !(word is "maybe" | "probably" | "so" | "that") { all_function = false }
+    }
+    if all_keep_or_num { return .None }
+    let first = s.word(start)
+    let end = start + span - 1
+    let last = onset.text.fillers.stutter_base(s, end)
+    let prev = s.prev(start)
+    let paused = s.tokens[end].ends_comma()
+
+    // "Where are you, are you still there": the first question is whole.
+    if span == 2 && paused && onset.text.fillers.commas.is_auxiliary(first) && onset.text.fillers.is_subject(last)
+        && prev is .Some(p) && !s.tokens[p].ends_sentence()
+        && s.word(p) is "where" | "how" | "who" | "what" | "why" | "when" {
+        return .None
+    }
+
+    // Only collapse a repeated 2- or 3-word phrase when its form cannot be a comma-spliced noun
+    // phrase ("Check the logs, the logs will tell you."), an emphatic clause ("I love you, I love
+    // you, I love you."), or coordinated emphasis ("She waited, and waited, and waited.").
+    let is_incomplete_tail = onset.text.fillers.incomplete_phrase_tails(last)
+    let is_let_opener = span == 2 && first == "let" && last is "me" | "us" | "him" | "her" | "them"
+    let is_epistemic_opener = span == 2 && first is "i" | "we" | "you" | "he" | "she" | "they"
+        && last is "think" | "guess" | "suppose" | "mean"
+    // "And so on and so on", but "and in the, and in the".
+    let stops_short = last is "the" | "a" | "an" | "my" | "our" | "your" | "his" | "its" | "their"
+    if first is "and" | "or" && !stops_short && !onset.text.fillers.is_subject(last) && last != "then" { return .None }
+    if span == 2 {
+        // "On and on and on", "over and over and over".
+        if last is "and" | "or" || (first is "and" | "or" && last is "on" | "over" | "up" | "down" | "through") { return .None }
+        // "Red and red and red" lists, "step by step by step" is an idiom.
+        if prev is .Some(p) && !s.tokens[p].ends_comma() && s.word(p) == last { return .None }
+    }
+    let names_a_thing = first is "the" | "a" | "an" | "my" | "our" | "your" | "this" | "that" | "these" | "those"
+    let has_an_opener = onset.text.fillers.has_subordinate_or_relative_opener(s, start)
+    // "I keep, um, I keep changing it", "that the first one, um, that the first one failed": a
+    // hesitation and the same words again.
+    let hesitates = s.tokens[end].had_hesitation_after
+    let hesitated = hesitates && (onset.text.fillers.is_subject(first) || names_a_thing) && !has_an_opener
+    // "A list of a list of names", "a box in a box in a box": one inside the other.
+    let opens_the_next = last is "the" | "a" | "an" | "my" | "our" | "your" && span > 2 && leads(s.word(end - 1))
+    if (leads(last) || opens_the_next) && !all_function && !paused && !hesitates && is_a_thing(s, prev, first) { return .None }
+    let certain = all_function || is_incomplete_tail || is_let_opener || is_epistemic_opener || hesitated
+        || (span == 2 && counts_a_thing(s, start))
+    let has_a_subject = span > 2 && onset.text.fillers.is_subject(first)
+    if !certain && !names_a_thing && !has_a_subject { return .None }
+
+    let run_end = last_copy_end(s, start, span)
+    if run_end == start + span { return .None }
+    let last_copy = run_end - 1
+    let ends = s.tokens[last_copy].ends_sentence()
+    let ends_comma = s.tokens[last_copy].ends_comma()
+    // A repeated short phrase at the start of a sentence followed by a comma is emphasis
+    // ("Come on, come on, we're late.", "Hold on, hold on, let me check.").
+    if ends_comma && s.is_sentence_start(start) && !onset.text.fillers.commas.needs_more(s, end) { return .None }
+    let next = s.next(last_copy)
+    let goes_on = next is .Some(n) && !ends && !ends_comma && !s.tokens[n].has_newline_before()
+    let then: view str = if goes_on { s.word_at(next) } else { "" }
+    if !certain {
+        // The whole phrase again counts only when the second one goes on: "we need the key, we
+        // need the key to log in". "Check the old logs, the old logs will tell you" and "if you
+        // need the key, the key for the shed is here" hold two clauses.
+        if !goes_on || has_an_opener { return .None }
+        let goes_further = if names_a_thing {
+            then is "to" | "for" | "which" | "in" | "of" | "on" | "with" | "from" | "where"
+        } else {
+            !(then is "again" | "and" | "or" | "twice" | "too" | "please" | "but")
+        }
+        if !goes_further { return .None }
+    }
+    // "Fit the plan to the day, the day to the plan": each is meant.
+    if names_a_thing && paused && goes_on && prev is .Some(p) && !s.tokens[p].ends_comma() && then == s.word(p) { return .None }
+    // "All in all in all", "day by day by day".
+    if then == first && (leads(last) || last == "after") { return .None }
+    // "If you can, you can start", "when it's over, it's over" and "that's how it is, it is what it
+    // is": two clauses. Only after "if you have the, you have the" the first one is not whole.
+    if has_an_opener && !(prev is .Some(p) && s.tokens[p].ends_comma()) {
+        let conditional = onset.text.fillers.is_subject(first) && onset.text.fillers.commas.is_auxiliary(last)
+        if conditional && (paused || onset.text.fillers.is_subordinate_opener_word(s.word_at(prev))) { return .None }
+        // "Because it's old, and then, and then we" goes on.
+        let joins = first is "and" | "but" | "so" | "or"
+        let no_verb = last is "i" | "we" | "he" | "she" | "they"
+        if paused && !is_epistemic_opener && !stops_short && !no_verb && !joins { return .None }
+    }
+    // "Tell me where you are, where you are going and who is with you".
+    if paused && span > 2 && first is "what" | "where" | "who" | "how" | "which" | "why" && onset.text.fillers.commas.is_auxiliary(last)
+        && !s.is_sentence_start(start) {
+        return .None
+    }
+    if span == 2 && ((last == "on" && first is "come" | "hold" | "go" | "hang") || (last == "in" && first == "come")) { return .None }
+    // Keep sentence-final or standalone complete phrases like "I love you, I love you." or
+    // "I think, I think."
+    if is_epistemic_opener && !all_function && !is_incomplete_tail && (next is .None || ends) { return .None }
+    .Some(run_end)
+}
+
+priv fn is_a_thing(s: onset.text.fillers.tokens.Said, prev: Option<u64>, first: str) -> bool {
+    first is "the" | "a" | "an" | "my" | "our" | "your" | "his" | "her" | "their"
+        || s.word_at(prev) is "the" | "a" | "an" | "my" | "our" | "your"
+        || !(onset.text.fillers.is_function_stutter_word(first)
+            || onset.text.fillers.commas.is_auxiliary(first)
+            || onset.text.fillers.like.is_plain_verb(first)
+            || onset.text.fillers.imperative_starters(first)
+            || first.ends_with("ing")
+            || first.ends_with("ed"))
+}
+
+/// Where the last copy of the `span` words from `start` on ends.
+priv fn last_copy_end(s: onset.text.fillers.tokens.Said, start: u64, span: u64) -> u64 {
+    let len = s.tokens.len()
+    let end = start + span
+    while end < len {
+        let marks = s.trailing(end - 1)
+        let has_dash = marks.is_empty() && s.word(end - 1).ends_with("-")
+        if s.tokens[end - 1].ends_sentence() || !(onset.text.fillers.is_stutter_trailing_sep(marks) || has_dash) { return end }
+        let standalone_dash = marks.is_empty() && !has_dash && end + span < len && onset.text.fillers.is_dash_separator_token(s, end)
+        let next = if standalone_dash { end + 1 } else { end }
+        if next + span > len || s.tokens[next].has_newline_before() || !s.tokens[next].opens_bare() { return end }
+        if !is_a_copy(s, start, next, span) { return end }
+        end = next + span
+    }
+    end
+}
+
+priv fn is_a_copy(s: onset.text.fillers.tokens.Said, start: u64, copy: u64, span: u64) -> bool {
+    for k in 0..span {
+        let at = copy + k
+        if s.tokens[at].removed || s.tokens[at].protected || s.tokens[at].is_numeric() { return false }
+        let is_last = k + 1 == span
+        let word = phrase_word(s, start + k, is_last)
+        let other = phrase_word(s, at, is_last)
+        // "When they, when they've left": the last word comes back as its contraction.
+        let contracts = is_last && onset.text.fillers.is_subject(word) && other.len() > word.len() && other.starts_with(word)
+            && other.byte(word.len()) == '\''
+        if word != other && !contracts { return false }
+        if k == 0 && onset.text.fillers.is_proper_name_repeat(s, start, copy, word) { return false }
+        if !is_last && !runs_on(s, at) { return false }
+    }
+    true
+}

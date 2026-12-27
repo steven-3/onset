@@ -15,7 +15,6 @@ pub fn cases(module: &mut Module) {
             after: String::new(),
         }));
     }
-    module.case("beside", inputs, |i| {
-        [collide(&i.word, &i.next), two_subjects(&i.word, &i.next)]
-    });
+    module.case("collide", inputs.clone(), |i| collide(&i.word, &i.next));
+    module.case("two_subjects", inputs, |i| two_subjects(&i.word, &i.next));
 }

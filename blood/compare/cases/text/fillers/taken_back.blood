@@ -1,0 +1,15 @@
+namespace compare.text.fillers.taken_back
+
+priv fn left_of(text: str) -> str { onset.text.fillers.taken_back.without_what_was_taken_back(text) ?? text.clone() }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "without_what_was_taken_back" => c.run(left_of)
+        _ => {}
+    }
+}
+
+@export("compare_text_fillers_taken_back")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
