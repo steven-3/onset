@@ -207,6 +207,17 @@ fn no_words_and_strange_words_are_no_trouble() {
     }
 }
 
+#[test]
+fn a_count_too_large_for_any_calendar_is_far_away_and_not_soon() {
+    for words in ["9223372036854775808.5 hours", "9223372036854775808h"] {
+        let Wish::Remind { when, .. } = understand(&format!("remind me in {words} to call")) else {
+            panic!("no reminder: {words}");
+        };
+        let due = when.due(&london(), TEN);
+        assert_eq!(due.at, TEN + 10_000 * HOUR, "{words}");
+    }
+}
+
 // MARK: The cards
 
 fn desk() -> (HelperDesk, HelperSettings) {
