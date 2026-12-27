@@ -1,0 +1,384 @@
+namespace onset.text.known_names.list
+
+// The built-in names, and how the speech models write them when somebody says one. The port of
+// `crates/inflect-text/src/known_names/list.rs`. The other ways listed were heard from the recognizers, which read
+// sentences with these names in several voices, or are a name split at a letter or a syllable the
+// same way. A new name goes into `heard`, `WORDS`, and `SURE` when it means nothing else.
+
+/// What a name is the name of. It decides which words beside it speak for the name.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// An AI model, or who makes it: "install Qwen", "Opus 4.5".
+    Model
+    /// A program or a service people work in: "put it in Linear".
+    App
+    /// A language, a library or a command: "written in Rust".
+    Code
+    /// Capital letters: "API". Said of more than one, it takes an "s".
+    Letters
+}
+
+/// How sure a way of hearing the name is, and so what else must speak for the name.
+@derive(Copy, Eq)
+pub enum Sense {
+    /// It means nothing else.
+    Always
+    /// Also a thing that takes an article: "a cursor". Without one it is the name.
+    Thing
+    /// Also a verb, an adjective or something nobody counts: "react", "linear", "slack".
+    Loose
+    /// Somebody's name: "Quinn" for "Qwen".
+    Person
+    /// An ordinary word heard for the name: "pen" for "Qwen".
+    Misheard
+    /// An ordinary word nobody talks to: "ask cloud to".
+    Asked
+    /// An ordinary word, the name only before one of `words`: "cause headers" for "CORS headers".
+    Only
+    /// Nonsense that only an app that runs explains: "E3 code" for "T3 Code".
+    Running
+}
+
+/// One way a name is heard.
+@derive(Copy)
+pub struct Heard {
+    pub write: view str
+    pub kind: Kind
+    pub sense: Sense
+    /// Words with a space between them. After `Thing`, `Loose` and `Misheard` they are what comes
+    /// right after the ordinary word and never after the name, after `Asked` and `Only` what only
+    /// the name has after it: "cloud opus".
+    pub words: view str
+    /// The name's own letters, which two ordinary words may spell too: "air table".
+    pub own: bool
+    /// It is heard as more than one word.
+    pub spaced: bool
+}
+
+/// The name, by its own letters.
+priv fn name(write: view str, kind: Kind, sense: Sense, words: view str) -> Heard {
+    Heard { write, kind, sense, words, own: true, spaced: write.contains(" ") }
+}
+
+/// Another way it is heard, as one word.
+priv fn way(write: view str, kind: Kind, sense: Sense, words: view str) -> Heard {
+    Heard { write, kind, sense, words, own: false, spaced: false }
+}
+
+/// Another way it is heard, as more than one word.
+priv fn apart(write: view str, kind: Kind, sense: Sense, words: view str) -> Heard {
+    Heard { write, kind, sense, words, own: false, spaced: true }
+}
+
+/// The name that is heard as `key`, its letters and digits in lower case: "nextjs" for "Next.js",
+/// "next JS" and "Next J S".
+pub fn heard(key: str) -> Option<Heard> {
+    let found = match key {
+        "anthropic" => name("Anthropic", .Model, .Always, "")
+        "chatgpt" => name("ChatGPT", .Model, .Always, "")
+        "claude" => name("Claude", .Model, .Always, "")
+        "claud" => way("Claude", .Model, .Always, "")
+        "clawed" | "clod" | "cloud" => way("Claude", .Model, .Asked, "haiku opus sonnet")
+        "claudecode" => name("Claude Code", .App, .Always, "")
+        "clawedcode" | "clogcode" | "clodcode" => apart("Claude Code", .App, .Always, "")
+        "clockcode" => apart("Claude Code", .App, .Misheard, "")
+        "codex" => name("Codex", .Model, .Thing, "")
+        "codecs" | "codec" => way("Codex", .Model, .Asked, "agent cli")
+        "copilot" => name("Copilot", .App, .Thing, "")
+        "deepseek" => apart("DeepSeek", .Model, .Always, "")
+        "deepseat" => apart("DeepSeek", .Model, .Misheard, "")
+        "eslint" | "eslind" => apart("ESLint", .Code, .Always, "")
+        "elevenlabs" | "11labs" | "11laps" => apart("ElevenLabs", .App, .Loose, "")
+        "gemini" => name("Gemini", .Model, .Thing, "")
+        "grok" => name("Grok", .Model, .Loose, "")
+        "grokbot" => name("Grok Bot", .App, .Always, "")
+        "grokpot" => apart("Grok Bot", .App, .Always, "")
+        "rockbot" | "rockpot" | "grokboss" => apart("Grok Bot", .App, .Running, "")
+        "haiku" => name("Haiku", .Model, .Thing, "")
+        "highcoo" | "hicoo" => apart("Haiku", .Model, .Always, "")
+        "huggingface" | "uggingface" => apart("Hugging Face", .App, .Always, "")
+        "langchain" => apart("LangChain", .Code, .Always, "")
+        "llama" => name("Llama", .Model, .Thing, "")
+        "lama" => way("Llama", .Model, .Thing, "")
+        "llama3" => name("Llama 3", .Model, .Always, "")
+        "lama3" | "llamathree" | "lamathree" => apart("Llama 3", .Model, .Always, "")
+        "midjourney" => apart("Midjourney", .App, .Thing, "")
+        "mistral" => name("Mistral", .Model, .Thing, "")
+        "ollama" => name("Ollama", .App, .Always, "")
+        "olama" => way("Ollama", .App, .Always, "")
+        "ohlama" | "ohllama" => apart("Ollama", .App, .Always, "")
+        "alama" | "allama" => apart("Ollama", .App, .Misheard, "")
+        "openai" => apart("OpenAI", .Model, .Thing, "model models question questions")
+        "opus" => name("Opus", .Model, .Thing, "")
+        "parakeet" => name("Parakeet", .Model, .Thing, "")
+        "perplexity" => name("Perplexity", .Model, .Thing, "")
+        "qwen" => name("Qwen", .Model, .Always, "")
+        "quen" | "kwen" => way("Qwen", .Model, .Always, "")
+        "quinn" | "gwen" => way("Qwen", .Model, .Person, "")
+        "penn" | "pen" => way("Qwen", .Model, .Misheard, "and api app code")
+        "sonnet" => name("Sonnet", .Model, .Thing, "")
+        "whisper" => name("Whisper", .Model, .Loose, "")
+        "airtable" => apart("Airtable", .App, .Thing, "")
+        "azure" => name("Azure", .App, .Loose, "")
+        "bitbucket" => apart("Bitbucket", .App, .Always, "")
+        "cloudflare" => apart("Cloudflare", .App, .Always, "")
+        "cursor" => name("Cursor", .App, .Thing, "")
+        "datadog" => name("Datadog", .App, .Always, "")
+        "discord" => name("Discord", .App, .Loose, "")
+        "docker" => name("Docker", .App, .Thing, "")
+        "figma" => name("Figma", .App, .Always, "")
+        "firebase" => name("Firebase", .App, .Always, "")
+        "github" => apart("GitHub", .App, .Always, "")
+        "gitlab" => apart("GitLab", .App, .Always, "")
+        "geeklab" => apart("GitLab", .App, .Misheard, "")
+        "gmail" => apart("Gmail", .App, .Always, "")
+        "ghostty" => name("Ghostty", .App, .Always, "")
+        "ghosty" => way("Ghostty", .App, .Always, "")
+        "grafana" => name("Grafana", .App, .Always, "")
+        "granola" => name("Granola", .App, .Loose, "")
+        "heroku" => name("Heroku", .App, .Always, "")
+        "homebrew" => name("Homebrew", .App, .Loose, "kit beer")
+        "hubspot" => apart("HubSpot", .App, .Always, "")
+        "upspot" => apart("HubSpot", .App, .Misheard, "check checks instance instances price prices")
+        "jira" => name("Jira", .App, .Always, "")
+        "linear" => name("Linear", .App, .Loose, "formula model models scale")
+        "linkedin" => name("LinkedIn", .App, .Always, "")
+        "lovable" => name("Lovable", .App, .Loose, "")
+        "netlify" => apart("Netlify", .App, .Always, "")
+        "notion" => name("Notion", .App, .Thing, "")
+        "openrouter" => apart("OpenRouter", .App, .Thing, "")
+        "obsidian" => name("Obsidian", .App, .Loose, "")
+        "paypal" => apart("PayPal", .App, .Always, "")
+        "pinecone" => name("Pinecone", .App, .Thing, "")
+        "posthog" => apart("PostHog", .App, .Always, "")
+        "posthoc" => apart("PostHog", .App, .Misheard, "analysis test tests")
+        "raycast" => apart("Raycast", .App, .Thing, "")
+        "redis" => name("Redis", .App, .Always, "")
+        "radis" | "reddis" => way("Redis", .App, .Always, "")
+        "replicate" => name("Replicate", .App, .Loose, "")
+        "salesforce" => name("Salesforce", .App, .Always, "")
+        "sendgrid" => apart("SendGrid", .App, .Always, "")
+        "sentry" => name("Sentry", .App, .Thing, "")
+        "shopify" => name("Shopify", .App, .Always, "")
+        "shopifi" => apart("Shopify", .App, .Misheard, "")
+        "slack" => name("Slack", .App, .Loose, "")
+        "stripe" => name("Stripe", .App, .Thing, "")
+        "supabase" => apart("Supabase", .App, .Always, "")
+        "superbase" => apart("Supabase", .App, .Thing, "")
+        "t3code" => name("T3 Code", .App, .Always, "")
+        "tthreecode" | "teathreecode" | "teethreecode" | "tea3code" | "tee3code" => apart("T3 Code", .App, .Always, "")
+        "tfreecode" | "e3code" | "d3code" | "63code" => apart("T3 Code", .App, .Running, "")
+        "tailscale" => apart("Tailscale", .App, .Always, "")
+        "testflight" => apart("TestFlight", .App, .Thing, "ticket tickets")
+        "twilio" => name("Twilio", .App, .Always, "")
+        "vercel" => name("Vercel", .App, .Always, "")
+        "versal" | "versel" | "versell" => way("Vercel", .App, .Always, "")
+        "vercell" => apart("Vercel", .App, .Always, "")
+        "vessel" => way("Vercel", .App, .Misheard, "")
+        "vscode" => name("VS Code", .App, .Always, "")
+        "warp" => name("Warp", .App, .Loose, "")
+        "webflow" => apart("Webflow", .App, .Thing, "")
+        "whatsapp" => apart("WhatsApp", .App, .Always, "")
+        "windsurf" => apart("Windsurf", .App, .Loose, "")
+        "wordpress" => name("WordPress", .App, .Always, "")
+        "xcode" => name("Xcode", .App, .Always, "")
+        "youtube" => apart("YouTube", .App, .Always, "")
+        "zapier" => apart("Zapier", .App, .Always, "")
+        "zed" => name("Zed", .App, .Loose, "")
+        "z" => way("Zed", .App, .Only, "editor")
+        "astro" => name("Astro", .Code, .Loose, "")
+        "biome" => name("Biome", .Code, .Loose, "")
+        "bun" => name("Bun", .Code, .Loose, "")
+        "deno" => name("Deno", .Code, .Always, "")
+        "drizzle" => name("Drizzle", .Code, .Loose, "")
+        "expo" => name("Expo", .Code, .Loose, "")
+        "flutter" => name("Flutter", .Code, .Loose, "")
+        "graphql" => name("GraphQL", .Code, .Always, "")
+        "javascript" => name("JavaScript", .Code, .Always, "")
+        "kotlin" => name("Kotlin", .Code, .Always, "")
+        "kubernetes" => name("Kubernetes", .Code, .Always, "")
+        "mongodb" => name("MongoDB", .Code, .Always, "")
+        "mysql" => name("MySQL", .Code, .Always, "")
+        "nextjs" => apart("Next.js", .Code, .Always, "")
+        "ngrok" => name("ngrok", .Code, .Always, "")
+        "ngrock" => apart("ngrok", .Code, .Always, "")
+        "angrok" => way("ngrok", .Code, .Always, "")
+        "nodejs" => apart("Node.js", .Code, .Always, "")
+        "npm" => name("npm", .Code, .Always, "")
+        "playwright" => name("Playwright", .Code, .Loose, "")
+        "pnpm" => name("pnpm", .Code, .Always, "")
+        "postgres" => apart("Postgres", .Code, .Always, "")
+        "prisma" => name("Prisma", .Code, .Always, "")
+        "python" => name("Python", .Code, .Thing, "")
+        "react" => name("React", .Code, .Loose, "")
+        "reactnative" => apart("React Native", .Code, .Always, "")
+        "rust" => name("Rust", .Code, .Loose, "")
+        "shadcn" | "shahcn" | "shardcn" | "shatcn" | "chatcn" => apart("shadcn", .Code, .Always, "")
+        "sqlite" => name("SQLite", .Code, .Always, "")
+        "sqlight" | "sequellite" => apart("SQLite", .Code, .Always, "")
+        "svelte" => name("Svelte", .Code, .Loose, "")
+        "svelt" => way("Svelte", .Code, .Always, "")
+        "swiftui" => name("SwiftUI", .Code, .Always, "")
+        "tailwind" => apart("Tailwind", .Code, .Loose, "")
+        "terraform" => apart("Terraform", .Code, .Always, "")
+        "turborepo" => apart("Turborepo", .Code, .Always, "")
+        "typescript" => name("TypeScript", .Code, .Always, "")
+        "vite" => name("Vite", .Code, .Always, "")
+        "v" | "vt" | "vc" => way("Vite", .Code, .Only, "config")
+        "webpack" => apart("webpack", .Code, .Always, "")
+        "django" => name("Django", .Code, .Always, "")
+        "fastapi" => apart("FastAPI", .Code, .Thing, "call calls request requests response responses")
+        "laravel" => name("Laravel", .Code, .Always, "")
+        "neovim" => name("Neovim", .Code, .Always, "")
+        "nuxt" => name("Nuxt", .Code, .Always, "")
+        "powershell" => name("PowerShell", .Code, .Always, "")
+        "pytorch" => name("PyTorch", .Code, .Always, "")
+        "pitorch" => apart("PyTorch", .Code, .Always, "")
+        "tensorflow" => apart("TensorFlow", .Code, .Always, "")
+        "tmux" => name("tmux", .Code, .Always, "")
+        "vitest" => name("Vitest", .Code, .Always, "")
+        "vue" => name("Vue", .Code, .Always, "")
+        "websocket" => apart("WebSocket", .Code, .Always, "")
+        "api" => name("API", .Letters, .Always, "")
+        "aws" => name("AWS", .Letters, .Always, "")
+        "ci" => name("CI", .Letters, .Always, "")
+        "cli" => name("CLI", .Letters, .Always, "")
+        "cors" => name("CORS", .Code, .Always, "")
+        "cores" | "cause" | "course" => way("CORS", .Code, .Only, "error errors header headers issue issues policy")
+        "csp" => name("CSP", .Letters, .Always, "")
+        "csv" => name("CSV", .Letters, .Always, "")
+        "dns" => name("DNS", .Letters, .Always, "")
+        "ios" => name("iOS", .Code, .Always, "")
+        "iphone" => name("iPhone", .Code, .Always, "")
+        "json" => name("JSON", .Letters, .Always, "")
+        "llm" => name("LLM", .Letters, .Always, "")
+        "macos" => apart("macOS", .Code, .Always, "")
+        "macosx" => name("Mac OS X", .Code, .Always, "")
+        "mcp" => name("MCP", .Letters, .Always, "")
+        "oauth" => name("OAuth", .Code, .Always, "")
+        "ohauth" => apart("OAuth", .Code, .Always, "")
+        "pr" => name("PR", .Letters, .Always, "")
+        "sdk" => name("SDK", .Letters, .Always, "")
+        "seo" => name("SEO", .Letters, .Always, "")
+        "ssh" => name("SSH", .Letters, .Always, "")
+        "ssl" => name("SSL", .Letters, .Always, "")
+        "ui" => name("UI", .Letters, .Always, "")
+        "url" => name("URL", .Letters, .Always, "")
+        "ux" => name("UX", .Letters, .Always, "")
+        "cdn" => name("CDN", .Letters, .Always, "")
+        "cpu" => name("CPU", .Letters, .Always, "")
+        "crm" => name("CRM", .Letters, .Always, "")
+        "css" => name("CSS", .Letters, .Always, "")
+        "gpu" => name("GPU", .Letters, .Always, "")
+        "html" => name("HTML", .Letters, .Always, "")
+        "http" => name("HTTP", .Letters, .Always, "")
+        "https" => name("HTTPS", .Code, .Always, "")
+        "icloud" => name("iCloud", .Code, .Always, "")
+        "ipad" => name("iPad", .Code, .Always, "")
+        "jwt" => name("JWT", .Letters, .Always, "")
+        "macbook" => name("MacBook", .Code, .Always, "")
+        "mvp" => name("MVP", .Letters, .Always, "")
+        "orm" => name("ORM", .Letters, .Always, "")
+        "pdf" => name("PDF", .Letters, .Always, "")
+        "png" => name("PNG", .Letters, .Always, "")
+        "saas" => name("SaaS", .Code, .Always, "")
+        "sql" => name("SQL", .Letters, .Always, "")
+        "svg" => name("SVG", .Letters, .Always, "")
+        "vpn" => name("VPN", .Letters, .Always, "")
+        "yaml" => name("YAML", .Letters, .Always, "")
+        _ => return .None
+    }
+    .Some(found)
+}
+
+/// The names that mean nothing else, but for the capital letters.
+pub const SURE: [str; 98] = [
+    "Anthropic", "ChatGPT", "Claude", "Claude Code", "DeepSeek", "ESLint", "ElevenLabs", "Grok Bot", "Hugging Face"
+    "LangChain", "Llama 3", "Midjourney", "Ollama", "OpenAI", "Qwen", "Airtable", "Bitbucket", "Cloudflare"
+    "Datadog", "Figma", "Firebase", "GitHub", "GitLab", "Gmail", "Ghostty", "Grafana", "Heroku", "HubSpot", "Jira"
+    "LinkedIn", "Netlify", "OpenRouter", "PayPal", "PostHog", "Raycast", "Redis", "Salesforce", "SendGrid"
+    "Shopify", "Supabase", "T3 Code", "Tailscale", "TestFlight", "Twilio", "Vercel", "VS Code", "Webflow"
+    "WhatsApp", "WordPress", "Xcode", "YouTube", "Zapier", "Deno", "GraphQL", "JavaScript", "Kotlin", "Kubernetes"
+    "MongoDB", "MySQL", "Next.js", "ngrok", "Node.js", "npm", "pnpm", "Postgres", "Prisma", "React Native", "shadcn"
+    "SQLite", "SwiftUI", "Terraform", "Turborepo", "TypeScript", "Vite", "webpack", "Django", "FastAPI", "Laravel"
+    "Neovim", "Nuxt", "PowerShell", "PyTorch", "TensorFlow", "tmux", "Vitest", "Vue", "WebSocket", "CORS", "iOS"
+    "iPhone", "macOS", "Mac OS X", "OAuth", "HTTPS", "iCloud", "iPad", "MacBook", "SaaS"
+]
+
+/// Whether `word` is a word of a built-in name, spelled as the name is.
+pub fn is_word(word: str) -> bool {
+    match word {
+        "Anthropic" | "ChatGPT" | "Claude" | "Code" | "Codex" | "Copilot" | "DeepSeek" | "ESLint" | "ElevenLabs"
+            | "Gemini" | "Grok" | "Bot" | "Haiku" | "Hugging" | "Face" | "LangChain" | "Llama" | "3" | "Midjourney"
+            | "Mistral" | "Ollama" | "OpenAI" | "Opus" | "Parakeet" | "Perplexity" | "Qwen" | "Sonnet" | "Whisper"
+            | "Airtable" | "Azure" | "Bitbucket" | "Cloudflare" | "Cursor" | "Datadog" | "Discord" | "Docker"
+            | "Figma" | "Firebase" | "GitHub" | "GitLab" | "Gmail" | "Ghostty" | "Grafana" | "Granola" | "Heroku"
+            | "Homebrew" | "HubSpot" | "Jira" | "Linear" | "LinkedIn" | "Lovable" | "Netlify" | "Notion"
+            | "OpenRouter" | "Obsidian" | "PayPal" | "Pinecone" | "PostHog" | "Raycast" | "Redis" | "Replicate"
+            | "Salesforce" | "SendGrid" | "Sentry" | "Shopify" | "Slack" | "Stripe" | "Supabase" | "T3" | "Tailscale"
+            | "TestFlight" | "Twilio" | "Vercel" | "VS" | "Warp" | "Webflow" | "WhatsApp" | "Windsurf" | "WordPress"
+            | "Xcode" | "YouTube" | "Zapier" | "Zed" | "Astro" | "Biome" | "Bun" | "Deno" | "Drizzle" | "Expo"
+            | "Flutter" | "GraphQL" | "JavaScript" | "Kotlin" | "Kubernetes" | "MongoDB" | "MySQL" | "Next.js"
+            | "ngrok" | "Node.js" | "npm" | "Playwright" | "pnpm" | "Postgres" | "Prisma" | "Python" | "React"
+            | "Native" | "Rust" | "shadcn" | "SQLite" | "Svelte" | "SwiftUI" | "Tailwind" | "Terraform" | "Turborepo"
+            | "TypeScript" | "Vite" | "webpack" | "Django" | "FastAPI" | "Laravel" | "Neovim" | "Nuxt" | "PowerShell"
+            | "PyTorch" | "TensorFlow" | "tmux" | "Vitest" | "Vue" | "WebSocket" | "API" | "AWS" | "CI" | "CLI"
+            | "CORS" | "CSP" | "CSV" | "DNS" | "iOS" | "iPhone" | "JSON" | "LLM" | "macOS" | "Mac" | "OS" | "X"
+            | "MCP" | "OAuth" | "PR" | "SDK" | "SEO" | "SSH" | "SSL" | "UI" | "URL" | "UX" | "CDN" | "CPU" | "CRM"
+            | "CSS" | "GPU" | "HTML" | "HTTP" | "HTTPS" | "iCloud" | "iPad" | "JWT" | "MacBook" | "MVP" | "ORM"
+            | "PDF" | "PNG" | "SaaS" | "SQL" | "SVG" | "VPN" | "YAML" => true
+        _ => false
+    }
+}
+
+/// Words that follow such a name and make it one: "the Cursor extension".
+pub fn Kind.followed_by(kind: Kind, word: str) -> bool {
+    match kind {
+        .Model => match word {
+            "api" | "app" | "code" | "desktop" | "instruct" | "model" | "models" | "subscription" | "tokens"
+                | "weights" => true
+            _ => false
+        }
+        .App => match word {
+            "account" | "api" | "app" | "automation" | "base" | "board" | "bot" | "build" | "channel" | "channels"
+                | "cli" | "compose" | "container" | "containers" | "credits" | "dashboard" | "database" | "deployment"
+                | "editor" | "extension" | "extensions" | "formula" | "image" | "images" | "index" | "integration"
+                | "issue" | "issues" | "logs" | "migration" | "migrations" | "page" | "pages" | "plugin" | "plugins"
+                | "portal" | "project" | "projects" | "seats" | "server" | "settings" | "terminal" | "ticket"
+                | "tickets" | "vault" | "webhook" | "webhooks" | "workspace" => true
+            _ => false
+        }
+        .Code => match word {
+            "app" | "apps" | "class" | "classes" | "cli" | "code" | "compiler" | "component" | "components" | "config"
+                | "developer" | "developers" | "file" | "files" | "hook" | "hooks" | "library" | "migration"
+                | "migrations" | "package" | "packages" | "plugin" | "project" | "projects" | "schema" | "script"
+                | "scripts" | "server" | "suite" | "test" | "tests" | "version" => true
+            _ => false
+        }
+        .Letters => false
+    }
+}
+
+/// Words right before such a name when no article stands there: "open Cursor".
+pub fn Kind.led_by(kind: Kind, word: str) -> bool {
+    match kind {
+        .Model => match word {
+            "ask" | "asked" | "download" | "downloaded" | "from" | "in" | "install" | "installed" | "into" | "on"
+                | "run" | "running" | "search" | "tell" | "told" | "try" | "tried" | "use" | "used" | "uses" | "using"
+                | "via" | "with" => true
+            _ => false
+        }
+        .App => match word {
+            "close" | "from" | "in" | "inside" | "install" | "installed" | "into" | "launch" | "on" | "open"
+                | "opened" | "quit" | "restart" | "through" | "try" | "update" | "use" | "used" | "uses" | "using"
+                | "via" | "with" => true
+            _ => false
+        }
+        .Code => match word {
+            "from" | "in" | "install" | "installed" | "into" | "learn" | "learned" | "learning" | "run" | "running"
+                | "update" | "upgrade" | "upgraded" | "use" | "used" | "uses" | "using" | "via" | "with" => true
+            _ => false
+        }
+        .Letters => false
+    }
+}
