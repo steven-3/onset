@@ -85,6 +85,17 @@ pub enum Failure {
     Network { code: i64, text: str }
 }
 
+/// What to say about a request to `url` that got no answer.
+pub fn failure_text(url: str, why: Failure) -> str {
+    match why {
+        // A certificate that is out of date, not trusted, of an unknown maker, or not valid yet.
+        .Network { code: -1201 | -1202 | -1203 | -1204, .. } => onset.core.copy.NET_NOT_TRUSTED.clone()
+        .Network { text, .. } => onset.core.failure.web_request_failure(url, text)
+        .TimedOut => onset.core.failure.web_request_failure(url, "timeout")
+        .BadAddress => onset.core.failure.web_request_failure(url, "invalid address")
+    }
+}
+
 pub struct Request {
     pub url: str
     /// Without one this is a GET, else a POST.

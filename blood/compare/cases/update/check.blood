@@ -1,0 +1,59 @@
+namespace compare.update.check
+
+@derive(std.Json)
+priv struct Feed {
+    key: str
+    text: str
+    signature: str
+    channel: onset.core.build_info.UpdateChannel
+    build: u64
+    platform: str
+}
+
+@derive(std.Json)
+priv struct Told { outcome: Option<onset.update.check.CheckOutcome>, said: str, reason: str }
+
+/// What an error says, without the words that the two JSON readers find for the same fault.
+pub fn plain(why: onset.update.UpdateError) -> str {
+    let text = "$why"
+    for start in ["invalid manifest: parse schema", "invalid manifest: parse manifest", "i/o error"] {
+        if text.starts_with(start) { return start.clone() }
+    }
+    text
+}
+
+priv fn judge(f: Feed) -> Told needs { onset.os.mac.signature.System, std.Unsafe } {
+    let text = std.enc.base64_decode_vec(f.text, .Standard) ?? []
+    match try onset.update.check.judge(f.key, text, std.bytes.of_str(f.signature), f.channel, f.build, f.platform) {
+        .Ok(outcome) => Told { outcome: .Some(outcome.clone()), said: "", reason: "" }
+        .Err(why) => Told { outcome: .None, said: plain(why), reason: why.reason() }
+    }
+}
+
+@derive(std.Json)
+priv struct Signed { seed: str, text: str }
+
+priv fn public_key(s: Signed) -> str needs { onset.os.mac.signature.System, std.Unsafe } {
+    std.enc.base64_str(onset.os.mac.signature.public_key(std.enc.base64_decode_vec(s.seed, .Standard) ?? []) ?? [], .Standard)
+}
+
+priv fn signature(s: Signed) -> str needs { onset.os.mac.signature.System, std.Unsafe } {
+    let seed = std.enc.base64_decode_vec(s.seed, .Standard) ?? []
+    std.enc.base64_str(onset.os.mac.signature.sign(seed, std.bytes.of_str(s.text)) ?? [], .Standard)
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.os.mac.signature.System, std.Unsafe } {
+    match name {
+        "judge" => c.run<Feed, Told> { f => judge(f) }
+        "sign" => c.run<Signed, str> { s => public_key(s) }
+        "signature" => c.run<Signed, str> { s => signature(s) }
+        "check_interval" => c.run(onset.update.check_interval)
+        "retry_delay" => c.run(onset.update.retry_delay)
+        _ => {}
+    }
+}
+
+@export("compare_update_check")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.os.mac.signature.System, std.Unsafe } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

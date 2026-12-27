@@ -1,0 +1,15 @@
+namespace onset.audio.meter
+
+test "the level of a tone, and samples that are no numbers do not spoil it" {
+    let tone: Vec<f32> = [((i.to_f64() * 0.0392699081698724).sin() * 0.8).to_f32() for i in 0u64..1_600]
+    let level = measure_level(tone)
+    assert (level.peak - 0.8).abs() < 0.001 && (level.rms - 0.565_685).abs() < 0.001
+    let odd = measure_level([std.f32.NAN, std.f32.INFINITY, -0.25, 0.25])
+    assert (odd.peak - 0.25).abs() < 0.000_001 && odd.rms.is_finite()
+    assert measure_level([]) == onset.core.audio.AudioLevel {}
+    let meter = LevelMeter.new()
+    meter.update(level)
+    assert meter.current() == level
+    meter.reset()
+    assert meter.current() == onset.core.audio.AudioLevel {}
+}

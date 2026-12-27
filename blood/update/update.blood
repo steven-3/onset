@@ -1,0 +1,92 @@
+/// Updates of Onset: when to look for one, what makes one acceptable, and why one was refused.
+/// `check` reads the signed feed, `download` puts the app into the staging folder.
+namespace onset.update
+
+const MINUTE: u64 = 60
+
+/// How long after an automatic check that got its answer the next one starts, in seconds. A Nightly
+/// can come out several times a day. A check reads two small files, so that costs next to nothing.
+pub fn check_interval(channel: onset.core.build_info.UpdateChannel) -> u64 {
+    match channel {
+        .Nightly => 15 * MINUTE
+        .Stable => 24 * 60 * MINUTE
+    }
+}
+
+/// How long after an automatic check that got no answer the app checks again by itself, in seconds,
+/// when `failures` in a row got none. A Mac that starts without a network is not left without updates
+/// for a day.
+pub fn retry_delay(failures: u32) -> u64 {
+    match failures {
+        0 | 1 => MINUTE
+        2 => 5 * MINUTE
+        _ => 15 * MINUTE
+    }
+}
+
+/// The Ed25519 key that every release is signed with (base64, 32 bytes).
+pub const RELEASE_PUBLIC_KEY: str = "++JAzjUaaUnlNYSut8mE/szi6sEC+Ao2q03arQZj7l0="
+
+pub const REPO_RELEASES_URL: str = "https://github.com/steven-3/onset/releases"
+pub const STABLE_FEED_URL: str = "https://github.com/steven-3/onset/releases/latest/download/onset-stable.json"
+pub const NIGHTLY_FEED_URL: str = "https://github.com/steven-3/onset/releases/download/nightly/onset-nightly.json"
+
+/// Another feed for offline tests: `http://127.0.0.1:<port>` or `file:///path`. It changes neither the
+/// key nor which addresses an app may have.
+pub const FEED_OVERRIDE_ENV: str = "ONSET_UPDATE_FEED_URL"
+
+@derive(std.Json, Eq)
+pub enum UpdateError {
+    InvalidSignature
+    InvalidManifest(str)
+    ChannelMismatch { expected: onset.core.build_info.UpdateChannel, found: onset.core.build_info.UpdateChannel }
+    DisallowedAssetUrl(str)
+    RedirectDisallowed { from_url: str, to_url: str }
+    SizeMismatch { expected: u64, actual: u64 }
+    TruncatedDownload { expected: u64, actual: u64 }
+    Sha256Mismatch { expected: str, actual: str }
+    Network(str)
+    Io(str)
+}
+
+impl Show for UpdateError {
+    fn show(x: UpdateError, mut s: str) {
+        match x {
+            .InvalidSignature => s.push("manifest signature verification failed")
+            .InvalidManifest(why) => s.push("invalid manifest: $why")
+            .ChannelMismatch { expected, found } => s.push("manifest channel mismatch: expected $expected, found $found")
+            .DisallowedAssetUrl(url) => s.push("disallowed asset URL: $url")
+            .RedirectDisallowed { from_url, to_url } => s.push("disallowed redirect from ${from_url} to ${to_url}")
+            .SizeMismatch { expected, actual } => s.push("size mismatch: expected $expected bytes, got $actual bytes")
+            .TruncatedDownload { expected, actual } => s.push("truncated download: expected $expected bytes, received $actual bytes")
+            .Sha256Mismatch { expected, actual } => s.push("SHA-256 mismatch: expected $expected, got $actual")
+            .Network(why) => s.push("network error: $why")
+            .Io(why) => s.push("i/o error: $why")
+        }
+    }
+}
+
+/// Why it failed, in a few words for the user. The error itself has the rest, for a log.
+pub fn UpdateError.reason(e: UpdateError) -> str {
+    match e {
+        .InvalidSignature => "the update is not signed by Onset"
+        .InvalidManifest(_) | .ChannelMismatch { .. } | .DisallowedAssetUrl(_) | .RedirectDisallowed { .. } => "the release information is not valid"
+        .SizeMismatch { .. } | .TruncatedDownload { .. } | .Sha256Mismatch { .. } => "the download is damaged"
+        .Network(text) => match onset.core.failure.WebFault.of(text) {
+            .NotTrusted => "a security program or a wrong clock may be in the way"
+            .Refused => "GitHub answered with a fault"
+            .NoAnswer => "no answer from GitHub"
+        }
+        .Io(_) => "the update could not be read or saved"
+    }
+}
+
+/// What a file operation on `path` failed with. `doing` is such as "read".
+pub fn io_failure(doing: str, path: str, why: std.sys.IoError) -> UpdateError { .Io("$doing '$path': ${why.kind}") }
+
+/// A number as Rust reads one: digits, with a `+` before them or not.
+pub fn whole_number(text: str) -> Option<u64> {
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    if digits.starts_with("+") { return .None }
+    (try std.num.parse_u64(digits)).ok()
+}

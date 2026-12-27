@@ -25,18 +25,20 @@ pub fn parts(url: [u8], listen: bool, reply: onset.ffi.host.Reply) -> i32 {
     } }
 }
 
-fn microphone(listen: bool) -> str needs { onset.os.mac.mic.Audio } {
-    let device = match try onset.os.mac.mic.default_device() { .Ok(device) => device, .Err(why) => return "$why" }
-    if !listen { return "there is one, not opened" }
-    match move (try onset.os.mac.mic.start(device)) {
-        .Ok(mic) => {
-            let heard: Vec<f32> = []
-            let until = std.perf.now_ns() + 500_000_000
-            while std.perf.now_ns() < until && heard.len() < 4_000 { mic.read(mut heard) }
-            onset.os.mac.mic.stop(move mic)
-            "${heard.len()} samples"
+fn microphone(listen: bool) -> str needs { onset.os.mac.mic.System, std.Unsafe } {
+    provide { onset.audio.mic.Microphones.Mac } {
+        if !listen {
+            return match try onset.audio.mic.Microphones.list() { .Ok(all) => "${all.len()}, none opened", .Err(why) => "$why" }
         }
-        .Err(why) => "$why"
+        let source = onset.audio.mic.MicSource.new(onset.core.settings.WarmPolicy { preroll_ms: 0 })
+        defer source.end()
+        if (try source.start(.None)) is .Err(why) { return "$why" }
+        let heard: Vec<f32> = []
+        let until = std.perf.now_ns() + 500_000_000
+        while std.perf.now_ns() < until && heard.len() < 4_000 {
+            if (try source.drain(mut heard)) is .Err(why) { return "$why" }
+        }
+        "${heard.len()} samples"
     }
 }
 

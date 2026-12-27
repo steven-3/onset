@@ -1,0 +1,20 @@
+# `inflect-audio` with its private modules open, and a microphone that a comparison plays.
+[package]
+name = "open-audio"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../open-text/build.rs"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+cpal = "0.18.2"
+hound = "3.5.1"
+inflect-core = { path = "../../../crates/inflect-core" }
+rtrb = "0.4.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }

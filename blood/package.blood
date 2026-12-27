@@ -4,7 +4,7 @@ Package {
     test_deps: [Dep { name: "mac_frameworks", allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "onset_*", "@indirect", "memmove"
+            "onset_*", "@indirect", "memmove", "CC_SHA256*"
             "AX*", "AudioDevice*", "AudioObject*", "CF*", "CG*", "Sec*", "kCF*", "kSec*"
             "objc_autoreleasePool*"
             "NSPasteboard", "NSPasteboardItem"

@@ -1,0 +1,22 @@
+# `inflect-update` with its private modules open, and a policy that trusts a key made for a comparison.
+[package]
+name = "open-update"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../open-text/build.rs"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+base64 = "0.23"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+getrandom = "0.2"
+inflect-core = { path = "../../../crates/inflect-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
+url = "2.5"

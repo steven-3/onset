@@ -23,16 +23,20 @@ pub fn Ring.new(capacity: u64) -> Ring requires capacity > 0 {
     }
 }
 
-/// Adds one sample, for the writing thread only.
+/// Adds what fits and counts the rest as lost, for the writing thread only.
 @budget(max_heap_allocs: 0)
-pub fn Ring.push(r: Ring, sample: f32) {
+pub fn Ring.push_all(r: Ring, samples: [f32]) {
     let at = r.written.value.load(.Relaxed)
-    if at - r.read.value.load(.Acquire) == r.slots.len() {
-        let _ = r.lost.fetch_add(1, .Relaxed)
-        return
+    let size = r.slots.len()
+    let fits = std.num.min(samples.len(), size - (at - r.read.value.load(.Acquire)))
+    let slot = at % size
+    for i in 0..fits {
+        r.slots[slot].store(samples[i].to_bits(), .Relaxed)
+        slot += 1
+        if slot == size { slot = 0 }
     }
-    r.slots[at % r.slots.len()].store(sample.to_bits(), .Relaxed)
-    r.written.value.store(at + 1, .Release)
+    r.written.value.store(at + fits, .Release)
+    if fits < samples.len() { let _ = r.lost.fetch_add(samples.len() - fits, .Relaxed) }
 }
 
 /// Moves all that is there to the end of `out`, for the reading thread only.
@@ -49,11 +53,12 @@ pub fn Ring.lost(r: Ring) -> u64 { r.lost.load(.Relaxed) }
 
 test "what does not fit is counted and the rest keeps its order" {
     let ring = Ring.new(3)
-    for i in 1u64..=5 { ring.push(i.to_f32()) }
+    ring.push_all([1.0, 2.0])
+    ring.push_all([3.0, 4.0, 5.0])
     assert ring.lost() == 2
     let out: Vec<f32> = []
     assert ring.drain(mut out) == 3
-    ring.push(6.0)
+    ring.push_all([6.0])
     assert ring.drain(mut out) == 1
     assert out == [1.0, 2.0, 3.0, 6.0]
 }
@@ -67,7 +72,7 @@ test "another thread reads every sample in order" {
             let sent: u64 = 0
             while sent < 65_536 {
                 if ring.with({ r => r.written.value.load(.Relaxed) - r.read.value.load(.Acquire) < 4_096 }) {
-                    ring.with({ r => r.push(sent.to_f32()) })
+                    ring.with({ r => r.push_all([sent.to_f32()]) })
                     sent += 1
                 }
             }

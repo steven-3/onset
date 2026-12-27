@@ -1,5 +1,5 @@
 Package {
     name: "compare"
-    deps: [Dep { name: "onset", source: .Path { path: ".." } }]
+    deps: [Dep { name: "onset", source: .Path { path: ".." }, allow_ffi: true }, Dep { name: "mac_frameworks", allow_ffi: true }]
     ffi: Ffi { symbols: ["compare_*"] }
 }

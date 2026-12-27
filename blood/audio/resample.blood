@@ -115,7 +115,9 @@ pub fn Resampler.process(mut r: Resampler, samples: [f32], mut out: Vec<f32>) {
     r.next = run(kernel, r.history, r.next, r.history.len().to_f64(), mut out)
     let keep_from = r.next.to_u64().saturating_sub(kernel.half_taps - 1)
     if keep_from > 0 {
-        r.history = r.history.slice(keep_from, r.history.len())
+        let left = r.history.len() - keep_from
+        for i in 0..left { r.history[i] = r.history[keep_from + i] }
+        r.history.truncate(left)
         r.next -= keep_from.to_f64()
     }
 }
@@ -142,6 +144,47 @@ fn run(kernel: Kernel, history: [f32], next: f64, end: f64, mut out: Vec<f32>) -
         at += kernel.step
     }
     at
+}
+
+/// Adds the mean of the channels in `interleaved` to `out`, one sample a frame.
+pub fn fold_to_mono(interleaved: [f32], channels: u16, mut out: Vec<f32>) fails { onset.core.error.InflectError } {
+    let width = channels.to_u64()
+    check_frames(interleaved, width)?
+    let frames = interleaved.len() / width
+    out.reserve(frames)
+    if width == 1 {
+        for sample in interleaved { out.push(sample) }
+    } else if width == 2 {
+        for i in 0..frames { out.push(0.5 * (interleaved[2 * i] + interleaved[2 * i + 1])) }
+    } else {
+        let share = 1.0 / width.to_f32()
+        for i in 0..frames {
+            // Rust adds from -0.0 on, so that a sum of nothing but -0.0 stays one.
+            let sum: f32 = -0.0
+            for c in 0..width { sum += interleaved[i * width + c] }
+            out.push(sum * share)
+        }
+    }
+}
+
+priv fn check_frames(interleaved: [f32], width: u64) fails { onset.core.error.InflectError } {
+    if width == 0 { fail .Audio("channel count must be at least 1") }
+    if interleaved.len() % width != 0 {
+        fail .Audio("interleaved sample count ${interleaved.len()} is not divisible by $width channel(s)")
+    }
+}
+
+/// A whole recording as 16 kHz with one channel.
+pub fn resample_to_16k_mono(samples: [f32], input_rate: u32, channels: u16) -> Vec<f32> fails { onset.core.error.InflectError } {
+    if input_rate == 0 { fail .Audio("sample rate must be greater than 0") }
+    let mono: Vec<f32> = []
+    fold_to_mono(samples, channels, mut mono)?
+    if input_rate == SAMPLE_RATE || mono.len() == 0 { return mono }
+    let out: Vec<f32> = Vec.with_capacity((mono.len().to_f64() * SAMPLE_RATE.to_f64() / input_rate.to_f64()).to_u64() + 4)
+    let r = Resampler.new(input_rate)
+    r.process(mono, mut out)
+    r.flush(mut out)
+    out
 }
 
 fn tone(rate: u32, hertz: f64) -> Vec<f32> {
@@ -189,4 +232,11 @@ test "pieces give the same as the whole" {
 test "16 kHz stays as it is" {
     let input = tone(16_000, 440.0)
     assert converted(input, 16_000, 100) == input
+}
+
+test "two channels are averaged, and what is no whole frame is refused" {
+    assert resample_to_16k_mono([0.5, 0.0, 1.0, -1.0], 16_000, 2)? == [0.25, 0.0]
+    for (rate, channels) in [(0u32, 1u16), (48_000, 0), (48_000, 2)] {
+        assert (try resample_to_16k_mono([0.0; 5], rate, channels)) is .Err(.Audio(_))
+    }
 }

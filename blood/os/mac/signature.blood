@@ -12,9 +12,13 @@ const ALGORITHM: str = "algid:sign:EdDSA:message-Curve25519:SHA512"
 pub shareable extern service Keys {
     fn key_new(data: onset.os.mac.cf.Ref, attributes: onset.os.mac.cf.Ref, error: Option<std.ffi.MutPtr<u8>>) -> Option<onset.os.mac.cf.Owned> = "SecKeyCreateWithData"
     fn verify(key: onset.os.mac.cf.Ref, algorithm: onset.os.mac.cf.Ref, signed: onset.os.mac.cf.Ref, signature: onset.os.mac.cf.Ref, error: Option<std.ffi.MutPtr<u8>>) -> bool = "SecKeyVerifySignature"
+    fn sign(key: onset.os.mac.cf.Ref, algorithm: onset.os.mac.cf.Ref, message: onset.os.mac.cf.Ref, error: Option<std.ffi.MutPtr<u8>>) -> Option<onset.os.mac.cf.Owned> = "SecKeyCreateSignature"
+    fn public_of(key: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Owned> = "SecKeyCopyPublicKey"
+    fn key_bytes(key: onset.os.mac.cf.Ref, error: Option<std.ffi.MutPtr<u8>>) -> Option<onset.os.mac.cf.Owned> = "SecKeyCopyExternalRepresentation"
     @c_symbol("kSecAttrKeyType") fn type_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
     @c_symbol("kSecAttrKeyClass") fn class_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
     @c_symbol("kSecAttrKeyClassPublic") fn public() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("kSecAttrKeyClassPrivate") fn private() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
 }
 
 pub bundle System = { onset.os.mac.cf.Cf, Keys }
@@ -22,16 +26,7 @@ pub bundle System = { onset.os.mac.cf.Cf, Keys }
 /// Whether `signature` is the one that the owner of `key` made over exactly `signed`.
 pub fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool needs { System, std.Unsafe } {
     if key.len() != 32 || signature.len() != 64 { return false }
-    let key_type = onset.os.mac.cf.string(KEY_TYPE)
-    defer onset.os.mac.cf.release(move key_type)
-    let attributes = onset.os.mac.cf.dictionary(
-        [onset.os.mac.cf.constant(Keys.type_key()), onset.os.mac.cf.constant(Keys.class_key())],
-        [key_type.as_ref(), onset.os.mac.cf.constant(Keys.public())],
-    )
-    defer onset.os.mac.cf.release(move attributes)
-    let raw = onset.os.mac.cf.data(key)
-    defer onset.os.mac.cf.release(move raw)
-    match move Keys.key_new(raw.as_ref(), attributes.as_ref(), .None) {
+    match move read_key(key, onset.os.mac.cf.constant(Keys.public())) {
         .Some(owner) => {
             defer onset.os.mac.cf.release(move owner)
             let algorithm = onset.os.mac.cf.string(ALGORITHM)
@@ -43,5 +38,64 @@ pub fn fits(key: [u8], signed: [u8], signature: [u8]) -> bool needs { System, st
             Keys.verify(owner.as_ref(), algorithm.as_ref(), message.as_ref(), proof.as_ref(), .None)
         }
         .None => false
+    }
+}
+
+/// The signature over `message` by the owner of the 32 secret bytes `seed`, for the release tool and
+/// tests. None when they are no key or the system knows no Ed25519.
+pub fn sign(seed: [u8], message: [u8]) -> Option<Vec<u8>> needs { System, std.Unsafe } {
+    if seed.len() != 32 { return .None }
+    match move read_key(seed, onset.os.mac.cf.constant(Keys.private())) {
+        .Some(owner) => {
+            defer onset.os.mac.cf.release(move owner)
+            let algorithm = onset.os.mac.cf.string(ALGORITHM)
+            defer onset.os.mac.cf.release(move algorithm)
+            let text = onset.os.mac.cf.data(message)
+            defer onset.os.mac.cf.release(move text)
+            taken(move Keys.sign(owner.as_ref(), algorithm.as_ref(), text.as_ref(), .None))
+        }
+        .None => .None
+    }
+}
+
+/// The 32 public bytes that belong to the secret ones in `seed`.
+pub fn public_key(seed: [u8]) -> Option<Vec<u8>> needs { System, std.Unsafe } {
+    if seed.len() != 32 { return .None }
+    match move read_key(seed, onset.os.mac.cf.constant(Keys.private())) {
+        .Some(owner) => {
+            defer onset.os.mac.cf.release(move owner)
+            match move Keys.public_of(owner.as_ref()) {
+                .Some(public) => {
+                    defer onset.os.mac.cf.release(move public)
+                    taken(move Keys.key_bytes(public.as_ref(), .None))
+                }
+                .None => .None
+            }
+        }
+        .None => .None
+    }
+}
+
+fn read_key(bytes: [u8], class: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
+    let key_type = onset.os.mac.cf.string(KEY_TYPE)
+    defer onset.os.mac.cf.release(move key_type)
+    let attributes = onset.os.mac.cf.dictionary(
+        [onset.os.mac.cf.constant(Keys.type_key()), onset.os.mac.cf.constant(Keys.class_key())],
+        [key_type.as_ref(), class],
+    )
+    defer onset.os.mac.cf.release(move attributes)
+    let raw = onset.os.mac.cf.data(bytes)
+    defer onset.os.mac.cf.release(move raw)
+    Keys.key_new(raw.as_ref(), attributes.as_ref(), .None)
+}
+
+/// The bytes in `data`, which is given back.
+fn taken(move data: Option<onset.os.mac.cf.Owned>) -> Option<Vec<u8>> needs { onset.os.mac.cf.Cf } {
+    match move data {
+        .Some(object) => {
+            defer onset.os.mac.cf.release(move object)
+            .Some(onset.os.mac.cf.bytes_of(object.as_ref()))
+        }
+        .None => .None
     }
 }

@@ -1,0 +1,210 @@
+/// Brings the app of an update into the staging folder, and checks it there again before it is used.
+namespace onset.update.download
+
+const CHUNK: u64 = 64 * 1024
+const MAX_ASSET_BYTES: u64 = 2 * 1024 * 1024 * 1024
+/// How long nothing may come. The whole download has no limit, so that a slow connection gets there.
+const STALL_NS: u64 = 30_000_000_000
+
+@derive(std.Json, Eq)
+pub struct StagedUpdate {
+    pub channel: onset.core.build_info.UpdateChannel
+    pub version: str
+    pub build: u64
+    pub commit: str
+    pub notes_url: str
+    pub asset_path: str
+    pub size: u64
+    pub sha256: str
+}
+
+priv struct Measured { size: u64, sha256: str }
+
+pub fn download(
+    client: onset.os.mac.http.Client,
+    update: onset.update.check.AvailableUpdate,
+    staging: str,
+    current: onset.core.build_info.BuildInfo,
+    policy: onset.update.check.Policy,
+) -> StagedUpdate needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    within(client, update, staging, current, policy, STALL_NS)?
+}
+
+/// `download` with another patience, for tests.
+priv fn within(
+    client: onset.os.mac.http.Client,
+    update: onset.update.check.AvailableUpdate,
+    staging: str,
+    current: onset.core.build_info.BuildInfo,
+    policy: onset.update.check.Policy,
+    stall_ns: u64,
+) -> StagedUpdate needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    let expected = update.asset.size
+    if expected == 0 || expected > MAX_ASSET_BYTES { fail .SizeMismatch { expected, actual: 0 } }
+    let url = policy.asset_url(update)?
+    try { std.sys.Fs.make_dir_all(staging)? } catch { why => fail onset.update.io_failure("create staging dir", staging, why) }
+
+    let name = "${update.build}-${update.asset_filename}"
+    let path = onset.core.paths.join(staging, name)
+    // One that is there already and whole is not fetched again.
+    if is_file(path) && (try measured(path)) is .Ok(there) && fits(there, update) { return staged(update, path, there) }
+
+    let (process, number) = std.sys.Fs.temp_seed(name)
+    let part = "$path.part.$process.$number"
+    let _ = remove(part)
+    errdefer { let _ = remove(part) }
+    let got = if onset.update.address.file_path(url) is .Some(from) {
+        copied(from, part, expected)?
+    } else {
+        fetched(client, url, part, expected, current.version, stall_ns)?
+    }
+    if got.size != expected { fail .SizeMismatch { expected, actual: got.size } }
+    if !fits(got, update) { fail .Sha256Mismatch { expected: update.asset.sha256.clone(), actual: got.sha256 } }
+    try { std.sys.Fs.rename(part, path)? } catch { why => fail onset.update.io_failure("move staged asset into", path, why) }
+    keep_only(staging, name)
+    staged(update, path, got)
+}
+
+priv fn fits(got: Measured, update: onset.update.check.AvailableUpdate) -> bool {
+    got.size == update.asset.size && got.sha256 == onset.core.chars.ascii_lowercase(update.asset.sha256)
+}
+
+priv fn staged(update: onset.update.check.AvailableUpdate, path: str, got: Measured) -> StagedUpdate {
+    StagedUpdate {
+        channel: update.channel
+        version: update.version.clone()
+        build: update.build
+        commit: update.commit.clone()
+        notes_url: update.notes_url.clone()
+        asset_path: path.clone()
+        size: got.size
+        sha256: got.sha256.clone()
+    }
+}
+
+/// Reads the staged file again and compares it with what the signed manifest said. Call this right
+/// before the update is used: the folder belongs to the user, so any program can swap the file.
+pub fn verify_staged(update: StagedUpdate) needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    let path = update.asset_path.clone()
+    if update.size == 0 || update.size > MAX_ASSET_BYTES { fail .SizeMismatch { expected: update.size, actual: 0 } }
+    let expected = onset.update.manifest.checked_sha256(update.sha256)?
+    let about = try { std.sys.Fs.lstat(path)? } catch { why => fail onset.update.io_failure("stat staged asset", path, why) }
+    if about.kind != .File { fail .Io("staged asset '$path' is not a regular file") }
+    if about.len != update.size { fail .SizeMismatch { expected: update.size, actual: about.len } }
+    let there = try { measured(path)? } catch { why => fail onset.update.io_failure("read staged asset", path, why) }
+    if there.size != update.size { fail .SizeMismatch { expected: update.size, actual: there.size } }
+    if there.sha256 != expected { fail .Sha256Mismatch { expected, actual: there.sha256 } }
+}
+
+/// Removes the staged files that `current` has no use for: updates it already is or is newer than, and
+/// downloads that stopped half way. A newer update stays, so that the next check need not fetch it
+/// again. Call it before the first check, never while a download runs.
+pub fn remove_stale(staging: str, current: onset.core.build_info.BuildInfo) needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(staging) else { return }
+    for entry in entries {
+        // `<build>-<asset>`, and `<build>-<asset>.part.<process>.<number>` for a download.
+        let .Some(dash) = std.text.find_sub_in(entry.name, 0, entry.name.len(), "-") else { continue }
+        let .Some(build) = onset.update.whole_number(entry.name[..dash]) else { continue }
+        if build > current.build && !entry.name[dash + 1..].contains(".part.") { continue }
+        let path = onset.core.paths.join(staging, entry.name)
+        if is_file(path) { let _ = remove(path) }
+    }
+}
+
+priv fn keep_only(staging: str, name: str) needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(staging) else { return }
+    for entry in entries {
+        let path = onset.core.paths.join(staging, entry.name)
+        if entry.name != name && is_file(path) { let _ = remove(path) }
+    }
+}
+
+/// Also for a link to a file.
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(about) && about.kind is .File
+}
+
+/// Whether it is gone. One that cannot be removed now is tried again at the next start.
+priv fn remove(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.remove(path)) is .Ok(_) }
+
+priv fn measured(path: str) -> Measured needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let sum = onset.os.mac.digest.Sha256.new()
+    let size: u64 = 0
+    let piece = std.bytes.Bytes.with_capacity(CHUNK)
+    while std.sys.Fs.read_some_max(file, mut piece, CHUNK)? > 0 {
+        size += piece.len()
+        sum.add(piece.view_of())
+        piece.clear()
+    }
+    Measured { size, sha256: sum.hex() }
+}
+
+/// What was written of a download so far.
+priv struct Part { size: u64, sum: onset.os.mac.digest.Sha256, expected: u64 }
+
+priv fn Part.new(expected: u64) -> Part needs { onset.os.mac.digest.Digest } {
+    Part { size: 0, sum: onset.os.mac.digest.Sha256.new(), expected }
+}
+
+priv fn Part.put(mut p: Part, file: std.os.Fd, path: str, piece: [u8]) needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    p.size += piece.len()
+    if p.size > p.expected { fail .SizeMismatch { expected: p.expected, actual: p.size } }
+    try { std.sys.Fs.write_all(file, piece)? } catch { why => fail onset.update.io_failure("write", path, why) }
+    p.sum.add(piece)
+}
+
+priv fn Part.finish(mut p: Part, file: std.os.Fd, path: str) -> Measured needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    try { std.sys.Fs.sync(file, .Stable)? } catch { why => fail onset.update.io_failure("sync", path, why) }
+    if p.size < p.expected { fail .TruncatedDownload { expected: p.expected, actual: p.size } }
+    Measured { size: p.size, sha256: p.sum.hex() }
+}
+
+priv fn created(path: str) -> std.os.Fd needs { std.sys.Fs } fails { onset.update.UpdateError } {
+    try { std.sys.Fs.open(path, .CreateNew)? } catch { why => fail onset.update.io_failure("create", path, why) }
+}
+
+priv fn copied(from: str, to: str, expected: u64) -> Measured needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    let about = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(from))? } catch { why => fail onset.update.io_failure("stat", from, why) }
+    if about.len != expected { fail .SizeMismatch { expected, actual: about.len } }
+    let source = try { std.sys.Fs.open(from, .Read)? } catch { why => fail onset.update.io_failure("open", from, why) }
+    defer std.sys.Fs.close_quiet(move source)
+    let file = created(to)?
+    defer std.sys.Fs.close_quiet(move file)
+    let part = Part.new(expected)
+    let piece = std.bytes.Bytes.with_capacity(CHUNK)
+    loop {
+        let n = try { std.sys.Fs.read_some_max(source, mut piece, CHUNK)? } catch { why => fail onset.update.io_failure("read", from, why) }
+        if n == 0 { break }
+        part.put(file, to, piece.view_of())?
+        piece.clear()
+    }
+    part.finish(file, to)?
+}
+
+priv fn fetched(client: onset.os.mac.http.Client, url: str, to: str, expected: u64, version: str, stall_ns: u64) -> Measured needs { std.sys.Fs, onset.os.mac.http.System, onset.os.mac.digest.Digest } fails { onset.update.UpdateError } {
+    let answer = onset.update.check.follow(client, url, version)?
+    defer onset.os.mac.http.close(move answer)
+    if answer.status != 200 { fail .Network(onset.core.copy.net_refused(answer.status.to_u16())) }
+    if answer.header("content-length") is .Some(text) && onset.update.whole_number(onset.core.chars.trimmed(text)) is .Some(length) {
+        if length != expected { fail .SizeMismatch { expected, actual: length } }
+    }
+    let file = created(to)?
+    defer std.sys.Fs.close_quiet(move file)
+    let part = Part.new(expected)
+    let piece: Vec<u8> = []
+    loop {
+        let more = try { answer.read(mut piece, std.perf.now_ns() + stall_ns)? } catch {
+            why => {
+                if why is .TimedOut { fail onset.update.UpdateError.Network("download stalled after ${part.size} of $expected bytes: timeout") }
+                if part.size < expected { fail onset.update.UpdateError.TruncatedDownload { expected, actual: part.size } }
+                fail onset.update.UpdateError.Network("stream read error: $why")
+            }
+        }
+        if !more { break }
+        part.put(file, to, piece)?
+        piece.clear()
+    }
+    part.finish(file, to)?
+}
