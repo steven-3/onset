@@ -2,7 +2,7 @@
 //! platform applicability, and typed by-id accessors shared by every platform shell and the CLI.
 
 use crate::build_info::UpdateChannel;
-use crate::copy::{FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT};
+use crate::copy::{FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT, PASTE_LAST_ABOUT};
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId, ProviderId};
 use crate::language::{ANY_LANGUAGE, is_language_choice};
@@ -33,6 +33,7 @@ pub enum SettingGroup {
     Updates,
     History,
     Memory,
+    Helper,
 }
 
 impl SettingGroup {
@@ -45,6 +46,7 @@ impl SettingGroup {
             Self::Updates => "Updates",
             Self::History => "History",
             Self::Memory => "Memory",
+            Self::Helper => "T3 Code",
         }
     }
 }
@@ -289,6 +291,10 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
         id: "history.max_entries",
         reason: "Advanced history entry cap, exposed only through `inflect config`; History defaults to no limit.",
     },
+    NonUserFacingSetting {
+        id: "helper.servers",
+        reason: "The connected T3 Code machines, added and removed under T3 Code in Settings.",
+    },
 ];
 
 const ACTIVATION_CHOICES: &[SettingChoice] = &[
@@ -494,6 +500,24 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: SettingPlatform::DESKTOP,
         },
         SettingDescriptor {
+            id: "paste_last.enabled",
+            group: SettingGroup::TextInsertion,
+            label: "Paste last dictation",
+            help: PASTE_LAST_ABOUT,
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.paste_last.enabled),
+            platforms: SettingPlatform::DESKTOP,
+        },
+        SettingDescriptor {
+            id: "paste_last.shortcut",
+            group: SettingGroup::TextInsertion,
+            label: "Shortcut for last dictation",
+            help: "Works while Paste last dictation is on.",
+            kind: SettingKind::Shortcut,
+            default: SettingValue::Shortcut(defaults.paste_last.shortcut),
+            platforms: SettingPlatform::DESKTOP,
+        },
+        SettingDescriptor {
             id: "launch_at_login",
             group: SettingGroup::StartupAndSound,
             label: "Launch at login",
@@ -572,6 +596,34 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::Number(defaults.warm.unload_after_idle_secs),
             platforms: SettingPlatform::DESKTOP,
         },
+        SettingDescriptor {
+            id: "helper.waiting",
+            group: SettingGroup::Helper,
+            label: "When a thread waits for me",
+            help: "Shows its question. The menu keeps it until it is answered.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.waiting),
+            // Windows gets them with its own part of the helper.
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.finished",
+            group: SettingGroup::Helper,
+            label: "When a thread has finished",
+            help: "Shows its name for a moment.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.finished),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.failed",
+            group: SettingGroup::Helper,
+            label: "When a thread has failed",
+            help: "Shows its name for a moment.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.failed),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -598,6 +650,8 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "app_styles.enabled" => SettingValue::Bool(settings.app_styles.enabled),
         "paste.paste_at_cursor" => SettingValue::Choice(settings.paste.paste_at_cursor.to_string()),
         "paste.restore_clipboard" => SettingValue::Bool(settings.paste.restore_clipboard),
+        "paste_last.enabled" => SettingValue::Bool(settings.paste_last.enabled),
+        "paste_last.shortcut" => SettingValue::Shortcut(settings.paste_last.shortcut.clone()),
         "launch_at_login" => SettingValue::Bool(settings.launch_at_login),
         "sounds" => SettingValue::Bool(settings.sounds),
         "updates.channel" => SettingValue::Choice(settings.updates.channel.as_str().to_owned()),
@@ -605,6 +659,9 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "history.enabled" => SettingValue::Bool(settings.history.enabled),
         "history.retention_days" => SettingValue::Number(settings.history.retention_days),
         "warm.unload_after_idle_secs" => SettingValue::Number(settings.warm.unload_after_idle_secs),
+        "helper.waiting" => SettingValue::Bool(settings.helper.waiting),
+        "helper.finished" => SettingValue::Bool(settings.helper.finished),
+        "helper.failed" => SettingValue::Bool(settings.helper.failed),
         _ => return Err(InflectError::Io(format!("unknown setting id: {id}"))),
     };
     Ok(value)
@@ -664,7 +721,9 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
     }
 
     match (id, value) {
-        ("hotkey", SettingValue::Shortcut(binding)) => settings.hotkey = binding,
+        ("hotkey", SettingValue::Shortcut(binding)) => {
+            change_shortcuts(settings, |settings| settings.hotkey = binding)?;
+        }
         ("activation", SettingValue::Choice(v)) => {
             settings.activation = match v.as_str() {
                 "hold" => Activation::Hold,
@@ -713,6 +772,12 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
             settings.paste.paste_at_cursor = v == "true";
         }
         ("paste.restore_clipboard", SettingValue::Bool(v)) => settings.paste.restore_clipboard = v,
+        ("paste_last.enabled", SettingValue::Bool(v)) => {
+            change_shortcuts(settings, |settings| settings.paste_last.enabled = v)?;
+        }
+        ("paste_last.shortcut", SettingValue::Shortcut(binding)) => {
+            change_shortcuts(settings, |settings| settings.paste_last.shortcut = binding)?;
+        }
         ("launch_at_login", SettingValue::Bool(v)) => settings.launch_at_login = v,
         ("sounds", SettingValue::Bool(v)) => settings.sounds = v,
         ("updates.channel", SettingValue::Choice(v)) => {
@@ -724,8 +789,22 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("warm.unload_after_idle_secs", SettingValue::Number(v)) => {
             settings.warm.unload_after_idle_secs = v;
         }
+        ("helper.waiting", SettingValue::Bool(v)) => settings.helper.waiting = v,
+        ("helper.finished", SettingValue::Bool(v)) => settings.helper.finished = v,
+        ("helper.failed", SettingValue::Bool(v)) => settings.helper.failed = v,
         _ => unreachable!("all described ids handled"),
     }
+    Ok(())
+}
+
+/// Makes `change`, unless the two shortcuts would then clash.
+fn change_shortcuts(settings: &mut Settings, change: impl FnOnce(&mut Settings)) -> Result<()> {
+    let mut changed = settings.clone();
+    change(&mut changed);
+    changed
+        .check_paste_last()
+        .map_err(|why| InflectError::Io(why.to_owned()))?;
+    *settings = changed;
     Ok(())
 }
 
@@ -946,6 +1025,37 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn neither_shortcut_can_be_set_to_the_keys_of_the_other() {
+        let mut settings = Settings::default();
+        let keys = |keys: &str| SettingValue::Shortcut(HotkeyBinding::parse(keys).unwrap());
+        let paste = SettingValue::Shortcut(settings.paste_last.shortcut.clone());
+        // Off, it takes no keys away.
+        set_setting(&mut settings, "hotkey", paste.clone()).unwrap();
+        let before = settings.clone();
+        assert!(
+            set_setting(
+                &mut settings,
+                "paste_last.enabled",
+                SettingValue::Bool(true)
+            )
+            .is_err()
+        );
+        assert_eq!(settings, before);
+        set_setting(&mut settings, "hotkey", keys("F9")).unwrap();
+        set_setting(
+            &mut settings,
+            "paste_last.enabled",
+            SettingValue::Bool(true),
+        )
+        .unwrap();
+        assert!(set_setting(&mut settings, "hotkey", paste).is_err());
+        assert!(set_setting(&mut settings, "paste_last.shortcut", keys("F9")).is_err());
+        assert!(set_setting(&mut settings, "paste_last.shortcut", keys("Left Option")).is_err());
+        set_setting(&mut settings, "paste_last.shortcut", keys("F10")).unwrap();
+        assert_eq!(settings.paste_last_shortcut().unwrap().to_string(), "F10");
     }
 
     /// What the iPhone app may offer of the desktop's settings. The rest would do nothing there: no

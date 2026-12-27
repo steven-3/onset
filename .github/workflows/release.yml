@@ -48,6 +48,7 @@ jobs:
         run: |
           rustup show active-toolchain
           brew install xcodegen cmake mingw-w64 makensis
+          scripts/install-blood.sh
 
       - name: Import macOS signing certificate
         id: codesign

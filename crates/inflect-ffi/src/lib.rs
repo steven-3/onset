@@ -1,7 +1,10 @@
 pub mod diagnostics;
+#[macro_use]
 pub mod types;
+pub mod helper;
 
 pub use diagnostics::*;
+pub use helper::*;
 pub use types::*;
 
 use inflect_core::{
@@ -641,6 +644,13 @@ pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
     binding.display_symbols()
 }
 
+/// What is wrong with the two shortcuts in `settings` together, in words for the user.
+#[uniffi::export]
+pub fn shortcut_problem(settings: FfiSettings) -> Option<String> {
+    let checked = inflect_core::Settings::from(settings).check_paste_last();
+    checked.err().map(str::to_owned)
+}
+
 /// The name a shortcut has for a key, from the number macOS gives its place on the keyboard.
 #[cfg(target_os = "macos")]
 #[uniffi::export]
@@ -726,6 +736,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         undo: copy::UNDO.to_owned(),
         learn_needs_history: copy::LEARN_NEEDS_HISTORY.to_owned(),
         fix_slips_off: copy::FIX_SLIPS_OFF.to_owned(),
+        paste_last_record: copy::PASTE_LAST_RECORD.to_owned(),
         fix_slips_connect: copy::FIX_SLIPS_CONNECT.to_owned(),
         language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
         language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),
@@ -807,6 +818,26 @@ pub fn shared_copy() -> FfiSharedCopy {
         update_restarts: copy::UPDATE_RESTARTS.to_owned(),
         update_later: copy::UPDATE_LATER.to_owned(),
         update_close: copy::UPDATE_CLOSE.to_owned(),
+        helper_waits: copy::HELPER_WAITS.to_owned(),
+        helper_open: copy::HELPER_OPEN.to_owned(),
+        helper_show: copy::HELPER_SHOW.to_owned(),
+        helper_later: copy::HELPER_LATER.to_owned(),
+        helper_waiting: copy::HELPER_WAITING.to_owned(),
+        helper_about: copy::HELPER_ABOUT.to_owned(),
+        helper_connect: copy::HELPER_CONNECT.to_owned(),
+        helper_connect_title: copy::HELPER_CONNECT_TITLE.to_owned(),
+        helper_connect_another: copy::HELPER_CONNECT_ANOTHER.to_owned(),
+        helper_address: copy::HELPER_ADDRESS.to_owned(),
+        helper_address_example: copy::HELPER_ADDRESS_EXAMPLE.to_owned(),
+        helper_address_about: copy::HELPER_ADDRESS_ABOUT.to_owned(),
+        helper_asking: copy::HELPER_ASKING.to_owned(),
+        helper_in_browser: copy::HELPER_IN_BROWSER.to_owned(),
+        helper_in_browser_about: copy::HELPER_IN_BROWSER_ABOUT.to_owned(),
+        helper_sign_in_again: copy::HELPER_SIGN_IN_AGAIN.to_owned(),
+        helper_disconnect_about: copy::HELPER_DISCONNECT_ABOUT.to_owned(),
+        helper_not_revoked: copy::HELPER_NOT_REVOKED.to_owned(),
+        helper_old_system: copy::HELPER_OLD_SYSTEM.to_owned(),
+        helper_not_built: copy::HELPER_NOT_BUILT.to_owned(),
     }
 }
 
@@ -955,6 +986,21 @@ pub fn fix_slips_consent(name: String, replaces: Option<String>) -> String {
 #[uniffi::export]
 pub fn service_usage(modes: Vec<String>, fixes_slips: bool) -> String {
     copy::service_usage(&modes, fixes_slips)
+}
+
+#[uniffi::export]
+pub fn helper_connected(name: String) -> String {
+    copy::helper_connected(&name)
+}
+
+#[uniffi::export]
+pub fn helper_more(count: u64) -> String {
+    copy::helper_more(count)
+}
+
+#[uniffi::export]
+pub fn helper_waiting_count(count: u64) -> String {
+    copy::helper_waiting_count(count)
 }
 
 #[uniffi::export]

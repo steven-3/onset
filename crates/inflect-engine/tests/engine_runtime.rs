@@ -668,6 +668,7 @@ struct FakeHotkeyControl {
     callback: Arc<Mutex<Option<HotkeyCallback>>>,
     started: Arc<AtomicBool>,
     bindings: Arc<Mutex<Vec<HotkeyBinding>>>,
+    paste_last: Arc<Mutex<Option<HotkeyBinding>>>,
 }
 
 impl FakeHotkeyControl {
@@ -676,6 +677,7 @@ impl FakeHotkeyControl {
             callback: Arc::new(Mutex::new(None)),
             started: Arc::new(AtomicBool::new(false)),
             bindings: Arc::new(Mutex::new(Vec::new())),
+            paste_last: Arc::default(),
         }
     }
 
@@ -711,6 +713,11 @@ impl HotkeyListener for FakeHotkeyListener {
         Ok(())
     }
 
+    fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        *self.ctrl.paste_last.lock().unwrap() = binding.cloned();
+        Ok(())
+    }
+
     fn stop(&mut self) -> Result<()> {
         self.ctrl.started.store(false, Ordering::SeqCst);
         *self.ctrl.callback.lock().unwrap() = None;
@@ -721,6 +728,8 @@ impl HotkeyListener for FakeHotkeyListener {
 #[derive(Clone)]
 struct FakeInjectorControl {
     pasted: Arc<Mutex<Vec<String>>>,
+    /// The pastes among them that put the clipboard back whatever happens.
+    pasted_again: Arc<Mutex<Vec<String>>>,
     clipboard: Arc<Mutex<Option<String>>>,
     fail_paste: Arc<AtomicBool>,
     fail_clipboard: Arc<AtomicBool>,
@@ -737,6 +746,7 @@ impl FakeInjectorControl {
     fn new() -> Self {
         Self {
             pasted: Arc::new(Mutex::new(Vec::new())),
+            pasted_again: Arc::default(),
             clipboard: Arc::new(Mutex::new(None)),
             fail_paste: Arc::new(AtomicBool::new(false)),
             fail_clipboard: Arc::new(AtomicBool::new(false)),
@@ -757,6 +767,14 @@ struct FakeInjector {
 }
 
 impl TextInjector for FakeInjector {
+    fn paste_and_put_back(&self, text: &str) -> Result<DeliveryOutcome> {
+        let outcome = self.deliver(text, &PasteBehavior::default())?;
+        if outcome == DeliveryOutcome::Pasted {
+            self.ctrl.pasted_again.lock().unwrap().push(text.to_owned());
+        }
+        Ok(outcome)
+    }
+
     fn deliver(&self, text: &str, behavior: &PasteBehavior) -> Result<DeliveryOutcome> {
         if let Some(tx) = self.ctrl.deliver_started.lock().unwrap().take() {
             let _ = tx.send(());
@@ -9270,5 +9288,284 @@ fn history_says_when_only_one_of_two_models_did_its_part() {
     assert_eq!(
         newest_rewrite(&rig),
         by_the_service(RewriteOutcome::PartlyUsed)
+    );
+}
+
+fn change_settings(rig: &Rig, change: impl FnOnce(&mut inflect_core::Settings)) {
+    let mut settings = rig.engine.settings();
+    change(&mut settings);
+    rig.engine.update_settings(settings).unwrap();
+}
+
+fn turn_paste_last_on(rig: &Rig) {
+    change_settings(rig, |settings| settings.paste_last.enabled = true);
+}
+
+/// Presses the shortcut and waits until `pastes` of its pastes have gone in, in all.
+fn paste_last(rig: &Rig, pastes: usize) -> Vec<String> {
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let pasted = rig.injector.pasted_again.lock().unwrap().clone();
+        if pasted.len() >= pastes {
+            return pasted;
+        }
+        assert!(Instant::now() < deadline, "nothing was pasted again");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Presses the shortcut and returns what the bar says about it.
+fn paste_last_refused(rig: &Rig) -> String {
+    let before = errors(rig).len();
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    assert!(wait_count(rig, before + 1, |e| matches!(
+        e,
+        ObservedEvent::Error(_)
+    )));
+    match errors(rig).remove(before) {
+        InflectError::Deliver(line) => line,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_paste_shortcut_is_off_until_the_user_turns_it_on_and_never_takes_hold_to_talk() {
+    let rig = Rig::new("paste-last-off", "hello world");
+    let armed = || rig.hotkey.paste_last.lock().unwrap().clone();
+    assert_eq!(armed(), None);
+    dictate(&rig, speech_samples(4_800), "Hello world");
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+    assert_eq!(rig.injector.pasted.lock().unwrap().len(), 1);
+
+    turn_paste_last_on(&rig);
+    assert_eq!(armed(), Some(rig.engine.settings().paste_last.shortcut));
+
+    let mut clash = rig.engine.settings();
+    clash.hotkey = clash.paste_last.shortcut.clone();
+    let error = rig.engine.update_settings(clash).unwrap_err();
+    assert_eq!(
+        error,
+        InflectError::Deliver(copy::PASTE_LAST_SAME_KEYS.into())
+    );
+    let mut bare = rig.engine.settings();
+    bare.paste_last.shortcut = HotkeyBinding::fn_key();
+    assert!(rig.engine.update_settings(bare).is_err());
+
+    change_settings(&rig, |settings| settings.paste_last.enabled = false);
+    assert_eq!(armed(), None);
+}
+
+#[test]
+fn the_last_dictation_is_pasted_again_and_nothing_else_changes() {
+    let rig = Rig::new("paste-last", "um hello world");
+    turn_paste_last_on(&rig);
+    change_settings(&rig, |settings| settings.paste.restore_clipboard = false);
+    assert_eq!(paste_last_refused(&rig), copy::PASTE_LAST_NOTHING);
+
+    dictate(&rig, speech_samples(4_800), "Hello world");
+    let history = rig.engine.history().unwrap();
+    let numbers = rig.engine.diagnostics().last_dictation;
+    let finished = count(&rig, |e| matches!(e, ObservedEvent::Finished(_)));
+    for times in 1..=3 {
+        assert_eq!(paste_last(&rig, times), vec!["Hello world"; times]);
+    }
+    // After text it gets a space, as the dictation would.
+    *rig.front_app.before_cursor.lock().unwrap() = Some('.');
+    assert_eq!(paste_last(&rig, 4).last().unwrap(), " Hello world");
+
+    assert_eq!(rig.engine.history().unwrap(), history);
+    assert_eq!(rig.engine.diagnostics().last_dictation, numbers);
+    assert_eq!(
+        count(&rig, |e| matches!(e, ObservedEvent::Finished(_))),
+        finished
+    );
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    assert_eq!(rig.engine.status(), EngineStatus::Ready);
+}
+
+#[test]
+fn presses_that_come_while_one_is_pasted_are_not_lost() {
+    let rig = Rig::new("paste-last-fast", "hello world");
+    turn_paste_last_on(&rig);
+    dictate(&rig, speech_samples(4_800), "Hello world");
+    let gate = Gate::closed();
+    *rig.injector.deliver_gate.lock().unwrap() = Some(gate.clone());
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    gate.open();
+    assert_eq!(paste_last(&rig, 3).len(), 3);
+}
+
+#[test]
+fn words_that_were_not_pasted_or_only_copied_can_be_pasted_later_and_cancelled_ones_not() {
+    let rig = Rig::new("paste-last-kinds", "hello world");
+    turn_paste_last_on(&rig);
+    // Copy only.
+    change_settings(&rig, |settings| settings.paste.paste_at_cursor = false);
+    dictate(&rig, speech_samples(4_800), "Hello world");
+    assert_eq!(paste_last(&rig, 1), ["Hello world"]);
+    let copied = rig.injector.clipboard.lock().unwrap().clone();
+    assert_eq!(
+        copied.as_deref(),
+        Some("Hello world"),
+        "as the copy left it"
+    );
+
+    // Refused by a password field.
+    change_settings(&rig, |settings| settings.paste.paste_at_cursor = true);
+    rig.front_app.set_secure(true);
+    *rig.stt.transcript_text.lock().unwrap() = "second words".to_owned();
+    speak(&rig, speech_samples(4_800));
+    assert!(wait_count(&rig, 1, |e| matches!(e, ObservedEvent::Saved(h)
+        if h.status == HistoryStatus::NotPasted(NotPastedReason::SecureField))));
+    rig.front_app.set_secure(false);
+    assert_eq!(paste_last(&rig, 2)[1], "Second words");
+
+    // Cancelled.
+    *rig.stt.transcript_text.lock().unwrap() = "third words".to_owned();
+    press(&rig, speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
+    assert!(saved_cancelled(&rig, "Third words"));
+    assert_eq!(paste_last(&rig, 3)[2], "Second words");
+}
+
+#[test]
+fn the_paste_shortcut_gives_a_password_field_nothing_and_says_so() {
+    let rig = Rig::logged("paste-last-secret", "hello world");
+    turn_paste_last_on(&rig);
+    dictate(&rig, speech_samples(4_800), "Hello world");
+    let line = |by| copy::not_pasted_line(NotPastedReason::SecureField, by, true);
+
+    rig.front_app.set_secure(true);
+    assert_eq!(paste_last_refused(&rig), line(None));
+    rig.front_app.set_under_a_panel();
+    assert_eq!(paste_last_refused(&rig), line(Some("1Password")));
+    // Found only at the paste itself.
+    rig.front_app.set_secure(false);
+    rig.injector.secure_input.store(true, Ordering::SeqCst);
+    assert_eq!(paste_last_refused(&rig), line(None));
+    rig.injector.secure_input.store(false, Ordering::SeqCst);
+    // A paste that fails leaves nothing on the clipboard.
+    rig.injector.fail_paste.store(true, Ordering::SeqCst);
+    assert_eq!(paste_last_refused(&rig), "paste rejected by target app");
+
+    assert!(rig.injector.pasted_again.lock().unwrap().is_empty());
+    assert!(rig.injector.clipboard.lock().unwrap().is_none());
+    rig.engine.shutdown().unwrap();
+    let log = rig.log();
+    assert!(log.contains("hotkey.paste_last"), "{log}");
+    for secret in ["Hello", "hello", "1Password"] {
+        assert!(!log.contains(secret), "{secret} is in the log");
+    }
+}
+
+#[test]
+fn the_paste_shortcut_does_nothing_during_a_dictation() {
+    let rig = Rig::new("paste-last-busy", "hello world");
+    turn_paste_last_on(&rig);
+    dictate(&rig, speech_samples(4_800), "Hello world");
+    *rig.stt.transcript_text.lock().unwrap() = "second words".to_owned();
+    press(&rig, speech_samples(4_800));
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    assert!(matches!(
+        rig.engine.status(),
+        EngineStatus::Recording { .. }
+    ));
+
+    let gate = Gate::closed();
+    let (started, delivering) = mpsc::channel();
+    *rig.injector.deliver_gate.lock().unwrap() = Some(gate.clone());
+    *rig.injector.deliver_started.lock().unwrap() = Some(started);
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    delivering.recv_timeout(Duration::from_secs(10)).unwrap();
+    rig.hotkey.emit(HotkeyEventKind::PasteLast, now_ms());
+    assert_eq!(rig.engine.status(), EngineStatus::Delivering);
+    gate.open();
+    assert!(wait_count(&rig, 1, |e| {
+        matches!(e, ObservedEvent::Finished(h) if h.final_text == "Second words")
+    }));
+    assert!(rig.injector.pasted_again.lock().unwrap().is_empty());
+    assert!(errors(&rig).is_empty());
+    assert_eq!(paste_last(&rig, 1), ["Second words"]);
+}
+
+#[test]
+fn with_history_off_the_words_are_held_in_memory_only_and_only_while_the_shortcut_is_on() {
+    let rig = Rig::logged("paste-last-no-history", "secret plan");
+    change_settings(&rig, |settings| settings.history.enabled = false);
+    dictate(&rig, speech_samples(4_800), "Secret plan");
+    turn_paste_last_on(&rig);
+    assert_eq!(paste_last_refused(&rig), copy::PASTE_LAST_NOTHING);
+
+    *rig.stt.transcript_text.lock().unwrap() = "other plan".to_owned();
+    dictate(&rig, speech_samples(4_800), "Other plan");
+    assert_eq!(paste_last(&rig, 1), ["Other plan"]);
+    rig.front_app.set_secure(true);
+    let line = copy::not_pasted_line(NotPastedReason::SecureField, None, false);
+    assert_eq!(paste_last_refused(&rig), line, "History does not have them");
+    rig.front_app.set_secure(false);
+
+    for turn_off in [false, true] {
+        change_settings(&rig, |settings| settings.paste_last.enabled = turn_off);
+    }
+    assert_eq!(paste_last_refused(&rig), copy::PASTE_LAST_NOTHING);
+
+    rig.engine.shutdown().unwrap();
+    let mut folders = vec![rig.paths.root().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for file in fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = fs::read(&path).unwrap();
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            assert!(!text.contains("other plan"), "{}", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_dictation_deleted_from_history_is_not_pasted_again() {
+    let rig = Rig::new("paste-last-deleted", "first words");
+    turn_paste_last_on(&rig);
+    dictate(&rig, speech_samples(4_800), "First words");
+    *rig.stt.transcript_text.lock().unwrap() = "second words".to_owned();
+    dictate(&rig, speech_samples(4_800), "Second words");
+    let newest = rig.engine.history().unwrap()[0].id.clone();
+    rig.engine.delete_history_entry(&newest).unwrap();
+    assert_eq!(paste_last(&rig, 1), ["First words"]);
+    rig.engine.clear_history().unwrap();
+    assert_eq!(paste_last_refused(&rig), copy::PASTE_LAST_NOTHING);
+}
+
+#[test]
+fn a_restarted_engine_still_pastes_the_last_dictation() {
+    let paths = temp_paths("paste-last-restart");
+    let first = Rig::at(paths.clone(), "hello world");
+    turn_paste_last_on(&first);
+    dictate(&first, speech_samples(4_800), "Hello world");
+    first.engine.shutdown().unwrap();
+    let second = Rig::at(paths, "other words");
+    assert_eq!(paste_last(&second, 1), ["Hello world"]);
+}
+
+#[test]
+fn pasting_again_leaves_learning_from_the_field_alone() {
+    let rig = Rig::new("paste-last-learning", KATELYN);
+    turn_paste_last_on(&rig);
+    let field = &rig.front_app.field;
+    field.holds(&format!("{KATELYN}|"));
+    dictate_again(&rig, 1);
+    field.wait_for_reads(1);
+    paste_last(&rig, 1);
+    field.holds("Please ask Kaitlyn a|bout the keys.");
+    let word = wait_learned(&rig, 1);
+    assert_eq!(
+        (word.term.as_str(), word.heard.as_str()),
+        ("Kaitlyn", "Katelyn")
     );
 }

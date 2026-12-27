@@ -1,6 +1,6 @@
 # The helper
 
-`onset-helper` tells Onset when a T3 Code thread waits for the user, has finished or has failed. It is a program of its own without a screen, written in Blood, in `blood/helper`. The app starts it, sends it commands and shows what it says. The app does not use it yet.
+`onset-helper` tells Onset when a T3 Code thread waits for the user, has finished or has failed. It is a program of its own without a screen, written in Blood, in `blood/helper`. The Mac app starts it, sends it commands and shows what it says. Windows does not use it yet.
 
 It only reads. It never starts, answers or changes a thread, and no language model is involved.
 
@@ -42,6 +42,21 @@ An item has `id`, `source` (`t3_code`), `server`, `state` (`waiting`, `finished`
 - A helper that starts again tells once more what still waits. Compare the `id`s.
 
 The helper ends when its stdin closes, so also when the app is killed. If it ends by itself, start it again. The sign-ins are one item in the Keychain, `app.onset.mac.helper`, and it needs no other state.
+
+## In the Mac app
+
+The helper is in `Contents/Helpers`, beside the model helpers. `apps/macos/build.sh` compiles it with Blood. A Mac without Blood builds a development app that says in Settings that it has no helper. A release build stops.
+
+- `apps/macos/Inflect/HelperAgent.swift` runs it in the resident process: only while a machine is connected or being connected. It starts it again after 1 s, then 2, 4 and so on up to 5 minutes, and sends `retry` when the Mac wakes up. Without a machine there is no process, no timer and no observer.
+- `crates/inflect-engine/src/helper.rs` reads the frames and decides everything else: what is shown, what is joined, for how long, and what Later means. It has no clock and no screen of its own, so another platform can use it as it is.
+- The names of the machines are in `settings.json`, so that the app knows whether to start the helper at all. The sign-ins are only in the Keychain. With an `INFLECT_HOME` of its own the app uses another Keychain item, named after that folder.
+- Titles, questions and links go into no log, no file and not into History.
+
+An alert waits while a dictation or a message about one is in the bar, while the screen is locked or asleep, and while somebody records or shares it. macOS has no documented question for the last one. Onset asks `CGSIsScreenWatcherPresent`, and shows the alert as usual should macOS stop answering. **A Focus does not hold it back:** macOS tells an app about a Focus only with an entitlement for messaging apps.
+
+Open follows only the two links of this document: `t3code://threads/<machine>/<thread>` when an app for it is installed, else the link in the browser.
+
+Blood compiles for macOS 15 and has no switch for an older one. `build.sh` therefore writes 14.4 into the finished program. That it runs there was not tried.
 
 ## When it speaks
 

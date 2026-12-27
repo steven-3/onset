@@ -334,6 +334,8 @@ impl EngineActor {
         if entry.status == HistoryStatus::Delivered {
             self.emit_observer(ObserverEvent::DictationFinished(entry.clone()));
         }
+        let only_here = !self.settings.history.enabled && self.settings.paste_last.enabled;
+        self.paste_last.remember(&entry, only_here);
         if self.settings.history.enabled {
             self.history.send(HistoryCmd::Save(Box::new(entry)));
         } else {
@@ -342,6 +344,7 @@ impl EngineActor {
     }
 
     pub(super) fn history_saved(&mut self, entry: HistoryEntry, result: Result<bool>) {
+        self.saved_for_paste_last(&entry, result.is_ok());
         if history::saved_event(&entry, &result) {
             self.emit_observer(ObserverEvent::DictationSaved(entry));
         } else if let Err(err) = result {

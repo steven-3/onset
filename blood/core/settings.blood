@@ -314,6 +314,24 @@ pub struct UpdateSettings {
     pub auto_check: bool = true
 }
 
+/// Alerts about the threads of T3 Code (docs/HELPER.md). They need a connected machine, so without one
+/// nothing here does anything.
+@derive(std.Json, Eq)
+pub struct HelperSettings {
+    pub waiting: bool = true
+    pub finished: bool = true
+    pub failed: bool = true
+    /// The connected machines. Their sign-ins are in the Keychain and not here.
+    pub servers: Vec<HelperServer> = []
+}
+
+@derive(std.Json, Eq)
+pub struct HelperServer {
+    /// Its address without a path.
+    pub server: str
+    pub name: str
+}
+
 pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500
 
 /// `Settings {}` is what a new user has, and what each field is that a saved file does not name.
@@ -370,6 +388,7 @@ pub struct Settings {
     /// Release channel and background update check switch. Defaults to the channel the installed build
     /// came from and `auto_check` on.
     pub updates: UpdateSettings = UpdateSettings {}
+    pub helper: HelperSettings = HelperSettings {}
 }
 
 /// Whether `id` is a connected service, and not the model on this computer.

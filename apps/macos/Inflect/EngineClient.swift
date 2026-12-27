@@ -25,6 +25,10 @@ typealias LearnedWord = FfiLearnedWord
 typealias UpdateChannel = FfiUpdateChannel
 typealias BuildChannel = FfiBuildChannel
 typealias UpdateSettings = FfiUpdateSettings
+typealias HelperServer = FfiHelperServer
+typealias HelperAlert = FfiHelperAlert
+typealias HelperItem = FfiHelperItem
+typealias HelperMachine = FfiHelperMachine
 
 nonisolated enum PolishBackend: Hashable, Codable {
     case rules, llm(ProviderId)
@@ -134,6 +138,11 @@ nonisolated struct PasteBehavior: Codable {
     var restoreClipboard = true
 }
 
+nonisolated struct PasteLast: Codable {
+    var enabled = false
+    var shortcut = HotkeyBinding(modifiers: [.control, .command], key: "V")
+}
+
 nonisolated struct WarmPolicy: Codable {
     var unloadAfterIdleSecs: UInt32? = automaticIdleSecs()
     var prerollMs: UInt32 = 0
@@ -143,6 +152,16 @@ nonisolated struct HistoryPolicy: Codable {
     var enabled = true
     var maxEntries: UInt32?
     var retentionDays: UInt32?
+}
+
+/// Which alerts about T3 Code show. The connected machines are not here: only the resident process
+/// writes them, so that no older copy of the settings can bring one back.
+nonisolated struct HelperChoice: Codable {
+    var waiting = true
+    var finished = true
+    var failed = true
+
+    var record: FfiHelperSettings { FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: []) }
 }
 
 nonisolated struct Settings: Codable {
@@ -158,6 +177,7 @@ nonisolated struct Settings: Codable {
     var modes: [Mode] = []
     var providers: [ProviderConfig] = []
     var paste = PasteBehavior()
+    var pasteLast = PasteLast()
     var warm = WarmPolicy()
     var history = HistoryPolicy()
     var sounds = true
@@ -175,6 +195,7 @@ nonisolated struct Settings: Codable {
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.
     var updates = defaultUpdateSettings()
+    var helper = HelperChoice()
 }
 
 nonisolated struct AppContext: Codable {
@@ -274,6 +295,8 @@ nonisolated enum EngineEvent: Codable {
     case accessRead(Int, Access)
     /// The app updater state changed in the owner process.
     case updateStateChanged(UpdateState)
+    /// The helper has news, or a machine it follows stands otherwise.
+    case helperChanged(HelperState)
 }
 
 // The store owns the snapshots. Observers deliver events in order on the main actor.
@@ -350,6 +373,12 @@ nonisolated enum EngineEvent: Codable {
     var updateState: UpdateState { get }
     func checkForUpdates() throws
     func applyUpdate() throws
+    /// The threads of T3 Code that wait, and the connected machines.
+    var helper: HelperState { get }
+    func askHelper(_ request: HelperRequest) throws
+    /// The machines the settings name, for the resident process.
+    var helperServers: [HelperServer] { get }
+    func saveHelperServers(_ servers: [HelperServer])
 }
 
 extension EngineClient {
@@ -374,4 +403,8 @@ extension EngineClient {
     var updateState: UpdateState { .idle }
     func checkForUpdates() throws {}
     func applyUpdate() throws {}
+    var helper: HelperState { HelperState() }
+    func askHelper(_ request: HelperRequest) throws {}
+    var helperServers: [HelperServer] { [] }
+    func saveHelperServers(_ servers: [HelperServer]) {}
 }

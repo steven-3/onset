@@ -25,6 +25,23 @@ enum Glyph: String, CaseIterable {
         image.isTemplate = true
         return image
     }
+
+    /// With a small dot at its top right while a thread waits for the user. Every other state has a
+    /// mark of its own there.
+    func image(waiting: Bool) -> NSImage {
+        let plain = image
+        guard waiting, self == .idle else { return plain }
+        let size = DesignTokens.Layout.waitingDot
+        let dotted = NSImage(size: CGSize(width: plain.size.width + size, height: plain.size.height), flipped: false) { rect in
+            plain.draw(in: CGRect(origin: .zero, size: plain.size))
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: CGRect(x: rect.maxX - size, y: rect.maxY - size, width: size, height: size)).fill()
+            return true
+        }
+        dotted.isTemplate = true
+        dotted.accessibilityDescription = plain.accessibilityDescription
+        return dotted
+    }
 }
 
 struct MenuPopover: View {
@@ -62,6 +79,7 @@ struct MenuPopover: View {
         VStack(alignment: .leading, spacing: Space.row) {
             header
             if updating { update }
+            if !store.helper.view.waiting.isEmpty { WaitingThreads(items: store.helper.view.waiting) }
             if blocked && !store.paused { blocker } else { modes }
             if let error = store.error {
                 Notice("exclamationmark.triangle", error, tint: Onset.warning, dismiss: ("Dismiss", { store.error = nil })) {}
@@ -77,6 +95,7 @@ struct MenuPopover: View {
             .motion(store.paused)
             .motion(missing)
             .motion(store.languageModelOffer?.id)
+            .motion(store.helper.view.waiting.map(\.id))
             .task(id: copied) {
                 guard copied != nil else { return }
                 try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))

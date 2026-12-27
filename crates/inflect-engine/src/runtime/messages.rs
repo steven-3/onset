@@ -116,6 +116,10 @@ pub(crate) enum EngineMsg {
         /// The audio, when a cancel ended the pass before it was heard.
         unheard: Option<Vec<f32>>,
     },
+    /// The shortcut for the last dictation has pasted it, or not.
+    PasteLastDone {
+        result: std::result::Result<(), super::paste_last::NotAgain>,
+    },
     /// The kept worker turned a cancelled dictation into an entry for History.
     KeptReady {
         entry: Box<HistoryEntry>,

@@ -21,6 +21,12 @@ pub const SELF_TARGET_ERROR: &str = "Onset can't paste into its own window";
 pub const SHELL_TARGET_ERROR: &str =
     "The taskbar has the focus, so there is no text box to paste into";
 
+pub const TARGET_CHANGED_ERROR: &str = "Not pasted, because another window came to the front";
+
+/// How long a remote desktop or a virtual machine has to fetch the words, when the clipboard has
+/// to be put back after a paste into one.
+pub const REMOTE_RESTORE_DELAY: Duration = Duration::from_secs(3);
+
 /// Window classes of the Windows taskbar and its notification area. One of them is the
 /// foreground window right after the user clicks a tray icon or closes a tray menu. A paste
 /// sent there goes nowhere.
@@ -617,6 +623,48 @@ fn cancel_restore(restore_state: &Mutex<RestoreStateMachine>, generation: u64) {
     guard.cancel_if_generation(generation);
 }
 
+/// Puts the clipboard back at once, after words that were not pasted.
+fn put_back(
+    backend: &impl DeliveryBackend,
+    restore_state: &Mutex<RestoreStateMachine>,
+    generation: u64,
+    effective_restore: bool,
+) {
+    if effective_restore {
+        let rollback = backend.with_clipboard_lock(|lock| {
+            let content = lock.content();
+            let taken = {
+                let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.take_restore_entry_if_generation(generation, content)
+            };
+            if let Some((pending, snapshot)) = taken
+                && let Err(restore_err) = lock.restore_snapshot(&snapshot)
+            {
+                let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.pending.is_none() {
+                    guard.pending = Some(pending);
+                    guard.preserved_snapshot = Some(snapshot);
+                }
+                return Err(restore_err);
+            }
+            Ok(())
+        });
+        if rollback.is_err() {
+            let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.schedule_restore(
+                generation,
+                backend.now(),
+                Duration::ZERO,
+                RESTORE_RETRY_GIVE_UP,
+            );
+            drop(guard);
+            backend.arm_restore_worker();
+        }
+    } else {
+        cancel_restore(restore_state, generation);
+    }
+}
+
 /// One attempt of `put_text_for_paste`. Also returns the clipboard's number after the write.
 fn write_text_for_paste(
     backend: &impl DeliveryBackend,
@@ -675,6 +723,32 @@ pub fn deliver_with_backend(
     behavior: &PasteBehavior,
     config: &DeliveryConfig<'_>,
 ) -> Result<DeliveryOutcome> {
+    deliver(backend, restore_state, text, behavior, config, false)
+}
+
+/// For words that are safe elsewhere: pastes them, and leaves the clipboard as it was, also when
+/// they do not reach a window.
+pub fn paste_and_put_back_with_backend(
+    backend: &impl DeliveryBackend,
+    restore_state: &Mutex<RestoreStateMachine>,
+    text: &str,
+    config: &DeliveryConfig<'_>,
+) -> Result<DeliveryOutcome> {
+    let behavior = PasteBehavior {
+        paste_at_cursor: true,
+        restore_clipboard: true,
+    };
+    deliver(backend, restore_state, text, &behavior, config, true)
+}
+
+fn deliver(
+    backend: &impl DeliveryBackend,
+    restore_state: &Mutex<RestoreStateMachine>,
+    text: &str,
+    behavior: &PasteBehavior,
+    config: &DeliveryConfig<'_>,
+    always_put_back: bool,
+) -> Result<DeliveryOutcome> {
     if text.is_empty() {
         return Err(InflectError::Deliver(
             "cannot deliver empty text".to_owned(),
@@ -712,9 +786,14 @@ pub fn deliver_with_backend(
     }
 
     let profile = paste_profile_for_exe(target.exe_name.as_deref());
-    let want_restore = behavior.restore_clipboard
-        && profile.restore_policy == RestorePolicy::RestoreAfterDelay
-        && target.uipi != UipiAccess::Unknown;
+    let fetches_at_once = profile.restore_policy == RestorePolicy::RestoreAfterDelay;
+    let want_restore = always_put_back
+        || (behavior.restore_clipboard && fetches_at_once && target.uipi != UipiAccess::Unknown);
+    let restore_delay = if fetches_at_once {
+        config.restore_delay
+    } else {
+        config.restore_delay.max(REMOTE_RESTORE_DELAY)
+    };
 
     wait_for_modifier_release_for_chord(
         profile.chord,
@@ -738,6 +817,10 @@ pub fn deliver_with_backend(
     // window, so this narrows the race and cannot close it.
     let current_hwnd = backend.current_foreground_hwnd();
     if target.hwnd == 0 || current_hwnd != target.hwnd {
+        if always_put_back {
+            put_back(backend, restore_state, generation, effective_restore);
+            return Err(InflectError::Deliver(TARGET_CHANGED_ERROR.to_owned()));
+        }
         cancel_restore(restore_state, generation);
         // The text is on the clipboard and was just confirmed to be ours, and no restore will
         // remove it. Report the copy. An error would make the caller write it a second time.
@@ -745,39 +828,7 @@ pub fn deliver_with_backend(
     }
 
     if let Err(err) = backend.send_key_sequence(&actions) {
-        if effective_restore {
-            let rollback = backend.with_clipboard_lock(|lock| {
-                let content = lock.content();
-                let taken = {
-                    let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.take_restore_entry_if_generation(generation, content)
-                };
-                if let Some((pending, snapshot)) = taken
-                    && let Err(restore_err) = lock.restore_snapshot(&snapshot)
-                {
-                    let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                    if guard.pending.is_none() {
-                        guard.pending = Some(pending);
-                        guard.preserved_snapshot = Some(snapshot);
-                    }
-                    return Err(restore_err);
-                }
-                Ok(())
-            });
-            if rollback.is_err() {
-                let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.schedule_restore(
-                    generation,
-                    backend.now(),
-                    Duration::ZERO,
-                    RESTORE_RETRY_GIVE_UP,
-                );
-                drop(guard);
-                backend.arm_restore_worker();
-            }
-        } else {
-            cancel_restore(restore_state, generation);
-        }
+        put_back(backend, restore_state, generation, effective_restore);
         return Err(err);
     }
 
@@ -785,12 +836,7 @@ pub fn deliver_with_backend(
         let sent_at = backend.now();
         {
             let mut guard = restore_state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.schedule_restore(
-                generation,
-                sent_at,
-                config.restore_delay,
-                RESTORE_RETRY_GIVE_UP,
-            );
+            guard.schedule_restore(generation, sent_at, restore_delay, RESTORE_RETRY_GIVE_UP);
         }
         backend.arm_restore_worker();
     }

@@ -88,6 +88,24 @@ else
     if [[ "$configuration" == Release ]]; then exit 1; fi
 fi
 
+# The helper that follows T3 Code (docs/HELPER.md), in Blood. Blood builds for macOS 15 and has no
+# switch for it. The newest thing the program calls came with macOS 14.4, which is also what the app
+# asks for before it starts it.
+blood_helper=.build/Helpers/onset-helper
+rm -f "$blood_helper"
+blood="$(command -v blood || echo "$HOME/.blood/bin/blood")"
+if [[ -x "$blood" ]]; then
+    helper_out="$PWD/$blood_helper.new"
+    (cd ../../blood && "$blood" build onset_helper.main --release -o "$helper_out")
+    xcrun vtool -set-build-version macos 14.4 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$blood_helper" "$helper_out" 2>/dev/null
+    rm -f "$helper_out"
+    chmod 755 "$blood_helper"
+    codesign "${sign_args[@]}" "$blood_helper"
+else
+    echo "Blood is not installed, so this build cannot follow T3 Code. Run scripts/install-blood.sh to get it." >&2
+    if [[ "$configuration" == Release ]]; then exit 1; fi
+fi
+
 xcodegen generate
 
 version_args=()

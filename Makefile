@@ -24,8 +24,8 @@ parity:
 parity-gen:
 	python3 scripts/parity.py --generate
 
-# The port to Blood, held against the Rust it replaces. Not part of `check`. Of the
-# apps, the iPhone's uses it. `make blood MODULE=core.settings` compares one module, or all that start with a name.
+# The port to Blood, held against the Rust it replaces. Not part of `check`: the iPhone app uses it, and
+# the Mac app only its helper (docs/HELPER.md). `make blood MODULE=core.settings` compares one module, or all that start with a name.
 blood:
 	./scripts/check-blood.sh $(MODULE)
 

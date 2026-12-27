@@ -225,6 +225,12 @@ final class LiveEngineClient: EngineClient {
     func beginDictation(_ trigger: RecordingTrigger) throws { try handle.beginDictation(trigger: trigger) }
     func endDictation() throws { try handle.endDictation() }
     func cancelDictation() throws { try handle.cancelDictation() }
+    var helperServers: [HelperServer] { handle.settings().helper.servers }
+    func saveHelperServers(_ servers: [HelperServer]) {
+        var record = handle.settings()
+        record.helper.servers = servers
+        do { try handle.updateSettings(settings: record) } catch { observer?(.error(error.userMessage)) }
+    }
     func diagnostics() -> FfiDiagnosticsSnapshot { handle.diagnostics() }
     func diagnosticsJSON() throws -> String { try handle.diagnosticsJson() }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {

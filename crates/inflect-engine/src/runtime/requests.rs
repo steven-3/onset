@@ -183,6 +183,7 @@ impl Engine {
     pub fn clear_history(&self) -> Result<()> {
         self.try_ask_later(move |engine, reply| {
             engine.forget_kept_dictations("history_cleared");
+            engine.paste_last.forget();
             engine.history.send(HistoryCmd::Clear { reply });
         })
     }

@@ -1,6 +1,6 @@
 use crate::hotkey::state::{
-    CompiledBinding, HotkeyConfig, HotkeyStateMachine, KeyEventKind, KeyInput, ModifierState,
-    PhysicalKey,
+    CompiledBinding, CompiledShortcuts, HotkeyConfig, HotkeyStateMachine, KeyEventKind, KeyInput,
+    ModifierState, PhysicalKey,
 };
 use crate::hotkey::tap_select::{TapSignals, select_tap};
 use crate::macos::clock::{
@@ -44,8 +44,20 @@ struct SendRunLoopSource(CFRetained<CFRunLoopSource>);
 unsafe impl Send for SendRunLoopSource {}
 
 struct SharedBinding {
-    compiled: Mutex<CompiledBinding>,
+    compiled: Mutex<CompiledShortcuts>,
     generation: AtomicU64,
+}
+
+impl SharedBinding {
+    fn change(&self, edit: impl FnOnce(&mut CompiledShortcuts)) {
+        edit(&mut self.compiled.lock().unwrap_or_else(|err| err.into_inner()));
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+}
+
+fn compile(binding: &HotkeyBinding) -> Result<CompiledBinding> {
+    CompiledBinding::compile(binding)
+        .map_err(|err| InflectError::Deliver(format!("invalid hotkey binding: {err}")))
 }
 
 struct LoopExitState {
@@ -112,6 +124,7 @@ struct RunningTap {
 pub struct MacosHotkeyListener {
     config: HotkeyConfig,
     running: Option<RunningTap>,
+    paste_last: Option<CompiledBinding>,
     hooks: HotkeyTapHooks,
 }
 
@@ -135,6 +148,7 @@ impl MacosHotkeyListener {
         Self {
             config: HotkeyConfig::default(),
             running: None,
+            paste_last: None,
             hooks: HotkeyTapHooks::default(),
         }
     }
@@ -143,6 +157,7 @@ impl MacosHotkeyListener {
         Self {
             config,
             running: None,
+            paste_last: None,
             hooks: HotkeyTapHooks::default(),
         }
     }
@@ -164,8 +179,10 @@ impl MacosHotkeyListener {
         binding: &HotkeyBinding,
         callback: TimestampedCallback,
     ) -> Result<()> {
-        let compiled = CompiledBinding::compile(binding)
-            .map_err(|err| InflectError::Deliver(format!("invalid hotkey binding: {err}")))?;
+        let compiled = CompiledShortcuts {
+            hold: compile(binding)?,
+            paste_last: self.paste_last,
+        };
         let initial_sm = HotkeyStateMachine::from_compiled(compiled, self.config);
 
         if !objc2_core_graphics::CGPreflightListenEventAccess()
@@ -176,7 +193,7 @@ impl MacosHotkeyListener {
 
         self.stop()?;
 
-        let wants_swallow = !compiled.is_modifier_only();
+        let wants_swallow = compiled.may_swallow();
         let shared_binding = Arc::new(SharedBinding {
             compiled: Mutex::new(compiled),
             generation: AtomicU64::new(0),
@@ -238,25 +255,24 @@ impl MacosHotkeyListener {
     }
 
     pub fn update_binding(&mut self, binding: &HotkeyBinding) -> Result<()> {
-        let compiled = CompiledBinding::compile(binding)
-            .map_err(|err| InflectError::Deliver(format!("invalid hotkey binding: {err}")))?;
+        let hold = compile(binding)?;
+        if let Some(running) = self.running.as_mut() {
+            running.binding = binding.clone();
+            running
+                .shared_binding
+                .change(|shortcuts| shortcuts.hold = hold);
+        }
+        Ok(())
+    }
 
-        let Some(running) = self.running.as_mut() else {
-            return Ok(());
-        };
-
-        running.binding = binding.clone();
-        let mut guard = running
-            .shared_binding
-            .compiled
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        *guard = compiled;
-        drop(guard);
-        running
-            .shared_binding
-            .generation
-            .fetch_add(1, Ordering::Release);
+    pub fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        let paste_last = binding.map(compile).transpose()?;
+        self.paste_last = paste_last;
+        if let Some(running) = &self.running {
+            running
+                .shared_binding
+                .change(|shortcuts| shortcuts.paste_last = paste_last);
+        }
         Ok(())
     }
 
@@ -558,9 +574,10 @@ fn try_refresh_binding(
     if current_gen != *local_generation
         && let Ok(guard) = shared.compiled.try_lock()
     {
-        state_machine.apply_compiled(*guard);
+        let shortcuts = *guard;
+        state_machine.apply_compiled(shortcuts);
         signals.set_shortcut_active(state_machine.is_active());
-        *swallow_enabled = tap_kind == HotkeyTapKind::Active && !state_machine.is_modifier_only();
+        *swallow_enabled = tap_kind == HotkeyTapKind::Active && shortcuts.may_swallow();
         *local_generation = current_gen;
     }
 }
@@ -756,7 +773,7 @@ mod tests {
         let combo =
             CompiledBinding::compile(&HotkeyBinding::parse("Option+Space").unwrap()).unwrap();
         let shared = SharedBinding {
-            compiled: Mutex::new(initial),
+            compiled: Mutex::new(initial.into()),
             generation: AtomicU64::new(0),
         };
         let signals = TapSignals::new();
@@ -767,7 +784,7 @@ mod tests {
 
         // Hold lock to simulate contention during a binding change.
         let mut guard = shared.compiled.lock().unwrap();
-        *guard = combo;
+        *guard = combo.into();
         shared.generation.fetch_add(1, Ordering::Release);
 
         try_refresh_binding(

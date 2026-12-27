@@ -1,8 +1,9 @@
-use HotkeyEventKind::{Cancel, DoubleTap, Down, Up};
+use HotkeyEventKind::{Cancel, DoubleTap, Down, PasteLast, Up};
 use PhysicalKey::{
     Escape, Fn, Function, LeftControl, LeftOption, LeftShift, Letter, RightOption, Space,
 };
 use inflect_core::{HotkeyBinding, HotkeyEvent, HotkeyEventKind, HotkeyListener, Modifier};
+use inflect_platform::hotkey::{CompiledBinding, CompiledShortcuts};
 use inflect_platform::{
     DispatchDecision, HotkeyConfig, HotkeyStateMachine, KeyEventKind, KeyInput, ModifierState,
     PhysicalKey, PlatformHotkeyListener,
@@ -534,4 +535,68 @@ fn platform_listener_rejects_a_binding_it_could_not_listen_for() {
             .validate_binding(&HotkeyBinding::right_option())
             .is_ok()
     );
+}
+
+fn with_paste_last(hold: &str, paste: &str) -> HotkeyStateMachine {
+    let compile = |keys: &str| CompiledBinding::compile(&HotkeyBinding::parse(keys).unwrap());
+    let shortcuts = CompiledShortcuts {
+        hold: compile(hold).unwrap(),
+        paste_last: Some(compile(paste).unwrap()),
+    };
+    assert!(shortcuts.may_swallow());
+    HotkeyStateMachine::from_compiled(shortcuts, HotkeyConfig::default())
+}
+
+#[test]
+fn the_paste_shortcut_pastes_once_a_press_and_the_app_gets_none_of_it() {
+    let both = LEFT_CONTROL.union(LEFT_COMMAND);
+    let v = Letter('V');
+    let mut sm = with_paste_last("Right Option", "Control+Command+V");
+    assert_eq!(
+        sm.handle(press(LeftControl, LEFT_CONTROL, 0)),
+        passed_on(None)
+    );
+    sm.handle(press(PhysicalKey::LeftCommand, both, 10));
+    for at in [20, 500] {
+        let pasted = swallowed(Some(event(PasteLast, at)));
+        assert_eq!(sm.handle(key_down(v, both, at)), pasted);
+        assert_eq!(sm.handle(key_repeat(v, both, at + 100)), swallowed(None));
+        assert_eq!(
+            sm.handle(key_repeat(v, LEFT_COMMAND, at + 150)),
+            swallowed(None)
+        );
+        assert_eq!(sm.handle(key_up(v, both, at + 200)), swallowed(None));
+        assert!(!sm.is_active());
+    }
+    // Other keys and other modifiers are the app's.
+    for modifiers in [NONE, LEFT_COMMAND, both.union(LEFT_SHIFT)] {
+        assert_eq!(sm.handle(key_down(v, modifiers, 900)), passed_on(None));
+        assert_eq!(sm.handle(key_up(v, modifiers, 910)), passed_on(None));
+    }
+    assert_eq!(sm.handle(key_down(Letter('C'), both, 950)), passed_on(None));
+}
+
+#[test]
+fn the_paste_shortcut_and_hold_to_talk_stay_out_of_each_others_way() {
+    let both = LEFT_CONTROL.union(LEFT_COMMAND);
+    let v = Letter('V');
+    let mut sm = with_paste_last("Option+Space", "Control+Command+V");
+    // A hold goes on, whatever comes with the other shortcut.
+    let held = sm.handle(key_down(Space, LEFT_OPTION, 0));
+    assert_eq!(held, swallowed(Some(event(Down, 0))));
+    let during = sm.handle(key_down(v, both, 100));
+    assert_eq!(during, passed_on(None));
+    assert!(sm.is_active());
+    assert_eq!(sm.handle(key_up(v, both, 150)), passed_on(None));
+    let done = sm.handle(key_up(Space, LEFT_OPTION, 900));
+    assert_eq!(done.event, Some(event(Up, 900)));
+
+    // The release came while the listener was off: the next letter is the app's again.
+    let mut sm = with_paste_last("Right Option", "Control+Command+V");
+    sm.handle(key_down(v, both, 1_000));
+    assert_eq!(sm.reconcile_keyboard_state(1_100, |_| false), None);
+    assert_eq!(sm.handle(key_up(v, NONE, 1_200)), passed_on(None));
+    // The key of the paste does not count as held, so the next dictation starts.
+    let next = sm.handle(press(RightOption, RIGHT_OPTION, 1_300));
+    assert_eq!(next.event, Some(event(Down, 1_300)));
 }

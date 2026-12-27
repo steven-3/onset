@@ -1,4 +1,5 @@
 use crate::build_info::{BuildInfo, UpdateChannel};
+use crate::copy;
 use crate::ids::{ModeId, ModelId, ProviderId};
 use crate::mode::Mode;
 use crate::provider::{ProviderConfig, ProviderKind};
@@ -67,6 +68,12 @@ impl Modifier {
                 | Self::LeftCommand
                 | Self::RightCommand
         )
+    }
+
+    /// Whether one key press can be both: the same modifier, on the same side or on any.
+    fn overlaps(self, other: Self) -> bool {
+        self.family() == other.family()
+            && (self == other || !self.is_side_specific() || !other.is_side_specific())
     }
 
     pub fn symbol(self) -> &'static str {
@@ -331,6 +338,33 @@ impl HotkeyBinding {
         Ok(binding)
     }
 
+    /// Whether somebody who presses the keys of `other` presses these too. `self` may be a single
+    /// modifier, which counts when `other` cannot be pressed without it.
+    fn is_pressed_with(&self, other: &Self) -> bool {
+        let Some(key) = &self.key else {
+            // A shortcut that takes the modifier on either side can be pressed with the other one.
+            return self.modifiers.iter().all(|mine| {
+                let mut theirs = other.modifiers.iter();
+                theirs.any(|theirs| {
+                    mine.overlaps(*theirs) && (!mine.is_side_specific() || mine == theirs)
+                })
+            });
+        };
+        // The listener lets Fn be held beside a shortcut that does not name it.
+        let without_fn = |binding: &Self| -> Vec<Modifier> {
+            let all = binding.modifiers.iter().copied();
+            all.filter(|m| *m != Modifier::Fn).collect()
+        };
+        let (mine, theirs) = (without_fn(self), without_fn(other));
+        let same_key = other
+            .key
+            .as_deref()
+            .is_some_and(|other| canonicalize_key(other).ok() == canonicalize_key(key).ok());
+        same_key
+            && mine.len() == theirs.len()
+            && mine.iter().all(|m| theirs.iter().any(|t| m.overlaps(*t)))
+    }
+
     pub fn display_symbols(&self) -> String {
         if self.key.is_none() && self.modifiers.len() == 1 {
             return self.modifiers[0].symbol().to_owned();
@@ -419,6 +453,34 @@ impl Default for PasteBehavior {
     }
 }
 
+/// The shortcut that pastes the last dictation once more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PasteLast {
+    pub enabled: bool,
+    pub shortcut: HotkeyBinding,
+}
+
+impl Default for PasteLast {
+    /// Control+Command+V, and Win+Alt+V on Windows. There Ctrl+Alt is AltGr, Ctrl+V, Alt+V and
+    /// Ctrl+Shift+V paste in terminals and in Claude Code, Right Ctrl is hold to talk, and Win+V
+    /// and Win+Ctrl+V belong to Windows.
+    fn default() -> Self {
+        let beside_command = if cfg!(target_os = "windows") {
+            Modifier::Option
+        } else {
+            Modifier::Control
+        };
+        Self {
+            enabled: false,
+            shortcut: HotkeyBinding {
+                modifiers: vec![beside_command, Modifier::Command],
+                key: Some("V".to_owned()),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WarmPolicy {
@@ -482,6 +544,36 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Alerts about the threads of T3 Code (docs/HELPER.md). They need a connected machine, so without
+/// one nothing here does anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HelperSettings {
+    pub waiting: bool,
+    pub finished: bool,
+    pub failed: bool,
+    /// The connected machines. Their sign-ins are in the Keychain and not here.
+    pub servers: Vec<HelperServer>,
+}
+
+impl Default for HelperSettings {
+    fn default() -> Self {
+        Self {
+            waiting: true,
+            finished: true,
+            failed: true,
+            servers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperServer {
+    /// Its address without a path.
+    pub server: String,
+    pub name: String,
+}
+
 pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -504,6 +596,7 @@ pub struct Settings {
     pub modes: Vec<Mode>,
     pub providers: Vec<ProviderConfig>,
     pub paste: PasteBehavior,
+    pub paste_last: PasteLast,
     pub warm: WarmPolicy,
     pub history: HistoryPolicy,
     pub llm_timeout_ms: u32,
@@ -538,6 +631,7 @@ pub struct Settings {
     /// Release channel and background update check switch. Defaults to the channel the
     /// installed build came from and `auto_check` on.
     pub updates: UpdateSettings,
+    pub helper: HelperSettings,
 }
 
 impl Default for Settings {
@@ -553,6 +647,7 @@ impl Default for Settings {
             modes: Mode::built_in(),
             providers: Vec::new(),
             paste: PasteBehavior::default(),
+            paste_last: PasteLast::default(),
             warm: WarmPolicy::default(),
             history: HistoryPolicy::default(),
             llm_timeout_ms: DEFAULT_LLM_TIMEOUT_MS,
@@ -566,11 +661,32 @@ impl Default for Settings {
             fix_slips: None,
             own_voice: false,
             updates: UpdateSettings::default(),
+            helper: HelperSettings::default(),
         }
     }
 }
 
 impl Settings {
+    /// The shortcut that pastes the last dictation, while it is on. One that clashes with hold to
+    /// talk, as a file changed by hand can have, does nothing: hold to talk goes first.
+    pub fn paste_last_shortcut(&self) -> Option<&HotkeyBinding> {
+        let works = self.paste_last.enabled && self.check_paste_last().is_ok();
+        works.then_some(&self.paste_last.shortcut)
+    }
+
+    /// What is wrong with the shortcut that pastes the last dictation, in words for the user. It
+    /// may not be, or need, the keys of hold to talk while it is on.
+    pub fn check_paste_last(&self) -> std::result::Result<(), &'static str> {
+        let shortcut = &self.paste_last.shortcut;
+        if shortcut.key.is_none() {
+            return Err(copy::PASTE_LAST_NEEDS_KEY);
+        }
+        if self.paste_last.enabled && self.hotkey.is_pressed_with(shortcut) {
+            return Err(copy::PASTE_LAST_SAME_KEYS);
+        }
+        Ok(())
+    }
+
     /// Whether `id` is a connected service, and not the model on this computer.
     pub fn is_a_service(&self, id: &ProviderId) -> bool {
         self.providers.iter().any(|provider| {
@@ -709,6 +825,52 @@ mod tests {
         assert_eq!(combo.display_symbols(), "⌃⌥Space");
         let both_sides = HotkeyBinding::parse("RightCtrl+RightAlt+Space").expect("parse");
         assert_eq!(both_sides.display_symbols(), "Right ⌃ Right ⌥ Space");
+    }
+
+    #[test]
+    fn the_paste_shortcut_may_not_be_or_need_the_keys_of_hold_to_talk() {
+        let check = |hold: &str, paste: &str| {
+            let mut settings = Settings {
+                hotkey: HotkeyBinding::parse(hold).unwrap(),
+                ..Settings::default()
+            };
+            settings.paste_last.shortcut = HotkeyBinding::parse(paste).unwrap();
+            assert_eq!(settings.paste_last_shortcut(), None, "it is off");
+            settings.paste_last.enabled = true;
+            let result = settings.check_paste_last();
+            assert_eq!(settings.paste_last_shortcut().is_some(), result.is_ok());
+            result
+        };
+        for (hold, paste) in [
+            ("Option+Command+V", "Command+Option+V"),
+            ("Left Option+Command+V", "Option+Command+V"),
+            ("Fn+Control+V", "Control+V"),
+            ("Option", "Option+Command+V"),
+            ("Option", "Right Option+V"),
+            ("Right Option", "Right Option+V"),
+            ("Command", "Option+Command+V"),
+            ("F9", "F9"),
+        ] {
+            let result = check(hold, paste);
+            assert_eq!(result, Err(copy::PASTE_LAST_SAME_KEYS), "{hold}, {paste}");
+        }
+        for (hold, paste) in [
+            // The defaults of the Mac and of Windows.
+            ("Right Option", "Control+Command+V"),
+            ("Right Control", "Option+Command+V"),
+            // The other Option key does it.
+            ("Right Option", "Option+Command+V"),
+            ("Right Option", "Left Option+V"),
+            ("Left Option+V", "Right Option+V"),
+            ("Option+V", "Option+Command+V"),
+            ("Option+Command+B", "Option+Command+V"),
+            ("Control", "Option+Command+V"),
+        ] {
+            assert_eq!(check(hold, paste), Ok(()), "{hold}, {paste}");
+        }
+        // It would paste whenever somebody touches that key.
+        let bare = check("Right Option", "Left Option");
+        assert_eq!(bare, Err(copy::PASTE_LAST_NEEDS_KEY));
     }
 
     #[test]

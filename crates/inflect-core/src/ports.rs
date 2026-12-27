@@ -268,6 +268,8 @@ pub enum HotkeyEventKind {
     Up,
     DoubleTap,
     Cancel,
+    /// The shortcut that pastes the last dictation, once for each press.
+    PasteLast,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +285,11 @@ pub trait HotkeyListener: Send {
         callback: Box<dyn Fn(HotkeyEvent) + Send + Sync>,
     ) -> Result<()>;
     fn update_binding(&mut self, binding: &HotkeyBinding) -> Result<()>;
+    /// The shortcut that sends `HotkeyEventKind::PasteLast`, or none. It holds for a listener that
+    /// runs and for each later start.
+    fn set_paste_last(&mut self, _binding: Option<&HotkeyBinding>) -> Result<()> {
+        Ok(())
+    }
     fn validate_binding(&self, binding: &HotkeyBinding) -> Result<()> {
         binding
             .validate()
@@ -309,6 +316,16 @@ pub enum DeliveryOutcome {
 
 pub trait TextInjector: Send + Sync {
     fn deliver(&self, text: &str, behavior: &PasteBehavior) -> Result<DeliveryOutcome>;
+
+    /// Pastes `text` for a shortcut whose keys may still be down, and then puts the clipboard back
+    /// as it was. The words never stay on it, also when they cannot be pasted.
+    fn paste_and_put_back(&self, text: &str) -> Result<DeliveryOutcome> {
+        let behavior = PasteBehavior {
+            paste_at_cursor: true,
+            restore_clipboard: true,
+        };
+        self.deliver(text, &behavior)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

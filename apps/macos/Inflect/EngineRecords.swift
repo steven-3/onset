@@ -13,6 +13,7 @@ extension Settings {
         modes = value.modes.map(Mode.init)
         providers = value.providers.map(ProviderConfig.init)
         paste = PasteBehavior(pasteAtCursor: value.paste.pasteAtCursor, restoreClipboard: value.paste.restoreClipboard)
+        pasteLast = PasteLast(enabled: value.pasteLast.enabled, shortcut: value.pasteLast.shortcut)
         warm = WarmPolicy(unloadAfterIdleSecs: value.warm.unloadAfterIdleSecs, prerollMs: value.warm.prerollMs)
         history = HistoryPolicy(enabled: value.history.enabled, maxEntries: value.history.maxEntries,
                                 retentionDays: value.history.retentionDays)
@@ -26,6 +27,7 @@ extension Settings {
         ownVoice = value.ownVoice
         fixSlips = value.fixSlips.map { ProviderId($0) }
         updates = value.updates
+        helper = HelperChoice(waiting: value.helper.waiting, finished: value.helper.finished, failed: value.helper.failed)
     }
 
     // The core also owns fields without a UI, including the LLM timeout.
@@ -39,6 +41,7 @@ extension Settings {
         value.modeForOtherApps = modeForOtherApps?.value
         value.providers = providers.map(\.record)
         value.paste = FfiPasteBehavior(pasteAtCursor: paste.pasteAtCursor, restoreClipboard: paste.restoreClipboard)
+        value.pasteLast = FfiPasteLast(enabled: pasteLast.enabled, shortcut: pasteLast.shortcut)
         value.warm = FfiWarmPolicy(unloadAfterIdleSecs: warm.unloadAfterIdleSecs, prerollMs: warm.prerollMs)
         value.history = FfiHistoryPolicy(enabled: history.enabled, maxEntries: history.maxEntries, retentionDays: history.retentionDays)
         value.sounds = sounds
@@ -51,6 +54,7 @@ extension Settings {
         value.ownVoice = ownVoice
         value.fixSlips = fixSlips?.value
         value.updates = updates
+        (value.helper.waiting, value.helper.finished, value.helper.failed) = (helper.waiting, helper.finished, helper.failed)
     }
 
     private static let start = defaultSettings()

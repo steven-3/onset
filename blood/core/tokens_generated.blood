@@ -122,6 +122,8 @@ pub const CONFIRMATION: u64 = 900
 pub const HINT: u64 = 3000
 pub const NOTICE: u64 = 4000
 pub const NOT_PASTED: u64 = 8000
+pub const HELPER_WAITING: u64 = 12000
+pub const HELPER_NEWS: u64 = 5000
 
 namespace onset.core.tokens.motion
 
@@ -175,6 +177,10 @@ pub const NOTCH_STOP: f32 = 22.0
 pub const NOTCH_STOP_GLYPH: f32 = 8.0
 pub const NOTCH_WAVE: f32 = 20.0
 pub const NOTCH_WIDE: f32 = 420.0
+pub const ALERT_WIDTH: f32 = 420.0
+pub const ALERT_ROW: f32 = 18.0
+pub const ALERT_BUTTON: f32 = 28.0
+pub const ALERT_PAD: f32 = 14.0
 pub const SHADOW_DROP: f32 = 6.0
 pub const SHADOW_BLUR: f32 = 18.0
 pub const SHADOW_ALPHA: f32 = 0.32
@@ -202,6 +208,7 @@ pub const TARGET: f32 = 28.0
 pub const KEY_HEIGHT: f32 = 24.0
 pub const BADGE: f32 = 22.0
 pub const DOT: f32 = 7.0
+pub const WAITING_DOT: f32 = 5.0
 pub const SEARCH: f32 = 230.0
 pub const HEADER: f32 = 78.0
 pub const EMPTY: f32 = 350.0

@@ -82,6 +82,10 @@ final class MockEngineClient: EngineClient {
     var updateState = UpdateState.idle { didSet { observer?(.updateStateChanged(updateState)) } }
     var onCheckForUpdates: (() -> Void)?
     var onApplyUpdate: (() -> Void)?
+    var helper = HelperState() { didSet { observer?(.helperChanged(helper)) } }
+    /// Everything asked of the helper, which the demo does not have.
+    var helperRequests: [HelperRequest] = []
+    func askHelper(_ request: HelperRequest) { helperRequests.append(request) }
     private var downloads: [ModelId: Task<Void, Never>] = [:]
     private var session: Task<Void, Never>?
     private(set) var paused = false

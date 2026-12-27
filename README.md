@@ -79,11 +79,12 @@ A password field is never read. After a dictation Onset does not look at the fie
 
 Audio is never written to disk and never sent anywhere.
 
-The network is used in four cases:
+The network is used in five cases:
 
 - Searching for or downloading a model talks to Hugging Face when you ask.
 - A mode that you point at a remote language-model provider sends the transcript text of each dictation in that mode to that provider, with spellings from your Vocabulary, learned ones included.
 - **Settings > General > Fix slips with a service**, off until you pick one, sends the text of a dictation in which you seem to take something back to that service after you let go of the key, also where an app picked the style. The service applies what you corrected out loud ("no wait, I meant Wednesday"). Password fields, the mode Raw and languages other than English send nothing.
+- **Settings > General > T3 Code** (Mac), off until you connect one, keeps a connection to the address you entered and reads which of your threads wait, finished or failed. It sends nothing you say, and your browser signs you in ([docs/HELPER.md](docs/HELPER.md)).
 - Release builds check GitHub Releases for updates when **Check automatically** is on (see [Updates](#updates)). Development builds never check automatically.
 
 ## Updates

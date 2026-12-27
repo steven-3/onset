@@ -40,6 +40,7 @@ import ServiceManagement
     let buildInfo: BuildInfo
     private(set) var updateState: UpdateState { didSet { if updateState != oldValue { onUpdateStateChange?() } } }
     @ObservationIgnored var onUpdateStateChange: (() -> Void)?
+    private(set) var helper: HelperState
     private var languageModelOfferDismissed = false
     private static let offerDismissedKey = "DismissedLanguageModelOffer"
     func showHint() {
@@ -67,6 +68,7 @@ import ServiceManagement
         permissions = session?.permissions ?? [:]
         buildInfo = engine.buildInfo
         updateState = engine.updateState
+        helper = engine.helper
         languageModelOfferDismissed = usesOwnAccount && UserDefaults.standard.bool(forKey: Self.offerDismissedKey)
         engine.observer = { [weak self] event in self?.receive(event) }
         do { microphones = try engine.microphones } catch { self.error = error.userMessage }
@@ -329,6 +331,10 @@ import ServiceManagement
         do { try engine.applyUpdate() }
         catch { self.error = error.userMessage }
     }
+    /// The answer comes as a change of `helper`.
+    func askHelper(_ request: HelperRequest) {
+        do { try engine.askHelper(request) } catch { self.error = error.userMessage }
+    }
     func cancelDownload(_ id: ModelId) {
         if perform({ try $0.cancelDownload(id) }) { progress[id] = nil }
     }
@@ -413,6 +419,7 @@ import ServiceManagement
             }
         case let .updateStateChanged(next):
             updateState = next
+        case let .helperChanged(next): helper = next
         case .error, .styleChosen: break
         }
     }

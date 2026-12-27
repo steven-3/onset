@@ -1,6 +1,6 @@
 use crate::hotkey::state::{
-    CompiledBinding, DispatchDecision, HotkeyConfig, HotkeyStateMachine, KeyEventKind, KeyInput,
-    ModifierState, PhysicalKey,
+    CompiledBinding, CompiledShortcuts, DispatchDecision, HotkeyConfig, HotkeyStateMachine,
+    KeyEventKind, KeyInput, ModifierState, PhysicalKey,
 };
 use crate::hotkey::tap_select::TapSignals;
 use crate::windows::INPUT_MARKER;
@@ -291,20 +291,20 @@ pub struct NoticeOutcome {
 }
 
 pub struct SharedWindowsBinding {
-    pub compiled: Mutex<CompiledBinding>,
+    pub compiled: Mutex<CompiledShortcuts>,
     pub generation: AtomicU64,
 }
 
 impl SharedWindowsBinding {
-    pub fn new(initial: CompiledBinding) -> Self {
+    pub fn new(initial: impl Into<CompiledShortcuts>) -> Self {
         Self {
-            compiled: Mutex::new(initial),
+            compiled: Mutex::new(initial.into()),
             generation: AtomicU64::new(0),
         }
     }
 
     pub fn publish(&self, compiled: CompiledBinding) {
-        let _ = self.try_publish(compiled, || Ok::<(), ()>(()));
+        let _ = self.try_change(|shortcuts| shortcuts.hold = compiled, || Ok::<(), ()>(()));
     }
 
     pub fn try_publish<E>(
@@ -312,9 +312,17 @@ impl SharedWindowsBinding {
         compiled: CompiledBinding,
         notify: impl FnOnce() -> std::result::Result<(), E>,
     ) -> std::result::Result<(), E> {
+        self.try_change(|shortcuts| shortcuts.hold = compiled, notify)
+    }
+
+    pub fn try_change<E>(
+        &self,
+        edit: impl FnOnce(&mut CompiledShortcuts),
+        notify: impl FnOnce() -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
         let mut guard = self.compiled.lock().unwrap_or_else(|err| err.into_inner());
         notify()?;
-        *guard = compiled;
+        edit(&mut guard);
         self.generation.fetch_add(1, Ordering::Release);
         drop(guard);
         Ok(())
@@ -1256,6 +1264,7 @@ struct DeferredLeftControl {
 
 pub struct WindowsHotkeyProcessor {
     binding: CompiledBinding,
+    paste_last: Option<CompiledBinding>,
     state_machine: HotkeyStateMachine,
     decoder: WindowsKeyDecoder,
     health: HookHealthTracker,
@@ -1272,15 +1281,16 @@ pub struct WindowsHotkeyProcessor {
 
 impl WindowsHotkeyProcessor {
     pub fn new(
-        binding: CompiledBinding,
+        shortcuts: impl Into<CompiledShortcuts>,
         config: HotkeyConfig,
         signals: Arc<TapSignals>,
         accept_injected: bool,
     ) -> Self {
-        let swallow_enabled = !binding.is_modifier_only();
+        let shortcuts = shortcuts.into();
         Self {
-            binding,
-            state_machine: HotkeyStateMachine::from_compiled(binding, config),
+            binding: shortcuts.hold,
+            paste_last: shortcuts.paste_last,
+            state_machine: HotkeyStateMachine::from_compiled(shortcuts, config),
             decoder: WindowsKeyDecoder::new(),
             health: HookHealthTracker::new(),
             signals,
@@ -1289,7 +1299,7 @@ impl WindowsHotkeyProcessor {
             raw_key_states: RawKeyStateTable::default(),
             pending_deferred_lctrl: None,
             accept_injected,
-            swallow_enabled,
+            swallow_enabled: shortcuts.may_swallow(),
             stopping: false,
             local_generation: 0,
         }
@@ -1365,16 +1375,18 @@ impl WindowsHotkeyProcessor {
 
     pub fn apply_binding_update(
         &mut self,
-        compiled: CompiledBinding,
+        shortcuts: impl Into<CompiledShortcuts>,
         now_monotonic_ns: u64,
         now_epoch_ms: u64,
     ) -> Option<(HotkeyEvent, u64)> {
+        let shortcuts = shortcuts.into();
         let was_active = self.state_machine.is_active();
         self.rebind_swallowed_keys.extend_from(&self.swallowed_keys);
-        self.binding = compiled;
+        self.binding = shortcuts.hold;
+        self.paste_last = shortcuts.paste_last;
         self.pending_deferred_lctrl = None;
-        self.state_machine.apply_compiled(compiled);
-        self.swallow_enabled = !self.state_machine.is_modifier_only();
+        self.state_machine.apply_compiled(shortcuts);
+        self.swallow_enabled = shortcuts.may_swallow();
         self.signals.set_shortcut_active(false);
         was_active.then_some((
             HotkeyEvent {
@@ -1516,7 +1528,10 @@ impl WindowsHotkeyProcessor {
             && event.transition == RawKeyTransition::Down;
 
         if is_ambiguous_lctrl_down
-            && binding_involves_left_control(&self.binding)
+            && [Some(self.binding), self.paste_last]
+                .iter()
+                .flatten()
+                .any(binding_involves_left_control)
             && layout_has_altgr
             && !self
                 .decoder
@@ -1640,6 +1655,14 @@ impl WindowsHotkeyProcessor {
     }
 
     fn should_send_menu_mask(&self, decision: DispatchDecision) -> bool {
+        // The app and the Start menu saw Alt or Win go down and not the key, so letting go would
+        // open a menu.
+        if decision.event.map(|ev| ev.kind) == Some(HotkeyEventKind::PasteLast) {
+            return self
+                .paste_last
+                .as_ref()
+                .is_some_and(binding_uses_alt_or_win);
+        }
         if !binding_uses_alt_or_win(&self.binding) {
             return false;
         }
@@ -1943,7 +1966,9 @@ impl CallbackDeliveryGate {
     pub fn should_deliver(&self, kind: HotkeyEventKind, stopping: bool) -> bool {
         if stopping {
             match kind {
-                HotkeyEventKind::Down | HotkeyEventKind::DoubleTap => false,
+                HotkeyEventKind::Down | HotkeyEventKind::DoubleTap | HotkeyEventKind::PasteLast => {
+                    false
+                }
                 HotkeyEventKind::Up | HotkeyEventKind::Cancel => {
                     self.hold_active.swap(false, Ordering::AcqRel)
                 }
@@ -1956,6 +1981,7 @@ impl CallbackDeliveryGate {
                 HotkeyEventKind::Up | HotkeyEventKind::Cancel => {
                     self.hold_active.store(false, Ordering::Release);
                 }
+                HotkeyEventKind::PasteLast => {}
             }
             true
         }

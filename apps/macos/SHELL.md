@@ -8,7 +8,7 @@ apps/macos/build.sh --release
 open apps/macos/.build/Build/Products/Release/Onset.app
 ```
 
-The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`. The script also compiles `inflect-apple-worker` from `AppleModel/main.swift`, which asks Apple's on-device model for the Prompt mode. macOS 14 and 15 do not have that model, and Onset then uses the installed one.
+The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`. The script also compiles `inflect-apple-worker` from `AppleModel/main.swift`, which asks Apple's on-device model for the Prompt mode. macOS 14 and 15 do not have that model, and Onset then uses the installed one. `onset-helper`, which follows T3 Code, needs [Blood](../../scripts/install-blood.sh). Local builds without it, Release stops.
 
 ## Opening and quitting Onset
 
@@ -40,7 +40,7 @@ macOS takes about 10 ms to tell one permission. The resident process asks for ea
 
 macOS ignores a request for focus from a process that Launch Services did not start. The window process asks Launch Services to open the app. The resident process then becomes active and yields to the window process.
 
-Speech and language model workers start only when needed.
+Speech and language model workers start only when needed. `onset-helper` runs only while a T3 Code is connected under **Settings > T3 Code**. The resident process owns it ([docs/HELPER.md](../../docs/HELPER.md)).
 
 Onset uses the macOS system font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
 

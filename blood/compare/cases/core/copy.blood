@@ -232,6 +232,42 @@ priv fn words() -> Vec<Word> {
         Word { name: "UPDATE_RESTARTS", text: onset.core.copy.UPDATE_RESTARTS.clone() },
         Word { name: "UPDATE_LATER", text: onset.core.copy.UPDATE_LATER.clone() },
         Word { name: "UPDATE_CLOSE", text: onset.core.copy.UPDATE_CLOSE.clone() },
+        Word { name: "HELPER_WAITS", text: onset.core.copy.HELPER_WAITS.clone() },
+        Word { name: "HELPER_FINISHED", text: onset.core.copy.HELPER_FINISHED.clone() },
+        Word { name: "HELPER_FAILED", text: onset.core.copy.HELPER_FAILED.clone() },
+        Word { name: "HELPER_UNTITLED", text: onset.core.copy.HELPER_UNTITLED.clone() },
+        Word { name: "HELPER_OPEN", text: onset.core.copy.HELPER_OPEN.clone() },
+        Word { name: "HELPER_SHOW", text: onset.core.copy.HELPER_SHOW.clone() },
+        Word { name: "HELPER_LATER", text: onset.core.copy.HELPER_LATER.clone() },
+        Word { name: "HELPER_WAITING", text: onset.core.copy.HELPER_WAITING.clone() },
+        Word { name: "HELPER_ABOUT", text: onset.core.copy.HELPER_ABOUT.clone() },
+        Word { name: "HELPER_CONNECT", text: onset.core.copy.HELPER_CONNECT.clone() },
+        Word { name: "HELPER_CONNECT_TITLE", text: onset.core.copy.HELPER_CONNECT_TITLE.clone() },
+        Word { name: "HELPER_CONNECT_ANOTHER", text: onset.core.copy.HELPER_CONNECT_ANOTHER.clone() },
+        Word { name: "HELPER_ADDRESS", text: onset.core.copy.HELPER_ADDRESS.clone() },
+        Word { name: "HELPER_ADDRESS_EXAMPLE", text: onset.core.copy.HELPER_ADDRESS_EXAMPLE.clone() },
+        Word { name: "HELPER_ADDRESS_ABOUT", text: onset.core.copy.HELPER_ADDRESS_ABOUT.clone() },
+        Word { name: "HELPER_ASKING", text: onset.core.copy.HELPER_ASKING.clone() },
+        Word { name: "HELPER_IN_BROWSER", text: onset.core.copy.HELPER_IN_BROWSER.clone() },
+        Word { name: "HELPER_IN_BROWSER_ABOUT", text: onset.core.copy.HELPER_IN_BROWSER_ABOUT.clone() },
+        Word { name: "HELPER_SIGN_IN_AGAIN", text: onset.core.copy.HELPER_SIGN_IN_AGAIN.clone() },
+        Word { name: "HELPER_DISCONNECT_ABOUT", text: onset.core.copy.HELPER_DISCONNECT_ABOUT.clone() },
+        Word { name: "HELPER_NOT_REVOKED", text: onset.core.copy.HELPER_NOT_REVOKED.clone() },
+        Word { name: "HELPER_OLD_SYSTEM", text: onset.core.copy.HELPER_OLD_SYSTEM.clone() },
+        Word { name: "HELPER_NOT_BUILT", text: onset.core.copy.HELPER_NOT_BUILT.clone() },
+        Word { name: "HELPER_CONNECTING", text: onset.core.copy.HELPER_CONNECTING.clone() },
+        Word { name: "HELPER_SIGN_IN_NEEDED", text: onset.core.copy.HELPER_SIGN_IN_NEEDED.clone() },
+        Word { name: "HELPER_UNREACHABLE", text: onset.core.copy.HELPER_UNREACHABLE.clone() },
+        Word { name: "HELPER_TOO_OLD", text: onset.core.copy.HELPER_TOO_OLD.clone() },
+        Word { name: "HELPER_LOCKED", text: onset.core.copy.HELPER_LOCKED.clone() },
+        Word { name: "HELPER_BAD_ADDRESS", text: onset.core.copy.HELPER_BAD_ADDRESS.clone() },
+        Word { name: "HELPER_NOT_FOUND", text: onset.core.copy.HELPER_NOT_FOUND.clone() },
+        Word { name: "HELPER_DENIED", text: onset.core.copy.HELPER_DENIED.clone() },
+        Word { name: "HELPER_TIMED_OUT", text: onset.core.copy.HELPER_TIMED_OUT.clone() },
+        Word { name: "HELPER_NO_TOKEN", text: onset.core.copy.HELPER_NO_TOKEN.clone() },
+        Word { name: "HELPER_TOO_MANY", text: onset.core.copy.HELPER_TOO_MANY.clone() },
+        Word { name: "HELPER_KEYCHAIN", text: onset.core.copy.HELPER_KEYCHAIN.clone() },
+        Word { name: "HELPER_BAD_COMMAND", text: onset.core.copy.HELPER_BAD_COMMAND.clone() },
         Word { name: "UPDATE_REPLACE_BY_HAND", text: onset.core.copy.UPDATE_REPLACE_BY_HAND.clone() },
         Word { name: "UPDATE_REOPEN", text: onset.core.copy.UPDATE_REOPEN.clone() },
         Word { name: "UPDATE_CHECK_WAITS", text: onset.core.copy.UPDATE_CHECK_WAITS.clone() },
@@ -325,6 +361,10 @@ priv fn say(s: Say) -> Option<str> {
         "fix_slips_consent" => .Some(onset.core.copy.fix_slips_consent(s.text, s.other))
         "language_model_needed" => onset.core.copy.language_model_needed(s.models)
         "rewrite_label" => .Some(onset.core.copy.rewrite_label(s.rewrite))
+        "helper_count" => .Some(onset.core.copy.helper_count(s.number % 4, (s.number >> 2) % 4, (s.number >> 4) % 4, (s.number >> 6) % 4))
+        "helper_more" => .Some(onset.core.copy.helper_more(s.number))
+        "helper_waiting_count" => .Some(onset.core.copy.helper_waiting_count(s.number))
+        "helper_connected" => .Some(onset.core.copy.helper_connected(s.text))
         "mode_summary" => .Some(onset.core.copy.mode_summary(s.kind))
         "mode_example" => onset.core.copy.mode_example(s.kind)
         "history_status_label" => onset.core.copy.history_status_label(s.status)
