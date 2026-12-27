@@ -27,7 +27,7 @@ use inflect_core::{
     HistoryId, HistoryStatus, InflectError, Made, Mode, ModelId, Rewrite, SessionId, SessionState,
     SttEngine, SttInterrupt, SttOptions, Timings, Transcript,
 };
-use inflect_text::{Formatting, OwnName, VocabMatcher};
+use inflect_text::{Formatting, OwnName, Spoken, VocabMatcher};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
@@ -494,7 +494,7 @@ impl Worker {
             nearby: None,
         };
         let final_text = written_by_rules(
-            &transcript.text,
+            Spoken::Heard(&transcript.text),
             &context.mode,
             &context.matcher,
             Formatting::for_language(context.smart_formatting, transcript.language.as_deref()),
@@ -596,7 +596,7 @@ impl super::EngineActor {
             timings,
         } = cancelled;
         self.look_at_field(session, Moment::Cancel);
-        let context = self.kept_context(session, timings);
+        let mut context = self.kept_context(session, timings);
         let text = match stage {
             CancelledStage::Recording => match self.captured_for_transcribe.take() {
                 Some((captured_session, captured))
@@ -621,7 +621,11 @@ impl super::EngineActor {
                     return;
                 }
             },
-            CancelledStage::Polishing { transcript } => KeptText::Transcript(transcript),
+            CancelledStage::Polishing { transcript } => {
+                // The rules write it from what was heard.
+                context.rewrite = None;
+                KeptText::Transcript(transcript)
+            }
             CancelledStage::Delivering {
                 raw_text,
                 final_text,

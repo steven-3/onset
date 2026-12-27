@@ -403,7 +403,30 @@ impl<'a> Check<'a> {
         if self.taken_back.iter().any(nothing_came_of_it) {
             return Err(RejectReason::SelfCorrection);
         }
+        if self.taken_back.iter().any(|cue| self.lost_who_it_is(cue)) {
+            return Err(RejectReason::DroppedName);
+        }
         Ok(())
+    }
+
+    /// "Tell Priya it's done. Scratch that, tell her it isn't" as "Tell her it isn't".
+    fn lost_who_it_is(&self, cue: &Cue) -> bool {
+        let Range { start, end } = cue.range;
+        let last = (end - 1..self.said.len())
+            .skip(usize::from(self.said[end - 1].ends_sentence))
+            .find(|&k| self.said[k].ends_sentence)
+            .map_or(self.said.len(), |k| k + 1);
+        cue.force == Force::Erases
+            && (end..last).any(|k| {
+                self.at[k].is_some()
+                    && matches!(
+                        self.said[k].text.as_str(),
+                        "he" | "him" | "she" | "her" | "they" | "them"
+                    )
+            })
+            && self.said[..start]
+                .iter()
+                .any(|word| word.is_a_name && !self.kept.iter().any(|kept| kept.text == word.text))
     }
 
     /// The strongest announcement that can have taken back the word at `k`, which went with `run`.

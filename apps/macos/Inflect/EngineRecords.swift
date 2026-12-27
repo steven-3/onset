@@ -24,6 +24,7 @@ extension Settings {
         appStyles = value.appStyles
         liveWords = value.liveWords
         ownVoice = value.ownVoice
+        fixSlips = value.fixSlips.map { ProviderId($0) }
         updates = value.updates
     }
 
@@ -48,6 +49,7 @@ extension Settings {
         value.appStyles = appStyles
         value.liveWords = liveWords
         value.ownVoice = ownVoice
+        value.fixSlips = fixSlips?.value
         value.updates = updates
     }
 

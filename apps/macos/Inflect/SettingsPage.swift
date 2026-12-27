@@ -165,6 +165,30 @@ struct OwnVoiceRow: View {
     }
 }
 
+/// The service that applies the slips the speaker announces. Off until one is picked, which is the
+/// consent that the words go there.
+struct FixSlipsRow: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let id = "fix_slips"
+        let services = store.settings.providers.filter(\.isAService)
+        let chosen = services.first { $0.id == store.settings.fixSlips }
+        SettingItem(id) {
+            if services.isEmpty {
+                Button(CoreCopy.fixSlipsConnect) { store.section = .models }.accessibilityIdentifier(id)
+            } else {
+                MenuButton(SettingMeta.label(id), value: chosen?.name ?? CoreCopy.fixSlipsOff) {
+                    Picker(SettingMeta.label(id), selection: store.binding(\.fixSlips)) {
+                        Text(CoreCopy.fixSlipsOff).tag(ProviderId?.none)
+                        ForEach(services) { Text($0.name).tag(Optional($0.id)) }
+                    }.pickerStyle(.inline)
+                }.accessibilityIdentifier(id)
+            }
+        }
+    }
+}
+
 struct SettingsPage: View {
     @Environment(Store.self) private var store
     @State private var license = false
@@ -215,6 +239,8 @@ struct SettingsPage: View {
             LanguageRow()
             Rule()
             SettingToggle("smart_formatting", store.binding(\.smartFormatting))
+            Rule()
+            FixSlipsRow()
             Rule()
             SettingToggle("read_screen", store.binding(\.readScreen))
             Rule()

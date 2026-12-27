@@ -237,6 +237,15 @@ windows = { status = "done", note = "under Wine. A cancel that arrives while a r
 ios = { status = "partial", note = "Keep as spoken, in the bar while a rewrite runs", checked = "Tests on the Mac: `BarModelTests.swift`" }
 
 [[features]]
+id = "fix-slips"
+group = "dictation"
+title = "Apply a slip that is announced in any words (\"oh fuck, I meant Wednesday\", \"scratch that\", a name spelled out) with a connected service, and leave the announcement out"
+settings = ["fix_slips"]
+mac = { status = "done", note = ", off until a service is picked in Settings > General, which is the consent for every dictation, also where an app picked the style. After release the words go there once, and the style is written from the answer. An answer that adds, answers or drops what nobody took back is refused. Then, and when the service is late (`llm_timeout_ms`) or cannot be reached, the rules write what was heard, and History and the log say so. What was heard stays in History. Sends nothing while the key is held, from a password field, in Raw or in another language than English", checked = "88 invented sentences (`fixtures/cleanup/slips.tsv`) in rule tests (`meant_tests.rs`) and through GPT-6 Luna (`examples/slips.rs`), engine tests with a faked service (`engine_runtime.rs`). Unchecked with a real service inside the app" }
+windows = { status = "partial", note = ". The engine does it once `inflect config set fix_slips` names a service. Missing: the control on the Settings page, and Windows in the setting's platforms", checked = "Unchecked" }
+ios = { status = "not-started", note = ". The check and the instructions are shared. No service can be connected there", checked = "" }
+
+[[features]]
 id = "cloud-rewrite"
 group = "dictation"
 title = "Rewrite with a cloud provider and an API key. Removing the service deletes its key. A service is trusted as the computer trusts it, so a company's own certificate works"

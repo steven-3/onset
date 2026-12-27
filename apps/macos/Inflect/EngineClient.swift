@@ -117,6 +117,11 @@ nonisolated struct ProviderConfig: Identifiable, Equatable, Codable {
     var id: ProviderId
     var name: String
     var kind: ProviderKind
+
+    /// Runs somewhere else, so words sent to it leave this Mac.
+    var isAService: Bool {
+        if case .localLlama = kind { false } else { true }
+    }
 }
 
 typealias HotkeyBinding = FfiHotkeyBinding
@@ -162,6 +167,8 @@ nonisolated struct Settings: Codable {
     var liveWords = true
     /// What others in the room and a television say is left out.
     var ownVoice = false
+    /// The connected service that every dictation goes to, to apply the slips announced in it.
+    var fixSlips: ProviderId?
     /// Auto and its rules. The engine supplies both.
     var appStyles = defaultAppStyles()
     /// Update channel and background check policy.

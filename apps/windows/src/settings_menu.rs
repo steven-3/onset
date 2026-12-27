@@ -279,7 +279,7 @@ fn list_choices(
     settings: &Settings,
     lists: &MenuLists,
 ) -> Choices {
-    let (modes, languages);
+    let (modes, languages, services);
     let read = match source {
         SettingListSource::Microphones => lists.microphones.as_ref(),
         SettingListSource::SpeechModels => lists.speech_models.as_ref(),
@@ -311,6 +311,20 @@ fn list_choices(
             );
             Some(&modes)
         }
+        SettingListSource::Services => {
+            services = Some(
+                settings
+                    .providers
+                    .iter()
+                    .filter(|service| settings.is_a_service(&service.id))
+                    .map(|service| ListChoice {
+                        id: service.id.0.clone(),
+                        name: service.name.clone(),
+                    })
+                    .collect(),
+            );
+            Some(&services)
+        }
     };
     let known = read.and_then(Option::as_deref);
     let note = match read {
@@ -334,7 +348,9 @@ fn list_choices(
     let value = |id: &str| SettingValue::ListItem(Some(id.to_owned()));
     let most = match source {
         SettingListSource::Microphones | SettingListSource::SpeechModels => MAX_LIST_CHOICES,
-        SettingListSource::Languages | SettingListSource::Modes => usize::MAX,
+        SettingListSource::Languages | SettingListSource::Modes | SettingListSource::Services => {
+            usize::MAX
+        }
     };
     let mut list = Vec::new();
     if nullable {

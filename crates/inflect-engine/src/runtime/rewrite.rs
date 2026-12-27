@@ -20,10 +20,11 @@ use inflect_core::{
 };
 use inflect_text::{
     Formatting, Letter, ModelRewrite, Nearby, OwnName, PromptDraft, PromptPair, RejectReason,
-    VocabMatchResult, VocabMatcher, build_dictation_prompt, build_mode_prompt, build_piece_prompt,
-    capitalized, cuts_from_model, dictation_model_may_help, edit_from_dictation_model, fit_between,
-    is_command_line, lay_out_letter, model_may_cut, pieces, polish_for_place, prepare_for_place,
-    prompt_draft_for_place, prompt_instructions, rewrite_from_model,
+    Spoken, VocabMatchResult, VocabMatcher, build_dictation_prompt, build_mode_prompt,
+    build_piece_prompt, capitalized, cuts_from_model, dictation_model_may_help,
+    edit_from_dictation_model, fit_between, is_command_line, lay_out_letter, model_may_cut, pieces,
+    polish_for_place, prepare_for_place, prompt_draft_for_place, prompt_instructions,
+    rewrite_from_model,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -47,7 +48,7 @@ const SHORT_PROMPT_WAIT_MS: u32 = 150;
 /// ends a request by a cancel, which leaves the helper running.
 const LOCAL_ANSWER_LIMIT: Duration = Duration::from_secs(10);
 /// How the log and History name a rewrite that stopped for a field that takes secret text.
-const PASSWORD_FIELD: &str = "password_field";
+pub(super) const PASSWORD_FIELD: &str = "password_field";
 
 /// Who edits a dictation in a mode.
 enum Writer {
@@ -129,7 +130,7 @@ pub(super) struct About<'a> {
 }
 
 /// `text` as heard, with a name where it has something that sounds like one and is no word.
-fn with_names_nearby<'a>(
+pub(super) fn with_names_nearby<'a>(
     text: &'a str,
     mode: &Mode,
     matcher: &VocabMatcher,
@@ -148,26 +149,26 @@ fn with_names_nearby<'a>(
 
 /// The text the rules make of a dictation, and in Professional the letter it was read as.
 pub(super) fn written_by_rules(
-    text: &str,
+    said: Spoken<'_>,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
     about: About<'_>,
 ) -> Result<(VocabMatchResult, Option<Letter>)> {
-    let text = with_names_nearby(text, mode, matcher, formatting, about);
-    written_with_the_names(&text, mode, matcher, formatting, about)
+    let text = with_names_nearby(said.text(), mode, matcher, formatting, about);
+    written_with_the_names(said.with(&text), mode, matcher, formatting, about)
 }
 
 /// [`written_by_rules`] for a text with the names nearby in it.
 fn written_with_the_names(
-    text: &str,
+    said: Spoken<'_>,
     mode: &Mode,
     matcher: &VocabMatcher,
     formatting: Formatting,
     about: About<'_>,
 ) -> Result<(VocabMatchResult, Option<Letter>)> {
-    let text = with_own_name(text, mode, about);
-    let mut rules = polish_for_place(&text, mode, matcher, formatting, about.place)?;
+    let text = with_own_name(said.text(), mode, about);
+    let mut rules = polish_for_place(said.with(&text), mode, matcher, formatting, about.place)?;
     let letter = (matches!(mode.kind, ModeKind::Professional) && formatting != Formatting::Foreign)
         .then(|| Letter::read(&rules.text, about.to_mail, about.own_name));
     if let Some(letter) = &letter {
@@ -260,7 +261,7 @@ fn only_cuts(mode: &Mode) -> bool {
 
 impl Draft {
     fn new(
-        text: &str,
+        said: Spoken<'_>,
         mode: &Mode,
         matcher: &VocabMatcher,
         formatting: Formatting,
@@ -268,13 +269,14 @@ impl Draft {
         by: By,
         about: About<'_>,
     ) -> Result<Self> {
-        let text = &*with_names_nearby(text, mode, matcher, formatting, about);
+        let text = &*with_names_nearby(said.text(), mode, matcher, formatting, about);
+        let said = said.with(text);
         let mut prompt = None;
         let mut words = None;
         let (rules, letter) = if matches!(mode.kind, ModeKind::Prompt) {
             let text = with_own_name(text, mode, about);
             let (draft, matched_ids) =
-                prompt_draft_for_place(&text, mode, matcher, formatting, about.place)?;
+                prompt_draft_for_place(said.with(&text), mode, matcher, formatting, about.place)?;
             let text = draft.text();
             if draft.is_foreign() {
                 words = Some(draft.words().to_owned());
@@ -283,11 +285,11 @@ impl Draft {
             }
             (VocabMatchResult { text, matched_ids }, None)
         } else {
-            written_with_the_names(text, mode, matcher, formatting, about)?
+            written_with_the_names(said, mode, matcher, formatting, about)?
         };
         let split = prompt.is_none() && in_pieces(mode, by.local());
         // A command for a terminal is finished: a model can only break it.
-        let command = is_command_line(text, mode, formatting, about.place);
+        let command = is_command_line(said, mode, formatting, about.place);
         let flat = letter
             .as_ref()
             .map_or(words.as_deref().unwrap_or(&rules.text), Letter::body);
@@ -333,7 +335,7 @@ impl Draft {
                 .collect()
         } else {
             vec![Ask {
-                source: prepare_for_place(text, mode, matcher, formatting, about.place).text,
+                source: prepare_for_place(said, mode, matcher, formatting, about.place).text,
                 rules: words.unwrap_or_else(|| rules.text.clone()),
                 gap: String::new(),
                 skip: command,
@@ -856,7 +858,7 @@ impl EngineActor {
         let formatting = self.text_formatting(None);
         let prompt_formatting = self.prompt_formatting();
         let Ok(draft) = Draft::new(
-            &text,
+            Spoken::Heard(&text),
             &mode,
             &self.matcher_for(session),
             formatting,
@@ -992,9 +994,10 @@ impl EngineActor {
                 let answer = if secret {
                     Err(Miss::PasswordField)
                 } else {
-                    answer_of(request.and_then(|request| {
+                    let answer = request.and_then(|request| {
                         provider.complete_cancellable(&request, &cancel, &mut |_| {})
-                    }))
+                    });
+                    answer_of(answer, MAX_LLM_TOKENS)
                 };
                 if !cancel.is_cancelled() {
                     let _ = tx.send(EngineMsg::RewriteAnswer {
@@ -1047,7 +1050,17 @@ impl EngineActor {
     }
 
     pub(super) fn execute_polish(&mut self, session: SessionId, transcript: Transcript) {
-        let started_at = Instant::now();
+        self.write_out(session, transcript, Instant::now());
+    }
+
+    /// [`Self::execute_polish`] for words that are worked on since `started_at`.
+    pub(super) fn write_out(
+        &mut self,
+        session: SessionId,
+        transcript: Transcript,
+        started_at: Instant,
+    ) {
+        let now = Instant::now();
         // The look at key down has not answered, or not in full: what is known by now decides.
         if self
             .active_meta
@@ -1069,6 +1082,14 @@ impl EngineActor {
             }
             None => started_at,
         };
+        if self.waits_for_what_was_meant(session, &transcript, since) {
+            return;
+        }
+        let meta = self.active_meta.as_ref().filter(|m| m.session == session);
+        let meant = meta.and_then(|m| m.meant().map(str::to_owned));
+        let said = meant
+            .as_deref()
+            .map_or(Spoken::Heard(&transcript.text), Spoken::Meant);
         let mode = self.dictation_mode(Some(session));
         let matcher = self.matcher_for(session);
         let formatting = self.text_formatting(transcript.language.as_deref());
@@ -1085,15 +1106,10 @@ impl EngineActor {
                 // It goes out over a password field, where no window is read.
                 nearby: None,
             };
-            meta.selected_text = written_by_rules(
-                &transcript.text,
-                &meta.selected,
-                &matcher,
-                formatting,
-                about,
-            )
-            .ok()
-            .map(|(selected, _)| selected.text);
+            meta.selected_text =
+                written_by_rules(said, &meta.selected, &matcher, formatting, about)
+                    .ok()
+                    .map(|(selected, _)| selected.text);
         }
 
         // Most Clean dictations have nothing to ask about, and nothing then looks for a model.
@@ -1109,7 +1125,7 @@ impl EngineActor {
             Writer::Rules | Writer::Missing(_) => By::Service,
         };
         let mut draft = match Draft::new(
-            &transcript.text,
+            said,
             &mode,
             &matcher,
             formatting,
@@ -1175,7 +1191,7 @@ impl EngineActor {
         let limit = |from: Instant, ms: u32| from + Duration::from_millis(u64::from(ms));
         let release = Release {
             started_at,
-            deadline: limit(since, wait_ms).max(limit(started_at, wait_ms.min(CLEAN_WAIT_MS))),
+            deadline: limit(since, wait_ms).max(limit(now, wait_ms.min(CLEAN_WAIT_MS))),
         };
         self.go_on_rewriting(session, draft, provider, by, Some(release));
     }
@@ -1304,7 +1320,7 @@ impl EngineActor {
         }
     }
 
-    fn log_fell_back(&mut self, session: SessionId, mode: &Mode, reason: &str) {
+    pub(super) fn log_fell_back(&mut self, session: SessionId, mode: &Mode, reason: &str) {
         self.log
             .emit(LogEvent::RewriteFellBack(Box::new(FallbackLogPayload {
                 at_ms: epoch_ms(),
@@ -1412,7 +1428,7 @@ impl EngineActor {
 
     /// The rules format a dictation when the setting is on and the recognizer did not report
     /// another language. The rules also check the text itself before they change it.
-    fn text_formatting(&self, language: Option<&str>) -> Formatting {
+    pub(super) fn text_formatting(&self, language: Option<&str>) -> Formatting {
         Formatting::for_language(self.settings.smart_formatting, language)
     }
 
@@ -1461,7 +1477,7 @@ impl PolishJob {
             None => By::Service,
         };
         let draft = Draft::new(
-            &transcript.text,
+            Spoken::Heard(&transcript.text),
             &self.mode,
             &self.matcher,
             Formatting::for_language(self.smart_formatting, transcript.language.as_deref()),
@@ -1566,7 +1582,7 @@ fn ask_and_wait(
         return Err(Miss::Failed(format!("spawn rewrite: {error}")));
     }
     match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(result) => answer_of(result),
+        Ok(result) => answer_of(result, MAX_LLM_TOKENS),
         Err(_) => {
             cancel.cancel();
             provider.cancel_in_flight();
@@ -1575,13 +1591,14 @@ fn ask_and_wait(
     }
 }
 
-fn answer_of(result: Result<LlmResponse>) -> Answer {
+/// `most` is how many tokens the answer could have.
+pub(super) fn answer_of(result: Result<LlmResponse>, most: u32) -> Answer {
     match result {
         // The model on this computer does not say that it stopped before the end.
         Ok(LlmResponse {
-            completion_tokens: Some(MAX_LLM_TOKENS..),
+            completion_tokens: Some(wrote),
             ..
-        }) => Err(Miss::Failed("the answer was cut off".to_owned())),
+        }) if wrote >= most => Err(Miss::Failed("the answer was cut off".to_owned())),
         Ok(response) => Ok(response.text),
         // Every provider says so when its time is up.
         Err(InflectError::Network(message)) if message.contains("deadline expired") => {
@@ -1638,12 +1655,13 @@ mod tests {
     #[test]
     fn an_answer_that_ran_into_the_limit_is_not_used() {
         let answer = |tokens| {
-            answer_of(Ok(LlmResponse {
+            let answer = LlmResponse {
                 text: "Half of it".to_owned(),
                 infer_ms: 1,
                 prompt_tokens: None,
                 completion_tokens: tokens,
-            }))
+            };
+            answer_of(Ok(answer), MAX_LLM_TOKENS)
         };
         assert!(answer(Some(MAX_LLM_TOKENS)).is_err());
         assert!(answer(Some(MAX_LLM_TOKENS - 1)).is_ok());

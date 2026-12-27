@@ -1,5 +1,6 @@
 mod apple;
 mod auto;
+mod correction;
 mod delivery;
 mod diagnostics;
 mod failure;
@@ -34,7 +35,7 @@ use inflect_core::{
     Effect, EngineObserver, EngineStatus, FrontApp, HotkeyListener, HotkeyState, HotkeyTapHooks,
     InflectError, LastDelivery, LastDictation, LlmProvider, Mode, ModeKind, ModePick,
     ModelCapabilities, ModelId, NotPastedReason, PermissionKind, PermissionState, Permissions,
-    ProviderConfig, ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore,
+    ProviderConfig, ProviderId, ReadinessSnapshot, RecordingTrigger, Result, Rewrite, SecretStore,
     SessionEvent, SessionId, SessionNotification, SessionState, Settings, SttEngine, SttInterrupt,
     SttOptions, SttStream, StyleChoice, TextInjector, Transcript, VocabEntry, transition,
 };
@@ -102,6 +103,8 @@ pub(super) struct ActiveSessionMeta {
     pub(super) selected_text: Option<String>,
     /// How the rewrite went, for History. `None` until it ends, and in a mode rules alone write.
     pub(super) rewrite: Option<Rewrite>,
+    /// The slips the speaker announced, with a service that applies them.
+    pub(super) correction: correction::Correction,
     pub(super) model: ModelId,
     pub(super) app: Option<AppContext>,
     /// Who kept typing private when the paste was refused, in words for the user.
@@ -305,7 +308,7 @@ pub(crate) fn spawn_runtime(
         warm_up_in_flight: HashSet::new(),
         warm_up_threads: Vec::new(),
         cached_local_llm: None,
-        cached_remote_llm: None,
+        cached_remote_llms: HashMap::new(),
         apple: AppleModel::default(),
         llm_threads: Vec::new(),
         delivery_warmed: false,
@@ -397,7 +400,8 @@ pub(crate) struct EngineActor {
     warm_up_in_flight: HashSet<PathBuf>,
     warm_up_threads: Vec<JoinHandle<()>>,
     cached_local_llm: Option<(ProviderConfig, Arc<dyn LlmProvider>)>,
-    cached_remote_llm: Option<(ProviderConfig, Arc<dyn LlmProvider>)>,
+    /// One mode may use another service than the one that applies slips.
+    cached_remote_llms: HashMap<ProviderId, (ProviderConfig, Arc<dyn LlmProvider>)>,
     apple: AppleModel,
     llm_threads: Vec<JoinHandle<()>>,
     delivery_warmed: bool,
@@ -492,7 +496,8 @@ impl EngineActor {
     fn next_deadline(&self) -> Option<Instant> {
         let polish_dl = self.rewriting.as_ref().and_then(|r| r.deadline());
         let idle_dl = self.idle_unload_at;
-        [polish_dl, idle_dl, self.next_lost_download()]
+        let meant_dl = self.correction_deadline();
+        [polish_dl, meant_dl, idle_dl, self.next_lost_download()]
             .into_iter()
             .flatten()
             .min()
@@ -508,6 +513,10 @@ impl EngineActor {
             .is_some_and(|deadline| now >= deadline);
         if time_is_up {
             self.finish_rewriting();
+        }
+
+        if self.correction_deadline().is_some_and(|at| now >= at) {
+            self.correction_time_is_up();
         }
 
         if self.idle_unload_at.is_some_and(|at| now >= at) {
@@ -549,7 +558,7 @@ impl EngineActor {
             audio.disarm();
         }
         let llm_provider = self.cached_local_llm.take();
-        self.cached_remote_llm = None;
+        self.cached_remote_llms.clear();
         if let Some((_, provider)) = &llm_provider {
             provider.unload();
         }
@@ -626,6 +635,7 @@ impl EngineActor {
                 id,
                 answer,
             } => self.handle_rewrite_answer(session, id, answer),
+            EngineMsg::Meant { session, answer } => self.handle_meant(session, answer),
             EngineMsg::AppleModelMissing => self.handle_apple_model_missing(),
             EngineMsg::CaptureFailed { session, error } => {
                 self.fail_dictation(session, Fault::Capture, error, None);
@@ -1046,6 +1056,7 @@ impl EngineActor {
             to_mail: false,
             selected_text: None,
             rewrite: None,
+            correction: correction::Correction::default(),
             model,
             app: None,
             blocked_by: None,
@@ -1075,6 +1086,7 @@ impl EngineActor {
             }
             meta.cancel_flag.store(true, Ordering::SeqCst);
         }
+        self.cancel_correction();
         self.cancel_rewriting();
         true
     }
@@ -1112,6 +1124,7 @@ impl EngineActor {
         }
 
         if self.session == SessionState::Idle {
+            self.cancel_correction();
             self.cancel_rewriting();
             self.active_meta = None;
             self.pending_transcribe = None;

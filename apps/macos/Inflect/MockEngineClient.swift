@@ -226,6 +226,7 @@ final class MockEngineClient: EngineClient {
     }
     func deleteProvider(_ id: ProviderId) {
         settings.providers.removeAll { $0.id == id }
+        if settings.fixSlips == id { settings.fixSlips = nil }
         for i in settings.modes.indices where settings.modes[i].polish == .llm(id) {
             settings.modes[i].polish = .rules
         }

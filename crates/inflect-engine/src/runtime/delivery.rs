@@ -295,7 +295,7 @@ impl EngineActor {
                 model: m.model.clone(),
                 app: m.app.clone(),
                 style: m.style.applied().cloned(),
-                rewrite: m.rewrite.clone(),
+                rewrite: m.how_it_was_written(),
                 made,
             },
             None => SessionContext {

@@ -13,7 +13,7 @@ When you turn on Settings > General > **Write only my voice**, Onset keeps about
 When you hold the key, Onset reads the text of the window in front: what is visible in it, and a little text on each side of the cursor. That is how it knows that you said "Opus 5.6" and not "Hope it's top and six", and how to spell the name of the person whose mail you answer. It uses the Accessibility permission you gave it to paste. It takes no picture of your screen and asks for no permission to record it.
 
 - **It is gone after the dictation.** The text is in memory while you talk and until your words are pasted. It is not written to a file, to History or to the log.
-- **It stays on your Mac.** No service gets it, not even in a mode that you have connected to one. Your own words go to that service, with a name spelled as the window shows it when you said that name.
+- **It stays on your Mac.** No service gets it, not even in a mode that you have connected to one, or when one fixes your slips. Your own words go to that service, with a name spelled as the window shows it when you said that name.
 - **Some windows are never read:** a window whose focused field is a password field, one that Onset cannot tell from a password field while macOS protects typing (secure input), password managers (the ones Onset knows, and every app that says so in its name), and private browser windows. A password field anywhere else in the window is left out. Safari, Chrome, Brave and Edge tell Onset whether a window is private. Other browsers do not, so Onset reads nothing in them.
 - **You can turn it off:** Settings > General > **Use names from your screen**. Then no window is read at all.
 
@@ -33,4 +33,5 @@ History keeps the text of your dictations until you delete it or the time you se
 
 - Searching for or downloading a model asks Hugging Face, when you do it.
 - A mode that you connect to a language model service sends the text of each dictation in that mode to it, with spellings from your Vocabulary.
+- With Settings > General > **Fix slips with a service** set to a service, the text of every dictation goes to it once, right after you let go of the key, whatever the app, the style or the mode. That is how "no wait, I meant Wednesday" is understood. Names are spelled as your window shows them, and nothing else of the window goes along. It is off until you pick a service. Nothing is sent while you talk, from a password field, in the mode Raw, in a language other than English, or when you cancel before it was sent. What was heard stays in your History, and History says that a service worked on the text.
 - Looking for updates asks GitHub, when **Check automatically** is on. It sends the version of Onset and nothing about you.

@@ -123,6 +123,14 @@ pub fn own_voice_about(
     }
 }
 
+/// Under "Fix slips with a service". Picking one is the consent, so this says where the words go.
+pub const FIX_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. For that, the words of every dictation leave your Mac and go to the service you pick, whatever the app or the mode. Never from a password field.";
+
+/// The choice that sends nothing.
+pub const FIX_SLIPS_OFF: &str = "Off";
+/// In place of the choices while no service is connected.
+pub const FIX_SLIPS_CONNECT: &str = "Connect a service";
+
 /// Under "Learn from your corrections" while nothing may be kept.
 pub const LEARN_NEEDS_HISTORY: &str = "Off while dictations are not saved.";
 
@@ -513,8 +521,9 @@ pub fn language_model_needed(installed: LanguageModels) -> Option<&'static str> 
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
     format!(
-        "Onset sends your words to {name} only in the modes you pick it for, and never your audio. \
-         Styles chosen by app use only the built-in model."
+        "Onset sends your words to {name} in the modes you pick it for, and in every dictation when \
+         you pick it to fix slips. Never your audio. Otherwise styles chosen by app use only the \
+         built-in model."
     )
 }
 

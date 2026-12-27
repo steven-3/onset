@@ -115,6 +115,11 @@ fn an_answer_that_is_not_what_was_said_is_refused() {
             "I don't think so.",
             ChangedNegation,
         ),
+        (
+            "Tell Priya the draft is ready. Scratch that, tell her it needs another day.",
+            "Tell her it needs another day.",
+            DroppedName,
+        ),
     ] {
         let got = meant_by_model(heard, wrote);
         assert_eq!(got, Err(why), "{heard} => {wrote}");

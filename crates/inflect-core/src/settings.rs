@@ -1,7 +1,7 @@
 use crate::build_info::{BuildInfo, UpdateChannel};
-use crate::ids::{ModeId, ModelId};
+use crate::ids::{ModeId, ModelId, ProviderId};
 use crate::mode::Mode;
-use crate::provider::ProviderConfig;
+use crate::provider::{ProviderConfig, ProviderKind};
 use crate::style::AppStyles;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -528,6 +528,10 @@ pub struct Settings {
     /// pause look as if Onset had stopped listening. Off, the bar gets its words at pauses, and
     /// a release in the middle of a sentence never waits for a preview's last few milliseconds.
     pub live_words: bool,
+    /// The connected service that reads every dictation after release and applies the slips the
+    /// speaker announces in it ("no wait, I meant Wednesday"). `None` until the user picks one,
+    /// which is their consent that the words go there, also where an app picked the style.
+    pub fix_slips: Option<ProviderId>,
     /// Dictations leave out what other people in the room and a television say. Off until the user
     /// turns it on, because it needs a download ([`crate::SPEAKER_MODEL`]).
     pub own_voice: bool,
@@ -559,6 +563,7 @@ impl Default for Settings {
             read_screen: true,
             app_styles: AppStyles::default(),
             live_words: true,
+            fix_slips: None,
             own_voice: false,
             updates: UpdateSettings::default(),
         }
@@ -566,6 +571,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Whether `id` is a connected service, and not the model on this computer.
+    pub fn is_a_service(&self, id: &ProviderId) -> bool {
+        self.providers.iter().any(|provider| {
+            &provider.id == id && !matches!(provider.kind, ProviderKind::LocalLlama { .. })
+        })
+    }
+
     /// The mode with this id: one from the list, else a built-in one the list does not show.
     pub fn find_mode(&self, id: &ModeId) -> Option<Mode> {
         self.modes
