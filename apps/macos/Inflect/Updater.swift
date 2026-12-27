@@ -180,6 +180,7 @@ nonisolated enum MacUpdateError: LocalizedError {
     case stagedVerificationFailed(String)
     case unpackFailed(String)
     case missingAppInArchive
+    case needsNewerSystem(String)
     case invalidCodeSignature(String)
     case untrustedCodeSignature(OSStatus)
     case swapFailed(String)
@@ -198,6 +199,8 @@ nonisolated enum MacUpdateError: LocalizedError {
             "Could not unpack the downloaded update: \(detail)"
         case .missingAppInArchive:
             "The downloaded update archive does not contain Onset.app."
+        case .needsNewerSystem(let version):
+            "The update needs macOS \(version) or later."
         case .invalidCodeSignature(let detail):
             "The downloaded update failed code signature verification: \(detail)"
         case .untrustedCodeSignature(let status):
@@ -291,6 +294,7 @@ nonisolated enum MacBundleApplier {
         else {
             throw MacUpdateError.missingAppInArchive
         }
+        try checkSystem(for: candidate)
 
         let verify = runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", candidate.path])
         guard verify.status == 0 else {
@@ -298,6 +302,16 @@ nonisolated enum MacBundleApplier {
         }
 
         try verifyDesignatedRequirement(candidateApp: candidate)
+    }
+
+    /// An app that macOS refuses to start would take the place of one that works, and could not update itself again.
+    static func checkSystem(for candidate: URL, running: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws {
+        let info = NSDictionary(contentsOf: candidate.appending(path: "Contents/Info.plist"))
+        guard let needed = info?["LSMinimumSystemVersion"] as? String else { return }
+        let parts = needed.split(separator: ".").map { Int($0) ?? 0 } + [0, 0, 0]
+        guard (running.majorVersion, running.minorVersion, running.patchVersion) >= (parts[0], parts[1], parts[2]) else {
+            throw MacUpdateError.needsNewerSystem(needed)
+        }
     }
 
     static func verifyDesignatedRequirement(candidateApp: URL) throws {
