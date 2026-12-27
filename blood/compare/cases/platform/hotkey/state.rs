@@ -45,15 +45,8 @@ fn modifiers(bits: u16) -> ModifierState {
 }
 
 fn shortcuts(course: &Course) -> Option<CompiledShortcuts> {
-    let paste_last = match &course.paste {
-        Some(paste) => Some(CompiledBinding::compile(paste).ok()?),
-        None => None,
-    };
-    let talk = match &course.talk {
-        Some(talk) => Some(CompiledBinding::compile(talk).ok()?),
-        None => None,
-    };
-    Some(CompiledShortcuts { hold: CompiledBinding::compile(&course.hold).ok()?, paste_last, talk })
+    let compile = |binding: &Option<HotkeyBinding>| binding.as_ref().map(CompiledBinding::compile).transpose().ok();
+    Some(CompiledShortcuts { hold: CompiledBinding::compile(&course.hold).ok()?, paste_last: compile(&course.paste)?, talk: compile(&course.talk)? })
 }
 
 /// What the listener says after each step: the event with its time, whether the key is kept, whether a hold is on.
@@ -113,6 +106,9 @@ const HOLDS: [&str; 22] = [
 ];
 const PASTES: [&str; 6] = ["Control+Command+V", "Option+Command+V", "F5", "Control+Option+V", "Command+Space", "Left Option"];
 
+const TALKS: [&str; 9] =
+    ["Right Command", "Right Command", "Right Command", "Right Control", "Control+Space", "F18", "Option", "Fn", "Shift+Command+D"];
+
 fn named(name: &str) -> HotkeyBinding {
     HotkeyBinding::parse(name).unwrap()
 }
@@ -151,13 +147,10 @@ fn keys_of(binding: &HotkeyBinding, random: &mut Random) -> Vec<u16> {
 fn course(random: &mut Random) -> Course {
     let hold = named(random.pick(&HOLDS));
     let paste = random.one_in(2).then(|| named(random.pick(&PASTES)));
-    let talk = random.one_in(2).then(|| named(random.pick(&HOLDS)));
+    let talk = (!random.one_in(4)).then(|| named(random.pick(&TALKS)));
     let mut keys = keys_of(&hold, random);
-    if let Some(talk) = &talk {
-        keys.extend(keys_of(talk, random));
-    }
-    if let Some(paste) = &paste {
-        keys.extend(keys_of(paste, random));
+    for other in [&paste, &talk].into_iter().flatten() {
+        keys.extend(keys_of(other, random));
     }
     let mut down: BTreeSet<u16> = BTreeSet::new();
     let mut steps = Vec::new();

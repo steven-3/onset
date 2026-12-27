@@ -25,12 +25,10 @@ priv fn code_of(key: onset.platform.hotkey.state.PhysicalKey) -> Option<u16> { o
 
 priv fn is_down(step: Step, key: onset.platform.hotkey.state.PhysicalKey) -> bool { code_of(key) is .Some(code) && step.down.contains(code) }
 
+priv fn compiled(binding: Option<onset.core.settings.HotkeyBinding>) -> Option<onset.platform.hotkey.state.CompiledBinding> fails { onset.core.settings.HotkeyParseError } { if binding is .Some(keys) { .Some(onset.platform.hotkey.state.CompiledBinding.compile(keys)?) } else { .None } }
+
 priv fn shortcuts(course: Course) -> onset.platform.hotkey.state.CompiledShortcuts fails { onset.core.settings.HotkeyParseError } {
-    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = .None
-    if course.paste is .Some(paste) { paste_last = .Some(onset.platform.hotkey.state.CompiledBinding.compile(paste)?) }
-    let talk: Option<onset.platform.hotkey.state.CompiledBinding> = .None
-    if course.talk is .Some(keys) { talk = .Some(onset.platform.hotkey.state.CompiledBinding.compile(keys)?) }
-    onset.platform.hotkey.state.CompiledShortcuts { hold: onset.platform.hotkey.state.CompiledBinding.compile(course.hold)?, paste_last, talk }
+    onset.platform.hotkey.state.CompiledShortcuts { hold: onset.platform.hotkey.state.CompiledBinding.compile(course.hold)?, paste_last: compiled(course.paste)?, talk: compiled(course.talk)? }
 }
 
 priv fn run(course: Course) -> Vec<str> {

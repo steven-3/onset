@@ -276,7 +276,10 @@ pub struct CompiledShortcuts {
 }
 
 /// Whether one of them has a key that the app in front must not get.
-pub fn CompiledShortcuts.may_swallow(s: CompiledShortcuts) -> bool { !s.hold.is_modifier_only() || s.paste_last.is_some() || (s.talk is .Some(talk) && !talk.is_modifier_only()) }
+pub fn CompiledShortcuts.may_swallow(s: CompiledShortcuts) -> bool {
+    let talk_has_key = if s.talk is .Some(talk) { !talk.is_modifier_only() } else { false }
+    !s.hold.is_modifier_only() || s.paste_last.is_some() || talk_has_key
+}
 
 @derive(Copy, Eq)
 enum HoldState {
@@ -312,78 +315,8 @@ priv fn HeldKeys.is_empty(h: HeldKeys) -> bool {
     true
 }
 
-pub struct HotkeyStateMachine {
-    priv config: HotkeyConfig
-    priv own: Holding
-    /// The same for the shortcut that talks to Onset. Only one of the two is held at a time.
-    priv talk: Option<Holding>
-}
-
-pub fn HotkeyStateMachine.new(shortcuts: CompiledShortcuts, config: HotkeyConfig) -> HotkeyStateMachine {
-    HotkeyStateMachine {
-        config
-        own: Holding { hold: shortcuts.hold, paste_last: shortcuts.paste_last, config }
-        talk: if shortcuts.talk is .Some(hold) { .Some(Holding { hold, config }) } else { .None }
-    }
-}
-
-/// Hold to talk is held, or the shortcut that talks to Onset.
-pub fn HotkeyStateMachine.is_active(m: HotkeyStateMachine) -> bool { m.own.is_held() || (m.talk is .Some(talk) && talk.is_held()) }
-
-/// Takes other shortcuts and forgets what was held for the old ones.
-pub fn HotkeyStateMachine.apply(mut m: HotkeyStateMachine, shortcuts: CompiledShortcuts) { m = HotkeyStateMachine.new(shortcuts, m.config) }
-
-/// Asks the keyboard what is down after events may have been missed: the listener was off, or the Mac
-/// slept. Gives `Up` when a shortcut was active and is no longer held.
-pub fn HotkeyStateMachine.reconcile(mut m: HotkeyStateMachine, at_ms: u64, is_key_down: PhysicalKey -> bool) -> Option<onset.core.ports.HotkeyEvent> {
-    let of_talk: Option<onset.core.ports.HotkeyEvent> = .None
-    if std.mem.replace(mut m.talk, .None) is .Some(it) {
-        let talk = it
-        of_talk = talk.reconcile(at_ms, is_key_down)
-        m.talk = .Some(talk)
-    }
-    let own = m.own.reconcile(at_ms, is_key_down)
-    if own is .Some(_) { own } else { of_talk }
-}
-
-/// `handle` for a listener that can miss a release. A key it still counts as held blocks a shortcut
-/// of one modifier, so before the shortcut is turned down for one, the keyboard is asked whether it is
-/// really down.
-pub fn HotkeyStateMachine.handle_checked(mut m: HotkeyStateMachine, input: KeyInput, is_key_down: PhysicalKey -> bool) -> DispatchDecision {
-    if input.kind is .ModifierChanged { pressed } && pressed {
-        m.own.held.forget_released(is_key_down)
-        if std.mem.replace(mut m.talk, .None) is .Some(it) {
-            let talk = it
-            talk.held.forget_released(is_key_down)
-            m.talk = .Some(talk)
-        }
-    }
-    m.handle(input)
-}
-
-pub fn HotkeyStateMachine.handle(mut m: HotkeyStateMachine, input: KeyInput) -> DispatchDecision {
-    let was_held = m.own.is_held()
-    let hold = m.own.handle(input)
-    if std.mem.replace(mut m.talk, .None) is .Some(it) {
-        let talk = it
-        let was_talking = talk.is_held()
-        let other = talk.handle(input)
-        if talk.is_held() && !was_talking && m.own.is_held() {
-            talk.suppress()
-            other.event = .None
-        } else if m.own.is_held() && !was_held && talk.is_held() {
-            m.own.suppress()
-            hold.event = .None
-        }
-        if hold.event is .None && other.event is .Some(event) { hold.event = .Some(onset.core.ports.HotkeyEvent { kind: if event.kind is .Down | .DoubleTap { .TalkDown } else { event.kind }, at_ms: event.at_ms }) }
-        hold.swallow = hold.swallow || other.swallow
-        m.talk = .Some(talk)
-    }
-    hold
-}
-
-/// One shortcut that is held, with the paste shortcut beside it.
-struct Holding {
+/// One shortcut that is held, and with hold to talk the one that pastes the last dictation.
+struct Machine {
     hold: CompiledBinding
     paste_last: Option<CompiledBinding> = .None
     /// The key of `paste_last` has pasted and is still down. Its repeats and its release are kept from
@@ -396,20 +329,13 @@ struct Holding {
     held: HeldKeys = HeldKeys { slots: [.None; 16] }
 }
 
-priv fn Holding.is_held(m: Holding) -> bool { m.state is .Active { .. } }
+priv fn Machine.is_active(m: Machine) -> bool { m.state is .Active { .. } }
 
-/// Another shortcut is held already, so this one waits for its release.
-priv fn Holding.suppress(mut m: Holding) {
-    m.state = .Suppressed
-    m.last_tap_up_ms = .None
-}
-
-priv fn Holding.reconcile(mut m: Holding, at_ms: u64, is_key_down: PhysicalKey -> bool) -> Option<onset.core.ports.HotkeyEvent> {
+priv fn Machine.reconcile(mut m: Machine, at_ms: u64, is_key_down: PhysicalKey -> bool) -> Option<onset.core.ports.HotkeyEvent> {
     m.held.forget_released(is_key_down)
     if m.paste_last_key_down && m.paste_last is .Some(paste) && paste.key is .Some(key) { m.paste_last_key_down = is_key_down(key) }
-    let hold = m.hold
-    let shortcut_down = is_physically_down(hold, is_key_down)
-    let key_still_down = if hold.key is .Some(key) { is_key_down(key) } else { shortcut_down }
+    let shortcut_down = is_physically_down(m.hold, is_key_down)
+    let key_still_down = if m.hold.key is .Some(key) { is_key_down(key) } else { shortcut_down }
     match m.state {
         .Active { .. } if !shortcut_down => {
             m.state = if key_still_down { .Suppressed } else { .Idle }
@@ -424,7 +350,7 @@ priv fn Holding.reconcile(mut m: Holding, at_ms: u64, is_key_down: PhysicalKey -
     }
 }
 
-priv fn Holding.handle(mut m: Holding, input: KeyInput) -> DispatchDecision {
+priv fn Machine.handle(mut m: Machine, input: KeyInput) -> DispatchDecision {
     match input.kind {
         .KeyDown => key_down(mut m, input)
         .KeyUp => key_up(mut m, input)
@@ -432,20 +358,88 @@ priv fn Holding.handle(mut m: Holding, input: KeyInput) -> DispatchDecision {
     }
 }
 
+/// Another shortcut is held already, so this one waits for its release.
+priv fn Machine.suppress(mut m: Machine) {
+    m.state = .Suppressed
+    m.last_tap_up_ms = .None
+}
+
+pub struct HotkeyStateMachine {
+    priv dictation: Machine
+    /// For the shortcut that talks to Onset, when `talks`. Only one of the two is held at a time.
+    priv talk: Machine
+    priv talks: bool
+}
+
+pub fn HotkeyStateMachine.new(shortcuts: CompiledShortcuts, config: HotkeyConfig) -> HotkeyStateMachine {
+    HotkeyStateMachine {
+        dictation: Machine { hold: shortcuts.hold, paste_last: shortcuts.paste_last, config }
+        talk: Machine { hold: shortcuts.talk ?? shortcuts.hold, config }
+        talks: shortcuts.talk.is_some()
+    }
+}
+
+/// Hold to talk is held, or the shortcut that talks to Onset.
+pub fn HotkeyStateMachine.is_active(m: HotkeyStateMachine) -> bool { m.dictation.is_active() || m.talk.is_active() }
+
+/// Takes other shortcuts and forgets what was held for the old ones.
+pub fn HotkeyStateMachine.apply(mut m: HotkeyStateMachine, shortcuts: CompiledShortcuts) { m = HotkeyStateMachine.new(shortcuts, m.dictation.config) }
+
+/// Asks the keyboard what is down after events may have been missed: the listener was off, or the Mac
+/// slept. Gives `Up` when a shortcut was active and is no longer held.
+pub fn HotkeyStateMachine.reconcile(mut m: HotkeyStateMachine, at_ms: u64, is_key_down: PhysicalKey -> bool) -> Option<onset.core.ports.HotkeyEvent> {
+    let of_talk: Option<onset.core.ports.HotkeyEvent> = if m.talks { m.talk.reconcile(at_ms, is_key_down) } else { .None }
+    let released = m.dictation.reconcile(at_ms, is_key_down)
+    if released is .Some(_) { released } else { of_talk }
+}
+
+/// `handle` for a listener that can miss a release. A key it still counts as held blocks a shortcut
+/// of one modifier, so before the shortcut is turned down for one, the keyboard is asked whether it is
+/// really down.
+pub fn HotkeyStateMachine.handle_checked(mut m: HotkeyStateMachine, input: KeyInput, is_key_down: PhysicalKey -> bool) -> DispatchDecision {
+    if input.kind is .ModifierChanged { pressed } && pressed {
+        m.dictation.held.forget_released(is_key_down)
+        if m.talks { m.talk.held.forget_released(is_key_down) }
+    }
+    m.handle(input)
+}
+
+pub fn HotkeyStateMachine.handle(mut m: HotkeyStateMachine, input: KeyInput) -> DispatchDecision {
+    if !m.talks { return m.dictation.handle(input) }
+    let (held, talked) = (m.dictation.is_active(), m.talk.is_active())
+    let done = m.dictation.handle(input)
+    let of_talk = m.talk.handle(input)
+    if m.dictation.is_active() && m.talk.is_active() {
+        if !talked {
+            m.talk.suppress()
+            of_talk.event = .None
+        } else if !held {
+            m.dictation.suppress()
+            done.event = .None
+        }
+    }
+    if done.event is .None && of_talk.event is .Some(event) {
+        // It has no double tap.
+        let kind: onset.core.ports.HotkeyEventKind = if event.kind == .Down || event.kind == .DoubleTap { .TalkDown } else { event.kind }
+        done.event = .Some(onset.core.ports.HotkeyEvent { kind, at_ms: event.at_ms })
+    }
+    DispatchDecision { event: done.event, swallow: done.swallow || of_talk.swallow }
+}
+
 priv fn told(kind: onset.core.ports.HotkeyEventKind, input: KeyInput) -> Option<onset.core.ports.HotkeyEvent> { .Some(onset.core.ports.HotkeyEvent { kind, at_ms: input.epoch_ms }) }
 
 /// Ends a dictation without its text, when one is under way.
-priv fn cancel_active(mut m: Holding, input: KeyInput) -> DispatchDecision {
-    if !m.is_held() { return DispatchDecision {} }
+priv fn cancel_active(mut m: Machine, input: KeyInput) -> DispatchDecision {
+    if !m.is_active() { return DispatchDecision {} }
     m.state = .Suppressed
     DispatchDecision { event: told(.Cancel, input) }
 }
 
-priv fn key_down(mut m: Holding, input: KeyInput) -> DispatchDecision {
+priv fn key_down(mut m: Machine, input: KeyInput) -> DispatchDecision {
     if input.key is .Escape {
         if input.is_repeat { return DispatchDecision {} }
         m.last_tap_up_ms = .None
-        if m.is_held() { m.state = .Suppressed }
+        if m.is_active() { m.state = .Suppressed }
         return DispatchDecision { event: told(.Cancel, input) }
     }
     if !input.is_repeat { m.held.insert(input.key) }
@@ -467,11 +461,11 @@ priv fn key_down(mut m: Holding, input: KeyInput) -> DispatchDecision {
         if m.state == .Suppressed { m.state = .Idle }
         return DispatchDecision {}
     }
-    if m.is_held() { return DispatchDecision { swallow: true } }
+    if m.is_active() { return DispatchDecision { swallow: true } }
     DispatchDecision { event: enter_active(mut m, input), swallow: true }
 }
 
-priv fn key_up(mut m: Holding, input: KeyInput) -> DispatchDecision {
+priv fn key_up(mut m: Machine, input: KeyInput) -> DispatchDecision {
     m.held.remove(input.key)
     if paste_last_key(mut m, input) is .Some(decision) { return decision }
     if input.key is .Escape || m.hold.key != .Some(input.key) { return DispatchDecision {} }
@@ -487,7 +481,7 @@ priv fn key_up(mut m: Holding, input: KeyInput) -> DispatchDecision {
 
 /// What the key of the paste shortcut does. `None` when this is another key, or that key without its
 /// modifiers. While hold to talk is held, every key stays what it is without the paste shortcut.
-priv fn paste_last_key(mut m: Holding, input: KeyInput) -> Option<DispatchDecision> {
+priv fn paste_last_key(mut m: Machine, input: KeyInput) -> Option<DispatchDecision> {
     let .Some(shortcut) = m.paste_last else { return .None }
     if shortcut.key != .Some(input.key) { return .None }
     if input.kind is .KeyUp && m.paste_last_key_down {
@@ -496,14 +490,14 @@ priv fn paste_last_key(mut m: Holding, input: KeyInput) -> Option<DispatchDecisi
     }
     if !(input.kind is .KeyDown) { return .None }
     if input.is_repeat { return if m.paste_last_key_down { .Some(DispatchDecision { swallow: true }) } else { .None } }
-    if m.is_held() || !modifiers_match(shortcut, input.modifiers) { return .None }
+    if m.is_active() || !modifiers_match(shortcut, input.modifiers) { return .None }
     m.paste_last_key_down = true
     m.last_tap_up_ms = .None
     .Some(DispatchDecision { event: told(.PasteLast, input), swallow: true })
 }
 
 /// A modifier while the shortcut is one of them. None of them is ever kept from the app.
-priv fn lone_modifier(mut m: Holding, input: KeyInput, pressed: bool) -> DispatchDecision {
+priv fn lone_modifier(mut m: Machine, input: KeyInput, pressed: bool) -> DispatchDecision {
     let target = m.hold.modifiers[0]
     let is_target = bit(input.key) & target != 0
     if !pressed {
@@ -528,7 +522,7 @@ priv fn lone_modifier(mut m: Holding, input: KeyInput, pressed: bool) -> Dispatc
 
 /// A modifier while the shortcut has a key: letting go of one ends the dictation, and its key stays
 /// kept from the app until it comes up too.
-priv fn modifier_beside_key(mut m: Holding, input: KeyInput, pressed: bool) -> DispatchDecision {
+priv fn modifier_beside_key(mut m: Machine, input: KeyInput, pressed: bool) -> DispatchDecision {
     if !pressed && m.state is .Active { since_ms, is_double_tap } && !modifiers_match(m.hold, input.modifiers) {
         let event = leave_active(mut m, since_ms, is_double_tap, input)
         m.state = .Suppressed
@@ -537,14 +531,14 @@ priv fn modifier_beside_key(mut m: Holding, input: KeyInput, pressed: bool) -> D
     DispatchDecision {}
 }
 
-priv fn enter_active(mut m: Holding, input: KeyInput) -> Option<onset.core.ports.HotkeyEvent> {
+priv fn enter_active(mut m: Machine, input: KeyInput) -> Option<onset.core.ports.HotkeyEvent> {
     let is_double_tap = m.last_tap_up_ms is .Some(up) && input.monotonic_ms >= up && input.monotonic_ms.saturating_sub(up) <= m.config.double_tap_window_ms
     m.last_tap_up_ms = .None
     m.state = .Active { since_ms: input.monotonic_ms, is_double_tap }
     told(if is_double_tap { .DoubleTap } else { .Down }, input)
 }
 
-priv fn leave_active(mut m: Holding, since_ms: u64, is_double_tap: bool, input: KeyInput) -> Option<onset.core.ports.HotkeyEvent> {
+priv fn leave_active(mut m: Machine, since_ms: u64, is_double_tap: bool, input: KeyInput) -> Option<onset.core.ports.HotkeyEvent> {
     m.state = .Idle
     let was_a_tap = !is_double_tap && input.monotonic_ms.saturating_sub(since_ms) <= m.config.max_tap_duration_ms
     m.last_tap_up_ms = if was_a_tap { .Some(input.monotonic_ms) } else { .None }

@@ -235,16 +235,18 @@ pub fn Listener.update_binding(mut l: Listener, binding: onset.core.settings.Hot
     }
 }
 
+fn compile_some(binding: Option<onset.core.settings.HotkeyBinding>) -> Option<onset.platform.hotkey.state.CompiledBinding> fails { onset.core.error.InflectError } { if binding is .Some(keys) { .Some(compile(keys)?) } else { .None } }
+
 /// The shortcut that pastes the last dictation, or none.
 pub fn Listener.set_paste_last(mut l: Listener, binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {
-    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = if binding is .Some(keys) { .Some(compile(keys)?) } else { .None }
+    let paste_last = compile_some(binding)?
     l.paste_last = paste_last
     if l.running is .Some(running) { running.tap.with({ t => change(t, { mut shortcuts => shortcuts.paste_last = paste_last }) }) }
 }
 
 /// The shortcut that talks to Onset, or none.
 pub fn Listener.set_talk(mut l: Listener, binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {
-    let talk: Option<onset.platform.hotkey.state.CompiledBinding> = if binding is .Some(keys) { .Some(compile(keys)?) } else { .None }
+    let talk = compile_some(binding)?
     l.talk = talk
     if l.running is .Some(running) { running.tap.with({ t => change(t, { mut shortcuts => shortcuts.talk = talk }) }) }
 }

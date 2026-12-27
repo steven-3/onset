@@ -55,9 +55,58 @@ impl Zone {
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Screen {
     free: bool,
+    bar_free: bool,
     away: bool,
     menu_open: bool,
     idle_ms: u64,
+}
+
+/// How an order went, as Blood writes it.
+#[derive(Serialize, Deserialize, Clone)]
+enum Done {
+    Reminded { id: String },
+    RemindersRefused,
+    ReminderFailed,
+    Unmade { removed: bool },
+    ShotSaved { path: String },
+    ShotCopied,
+    ShotCancelled,
+    ShotRefused,
+    ShotFailed,
+    Answered { id: u64, answer: String },
+    NotAnswered { id: u64, why: String },
+}
+
+impl Done {
+    fn real(&self) -> TalkDone {
+        match self.clone() {
+            Self::Reminded { id } => TalkDone::Reminded { id },
+            Self::RemindersRefused => TalkDone::RemindersRefused,
+            Self::ReminderFailed => TalkDone::ReminderFailed,
+            Self::Unmade { removed } => TalkDone::Unmade { removed },
+            Self::ShotSaved { path } => TalkDone::ShotSaved { path },
+            Self::ShotCopied => TalkDone::ShotCopied,
+            Self::ShotCancelled => TalkDone::ShotCancelled,
+            Self::ShotRefused => TalkDone::ShotRefused,
+            Self::ShotFailed => TalkDone::ShotFailed,
+            Self::Answered { id, answer } => TalkDone::Answered { id, answer },
+            Self::NotAnswered { id, why } => {
+                let all = [NoAnswer::Off, NoAnswer::TooSlow, NoAnswer::Offline, NoAnswer::Failed];
+                TalkDone::NotAnswered { id, why: all.into_iter().find(|it| word(it) == why).unwrap() }
+            }
+        }
+    }
+}
+
+fn order(it: TalkOrder) -> Value {
+    match it {
+        TalkOrder::Nothing => json!("Nothing"),
+        TalkOrder::Shot { of, copies } => json!({"Shot": {"of": word(of), "copies": copies}}),
+        TalkOrder::Remind { title, due, whole_day } => json!({"Remind": {"title": title, "due": due, "whole_day": whole_day}}),
+        TalkOrder::Unmake { id } => json!({"Unmake": {"id": id}}),
+        TalkOrder::Open { id } => json!({"Open": {"id": id}}),
+        TalkOrder::Ask { id, system, user } => json!({"Ask": {"id": id, "system": system, "user": user}}),
+    }
 }
 
 /// One thing that happens, `after` some time, or at the moment the last view asked to be woken at.
@@ -74,6 +123,8 @@ struct Step {
     events: Vec<Event>,
     reminders: Vec<Reminder>,
     zone: Zone,
+    service: Option<String>,
+    done: Option<Done>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -109,8 +160,12 @@ fn alert(it: &HelperAlert) -> Value {
         HelperStep::Event { id } => json!({"Event": {"id": id}}),
         HelperStep::Done { id } => json!({"Done": {"id": id}}),
         HelperStep::Undo => json!("Undo"),
+        HelperStep::Unmake { id } => json!({"Unmake": {"id": id}}),
+        HelperStep::Copy { text } => json!({"Copy": {"text": text}}),
+        HelperStep::Reveal { path } => json!({"Reveal": {"path": path}}),
+        step @ (HelperStep::Settings | HelperStep::AllowReminders | HelperStep::AllowScreen | HelperStep::Nothing) => json!(word(step)),
     };
-    json!({"mark": word(it.mark), "title": it.title, "what": it.what, "line": it.line, "button": it.button, "step": step, "can_wait": it.can_wait, "can_stop": it.can_stop})
+    json!({"mark": word(it.mark), "title": it.title, "what": it.what, "line": it.line, "rows": it.rows.iter().map(|row| json!({"when": row.when, "title": row.title})).collect::<Vec<_>>(), "button": it.button, "step": step, "can_wait": it.can_wait, "can_stop": it.can_stop})
 }
 
 fn view(it: &HelperView) -> Value {
@@ -138,6 +193,7 @@ fn view(it: &HelperView) -> Value {
 #[derive(Serialize)]
 struct Said {
     text: String,
+    order: Option<Value>,
     view: Value,
     is_needed: bool,
     link: Option<Value>,
@@ -153,6 +209,7 @@ fn run(all: &Run) -> Vec<Said> {
         .map(|step| {
             now = if step.wakes { wake_at.unwrap_or(now) } else { now + step.after };
             let bytes = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+            let mut ordered = None;
             let text = match step.what.as_str() {
                 "started" => bytes(desk.started()),
                 "ended" => { desk.ended(); String::new() }
@@ -177,15 +234,22 @@ fn run(all: &Run) -> Vec<Said> {
                 "clear_agenda" => { desk.clear_agenda(); String::new() }
                 "stop_kind" => desk.stop_kind(now).unwrap_or_default().to_owned(),
                 "undo_stop" => desk.undo_stop().unwrap_or_default().to_owned(),
+                "talked" => {
+                    ordered = Some(order(desk.talked(&step.text, &step.choice, step.service.as_deref(), &step.zone.real(), now)));
+                    String::new()
+                }
+                "talk_done" => { desk.talk_done(step.done.as_ref().unwrap().real(), now); String::new() }
+                "escape" => desk.escape().to_string(),
                 "reminder_done" => { desk.reminder_done(&step.text); String::new() }
                 _ => String::new(),
             };
-            let screen = HelperScreen { free: step.screen.free, away: step.screen.away, menu_open: step.screen.menu_open, idle_ms: step.screen.idle_ms };
+            let screen = HelperScreen { free: step.screen.free, bar_free: step.screen.bar_free, away: step.screen.away, menu_open: step.screen.menu_open, idle_ms: step.screen.idle_ms };
             let seen = desk.view(&step.choice, &screen, now);
             wake_at = seen.wake_at;
             let first = seen.coming.first().map(|it| desk.agenda_link(&it.id, step.on));
             Said {
                 text,
+                order: ordered,
                 is_needed: desk.is_needed(),
                 link: desk.link(seen.waiting.first().map_or(&step.text, |it| &it.id)).map(|it| json!({"app": it.app, "web": it.web})),
                 agenda_link: first.flatten().map(|link| match link {
@@ -208,6 +272,11 @@ const PLACES: &[&str] = &["", "", "", "Main Street 5", "Microsoft Teams Meeting"
 const NOTES: &[&str] = &[
     "Join: https://meet.google.com/abc-defg-hij.", "<a href=\"https://us02web.zoom.us/j/12?pwd=a&amp;b=2\">x</a>", "https://zoom.us@example.com/j/1", "https://evilzoom.us/j/1 https://zoom.us/j/5", "no link", "https://example.com/?u=https://zoom.us/j/9",
     "https://ZOOM.us/j/3,", "https://zoom.us:8443/j/1", "https://teams.live.com/meet/9é", "https://meet.google.com/",
+];
+
+const SAID: &[&str] = &[
+    "what's next", "what's on today", "what do I have tomorrow", "what's still open", "did I forget something", "open the thread that waits", "undo that", "never mind", "Screenshot this window", "remind me at 5 to call the bank", "remind me in 20 minutes", "remind me to buy milk", "remind me", "remind me every day to walk",
+    "How far is the moon?", "How far is the moon?", "Am I free at 3?", "What meetings do we have this evening, and who is there?", "",
 ];
 
 fn frame(text: &str) -> Vec<u8> {
@@ -287,7 +356,7 @@ impl Making {
     }
 
     fn step(&self, now: u64, random: &mut Random) -> Step {
-        let what = *random.pick(&["receive", "receive", "receive", "receive", "set_agenda", "set_agenda", "nothing", "nothing", "nothing", "later", "opened", "pointed", "pointed", "stop_kind", "undo_stop", "reminder_done", "started", "ended", "connect", "stop_connecting", "disconnect", "clear_agenda", "retry"]);
+        let what = *random.pick(&["receive", "receive", "receive", "receive", "set_agenda", "set_agenda", "nothing", "nothing", "nothing", "later", "opened", "pointed", "pointed", "stop_kind", "undo_stop", "reminder_done", "started", "ended", "connect", "stop_connecting", "disconnect", "clear_agenda", "retry", "talked", "talked", "talked", "talked", "talk_done", "talk_done", "talk_done", "escape"]);
         let mut step = Step { what: what.to_owned(), wakes: random.one_in(3), on: random.one_in(2), ..Step::default() };
         step.after = match random.below(8) {
             0 | 1 => 0,
@@ -301,8 +370,28 @@ impl Making {
         step.text = match what {
             "reminder_done" => format!("r{}", random.below(4)),
             "connect" => (*random.pick(&[" https://mini.example.ts.net/mcp ", "https://mini.example.ts.net", "nonsense"])).to_owned(),
+            "talked" => (*random.pick(SAID)).to_owned(),
             _ => (*random.pick(SERVERS)).to_owned(),
         };
+        if what == "talked" {
+            step.zone = self.zone.clone();
+            step.service = (!random.one_in(4)).then(|| "Made-up".to_owned());
+        }
+        if what == "talk_done" {
+            // The one that is asked is among the first of a run.
+            let id = 1 + random.below(3) as u64;
+            step.done = Some(match random.below(14) {
+                0..=2 => Done::Reminded { id: "made".to_owned() },
+                3 => Done::RemindersRefused,
+                4 => Done::ReminderFailed,
+                5 => Done::Unmade { removed: random.one_in(2) },
+                6 => Done::ShotSaved { path: "/tmp/a b.png".to_owned() },
+                7 => Done::ShotCopied,
+                8 => random.pick(&[Done::ShotCancelled, Done::ShotRefused, Done::ShotFailed]).clone(),
+                9 | 10 => Done::NotAnswered { id, why: (*random.pick(&["Off", "TooSlow", "Offline", "Failed"])).to_owned() },
+                _ => Done::Answered { id, answer: (*random.pick(&["Far.", "# Far\n- **away**", "\u{200b}", "The moon is about 384,000 kilometres away. It is far, and nobody walks there."])).to_owned() },
+            });
+        }
         if what == "receive" {
             for _ in 0..=random.below(3) { step.bytes.extend(frame(&self.frame(random))) }
             match random.below(12) {
@@ -319,10 +408,10 @@ impl Making {
         let switch = |random: &mut Random| !random.one_in(8);
         step.choice = HelperSettings {
             waiting: switch(random), finished: switch(random), failed: switch(random), servers: Vec::new(), calendar: switch(random), events: switch(random), flights: switch(random),
-            evening: switch(random), reminders: switch(random), due: switch(random), today: switch(random), told: Vec::new(),
+            evening: switch(random), reminders: switch(random), due: switch(random), today: switch(random), ..HelperSettings::default()
         };
         if !random.one_in(4) { step.choice = HelperSettings { calendar: true, reminders: true, ..HelperSettings::default() } }
-        step.screen = Screen { free: !random.one_in(4), away: random.one_in(9), menu_open: random.one_in(9), idle_ms: *random.pick(&[0, 0, 0, 119_999, 120_000, 9_000_000]) };
+        step.screen = Screen { free: !random.one_in(4), bar_free: !random.one_in(5), away: random.one_in(9), menu_open: random.one_in(9), idle_ms: *random.pick(&[0, 0, 0, 119_999, 120_000, 9_000_000]) };
         step
     }
 }
@@ -394,7 +483,7 @@ pub fn cases(module: &mut Module) {
             steps.extend((0..40).map(|_| Step { what: (*random.pick(&["nothing", "nothing", "nothing", "opened", "later"])).to_owned(), wakes: true, ..Step::default() }));
             for step in &mut steps {
                 step.choice = HelperSettings { calendar: true, reminders: true, ..HelperSettings::default() };
-                step.screen.free = true;
+                (step.screen.free, step.screen.bar_free) = (true, true);
             }
             Run { servers: Vec::new(), told: Vec::new(), start: day + random.below(20) as u64 * HOUR, steps }
         })

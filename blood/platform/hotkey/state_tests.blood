@@ -160,11 +160,13 @@ test "the talk shortcut is held like hold to talk and beside it" {
     assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 0), lift(.RightCommand, NONE, 50), press(.RightCommand, RIGHT_COMMAND, 100)]) == "TalkDown@0 Up@50 TalkDown@100"
     assert m.is_active()
     assert course(mut m, [lift(.RightCommand, NONE, 150)]) == "Up@150"
+    assert !m.is_active()
     // Right Command and C is a copy.
     assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 1_000), down(.Letter('C'), RIGHT_COMMAND, 1_050), up(.Letter('C'), RIGHT_COMMAND, 1_100), lift(.RightCommand, NONE, 1_150)]) == "TalkDown@1000 Cancel@1050"
     // The other key ends either of them without starting anything.
     assert course(mut m, [press(.RightOption, RIGHT_OPTION, 2_000), press(.RightCommand, both, 2_100), lift(.RightCommand, RIGHT_OPTION, 2_200), lift(.RightOption, NONE, 2_300)]) == "Down@2000 Cancel@2100"
     assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 3_000), press(.RightOption, both, 3_100), lift(.RightOption, RIGHT_COMMAND, 3_200), lift(.RightCommand, NONE, 3_300)]) == "TalkDown@3000 Cancel@3100"
+    // The release was missed while the listener was off.
     assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 4_000)]) == "TalkDown@4000"
     assert m.reconcile(4_500, { _ => false }) == .Some(onset.core.ports.HotkeyEvent { kind: .Up, at_ms: 4_500 })
     assert !m.is_active()
@@ -173,7 +175,8 @@ test "the talk shortcut is held like hold to talk and beside it" {
 test "of two shortcuts with a key only the first is held" {
     let m = with_talk("F9", "Control+Space")?
     assert course(mut m, [down(.Space, LEFT_CONTROL, 0), down(.Function(9), NONE, 100), up(.Function(9), NONE, 200), up(.Space, LEFT_CONTROL, 300)]) == "TalkDown@0* * * Up@300*"
-    assert course(mut m, [down(.Function(9), NONE, 1_000), down(.Space, LEFT_CONTROL, 1_100), up(.Space, LEFT_CONTROL, 1_200), up(.Function(9), NONE, 1_300), down(.Space, LEFT_CONTROL, 2_000)]) == "Down@1000* * * Up@1300* TalkDown@2000*"
+    assert course(mut m, [down(.Function(9), NONE, 1_000), down(.Space, LEFT_CONTROL, 1_100), up(.Space, LEFT_CONTROL, 1_200), up(.Function(9), NONE, 1_300)]) == "Down@1000* * * Up@1300*"
+    assert course(mut m, [down(.Space, LEFT_CONTROL, 2_000)]) == "TalkDown@2000*"
 }
 
 test "after the listener was off the keyboard says what is still held" {

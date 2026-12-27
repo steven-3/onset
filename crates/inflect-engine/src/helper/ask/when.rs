@@ -432,7 +432,8 @@ fn duration(words: &Words, at: usize) -> Option<(u64, bool, usize)> {
             return Some((2, at + 1));
         }
         if let Some((whole, "5")) = word.split_once('.') {
-            return Some((whole.parse::<u64>().ok()? * 2 + 1, at + 1));
+            let whole = whole.parse::<u64>().ok()?;
+            return Some((whole.saturating_mul(2).saturating_add(1), at + 1));
         }
         let (count, end) = number(words, at)?;
         let count = u64::try_from(count).ok()? * 2;
@@ -446,7 +447,7 @@ fn duration(words: &Words, at: usize) -> Option<(u64, bool, usize)> {
         let word = words.at(at);
         let digits = word.find(|c: char| !c.is_ascii_digit())?;
         let count = word[..digits].parse::<u64>().ok()?;
-        Some((count * 2, &word[digits..], at + 1))
+        Some((count.saturating_mul(2), &word[digits..], at + 1))
     };
     let (halves, unit, end) = match counted(at) {
         Some((halves, end)) => (halves, words.at(end), end + 1),

@@ -104,8 +104,8 @@ pub enum HotkeyEventKind {
     Cancel
     /// The shortcut that pastes the last dictation, once for each press.
     PasteLast
-    /// The shortcut that talks to Onset went down. Its release is `Up`, as for hold to talk, and another key
-    /// while it is held is `Cancel`.
+    /// The shortcut that talks to Onset went down. Its release is `Up`, as for hold to talk, and another
+    /// key while it is held is `Cancel`.
     TalkDown
 }
 

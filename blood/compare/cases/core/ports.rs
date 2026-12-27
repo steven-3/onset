@@ -23,7 +23,7 @@ pub fn cases(module: &mut Module) {
     module.saved::<LiveText>("live_text", &one(r#"{"revision":3,"shown":"a b","settled":null}"#), 5_000);
     let response = r#"{"text":"A.","infer_ms":80,"prompt_tokens":12,"completion_tokens":null}"#;
     module.saved::<LlmResponse>("llm_response", &one(response), 5_000);
-    module.saved::<HotkeyEvent>("hotkey_event", &[r#"{"kind":"DoubleTap","at_ms":12}"#.to_owned(), r#"{"kind":"PasteLast","at_ms":1}"#.to_owned()], 2_000);
+    module.saved::<HotkeyEvent>("hotkey_event", &[r#"{"kind":"DoubleTap","at_ms":12}"#.to_owned(), r#"{"kind":"PasteLast","at_ms":1}"#.to_owned(), r#"{"kind":"TalkDown","at_ms":1}"#.to_owned()], 2_000);
     module.saved::<DeliveryOutcome>("outcome", &one(r#""RefusedSecureInput""#), 1_000);
     let texts = module.some_texts(1_000);
     let mut random = module.random();

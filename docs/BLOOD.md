@@ -341,8 +341,6 @@ Models that answer at once, 5 s of sound, release builds, on an M4 that other wo
 - `HotkeyListener.check_binding` is new: a shortcut has to be one that this system can take before the engine keeps it. Rust asks the same of its listener.
 - A client of a service belongs to one thread at a time. Two requests at once use two, and both stay connected.
 
-Not ported: what the words to Onset mean, `helper/ask` in the Rust. The Blood engine hands them to the app as the Rust does.
-
 Not checked: real models, microphones and apps with the whole engine, a model on this computer through `Writers.Real` (its parts are tested in `llm/local`), `prompt_models.rs`, which needs a model, hours of use, and Windows.
 
 ## Ported

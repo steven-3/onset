@@ -1,0 +1,553 @@
+/// The times people say: "at 5", "tomorrow morning", "in half an hour", "on Friday at noon". English
+/// only, like the commands themselves.
+namespace onset.engine.helper.ask.when
+
+const MINUTE: u64 = 60 * 1000
+const HOURS: i64 = 60
+/// Nobody asks to be reminded between midnight and this hour without saying so.
+const DAY_BEGINS: i64 = 7 * HOURS
+/// Before this hour it is still the night of the day before, and "tomorrow" is after sleeping.
+const NIGHT_ENDS: i64 = 3 * HOURS
+
+@derive(Copy, Eq)
+priv enum Half {
+    Am
+    Pm
+    /// 17:00, or noon.
+    Known
+}
+
+@derive(Copy, Eq)
+priv struct Clock { hour: i64, minute: i64, half: Option<Half> }
+
+@derive(Copy, Eq)
+priv enum Day {
+    Today
+    Tomorrow
+    In(i64)
+    /// From Sunday on. `next`: not the one of this week.
+    Weekday { day: i64, next: bool }
+    Date { month: Option<i64>, day: i64 }
+    NextMonth
+}
+
+@derive(Copy, Eq)
+priv enum Part { Morning, Afternoon, Evening, Night }
+
+/// What was said about the time. Its parts can stand apart: "tomorrow remind me at 5".
+@derive(Eq)
+struct When {
+    priv day: Option<Day> = .None
+    priv part: Option<Part> = .None
+    priv clock: Option<Clock> = .None
+    priv after: Option<u64> = .None
+    /// "Later": it says nothing, but it is no part of the title.
+    priv vague: bool = false
+    /// It can be nothing but a time, also in the middle of a sentence.
+    is_strong: bool = false
+}
+
+/// What was read, and where it ends.
+@derive(Eq)
+struct Said { when: When, end: u64 }
+
+/// When a reminder is due. Without a time, its day.
+@derive(Copy, Eq)
+struct Due { at: u64, whole_day: bool }
+
+fn When.none() -> When { When {} }
+
+fn When.has_clock(w: When) -> bool { w.clock is .Some(_) || w.after is .Some(_) || w.part is .Some(_) }
+
+fn When.is_clear(w: When) -> bool { w.has_clock() || w.day is .Some(_) }
+
+priv fn either<T: Copy>(a: Option<T>, b: Option<T>) -> Option<T> { if a is .Some(_) { a } else { b } }
+
+/// Both together, unless they say two different things.
+fn When.and(w: When, other: When) -> Option<When> {
+    let clash = (w.day is .Some(_) && other.day is .Some(_)) || (w.clock is .Some(_) && other.clock is .Some(_)) || (w.part is .Some(_) && other.part is .Some(_)) ||
+        (w.after is .Some(_) && other.is_clear()) || (other.after is .Some(_) && w.is_clear())
+    if clash { return .None }
+    .Some(When {
+        day: either(w.day, other.day)
+        part: either(w.part, other.part)
+        clock: either(w.clock, other.clock)
+        after: either(w.after, other.after)
+        vague: w.vague || other.vague
+        is_strong: w.is_strong || other.is_strong || (w.day is .Some(_) && other.clock is .Some(_))
+    })
+}
+
+priv fn next_minute(time: u64) -> u64 { (time + MINUTE - 1) / MINUTE * MINUTE }
+
+/// When the clock shows `minute`, which may be one of the next day.
+priv fn moment(zone: onset.engine.helper.agenda.Zone, day: i64, minute: i64) -> u64 { zone.at(day + minute / (24 * HOURS), minute % (24 * HOURS)) }
+
+/// The moment it means. A time that is over today, said with "today", is no clear time.
+fn When.due(w: When, zone: onset.engine.helper.agenda.Zone, now: u64) -> Due {
+    if w.after is .Some(after) { return Due { at: next_minute(now + after), whole_day: false } }
+    let (today, minute) = zone.local(now)
+    let is_of_today = w.day is .None | .Some(.Today)
+    let minutes: Vec<i64> = if w.clock is .Some(clock) { clock.minutes(w.part, is_of_today) } else if w.part is .Some(part) { [part.usual()] } else { [] }
+    let day = if w.day is .Some(said) { resolve(said, today, minute) } else { today }
+    if minutes.is_empty() { return Due { at: zone.at(day, 0), whole_day: true } }
+    if day != today { return Due { at: moment(zone, day, minutes[0]), whole_day: false } }
+    let said_today = w.day is .Some(.Today) || (w.day is .None && w.part is .Some(.Night))
+    if w.clock is .None && said_today {
+        // This afternoon, said in the afternoon, is soon.
+        let usual = moment(zone, today, minutes[0])
+        return Due { at: if usual > now { usual } else { next_minute(now + HOURS.to_u64() * MINUTE) }, whole_day: false }
+    }
+    if w.day is .Some(_) {
+        for one in minutes {
+            let at = moment(zone, day, one)
+            if at > now { return Due { at, whole_day: false } }
+        }
+        return Due { at: zone.at(day, 0), whole_day: true }
+    }
+    let is_exact = w.part is .Some(_) || (w.clock is .Some(clock) && clock.half is .Some(_))
+    let earliest: Option<u64> = .None
+    for on in [today, today + 1] {
+        for one in minutes {
+            let at = moment(zone, on, one)
+            if at > now {
+                let (_, local) = zone.local(at)
+                if is_exact || minute < DAY_BEGINS || local >= DAY_BEGINS { return Due { at, whole_day: false } }
+                earliest = .Some(std.num.min(earliest ?? at, at))
+            }
+        }
+    }
+    Due { at: earliest ?? moment(zone, today, minutes[0]), whole_day: false }
+}
+
+/// The minutes of the day it can mean, the likelier first, or by time when it is about today. More than
+/// a day: after midnight.
+priv fn Clock.minutes(c: Clock, part: Option<Part>, by_time: bool) -> Vec<i64> {
+    let twelve = c.hour % 12
+    let am = twelve * HOURS + c.minute
+    let pm = am + 12 * HOURS
+    if c.half is .Some(half) {
+        return match half {
+            .Am => [am]
+            .Pm => [pm]
+            .Known => [c.hour * HOURS + c.minute]
+        }
+    }
+    let .Some(of) = part else {
+        if by_time { return [am, pm] }
+        return if (twelve >= 1 && twelve < 7) || c.hour == 12 { [pm] } else { [am] }
+    }
+    if of is .Morning { return [am] }
+    if of is .Afternoon | .Evening && c.hour != 12 { return [pm] }
+    if of is .Evening | .Night && (c.hour == 12 || twelve < 5) { return [am + 24 * HOURS] }
+    [pm]
+}
+
+priv fn Part.usual(p: Part) -> i64 {
+    match p {
+        .Morning => 9 * HOURS
+        .Afternoon => 15 * HOURS
+        .Evening => 19 * HOURS
+        .Night => 20 * HOURS
+    }
+}
+
+/// `rem_euclid` and `div_euclid`, for `by` above zero.
+priv fn left(value: i64, by: i64) -> i64 { (value % by + by) % by }
+
+priv fn times(value: i64, by: i64) -> i64 { (value - left(value, by)) / by }
+
+priv fn resolve(day: Day, today: i64, minute: i64) -> i64 {
+    match day {
+        .Today => today
+        .Tomorrow => if minute < NIGHT_ENDS { today } else { today + 1 }
+        .In(days) => today + days
+        .Weekday { day: wanted, next } => {
+            let now = weekday(today)
+            let ahead = left(wanted - now - 1, 7) + 1
+            // Weeks begin on Monday here.
+            let is_this_week = (now + 6) % 7 + ahead < 7
+            today + ahead + if next && is_this_week { 7 } else { 0 }
+        }
+        .Date { month, day: wanted } => {
+            let now = civil(today)
+            for on in 0i64..24 {
+                let months = now.month - 1 + on
+                let at = months % 12 + 1
+                if (month ?? at) == at {
+                    let found = days(now.year + months / 12, at, wanted)
+                    if found >= today && civil(found).month == at { return found }
+                }
+            }
+            today
+        }
+        .NextMonth => {
+            let now = civil(today)
+            days(now.year + now.month / 12, now.month % 12 + 1, 1)
+        }
+    }
+}
+
+/// Sunday is 0. Days count from the first of 1970, a Thursday.
+fn weekday(day: i64) -> i64 { left(day + 4, 7) }
+
+@derive(Copy, Eq)
+struct Date { year: i64, month: i64, day: i64 }
+
+/// The days from 1970 to a date, and back (Howard Hinnant's `days_from_civil`).
+priv fn days(year_of: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year_of - 1 } else { year_of }
+    let of_era = left(year, 400)
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+    times(year, 400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
+fn civil(day_of: i64) -> Date {
+    let day = day_of + 719_468
+    let of_era = left(day, 146_097)
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year + year / 4 - year / 100)
+    let shifted = (5 * of_year + 2) / 153
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
+    Date { year: year + times(day, 146_097) * 400 + if month <= 2 { 1 } else { 0 }, month, day: of_year - (153 * shifted + 2) / 5 + 1 }
+}
+
+const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+// Reading
+
+/// The time that starts at `from`, as long as it goes on.
+fn read(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> {
+    let .Some(all) = piece(words, from) else { return .None }
+    while piece(words, all.end) is .Some(more) {
+        let .Some(both) = all.when.and(more.when) else { break }
+        all = Said { when: both, end: more.end }
+    }
+    .Some(all)
+}
+
+priv fn word(words: [onset.engine.helper.ask.words.Word], i: u64) -> view str from { words } { onset.engine.helper.ask.words.at(words, i) }
+
+priv fn reads_any(words: [onset.engine.helper.ask.words.Word], from: u64, some: [str]) -> Option<u64> {
+    for one in some { if onset.engine.helper.ask.words.reads(words, from, one) is .Some(end) { return .Some(end) } }
+    .None
+}
+
+priv fn piece(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> {
+    let first = word(words, from)
+    if first.is_empty() { return .None }
+    if vague(words, from) is .Some(said) { return .Some(said) }
+    if after(words, from) is .Some(said) { return .Some(said) }
+    if day(words, from) is .Some(said) { return .Some(said) }
+    if part(words, from) is .Some(said) { return .Some(said) }
+    let start = from
+    let is_said = false
+    match first {
+        "at" | "by" | "around" | "before" | "@" => {
+            is_said = true
+            start = if first == "at" && word(words, from + 1) is "about" | "around" | "exactly" { from + 2 } else { from + 1 }
+        }
+        "for" => start = from + 1
+        _ => ()
+    }
+    let .Some(read) = clock(words, start, is_said) else { return .None }
+    if is_said || read.is_strong { .Some(Said { when: When { clock: .Some(read.clock), is_strong: read.is_strong }, end: read.end }) } else { .None }
+}
+
+priv const VAGUE: [str; 12] = ["later today", "later on", "later", "soon", "sometime today", "sometime", "at some point today", "at some point", "in a bit", "in a little bit", "in a while", "in a little while"]
+
+priv fn vague(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> {
+    let .Some(end) = reads_any(words, from, VAGUE) else { return .None }
+    .Some(Said { when: When { vague: true, is_strong: true }, end })
+}
+
+/// "in 20 minutes", "in an hour and a half", "two hours from now", "in 3 days".
+priv fn after(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> {
+    let is_in = word(words, from) is "in" | "within"
+    let .Some(all) = duration(words, if is_in { from + 1 } else { from }) else { return .None }
+    let and_more: Option<Duration> = if !all.whole_days && word(words, all.end) == "and" { duration(words, all.end + 1) } else { .None }
+    let more: Option<Duration> = duration(words, all.end)
+    if and_more is .Some(next) && !next.whole_days {
+        all.minutes += next.minutes
+        all.end = next.end
+    } else if onset.engine.helper.ask.words.reads(words, all.end, "and a half") is .Some(next) {
+        // "in an hour and a half"
+        if word(words, all.end - 1).starts_with("hour") { all.minutes += 30 }
+        all.end = next
+    } else if more is .Some(next) && !next.whole_days {
+        // "in 1 hour 20 minutes"
+        all.minutes += next.minutes
+        all.end = next.end
+    }
+    if onset.engine.helper.ask.words.reads(words, all.end, "from now") is .Some(next) {
+        all.end = next
+    } else if !is_in {
+        return .None
+    } else if word(words, all.end) == "time" {
+        all.end += 1
+    }
+    let when = When { is_strong: true }
+    if all.whole_days { when.day = .Some(.In((all.minutes / (24 * 60)).to_i64())) } else { when.after = .Some(std.num.max(all.minutes, 1) * MINUTE) }
+    .Some(Said { when, end: all.end })
+}
+
+/// `whole_days`: it counts in days.
+@derive(Copy)
+priv struct Duration { minutes: u64, whole_days: bool, end: u64 }
+
+priv fn duration(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Duration> {
+    if reads_any(words, from, ["half an hour", "half hour", "a half hour"]) is .Some(end) { return .Some(Duration { minutes: 30, whole_days: false, end }) }
+    if reads_any(words, from, ["a quarter of an hour", "quarter of an hour"]) is .Some(end) { return .Some(Duration { minutes: 15, whole_days: false, end }) }
+    if reads_any(words, from, ["three quarters of an hour"]) is .Some(end) { return .Some(Duration { minutes: 45, whole_days: false, end }) }
+    if counted(words, from) is .Some(count) { return of_unit(count.halves, word(words, count.end), count.end + 1) }
+    // "20min" is one word.
+    let glued = word(words, from)
+    let digits: u64 = 0
+    while digits < glued.len() && std.text.is_ascii_digit(glued.byte(digits)) { digits += 1 }
+    if digits == glued.len() { return .None }
+    let .Some(count) = onset.engine.helper.ask.words.natural(glued[..digits]) else { return .None }
+    of_unit(count.saturating_mul(2), glued[digits..], from + 1)
+}
+
+priv fn of_unit(halves: u64, unit: str, end: u64) -> Option<Duration> {
+    let count = std.num.min(halves, 2 * 10_000)
+    let minutes: u64 = 1
+    let whole_days = false
+    match unit {
+        "minute" | "minutes" | "min" | "mins" | "m" => ()
+        "hour" | "hours" | "hr" | "hrs" | "h" => minutes = 60
+        "second" | "seconds" | "secs" | "sec" => return .Some(Duration { minutes: (count + 119) / 120, whole_days: false, end })
+        "day" | "days" => {
+            minutes = 24 * 60
+            whole_days = true
+        }
+        "week" | "weeks" => {
+            minutes = 7 * 24 * 60
+            whole_days = true
+        }
+        _ => return .None
+    }
+    .Some(Duration { minutes: count * minutes / 2, whole_days, end })
+}
+
+@derive(Copy)
+priv struct Count { halves: u64, end: u64 }
+
+/// How many of something, in halves, for "2.5 hours".
+priv fn counted(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Count> {
+    if reads_any(words, from, ["a couple of", "a couple", "couple of"]) is .Some(end) { return .Some(Count { halves: 4, end }) }
+    // Of minutes it is five, of anything else three.
+    if onset.engine.helper.ask.words.reads(words, from, "a few") is .Some(end) { return .Some(Count { halves: if word(words, end).starts_with("min") { 10 } else { 6 }, end }) }
+    let first = word(words, from)
+    if first is "a" | "an" { return .Some(Count { halves: 2, end: from + 1 }) }
+    if onset.core.strings.find(first, { c => c == '.' }) is .Some(dot) && first[dot + 1..] == "5" {
+        let .Some(count) = onset.engine.helper.ask.words.natural(first[..dot]) else { return .None }
+        return .Some(Count { halves: count.saturating_mul(2).saturating_add(1), end: from + 1 })
+    }
+    let .Some(count) = onset.engine.helper.ask.words.number(words, from) else { return .None }
+    let halves = count.value.to_u64() * 2
+    if onset.engine.helper.ask.words.reads(words, count.end, "and a half") is .Some(end) { .Some(Count { halves: halves + 1, end }) } else { .Some(Count { halves, end: count.end }) }
+}
+
+priv fn of_day(day: Day, end: u64, is_strong: bool) -> Option<Said> { .Some(Said { when: When { day: .Some(day), is_strong }, end }) }
+
+priv fn day(words: [onset.engine.helper.ask.words.Word], start: u64) -> Option<Said> {
+    let from = if word(words, start) is "on" | "by" | "for" | "until" { start + 1 } else { start }
+    if reads_any(words, from, ["the day after tomorrow", "day after tomorrow"]) is .Some(end) { return of_day(.In(2), end, true) }
+    if reads_any(words, from, ["end of the day", "the end of the day", "end of day", "eod"]) is .Some(end) { return .Some(Said { when: When { day: .Some(.Today), clock: .Some(Clock { hour: 17, minute: 0, half: .Some(.Known) }), is_strong: true }, end }) }
+    let first = word(words, from)
+    match first {
+        "today" => return of_day(.Today, from + 1, false)
+        "tomorrow" | "tomorrows" | "tmrw" => return of_day(.Tomorrow, from + 1, false)
+        "tonight" => return .Some(Said { when: When { day: .Some(.Today), part: .Some(.Night) }, end: from + 1 })
+        _ => ()
+    }
+    let next = first == "next"
+    let name = if first is "next" | "this" | "coming" { from + 1 } else { from }
+    match word(words, name) {
+        "week" => if next { return of_day(.In(7), name + 1, false) }
+        "month" => if next { return of_day(.NextMonth, name + 1, false) }
+        "weekend" => return of_day(.Weekday { day: 6, next }, name + 1, false)
+        "the" => if word(words, name + 1) == "weekend" { return of_day(.Weekday { day: 6, next }, name + 2, false) }
+        _ => ()
+    }
+    if place_in(WEEKDAYS, word(words, name)) is .Some(weekday) { return of_day(.Weekday { day: weekday, next }, name + 1, false) }
+    // "January 5", "January 5th", "the 5th of January", "on the 5th"
+    if month(first) is .Some(found) && date(word(words, from + 1), true) is .Some(of_month) { return of_day(.Date { month: .Some(found + 1), day: of_month }, from + 2, true) }
+    let has_the = first == "the"
+    let at = if has_the { from + 1 } else { from }
+    let .Some(plain) = date(word(words, at), true) else { return .None }
+    let end = at + 1
+    let named = if word(words, end) == "of" { end + 1 } else { end }
+    if month(word(words, named)) is .Some(found) { return of_day(.Date { month: .Some(found + 1), day: plain }, named + 1, true) }
+    let .Some(ordinal) = date(word(words, at), false) else { return .None }
+    if word(words, start) == "on" && has_the { of_day(.Date { month: .None, day: ordinal }, end, false) } else { .None }
+}
+
+/// The place of a day or a month, also with an "s" behind it.
+priv fn place_in(names: [str], word: str) -> Option<i64> {
+    for i in 0..names.len() {
+        let name = onset.core.chars.ascii_lowercase(names[i])
+        if word == name || (word.len() == name.len() + 1 && word.starts_with(name) && word.ends_with("s")) { return .Some(i.to_i64()) }
+    }
+    .None
+}
+
+/// "May" is also a word of its own, so it needs its number right behind it, as all of them do.
+priv fn month(word: str) -> Option<i64> {
+    if place_in(MONTHS, word) is .Some(found) { return .Some(found) }
+    if word.len() != 3 { return .None }
+    for i in 0..MONTHS.len() { if onset.core.chars.ascii_lowercase(MONTHS[i][..3]) == onset.core.chars.ascii_lowercase(word) { return .Some(i.to_i64()) } }
+    .None
+}
+
+/// `plain`: also "5", and not only "5th".
+priv fn date(word: str, plain: bool) -> Option<i64> {
+    match word {
+        "first" => return .Some(1)
+        "second" => return .Some(2)
+        "third" => return .Some(3)
+        "fourth" => return .Some(4)
+        "fifth" => return .Some(5)
+        "sixth" => return .Some(6)
+        "seventh" => return .Some(7)
+        "eighth" => return .Some(8)
+        "ninth" => return .Some(9)
+        "tenth" => return .Some(10)
+        "eleventh" => return .Some(11)
+        "twelfth" => return .Some(12)
+        _ => ()
+    }
+    let digits = word.len()
+    while digits > 0 && std.text.is_ascii_alpha(word.byte(digits - 1)) { digits -= 1 }
+    let ending: view str = word[digits..]
+    let fits = ending is "st" | "nd" | "rd" | "th" || (plain && ending.is_empty())
+    if fits && onset.engine.helper.ask.words.whole(word[..digits]) is .Some(day) && day >= 1 && day <= 31 { .Some(day) } else { .None }
+}
+
+priv fn part(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> {
+    let first = word(words, from)
+    let second = word(words, from + 1)
+    let is_this = first == "this"
+    let name = from
+    if is_this || (first == "at" && second == "night") {
+        name = from + 1
+    } else if first == "in" && second == "the" {
+        name = from + 2
+    } else {
+        // "tomorrow morning", "Monday evening"
+        if from == 0 { return .None }
+        let .Some(before) = day(words, from - 1) else { return .None }
+        if before.end != from { return .None }
+    }
+    let named: Part = match word(words, name) {
+        "morning" | "mornings" => .Morning
+        "afternoon" => .Afternoon
+        "evening" => .Evening
+        "night" => .Night
+        _ => return .None
+    }
+    .Some(Said { when: When { day: if is_this { .Some(.Today) } else { .None }, part: .Some(named) }, end: name + 1 })
+}
+
+/// A time of day, where it ends, and whether it can be nothing else.
+@derive(Copy)
+priv struct Read { clock: Clock, end: u64, is_strong: bool }
+
+priv fn known(hour: i64, end: u64) -> Option<Read> { .Some(Read { clock: Clock { hour, minute: 0, half: .Some(.Known) }, end, is_strong: true }) }
+
+priv fn hour_of(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<onset.engine.helper.ask.words.Number> {
+    let .Some(found) = onset.engine.helper.ask.words.number(words, from) else { return .None }
+    if found.value >= 1 && found.value <= 12 { .Some(found) } else { .None }
+}
+
+/// `is_said`: after "at", where a bare number is an hour.
+priv fn clock(words: [onset.engine.helper.ask.words.Word], from: u64, is_said: bool) -> Option<Read> {
+    let first = word(words, from)
+    match first {
+        "noon" | "midday" | "lunchtime" => return known(12, from + 1)
+        "lunch" => if is_said { return known(12, from + 1) }
+        "midnight" => return known(24, from + 1)
+        _ => ()
+    }
+    if onset.engine.helper.ask.words.reads(words, from, "half past") is .Some(at) {
+        let .Some(hour) = hour_of(words, at) else { return .None }
+        return with_half(words, hour.value, 30, hour.end, true)
+    }
+    if beside_the_hour(words, from) is .Some(read) { return .Some(read) }
+
+    // "5pm", "5:30pm", "17:00", "5.30", "1730"
+    let is_glued = (first.ends_with("am") || first.ends_with("pm")) && std.text.is_ascii_digit(first.byte(0))
+    let digits: view str = if is_glued { first[..first.len() - 2] } else { first }
+    if onset.core.strings.find(digits, { c => c == ':' || c == '.' || c == 'h' }) is .Some(sign) && digits.len() == sign + 3 {
+        let hour = onset.engine.helper.ask.words.whole(digits[..sign])
+        let minute = onset.engine.helper.ask.words.whole(digits[sign + 1..])
+        if hour is .Some(h) && minute is .Some(m) && h <= 24 && m < 60 { return if is_glued { glued_half(first, h, m, from + 1) } else { with_half(words, h, m, from + 1, true) } }
+    }
+    if digits.len() >= 3 && digits.len() <= 4 && onset.engine.helper.ask.words.whole(digits) is .Some(value) {
+        let hour = value / 100
+        let minute = value % 100
+        if hour > 24 || minute > 59 || !(is_glued || is_said) { return .None }
+        return if is_glued { glued_half(first, hour, minute, from + 1) } else { with_half(words, hour, minute, from + 1, false) }
+    }
+    if is_glued {
+        let .Some(hour) = onset.engine.helper.ask.words.whole(digits) else { return .None }
+        return glued_half(first, hour, 0, from + 1)
+    }
+    let .Some(hour) = onset.engine.helper.ask.words.number(words, from) else { return .None }
+    if hour.value > 24 { return .None }
+    if reads_any(words, hour.end, ["oclock", "o clock"]) is .Some(end) { return with_half(words, hour.value, 0, end, true) }
+    // "five thirty", "5 30", "five oh five"
+    let has_oh = word(words, hour.end) is "oh" | "o"
+    if onset.engine.helper.ask.words.number(words, if has_oh { hour.end + 1 } else { hour.end }) is .Some(minute) {
+        let fits = if has_oh { minute.value < 10 } else { minute.value >= 10 && minute.value < 60 }
+        if fits && (is_said || half_at(words, minute.end) is .Some(_)) { return with_half(words, hour.value, minute.value, minute.end, false) }
+    }
+    with_half(words, hour.value, 0, hour.end, false)
+}
+
+/// "Quarter past five", "ten to six".
+priv fn beside_the_hour(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Read> {
+    let quarter = if word(words, from) == "a" { from + 1 } else { from }
+    let minutes: i64 = 15
+    let end = quarter + 1
+    if word(words, quarter) != "quarter" {
+        let .Some(count) = onset.engine.helper.ask.words.number(words, from) else { return .None }
+        minutes = count.value
+        end = if word(words, count.end) == "minutes" { count.end + 1 } else { count.end }
+    }
+    if minutes < 1 || minutes > 59 { return .None }
+    let .Some(hour) = hour_of(words, end + 1) else { return .None }
+    match word(words, end) {
+        "past" | "after" => with_half(words, hour.value, minutes, hour.end, true)
+        "to" | "till" | "before" => with_half(words, (hour.value + 10) % 12 + 1, 60 - minutes, hour.end, true)
+        _ => .None
+    }
+}
+
+priv fn glued_half(word: str, hour: i64, minute: i64, end: u64) -> Option<Read> {
+    if hour > 24 { return .None }
+    let half: Half = if hour > 12 { .Known } else if word.ends_with("am") { .Am } else { .Pm }
+    .Some(Read { clock: Clock { hour, minute, half: .Some(half) }, end, is_strong: true })
+}
+
+@derive(Copy)
+priv struct HalfRead { half: Half, end: u64 }
+
+priv fn half_at(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<HalfRead> {
+    let is_split = word(words, from + 1) == "m"
+    match word(words, from) {
+        "am" => .Some(HalfRead { half: .Am, end: from + 1 })
+        "pm" => .Some(HalfRead { half: .Pm, end: from + 1 })
+        "a" => if is_split { .Some(HalfRead { half: .Am, end: from + 2 }) } else { .None }
+        "p" => if is_split { .Some(HalfRead { half: .Pm, end: from + 2 }) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn with_half(words: [onset.engine.helper.ask.words.Word], hour: i64, minute: i64, end: u64, is_strong: bool) -> Option<Read> {
+    // "17 pm" is said now and then.
+    if half_at(words, end) is .Some(read) { return .Some(Read { clock: Clock { hour, minute, half: .Some(if hour > 12 { .Known } else { read.half }) }, end: read.end, is_strong: true }) }
+    .Some(Read { clock: Clock { hour, minute, half: if hour > 12 || hour == 0 { .Some(.Known) } else { .None } }, end, is_strong })
+}
