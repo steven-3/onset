@@ -3,10 +3,15 @@ namespace compare.text.smart.code
 @derive(std.Json)
 priv struct Word { word: str, rest: str }
 
+@derive(std.Json)
+priv struct Dictation { text: str, place: onset.core.style.CodePlace }
+
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "is_code" => c.run(onset.text.smart.code.is_code)
         "keeps_its_case" => c.run<Word, bool> { i => onset.text.smart.code.keeps_its_case(i.word, i.rest) }
+        "write" => c.run<Dictation, Option<str>> { i => onset.text.smart.code.write(i.text, i.place) }
+        "command_line" => c.run<Dictation, Option<str>> { i => onset.text.smart.code.command_line(i.text, i.place) }
         _ => {}
     }
 }

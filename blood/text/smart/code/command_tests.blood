@@ -1,0 +1,33 @@
+namespace onset.text.smart.code.command
+
+priv fn assert_command(said: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(said, read(said, .Terminal) ?? "no command", want) }
+
+test "a command is written as it is typed" {
+    assert_command("Git checkout dash b feature slash dark mode.", "git checkout -b feature/dark-mode")
+    assert_command("get status", "git status")
+    assert_command("NPM run dev", "npm run dev")
+    assert_command("Sudo rm dash rf build", "sudo rm -rf build")
+    assert_command("chmod plus x run dot sh", "chmod +x run.sh")
+    assert_command("Docker compose up dash d", "docker compose up -d")
+    assert_command("cat log dot txt pipe grep timeout", "cat log.txt | grep timeout")
+    assert_command("npm install at types slash node", "npm install @types/node")
+    assert_command("ssh deploy at example dot com", "ssh deploy@example.com")
+    assert_command("Slash compact", "/compact")
+    assert_command("Clear.", "clear")
+}
+
+test "a message stands in quotes that the terminal does not read" {
+    assert_command("git commit dash m fix the login page.", "git commit -m \"fix the login page\"")
+    assert_command("git commit dash m it costs $$40", "git commit -m 'it costs $$40'")
+    assert_command("git commit dash m it's $$40 now", "git commit -m \"it's \\$$40 now\"")
+    assert_command("git commit dash m fix it and and git push", "git commit -m \"fix it\" && git push")
+}
+
+test "a sentence is no command" {
+    for said in ["git status shows nothing", "Get pull requests", "Open the door", "Slash prices", "Make it work", "git push, no wait", "Go home"] { assert_command(said, "no command") }
+}
+
+test "what may delete everything is not guessed" {
+    for said in ["rm star", "rm dash rf slash", "rm dash rf tilde slash star", "rm dash rf dot"] { assert_command(said, "no command") }
+    assert_command("rm dash rf source slash old", "rm -rf source/old")
+}

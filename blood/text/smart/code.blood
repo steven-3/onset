@@ -1,15 +1,33 @@
 namespace onset.text.smart.code
 
-// Code said out loud. The port of `crates/inflect-text/src/smart/code/mod.rs`, so far only what other
-// modules use.
+// Code said out loud, written as one would type it: "config dot py" is "config.py", "dash dash verbose"
+// is "--verbose" and "git checkout dash b" is "git checkout -b". "Dot", "dash", "slash" and "at" are
+// ordinary words too, so a sign is written only where what it joins shows what is meant: a file ending,
+// a web address, a program, a folder. The port of `crates/inflect-text/src/smart/code/mod.rs`.
+//
+// Where the words go decides how much of that is enough (`CodePlace`). In mail, chat and notes only what
+// can be nothing else changes. A terminal gets a whole command as it is typed there (`code.command`),
+// and everything else is read sign by sign (`code.signs`).
+//
+// Runs on the transcript, before filler removal takes "dash dash" for a stutter.
 
 /// The place a mode writes for, when the app the words go to is not known.
 pub fn place_of(mode: onset.core.mode.ModeKind) -> onset.core.style.CodePlace { if mode is .Prompt { .Code } else { .Prose } }
 
+/// `text` with the code in it written as code, or `None` when there is none.
+pub fn write(text: str, place: onset.core.style.CodePlace) -> Option<str> { onset.text.smart.code.signs.write(text, place) }
+
+/// The command `text` is, when it is one from its first word to its last.
+pub fn command_line(text: str, place: onset.core.style.CodePlace) -> Option<str> {
+    if place is .Prose { .None } else { onset.text.smart.code.command.read(text, place) }
+}
+
 /// A word that is written as it stands, at the start of a sentence too: "config.py", ".env", "npm",
 /// "--force", and "git" before one of its commands. `rest` is the text after the word.
 pub fn keeps_its_case(word: str, rest: str) -> bool {
-    let name = onset.core.strings.trim_end_set(word, ".,;:!?)\"")
+    let end = word.len()
+    while end > 0 && ends_a_word(word.byte(end - 1)) { end -= 1 }
+    let name: view str = word[..end]
     let bytes: [u8] = name
     if bytes.len() == 0 { return false }
     let sign = bytes[0]
@@ -31,6 +49,13 @@ pub fn keeps_its_case(word: str, rest: str) -> bool {
     let dot = bytes.len()
     while dot > 0 && bytes[dot - 1] != '.' { dot -= 1 }
     dot > 0 && (onset.text.smart.code.tables.is_file_ending(name[dot..]) || is_domain(name))
+}
+
+priv fn ends_a_word(sign: u8) -> bool {
+    match sign {
+        '.' | ',' | ';' | ':' | '!' | '?' | ')' | '"' => true
+        _ => false
+    }
 }
 
 /// A word that only code, a path or an address is: "src/main.rs", "--force", "robin@example.com".
@@ -62,4 +87,413 @@ pub fn is_domain(text: str) -> bool {
         }
     }
     label > 0 && onset.text.smart.code.tables.is_domain_ending(text[label..])
+}
+
+pub fn is_letter(word: onset.text.smart.words.Word) -> bool { word.core.len() == 1 && std.text.is_ascii_alpha(word.core.byte(0)) }
+
+/// The program called `name`, in any case.
+pub fn program(name: str) -> Option<onset.text.smart.code.tables.Program> {
+    if name.len() > 10 { return .None }
+    onset.text.smart.code.tables.program(onset.core.chars.ascii_lowercase(name))
+}
+
+/// How many plain words may follow the command `word` of `program`, both in any case.
+pub fn command_of(program: str, word: str) -> Option<u64> {
+    let command = onset.core.strings.trim_end_set(word, ".,")
+    onset.text.smart.code.tables.words_after(onset.core.chars.ascii_lowercase(program), onset.core.chars.ascii_lowercase(command))
+}
+
+/// The words of a dictation, and what the signs among them stand for.
+pub struct Line {
+    pub words: Vec<onset.text.smart.words.Word>
+    /// What each word is a sign for, "at" included, and 0 for one that is none.
+    priv signs: Vec<u8>
+    pub place: onset.core.style.CodePlace
+    /// All of it is one command, where "my dash app" can only be a name.
+    pub whole: bool
+    /// It names a program that deletes, so nothing in it is guessed: "source" stays "source".
+    pub deletes: bool
+}
+
+priv fn sign_of(word: onset.text.smart.words.Word) -> u8 {
+    match word.lower() {
+        "at" => '@'
+        "dot" => '.'
+        "slash" => '/'
+        "dash" | "hyphen" => '-'
+        "underscore" => '_'
+        _ => 0
+    }
+}
+
+/// The gap between two words the recognizer joined with a hyphen.
+pub const HYPHEN: str = "-"
+
+/// Adds `word`, or the words in it that the recognizer joined with the sign they name: "Dash-dash
+/// verbose" and "slash-compact".
+priv fn push_sign_words(mut words: Vec<onset.text.smart.words.Word>, move word: onset.text.smart.words.Word) {
+    let core = word.core
+    let trail = word.trail
+    let to = core.find_byte_in(0, core.len(), '-')
+    let first: view str = core[..to]
+    let named = to < core.len() && onset.core.chars.ascii_lowercase(first) is "dash" | "dot" | "slash"
+    if !named || core.ends_with("-") || core.contains("--") {
+        words.push(move word)
+        return
+    }
+    words.push(onset.text.smart.words.Word { gap: word.gap, lead: word.lead, core: first, trail: "" })
+    let from = to + 1
+    while from <= core.len() {
+        let end = core.find_byte_in(from, core.len(), '-')
+        let part: view str = core[from..end]
+        // Written as it was heard when the sign turns out to be a word: "dash-cam".
+        words.push(onset.text.smart.words.Word { gap: "-", lead: "", core: part, trail: if end == core.len() { trail } else { "" } })
+        from = end + 1
+    }
+}
+
+/// The names from a word on that signs join, such as "src/main.rs". Each is the start of the next.
+pub struct Chains {
+    text: str
+    /// How much of `text` each name is, and the index after its last word, the shortest first.
+    cuts: Vec<Cut>
+}
+
+@derive(Copy)
+struct Cut { len: u64, end: u64 }
+
+pub fn Chains.len(chains: Chains) -> u64 { chains.cuts.len() }
+
+/// The name at place `k`, the longest first.
+pub fn Chains.text(chains: Chains, k: u64) -> view str { chains.text[..chains.cuts[chains.cuts.len() - 1 - k].len] }
+
+/// The index after the last word of the name at place `k`.
+pub fn Chains.end(chains: Chains, k: u64) -> u64 { chains.cuts[chains.cuts.len() - 1 - k].end }
+
+pub fn Line.of(text: str, place: onset.core.style.CodePlace) -> Line {
+    let words: Vec<onset.text.smart.words.Word> = Vec.with_capacity(text.len() / 5 + 1)
+    for word in onset.text.smart.words.split(text) { push_sign_words(mut words, move word) }
+    with_signs(move words, place, false)
+}
+
+/// `text` with only the words of a command in it.
+pub fn Line.of_a_command(text: str, place: onset.core.style.CodePlace) -> Line {
+    let words: Vec<onset.text.smart.words.Word> = Vec.with_capacity(text.len() / 5 + 1)
+    for word in onset.text.smart.words.split(text) { push_sign_words(mut words, move word) }
+    words.retain({ word => !(word.lower() is "um" | "uh" | "er") })
+    with_signs(move words, place, true)
+}
+
+priv fn with_signs(move words: Vec<onset.text.smart.words.Word>, place: onset.core.style.CodePlace, whole: bool) -> Line {
+    let signs: Vec<u8> = Vec.with_capacity(words.len())
+    let deletes = false
+    for word in words {
+        signs.push(sign_of(word))
+        if word.lower() is "rm" | "rmdir" { deletes = true }
+    }
+    Line { words, signs, place, whole, deletes }
+}
+
+/// A chain as it is written where the line goes.
+pub fn Line.written(line: Line, chain: str) -> str { written(chain, !line.deletes) }
+
+pub fn Line.in_code(line: Line) -> bool { !(line.place is .Prose) }
+
+pub fn Line.is(line: Line, i: u64, word: str) -> bool { i < line.words.len() && line.words[i].is(word) }
+
+/// Word `i` in lower case, and "" where there is none.
+pub fn Line.lower(line: Line, i: u64) -> str { if i < line.words.len() { line.words[i].lower() } else { "" } }
+
+/// No pause stands between word `i` and the next one.
+pub fn Line.joined(line: Line, i: u64) -> bool {
+    line.words[i].trail.len() == 0 && i + 1 < line.words.len() && line.words[i + 1].lead.len() == 0 && !line.words[i + 1].starts_line()
+}
+
+/// A word stands before word `i` in its clause.
+pub fn Line.has_before(line: Line, i: u64) -> bool { i > 0 && !line.words[i - 1].ends_clause() && !line.words[i].starts_line() }
+
+/// The word before word `i` in its clause, in lower case, and "" where there is none.
+pub fn Line.before(line: Line, i: u64) -> str { if line.has_before(i) { line.words[i - 1].lower() } else { "" } }
+
+/// A word stands at `end` with no pause before it.
+pub fn Line.has_after(line: Line, end: u64) -> bool { end < line.words.len() && !line.words[end - 1].ends_clause() && !line.words[end].starts_line() }
+
+/// The word at `end` in lower case, when no pause comes before it, and "" otherwise.
+pub fn Line.after(line: Line, end: u64) -> str { if line.has_after(end) { line.words[end].lower() } else { "" } }
+
+/// A word that is `wanted` stands in the same sentence, at most ten words away.
+pub fn Line.near(line: Line, i: u64, wanted: str -> bool) -> bool {
+    let k = i
+    while k > i.saturating_sub(10) {
+        k -= 1
+        if line.words[k].ends_sentence() { break }
+        if wanted(line.words[k].lower()) { return true }
+    }
+    for at in i..std.num.min(i + 11, line.words.len()) {
+        if wanted(line.words[at].lower()) { return true }
+        if line.words[at].ends_sentence() { break }
+    }
+    false
+}
+
+/// The sign that word `i` names, and 0 for none. "At" is most often the word.
+pub fn Line.sign(line: Line, i: u64) -> u8 { if i < line.signs.len() && line.signs[i] != '@' { line.signs[i] } else { 0 } }
+
+/// One of `signs` is said at word `i` or soon after, or there is no name with it to read.
+pub fn Line.sign_near(line: Line, i: u64, signs: [u8]) -> bool {
+    for at in i..std.num.min(line.signs.len(), i + 8) { if line.signs[at] != 0 && signs.find_byte(0, signs.len(), line.signs[at]) < signs.len() { return true } }
+    false
+}
+
+/// Digits said one by one, in groups or as one number: "three thousand", "seven five five", "fifty four
+/// thirty two".
+pub fn Line.digits(line: Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let text = ""
+    let end = i
+    while end < line.words.len() {
+        if end > i && !line.joined(end - 1) { break }
+        let word = line.words[end]
+        if onset.text.smart.words.is_digits(word.core) {
+            text.push(word.core)
+            end += 1
+            continue
+        }
+        if end > i && word.lower() is "oh" | "o" {
+            text.push("0")
+            end += 1
+            continue
+        }
+        let .Some(number) = onset.text.smart.numbers.parse_phrase(line.words, end) else { break }
+        if number.ordinal || (text.len() > 0 && number.value >= 100) { break }
+        text.push_u64(number.value)
+        end = number.end
+        if number.value >= 100 { break }
+    }
+    if end > i { found(move text, end) } else { .None }
+}
+
+pub fn found(move text: str, end: u64) -> Option<onset.text.smart.numbers.Written> { .Some(onset.text.smart.numbers.Written { text, end }) }
+
+/// The name that word `i` and the next one are: "ts config". "" when they are none.
+pub fn Line.pair(line: Line, i: u64) -> str {
+    if i + 1 >= line.words.len() || !line.joined(i) { return "" }
+    onset.text.smart.code.tables.joined_name(line.words[i].lower(), line.words[i + 1].lower())
+}
+
+/// A name at word `i`, in one word or in two that are one ("ts config").
+pub fn Line.name(line: Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if i >= line.words.len() { return .None }
+    let word = line.words[i]
+    let pair = line.pair(i)
+    if pair.len() > 0 { return found(move pair, i + 2) }
+    if line.signs[i] != 0 { return .None }
+    if onset.text.smart.numbers.is_number(word) { return line.digits(i) }
+    // "Slash v one".
+    if word.is("v") && line.joined(i) && line.digits(i + 1) is .Some(digits) { return found("v${digits.text}", digits.end) }
+    let short = line.numeronym(i)
+    if short.is_some() { return short }
+    if onset.core.strings.all(word.core, { c => std.text.is_alphanumeric(c) || onset.core.strings.in_set("._-/~@:", c) }) { found(word.core.to_owned(), i + 1) } else { .None }
+}
+
+/// "E two e" and "i eighteen n".
+priv fn Line.numeronym(line: Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if !is_letter(line.words[i]) || !line.joined(i) { return .None }
+    let .Some(digits) = line.digits(i + 1) else { return .None }
+    let end = digits.end
+    if end >= line.words.len() || !is_letter(line.words[end]) || !line.joined(end - 1) { return .None }
+    found("${line.words[i].lower()}${digits.text}${line.words[end].lower()}", end + 1)
+}
+
+/// The file ending at word `i`, also said in letters ("T S").
+pub fn Line.ending(line: Line, i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if i >= line.words.len() { return .None }
+    let lower = line.words[i].lower()
+    let misheard = onset.text.smart.code.tables.misheard_ending(lower)
+    if misheard.len() > 0 { return found(move misheard, i + 1) }
+    if lower.len() == 1 {
+        let spelled = lower.clone()
+        let known: u64 = 0
+        let end = i + 1
+        while spelled.len() < 5 && line.joined(end - 1) && line.words[end].core.len() == 1 {
+            spelled.push(line.words[end].lower())
+            end += 1
+            if onset.text.smart.code.tables.is_file_ending(spelled) || spelled == "env" { known = spelled.len() }
+        }
+        if known > 0 { return found(spelled[..known].clone(), i + known) }
+    }
+    if onset.text.smart.code.tables.is_file_ending(lower) || onset.text.smart.code.tables.is_word_ending(lower) { found(move lower, i + 1) } else { .None }
+}
+
+/// The names from word `start` that signs join. `signs` are those that may.
+pub fn Line.chains(line: Line, start: u64, signs: [u8]) -> Chains {
+    let cuts: Vec<Cut> = []
+    let text = ""
+    let after_sign = true
+    let k = start
+    while k < line.words.len() && (k == start || line.joined(k - 1)) {
+        let sign = line.chain_sign(k)
+        if sign != 0 && signs.find_byte(0, signs.len(), sign) < signs.len() {
+            // "Dash dash" and "dash b" are options.
+            if sign == '-' && (text.len() == 0 || line.sign(k + 1) == '-' || (k + 1 < line.words.len() && (line.words[k + 1].core.len() == 1 || onset.text.smart.code.tables.is_option_group(line.words[k + 1].lower())))) { break }
+            if line.whole && sign == '.' && !after_sign && ((program(text).is_some() && line.is_dotfile(k + 1)) || line.is_next_dotfile(text, k + 1)) { break }
+            push_sign(mut text, sign)
+            after_sign = true
+            k += 1
+            let folder = line.whole && sign == '/' && k == line.words.len() && k > start + 1
+            if folder || text.ends_with("..") { cuts.push(Cut { len: text.len(), end: k }) }
+            continue
+        }
+        if !after_sign { break }
+        let next_sign = line.sign(k + 1)
+        // "Star dot log" and "build slash star".
+        let glob = if text.len() == 0 { next_sign == '.' } else { text.ends_with(".") || text.ends_with("/") }
+        if line.whole && glob && line.is(k, "star") {
+            text.push("*")
+            after_sign = false
+            k += 1
+            cuts.push(Cut { len: text.len(), end: k })
+            continue
+        }
+        let column = line.ends_a_column(text, k)
+        if onset.text.smart.code.tables.is_joining(line.words[k].lower()) {
+            // "Example dot com slash a slash b".
+            let inside = column || text.count("/") > 1 || (line.whole && k == start && next_sign != 0)
+                || (next_sign == '/' && onset.core.strings.any(text, std.text.is_alphanumeric))
+            if !inside && line.numeronym(k).is_none() { break }
+        }
+        // "Dot bash rc" is one name, and "dot bash" an ending.
+        let name: Option<onset.text.smart.numbers.Written> = if text.ends_with(".") && !line.is_dotfile(k) { line.ending(k) } else { .None }
+        if name.is_none() { name = line.name(k) }
+        if name is .Some(part) {
+            text.push(part.text)
+            k = part.end
+        } else if column {
+            text.push(line.words[k].core)
+            k += 1
+        } else {
+            break
+        }
+        after_sign = false
+        cuts.push(Cut { len: text.len(), end: k })
+    }
+    Chains { text, cuts }
+}
+
+priv fn push_sign(mut text: str, sign: u8) {
+    text.push(match sign {
+        '.' => "."
+        '/' => "/"
+        '-' => "-"
+        '_' => "_"
+        ':' => ":"
+        _ => "~"
+    })
+}
+
+/// "Created underscore at" and "order underscore by" name a column. "The numbers underscore the need"
+/// has the verb.
+priv fn Line.ends_a_column(line: Line, before: str, i: u64) -> bool {
+    if !before.ends_with("_") { return false }
+    let stem: view str = before[..before.len() - 1]
+    let word = line.lower(i)
+    (stem.ends_with("ed") && word is "at" | "by" | "to") || (word == "by" && stem is "group" | "order" | "sort")
+}
+
+/// "Bash rc", "git ignore": a file whose name starts with a dot, said in two words.
+priv fn Line.is_dotfile(line: Line, i: u64) -> bool { onset.text.smart.code.tables.is_dotfile(line.pair(i)) }
+
+/// "Dot env" after a name that is whole starts the next one: "copy dot env dot example dot env" has two.
+priv fn Line.is_next_dotfile(line: Line, before: str, name: u64) -> bool {
+    line.is(name, "venv") || (before.contains(".") && onset.text.smart.code.tables.is_dotfile(line.lower(name)))
+}
+
+/// `sign`, and the colon and the tilde, which only a chain has.
+pub fn Line.chain_sign(line: Line, i: u64) -> u8 {
+    let sign = line.sign(i)
+    if sign != 0 { return sign }
+    match line.lower(i) {
+        "colon" => ':'
+        "tilde" => '~'
+        _ => 0
+    }
+}
+
+/// Adds the plain words from `i` that go on a name, joined with a dash: the "mode" of "dark mode". Gives
+/// the index after them.
+pub fn Line.more_words(line: Line, i: u64, mut name: str) -> u64 {
+    let end = i
+    while end < i + 4 && line.joined(end - 1) {
+        let word = line.words[end]
+        let lower = word.lower()
+        if !std.bytes.of_str(word.core).all(std.text.is_ascii_alnum) || onset.text.smart.code.tables.is_joining(lower) || onset.text.smart.code.tables.is_telling(lower)
+            || onset.text.smart.code.tables.is_about_a_branch(lower) || line.chain_sign(end) != 0 { break }
+        name.push("-")
+        name.push(onset.core.chars.ascii_lowercase(word.core))
+        end += 1
+    }
+    end
+}
+
+/// Where the last `sign` of `text` is, or its length.
+pub fn last_byte(text: [u8], sign: u8) -> u64 {
+    let at = text.len()
+    while at > 0 {
+        at -= 1
+        if text[at] == sign { return at }
+    }
+    text.len()
+}
+
+/// A chain as it is written: names in lower case unless they have a case of their own, "source" as "src"
+/// if `short`, and known files by their own name.
+priv fn written(chain: str, short: bool) -> str {
+    let dot = last_byte(chain, '.')
+    let ending = if dot < chain.len() { onset.core.chars.ascii_lowercase(chain[dot + 1..]) } else { "" }
+    let has_ending = onset.text.smart.code.tables.is_file_ending(ending) || onset.text.smart.code.tables.is_word_ending(ending)
+    let capitals = onset.text.smart.code.tables.is_capital_ending(ending)
+    let out = std.text.with_capacity(chain.len())
+    let from: u64 = 0
+    while from <= chain.len() {
+        let to = chain.find_byte_in(from, chain.len(), '/')
+        let last = to == chain.len()
+        let part: view str = chain[from..to]
+        from = to + 1
+        let lower = onset.core.chars.ascii_lowercase(part)
+        let name = if last { onset.text.smart.code.tables.written_name(lower) } else { "" }
+        if name.len() > 0 {
+            out.push(name)
+        } else if short && !last && lower == "source" {
+            out.push("src")
+        } else {
+            // A known ending is always the one of the last part.
+            let stem = if last && has_ending { part.len() - ending.len() - 1 } else { part.len() }
+            let folder: view str = lower[..stem]
+            let kept = if last { capitals } else { onset.text.smart.code.tables.is_capital_folder(folder) }
+            if kept {
+                out.push(part[..stem])
+            } else if onset.text.smart.code.tables.is_folder(folder) {
+                out.push(folder)
+            } else {
+                out.push(lowered(part[..stem]))
+            }
+            out.push(lower[stem..])
+        }
+        if !last { out.push("/") }
+    }
+    out
+}
+
+/// A word in lower case, unless it is written like a name in code ("userId", "HEAD").
+pub fn lowered(said: str) -> str {
+    let word: view str = said
+    let inside = false
+    let capital = false
+    for c in word.chars() {
+        if onset.core.chars.is_uppercase(c) {
+            if inside { return word.to_owned() }
+            capital = true
+        }
+        inside = std.text.is_alphanumeric(c)
+    }
+    if capital { onset.core.chars.lowercase(word) } else { word.to_owned() }
 }
