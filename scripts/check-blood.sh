@@ -12,7 +12,7 @@ command -v blood >/dev/null || {
 }
 out="${CARGO_TARGET_DIR:-$PWD/target}/blood"
 mkdir -p "$out"
-scripts/blood-words.py --check
+scripts/blood-data.py --check
 (
     cd blood
     blood check

@@ -1,6 +1,6 @@
 namespace onset.text.data.everyday_words
 
-// Generated from crates/inflect-text/data/everyday_words.txt by scripts/blood-words.py. Do not edit.
+// Generated from crates/inflect-text/data/everyday_words.txt by scripts/blood-data.py. Do not edit.
 
 /// Sorted, for `onset.core.strings.has_line`.
 pub const WORDS: str = """

@@ -50,6 +50,35 @@ priv fn table(name: str, mut c: compare.Call) {
 - Fractions are the same to the last digit. Where a sum in another order makes that impossible, `near(name, apart, ..)`, with the reason beside it.
 - Before you call a module done, break one line of the port and see the comparison find it.
 
+## Word lists
+
+| | A lookup | In the program |
+|---|---|---|
+| `match word { "a" \| "about" => true ... }` | 2.5 ns for 40 words, 5.5 for 1,084 | 27 bytes a word |
+| `[str; N]` with a binary search | 14 and 21 ns | 30 bytes a word |
+| one sorted text, `onset.core.strings.has_line` | 43 ns for 1,084 words, 91 for 26,192 | the letters and one byte |
+| Rust, `binary_search` in a slice | 16 to 40 ns | 16 bytes a word and the letters |
+
+None of them builds anything or asks for memory at run time.
+
+- A list up to about 1,000 words is a `match`, also one that gives a value: `-> Option<str>`. Above that Blood refuses it with `unsupported budget`; `common_words.blood` is two.
+- `scripts/blood-data.py --list crates/inflect-text/src/letter.rs GREETINGS` prints a Rust list of words, or of pairs of words, as that `match`. It leaves out a word that is there twice, which Blood refuses. Do not type lists.
+- The four files in `crates/inflect-text/data` are `blood/text/data/*.blood`, written by `scripts/blood-data.py`. `make blood` fails when they are stale.
+- Bytes are a constant too, up to 1 MB each: `sound_alikes/network.bin` is `onset.text.data.network`, in the four parts that `network.rs` reads. It is 6 MB of source, so git ignores it. Run `scripts/blood-data.py` or `make blood` once in a new worktree before `blood check`.
+
+## Texts between functions
+
+`text` is ported by several agents at once. What one module of it calls in another is there already with its signature, and with `onset.text.not_ported.yet()` as its body where nobody has ported it. The trap says `bounds_check in onset.text.not_ported.yet`, the backtrace who called.
+
+- The signatures are what the others write against. Whoever ports the body may change one, in a commit of its own that says so and changes its callers.
+- A `str` parameter lends. A function that makes text gives a `str`. One that may leave the text alone gives `Option<str>`, with `None` for "as it was", where Rust has a `Cow` or an `Option<String>`.
+- What is a part of the text that was given is a `view str`, also in a struct: `smart.words.Word` is four of them in 64 bytes and copies nothing. Such a `Vec<Word>` lives as long as the text. Say `from { text }` when the function takes more than one text, or the result also borrows the others, a literal included.
+- Where words stand is a `Span` of bytes. Words in lower case are a `Vec<str>`, handed on as `[str]`: up to 23 bytes ask for no memory.
+- `Option<&str>` where nothing and an empty text mean the same is a `str`: `onset.core.strings.at(words, i)` is the word or "".
+- A `Result` that is always `Ok` in Rust is the plain value here.
+- `onset.core.strings` has `split_whitespace`, `trim_matches`, `find`, `strip_suffix` and so on with a closure or a set of characters, for every script. Those of `std.text` know ASCII, or copy.
+- `VocabMatcher.empty()` answers as the Rust one does without words, so whoever takes a vocabulary can be compared before `vocab` is ported.
+
 ## From Rust to Blood
 
 | Rust | Here |
@@ -64,7 +93,9 @@ priv fn table(name: str, mut c: compare.Call) {
 | `..Default::default()` | `Settings { mode: m, ..old }`. Defaults stand beside the fields, so `Settings {}` is the default |
 | `Range<usize>` | `onset.core.voice.Span` |
 | newtype | `@std.Json(transparent) pub struct ModeId { pub text: str }` |
-| `const LIST: &[&str]` | a constant holds no slices: `[T; N]`, or one `"""` text with a line per word |
+| `const LIST: &[&str]` asked with `contains` or `binary_search` | a function with a `match`, see "Word lists" |
+| `const LIST: &[&str]` that is walked | `[str; N]`. A constant holds no slices |
+| `LazyLock` | There are no globals. A constant, a `match` on what the Rust computed, or a field of what the caller keeps, such as `VocabMatcher` |
 
 Saved files:
 
@@ -74,6 +105,11 @@ Saved files:
 
 Traps that cost time:
 
+- `out.push(s[a..b])` into a `Vec<view str>` is refused. Give it a name first: `let word: view str = s[a..b]`.
+- `??` binds looser than `==`: `(a ?? b) == c`.
+- `std.text.ascii_lower_str` may lend what it was given, and then the result counts as a loan. `onset.core.chars.lowercase` and `ascii_lowercase` own theirs.
+- A text cannot be cut short in place: `out = out[..n].clone()`.
+- `assert` takes no message. `std.test.assert_eq(label, got, want)` names the word that failed.
 - `std.text.trim`, `split_whitespace`, `lower` and `upper` know ASCII or one letter for one. Use `onset.core.chars`. Blood has Unicode 18 and Rust 1.99 has 17, so the tables there are Rust's (`compare/src/bin/char-tables.rs`).
 - A list of numbers needs a type: `[0.5f32, 1.0]`. A list of `.Variant`s needs it on the `let`.
 - `for x in T {}.f()` reads `{}` as the body: `(T {}).f()`.

@@ -6,3 +6,6 @@
 *.swp
 __pycache__/
 .blood/
+
+# Written by scripts/blood-data.py from network.bin.
+/blood/text/data/network.blood

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Word lists for the Blood port. blood/AGENTS.md, "Word lists", says which form is for what.
+"""Data for the Blood port. blood/AGENTS.md, "Word lists", says which form is for what.
 
-  scripts/blood-words.py            write blood/text/data/*.blood from crates/inflect-text/data/*.txt
-  scripts/blood-words.py --check    fail if one of them is stale
-  scripts/blood-words.py --list crates/inflect-text/src/letter.rs GREETINGS
-                                    print a list of a Rust file as a Blood `match`, to paste
+  scripts/blood-data.py            write blood/text/data/*.blood from the word files and the network
+  scripts/blood-data.py --check    fail if one of the word files is stale
+  scripts/blood-data.py --list crates/inflect-text/src/letter.rs GREETINGS
+                                   print a list of a Rust file as a Blood `match`, to paste
+
+The network is 6 MB as source, so git ignores it, and both of the first two write it when it is stale.
 """
 
 import pathlib
@@ -13,6 +15,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FROM = ROOT / "crates" / "inflect-text" / "data"
+NETWORK = ROOT / "crates" / "inflect-text" / "src" / "smart" / "sound_alikes" / "network.bin"
 TO = ROOT / "blood" / "text" / "data"
 WIDTH = 110
 STRING = r'"((?:[^"\\]|\\.)*)"'
@@ -25,11 +28,35 @@ def data_files() -> dict[pathlib.Path, str]:
         assert words.pop() == "" and words == sorted(set(words)), f"{path} is not sorted"
         out[TO / f"{path.stem}.blood"] = (
             f"namespace onset.text.data.{path.stem}\n\n"
-            f"// Generated from {path.relative_to(ROOT)} by scripts/blood-words.py. Do not edit.\n\n"
+            f"// Generated from {path.relative_to(ROOT)} by scripts/blood-data.py. Do not edit.\n\n"
             f"/// Sorted, for `onset.core.strings.has_line`.\n"
             f'pub const WORDS: str = """\n' + "\n".join(words) + '\n"""\n'
         )
     return out
+
+
+def network() -> str:
+    """`network.bin` in the parts `network.rs` reads. Blood takes 1 MB in one constant of bytes."""
+    data = NETWORK.read_bytes()
+    known, width = 20_000, 64
+    hashes, vectors = known * 4, known * width
+    cuts = {
+        "HASHES": (0, hashes),
+        "VECTORS_1": (hashes, hashes + vectors // 2),
+        "VECTORS_2": (hashes + vectors // 2, hashes + vectors),
+        "LAYERS": (hashes + vectors, len(data)),
+    }
+    out = f"namespace onset.text.data.network\n\n// Generated from {NETWORK.relative_to(ROOT)} by scripts/blood-data.py. Do not edit.\n"
+    plain = {byte: chr(byte) for byte in range(32, 127) if chr(byte) not in '"\\'}
+    for name, (start, end) in cuts.items():
+        text = "".join(plain.get(byte) or f"\\x{byte:02x}" for byte in data[start:end])
+        out += f'\npub const {name}: [u8; {end - start}] = b"{text}"\n'
+    return out
+
+
+def write(path: pathlib.Path, text: str) -> None:
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
 
 
 def rust_list(source: str, name: str) -> str:
@@ -74,16 +101,17 @@ def main() -> None:
         source = pathlib.Path(sys.argv[2]).read_text()
         print("\n\n".join(as_match(source, name) for name in sys.argv[3:]))
         return
+    TO.mkdir(exist_ok=True)
+    write(TO / "network.blood", network())
     files = data_files()
     if sys.argv[1:] == ["--check"]:
         stale = [path for path, text in files.items() if not path.exists() or path.read_text() != text]
-        stale += [path for path in TO.glob("*.blood") if path not in files]
+        stale += [path for path in TO.glob("*.blood") if path not in files and path.name != "network.blood"]
         if stale:
-            sys.exit("stale, run scripts/blood-words.py: " + ", ".join(path.name for path in stale))
+            sys.exit("stale, run scripts/blood-data.py: " + ", ".join(path.name for path in stale))
         return
-    TO.mkdir(exist_ok=True)
     for path, text in files.items():
-        path.write_text(text)
+        write(path, text)
 
 
 main()

@@ -105,6 +105,27 @@ On paper, from Blood's `windows-bootstrap.md` and our sources.
 - HTTPS through WinHTTP, and Ed25519 from somewhere. We know of no documented Windows function for it, and Blood's own is unaudited. Check this first.
 - Blood calls Windows experimental, and its tests of windows and of C calls have not run since the compiler's store was rewritten. Run a small program with a tray icon, the keyboard hook and one Direct2D window on a real PC before step 8.
 
+## Step 2, who ports what
+
+`text` calls itself in circles, so what nearly everything calls was ported first, and every other call across a module border has its signature (see "Texts between functions" in `blood/AGENTS.md`). Four parts can go side by side now. Nobody writes in a file of another part. Lines are those of the Rust without its tests, less what is ported.
+
+| Part | Files under `crates/inflect-text/src` | Lines | Order |
+|---|---|---|---|
+| A | `smart` | 9,200 | `numbers` with `counts`, `runs`, `halves` → `lists`, `commands`, `spelling` → `code` (`tables`, `signs`, `command`) → `names`, `sound_alikes` → `mod` |
+| B | `fillers` | 12,500 | the tokens in `fillers.rs` → `like`, `restarts`, `commas` with `joins_with_a_comma`, the three `drops_…` → `marks`, `asides`, `repeats` → `second_try` → `taken_back` → `from_speech` |
+| C | `accept`, `request` | 11,700 | `accept/prompt`, `own_words`, `mail` → `request/words`, `points`, `lines`, `layout`, `ask` → `accept/cuts`, `tidy`, `dictation`, `mod` → `request/check`, `mod` |
+| D | `known_names`, `vocab_support`, `vocab`, `nearby`, the rest of `learn`, `false_starts`, `format`, `casual` | 8,900 | `known_names` → `false_starts` → `vocab_support`, `vocab` → `learn` → `nearby` → `format`, `casual` |
+
+Who waits for whom:
+
+- A waits for D only with `names`, `sound_alikes/software` and `repair`, which ask `known_names`. That is why both have it where it is in their order.
+- B waits for nobody.
+- C waits for B and D with `accept/cuts`, `tidy`, `dictation`, `mod` and a part of `prompt`: they call `remove_fillers`, `drops_…`, `joins_with_a_comma` and `without_what_was_taken_back`, and the two functions of `false_starts`.
+- D waits for A with `learn/said_again`, which reads `spelled_words`.
+- Join often: a part that is green goes to the shared branch when others wait for it, not at the end.
+
+After them comes one agent with what stands on all four, 3,700 lines: `letter`, `own_name`, `run_ons`, `said_words`, `prompts`, `pieces`, `meant`, `pipeline`. Then `blood/text/not_ported.blood` goes.
+
 ## Ported
 
 | Module | Comparisons | Speed against Rust |
@@ -114,7 +135,9 @@ On paper, from Blood's `windows-bootstrap.md` and our sources.
 | `core/fix_word`, `core/spacing` | 95,000 and 888,000, no difference | as fast, and 30 ns more |
 | `core/voice` | 704 sounds, a part of them from the voices of a Mac, no difference to the last bit | as fast to 20 % slower: about 1 ms for a whole recording |
 | `core/own_voice` | 860 sounds. The same people are left out at the same places. The sound given to the speaker model is the same to one part in ten million, because `pow` and `exp` are other functions | looking 10 % slower. Cutting parts out takes two to four times as long, 10 to 30 µs for a recording |
-| `text/phonetic` | 5.7 million, no difference | code 12 % slower, distance 32 % slower |
+| `core/strings` (what Rust's `str` does with a closure or a set of characters) | 72,000 texts, no difference | 5 to 80 ns more a call |
+| `text`: common_words, sounds, phonetic, learn/sound, learn/ordinary, smart/words, smart/english, smart/cues | 9 million, no difference | Word lists 3 to 8 times faster. Reading a text as English 25 % faster, how a word sounds the same, splitting into words 20 to 40 % slower, distance 32 % slower |
+| `text`, so far only what other modules call: accept, casual, fillers, known_names, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
 
