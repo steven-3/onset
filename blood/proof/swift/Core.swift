@@ -17,21 +17,27 @@ func checked<Result>(_ call: () -> Result) throws(Trapped) -> Result {
 }
 
 /// Runs a call that hands its answer to `reply`.
-func ask<Answer: Decodable>(
-    _ question: some Encodable, _ call: (UnsafePointer<UInt8>?, Int, UnsafePointer<onset_ffi_host_Reply>) -> Int32
-) throws -> Answer {
+func answer<Answer: Decodable>(_ call: (UnsafePointer<onset_ffi_host_Reply>) -> Int32) throws -> Answer {
     var answer = Data()
     let status = try withUnsafeMutablePointer(to: &answer) { answer in
         var reply = onset_ffi_host_Reply(context: answer) { context, bytes, length in
             guard let context, let bytes else { return }
             context.assumingMemoryBound(to: Data.self).pointee.append(bytes, count: length)
         }
-        return try JSONEncoder.snake.encode(question).withUnsafeBytes { question in
-            try checked { call(question.bindMemory(to: UInt8.self).baseAddress, question.count, &reply) }
-        }
+        return try checked { call(&reply) }
     }
     guard status == 1 else { throw Refused(reason: try JSONDecoder.snake.decode(Failure.self, from: answer)) }
     return try JSONDecoder.snake.decode(Answer.self, from: answer)
+}
+
+/// The same with a question of more than numbers.
+func ask<Answer: Decodable>(
+    _ question: some Encodable, _ call: (UnsafePointer<UInt8>?, Int, UnsafePointer<onset_ffi_host_Reply>) -> Int32
+) throws -> Answer {
+    let question = try JSONEncoder.snake.encode(question)
+    return try question.withUnsafeBytes { question in
+        try answer { call(question.bindMemory(to: UInt8.self).baseAddress, question.count, $0) }
+    }
 }
 
 extension JSONEncoder {

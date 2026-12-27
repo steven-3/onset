@@ -1,6 +1,7 @@
 // The app of step 0: `blood/proof/run.sh` builds it and says what each part shows.
 import Foundation
 import OnsetProof
+import AppKit
 import Synchronization
 
 func expect(_ holds: Bool, _ what: String) {
@@ -79,11 +80,47 @@ func traps() throws {
 
 func idle(_ seconds: Double) throws {
     let engine = try Engine()
+    if CommandLine.arguments.contains("parts") { try parts(CommandLine.arguments.last!, false) }
     Thread.sleep(forTimeInterval: 0.2)
     let turns = try engine.turns(), before = switches()
     Thread.sleep(forTimeInterval: seconds)
     let after = switches()
     print("idle for \(Int(seconds)) s: \(try engine.turns() - turns) turns of the engine, \(after - before) wakeups of the process, \(threadCount()) threads")
+}
+
+struct Part: Decodable { let name: String; let result: String }
+
+/// Each part of macOS once, from inside a Swift app.
+func parts(_ url: String, _ listen: Bool) throws {
+    let done: [Part] = try answer { reply in onset_proof_parts(url, url.utf8.count, listen, reply) }
+    for part in done { print("     ", part.name.padding(toLength: 12, withPad: " ", startingAt: 0), part.result) }
+    print("      \(threadCount()) threads")
+}
+
+struct Field: Decodable, Sendable { let role: String; let beforeCursor: String?; let secure: Bool; let micros: UInt64 }
+
+/// Reads the text fields of this app itself, which needs no permission. The window stays behind all
+/// others and takes no keyboard from anybody.
+@MainActor func field() throws {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let frame = NSRect(x: -4000, y: 0, width: 300, height: 100)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.orderBack(nil)
+    NSApplication.shared.finishLaunching()
+    let text = NSTextView(frame: frame)
+    window.contentView = text
+    func read() throws -> Field? { try answer { onset_proof_field(getpid(), $0) } }
+    guard try read() != nil else { return print("SKIPPED: macOS shows no window while the display is asleep or locked") }
+    for (words, cursor, selected, before) in [
+        ("The lamp is on.", 15, 0, "."), ("The lamp is on.", 0, 0, nil), ("The lamp is on.", 3, 5, nil), ("Lamp 💡", 7, 0, "💡"), ("One.\n", 5, 0, "\n"),
+    ] as [(String, Int, Int, String?)] {
+        text.string = words
+        text.setSelectedRange(NSRange(location: cursor, length: selected))
+        let found = try read()
+        expect(found?.beforeCursor == before && found?.secure == false, "before the cursor at \(cursor) in \(words.debugDescription), \(found?.micros ?? 0) µs")
+    }
+    window.contentView = NSSecureTextField(frame: frame)
+    expect(try read()?.secure == true, "a password field is known")
 }
 
 /// How often a thread of this process was given a processor.
@@ -103,6 +140,8 @@ setvbuf(stdout, nil, _IOLBF, 0)
 switch CommandLine.arguments.dropFirst().first {
 case "calls": try calls()
 case "traps": try traps()
+case "parts": try parts(CommandLine.arguments.dropFirst(2).first ?? "https://example.com", CommandLine.arguments.contains("listen"))
+case "field": try MainActor.assumeIsolated { try field() }
 case "idle": try idle(Double(CommandLine.arguments.dropFirst(2).first ?? "60")!)
-default: print("calls | traps | idle [seconds]")
+default: print("calls | traps | parts [url] [listen] | field | idle [seconds] [parts url]")
 }
