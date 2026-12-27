@@ -1,0 +1,309 @@
+namespace onset.text.smart.halves
+
+// Numbers a speech model wrote in two styles side by side: "1.8 point one", "a hundred and $40", "19
+// ninety nine", "3 thirty PM", "$1 million two hundred thousand". Each half alone is a wrong number, so
+// the two become one, or both stay as they were heard: "100 and three were broken" and "100 and two
+// beers" may be two numbers. Runs before the other number rules, which read what this leaves in one
+// style. The port of `crates/inflect-text/src/smart/halves.rs`.
+
+pub fn join_halves(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        if joined_at(words, i) is .Some(number) {
+            out.gap(words[i].gap)
+            out.push(onset.core.strings.trim_end_set(words[i].lead, "$"))
+            out.push(number.text)
+            out.push(words[number.end - 1].trail)
+            i = number.end
+            changed = true
+        } else {
+            out.word(words[i])
+            i += 1
+        }
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+priv fn joined_at(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    // Whatever joins a number to the next word has no pause after it.
+    if words[i].trail.len() > 0 { return .None }
+    if i > 0 && words[i - 1].trail.len() == 0 && onset.text.smart.numbers.is_number(words[i - 1]) { return .None }
+    if digits(words[i]) is .Some(number) {
+        let point = point(words, i, number)
+        if point.is_some() { return point }
+        let scaled = scaled(words, i, number)
+        if scaled.is_some() { return scaled }
+        let hour = clock(words, i)
+        if hour.is_some() { return hour }
+        let year = year(words, i)
+        if year.is_some() { return year }
+        let place = ordinal(words, i)
+        if place.is_some() { return place }
+        return rest_in_words(words, i, number)
+    }
+    let dollars = dollars_after(words, i)
+    if dollars.is_some() { return dollars }
+    let hour = clock(words, i)
+    if hour.is_some() { return hour }
+    let year = year(words, i)
+    if year.is_some() { return year }
+    let place = ordinal(words, i)
+    if place.is_some() { return place }
+    zero_after(words, i)
+}
+
+/// A number the recognizer wrote in digits: whether it has a dollar sign, and its value when it is a
+/// whole one.
+@derive(Copy)
+struct Digits { dollar: bool, value: Option<u64> }
+
+priv fn digits(word: onset.text.smart.words.Word) -> Option<Digits> {
+    let core: [u8] = word.core
+    if !std.text.is_ascii_digit(core[0]) || (word.lead.len() > 0 && word.lead != "$") { return .None }
+    if !core.all({ b => std.text.is_ascii_digit(b) || b == ',' || b == '.' }) { return .None }
+    .Some(Digits { dollar: word.lead.len() > 0, value: without_commas(word.core) })
+}
+
+/// The value of digits with commas between them.
+priv fn without_commas(text: str) -> Option<u64> {
+    if !text.contains(",") { return onset.text.smart.words.whole(text) }
+    onset.text.smart.words.whole(text.replace(",", ""))
+}
+
+priv fn sign(number: Digits) -> str { if number.dollar { "$" } else { "" } }
+
+/// "1,200", with the dollar sign that `number` had.
+priv fn grouped(number: Digits, value: u64) -> str {
+    let text = sign(number)
+    onset.text.smart.numbers.push_grouped(mut text, value)
+    text
+}
+
+priv fn written(move text: str, end: u64) -> Option<onset.text.smart.numbers.Written> { .Some(onset.text.smart.numbers.Written { text, end }) }
+
+/// The number words from `i` on, when they are words.
+priv fn in_words(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Phrase> {
+    if i >= words.len() || words[i].lead.len() > 0 || digits(words[i]).is_some() { return .None }
+    let phrase = onset.text.smart.numbers.parse_phrase(words, i)
+    let .Some(number) = phrase else { return .None }
+    if number.ordinal { return .None }
+    for word in words[i..number.end] { if digits(word).is_some() { return .None } }
+    phrase
+}
+
+/// `in_words` that takes one word.
+priv fn in_one_word(words: [onset.text.smart.words.Word], i: u64) -> Option<u64> {
+    if in_words(words, i) is .Some(number) && number.end == i + 1 { .Some(number.value) } else { .None }
+}
+
+/// Two digits with no dollar sign at word `at`: the "45" of "three 45 PM".
+priv fn two_digits(words: [onset.text.smart.words.Word], at: u64) -> Option<u64> {
+    if at >= words.len() || words[at].core.len() != 2 { return .None }
+    if digits(words[at]) is .Some(number) && !number.dollar { number.value } else { .None }
+}
+
+/// Nothing that the number could count comes after it.
+priv fn stands_alone(words: [onset.text.smart.words.Word], end: u64) -> bool { !onset.text.smart.counts.counts_something(words, end) }
+
+/// What follows makes the last number one of its own: "100 and three were broken".
+priv fn goes_on_alone(words: [onset.text.smart.words.Word], end: u64) -> bool {
+    if words[end - 1].trail.len() > 0 || end >= words.len() { return false }
+    match words[end].lower() {
+        "are" | "came" | "did" | "failed" | "had" | "has" | "have" | "is" | "left" | "more" | "of" | "other"
+            | "others" | "was" | "went" | "were" => true
+        _ => false
+    }
+}
+
+/// "Between a hundred and $40" and "add 100 and five" name two numbers.
+priv fn names_two(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    for word in words[i.saturating_sub(3)..i] {
+        if word.lower() is "add" | "between" | "both" | "compare" | "from" | "multiply" | "numbers" { return true }
+    }
+    false
+}
+
+/// "1.8 point one" is "1.8.1", and "$3 point five million" is "$3.5 million".
+priv fn point(words: [onset.text.smart.words.Word], i: u64, number: Digits) -> Option<onset.text.smart.numbers.Written> {
+    if number.value.is_some() && !number.dollar { return .None }
+    let text = sign(number)
+    text.push(words[i].core)
+    let end = i + 1
+    while words[end - 1].trail.len() == 0 && end < words.len() && words[end].is("point") && words[end].trail.len() == 0 {
+        let .Some(fraction) = onset.text.smart.numbers.fraction_at(words, end + 1) else { break }
+        if goes_on_alone(words, fraction.end) { break }
+        text.push(".")
+        text.push(fraction.text)
+        end = fraction.end
+    }
+    if end > i + 1 { written(move text, end) } else { .None }
+}
+
+/// "2.5 thousand" is "2,500", "3 and a half million" is "3.5 million" and "$1 million two hundred
+/// thousand" is "$1.2 million".
+priv fn scaled(words: [onset.text.smart.words.Word], i: u64, number: Digits) -> Option<onset.text.smart.numbers.Written> {
+    let and_a_half = number.value.is_some() && i + 3 < words.len()
+        && words[i + 1].is("and") && words[i + 2].is("a") && words[i + 3].is("half")
+        && words[i + 1].trail.len() == 0 && words[i + 2].trail.len() == 0 && words[i + 3].trail.len() == 0
+    let scale = if and_a_half { i + 4 } else { i + 1 }
+    if scale >= words.len() { return .None }
+    let text = words[i].core.to_owned()
+    if and_a_half { text.push(".5") }
+    let unit = words[scale].lower()
+    let dot = text.find_byte_in(0, text.len(), '.')
+    if unit == "thousand" && dot < text.len() && text.len() - dot - 1 <= 3 {
+        if without_commas(text[..dot]) is .Some(whole) && onset.text.smart.words.whole(text[dot + 1..]) is .Some(part) {
+            let value = whole.wrapping_mul(1_000).wrapping_add(onset.text.smart.numbers.thousandths(part, text.len() - dot - 1))
+            return written(grouped(number, value), scale + 1)
+        }
+    }
+    if unit != "million" && unit != "billion" { return .None }
+    if and_a_half { return written("${sign(number)}$text $unit", scale + 1) }
+    if unit != "million" || words[scale].trail.len() > 0 { return .None }
+    let .Some(millions) = number.value else { return .None }
+    let .Some(rest) = in_words(words, scale + 1) else { return .None }
+    if rest.value < 1_000 || rest.value >= 1_000_000 || rest.value % 1_000 != 0 { return .None }
+    if rest.value % 100_000 == 0 { return written("${sign(number)}$millions.${rest.value / 100_000} million", rest.end) }
+    written(grouped(number, millions.wrapping_mul(1_000_000).wrapping_add(rest.value)), rest.end)
+}
+
+/// "$1,000 two hundred" is "$1,200" and "100 and twenty cars" is "120 cars": the words fill the zeros
+/// the digits end in.
+priv fn rest_in_words(words: [onset.text.smart.words.Word], i: u64, number: Digits) -> Option<onset.text.smart.numbers.Written> {
+    let .Some(value) = number.value else { return .None }
+    if value == 0 || value % 10 != 0 { return .None }
+    let and = i + 1 < words.len() && words[i + 1].is("and") && words[i + 1].trail.len() == 0
+    let .Some(rest) = in_words(words, if and { i + 2 } else { i + 1 }) else { return .None }
+    let end = rest.end
+    if names_two(words, i) || goes_on_alone(words, end) { return .None }
+    let scale: u64 = if value % 1_000 == 0 { 1_000 } else if value % 100 == 0 { 100 } else { 10 }
+    // "In 2000 twenty six people came".
+    let may_be_year = !number.dollar && !words[i].core.contains(",") && value >= 1_900
+    let alone = stands_alone(words, end)
+    let fits = if scale == 1_000 && !and {
+        rest.value >= 100 && rest.value < 1_000 && !may_be_year
+    } else if scale >= 100 {
+        and && rest.value < scale && !may_be_year && !starts_anew(words, rest.value, end)
+    } else {
+        // "20 five minutes", but "20 two person tents" and "$20 five times".
+        !and && value < 100 && rest.value >= 1 && rest.value < 10
+            && (words[end - 1].trail.len() > 0 || end == words.len() || (!number.dollar && counts_many(words, end)))
+    }
+    if !fits || (number.dollar && !alone) { return .None }
+    written(grouped(number, value.wrapping_add(rest.value)), end)
+}
+
+/// "One for 200 and one for 300", "he owes me 100 and two beers", "it was 300 and ten percent of that":
+/// the number after the "and" is most often one of its own, and a sum of the two reads right and is
+/// wrong.
+priv fn starts_anew(words: [onset.text.smart.words.Word], rest: u64, end: u64) -> bool {
+    rest < 20 || (words[end - 1].trail.len() == 0 && end < words.len() && words[end].lower() is "percent" | "for" | "at" | "per" | "each" | "to" | "from")
+}
+
+/// A plural follows, and no size: "minutes", not "minute meetings". "He scored 40 two minutes later"
+/// and "40 two times" may be two numbers.
+priv fn counts_many(words: [onset.text.smart.words.Word], end: u64) -> bool {
+    if end >= words.len() || words[end].is("times") { return false }
+    if end + 1 < words.len() && words[end + 1].lower() is "after" | "ago" | "before" | "earlier" | "later" { return false }
+    (words[end].core.ends_with("s") || words[end].lower() is "people" | "percent") && onset.text.smart.counts.counts_something(words, end)
+}
+
+/// "A hundred and $40" is "$140". "A hundred $20 bills" counts the bills.
+priv fn dollars_after(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let scale_word = if i + 1 < words.len() && words[i].is("a") { words[i + 1].lower() } else { "" }
+    let value: u64 = 0
+    let end = i + 2
+    if scale_word == "hundred" {
+        value = 100
+    } else if scale_word == "thousand" {
+        value = 1_000
+    } else {
+        let .Some(number) = in_words(words, i) else { return .None }
+        value = number.value
+        end = number.end
+    }
+    if value == 0 || value % 100 != 0 || words[end - 1].trail.len() > 0 || end >= words.len() { return .None }
+    let scale: u64 = if value % 1_000 == 0 { 1_000 } else { 100 }
+    let at = if words[end].is("and") && words[end].trail.len() == 0 { end + 1 } else { end }
+    if at >= words.len() { return .None }
+    let .Some(dollars) = digits(words[at]) else { return .None }
+    let .Some(rest) = dollars.value else { return .None }
+    if !dollars.dollar || rest == 0 || rest >= scale || names_two(words, i) || !stands_alone(words, at + 1) { return .None }
+    written(grouped(dollars, value.wrapping_add(rest)), at + 1)
+}
+
+/// Two halves of one number, each written in its own style.
+@derive(Copy)
+struct Halves { first: u64, second: u64, end: u64 }
+
+/// "3 thirty" and "three 45".
+priv fn halves_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Halves> {
+    if words[i].lead.len() > 0 { return .None }
+    if digits(words[i]) is .Some(number) {
+        let .Some(first) = number.value else { return .None }
+        let .Some(second) = in_words(words, i + 1) else { return .None }
+        return .Some(Halves { first, second: second.value, end: second.end })
+    }
+    let .Some(second) = two_digits(words, i + 1) else { return .None }
+    let .Some(first) = in_one_word(words, i) else { return .None }
+    .Some(Halves { first, second, end: i + 2 })
+}
+
+/// "3 thirty PM" and "three 45 PM" are "3:30 PM" and "3:45 PM", and "at 3 thirty" is a time too.
+priv fn clock(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let .Some(time) = halves_at(words, i) else { return .None }
+    if time.first < 1 || time.first > 12 || time.second < 10 || time.second >= 60 { return .None }
+    let next = if words[time.end - 1].trail.len() == 0 && time.end < words.len() { words[time.end].lower() } else { "" }
+    let marked = next is "am" | "pm" | "a.m" | "p.m" | "o'clock"
+    if !marked {
+        let said = next is "today" | "tomorrow" | "tonight"
+            || (i > 0 && words[i - 1].trail.len() == 0 && words[i - 1].lower() is "at" | "until" | "till" | "before" | "after" | "since")
+        if !said || time.second % 5 != 0 || !stands_alone(words, time.end) { return .None }
+    }
+    written("${time.first}:${time.second}", time.end)
+}
+
+/// "19 ninety nine" and "nineteen 99" are "1999".
+priv fn year(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let .Some(year) = halves_at(words, i) else { return .None }
+    if year.first < 19 || year.first > 20 || year.second < 10 || year.second >= 100 || (year.first == 20 && year.second > 39) { return .None }
+    let goes_on = words[year.end - 1].trail.len() == 0 && year.end < words.len() && onset.text.smart.numbers.is_number(words[year.end])
+    if goes_on || !stands_alone(words, year.end) { return .None }
+    written("${year.first}${year.second}", year.end)
+}
+
+/// "The 20 first century" is "the 21st century", "March 20 second" is "March 22" and "twenty 2nd" is
+/// "22nd". "A 20 second timer" counts seconds.
+priv fn ordinal(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if words[i].lead.len() > 0 || i + 1 >= words.len() || words[i + 1].lead.len() > 0 { return .None }
+    let last = words[i + 1]
+    let in_digits: Option<u64> = if digits(words[i]) is .Some(number) { number.value } else { .None }
+    let .Some(tens) = if in_digits.is_some() { in_digits } else { in_one_word(words, i) } else { return .None }
+    if tens < 20 || tens >= 100 || tens % 10 != 0 { return .None }
+    let of_a_month = i > 0 && words[i - 1].trail.len() == 0 && onset.text.smart.numbers.is_month_name(words[i - 1].lower())
+    let unit: u64 = 0
+    if in_digits.is_some() {
+        let .Some(number) = onset.text.smart.numbers.number_word(last.core) else { return .None }
+        // "The 20 first users".
+        if !number.ordinal || (last.is("second") && !of_a_month) || !stands_alone(words, i + 2) { return .None }
+        unit = number.value
+    } else {
+        let core = last.core
+        if !(core.ends_with("st") || core.ends_with("nd") || core.ends_with("rd") || core.ends_with("th")) { return .None }
+        let .Some(value) = onset.text.smart.words.whole(core[..core.len() - 2]) else { return .None }
+        unit = value
+    }
+    if unit < 1 || unit >= 10 { return .None }
+    let suffix = if of_a_month { "" } else { onset.text.smart.numbers.ordinal_suffix(tens + unit) }
+    written("${tens + unit}$suffix", i + 2)
+}
+
+/// "Four 04" is "404".
+priv fn zero_after(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let .Some(first) = in_words(words, i) else { return .None }
+    if first.value < 1 || first.value >= 10 || first.end >= words.len() || !words[first.end].core.starts_with("0") || two_digits(words, first.end).is_none() { return .None }
+    written("${first.value}${words[first.end].core}", first.end + 1)
+}

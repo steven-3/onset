@@ -1,0 +1,46 @@
+namespace compare.text.smart.numbers
+
+@derive(std.Json)
+priv struct Said { value: u64, end: u64, ordinal: bool }
+
+@derive(std.Json)
+priv struct Fraction { text: str, end: u64 }
+
+@derive(std.Json)
+priv struct Read { said: Option<Said>, number: bool, small: Option<u64>, fraction: Option<Fraction> }
+
+priv fn read(text: str) -> Vec<Read> {
+    let words = onset.text.smart.words.split(text)
+    let out: Vec<Read> = []
+    for i in 0..words.len() {
+        let said: Option<Said> = .None
+        if onset.text.smart.numbers.parse_phrase(words, i) is .Some(p) { said = .Some(Said { value: p.value, end: p.end, ordinal: p.ordinal }) }
+        let fraction: Option<Fraction> = .None
+        if onset.text.smart.numbers.fraction_at(words, i) is .Some(f) { fraction = .Some(Fraction { text: f.text.clone(), end: f.end }) }
+        out.push(Read { said, number: onset.text.smart.numbers.is_number(words[i]), small: onset.text.smart.numbers.small_cardinal(words[i]), fraction })
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "read" => c.run(read)
+        "formal" => c.run<str, Option<str>> { text => onset.text.smart.numbers.format_numbers(text, .Formal) }
+        "plain" => c.run<str, Option<str>> { text => onset.text.smart.numbers.format_numbers(text, .Plain) }
+        "terse" => c.run<str, Option<str>> { text => onset.text.smart.numbers.format_numbers(text, .Terse) }
+        "years" => c.run(onset.text.smart.numbers.format_spoken_years)
+        "units" => c.run(onset.text.smart.numbers.join_units)
+        "grouped" => c.run<u64, str> { value =>
+            let out = ""
+            onset.text.smart.numbers.push_grouped(mut out, value)
+            out
+        }
+        "ordinal" => c.run(onset.text.smart.numbers.ordinal_suffix)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_numbers")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
