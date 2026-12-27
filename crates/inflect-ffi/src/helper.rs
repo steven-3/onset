@@ -1,19 +1,135 @@
 //! What to do with the news of `onset-helper`, for a shell that runs it. See `inflect_engine::helper`.
 
-use crate::types::{FfiHelperServer, FfiHelperSettings};
+use crate::types::{FfiHelperServer, FfiHelperSettings, FfiHelperTold};
 use inflect_engine::{
-    HelperAlert, HelperAttempt, HelperDesk, HelperItem, HelperLink, HelperNews, HelperServerView,
-    HelperStanding,
+    AgendaEvent, AgendaItem, AgendaLink, AgendaOffset, AgendaReminder, AgendaZone, HelperAlert,
+    HelperAttempt, HelperDesk, HelperItem, HelperLink, HelperMark, HelperScreen, HelperServerView,
+    HelperStanding, HelperStep,
 };
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-mirror! { sent HelperNews:
+mirror! { sent HelperMark:
     #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-    pub enum FfiHelperNews {
+    pub enum FfiHelperMark {
         Waiting,
         Finished,
         Failed,
+        Event,
+        Flight,
+        Evening,
+        Reminder,
+        Off,
     }
+}
+
+mirror! { sent HelperStep:
+    /// See `HelperStep`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiHelperStep {
+        Open { id: String },
+        Show,
+        Join { id: String },
+        Event { id: String },
+        Done { id: String },
+        Undo,
+    }
+}
+
+mirror! { received HelperScreen:
+    /// See `HelperScreen`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHelperScreen {
+        pub free: bool,
+        pub away: bool,
+        pub menu_open: bool,
+        pub idle_ms: u64,
+    }
+}
+
+mirror! { received AgendaEvent:
+    /// See `AgendaEvent`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiAgendaEvent {
+        pub id: String,
+        pub title: String,
+        pub place: String,
+        pub texts: Vec<String>,
+        pub start: u64,
+        pub end: u64,
+        pub travel_ms: u64,
+        pub all_day: bool,
+        pub skipped: bool,
+    }
+}
+
+mirror! { received AgendaReminder:
+    /// See `AgendaReminder`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiAgendaReminder {
+        pub id: String,
+        pub title: String,
+        pub due: u64,
+        pub whole_day: bool,
+    }
+}
+
+mirror! { received AgendaOffset:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiAgendaOffset {
+        pub since: u64,
+        pub seconds: i32,
+    }
+}
+
+/// See `AgendaZone`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAgendaZone {
+    pub offsets: Vec<FfiAgendaOffset>,
+    pub twelve_hours: bool,
+}
+
+impl From<FfiAgendaZone> for AgendaZone {
+    fn from(value: FfiAgendaZone) -> Self {
+        Self {
+            offsets: value.offsets.into_iter().map(Into::into).collect(),
+            twelve_hours: value.twelve_hours,
+        }
+    }
+}
+
+mirror! { sent AgendaItem:
+    /// See `AgendaItem`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiAgendaItem {
+        pub id: String,
+        pub mark: FfiHelperMark,
+        pub title: String,
+        pub when: String,
+        pub joins: bool,
+    }
+}
+
+mirror! { sent AgendaLink:
+    /// See `AgendaLink`.
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+    pub enum FfiAgendaLink {
+        Call { web: String },
+        Event { id: String, start: u64 },
+        Reminder { id: String },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAgendaSpan {
+    pub from: u64,
+    pub to: u64,
+}
+
+/// What to read from the calendar and the reminders at this time.
+#[uniffi::export]
+pub fn agenda_span(zone: FfiAgendaZone, now: u64) -> FfiAgendaSpan {
+    let (from, to) = inflect_engine::agenda_span(&zone.into(), now);
+    FfiAgendaSpan { from, to }
 }
 
 mirror! { sent HelperItem:
@@ -58,12 +174,14 @@ mirror! { sent HelperAlert:
     /// See `HelperAlert`.
     #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
     pub struct FfiHelperAlert {
-        pub state: FfiHelperNews,
+        pub mark: FfiHelperMark,
         pub title: String,
         pub what: String,
         pub line: String,
-        pub opens: Option<String>,
+        pub button: String,
+        pub step: FfiHelperStep,
         pub can_wait: bool,
+        pub can_stop: bool,
     }
 }
 
@@ -74,9 +192,13 @@ pub struct FfiHelperView {
     pub attempt: Option<FfiHelperAttempt>,
     pub not_revoked: bool,
     pub waiting: Vec<FfiHelperItem>,
+    pub coming: Vec<FfiAgendaItem>,
     pub alert: Option<FfiHelperAlert>,
     pub held_back: bool,
     pub wake_at: Option<u64>,
+    pub wants_somebody: bool,
+    pub read_again: bool,
+    pub told: Option<Vec<FfiHelperTold>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -93,9 +215,10 @@ pub struct FfiHelperDesk(Mutex<HelperDesk>);
 #[uniffi::export]
 impl FfiHelperDesk {
     #[uniffi::constructor]
-    pub fn new(servers: Vec<FfiHelperServer>) -> Arc<Self> {
+    pub fn new(servers: Vec<FfiHelperServer>, told: Vec<FfiHelperTold>) -> Arc<Self> {
         let servers = servers.into_iter().map(Into::into).collect();
-        Arc::new(Self(Mutex::new(HelperDesk::new(servers))))
+        let told = told.into_iter().map(Into::into).collect();
+        Arc::new(Self(Mutex::new(HelperDesk::new(servers, told))))
     }
 
     pub fn is_needed(&self) -> bool {
@@ -144,19 +267,24 @@ impl FfiHelperDesk {
     pub fn view(
         &self,
         choice: FfiHelperSettings,
-        free: bool,
-        menu_open: bool,
+        screen: FfiHelperScreen,
         now: u64,
     ) -> FfiHelperView {
-        let view = self.desk().view(&choice.into(), free, menu_open, now);
+        let view = self.desk().view(&choice.into(), &screen.into(), now);
         FfiHelperView {
             machines: view.servers.into_iter().map(Into::into).collect(),
             attempt: view.attempt.map(Into::into),
             not_revoked: view.not_revoked,
             waiting: view.waiting.into_iter().map(Into::into).collect(),
+            coming: view.coming.into_iter().map(Into::into).collect(),
             alert: view.alert.map(Into::into),
             held_back: view.held_back,
             wake_at: view.wake_at,
+            wants_somebody: view.wants_somebody,
+            read_again: view.read_again,
+            told: view
+                .told
+                .map(|told| told.into_iter().map(Into::into).collect()),
         }
     }
 
@@ -170,6 +298,40 @@ impl FfiHelperDesk {
 
     pub fn opened(&self) {
         self.desk().opened();
+    }
+
+    pub fn set_agenda(
+        &self,
+        events: Vec<FfiAgendaEvent>,
+        reminders: Vec<FfiAgendaReminder>,
+        zone: FfiAgendaZone,
+        now: u64,
+    ) {
+        let events = events.into_iter().map(Into::into).collect();
+        let reminders = reminders.into_iter().map(Into::into).collect();
+        self.desk().set_agenda(events, reminders, zone.into(), now);
+    }
+
+    pub fn clear_agenda(&self) {
+        self.desk().clear_agenda();
+    }
+
+    /// Answers with the setting to turn off.
+    pub fn stop_kind(&self, now: u64) -> Option<String> {
+        self.desk().stop_kind(now).map(str::to_owned)
+    }
+
+    /// Answers with the setting to turn on again.
+    pub fn undo_stop(&self) -> Option<String> {
+        self.desk().undo_stop().map(str::to_owned)
+    }
+
+    pub fn reminder_done(&self, id: String) {
+        self.desk().reminder_done(&id);
+    }
+
+    pub fn agenda_link(&self, id: String, joins: bool) -> Option<FfiAgendaLink> {
+        self.desk().agenda_link(&id, joins).map(Into::into)
     }
 
     pub fn link(&self, id: String) -> Option<FfiHelperLink> {

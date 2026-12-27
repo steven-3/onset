@@ -26,6 +26,7 @@ pub enum SettingGroup {
     History
     Memory
     Helper
+    Agenda
 }
 
 pub fn SettingGroup.label(g: SettingGroup) -> str {
@@ -38,6 +39,7 @@ pub fn SettingGroup.label(g: SettingGroup) -> str {
         .History => "History"
         .Memory => "Memory"
         .Helper => "T3 Code"
+        .Agenda => "Calendar and reminders"
     }
 }
 
@@ -228,7 +230,7 @@ pub struct NonUserFacingSetting {
     pub reason: str
 }
 
-pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 9] = [
+pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 10] = [
     NonUserFacingSetting {
         id: "modes"
         reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`."
@@ -264,6 +266,10 @@ pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 9] = [
     NonUserFacingSetting {
         id: "helper.servers"
         reason: "The connected T3 Code machines, added and removed under T3 Code in Settings."
+    },
+    NonUserFacingSetting {
+        id: "helper.told"
+        reason: "What was told from the calendar and the reminders, kept so that a new start does not tell it again."
     },
 ]
 
@@ -525,6 +531,69 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default_value: .Bool(defaults.helper.failed)
             platforms: [.MacOs]
         },
+        SettingDescriptor {
+            id: "helper.calendar"
+            group: .Agenda
+            label: "Calendar"
+            help: "Reads the calendars of this Mac and shows what is coming up in the menu."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.calendar)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.events"
+            group: .Agenda
+            label: "Before an event starts"
+            help: "Ten minutes before, or in time to get to its place."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.events)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.flights"
+            group: .Agenda
+            label: "Some hours before a flight"
+            help: "When the title of an event names a flight."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.flights)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.evening"
+            group: .Agenda
+            label: "The evening before an early start"
+            help: "Once, when something starts before ten the next morning, or there is a flight."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.evening)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.reminders"
+            group: .Agenda
+            label: "Reminders"
+            help: "Reads the reminders of this Mac and shows what is coming up in the menu."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.reminders)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.due"
+            group: .Agenda
+            label: "When a reminder is due"
+            help: "At its time, with Done and Later."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.due)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.today"
+            group: .Agenda
+            label: "In the morning, what is due today"
+            help: "Once, for reminders without a time."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.today)
+            platforms: [.MacOs]
+        },
     ]
 }
 
@@ -562,6 +631,13 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "helper.waiting" => .Bool(s.helper.waiting)
         "helper.finished" => .Bool(s.helper.finished)
         "helper.failed" => .Bool(s.helper.failed)
+        "helper.calendar" => .Bool(s.helper.calendar)
+        "helper.events" => .Bool(s.helper.events)
+        "helper.flights" => .Bool(s.helper.flights)
+        "helper.evening" => .Bool(s.helper.evening)
+        "helper.reminders" => .Bool(s.helper.reminders)
+        "helper.due" => .Bool(s.helper.due)
+        "helper.today" => .Bool(s.helper.today)
         _ => fail .Io("unknown setting id: $id")
     }
 }
@@ -685,6 +761,13 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "helper.waiting" => { s.helper.waiting = on }
                 "helper.finished" => { s.helper.finished = on }
                 "helper.failed" => { s.helper.failed = on }
+                "helper.calendar" => { s.helper.calendar = on }
+                "helper.events" => { s.helper.events = on }
+                "helper.flights" => { s.helper.flights = on }
+                "helper.evening" => { s.helper.evening = on }
+                "helper.reminders" => { s.helper.reminders = on }
+                "helper.due" => { s.helper.due = on }
+                "helper.today" => { s.helper.today = on }
                 _ => { s.history.enabled = on }
             }
         }

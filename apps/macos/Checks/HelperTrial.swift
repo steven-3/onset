@@ -18,6 +18,7 @@ extension HelperAgent {
                     case ("press", let name?): Self.press(name)
                     case ("dictate", let on?): dictate(on == "on")
                     case ("menu", _): self?.openMenu?()
+                    case ("card", _): print("CARD", NSApp.windows.first { $0.isVisible && $0.contentView is PillView }?.contentView?.accessibilityLabel() ?? "none")
                     default: break
                     }
                     print("DID", line)

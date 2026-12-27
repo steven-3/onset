@@ -226,10 +226,16 @@ final class LiveEngineClient: EngineClient {
     func endDictation() throws { try handle.endDictation() }
     func cancelDictation() throws { try handle.cancelDictation() }
     var helperServers: [HelperServer] { handle.settings().helper.servers }
-    func saveHelperServers(_ servers: [HelperServer]) {
+    func saveHelperServers(_ servers: [HelperServer]) { keep { $0.servers = servers } }
+    var helperTold: [HelperTold] { handle.settings().helper.told }
+    func saveHelperTold(_ told: [HelperTold]) { keep { $0.told = told } }
+    private func keep(_ edit: (inout FfiHelperSettings) -> Void) {
         var record = handle.settings()
-        record.helper.servers = servers
+        edit(&record.helper)
         do { try handle.updateSettings(settings: record) } catch { observer?(.error(error.userMessage)) }
+    }
+    func turn(_ setting: String, on: Bool) {
+        do { try handle.setSetting(id: setting, value: .bool(value: on)) } catch { observer?(.error(error.userMessage)) }
     }
     func diagnostics() -> FfiDiagnosticsSnapshot { handle.diagnostics() }
     func diagnosticsJSON() throws -> String { try handle.diagnosticsJson() }

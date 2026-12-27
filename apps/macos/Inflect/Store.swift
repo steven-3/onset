@@ -419,7 +419,10 @@ import ServiceManagement
             }
         case let .updateStateChanged(next):
             updateState = next
-        case let .helperChanged(next): helper = next
+        case let .helperChanged(next):
+            helper = next
+            // A card can turn off its kind.
+            if let choice = next.choice, choice != settings.helper { settings.helper = choice }
         case .error, .styleChosen: break
         }
     }

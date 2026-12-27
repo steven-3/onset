@@ -7,10 +7,10 @@ struct WaitingThreads: View {
     @Environment(Store.self) private var store
     @State private var hover: String?
     let items: [HelperItem]
-    private static let most = 3
+    let most: Int
 
     var body: some View {
-        let shown = items.prefix(Self.most)
+        let shown = items.prefix(most)
         VStack(alignment: .leading, spacing: Space.small) {
             HStack(spacing: Space.small) {
                 Text(CoreCopy.helperWaiting).groupName()
@@ -53,6 +53,146 @@ struct WaitingThreads: View {
             .accessibilityLabel(Text(verbatim: "\(item.title) \(CoreCopy.helperWaits). \(item.line)"))
             .accessibilityHint(CoreCopy.helperOpen)
             .help(Text(verbatim: [item.place, item.title, item.line].filter { !$0.isEmpty }.joined(separator: "\n")))
+    }
+}
+
+extension HelperMark {
+    var symbol: String {
+        switch self {
+        case .waiting: "questionmark.bubble"
+        case .finished: "checkmark"
+        case .failed: "exclamationmark.circle"
+        case .event: "calendar"
+        case .flight: "airplane"
+        case .evening: "moon"
+        case .reminder: "bell"
+        case .off: "bell.slash"
+        }
+    }
+}
+
+/// The next events and reminders, in the menu bar popover. A click opens one in its own app, or joins
+/// a call that starts.
+struct ComingUp: View {
+    @Environment(Store.self) private var store
+    @State private var hover: String?
+    let items: [AgendaItem]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.small) {
+            Text(CoreCopy.agendaComing).groupName().padding(.horizontal, Space.unit)
+            Card {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    if index > 0 { Rule() }
+                    row(item, "\(index) \(item.id)")
+                }
+            }
+        }
+    }
+
+    private func row(_ item: AgendaItem, _ id: String) -> some View {
+        let points = hover == id
+        return Button { store.askHelper(.openItem(item.id, joins: item.joins)) } label: {
+            HStack(spacing: Space.inset) {
+                Image(systemName: item.mark.symbol).frame(width: LayoutSize.appIconSmall).muted()
+                Text(verbatim: item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(item.when).monospacedDigit().muted().fixedSize().opacity(points ? 0 : 1)
+                    .overlay(alignment: .trailing) {
+                        Image(systemName: item.joins ? "video" : "arrow.up.forward").foregroundStyle(Onset.secondary).opacity(points ? 1 : 0)
+                    }
+            }.font(Type.body).padding(.horizontal, Space.gap).frame(height: Space.setup).contentShape(Rectangle())
+        }.buttonStyle(.row)
+            .onHover { inside in
+                if inside { hover = id } else if hover == id { hover = nil }
+            }
+            .motion(points, curve: Motion.pointer)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(Text(verbatim: "\(item.title), \(item.when)"))
+            .accessibilityHint(item.joins ? CoreCopy.agendaJoin : CoreCopy.helperOpen)
+            .help(Text(verbatim: item.title))
+    }
+}
+
+/// The calendar and the reminders in Settings. What each of them tells shows once it is on.
+struct AgendaGroup: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let helper = store.settings.helper
+        CardGroup(SettingMeta.groupLabel("helper.calendar"), about: CoreCopy.agendaAbout) {
+            source("helper.calendar", .calendar, \.calendar, store.helper.calendar)
+            if helper.calendar {
+                Rule()
+                SettingToggle("helper.events", store.binding(\.helper.events))
+                Rule()
+                SettingToggle("helper.flights", plain: true, store.binding(\.helper.flights))
+                Rule()
+                SettingToggle("helper.evening", plain: true, store.binding(\.helper.evening))
+            }
+            Rule()
+            source("helper.reminders", .reminders, \.reminders, store.helper.reminders)
+            if helper.reminders {
+                Rule()
+                SettingToggle("helper.due", plain: true, store.binding(\.helper.due))
+                Rule()
+                SettingToggle("helper.today", plain: true, store.binding(\.helper.today))
+            }
+        }
+        .motion([helper.calendar, helper.reminders])
+        .motion([store.helper.calendar, store.helper.reminders])
+        .onAppear(perform: look)
+        // Back from System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
+    }
+
+    private func look() {
+        if store.settings.helper.calendar || store.settings.helper.reminders { store.askHelper(.look) }
+    }
+
+    /// The switch itself. Under its name stands what macOS says, when that is in the way.
+    private func source(_ id: String, _ kind: AgendaKind, _ path: WritableKeyPath<HelperChoice, Bool>, _ access: AgendaAccess?) -> some View {
+        let on = store.settings.helper[keyPath: path]
+        let trouble = on ? kind.trouble(access) : nil
+        return HStack(spacing: Space.inset) {
+            VStack(alignment: .leading, spacing: Space.unit) {
+                Text(SettingMeta.label(id)).font(Type.label)
+                HStack(alignment: .firstTextBaseline, spacing: Space.tight) {
+                    if trouble != nil, access != .asking {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(Onset.warning).accessibilityHidden(true)
+                    }
+                    Text(trouble ?? SettingMeta.help(id)).muted()
+                }.font(Type.body)
+            }.fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Space.small)
+            if on, access == .unasked {
+                Button(CoreCopy.agendaAllow) { store.askHelper(.allow(kind)) }.fixedSize()
+            } else if on, access == .refused || access == .limited, let page = kind.systemSettings {
+                Button(CoreCopy.agendaSystemSettings) { NSWorkspace.shared.open(page) }.fixedSize()
+            }
+            Toggle(SettingMeta.label(id), isOn: Binding(get: { on }, set: { value in
+                store.update { $0.helper[keyPath: path] = value }
+                // macOS asks at this click, and at no other time.
+                if value { store.askHelper(.allow(kind)) }
+            })).labelsHidden().accessibilityIdentifier(id)
+        }.padding(.horizontal, Space.row).padding(.vertical, Space.inset)
+            .frame(maxWidth: .infinity, minHeight: LayoutSize.settingRowHelp)
+    }
+}
+
+private extension AgendaKind {
+    func trouble(_ access: AgendaAccess?) -> String? {
+        switch access {
+        case .granted, nil: nil
+        case .asking: CoreCopy.agendaAsking
+        case .unasked: self == .calendar ? CoreCopy.agendaCalendarUnasked : CoreCopy.agendaRemindersUnasked
+        case .limited: CoreCopy.agendaCalendarLimited
+        case .refused: self == .calendar ? CoreCopy.agendaCalendarRefused : CoreCopy.agendaRemindersRefused
+        }
+    }
+
+    var systemSettings: URL? {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + (self == .calendar ? "Calendars" : "Reminders"))
     }
 }
 

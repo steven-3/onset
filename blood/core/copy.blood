@@ -735,3 +735,70 @@ pub fn helper_more(count: u64) -> str { "and $count more" }
 pub fn helper_waiting_count(count: u64) -> str { helper_count(count, 0, 0, 0) }
 
 pub fn helper_connected(name: str) -> str { "Connected to $name" }
+
+// What is coming up in the calendar and the reminders (docs/HELPER.md).
+pub const AGENDA_JOIN: str = "Join"
+pub const AGENDA_DONE: str = "Done"
+pub const AGENDA_STOP: str = "Don’t tell me this kind"
+pub const AGENDA_MORE: str = "More"
+pub const AGENDA_EVENT: str = "An event"
+pub const AGENDA_REMINDER: str = "A reminder"
+pub const AGENDA_TODAY: str = "today"
+pub const AGENDA_BED: str = "Maybe head to bed."
+pub const AGENDA_BREAK: str = "Maybe take a break before you go."
+pub const AGENDA_COMING: str = "Coming up"
+pub const AGENDA_DAY: str = "Today"
+pub const AGENDA_TOMORROW: str = "Tomorrow"
+pub const AGENDA_OFF: str = "Onset no longer tells you this"
+pub const AGENDA_ABOUT: str = "Tells you at the right moment, beside the apps you use. Google calendars count too, once they are added to this Mac. Nothing leaves this Mac."
+pub const AGENDA_ALLOW: str = "Allow…"
+pub const AGENDA_SYSTEM_SETTINGS: str = "System Settings…"
+pub const AGENDA_ASKING: str = "macOS asks you now whether Onset may read it."
+pub const AGENDA_CALENDAR_UNASKED: str = "macOS has to allow Onset to read your calendars."
+pub const AGENDA_CALENDAR_REFUSED: str = "macOS does not let Onset read your calendars. Allow full access for Onset in System Settings."
+pub const AGENDA_CALENDAR_LIMITED: str = "Onset may only add events, not read them. Allow full access for Onset in System Settings."
+pub const AGENDA_REMINDERS_UNASKED: str = "macOS has to allow Onset to read your reminders."
+pub const AGENDA_REMINDERS_REFUSED: str = "macOS does not let Onset read your reminders. Allow it for Onset in System Settings."
+pub const AGENDA_NOT_DONE: str = "The reminder could not be marked as done. Open Reminders and try there."
+
+pub fn agenda_off_about(setting: str) -> str { "To get it back, turn on “$setting” in Settings." }
+
+/// "7:10" or "7:10 AM", from the minute of the day.
+pub fn clock_time(minute: u32, twelve_hours: bool) -> str {
+    let hour = minute / 60
+    let rest = minute % 60
+    let minutes = if rest < 10 { "0$rest" } else { "$rest" }
+    if !twelve_hours { return "$hour:$minutes" }
+    let half = if hour < 12 { "AM" } else { "PM" }
+    let shown = (hour + 11) % 12 + 1
+    "$shown:$minutes $half"
+}
+
+priv fn agenda_some(count: u64, unit: str) -> str { if count == 1 { "1 $unit" } else { "$count ${unit}s" } }
+
+priv fn agenda_minutes(minutes: u64) -> str {
+    let hours = minutes / 60
+    let rest = minutes % 60
+    if hours == 0 { return agenda_some(rest, "minute") }
+    if rest == 0 { return agenda_some(hours, "hour") }
+    // Nobody counts the minutes of something that far away.
+    if hours >= 2 { return agenda_some(hours + (if rest >= 30 { 1 } else { 0 }), "hour") }
+    "${agenda_some(hours, "hour")} ${agenda_some(rest, "minute")}"
+}
+
+pub fn agenda_in(minutes: u64) -> str { if minutes == 0 { "starts now" } else { "in ${agenda_minutes(minutes)}" } }
+
+pub fn agenda_started(minutes: u64) -> str { if minutes == 0 { "starts now" } else { "started ${agenda_minutes(minutes)} ago" } }
+
+pub fn agenda_at(clock: str, tomorrow: bool) -> str { if tomorrow { "at $clock tomorrow" } else { "at $clock" } }
+
+pub fn agenda_flight(clock: str, minutes: u64) -> str { "at $clock, ${agenda_in(minutes)}" }
+
+pub fn agenda_due_today(count: u64) -> str { "$count reminders for today" }
+
+/// Three or more at the same moment, in one card.
+pub fn agenda_several(events: u64, reminders: u64) -> str {
+    if reminders == 0 { return "${agenda_some(events, "event")} soon" }
+    if events == 0 { return "${agenda_some(reminders, "reminder")} for now" }
+    "${agenda_some(events, "event")} and ${agenda_some(reminders, "reminder")}"
+}

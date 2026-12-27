@@ -86,6 +86,14 @@ final class MockEngineClient: EngineClient {
     /// Everything asked of the helper, which the demo does not have.
     var helperRequests: [HelperRequest] = []
     func askHelper(_ request: HelperRequest) { helperRequests.append(request) }
+    var helperTold: [HelperTold] = []
+    func saveHelperTold(_ told: [HelperTold]) { helperTold = told }
+    func turn(_ setting: String, on: Bool) {
+        let paths: [String: WritableKeyPath<HelperChoice, Bool>] = [
+            "helper.events": \.events, "helper.flights": \.flights, "helper.evening": \.evening, "helper.due": \.due, "helper.today": \.today,
+        ]
+        if let path = paths[setting] { settings.helper[keyPath: path] = on }
+    }
     private var downloads: [ModelId: Task<Void, Never>] = [:]
     private var session: Task<Void, Never>?
     private(set) var paused = false

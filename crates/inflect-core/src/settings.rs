@@ -544,8 +544,8 @@ impl Default for UpdateSettings {
     }
 }
 
-/// Alerts about the threads of T3 Code (docs/HELPER.md). They need a connected machine, so without
-/// one nothing here does anything.
+/// What the helper tells (docs/HELPER.md): the threads of T3 Code, which need a connected machine,
+/// and what is coming up in the calendar and the reminders, which are off until the user turns them on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HelperSettings {
@@ -554,6 +554,17 @@ pub struct HelperSettings {
     pub failed: bool,
     /// The connected machines. Their sign-ins are in the Keychain and not here.
     pub servers: Vec<HelperServer>,
+    /// Reads the calendar of this computer. The three after it are what it tells.
+    pub calendar: bool,
+    pub events: bool,
+    pub flights: bool,
+    pub evening: bool,
+    /// Reads the reminders of this computer. The two after it are what it tells.
+    pub reminders: bool,
+    pub due: bool,
+    pub today: bool,
+    /// What was told in the last days, so that a new start does not tell it again.
+    pub told: Vec<HelperTold>,
 }
 
 impl Default for HelperSettings {
@@ -563,6 +574,14 @@ impl Default for HelperSettings {
             finished: true,
             failed: true,
             servers: Vec::new(),
+            calendar: false,
+            events: true,
+            flights: true,
+            evening: true,
+            reminders: false,
+            due: true,
+            today: true,
+            told: Vec::new(),
         }
     }
 }
@@ -572,6 +591,18 @@ pub struct HelperServer {
     /// Its address without a path.
     pub server: String,
     pub name: String,
+}
+
+/// Something from the calendar or the reminders that was told, without saying what: `key` is only a
+/// number made from its id and time. Times are in milliseconds since 1970.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperTold {
+    pub key: u64,
+    pub at: u64,
+    /// The user chose Later.
+    pub again: Option<u64>,
+    /// It was Onset's own idea, of which there are only a few a day.
+    pub own: bool,
 }
 
 pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500;

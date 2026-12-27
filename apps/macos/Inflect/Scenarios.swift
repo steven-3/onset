@@ -138,6 +138,7 @@ extension SnapshotRenderer {
     static func scenarios(to directory: URL) throws {
         let fixtures = try RenderFixtures(in: directory)
         try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
+        try agendaScenes(to: directory.appending(path: "agenda", directoryHint: .isDirectory), fixtures.store(.typical))
 
         for scenario in Scenario.allCases {
             let folder = directory.appending(path: scenario.rawValue, directoryHint: .isDirectory)
@@ -425,12 +426,16 @@ final class HelperSample {
         ("Check why the nightly build is slow", "May I delete the old build folder?"),
     ]
     private let desk: FfiHelperDesk
-    var choice = FfiHelperSettings(waiting: true, finished: true, failed: true, servers: [])
+    var choice: FfiHelperSettings = {
+        var choice = HelperChoice()
+        (choice.calendar, choice.reminders) = (true, true)
+        return choice.record
+    }()
     var now: UInt64 = 1_798_360_920_000
 
     /// Nothing is connected without `name`.
     init(_ name: String? = "Studio Mac") {
-        desk = FfiHelperDesk(servers: [])
+        desk = FfiHelperDesk(servers: [], told: [])
         if let name { send(["event": "connected", "server": Self.server, "name": name]) }
     }
 
@@ -451,10 +456,151 @@ final class HelperSample {
     func connect() { _ = desk.connect(address: Self.server) }
     func later() { desk.later(now: now) }
 
-    func view(free: Bool = true) -> FfiHelperView { desk.view(choice: choice, free: free, menuOpen: false, now: now) }
+    func view(free: Bool = true) -> FfiHelperView {
+        desk.view(choice: choice, screen: FfiHelperScreen(free: free, away: false, menuOpen: false, idleMs: 0), now: now)
+    }
+
+    /// Gives it what a calendar and a list of reminders would, at `clock` of a day in December.
+    func agenda(_ clock: String, _ items: AgendaItems, twelveHours: Bool = false) {
+        now = AgendaSample.time(0, clock)
+        desk.setAgenda(events: items.events, reminders: items.reminders,
+                       zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: twelveHours), now: now)
+    }
+    func stopKind() { _ = desk.stopKind(now: now) }
+}
+
+/// Made-up events and reminders, for pictures, checks and the demo.
+final class AgendaSample: AgendaSource {
+    var onChange: (() -> Void)?
+    var answers: [AgendaKind: AgendaAccess] = [:]
+    /// What the user answers when macOS asks.
+    var answer = AgendaAccess.granted
+    var items = AgendaItems()
+    private(set) var asked: [AgendaKind] = []
+    private(set) var reads = 0
+    private(set) var finished: [String] = []
+    private(set) var rested = false
+
+    #if WALKTHROUGH
+    /// Allowed already, with a call in ten and a half minutes and a reminder in one.
+    static func trial() -> AgendaSample {
+        let sample = AgendaSample()
+        sample.answers = [.calendar: .granted, .reminders: .granted]
+        var call = event(0, "0:00", "Made-up call", call: true)
+        (call.start, call.end) = (Date.now.addingTimeInterval(630).ms, Date.now.addingTimeInterval(4200).ms)
+        sample.items = AgendaItems(events: [call], reminders: [
+            FfiAgendaReminder(id: "reminder", title: "Made-up reminder", due: Date.now.addingTimeInterval(60).ms, wholeDay: false),
+        ])
+        return sample
+    }
+    #endif
+
+    /// A Tuesday in Greenwich.
+    static func time(_ day: Int, _ clock: String) -> UInt64 {
+        let parts = clock.split(separator: ":").compactMap { Int($0) }
+        return UInt64((20_445 + day) * 86_400 + parts[0] * 3600 + parts[1] * 60) * 1000
+    }
+    static func event(_ day: Int, _ clock: String, _ title: String, place: String = "", call: Bool = false) -> FfiAgendaEvent {
+        let start = time(day, clock)
+        return FfiAgendaEvent(id: title, title: title, place: place, texts: call ? ["https://meet.google.com/abc-defg-hij"] : [],
+                              start: start, end: start + 3_600_000, travelMs: 0, allDay: false, skipped: false)
+    }
+    static func reminder(_ clock: String?, _ title: String) -> FfiAgendaReminder {
+        FfiAgendaReminder(id: title, title: title, due: time(0, clock ?? "0:00"), wholeDay: clock == nil)
+    }
+
+    func access(_ kind: AgendaKind) -> AgendaAccess { answers[kind] ?? .unasked }
+    func ask(_ kind: AgendaKind) async {
+        asked.append(kind)
+        answers[kind] = answer
+    }
+    func read(_ kinds: Set<AgendaKind>, _ span: FfiAgendaSpan) async -> AgendaItems {
+        (reads, rested) = (reads + 1, false)
+        return AgendaItems(events: kinds.contains(.calendar) ? items.events : [], reminders: kinds.contains(.reminders) ? items.reminders : [])
+    }
+    func done(_ id: String) async -> Bool {
+        finished.append(id)
+        items.reminders.removeAll { $0.id == id }
+        return true
+    }
+    func page(_ link: FfiAgendaLink) -> URL? {
+        if case .call(let web) = link { URL(string: web) } else { nil }
+    }
+    func rest() { rested = true }
 }
 
 extension SnapshotRenderer {
+    /// Everything the app shows about the calendar and the reminders.
+    private static func agendaScenes(to folder: URL, _ store: Store) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let client = store.engine as? MockEngineClient else { return }
+        typealias Sample = AgendaSample
+        let long = "Quarterly planning with everybody from design, sales and support, and the new office"
+        func shown(_ clock: String, _ items: AgendaItems, twelve: Bool = false, then: (HelperSample) -> Void = { _ in }) -> [HelperAlert] {
+            let sample = HelperSample(nil)
+            sample.agenda(clock, items, twelveHours: twelve)
+            _ = sample.view()
+            then(sample)
+            return [sample.view().alert].compactMap(\.self)
+        }
+        let flight = AgendaItems(events: [Sample.event(1, "7:10", "Flight to Lisbon")])
+        let review = AgendaItems(events: [Sample.event(0, "10:00", "Design review", call: true)])
+        let three = AgendaItems(reminders: ["Pay rent", "Water the plants", "Send the form back"].map { Sample.reminder(nil, $0) })
+        let alerts = shown("9:50", review)
+            + shown("9:30", AgendaItems(events: [Sample.event(0, "10:00", "Dentist", place: "12 Main Street")]))
+            + shown("21:00", flight, twelve: true)
+            + shown("10:10", AgendaItems(events: [Sample.event(0, "14:10", "Flight to Lisbon")]))
+            + shown("14:00", AgendaItems(reminders: [Sample.reminder("14:00", "Call the bank")]))
+            + shown("8:00", three)
+            + shown("9:50", AgendaItems(events: [Sample.event(0, "10:00", long, place: "The large room on the third floor of the new building, 200 Long Avenue, behind the station")]))
+            + shown("9:50", review) { $0.stopKind() }
+        for (name, notch) in [("cards", nil), ("cards-notch", CGSize(width: 200, height: 38))] as [(String, CGSize?)] {
+            try writePair(to: folder, name: name, size: CGSize(width: 1000, height: 640)) {
+                ZStack {
+                    Onset.desktop
+                    HStack(alignment: .top, spacing: Space.section) {
+                        ForEach(0..<2, id: \.self) { column in
+                            VStack(spacing: Space.section) {
+                                ForEach(alerts.indices.filter { $0 % 2 == column }, id: \.self) { index in
+                                    let bar = BarPicture(.alert(alerts[index]))
+                                    if let notch { bar.around(notch).fixedSize() } else { bar.floating }
+                                }
+                            }
+                        }
+                    }
+                }.onset(store)
+            }
+        }
+
+        let day = AgendaItems(events: [Sample.event(0, "10:00", "Design review", call: true), Sample.event(1, "7:10", "Flight to Lisbon"),
+                                       Sample.event(0, "15:30", long)],
+                              reminders: [Sample.reminder("14:00", "Call the bank")])
+        for (name, threads, items) in [("menu-one", 0, review), ("menu-three", 0, day), ("menu-with-threads", 4, day)] {
+            let sample = HelperSample()
+            for thread in 0..<threads { sample.news("waiting", thread) }
+            sample.agenda("9:52", items)
+            client.helper = HelperState(view: sample.view())
+            try writePair(to: folder, name: name) {
+                ZStack { Onset.desktop; MenuPopover(open: { _ in }, setup: {}, demo: {}).windowSurface() }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+
+        store.section = .settings
+        store.tab = .general
+        for (name, calendar, reminders) in [
+            ("off", nil, nil), ("on", .granted, .granted), ("refused", .limited, .refused), ("asking", .asking, .unasked),
+        ] as [(String, AgendaAccess?, AgendaAccess?)] {
+            store.update { ($0.helper.calendar, $0.helper.reminders) = (calendar != nil, reminders != nil) }
+            client.helper = HelperState(view: HelperSample(nil).view(), calendar: calendar, reminders: reminders)
+            let size = CGSize(width: LayoutSize.window.width, height: 2300)
+            try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        store.update { ($0.helper.calendar, $0.helper.reminders) = (false, false) }
+        client.helper = HelperState()
+    }
+
     /// Everything the app shows about the threads of T3 Code.
     private static func helperScenes(to folder: URL, _ store: Store) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

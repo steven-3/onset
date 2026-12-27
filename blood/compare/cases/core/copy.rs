@@ -278,6 +278,29 @@ const WORDS: &[(&str, &str)] = words![
     HELPER_TOO_MANY
     HELPER_KEYCHAIN
     HELPER_BAD_COMMAND
+    AGENDA_JOIN
+    AGENDA_DONE
+    AGENDA_STOP
+    AGENDA_MORE
+    AGENDA_EVENT
+    AGENDA_REMINDER
+    AGENDA_TODAY
+    AGENDA_BED
+    AGENDA_BREAK
+    AGENDA_COMING
+    AGENDA_DAY
+    AGENDA_TOMORROW
+    AGENDA_OFF
+    AGENDA_ABOUT
+    AGENDA_ALLOW
+    AGENDA_SYSTEM_SETTINGS
+    AGENDA_ASKING
+    AGENDA_CALENDAR_UNASKED
+    AGENDA_CALENDAR_REFUSED
+    AGENDA_CALENDAR_LIMITED
+    AGENDA_REMINDERS_UNASKED
+    AGENDA_REMINDERS_REFUSED
+    AGENDA_NOT_DONE
     UPDATE_REPLACE_BY_HAND
     UPDATE_REOPEN
     UPDATE_CHECK_WAITS
@@ -396,6 +419,14 @@ fn say(s: &Say) -> Option<String> {
         "helper_more" => copy::helper_more(s.number),
         "helper_waiting_count" => copy::helper_waiting_count(s.number),
         "helper_connected" => copy::helper_connected(&s.text),
+        "agenda_off_about" => copy::agenda_off_about(&s.text),
+        "clock_time" => copy::clock_time((s.number % 1440) as u32, s.number % 7 < 3),
+        "agenda_in" => copy::agenda_in(s.number % 1500),
+        "agenda_started" => copy::agenda_started(s.number % 1500),
+        "agenda_at" => copy::agenda_at(&s.text, s.number % 2 == 0),
+        "agenda_flight" => copy::agenda_flight(&s.text, s.number % 1500),
+        "agenda_due_today" => copy::agenda_due_today(s.number),
+        "agenda_several" => copy::agenda_several(s.number % 4, (s.number >> 2) % 4),
         "mode_summary" => copy::mode_summary(&s.kind).to_owned(),
         "mode_example" => copy::mode_example(&s.kind)?.to_owned(),
         "history_status_label" => copy::history_status_label(s.status)?.to_owned(),

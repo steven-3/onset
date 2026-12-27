@@ -5,8 +5,8 @@ import AppKit
 final class PillView: NSView {
     enum Action: Equatable {
         case stop, cancel, settings(PermissionKind), models, undo, copy, dismiss
-        /// Of an alert: opens this thread, brings it back later, or opens the menu.
-        case open(String), later, showWaiting
+        /// Of an alert: its main button, bring it back later, its small menu, and no more of its kind.
+        case step(FfiHelperStep), later, more, stopKind
     }
     struct Control: Equatable {
         let name: String
@@ -72,7 +72,7 @@ final class PillView: NSView {
                 hover = previous?.hover
                 press = previous?.press
             }
-            if case .alert(let alert) = state, alert.canWait || !alert.line.isEmpty {
+            if case .alert(let alert) = state, alert.canWait || alert.canStop || !alert.line.isEmpty {
                 card = alert
                 (self.words, visibleLines, parts) = ("", [], [])
                 symbol = Self.symbol(alert)
@@ -162,11 +162,7 @@ final class PillView: NSView {
         fileprivate static let lineFont = NSFont.systemFont(ofSize: TypeSize.control)
 
         private static func symbol(_ alert: HelperAlert) -> String {
-            switch alert.state {
-            case .waiting: "questionmark.bubble"
-            case .finished: "checkmark"
-            case .failed: "exclamationmark.circle"
-            }
+            alert.mark.symbol
         }
 
         /// What happened stays whole behind a name that is too long.
@@ -317,7 +313,7 @@ final class PillView: NSView {
             case .noModel: ("Choose model", .models)
             case .learned: (CoreCopy.undo, .undo)
             case .notPasted: (CoreCopy.copy, .copy)
-            case .alert(let alert): alert.opens.map { (CoreCopy.helperOpen, .open($0)) } ?? (CoreCopy.helperShow, .showWaiting)
+            case .alert(let alert): (alert.button, .step(alert.step))
             default: ("Dismiss", .dismiss)
             }
         }
@@ -338,7 +334,11 @@ final class PillView: NSView {
                                    main: action != .later)
                 }
                 let (name, action) = Self.recovery(state)
-                return [button(name, action)] + (card.canWait ? [button(CoreCopy.helperLater, .later)] : [])
+                let left = [button(name, action)] + (card.canWait ? [button(CoreCopy.helperLater, .later)] : [])
+                guard card.canStop else { return left }
+                let side = AlertLayout.button
+                return left + [Control(name: CoreCopy.agendaMore, action: .more,
+                                       frame: CGRect(x: rect.maxX - NotchLayout.inset - side, y: y, width: side, height: side))]
             }
             if let notch {
                 if case .listening = state {
@@ -488,6 +488,10 @@ final class PillView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func button(for action: Action) -> NSView? {
+        subviews.first { ($0 as? PillButton)?.control.action == action }
+    }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)
@@ -680,7 +684,7 @@ final class PillView: NSView {
         let ink = dimmed(Ink.barText)
         let ear = CGPoint(x: rect.minX + NotchLayout.ear / 2, y: rect.maxY - notch.height / 2)
         if let symbol = face.symbol {
-            Glyphs.draw(symbol, color: symbol == "checkmark" ? Ink.barSuccess : Ink.barWarning, at: ear)
+            Glyphs.draw(symbol, color: Glyphs.ink(symbol), at: ear)
         } else {
             Waveform.draw(levels, count: Waveform.wordsCount, voice: displayed.voice,
                           at: CGPoint(x: ear.x - Waveform.width(Waveform.wordsCount) / 2, y: ear.y),
@@ -712,7 +716,7 @@ final class PillView: NSView {
         let end = rect.maxX - NotchLayout.inset
         let title = rect.maxY - face.top - AlertLayout.title / 2
         if face.notch == nil, let symbol = face.symbol {
-            Glyphs.draw(symbol, color: symbol == "checkmark" ? Ink.barSuccess : Ink.barWarning, at: CGPoint(x: x + StripLayout.symbol / 2, y: title))
+            Glyphs.draw(symbol, color: Glyphs.ink(symbol), at: CGPoint(x: x + StripLayout.symbol / 2, y: title))
             x += StripLayout.symbol + Space.small
         }
         label(Face.headline(card, room: end - x), x: x, width: end - x, middle: title)
@@ -752,7 +756,7 @@ final class PillView: NSView {
                              xRadius: Radius.badge, yRadius: Radius.badge).fill()
                 label(key, x: x + Space.small, width: width - 2 * Space.small, font: Self.buttonFont)
             case .symbol(let name):
-                Glyphs.draw(name, color: name == "checkmark" ? Ink.barSuccess : Ink.barWarning, at: CGPoint(x: x + width / 2, y: rect.midY))
+                Glyphs.draw(name, color: Glyphs.ink(name), at: CGPoint(x: x + width / 2, y: rect.midY))
             }
         }
         for control in face.controls(in: face.open ? rect : self.rect(width: face.width, height: face.height)) {
@@ -819,6 +823,12 @@ final class PillView: NSView {
 /// Symbols of the bar. The bar draws up to twenty times a second, so each is made once.
 private enum Glyphs {
     private static var made: [String: NSImage] = [:]
+    private static let calm = Set([HelperMark.event, .flight, .evening, .reminder, .off].map(\.symbol))
+
+    /// What is only coming up asks for no attention with a colour.
+    static func ink(_ name: String) -> NSColor {
+        name == "checkmark" ? Ink.barSuccess : calm.contains(name) ? Ink.barText : Ink.barWarning
+    }
 
     static func draw(_ name: String, color: NSColor, at center: CGPoint) {
         if made[name] == nil {
@@ -904,7 +914,9 @@ private final class PillButton: NSView {
                          xRadius: StripLayout.stopGlyphRadius, yRadius: StripLayout.stopGlyphRadius).fill()
         case .cancel, .dismiss:
             Glyphs.draw("xmark", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
-        case .settings, .models, .undo, .copy, .open, .later, .showWaiting:
+        case .more:
+            Glyphs.draw("ellipsis", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
+        case .settings, .models, .undo, .copy, .step, .later, .stopKind:
             let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: main ? Ink.barSurface : Ink.barText])
             let size = text.size()
             text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
