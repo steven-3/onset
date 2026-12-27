@@ -1,0 +1,76 @@
+namespace onset.mobile
+
+priv fn engine_in(language: str, smart_formatting: bool, vocabulary: [Term]) -> TextEngine {
+    TextEngine.new(Setup { vocabulary: vocabulary.to_vec(), smart_formatting, language: .Some(language.clone()) })
+}
+
+priv fn english() -> TextEngine { engine_in("en-US", true, []) }
+
+priv fn kubernetes() -> Vec<Term> { [Term { id: "id-Kubernetes", term: "Kubernetes", heard_as: ["cooper netties"] }] }
+
+test "each listed mode writes the example it shows" {
+    let by_rules = modes().filter { mode => !mode.rewrites }
+    assert by_rules.len() == 3
+    for mode in by_rules { std.test.assert_eq(mode.id, english().clean("Um, can we, like, move the meeting to two PM?", mode.id).text, mode.example ?? "") }
+}
+
+test "a letter gets its lines with and without a model" {
+    let letter = "Hi Dana,\n\nThe van is fixed. You can pick it up today.\n\nBest,\nRobin"
+    let e = english()
+    assert e.clean("Hi Dana, um, the van is fixed. You can pick it up today. Best, Robin.", "professional").text == letter
+    let .Some(request) = e.rewrite_request(letter, "professional") else { assert false; return }
+    assert e.accept_rewrite(request.source, letter, "professional") == .Some(letter)
+}
+
+test "a mode nobody knows still returns the words" {
+    let text = english().clean("um send the report", "mode-from-the-future").text
+    assert text == english().clean("um send the report", "clean").text
+    assert text.contains("end the report")
+}
+
+test "a taught word replaces what was heard and is reported" {
+    let e = engine_in("en-US", true, kubernetes())
+    let result = e.clean("deploy it to cooper netties", "clean")
+    assert result.text.contains("Kubernetes")
+    assert result.matched_terms.len() == 1 && result.matched_terms[0] == "id-Kubernetes"
+    assert e.hints().any({ hint => hint == "Kubernetes" })
+    assert engine_in("de-DE", true, kubernetes()).clean("um zehn in cooper netties", "clean").text == "Um zehn in Kubernetes"
+}
+
+test "only modes a model improves ask for one" {
+    let e = english()
+    for rules_alone in ["casual", "clean", "raw", "prompt"] { assert e.rewrite_request("can you send it", rules_alone).is_none() }
+    assert e.rewrite_request("can you send it", "professional").is_some()
+    assert e.rewrite_request("  ", "professional").is_none()
+}
+
+test "iPhone settings never speak of a Mac" {
+    let labels = setting_labels()
+    assert labels.any { one => one.id == "history.enabled" && one.label == "Save history" && one.help == "Your history is stored on this iPhone." }
+    assert labels.any { one => one.id == "haptics" }
+    for desktop in ["hotkey", "paste.paste_at_cursor", "launch_at_login", "sounds"] { assert !labels.any({ one => one.id == desktop }) }
+    for one in labels { assert !one.label.contains("Mac") && !one.help.contains("Mac") && !one.help.contains("—") }
+}
+
+/// "Um" and "er" are words in these languages, and so are "im" and "i".
+test "a dictation in another language keeps every word in every mode" {
+    for smart in [true, false] {
+        for said in ["de-DE|meeting um zehn", "de-DE|was will er", "de-DE|im Park um drei", "nl-NL|was er een meeting", "da-DK|det er for sent", "pt-BR|um problema com o motor", "sv-SE|i park i dag", "es-ES|no no, son dos"] {
+            let cells = said.split("|")
+            let e = engine_in(cells[0], smart, [])
+            let first = onset.core.chars.uppercase(cells[1][..1])
+            first.push(cells[1][1..])
+            for mode in modes() {
+                let text = e.clean(cells[1], mode.id).text
+                std.test.assert_eq("${mode.id} $said", if text.ends_with(".") || text.ends_with("?") { text[..text.len() - 1].clone() } else { text.clone() }, first)
+            }
+        }
+    }
+}
+
+test "a rewrite in another language may not drop a word that is a filler in English" {
+    let german = engine_in("de-DE", true, [])
+    let said = "Was will er morgen im Park machen"
+    assert german.accept_rewrite(said, "Was will er morgen im Park machen?", "professional").is_some()
+    assert german.accept_rewrite(said, "Was will morgen im Park machen?", "professional").is_none()
+}

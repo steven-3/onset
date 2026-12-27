@@ -17,7 +17,7 @@
 # the Lima VM `onset-wine`; `make check-windows-wine` creates it. Without the VM the gate prints
 # "wine: skipped: no VM".
 #
-# The iPhone check needs Xcode with the iOS SDK, XcodeGen and the Rust targets for iPhone. It runs
+# The iPhone check needs Xcode with the iOS SDK, XcodeGen and Blood. It runs
 # on this Mac and compiles for the iPhone. It launches neither an iPhone nor a simulator.
 #
 # The Windows setup program needs NSIS: brew install makensis.

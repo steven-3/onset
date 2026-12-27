@@ -1,24 +1,21 @@
 name: CI iPhone
 
 # Apart from ci.yml, so that a change the iPhone app does not use needs no Mac with the iOS SDK.
-# The crates are inflect-mobile and what it is built from: cargo tree -p inflect-mobile
+# The text engine is blood/mobile and what it is built from.
 on:
   push:
     branches:
       - main
     paths: &paths
       - apps/ios/**
-      - crates/inflect-mobile/**
-      - crates/inflect-text/**
-      - crates/inflect-core/**
+      - blood/**
+      - crates/inflect-text/data/**
+      - scripts/blood-data.py
       - design/tokens.toml
       - scripts/build-ios-core.sh
       - scripts/check-ios*
       - scripts/generate-tokens.py
       - scripts/hide-build-paths.sh
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
       - LICENSE
       - .github/workflows/ios.yml
       - "!**/*.md"
@@ -32,10 +29,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # Nobody debugs a program built here, and building without debug info is faster.
-  CARGO_PROFILE_DEV_DEBUG: 0
-
 jobs:
   iphone:
     name: iPhone (compile, and shared tests on the Mac)
@@ -47,12 +40,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain
+      # The version that blood/workspace.blood pins.
+      - name: Install Blood
+        env:
+          VERSION: 0.0.25
+          SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
         run: |
-          rustup show active-toolchain
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-macos-arm64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$HOME/.blood/bin"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$HOME/.blood/bin"
+          "$HOME/.blood/bin/blood" --version
 
-      # Most changes to the app leave the Rust text engine as it is, so it is kept, named after
+      # Most changes to the app leave the text engine as it is, so it is kept, named after
       # everything it is built from.
       - name: Look for the text engine
         id: engine
@@ -60,13 +60,11 @@ jobs:
         with:
           path: |
             apps/ios/OnsetText/Artifacts
-            apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
-          key: ios-text-engine-${{ hashFiles('crates/inflect-core/**', 'crates/inflect-text/**', 'crates/inflect-mobile/**', 'crates/inflect-bindgen/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-ios-core.sh', 'scripts/hide-build-paths.sh', '.github/workflows/ios.yml') }}
+            apps/ios/OnsetText/Sources/OnsetText
+          key: ios-text-engine-${{ hashFiles('blood/**', 'crates/inflect-text/data/**', 'apps/ios/OnsetText/Blood/**', 'scripts/blood-data.py', 'scripts/build-ios-core.sh', 'scripts/hide-build-paths.sh', '.github/workflows/ios.yml') }}
 
       - name: Build the text engine
         if: steps.engine.outputs.cache-hit != 'true'
-        env:
-          CARGO_TERM_COLOR: always
         run: make ios-core
 
       # Now, and not at the end, so that a failed test does not lose it.
@@ -76,7 +74,7 @@ jobs:
         with:
           path: |
             apps/ios/OnsetText/Artifacts
-            apps/ios/OnsetText/Sources/OnsetText/OnsetText.swift
+            apps/ios/OnsetText/Sources/OnsetText
           key: ${{ steps.engine.outputs.cache-primary-key }}
 
       - name: Install XcodeGen
@@ -84,6 +82,5 @@ jobs:
 
       - name: Test the shared code and compile the app and its keyboard
         env:
-          CARGO_TERM_COLOR: always
           IOS_CORE_IS_BUILT: 1
         run: make check-ios

@@ -24,8 +24,8 @@ parity:
 parity-gen:
 	python3 scripts/parity.py --generate
 
-# The port to Blood, held against the Rust it replaces. Not part of `check`: the app does not use
-# it yet. `make blood MODULE=core.settings` compares one module, or all that start with a name.
+# The port to Blood, held against the Rust it replaces. Not part of `check`. Of the
+# apps, the iPhone's uses it. `make blood MODULE=core.settings` compares one module, or all that start with a name.
 blood:
 	./scripts/check-blood.sh $(MODULE)
 
@@ -44,7 +44,7 @@ check-tests:
 	$(CARGO) test --workspace
 
 # Every check for all apps, one line each. See scripts/gate.sh. The iPhone check is skipped, and
-# says so, without Xcode or the Rust targets for iPhone, and the Wine check without the
+# says so, without Xcode or Blood, and the Wine check without the
 # `onset-wine` VM.
 gate:
 	./scripts/gate.sh "$(GATE_TAG)"
@@ -120,7 +120,8 @@ doctor:
 apple:
 	./scripts/build-apple.sh
 
-# The Rust text engine and its Swift bindings, for the iPhone app and for its tests on the Mac.
+# The text engine and its Swift side, for the iPhone app and for its tests on the Mac. In Blood, or
+# with ONSET_TEXT_ENGINE=rust in Rust.
 ios-core:
 	./scripts/build-ios-core.sh
 

@@ -2,9 +2,13 @@
 
 Onset itself is under the [MIT license](../../LICENSE). This page names what is in the iPhone app and was made by others, with its license.
 
+## Blood in the text engine
+
+The text engine is written in [Blood](https://github.com/anomalyco/blood) 0.0.25, whose standard library and runtime are linked with it into the app and the keyboard. MIT, Copyright (c) 2026 Anomaly, under the text below. Its Unicode tables are Copyright © 1991-2026 Unicode, Inc., under the [Unicode License V3](https://www.unicode.org/license.txt).
+
 ## Rust code in the text engine
 
-Linked into `libinflect_mobile.a`, and from there into the app, the keyboard and the widgets. Unchanged.
+Only in an app that was built with `ONSET_TEXT_ENGINE=rust`. Linked into `libinflect_mobile.a`, and from there into the app, the keyboard and the widgets. Unchanged.
 
 | Package | Version | License | Notice |
 | --- | --- | --- | --- |
@@ -17,7 +21,7 @@ Linked into `libinflect_mobile.a`, and from there into the app, the keyboard and
 | [serde, serde_core](https://github.com/serde-rs/serde) | 1.0.230 | MIT or Apache-2.0 | Erick Tryzelaar and David Tolnay |
 | [Rust standard library](https://github.com/rust-lang/rust) | 1.99.1 | MIT or Apache-2.0 | The Rust Project Developers |
 
-The MIT license, for the packages above that are under it:
+The MIT license, for Blood and the packages above that are under it:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >

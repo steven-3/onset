@@ -1,0 +1,52 @@
+namespace compare.mobile
+
+// Everything the iPhone asks for, in one call of each.
+
+@derive(std.Json)
+priv struct Said {
+    setup: onset.mobile.Setup
+    mode: str
+    heard: str
+    /// What a model wrote, for a mode that asks one.
+    answer: str
+}
+
+@derive(std.Json)
+priv struct Written {
+    clean: onset.mobile.CleanText
+    hints: Vec<str>
+    request: Option<onset.mobile.RewriteRequest>
+    rewritten: Option<str>
+}
+
+priv fn written(said: Said) -> Written {
+    let engine = onset.mobile.TextEngine.new(said.setup)
+    let request = engine.rewrite_request(said.heard, said.mode)
+    let source = if request is .Some(asked) { asked.source.clone() } else { said.heard.clone() }
+    Written {
+        clean: engine.clean(said.heard, said.mode)
+        hints: engine.hints().to_vec()
+        request
+        rewritten: engine.accept_rewrite(source, said.answer, said.mode)
+    }
+}
+
+@derive(std.Json)
+priv struct Edit { inserted: str, edited: str }
+
+@derive(std.Json)
+priv struct Fixed { words: onset.mobile.SharedWords, modes: Vec<onset.mobile.ModeInfo>, labels: Vec<onset.mobile.SettingLabel> }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "written" => c.run(written)
+        "learn" => c.run<Edit, Option<onset.mobile.Correction>> { edit => onset.mobile.learn_correction(edit.inserted, edit.edited) }
+        "fixed" => c.run<u8, Fixed> { _ => Fixed { words: onset.mobile.words(), modes: onset.mobile.modes(), labels: onset.mobile.setting_labels() } }
+        _ => {}
+    }
+}
+
+@export("compare_mobile")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

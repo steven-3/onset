@@ -1,0 +1,215 @@
+namespace onset.mobile
+
+// What the iPhone app and its keyboard need from Onset: the text rules, the modes and the shared words. The port of
+// `crates/inflect-mobile`. Speech, the microphone, the text field and the files belong to iOS, so nothing here opens a
+// file, a thread or a socket. `exports.blood` hands these functions to Swift.
+
+/// A mode as the mode menu shows it.
+@derive(std.Json, Eq)
+pub struct ModeInfo {
+    pub id: str
+    pub name: str
+    pub summary: str
+    pub example: Option<str>
+    /// A language model improves this mode. Without one the rules still clean the text.
+    pub rewrites: bool
+}
+
+/// A word the user taught Onset, and what the recognizer tends to hear instead.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Term {
+    pub id: str
+    pub term: str
+    pub heard_as: Vec<str>
+}
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct CleanText {
+    pub text: str
+    /// The ids of the vocabulary terms that changed or confirmed a word.
+    pub matched_terms: Vec<str>
+}
+
+/// What to ask an on-device language model. `source` goes back to `accept_rewrite` with the answer.
+@derive(std.Json, Eq)
+pub struct RewriteRequest {
+    pub instructions: str
+    pub prompt: str
+    pub source: str
+}
+
+@derive(std.Json, Eq)
+pub struct Correction {
+    pub heard: str
+    pub term: str
+}
+
+/// What the iPhone's Settings call a setting, and the line under it.
+@derive(std.Json, Eq)
+pub struct SettingLabel {
+    pub id: str
+    pub label: str
+    pub help: str
+}
+
+/// The words every Onset app says the same way.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct SharedWords {
+    pub listening: str
+    pub rewriting: str
+    pub text_inserted: str
+    pub copied_to_clipboard: str
+    pub not_pasted: str
+    pub cancelled: str
+    pub history_off: str
+    pub history_empty: str
+    pub search_history: str
+    pub today: str
+    pub yesterday: str
+    pub copy: str
+    pub copied: str
+    pub delete: str
+    pub fix_word: str
+    pub what_you_said: str
+    /// The names of two groups of settings.
+    pub dictation: str
+    pub history: str
+}
+
+/// The settings the iPhone has: first those it shares with the desktop, then its own.
+pub fn setting_labels() -> Vec<SettingLabel> {
+    let labels: Vec<SettingLabel> = []
+    for d in onset.core.settings_schema.setting_descriptors() {
+        if d.platforms.any({ p => p is .Ios }) {
+            labels.push(SettingLabel { id: d.id.clone(), label: d.label.clone(), help: d.help_on(.Ios) })
+        }
+    }
+    for own in onset.core.settings_schema.IOS_SETTINGS {
+        labels.push(SettingLabel { id: own.id.clone(), label: own.label.clone(), help: own.help.clone() })
+    }
+    labels
+}
+
+pub fn words() -> SharedWords {
+    SharedWords {
+        listening: onset.core.copy.STATUS_LISTENING_ELLIPSIS
+        rewriting: onset.core.copy.STATUS_REWRITING
+        text_inserted: onset.core.copy.CONFIRM_TEXT_INSERTED
+        copied_to_clipboard: onset.core.copy.CONFIRM_COPIED_TO_CLIPBOARD
+        not_pasted: onset.core.copy.HISTORY_STATUS_NOT_PASTED
+        cancelled: onset.core.copy.HISTORY_STATUS_CANCELLED
+        history_off: onset.core.copy.HISTORY_OFF
+        history_empty: onset.core.copy.HISTORY_EMPTY_PASTE
+        search_history: onset.core.copy.HISTORY_SEARCH
+        today: onset.core.copy.DAY_TODAY
+        yesterday: onset.core.copy.DAY_YESTERDAY
+        copy: onset.core.copy.COPY
+        copied: onset.core.copy.COPIED
+        delete: onset.core.copy.DELETE
+        fix_word: onset.core.copy.HISTORY_FIX
+        what_you_said: onset.core.copy.HISTORY_RAW
+        dictation: onset.core.settings_schema.SettingGroup.Dictation.label()
+        history: onset.core.settings_schema.SettingGroup.History.label()
+    }
+}
+
+/// The modes the menu lists, in order.
+pub fn modes() -> Vec<ModeInfo> {
+    let all: Vec<ModeInfo> = []
+    for mode in onset.core.mode.Mode.built_in() {
+        all.push(ModeInfo {
+            id: mode.id.text.clone()
+            name: mode.name.clone()
+            summary: onset.core.copy.mode_summary(mode.kind)
+            example: onset.core.copy.mode_example(mode.kind)
+            rewrites: rewrites(mode)
+        })
+    }
+    all
+}
+
+/// The word the user corrected, given what Onset inserted and what the field holds now.
+pub fn learn_correction(inserted: str, edited: str) -> Option<Correction> {
+    match onset.text.learn.extract_correction(inserted, edited) {
+        .Some(found) => .Some(Correction { heard: found.heard.clone(), term: found.replacement.clone() })
+        .None => .None
+    }
+}
+
+/// What an engine is built from.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Setup {
+    pub vocabulary: Vec<Term>
+    pub smart_formatting: bool
+    /// The recognizer's language tag, such as `en-US`.
+    pub language: Option<str>
+}
+
+/// Turns what the recognizer heard into the text to insert. Built once per vocabulary change, and cheap to ask.
+pub struct TextEngine {
+    vocabulary: Vec<onset.core.vocab.VocabEntry>
+    matcher: onset.text.vocab.VocabMatcher
+    formatting: onset.text.smart.Formatting
+}
+
+pub fn TextEngine.new(setup: Setup) -> TextEngine {
+    let vocabulary: Vec<onset.core.vocab.VocabEntry> = []
+    for t in setup.vocabulary {
+        vocabulary.push(onset.core.vocab.VocabEntry {
+            id: onset.core.ids.VocabId { text: t.id.clone() }
+            term: t.term.clone()
+            heard_as: t.heard_as.clone()
+            source: .Manual
+            enabled: true
+            hits: 0
+            in_names: []
+        })
+    }
+    let matcher = onset.text.vocab.VocabMatcher.compile(vocabulary)
+    TextEngine { vocabulary, matcher, formatting: onset.text.smart.Formatting.for_language(setup.smart_formatting, setup.language) }
+}
+
+/// The final text for `heard`. A mode this version does not know cleans like Clean. The text is empty only when `heard`
+/// held nothing but fillers.
+pub fn TextEngine.clean(e: TextEngine, heard: str, mode: str) -> CleanText {
+    let kind = mode_by_id(mode).kind
+    let result = onset.text.pipeline.polish_with_matcher(heard, kind, e.matcher, e.formatting)
+    CleanText { text: e.laid_out(result.text, kind), matched_terms: result.matched_ids.map({ id => id.text.clone() }) }
+}
+
+/// Words worth telling a recognizer to expect.
+pub fn TextEngine.hints(e: TextEngine) -> [str] { e.matcher.hints() }
+
+/// What to ask a language model, for a mode that wants one.
+pub fn TextEngine.rewrite_request(e: TextEngine, heard: str, mode: str) -> Option<RewriteRequest> {
+    let wanted = mode_by_id(mode)
+    if !rewrites(wanted) || onset.core.chars.trim(heard).len() == 0 { return .None }
+    let source = onset.text.pipeline.prepare_for_model(heard, wanted.kind, e.matcher, e.formatting).text
+    let pair = onset.text.prompts.build_mode_prompt(wanted.kind, source, "", e.vocabulary, e.formatting)
+    .Some(RewriteRequest { instructions: pair.system.clone(), prompt: pair.user.clone(), source })
+}
+
+/// The model's text if it kept the speaker's meaning, or nothing, and then the rules text is the one to insert.
+pub fn TextEngine.accept_rewrite(e: TextEngine, source: str, answer: str, mode: str) -> Option<str> {
+    let kind = mode_by_id(mode).kind
+    match onset.text.accept.accept_model_output(source, answer, kind, e.formatting) {
+        .Some(text) => .Some(e.laid_out(text, kind))
+        .None => .None
+    }
+}
+
+/// A Professional text with a greeting and a sign-off as the letter it is. Which app the words go to is not known here.
+priv fn TextEngine.laid_out(e: TextEngine, text: str, kind: onset.core.mode.ModeKind) -> str {
+    if kind is .Professional && !(e.formatting is .Foreign) { onset.text.letter.lay_out(text, false, .None) } else { text.clone() }
+}
+
+/// The rules lay a prompt out by themselves, and an edit of whole sentences would lose that.
+priv fn rewrites(mode: onset.core.mode.Mode) -> bool { mode.polish is .Llm(_) && !(mode.kind is .Raw | .Prompt) }
+
+priv fn mode_by_id(id: str) -> onset.core.mode.Mode {
+    onset.core.mode.Mode.built_in_by_id(onset.core.ids.ModeId { text: id.clone() }) ?? onset.core.mode.Mode.clean()
+}

@@ -20,7 +20,7 @@ Model inference runs outside the app. Two helper processes, `inflect-stt-worker`
 | `crates/inflect-platform` | OS services implementing hotkey capture, text insertion, permissions, front app lookup, secret storage | `inflect-core` |
 | `crates/inflect-engine` | Orchestrator that runs reducer effects, wires adapters, and persists settings, history, and vocabulary | `inflect-core` and all six adapters |
 | `crates/inflect-ffi` | UniFFI `staticlib` and `cdylib` bindings for Swift and Kotlin shells | `inflect-core`, `inflect-engine`, `inflect-update`, `uniffi` |
-| `crates/inflect-mobile` | UniFFI `staticlib` for the iPhone app and its keyboard: text rules, modes, setting labels and shared words. No engine, file, thread or socket | `inflect-core`, `inflect-text`, `uniffi` |
+| `crates/inflect-mobile` | UniFFI `staticlib` for the iPhone app and its keyboard: text rules, modes, setting labels and shared words. No engine, file, thread or socket. The app uses its port, `blood/mobile`, and this one only with `ONSET_TEXT_ENGINE=rust` | `inflect-core`, `inflect-text`, `uniffi` |
 | `crates/inflect-bindgen` | The program that writes the Swift bindings of the two libraries above. Apart from them, so an engine change does not compile the engine again to run it | `uniffi` |
 | `crates/inflect-cli` | Headless `inflect` binary for transcription, model commands, and end-to-end benchmarks | `inflect-core`, `inflect-engine`, `clap` |
 
@@ -534,7 +534,7 @@ The Settings page is drawn from the catalog (`settings_menu.rs`), so a setting a
 
 In development. Nothing here has run on an iPhone. `docs/PARITY.md` says how far each part is, `apps/ios/DESIGN.md` is the spec and `apps/ios/README.md` says how to build it.
 
-The iPhone app is a second composition of the same rules, not a shell over `inflect-engine`. iOS owns the microphone, speech recognition, text fields and process lifetime, so that part is Swift. What Onset writes, and what it calls things, is the shared Rust.
+The iPhone app is a second composition of the same rules, not a shell over `inflect-engine`. iOS owns the microphone, speech recognition, text fields and process lifetime, so that part is Swift. What Onset writes, and what it calls things, is the shared engine.
 
 | Part | Where | What it does |
 | --- | --- | --- |
@@ -542,9 +542,9 @@ The iPhone app is a second composition of the same rules, not a shell over `infl
 | Keyboard `OnsetKeyboard` | `apps/ios/Keyboard` | The keys and the talk bar, in a process of its own that iOS starts and ends |
 | Widgets `OnsetWidgets` | `apps/ios/Widgets` | The Live Activity and the control that starts a dictation |
 | Shared Swift | `apps/ios/Shared` | Compiled into all three, and into a Mac test package (`apps/ios/Package.swift`) |
-| Text engine | `crates/inflect-mobile` | `TextEngine`, `modes`, `learn_correction`, `setting_labels`, `words` |
+| Text engine | `blood/mobile`, or `crates/inflect-mobile` | `TextEngine`, `modes`, `learn_correction`, `setting_labels`, `words` |
 
-**Text engine.** `scripts/build-ios-core.sh` (`make ios-core`) builds `libinflect_mobile.a` for the iPhone, the simulator and the Mac, generates `OnsetText.swift` and packs both into the local Swift package `apps/ios/OnsetText`. The output is ignored by git, so run it again after a change to `inflect-core`, `inflect-text` or `inflect-mobile`.
+**Text engine.** `scripts/build-ios-core.sh` (`make ios-core`) builds `blood/mobile` for the iPhone, the simulator and the Mac and packs it with its Swift side, `apps/ios/OnsetText/Blood/OnsetText.swift`, into the local Swift package `apps/ios/OnsetText`. The output is ignored by git, so run it again after a change to `blood/core`, `blood/text`, `blood/mobile` or that Swift file. `ONSET_TEXT_ENGINE=rust` takes `crates/inflect-mobile` and the bindings of UniFFI in its place. A call that traps in Blood ends alone: the Swift side then answers with the words as they were heard, asks no language model and learns nothing.
 
 **A dictation.** `DictationSession` opens an `AudioSource`, feeds a `Recognizer` and ends with the clean text. After the first word nothing that goes wrong drops words: a recognizer or a microphone that fails or hangs ends the dictation with the words heard so far. The recognizer is Apple's on-device one, whose language files iOS downloads and keeps. Onset has no speech model on the iPhone.
 

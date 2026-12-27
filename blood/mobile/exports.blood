@@ -1,0 +1,80 @@
+/// `onset.mobile` for Swift. `apps/ios/OnsetText/Blood/OnsetText.swift` has the other side, and nothing else calls this.
+///
+/// Texts come in as UTF-8, what has fields as JSON, and every answer goes out as JSON through `onset.ffi.host.Reply`. A call that
+/// traps gives 0, and Swift goes on with the words as they were heard.
+namespace onset.mobile.exports
+
+priv const NO_ENGINE: str = "no such engine"
+
+priv fn text(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn answer<T: std.Json>(to: onset.ffi.host.Reply, move value: T) -> i32 needs { onset.ffi.host.Host } {
+    let given: std.Result<T, str> = .Ok(move value)
+    to.give(given)
+}
+
+/// What `ask` says about the engine with this number. Swift keeps the number until it is done with the engine, so
+/// there always is one.
+priv fn with_engine<T: std.Json>(engine: u64, to: onset.ffi.host.Reply, ask: onset.mobile.TextEngine -> T) -> i32 needs { onset.ffi.host.Host } {
+    let .Some(own) = onset.os.context.share_of<onset.mobile.TextEngine>(engine) else {
+        let refused: std.Result<T, str> = .Err(NO_ENGINE)
+        return to.give(refused)
+    }
+    // A trap in here keeps this share, so the engine is then never freed. It stays as good as it was: nothing in it
+    // ever changes.
+    let value = own.with({ e => ask(e) })
+    Shared.release(move own)
+    answer(to, move value)
+}
+
+@export("onset_mobile_words")
+pub fn words(reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { answer(reply, onset.mobile.words()) } }
+}
+
+@export("onset_mobile_modes")
+pub fn modes(reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { answer(reply, onset.mobile.modes()) } }
+}
+
+@export("onset_mobile_setting_labels")
+pub fn setting_labels(reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { answer(reply, onset.mobile.setting_labels()) } }
+}
+
+@export("onset_mobile_learn_correction")
+pub fn learn_correction(inserted: [u8], edited: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { answer(reply, onset.mobile.learn_correction(text(inserted), text(edited))) } }
+}
+
+/// A new engine, or 0 when `setup` is no `onset.mobile.Setup`.
+@export("onset_mobile_engine_new")
+pub fn engine_new(setup: [u8]) -> u64 {
+    match try std.json.decode_bytes<onset.mobile.Setup>(setup) {
+        .Ok(wanted) => onset.os.context.lend(Shared.new(onset.mobile.TextEngine.new(wanted)))
+        .Err(_) => 0
+    }
+}
+
+@export("onset_mobile_engine_free")
+pub fn engine_free(engine: u64) { onset.os.context.take_back<onset.mobile.TextEngine>(engine) }
+
+@export("onset_mobile_clean")
+pub fn clean(engine: u64, heard: [u8], mode: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { with_engine(engine, reply, { e => e.clean(text(heard), text(mode)) }) } }
+}
+
+@export("onset_mobile_hints")
+pub fn hints(engine: u64, reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { with_engine(engine, reply, { e => e.hints().to_vec() }) } }
+}
+
+@export("onset_mobile_rewrite_request")
+pub fn rewrite_request(engine: u64, heard: [u8], mode: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { with_engine(engine, reply, { e => e.rewrite_request(text(heard), text(mode)) }) } }
+}
+
+@export("onset_mobile_accept_rewrite")
+pub fn accept_rewrite(engine: u64, source: [u8], written: [u8], mode: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { with_engine(engine, reply, { e => e.accept_rewrite(text(source), text(written), text(mode)) }) } }
+}

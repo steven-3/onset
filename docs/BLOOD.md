@@ -76,7 +76,7 @@ Step 0, measured on 2026-12-27 on an M4 with macOS 27.2. Nothing stops the port 
 - **Idle memory does not come from the language.** URLSession takes more than `ureq` does. Network.framework took about 1 MB less in a small C program, but would need an HTTP reader of our own.
 - The runtime costs 34 KB in a library that only computes. Threads, channels and JSON bring about 400 KB, most of it once. `--opt z` is the way to lower it. `--opt 3` changes nothing, and `--lto full` ignores `--rt-prefix` (`blood/compiler-bugs/`).
 - The static library installs no signal handler in the app.
-- `blood build <namespace>` exports only what that namespace exports. The iPhone library has to be built from `onset.mobile` in step 3, or it carries the Mac code.
+- `blood build <namespace>` exports only what that namespace exports. The iPhone library is therefore built from `onset.mobile`.
 
 ### How Swift and Blood talk
 
@@ -145,6 +145,49 @@ By the rules, on 10,807 texts from the tests and fixtures in each mode, without 
 
 A single module that is slower than the Rust does not make a dictation slower, so none was worked on. One slow spot was in both languages: `accept/cuts` looked for a start of any length that the speaker dropped, so 2,720 words that a service left out took 9 s. A start is now at most 30 words long.
 
+## Step 3, the iPhone library
+
+`blood/mobile` is in the iPhone app and its keyboard. `mobile.blood` is the port of `crates/inflect-mobile`, `exports.blood` hands it to Swift, and `apps/ios/OnsetText/Blood/OnsetText.swift` gives the app the same names and shapes as the bindings of UniFFI, so nothing else in the app changed. It has run in the simulator. **It has not run on an iPhone**, only been compiled for one.
+
+**Back to Rust:** `ONSET_TEXT_ENGINE=rust make ios-core`, and build the app again. `make check-ios` and `scripts/ios-testflight.sh` read the same variable. `crates/inflect-mobile` goes when real iPhones have run the Blood one.
+
+| | Rust | Blood |
+|---|---|---|
+| The library file for an iPhone | 40.5 MB | 5.2 MB |
+| The app's program, stripped | 6.71 MB | 5.89 MB |
+| The keyboard's program, stripped | 6.17 MB | 5.32 MB |
+| The widgets' program, which has no text engine | 0.44 MB | 0.44 MB |
+| Memory of the keyboard while the tap tests type, in the simulator: middle, highest | 47, 58 MB | 46, 56 MB |
+| Memory of the app in the same run, highest | 46 MB | 45 MB |
+| Memory for the first engine and text, on the Mac | 0.09 MB | 0.18 MB |
+| Memory after 12,326 texts, on the Mac | 8.4 MB | 7.2 MB |
+| From nothing to the first clean text, on the Mac | 0.24 ms | 0.8 ms |
+| A dictation: middle, 99 of 100, slowest | 21, 458, 26,040 µs | 28, 517, 24,586 µs |
+| An engine with 200 words of the user, built when they change | 0.17 ms | 1.04 ms |
+
+The memory of the keyboard is that of a debug build and a simulator, sampled once a second. It says that the two are alike, not how close an iPhone comes to its limit: nearly all of it is the keyboard itself. The extra time at the start is JSON.
+
+- The library is built with `--opt z`. The usual build is 640 KB larger and a third faster, which nobody notices at 0.03 ms.
+- The build for the iPhone uses no instruction that an A12 lacks (the oldest iPads with iOS 26), looked up in the machine code.
+- The Rust opened no file and held no lock, and neither does this. What the app and the keyboard share is written by Swift, as before.
+
+### When a call traps
+
+Rust ended the app or the keyboard when it panicked. A trap in Blood ends the call, and the Swift side answers for it:
+
+| Call | Answer after a trap |
+|---|---|
+| `clean` | the text as it was heard, which is then inserted, copied and saved as ever |
+| `rewriteRequest`, `acceptRewrite` | none, so the text by the rules stays |
+| `learnCorrection`, `hints` | nothing |
+| building a `TextEngine` | once more without the user's words, so that the rules still work. If that fails too, every text stays as heard |
+| `words`, `modes`, `settingLabels` | empty. They take nothing in, so a fault there shows in every test |
+
+- `BrokenEngineTests` in `apps/ios/Tests` and in `AppTests` let real calls trap, through the keyboard's bar and field and through the app's talk screen. A debug build of the Swift side does it for a text with a certain mark in it.
+- The place of the trap goes to the system log. It names code and numbers, never a text.
+- A trap inside an engine leaves the engine usable, but it is never freed: about 0.1 MB with 200 words of the user. 2,000 traps in one engine left 0.24 MB.
+- A stack that runs over is a crash and not a trap. The deepest call took 14 KB of stack, of 1 MB, over 12,000 texts.
+
 ## Ported
 
 | Module | Comparisons | Speed against Rust |
@@ -180,6 +223,7 @@ A single module that is slower than the Rust does not make a dictation slower, s
 | `text`: letter, own_name, run_ons, said_words | 0.57 million, no difference | A letter 10 % slower (6.4 µs), and looking for its signed name or its sign-off 0.5 and 0.7 µs more. The user's name put right as fast, run-on sentences 30 % faster, said words 8 % slower |
 | `text`: prompts, pieces, meant with its cues | 0.32 million, no difference | What a model says was meant is checked in 8 instead of 13 µs. The request for a piece 5 times faster, the others within 10 %. Cutting into pieces 20 % slower: 0.05 µs |
 | `text/pipeline` | 0.35 million, no difference: every fixture and every text of the Rust tests in every mode, and dictations with a vocabulary, a window and a model's answers | see "A whole dictation" |
+| `mobile` | 52,000, no difference: every string of its Rust source and of the fixtures and changed copies, with words of the user, eight modes and nine languages, cleaned, asked of a model and its answer judged | see "Step 3" |
 | `update`: address, manifest, check, download | 0.7 million, no difference but for the stricter cases below. 30,000 are feeds: good, damaged, cut short, signed again by another key, of another channel, older, from a later schema | reading an address as fast to 6 times faster, a whole check (signature, manifest, policy) in 25 instead of 101 µs. Staged files read and cleaned 0.15 ms slower. A download of 150 MB from this Mac takes 0.13 instead of 0.11 s, see "Updates" |
 | `audio`: ring, meter, resample, vad, wav | 43,000 sounds and files, no difference to the last bit | resampling as fast, mixing channels 40 % faster, leaving silence out 10 % slower (2.1 instead of 1.9 ms for a recording). A level takes 0.2 µs more, reading a WAVE file twice as long (0.18 ms) |
 | `audio/mic` | 6,000 made-up courses of dictations with devices that go, change, refuse and deliver odd sound, no difference after any step | as fast |
