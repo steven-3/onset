@@ -1,0 +1,258 @@
+namespace onset.text.smart.commands
+
+// Spoken formatting commands: line and paragraph breaks, quotation marks and parentheses. The port of
+// `crates/inflect-text/src/smart/commands.rs`.
+//
+// The words of a command ("new line", "quote", "open paren") are ordinary English too, so a command
+// counts only on evidence that the speaker said it as one:
+//
+// - A break ("new line", "new paragraph") stands alone between two pauses: the recognizer put
+//   punctuation before it and after it (or it ends the dictation). "Dear Sam, new line, thanks" breaks;
+//   "Delete the trailing new line" does not.
+// - A quotation has both ends: an opening word ("quote", "open quote", "in quotes") and a closing one
+//   ("unquote", "end quote", "close quote"). The opening word follows a pause or a verb that introduces
+//   words ("said", "wrote", "is", "call it"), which rules out "quote the price" and "a quote for
+//   labor". "in quotes" right after such a verb may instead end at the next comma, if one comes within
+//   four words: "He said in quotes ship it, and left".
+// - Parentheses have both ends, and the opening one follows a pause.
+
+@derive(Copy, Eq)
+enum Kind {
+    /// "quote", "open quote": opens a quotation when the words before it introduce one.
+    OpenQuote
+    /// "in quotes": opens a quotation anywhere, but only an explicit closer ends it.
+    InQuotes
+    /// "unquote", "end quote", "close quote".
+    CloseQuote
+    /// "and quote": how both recognizers wrote a spoken "unquote".
+    AndQuote
+    OpenParen
+    CloseParen
+    NewLine
+    NewParagraph
+}
+
+/// A command, and how many words it takes.
+@derive(Copy)
+struct Command { kind: Kind, len: u64 }
+
+/// The command of one word, or of two, or of three.
+priv fn command_of(first: str, second: str, third: str) -> Option<Command> {
+    match first {
+        "in" if second == "quotation" && third == "marks" => .Some(Command { kind: .InQuotes, len: 3 })
+        "end" if second == "of" && third == "quote" => .Some(Command { kind: .CloseQuote, len: 3 })
+        "in" => if second is "quotations" | "quotes" { .Some(Command { kind: .InQuotes, len: 2 }) } else { .None }
+        "open" => match second {
+            "quote" | "quotes" => .Some(Command { kind: .OpenQuote, len: 2 })
+            "paren" | "parenthesis" | "parentheses" => .Some(Command { kind: .OpenParen, len: 2 })
+            _ => .None
+        }
+        "begin" | "start" => if second == "quote" { .Some(Command { kind: .OpenQuote, len: 2 }) } else { .None }
+        "end" => match second {
+            "quote" | "quotes" => .Some(Command { kind: .CloseQuote, len: 2 })
+            "paren" => .Some(Command { kind: .CloseParen, len: 2 })
+            _ => .None
+        }
+        "close" => match second {
+            "quote" | "quotes" => .Some(Command { kind: .CloseQuote, len: 2 })
+            "paren" | "parenthesis" | "parentheses" => .Some(Command { kind: .CloseParen, len: 2 })
+            _ => .None
+        }
+        "and" => if second == "quote" { .Some(Command { kind: .AndQuote, len: 2 }) } else { .None }
+        "unquote" => .Some(Command { kind: .CloseQuote, len: 1 })
+        "quote" => .Some(Command { kind: .OpenQuote, len: 1 })
+        "new" | "next" => match second {
+            "paragraph" => .Some(Command { kind: .NewParagraph, len: 2 })
+            "line" => .Some(Command { kind: .NewLine, len: 2 })
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// Verbs that introduce the words after them: "she wrote quote see you soon unquote".
+priv fn introduces(word: str) -> bool {
+    match word {
+        "answered" | "are" | "asked" | "be" | "call" | "called" | "is" | "named" | "reads" | "replied" | "said"
+            | "say" | "saying" | "says" | "tell" | "titled" | "told" | "type" | "typed" | "types" | "was" | "were" | "write"
+            | "writes" | "wrote" => true
+        _ => false
+    }
+}
+
+/// Words that open a reported clause rather than a quotation: "says in quotes that it's optional".
+priv fn is_not_quoted(word: str) -> bool {
+    match word {
+        "as" | "because" | "for" | "how" | "if" | "so" | "that" | "to" | "what" | "when" | "whether" | "with" => true
+        _ => false
+    }
+}
+
+/// Lines that keep the comma before a break: "Dear Sam," and "Best,".
+priv fn greets(word: str) -> bool {
+    match word {
+        "best" | "cheers" | "dear" | "hello" | "hey" | "hi" | "kind" | "love" | "regards" | "sincerely" | "thank"
+            | "thanks" | "warmly" | "yours" => true
+        _ => false
+    }
+}
+
+/// The most words a quotation or parenthesis may hold.
+const MAX_WRAPPED: u64 = 20
+/// The most words "in quotes" wraps when a comma, not a closing command, ends it.
+const MAX_OPEN_QUOTE: u64 = 4
+
+/// Writes "new line" and "new paragraph" as breaks.
+pub fn format_breaks(text: str) -> Option<str> { rewrite(text, true) }
+
+/// Writes quotations and parentheses.
+pub fn format_quotes(text: str) -> Option<str> { rewrite(text, false) }
+
+/// Copies the text word by word and writes each command it can: the breaks, or everything else.
+priv fn rewrite(text: str, breaks: bool) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        if command_at(words, i) is .Some(command) {
+            let next: Option<u64> = match command.kind {
+                .NewLine | .NewParagraph if breaks => write_break(mut out, words, i, command)
+                .OpenQuote | .InQuotes | .OpenParen if !breaks => write_wrapped(mut out, words, i, command)
+                _ => .None
+            }
+            if next is .Some(after) {
+                i = after
+                changed = true
+                continue
+            }
+        }
+        // A line the speaker started reads as a sentence, for the rules and for the model.
+        if out.text.ends_with("\n") { out.word_starting_line(words[i]) } else { out.word(words[i]) }
+        i += 1
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+/// The command spoken at word `i`. The words carry no punctuation inside the phrase and are written
+/// like spoken words: not in capitals ("NEW LINE"), and capitalized only where a sentence starts ("New
+/// Line Cinema" is a name).
+priv fn command_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Command> {
+    // The longest first word is "unquote".
+    if words[i].core.len() > 7 || words[i].lead.len() > 0 { return .None }
+    let second = if words[i].trail.len() == 0 && i + 1 < words.len() && words[i + 1].lead.len() == 0 { words[i + 1].lower() } else { "" }
+    let third = if second.len() > 0 && words[i + 1].trail.len() == 0 && i + 2 < words.len() && words[i + 2].lead.len() == 0 { words[i + 2].lower() } else { "" }
+    let found = command_of(words[i].lower(), second, third)
+    let .Some(command) = found else { return .None }
+    let starts = onset.text.smart.counts.starts_sentence(words, i)
+    let shouted = if starts { onset.core.strings.has_inner_upper(words[i].core) } else { has_upper(words[i].core) }
+    if shouted { return .None }
+    for word in words[i + 1..i + command.len] { if has_upper(word.core) { return .None } }
+    found
+}
+
+priv fn has_upper(word: str) -> bool { onset.core.strings.any(word, onset.core.chars.is_uppercase) }
+
+/// A break stands alone: a pause before it, and a pause or the end of the dictation after it.
+priv fn write_break(mut out: onset.text.smart.words.Out, words: [onset.text.smart.words.Word], i: u64, command: Command) -> Option<u64> {
+    let next = i + command.len
+    if i == 0 || !words[i - 1].ends_clause() { return .None }
+    if next < words.len() && (!words[next - 1].ends_clause() || words[next].lower() is "and" | "or" | "nor" | "etc") { return .None }
+    if !is_salutation(out.current_line()) { out.trim_end_set(",;") }
+    out.line_break(if command.kind == .NewLine { 1 } else { 2 })
+    .Some(next)
+}
+
+priv fn is_salutation(line: str) -> bool {
+    let first = onset.core.strings.first_word(line)
+    greets(onset.core.chars.ascii_lowercase(onset.core.strings.bare(first))) && onset.core.strings.words(line).len() <= 4
+}
+
+/// The words before an opening command introduce a quotation: a pause, a verb such as "said" or "is",
+/// or such a verb and a pronoun ("call it").
+priv fn introduced(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    if i == 0 || words[i - 1].ends_clause() { return true }
+    let before = words[i - 1].lower()
+    if introduces(before) { return true }
+    before is "it" | "them" | "him" | "her" | "me" | "us" | "you" && i >= 2 && words[i - 2].trail.len() == 0 && introduces(words[i - 2].lower())
+}
+
+/// Writes the words between an opening command and its closing one inside quotation marks or
+/// parentheses. Gives the index after the closing command.
+priv fn write_wrapped(mut out: onset.text.smart.words.Out, words: [onset.text.smart.words.Word], i: u64, command: Command) -> Option<u64> {
+    let paren = command.kind == .OpenParen
+    if paren && i > 0 && !words[i - 1].ends_clause() { return .None }
+    if command.kind == .OpenQuote && !introduced(words, i) { return .None }
+    let start = i + command.len
+    let end: u64 = 0
+    let next: u64 = 0
+    let after: view str = ""
+    if find_closer(words, start, paren) is .Some(closer) {
+        end = closer.at
+        next = closer.end
+        after = onset.core.strings.trim_set(words[closer.end - 1].trail, ",;")
+    } else if command.kind == .InQuotes && introduced_directly(words, i) {
+        let .Some(stop) = open_quote_end(words, start) else { return .None }
+        end = stop
+        next = stop
+        after = words[stop - 1].trail
+    } else {
+        return .None
+    }
+    if end <= start { return .None }
+    out.trim_end_set(",")
+    out.gap(words[i].gap)
+    out.push(if paren { "(" } else { "\"" })
+    for k in start..end {
+        let word = words[k]
+        if k > start { out.push(" ") }
+        out.push(word.lead)
+        out.push(word.core)
+        out.push(if k + 1 < end { word.trail } else { onset.core.strings.trim_end_set(word.trail, ",;") })
+    }
+    out.push(if paren { ")" } else { "\"" })
+    out.push(after)
+    .Some(next)
+}
+
+/// "in quotes" right after a verb that introduces words: "he said in quotes ship it, and left".
+priv fn introduced_directly(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    i > 0 && words[i - 1].trail.len() == 0 && introduces(words[i - 1].lower())
+}
+
+/// A closing command: its first word, and the index after its last.
+@derive(Copy)
+struct Closer { at: u64, end: u64 }
+
+/// The closing command of a quotation or parenthesis that starts at word `start`. An "and quote" closes
+/// only before a pause or a word that goes on with the sentence ("and quote and move on"), not before
+/// an object ("and quote the tax").
+priv fn find_closer(words: [onset.text.smart.words.Word], start: u64, paren: bool) -> Option<Closer> {
+    for j in start..std.num.min(words.len(), start + MAX_WRAPPED + 1) {
+        if j > start && words[j].starts_line() { return .None }
+        let .Some(command) = command_at(words, j) else { continue }
+        let end = j + command.len
+        match command.kind {
+            .CloseParen if paren => { return if words[j - 1].lower() is "a" | "an" | "the" { .None } else { .Some(Closer { at: j, end }) } }
+            .CloseQuote if !paren => { return .Some(Closer { at: j, end }) }
+            .AndQuote if !paren && j > start => {
+                if words[end - 1].ends_clause() || end >= words.len() || words[end].lower() is "and" | "then" | "so" | "but" { return .Some(Closer { at: j, end }) }
+            }
+            .OpenQuote | .InQuotes if !paren && j > start => { return .None }
+            .OpenParen if paren && j > start => { return .None }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// "in quotes" with no closing command wraps the few words up to a comma that the sentence goes on
+/// after.
+priv fn open_quote_end(words: [onset.text.smart.words.Word], start: u64) -> Option<u64> {
+    if start >= words.len() || is_not_quoted(words[start].lower()) { return .None }
+    for k in start..std.num.min(words.len(), start + MAX_OPEN_QUOTE) {
+        if k > start && words[k].starts_line() { return .None }
+        if words[k].ends_clause() { return if words[k].trail.starts_with(",") && k + 1 < words.len() { .Some(k + 1) } else { .None } }
+    }
+    .None
+}

@@ -1,0 +1,39 @@
+namespace onset.text.smart.halves
+
+test "the halves of a number are joined or left as heard" {
+    provide { std.sys.Host } {
+        let read: u64 = 0
+        for line in std.sys.Fs.read_text("../fixtures/formatting/halves.tsv")?.split("\n") {
+            let cells = line.split("\t")
+            if line.starts_with("#") || line.starts_with("said") || cells.len() < 2 || cells[1] != "=" { continue }
+            // The rest of the Clean text is of other rules. What has to stay is this one's alone.
+            std.test.assert_eq(cells[0], join_halves(cells[0]) ?? cells[0].clone(), cells[0])
+            read += 1
+        }
+        assert read > 10
+    }
+}
+
+priv fn assert_written(said: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(said, join_halves(said) ?? said.clone(), want) }
+
+test "each way to write half a number" {
+    assert_written("version 1.8 point one now", "version 1.8.1 now")
+    assert_written("$3 point five million", "$3.5 million")
+    assert_written("2.5 thousand", "2,500")
+    assert_written("3 and a half million", "3.5 million")
+    assert_written("$1 million two hundred thousand", "$1.2 million")
+    assert_written("$1,000 two hundred", "$1,200")
+    assert_written("100 and twenty cars", "120 cars")
+    assert_written("a hundred and $40", "$140")
+    assert_written("at 3 thirty", "at 3:30")
+    assert_written("three 45 PM", "3:45 PM")
+    assert_written("in 19 ninety nine", "in 1999")
+    assert_written("the 20 first century", "the 21st century")
+    assert_written("March 20 second", "March 22")
+    assert_written("a four 04 page", "a 404 page")
+}
+
+test "a number too large for the machine is no crash" {
+    assert join_halves("18446744073709551.5 thousand").is_some()
+    assert join_halves("18446744073709551615 million two hundred thousand").is_some()
+}

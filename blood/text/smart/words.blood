@@ -21,6 +21,10 @@ pub fn Word.is_any(w: Word, words: [str]) -> bool {
     false
 }
 
+/// The word in lower case, to ask a list for it with `match` or `is`. A word that is longer than any
+/// in a list is "", which asks for no memory.
+pub fn Word.lower(w: Word) -> str { if w.core.len() > 23 { "" } else { onset.core.chars.ascii_lowercase(w.core) } }
+
 /// The word ends a sentence: a full stop, question mark or exclamation mark follows it.
 pub fn Word.ends_sentence(w: Word) -> bool { onset.core.strings.has_any(w.trail, ".!?") }
 
@@ -62,6 +66,22 @@ pub fn split(text: str) -> Vec<Word> {
         at = end
     }
     words
+}
+
+/// The word is digits and nothing else.
+pub fn is_digits(core: [u8]) -> bool { core.len() > 0 && core.all(std.text.is_ascii_digit) }
+
+/// `str::parse::<u64>` of a word: digits and nothing else, and no more than fit.
+pub fn whole(core: [u8]) -> Option<u64> {
+    if core.len() == 0 { return .None }
+    let value: u64 = 0
+    for b in core {
+        if !std.text.is_ascii_digit(b) { return .None }
+        let digit = (b - '0').to_u64()
+        if value > (std.u64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
+    }
+    .Some(value)
 }
 
 /// Builds the rewritten text one word at a time.

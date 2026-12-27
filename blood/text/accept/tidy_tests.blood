@@ -20,3 +20,22 @@ test "a word of code keeps its small letter" {
     assert capitalized("src/app.ts is long") == "src/app.ts is long"
     assert capitalized("élan") == "Élan"
 }
+
+test "greetings, softeners and empty tags go, and what answers stays" {
+    for (said, want) in [
+        ("Hey Claude, quick question. The door is open.", "The door is open.")
+        ("Okay so the page is slow. Rename the file, thanks.", "The page is slow. Rename the file.")
+        ("Oh yeah, and paint it blue or whatever.", "And paint it blue.")
+        ("It's, honestly, too wide. It is big, you know what I mean?", "It's too wide. It is big.")
+        ("Yeah, but only until six.", "Yeah, but only until six.")
+        ("What should the sign say? Hello.", "What should the sign say? Hello.")
+        ("So far so good. Basically the same.", "So far so good. Basically the same.")
+        ("The label says \"hey there\". Leave it.", "The label says \"hey there\". Leave it.")
+    ] { std.test.assert_eq(said, cut(said), want) }
+}
+
+test "nothing comes back when no fluff goes or the check refuses" {
+    assert cut_spoken_fluff("The door is open.", .Smart).is_none()
+    assert cut_spoken_fluff("Hello. Hi there.", .Smart).is_none()
+    std.test.assert_eq("cut", cut_spoken_fluff("Okay so the page is slow.", .Smart) ?? "", "The page is slow.")
+}

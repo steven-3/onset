@@ -1,0 +1,47 @@
+namespace compare.text.request
+
+@derive(std.Json)
+priv struct Ask { said: str, leads: bool, whole: bool }
+
+@derive(std.Json)
+priv struct Answers { said: str, leads: bool, whole: bool, wrote: Vec<Vec<str>> }
+
+@derive(std.Json)
+priv struct Seen { text: str, words: str, short: bool, foreign: bool }
+
+@derive(std.Json)
+priv struct Rewrite { text: str, used: bool, refused: Option<str> }
+
+priv fn seen(text: str) -> Seen {
+    let draft = onset.text.request.PromptDraft.new(text, .Smart)
+    Seen { text: draft.text(), words: draft.words(), short: draft.is_short(), foreign: draft.is_foreign() }
+}
+
+priv fn asks(ask: Ask) -> Vec<str> { onset.text.request.PromptDraft.new(ask.said, .Smart).asks(onset.text.request.Model { leads: ask.leads, whole: ask.whole }) }
+
+priv fn answered(wrote: [Vec<str>], ask: str) -> Option<str> {
+    for pair in wrote { if pair[0] == ask { return .Some(pair[1].clone()) } }
+    .None
+}
+
+priv fn rewritten(input: Answers) -> Rewrite {
+    let draft = onset.text.request.PromptDraft.new(input.said, .Smart)
+    let rewrite = draft.with_answers(onset.text.request.Model { leads: input.leads, whole: input.whole }, { ask => answered(input.wrote, ask) })
+    Rewrite { text: rewrite.text.clone(), used: rewrite.used, refused: if rewrite.refused is .Some(reason) { .Some(reason.as_str()) } else { .None } }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "text" => c.run(seen)
+        "foreign" => c.run<str, str> { text => onset.text.request.PromptDraft.new(text, .Foreign).text() }
+        "as_typed" => c.run<str, str> { text => onset.text.request.PromptDraft.as_typed(text).text() }
+        "asks" => c.run(asks)
+        "with_answers" => c.run(rewritten)
+        _ => {}
+    }
+}
+
+@export("compare_text_request")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,32 @@
+namespace onset.text.accept.prompt
+
+test "a polite request becomes an order and a question stays one" {
+    assert without_opener("Can you please rename it?") == "Rename it."
+    assert without_opener("Hey, so could you maybe look into it? ") == "Look into it. "
+    for kept in ["Can you not do that?", "So far so good.", "Could you manage a bigger garden?", "Hi there"] {
+        std.test.assert_eq(kept, without_opener(kept), kept)
+    }
+    assert lost_a_question("Would the skill copy it", "The skill would copy it.")
+    assert !lost_a_question("Could you tell me if it ran?", "Tell me if it ran.")
+    assert lost_a_question("Maybe it ran?", "It ran.")
+}
+
+test "a dictation that corrects itself is seen" {
+    for said in ["Set it to 90, no wait, 19.", "The left, I mean the other one.", "Actually make it blue.", "No, actually static."] {
+        assert corrects_itself(said)
+    }
+    for said in ["It actually runs.", "I mean it.", "That is what I mean."] { assert !corrects_itself(said) }
+}
+
+test "fluff goes and what bounds the request stays" {
+    assert without_fluff("I think we go", false) == "        we go"
+    assert without_fluff("First, bump it. Second, run it.", true) == "     , bump it.       , run it."
+    assert without_fluff("Second, run it.", false) == "Second, run it."
+    assert dropped_qualifier("Only mark the old ones", "Mark the old ones")
+}
+
+test "a tag that asks nothing is found where it starts" {
+    assert empty_tag("It is big, you know what I mean?", "") is .Some(9)
+    assert empty_tag("It is full, right?", "So put it down.") is .Some(10)
+    assert empty_tag("It is full, right?", "Is it?").is_none()
+}

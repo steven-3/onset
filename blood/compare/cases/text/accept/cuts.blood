@@ -1,0 +1,41 @@
+namespace compare.text.accept.cuts
+
+@derive(std.Json)
+priv struct Rewritten { raw: str, wrote: str, rules: str, mode: str, formatting: u8 }
+
+@derive(std.Json)
+priv struct Piece { text: str, from: u64, to: u64 }
+
+pub fn seen(move rewrite: onset.text.accept.cuts.ModelRewrite) -> compare.text.accept.Judged {
+    match move rewrite {
+        .Whole(text) => compare.text.accept.Judged { text: .Some(text), reason: .None }
+        .Part { text, reason } => compare.text.accept.Judged { text: .Some(text), reason: .Some(reason.as_str()) }
+        .Refused(reason) => compare.text.accept.Judged { text: .None, reason: .Some(reason.as_str()) }
+    }
+}
+
+priv fn rewritten(it: Rewritten) -> compare.text.accept.Judged {
+    let texts = onset.text.accept.cuts.Texts { raw: it.raw, wrote: it.wrote, rules: it.rules }
+    seen(onset.text.accept.cuts.rewrite_from_model(texts, compare.text.accept.mode(it.mode), compare.text.accept.formatting(it.formatting)))
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "leaves_out_a_sentence" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.accept.cuts.leaves_out_a_sentence(edit.raw, edit.wrote) }
+        "loses_more_than_talk" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.accept.cuts.loses_more_than_talk(edit.raw, edit.wrote) }
+        "is_messy" => c.run(onset.text.accept.cuts.is_messy)
+        "clean_may_cut" => c.run<str, bool> { text => onset.text.accept.cuts.model_may_cut(text, .Clean) }
+        "prompt_may_cut" => c.run<str, bool> { text => onset.text.accept.cuts.model_may_cut(text, .Prompt) }
+        "professional_may_cut" => c.run<str, bool> { text => onset.text.accept.cuts.model_may_cut(text, .Professional) }
+        "cuts_for_clean" => c.run<compare.text.accept.Edit, compare.text.accept.Judged> { edit => seen(onset.text.accept.cuts.cuts_from_model(edit.raw, edit.wrote, .Clean)) }
+        "cuts_for_prompt" => c.run<compare.text.accept.Edit, compare.text.accept.Judged> { edit => seen(onset.text.accept.cuts.cuts_from_model(edit.raw, edit.wrote, .Prompt)) }
+        "may_all_go" => c.run<Piece, bool> { piece => onset.text.accept.cuts.may_all_go(piece.text, piece.from, piece.to) }
+        "rewrite_from_model" => c.run(rewritten)
+        _ => {}
+    }
+}
+
+@export("compare_text_accept_cuts")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

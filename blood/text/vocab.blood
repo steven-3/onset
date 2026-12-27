@@ -1,28 +1,418 @@
 namespace onset.text.vocab
 
-// The user's words, found in what was heard. The port of `crates/inflect-text/src/vocab.rs`, so far
-// only what other modules use. Without a word in it a matcher answers as the Rust one does, so that
-// whoever takes one can be compared with `VocabMatcher.empty()`. Anything else is not ported yet.
+// The user's words, found in what was heard. The port of `crates/inflect-text/src/vocab.rs`.
+//
+// A matcher is built from the vocabulary once and copied for each dictation, so it is a few flat
+// lists: all texts stand in `arena`, and a rule says where in it.
+
+/// The most words a term is looked for in by its sound.
+const MOST_WORDS: u64 = 5
+/// Letters of a name that two small words may spell by accident: "Ian", "Anna".
+const SHORT_NAME: u32 = 4
+/// Up to four consonants with the vowels between them: "Claude", "Vercel".
+const SHORT: u32 = 420
+/// Two words, most often: "Marielle Tarkov".
+const LONG: u32 = 700
+
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325
+const FNV_TIMES: u64 = 0x0000_0100_0000_01b3
 
 pub struct VocabMatchResult {
     pub text: str
     pub matched_ids: Vec<onset.core.ids.VocabId>
 }
 
+/// A part of the arena.
+@derive(Copy)
+priv struct Part { from: u32, to: u32 }
+
+@derive(Copy)
+priv struct Term {
+    id: Part
+    text: Part
+    /// Its letters and digits in lower case.
+    merged: Part
+    /// The plain letters of that, with one spelling for what is said the same.
+    folded: Part
+    /// Onset learned it by itself.
+    is_learned: bool
+}
+
+/// A phrase that is a term: the term itself, or something it is heard as.
+@derive(Copy)
+priv struct Phrase {
+    /// Of its first word.
+    hash: u64
+    first_word: u32
+    words: u32
+    term: u32
+    is_alias: bool
+    guard: onset.text.vocab_support.Guard
+}
+
+/// The same with its words written as one.
+@derive(Copy)
+priv struct Merged {
+    hash: u64
+    text: Part
+    term: u32
+    is_alias: bool
+    guard: onset.text.vocab_support.Guard
+    /// Not where one of several words holds the sentence together: nobody who corrected a name to
+    /// "Isa" meant "is a".
+    not_across_glue: bool
+}
+
+/// A term by the consonants of its letters.
+@derive(Copy)
+priv struct Consonants { hash: u64, term: u32 }
+
+/// Finds what has a hash in a list that is sorted by it.
+priv struct Index {
+    /// As many as a power of two, at least twice as many as there are hashes, or none.
+    slots: Vec<Slot>
+}
+
+/// Where in the list `hash` is. A slot nobody uses has `to` 0.
+@derive(Copy)
+priv struct Slot { hash: u64 = 0, from: u32 = 0, to: u32 = 0 }
+
+/// How a term is said, for finding it in words a recognizer that does not know it wrote for it.
+priv struct Said {
+    weight: u32
+    term: u32
+    /// The most words it may have been written as.
+    most_words: u8
+    tally: onset.text.sounds.Tally
+    sounds: onset.text.sounds.Sounds
+}
+
+/// Where an ordinary word is a term, because it was one there before: "rock" in "rock four".
+priv struct Place {
+    term: u32
+    before: Vec<str>
+    behind: Vec<str>
+}
+
+/// A word the user has put back, and the term that is not written for it.
+priv struct PutBack { words: str, term: str }
+
 pub struct VocabMatcher {
-    apps: onset.text.known_names.AppNames
+    priv arena: str = ""
+    priv terms: Vec<Term> = []
+    priv phrase_words: Vec<Part> = []
+    priv phrases: Vec<Phrase> = []
+    priv phrase_index: Index = Index { slots: [] }
+    priv merged: Vec<Merged> = []
+    priv merged_index: Index = Index { slots: [] }
+    priv consonants: Vec<Consonants> = []
+    priv consonant_index: Index = Index { slots: [] }
+    priv said: Vec<Said> = []
+    priv places: Vec<Place> = []
+    /// Phrases with a guard of their own, in lower case, which being alike in sound does not lift.
+    priv guarded: Vec<str> = []
+    priv put_back: Vec<PutBack> = []
+    priv longest_merged: u64 = 0
+    priv longest_fuzzy: u64 = 0
+    priv hints: Vec<str> = []
+    priv apps: onset.text.known_names.AppNames = onset.text.known_names.AppNames.none()
     /// Words the window in front shows, in lower case and sorted.
-    shown: Vec<str>
+    priv shown: Vec<str> = []
 }
 
-pub fn VocabMatcher.empty() -> VocabMatcher { VocabMatcher { apps: onset.text.known_names.AppNames.new([]), shown: [] } }
-
-pub fn VocabMatcher.compile(entries: [onset.core.vocab.VocabEntry]) -> VocabMatcher {
-    if entries.len() == 0 { VocabMatcher.empty() } else { onset.text.not_ported.yet() }
+@derive(Copy)
+priv struct Hit {
+    end: u64
+    term: u32
+    is_alias: bool
+    owner: onset.text.vocab_support.Owner
+    /// More than one of it was said.
+    plural: bool
 }
+
+pub fn VocabMatcher.empty() -> VocabMatcher { VocabMatcher {} }
 
 /// `compile` without the hints for a language model.
-pub fn VocabMatcher.compile_for_apply(entries: [onset.core.vocab.VocabEntry]) -> VocabMatcher { VocabMatcher.compile(entries) }
+pub fn VocabMatcher.compile_for_apply(entries: [onset.core.vocab.VocabEntry]) -> VocabMatcher {
+    let m = VocabMatcher {}
+    for entry in entries { if entry.enabled { add(mut m, entry) } }
+    m.phrases.sort_by(phrase_order)
+    m.merged.sort_by(merged_order)
+    m.consonants.sort_by { a, b => a.hash.cmp(b.hash) }
+    m.phrase_index = Index.of(m.phrases.len(), { i => m.phrases[i].hash })
+    m.merged_index = Index.of(m.merged.len(), { i => m.merged[i].hash })
+    m.consonant_index = Index.of(m.consonants.len(), { i => m.consonants[i].hash })
+    m
+}
+
+pub fn VocabMatcher.compile(entries: [onset.core.vocab.VocabEntry]) -> VocabMatcher {
+    let m = VocabMatcher.compile_for_apply(entries)
+    m.hints = vocabulary_hints(entries)
+    m
+}
+
+/// The longest first, and a term before what is heard for another one.
+priv fn phrase_order(a: Phrase, b: Phrase) -> Ordering {
+    if a.hash != b.hash { return a.hash.cmp(b.hash) }
+    if a.words != b.words { return b.words.cmp(a.words) }
+    if a.is_alias != b.is_alias { return if b.is_alias { .Less } else { .Greater } }
+    a.term.cmp(b.term)
+}
+
+priv fn merged_order(a: Merged, b: Merged) -> Ordering {
+    if a.hash != b.hash { return a.hash.cmp(b.hash) }
+    if a.is_alias != b.is_alias { return if b.is_alias { .Less } else { .Greater } }
+    a.term.cmp(b.term)
+}
+
+priv fn hash_of(bytes: [u8]) -> u64 {
+    let hash = FNV_START
+    for b in bytes { hash = (hash ^ b.to_u64()).wrapping_mul(FNV_TIMES) }
+    hash
+}
+
+priv fn Index.of(len: u64, hash_at: u64 -> u64) -> Index {
+    if len == 0 { return Index { slots: [] } }
+    let size: u64 = 4
+    while size < len * 2 { size *= 2 }
+    let slots: Vec<Slot> = Vec.filled(size, Slot {})
+    let from: u64 = 0
+    while from < len {
+        let hash = hash_at(from)
+        let to = from + 1
+        while to < len && hash_at(to) == hash { to += 1 }
+        let at = hash & (size - 1)
+        while slots[at].to != 0 { at = (at + 1) & (size - 1) }
+        slots[at] = Slot { hash, from: from.to_u32(), to: to.to_u32() }
+        from = to
+    }
+    Index { slots }
+}
+
+/// The part of the list with this hash. `to` is 0 when there is none.
+priv fn Index.find(index: Index, hash: u64) -> Slot {
+    let size = index.slots.len()
+    if size == 0 { return Slot {} }
+    let at = hash & (size - 1)
+    while index.slots[at].to != 0 && index.slots[at].hash != hash { at = (at + 1) & (size - 1) }
+    index.slots[at]
+}
+
+priv fn VocabMatcher.text(m: VocabMatcher, part: Part) -> view str { m.arena[part.from.to_u64()..part.to.to_u64()] }
+
+priv fn VocabMatcher.word(m: VocabMatcher, i: u64) -> view str { m.text(m.phrase_words[i]) }
+
+/// Puts `text` into the arena.
+priv fn keep(mut m: VocabMatcher, text: str) -> Part {
+    let from = m.arena.len().to_u32()
+    m.arena.push(text)
+    Part { from, to: m.arena.len().to_u32() }
+}
+
+priv fn keep_word(mut m: VocabMatcher, word: str) {
+    let from = m.arena.len().to_u32()
+    onset.text.vocab_support.push_lower(mut m.arena, word)
+    m.phrase_words.push(Part { from, to: m.arena.len().to_u32() })
+}
+
+/// Adds the words of `phrase`. With `camel` a word with capitals in it is several: "NoteSector".
+priv fn keep_words(mut m: VocabMatcher, phrase: str, camel: bool) {
+    let at: u64 = 0
+    while at < phrase.len() {
+        let from = at
+        while at < phrase.len() {
+            let next = std.text.decode_char(phrase, at)
+            if next.c == '-' || std.text.is_whitespace(next.c) { break }
+            at += next.len
+        }
+        if at > from {
+            let word = onset.core.strings.trim_where(phrase[from..at], { c => onset.text.vocab_support.is_leading_mark(c) || onset.text.vocab_support.is_trailing_mark(c) })
+            if camel { keep_humps(mut m, word) } else if word.len() > 0 { keep_word(mut m, word) }
+        }
+        if at < phrase.len() { at += std.text.decode_char(phrase, at).len }
+    }
+}
+
+/// Adds `word` cut before each capital that starts a word: "FastAPIServer" is "fast", "api", "server".
+priv fn keep_humps(mut m: VocabMatcher, word: str) {
+    let from: u64 = 0
+    let at: u64 = 0
+    let after_lower = false
+    let after_upper = false
+    while at < word.len() {
+        let here = std.text.decode_char(word, at)
+        let next = at + here.len
+        let upper = onset.core.chars.is_uppercase(here.c)
+        if upper && (after_lower || (after_upper && onset.core.strings.starts_lower(word[next..]))) {
+            keep_word(mut m, word[from..at])
+            from = at
+        }
+        after_lower = onset.core.chars.is_lowercase(here.c)
+        after_upper = upper
+        at = next
+    }
+    if from < word.len() { keep_word(mut m, word[from..]) }
+}
+
+/// Puts the letters and digits of the words from `first` on into the arena, as one word.
+priv fn keep_merged(mut m: VocabMatcher, first: u64) -> Part {
+    let one = ""
+    for i in first..m.phrase_words.len() {
+        let word = m.word(i)
+        for c in word.chars() { if std.text.is_alphanumeric(c) { one.push_char(c) } }
+    }
+    keep(mut m, one)
+}
+
+/// "C++", "C#" and ".NET".
+priv fn has_a_sign_at_an_end(term: str) -> bool { !std.text.is_alphanumeric(std.text.decode_char(term, 0).c) || ends_in_a_sign(term) }
+
+priv fn ends_in_a_sign(term: str) -> bool {
+    !std.text.is_alphanumeric(std.text.decode_char(term, std.text.char_start_before(term, term.len())).c)
+}
+
+/// `term` as somebody says it: "C plus plus", "dot NET".
+priv fn signs_as_words(term: str) -> str {
+    let said = ""
+    for c in term.chars() {
+        if c == '+' { said.push(" plus ") } else if c == '#' { said.push(" sharp ") } else if c == '.' { said.push(" dot ") } else { said.push_char(c) }
+    }
+    said
+}
+
+priv fn has_fewer_than_three_characters(text: str) -> bool {
+    let n: u64 = 0
+    for _ in text.chars() {
+        n += 1
+        if n == 3 { return false }
+    }
+    true
+}
+
+/// Adds the rules of one entry.
+priv fn add(mut m: VocabMatcher, entry: onset.core.vocab.VocabEntry) {
+    let term = onset.core.chars.trimmed(entry.term)
+    let first_word = m.phrase_words.len()
+    keep_words(mut m, term, true)
+    let words = m.phrase_words.len() - first_word
+    if words == 0 { return }
+    let merged = keep_merged(mut m, first_word)
+    if merged.from == merged.to {
+        m.phrase_words.truncate(first_word)
+        return
+    }
+    let bare = m.text(merged).to_owned()
+    let letters = onset.text.phonetic.letters(bare)
+    let number = m.terms.len().to_u32()
+    let is_learned = entry.source is .Learned
+    m.terms.push(Term {
+        id: keep(mut m, entry.id.text)
+        text: keep(mut m, term)
+        merged
+        folded: keep(mut m, onset.text.phonetic.normalize(letters))
+        is_learned
+    })
+    // "Plan C" is no "C++", and "the net result" no ".NET": what sets these terms apart from the
+    // word is their signs, so they need them, written or said.
+    let needs_signs = has_a_sign_at_an_end(term) && (has_fewer_than_three_characters(bare) || onset.text.learn.ordinary.is_ordinary(bare))
+    for phrase in entry.in_names {
+        m.guarded.push(onset.core.chars.lowercase(phrase))
+        for word in entry.heard_as {
+            if onset.text.learn.teach.edge_of(phrase, word) is .Some(edge) {
+                m.places.push(Place { term: number, before: spaced_words(edge.before), behind: spaced_words(edge.behind) })
+                break
+            }
+        }
+    }
+    let guard = guard_in_names(.Always, term, entry)
+    let last: view str = m.word(first_word + words - 1)
+    if !needs_signs || ends_in_a_sign(last) {
+        m.phrases.push(Phrase { hash: hash_of(m.word(first_word)), first_word: first_word.to_u32(), words: words.to_u32(), term: number, is_alias: false, guard })
+    }
+    if !needs_signs {
+        add_how_it_is_said(mut m, term, number)
+        m.longest_merged = std.num.max(m.longest_merged, bare.len())
+        // "I an" spells "Ian", and "a l" spells "Al".
+        let not_across_glue = is_learned || (words == 1 && merged.to - merged.from <= SHORT_NAME)
+        m.merged.push(Merged { hash: hash_of(bare), text: merged, term: number, is_alias: false, guard, not_across_glue })
+        if letters.len() >= if words >= 2 { 7 } else { 8 } {
+            let code = onset.text.phonetic.code(letters, true)
+            if code.len() > 0 {
+                m.longest_fuzzy = std.num.max(m.longest_fuzzy, letters.len())
+                m.consonants.push(Consonants { hash: hash_of(code), term: number })
+            }
+        }
+    }
+    let lower = onset.core.chars.ascii_lowercase(term)
+    for alias in entry.heard_as { add_alias(mut m, alias, number, lower, entry) }
+    if needs_signs { add_alias(mut m, signs_as_words(term), number, lower, entry) }
+}
+
+/// Adds the rules for something the term `number`, in lower case `term`, is heard as.
+priv fn add_alias(mut m: VocabMatcher, alias: str, number: u32, term: str, entry: onset.core.vocab.VocabEntry) {
+    let first_word = m.phrase_words.len()
+    keep_words(mut m, alias, false)
+    let words = m.phrase_words.len() - first_word
+    if words == 0 { return }
+    let guard = guard_in_names(onset.text.vocab_support.guard_for(m.word(first_word + words - 1), words, term), alias, entry)
+    m.phrases.push(Phrase { hash: hash_of(m.word(first_word)), first_word: first_word.to_u32(), words: words.to_u32(), term: number, is_alias: true, guard })
+    if words < 2 { return }
+    let merged = keep_merged(mut m, first_word)
+    if merged.from == merged.to { return }
+    m.longest_merged = std.num.max(m.longest_merged, (merged.to - merged.from).to_u64())
+    m.merged.push(Merged { hash: hash_of(m.text(merged)), text: merged, term: number, is_alias: true, guard, not_across_glue: false })
+}
+
+priv fn add_how_it_is_said(mut m: VocabMatcher, term: str, number: u32) {
+    let parts = onset.text.learn.judge.said_apart(term)
+    let sounds = onset.text.sounds.Sounds.of(parts)
+    if sounds.consonants() < 2 { return }
+    let words = onset.core.strings.words(parts).len()
+    m.said.push(Said {
+        weight: sounds.weight()
+        term: number
+        most_words: std.num.min(words + 2, MOST_WORDS).to_u8()
+        tally: onset.text.sounds.Tally.of(sounds)
+        sounds
+    })
+}
+
+/// `phrase` of `entry` is an ordinary word too, so it needs a name around it. The words that have a
+/// guard of their own keep that one, which knows them better.
+priv fn guard_in_names(guard: onset.text.vocab_support.Guard, phrase: str, entry: onset.core.vocab.VocabEntry) -> onset.text.vocab_support.Guard {
+    if guard != .Always || entry.in_names.len() == 0 { return guard }
+    let words = onset.core.chars.trimmed(phrase)
+    if !entry.in_names.any({ one => one.eq_ignore_ascii_case(words) }) { return guard }
+    if words.contains(" ") || onset.text.learn.ordinary.is_everyday(onset.core.chars.lowercase(words)) { .InNames } else { .RareWord }
+}
+
+/// The words of `text`, which has spaces between them.
+priv fn spaced_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let to = text.find_byte_in(from, text.len(), ' ')
+        if to > from { words.push(text[from..to].clone()) }
+        from = to + 1
+    }
+    words
+}
+
+/// The enabled terms, the ones used most first and each once whatever its case.
+pub fn vocabulary_hints(entries: [onset.core.vocab.VocabEntry]) -> Vec<str> {
+    let ranked: Vec<u64> = []
+    for i in 0..entries.len() {
+        if entries[i].enabled && onset.core.strings.any(entries[i].term, std.text.is_alphanumeric) { ranked.push(i) }
+    }
+    ranked.sort_by { a, b => entries[b].hits.cmp(entries[a].hits) }
+    let seen: Set<str> = Set.new()
+    let hints: Vec<str> = []
+    for i in ranked {
+        let term = onset.core.chars.trimmed(entries[i].term)
+        if seen.insert(onset.core.chars.ascii_lowercase(term)) { hints.push(term) }
+    }
+    hints
+}
 
 /// This vocabulary for a dictation that may name `apps`, the running apps by name with the one its
 /// words go to first.
@@ -35,13 +425,26 @@ pub fn VocabMatcher.with_words_shown(move matcher: VocabMatcher, nearby: onset.t
     VocabMatcher { shown: nearby.shown_words(), ..matcher }
 }
 
+/// Leaves `word` alone where only its sound is that of `term`: the user has put it back.
+pub fn VocabMatcher.leave(mut matcher: VocabMatcher, word: str, term: str) {
+    let words = ""
+    let lower = onset.core.chars.lowercase(word)
+    for one in onset.core.strings.words(lower) {
+        if words.len() > 0 { words.push(" ") }
+        words.push(one)
+    }
+    if words.len() > 0 { matcher.put_back.push(PutBack { words, term: term.clone() }) }
+}
+
 pub fn VocabMatcher.is_shown(matcher: VocabMatcher, word: str) -> bool {
-    matcher.shown.len() > 0 && matcher.shown.contains(onset.core.chars.lowercase(word))
+    matcher.shown.len() > 0 && (try matcher.shown.binary_search(onset.core.chars.lowercase(word))).is_ok()
 }
 
 pub fn VocabMatcher.apps(matcher: VocabMatcher) -> view onset.text.known_names.AppNames { matcher.apps }
 
-pub fn VocabMatcher.is_empty(_matcher: VocabMatcher) -> bool { true }
+pub fn VocabMatcher.hints(matcher: VocabMatcher) -> [str] { matcher.hints }
+
+pub fn VocabMatcher.is_empty(matcher: VocabMatcher) -> bool { matcher.terms.len() == 0 }
 
 /// Whether `word` is a word of an enabled term or of a built-in name, spelled as it is there: "Face"
 /// of "Hugging Face".
@@ -50,23 +453,447 @@ pub fn VocabMatcher.has_term_word(matcher: VocabMatcher, word: str) -> bool {
 }
 
 /// Whether `word` is a word of an enabled term, spelled as the term spells it.
-pub fn VocabMatcher.has_own_word(_matcher: VocabMatcher, _word: str) -> bool { false }
+pub fn VocabMatcher.has_own_word(matcher: VocabMatcher, word: str) -> bool {
+    for i in 0..matcher.terms.len() {
+        let term = matcher.text(matcher.terms[i].text)
+        let at: u64 = 0
+        while at < term.len() {
+            let end = onset.core.strings.word_end(term, at)
+            if term[at..end] == word && end > at { return true }
+            at = onset.core.chars.skip_spaces(term, end)
+        }
+    }
+    false
+}
 
 /// Whether `word`, in any case, is a word of an enabled term or of what it is heard as.
-pub fn VocabMatcher.reads(_matcher: VocabMatcher, _word: str) -> bool { false }
+pub fn VocabMatcher.reads(matcher: VocabMatcher, word: str) -> bool {
+    for i in 0..matcher.phrase_words.len() { if matcher.word(i).eq_ignore_ascii_case(word) { return true } }
+    false
+}
 
-pub fn VocabMatcher.apply(_matcher: VocabMatcher, text: str) -> str { text.clone() }
+pub fn VocabMatcher.apply(matcher: VocabMatcher, text: str) -> str { apply(matcher, text, [], true, false).text }
 
-pub fn VocabMatcher.apply_with_hits(matcher: VocabMatcher, text: str) -> VocabMatchResult { matcher.apply_with_hits_keeping(text, []) }
+pub fn VocabMatcher.apply_with_hits(matcher: VocabMatcher, text: str) -> VocabMatchResult { apply(matcher, text, [], true, true) }
 
 /// `apply_with_hits`, except that a word in `kept` (lower case) is never replaced by a term spelled
 /// with other letters: the speaker spelled that word out.
-pub fn VocabMatcher.apply_with_hits_keeping(_matcher: VocabMatcher, text: str, _kept: [str]) -> VocabMatchResult {
-    VocabMatchResult { text: text.clone(), matched_ids: [] }
+pub fn VocabMatcher.apply_with_hits_keeping(matcher: VocabMatcher, text: str, kept: [str]) -> VocabMatchResult {
+    apply(matcher, text, kept, true, true)
 }
 
 /// `apply_with_hits` for a text that stays as the recognizer wrote it: the terms and what they are
 /// heard as, and not what only sounds like them.
-pub fn VocabMatcher.apply_as_written(_matcher: VocabMatcher, text: str) -> VocabMatchResult {
-    VocabMatchResult { text: text.clone(), matched_ids: [] }
+pub fn VocabMatcher.apply_as_written(matcher: VocabMatcher, text: str) -> VocabMatchResult {
+    apply(matcher, text, [], false, true)
+}
+
+priv fn apply(m: VocabMatcher, text: str, kept: [str], by_sound: bool, with_ids: bool) -> VocabMatchResult {
+    let ids: Vec<onset.core.ids.VocabId> = []
+    if m.terms.len() == 0 || text.len() == 0 { return VocabMatchResult { text: text.clone(), matched_ids: ids } }
+    let tokens = onset.text.vocab_support.tokenize(text)
+    let heard = if by_sound && m.said.len() > 0 { heard_words(tokens, text) } else { [] }
+    let out = ""
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < tokens.len() {
+        let found = exact_or_merged(m, tokens, i)
+        if found.is_none() && by_sound {
+            found = fuzzy(m, tokens, i)
+            if found.is_none() { found = by_its_sound(m, tokens, heard, i) }
+            if found is .Some(hit) && is_put_back(m, tokens, i, hit) { found = .None }
+        }
+        let .Some(hit) = found else {
+            i += 1
+            continue
+        }
+        if kept.len() > 0 && respells_kept(m, tokens, i, hit, kept) {
+            i += 1
+            continue
+        }
+        let term = m.terms[hit.term.to_u64()]
+        if with_ids { ids.push(onset.core.ids.VocabId { text: m.text(term.id).to_owned() }) }
+        if !(hit.end == i + 1 && has_the_right_capital(m, tokens[i], text, term)) {
+            if out.len() == 0 { out = std.text.with_capacity(text.len() + 16) }
+            out.push(text[copied..tokens[i].word_from])
+            push_term(mut out, m.text(term.text), hit)
+            copied = tokens[hit.end - 1].word_to
+        }
+        i = hit.end
+    }
+    if copied == 0 { return VocabMatchResult { text: text.clone(), matched_ids: ids } }
+    out.push(text[copied..])
+    VocabMatchResult { text: out, matched_ids: ids }
+}
+
+/// Adds `term` with the ending the words it stands for had.
+priv fn push_term(mut out: str, term: str, hit: Hit) {
+    out.push(term)
+    let last = std.text.ascii_lower(term.byte(term.len() - 1))
+    let ends_with_s = last == 's'
+    if hit.plural && !ends_with_s {
+        let before = if term.len() > 1 { std.text.ascii_lower(term.byte(term.len() - 2)) } else { ' ' }
+        let hisses = last == 'x' || last == 'z' || (last == 'h' && (before == 'c' || before == 's'))
+        out.push(if hisses && hit.owner == .None { "es" } else { "s" })
+    }
+    out.push(match hit.owner {
+        .None => ""
+        .Straight => "'s"
+        .Curly => "’s"
+        .TrailingStraight => "'"
+        .TrailingCurly => "’"
+    })
+}
+
+/// The one word is written as the term, only with a capital the term does not have. A term in small
+/// letters does not take it away: somebody typed it in a hurry, or it starts a sentence.
+priv fn has_the_right_capital(m: VocabMatcher, token: onset.text.vocab_support.Token, text: str, term: Term) -> bool {
+    let written: view str = text[token.word_from..token.word_to]
+    // "NPM" for the "npm" somebody typed in is not what they want.
+    if !token.capital && !(term.is_learned && onset.core.strings.starts_upper(written)) { return false }
+    let right = m.text(term.text)
+    written.len() >= right.len() && written.is_char_boundary(right.len()) && written[..right.len()].eq_ignore_ascii_case(right)
+        && !onset.core.strings.any(right, onset.core.chars.is_uppercase)
+}
+
+/// Whether `phrase` is the words of `tokens[start..end]` with one space between them.
+priv fn is_said_at(phrase: str, tokens: [onset.text.vocab_support.Token], start: u64, end: u64) -> bool {
+    let at: u64 = 0
+    for i in start..end {
+        if i > start {
+            if at >= phrase.len() || phrase.byte(at) != ' ' { return false }
+            at += 1
+        }
+        let word: view str = tokens[i].base
+        if !phrase[at..].starts_with(word) { return false }
+        at += word.len()
+    }
+    at == phrase.len()
+}
+
+priv fn is_put_back(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], start: u64, hit: Hit) -> bool {
+    if m.put_back.len() == 0 { return false }
+    let term = m.text(m.terms[hit.term.to_u64()].text)
+    for one in m.put_back { if one.term == term && is_said_at(one.words, tokens, start, hit.end) { return true } }
+    false
+}
+
+priv fn push_letters(mut out: str, text: str) {
+    let bytes: [u8] = text
+    for b in bytes { if std.text.is_ascii_alnum(b) { out.push_byte(std.text.ascii_lower(b)) } }
+}
+
+/// The matched words spell a word in `kept`, and the term would write other letters.
+priv fn respells_kept(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], start: u64, hit: Hit, kept: [str]) -> bool {
+    let said = ""
+    for i in start..hit.end { push_letters(mut said, tokens[i].base) }
+    if !kept.any({ word => word == said }) { return false }
+    let written = ""
+    push_letters(mut written, m.text(m.terms[hit.term.to_u64()].text))
+    written != said
+}
+
+priv fn exact_or_merged(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], start: u64) -> Option<Hit> {
+    let exact = exact(m, tokens, start)
+    let merged = as_one_word(m, tokens, start)
+    let .Some(a) = exact else { return merged }
+    let .Some(b) = merged else { return exact }
+    if b.end > a.end || (b.end == a.end && !b.is_alias && a.is_alias) { merged } else { exact }
+}
+
+/// The term that stands word by word from `start` on.
+priv fn exact(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], start: u64) -> Option<Hit> {
+    let first: view str = tokens[start].base
+    let range = m.phrase_index.find(hash_of(first))
+    if range.to == 0 {
+        let singular = onset.text.vocab_support.singular_len(first)
+        if singular == 0 { return .None }
+        range = m.phrase_index.find(hash_of(first[..singular]))
+    }
+    for i in range.from.to_u64()..range.to.to_u64() {
+        let rule = m.phrases[i]
+        let end = start + rule.words.to_u64()
+        if end > tokens.len() { continue }
+        let words = rule.first_word.to_u64()
+        let fits = for at in start..end - 1 {
+            if tokens[at].owner != .None || tokens[at].base != m.word(words + at - start) { break false }
+        } else {
+            true
+        }
+        if !fits || !onset.text.vocab_support.is_continuous(tokens, start, end) { continue }
+        let last = tokens[end - 1]
+        let expected = m.word(words + end - 1 - start)
+        let plural = false
+        if last.base != expected {
+            let singular = onset.text.vocab_support.singular_len(last.base)
+            if singular == 0 || last.base[..singular] != expected || !may_be_plural(last.owner) || rule.guard == .InNames { continue }
+            plural = true
+        }
+        if !allows(m, rule.guard, rule.term, tokens, start, end) { continue }
+        return .Some(Hit { end, term: rule.term, is_alias: rule.is_alias, owner: last.owner, plural })
+    }
+    .None
+}
+
+/// "secrets'" may be more than one, "secret's" is of one.
+priv fn may_be_plural(owner: onset.text.vocab_support.Owner) -> bool { owner is .None | .TrailingStraight | .TrailingCurly }
+
+priv fn allows(m: VocabMatcher, guard: onset.text.vocab_support.Guard, term: u32, tokens: [onset.text.vocab_support.Token], start: u64, end: u64) -> bool {
+    if guard.allows(tokens, start, end) { return true }
+    guard == .InNames && m.places.any({ place => place.term == term && place.is_at(tokens, start, end) })
+}
+
+priv fn Place.is_at(place: Place, tokens: [onset.text.vocab_support.Token], start: u64, end: u64) -> bool {
+    let before = place.before.len()
+    let behind = place.behind.len()
+    if start < before || end + behind > tokens.len() { return false }
+    for i in 0..before { if tokens[start - before + i].base != place.before[i] { return false } }
+    for i in 0..behind { if tokens[end + i].base != place.behind[i] { return false } }
+    onset.text.vocab_support.is_continuous(tokens, start - before, end + behind)
+}
+
+/// Letters and digits that grow with every word, and their hash.
+priv struct Joined { letters: [u8; 64] = [0; 64], len: u64 = 0, hash: u64 = FNV_START }
+
+priv fn Joined.push(mut joined: Joined, word: str) {
+    let bytes: [u8] = word
+    for b in bytes {
+        if std.text.is_ascii_alnum(b) && joined.len < 64 {
+            joined.letters[joined.len] = b
+            joined.len += 1
+            joined.hash = (joined.hash ^ b.to_u64()).wrapping_mul(FNV_TIMES)
+        }
+    }
+}
+
+/// The first rule for `letters`, which have this hash.
+priv fn merged_rule(m: VocabMatcher, letters: [u8], hash: u64) -> Option<Merged> {
+    let range = m.merged_index.find(hash)
+    for i in range.from.to_u64()..range.to.to_u64() {
+        let bytes: [u8] = m.text(m.merged[i].text)
+        if bytes.eq(letters) { return .Some(m.merged[i]) }
+    }
+    .None
+}
+
+priv fn has_glue(tokens: [onset.text.vocab_support.Token], start: u64, end: u64) -> bool {
+    for i in start..end { if onset.text.learn.ordinary.is_function_word(tokens[i].base) { return true } }
+    false
+}
+
+/// A word whose letters may be a part of a name: no path, no other script.
+priv fn is_plain(word: str) -> bool {
+    let bytes: [u8] = word
+    bytes.all({ b => b < 128 && b != '/' && b != '_' })
+}
+
+/// The longest term that up to four words from `start` on spell together: "note sector".
+priv fn as_one_word(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], start: u64) -> Option<Hit> {
+    if m.merged.len() == 0 { return .None }
+    let best: Option<Hit> = .None
+    let joined = Joined {}
+    for end in start + 1..std.num.min(tokens.len(), start + 4) + 1 {
+        if end > start + 1 && (!onset.text.vocab_support.can_bridge(tokens[end - 2], tokens[end - 1]) || tokens[end - 2].owner != .None) { break }
+        let base: view str = tokens[end - 1].base
+        let owner = tokens[end - 1].owner
+        let most = std.num.min(m.longest_merged + 2, 64)
+        if joined.len + base.len() > most || !is_plain(base) { break }
+        joined.push(base)
+        let found = merged_rule(m, joined.letters[..joined.len], joined.hash)
+        let plural = false
+        if found.is_none() && may_be_plural(owner) {
+            let singular = onset.text.vocab_support.singular_len(base)
+            if singular > 0 {
+                // Less the "s" or "es".
+                let letters = joined.letters[..joined.len - (base.len() - singular)]
+                found = merged_rule(m, letters, hash_of(letters))
+                plural = true
+            }
+        }
+        if found is .Some(rule) {
+            if plural && rule.guard == .InNames { continue }
+            if rule.not_across_glue && end > start + 1 && has_glue(tokens, start, end) { continue }
+            if allows(m, rule.guard, rule.term, tokens, start, end) { best = .Some(Hit { end, term: rule.term, is_alias: rule.is_alias, owner, plural }) }
+        }
+    }
+    best
+}
+
+/// The term that up to three words from `start` on are spelled almost like, the longest first.
+priv fn fuzzy(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], start: u64) -> Option<Hit> {
+    if m.consonants.len() == 0 { return .None }
+    // How many words may be of one name, and how many of their letters come before the last one.
+    let letters = ""
+    let ends: [u64; 4] = [0; 4]
+    let words: u64 = 0
+    while words < 3 && start + words < tokens.len() {
+        let at = start + words
+        if words > 0 && (!onset.text.vocab_support.can_bridge(tokens[at - 1], tokens[at]) || tokens[at - 1].owner != .None) { break }
+        let bytes: [u8] = tokens[at].base
+        if !is_plain(tokens[at].base) || bytes.any(std.text.is_ascii_digit) { break }
+        for b in bytes { if letters.len() < 64 && std.text.is_ascii_alpha(b) { letters.push_byte(b) } }
+        words += 1
+        ends[words] = letters.len()
+    }
+    while words > 0 {
+        let end = start + words
+        let len = ends[words]
+        if len >= 7 && len <= m.longest_fuzzy + 3 && !(words == 1 && onset.text.learn.ordinary.is_ordinary(tokens[start].base)) {
+            let last = tokens[end - 1]
+            let hit = spelled_almost_like(m, letters[..len], tokens, start, end, last.owner, false)
+            if hit.is_some() { return hit }
+            let singular = if last.owner == .None { onset.text.vocab_support.singular_len(last.base) } else { 0 }
+            if singular > 0 {
+                let stem = letters[..ends[words - 1]].clone()
+                let bytes: [u8] = last.base[..singular]
+                for b in bytes { if stem.len() < 64 && std.text.is_ascii_alpha(b) { stem.push_byte(b) } }
+                if stem.len() >= 7 {
+                    let one = spelled_almost_like(m, stem, tokens, start, end, .None, true)
+                    if one.is_some() { return one }
+                }
+            }
+        }
+        words -= 1
+    }
+    .None
+}
+
+priv fn spelled_almost_like(m: VocabMatcher, letters: str, tokens: [onset.text.vocab_support.Token], start: u64, end: u64, owner: onset.text.vocab_support.Owner, plural: bool) -> Option<Hit> {
+    let range = m.consonant_index.find(hash_of(onset.text.phonetic.code(letters, true)))
+    if range.to == 0 { return .None }
+    for inner in start + 1..end { if exact_or_merged(m, tokens, inner).is_some() { return .None } }
+    let folded = onset.text.phonetic.normalize(letters)
+    // The least of how far the folded letters are apart, then the letters, then the first term.
+    let least: u64 = std.u64.MAX
+    let best: u32 = 0
+    for i in range.from.to_u64()..range.to.to_u64() {
+        let number = m.consonants[i].term
+        let term = m.terms[number.to_u64()]
+        let target = m.text(term.merged)
+        let raw = onset.text.phonetic.distance(letters, target)
+        if raw == 0 || raw > if target.len() <= 8 { 2 } else { 3 } { continue }
+        let near = onset.text.phonetic.distance(folded, m.text(term.folded))
+        if near > if target.len() <= 8 { 1 } else { 2 } { continue }
+        if near * 8 + raw < least {
+            least = near * 8 + raw
+            best = number
+        }
+    }
+    if least == std.u64.MAX { .None } else { .Some(Hit { end, term: best, is_alias: false, owner, plural }) }
+}
+
+/// A word of the text, for the search by sound.
+@derive(Copy)
+priv struct Heard {
+    sounds: onset.text.sounds.Sounds
+    /// Not a word of its own that the search may touch: a number, a path, a word with accents.
+    is_other: bool
+    is_ordinary: bool
+    is_common: bool
+    /// A name every recognizer knows, so the one it wrote is the one that was said.
+    is_known: bool
+    is_glue: bool
+    /// Written as a name in the middle of a sentence.
+    is_named: bool
+}
+
+priv fn heard_words(tokens: [onset.text.vocab_support.Token], text: str) -> Vec<Heard> {
+    let heard: Vec<Heard> = Vec.with_capacity(tokens.len())
+    let starts_sentence = true
+    for i in 0..tokens.len() {
+        let base: view str = tokens[i].base
+        let bytes: [u8] = base
+        // "isn't" and "we'll" are never a part of a name.
+        let is_other = bytes.len() == 0 || !bytes.all({ b => std.text.is_ascii_alnum(b) || b == '.' })
+        let sounds = onset.text.sounds.Sounds {}
+        if !is_other { sounds.say(base) }
+        let is_first = starts_sentence || tokens[i].starts_line
+        starts_sentence = tokens[i].ends_sentence
+        heard.push(Heard {
+            sounds
+            is_other
+            is_ordinary: onset.text.learn.ordinary.is_ordinary(base)
+            is_common: onset.text.learn.ordinary.is_everyday(base)
+            is_known: onset.text.learn.ordinary.is_known_name(base)
+            is_glue: onset.text.learn.ordinary.is_function_word(base)
+            is_named: !is_first && onset.core.strings.starts_upper(text[tokens[i].word_from..tokens[i].word_to])
+        })
+    }
+    heard
+}
+
+/// The closest term, and how far apart the two sound.
+@derive(Copy)
+priv struct Near { apart: u32, hit: Hit }
+
+/// The term that the words from `start` on sound like.
+priv fn by_its_sound(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], heard: [Heard], start: u64) -> Option<Hit> {
+    let .Some(near) = sounds_like(m, tokens, heard, start) else { return .None }
+    let end = near.hit.end
+    if end == start + 1 && heard[start].is_ordinary && !onset.text.vocab_support.Guard.RareWord.allows(tokens, start, end) { return .None }
+    if m.guarded.any({ phrase => is_said_at(phrase, tokens, start, end) }) { return .None }
+    // The name may start a word later, or be one that needs no search.
+    for later in start + 1..end {
+        if exact_or_merged(m, tokens, later).is_some() { return .None }
+        if sounds_like(m, tokens, heard, later) is .Some(other) && other.apart < near.apart { return .None }
+    }
+    .Some(near.hit)
+}
+
+priv fn sounds_like(m: VocabMatcher, tokens: [onset.text.vocab_support.Token], heard: [Heard], start: u64) -> Option<Near> {
+    let best: Option<Near> = .None
+    let sounds = onset.text.sounds.Sounds {}
+    for end in start + 1..std.num.min(start + MOST_WORDS, heard.len()) + 1 {
+        if heard[end - 1].is_other { break }
+        if end > start + 1 && (!onset.text.vocab_support.can_bridge(tokens[end - 2], tokens[end - 1]) || tokens[end - 2].owner != .None) { break }
+        sounds.extend(heard[end - 1].sounds)
+        let limits = limits_of(heard[start..end])
+        if limits.long == 0 { continue }
+        let weight = sounds.weight()
+        let tally = onset.text.sounds.Tally.of(sounds)
+        for i in 0..m.said.len() {
+            let other = m.said[i].weight
+            let less = std.num.min(weight, other)
+            let more = std.num.max(weight, other)
+            if (more - less) * 1000 > more * 350 || end - start > m.said[i].most_words.to_u64() { continue }
+            let limit = if other < SHORT { limits.short } else if other < LONG { limits.middle } else { limits.long }
+            if limit == 0 { continue }
+            if best is .Some(near) { limit = std.num.min(limit, near.apart.saturating_sub(1)) }
+            if tally.least(m.said[i].tally) * 1000 > limit * more { continue }
+            let apart = onset.text.sounds.apart(sounds, m.said[i].sounds, limit)
+            if apart <= limit {
+                let hit = Hit { end, term: m.said[i].term, is_alias: false, owner: tokens[end - 1].owner, plural: false }
+                best = .Some(Near { apart, hit })
+            }
+        }
+    }
+    best
+}
+
+/// How far from a term some words may sound, in thousandths, for a term that is short, neither, or
+/// long. 0 when it is not to be looked at.
+@derive(Copy)
+priv struct Limits { short: u32 = 0, middle: u32 = 0, long: u32 = 0 }
+
+/// Words nobody writes, and words written as a name, are most likely a name the recognizer did not
+/// know. Ordinary words are most likely meant.
+///
+/// The numbers were set on 60 invented names said by two voices, and on 90,000 words of dialogue and
+/// requests.
+priv fn limits_of(window: [Heard]) -> Limits {
+    let n = window.len()
+    let rare: u64 = 0
+    let all_named = true
+    let all_common = true
+    for word in window {
+        if !word.is_ordinary && !word.is_glue { rare += 1 }
+        if !word.is_named { all_named = false }
+        if !word.is_common && !word.is_glue { all_common = false }
+    }
+    let middle: u32 = if rare == n { 190 } else if rare > 0 { 150 } else if n > 1 && all_named { 180 } else if !all_common { 60 } else if n > 1 { 30 } else { return Limits {} }
+    if n == 1 && window[0].is_known { return Limits { short: 20, middle: 60, long: 60 } }
+    // The more there is of a name, the less likely something else sounds like it.
+    let long = if rare > 0 { middle + 50 } else { middle }
+    if n > 1 && (window[0].is_glue || window[n - 1].is_glue) { return Limits { short: 0, middle: middle / 2, long: long / 2 } }
+    Limits { short: std.num.min(middle, 100), middle, long }
 }

@@ -1,7 +1,34 @@
 namespace compare.text.accept
 
 @derive(std.Json)
-priv struct Edit { raw: str, wrote: str }
+pub struct Edit { pub raw: str, pub wrote: str }
+
+/// What came of an edit: the text that goes out, and why not all of the edit does.
+@derive(std.Json)
+pub struct Judged { pub text: Option<str>, pub reason: Option<str> }
+
+@derive(std.Json)
+priv struct Checked { raw: str, wrote: str, mode: str, formatting: u8 }
+
+pub fn mode(name: str) -> onset.core.mode.ModeKind {
+    match name {
+        "clean" => .Clean
+        "professional" => .Professional
+        "prompt" => .Prompt
+        "casual" => .Casual
+        "raw" => .Raw
+        _ => .Custom { instructions: "Write it as a poem." }
+    }
+}
+
+pub fn formatting(number: u8) -> onset.text.smart.Formatting { if number == 0 { .Smart } else if number == 1 { .Plain } else { .Foreign } }
+
+priv fn checked(it: Checked) -> Judged {
+    match move onset.text.accept.check_model_output(it.raw, it.wrote, mode(it.mode), formatting(it.formatting)) {
+        .Accept(text) => Judged { text: .Some(text), reason: .None }
+        .Reject(reason) => Judged { text: .None, reason: .Some(reason.as_str()) }
+    }
+}
 
 priv fn reasons() -> Vec<Vec<str>> {
     let all: Vec<onset.text.accept.RejectReason> = [
@@ -29,6 +56,7 @@ priv fn reasons() -> Vec<Vec<str>> {
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "reasons" => c.run<u8, Vec<Vec<str>>> { _i => reasons() }
+        "check_model_output" => c.run(checked)
         "has_added_markup" => c.run<Edit, bool> { edit => onset.text.accept.has_added_markup(edit.raw, edit.wrote) }
         _ => {}
     }

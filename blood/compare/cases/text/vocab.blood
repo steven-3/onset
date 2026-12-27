@@ -1,0 +1,57 @@
+namespace compare.text.vocab
+
+@derive(std.Json)
+priv struct Said { entries: Vec<onset.core.vocab.VocabEntry>, text: str, words: Vec<str> }
+
+@derive(std.Json)
+priv struct Large { entries: Vec<onset.core.vocab.VocabEntry>, texts: Vec<str> }
+
+@derive(std.Json)
+priv struct Written { text: str, ids: Vec<str> }
+
+priv fn written(move result: onset.text.vocab.VocabMatchResult) -> Written {
+    Written { ids: result.matched_ids.map({ id => id.text.clone() }), text: result.text }
+}
+
+priv fn matcher(said: Said) -> onset.text.vocab.VocabMatcher { onset.text.vocab.VocabMatcher.compile(said.entries) }
+
+priv fn leaving(said: Said) -> str {
+    let m = matcher(said)
+    for i in 0..said.words.len() / 2 { m.leave(said.words[i * 2], said.words[i * 2 + 1]) }
+    m.apply(said.text)
+}
+
+priv fn reads(said: Said) -> Vec<Vec<bool>> {
+    let m = matcher(said)
+    let answers: Vec<Vec<bool>> = []
+    for word in said.text.split(" ") {
+        if answers.len() == 40 { break }
+        answers.push([m.reads(word), m.has_own_word(word), m.has_term_word(word)])
+    }
+    answers
+}
+
+priv fn large(input: Large) -> Vec<str> {
+    let m = onset.text.vocab.VocabMatcher.compile(input.entries)
+    input.texts.map({ text => m.apply(text) })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "apply_with_hits" => c.run<Said, Written> { said => written(matcher(said).apply_with_hits(said.text)) }
+        "keeping" => c.run<Said, Written> { said => written(matcher(said).apply_with_hits_keeping(said.text, said.words)) }
+        "as_written" => c.run<Said, Written> { said => written(matcher(said).apply_as_written(said.text)) }
+        "leaving" => c.run(leaving)
+        "reads" => c.run(reads)
+        "write_names" => c.run<Said, Option<str>> { said => onset.text.known_names.write_names(said.text, matcher(said)) }
+        "hints" => c.run<Vec<onset.core.vocab.VocabEntry>, Vec<str>> { entries => onset.text.vocab.vocabulary_hints(entries) }
+        "compile_10" | "compile_1000" | "compile_10000" => c.run<Vec<onset.core.vocab.VocabEntry>, bool> { entries => onset.text.vocab.VocabMatcher.compile(entries).is_empty() }
+        "texts_10" | "texts_100" | "texts_1000" => c.run(large)
+        _ => {}
+    }
+}
+
+@export("compare_text_vocab")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

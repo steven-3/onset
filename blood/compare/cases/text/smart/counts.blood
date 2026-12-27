@@ -1,0 +1,52 @@
+namespace compare.text.smart.counts
+
+@derive(std.Json)
+priv struct Read {
+    figure: Option<Vec<bool>>
+    range: Option<u64>
+    starts: bool
+    label: bool
+    plural: bool
+    unit: bool
+    counts: bool
+    no_name: bool
+}
+
+priv fn read(text: str) -> Vec<Read> {
+    let words = onset.text.smart.words.split(text)
+    let out: Vec<Read> = []
+    for i in 0..words.len() {
+        let figure: Option<Vec<bool>> = .None
+        if onset.text.smart.numbers.small_cardinal(words[i]) is .Some(value) {
+            figure = .Some([
+                onset.text.smart.counts.is_figure(words, i, value, .Formal, false)
+                onset.text.smart.counts.is_figure(words, i, value, .Plain, false)
+                onset.text.smart.counts.is_figure(words, i, value, .Terse, false)
+                onset.text.smart.counts.is_figure(words, i, value, .Terse, true)
+            ])
+        }
+        out.push(Read {
+            figure
+            range: onset.text.smart.counts.range_around(words, i)
+            starts: onset.text.smart.counts.starts_sentence(words, i)
+            label: onset.text.smart.counts.follows_label(words, i)
+            plural: onset.text.smart.counts.is_plural(words[i])
+            unit: onset.text.smart.counts.is_unit(words[i])
+            counts: i > 0 && onset.text.smart.counts.counts_something(words, i)
+            no_name: i > 0 && onset.text.smart.counts.counts_no_name(words, i)
+        })
+    }
+    out
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "read" => c.run(read)
+        _ => {}
+    }
+}
+
+@export("compare_text_smart_counts")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

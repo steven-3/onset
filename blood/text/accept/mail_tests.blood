@@ -1,0 +1,31 @@
+namespace onset.text.accept.mail
+
+test "short forms stay as they were said" {
+    for (said, wrote, kept) in [
+        ("I'm writing about the leak.", "I am writing about the leak.", "I'm writing about the leak.")
+        ("I'm late and I've no key.", "I am late, and I have no key.", "I'm late, and I've no key.")
+        ("We don't have it.", "We do not have it.", "We don't have it.")
+        ("I am here. I'm late.", "I am here. I'm late.", "I am here. I'm late.")
+        ("It's done, they're here.", "It is done; they are here.", "It's done; they're here.")
+        ("We will come.", "We will come.", "We will come.")
+    ] { std.test.assert_eq(wrote, with_contractions_of(said, wrote), kept) }
+}
+
+test "a word that says something is missed" {
+    let said = "As for the hotel, we have a red room until Monday."
+    assert loses_a_word(said, "We have a red room until Monday.")
+    assert loses_a_word(said, "As for the hotel, we have a room until Monday.")
+    assert !loses_a_word(said, "For the hotel, we have a red room until Monday.")
+    assert !loses_a_word("We basically need, we need a van.", "We need a van.")
+    assert !loses_a_word("A lot of people asked for it.", "Many people asked for it.")
+}
+
+test "a quotation keeps its marks" {
+    assert with_quotes_of("\"we leave now", "We leave now") is .Some(text) && text == "\"We leave now"
+    assert with_quotes_of("say \"now\" to them", "say now to them").is_none()
+}
+
+test "one person for another is noticed" {
+    assert changes_who("I read the chapter", "You read the chapter")
+    assert !changes_who("I read the chapter", "I read your chapter")
+}

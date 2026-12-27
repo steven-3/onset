@@ -266,3 +266,13 @@ fn a_prompt_keeps_its_topic_and_every_line_the_model_lost() {
     let text = draft.with_answers(false, true, |_| Some(wrote)).text;
     assert!(text.contains("login page"), "{text}");
 }
+
+#[test]
+fn marks_that_stand_alone_do_not_stop_a_prompt() {
+    let said = "I want the - - - - button on the right. No, put it in the menu.";
+    let text = PromptDraft::new(said, Formatting::Smart).text();
+    assert!(
+        text.contains("on the right") && text.contains("in the menu"),
+        "{text}"
+    );
+}

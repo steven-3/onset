@@ -1,0 +1,66 @@
+namespace onset.text.accept.cuts
+
+/// What goes out for `rules` when the model wrote `wrote`.
+priv fn edit(rules: str, wrote: str, mode: onset.core.mode.ModeKind) -> str {
+    match move cuts_from_model(rules, wrote, mode) {
+        .Whole(text) => text
+        .Part { text, .. } => text
+        .Refused(_) => "$rules"
+    }
+}
+
+test "clean leaves out filler and starts that were dropped" {
+    for (rules, wrote) in [
+        ("The green button is like way too close to the edge.", "The green button is way too close to the edge.")
+        ("We can basically drop the second table.", "We can drop the second table.")
+        ("The report opens, you know, when it wants to.", "The report opens when it wants to.")
+        ("If I open the, if I open it twice the timer stops.", "If I open it twice the timer stops.")
+        ("Add a row to the, add a row to the summary table.", "Add a row to the summary table.")
+    ] {
+        std.test.assert_eq(rules, edit(rules, wrote, .Clean), wrote)
+        assert is_messy(rules) && model_may_cut(rules, .Clean)
+    }
+}
+
+test "a safe cut is made beside one that is not" {
+    std.test.assert_eq("beside", edit("The green button is like way too close to the edge. Don't move the red one.", "The green button is too close. Move the red one.", .Clean),
+        "The green button is way too close to the edge. Don't move the red one.")
+}
+
+test "a word that says something stays" {
+    for (rules, wrote) in [
+        ("Ship it on Friday.", "On Friday ship it.")
+        ("What time is it there?", "It is four o'clock there.")
+        ("I like the second layout.", "I the second layout.")
+        ("It is slow, like the first version.", "It is slow, the first version.")
+        ("Send 3 copies, send the copies to the office.", "Send the copies to the office.")
+        ("Do not lock it, lock it at night.", "Lock it at night.")
+        ("He kicked the ball, the ball hit the window.", "He kicked the ball hit the window.")
+        ("Paint it blue, I mean green.", "Paint it blue.")
+        ("It opens if and only if you push it.", "It opens if you push it.")
+        ("The label says \"like new\" and it is like way too big.", "The label says \"new\" and it is way too big.")
+    ] { std.test.assert_eq(wrote, edit(rules, wrote, .Clean), rules) }
+}
+
+test "prompt makes a request an instruction and keeps answers, conditions and actors" {
+    std.test.assert_eq("asked", edit("Can you add a retry to the upload? It fails twice a day.", "Add a retry to the upload? It fails once a day.", .Prompt),
+        "Add a retry to the upload. It fails twice a day.")
+    for (rules, wrote) in [
+        ("Yes, you can. Start with the login page.", "Start with the login page.")
+        ("Restart the server if the queue is full.", "Restart the server.")
+        ("Let the team test it and then the team ships it.", "Test it and then the team ships it.")
+    ] { std.test.assert_eq(wrote, edit(rules, wrote, .Prompt), rules) }
+}
+
+test "a mode the user wrote takes no single cuts" {
+    let said = "The green button is like way too close to the edge."
+    let texts = Texts { raw: said, wrote: "Sure, here is the haiku you asked for:", rules: said }
+    assert rewrite_from_model(texts, .Custom { instructions: "Write it as a haiku." }, .Plain) is .Refused(_)
+}
+
+test "a talk word that the sentence needs is missed" {
+    assert loses_more_than_talk("If you've been there, you know.", "If you've been there.")
+    assert !loses_more_than_talk("It opens, you know, when it wants to.", "It opens when it wants to.")
+    assert leaves_out_a_sentence("Yes, you can. Start now.", "Start now.")
+    assert !leaves_out_a_sentence("I don't know. I don't know why it stops.", "I don't know why it stops.")
+}

@@ -1,0 +1,219 @@
+namespace onset.text.smart.runs
+
+// Numbers said one digit or one group at a time: "four seven two nine" is "4729", "port fifty four
+// thirty two" is "port 5432", "fifty fifty" is "50/50" and "twenty four seven" is "24/7". Runs before
+// filler removal, which takes "five five five" for a stutter. The port of
+// `crates/inflect-text/src/smart/runs.rs`.
+
+/// Words shortly before a run of digits that say it is a code or a phone number.
+priv fn is_cue(word: str) -> bool {
+    match word {
+        "account" | "call" | "code" | "dial" | "error" | "extension" | "flight" | "id" | "number" | "number's"
+            | "passcode" | "password" | "phone" | "pin" | "port" | "room" | "text" | "ticket" | "zip" => true
+        _ => false
+    }
+}
+
+/// The cues of a phone number, which is written in groups.
+priv fn is_phone_cue(word: str) -> bool {
+    match word {
+        "call" | "dial" | "number" | "number's" | "phone" | "text" => true
+        _ => false
+    }
+}
+
+/// Words that label a number said in groups: "port eighty eighty".
+priv fn is_grouped(word: str) -> bool {
+    match word {
+        "apartment" | "code" | "error" | "extension" | "flight" | "pin" | "port" | "room" | "suite" | "ticket" => true
+        _ => false
+    }
+}
+
+/// How far before a run its cue may be, in words.
+const REACH: u64 = 4
+
+pub fn join_runs(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        if run_at(words, i) is .Some(run) {
+            out.gap(words[i].gap)
+            out.push(words[i].lead)
+            out.push(run.text)
+            out.push(words[run.end - 1].trail)
+            i = run.end
+            changed = true
+        } else {
+            out.word(words[i])
+            i += 1
+        }
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+priv fn run_at(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if i > 0 && words[i - 1].trail.len() == 0 && onset.text.smart.numbers.is_number(words[i - 1]) { return .None }
+    let digits = digits_at(words, i)
+    if digits.is_some() { return digits }
+    let groups = groups_at(words, i)
+    if groups.is_some() { return groups }
+    idiom_at(words, i)
+}
+
+/// The digits a word says: "four", "oh", "472" or "five-five-five". "Oh" is none at the start.
+priv fn said_digits(word: onset.text.smart.words.Word, first: bool) -> Option<str> {
+    let core = word.core
+    if onset.text.smart.words.is_digits(core) { return if core.len() <= 4 { .Some(core.to_owned()) } else { .None } }
+    let digits = ""
+    let from: u64 = 0
+    while from <= core.len() {
+        let to = core.find_byte_in(from, core.len(), '-')
+        let part: view str = core[from..to]
+        if !first && (part.eq_ignore_ascii_case("oh") || part.eq_ignore_ascii_case("o")) {
+            digits.push("0")
+        } else {
+            let .Some(number) = onset.text.smart.numbers.number_word(part) else { return .None }
+            if number.class != .Unit || number.ordinal { return .None }
+            digits.push_u64(number.value)
+        }
+        from = to + 1
+    }
+    .Some(digits)
+}
+
+/// Four digits or more in a row, or three after a cue. Counting ("one two three four") is none.
+priv fn digits_at(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let digits = ""
+    let spoken: u64 = 0
+    let since_pause: u64 = 0
+    let end = i
+    while end < words.len() {
+        let word = words[end]
+        if end > i {
+            let before = words[end - 1].trail
+            // "Five five five, oh one two three": a pause between two groups.
+            let pause = (before == "," || before == "-") && since_pause >= 3
+            if word.lead.len() > 0 || (before.len() > 0 && !pause) { break }
+            if pause {
+                if !is_a_group(words, end) { break }
+                since_pause = 0
+            }
+        }
+        let times: u64 = if word.is("double") { 2 } else if word.is("triple") { 3 } else { 1 }
+        if times > 1 && (word.trail.len() > 0 || end + 1 >= words.len()) { return .None }
+        let said = if times > 1 { said_digits(words[end + 1], false) } else { said_digits(word, end == i) }
+        let .Some(group) = said else { break }
+        if times > 1 && group.len() != 1 { break }
+        for _ in 0..times { digits.push(group) }
+        since_pause += group.len() * times
+        if !std.text.is_ascii_digit(word.core.byte(0)) { spoken += 1 }
+        end += if times > 1 { 2 } else { 1 }
+    }
+    if spoken < 2 || end - i < 2 || digits.len() < 3 { return .None }
+    if (digits.len() < 4 || counts_up_or_down(digits)) && !is_cued(words, i, false) { return .None }
+    if words[end - 1].trail.len() == 0 && goes_on(words, end) { return .None }
+    .Some(onset.text.smart.numbers.Written { text: as_phone_number(words, i, move digits), end })
+}
+
+/// The three words from `at` on all say digits.
+priv fn is_a_group(words: [onset.text.smart.words.Word], at: u64) -> bool {
+    if at + 3 > words.len() { return false }
+    for word in words[at..at + 3] { if said_digits(word, false).is_none() { return false } }
+    true
+}
+
+/// A number, or something the last digit counts, follows: "four of the five two star hotels".
+priv fn goes_on(words: [onset.text.smart.words.Word], end: u64) -> bool {
+    end < words.len() && (onset.text.smart.numbers.is_number(words[end]) || onset.text.smart.counts.counts_something(words, end))
+}
+
+/// A cue comes shortly before word `i`, in the same sentence. With `phone`, one of a phone number.
+priv fn is_cued(words: [onset.text.smart.words.Word], i: u64, phone: bool) -> bool {
+    let k = i
+    while k > 0 && i - k < REACH {
+        k -= 1
+        if words[k].ends_sentence() { return false }
+        let word = words[k].lower()
+        let found = if phone { is_phone_cue(word) } else { is_cue(word) }
+        if found { return true }
+    }
+    false
+}
+
+/// "1234" and "4321".
+priv fn counts_up_or_down(digits: [u8]) -> bool {
+    let up = true
+    let down = true
+    for at in 1..digits.len() {
+        if digits[at] != digits[at - 1] + 1 { up = false }
+        if digits[at] + 1 != digits[at - 1] { down = false }
+    }
+    up || down
+}
+
+priv fn as_phone_number(words: [onset.text.smart.words.Word], i: u64, move digits: str) -> str {
+    if (digits.len() != 7 && digits.len() != 10) || !is_cued(words, i, true) { return digits }
+    if digits.len() == 7 { "${digits[..3]}-${digits[3..]}" } else { "${digits[..3]}-${digits[3..6]}-${digits[6..]}" }
+}
+
+/// "Port fifty four thirty two" and "room two twelve".
+priv fn groups_at(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    if i == 0 || words[i - 1].trail.len() > 0 || !is_grouped(words[i - 1].lower()) { return .None }
+    let digits = ""
+    let groups: u64 = 0
+    let end = i
+    while end == i || words[end - 1].trail.len() == 0 {
+        let .Some(group) = below_a_hundred(words, end) else { break }
+        digits.push_u64(group.value)
+        groups += 1
+        end = group.end
+    }
+    if groups < 2 || digits.len() < 3 || digits.len() > 6 || (words[end - 1].trail.len() == 0 && goes_on(words, end)) { return .None }
+    .Some(onset.text.smart.numbers.Written { text: digits, end })
+}
+
+priv fn below_a_hundred(words: [onset.text.smart.words.Word], at: u64) -> Option<onset.text.smart.numbers.Phrase> {
+    let phrase = onset.text.smart.numbers.parse_phrase(words, at)
+    if phrase is .Some(p) && (p.ordinal || p.value >= 100) { .None } else { phrase }
+}
+
+/// "Nineteen twenty" of "nineteen twenty by ten eighty".
+priv fn size_at(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let .Some(first) = below_a_hundred(words, i) else { return .None }
+    if first.value == 0 || words[first.end - 1].trail.len() > 0 { return .None }
+    let .Some(second) = below_a_hundred(words, first.end) else { return .None }
+    if second.value < 10 { return .None }
+    .Some(onset.text.smart.numbers.Written { text: "${first.value}${second.value}", end: second.end })
+}
+
+/// "Fifty fifty", "nineteen twenty by ten eighty", "twenty twenty vision" and "twenty four seven".
+priv fn idiom_at(words: [onset.text.smart.words.Word], i: u64) -> Option<onset.text.smart.numbers.Written> {
+    let word = words[i]
+    let joined = word.trail.len() == 0 && i + 1 < words.len()
+    let one_word = word.is("fifty-fifty")
+    if one_word || (joined && is_fifty(word) && is_fifty(words[i + 1])) {
+        let end = if one_word { i + 1 } else { i + 2 }
+        if words[end - 1].trail.len() == 0 && goes_on(words, end) { return .None }
+        return .Some(onset.text.smart.numbers.Written { text: "50/50", end })
+    }
+    if joined && i + 2 < words.len() && word.is("twenty") && words[i + 1].is("twenty") && words[i + 1].trail.len() == 0 && words[i + 2].is("vision") {
+        return .Some(onset.text.smart.numbers.Written { text: "20/20", end: i + 2 })
+    }
+    if size_at(words, i) is .Some(width) && width.end < words.len() && words[width.end].is("by") && words[width.end].trail.len() == 0 && size_at(words, width.end + 1) is .Some(height) {
+        return .Some(onset.text.smart.numbers.Written { text: "${width.text} by ${height.text}", end: height.end })
+    }
+    let hours = i + 1
+    let all_day = word.is("24")
+    if onset.text.smart.numbers.parse_phrase(words, i) is .Some(phrase) {
+        hours = phrase.end
+        if phrase.value == 24 { all_day = true }
+    }
+    if !all_day || words[hours - 1].trail.len() > 0 || hours >= words.len() || !(words[hours].is("seven") || words[hours].is("7")) { return .None }
+    if words[hours].trail.len() == 0 && goes_on(words, hours + 1) { return .None }
+    .Some(onset.text.smart.numbers.Written { text: "24/7", end: hours + 1 })
+}
+
+priv fn is_fifty(word: onset.text.smart.words.Word) -> bool { word.is("fifty") || word.is("50") }

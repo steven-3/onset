@@ -1,0 +1,48 @@
+namespace onset.text.smart.code
+
+/// How many words of `text` may stand for a sign, and how many signs it has.
+priv fn signs_in(text: str) -> str {
+    let words: u64 = 0
+    let signs: u64 = 0
+    let from: u64 = 0
+    while from <= text.len() {
+        let end = from
+        while end < text.len() && std.text.is_ascii_alnum(text.byte(end)) { end += 1 }
+        if onset.core.chars.ascii_lowercase(text[from..end]) is "dot" | "dash" | "slash" | "at" | "underscore" | "camel" | "snake" | "kebab" | "host" { words += 1 }
+        from = end + 1
+    }
+    for c in text.chars() { if c == '/' || c == '_' || c == '@' { signs += 1 } }
+    "$words words, $signs signs"
+}
+
+test "ordinary words that only sound like code stay" {
+    provide { std.sys.Host } {
+        let rows: u64 = 0
+        for row in std.text.lines(std.sys.Fs.read_text("../fixtures/spoken-code/open.tsv")?) {
+            let cells = std.text.split(row, "\t")
+            if row.starts_with("#") || cells.len() < 3 || cells[2] != "=" { continue }
+            let place: onset.core.style.CodePlace = match cells[0] {
+                "term" => .Terminal
+                "code" => .Code
+                _ => .Prose
+            }
+            let said = cells[1]
+            let got = command_line(said, place) ?? write(said, place) ?? said.clone()
+            std.test.assert_eq("$said -> $got", signs_in(got), signs_in(said))
+            rows += 1
+        }
+        assert rows > 50
+    }
+}
+
+test "a mode that writes for an assistant writes code" {
+    assert place_of(.Prompt) == .Code
+    assert place_of(.Clean) == .Prose
+}
+
+test "an address and a file keep their case, and a program before its command" {
+    for word in ["config.py", ".env", "--force", "npm", "localhost:3000", "example.com", "@types/node"] { assert keeps_its_case(word, "") }
+    assert keeps_its_case("git", " status")
+    assert !keeps_its_case("git", " is slow")
+    assert !keeps_its_case("$$40", "")
+}

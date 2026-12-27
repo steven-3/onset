@@ -1,8 +1,20 @@
 namespace compare.text.known_names
 
+@derive(std.Json)
+priv struct Said { text: str, apps: Vec<str> }
+
+priv fn written(said: Said) -> Option<str> {
+    onset.text.known_names.write_names(said.text, onset.text.vocab.VocabMatcher.empty().with_apps(said.apps))
+}
+
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "leads_to_a_place" => c.run(onset.text.known_names.leads_to_a_place)
+        "is_word_of_a_name" => c.run(onset.text.known_names.is_word_of_a_name)
+        "may_be_a_name" => c.run(onset.text.known_names.may_be_a_name)
+        "is_about_software" => c.run(onset.text.known_names.is_about_software)
+        "names_to_know" => c.run<Vec<str>, Vec<str>> { apps => onset.text.known_names.names_to_know(apps) }
+        "write_names" => c.run(written)
         _ => {}
     }
 }

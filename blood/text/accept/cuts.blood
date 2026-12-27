@@ -1,0 +1,810 @@
+namespace onset.text.accept.cuts
+
+// Takes from a model's edit the cuts that are safe, one at a time. The model says which words could go; a word
+// goes only when it is filler where it stands, or when the speaker says it again right after. Every other word of
+// the source stays, in its place: a word the model added, changed or moved is not used. The port of
+// `crates/inflect-text/src/accept/cuts.rs`.
+
+/// What of a model's edit goes out.
+pub enum ModelRewrite {
+    /// All of it.
+    Whole(str)
+    /// The rules text without some of the words it leaves out; `reason` is why not all of it.
+    Part { text: str, reason: onset.text.accept.RejectReason }
+    /// None of it: the rules text goes out.
+    Refused(onset.text.accept.RejectReason)
+}
+
+/// A dictation as it was heard, what a model made of it, and the text of the rules.
+@derive(Copy)
+pub struct Texts {
+    pub raw: view str
+    pub wrote: view str
+    pub rules: view str
+}
+
+/// Decides what of a model's edit replaces the rules text of the same dictation: all of it, or the words it may
+/// leave out.
+pub fn rewrite_from_model(texts: Texts, mode: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting) -> ModelRewrite {
+    match move onset.text.accept.check_model_output(texts.raw, texts.wrote, mode, formatting) {
+        .Accept(text) => .Whole(text)
+        .Reject(reason) => {
+            // The instructions of a mode the user wrote may ask for anything.
+            if !(mode is .Clean | .Professional | .Prompt) || reason == .PreambleOrMeta || reason == .AddedMarkup { return .Refused(reason) }
+            if safe_cuts(texts.rules, texts.wrote, mode is .Prompt) is .Some(text) { .Part { text, reason } } else { .Refused(reason) }
+        }
+    }
+}
+
+/// What Clean and Prompt take of the built-in model's edit of their own text: only words it leaves out.
+pub fn cuts_from_model(rules: str, candidate: str, mode: onset.core.mode.ModeKind) -> ModelRewrite {
+    if onset.text.accept.has_preamble_or_meta(rules, candidate) { return .Refused(.PreambleOrMeta) }
+    let wrote = onset.text.accept.prompt.lower_words(candidate)
+    let own = holds(onset.text.accept.prompt.lower_words(rules), wrote)
+    let cut = safe_cuts(rules, candidate, mode is .Prompt)
+    let text = cut ?? "$rules"
+    let words = onset.text.accept.prompt.lower_words(text)
+    // Nothing the model left out is still there, and it wrote no word of its own.
+    if !own || !holds(wrote, words) { return if text != rules { .Part { text, reason: .DroppedContent } } else { .Refused(.DroppedContent) } }
+    // Speech the recognizer wrote without a mark takes the model's marks and capitals.
+    if mode is .Prompt && !onset.core.strings.has_any(rules, ".,?!") && words == wrote {
+        let marked = onset.core.chars.trim(candidate)
+        if onset.text.accept.prompt.refusal(rules, marked, .Smart).is_none() { return .Whole(marked.to_owned()) }
+    }
+    .Whole(text)
+}
+
+/// Every one of `some` stands in `all`, in their order.
+priv fn holds(all: [str], some: [str]) -> bool {
+    onset.text.accept.own_words.line_up(some, all) is .Some(partners) && partners.all({ partner => partner.is_some() })
+}
+
+/// How far after an abandoned start its words must come back, past its own length.
+const COMES_BACK_WITHIN: u64 = 6
+
+/// The words of several sentences in one row, and where those of each end.
+priv struct Row { words: Vec<str>, ends: Vec<u64> }
+
+priv fn Row.start(row: Row, at: u64) -> u64 { if at == 0 { 0 } else { row.ends[at - 1] } }
+
+priv fn Row.of(row: Row, at: u64) -> [str] { row.words[row.start(at)..row.ends[at]] }
+
+/// Every word of a sentence opens the next one, which goes on: "I don't know. I don't know why it stops."
+priv fn Row.starts_over(row: Row, at: u64) -> bool {
+    if at + 1 >= row.ends.len() { return false }
+    let from = row.start(at)
+    let n = row.ends[at] - from
+    if n < 2 || row.ends[at + 1] - row.ends[at] <= n { return false }
+    for k in 0..n { if row.words[from + k] != row.words[from + n + k] { return false } }
+    true
+}
+
+priv fn row_of(sentences: [onset.text.accept.tidy.Sentence]) -> Row {
+    let row = Row { words: [], ends: [] }
+    for sentence in sentences {
+        for word in move onset.text.accept.prompt.lower_words(sentence.text) { row.words.push(word) }
+        row.ends.push(row.words.len())
+    }
+    row
+}
+
+/// `source` without the words `candidate` leaves out and that may go, or `None` when none may.
+priv fn safe_cuts(source: str, candidate: str, prompt: bool) -> Option<str> {
+    let sentences = onset.text.accept.tidy.split_sentences(source)
+    let row = row_of(sentences)
+    let .Some(gone) = left_out(row.words, onset.text.accept.prompt.lower_words(candidate)) else { return .None }
+    let in_quote = false
+    let some = false
+    let cuts: Vec<Option<str>> = []
+    for at in 0..sentences.len() {
+        let quotes = onset.text.accept.tidy.quote_count(sentences[at].text)
+        let quoted = in_quote || quotes > 0
+        if quotes % 2 == 1 { in_quote = !in_quote }
+        let cut: Option<str> = .None
+        if !quoted { cut = safe_cut(sentences, row, at, gone[row.start(at)..row.ends[at]], prompt) }
+        if cut.is_some() { some = true }
+        cuts.push(cut)
+    }
+    if !some { return .None }
+    let out = onset.text.accept.tidy.join(sentences, cuts)
+    if out == source || onset.text.fillers.drops_a_named_word(source, out) { .None } else { .Some(out) }
+}
+
+/// What becomes of the sentence at `at`, when something goes.
+priv fn safe_cut(sentences: [onset.text.accept.tidy.Sentence], row: Row, at: u64, gone: [bool], prompt: bool) -> Option<str> {
+    let left: u64 = 0
+    for is_gone in gone { if !is_gone { left += 1 } }
+    if left == gone.len() && !prompt { return .None }
+    let line_ends = sentences[at].gap.contains("\n")
+    if left == 0 && !line_ends && row.starts_over(at) { return .Some("") }
+    // A sentence the model left out or wrote anew says nothing about its words.
+    if left * 4 < gone.len() && gone.len() > 3 { return .None }
+    let .Some(cut) = cut_sentence(sentences[at].text, row.of(at), gone, prompt) else { return .None }
+    if cut.len() == 0 && (sentences.len() == 1 || line_ends) { return .None }
+    if onset.text.fillers.drops_a_named_word(sentences[at].text, cut) { .None } else { .Some(cut) }
+}
+
+/// Whether the rules left something in `text` a model may be asked to cut: a filler word where it could go, or
+/// words said twice close together. Costs no more than a look at each word.
+pub fn is_messy(text: str) -> bool {
+    for sentence in onset.text.accept.tidy.split_sentences(text) { if is_messy_sentence(sentence.text) { return true } }
+    onset.text.false_starts.has_false_start_candidate(text)
+}
+
+priv fn is_messy_sentence(text: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    let line = Line.new(text, words)
+    for at in 0..words.len() {
+        if filler_len(line, at, false) > 0 { return true }
+        for then in at + 1..std.num.min(words.len(), at + 8) {
+            if words[at] == words[then] && (then <= at + 2 || line.word(at + 1) == line.word(then + 1)) { return true }
+        }
+    }
+    false
+}
+
+/// Whether an edit of `text` by the built-in model can make `cuts_from_model` return anything but what a word for
+/// word copy gives. If it cannot, there is nothing to ask the model about.
+pub fn model_may_cut(text: str, mode: onset.core.mode.ModeKind) -> bool {
+    let prompt = mode is .Prompt
+    if mode is .Clean {
+        if !is_messy(text) { return false }
+        if onset.text.false_starts.has_false_start_candidate(text) { return true }
+    }
+    // Speech without a mark takes the model's marks.
+    if prompt && !onset.core.strings.has_any(text, ".,?!") { return true }
+    let sentences = onset.text.accept.tidy.split_sentences(text)
+    let row = row_of(sentences)
+    for at in 0..sentences.len() { if row.starts_over(at) || sentence_may_lose_words(sentences[at].text, row.of(at), prompt) { return true } }
+    false
+}
+
+priv fn sentence_may_lose_words(text: str, words: [str], prompt: bool) -> bool {
+    // Neither a quote nor a sentence that takes something back is cut.
+    if onset.text.accept.tidy.quote_count(text) > 0 || onset.text.accept.prompt.corrects_itself(text) { return false }
+    let line = Line.new(text, words)
+    for at in 0..words.len() { if filler_len(line, at, prompt) > 0 { return true } }
+    for from in 0..words.len() { for to in from + 1..words.len() { if abandoned(line, from, to) { return true } } }
+    if !prompt { return false }
+    let ask = onset.text.accept.prompt.without_opener(text)
+    ask.len() < text.len() && sentence_may_lose_words(ask, onset.text.accept.prompt.lower_words(ask), prompt)
+}
+
+/// One sentence, its words, and the marks between them.
+priv struct Line {
+    text: view str
+    words: [str]
+    spans: Vec<onset.core.voice.Span>
+}
+
+priv fn Line.new(text: str, words: [str]) -> Line { Line { text, words, spans: onset.text.accept.prompt.word_spans(text) } }
+
+priv fn Line.word(line: Line, at: u64) -> view str { onset.core.strings.at(line.words, at) }
+
+/// The word before `at`, or "".
+priv fn Line.before(line: Line, at: u64) -> view str { if at == 0 { "" } else { onset.core.strings.at(line.words, at - 1) } }
+
+/// What stands between the word before `at` and the one at `at`.
+priv fn Line.gap(line: Line, at: u64) -> str {
+    line.text[if at == 0 { 0 } else { line.spans[at - 1].end }..if at < line.spans.len() { line.spans[at].start } else { line.text.len() }]
+}
+
+/// Something else than a space stands before the word at `at`.
+priv fn Line.marked(line: Line, at: u64) -> bool { onset.core.chars.trim(line.gap(at)).len() > 0 }
+
+/// A pause, a mark or an end of the sentence stands before the word at `at`.
+priv fn Line.pause(line: Line, at: u64) -> bool { at == 0 || at >= line.words.len() || line.marked(at) }
+
+priv fn cut_sentence(text: str, words: [str], gone: [bool], prompt: bool) -> Option<str> {
+    let line = Line.new(text, words)
+    // What the rules were not sure about: the model leaves out one stretch up to the words that announce a
+    // correction.
+    if onset.text.false_starts.has_false_start_candidate(text) {
+        // With the marks inside "well-known" and "3:30", which are one word there.
+        let kept = std.text.with_capacity(text.len())
+        for at in 0..words.len() {
+            if gone[at] { continue }
+            if at > 0 && !gone[at - 1] { kept.push(line.gap(at)) } else { kept.push(" ") }
+            kept.push(text[line.spans[at].start..line.spans[at].end])
+        }
+        if onset.text.false_starts.accept_clean_false_start_output(text, kept) is .Some(cut) { return .Some(cut) }
+    }
+    // "Actually" and "I mean" may take back what stands before them.
+    if onset.text.accept.prompt.corrects_itself(text) { return .None }
+    if prompt {
+        // "Can you add a retry?" is "Add a retry.", as in a rewrite used whole.
+        let ask = onset.text.accept.prompt.without_opener(text)
+        let opened = onset.text.accept.prompt.lower_words(ask)
+        let frame = words.len() - opened.len()
+        if frame > 0 && takes_the_frame(text, words, gone[frame..], ask) {
+            let rest = cut_sentence(ask, opened, gone[frame..], prompt)
+            return .Some(rest ?? ask)
+        }
+    }
+    let cut = Vec.filled<bool>(words.len(), false)
+    let at: u64 = 0
+    while at < words.len() {
+        let end = at
+        while end < words.len() && gone[end] { end += 1 }
+        if end > at { cut_run(line, at, end, prompt, mut cut) }
+        at = end + 1
+    }
+    let .Some(left) = render(line, cut) else { return .None }
+    // "And yeah, you know what I mean?" leaves "And yeah."
+    if prompt && onset.text.accept.tidy.only_leads_in(left) { .Some("") } else { .Some(left) }
+}
+
+/// The frame around an ask goes. `gone` is for the words of the ask.
+priv fn takes_the_frame(text: str, words: [str], gone: [bool], ask: str) -> bool {
+    // The rules cut a "so" that only begins. One they left says what follows from what.
+    if words.len() - gone.len() == 1 && words[0] == "so" && !text.ends_with("?") { return false }
+    // The model took it for an order only when it kept what is asked.
+    if text.ends_with("?") && !ask.ends_with("?") {
+        let kept: u64 = 0
+        for is_gone in gone { if !is_gone { kept += 1 } }
+        if kept * 4 < gone.len() * 3 { return false }
+    }
+    onset.text.accept.prompt.refusal(text, ask, .Plain).is_none()
+}
+
+/// Whether all words of the sentence `text` between the bytes `from` and `to` may go: filler, or a start that was
+/// dropped and made again.
+pub fn may_all_go(text: str, from: u64, to: u64) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    let line = Line.new(text, words)
+    let first: u64 = 0
+    while first < words.len() && line.spans[first].start < from { first += 1 }
+    let end: u64 = 0
+    while end < words.len() && line.spans[end].end <= to { end += 1 }
+    if first >= end { return false }
+    let cut = Vec.filled<bool>(words.len(), false)
+    cut_run(line, first, end, false, mut cut)
+    let n: u64 = 0
+    for is_cut in cut { if is_cut { n += 1 } }
+    n == end - first
+}
+
+/// Marks what may go of the words the model left out from `from` to `to`.
+priv fn cut_run(line: Line, from: u64, to: u64, prompt: bool, mut cut: Vec<bool>) {
+    // The longest abandoned start first. Its last words may stand before or after the run: in "the red the blue"
+    // either "the" can be the one that goes.
+    let len = to - from
+    while len > 0 {
+        for start in from..to - len + 1 {
+            let place = start
+            while place > 0 && line.words[place - 1] == line.words[place + len - 1] { place -= 1 }
+            for at in place..start + 1 {
+                if !abandoned(line, at, at + len) { continue }
+                for k in at..at + len { cut[k] = true }
+                if from < start { cut_run(line, from, start, prompt, mut cut) }
+                if start + len < to { cut_run(line, start + len, to, prompt, mut cut) }
+                return
+            }
+        }
+        len -= 1
+    }
+    let at = from
+    while at < to {
+        let n = filler_len(line, at, prompt)
+        if n == 0 || at + n > to {
+            at += 1
+            continue
+        }
+        // "It seems to, like, with the lid."
+        if at == 0 || !runs_together(line, at, at + n) { for k in at..at + n { cut[k] = true } }
+        at += n
+    }
+}
+
+/// Without the words from `from` to `to` the ones around them would not read on, and no comma stood there to keep.
+priv fn runs_together(line: Line, from: u64, to: u64) -> bool {
+    let word = line.word(from - 1)
+    let next = line.word(to)
+    if onset.text.fillers.restarts.collide(word, next) { return true }
+    let after: view str = if line.pause(to + 1) { "" } else { line.word(to + 1) }
+    !line.pause(from) && !line.pause(to) && onset.text.fillers.commas.clash(word, next, after)
+}
+
+/// The first of `words` that says something about where a dropped start was taken up again.
+priv fn anchor_at(words: [str], from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to && leads_in(words[at]) { at += 1 }
+    at
+}
+
+/// The two words start with the same word, when "I'm" is "I am".
+priv fn opens_alike(one: str, other: str) -> bool {
+    if one == other { return true }
+    if !one.contains("'") && !other.contains("'") && one != "cannot" && other != "cannot" { return false }
+    let expanded = onset.text.accept.expanded_words(one)
+    let also = onset.text.accept.expanded_words(other)
+    expanded.len() > 0 && also.len() > 0 && expanded[0] == also[0]
+}
+
+priv fn joins(word: str) -> bool { word is "and" | "but" | "so" | "or" | "then" | "because" }
+
+/// The words from `from` to `to` are a start the speaker dropped and made again: what follows opens with the same
+/// word and holds every word of them that says something.
+priv fn abandoned(line: Line, from: u64, to: u64) -> bool {
+    let words = line.words
+    let anchor = anchor_at(words, from, to)
+    let taken_up = anchor_at(words, to, words.len())
+    if anchor == to || taken_up == words.len() || !opens_alike(words[anchor], words[taken_up]) { return false }
+    // "End-to-end".
+    for at in std.num.max(from, 1)..to + 1 { if line.gap(at) == "-" { return false } }
+    // "As well as" and "if and only if" say a word twice.
+    if words[anchor] == "as" { return false }
+    for at in from + 1..to { if words[at - 1] == "and" && words[at] == "only" { return false } }
+    // "She called it again and it rang" goes on, "and it, and it rang" starts over.
+    if (joins(words[to]) && words[to] != words[from]) || joins(words[to - 1]) { return false }
+    // "It's late, so we, we stop": the word that says why goes with the first try.
+    if (words[from] == "so" || words[from] == "because") && words[to] != words[from] { return false }
+    if to - from == 1 {
+        // "I'm, I think". The rules cut a word said twice; one they left is meant.
+        let word = words[from]
+        return word.starts_with(words[to]) && word.matches_at(words[to].len(), "'")
+            && !onset.text.accept.expanded_words(word).any({ part => part == "not" })
+    }
+    // "You and you and you, come here."
+    if joins(words[from]) && from > 0 && words[to - 1] == words[from - 1] { return false }
+    for at in from + 1..to { if words[at] == words[from] { return false } }
+    // "Love love love this" and "waited and waited" are meant. "He kicked the ball, the ball hit the window" is
+    // two clauses, and "if I, if I open it" is one. "If you like, you can".
+    for at in from + 1..to + 1 {
+        if !line.marked(at) { continue }
+        let before = words[at - 1]
+        let is_the_verb_like = before == "like" && at - 1 > from && (words[at - 2] is "i" | "we" | "you" | "they")
+        if is_the_verb_like || (!left_open(before) && !leads_in(before)) { return false }
+    }
+    if starts_with(words[to..], words[from..to]) { return true }
+    // "What they want is they want a list."
+    for at in from.saturating_sub(2)..from { if words[at] is "what" | "how" | "where" | "why" { return false } }
+    comes_back(line, from, to, anchor)
+}
+
+/// The words from `from` to `to` come back behind `to`, though not one after the other.
+priv fn comes_back(line: Line, from: u64, to: u64, anchor: u64) -> bool {
+    let words = line.words
+    // "We should, we could": the helper verb is what changed.
+    let verb = helper(words[from..to])
+    if verb.len() > 0 && helper(words[to..]) != verb { return false }
+    // Without a pause a word that does not come back may be meant: "disable the disable button". "Until the until
+    // it's dry" can only be a start said twice.
+    let paused = line.marked(to) || onset.text.fillers.is_function_stutter_word(onset.text.accept.expanded_words(words[anchor])[0])
+    let end = std.num.min(words.len(), to + (to - from) + if paused { COMES_BACK_WITHIN } else { 1 })
+    let again = expanded(words[to..end])
+    for at in from..to {
+        let word = words[at]
+        // "The mig the migrations".
+        let half_said = !onset.text.common_words.is_common_english_word(word) && onset.core.strings.all(word, std.text.is_alphabetic)
+            && again.any({ said => said != word && said.starts_with(word) })
+        if half_said { continue }
+        for part in onset.text.accept.expanded_words(word) {
+            if again.any({ said => said == part }) { continue }
+            if onset.text.accept.is_negation_word(part) || changes_the_rest(part) || is_number(part) { return false }
+            let stem = onset.text.accept.prompt.word_stem(part)
+            if !again.any({ said => onset.text.accept.prompt.word_stem(said) == stem }) && !(paused && weak(part)) { return false }
+        }
+    }
+    true
+}
+
+priv fn starts_with(words: [str], start: [str]) -> bool {
+    if words.len() < start.len() { return false }
+    for at in 0..start.len() { if words[at] != start[at] { return false } }
+    true
+}
+
+priv fn expanded(words: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words { for part in move onset.text.accept.expanded_words(word) { out.push(part) } }
+    out
+}
+
+/// The first helper verb of `words`, or "".
+priv fn helper(words: [str]) -> str {
+    for word in words { for part in onset.text.accept.expanded_words(word) { if helpers(part) { return "$part" } } }
+    ""
+}
+
+/// `wrote`, an edit of `said`, holds no word of one of its sentences ("Yes, you can.").
+pub fn leaves_out_a_sentence(said: str, wrote: str) -> bool {
+    let row = row_of(onset.text.accept.tidy.split_sentences(said))
+    to_stems(mut row.words)
+    let kept = onset.text.accept.prompt.lower_words(wrote)
+    to_stems(mut kept)
+    let .Some(gone) = left_out(row.words, kept) else { return true }
+    for at in 0..row.ends.len() {
+        let from = row.start(at)
+        if row.ends[at] - from > 1 && gone[from..row.ends[at]].all({ gone => gone }) && !row.starts_over(at) { return true }
+    }
+    false
+}
+
+priv fn to_stems(mut words: Vec<str>) {
+    for at in 0..words.len() {
+        let n = onset.text.accept.prompt.word_stem(words[at]).len()
+        if n < words[at].len() { words[at] = words[at][..n].clone() }
+    }
+}
+
+priv fn is_number(word: str) -> bool {
+    std.bytes.of_str(word).any({ b => std.text.is_ascii_digit(b) }) || onset.text.accept.small_number(word).is_some()
+}
+
+/// How many words the filler at `at` takes, when it says nothing there, or 0. The model already chose to leave it
+/// out; this only looks for a reason to keep it.
+priv fn filler_len(line: Line, at: u64, prompt: bool) -> u64 {
+    let word = line.words[at]
+    if !may_be_filler(word) { return 0 }
+    let prev = line.before(at)
+    if onset.text.fillers.is_mention_word(prev) { return 0 }
+    let next = line.word(at + 1)
+    match word {
+        "like" => if like_means_something(line, at) { 0 } else { 1 }
+        // "Obviously, bring another chair" is no order without its "obviously".
+        "basically" | "honestly" => {
+            if at == 0 && !onset.text.accept.tidy.has_a_subject(line.words[1..]) { return 0 }
+            // "He answered honestly, and she cried."
+            let says_how = be(prev) || (next == "the" && line.word(at + 2) == "same") || (at > 0 && !line.pause(at) && line.pause(at + 1))
+            if says_how { 0 } else { 1 }
+        }
+        "literally" | "obviously" => {
+            if at == 0 && !onset.text.accept.tidy.has_a_subject(line.words[1..]) { return 0 }
+            if prompt && (at > 0 || line.pause(at + 1)) { 1 } else { 0 }
+        }
+        "you" => {
+            // What "but" leads to is not said.
+            if next != "know" || ((prev is "and" | "but" | "so") && line.pause(at)) { return 0 }
+            let tag = line.word(at + 2) == "what" && line.word(at + 3) == "i" && line.word(at + 4) == "mean"
+            let len = if tag { 5 } else { 2 }
+            if is_set_off(line, at, len) { len } else { 0 }
+        }
+        "kind" | "sort" => {
+            if next != "of" || at == 0 || kind_of_what(prev) || line.pause(at + 2) { return 0 }
+            let then = line.word(at + 2)
+            if then is "a" | "an" | "the" | "this" | "that" | "these" | "those" | "it" | "my" | "our" { return 0 }
+            // "He's kind of slow" is a hedge the speaker means.
+            if onset.text.fillers.is_plain_action(then) { 2 } else { 0 }
+        }
+        "yeah" | "okay" | "ok" => {
+            let said = prev == "like" || prev == "oh" || be(prev)
+            let aside = !said && (joined(prev) || (at > 0 && line.pause(at) && line.pause(at + 1)))
+            if aside && prev != word && next != word { 1 } else { 0 }
+        }
+        "oh" => if next == "yeah" && at == 0 && line.pause(2) { 2 } else { 0 }
+        "right" => {
+            if next.len() > 0 || at == 0 || !line.pause(at) || (prev is "and" | "but" | "so") { return 0 }
+            // "If it opens, right?" asks nothing. "It is on main, right?" does.
+            let first: u64 = 0
+            while first < line.words.len() && joined(line.words[first]) { first += 1 }
+            let half = line.word(first) is "if" | "when" | "because"
+            if half || (prev is "whatever" | "stuff" | "everything" | "know") { 1 } else { 0 }
+        }
+        _ => 0
+    }
+}
+
+priv fn may_be_filler(word: str) -> bool {
+    match word {
+        "you" | "right" | "like" | "basically" | "honestly" | "literally" | "obviously" | "kind" | "sort" | "yeah" | "okay" | "ok" | "oh" => true
+        _ => false
+    }
+}
+
+/// "It opens, you know, when it wants to" and "you know, it's late": what is only talk has a pause on both sides.
+/// In "just so you know, it's late", "for all you know, it's gone" and "if you've been there, you know" the
+/// sentence needs it.
+priv fn is_set_off(line: Line, at: u64, len: u64) -> bool {
+    if !line.pause(at + len) { return false }
+    let prev = line.before(at)
+    if prev == "know" || prev == "knows" { return false }
+    let ends = at + len >= line.words.len()
+    // "It works, and you know, it's fast".
+    let is_joined = !ends && (prev is "and" | "but" | "because" | "well" | "yeah")
+    if !line.pause(at) && !is_joined { return false }
+    // "You know what I mean, but he doesn't."
+    if !ends && !joins_clauses(line.word(at + len)) { return true }
+    if at == 0 { return ends }
+    if !line.pause(at) { return true }
+    let opener = at - 1
+    while opener > 0 && !line.pause(opener) { opener -= 1 }
+    while opener < at && (joins_clauses(line.words[opener]) || line.words[opener] == "even") { opener += 1 }
+    !(opener < at && onset.text.fillers.waits_for_a_clause(line.words[opener]))
+}
+
+priv fn joins_clauses(word: str) -> bool { word == "and" || word == "but" || word == "so" || word == "or" }
+
+/// The phrases somebody talks with, each with a meaning of its own where it is not set off.
+priv fn talk(first: str, second: str) -> Option<u64> {
+    if first == "you" { return if second == "know" { .Some(0) } else { .None } }
+    if first != "i" { return .None }
+    match second {
+        "mean" => .Some(1)
+        "guess" => .Some(2)
+        "suppose" => .Some(3)
+        "think" => .Some(4)
+        _ => .None
+    }
+}
+
+/// `wrote`, an edit of `said`, leaves out a "you know" or an "I guess" that the sentence needs.
+pub fn loses_more_than_talk(said: str, wrote: str) -> bool {
+    // How often each phrase was meant, and how often it is there.
+    let meant: Vec<u64> = [0, 0, 0, 0, 0]
+    for sentence in onset.text.accept.tidy.split_sentences(said) { count_what_is_meant(sentence.text, mut meant) }
+    if meant.all({ n => n == 0 }) { return false }
+    let there: Vec<u64> = [0, 0, 0, 0, 0]
+    let words = onset.text.accept.prompt.lower_words(wrote)
+    for at in 1..words.len() { if talk(words[at - 1], words[at]) is .Some(phrase) { there[phrase] += 1 } }
+    for phrase in 0..meant.len() { if meant[phrase] > there[phrase] { return true } }
+    false
+}
+
+priv fn count_what_is_meant(text: str, mut meant: Vec<u64>) {
+    let words = onset.text.accept.prompt.lower_words(text)
+    for at in 1..words.len() {
+        let .Some(phrase) = talk(words[at - 1], words[at]) else { continue }
+        // What stands beside a word like it was said twice.
+        if onset.core.strings.at(words, at + 1) == words[at - 1] && onset.core.strings.at(words, at + 2) == words[at] { continue }
+        if !is_set_off(Line.new(text, words), at - 1, 2) { meant[phrase] += 1 }
+    }
+}
+
+/// "Like" is a verb, compares, or gives an example.
+priv fn like_means_something(line: Line, at: u64) -> bool {
+    let prev = line.before(at)
+    let next = line.word(at + 1)
+    let then = line.word(at + 2)
+    let before = line.pause(at)
+    let after = line.pause(at + 1)
+    // "The button we like."
+    if next.len() == 0 { return !(prev is "good" | "bad" | "a" | "the" | "or" | "and" | "but" | "so") }
+    // "If you like, you can".
+    if after && !before && (prev is "i" | "we" | "you" | "they") { return true }
+    if after {
+        // "To me it's like, okay, rent could go up": what was thought follows.
+        if !before { if be(prev) { return true } } else {
+            let is_somebody = who_is(prev) || (at > 1 && be(prev) && who(line.words[at - 2]))
+            return is_somebody && (who(next) || who_is(next) || thoughts(next))
+        }
+    }
+    let degree = next is "really" | "super" | "way" | "so" | "too" | "very" | "completely" | "literally" | "actually" | "totally" | "just" | "not" | "right"
+    // "Kind of like the old one".
+    if prev == "of" && at > 1 && (line.words[at - 2] == "kind" || line.words[at - 2] == "sort") { return true }
+    if (next is "i" | "you" | "we" | "he" | "she" | "they")
+        && (then is "said" | "say" | "mentioned" | "told" | "did" | "do" | "asked" | "wanted" | "had") { return true }
+    if points_at(next) && (line.pause(at + 2) || next == "last" || next == "before" || next == "always") { return true }
+    // How it is.
+    if line.words[0] == "what" && (next is "on" | "in" | "at" | "for" | "with") { return true }
+    // "Styled like the old one", "do it like that one".
+    if !before && !degree && (prev.ends_with("ed") || ((prev is "it" | "them" | "this" | "that" | "him" | "her" | "me") && objects(next))) { return true }
+    if is_number(next) { return true }
+    // "It is slow, like the old one." compares; "Like, the old one is slow." does not.
+    if before { return !(after || degree || (clause_openers(next) && !compared(next))) }
+    if senses(prev) || something(prev) { return !degree || prev.starts_with("feel") }
+    if before_a_verb(prev) {
+        // "To like click it", but "to like the page" and "an editor can like posts".
+        return objects(next) || ((prev is "can" | "could" | "should" | "will" | "might") && !onset.text.fillers.opens_with_a_verb(next, then))
+    }
+    if likers(prev) { return !(onset.text.fillers.opens_with_a_verb(next, then) || (degree && next != "really") || after) }
+    // "It is like putting a lock on an open door."
+    if be(prev) { return !(degree || next.ends_with("ly") || after) }
+    // "My kids like the pool", "he runs like the wind", "shoes like these": without a pause it may go only where
+    // the word before it cannot end anything. "Check the pump and like listen for a rattle."
+    !(degree || (joined(prev) && onset.text.fillers.like.is_plain_verb(next)) || onset.text.fillers.like.names_what_it_takes(prev) || needs_a_noun(prev))
+}
+
+priv fn points_at(word: str) -> bool {
+    match word {
+        "that" | "this" | "these" | "those" | "it" | "him" | "her" | "them" | "me" | "us" | "last" | "before" | "always" | "usual"
+            | "normal" | "crazy" | "hell" => true
+        _ => false
+    }
+}
+
+/// `line` without the words marked in `cut`. A pause before them stays, unless they stood between two pauses that
+/// hold nothing now.
+priv fn render(line: Line, cut: [bool]) -> Option<str> {
+    if !cut.any({ cut => cut }) { return .None }
+    let out = std.text.with_capacity(line.text.len() + 2)
+    let at: u64 = 0
+    while at < cut.len() {
+        if !cut[at] {
+            out.push(line.gap(at))
+            out.push(line.text[line.spans[at].start..line.spans[at].end])
+            at += 1
+            continue
+        }
+        let end = at
+        while end < cut.len() && cut[end] { end += 1 }
+        if end == cut.len() { break }
+        if at > 0 {
+            let gap = onset.core.strings.trim_start_where(line.gap(at), std.text.is_whitespace)
+            if gap.starts_with("—") || gap.starts_with("–") || gap.starts_with(";") {
+                out.push(line.gap(at))
+            } else {
+                let after = onset.core.strings.trim_start_where(line.gap(end), std.text.is_whitespace).starts_with(",")
+                let paused = onset.text.fillers.commas.Pauses { before: gap.starts_with(",") || gap.starts_with("-"), after }
+                if onset.text.fillers.commas.joins_with_a_comma(out, line.text[line.spans[end].start..], paused) { out.push(",") }
+                out.push(" ")
+            }
+        }
+        let kept: view str = line.text[line.spans[end].start..line.spans[end].end]
+        if at == 0 && onset.core.strings.starts_upper(line.text) { out.push(onset.text.accept.tidy.capitalized(kept)) } else { out.push(kept) }
+        at = end + 1
+    }
+    if onset.core.chars.trim(out).len() == 0 { return .Some("") }
+    let tail = line.text[line.spans[line.spans.len() - 1].end..].clone()
+    // "You know what I mean?" took its question mark with it.
+    if cut[cut.len() - 1] && !onset.text.accept.prompt.opens_a_question(line.words) { tail = tail.replace("?", ".") }
+    out.push(tail)
+    .Some(out)
+}
+
+/// Which of the words `said` the edit `wrote` leaves out.
+priv fn left_out(said: [str], wrote: [str]) -> Option<Vec<bool>> {
+    let .Some(partners) = onset.text.accept.own_words.line_up(said, wrote) else { return .None }
+    .Some(partners.map({ partner => partner.is_none() }))
+}
+
+/// Words a dropped start may open with, and that say nothing about where it was taken up again.
+priv fn leads_in(word: str) -> bool {
+    match word {
+        "and" | "but" | "so" | "or" | "then" | "like" | "yeah" | "well" | "okay" => true
+        _ => false
+    }
+}
+
+/// Words of a dropped start that need not come back.
+priv fn weak(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "to" | "of" | "and" | "so" | "then" | "that" | "like" | "yeah" | "well" | "okay" | "just"
+            | "is" | "gonna" => true
+        _ => false
+    }
+}
+
+/// Verbs that say whether something is so, could be or must be.
+priv fn helpers(word: str) -> bool {
+    match word {
+        "can" | "could" | "should" | "would" | "will" | "must" | "might" | "may" | "do" | "does" | "did" | "not" => true
+        _ => false
+    }
+}
+
+/// Words of a dropped start that must come back as they were.
+priv fn changes_the_rest(word: str) -> bool {
+    match word {
+        "if" | "unless" | "until" | "only" | "except" | "without" | "instead" | "or" | "but" => true
+        _ => false
+    }
+}
+
+/// Words that end no clause, so one before a pause was dropped there.
+priv fn left_open(word: str) -> bool {
+    match word {
+        "i" | "the" | "a" | "an" | "to" | "we" | "of" | "my" | "your" | "our" | "if" | "is" | "are" | "was" | "with"
+            | "or" | "but" | "should" | "could" | "can" | "would" | "will" | "be" | "for" | "i'm" | "it's" | "just" | "like"
+            | "because" | "when" | "gonna" | "gotta" | "wanna" | "have" | "that's" | "there's" => true
+        _ => false
+    }
+}
+
+/// Words that something has to follow, so a "like" between is none of the sentence: "put like a small lamp there".
+priv fn needs_a_noun(word: str) -> bool {
+    match word {
+        "a" | "an" | "at" | "for" | "in" | "my" | "of" | "on" | "our" | "put" | "the" | "their" | "with" | "your" => true
+        _ => false
+    }
+}
+
+/// Words that join a filler to what stands before it ("and yeah", "also yeah").
+priv fn joined(word: str) -> bool {
+    match word {
+        "and" | "but" | "so" | "also" | "then" | "or" | "because" | "oh" | "okay" => true
+        _ => false
+    }
+}
+
+priv fn be(word: str) -> bool {
+    match word {
+        "is" | "was" | "are" | "were" | "be" | "it's" | "that's" | "he's" | "she's" | "they're" | "i'm" | "you're"
+            | "we're" | "isn't" | "wasn't" => true
+        _ => false
+    }
+}
+
+priv fn who(word: str) -> bool {
+    match word {
+        "i" | "you" | "we" | "they" | "he" | "she" | "it" => true
+        _ => false
+    }
+}
+
+priv fn who_is(word: str) -> bool {
+    match word {
+        "i'm" | "you're" | "we're" | "they're" | "he's" | "she's" | "it's" => true
+        _ => false
+    }
+}
+
+/// Words that open what someone said or thought.
+priv fn thoughts(word: str) -> bool {
+    match word {
+        "okay" | "ok" | "oh" | "no" | "yes" | "yeah" | "hey" | "wait" | "well" => true
+        _ => false
+    }
+}
+
+/// Who or what stands right before the verb "like".
+priv fn likers(word: str) -> bool {
+    match word {
+        "i" | "you" | "we" | "they" | "who" | "people" | "users" | "really" | "also" | "would" | "i'd" | "you'd"
+            | "we'd" | "they'd" | "don't" | "didn't" | "doesn't" | "do" | "did" | "does" | "still" | "never" => true
+        _ => false
+    }
+}
+
+/// Words with a verb after them, which "like" is when an object follows it.
+priv fn before_a_verb(word: str) -> bool {
+    match word {
+        "to" | "can" | "could" | "should" | "will" | "gonna" | "gotta" | "i'll" | "we'll" | "you'll" | "might"
+            | "let's" => true
+        _ => false
+    }
+}
+
+/// Words that open the object of a verb.
+priv fn objects(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "this" | "that" | "these" | "those" | "it" | "them" | "him" | "her" | "my" | "your"
+            | "our" | "their" | "his" | "me" | "us" | "you" | "to" | "how" | "when" | "what" | "some" | "any" | "" => true
+        _ => false
+    }
+}
+
+/// Verbs that take "like" with them ("looks like").
+priv fn senses(word: str) -> bool {
+    match word {
+        "feel" | "feels" | "feeling" | "felt" | "look" | "looks" | "looked" | "looking" | "sound" | "sounds" | "seem"
+            | "seems" | "seemed" | "act" | "acts" | "acting" | "work" | "works" | "behaves" | "smells" => true
+        _ => false
+    }
+}
+
+/// Nouns that "like" gives an example of or compares ("something like", "things like").
+priv fn something(word: str) -> bool {
+    match word {
+        "something" | "anything" | "nothing" | "everything" | "someone" | "stuff" | "things" | "thing" | "shit"
+            | "one" | "ones" | "people" | "apps" | "sites" | "tools" => true
+        _ => false
+    }
+}
+
+priv fn kind_of_what(word: str) -> bool {
+    match word {
+        "what" | "which" | "this" | "that" | "these" | "those" | "some" | "any" | "the" | "a" | "same" | "other"
+            | "every" | "each" | "all" | "different" | "certain" | "one" | "no" | "another" | "right" | "of" => true
+        _ => false
+    }
+}
+
+/// Words that open what "like" compares with as often as they open a clause.
+priv fn compared(word: str) -> bool {
+    match word {
+        "a" | "the" | "this" | "that" | "my" | "our" | "your" | "when" => true
+        _ => false
+    }
+}
+
+/// Words that open a clause.
+priv fn clause_openers(word: str) -> bool {
+    match word {
+        "a" | "i" | "i'm" | "i'll" | "i'd" | "i've" | "you" | "you're" | "we" | "we're" | "we'll" | "they" | "they're"
+            | "he" | "she" | "he's" | "she's" | "it" | "it's" | "this" | "that" | "that's" | "there" | "there's" | "the"
+            | "if" | "when" | "what" | "how" | "why" | "where" | "who" | "can" | "could" | "do" | "does" | "is" | "are"
+            | "let's" | "please" | "my" | "our" | "your" | "because" => true
+        _ => false
+    }
+}

@@ -1,0 +1,29 @@
+namespace onset.text.smart.commands
+
+priv fn assert_written(said: str, want: str) needs { std.test.Asserts } {
+    let broken = format_breaks(said) ?? said.clone()
+    std.test.assert_eq(said, format_quotes(broken) ?? broken.clone(), want)
+}
+
+test "a break stands alone between two pauses" {
+    assert_written("Dear Sam, new line, thanks for coming.", "Dear Sam,\nThanks for coming.")
+    assert_written("We ship today. New paragraph. The rest waits.", "We ship today.\n\nThe rest waits.")
+    assert_written("Fix the header, new line.", "Fix the header\n")
+    assert_written("Delete the trailing new line", "Delete the trailing new line")
+    assert_written("Type a tab, new line, and space", "Type a tab, new line, and space")
+    assert_written("I like, New Line, Cinema", "I like, New Line, Cinema")
+}
+
+test "a quotation has both ends" {
+    assert_written("She wrote quote see you soon unquote.", "She wrote \"see you soon\".")
+    assert_written("They call it quote the wall end quote and move on", "They call it \"the wall\" and move on")
+    assert_written("He said in quotes ship it, and left", "He said \"ship it\", and left")
+    assert_written("Please quote the price", "Please quote the price")
+    assert_written("We need a quote for labor and quote the tax", "We need a quote for labor and quote the tax")
+    assert_written("It says in quotes that it's optional, and stops", "It says in quotes that it's optional, and stops")
+}
+
+test "parentheses follow a pause" {
+    assert_written("The page, open paren, the old one, close paren, is gone", "The page (the old one) is gone")
+    assert_written("Close the open paren here close paren", "Close the open paren here close paren")
+}

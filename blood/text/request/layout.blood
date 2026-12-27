@@ -1,0 +1,376 @@
+namespace onset.text.request.layout
+
+// How the points of a prompt stand on the page. What somebody tells is paragraphs, and only things that
+// stand beside each other are a list: things to do, things the speaker counted ("two bugs", "the first
+// one ..., the second one ...") and steps in their order. In doubt it is a paragraph, which reads as it
+// was said. Nothing is moved. The port of `crates/inflect-text/src/request/layout.rs`.
+
+/// Up to this many words, one, two or three points need no list.
+const SHORT: u64 = 45
+/// A point of this many words tells something, and is no item of a list.
+const TOLD: u64 = 25
+/// Counted points longer than this on average are read as paragraphs.
+const LONG_ITEM: u64 = 32
+/// A paragraph ends at the next point after this many words.
+const PARAGRAPH: u64 = 66
+/// A paragraph of fewer words is none.
+const FEW: u64 = 12
+
+pub struct Block {
+    /// The lines of a paragraph, or those before a list.
+    pub lines: Vec<u64>
+    pub is_list: bool = false
+    /// The items of a list, each with its lines.
+    pub items: Vec<Vec<u64>> = []
+}
+
+pub fn blocks(lines: [onset.text.request.lines.Line]) -> Vec<Block> {
+    let counts: Vec<u64> = []
+    for line in lines { counts.push(line.words()) }
+    let page = Page { lines, counts }
+    let points = onset.text.request.points.points(lines)
+    if page.with_steps(points) is .Some(blocks) { return blocks }
+    if page.counted(points) is .Some(blocks) { return blocks }
+    page.free(points)
+}
+
+priv struct Page {
+    lines: [onset.text.request.lines.Line]
+    /// How many words each line has.
+    counts: Vec<u64>
+}
+
+priv fn Page.words(page: Page, point: [u64]) -> u64 {
+    let sum: u64 = 0
+    for k in point { sum += page.counts[k] }
+    sum
+}
+
+priv fn Page.all_words(page: Page, points: [Vec<u64>]) -> u64 {
+    let sum: u64 = 0
+    for point in points { sum += page.words(point) }
+    sum
+}
+
+/// The words in points long enough to tell something.
+priv fn Page.told(page: Page, points: [Vec<u64>]) -> u64 {
+    let sum: u64 = 0
+    for point in points {
+        let words = page.words(point)
+        if words >= TOLD { sum += words }
+    }
+    sum
+}
+
+/// The text of the line a point starts with.
+priv fn Page.first_text(page: Page, point: [u64]) -> view str from { page } { page.lines[point[0]].text }
+
+priv fn Page.with_steps(page: Page, points: [Vec<u64>]) -> Option<Vec<Block>> {
+    let from: u64 = 0
+    while from < points.len() && !page.lines[points[from][0]].step { from += 1 }
+    if from == points.len() { return .None }
+    let to = from
+    while to < points.len() && page.lines[points[to][0]].step { to += 1 }
+    .Some(page.around(points, from, to))
+}
+
+/// The points before a list, the list under its last line, and the points after it.
+priv fn Page.around(page: Page, points: [Vec<u64>], from: u64, to: u64) -> Vec<Block> {
+    let before = page.paragraphs(points[..from])
+    let lead: Vec<u64> = (try before.pop()).ok() ?? []
+    // "I need two things:" stands alone below a longer paragraph.
+    if lead.len() > 1 && page.words(lead) > TOLD {
+        let last = lead[lead.len() - 1]
+        if onset.text.request.lines.announced_count(page.lines[last].text).is_some() {
+            lead.truncate(lead.len() - 1)
+            before.push(lead)
+            lead = [last]
+        }
+    }
+    let out = as_paragraphs(before)
+    out.push(Block { lines: lead, is_list: true, items: points[from..to].to_vec() })
+    if to < points.len() { for block in move as_paragraphs(page.paragraphs(points[to..])) { out.push(block) } }
+    out
+}
+
+priv fn as_paragraphs(move paragraphs: Vec<Vec<u64>>) -> Vec<Block> {
+    let out: Vec<Block> = Vec.with_capacity(paragraphs.len() + 1)
+    for lines in move paragraphs { out.push(Block { lines }) }
+    out
+}
+
+priv fn Page.average(page: Page, items: [Vec<u64>]) -> u64 { page.all_words(items) / std.num.max(items.len(), 1) }
+
+/// "I have two bugs. ... ...", "There are four comments. The first one ... The second one ..."
+priv fn Page.counted(page: Page, points: [Vec<u64>]) -> Option<Vec<Block>> {
+    let row = onset.text.request.points.in_a_row(page.lines)
+    for from in 0..points.len() {
+        if !(row[points[from][0]] is .Some(nth) && nth == 0) { continue }
+        let count: u64 = 0
+        let long: u64 = 0
+        while from + count < points.len() && row[points[from + count][0]] is .Some(nth) {
+            if nth != count { break }
+            if page.words(points[from + count]) > 6 { long += 1 }
+            count += 1
+        }
+        // "The first one is right. The second one is wrong." needs no list.
+        if from > 0 && count > 1 && long * 2 > count && page.average(points[from..from + count]) <= LONG_ITEM {
+            return .Some(page.around(points, from, from + count))
+        }
+        break
+    }
+    for at in 0..points.len() {
+        let point: [u64] = points[at]
+        let .Some(announced) = onset.text.request.lines.announced_count(page.lines[point[point.len() - 1]].text) else { continue }
+        let after = points.len() - at - 1
+        // "A few notes." does not say how many. Long ones after it are told, not listed.
+        if announced.is_none() && page.told(points[at + 1..]) * 2 >= page.all_words(points[at + 1..]) { continue }
+        let count = announced ?? after
+        if after < 2 || after < count || (at > 0 && count == after && after > 5) { continue }
+        let to = at + 1 + count
+        // What comes after the counted points must be something else for certain. Otherwise the last of
+        // them would lose its end.
+        if to < points.len() && !page.is_something_else(points[at + 1..to], points[to]) { to = points.len() }
+        if page.average(points[at + 1..to]) <= LONG_ITEM { return .Some(page.around(points, at + 1, to)) }
+    }
+    .None
+}
+
+priv fn Page.is_something_else(page: Page, items: [Vec<u64>], next: [u64]) -> bool {
+    let text = page.first_text(next)
+    if onset.text.request.points.opens_a_point(text) || onset.text.request.points.ordinal(text).is_some() || page.closes(next[0]) { return true }
+    if !asks_now(text) { return false }
+    for item in items { if onset.text.request.words.is_order(page.first_text(item)) { return false } }
+    true
+}
+
+/// Whether the line at `at` asks about everything before it: "Does that make sense?"
+priv fn Page.closes(page: Page, at: u64) -> bool {
+    if at == 0 { return false }
+    let text = page.lines[at].text
+    // "When you're done with that, compare the two."
+    if (text.starts_with("When ") || text.starts_with("Once ")) && onset.text.request.points.opens_a_point(text) { return true }
+    page.lines.len() - at <= 3 && onset.text.request.check.is_all_of_it(text)
+}
+
+priv fn Page.free(page: Page, points: [Vec<u64>]) -> Vec<Block> {
+    let whole = page.joined(points).len()
+    let count: u64 = 0
+    for words in page.counts { count += words }
+    let topic = page.lines[0].topic
+    let said = if topic { whole - 1 } else { whole }
+    if (said <= 1 && count <= onset.text.request.points.LONG_POINT) || (said <= 3 && count <= SHORT && !topic) {
+        let all: Vec<u64> = []
+        for at in 0..page.lines.len() { all.push(at) }
+        return as_paragraphs([all])
+    }
+    // "First topic, the letter. ... Second topic, the shop. ..."
+    if !onset.text.request.points.in_a_row(page.lines).any({ which => which.is_some() }) {
+        if page.listed(points) is .Some(blocks) { return blocks }
+    }
+    as_paragraphs(page.paragraphs(points))
+}
+
+/// A line of the point asks for something. "The room is booked until six. Can you find another one?"
+/// stands beside nothing.
+priv fn Page.asks_in(page: Page, point: [u64]) -> bool {
+    for k in point {
+        let text = page.lines[k].text
+        if !(k != point[0] && text.ends_with("?")) && onset.text.request.check.asks(text) { return true }
+    }
+    false
+}
+
+/// A list, when the points stand beside each other.
+priv fn Page.listed(page: Page, all: [Vec<u64>]) -> Option<Vec<Block>> {
+    let first = page.lines[0].text
+    // "Let me tell you what happened yesterday."
+    let talks = opens_talk(first)
+    if talks && !first.ends_with("?") { return .None }
+    // "Write an ad for a baker." What comes next says how, also when it is a fact.
+    let is_order = onset.text.request.words.is_order(first)
+    let one_order = page.lines[0].topic || (!talks && is_order) || onset.text.request.points.wants_something_made(page.lines[0])
+    let says_what_to_do = one_order || (!talks && onset.text.request.words.wishes(first))
+    // What is said about all of it stands below the list.
+    let end: u64 = 1
+    while end < page.lines.len() && !page.closes(end) { end += 1 }
+    let below: Vec<u64> = []
+    for at in end..page.lines.len() { below.push(at) }
+    let points: Vec<Vec<u64>> = []
+    for point in all {
+        let kept: Vec<u64> = []
+        for k in point { if k < end { kept.push(k) } }
+        if kept.len() > 0 { points.push(kept) }
+    }
+    let from: u64 = 1
+    if !says_what_to_do { while from < points.len() && !page.asks_in(points[from]) { from += 1 } }
+    // "Make this bigger. One more thing, ... One more thing, ...": the first is one of them.
+    let beside: u64 = 0
+    for at in 1..points.len() { if page.lines[points[at][0]].aside { beside += 1 } }
+    if is_order && beside * 2 > points.len() - 1 { from = 0 }
+
+    let items: [Vec<u64>] = points[from..]
+    let spoken = page.all_words(items)
+    let before = page.all_words(points[..from])
+    let whole = if says_what_to_do { before + spoken } else { spoken }
+    // Without an order at the start, most of the items have to ask for something.
+    let stand_beside = items.len() >= 2
+    if !one_order {
+        let to_do: u64 = 0
+        for item in items { if page.asks_in(item) { to_do += 1 } }
+        stand_beside = items.len() >= 3 && to_do * 2 > items.len()
+    }
+    if !stand_beside || page.told(items) * 2 >= whole || (!says_what_to_do && before > spoken) { return .None }
+    let out: Vec<Block> = []
+    if !says_what_to_do && items.len() > 3 && before > TOLD && onset.text.request.points.wants_something_made(page.lines[items[0][0]]) {
+        // "... and that you can draw it. Find me ten names that have that. No made up words. ..."
+        out = as_paragraphs(page.paragraphs(points[..from]))
+        out.push(Block { lines: items[0].clone(), is_list: true, items: items[1..].to_vec() })
+    } else if from == 0 {
+        out.push(Block { lines: [], is_list: true, items: items.to_vec() })
+    } else {
+        out = page.around(points, from, points.len())
+    }
+    if below.len() > 0 { out.push(Block { lines: below }) }
+    .Some(out)
+}
+
+/// The points with the halves of a long sentence in one.
+priv fn Page.joined(page: Page, points: [Vec<u64>]) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for point in points {
+        if out.len() > 0 && page.lines[point[0]].goes_on.is_some() {
+            let last = out.len() - 1
+            for k in point { out[last].push(k) }
+        } else {
+            out.push(point.clone())
+        }
+    }
+    out
+}
+
+/// The line asks for something now. "Don't fix that yet" still speaks of what was told.
+priv fn Page.begins(page: Page, k: u64) -> bool {
+    let text = page.lines[k].text
+    asks_now(text) && !(onset.text.request.check.rules_out(text) && onset.text.request.points.points_back(text))
+}
+
+/// Points as paragraphs. One ends where the speaker goes on to something else, where what was told turns
+/// into what to do about it, and where it gets too long to read.
+priv fn Page.paragraphs(page: Page, all: [Vec<u64>]) -> Vec<Vec<u64>> {
+    // "Does that make sense?" may begin a paragraph.
+    let points: Vec<Vec<u64>> = []
+    for point in page.joined(all) {
+        let end: u64 = 1
+        while end < point.len() && !page.closes(point[end]) { end += 1 }
+        points.push(point[..end].to_vec())
+        if end < point.len() { points.push(point[end..].to_vec()) }
+    }
+    let row = onset.text.request.points.in_a_row(page.lines)
+    let thoughts = points.len() > 0 && points[0].any({ k => has_thoughts(page.lines[k].text) })
+    let out: Vec<Vec<u64>> = []
+    let left = page.all_words(points)
+    for at in 0..points.len() {
+        let point: [u64] = points[at]
+        let words = page.words(point)
+        // The words of this point and those after it.
+        let to_come = left
+        left -= words
+        if out.len() == 0 {
+            out.push(point.to_vec())
+            continue
+        }
+        let last = out.len() - 1
+        if page.starts_a_paragraph(out[last], points[at - 1], point, to_come, thoughts, row[point[0]]) {
+            out.push(point.to_vec())
+            last += 1
+        } else {
+            for k in point { out[last].push(k) }
+        }
+        // "... wrong everywhere else. Fix that. Don't make it slower.": the order begins a paragraph, also
+        // when it points back.
+        let turn = page.turn(out[last], point.len(), left)
+        if turn < out[last].len() {
+            let rest = out[last][turn..].to_vec()
+            out[last].truncate(turn)
+            out.push(rest)
+        }
+    }
+    out
+}
+
+/// Whether `point` starts a paragraph below `last`. `left` counts its words and those after it, and `nth`
+/// says which one of a row it is.
+priv fn Page.starts_a_paragraph(page: Page, last: [u64], before: [u64], point: [u64], left: u64, thoughts: bool, nth: Option<u64>) -> bool {
+    // It has only a topic.
+    if last.len() == 1 && page.lines[last[0]].topic { return false }
+    let words = page.words(point)
+    let so_far = page.words(last)
+    let text = page.first_text(point)
+    if page.lines[point[0]].aside || (page.lines[point[0]].follows && so_far >= FEW) || onset.text.request.points.opens_a_point(text) { return true }
+    if nth is .Some(which) && which > 0 && so_far >= FEW && words >= FEW { return true }
+    if so_far + words > PARAGRAPH && so_far >= FEW && (words >= FEW || so_far >= onset.text.request.points.LONG_POINT) { return true }
+    // "The offline part is nice. ... The search is a mess. ..."
+    if words >= FEW && onset.text.request.points.opens_with_a_thing(text)
+        && (thoughts || (point.len() > 1 && before.len() > 1 && onset.text.request.points.opens_with_a_thing(page.first_text(before)))) { return true }
+    // What was told turns into what to do about it.
+    if left < 8 || so_far < TOLD || asks_now(page.lines[last[last.len() - 1]].text) { return false }
+    let told: u64 = 0
+    for k in point {
+        if page.begins(k) { return true }
+        told += page.counts[k]
+        if told > FEW { return false }
+    }
+    false
+}
+
+/// Where among the last `added` lines of a paragraph an order begins the next one, or its length. `after`
+/// counts the words behind it.
+priv fn Page.turn(page: Page, last: [u64], added: u64, after: u64) -> u64 {
+    let so_far: u64 = 0
+    let whole = page.words(last)
+    for at in 0..last.len() {
+        let k = last[at]
+        if at > 0
+            && at + added >= last.len()
+            && so_far >= SHORT
+            && whole - so_far + after >= 8
+            && !page.lines[k].text.ends_with("?")
+            && page.lines[k].goes_on.is_none()
+            && page.begins(k)
+            && !page.begins(last[at - 1]) { return at }
+        so_far += page.counts[k]
+    }
+    last.len()
+}
+
+/// "I have some thoughts", "a few notes on the draft": each is a paragraph of its own.
+priv fn has_thoughts(text: str) -> bool {
+    let words = onset.text.request.words.words_of(text)
+    for at in 1..words.len() {
+        let before = words[at - 1].lower
+        if before != "some" && before != "few" && before != "couple" && before != "of" { continue }
+        match words[at].lower {
+            "thoughts" | "things" | "notes" | "remarks" | "comments" | "points" | "issues" => { return true }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// "Let me tell you what happened", "let me think out loud": nobody is asked for anything yet.
+priv fn opens_talk(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 2)
+    let first = onset.text.request.words.lower_at(words, 0)
+    let second = onset.text.request.words.lower_at(words, 1)
+    if first == "let" && second == "me" { return true }
+    text.ends_with("?") && !((first == "can" || first == "could") && second == "you")
+}
+
+/// The line asks for something now: an order, a question, a wish.
+priv fn asks_now(text: str) -> bool {
+    if text.ends_with("?") || (!opens_talk(text) && onset.text.request.words.is_order(text)) { return true }
+    let lower = onset.core.chars.lowercase(onset.core.strings.straight(text))
+    for wish in ["i want ", "i'd like ", "i need ", "what i want ", "what i need "] { if lower.starts_with(wish) { return true } }
+    false
+}

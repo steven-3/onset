@@ -1,0 +1,45 @@
+namespace compare.text.learn
+
+@derive(std.Json)
+pub struct Edit { pub inserted: str, pub edited: str, pub heard: str, pub meant: str }
+
+@derive(std.Json)
+pub struct Correction { pub heard: str, pub replacement: str }
+
+pub fn correction(found: Option<onset.text.learn.CorrectionCandidate>) -> Option<Correction> {
+    if found is .Some(one) { .Some(Correction { heard: one.heard.clone(), replacement: one.replacement.clone() }) } else { .None }
+}
+
+@derive(std.Json)
+priv struct Merge { entries: Vec<onset.core.vocab.VocabEntry>, heard: str, meant: str }
+
+@derive(std.Json)
+priv struct Merged { outcome: str, entries: Vec<onset.core.vocab.VocabEntry> }
+
+priv fn merged(merge: Merge) -> Merged {
+    let entries = merge.entries.clone()
+    let outcome = ""
+    let meant: Vec<str> = [merge.meant.clone(), merge.meant.clone(), onset.core.chars.uppercase(merge.meant)]
+    for one in meant {
+        let candidate = onset.text.learn.CorrectionCandidate { heard: merge.heard.clone(), replacement: one.clone() }
+        outcome.push(match onset.text.learn.merge_correction(mut entries, candidate) {
+            .AddedAlias(id) => "alias ${id.text}|"
+            .CreatedEntry(id) => "created ${id.text}|"
+            .AlreadyPresent(id) => "present ${id.text}|"
+        })
+    }
+    Merged { outcome, entries }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "extract_correction" => c.run<Edit, Option<Correction>> { edit => correction(onset.text.learn.extract_correction(edit.inserted, edit.edited)) }
+        "merge_correction" => c.run(merged)
+        _ => {}
+    }
+}
+
+@export("compare_text_learn")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

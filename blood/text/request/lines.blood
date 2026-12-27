@@ -1,0 +1,1600 @@
+namespace onset.text.request.lines
+
+// The lines of a prompt as the rules write them: one for each sentence of the dictation, without the talk
+// that leads into it, an ask stated as an instruction, and steps in their order. Filler, repeats and what
+// the speaker took back are gone by then (`fillers/`). Only what that step leaves and a request shows is
+// settled here. The port of `crates/inflect-text/src/request/lines.rs`.
+
+/// One line of a prompt.
+@derive(Eq)
+pub struct Line {
+    pub text: str
+    /// The same with the "but" that joined it to the sentence before, for a request of one line.
+    pub joined: str
+    /// A step or a list item, which keeps its number and its words.
+    pub step: bool = false
+    /// Names what the lines after it are about and says nothing else ("The calendar.").
+    pub topic: bool = false
+    /// Said with a "then" before it: it comes after the line before it.
+    pub follows: bool = false
+    /// Said beside the rest: "Also, ...", "One more thing, ...".
+    pub aside: bool = false
+    /// The second part of a long sentence as it went on: "and the bus stops at the door." Only a list
+    /// needs the sentence in two.
+    pub goes_on: Option<str> = .None
+}
+
+priv fn Line.of(text: str) -> Line { Line { text: "$text", joined: "$text" } }
+
+pub fn Line.words(line: Line) -> u64 { onset.text.request.words.count(line.text) }
+
+/// Another sentence that stands in the same line.
+priv fn Line.says_more(mut line: Line, sentence: str) {
+    line.text.push(" ")
+    line.text.push(sentence)
+    line.joined.push(" ")
+    line.joined.push(sentence)
+    if line.goes_on is .Some(goes_on) { line.goes_on = .Some("$goes_on $sentence") }
+}
+
+/// Writes the line behind the one before it: as the sentence went on, or with its "but".
+pub fn Line.add_to(line: Line, mut text: str) {
+    if line.goes_on is .Some(goes_on) && text.ends_with(".") {
+        cut_last(mut text)
+        text.push(", ")
+        text.push(goes_on)
+        return
+    }
+    text.push(" ")
+    text.push(line.joined)
+}
+
+/// Takes the last mark, which is one byte, off a text.
+pub fn cut_last(mut text: str) { text = text[..text.len() - 1].clone() }
+
+/// A sentence longer than this is split where a new part of the request starts.
+const LONG: u64 = 28
+
+/// A sentence of the dictation, with the number or the dash of the list item it opens.
+priv struct Said { marker: view str, text: str }
+
+pub fn lines(text: str) -> Vec<Line> {
+    let said = sentences_of(text)
+    let out: Vec<Line> = []
+    // Only what closes the dictation comes after these.
+    let end = said.len()
+    while end > 0 {
+        end -= 1
+        let rest = without_lead_in(said[end].text, true).rest
+        if rest.len() > 0 && !says_nothing(rest, .End) { break }
+    }
+    for at in 0..said.len() {
+        let next: view str = if at + 1 < said.len() { said[at + 1].text } else { "" }
+        let sentence = said[at].text[..onset.core.chars.skip_spaces_back(said[at].text, 0, said[at].text.len())].clone()
+        let marker = said[at].marker
+        if marker.len() > 0 {
+            let item = Line.of(finished(without_lead_in(sentence, false).rest, next))
+            item.step = std.text.is_ascii_digit(marker.byte(0))
+            out.push(item)
+            continue
+        }
+        if out.len() > 0 && !out[out.len() - 1].step {
+            let last = out.len() - 1
+            if corrected(out[last].text, sentence) is .Some(made) {
+                let line = Line.of(made)
+                line.follows = out[last].follows
+                line.aside = out[last].aside
+                out[last] = line
+                continue
+            }
+            // "I only want the date changed. That's all. No new library.": it says that this is enough.
+            if at + 1 < said.len() && says_that_is_enough(sentence) && bounds(out[last].text) {
+                out[last].says_more(ended(sentence))
+                continue
+            }
+        }
+        // "I need two things. Make it blue, and send me the file."
+        let counted = out.len() > 0 && out[out.len() - 1].topic && about_counted(onset.text.accept.prompt.lower_words(out[out.len() - 1].text)).is_some()
+        let place = if at > end { At.End } else { At.Middle }
+        let first_part = false
+        for part in split_long(sentence, if counted { 0 } else { LONG }) { add_part(mut out, part, place, next, mut first_part) }
+    }
+    number_steps(move out)
+}
+
+/// `split_sentences` with the marks that end no sentence: the ones inside a quotation, an item or behind
+/// an abbreviation.
+priv fn sentences_of(text: str) -> Vec<Said> {
+    let said: Vec<Said> = []
+    let open = false
+    for sentence in onset.text.accept.tidy.split_sentences(text) {
+        let goes_on = false
+        if said.len() > 0 && sentence.marker.len() == 0 {
+            let before = said[said.len() - 1].text
+            goes_on = open || (said[said.len() - 1].marker.len() > 0 && !before.ends_with("\n")) || ends_in_an_abbreviation(before)
+        }
+        if goes_on {
+            let last = said.len() - 1
+            said[last].text.push(" ")
+            said[last].text.push(sentence.text)
+        } else {
+            said.push(Said { marker: onset.core.chars.trim(sentence.marker), text: sentence.text.to_owned() })
+        }
+        let last = said.len() - 1
+        open = said[last].text.count("\"") % 2 == 1
+        if said[last].marker.len() > 0 && sentence.gap.contains("\n") { said[last].text.push("\n") }
+    }
+    said
+}
+
+/// "Only", "just": what a line asks for ends there.
+priv fn bounds(text: str) -> bool { onset.text.accept.prompt.lower_words(text).any({ word => word == "just" || word == "only" }) }
+
+/// Adds one part of a sentence, as a line or behind the line before it. `first_part` says whether the part
+/// before it became a line, and then whether this one did.
+priv fn add_part(mut out: Vec<Line>, part: str, elsewhere: At, next: str, mut first_part: bool) {
+    let second_part = first_part
+    first_part = false
+    let n = out.len()
+    // "Is that all? That's it."
+    let place = if n == 0 { At.Start } else if out[n - 1].text.ends_with("?") { At.Answer } else { elsewhere }
+    // The line before it can take what says nothing by itself.
+    let has_line = n > 0 && !out[n - 1].step && !out[n - 1].topic
+    // "It depends on the size. Right?": it asks about the sentence before it and is no point.
+    if has_line && asks_whether_that_is_so(part) { return out[n - 1].says_more(ended(part)) }
+    let .Some(line) = as_line(part, place, next) else { return }
+    if has_line {
+        // "Try it on a copy. Not on the real one." and a correction no rule could carry out: one line, so
+        // nobody reads half of it.
+        if onset.text.request.takes_back(part) { return out[n - 1].says_more(ended(part)) }
+        // "Save them all. Because I lost one last week."
+        if leans(line.text) || gives_a_reason(line.text) || says_little(line) { return out[n - 1].says_more(line.joined) }
+    }
+    // "The login. When the password is wrong ...": the topic leads into what is said.
+    if n > 1 && !line.topic && out[n - 1].topic {
+        let name = onset.core.strings.trim_end_set(out[n - 1].text, ".:")
+        let said = decapitalized(line.text)
+        out[n - 1] = Line.of("$name: $said")
+        return
+    }
+    if second_part { line.goes_on = .Some(goes_on(part, line.text)) }
+    first_part = true
+    out.push(line)
+}
+
+/// "I'd call this done. Almost.", "And then nothing. No error, nothing."
+priv fn says_little(line: Line) -> bool {
+    let text = line.text
+    // "Then a toast." comes next.
+    if line.follows || line.topic || !text.ends_with(".") || text.starts_with("There") || line.words() > 3 { return false }
+    let words = onset.text.accept.prompt.lower_words(text)
+    let states = false
+    for at in 1..words.len() { if onset.text.request.words.is_a_finite_verb(words[at]) { states = true } }
+    if states && !text.starts_with("I ") && !onset.text.request.check.opens_with_a_pronoun(text) { return false }
+    announced_count(text).is_none() && !onset.text.request.words.wishes(text)
+}
+
+/// "Okay?", "Right?"
+priv fn asks_whether_that_is_so(sentence: str) -> bool {
+    if !sentence[..onset.core.chars.skip_spaces_back(sentence, 0, sentence.len())].ends_with("?") { return false }
+    match few_words(sentence) {
+        "okay" | "ok" | "right" | "yeah" | "alright" | "got it" | "you know" => true
+        _ => false
+    }
+}
+
+/// "That's all.", "That's it."
+priv fn says_that_is_enough(sentence: str) -> bool {
+    match few_words(sentence) {
+        "that's all" | "that's it" | "that is all" | "that is it" => true
+        _ => false
+    }
+}
+
+/// The words of a short sentence in lower case with a space between two, and "" for one of more than nine
+/// words.
+priv fn few_words(sentence: str) -> str {
+    if onset.text.accept.prompt.first_word_spans(sentence, 10).len() == 10 { return "" }
+    onset.text.request.words.joined(onset.text.accept.prompt.lower_words(sentence))
+}
+
+/// How a sentence went on where it is cut: "and the bus stops at the door."
+priv fn goes_on(part: str, text: str) -> str {
+    let said = ended(part)
+    if onset.core.chars.lowercase(said).ends_with(onset.core.chars.lowercase(text)) { return said }
+    let joins = part[..part.find_byte_in(0, part.len(), ' ')]
+    let rest = decapitalized(text)
+    "$joins $rest"
+}
+
+/// A sentence that says nothing without the one before it: "Not all of them", "Only for admins", "Or in
+/// blue", "Otherwise nobody finds it", "On the phone too".
+priv fn leans(text: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    let first = onset.core.strings.at(words, 0)
+    let second = onset.core.strings.at(words, 1)
+    if (text.ends_with("?") && first != "or") || onset.text.request.words.is_order(text) { return false }
+    // "I need a plan for the rain. A real one."
+    if first == "a" || first == "an" || first == "the" {
+        for at in 0..std.num.min(words.len(), 4) { if words[at] == "one" || words[at] == "ones" { return !says_itself(words, text) } }
+    }
+    match first {
+        // "Or we build a small one": the next way to do it stands by itself.
+        "or" => match second {
+            "i" | "we" | "you" | "they" | "it" | "should" | "can" | "could" | "what" | "is" => false
+            _ => true
+        }
+        // "Otherwise go ahead" is an order of its own.
+        "otherwise" => !onset.text.request.words.words_are_an_order(words[1..])
+        "not" | "except" | "especially" | "unless" | "including" | "like" | "which" => true
+        "so" => onset.text.accept.prompt.so_says_what_for(words[1..])
+        "even" => match second {
+            "if" | "when" | "though" | "on" | "in" | "for" => true
+            _ => false
+        }
+        "only" | "just" => {
+            let when = match second {
+                "if" | "when" | "for" | "on" | "in" | "because" => true
+                _ => false
+            }
+            // "Only if that's fine, run it on production."
+            !onset.text.request.check.asks(text) && (when || !says_itself(words, text))
+        }
+        "about" | "around" | "roughly" | "maybe" | "probably" | "ideally" | "mostly" | "mainly" | "at" | "on" | "in" | "for"
+            | "with" | "without" | "from" | "by" | "to" | "between" | "every" => words.len() <= 7 && !says_itself(words, text)
+        _ => false
+    }
+}
+
+priv fn says_itself(words: [str], text: str) -> bool {
+    for word in words {
+        if onset.text.request.words.is_a_finite_verb(word) { return true }
+        match word {
+            "i" | "we" | "you" | "it" | "they" | "he" | "she" | "i'd" | "i'm" | "there's" | "nothing" | "everything" | "nobody"
+                | "everybody" => { return true }
+            "we're" | "you're" | "they're" | "it're" | "he're" | "she're" | "that're" | "i're" => { return true }
+            "we's" | "you's" | "they's" | "it's" | "he's" | "she's" | "that's" | "i's" => { return true }
+            "we'll" | "you'll" | "they'll" | "it'll" | "he'll" | "she'll" | "that'll" | "i'll" => { return true }
+            "we've" | "you've" | "they've" | "it've" | "he've" | "she've" | "that've" | "i've" => { return true }
+            _ => {}
+        }
+    }
+    onset.text.request.check.asks(text)
+}
+
+/// "Because it is gone." belongs to the line before it. "Because it is gone, build a new one." says
+/// something itself.
+priv fn gives_a_reason(text: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    let first = onset.core.strings.at(words, 0)
+    (first == "because" || first == "cause") && !onset.text.request.check.asks(text)
+}
+
+/// A dictation that is a list by the speaker's own words ("one, fix the header, two, ship it"), with
+/// little around it, keeps that layout. Its items lose their talk.
+pub fn spoken_list(text: str) -> Option<str> {
+    let items: u64 = 0
+    let around: u64 = 0
+    let lettered: u64 = 0
+    let out = std.text.with_capacity(text.len())
+    for line in onset.core.strings.whole_lines(text) {
+        // "I like B more" needs the letters.
+        if onset.text.request.ask.is_lettered(line) { lettered += 1 }
+        let item = onset.text.request.ask.item_text(line)
+        if item.len() == onset.core.chars.trim(line).len() {
+            // "Okay. Step one, ..."
+            if items == 0 && out.len() == 0 && without_lead_in(line, true).rest.len() == 0 { continue }
+            around += onset.text.request.words.count(line)
+            out.push(line)
+            continue
+        }
+        items += 1
+        let from = std.text.find_sub_in(line, 0, line.len(), item) ?? 0
+        let said = finished(item, "")
+        out.push(line[..from])
+        let kept: view str = if onset.core.strings.ends_with_any(item, ".!?:") { said } else { onset.core.strings.trim_end_set(said, ".") }
+        out.push(kept)
+        out.push(line[from + item.len()..])
+    }
+    if items > 1 && (lettered > 1 || around <= onset.text.request.ONE_LINE) { .Some(out) } else { .None }
+}
+
+priv fn ends_in_an_abbreviation(text: str) -> bool {
+    let to = onset.core.chars.skip_spaces_back(text, 0, text.len())
+    if to == 0 || text.byte(to - 1) != '.' { return false }
+    for short in ["e.g.", "i.e.", "vs.", "approx."] {
+        if to < short.len() || !text.is_char_boundary(to - short.len()) || !text[to - short.len()..to].eq_ignore_ascii_case(short) { continue }
+        if to == short.len() || std.text.is_whitespace(std.text.decode_char(text, std.text.char_start_before(text, to - short.len())).c) { return true }
+    }
+    onset.text.accept.prompt.ends_in_a_title(text)
+}
+
+/// `phrase` starts within the first `starts` of `words`.
+priv fn holds_early(words: [str], starts: u64, phrase: str) -> bool {
+    for at in 0..std.num.min(starts, words.len()) { if onset.text.accept.prompt.runs_at(words, at, phrase) > 0 { return true } }
+    false
+}
+
+/// One sentence as a line, or nothing when it says nothing. `next` is the sentence after it.
+priv fn as_line(sentence: str, at: At, next: str) -> Option<Line> {
+    let first = at is .Start
+    let lead = without_lead_in(sentence, first)
+    let whole: view str = lead.rest
+    if whole.len() == 0 || says_nothing(whole, at) { return .None }
+    let count = (first || sentence[..onset.core.chars.skip_spaces_back(sentence, 0, sentence.len())].ends_with(":"))
+        && (announces_a_count(whole) || announces_with_words(whole))
+    let about: Option<view str> = if first { subject(whole) } else { .None }
+    let topic = count || about.is_some() || is_topic(whole, first)
+    let text: view str = whole
+    if about is .Some(named) { text = named } else if count { text = count_named(whole) }
+
+    let spoken = onset.text.accept.prompt.lower_words(sentence)
+    let opening = onset.core.strings.at(spoken, 0)
+    let second = onset.core.strings.at(spoken, 1)
+    // "But then we have to wait" says what is wrong with it.
+    let comes_next = (comes_after(opening) || comes_after(second)) && !(opening == "but" && second == "then")
+    let follows = comes_next
+        || holds_early(spoken, 3, "after that")
+        || holds_early(spoken, 2, "at the end")
+        || holds_early(spoken, 4, "the second thing")
+        || holds_early(spoken, 4, "the third thing")
+        || holds_early(spoken, 4, "the fourth thing")
+    let only_joins = match opening {
+        "and" | "but" | "so" | "oh" | "okay" => true
+        _ => false
+    }
+    // "It also has a map" goes on about it.
+    let aside = opening == "also" || (only_joins && second == "also") || holds_early(spoken, 4, "more thing") || holds_early(spoken, 4, "other thing")
+    let said = finished(text, next)
+    let joined = if topic || lead.joined.len() == whole.len() { said.clone() } else { joined_to_the_last(lead.joined, lead.joined.len() - whole.len(), said, next) }
+    .Some(Line { text: said, joined, topic, follows, aside })
+}
+
+priv fn comes_after(word: str) -> bool { word == "then" || word == "finally" || word == "afterwards" || word == "next" }
+
+/// "So can you fix that" is "So fix that", as "Can you fix that" is "Fix that". `said` is what comes behind
+/// `at`, finished.
+priv fn joined_to_the_last(joined: str, at: u64, said: str, next: str) -> str {
+    let word = onset.core.chars.trim(joined[..at])
+    let words = onset.text.accept.prompt.lower_words(word)
+    let asks = words.len() == 1 && (words[0] == "so" || words[0] == "but") && onset.core.strings.starts_lower(joined[at..])
+    if !asks { return finished(joined, next) }
+    let out = onset.text.accept.tidy.capitalized(word)
+    out.push(" ")
+    if said.len() == 0 || said.starts_with("I ") || said.starts_with("I'") {
+        out.push(said)
+        return out
+    }
+    let first = std.text.decode_char(said, 0)
+    out.push(onset.core.chars.ascii_lowercase(said[..first.len]))
+    out.push(said[first.len..])
+    out
+}
+
+/// The words of a line as people type them. `next` is the sentence after it.
+priv fn finished(text: str, next: str) -> str {
+    let once = without_the_corrected(without_repeat(text))
+    let plain = without_talk(without_restart(once))
+    ended(onset.text.accept.tidy.capitalized(onset.core.chars.trim(as_an_instruction(plain, next))))
+}
+
+/// What has to follow a lead-in for it to be only talk.
+@derive(Copy, Eq)
+priv enum Before {
+    /// Anything, or nothing at all.
+    Anything
+    /// A pause: "by the way, the header" and "one more thing. The header". "By the way he looked" says
+    /// something.
+    APause
+    /// A pause and a new sentence. Alone and in a row it may be what was asked for: "When? Now.", "like,
+    /// share and subscribe".
+    More
+    /// A pause or a new sentence: "okay the header is wrong". "OK and Cancel" names two buttons.
+    ASentence
+    /// A new sentence, and without a pause somebody who does something: "the other thing is it hangs". "The
+    /// other thing is broken" and "the other thing is the noise" say something.
+    ASubject
+}
+
+/// What a sentence starts with while the speaker goes from one thing to the next. Longest first.
+const LEAD_INS: [str; 55] = [
+    "the other thing is that", "the other thing is", "another thing is that", "another thing is",
+    "the first thing is", "the second thing is", "the third thing is", "the last thing is",
+    "wait one more thing", "wait one last thing", "one more thing", "one last thing", "quick thing",
+    "quick one", "quick question", "good morning", "good afternoon", "good evening", "hey so", "hi so",
+    "one thing though", "just one thing", "one thing is", "first of all", "by the way", "you know what",
+    "let me see", "let's see", "what else", "let me think", "and yeah", "but yeah", "so yeah", "i mean", "and",
+    "but", "so", "oh and", "oh", "okay", "ok", "well", "yeah", "yes", "yep", "right", "hello", "hey", "hmm",
+    "alright", "anyway", "also", "actually", "now", "like"
+]
+
+priv fn what_follows(phrase: str) -> Before {
+    match phrase {
+        "the other thing is that" | "another thing is that" | "hey so" | "hi so" | "and" | "but" | "oh and" => .Anything
+        "the other thing is" | "another thing is" | "the first thing is" | "the second thing is"
+            | "the third thing is" | "the last thing is" | "one thing is" | "first of all" => .ASubject
+        "so" | "oh" | "okay" | "ok" | "also" => .ASentence
+        "good morning" | "good afternoon" | "good evening" | "let me see" | "what else" | "i mean" | "well"
+            | "yeah" | "yes" | "yep" | "right" | "hello" | "hey" | "alright" | "actually" | "now" | "like" => .More
+        _ => .APause
+    }
+}
+
+/// The first words of `LEAD_INS`.
+priv fn starts_talk(word: str) -> bool {
+    match word {
+        "the" | "another" | "wait" | "one" | "quick" | "good" | "hey" | "hi" | "just" | "first" | "by" | "you"
+            | "let" | "let's" | "what" | "and" | "but" | "so" | "i" | "oh" | "okay" | "ok" | "well" | "yeah"
+            | "yes" | "yep" | "right" | "hello" | "hmm" | "alright" | "anyway" | "also" | "actually" | "now"
+            | "like" => true
+        _ => false
+    }
+}
+
+/// What a dictation may start with and nothing else, since later it is what somebody says.
+priv fn greets(word: str) -> bool {
+    match word {
+        "hello" | "hey" | "good morning" | "good afternoon" | "good evening" => true
+        _ => false
+    }
+}
+
+/// "It hangs", "we'll wait".
+priv fn starts_with_a_subject(words: [str]) -> bool {
+    let word = onset.core.strings.at(words, 0)
+    match word[..word.find_byte_in(0, word.len(), '\'')] {
+        "i" | "you" | "we" | "they" | "it" | "he" | "she" | "there" => true
+        _ => false
+    }
+}
+
+/// `words` start a sentence of their own: "it hangs", "the header is wrong", "make it blue".
+priv fn starts_a_sentence(words: [str]) -> bool {
+    if starts_with_a_subject(words) { return true }
+    match onset.core.strings.at(words, 0) {
+        "the" | "my" | "our" | "this" | "these" | "those" => true
+        _ => onset.text.request.words.words_are_an_order(words)
+    }
+}
+
+/// The same after a pause, where a question or a condition may follow too.
+priv fn goes_on_with_a_sentence(words: [str]) -> bool {
+    match onset.core.strings.at(words, 0) {
+        "a" | "an" | "if" | "when" | "what" | "why" | "how" | "where" | "who" | "can" | "could" | "so" | "yeah" => true
+        _ => starts_a_sentence(words)
+    }
+}
+
+/// A sentence without its lead-in, once with a last "but" or "so" before it and once without.
+@derive(Copy)
+priv struct LeadIn { joined: view str, rest: view str }
+
+/// `first` is for the first words of a dictation.
+priv fn without_lead_in(whole: str, first: bool) -> LeadIn from { whole } {
+    let sentence = onset.core.chars.trim(whole)
+    let spans = onset.text.accept.prompt.first_word_spans(sentence, 1)
+    if spans.len() == 0 || spans[0].start > 0 || !starts_talk(onset.core.chars.lowercase(onset.core.strings.straight(sentence[..spans[0].end]))) {
+        return LeadIn { joined: sentence, rest: sentence }
+    }
+    spans = onset.text.accept.prompt.word_spans(sentence)
+    let words = onset.text.accept.prompt.lower_words(sentence)
+    let asks = sentence.ends_with("?")
+    // Where the text without its lead-in starts, and which word is its first.
+    let rest: u64 = 0
+    let joined: u64 = 0
+    let at: u64 = 0
+    while at < spans.len() && spans[at].start == rest {
+        let count = lead_in_at(words, at, sentence, spans, first, asks)
+        if count == 0 { break }
+        let turns = count == 1 && (words[at] == "but" || words[at] == "so") && !first
+        let before = rest
+        rest = without_marks(sentence, spans[at + count - 1].end)
+        joined = if turns { before } else { rest }
+        at += count
+    }
+    LeadIn { joined: sentence[joined..], rest: sentence[rest..] }
+}
+
+/// How many words from `at` on only lead in, and 0 for none.
+priv fn lead_in_at(words: [str], at: u64, sentence: str, spans: [onset.core.voice.Span], first: bool, asks: bool) -> u64 {
+    if !starts_talk(words[at]) { return 0 }
+    for phrase in LEAD_INS {
+        let count = onset.text.accept.prompt.runs_at(words, at, phrase)
+        if count == 0 { continue }
+        let end = spans[at + count - 1].end
+        let comma = sentence.matches_at(end, ",")
+        let runs_on = sentence.matches_at(end, " ")
+        let follows = words[at + count..]
+        let next = onset.core.strings.at(follows, 0)
+        let after_next = onset.core.strings.at(follows, 1)
+        let alone = follows.len() == 0
+        let only_talk = match what_follows(phrase) {
+            .Anything => alone || comma || runs_on
+            .APause => alone || comma
+            .More => comma && (greets(phrase) || goes_on_with_a_sentence(follows))
+            .ASentence => alone || comma || (runs_on && starts_a_sentence(follows))
+            .ASubject => (comma && goes_on_with_a_sentence(follows)) || (runs_on && starts_with_a_subject(follows))
+        }
+        let holds = match phrase {
+            // "So can you", "so if it hangs", "so why does it hang?". "So few came", "so do I" and "so that it
+            // fits" say something.
+            "so" => !onset.text.accept.prompt.so_says_what_for(follows) && (only_talk || goes_on_after_so(follows, asks) || (first && begins_after_so(follows)))
+            // "Yes, but no pork" answers, wherever it stands. "Yeah, so the login page" does not.
+            "yeah" | "yes" | "yep" | "right" => next == "so" && after_next != "do"
+            // "Can he have it? Okay, but only today."
+            "okay" | "ok" => (only_talk || next == "so" || next == "yeah") && (first || goes_on_with_a_sentence(follows))
+            "well" => only_talk && next != "now"
+            // "Oh no, it is gone" is no "No, it is gone".
+            "oh" => only_talk && next != "no"
+            // "Make it blue. Actually, make it green": the word says which one holds.
+            "actually" => only_talk && first
+            "and" => !(next == "so" && after_next == "on")
+            // "Like, share and subscribe."
+            "like" => only_talk && !onset.text.request.words.words_are_an_order(follows)
+            // "Hello, world" is a text.
+            "hello" => only_talk && first && next != "world"
+            _ => only_talk && (first || !greets(phrase))
+        }
+        if holds { return count }
+    }
+    0
+}
+
+priv fn goes_on_after_so(follows: [str], asks: bool) -> bool {
+    let after_next = onset.core.strings.at(follows, 1)
+    match onset.core.strings.at(follows, 0) {
+        "if" | "when" | "while" | "maybe" | "yeah" | "yes" | "first" | "a" | "an" => true
+        "can" | "could" | "would" => after_next == "you" || (asks && follows.len() > 1)
+        _ => asks && follows.len() > 1
+    }
+}
+
+/// "So npm install fails" begins. "So few people came" counts.
+priv fn begins_after_so(follows: [str]) -> bool {
+    let next = onset.core.strings.at(follows, 0)
+    let counts = match next {
+        "few" | "little" | "many" | "much" | "long" | "far" | "good" | "bad" | "close" | "that" | "as" | "be" => true
+        _ => onset.text.request.words.is_a_finite_verb(next)
+    }
+    !counts && follows[..std.num.min(follows.len(), 4)].any({ word => onset.text.request.words.is_a_finite_verb(word) })
+}
+
+/// Where the first word at or behind `from` starts. The dot of ".env" and the dashes of "--force" are a
+/// part of it.
+priv fn without_marks(text: str, from: u64) -> u64 {
+    let rest = text.len() - onset.core.strings.trim_start_set(text[from..], ",. !?…:-").len()
+    let own = rest
+    while own > from && text.byte(own - 1) != ' ' { own -= 1 }
+    if own == from { return rest }
+    match text[own..rest] {
+        "." | "-" | "--" => own
+        _ => rest
+    }
+}
+
+/// Where a sentence stands in the dictation.
+@derive(Copy, Eq)
+priv enum At {
+    Start
+    Middle
+    /// Nothing that says something comes after it.
+    End
+    /// After a question, which it may answer.
+    Answer
+}
+
+/// Sentences that say nothing of the request.
+priv fn says_nothing(text: str, at: At) -> bool {
+    let words = few_words(text)
+    match words {
+        "" => { return false }
+        // Unlike a "yeah", none of these answers a question before it.
+        "so yeah" | "then yeah" | "and yeah" | "but yeah" => { return true }
+        // "What else?" may ask.
+        "what else" => { return !(at is .Answer) && !text.ends_with("?") }
+        _ => {}
+    }
+    match at {
+        .Answer => false
+        .Start => talk(words) || opens(words)
+        .Middle => talk(words)
+        .End => talk(words) || ends(words)
+    }
+}
+
+priv fn talk(word: str) -> bool {
+    match word {
+        "thanks" | "thank you" | "thank you so much" | "thanks a lot" | "thanks so much" | "here's what i'm thinking"
+            | "here's what i am thinking" | "here is what i'm thinking" | "here's the thing" | "here's my idea"
+            | "let me think" | "you know what" | "quick question" | "please" | "one more thing"
+            | "can you check something for me" | "can you do something for me" | "can you help me with something"
+            | "what was i going to say" | "what else was i going to say" | "what else did i want to say"
+            | "you know what i mean" | "know what i mean" | "you know what i'm saying" | "if you know what i mean"
+            | "i just want to say a few things" => true
+        _ => false
+    }
+}
+
+priv fn opens(word: str) -> bool {
+    match word {
+        "hello" | "hey" | "hi" | "hi there" | "hey there" | "hi claude" | "hey claude" | "good morning"
+            | "good afternoon" | "good evening" | "next" | "next one" | "next thing" | "this is a longer one"
+            | "this is a long one" | "this is a quick one" | "this is a short one" | "i hope you're well"
+            | "i hope you're doing well" | "i hope you are well" | "i hope you are doing well" => true
+        _ => false
+    }
+}
+
+priv fn ends(word: str) -> bool {
+    match word {
+        "that's it" | "that's it for now" | "that's all" | "that's all for now" | "that's about it" | "that is it"
+            | "that is all" | "that's it thanks" | "that's it thank you" | "that's all thanks" => true
+        _ => false
+    }
+}
+
+/// "Two things.", "I have a few requests.": the lines after it say which.
+pub fn announces_a_count(text: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    about_counted(words) is .Some(from) && from == words.len()
+}
+
+/// "Some issues with the print view.": it also says what the lines after it are about.
+pub fn announces_with_words(text: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(text)
+    about_counted(words) is .Some(from) && says_of_what(words[from..]) && !text.contains(",")
+}
+
+priv fn says_of_what(about: [str]) -> bool {
+    about.len() >= 2 && about.len() <= 8
+        && !about.any({ word => word == "and" || word == "but" || word == "if" || onset.text.request.words.is_a_finite_verb(word) })
+}
+
+/// How many points come after `text`, when it says so: "two bugs", "so that's really two things", "two
+/// changes though". `.Some(.None)` is "a few things".
+pub fn announced_count(text: str) -> Option<Option<u64>> {
+    let words = onset.text.accept.prompt.lower_words(text)
+    // A capital I with a dot is two characters in lower case, and only one of them a letter.
+    if words.any({ word => !word.is_ascii() }) { words = onset.text.accept.prompt.lower_words(onset.text.request.words.joined(words)) }
+    let from: u64 = 0
+    if onset.core.strings.at(words, 0) == "so" && onset.core.strings.at(words, 1) == "that's" { from = 1 }
+    if onset.core.strings.at(words, from) == "that's" {
+        from = if onset.core.strings.at(words, from + 1) == "really" { from + 2 } else { from + 1 }
+    }
+    // Something has to follow what is left out.
+    if from >= words.len() { return .None }
+    let to = if words.len() > from + 1 && words[words.len() - 1] == "though" { words.len() - 1 } else { words.len() }
+    let said = words[from..to]
+    let .Some(about) = about_counted(said) else { return .None }
+    if about < said.len() && !says_of_what(said[about..]) { return .None }
+    for word in said {
+        let number = onset.text.request.words.number_word(word)
+        if (try std.text.parse_u64(if number.len() > 0 { number } else { word })).ok() is .Some(n) { return .Some(.Some(n)) }
+    }
+    .Some(.None)
+}
+
+/// Where what follows "two things" or "a few bugs" starts, when `words` begin so.
+priv fn about_counted(words: [str]) -> Option<u64> {
+    let first = onset.core.strings.at(words, 0)
+    let second = onset.core.strings.at(words, 1)
+    let at: u64 = match first {
+        "i" => if second == "have" || second == "need" || second == "want" { 2 } else { 0 }
+        "i've" => if second == "got" { 2 } else { 0 }
+        "there" | "here" => if second == "are" { 2 } else { 0 }
+        "there's" | "here's" | "just" => 1
+        _ => 0
+    }
+    let count = match onset.core.strings.at(words, at) {
+        "a" => match onset.core.strings.at(words, at + 1) {
+            "few" => 2
+            "couple" => if onset.core.strings.at(words, at + 2) == "of" { 3 } else { 2 }
+            _ => 0
+        }
+        "some" | "few" | "two" | "three" | "four" | "five" | "2" | "3" | "4" | "5" => 1
+        _ => 0u64
+    }
+    if count == 0 { return .None }
+    at += count
+    while at < words.len() && (words[at] == "small" || words[at] == "more" || words[at] == "other") { at += 1 }
+    match onset.core.strings.at(words, at) {
+        "things" | "points" | "requests" | "bugs" | "issues" | "problems" | "changes" | "questions" | "notes" | "ideas" => .Some(at + 1)
+        _ => .None
+    }
+}
+
+/// "Two things.", of "I have two things." What is wanted keeps its "I want".
+priv fn count_named(text: str) -> view str {
+    let words = onset.text.request.words.first_words(text, 4)
+    let from: u64 = 0
+    for at in 0..std.num.min(words.len(), onset.text.accept.prompt.first_word_spans(text, 4).len()) {
+        let leads = match words[at].lower {
+            "i" | "i've" | "have" | "got" | "there" | "there's" | "here" | "here's" | "are" | "just" => true
+            _ => false
+        }
+        if !leads {
+            from = at
+            break
+        }
+    }
+    let start = if words[from].lower == "need" || words[from].lower == "want" { 0 } else { words[from].start }
+    text[start..]
+}
+
+/// "This is about the backup.": what it is about.
+priv fn subject(text: str) -> Option<view str> {
+    let from: u64 = 0
+    for start in ["this is about ", "this one is about ", "this one's about "] {
+        if from == 0 && strip_start(text, start) is .Some(rest) { from = text.len() - rest.len() }
+    }
+    if from == 0 { return .None }
+    let words = onset.text.accept.prompt.lower_words(text[from..])
+    let named = words.len() >= 2 && words.len() <= 5 && !words.any({ word => onset.text.request.words.is_a_finite_verb(word) })
+    if !named || (words[0] != "the" && words[0] != "my" && words[0] != "our") { return .None }
+    .Some(text[from..])
+}
+
+/// "The calendar.", "The notes on the login page.": a few words that name a thing. Later in a dictation one
+/// word can ("Sorting.").
+priv fn is_topic(text: str, first: bool) -> bool {
+    if !text.ends_with(".") { return false }
+    let words = onset.text.accept.prompt.lower_words(text)
+    let n = words.len()
+    if n == 1 { return !first && words[0].ends_with("ing") && !words[0].ends_with("thing") }
+    // "The first, no."
+    if n < 2 || n > 8 || (words[0] != "the" && words[0] != "my" && words[0] != "our") || text.contains(",") { return false }
+    // "The page flickers", "the menus overlap", "the driver said sorry" and "the deploy went out" say
+    // something.
+    if n > 2 && !(n == 3 && is_of_software(words[2])) {
+        if n > 3 && !words[2..].any({ word => says_of_which(word) }) { return false }
+        if words[1..].any({ word => is_plural(word) || is_past(word) }) { return false }
+    }
+    for at in 0..n {
+        let word = words[at]
+        if word == "it" || word == "i" || word == "it's" || onset.text.request.words.is_a_finite_verb(word) { return false }
+        if at > 0 && (word == "one" || word == "other" || word == "same" || word == "way") { return false }
+    }
+    true
+}
+
+priv fn is_plural(word: str) -> bool { word.ends_with("s") && !word.ends_with("ss") && !word.ends_with("'s") }
+
+priv fn is_past(word: str) -> bool {
+    word.ends_with("ed") || match word {
+        "went" | "broke" | "came" | "ran" | "got" | "left" | "fell" | "died" | "hung" | "froze" | "lost" => true
+        _ => false
+    }
+}
+
+/// "The notes on the login page."
+priv fn says_of_which(word: str) -> bool {
+    match word {
+        "on" | "in" | "at" | "of" | "for" | "with" | "from" | "to" => true
+        _ => false
+    }
+}
+
+/// "The comments feature", "the settings page".
+priv fn is_of_software(word: str) -> bool {
+    match word {
+        "feature" | "page" | "form" | "list" | "table" | "button" | "screen" | "view" | "section" | "menu" | "field" | "panel"
+            | "app" | "site" | "editor" | "dialog" | "window" | "tab" | "bar" | "box" | "flow" | "part" | "version" | "email" => true
+        _ => false
+    }
+}
+
+priv fn is_blank(text: str) -> bool { onset.core.strings.all(text, std.text.is_whitespace) }
+
+/// "Which file, which file decides" and "the totals, the totals should be on top". "Try Outlook Outlook is
+/// odd" lost its pause with an "um".
+priv fn without_repeat(text: str) -> str {
+    let words = onset.text.request.words.words_of(text)
+    for at in 1..words.len().saturating_sub(2) {
+        // "Baden Baden is nice" and "check if Bora Bora is far" name one place.
+        if text[words[at].start..words[at].end] == text[words[at + 1].start..words[at + 1].end]
+            && onset.core.strings.starts_upper(text[words[at].start..words[at].end])
+            && onset.text.request.words.is_a_finite_verb(words[at + 2].lower)
+            && is_blank(text[words[at].end..words[at + 1].start])
+            && onset.text.request.words.is_order(text[..words[at].end])
+            && !words[..at].any({ word => opens_a_clause(word.lower) }) {
+            let left = text[..words[at].end]
+            let right = text[words[at + 1].start..]
+            return "$left, $right"
+        }
+    }
+    for count in [4u64, 3, 2] {
+        if words.len() <= count * 2 { continue }
+        let same = true
+        let states = onset.text.request.words.is_a_finite_verb(words[2 * count].lower)
+        for at in 0..count {
+            if words[at].lower != words[count + at].lower { same = false }
+            if onset.text.request.words.is_a_finite_verb(words[at].lower) { states = true }
+        }
+        let asks = match words[0].lower {
+            "which" | "what" | "who" | "whose" | "where" | "when" | "why" | "how" => true
+            _ => false
+        }
+        // "This works, this works, this doesn't" speaks of three. "It keeps, it keeps failing" names nothing.
+        // "Step left, step left, step right" counts.
+        if same
+            && (states || asks)
+            && onset.core.chars.trim(text[words[count - 1].end..words[count].start]) == ","
+            && is_blank(text[words[2 * count - 1].end..words[2 * count].start]) { return "${text[words[count].start..]}" }
+    }
+    "$text"
+}
+
+priv fn opens_a_clause(word: str) -> bool {
+    match word {
+        "if" | "whether" | "that" | "why" | "how" | "when" => true
+        _ => false
+    }
+}
+
+/// Talk that is left inside a sentence: "it takes like 3 queries", "it keeps like jumping".
+priv fn without_talk(whole: str) -> str {
+    let text = without_thinking_aloud(whole)
+    if text.is_ascii() && (try std.text.find_fold_from(text, "like", 0)).is_err() { return text }
+    let words = onset.text.request.words.words_of(text)
+    let out = std.text.with_capacity(text.len())
+    let from: u64 = 0
+    for at in 1..words.len().saturating_sub(1) {
+        if words[at].lower != "like" || !is_blank(text[words[at - 1].end..words[at].start]) || !is_blank(text[words[at].end..words[at + 1].start]) { continue }
+        let before = words[at - 1].lower
+        let after = words[at + 1].lower
+        // "They are like 2 brothers", "just like 5 years ago" and "I want to like 5 posts" say something else.
+        let measures = (at > 1 && words[at - 2].lower == "there") || is_measured(before)
+        if measures && words[at + 1].is_any_number() {
+            out.push(text[from..words[at].start])
+            // "It takes about, like, 5 minutes" said it already.
+            if before == "about" { from = words[at + 1].start } else {
+                out.push("about")
+                from = words[at].end
+            }
+        } else if (before == "keeps" || before == "keep") && after.ends_with("ing") && after.len() > 5 {
+            // "It is like flying" says something.
+            out.push(text[from..words[at].start])
+            from = words[at + 1].start
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn is_measured(word: str) -> bool {
+    match word {
+        "does" | "takes" | "took" | "get" | "gets" | "got" | "has" | "have" | "had" | "about" | "for" | "after" | "by" | "at" | "in"
+            | "within" | "every" | "under" | "over" | "maybe" => true
+        _ => false
+    }
+}
+
+/// What somebody says between two pauses while looking for the next word.
+const LOOKS_FOR_WORDS: [str; 16] = [
+    "what was it again", "what was it", "what is it", "what is it called", "what's it called",
+    "what was it called", "what do you call it", "what's the word", "how do you say", "how do i say this",
+    "how do i say it", "how should i say", "let me think", "let me see", "let's see", "give me a second"
+]
+
+/// Whether something has to come after `word`, the last one: "with the", "it opens in".
+priv fn waits_for_a_word(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "my" | "our" | "your" | "his" | "her" | "their" | "this" | "with" | "without" | "for" | "in" | "on"
+            | "at" | "to" | "of" | "from" | "by" | "into" | "about" | "after" | "before" | "and" | "or" => true
+        _ => false
+    }
+}
+
+/// "For the customer with, what was it, 80,000 rows" is "for the customer with 80,000 rows". "The film we
+/// saw, what was it called, find it" asks.
+priv fn without_thinking_aloud(whole: str) -> str {
+    let text = "$whole"
+    while thought_aloud(text) is .Some(without) { text = without }
+    text
+}
+
+/// `text` without the first such question.
+priv fn thought_aloud(text: str) -> Option<str> {
+    // A curly apostrophe is longer than a straight one, and the places would not fit.
+    if text.contains("’") || !text.contains(", ") { return .None }
+    let lower = onset.core.chars.ascii_lowercase(text)
+    for phrase in LOOKS_FOR_WORDS {
+        let .Some(at) = std.text.find_sub_in(lower, 0, lower.len(), ", $phrase, ") else { continue }
+        if in_quotes(text, at) { continue }
+        let begun = onset.text.request.words.words_of(text[..at])
+        if begun.len() == 0 || !waits_for_a_word(begun[begun.len() - 1].lower) { continue }
+        // "With the, what's it called, the drill": what was begun is said again.
+        let right: view str = text[at + phrase.len() + 4..]
+        let again = onset.text.request.words.first_words(right, 3)
+        let count = std.num.min(std.num.min(begun.len(), again.len()), 3)
+        while count > 0 && !is_begun_again(begun[begun.len() - count..], again) { count -= 1 }
+        let left = onset.core.strings.trim_end_where(text[..if count > 0 { begun[begun.len() - count].start } else { at }], std.text.is_whitespace)
+        return .Some("$left $right")
+    }
+    .None
+}
+
+priv fn is_begun_again(begun: [onset.text.request.words.Word], again: [onset.text.request.words.Word]) -> bool {
+    for at in 0..begun.len() {
+        if begun[at].lower != again[at].lower && !(is_article(begun[at].lower) && is_article(again[at].lower)) { return false }
+    }
+    true
+}
+
+priv fn is_article(word: str) -> bool { word == "the" || word == "a" || word == "an" }
+
+/// "The print view, forget the print view": the topic is named again in what is said of it. "They should be,
+/// there should just be one": the first try is not finished.
+priv fn without_restart(text: str) -> str {
+    let .Some(comma) = std.text.find_sub_in(text, 0, text.len(), ", ") else { return "$text" }
+    let named = onset.text.accept.prompt.lower_words(text[..comma])
+    let first = onset.core.strings.at(named, 0)
+    let is_named = named.len() >= 2 && named.len() <= 5 && (first == "the" || first == "my" || first == "our")
+    let is_begun = named.len() == 3 && named[2] == "be" && is_a_promise(named[1])
+    if !is_named && !is_begun { return "$text" }
+    let rest = text[comma + 2..]
+    let says = onset.text.accept.prompt.lower_words(rest)
+    // "He should be, you should be too" speaks of two.
+    if is_begun && says.len() > 0 && (says[0] == first || says[0] == "there") {
+        for at in 0..std.num.min(says.len(), 4) { if says[at] == named[1] { return "$rest" } }
+    }
+    if is_named {
+        for at in 0..std.num.min(says.len(), 3) {
+            if at + named.len() > says.len() || says[at..at + named.len()] != named[..] { continue }
+            let words = onset.text.request.words.words_of(rest)
+            // "The button, the button label and the icon" names three things.
+            let last = at + named.len() - 1
+            let names_no_more = words.len() == says.len()
+                && (last + 1 >= words.len()
+                    || onset.text.request.words.is_a_finite_verb(words[last + 1].lower)
+                    || onset.core.strings.has_any(rest[words[last].end..words[last + 1].start], ",.:"))
+            return if names_no_more { "$rest" } else { "$text" }
+        }
+    }
+    "$text"
+}
+
+priv fn is_a_promise(word: str) -> bool {
+    match word {
+        "should" | "would" | "could" | "can" | "must" | "will" => true
+        _ => false
+    }
+}
+
+/// "Can you rename it?" is "Rename it.", and "please" is left to people.
+priv fn as_an_instruction(whole: str, next: str) -> str {
+    // "Would you use it?" asks what somebody thinks.
+    let ask = strip_start(whole, "can you ") ?? strip_start(whole, "could you ") ?? strip_start(whole, "can we ") ?? ""
+    if ask.len() > 0 && wonders_whether(ask, next) { return without_please(whole) }
+    let text = if FRAMES.any({ frame => strip_start(whole, frame).is_some() }) { onset.text.accept.prompt.without_opener(whole) } else { "$whole" }
+    let left = strip_start(text, "can you ") ?? strip_start(text, "could you ") ?? ""
+    if is_an_ask(left) { text = as_an_order(left) }
+    // "Can we move the meeting?" is one too. "Can we delete the old folder?" may ask whether that is safe, and
+    // "can we use one component for both?" whether it works.
+    let ours = strip_start(text, "can we ") ?? ""
+    if ours.len() > 0 && moves_something(ours) && is_an_ask(ours) { text = as_an_order(ours) }
+    for frame in ["can you ", "could you "] {
+        // "Maybe it is decoded twice, could you check that?"
+        let .Some(at) = (try std.text.find_fold_from(text, ", $frame", 0)).ok() else { continue }
+        let asked: view str = text[at + 2 + frame.len()..]
+        if in_quotes(text, at) || tells_what_was_said(text[..at]) || !(onset.text.accept.prompt.asks_for_an_action(text[at + 2..]) || is_an_ask(asked)) { continue }
+        let made = "${text[..at]}, $asked"
+        if made.ends_with("?") {
+            cut_last(mut made)
+            made.push(".")
+        }
+        text = made
+    }
+    without_please(text)
+}
+
+const FRAMES: [str; 11] = [
+    "can you ", "could you ", "would you please ", "i was wondering if you could ",
+    "i wanted to ask if you could ", "i wanted to ask if you can ", "i would like you to ", "i'd like you to ",
+    "i need you to ", "i want you to ", "go ahead and "
+]
+
+priv fn as_an_order(ask: str) -> str {
+    let out = onset.text.accept.tidy.capitalized(onset.core.strings.trim_end_set(ask, "?."))
+    out.push(".")
+    out
+}
+
+priv fn moves_something(ask: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(ask)
+    let verb = onset.core.strings.at(words, 0)
+    (verb == "move" || verb == "rename" || verb == "put" || verb == "fix")
+        && !words.any({ word => word == "without" || word == "if" || word == "when" || word == "before" })
+}
+
+priv fn is_an_answer(word: str) -> bool {
+    match word {
+        "yes" | "yeah" | "yep" | "no" | "nope" | "never" | "maybe" | "sure" => true
+        _ => false
+    }
+}
+
+/// "Can you move it? If not, I'll wait", "Can you add two of them? Or is that not possible?", "Can you delete
+/// a branch that is merged?": the speaker wants to know whether it can be done.
+priv fn wonders_whether(ask: str, after: str) -> bool {
+    let next = without_lead_in(after, false).rest
+    let told = onset.text.accept.prompt.lower_words(next)
+    let second = onset.core.strings.at(told, 1)
+    let first = onset.core.strings.at(told, 0)
+    let answered = match first {
+        // "If not, ...", "If you can't, ...", "If that's possible, ..."
+        "if" => {
+            let clause = onset.text.accept.prompt.lower_words(next[..next.find_byte_in(0, next.len(), ',')])
+            clause.len() > 0 && clause.len() <= 5 && (is_an_answer(clause[clause.len() - 1]) || match clause[clause.len() - 1] {
+                "not" | "so" | "can" | "can't" | "cannot" | "possible" => true
+                _ => false
+            })
+        }
+        "or" => second == "do" || second == "not" || onset.text.request.words.is_a_finite_verb(second)
+        // "Is that possible?"
+        "is" | "does" | "would" => second == "that" && next.ends_with("?")
+        _ => is_an_answer(first) && (told.len() == 1 || next.ends_with("?"))
+    }
+    if answered { return true }
+    // "Can we move it, yes. Can we cancel it, no."
+    let comma = (try std.text.rfind(ask, ", ")).ok()
+    if comma is .Some(at) {
+        let last = onset.text.accept.prompt.lower_words(ask[at + 2..])
+        if last.len() == 1 && is_an_answer(last[0]) { return true }
+    }
+    let words = onset.text.accept.prompt.lower_words(ask)
+    let object = onset.core.strings.at(words, 1)
+    if (object != "a" && object != "an") || !words.any({ word => word == "that" || word == "which" }) { return false }
+    match words[0] {
+        "add" | "write" | "create" | "make" | "draft" | "implement" | "build" | "find" => false
+        _ => true
+    }
+}
+
+/// "He asked me, can you send it?", "she wants to know, can you come?": somebody else is asked.
+priv fn tells_what_was_said(before: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(before)
+    for at in words.len().saturating_sub(4)..words.len() {
+        match words[at] {
+            "ask" | "asks" | "asked" | "asking" | "say" | "says" | "said" | "told" | "wrote" | "wonder" | "wondered" | "wondering"
+                | "question" | "like" => { return true }
+            "to" => { if onset.core.strings.at(words, at + 1) == "know" { return true } }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// "Can you please rename it", "rename it, please". "We want to please them" and "he never says please" need
+/// the word.
+priv fn without_please(whole: str) -> str {
+    let text = "$whole"
+    let from: u64 = 0
+    while (try std.text.find_fold_from(text, "please", from)).ok() is .Some(at) {
+        let end = at + 6
+        from = end
+        let left: view str = text[..at]
+        let right: view str = text[end..]
+        if in_quotes(text, at) || !(at == 0 || left.ends_with(" ")) { continue }
+        let polite = true
+        let before = onset.core.strings.trim_end_where(left, std.text.is_whitespace)
+        if onset.core.chars.first(right) is .Some(c) {
+            if std.text.is_alphanumeric(c) { continue }
+            if c == ' ' { polite = onset.text.request.words.is_order(right) }
+            if c == ',' { polite = before.len() == 0 || before.ends_with(",") }
+        }
+        if !polite || means_please(before) { continue }
+        // The words of a label are not said to anybody.
+        let rest = onset.core.strings.trim_start_set(right, ", ")
+        let goes_on = onset.core.chars.first(rest) is .Some(c) && std.text.is_alphanumeric(c)
+        let kept: view str = if goes_on { left } else { onset.core.strings.trim_end_set(before, ",") }
+        from = kept.len()
+        let made = "$kept$rest"
+        text = made
+    }
+    text
+}
+
+priv fn means_please(before: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(before)
+    if words.len() == 0 { return false }
+    match words[words.len() - 1] {
+        "to" | "say" | "says" | "said" | "saying" | "the" | "a" | "word" => true
+        _ => false
+    }
+}
+
+/// What follows "can you" is a task: "turn that into one query". "Filter by date" may be a question about what
+/// is possible.
+priv fn is_an_ask(ask: str) -> bool {
+    if ask.len() == 0 { return false }
+    let words = onset.text.accept.prompt.lower_words(ask)
+    let does = match onset.core.strings.at(words, 0) {
+        "add" | "write" | "create" | "fix" | "implement" | "draft" | "make" => true
+        "have" => onset.core.strings.at(words, 1) == "a" && onset.core.strings.at(words, 2) == "look"
+        _ => false
+    }
+    let object = onset.core.strings.at(words, 1)
+    let in_sight = match object {
+        "by" => { return false }
+        "the" | "this" | "that" | "these" | "those" | "it" | "them" | "my" | "our" | "me" | "us" | "all" | "every" | "what"
+            | "where" | "why" | "how" | "out" | "over" | "through" => true
+        _ => false
+    }
+    if !does && !in_sight { return false }
+    for word in words {
+        match word {
+            "somehow" | "ever" | "even" | "still" | "or" => { return false }
+            _ => {}
+        }
+    }
+    onset.text.request.words.is_order(ask) || onset.core.chars.lowercase(ask).starts_with("have a look")
+}
+
+priv fn in_quotes(text: str, at: u64) -> bool { text[..at].count("\"") % 2 == 1 }
+
+/// `text` behind `start`, which is in lower case, whatever the case of `text` and its apostrophes.
+priv fn strip_start(text: str, start: str) -> Option<view str> from { text } {
+    let at: u64 = 0
+    for b in std.bytes.of_str(start) {
+        if b == '\'' && text.matches_at(at, "’") {
+            at += 3
+        } else if at < text.len() && std.text.ascii_lower(text.byte(at)) == b {
+            at += 1
+        } else {
+            return .None
+        }
+    }
+    .Some(text[at..])
+}
+
+/// How many of `words` one of `TAKES_BACK` has when they begin with it, and 0 for none.
+priv fn taken_back_len(words: [onset.text.request.words.Word], lead: str) -> u64 {
+    for phrase in TAKES_BACK {
+        let count: u64 = 0
+        let from: u64 = 0
+        while from < phrase.len() && count < words.len() && phrase.matches_at(from, words[count].lower) {
+            let to = from + words[count].lower.len()
+            if to < phrase.len() && phrase.byte(to) != ' ' { break }
+            count += 1
+            from = to + 1
+        }
+        if from < phrase.len() || words.len() <= count { continue }
+        if count > 1 || lead.matches_at(words[count - 1].end, ",") { return count }
+    }
+    0
+}
+
+const TAKES_BACK: [str; 11] = [
+    "or actually no", "actually no", "or no wait", "oh no wait", "no no wait", "no wait", "wait no",
+    "no sorry", "sorry no", "or no", "no"
+]
+
+/// What the step for corrections leaves standing and a request shows for certain: a value that is denied,
+/// "everywhere", a last order called off, "every minute is fine", and "put it in the menu" said of the thing
+/// before. Where more was said than that, every word stays.
+priv fn corrected(line: str, sentence: str) -> Option<str> {
+    let lead = without_lead_in(sentence, false).rest
+    let opening = onset.text.request.words.first_words(lead, 1)
+    let is_not = false
+    match onset.text.request.words.lower_at(opening, 0) {
+        "not" | "or" => { is_not = true }
+        "actually" | "oh" | "no" | "wait" | "sorry" => {}
+        _ => { return .None }
+    }
+    let words = onset.text.request.words.words_of(lead)
+    let old = onset.text.request.words.words_of(line)
+    // "I get five of them. Or not five, more like three." What is no number may be no other value: "Not blue,
+    // please".
+    if is_not {
+        let at: u64 = if words[0].lower == "not" { 0 } else { 1 }
+        if at + 1 < words.len() && words[at].lower == "not" && words[at + 1].is_any_number() && lead.matches_at(words[at + 1].end, ",") {
+            return with_other_number(line, old, lead, words, at + 1)
+        }
+    }
+    let start = taken_back_len(words, lead)
+    if start == 0 { return .None }
+    let rest = words[start..]
+    let new = onset.core.strings.trim_end_set(lead[rest[0].start..], ".!")
+    let last = old.len().saturating_sub(1)
+    // "Run the linter and push." and "Actually no, don't push, I'll do that."
+    if rest[0].lower == "don't" && rest.len() > 1 && old.len() > 2 && old[last - 1].lower == "and" && old[last].lower == rest[1].lower {
+        let kept = ended(line[..old[last - 2].end])
+        let said = ended(onset.text.accept.tidy.capitalized(lead[rest[0].start..]))
+        return .Some("$kept $said")
+    }
+    if new.contains("?") || rest.len() > 9 || line.contains("?") || denies(old) { return .None }
+    // "Rename it everywhere, no, only in the api folder."
+    if (rest[0].lower == "only" || rest[0].lower == "just") && rest.len() > 1 && is_place(rest[1].lower) && old.len() > 1 && old[last].lower == "everywhere" {
+        let kept = line[..old[last - 1].end]
+        return .Some(ended("$kept $new"))
+    }
+    if as_often(line, old, rest, new) is .Some(made) { return .Some(made) }
+    moved(line, old, rest, new)
+}
+
+/// `line` with the number that `lead` gives in place of the one it denies, `words[was]`.
+priv fn with_other_number(line: str, old: [onset.text.request.words.Word], lead: str, words: [onset.text.request.words.Word], was: u64) -> Option<str> {
+    let is = was + 1
+    while is < words.len() && leads_to_a_value(words[is].lower) { is += 1 }
+    if is == words.len() { return .None }
+    let denied = onset.text.request.words.key(words[was].lower)
+    let place = old.len()
+    for at in 0..old.len() {
+        if onset.text.request.words.key(old[at].lower) != denied { continue }
+        if place < old.len() { return .None }
+        place = at
+    }
+    if place == old.len() || !words[is].is_any_number() || words[is].end < onset.core.strings.trim_end_set(lead, ".").len() { return .None }
+    let out = std.text.with_capacity(line.len() + 8)
+    out.push(line[..old[place].start])
+    out.push(lead[words[is].start..words[is].end])
+    out.push(line[old[place].end..])
+    .Some(out)
+}
+
+priv fn leads_to_a_value(word: str) -> bool { word == "but" || word == "more" || word == "like" || word == "rather" || word == "about" }
+
+/// "Every 30 seconds, no, every minute is fine."
+priv fn as_often(line: str, old: [onset.text.request.words.Word], rest: [onset.text.request.words.Word], new: str) -> Option<str> {
+    let n = rest.len()
+    if n < 4 || n > 5 || rest[0].lower != "every" || rest[n - 2].lower != "is" { return .None }
+    let suits = match rest[n - 1].lower {
+        "fine" | "enough" | "okay" | "ok" | "better" => true
+        _ => false
+    }
+    // "I asked every child. No, every child is fine."
+    if !suits || old.len() == 0 || !says_how_often(rest[n - 3].lower) || !says_how_often(old[old.len() - 1].lower) { return .None }
+    let at = old.len()
+    while at > 0 && old[at - 1].lower != "every" { at -= 1 }
+    if at == 0 || old.len() - (at - 1) > 3 { return .None }
+    let kept = line[..old[at - 1].start]
+    let value = new[..rest[n - 3].end - rest[0].start]
+    .Some(ended("$kept$value"))
+}
+
+/// "I want the export button on the right." and "No, put it in the menu."
+priv fn moved(line: str, old: [onset.text.request.words.Word], rest: [onset.text.request.words.Word], new: str) -> Option<str> {
+    if rest.len() < 3 || rest[1].lower != "it" || onset.core.strings.has_any(new, ",.") || line.contains(",") { return .None }
+    let to = rest[2].lower
+    let stays = false
+    match rest[0].lower {
+        "put" | "move" | "place" => { if !is_place(to) { return .None } }
+        "keep" | "leave" => {
+            stays = true
+            if to != "as" && to != "alone" && to != "where" && to != "there" { return .None }
+        }
+        _ => { return .None }
+    }
+    // Where the thing starts, and how many words it has behind its article.
+    let from: u64 = 0
+    while from < old.len() && old[from].lower != "the" && old[from].lower != "my" && old[from].lower != "our" { from += 1 }
+    let end = from + 1
+    while end < old.len() && !ends_a_thing(old[end].lower) { end += 1 }
+    if end >= old.len() || end - from < 2 || end - from > 5 { return .None }
+    let thing = line[old[from].start..old[end - 1].end]
+    // A mark that stands alone counts here.
+    let behind = from + onset.text.request.words.count(thing)
+    if behind > old.len() { return .None }
+    let after = old[behind..]
+    let changes = stays && from == 1 && old[0].lower == "change" && after.len() <= 5
+    if !changes && !(old[..from].all({ word => wants_it_somewhere(word.lower) }) && says_only_where(after)) { return .None }
+    if old.any({ word => word.lower == "and" || word.lower == "but" }) { return .None }
+    let place = new[rest[2].start - rest[0].start..]
+    .Some(ended(onset.text.accept.tidy.capitalized("${new[..rest[0].end - rest[0].start]} $thing $place")))
+}
+
+priv fn wants_it_somewhere(word: str) -> bool {
+    match word {
+        "i" | "i'd" | "want" | "like" | "put" | "move" | "place" => true
+        _ => false
+    }
+}
+
+/// "Should be on the right", "next to the title": nothing goes but where the thing was to be. "On the desk
+/// when guests come" says more.
+priv fn says_only_where(words: [onset.text.request.words.Word]) -> bool {
+    let at: u64 = 0
+    while at < words.len() && (words[at].lower == "to" || !is_place(words[at].lower)) {
+        match words[at].lower {
+            "to" | "be" | "should" | "go" | "goes" | "sit" | "is" => {}
+            _ => { return false }
+        }
+        at += 1
+    }
+    at += 1
+    while at < words.len() && (words[at].lower == "to" || words[at].lower == "the" || words[at].lower == "my" || words[at].lower == "our") { at += 1 }
+    at + 1 == words.len()
+}
+
+/// "Every 30 seconds", "every week".
+priv fn says_how_often(word: str) -> bool {
+    match if word.ends_with("s") { word[..word.len() - 1] } else { word[..] } {
+        "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "night" | "morning" => true
+        _ => false
+    }
+}
+
+priv fn is_place(word: str) -> bool {
+    match word {
+        "on" | "at" | "in" | "into" | "to" | "under" | "above" | "below" | "next" | "after" | "before" | "behind" => true
+        _ => false
+    }
+}
+
+priv fn denies(words: [onset.text.request.words.Word]) -> bool {
+    words.any({ word => word.lower == "not" || word.lower == "never" || word.lower == "no" || word.lower == "nothing" || word.lower.ends_with("n't") })
+}
+
+/// "The export button" ends before this word in "I want the export button to be on the right".
+priv fn ends_a_thing(word: str) -> bool {
+    onset.text.request.words.is_a_finite_verb(word) || is_place(word) || match word {
+        "from" | "and" | "with" | "so" | "be" | "of" | "for" | "as" => true
+        _ => false
+    }
+}
+
+priv fn takes_a_word_back(word: str) -> bool { word == "no" || word == "sorry" || word == "wait" || word == "or" || word == "actually" }
+
+/// There is a comma between the word at `at` and the next.
+priv fn is_paused(text: str, words: [onset.text.request.words.Word], at: u64) -> bool {
+    at + 1 < words.len() && text[words[at].end..words[at + 1].start].contains(",")
+}
+
+/// "Rename it everywhere, no wait, only in the api folder": the correction is in the same sentence.
+priv fn without_the_corrected(text: str) -> str {
+    if !text.contains(",") { return "$text" }
+    let words = onset.text.request.words.words_of(text)
+    for at in 1..words.len() {
+        if !takes_a_word_back(words[at].lower) || !is_paused(text, words, at - 1) { continue }
+        let last = at
+        while last < words.len() && takes_a_word_back(words[last].lower) { last += 1 }
+        if last == words.len() { continue }
+        while last + 1 < words.len() && !is_paused(text, words, last) { last += 1 }
+        if corrected(onset.core.chars.trim(text[..words[at - 1].end]), text[words[at].start..words[last].end]) is .Some(made) {
+            let kept = onset.core.strings.trim_end_set(made, ".")
+            let rest = text[words[last].end..]
+            return "$kept$rest"
+        }
+    }
+    "$text"
+}
+
+/// Where a long sentence goes from one part of the request to the next: ", and make it".
+priv fn split_long(sentence: str, most: u64) -> Vec<view str> {
+    let parts: Vec<view str> = []
+    let from: u64 = 0
+    if onset.text.request.words.count(sentence) > most && !sentence.contains("\"") && !sentence.ends_with("?") {
+        // "With the second one it's cheap, but we have to move everybody": all of it is said of the second one,
+        // and "if it's empty, hide the list, and show a hint" of an empty list.
+        let framed = opens_with_a_frame(sentence)
+        while onset.text.request.words.count(sentence[from..]) > most {
+            let at = next_part(sentence[from..], most, framed)
+            if at == 0 { break }
+            let part: view str = onset.core.strings.trim_end_set(sentence[from..from + at], " ,")
+            parts.push(part)
+            from += at
+        }
+    }
+    let rest: view str = sentence[from..]
+    parts.push(rest)
+    parts
+}
+
+/// Where the second part of `rest` starts, or 0.
+priv fn next_part(rest: str, most: u64, framed: bool) -> u64 {
+    let words = onset.text.request.words.words_of(rest)
+    // "If it's the search, then wait a moment, and don't search at all": all of it hangs on the search. "The first
+    // is 480, the second is 610, and the third is 545" is one row.
+    let hangs = false
+    let of_a_row = false
+    let from = std.num.clamp(most, 3, 7)
+    for at in 0..words.len() {
+        let word = words[at].lower
+        if at >= from && words.len() - at > 4 && (word == "and" || word == "but") && rest.matches_at(words[at - 1].end, ",") {
+            let next = at + 1
+            while next < words.len() && (words[next].lower == "then" || words[next].lower == "also" || words[next].lower == "please" || words[next].lower == "maybe") { next += 1 }
+            if says_at_the_end(words, next) { next += 3 }
+            if next < words.len() && !(of_a_row && has_soon(words, next, 3, "third")) {
+                let own_frame = words[next].lower == "if" || words[next].lower == "when"
+                if ((!framed && !hangs) || own_frame) && begins_a_part(words, next, rest[words[next].start..]) { return words[at].start }
+            }
+        }
+        if word == "if" || word == "when" || word == "unless" { hangs = true }
+        if word == "second" { of_a_row = true }
+    }
+    0
+}
+
+priv fn has_soon(words: [onset.text.request.words.Word], from: u64, most: u64, wanted: str) -> bool {
+    for at in from..std.num.min(words.len(), from + most) { if words[at].lower == wanted { return true } }
+    false
+}
+
+priv fn begins_a_part(words: [onset.text.request.words.Word], from: u64, after: str) -> bool {
+    if onset.text.request.words.is_order(after) || onset.text.accept.prompt.asks_for_an_action(after) { return true }
+    match words[from].lower {
+        "it" | "i" | "they" | "we" | "the" | "if" | "when" => {}
+        _ => { return false }
+    }
+    for at in from..std.num.min(words.len(), from + 6) { if onset.text.request.words.is_a_finite_verb(words[at].lower) { return true } }
+    false
+}
+
+priv fn says_at_the_end(words: [onset.text.request.words.Word], at: u64) -> bool {
+    at + 2 < words.len() && words[at].lower == "at" && words[at + 1].lower == "the" && words[at + 2].lower == "end"
+}
+
+/// The sentence starts with what the rest of it is said of: "with B", "if", "for the big ones".
+priv fn opens_with_a_frame(sentence: str) -> bool {
+    let words = onset.text.accept.prompt.lower_words(without_lead_in(sentence, false).rest)
+    let first = onset.core.strings.at(words, 0)
+    is_place(first) || match first {
+        "with" | "without" | "if" | "when" | "whenever" | "while" | "once" | "as" | "for" | "from" | "until" | "unless" | "since"
+            | "because" | "during" | "every" | "by" => true
+        _ => false
+    }
+}
+
+/// Steps the speaker put in order, each on its own line: "first run it, then check it, and then push it", in one
+/// sentence or in several.
+priv fn number_steps(move lines: Vec<Line>) -> Vec<Line> {
+    if lines.any({ line => line.step }) { return lines }
+    let out: Vec<Line> = Vec.with_capacity(lines.len())
+    let at: u64 = 0
+    while at < lines.len() {
+        // "Boil it, then turn it down, then add the salt, right?" asks whether that is the order.
+        if !lines[at].text.ends_with("?") {
+            let parts = steps_in(lines[at].text)
+            if are_to_do(parts) {
+                add_steps(mut out, parts)
+                at += 1
+                continue
+            }
+        }
+        if steps_from(lines, at) is .Some(found) {
+            add_steps(mut out, found.steps)
+            at = found.next
+        } else {
+            out.push(lines[at].clone())
+            at += 1
+        }
+    }
+    out
+}
+
+priv fn add_steps(mut out: Vec<Line>, steps: [str]) {
+    for text in steps {
+        let line = Line.of(text)
+        line.step = true
+        out.push(line)
+    }
+}
+
+/// "It fails, then it passes, then it fails" tells what happened.
+priv fn are_to_do(parts: [str]) -> bool {
+    if parts.len() < 3 { return false }
+    let orders: u64 = 0
+    for part in parts { if onset.text.request.words.is_order(part) { orders += 1 } }
+    orders * 2 > parts.len()
+}
+
+/// Steps in their order, and the line after them.
+priv struct Steps { steps: Vec<str>, next: u64 }
+
+/// The steps that start with the line at `at` and go on to the last "then", each with what is said about it.
+priv fn steps_from(lines: [Line], at: u64) -> Option<Steps> {
+    let text = lines[at].text
+    if text.ends_with("?") { return .None }
+    let last = at
+    for k in at + 1..lines.len() {
+        if lines[k].aside || lines[k].topic { break }
+        if lines[k].follows { last = k }
+    }
+    if last == at || last - at >= 12 { return .None }
+    let words = onset.text.accept.prompt.lower_words(text)
+    let first = onset.core.strings.at(words, 0)
+    let second = onset.core.strings.at(words, 1)
+    let opens = first == "first"
+        || (first == "start" && (second == "by" || second == "with"))
+        || (at > 0 && announces_steps(lines[at - 1].text) && onset.text.request.words.is_order(text))
+    if !opens { return .None }
+
+    let steps: Vec<str> = []
+    let said_about: u64 = 0
+    for k in at..last + 1 {
+        if k > at && steps.len() > 0 && !lines[k].follows && !is_a_step(lines[k].text) {
+            let step = steps.len() - 1
+            lines[k].add_to(mut steps[step])
+            said_about += 1
+        } else {
+            for step in steps_in(lines[k].text) { steps.push(step.clone()) }
+        }
+    }
+    if !are_to_do(steps) { return .None }
+    // "If they fail, stop." goes with "Then run the tests.", and where every step has its own remark ("The old
+    // ones don't count."), so does the last.
+    let next = last + 1
+    while next < lines.len() && next < last + 3 && !lines[next].aside && !lines[next].topic {
+        let said = lines[next].text
+        let remark = next == last + 1 && said_about > 1 && !said.ends_with("?") && !onset.text.request.check.asks(said)
+        if !remark && !onset.text.request.points.points_back(said) { break }
+        let step = steps.len() - 1
+        lines[next].add_to(mut steps[step])
+        next += 1
+    }
+    .Some(Steps { steps, next })
+}
+
+priv fn announces_steps(text: str) -> bool {
+    let before = onset.text.request.words.joined(onset.text.accept.prompt.lower_words(text))
+    before.ends_with("step by step") || before.ends_with("the following") || before.ends_with("in this order") || before.ends_with("in that order")
+}
+
+/// "Only if that's fine, open the paint" is a step, "if that fails, stop" is not.
+priv fn is_a_step(text: str) -> bool {
+    if text.starts_with("Only ") && onset.text.request.check.asks(text) { return true }
+    onset.text.request.words.is_order(text) && !onset.text.request.check.rules_out(text) && !onset.text.request.points.points_back(text)
+}
+
+/// The steps of one sentence, split where a "then" starts the next.
+priv fn steps_in(text: str) -> Vec<str> {
+    let words = onset.text.request.words.words_of(text)
+    let cuts: Vec<u64> = [0]
+    // An "if" since the last cut: "If it is green, then merge it" is one step.
+    let condition = false
+    for at in 0..words.len() {
+        let word = words[at].lower
+        if at > 0 {
+            let joins = words[at - 1].lower == "and"
+            // "And at the end run the tests" is a step after others only.
+            let at_the_end = cuts.len() > 1 && joins && (word == "finally" || word == "lastly" || says_at_the_end(words, at))
+            let from = if joins { at - 1 } else { at }
+            if (word == "then" || at_the_end) && from > 0 && !condition && (joins || text.matches_at(words[from - 1].end, ",")) {
+                cuts.push(from)
+                condition = false
+            }
+        }
+        if word == "if" || word == "when" || word == "unless" || word == "once" { condition = true }
+    }
+    let out: Vec<str> = []
+    for k in 0..cuts.len() {
+        let to = if k + 1 < cuts.len() { cuts[k + 1] } else { words.len() }
+        let from = cuts[k]
+        while from < words.len() && joins_steps(words[from].lower, text[words[from].end..]) { from += 1 }
+        // "Then you bump the number."
+        if from + 1 < words.len() && words[from].lower == "you" && onset.text.request.words.is_order(text[words[from + 1].start..]) { from += 1 }
+        if from >= to { continue }
+        let end = if to < words.len() { words[to].start } else { text.len() }
+        out.push(ended(onset.text.accept.tidy.capitalized(onset.core.strings.trim_end_set(text[words[from].start..end], " ,"))))
+    }
+    out
+}
+
+priv fn joins_steps(word: str, rest: str) -> bool {
+    match word {
+        "and" | "then" | "finally" | "lastly" | "afterwards" => true
+        // "First thing in the morning call Leo."
+        "first" => rest.starts_with(",") || starts_a_sentence(onset.text.accept.prompt.lower_words(rest))
+        _ => false
+    }
+}
+
+/// `text` with a mark at its end.
+pub fn ended(whole: str) -> str {
+    let text = onset.core.strings.trim_end_set(whole, " ,;-")
+    let closed = onset.core.strings.ends_with_any(onset.core.strings.trim_end_set(text, "\"”)`"), ".!?:…")
+    if closed || text.len() == 0 { "$text" } else { "$text." }
+}
+
+pub fn decapitalized(text: str) -> str {
+    if text.len() == 0 { return "" }
+    let word = onset.core.strings.first_word(text)
+    let first = std.text.decode_char(text, 0)
+    let plain = word != "I" && (word.len() == 0 || onset.core.strings.all(word[std.text.decode_char(word, 0).len..], { c => c == '\'' || onset.core.chars.is_lowercase(c) }))
+    if !plain || !onset.text.common_words.is_common_english_word(onset.core.chars.lowercase(word)) { return "$text" }
+    let out = std.text.with_capacity(text.len())
+    onset.core.chars.push_lowercase(mut out, first.c)
+    out.push(text[first.len..])
+    out
+}

@@ -1,0 +1,22 @@
+namespace compare.text.request.layout
+
+@derive(std.Json)
+priv struct Seen { lines: Vec<u64>, items: Option<Vec<Vec<u64>>> }
+
+priv fn seen(text: str) -> Vec<Seen> {
+    onset.text.request.layout.blocks(onset.text.request.lines.lines(text)).map({ block =>
+        Seen { lines: block.lines.clone(), items: if block.is_list { .Some(block.items.clone()) } else { .None } }
+    })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "blocks" => c.run(seen)
+        _ => {}
+    }
+}
+
+@export("compare_text_request_layout")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

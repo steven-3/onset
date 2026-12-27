@@ -1,0 +1,24 @@
+namespace compare.text.accept.own_words
+
+@derive(std.Json)
+priv struct Edit { said: str, fluff: Vec<bool>, wrote: str }
+
+@derive(std.Json)
+priv struct Words { said: Vec<str>, wrote: Vec<str> }
+
+priv fn change(edit: Edit) -> Option<str> {
+    if onset.text.accept.own_words.changes_what_was_said(edit.said, edit.fluff, edit.wrote) is .Some(reason) { .Some(reason.as_str()) } else { .None }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "line_up" => c.run<Words, Option<Vec<Option<u64>>>> { words => onset.text.accept.own_words.line_up(words.said, words.wrote) }
+        "changes_what_was_said" => c.run(change)
+        _ => {}
+    }
+}
+
+@export("compare_text_accept_own_words")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

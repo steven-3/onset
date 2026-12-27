@@ -1,0 +1,19 @@
+namespace compare.text.request.check
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "asks" => c.run(onset.text.request.check.asks)
+        "rules_out" => c.run(onset.text.request.check.rules_out)
+        "names_something" => c.run(onset.text.request.check.names_something)
+        "opens_with_a_pronoun" => c.run(onset.text.request.check.opens_with_a_pronoun)
+        "is_all_of_it" => c.run(onset.text.request.check.is_all_of_it)
+        "is_said_again" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.request.check.is_said_again(edit.raw, edit.wrote) }
+        "is_all_in" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.request.check.is_all_in(edit.raw, edit.wrote) }
+        _ => {}
+    }
+}
+
+@export("compare_text_request_check")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

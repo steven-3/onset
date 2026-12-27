@@ -1,0 +1,508 @@
+namespace onset.text.learn.watch
+
+// Follows the text Onset inserted while the user goes on in the field, and says when they have
+// corrected a name in it. The platform reads the text around the insertion and tells when the field is
+// gone; everything that has to be decided is here, and none of it needs a real field. The port of
+// `crates/inflect-text/src/learn/watch.rs`.
+//
+// People type before and after the insertion, change other words, and send the message. So the
+// insertion is found again by its own words and by the ones around it, each change is looked at by
+// itself, and one that could be read in two ways teaches nothing.
+
+/// How much is read on each side of the insertion, in UTF-16 units.
+const REACH: u64 = 48
+/// The longest insertion that is followed, in UTF-16 units.
+const LONGEST: u64 = 4_000
+/// How much of the paragraph next to the insertion finds the place again where the two meet, in
+/// characters.
+const EDGE: u64 = 24
+/// How long a changed word stays the same, with the cursor still in it, before it counts as finished.
+/// People stop in the middle of a name to think how it goes on. Like all times here in nanoseconds.
+const SETTLED: u64 = 3_000_000_000
+/// How long ago the last change must be when the field is lost, as by sending the message, in an app
+/// that tells about every change. A shorter time could mean that the last letters of the word were
+/// never seen. Nobody types two letters and sends in this time.
+const SEEN_WHOLE: u64 = 80_000_000
+/// How long a word must have been seen the same when the app does not tell, and letters could have been
+/// typed since the last look.
+const SEEN_TWICE: u64 = 900_000_000
+
+/// A correction somebody made in the field.
+@derive(Eq)
+pub struct Noticed {
+    pub correction: onset.text.learn.CorrectionCandidate
+    /// It can only be another spelling. Otherwise the user put other words in the place of a term that
+    /// was named in `Watched.knows`, and nothing is known about them.
+    pub is_spelling: bool
+    /// The user went on changing the word that taught something last. This is what it should have
+    /// taught.
+    pub replaces_last: bool
+}
+
+/// What a look at the field found.
+@derive(Eq)
+pub enum Look {
+    /// The insertion is still there. Corrections that are finished, if any.
+    There(Vec<Noticed>)
+    /// The insertion is not there any more, or cannot be told from other text. Corrections that were
+    /// finished when it went. Nothing more will come.
+    Gone(Vec<Noticed>)
+}
+
+/// The insertion, and what has been seen of it.
+pub struct Watched {
+    priv inserted: str
+    /// The words of the insertion and around it, as they were when it was new.
+    priv old: Vec<onset.text.learn.judge.Word>
+    /// `old` as it reads now that some words were corrected, for finding it again.
+    priv current: Vec<str>
+    /// Which of `old` are the insertion's, and where each starts in it, in UTF-16 units.
+    priv ours: onset.core.voice.Span
+    priv offsets: Vec<u64>
+    /// Where the insertion starts and how long it was, in UTF-16 units.
+    priv start: u64
+    priv length: u64
+    priv changes: Vec<Change> = []
+    priv taught: Vec<Taught> = []
+    /// The terms the vocabulary may have written into the insertion.
+    priv terms: Vec<str> = []
+    priv is_told: bool = false
+    priv edges: Edges
+}
+
+/// The ends of the paragraphs right before and behind the insertion and of the ones in it, when the app
+/// reads them without a space between: Chromium leaves paragraph breaks out of its text. "" for none.
+priv struct Edges {
+    before: str = ""
+    behind: str = ""
+    inside: Vec<Seam> = []
+}
+
+/// The end of a paragraph of the insertion and the start of the next one.
+priv struct Seam { end: str, start: str }
+
+/// What the words of `old` at a place were taken for.
+priv struct Taught { at: onset.core.voice.Span, correction: onset.text.learn.CorrectionCandidate }
+
+/// A change that will teach something once it is finished.
+priv struct Change {
+    /// The words of `old` that were changed.
+    at: onset.core.voice.Span
+    correction: onset.text.learn.CorrectionCandidate
+    is_spelling: bool
+    since: u64
+    last_seen: u64
+    /// The cursor is not at the word any more.
+    left: bool
+}
+
+/// A change in one look, with the bytes of the field's text that hold it now.
+priv struct Judged {
+    at: onset.core.voice.Span
+    correction: onset.text.learn.CorrectionCandidate
+    is_spelling: bool
+    bytes: onset.core.voice.Span
+}
+
+priv fn span(start: u64, end: u64) -> onset.core.voice.Span { onset.core.voice.Span { start, end } }
+
+priv fn is_at(a: onset.core.voice.Span, b: onset.core.voice.Span) -> bool { a.start == b.start && a.end == b.end }
+
+/// Where to look for `inserted` just after the paste, when the cursor stands behind it. `None` when it
+/// is too long to follow.
+pub fn Watched.first_range(inserted: str, cursor: u64) -> Option<onset.core.voice.Span> {
+    let length = utf16(inserted)
+    if length > LONGEST { .None } else { .Some(span(cursor.saturating_sub(length + REACH), cursor + REACH)) }
+}
+
+/// Finds `inserted` in what the field holds. `None` while it is not there.
+pub fn Watched.find(inserted: str, field: onset.core.ports.FieldText) -> Option<Watched> {
+    let wanted = onset.text.learn.judge.words(inserted)
+    let own = onset.core.chars.trimmed(inserted)
+    let edges = Edges.of(own, field)
+    let old = whole_words(field, edges)
+    if wanted.len() == 0 || wanted.len() > old.len() { return .None }
+    let cursor = cursor_byte(field)
+    // The same words can stand there twice. The new ones end at the cursor.
+    let found: Option<u64> = .None
+    let least: u64 = 0
+    for at in 0..old.len() - wanted.len() + 1 {
+        let fits = for i in 0..wanted.len() { if wanted[i].text != old[at + i].text { break false } } else { true }
+        if !fits { continue }
+        let end = old[at + wanted.len() - 1].end
+        let far = if cursor is .Some(byte) { std.num.max(end, byte) - std.num.min(end, byte) } else { 0 }
+        if found.is_none() || far < least {
+            found = .Some(at)
+            least = far
+        }
+    }
+    let .Some(from) = found else { return .None }
+    let ours = span(from, from + wanted.len())
+    let first = old[from].start
+    let offsets: Vec<u64> = []
+    for i in ours.start..ours.end { offsets.push(utf16(field.text[first..old[i].start])) }
+    .Some(Watched {
+        inserted: own
+        start: field.start + utf16(field.text[..first])
+        length: utf16(field.text[first..old[ours.end - 1].end])
+        current: old.map({ word => word.text.clone() })
+        offsets
+        old
+        ours
+        edges
+    })
+}
+
+/// The terms of the vocabulary, to notice when one was written that was not meant.
+pub fn Watched.knows(mut w: Watched, terms: [str]) {
+    w.terms = []
+    for term in terms { if w.inserted.contains(term) { w.terms.push(term.clone()) } }
+}
+
+/// The app tells about changes as they happen, and each is followed by a look at once.
+pub fn Watched.app_tells(mut w: Watched) { w.is_told = true }
+
+/// What to read of the field next: the insertion, and a little on each side.
+pub fn Watched.range(w: Watched) -> onset.core.voice.Span { span(w.start.saturating_sub(REACH), w.start + w.length + 2 * REACH) }
+
+/// What to read to find `earlier`, a text that went into the field before this one.
+pub fn Watched.range_before(w: Watched, earlier: str) -> Option<onset.core.voice.Span> {
+    let length = utf16(earlier)
+    if length > LONGEST { .None } else { .Some(span(w.start.saturating_sub(length + LONGEST), w.start + w.length + REACH)) }
+}
+
+/// Whether a change waits to be finished, so the next look should come soon.
+pub fn Watched.is_waiting(w: Watched) -> bool { w.changes.len() > 0 }
+
+/// What `field` shows at the time `now`.
+pub fn Watched.look(mut w: Watched, field: onset.core.ports.FieldText, now: u64) -> Look {
+    let new = whole_words(field, w.edges)
+    let same = same_words(w.current.len(), new.len(), { a, b => w.current[a] == new[b].text })
+    let ours = w.ours.len()
+    let kept: u64 = 0
+    for pair in same { if pair.old >= w.ours.start && pair.old < w.ours.end { kept += 1 } }
+    // A word or two alone in a field have nothing around them to be found by.
+    let alone = ours <= 2 && w.old.len() == ours
+    if new.len() == 0 || (kept * 3 < ours && kept == same.len() && !alone) { return .Gone(w.lost(now)) }
+    follow(mut w, same, new, field)
+
+    let hunks = hunks(same, w.old.len(), new.len())
+    let changed: u64 = 0
+    for hunk in hunks { if is_ours(w, hunk.old) { changed += hunk.old.len() } }
+    // Somebody writes it anew.
+    if ours >= 6 && changed * 2 > ours {
+        w.changes = []
+        return .There([])
+    }
+
+    let cursor = cursor_byte(field)
+    let changes: Vec<Change> = []
+    for hunk in hunks {
+        if hunk.old.len() == 0 || !is_ours(w, hunk.old) { continue }
+        for found in judged(w, hunk.old, new[hunk.new.start..hunk.new.end]) {
+            if w.taught.any({ was => is_at(was.at, found.at) && was.correction == found.correction }) { continue }
+            let since = now
+            for change in w.changes {
+                if is_at(change.at, found.at) && change.correction == found.correction {
+                    since = change.since
+                    break
+                }
+            }
+            changes.push(Change {
+                at: found.at
+                correction: found.correction.clone()
+                is_spelling: found.is_spelling
+                since
+                last_seen: now
+                // At either end of the word somebody may still be typing it.
+                left: if cursor is .Some(at) { at < found.bytes.start || at > found.bytes.end } else { false }
+            })
+        }
+    }
+    w.changes = changes
+    .There(finished(mut w, { change => change.left || now.saturating_sub(change.since) >= SETTLED }))
+}
+
+/// The user left the field, and the last look saw it as they left it.
+pub fn Watched.left(mut w: Watched) -> Vec<Noticed> { finished(mut w, { _ => true }) }
+
+/// The field is lost, and could not be read as it went. A word counts unless its last letters may have
+/// been typed after the last look.
+pub fn Watched.lost(mut w: Watched, now: u64) -> Vec<Noticed> {
+    let told = w.is_told
+    finished(mut w, { change =>
+        change.left || change.last_seen.saturating_sub(change.since) >= SEEN_TWICE || (told && now.saturating_sub(change.since) >= SEEN_WHOLE)
+    })
+}
+
+priv fn is_ours(w: Watched, old: onset.core.voice.Span) -> bool { old.start >= w.ours.start && old.end <= w.ours.end }
+
+/// What the words `new` in place of `old` teach.
+priv fn judged(w: Watched, old: onset.core.voice.Span, new: [onset.text.learn.judge.Word]) -> Vec<Judged> {
+    let whole = judged_as_one(w, old, new)
+    if whole is .Some(found) { return [found.clone()] }
+    let out: Vec<Judged> = []
+    let n = old.len()
+    // Two words next to each other were changed, and one of them is a name.
+    if n == new.len() {
+        for i in 0..n { if judged_as_one(w, span(old.start + i, old.start + i + 1), new[i..i + 1]) is .Some(found) { out.push(found.clone()) } }
+        return out
+    }
+    // Text typed right behind the insertion, or right before it, is not a part of it.
+    let counts = [n, 1, 2, 3]
+    for count in counts {
+        if count >= new.len() { continue }
+        if old.end == w.ours.end && judged_as_one(w, old, new[..count]) is .Some(found) { return [found.clone()] }
+        if old.start == w.ours.start && judged_as_one(w, old, new[new.len() - count..]) is .Some(found) { return [found.clone()] }
+    }
+    out
+}
+
+priv fn judged_as_one(w: Watched, old: onset.core.voice.Span, new: [onset.text.learn.judge.Word]) -> Option<Judged> {
+    if new.len() == 0 { return .None }
+    let words = w.old[old.start..old.end]
+    let correction = onset.text.learn.judge.judge(words, new, w.inserted)
+    let is_spelling = correction.is_some()
+    if !is_spelling { correction = not_the_term(w, words, new) }
+    let .Some(found) = correction else { return .None }
+    .Some(Judged { at: old, correction: found, is_spelling, bytes: span(new[0].start, new[new.len() - 1].end) })
+}
+
+/// `new` in the place of a term the vocabulary may have written.
+priv fn not_the_term(w: Watched, old: [onset.text.learn.judge.Word], new: [onset.text.learn.judge.Word]) -> Option<onset.text.learn.CorrectionCandidate> {
+    if new.len() > 4 || w.terms.len() == 0 { return .None }
+    let heard = without_owner(onset.text.learn.judge.joined(old))
+    if !w.terms.contains(heard) { return .None }
+    .Some(onset.text.learn.CorrectionCandidate { heard, replacement: without_owner(onset.text.learn.judge.joined(new)) })
+}
+
+priv fn without_owner(phrase: str) -> str { (onset.core.strings.before(phrase, "'s") ?? phrase).to_owned() }
+
+/// Keeps up with text typed before the insertion, which moves it.
+priv fn follow(mut w: Watched, same: [Pair], new: [onset.text.learn.judge.Word], field: onset.core.ports.FieldText) {
+    for pair in same {
+        if pair.old >= w.ours.start && pair.old < w.ours.end {
+            let at = field.start + utf16(field.text[..new[pair.new].start])
+            w.start = at.saturating_sub(w.offsets[pair.old - w.ours.start])
+            return
+        }
+    }
+}
+
+priv fn finished(mut w: Watched, is_finished: Change -> bool) -> Vec<Noticed> {
+    let out: Vec<Noticed> = []
+    let changes = std.mem.take(mut w.changes)
+    for change in changes {
+        if !is_finished(change) {
+            w.changes.push(change.clone())
+            continue
+        }
+        let at = change.at
+        let replaces_last = w.taught.len() > 0 && is_at(w.taught[w.taught.len() - 1].at, at)
+        if replaces_last { w.taught.truncate(w.taught.len() - 1) }
+        // Later looks find the word by its new spelling.
+        if at.len() == 1 && !change.correction.replacement.contains(" ") {
+            w.current[at.start] = with_new_spelling(w.old[at.start].text, change.correction)
+        }
+        w.taught.push(Taught { at, correction: change.correction.clone() })
+        out.push(Noticed { correction: change.correction.clone(), is_spelling: change.is_spelling, replaces_last })
+    }
+    out
+}
+
+/// The word as it stands in the field after `correction`: "Katelyn's" is "Kaitlyn's" now.
+priv fn with_new_spelling(old: str, correction: onset.text.learn.CorrectionCandidate) -> str {
+    let rest: view str = onset.core.strings.after(old, correction.heard) ?? ""
+    if rest == "s" { "${correction.replacement}'s" } else { "${correction.replacement}$rest" }
+}
+
+priv fn utf16(text: str) -> u64 {
+    let units: u64 = 0
+    for c in text.chars() { units += if c > 0xffff { 2 } else { 1 } }
+    units
+}
+
+/// Where the cursor is in the text that was read.
+priv fn cursor_byte(field: onset.core.ports.FieldText) -> Option<u64> {
+    let .Some(cursor) = field.cursor else { return .None }
+    if cursor < field.start { return .None }
+    let left = cursor - field.start
+    let at: u64 = 0
+    while at < field.text.len() && left > 0 {
+        let next = std.text.decode_char(field.text, at)
+        left = left.saturating_sub(if next.c > 0xffff { 2 } else { 1 })
+        at += next.len
+    }
+    if left == 0 { .Some(at) } else { .None }
+}
+
+/// `inserted` ends at the cursor. A letter or a mark right against it is another paragraph's.
+priv fn Edges.of(inserted: str, field: onset.core.ports.FieldText) -> Edges {
+    let inside: Vec<Seam> = []
+    let whole = ""
+    for piece in inserted.split("\n") {
+        let line = onset.core.chars.trim(piece)
+        if line.len() == 0 { continue }
+        if whole.len() > 0 { inside.push(Seam { end: last_of(whole).to_owned(), start: first_of(line).to_owned() }) }
+        whole.push(line)
+    }
+    // Either the app reads the breaks, or it leaves out every one.
+    if inside.len() == 0 || !field.text.contains(whole) {
+        inside = []
+        whole = inserted.clone()
+    }
+    let .Some(cursor) = cursor_byte(field) else { return Edges { inside } }
+    let until: view str = field.text[..cursor]
+    let end = onset.core.chars.skip_spaces_back(until, 0, cursor)
+    let .Some(before) = onset.core.strings.before(until[..end], whole) else { return Edges { inside } }
+    let behind: view str = field.text[cursor..]
+    let is_glued_behind = end == cursor && behind.len() > 0 && std.text.is_alphanumeric(std.text.decode_char(behind, 0).c)
+    Edges {
+        before: if ends_with_a_space(before) { "" } else { last_of(before).to_owned() }
+        behind: if is_glued_behind { first_of(behind).to_owned() } else { "" }
+        inside
+    }
+}
+
+/// Whether `text` ends with a space, or is empty.
+priv fn ends_with_a_space(text: str) -> bool { onset.core.chars.skip_spaces_back(text, 0, text.len()) < text.len() || text.len() == 0 }
+
+/// Where the paragraphs meet in `text`, in bytes.
+priv fn Edges.places(edges: Edges, text: str) -> Vec<u64> {
+    let places: Vec<u64> = []
+    if edges.before.len() > 0 && std.text.find_sub_in(text, 0, text.len(), edges.before) is .Some(at) { places.push(at + edges.before.len()) }
+    if edges.behind.len() > 0 && (try text.rfind(edges.behind)) is .Ok(at) { places.push(at) }
+    // A name at either side may have been corrected, so one of the two is enough.
+    let from: u64 = 0
+    for seam in edges.inside {
+        let place = seam_after(text, from, seam)
+        if place > 0 {
+            from = place
+            places.push(from)
+        }
+    }
+    places.sort()
+    places
+}
+
+/// Where the two paragraphs of `seam` meet in `text` from `from` on, or 0.
+priv fn seam_after(text: str, from: u64, seam: Seam) -> u64 {
+    if std.text.find_sub_in(text, from, text.len(), "${seam.end}${seam.start}") is .Some(at) { return at + seam.end.len() }
+    if seam.start.len() > 3 && std.text.find_sub_in(text, from, text.len(), seam.start) is .Some(at) { return at }
+    if seam.end.len() > 3 && std.text.find_sub_in(text, from, text.len(), seam.end) is .Some(at) { return at + seam.end.len() }
+    0
+}
+
+/// The first characters of `text`, as many as find a place again.
+priv fn first_of(text: str) -> view str {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < text.len() && n < EDGE {
+        at += std.text.decode_char(text, at).len
+        n += 1
+    }
+    text[..at]
+}
+
+/// The last characters of `text`, as many as find a place again.
+priv fn last_of(text: str) -> view str {
+    let at = text.len()
+    let n: u64 = 0
+    while at > 0 && n < EDGE {
+        at = std.text.char_start_before(text, at)
+        n += 1
+    }
+    text[at..]
+}
+
+/// The words of what was read, without the ones cut at its ends.
+priv fn whole_words(field: onset.core.ports.FieldText, edges: Edges) -> Vec<onset.text.learn.judge.Word> {
+    let text: view str = field.text
+    let found: Vec<onset.text.learn.judge.Word> = []
+    let from: u64 = 0
+    let places = edges.places(text)
+    places.push(text.len())
+    for to in places {
+        for word in onset.text.learn.judge.words(text[from..to]) {
+            found.push(onset.text.learn.judge.Word { text: word.text.clone(), start: from + word.start, end: from + word.end, starts_sentence: word.starts_sentence })
+        }
+        from = to
+    }
+    if text.len() == 0 { return found }
+    if field.start > 0 && found.len() > 0 {
+        if std.text.is_whitespace(std.text.decode_char(text, 0).c) {
+            found[0].starts_sentence = text.byte(0) == '\n'
+        } else {
+            found.drop_front(1)
+        }
+    }
+    if !field.at_end && found.len() > 0 && !ends_with_a_space(text) { found.truncate(found.len() - 1) }
+    found
+}
+
+/// Two words that are the same: where each stands.
+@derive(Copy)
+pub struct Pair { pub old: u64, pub new: u64 }
+
+/// The longest run of words both have in the same order. `is_same` says whether the old word at its first
+/// place is the new one at its second.
+pub fn same_words(old: u64, new: u64, is_same: (u64, u64) -> bool) -> Vec<Pair> {
+    let shorter = std.num.min(old, new)
+    let head: u64 = 0
+    while head < shorter && is_same(head, head) { head += 1 }
+    let tail: u64 = 0
+    while tail < shorter - head && is_same(old - tail - 1, new - tail - 1) { tail += 1 }
+    let pairs: Vec<Pair> = Vec.with_capacity(shorter)
+    for i in 0..head { pairs.push(Pair { old: i, new: i }) }
+    let rows = old - tail - head
+    let width = new - tail - head + 1
+    if rows > 0 && width > 1 {
+        // The longest run from each two places on.
+        let best: Vec<u16> = Vec.filled((rows + 1) * width, 0)
+        let i = rows
+        while i > 0 {
+            i -= 1
+            let j = width - 1
+            while j > 0 {
+                j -= 1
+                best[i * width + j] = if is_same(head + i, head + j) {
+                    best[(i + 1) * width + j + 1] + 1
+                } else {
+                    std.num.max(best[(i + 1) * width + j], best[i * width + j + 1])
+                }
+            }
+        }
+        let j: u64 = 0
+        while i < rows && j + 1 < width {
+            if is_same(head + i, head + j) {
+                pairs.push(Pair { old: head + i, new: head + j })
+                i += 1
+                j += 1
+            } else if best[(i + 1) * width + j] >= best[i * width + j + 1] {
+                i += 1
+            } else {
+                j += 1
+            }
+        }
+    }
+    for i in 0..tail { pairs.push(Pair { old: old - tail + i, new: new - tail + i }) }
+    pairs
+}
+
+/// Words of the old text, and those that stand there now.
+@derive(Copy)
+pub struct Hunk { pub old: onset.core.voice.Span, pub new: onset.core.voice.Span }
+
+/// The stretches between the words that stayed.
+pub fn hunks(same: [Pair], old_len: u64, new_len: u64) -> Vec<Hunk> {
+    let out: Vec<Hunk> = []
+    let old: u64 = 0
+    let new: u64 = 0
+    for i in 0..same.len() + 1 {
+        let next = if i < same.len() { same[i] } else { Pair { old: old_len, new: new_len } }
+        if next.old > old || next.new > new { out.push(Hunk { old: span(old, next.old), new: span(new, next.new) }) }
+        old = next.old + 1
+        new = next.new + 1
+    }
+    out
+}

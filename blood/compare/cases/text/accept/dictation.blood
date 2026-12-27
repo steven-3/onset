@@ -1,0 +1,21 @@
+namespace compare.text.accept.dictation
+
+@derive(std.Json)
+priv struct Dictated { rules: str, wrote: str, names: Vec<str> }
+
+priv fn edit(it: Dictated) -> compare.text.accept.Judged {
+    compare.text.accept.cuts.seen(onset.text.accept.dictation.edit_from_dictation_model(it.rules, it.wrote, it.names))
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "may_help" => c.run(onset.text.accept.dictation.dictation_model_may_help)
+        "edit" => c.run(edit)
+        _ => {}
+    }
+}
+
+@export("compare_text_accept_dictation")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

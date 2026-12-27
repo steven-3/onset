@@ -1,8 +1,10 @@
 use crate::table::Module;
+use crate::text_accept::{edited, edits, test_texts};
 
 use open_text::accept::prompt::{
-    ends_in_a_title, list_marker_len, lower_words, sentence_len, so_says_what_for, word_spans,
-    word_stem,
+    asks_for_an_action, corrects_itself, dropped_qualifier, empty_tag, ends_in_a_title, list_marker_len,
+    lost_a_question, lower_words, opens_a_question, sentence_len, so_says_what_for, without_fluff,
+    without_opener, word_spans, word_stem,
 };
 
 pub fn cases(module: &mut Module) {
@@ -40,4 +42,29 @@ pub fn cases(module: &mut Module) {
     }
     rests.extend(texts.iter().take(20_000).map(|text| lower_words(text)));
     module.case("so_says_what_for", rests, |rest| so_says_what_for(rest));
+
+    let mut said = test_texts();
+    let long: Vec<String> = said.iter().filter(|text| text.contains(' ')).cloned().collect();
+    for _ in 0..20_000 {
+        let times = 1 + random.below(4);
+        let from = random.pick(&long).clone();
+        said.push(edited(&from, times, &mut random));
+    }
+    said.extend(module.some_texts(3_000));
+    module.case("without_opener", said.iter().cloned(), |text| without_opener(text));
+    module.case("corrects_itself", said.iter().cloned(), |text| corrects_itself(text));
+    module.case("asks_for_an_action", said.iter().cloned(), |text| asks_for_an_action(text));
+    module.case("opens_a_question", said.iter().cloned(), |text| opens_a_question(&lower_words(text)));
+    module.case("fluff", said.iter().cloned(), |text| without_fluff(text, false));
+    module.case("fluff_of_a_list", said.iter().cloned(), |text| without_fluff(text, true));
+    let edits = edits(module, 20_000);
+    module.case("lost_a_question", edits.iter().cloned(), |edit| lost_a_question(&edit.raw, &edit.wrote));
+    module.case("dropped_qualifier", edits.iter().cloned(), |edit| dropped_qualifier(&edit.raw, &edit.wrote));
+    let tags = edits.into_iter().map(|mut edit| {
+        edit.raw += random.pick(&[", right?", ", you know what I mean?", ", Right? ", " right?", ""]);
+        edit
+    });
+    module.case("empty_tag", tags.collect::<Vec<_>>(), |edit| {
+        empty_tag(&edit.raw, Some(edit.wrote.as_str()).filter(|next| !next.is_empty()))
+    });
 }

@@ -1,0 +1,1326 @@
+namespace onset.text.smart.numbers
+
+// Numbers as a writer puts them: "3:30 PM", "$25", "50%", "2026", "342 emails", "version 2.1". The
+// speech models already write most numbers as digits, so this fixes how they write times ("3.30pm",
+// "3:30 p.m."), converts the number words they leave and joins the ones they wrote half in digits
+// ("2 hundred", "twenty 5"). Numbers from ten on become figures, unless they are part of an idiom
+// ("a hundred times", "in her twenties", "the eleventh hour") or may be two numbers. Whether a
+// smaller one does is decided in `counts`. "Three thirty" is a time after "at" or before "tomorrow"
+// and stays elsewhere. "Two fifty five" is "255" and "three oh two" is "302", unless a time or a
+// count fits as well. The port of `crates/inflect-text/src/smart/numbers.rs`.
+
+@derive(Copy, Eq)
+pub enum Class { Unit, Teen, Tens, Hundred, Thousand, Million, Billion }
+
+/// What a number word says, and whether it is the ordinal form.
+@derive(Copy)
+pub struct Number {
+    pub value: u64
+    pub class: Class
+    pub ordinal: bool
+}
+
+priv fn cardinal(value: u64, class: Class) -> Option<Number> { .Some(Number { value, class, ordinal: false }) }
+
+priv fn nth(value: u64, class: Class) -> Option<Number> { .Some(Number { value, class, ordinal: true }) }
+
+/// The number that `part`, a word or a part of one, says in any case.
+pub fn number_word(part: str) -> Option<Number> {
+    if part.len() < 3 || part.len() > 11 { return .None }
+    match onset.core.chars.ascii_lowercase(part) {
+        "zero" => cardinal(0, .Unit)
+        "one" => cardinal(1, .Unit)
+        "two" => cardinal(2, .Unit)
+        "three" => cardinal(3, .Unit)
+        "four" => cardinal(4, .Unit)
+        "five" => cardinal(5, .Unit)
+        "six" => cardinal(6, .Unit)
+        "seven" => cardinal(7, .Unit)
+        "eight" => cardinal(8, .Unit)
+        "nine" => cardinal(9, .Unit)
+        "ten" => cardinal(10, .Teen)
+        "eleven" => cardinal(11, .Teen)
+        "twelve" => cardinal(12, .Teen)
+        "thirteen" => cardinal(13, .Teen)
+        "fourteen" => cardinal(14, .Teen)
+        "fifteen" => cardinal(15, .Teen)
+        "sixteen" => cardinal(16, .Teen)
+        "seventeen" => cardinal(17, .Teen)
+        "eighteen" => cardinal(18, .Teen)
+        "nineteen" => cardinal(19, .Teen)
+        "twenty" => cardinal(20, .Tens)
+        "thirty" => cardinal(30, .Tens)
+        "forty" => cardinal(40, .Tens)
+        "fifty" => cardinal(50, .Tens)
+        "sixty" => cardinal(60, .Tens)
+        "seventy" => cardinal(70, .Tens)
+        "eighty" => cardinal(80, .Tens)
+        "ninety" => cardinal(90, .Tens)
+        "hundred" => cardinal(100, .Hundred)
+        "thousand" => cardinal(1_000, .Thousand)
+        "million" => cardinal(1_000_000, .Million)
+        "billion" => cardinal(1_000_000_000, .Billion)
+        "first" => nth(1, .Unit)
+        "second" => nth(2, .Unit)
+        "third" => nth(3, .Unit)
+        "fourth" => nth(4, .Unit)
+        "fifth" => nth(5, .Unit)
+        "sixth" => nth(6, .Unit)
+        "seventh" => nth(7, .Unit)
+        "eighth" => nth(8, .Unit)
+        "ninth" => nth(9, .Unit)
+        "tenth" => nth(10, .Teen)
+        "eleventh" => nth(11, .Teen)
+        "twelfth" => nth(12, .Teen)
+        "thirteenth" => nth(13, .Teen)
+        "fourteenth" => nth(14, .Teen)
+        "fifteenth" => nth(15, .Teen)
+        "sixteenth" => nth(16, .Teen)
+        "seventeenth" => nth(17, .Teen)
+        "eighteenth" => nth(18, .Teen)
+        "nineteenth" => nth(19, .Teen)
+        "twentieth" => nth(20, .Tens)
+        "thirtieth" => nth(30, .Tens)
+        "fortieth" => nth(40, .Tens)
+        "fiftieth" => nth(50, .Tens)
+        "sixtieth" => nth(60, .Tens)
+        "seventieth" => nth(70, .Tens)
+        "eightieth" => nth(80, .Tens)
+        "ninetieth" => nth(90, .Tens)
+        _ => .None
+    }
+}
+
+pub fn is_month_name(word: str) -> bool {
+    match word {
+        "april" | "august" | "december" | "february" | "january" | "july" | "june" | "march" | "may" | "november"
+            | "october" | "september" => true
+        _ => false
+    }
+}
+
+/// Words after which "twenty twenty four" is a year.
+priv fn is_year_cue(word: str) -> bool {
+    match word {
+        "after" | "around" | "autumn" | "before" | "by" | "during" | "early" | "fall" | "from" | "in" | "late" | "mid"
+            | "of" | "since" | "spring" | "summer" | "till" | "until" | "winter" | "year" => true
+        _ => false
+    }
+}
+
+/// A number in words, and where it ends.
+@derive(Copy)
+pub struct Phrase {
+    pub value: u64
+    /// The index after the last word of the phrase.
+    pub end: u64
+    pub ordinal: bool
+    priv words: u64
+    /// Read as two halves of a year: "nineteen ninety nine".
+    priv year: bool
+}
+
+/// What is written for the words from one on, and the index after the last of them.
+pub struct Written { pub text: str, pub end: u64 }
+
+priv fn written(move text: str, end: u64) -> Option<Written> { .Some(Written { text, end }) }
+
+/// `text`, and what stands after the last word before `end`.
+priv fn with_trail(words: [onset.text.smart.words.Word], move text: str, end: u64) -> Option<Written> {
+    text.push(words[end - 1].trail)
+    .Some(Written { text, end })
+}
+
+pub fn format_numbers(text: str, figures: onset.text.smart.counts.Figures) -> Option<str> {
+    // A line ends what a number could count, so each is read alone.
+    let out = std.text.with_capacity(text.len() + 16)
+    let changed = false
+    let from: u64 = 0
+    while true {
+        let to = text.find_byte_in(from, text.len(), '\n')
+        let line: view str = text[from..to]
+        let leads_a_list = line.ends_with(":") && to + 1 < text.len() && text.byte(to + 1) != '\n'
+        if format_line(line, figures, leads_a_list) is .Some(better) {
+            changed = true
+            out.push(better)
+        } else {
+            out.push(line)
+        }
+        if to == text.len() { break }
+        out.push("\n")
+        from = to + 1
+    }
+    if changed { .Some(out) } else { .None }
+}
+
+priv fn format_line(text: str, figures: onset.text.smart.counts.Figures, leads_a_list: bool) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        // "We are at fifty five. Fifteen more came.": "55. 15" reads as one number.
+        if out.ends_in_a_figure() && onset.text.smart.counts.starts_sentence(words, i) && parse_phrase(words, i) is .Some(phrase) {
+            for word in words[i..phrase.end] { out.word(word) }
+            i = phrase.end
+            continue
+        }
+        if rewrite_at(words, i, figures, leads_a_list) is .Some(better) {
+            out.gap(words[i].gap)
+            out.push(words[i].lead)
+            out.push(better.text)
+            i = better.end
+            changed = true
+        } else {
+            out.word(words[i])
+            i += 1
+        }
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+priv fn rewrite_at(words: [onset.text.smart.words.Word], i: u64, figures: onset.text.smart.counts.Figures, leads_a_list: bool) -> Option<Written> {
+    let date = date_at(words, i)
+    if date.is_some() { return date }
+    let time = time_at(words, i)
+    if time.is_some() { return time }
+    let name = name_at(words, i)
+    if name.is_some() { return name }
+    let place = place_at(words, i, figures)
+    if place.is_some() { return place }
+    let amount = amount_at(words, i, figures)
+    if amount.is_some() { return amount }
+    small_at(words, i, figures, leads_a_list)
+}
+
+/// Words that may follow a year, which show the number ended there: "in twenty twenty four we
+/// shipped". A noun after it makes it a count instead: "in twenty thirty minutes".
+priv fn may_follow_a_year(word: str) -> bool {
+    match word {
+        "a" | "after" | "again" | "already" | "and" | "at" | "because" | "before" | "but" | "did" | "for" | "had"
+            | "has" | "he" | "i" | "in" | "is" | "it" | "on" | "or" | "she" | "so" | "the" | "then" | "they" | "to" | "too"
+            | "until" | "was" | "we" | "when" | "while" | "will" | "with" | "would" | "yet" | "you" => true
+        _ => false
+    }
+}
+
+/// A pause, the end, or a word that may follow a year comes after it.
+priv fn ends_year(words: [onset.text.smart.words.Word], year: Phrase) -> bool {
+    words[year.end - 1].ends_clause() || year.end >= words.len() || may_follow_a_year(words[year.end].lower())
+}
+
+/// "The twenty twenty six budget", "January twenty nineteen": a year with no word before it that says
+/// so. Only from 1900 to 2039, and never where two numbers fit: "twenty thirty people", "maybe twenty
+/// thirty".
+priv fn is_plain_year(words: [onset.text.smart.words.Word], i: u64, year: Phrase) -> bool {
+    if year.value < 1900 || year.value > 2039 || (year.value % 10 == 0 && year.value != 2020) || (i > 0 && is_number(words[i - 1])) { return false }
+    if words[year.end - 1].trail.len() > 0 || year.end >= words.len() { return true }
+    let next = words[year.end].lower()
+    !(is_number(words[year.end]) || is_unit(next) || next is "vision" | "hindsight" || onset.text.smart.counts.counts_something(words, year.end))
+}
+
+/// Years spoken as two numbers: "in twenty twenty four" is "in 2024" and "June first twenty twenty
+/// six" is "June first 2026". Runs before filler removal, which takes "twenty twenty" for a stutter.
+pub fn format_spoken_years(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        if parse_year(words, i) is .Some(year) && is_said_as_a_year(words, i, year) {
+            out.gap(words[i].gap)
+            out.push(words[i].lead)
+            out.text.push_u64(year.value)
+            out.push(words[year.end - 1].trail)
+            i = year.end
+            changed = true
+        } else {
+            out.word(words[i])
+            i += 1
+        }
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+priv fn is_said_as_a_year(words: [onset.text.smart.words.Word], i: u64, year: Phrase) -> bool {
+    let cued = i > 0 && words[i - 1].trail.len() == 0 && ends_year(words, year) && (is_year_cue(words[i - 1].lower()) || ends_date_day(words, i))
+    cued || is_plain_year(words, i, year)
+}
+
+/// Words before a month that make it a date: "on March first", "is june third".
+priv fn is_date_cue(word: str) -> bool {
+    match word {
+        "after" | "before" | "by" | "early" | "every" | "for" | "from" | "is" | "last" | "late" | "mid" | "next"
+            | "of" | "on" | "since" | "starting" | "this" | "through" | "till" | "until" | "was" => true
+        _ => false
+    }
+}
+
+/// The month of a date: the recognizer wrote it as a name, capitalized inside a sentence, or a word
+/// such as "on" comes before it. "You may first" and "March first to the left" are not.
+priv fn is_month(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    let month = words[i]
+    if month.trail.len() > 0 || month.lead.len() > 0 || !is_month_name(month.lower()) { return false }
+    (month.starts_upper() && !onset.text.smart.counts.starts_sentence(words, i))
+        || (i > 0 && words[i - 1].trail.len() == 0 && is_date_cue(words[i - 1].lower()))
+}
+
+/// Word `i` follows the ordinal day of a date: "June first", "March twenty first".
+priv fn ends_date_day(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    for len in 1..=2 {
+        if i < len + 1 { return false }
+        let month = i - len - 1
+        if is_month(words, month) && parse_phrase(words, month + 1) is .Some(day) && day.end == i && day.ordinal && day.value >= 1 && day.value <= 31 { return true }
+    }
+    false
+}
+
+/// "march twenty first two thousand twenty six" is "March 21, 2026".
+priv fn date_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if !is_month(words, i) || i + 1 >= words.len() { return .None }
+    let month = words[i]
+    // Spoken dates use the ordinal: "March twenty first". "march one" may be the verb.
+    let .Some(day) = parse_phrase(words, i + 1) else { return .None }
+    let value = day.value
+    let end = day.end
+    let ordinal = day.ordinal
+    if !ordinal && value % 10 == 0 && words[end - 1].trail.len() == 0 && end < words.len() && words[end].is("second") {
+        value += 2
+        ordinal = true
+        end += 1
+    }
+    if !ordinal || value < 1 || value > 31 || words[i + 1].starts_upper() { return .None }
+    let text = ""
+    if month.starts_upper() { text.push(month.core) } else { onset.text.smart.words.push_capitalized(mut text, month.lower()) }
+    text.push(" ")
+    text.push_u64(value)
+    if words[end - 1].trail.len() == 0 && year_of_a_date(words, end) is .Some(year) && year.value >= 1_000 && year.value <= 2_099 {
+        text.push(", ")
+        text.push_u64(year.value)
+        end = year.end
+    }
+    with_trail(words, move text, end)
+}
+
+priv fn year_of_a_date(words: [onset.text.smart.words.Word], at: u64) -> Option<Phrase> {
+    let year = parse_year(words, at)
+    if year.is_some() { return year }
+    let phrase = parse_phrase(words, at)
+    if phrase.is_some() { return phrase }
+    digit_year(words, at)
+}
+
+/// An hour, and the minutes if they were said.
+@derive(Copy)
+struct Clock { hour: u64, minutes: Option<u64>, end: u64 = 0 }
+
+/// "3.30pm", "3:30 p.m.", "9am" and "three thirty pm" are "3:30 PM" and "9 AM".
+priv fn time_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    let word = words[i]
+    // "3.30pm" and "9am" in one word. The longest is "12:30pm".
+    let digits_first = std.text.is_ascii_digit(word.core.byte(0))
+    if digits_first && word.core.len() > 2 && word.core.len() <= 7 {
+        let lower = word.lower()
+        let am = lower.ends_with("am")
+        if (am || lower.ends_with("pm")) && clock(lower[..lower.len() - 2]) is .Some(time) { return .Some(Written { text: clock_text(time, am, word.trail), end: i + 1 }) }
+    }
+    let plain = plain_time_at(words, i)
+    if plain.is_some() { return plain }
+    if word.trail.len() > 0 { return .None }
+    let .Some(time) = said_time(words, i) else { return .None }
+    let next = time.end
+    if time.hour < 1 || time.hour > 12 || next >= words.len() { return .None }
+    let marker = words[next]
+    let am = false
+    match marker.lower() {
+        "am" | "a.m" => { am = true }
+        "pm" | "p.m" => {}
+        _ => { return .None }
+    }
+    if marker.lead.len() > 0 || words[next - 1].trail.contains(",") { return .None }
+    // "It is at three thirty. Am I late?"
+    if words[next - 1].ends_sentence() && (marker.core == "am" || marker.core == "Am") { return .None }
+    // The full stop of "p.m." ends a sentence only when nothing follows or a capital does.
+    let trail = marker.trail
+    if marker.core.contains(".") && trail.starts_with(".") && next + 1 < words.len() && (!words[next + 1].starts_upper() || trail.contains(",")) { trail = trail[1..] }
+    .Some(Written { text: clock_text(time, am, trail), end: next + 1 })
+}
+
+/// The hour and minutes at word `i`, in digits or in words, for the "AM" or "PM" after them.
+priv fn said_time(words: [onset.text.smart.words.Word], i: u64) -> Option<Clock> {
+    if clock(words[i].core) is .Some(time) { return .Some(Clock { hour: time.hour, minutes: time.minutes, end: i + 1 }) }
+    let .Some(hour) = parse_phrase(words, i) else { return .None }
+    if hour.words != 1 || hour.ordinal { return .None }
+    if parse_phrase(words, i + 1) is .Some(minutes) && !minutes.ordinal && minutes.value >= 10 && minutes.value <= 59 {
+        return .Some(Clock { hour: hour.value, minutes: .Some(minutes.value), end: minutes.end })
+    }
+    // "three oh five pm"
+    if minutes_after_oh(words, i + 1) is .Some(minutes) && minutes > 0 { return .Some(Clock { hour: hour.value, minutes: .Some(minutes), end: i + 3 }) }
+    .Some(Clock { hour: hour.value, minutes: .None, end: hour.end })
+}
+
+/// The "five" of "oh five".
+priv fn minutes_after_oh(words: [onset.text.smart.words.Word], at: u64) -> Option<u64> {
+    if at + 1 < words.len() && words[at].is("oh") && words[at].trail.len() == 0 { single_digit(words[at + 1]) } else { .None }
+}
+
+/// The hour and minutes that number words say: "ten thirty", "six oh five", "nine".
+priv fn spoken_clock(words: [onset.text.smart.words.Word], i: u64) -> Option<Clock> {
+    let .Some(hour) = parse_phrase(words, i) else { return .None }
+    if hour.ordinal || hour.words != 1 || hour.value < 1 || hour.value > 12 || words[i].core.contains("-") { return .None }
+    if words[i].trail.len() == 0 {
+        if parse_phrase(words, hour.end) is .Some(minutes) && !minutes.ordinal && minutes.value >= 10 && minutes.value <= 59 {
+            return .Some(Clock { hour: hour.value, minutes: .Some(minutes.value), end: minutes.end })
+        }
+        if minutes_after_oh(words, hour.end) is .Some(minutes) { return .Some(Clock { hour: hour.value, minutes: .Some(minutes), end: hour.end + 2 }) }
+    }
+    .Some(Clock { hour: hour.value, minutes: .None, end: hour.end })
+}
+
+/// Words after a time of day: "three thirty tomorrow", "at nine on Monday".
+priv fn follows_a_time(word: str) -> bool { word is "today" | "tomorrow" | "tonight" | "sharp" }
+
+/// What has a time of day in front of it: "the ten thirty call".
+priv fn is_timed(word: str) -> bool {
+    match word {
+        "appointment" | "bus" | "call" | "class" | "flight" | "meeting" | "session" | "showing" | "slot" | "standup"
+            | "train" => true
+        _ => false
+    }
+}
+
+priv fn is_part_of_a_day(word: str) -> bool { word is "morning" | "afternoon" | "evening" }
+
+/// "At ten thirty" is "at 10:30" and "at three" is "at 3", with no AM or PM said. "The flight is three
+/// thirty from Seattle" may be one, and stays.
+priv fn plain_time_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if i > 0 && is_number(words[i - 1]) { return .None }
+    let .Some(time) = spoken_clock(words, i) else { return .None }
+    let end = time.end
+    let has_next = words[end - 1].trail.len() == 0 && end < words.len()
+    let next = if has_next { words[end].lower() } else { "" }
+    // AM and PM are for the rule after this one, and an odd minute may be a count.
+    if next is "am" | "pm" | "a.m" | "p.m" { return .None }
+    let day = follows_a_time(next) || says_a_day(words, end, next)
+    let before = if i > 0 && words[i - 1].trail.len() == 0 { words[i - 1].lower() } else { "" }
+    let is_time = match time.minutes {
+        .None => next == "o'clock" || (day && is_time_cue(before)) || (hour_alone_fits(time.hour, day, !has_next || ends_a_time(next)) && (before == "at" || end_of_a_span(words, i, false)))
+        .Some(minutes) => {
+            minutes % 5 == 0 && !(has_next && (onset.text.smart.counts.counts_something(words, end) || is_size(next) || is_number(words[end])))
+                && (day
+                    || before is "at" | "until" | "till" | "before" | "after" | "since"
+                    || (before is "by" | "around" && minutes % 15 == 0)
+                    || (before == "from" && starts_a_span(words, end))
+                    || end_of_a_span(words, i, true)
+                    || (before is "the" | "my" | "our" | "a" && is_timed(next)))
+        }
+    }
+    if !is_time { return .None }
+    let text = ""
+    text.push_u64(time.hour)
+    push_minutes(mut text, time.minutes)
+    with_trail(words, move text, end)
+}
+
+priv fn hour_alone_fits(hour: u64, day: bool, ends: bool) -> bool { (hour > 1 && ends) || day }
+
+/// "On Monday", "this evening", "in the morning". `next` is the word at `end`.
+priv fn says_a_day(words: [onset.text.smart.words.Word], end: u64, next: str) -> bool {
+    match next {
+        "on" | "this" => {
+            if end + 1 >= words.len() { return false }
+            let day = words[end + 1].lower()
+            is_day(day) || is_part_of_a_day(day)
+        }
+        "in" => end + 2 < words.len() && words[end + 1].is("the") && is_part_of_a_day(words[end + 2].lower())
+        _ => false
+    }
+}
+
+/// Words that go on after a time: "at nine and", "at six for dinner".
+priv fn ends_a_time(word: str) -> bool {
+    match word {
+        "again" | "already" | "and" | "because" | "but" | "each" | "every" | "for" | "if" | "instead" | "or" | "please"
+            | "so" | "till" | "to" | "until" | "with" => true
+        _ => false
+    }
+}
+
+priv fn is_day(word: str) -> bool {
+    match word {
+        "friday" | "monday" | "saturday" | "sunday" | "thursday" | "tuesday" | "wednesday" | "weekdays" | "weekends" => true
+        _ => false
+    }
+}
+
+priv fn links_a_span(word: str) -> bool { word is "to" | "until" | "till" | "or" | "and" }
+
+/// "To six" follows a time that ends before word `at`: "from nine thirty to six".
+priv fn starts_a_span(words: [onset.text.smart.words.Word], at: u64) -> bool {
+    if words[at - 1].trail.len() > 0 || at >= words.len() || words[at].trail.len() > 0 || !links_a_span(words[at].lower()) { return false }
+    let .Some(time) = spoken_clock(words, at + 1) else { return false }
+    on_five_minutes(time.minutes, true) && !(words[time.end - 1].trail.len() == 0 && onset.text.smart.counts.counts_something(words, time.end))
+}
+
+priv fn on_five_minutes(minutes: Option<u64>, without: bool) -> bool { if minutes is .Some(m) { m % 5 == 0 } else { without } }
+
+/// The time at word `i` ends a span, and one of its ends says that it is one: "from nine thirty to
+/// six", "from ten to eleven thirty". `minutes` says the time at word `i` has minutes.
+priv fn end_of_a_span(words: [onset.text.smart.words.Word], i: u64, minutes: bool) -> bool {
+    if i == 0 || !links_a_span(words[i - 1].lower()) { return false }
+    for back in 2..=5 {
+        if i < back + 1 { return false }
+        let from = i - back - 1
+        if words[from].lower() is "from" | "at" && spoken_clock(words, from + 1) is .Some(time) && time.end == i - 1 && on_five_minutes(time.minutes, minutes) { return true }
+    }
+    false
+}
+
+/// "3", "3.30" or "3:30" as an hour and minutes.
+priv fn clock(text: [u8]) -> Option<Clock> {
+    let hour: u64 = 0
+    let at: u64 = 0
+    while at < text.len() && at < 2 && std.text.is_ascii_digit(text[at]) {
+        hour = hour * 10 + (text[at] - '0').to_u64()
+        at += 1
+    }
+    if at == 0 || hour < 1 || hour > 12 { return .None }
+    if at == text.len() { return .Some(Clock { hour, minutes: .None }) }
+    if (text[at] != '.' && text[at] != ':') || text.len() != at + 3 { return .None }
+    let .Some(minutes) = onset.text.smart.words.whole(text[at + 1..]) else { return .None }
+    if minutes >= 60 { return .None }
+    .Some(Clock { hour, minutes: .Some(minutes) })
+}
+
+/// ":05", or nothing when no minutes were said.
+priv fn push_minutes(mut out: str, minutes: Option<u64>) {
+    let .Some(m) = minutes else { return }
+    out.push(":")
+    push_two(mut out, m)
+}
+
+/// A number under 100 in two digits.
+priv fn push_two(mut out: str, n: u64) {
+    if n < 10 { out.push("0") }
+    out.push_u64(n)
+}
+
+priv fn clock_text(time: Clock, am: bool, trail: str) -> str {
+    let text = ""
+    text.push_u64(time.hour)
+    push_minutes(mut text, time.minutes)
+    text.push(if am { " AM" } else { " PM" })
+    text.push(trail)
+    text
+}
+
+/// "Q three revenue" is "Q3 revenue" and "the M four chip" is "the M4 chip": a letter and a number
+/// are one name. "I", "A" and "O" are words, and "press C two times" counts something.
+priv fn name_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    let letter = words[i].core
+    if letter.len() != 1 || words[i].trail.len() > 0 || i + 1 >= words.len() || !std.text.is_ascii_upper(letter.byte(0)) || letter is "A" | "I" | "O" { return .None }
+    let number = words[i + 1]
+    if number.lead.len() > 0 { return .None }
+    let .Some(value) = small_cardinal(number) else { return .None }
+    if value == 0 { return .None }
+    if number.trail.len() == 0 && i + 2 < words.len() {
+        let after = words[i + 2].lower()
+        if is_number(words[i + 2]) || after is "of" | "point" | "or" || onset.text.smart.counts.counts_no_name(words, i + 2) { return .None }
+        // "Rooms B two to five", but "from S three to R two".
+        if after == "to" && i + 3 < words.len() && is_number(words[i + 3]) { return .None }
+    }
+    let text = letter.to_owned()
+    text.push_u64(value)
+    with_trail(words, move text, i + 2)
+}
+
+/// "In second place" is "in 2nd place" and "first and second place" is "1st and 2nd place", but "the
+/// second place we saw" and "in the first place" stay. Professional keeps the words.
+priv fn place_at(words: [onset.text.smart.words.Word], i: u64, figures: onset.text.smart.counts.Figures) -> Option<Written> {
+    if figures == .Formal { return .None }
+    let .Some(value) = place_number(words, i) else { return .None }
+    if onset.text.smart.counts.starts_sentence(words, i) { return .None }
+    let noun = i + 1
+    if noun < words.len() && words[noun].lower() is "and" | "or" && place_number(words, noun + 1).is_some() { noun += 2 }
+    if noun >= words.len() { return .None }
+    let place = words[noun].lower()
+    // "The 5th floor", "in 2nd place".
+    if !(place is "floor" | "place" | "grade" | "quarter" | "street" | "avenue") { return .None }
+    // "The first quarter" and "the second place we saw".
+    if (value == 1 || place == "place") && words[i - 1].lower() is "the" | "a" | "my" | "your" | "our" { return .None }
+    let text = ""
+    text.push_u64(value)
+    text.push(ordinal_suffix(value))
+    written(move text, i + 1)
+}
+
+/// "first" to "ninth" with nothing around it.
+priv fn place_number(words: [onset.text.smart.words.Word], at: u64) -> Option<u64> {
+    if at >= words.len() || words[at].trail.len() > 0 || words[at].lead.len() > 0 { return .None }
+    if number_word(words[at].core) is .Some(number) && number.ordinal && number.value < 10 { .Some(number.value) } else { .None }
+}
+
+/// A number under ten where a figure is right.
+priv fn small_at(words: [onset.text.smart.words.Word], i: u64, figures: onset.text.smart.counts.Figures, leads_a_list: bool) -> Option<Written> {
+    let word = words[i]
+    let .Some(value) = small_cardinal(word) else { return .None }
+    if (word.starts_upper() && !onset.text.smart.counts.starts_sentence(words, i))
+        || (i > 0 && words[i - 1].trail.len() == 0 && is_number(words[i - 1]))
+        || (word.trail.len() == 0 && i + 1 < words.len() && is_number(words[i + 1]))
+        || follows_point(words, i)
+        || !onset.text.smart.counts.is_figure(words, i, value, figures, leads_a_list) { return .None }
+    let text = ""
+    text.push_u64(value)
+    with_trail(words, move text, i + 1)
+}
+
+/// The digits after "point" belong to the number before it. After a pause they do not: "That was the
+/// point. Twenty people came."
+priv fn follows_point(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    i > 0 && words[i - 1].trail.len() == 0 && words[i - 1].is("point")
+}
+
+/// "zero" to "nine".
+pub fn small_cardinal(word: onset.text.smart.words.Word) -> Option<u64> {
+    if number_word(word.core) is .Some(number) && number.class == .Unit && !number.ordinal { .Some(number.value) } else { .None }
+}
+
+/// "Point five" with no number before it is "0.5" before a unit, or where a value is set: "set the
+/// opacity to point five".
+priv fn leading_point(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if i == 0 || !words[i].is("point") || words[i].trail.len() > 0 || words[i].lead.len() > 0 { return .None }
+    let digits = "0."
+    let end = push_digits(words, i + 1, mut digits)
+    if end == i + 1 { return .None }
+    match words[i - 1].lower() {
+        "about" | "around" | "at" | "by" | "from" | "is" | "just" | "of" | "only" | "or" | "roughly" | "than" | "to" => {}
+        _ => { return .None }
+    }
+    if words[end - 1].trail.len() == 0 {
+        let unit = with_unit(words, end, digits)
+        if unit.is_some() { return unit }
+        if onset.text.smart.counts.counts_something(words, end) { return written(move digits, end) }
+    }
+    let sets = false
+    for word in words[i.saturating_sub(6)..i] { if sets_a_value(word.lower()) { sets = true } }
+    let ends = words[end - 1].trail.len() > 0 || end == words.len()
+    if sets && (ends || words[end].lower() is "and" | "or" | "for" | "on" | "in" | "to") { with_trail(words, move digits, end) } else { .None }
+}
+
+/// The digits said one by one from word `at` on, up to a pause. Gives the index after them.
+priv fn push_digits(words: [onset.text.smart.words.Word], at: u64, mut out: str) -> u64 {
+    let end = at
+    while end < words.len() && single_digit(words[end]) is .Some(digit) {
+        out.push_u64(digit)
+        end += 1
+        if words[end - 1].trail.len() > 0 { break }
+    }
+    end
+}
+
+/// Words near a value that is set or measured.
+priv fn sets_a_value(word: str) -> bool {
+    match word {
+        "bump" | "change" | "changed" | "decrease" | "decreased" | "drop" | "dropped" | "increase" | "increased"
+            | "lower" | "lowered" | "margin" | "opacity" | "raise" | "raised" | "rate" | "ratio" | "reduce" | "reduced"
+            | "scale" | "score" | "set" | "temperature" | "threshold" | "turn" | "value" | "weight" => true
+        _ => false
+    }
+}
+
+/// "Two and a half hours" is "2.5 hours".
+priv fn and_a_half(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if i + 4 >= words.len() || !words[i + 1].is("and") || !words[i + 2].is("a") || !words[i + 3].is("half") { return .None }
+    for word in words[i..i + 4] { if word.trail.len() > 0 { return .None } }
+    if !is_halved(words[i + 4].lower()) { return .None }
+    let .Some(value) = small_or_whole(words[i]) else { return .None }
+    let text = ""
+    text.push_u64(value)
+    text.push(".5")
+    written(move text, i + 4)
+}
+
+priv fn small_or_whole(word: onset.text.smart.words.Word) -> Option<u64> {
+    let small = small_cardinal(word)
+    if small.is_some() { small } else { onset.text.smart.words.whole(word.core) }
+}
+
+priv fn is_halved(word: str) -> bool {
+    match word {
+        "days" | "feet" | "gigabytes" | "gigs" | "hours" | "inches" | "kilometers" | "kilos" | "meters" | "miles"
+            | "minutes" | "months" | "percent" | "pounds" | "seconds" | "weeks" | "years" => true
+        _ => false
+    }
+}
+
+/// `digits` with the unit that follows, or alone.
+priv fn with_unit_or_alone(words: [onset.text.smart.words.Word], number: Written) -> Option<Written> {
+    let unit = with_unit(words, number.end, number.text)
+    if unit.is_some() { unit } else { written(number.text.clone(), number.end) }
+}
+
+/// Number words as digits, with the unit that follows: "twenty five dollars" is "$25", "fifty percent"
+/// is "50%". Digits the recognizer wrote get the same units: "50 percent" is "50%".
+priv fn amount_at(words: [onset.text.smart.words.Word], i: u64, figures: onset.text.smart.counts.Figures) -> Option<Written> {
+    let word = words[i]
+    // "v two" is "v2".
+    if word.core == "v" && word.trail.len() == 0 { return version_at(words, i) }
+    if and_a_half(words, i) is .Some(number) { return with_unit_or_alone(words, number) }
+    let point = leading_point(words, i)
+    if point.is_some() { return point }
+    let said = parse_phrase(words, i)
+    if word.lead.len() == 0 && word.trail.len() == 0 && word.core.byte(0) != '0' && is_figures(word.core) && one_word_at_most(said) { return digits_at(words, i) }
+    // A capitalized number word inside a sentence is part of a name or title.
+    let starts = onset.text.smart.counts.starts_sentence(words, i)
+    if word.starts_upper() && !starts { return .None }
+    if i > 0 && is_number(words[i - 1]) && words[i - 1].trail.len() == 0 { return .None }
+    if follows_point(words, i) { return .None }
+    let after_year_cue = i > 0 && is_year_cue(words[i - 1].lower())
+    let found = if after_year_cue && parse_year(words, i) is .Some(year) && ends_year(words, year) { Option<Phrase>.Some(year) } else { a_hundred(words, i) }
+    if found.is_none() { found = said }
+    let .Some(phrase) = found else { return .None }
+    // "two or three hundred" is two hundred or three hundred: the number shares its scale with a small
+    // number that stays a word.
+    if i >= 2 && phrase.value >= 100 && words[i - 1].lower() is "or" | "to" && words[i - 1].trail.len() == 0 && small_cardinal(words[i - 2]) is .Some(value) && value > 0 { return .None }
+    let names_year = phrase.year
+        || (phrase.value >= 1_000 && phrase.value <= 2_099
+            && (after_year_cue || (phrase.value >= 2_001 && phrase.value <= 2_039 && phrase.words > 2))
+            && !onset.text.smart.counts.counts_something(words, phrase.end))
+    let digits = ""
+    if names_year || onset.text.smart.counts.follows_label(words, i) {
+        digits.push_u64(phrase.value)
+    } else if !push_round_millions(words, phrase, mut digits) {
+        push_grouped(mut digits, phrase.value)
+    }
+    // "point five" after the number.
+    let number = decimal(words, phrase, move digits)
+    let end = number.end
+    let last = words[end - 1]
+    // An ordinal takes no unit ("the first dollar"), and neither does a year ("twenty ten dollar bills"
+    // is not 2010 dollars).
+    if one_unit_each(words, phrase, end) { return .None }
+    let has_next = last.trail.len() == 0 && end < words.len()
+    if has_next && !phrase.ordinal && !phrase.year {
+        let unit = with_unit(words, end, number.text)
+        if unit.is_some() { return unit }
+    }
+    let next = if end < words.len() { words[end].lower() } else { "" }
+    if phrase.year && is_unit(next) { return .None }
+    if has_next && (is_number(words[end]) || is_plural_number(next)) { return .None }
+    if phrase.words == 1 && phrase.value < 10 && end == phrase.end { return .None }
+    if phrase.ordinal && has_next && next == "hour" { return .None }
+    // "Twelve people came." in Professional.
+    if figures == .Formal && !names_year && end == phrase.end && onset.text.smart.counts.starts_sentence(words, onset.text.smart.counts.range_around(words, i) ?? i) {
+        if phrase.words != 2 || phrase.value >= 100 { return .None }
+        let text = word.core.to_owned()
+        text.push("-")
+        text.push(words[i + 1].core)
+        text.push(words[i + 1].trail)
+        return written(move text, end)
+    }
+    if !phrase.ordinal && phrase.value >= 20 && phrase.value % 10 == 0 && has_next && next == "second" && i > 0 && words[i - 1].is("the")
+        && (words[end].ends_clause() || end + 1 == words.len()) {
+        // "It moved to the twenty second."
+        let text = ""
+        text.push_u64(phrase.value.wrapping_add(2))
+        text.push("nd")
+        return with_trail(words, move text, end + 1)
+    }
+    let text = number.text.clone()
+    if phrase.ordinal { text.push(ordinal_suffix(phrase.value)) }
+    with_trail(words, move text, end)
+}
+
+priv fn one_word_at_most(phrase: Option<Phrase>) -> bool { if phrase is .Some(p) { p.words == 1 } else { true } }
+
+priv fn is_figures(core: [u8]) -> bool { core.all({ b => std.text.is_ascii_digit(b) || b == '.' }) }
+
+/// "v two" and "v 2.1" are "v2" and "v2.1".
+priv fn version_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if i + 1 >= words.len() { return .None }
+    let text = "v"
+    if parse_phrase(words, i + 1) is .Some(phrase) && !phrase.ordinal && phrase.value < 100 {
+        let digits = ""
+        digits.push_u64(phrase.value)
+        let number = decimal(words, phrase, move digits)
+        text.push(number.text)
+        return with_trail(words, move text, number.end)
+    }
+    if !is_figures(words[i + 1].core) { return .None }
+    text.push(words[i + 1].core)
+    with_trail(words, move text, i + 2)
+}
+
+/// The digits at word `i` with what belongs to them.
+priv fn digits_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    let core = words[i].core
+    // "3 point 5"
+    if onset.text.smart.words.whole(core) is .Some(value) {
+        let phrase = Phrase { value, end: i + 1, ordinal: false, words: 1, year: false }
+        let number = decimal(words, phrase, core.to_owned())
+        if number.end > i + 1 {
+            return if words[number.end - 1].trail.len() == 0 { with_unit_or_alone(words, number) } else { with_trail(words, number.text.clone(), number.end) }
+        }
+    }
+    // "5 million dollars"
+    if i + 2 < words.len() && words[i + 1].trail.len() == 0 && words[i + 1].lower() is "million" | "billion" && words[i + 2].lower() is "dollars" | "dollar" {
+        return with_unit(words, i + 2, "$core ${words[i + 1].core}")
+    }
+    with_unit(words, i + 1, core)
+}
+
+/// "A hundred and twenty", "a hundred percent", "about a hundred tickets". "A hundred times" and "a
+/// hundred and one reasons" are figures of speech.
+priv fn a_hundred(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> {
+    if words[i].trail.len() > 0 || !words[i].is("a") || i + 1 >= words.len() || !(words[i + 1].lower() is "hundred" | "thousand") { return .None }
+    if i > 0 && words[i - 1].lower() is "half" | "many" { return .None }
+    let .Some(phrase) = phrase_from(words, i + 1, true) else { return .None }
+    if words[phrase.end - 1].trail.len() > 0 || phrase.end >= words.len() {
+        if phrase.end == i + 2 { return .None }
+    } else {
+        let next = words[phrase.end].lower()
+        if is_figure_of_speech(next) { return .None }
+        if phrase.end == i + 2 && !is_unit(next) && !onset.text.smart.counts.counts_something(words, phrase.end) { return .None }
+    }
+    .Some(Phrase { words: phrase.words + 1, ..phrase })
+}
+
+priv fn is_figure_of_speech(word: str) -> bool {
+    match word {
+        "deaths" | "excuses" | "ideas" | "miles" | "pieces" | "questions" | "reasons" | "things" | "times" | "ways"
+            | "words" => true
+        _ => false
+    }
+}
+
+/// "Three million" and "one point five million" keep their word, as people type them. Says whether it
+/// wrote one.
+priv fn push_round_millions(words: [onset.text.smart.words.Word], phrase: Phrase, mut out: str) -> bool {
+    let .Some(scale) = number_word(words[phrase.end - 1].core) else { return false }
+    if (scale.class != .Million && scale.class != .Billion) || phrase.value % scale.value != 0 || phrase.value / scale.value >= 1_000 { return false }
+    out.push_u64(phrase.value / scale.value)
+    out.push(if scale.class == .Million { " million" } else { " billion" })
+    true
+}
+
+priv fn is_unit(word: str) -> bool { word is "percent" | "dollar" | "dollars" | "cent" | "cents" }
+
+/// "twenty one dollar coins" may be twenty coins of one dollar: a count ending in "one" before a
+/// singular unit and a noun reads both ways.
+priv fn one_unit_each(words: [onset.text.smart.words.Word], phrase: Phrase, end: u64) -> bool {
+    phrase.words > 1 && end + 1 < words.len() && words[end - 1].is("one") && words[end].is("dollar") && words[end].trail.len() == 0 && words[end + 1].core.ends_with("s")
+}
+
+/// "nineties" and "hundreds" after a number: "the nineteen nineties".
+priv fn is_plural_number(word: str) -> bool {
+    match word {
+        "eighties" | "fifties" | "forties" | "hundreds" | "millions" | "nineties" | "seventies" | "sixties"
+            | "thirties" | "thousands" | "twenties" => true
+        _ => false
+    }
+}
+
+priv fn with_unit(words: [onset.text.smart.words.Word], at: u64, digits: str) -> Option<Written> {
+    if at >= words.len() || words[at].lead.len() > 0 { return .None }
+    let text = ""
+    match words[at].lower() {
+        "percent" => {
+            text.push(digits)
+            text.push("%")
+        }
+        "dollar" | "dollars" => {
+            text.push("$")
+            text.push(digits)
+            // "twenty five dollars and fifty cents"
+            if words[at].trail.len() == 0 && cents_after(words, at + 1) is .Some(cents) {
+                text.push(".")
+                push_two(mut text, cents.value)
+                return with_trail(words, move text, cents.end)
+            }
+        }
+        _ => { return .None }
+    }
+    with_trail(words, move text, at + 1)
+}
+
+/// Joins what belongs to one number, whether or not the rest of the numbers are formatted: "$14 50
+/// cents" is "$14.50", "ten x faster" is "10x faster", "two K followers" is "2K followers", "two fifty
+/// five" is "255".
+pub fn join_units(text: str) -> Option<str> {
+    let words = onset.text.smart.words.split(text)
+    let out = onset.text.smart.words.Out.with_capacity(text.len())
+    let changed = false
+    let i: u64 = 0
+    while i < words.len() {
+        if joined_at(words, i) is .Some(better) {
+            out.gap(words[i].gap)
+            out.push(words[i].lead)
+            out.push(better.text)
+            i = better.end
+            changed = true
+        } else {
+            out.word(words[i])
+            i += 1
+        }
+    }
+    if changed { .Some(out.finish()) } else { .None }
+}
+
+/// "Dinner at 6 30" is at 6:30. "At 5 20 people came" may be two numbers.
+priv fn time_in_two(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if i == 0 || i + 1 >= words.len() { return .None }
+    let hour = words[i]
+    let minutes = words[i + 1]
+    if hour.lead.len() > 0 || minutes.lead.len() > 0 || minutes.core.len() != 2 || words[i - 1].trail.len() > 0 { return .None }
+    let .Some(h) = onset.text.smart.words.whole(hour.core) else { return .None }
+    let .Some(m) = onset.text.smart.words.whole(minutes.core) else { return .None }
+    if h < 1 || h > 23 || m > 59 || !(words[i - 1].lower() is "at" | "by" | "until" | "till") { return .None }
+    if !minutes.ends_clause() && i + 2 < words.len() && !words[i + 2].starts_line() && !goes_on_after_a_time(words[i + 2].lower()) { return .None }
+    with_trail(words, "${hour.core}:${minutes.core}", i + 2)
+}
+
+priv fn goes_on_after_a_time(word: str) -> bool {
+    match word {
+        "a.m" | "am" | "and" | "because" | "but" | "for" | "if" | "in" | "on" | "or" | "p.m" | "pm" | "so" | "to"
+            | "today" | "tomorrow" | "tonight" | "when" | "with" => true
+        _ => false
+    }
+}
+
+priv fn joined_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    let word = words[i]
+    if word.trail.len() == 0 && std.bytes.of_str(word.core).all({ b => std.text.is_ascii_digit(b) || b == ',' }) {
+        if word.lead == "$" && cents_after(words, i + 1) is .Some(cents) {
+            let text = word.core.to_owned()
+            text.push(".")
+            push_two(mut text, cents.value)
+            return with_trail(words, move text, cents.end)
+        }
+        let time = time_in_two(words, i)
+        return if time.is_some() { time } else { scaled(words, i + 1, word.core) }
+    }
+    // Every number below starts with a number word, or with digits before "hundred" or "thousand".
+    if !may_start_a_number(word.core) { return .None }
+    if i > 0 && words[i - 1].trail.len() == 0 && (is_number(words[i - 1]) || words[i - 1].is("point")) { return .None }
+    let price = price_at(words, i)
+    if price.is_some() { return price }
+    // A capitalized number word inside a sentence is part of a name or title.
+    let named = word.starts_upper() && !onset.text.smart.counts.starts_sentence(words, i)
+    if !named && spoken_hundreds(words, i) is .Some(hundreds) && !may_be_time_or_count(words, i, hundreds) {
+        let digits = ""
+        digits.push_u64(hundreds.value)
+        let number = decimal(words, hundreds, move digits)
+        return with_trail(words, number.text.clone(), number.end)
+    }
+    let .Some(phrase) = parse_phrase(words, i) else { return .None }
+    if phrase.ordinal { return .None }
+    // "One point five x faster" is "1.5x faster".
+    let digits = ""
+    push_grouped(mut digits, phrase.value)
+    let number = decimal(words, phrase, move digits)
+    if words[number.end - 1].trail.len() > 0 { return .None }
+    scaled(words, number.end, number.text)
+}
+
+/// Digits, or a word whose first part is a number.
+priv fn may_start_a_number(core: str) -> bool {
+    std.text.is_ascii_digit(core.byte(0)) || number_word(core[..core.find_byte_in(0, core.len(), '-')]).is_some()
+}
+
+/// "The plan is nine ninety nine a month" is "$9.99 a month".
+priv fn price_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Written> {
+    if words[i].trail.len() > 0 || words[i].core.contains("-") { return .None }
+    let .Some(dollars) = parse_phrase(words, i) else { return .None }
+    if dollars.words != 1 || dollars.ordinal || dollars.value >= 100 { return .None }
+    let .Some(cents) = parse_phrase(words, dollars.end) else { return .None }
+    if cents.ordinal || (cents.value != 49 && cents.value != 95 && cents.value != 99) { return .None }
+    let has_next = words[cents.end - 1].trail.len() == 0 && cents.end < words.len()
+    let next = if has_next { words[cents.end].lower() } else { "" }
+    let per = match next {
+        "each" | "per" | "apiece" => true
+        "a" => cents.end + 1 < words.len() && words[cents.end + 1].lower() is "month" | "year" | "week" | "day" | "piece" | "seat"
+        _ => false
+    }
+    if !per && ((has_next && (is_number(words[cents.end]) || is_unit(next))) || !is_paid(words, i)) { return .None }
+    let text = "$"
+    text.push_u64(dollars.value)
+    text.push(".")
+    text.push_u64(cents.value)
+    with_trail(words, move text, cents.end)
+}
+
+/// The words before word `i` say that something costs, or was bought for, the number there.
+priv fn is_paid(words: [onset.text.smart.words.Word], i: u64) -> bool {
+    for word in words[i.saturating_sub(2)..i] {
+        if word.lower() is "cost" | "costs" | "price" | "priced" | "pay" | "paid" | "charge" | "charged" { return true }
+    }
+    if i < 2 || !words[i - 1].is("for") { return false }
+    for word in words[i.saturating_sub(4)..i] {
+        if word.lower() is "bought" | "buy" | "got" | "sell" | "sells" | "sold" { return true }
+    }
+    false
+}
+
+/// An amount under 100, and the index after its "cents".
+@derive(Copy)
+struct Cents { value: u64, end: u64 }
+
+/// The cents that finish a price whose dollars end before word `at`, with or without "and". "$14 50
+/// cents less" may be two amounts.
+priv fn cents_after(words: [onset.text.smart.words.Word], at: u64) -> Option<Cents> {
+    if at >= words.len() { return .None }
+    if words[at].is("and") { return if words[at].trail.len() == 0 { cents_at(words, at + 1) } else { .None } }
+    let .Some(cents) = cents_at(words, at) else { return .None }
+    if words[cents.end - 1].trail.len() == 0 && cents.end < words.len()
+        && words[cents.end].lower() is "less" | "more" | "off" | "each" | "apiece" | "cheaper" { return .None }
+    .Some(cents)
+}
+
+/// "Ten x faster" is "10x faster" and "two K followers" is "2K followers". A lone "x" may be a variable
+/// and a lone "K" a letter, so the word after must be one that is counted this way.
+priv fn scaled(words: [onset.text.smart.words.Word], at: u64, digits: str) -> Option<Written> {
+    if at >= words.len() || words[at].lead.len() > 0 || words[at].core.len() != 1 { return .None }
+    let mark = words[at]
+    let x = mark.is("x")
+    if !x && !mark.is("k") { return .None }
+    let text = digits.clone()
+    text.push(if x { "x" } else { "K" })
+    // "It went up three x."
+    if x && (mark.ends_clause() || at + 1 == words.len()) && !has_maths(words[..at]) { return with_trail(words, move text, at + 1) }
+    if mark.trail.len() > 0 || at + 1 >= words.len() { return .None }
+    let counted = words[at + 1].lower()
+    let fits = if x { is_multiplied(counted) } else { is_counted_in_thousands(counted) }
+    if fits { written(move text, at + 1) } else { .None }
+}
+
+/// Words of a sum, where "x" is an unknown: "three x plus two".
+priv fn has_maths(words: [onset.text.smart.words.Word]) -> bool {
+    for word in words { if word.lower() is "equals" | "equation" | "minus" | "plus" | "solve" | "variable" { return true } }
+    false
+}
+
+priv fn is_multiplied(word: str) -> bool {
+    match word {
+        "as" | "better" | "bigger" | "cheaper" | "easier" | "engineer" | "engineers" | "faster" | "growth" | "higher"
+            | "improvement" | "increase" | "larger" | "less" | "leverage" | "lower" | "more" | "quicker" | "return"
+            | "returns" | "rule" | "slower" | "smaller" | "speed" | "speedup" | "worse" | "zoom" => true
+        _ => false
+    }
+}
+
+priv fn is_counted_in_thousands(word: str) -> bool {
+    match word {
+        "context" | "customers" | "display" | "dollars" | "downloads" | "followers" | "footage" | "impressions"
+            | "lines" | "monitor" | "people" | "race" | "requests" | "resolution" | "rows" | "run" | "screen" | "stars"
+            | "subscribers" | "tokens" | "users" | "video" | "videos" | "views" | "visitors" | "visits" | "words" => true
+        _ => false
+    }
+}
+
+priv fn cents_at(words: [onset.text.smart.words.Word], at: u64) -> Option<Cents> {
+    if at >= words.len() { return .None }
+    let value: u64 = 0
+    let end = at + 1
+    if onset.text.smart.words.whole(words[at].core) is .Some(whole) {
+        value = whole
+    } else if parse_phrase(words, at) is .Some(phrase) {
+        value = phrase.value
+        end = phrase.end
+    } else {
+        return .None
+    }
+    if value < 100 && end < words.len() && words[end - 1].trail.len() == 0 && words[end].lower() is "cents" | "cent" { .Some(Cents { value, end: end + 1 }) } else { .None }
+}
+
+/// The number with the digits said after "point": "3.2", "3.2.1", "1.5 million".
+priv fn decimal(words: [onset.text.smart.words.Word], phrase: Phrase, move digits: str) -> Written {
+    let out = digits
+    let end = phrase.end
+    let points: u64 = 0
+    let fraction_from: u64 = 0
+    while !phrase.ordinal && end < words.len() && words[end - 1].trail.len() == 0 && words[end].trail.len() == 0 && words[end].is("point") {
+        let .Some(fraction) = fraction_at(words, end + 1) else { break }
+        out.push(".")
+        fraction_from = out.len()
+        out.push(fraction.text)
+        end = fraction.end
+        points += 1
+    }
+    if points != 1 || words[end - 1].trail.len() > 0 || end >= words.len() { return Written { text: out, end } }
+    // "one point five million" is "1.5 million", and "two point five thousand" is 2,500.
+    let scale = words[end].lower()
+    if scale is "million" | "billion" {
+        out.push(" ")
+        out.push(scale)
+        end += 1
+    } else if scale == "thousand" && out.len() - fraction_from <= 3 && onset.text.smart.words.whole(out[fraction_from..]) is .Some(part) {
+        let value = phrase.value.wrapping_mul(1_000).wrapping_add(thousandths(part, out.len() - fraction_from))
+        out = ""
+        push_grouped(mut out, value)
+        end += 1
+    }
+    Written { text: out, end }
+}
+
+/// `part` as thousandths, when it is written with `len` digits, up to three: "5" is 500.
+pub fn thousandths(part: u64, len: u64) -> u64 { part * (if len == 1 { 100 } else if len == 2 { 10 } else { 1 }) }
+
+/// The digits after "point": "five", "two five", "twenty five", "5".
+pub fn fraction_at(words: [onset.text.smart.words.Word], at: u64) -> Option<Written> {
+    if at >= words.len() || words[at].lead.len() > 0 { return .None }
+    if onset.text.smart.words.is_digits(words[at].core) { return written(words[at].core.to_owned(), at + 1) }
+    let fraction = ""
+    let end = push_digits(words, at, mut fraction)
+    if end > at { return written(move fraction, end) }
+    let .Some(tens) = parse_phrase(words, at) else { return .None }
+    if tens.ordinal || tens.value < 10 || tens.value >= 100 { return .None }
+    fraction.push_u64(tens.value)
+    written(move fraction, tens.end)
+}
+
+/// "oh", and "zero" to "nine".
+priv fn single_digit(word: onset.text.smart.words.Word) -> Option<u64> { if word.is("oh") { .Some(0) } else { small_cardinal(word) } }
+
+/// "twenty twenty four" and "nineteen ninety nine" as years.
+priv fn parse_year(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> {
+    if i + 1 >= words.len() || words[i].trail.len() > 0 { return .None }
+    let .Some(century) = number_word(words[i].core) else { return .None }
+    if century.ordinal || century.value < 17 || century.value > 20 { return .None }
+    let rest: u64 = 0
+    let end = i + 3
+    if words[i + 1].is("oh") && words[i + 1].trail.len() == 0 {
+        if i + 2 >= words.len() { return .None }
+        let .Some(unit) = small_cardinal(words[i + 2]) else { return .None }
+        rest = unit
+    } else {
+        let .Some(tail) = parse_phrase(words, i + 1) else { return .None }
+        if tail.ordinal || tail.value < 10 || tail.value > 99 { return .None }
+        rest = tail.value
+        end = tail.end
+    }
+    .Some(Phrase { value: century.value * 100 + rest, end, ordinal: false, words: end - i, year: true })
+}
+
+priv fn is_zero(part: str) -> bool { part.len() <= 4 && onset.core.chars.ascii_lowercase(part) is "oh" | "o" | "zero" }
+
+/// "two fifty five" is 255 and "three oh two" is 302. "Two fifty" is left out: it is as often a time or
+/// a price.
+priv fn spoken_hundreds(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> {
+    if i > 0 && words[i - 1].trail.len() == 0 && is_zero(words[i - 1].core) { return .None }
+    let value: u64 = 0
+    let parts: u64 = 0
+    let end = i
+    while parts < 3 {
+        if end >= words.len() || (end > i && (words[end].lead.len() > 0 || words[end - 1].trail.len() > 0)) { return .None }
+        let core = words[end].core
+        let from: u64 = 0
+        while from <= core.len() {
+            let to = core.find_byte_in(from, core.len(), '-')
+            let part: view str = core[from..to]
+            if parts != 1 || !is_zero(part) {
+                let .Some(number) = number_word(part) else { return .None }
+                let fits = if parts == 1 { number.class == .Tens } else { parts < 3 && number.class == .Unit && number.value > 0 }
+                if number.ordinal || !fits { return .None }
+                value += if parts == 0 { number.value * 100 } else { number.value }
+            }
+            parts += 1
+            from = to + 1
+        }
+        end += 1
+    }
+    // More digits after it make it a code or a phone number.
+    if parts != 3 || (words[end - 1].trail.len() == 0 && end < words.len() && (is_number(words[end]) || is_zero(words[end].core))) { return .None }
+    .Some(Phrase { value, end, ordinal: false, words: end - i, year: false })
+}
+
+/// Words before a time of day: "at two fifty five".
+priv fn is_time_cue(word: str) -> bool {
+    match word {
+        "after" | "around" | "at" | "before" | "by" | "from" | "it's" | "its" | "past" | "since" | "till" | "until" => true
+        _ => false
+    }
+}
+
+/// What comes in one size, so the number before it can be a count and a size: "two twenty five pound
+/// plates".
+priv fn is_size(word: str) -> bool {
+    match word {
+        "cent" | "day" | "degree" | "dollar" | "foot" | "gallon" | "gram" | "hour" | "inch" | "kilo" | "meter"
+            | "mile" | "millimeter" | "minute" | "month" | "ounce" | "page" | "person" | "pound" | "second" | "watt"
+            | "week" | "yard" | "year" => true
+        _ => false
+    }
+}
+
+/// "Meet at two fifty five" may be a time, and so may both ends of "from two fifty five to three oh
+/// two". "We need three oh one more thing" is no number at all.
+priv fn may_be_time_or_count(words: [onset.text.smart.words.Word], i: u64, number: Phrase) -> bool {
+    if words[number.end - 1].trail.len() == 0 && number.end < words.len() {
+        let next = words[number.end].lower()
+        if next is "am" | "pm" | "a.m" | "p.m" | "o'clock" { return true }
+        // "A four oh four page" has no count in it.
+        if number.value % 100 >= 10 && is_size(next) { return true }
+        if words[number.end - 1].is("one") && next is "of" | "more" { return true }
+    }
+    if i == 0 || words[i - 1].trail.len() > 0 { return false }
+    let before = words[i - 1].lower()
+    if is_time_cue(before) { return true }
+    if !(before is "to" | "and" | "or" | "through") { return false }
+    for len in 2..=3 {
+        if i < len + 1 { return false }
+        let start = i - len - 1
+        if spoken_hundreds(words, start) is .Some(other) && other.end == i - 1 && may_be_time_or_count(words, start, other) { return true }
+    }
+    false
+}
+
+/// A year the rules before filler removal already wrote in digits: "2026".
+priv fn digit_year(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> {
+    if i >= words.len() || words[i].lead.len() > 0 || words[i].core.len() != 4 { return .None }
+    let .Some(value) = onset.text.smart.words.whole(words[i].core) else { return .None }
+    .Some(Phrase { value, end: i + 1, ordinal: false, words: 1, year: true })
+}
+
+/// The number that number words from word `i` say, as long as they read as one number. A number the
+/// recognizer wrote half in digits is read too: "2 hundred", "twenty 5".
+pub fn parse_phrase(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> { phrase_from(words, i, false) }
+
+/// `parse_phrase`. After "a", the "a" of "a hundred" is one.
+priv fn phrase_from(words: [onset.text.smart.words.Word], i: u64, after_a: bool) -> Option<Phrase> {
+    let total: u64 = 0
+    let current: u64 = if after_a { 1 } else { 0 }
+    let last: Option<Class> = if after_a { .Some(.Unit) } else { .None }
+    let ordinal = false
+    let k = i
+    // After the last word that is a number: an "and" that no number follows is not part of it.
+    let end = i
+    while k < words.len() {
+        let word = words[k]
+        if k > i {
+            if word.lead.len() > 0 { break }
+            if word.trail.len() == 0 && word.is("and") {
+                if !joins_a_scale(words, k, last) { break }
+                k += 1
+                continue
+            }
+            // "thirty second" is more often a length of time than the 32nd.
+            if word.is("second") { break }
+        }
+        let digits = digits_as_number(words, k, last)
+        // "One hundred five-star reviews": the five counts only when all of its word is a number.
+        let new_total = total
+        let new_current = current
+        let new_ordinal = ordinal
+        let core = word.core
+        let from: u64 = 0
+        let reads = true
+        while from <= core.len() {
+            let to = core.find_byte_in(from, core.len(), '-')
+            let part = if digits.is_some() { digits } else { number_word(core[from..to]) }
+            let .Some(number) = part else {
+                reads = false
+                break
+            }
+            if !goes_on_with(last, number, new_current) {
+                reads = false
+                break
+            }
+            match number.class {
+                .Hundred => { new_current = new_current.wrapping_mul(100) }
+                .Thousand | .Million | .Billion => {
+                    new_total = new_total.wrapping_add(new_current.wrapping_mul(number.value))
+                    new_current = 0
+                }
+                .Unit | .Teen | .Tens => { new_current = new_current.wrapping_add(number.value) }
+            }
+            last = .Some(number.class)
+            new_ordinal = number.ordinal
+            from = to + 1
+        }
+        if !reads { break }
+        total = new_total
+        current = new_current
+        ordinal = new_ordinal
+        k += 1
+        end = k
+        if ordinal || word.trail.len() > 0 { break }
+    }
+    if end == i { return .None }
+    .Some(Phrase { value: total.wrapping_add(current), end, ordinal, words: end - i, year: false })
+}
+
+/// `number` may be said after a word of the class `last`, with `current` said since the last scale.
+priv fn goes_on_with(last: Option<Class>, number: Number, current: u64) -> bool {
+    let .Some(before) = last else { return !is_scale(number.class) }
+    match number.class {
+        .Unit if before == .Tens => current % 10 == 0 && number.value > 0
+        .Unit | .Teen | .Tens => is_scale(before)
+        .Hundred => before == .Unit || before == .Teen
+        .Thousand | .Million | .Billion => before == .Hundred || !is_scale(before)
+    }
+}
+
+/// The "and" at word `k` stands between a scale and a number: "a hundred and twenty".
+priv fn joins_a_scale(words: [onset.text.smart.words.Word], k: u64, last: Option<Class>) -> bool {
+    let scale = if last is .Some(class) { is_scale(class) } else { false }
+    if !scale || k + 1 >= words.len() { return false }
+    let core = words[k + 1].core
+    let first = number_word(core[..core.find_byte_in(0, core.len(), '-')])
+    if first.is_none() { first = digits_as_number(words, k + 1, last) }
+    if first is .Some(number) { !is_scale(number.class) } else { false }
+}
+
+priv fn is_scale(class: Class) -> bool { class is .Hundred | .Thousand | .Million | .Billion }
+
+/// Digits that are part of a number said in words: the "2" of "2 hundred", the "5" of "twenty 5" and
+/// the "20" of "1 hundred and 20". "Twenty 5 star hotels" are twenty.
+priv fn digits_as_number(words: [onset.text.smart.words.Word], k: u64, last: Option<Class>) -> Option<Number> {
+    let word = words[k]
+    if word.core.len() > 3 { return .None }
+    let .Some(value) = onset.text.smart.words.whole(word.core) else { return .None }
+    let next = if word.trail.len() == 0 && k + 1 < words.len() { words[k + 1].lower() } else { "" }
+    let reads = if last is .Some(before) {
+        value >= 1 && ((before == .Tens && value <= 9 && !is_size(next) && next != "star") || (is_scale(before) && value <= 99))
+    } else {
+        next is "hundred" | "thousand"
+    }
+    if reads { cardinal(value, .Unit) } else { .None }
+}
+
+/// A cardinal number, in digits or words. An ordinal before a number ("the first twenty pages") is not
+/// one.
+pub fn is_number(word: onset.text.smart.words.Word) -> bool {
+    let core = word.core
+    if std.text.is_ascii_digit(core.byte(0)) { return onset.text.smart.words.is_digits(core) }
+    let from: u64 = 0
+    while from <= core.len() {
+        let to = core.find_byte_in(from, core.len(), '-')
+        let .Some(number) = number_word(core[from..to]) else { return false }
+        if number.ordinal { return false }
+        from = to + 1
+    }
+    true
+}
+
+/// "1,234,567"
+pub fn push_grouped(mut out: str, value: u64) {
+    if value < 1_000 {
+        out.push_u64(value)
+        return
+    }
+    push_grouped(mut out, value / 1_000)
+    out.push(",")
+    let rest = value % 1_000
+    if rest < 100 { out.push("0") }
+    push_two(mut out, rest)
+}
+
+pub fn ordinal_suffix(value: u64) -> str {
+    if value % 100 >= 11 && value % 100 <= 13 { return "th" }
+    match value % 10 {
+        1 => "st"
+        2 => "nd"
+        3 => "rd"
+        _ => "th"
+    }
+}

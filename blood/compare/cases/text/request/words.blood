@@ -1,0 +1,36 @@
+namespace compare.text.request.words
+
+@derive(std.Json)
+priv struct Seen { text: str, lower: str, start: u64, end: u64, opens: bool, number: bool, hard: bool }
+
+priv fn seen(text: str) -> Vec<Seen> {
+    onset.text.request.words.words_of(text).map({ word =>
+        Seen { text: text[word.start..word.end].clone(), lower: word.lower.clone(), start: word.start, end: word.end, opens: word.opens, number: word.is_number(), hard: word.is_hard() }
+    })
+}
+
+priv fn kinds(word: str) -> Vec<str> {
+    let empty = onset.text.request.words.is_empty_word(word)
+    let finite = onset.text.request.words.is_a_finite_verb(word)
+    [onset.text.request.words.key(word), onset.text.request.words.stem(word).to_owned(), onset.text.request.words.number_word(word), "$empty$finite"]
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "words_of" => c.run(seen)
+        "says" => c.run(onset.text.request.words.says)
+        "hard" => c.run(onset.text.request.words.hard)
+        "exact" => c.run(onset.text.request.words.exact)
+        "is_order" => c.run(onset.text.request.words.is_order)
+        "words_are_an_order" => c.run<str, bool> { text => onset.text.request.words.words_are_an_order(onset.text.accept.prompt.lower_words(text)) }
+        "order_of" => c.run(onset.text.request.words.order_of)
+        "wishes" => c.run(onset.text.request.words.wishes)
+        "kinds" => c.run(kinds)
+        _ => {}
+    }
+}
+
+@export("compare_text_request_words")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

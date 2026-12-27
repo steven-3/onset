@@ -1,0 +1,44 @@
+namespace onset.text.smart.code.signs
+
+priv fn assert_code(said: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(said, write(said, .Code) ?? said.clone(), want) }
+
+priv fn assert_prose(said: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(said, write(said, .Prose) ?? said.clone(), want) }
+
+test "files and addresses are written in a letter too" {
+    assert_prose("Look at config dot py, please.", "Look at config.py, please.")
+    assert_prose("Go to example dot com slash prices.", "Go to example.com/prices.")
+    assert_prose("Open https colon slash slash example dot com", "Open https://example.com")
+    assert_prose("Email me at robin dot hollow at example dot com.", "Email me at robin.hollow@example.com.")
+    assert_prose("Install version two dot one.", "Install version 2.1.")
+    assert_prose("Bring tea and slash or cake", "Bring tea and/or cake")
+}
+
+test "a sign stays a word where it may be one" {
+    assert_prose("Look at example dot com.", "Look at example.com.")
+    assert_prose("The red dot app is new", "The red dot app is new")
+    assert_prose("Run it with dash dash verbose", "Run it with dash dash verbose")
+    assert_code("I bought a dash cam at the store", "I bought a dash cam at the store")
+    assert_code("The numbers underscore the need", "The numbers underscore the need")
+    assert_code("We slash prices", "We slash prices")
+}
+
+test "code has paths, options and names" {
+    assert_code("Open source slash main dot rs", "Open src/main.rs")
+    assert_code("Run it with dash dash dry run", "Run it with --dry-run")
+    assert_code("Import it from at slash components slash button", "Import it from @/components/button")
+    assert_code("Then install at types slash node", "Then install @types/node")
+    assert_code("The server is on local host three thousand", "The server is on localhost:3000")
+    assert_code("Copy dot env dot example to dot env", "Copy .env.example to .env")
+    assert_code("Set the environment variable database underscore url", "Set the environment variable DATABASE_URL")
+    assert_code("Then type slash compact", "Then type /compact")
+}
+
+test "a case is written where it is named" {
+    assert_code("Call it camel case user id", "Call it userId")
+    assert_code("Call it snake case created at", "Call it created_at")
+    assert_code("Make a component in Pascal case date picker dot tsx", "Make a component in Pascal case date picker.tsx")
+    assert_code("We use camel case for variables", "We use camel case for variables")
+    assert_code("The use effect hook runs twice", "The useEffect hook runs twice")
+    assert_code("The function is called get user by id", "The function is called getUserById")
+    assert_code("The function is called every minute", "The function is called every minute")
+}

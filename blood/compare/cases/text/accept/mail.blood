@@ -1,0 +1,16 @@
+namespace compare.text.accept.mail
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "loses_a_word" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.accept.mail.loses_a_word(edit.raw, edit.wrote) }
+        "with_quotes_of" => c.run<compare.text.accept.Edit, Option<str>> { edit => onset.text.accept.mail.with_quotes_of(edit.raw, edit.wrote) }
+        "changes_who" => c.run<compare.text.accept.Edit, bool> { edit => onset.text.accept.mail.changes_who(edit.raw, edit.wrote) }
+        "with_contractions_of" => c.run<compare.text.accept.Edit, str> { edit => onset.text.accept.mail.with_contractions_of(edit.raw, edit.wrote) }
+        _ => {}
+    }
+}
+
+@export("compare_text_accept_mail")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

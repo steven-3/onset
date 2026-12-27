@@ -2,6 +2,11 @@ namespace compare.text.accept.tidy
 
 priv fn table(name: str, mut c: compare.Call) {
     match name {
+        "cut" => c.run(onset.text.accept.tidy.cut)
+        "cut_spoken_fluff" => c.run<str, Option<str>> { text => onset.text.accept.tidy.cut_spoken_fluff(text, .Smart) }
+        "cut_plainly" => c.run<str, Option<str>> { text => onset.text.accept.tidy.cut_spoken_fluff(text, .Plain) }
+        "only_leads_in" => c.run(onset.text.accept.tidy.only_leads_in)
+        "has_a_subject" => c.run<str, bool> { text => onset.text.accept.tidy.has_a_subject(onset.text.accept.prompt.lower_words(text)) }
         "split_sentences" => c.run<str, Vec<Vec<str>>> { text =>
             onset.text.accept.tidy.split_sentences(text).map({ s => [s.marker.to_owned(), s.text.to_owned(), s.gap.to_owned()] })
         }

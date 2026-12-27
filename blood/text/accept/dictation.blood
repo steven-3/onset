@@ -1,0 +1,1217 @@
+namespace onset.text.accept.dictation
+
+// What a model made for dictation may do to the rules' text. Such a model does more than leave words out: it writes
+// "7 30" as "7:30", takes back what was taken back and puts marks where they belong. A sentence of its edit is used
+// only when every word that changed can be explained by what was said. Any other sentence stays as the rules wrote
+// it, and so does every line break. The port of `crates/inflect-text/src/accept/dictation.rs`.
+
+/// How many words a speaker may drop or take back at once.
+const MOST_DROPPED: u64 = 12
+/// How many words may stand between taking something back and saying it anew.
+const MOST_BETWEEN: u64 = 8
+
+/// Whether a model made for dictation is asked about `rules`. A list, a word or two and another language stay as the
+/// rules wrote them.
+pub fn dictation_model_may_help(rules: str) -> bool {
+    onset.text.request.words.count(rules) > 2
+        && !onset.text.accept.tidy.split_sentences(rules).any({ sentence => sentence.marker.len() > 0 })
+        && !onset.text.smart.english.looks_foreign(rules)
+}
+
+/// Takes from `answer`, what a model made for dictation wrote for `rules`, the sentences whose every change is
+/// explained. `names` are words the user taught or the window shows.
+pub fn edit_from_dictation_model(rules: str, answer: str, names: [str]) -> onset.text.accept.cuts.ModelRewrite {
+    let wrote = onset.core.chars.trim(answer)
+    if wrote.len() == 0 { return .Refused(.Empty) }
+    if onset.text.accept.has_preamble_or_meta(rules, wrote) { return .Refused(.PreambleOrMeta) }
+    if onset.text.accept.has_added_markup(rules, wrote) { return .Refused(.AddedMarkup) }
+    let sentences = onset.text.accept.tidy.split_sentences(rules)
+    if sentences.len() == 0 { return .Refused(.Empty) }
+    if sentences.any({ sentence => sentence.marker.len() > 0 }) { return .Refused(.ChangedListItem) }
+    let words: Vec<Word> = []
+    let starts: Vec<u64> = []
+    let start: u64 = 0
+    for at in 0..sentences.len() {
+        starts.push(start)
+        add_words(rules, onset.core.voice.Span { start, end: start + sentences[at].text.len() }, at, mut words)
+        start += sentences[at].text.len() + sentences[at].gap.len()
+    }
+    find_quoted(rules, mut words)
+    let said = words.len()
+    add_words(wrote, onset.core.voice.Span { start: 0, end: wrote.len() }, 0, mut words)
+    let keys = keys_of(words)
+    let .Some(partners) = onset.text.accept.own_words.line_up(keys[..said], keys[said..]) else { return .Refused(.LengthDrift) }
+
+    let edit = Edit { rules, wrote, sentences, starts, words, said, names }
+    let judged = edit.judge(partners)
+    let texts = edit.write(mut judged)
+    let out = onset.text.accept.tidy.join(sentences, texts)
+    let changed = out != rules[..onset.core.chars.skip_spaces_back(rules, 0, rules.len())] && onset.core.strings.any(out, std.text.is_alphanumeric)
+    let .Some(reason) = judged.reason else { return .Whole(if changed { out } else { "$rules" }) }
+    if changed { .Part { text: out, reason } } else { .Refused(reason) }
+}
+
+/// A word with the marks around it: `“`, `Hello`, `,`. It stands between `start` and `end` in its text, and with its
+/// marks between `from` and `to`.
+priv struct Word {
+    from: u64
+    start: u64
+    end: u64
+    to: u64
+    /// In lower case, with straight apostrophes and no commas inside a number.
+    key: str
+    sentence: u64
+    /// It starts a sentence.
+    opens: bool = false
+    /// It stands between quotation marks.
+    quoted: bool = false
+    digit: bool = false
+    /// With a capital, and no "I".
+    capital: bool = false
+    /// The marks behind it end a sentence.
+    ends: bool = false
+}
+
+/// No mark follows the word.
+priv fn Word.is_bare(word: Word) -> bool { word.to == word.end }
+
+/// A number in digits or as a word.
+priv fn Word.counts(word: Word) -> bool { word.digit || figure(word.key).is_some() }
+
+/// The words of `text` between two places, which are all in one sentence of the rules or in the model's text.
+priv fn add_words(text: str, place: onset.core.voice.Span, sentence: u64, mut out: Vec<Word>) {
+    let first = out.len()
+    let at = onset.core.chars.skip_spaces(text, place.start)
+    while at < place.end {
+        let to = std.num.min(onset.core.strings.word_end(text, at), place.end)
+        let from = at
+        at = std.num.min(onset.core.chars.skip_spaces(text, to), place.end)
+        let body: view str = text[from..to]
+        let .Some(letter) = onset.core.strings.find(body, std.text.is_alphanumeric) else {
+            // "@/", "../..", "&&".
+            if onset.core.strings.has_any(body, "@/\\$#%&+=<>~_^|*") {
+                out.push(Word { from, start: from, end: to, to, key: body.to_owned(), sentence })
+            } else if out.len() > first {
+                // A dash on its own belongs to the word before it.
+                let last = out.len() - 1
+                out[last].to = to
+                out[last].ends = ends_a_sentence(text[out[last].end..to])
+            }
+            if out.len() > first { add_spaces(text, to, at, mut out) }
+            continue
+        }
+        // "$20", ".env", "--force", "@home", "/points".
+        let start = from + onset.core.strings.trim_end_set(body[..letter], "$€£#@/.-~_").len()
+        let last = onset.core.strings.rfind(body, { c => std.text.is_alphanumeric(c) || c == '%' || c == '+' || c == '#' || c == '/' }) ?? letter
+        let end = from + last + std.text.decode_char(body, last).len
+        let core: view str = text[start..end]
+        let key = onset.core.chars.lowercase(onset.core.strings.straight(core))
+        let digit = std.bytes.of_str(key).any({ b => std.text.is_ascii_digit(b) })
+        if digit && key.contains(",") { key = without_commas(key) }
+        let capital = onset.core.strings.starts_upper(core) && key != "i" && !key.starts_with("i'")
+        let opens = out.len() == first || out[out.len() - 1].ends
+        out.push(Word { from, start, end, to, key, sentence, opens, digit, capital, ends: ends_a_sentence(text[end..to]) })
+        add_spaces(text, to, at, mut out)
+    }
+}
+
+/// Of several spaces behind a word, from `from` to `to`, all but the last count as marks.
+priv fn add_spaces(text: str, from: u64, to: u64, mut out: Vec<Word>) {
+    if to < from + 2 { return }
+    let last = onset.core.strings.rfind(text[from..to], { _ => true }) ?? 0
+    if last > 0 { out[out.len() - 1].to = from + last }
+}
+
+priv fn without_commas(key: str) -> str {
+    let out = ""
+    for part in key.split(",") { out.push(part) }
+    out
+}
+
+priv fn find_quoted(text: str, mut words: Vec<Word>) {
+    let inside = false
+    for at in 0..words.len() {
+        if quotes(text[words[at].from..words[at].start]) % 2 == 1 { inside = !inside }
+        words[at].quoted = inside
+        if quotes(text[words[at].end..words[at].to]) % 2 == 1 { inside = !inside }
+    }
+}
+
+priv fn quotes(text: str) -> u64 { count_in(text, "\"“”") }
+
+/// How many characters of `text` are in `set`.
+priv fn count_in(text: str, set: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { if onset.core.strings.in_set(set, c) { n += 1 } }
+    n
+}
+
+priv fn ends_a_sentence(marks: str) -> bool { onset.core.strings.has_any(marks, ".?!…") }
+
+/// A place where the texts differ: words of the rules' text and what the model has for them.
+@derive(Copy)
+priv struct Change {
+    said: onset.core.voice.Span
+    new: onset.core.voice.Span
+    /// The words of the rules' text that stand there, when both say the same thing in another way ("2" and "two"):
+    /// how it is written is not the model's to change.
+    keeps: Option<onset.core.voice.Span> = .None
+}
+
+/// What stands for a change that is explained.
+@derive(Copy)
+priv enum Stands {
+    /// The model's words.
+    Theirs
+    /// These of the rules' text.
+    Ours(onset.core.voice.Span)
+}
+
+/// Sentences that share a change are used together or not at all.
+@derive(Copy)
+priv struct Tie { first: u64, last: u64 }
+
+priv struct Judged {
+    /// For each word of the model, the word it is a copy of and the sentence it belongs to.
+    copies: Vec<Option<u64>>
+    sentence: Vec<u64>
+    changes: Vec<Change>
+    /// The sentences that stay as the rules wrote them.
+    refused: Vec<bool>
+    tied: Vec<Tie>
+    reason: Option<onset.text.accept.RejectReason> = .None
+}
+
+priv fn Judged.refuse(mut judged: Judged, wrong: Tie, reason: onset.text.accept.RejectReason) {
+    if judged.reason.is_none() { judged.reason = .Some(reason) }
+    for at in wrong.first..wrong.last + 1 { judged.refused[at] = true }
+    let changed = true
+    while changed {
+        changed = false
+        for tie in judged.tied {
+            let refused: u64 = 0
+            for at in tie.first..tie.last + 1 { if judged.refused[at] { refused += 1 } }
+            if refused == 0 || refused == tie.last + 1 - tie.first { continue }
+            for at in tie.first..tie.last + 1 { judged.refused[at] = true }
+            changed = true
+        }
+    }
+}
+
+priv struct Edit {
+    rules: view str
+    wrote: view str
+    sentences: [onset.text.accept.tidy.Sentence]
+    /// Where each sentence starts in `rules`.
+    starts: [u64]
+    /// The `said` words of the rules' text, and behind them the model's.
+    words: [Word]
+    said: u64
+    names: [str]
+}
+
+/// The word at `at` of the rules' text, or "".
+priv fn Edit.key(edit: Edit, at: u64) -> view str { if at < edit.said { edit.words[at].key } else { "" } }
+
+/// The words from `from` to `to`, as far as there are any.
+priv fn Edit.keys(edit: Edit, from: u64, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for at in from..std.num.max(from, std.num.min(to, edit.said)) { out.push(edit.words[at].key.clone()) }
+    out
+}
+
+/// A word of the rules' text as the speaker said it, without its marks.
+priv fn Edit.core(edit: Edit, at: u64) -> view str { edit.rules[edit.words[at].start..edit.words[at].end] }
+
+priv fn Edit.marks(edit: Edit, at: u64) -> view str { edit.rules[edit.words[at].end..edit.words[at].to] }
+
+/// The model's words of a change.
+priv fn Edit.theirs(edit: Edit, new: onset.core.voice.Span) -> [Word] { edit.words[edit.said + new.start..edit.said + new.end] }
+
+priv fn Edit.judge(edit: Edit, partners: [Option<u64>]) -> Judged {
+    let news = edit.words.len() - edit.said
+    let judged = Judged { copies: Vec.filled<Option<u64>>(news, .None), sentence: Vec.filled<u64>(news, 0), changes: [], refused: Vec.filled<bool>(edit.sentences.len(), false), tied: [] }
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < edit.said || k < news {
+        if i < edit.said && partners[i] is .Some(partner) && partner == k {
+            judged.copies[k] = .Some(i)
+            judged.sentence[k] = edit.words[i].sentence
+            i += 1
+            k += 1
+            continue
+        }
+        let j = i
+        while j < edit.said && partners[j].is_none() { j += 1 }
+        let l = if j < edit.said { partners[j] ?? news } else { news }
+        judged.changes.push(Change { said: onset.core.voice.Span { start: i, end: j }, new: onset.core.voice.Span { start: k, end: l } })
+        i = j
+        k = l
+    }
+
+    let corrected = edit.corrected_later(judged.changes)
+    let refusals: Vec<(Tie, onset.text.accept.RejectReason)> = []
+    for at in 0..judged.changes.len() {
+        let said = judged.changes[at].said
+        let new = judged.changes[at].new
+        let tie = edit.sentences_of(said)
+        for k in new.start..new.end { judged.sentence[k] = tie.last }
+        judged.tied.push(tie)
+        if corrected[at] || (at > 0 && corrected[at - 1]) {
+            let old = if at > 0 && corrected[at - 1] { at - 1 } else { at }
+            judged.tied.push(Tie { first: edit.sentences_of(judged.changes[old].said).first, last: edit.sentences_of(judged.changes[old + 1].said).last })
+            continue
+        }
+        if edit.explain(said, new) is .Some(stands) {
+            if stands is .Ours(span) { judged.changes[at].keeps = .Some(span) }
+        } else {
+            refusals.push((tie, edit.why_not(said, new)))
+        }
+    }
+    for k in 0..news {
+        if judged.copies[k] is .Some(i) && edit.splits_what_someone_said(i, k) {
+            refusals.push((Tie { first: edit.words[i].sentence, last: edit.words[i].sentence }, .ChangedLiteral))
+        }
+    }
+    for (tie, reason) in refusals { judged.refuse(tie, reason) }
+    judged
+}
+
+/// "And he goes well I never said that" as "And he goes well. I never said that".
+priv fn Edit.splits_what_someone_said(edit: Edit, i: u64, k: u64) -> bool {
+    let ours = edit.words[i]
+    edit.words[edit.said + k].ends && !ours.ends && !ours.opens && i > 0
+        && i + 1 < edit.said && edit.words[i + 1].sentence == ours.sentence
+        && (edit.words[i - 1].key is "go" | "goes" | "going" | "went" | "say" | "says" | "said" | "saying" | "like")
+}
+
+/// The sentence of the word at `at`, or the last one.
+priv fn Edit.sentence_at(edit: Edit, at: u64) -> u64 { if edit.said == 0 { 0 } else { edit.words[std.num.min(at, edit.said - 1)].sentence } }
+
+/// The first and the last sentence a change is in. Words put in between two sentences are in both.
+priv fn Edit.sentences_of(edit: Edit, said: onset.core.voice.Span) -> Tie {
+    if said.start == said.end { return Tie { first: edit.sentence_at(said.start.saturating_sub(1)), last: edit.sentence_at(said.start) } }
+    Tie { first: edit.sentence_at(said.start), last: edit.sentence_at(said.end - 1) }
+}
+
+priv fn Edit.why_not(edit: Edit, said: onset.core.voice.Span, new: onset.core.voice.Span) -> onset.text.accept.RejectReason {
+    let ours = edit.words[said.start..said.end]
+    let theirs = edit.theirs(new)
+    if ours.any({ word => word.digit }) || theirs.any({ word => word.digit }) { return .ChangedNumbers }
+    if ours.any({ word => denies(word.key) }) || theirs.any({ word => denies(word.key) }) { return .ChangedNegation }
+    if new.start == new.end { .DroppedContent } else { .AddedContent }
+}
+
+/// Whether what was said explains a change, and what stands there then.
+priv fn Edit.explain(edit: Edit, said: onset.core.voice.Span, new: onset.core.voice.Span) -> Option<Stands> {
+    if edit.words[said.start..said.end].any({ word => word.quoted }) { return .None }
+    if new.start == new.end { return if edit.one_copy_may_go(said.start, said.end) { .Some(.Theirs) } else { .None } }
+    if said.start == said.end { return .None }
+    if edit.same_thing(said, new) is .Some(stands) { return .Some(stands) }
+    // Filler or a dropped start beside words that are only written in another way.
+    for at in said.start + 1..said.end {
+        if edit.same_thing(onset.core.voice.Span { start: at, end: said.end }, new) is .Some(stands) && edit.may_go(said.start, at) { return .Some(stands) }
+        if edit.same_thing(onset.core.voice.Span { start: said.start, end: at }, new) is .Some(stands) && edit.may_go(at, said.end) { return .Some(stands) }
+    }
+    .None
+}
+
+/// Both say the same, letter for letter or as a figure, a name or a short form.
+priv fn Edit.same_thing(edit: Edit, said: onset.core.voice.Span, new: onset.core.voice.Span) -> Option<Stands> {
+    let ours = edit.words[said.start..said.end]
+    let theirs = edit.theirs(new)
+    if is_an_address(ours, theirs) || same_letters(ours, theirs) || edit.is_a_time(said, theirs) { return .Some(.Theirs) }
+    if value_of(ours) is .Some(value) && value_of(theirs) is .Some(also) && value == also {
+        // Figures the rules wrote, or left as words, stay. "A hundred" becomes "100".
+        let digits: u64 = 0
+        for b in std.bytes.of_str(value) { if std.text.is_ascii_digit(b) { digits += 1 } }
+        return .Some(if digits < 3 || ours.any({ word => word.digit }) { .Ours(said) } else { .Theirs })
+    }
+    if short_forms(ours) == short_forms(theirs) { return .Some(.Ours(said)) }
+    if edit.is_a_name(ours, new) { .Some(.Theirs) } else { .None }
+}
+
+/// A word the user taught or the window shows, for words that sound like it.
+priv fn Edit.is_a_name(edit: Edit, ours: [Word], new: onset.core.voice.Span) -> bool {
+    if edit.names.len() == 0 || ours.any({ word => word.digit || denies(word.key) }) { return false }
+    let theirs = edit.theirs(new)
+    let text = ""
+    for word in theirs {
+        if text.len() > 0 { text.push(" ") }
+        text.push(edit.wrote[word.start..word.end])
+    }
+    if !edit.names.any({ name => onset.core.chars.trim(name) == text }) { return false }
+    let said = onset.text.phonetic.letters(letters(ours))
+    let wrote = onset.text.phonetic.letters(letters(theirs))
+    let a: [u8] = said
+    let b: [u8] = wrote
+    let most = std.num.max(a.len(), b.len())
+    if most < 3 { return false }
+    for name in theirs { for at in 0..edit.said { if edit.words[at].key == name.key { return false } } }
+    if onset.text.phonetic.code(a, true) == onset.text.phonetic.code(b, true) { return true }
+    // "Ask Jonah" with a Jonas in the window: somebody else, as in "Leo and Lea".
+    !ours.all({ word => onset.text.common_words.is_common_english_word(word.key) }) && !ours.any({ word => word.capital })
+        && onset.text.phonetic.distance(a, b) * 3 <= most
+}
+
+/// "At 7 30" as "at 7:30": a time only where the words around say so, for "four eighteen Willow Street" is an
+/// address and "the bill came to 7 30" an amount.
+priv fn Edit.is_a_time(edit: Edit, said: onset.core.voice.Span, theirs: [Word]) -> bool {
+    if theirs.len() != 1 || said.start == said.end { return false }
+    let their = theirs[0].key
+    let colon = their.find_byte_in(0, their.len(), ':')
+    if colon == their.len() || their.len() != colon + 3 { return false }
+    let hour: view str = their[..colon]
+    let minute: view str = their[colon + 1..]
+    let ours = edit.words[said.start..said.end]
+    let half_of_day = after_a_time(edit.key(said.end))
+    // "It stopped at 4.20" may be an amount.
+    let split = if ours.len() == 1 { half_of_day && ours[0].key == their.replace(":", ".") } else { is_figure(ours[..1], hour) && is_figure(ours[1..], minute) }
+    if !split || (!half_of_day && !edit.stands_like_a_time(said)) { return false }
+    let hours = (try std.text.parse_u64(hour)).ok() ?? 0
+    let minutes = (try std.text.parse_u64(minute)).ok() ?? 60
+    hours >= 1 && hours <= 24 && minutes < 60
+}
+
+priv fn after_a_time(word: str) -> bool { word is "am" | "pm" | "a.m" | "p.m" | "tonight" | "today" | "tomorrow" }
+
+/// "At" stands before it and nothing behind, in a sentence without an amount.
+priv fn Edit.stands_like_a_time(edit: Edit, said: onset.core.voice.Span) -> bool {
+    if said.start == 0 { return false }
+    let sentence = edit.words[said.start].sentence
+    let ends = said.end == edit.said || !edit.words[said.end - 1].is_bare() || edit.words[said.end].sentence != edit.words[said.end - 1].sentence
+    let before = edit.words[said.start - 1].key
+    if !ends || !(before is "at" | "by" | "until" | "till" | "til" | "before" | "after" | "to") { return false }
+    let other_time = false
+    for at in 0..edit.said {
+        let word = edit.words[at]
+        if word.sentence != sentence { continue }
+        if amounts(word.key) { return false }
+        if days(word.key) || (word.digit && word.key.contains(":")) || (word.key is "am" | "pm" | "a.m" | "p.m" | "o'clock") { other_time = true }
+    }
+    before != "to" || other_time
+}
+
+priv fn keys_of(words: [Word]) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words { out.push(word.key.clone()) }
+    out
+}
+
+/// The words say `figure`: "30" or "thirty", and "oh five" for "05".
+priv fn is_figure(words: [Word], figure: str) -> bool {
+    if words.len() == 1 && words[0].key == figure { return true }
+    let keys = keys_of(words)
+    if spoken_number(keys) is .Some(n) && "$n" == figure { return true }
+    keys.len() == 2 && (keys[0] == "o" || keys[0] == "oh") && spoken_number(keys[1..]) is .Some(n) && n < 10 && "0$n" == figure
+}
+
+/// The words from `from` to `to` are filler, were said again, or were taken back.
+priv fn Edit.may_go(edit: Edit, from: u64, to: u64) -> bool {
+    edit.is_filler(from, to) || edit.said_again(from, to)
+        || edit.taken_back(from, to, Behind { from: to, moved: onset.core.voice.Span { start: 0, end: 0 }, rest: to })
+}
+
+priv fn Edit.is_filler(edit: Edit, from: u64, to: u64) -> bool {
+    let tie = edit.sentences_of(onset.core.voice.Span { start: from, end: to })
+    // Of two copies either may be the one that is missing.
+    let twice = from > 0 && edit.words[from - 1].key == edit.words[to - 1].key
+    if tie.first != tie.last || twice || edit.starts_the_same(from, to) { return false }
+    for at in from..to {
+        if edit.words[at].key != "like" { continue }
+        // "What I didn't like" is the verb, and "it takes like an hour" says about how long.
+        let before = edit.words[std.num.max(at, 1) - 1].key
+        let about = (edit.key(at + 1) == "a" || edit.key(at + 1) == "an") && about_how_much(edit.key(at + 2))
+        if about || denies(before) || asks_with(before) { return false }
+    }
+    let start = edit.starts[tie.first]
+    onset.text.accept.cuts.may_all_go(edit.sentences[tie.first].text, edit.words[from].start - start, edit.words[to - 1].end - start)
+}
+
+/// The word that opens the one at `at`: "I" of "I'm". "" behind the last.
+priv fn Edit.opening(edit: Edit, at: u64) -> str {
+    let word = edit.key(at)
+    if word.len() == 0 { return "" }
+    let parts = onset.text.accept.expanded_words(word)
+    if parts.len() == 0 { "" } else { parts[0].clone() }
+}
+
+/// What follows the words from `from` to `to` opens as they do.
+priv fn Edit.starts_the_same(edit: Edit, from: u64, to: u64) -> bool { edit.key(from) == edit.key(to) || edit.opening(from) == edit.opening(to) }
+
+/// The words from `from` to `to` start as the ones behind them do, and yet both count.
+priv fn Edit.is_meant_twice(edit: Edit, from: u64, to: u64) -> bool {
+    let words = without_asides(edit.keys(from, to))
+    let n = words.len()
+    if n == 0 { return false }
+    let last = words[n - 1]
+    // "Waited and waited and waited".
+    if last is "and" | "or" | "but" | "so" | "then" { return true }
+    // "You and you and you, come here".
+    if (words[0] == "and" || words[0] == "or") && from > 0 && edit.words[from - 1].key == last { return true }
+    // "Ask Ann and Ben. Ann knows the way and Ben the time."
+    if !edit.words[from].opens && edit.words[from..to].any({ word => word.ends }) { return true }
+    for at in 1..n { if words[at] == words[0] { return true } }
+    if edit.grammar_says_it_twice(from, to) || edit.is_denied(from) { return true }
+    // "Do you like him like him?"
+    let end = to + n
+    if edit.keys(to, end) == words && (end >= edit.said || edit.words[end].sentence != edit.words[to].sentence) { return true }
+    // "It's possible, it's not possible in a day".
+    let dropped = expanded(words)
+    expanded(edit.keys(to, end + 4)).any({ word => denies(word) && !dropped.contains(word) })
+}
+
+/// "New York, New York", "four four, four four, two", "one egg, one egg yolk", "the bus, the other bus": a name, a
+/// number or a thing, whole as it stands.
+priv fn Edit.is_a_thing(edit: Edit, from: u64, to: u64) -> bool {
+    let words = edit.words[from..to]
+    if words.all({ word => word.capital || word.counts() }) { return true }
+    let last = words[words.len() - 1]
+    !last.is_bare() && !never_last(last.key) && (a_thing(words[0].key) || words[0].counts())
+}
+
+/// "What he does he does well", "if I win I win big": both times are needed.
+priv fn Edit.grammar_says_it_twice(edit: Edit, from: u64, to: u64) -> bool {
+    edit.words[from.saturating_sub(to - from + 1)..from].any({ word => word.sentence == edit.words[from].sentence && needs_both(word.key) })
+}
+
+/// Of "I keep, I keep seeing" the second "I keep" may be the one that is missing: then the words before it are the
+/// same, and the first one can go in its place.
+priv fn Edit.one_copy_may_go(edit: Edit, from: u64, to: u64) -> bool {
+    if edit.may_go(from, to) { return true }
+    for copy in edit.copies(from, to) { if edit.may_go(copy.start, copy.end) { return true } }
+    false
+}
+
+/// The other places where the same number of words can go and leave the same text.
+priv fn Edit.copies(edit: Edit, from: u64, to: u64) -> Vec<onset.core.voice.Span> {
+    let out: Vec<onset.core.voice.Span> = []
+    let n: u64 = 1
+    while n <= from && edit.words[from - n].key == edit.words[to - n].key {
+        out.push(onset.core.voice.Span { start: from - n, end: to - n })
+        n += 1
+    }
+    n = 1
+    while to + n <= edit.said && edit.words[from + n - 1].key == edit.words[to + n - 1].key {
+        out.push(onset.core.voice.Span { start: from + n, end: to + n })
+        n += 1
+    }
+    out
+}
+
+/// "It feels a bit, how do I say this? It feels a bit cheap": a start that was dropped, and what follows opens the
+/// same way and holds every word of it.
+priv fn Edit.said_again(edit: Edit, from: u64, to: u64) -> bool {
+    if to - from > MOST_DROPPED || to == edit.said || !edit.starts_the_same(from, to) || edit.is_a_thing(from, to) { return false }
+    for copy in edit.copies(from, to) { if edit.is_a_thing(copy.start, copy.end) { return false } }
+    if edit.is_meant_twice(from, to) { return false }
+    let all = edit.keys(from, to)
+    let again = edit.words[to].key
+    let starts = edit.words[from].opens || (from > 0 && !edit.words[from - 1].is_bare())
+    if all[0] == again && all.len() > 1 && all[1..].all({ word => subjects(word) }) {
+        // "Could you, could someone", but "he did, she did too".
+        let joined = from > 0 && (edit.words[from - 1].key is "and" | "but" | "or" | "so")
+        if asks_with(all[0]) && (starts || joined) { return true }
+        // "The baker just, they just sent".
+        if all[0] == "just" && !edit.words[from].is_bare() && from > 0 && !subjects(edit.words[from - 1].key) { return true }
+    }
+    let words = without_asides(all)
+    if words.len() == 0 { return false }
+    if words.len() == 1 {
+        // The rules cut a word said twice. One they left is meant: "Walla Walla", "what he does does not matter".
+        // "The, you know, the" and "I kind of, I wanted" are starts.
+        return all.len() > 1 && words[0] == again && (never_last(words[0]) || (starts && subjects(words[0])))
+    }
+    let after = expanded(edit.keys(to, to + words.len() + 4))
+    let dropped = expanded(words)
+    if onset.core.strings.at(after, 0) != onset.core.strings.at(dropped, 0) { return false }
+    // "Year after year, day after day" is no start that was dropped.
+    let paused = edit.words[from..to].any({ word => !word.is_bare() })
+    let next: u64 = 0
+    for at in 0..dropped.len() {
+        let word = dropped[at]
+        if !paused && (at >= after.len() || after[at] != word) { return false }
+        let firm = denies(word) || figure(word).is_some()
+        while next < after.len() && after[next] != word
+            && (firm || onset.text.accept.prompt.word_stem(after[next]) != onset.text.accept.prompt.word_stem(word)) { next += 1 }
+        if next == after.len() { return false }
+        next += 1
+    }
+    true
+}
+
+/// What stands behind words that were taken back: the words from `from` to `rest`, the model's words that were moved
+/// there, and those from `rest` on.
+@derive(Copy)
+priv struct Behind { from: u64, moved: onset.core.voice.Span, rest: u64 }
+
+/// The word at `at` behind, or `None` past the last.
+priv fn Edit.behind(edit: Edit, after: Behind, at: u64) -> Option<u64> {
+    let own = after.rest - after.from
+    let moved = after.moved.end - after.moved.start
+    if at < own { return .Some(after.from + at) }
+    if at < own + moved { return .Some(edit.said + after.moved.start + at - own) }
+    let place = after.rest + at - own - moved
+    if place < edit.said { .Some(place) } else { .None }
+}
+
+/// "Tuesday the 14th, no wait, Wednesday the 15th": what stands before words that take it back, those words, and
+/// nothing else that the speaker did not say again. What follows, `after`, runs like the old words: each one is the
+/// same or a number, a day or a name for one.
+priv fn Edit.taken_back(edit: Edit, from: u64, to: u64, after: Behind) -> bool {
+    if to - from < 2 { return false }
+    for at in from..to { if denies(edit.words[at].key) && edit.words[at].key != "no" { return false } }
+    let denied = false
+    let looked = false
+    for at in from + 1..to {
+        let cue = edit.cue_len(at, to)
+        if cue == 0 || at - from > MOST_DROPPED || to - at - cue > MOST_BETWEEN { continue }
+        if !looked {
+            denied = edit.is_denied(from)
+            looked = true
+        }
+        if denied { return false }
+        if edit.is_the_new_version(from, at, onset.core.voice.Span { start: at + cue, end: to }, after) { return true }
+    }
+    false
+}
+
+/// The words from `from` to the cue at `cue` are taken back, `between` stands behind the cue, and `after` says them anew.
+priv fn Edit.is_the_new_version(edit: Edit, from: u64, cue: u64, between: onset.core.voice.Span, after: Behind) -> bool {
+    let n = cue - from
+    let words = edit.words
+    // "Sorry, Rosa, sorry, Karl" speaks to both.
+    for at in from.saturating_sub(1)..cue { if words[at].key == words[cue].key { return false } }
+    let same = true
+    for at in 0..n {
+        let old = words[from + at]
+        // "Is it Monday? No, Tuesday." asks and answers.
+        if old.key == "no" || edit.marks(from + at).contains("?") { return false }
+        let .Some(place) = edit.behind(after, at) else { return false }
+        if old.key == words[place].key { continue }
+        same = false
+        if !same_kind(old, words[place]) { return false }
+    }
+    // "From Monday to Friday, no, Monday to Thursday": the new version starts further back.
+    if from > 0 && until(words[from - 1].key) && edit.behind(after, n) is .Some(next) && until(words[next].key) { return false }
+    // "Six thirty, no, seven", "Gate B, no, Gate D": what goes started a word earlier.
+    if from > 0 && words[from - 1].is_bare() && edit.behind(after, 0) is .Some(next)
+        && (words[from - 1].key == words[next].key || same_kind(words[from - 1], words[next])) { return false }
+    // "Starting at 9, sorry, starting at 10", but in "two cups and three plates, no, two plates" the second "two" is
+    // what is meant.
+    let own = between.start
+    while own < between.end && edit.leads(from, cue, own) { own += 1 }
+    if own < between.end && !edit.stands_before(from, between) && !edit.stands_before(from, onset.core.voice.Span { start: own, end: between.end }) { return false }
+    if !edit.only_corrects(onset.core.voice.Span { start: from, end: cue }, same, after) { return false }
+    let .Some(last) = edit.behind(after, n - 1) else { return false }
+    !words[last].is_bare() || edit.ends_what_it_began(after, n)
+}
+
+priv fn until(word: str) -> bool { word == "to" || word == "until" || word == "till" }
+
+/// The word at `at` only leads to the new version, or was said in the old one, from `from` to `cue`.
+priv fn Edit.leads(edit: Edit, from: u64, cue: u64, at: u64) -> bool {
+    let word = edit.words[at].key
+    leads_to_it(word) || edit.words[from..cue].any({ old => old.key == word })
+}
+
+/// The words of `again` stand right before `from` too, no more than six words back.
+priv fn Edit.stands_before(edit: Edit, from: u64, again: onset.core.voice.Span) -> bool {
+    let n = again.end - again.start
+    if n > 6 || n > from { return false }
+    for at in 0..n { if edit.words[from - n + at].key != edit.words[again.start + at].key { return false } }
+    true
+}
+
+/// After words that stand for `old`, or are the `same`, nothing comes that says something else: "Monday, actually
+/// Tuesday too", "Thanks Ann. Sorry, Ben is late", "set it to 5 minutes, actually 5 minutes is too long".
+priv fn Edit.only_corrects(edit: Edit, old: onset.core.voice.Span, same: bool, after: Behind) -> bool {
+    if same && edit.words[old.start].opens { return true }
+    let n = old.end - old.start
+    let .Some(first) = edit.behind(after, n) else { return true }
+    if edit.words[first].opens { return true }
+    if edit.words[old.start..old.end].any({ word => word.ends }) || asks_with(edit.words[first].key) { return false }
+    // "Invite Anna, no, Bob and Carla": Anna may still come.
+    if !same && edit.words[old.end - 1].capital && (edit.words[first].key == "and" || edit.words[first].key == "or") { return false }
+    for at in n..n + 3 {
+        let .Some(place) = edit.behind(after, at) else { return true }
+        if edit.words[place].opens { return true }
+        if edit.words[place].key is "too" | "also" | "well" | "both" | "more" | "another" | "either" | "extra" { return false }
+    }
+    true
+}
+
+/// The words up to the next pause belong to the version that was just said: "6 chairs", "Wednesday at noon". With a
+/// verb they are a clause of their own: "I asked Ana, no, Mia asked her". They start `skip` words behind.
+priv fn Edit.ends_what_it_began(edit: Edit, after: Behind, skip: u64) -> bool {
+    let at = skip
+    let first = ""
+    while edit.behind(after, at) is .Some(place) {
+        let word = edit.words[place].key
+        if at == skip { first = word.clone() }
+        let verb: view str = if word.ends_with("s") { word[..word.len() - 1] } else { word }
+        if onset.text.fillers.commas.is_auxiliary(word) || onset.text.fillers.opens_with_a_verb(verb, "the") || (word.len() > 4 && word.ends_with("ed")) { return false }
+        at += 1
+        if !edit.words[place].is_bare() { break }
+    }
+    at <= skip + 1 || (first is "and" | "or" | "with" | "in" | "at" | "on" | "for" | "from" | "to")
+        || figure(first).is_some() || std.text.is_ascii_digit(first.byte(0))
+}
+
+/// Before the word at `at` its sentence says "not": "not to milk, sorry, to milk and nuts" would say the opposite
+/// without the words in the middle.
+priv fn Edit.is_denied(edit: Edit, at: u64) -> bool {
+    let from = at
+    while from > 0 && !edit.words[from].opens { from -= 1 }
+    edit.words[from..at].any({ word => denies(word.key) })
+}
+
+/// How many words from `at` on take back what stands before them, up to `to` at most, or 0.
+priv fn Edit.cue_len(edit: Edit, at: u64, to: u64) -> u64 {
+    let first = edit.words[at].key
+    if !opens_a_cue(first) { return 0 }
+    let second: view str = if at + 1 < to { edit.words[at + 1].key } else { "" }
+    let n: u64 = match first {
+        "what" => if at + 4 <= to && second == "i" && edit.words[at + 2].key == "mean" && edit.words[at + 3].key == "is" { 4 } else { 0 }
+        "actually" => if second != "no" { 1 } else if at + 2 < to && edit.words[at + 2].key == "wait" { 3 } else { 2 }
+        "no" => if second == "wait" || second == "sorry" || second == "actually" { 2 } else { 1 }
+        "wait" | "sorry" => if second == "no" { 2 } else { 1 }
+        "oh" => if second == "wait" { 2 } else { 0 }
+        "or" => if second == "rather" { 2 } else { 0 }
+        "i" => if second == "meant" || second == "mean" { 2 } else { 0 }
+        _ => if second == "that" { 2 } else { 0 }
+    }
+    if n == 0 { return 0 }
+    // "Rosa said no, Karl said yes", "Rosa can wait, Karl can not".
+    let before = edit.words[at - 1]
+    if before.is_bare() && first != "or" && !(before.key is "and" | "but" | "the" | "a") { return 0 }
+    let last = edit.words[at + n - 1]
+    // "The tent, no. The cabin, yes."
+    if n == 1 && first == "no" && last.ends { return 0 }
+    if last.key == "wait" && last.is_bare() && edit.is_waited(at + n) { 0 } else { n }
+}
+
+priv fn opens_a_cue(word: str) -> bool {
+    match word {
+        "what" | "actually" | "no" | "wait" | "sorry" | "oh" | "or" | "i" | "scratch" | "strike" | "make" => true
+        _ => false
+    }
+}
+
+/// What follows says where or how long to wait: "No, wait at the mill."
+priv fn Edit.is_waited(edit: Edit, at: u64) -> bool {
+    wait_for(edit.key(at)) || (onset.core.strings.trim_end_set(edit.key(at + 1), "s") is "second" | "minute" | "hour" | "day" | "week" | "month" | "year")
+}
+
+/// "15 seconds, actually make it 20" as "20 seconds": a word that is changed, and the correction behind it that is
+/// gone. For each change, whether it and the next one explain each other.
+priv fn Edit.corrected_later(edit: Edit, changes: [Change]) -> Vec<bool> {
+    let out = Vec.filled<bool>(changes.len(), false)
+    for at in 1..changes.len() {
+        let old = changes[at - 1]
+        let cue = changes[at]
+        out[at - 1] = if old.new.start == old.new.end && cue.said.start == cue.said.end { edit.is_moved(old, cue) } else { edit.is_corrected(old, cue) }
+    }
+    out
+}
+
+/// "20 seconds" out of "15 seconds, actually make it 20".
+priv fn Edit.is_moved(edit: Edit, old: Change, cue: Change) -> bool {
+    if cue.said.start - old.said.end > 3 { return false }
+    let gone = edit.words[old.said.start..old.said.end]
+    edit.theirs(cue.new).all({ word => gone.any({ old => old.key == word.key }) })
+        && edit.taken_back(old.said.start, old.said.end, Behind { from: old.said.end, moved: cue.new, rest: cue.said.start })
+}
+
+priv fn Edit.is_corrected(edit: Edit, old: Change, cue: Change) -> bool {
+    if cue.said.start == cue.said.end || old.said.start == old.said.end || cue.new.start != cue.new.end || old.new.start == old.new.end { return false }
+    if cue.said.start - old.said.end > MOST_BETWEEN || (cue.said.end < edit.said && edit.words[cue.said.end - 1].is_bare()) { return false }
+    let taken = edit.cue_len(cue.said.start, cue.said.end)
+    if taken == 0 || edit.is_denied(old.said.start) { return false }
+    let was = edit.words[old.said.start..old.said.end]
+    let is = edit.theirs(old.new)
+    let rest = edit.words[cue.said.start + taken..cue.said.end]
+    let one_kind = was.len() == 1 && is.len() == 1 && same_kind(was[0], is[0])
+    if !one_kind {
+        let denied = denied_word(rest)
+        if denied.len() == 0 || !was.any({ word => word.key == denied }) { return false }
+    }
+    // "It was 5 before. Actually it is 6."
+    let clause = edit.words[old.said.start.saturating_sub(6)..cue.said.start]
+    if (clause.any({ word => is_past(word.key) }) && rest.any({ word => is_present(word.key) }))
+        || (clause.any({ word => is_present(word.key) }) && rest.any({ word => is_past(word.key) })) { return false }
+    if !is.all({ new => rest.any({ word => word.key == new.key }) }) { return false }
+    let near = edit.words[old.said.start.saturating_sub(4)..cue.said.start]
+    rest.all({ word => word.key == "not" || leads_to_it(word.key) || is.any({ new => new.key == word.key }) || near.any({ other => other.key == word.key }) })
+}
+
+priv fn is_past(word: str) -> bool { word == "was" || word == "were" }
+
+priv fn is_present(word: str) -> bool { word == "is" || word == "are" || word == "it's" || word == "that's" }
+
+/// What each sentence becomes: `None` when it stays, an empty text when it goes.
+priv fn Edit.write(edit: Edit, mut judged: Judged) -> Vec<Option<str>> {
+    // A sentence that is refused for its marks can take others with it.
+    let texts: Vec<str> = []
+    for at in 0..edit.sentences.len() { texts.push(edit.sentence(at, judged)) }
+    let at: u64 = 0
+    while at < texts.len() {
+        if !judged.refused[at] && edit.marks_changed(at, texts, judged.refused) is .Some(reason) {
+            judged.refuse(Tie { first: at, last: at }, reason)
+            at = 0
+            continue
+        }
+        at += 1
+    }
+    let out: Vec<Option<str>> = []
+    for at in 0..texts.len() {
+        if judged.refused[at] {
+            out.push(.None)
+            continue
+        }
+        let text = edit.fit(at, texts[at], judged.refused)
+        if text == edit.sentences[at].text { out.push(.None) } else { out.push(.Some(text)) }
+    }
+    out
+}
+
+/// The model's words for the sentence at `at`.
+priv fn Edit.sentence(edit: Edit, at: u64, judged: Judged) -> str {
+    let out = ""
+    let next: u64 = 0
+    for k in 0..judged.sentence.len() {
+        while next < judged.changes.len() && judged.changes[next].new.end <= k { next += 1 }
+        if judged.sentence[k] != at { continue }
+        if out.len() > 0 && !out.ends_with(" ") { out.push(" ") }
+        let word = edit.words[edit.said + k]
+        let marks: view str = edit.wrote[word.end..word.to]
+        if judged.copies[k] is .Some(i) {
+            let ours = edit.words[i]
+            if ours.quoted {
+                // What stands in quotes stays as it was said.
+                out.push(edit.rules[ours.from..ours.to])
+                continue
+            }
+            out.push(edit.wrote[word.from..word.start])
+            out.push(edit.spelled(i, k))
+            let keeps = if marks == "," {
+                ours.is_bare() && (edit.comma_says_something(i) || edit.calls_somebody(i))
+            } else {
+                // "Let's eat, Leo": a pause that was heard, with nothing gone behind it.
+                marks.len() == 0 && edit.marks(i) == "," && k + 1 < judged.copies.len() && judged.copies[k + 1] is .Some(then) && then == i + 1
+            }
+            if keeps { out.push(edit.marks(i)) } else { out.push(marks) }
+            continue
+        }
+        out.push(edit.wrote[word.from..word.start])
+        if next < judged.changes.len() && judged.changes[next].new.start <= k && judged.changes[next].keeps is .Some(kept) {
+            if k == judged.changes[next].new.start {
+                for i in kept.start..kept.end {
+                    if i > kept.start { out.push(" ") }
+                    out.push(edit.core(i))
+                }
+            }
+            if k + 1 == judged.changes[next].new.end { out.push(marks) }
+            continue
+        }
+        out.push(edit.wrote[word.start..word.to])
+    }
+    out[..onset.core.chars.skip_spaces_back(out, 0, out.len())].clone()
+}
+
+/// "I don't know, Leo" speaks to him and "I don't know Leo" about him.
+priv fn Edit.calls_somebody(edit: Edit, at: u64) -> bool { at + 1 < edit.said && !edit.words[at + 1].opens && edit.words[at + 1].capital }
+
+/// With a comma "actually read it" and "clearly mark the box" say something else, and so do "no dogs" and "however
+/// you do it".
+priv fn Edit.comma_says_something(edit: Edit, at: u64) -> bool {
+    let word = edit.words[at]
+    let next = edit.key(at + 1)
+    if word.key == "no" { return !subjects(next) }
+    if !word.opens { return false }
+    if word.key is "however" | "now" | "once" { return true }
+    (word.key.ends_with("ly") || word.key == "still" || word.key == "just" || word.key == "even") && !onset.text.accept.tidy.has_a_subject(["$next"])
+}
+
+/// The word both texts have, with the capitals that belong to it.
+priv fn Edit.spelled(edit: Edit, i: u64, k: u64) -> view str {
+    let ours = edit.words[i]
+    let theirs = edit.words[edit.said + k]
+    let said = edit.core(i)
+    let wrote: view str = edit.wrote[theirs.start..theirs.end]
+    // "useTheme", "API": no sentence start changes them.
+    if said == wrote || onset.core.strings.has_inner_upper(said) { return said }
+    let ordinary = onset.text.common_words.is_common_english_word(ours.key)
+    let odd = ordinary && onset.core.strings.has_inner_upper(wrote)
+    let keeps_ours = if theirs.opens {
+        odd
+    } else if onset.core.strings.starts_upper(said) {
+        // "And" that opens no sentence now. A name keeps its capital.
+        !(ours.opens && ordinary)
+    } else {
+        // "Forget what I said about The".
+        odd || (theirs.key != "i" && onset.text.fillers.is_function_stutter_word(theirs.key))
+    }
+    if keeps_ours { said } else { wrote }
+}
+
+/// Marks the speaker did not ask for, or a question that is none now.
+priv fn Edit.marks_changed(edit: Edit, at: u64, texts: [str], refused: [bool]) -> Option<onset.text.accept.RejectReason> {
+    let said = edit.sentences[at].text
+    let wrote = texts[at]
+    if wrote.len() == 0 { return .None }
+    for marks in ["\"“”", "`", "()[]{}"] { if count_in(said, marks) != count_in(wrote, marks) { return .Some(.AddedMarkup) } }
+    for marks in ["—–", "!", ";", "*|<>", "…"] { if count_in(said, marks) < count_in(wrote, marks) { return .Some(.AddedMarkup) } }
+    let asked = said.contains("?")
+    let asks = wrote.contains("?")
+    // "Can you get milk? And bread?" may be one question now.
+    let goes_on = !onset.core.strings.ends_with_any(wrote, ".?!") && at + 1 < texts.len() && texts[at + 1].contains("?") && !refused[at + 1]
+    if asked && !asks && !goes_on { return .Some(.AnsweredInput) }
+    if asks && !asked && !onset.text.accept.prompt.opens_a_question(onset.text.accept.prompt.lower_words(wrote)) { .Some(.ChangedLiteral) } else { .None }
+}
+
+/// `wrote` between sentences that may have stayed as they were.
+priv fn Edit.fit(edit: Edit, at: u64, wrote: str, refused: [bool]) -> str {
+    if wrote.len() == 0 { return "" }
+    let said = edit.sentences[at].text
+    let opens = onset.core.strings.find(said, std.text.is_alphanumeric) is .Some(first) && onset.core.chars.is_uppercase(std.text.decode_char(said, first).c)
+    let text = if opens && (at == 0 || refused[at - 1]) { onset.text.accept.tidy.capitalized(wrote) } else { "$wrote" }
+    let last = at + 1 == edit.sentences.len()
+    let ends = onset.core.strings.ends_with_any(said, ".?!…:")
+    if last && !ends {
+        // A piece that ends inside a sentence, or a text the rules end without a mark.
+        let kept = onset.core.strings.trim_end_set(text, ".,")
+        return if said.ends_with(",") { "$kept," } else { "$kept" }
+    }
+    if (last || refused[at + 1]) && !onset.core.strings.ends_with_any(text, ".?!…:") {
+        let kept = onset.core.strings.trim_end_set(text, ",")
+        if !ends { return "$kept." }
+        let mark = onset.core.strings.rfind(said, { _ => true }) ?? 0
+        return "$kept${said[mark..]}"
+    }
+    text
+}
+
+/// Words that no phrase ends with, so what stands before their second time was dropped.
+priv fn never_last(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "my" | "your" | "our" | "their" | "and" | "but" | "or" | "because" => true
+        _ => false
+    }
+}
+
+/// Words that open the name of a thing.
+priv fn a_thing(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "my" | "your" | "his" | "her" | "its" | "our" | "their" | "this" | "that" | "these"
+            | "those" | "some" | "every" | "each" | "no" => true
+        _ => false
+    }
+}
+
+/// Words before something said twice that needs both times.
+priv fn needs_both(word: str) -> bool {
+    match word {
+        "what" | "whatever" | "who" | "whoever" | "whom" | "which" | "whichever" | "where" | "wherever" | "when" | "whenever" | "how"
+            | "however" | "why" | "whether" | "that" | "if" | "as" | "than" | "all" | "everything" | "anything" | "way" | "day" | "time"
+            | "because" | "once" | "unless" | "until" | "while" | "before" | "after" | "since" => true
+        _ => false
+    }
+}
+
+priv fn about_how_much(word: str) -> bool {
+    match word {
+        "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "couple" | "few" | "dozen" | "hundred"
+            | "thousand" | "million" | "half" | "quarter" | "third" | "mile" | "kilometer" => true
+        _ => false
+    }
+}
+
+priv fn asks_with(word: str) -> bool {
+    match word {
+        "are" | "can" | "could" | "did" | "do" | "does" | "has" | "have" | "is" | "should" | "was" | "were" | "will"
+            | "would" => true
+        _ => false
+    }
+}
+
+/// Where a sentence with one of these has "7 30", it may be an amount.
+priv fn amounts(word: str) -> bool {
+    match word {
+        "bid" | "bill" | "bought" | "buy" | "cost" | "costs" | "each" | "paid" | "pay" | "price" | "priced" | "prices"
+            | "rate" | "ratio" | "rose" | "score" | "sell" | "sells" | "sold" | "total" | "valued" | "worth" => true
+        _ => false
+    }
+}
+
+/// What stands behind "wait" when it means to wait: "no, wait at the mill".
+priv fn wait_for(word: str) -> bool {
+    match word {
+        "a" | "about" | "after" | "an" | "and" | "another" | "around" | "at" | "because" | "before" | "behind"
+            | "beside" | "by" | "downstairs" | "for" | "here" | "if" | "in" | "inside" | "just" | "near" | "next" | "on"
+            | "out" | "outside" | "over" | "there" | "til" | "till" | "to" | "under" | "until" | "up" | "upstairs" | "while"
+            | "with" | "your" => true
+        _ => false
+    }
+}
+
+priv fn subjects(word: str) -> bool {
+    match word {
+        "i" | "you" | "we" | "they" | "he" | "she" | "it" => true
+        _ => false
+    }
+}
+
+/// Words that stand between taking something back and saying it anew, and mean nothing there.
+priv fn leads_to_it(word: str) -> bool {
+    match word {
+        "a" | "an" | "be" | "i" | "is" | "it" | "it's" | "make" | "mean" | "meant" | "should" | "that" | "that's"
+            | "the" | "to" | "was" | "were" => true
+        _ => false
+    }
+}
+
+priv fn days(word: str) -> bool {
+    match word {
+        "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "today" | "tomorrow"
+            | "tonight" => true
+        _ => false
+    }
+}
+
+priv fn months(word: str) -> bool {
+    match word {
+        "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october"
+            | "november" | "december" => true
+        _ => false
+    }
+}
+
+/// The word behind "not" in "actually not the red one, the blue one", or "".
+priv fn denied_word(words: [Word]) -> str {
+    let at: u64 = 0
+    while at < words.len() && words[at].key != "not" { at += 1 }
+    at += 1
+    while at < words.len() {
+        let word = words[at].key
+        if word != "a" && word != "an" && word != "the" { return word.clone() }
+        at += 1
+    }
+    ""
+}
+
+/// What a speaker says while looking for words.
+const ASIDES: [str; 15] = [
+    "how do i say this", "how do i say it", "how should i say", "what's it called", "what's the word", "you know", "i mean",
+    "kind of", "sort of", "um", "uh", "er", "hmm", "like", "just"
+]
+
+/// `words` without such asides.
+priv fn without_asides(words: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < words.len() {
+        let n = aside_len(words, at)
+        if n == 0 { out.push(words[at].clone()) }
+        at += std.num.max(n, 1)
+    }
+    out
+}
+
+priv fn aside_len(words: [str], at: u64) -> u64 {
+    if !(words[at] is "how" | "what's" | "you" | "i" | "kind" | "sort" | "um" | "uh" | "er" | "hmm" | "like" | "just") { return 0 }
+    for aside in ASIDES {
+        let n = onset.text.accept.prompt.runs_at(words, at, aside)
+        if n > 0 { return n }
+    }
+    0
+}
+
+priv fn denies(word: str) -> bool { onset.text.accept.is_negation_word(word) || word.ends_with("n't") || word == "cannot" }
+
+/// Both are numbers, days, months or names, so that one can stand for the other.
+priv fn same_kind(a: Word, b: Word) -> bool {
+    if (a.counts() && b.counts()) || (days(a.key) && days(b.key)) || (months(a.key) && months(b.key)) { return true }
+    is_a_new_name(a) && is_a_new_name(b)
+}
+
+priv fn is_a_new_name(word: Word) -> bool { word.capital && !word.opens && !days(word.key) && !months(word.key) }
+
+/// "Seven", "forty".
+priv fn figure(word: str) -> Option<u64> { if onset.text.accept.small_number(word) is .Some(n) && n <= 90 { .Some(n) } else { .None } }
+
+const MOST_COUNTED: u64 = 0xFFFF_FFFF
+
+/// "Seven", "forty two", "a hundred", "12".
+priv fn spoken_number(words: [str]) -> Option<u64> {
+    if words.len() == 1 {
+        if figure(words[0]) is .Some(n) { return .Some(n) }
+        return if (try std.text.parse_u64(words[0])).ok() is .Some(n) && n <= MOST_COUNTED { .Some(n) } else { .None }
+    }
+    if words.len() != 2 { return .None }
+    if figure(words[0]) is .Some(tens) && figure(words[1]) is .Some(ones) && tens >= 20 && ones >= 1 && ones < 10 { return .Some(tens + ones) }
+    let scale: u64 = if words[1] == "hundred" { 100 } else if words[1] == "thousand" { 1000 } else { 0 }
+    if scale == 0 { return .None }
+    let count: Option<u64> = if words[0] == "a" { .Some(1) } else { spoken_number(words[..1]) }
+    if count is .Some(n) && n * scale <= MOST_COUNTED { .Some(n * scale) } else { .None }
+}
+
+/// What a figure or number words say, with the coin or the percent they count: "$89".
+priv fn value_of(words: [Word]) -> Option<str> {
+    let keys = parts_of(words)
+    if keys.len() == 0 { return .None }
+    let unit = match keys[keys.len() - 1] {
+        "dollars" | "bucks" => "$$"
+        "euros" => "€"
+        "pounds" => "£"
+        "percent" => "%"
+        _ => ""
+    }
+    if unit.len() > 0 { keys.truncate(keys.len() - 1) } else if keys.len() == 1 {
+        for sign in ["$$", "€", "£"] { if keys[0].starts_with(sign) { unit = "$sign" } }
+        if unit.len() > 0 {
+            keys[0] = keys[0][unit.len()..].clone()
+        } else if keys[0].ends_with("%") {
+            unit = "%"
+            keys[0] = keys[0][..keys[0].len() - 1].clone()
+        }
+    }
+    if keys.len() == 1 {
+        let written = ordinal(keys[0])
+        if written.len() > 0 { return .Some(written) }
+        if is_a_figure(keys[0]) { return .Some("${keys[0]}$unit") }
+    }
+    if spoken_number(keys) is .Some(n) { .Some("$n$unit") } else { .None }
+}
+
+/// Digits and dots, a digit first.
+priv fn is_a_figure(word: str) -> bool {
+    word.len() > 0 && std.text.is_ascii_digit(word.byte(0)) && std.bytes.of_str(word).all({ b => std.text.is_ascii_digit(b) || b == '.' })
+}
+
+/// "Third" and "3rd" as "3rd", or "".
+priv fn ordinal(word: str) -> str {
+    match word {
+        "first" | "1st" => "1st"
+        "second" | "2nd" => "2nd"
+        "third" | "3rd" => "3rd"
+        "fourth" | "4th" => "4th"
+        "fifth" | "5th" => "5th"
+        "sixth" | "6th" => "6th"
+        "seventh" | "7th" => "7th"
+        "eighth" | "8th" => "8th"
+        "ninth" | "9th" => "9th"
+        "tenth" | "10th" => "10th"
+        "eleventh" | "11th" => "11th"
+        "twelfth" | "12th" => "12th"
+        "thirteenth" | "13th" => "13th"
+        "fourteenth" | "14th" => "14th"
+        "fifteenth" | "15th" => "15th"
+        "sixteenth" | "16th" => "16th"
+        "seventeenth" | "17th" => "17th"
+        "eighteenth" | "18th" => "18th"
+        "nineteenth" | "19th" => "19th"
+        "twentieth" | "20th" => "20th"
+        "thirtieth" | "30th" => "30th"
+        _ => ""
+    }
+}
+
+/// The words with short forms and contractions written out.
+priv fn short_forms(words: [Word]) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words {
+        let long = match word.key {
+            "gonna" => "going to"
+            "wanna" => "want to"
+            "gotta" => "got to"
+            "kinda" => "kind of"
+            "sorta" => "sort of"
+            "lemme" => "let me"
+            "gimme" => "give me"
+            "ok" => "okay"
+            "cause" | "'cause" | "cuz" => "because"
+            "til" | "till" => "until"
+            _ => word.key.clone()
+        }
+        for part in move onset.text.accept.expanded_words(long) { out.push(part) }
+    }
+    out
+}
+
+priv fn expanded(words: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words { for part in move onset.text.accept.expanded_words(word) { out.push(part) } }
+    out
+}
+
+priv fn letters(words: [Word]) -> str {
+    let out = ""
+    for word in words { for c in word.key.chars() { if std.text.is_alphanumeric(c) { std.text.push_char(mut out, c) } } }
+    out
+}
+
+/// "Hard coded" and "hard-coded", "docker file" and "Dockerfile". Figures stay apart as they were, and so do "its" and
+/// "it's".
+priv fn same_letters(ours: [Word], theirs: [Word]) -> bool {
+    if letters(ours) != letters(theirs) || numbers(ours) != numbers(theirs) || apostrophes(ours) != apostrophes(theirs) { return false }
+    for sign in ["@", "$$", "€", "£", "%", "#", "/", "\\", "_", "~"] {
+        if ours.any({ word => word.key.contains(sign) }) != theirs.any({ word => word.key.contains(sign) }) { return false }
+    }
+    !becomes_another_word(ours, theirs)
+}
+
+priv fn apostrophes(words: [Word]) -> u64 {
+    let n: u64 = 0
+    for word in words { n += word.key.count("'") }
+    n
+}
+
+/// The figures in the words, each with the marks inside it.
+priv fn numbers(words: [Word]) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words {
+        if !word.digit { continue }
+        let at: u64 = 0
+        while at < word.key.len() {
+            let end = at
+            let digit = false
+            while end < word.key.len() && in_a_number(word.key.byte(end)) {
+                if std.text.is_ascii_digit(word.key.byte(end)) { digit = true }
+                end += 1
+            }
+            if digit { out.push(onset.core.strings.trim_set(word.key[at..end], ".:/").to_owned()) }
+            at = end + 1
+        }
+    }
+    out
+}
+
+priv fn in_a_number(b: u8) -> bool { std.text.is_ascii_digit(b) || b == '.' || b == ':' || b == '/' }
+
+/// "A part" and "apart", "some times" and "sometimes", "may be" and "maybe", "re-signed" and "resigned" have the same
+/// letters and say something else. "Make file" may become "Makefile" and "docker file" one word: a name, or words
+/// nobody knows.
+priv fn becomes_another_word(ours: [Word], theirs: [Word]) -> bool {
+    let said = parts_of(ours)
+    let wrote = parts_of(theirs)
+    if said.len() == wrote.len() { return said != wrote }
+    if wrote.len() > said.len() || ours.any({ word => word.key.contains("-") }) { return true }
+    let one_name = theirs.len() == 1 && theirs[0].capital && !theirs[0].opens
+    !one_name && said.all({ word => onset.text.common_words.is_common_english_word(word) || onset.text.smart.english.is_spoken_english_word(word) })
+}
+
+/// The words, those with a hyphen in their parts.
+priv fn parts_of(words: [Word]) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words { for part in word.key.split("-") { out.push("$part") } }
+    out
+}
+
+/// "Ops at northwind.io" and "ops@northwind.io".
+priv fn is_an_address(ours: [Word], theirs: [Word]) -> bool {
+    if theirs.len() != 1 || ours.len() < 3 || theirs[0].key.count("@") != 1 { return false }
+    let spelled = ""
+    for word in ours { if word.key == "at" { spelled.push("@") } else if word.key == "dot" { spelled.push(".") } else { spelled.push(word.key) } }
+    spelled == theirs[0].key
+}

@@ -1,10 +1,167 @@
 namespace onset.text.learn
 
-// Learns names from corrections. The port of `crates/inflect-text/src/learn/mod.rs`, so far only
-// what other modules use.
+// Learning a spelling from a correction. `extract_correction` answers for somebody who says it is one
+// (Fix a word in History). `watch.Watched` notices one in the text field after a paste, where nobody
+// said so, and is much stricter (`judge`). `teach` puts either into the vocabulary. The port of
+// `crates/inflect-text/src/learn/mod.rs`.
 
 @derive(Eq)
 pub struct CorrectionCandidate {
     pub heard: str
     pub replacement: str
+}
+
+@derive(Eq)
+pub enum MergeOutcome {
+    AddedAlias { entry_id: onset.core.ids.VocabId }
+    CreatedEntry { entry_id: onset.core.ids.VocabId }
+    AlreadyPresent { entry_id: onset.core.ids.VocabId }
+}
+
+/// The word that was corrected between `inserted` and `edited`, when one was.
+pub fn extract_correction(inserted: str, edited: str) -> Option<CorrectionCandidate> {
+    let longer = std.num.max(inserted.len(), edited.len())
+    if inserted == edited || longer > 4096 || longer - std.num.min(inserted.len(), edited.len()) > 40 { return .None }
+    if inserted.count("\n") != edited.count("\n") { return .None }
+    let old = split_words(inserted)
+    let new = split_words(edited)
+    if old.len() == 0 || new.len() == 0 { return .None }
+
+    let start: u64 = 0
+    while start < old.len() && start < new.len() && old[start] == new[start] { start += 1 }
+    let old_end = old.len()
+    let new_end = new.len()
+    while old_end > start && new_end > start && old[old_end - 1] == new[new_end - 1] {
+        old_end -= 1
+        new_end -= 1
+    }
+    let changed = old_end - start
+    if changed == 0 || new_end == start || changed > 3 || new_end - start > 3 { return .None }
+    if old.len() >= 4 && changed * 2 > old.len() { return .None }
+
+    // "Ask Kwen" is a name after a word that only starts the sentence.
+    let opens_with_a_word = start == 1 && onset.text.learn.ordinary.is_ordinary(onset.core.chars.lowercase(new[0]))
+    if start > 0 && !opens_with_a_word && onset.core.strings.starts_upper(new[start]) && onset.core.strings.starts_upper(new[start - 1]) && !is_no_part_of_a_name(new[start - 1]) {
+        start -= 1
+    }
+    let heard = std.text.join(old[start..old_end].to_vec(), " ")
+    let replacement = std.text.join(new[start..new_end].to_vec(), " ")
+    if heard.ends_with("'s") && replacement.ends_with("'s") {
+        heard = heard[..heard.len() - 2].clone()
+        replacement = replacement[..replacement.len() - 2].clone()
+    }
+    if heard == replacement || heard.len() < 2 || replacement.len() < 2 || replacement.len() > 50 || !may_be_a_term(heard) || !may_be_a_term(replacement) { return .None }
+    let heard_letters = onset.text.phonetic.letters(heard)
+    let letters = onset.text.phonetic.letters(replacement)
+    if heard_letters.len() < 2 || letters.len() < 2 { return .None }
+
+    if heard_letters == letters {
+        // Other capitals, or fewer spaces.
+        if start == 0 && is_common_word_with_a_capital(replacement) && !heard.contains(" ") { return .None }
+    } else {
+        if is_common_in_small_letters(replacement) { return .None }
+        if !may_be_heard_for(heard_letters, letters) {
+            let meant = onset.text.sounds.Sounds.of(onset.text.learn.judge.said_apart(replacement))
+            if onset.text.sounds.apart(onset.text.sounds.Sounds.of(heard), meant, 400) > 400 { return .None }
+        }
+        if start == 0 && is_common_word_with_a_capital(replacement) { return .None }
+    }
+    .Some(CorrectionCandidate { heard, replacement })
+}
+
+/// Adds what `candidate` teaches to `entries`.
+pub fn merge_correction(mut entries: Vec<onset.core.vocab.VocabEntry>, candidate: CorrectionCandidate) -> MergeOutcome {
+    let term = onset.core.chars.trimmed(candidate.replacement)
+    let heard = onset.core.chars.trimmed(candidate.heard)
+    for at in 0..entries.len() {
+        if !entries[at].term.eq_ignore_ascii_case(term) { continue }
+        let id = entries[at].id.clone()
+        let known = heard.len() == 0 || heard.eq_ignore_ascii_case(entries[at].term) || entries[at].heard_as.any({ word => word.eq_ignore_ascii_case(heard) })
+        if known { return .AlreadyPresent(id) }
+        entries[at].heard_as.push(heard)
+        return .AddedAlias(id)
+    }
+    let id = next_learned_id(entries, term)
+    let heard_as: Vec<str> = if heard.len() == 0 || heard == term { [] } else { [heard] }
+    entries.push(onset.core.vocab.VocabEntry { id: id.clone(), term, heard_as, source: .Learned, enabled: true, hits: 0, in_names: [] })
+    .CreatedEntry(id)
+}
+
+priv fn next_learned_id(entries: [onset.core.vocab.VocabEntry], term: str) -> onset.core.ids.VocabId {
+    let slug = "learned"
+    let dash = true
+    for c in term.chars() {
+        let byte = std.num.min(c.to_u64(), 127).to_u8()
+        if std.text.is_ascii_alnum(byte) {
+            if dash { slug.push("-") }
+            dash = false
+            slug.push_byte(std.text.ascii_lower(byte))
+        } else if c == '-' || std.text.is_whitespace(c) {
+            dash = true
+        }
+    }
+    if slug == "learned" { slug.push("-term") }
+    let id = slug.clone()
+    let suffix: u64 = 2
+    while entries.any({ entry => entry.id.text == id }) {
+        id = "$slug-$suffix"
+        suffix += 1
+    }
+    onset.core.ids.VocabId { text: id }
+}
+
+/// The words of `text` without the marks around them, with straight apostrophes.
+priv fn split_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for piece in onset.core.strings.words(text) {
+        let word = onset.core.strings.trim_set(piece, ".,!?;:…\"“”()[]{}")
+        if word.len() > 0 { words.push(onset.core.strings.straight(word)) }
+    }
+    words
+}
+
+/// Letters, and nothing no term has.
+pub fn may_be_a_term(text: str) -> bool {
+    onset.core.strings.any(text, std.text.is_alphabetic)
+        && onset.core.strings.all(text, { c => std.text.is_alphanumeric(c) || onset.core.strings.in_set(" '’-.+#_", c) })
+}
+
+/// An ordinary word with a capital, as it starts a sentence.
+priv fn is_common_word_with_a_capital(word: str) -> bool {
+    if !onset.core.strings.starts_upper(word) { return false }
+    let rest: view str = word[std.text.decode_char(word, 0).len..]
+    onset.core.strings.all(rest, { c => std.text.is_alphabetic(c) && !onset.core.chars.is_uppercase(c) })
+        && onset.text.common_words.is_common_english_word(onset.core.chars.ascii_lowercase(word))
+}
+
+priv fn is_common_in_small_letters(text: str) -> bool {
+    if onset.core.strings.any(text, onset.core.chars.is_uppercase) { return false }
+    for word in onset.core.strings.words(text) { if !onset.text.common_words.is_common_english_word(word) { return false } }
+    true
+}
+
+/// The first byte of `text`, or 0.
+priv fn first_of(text: str) -> u8 { if text.len() == 0 { 0 } else { text.byte(0) } }
+
+/// Whether `heard` may be what a recognizer writes for `meant`, both only small letters.
+pub fn may_be_heard_for(heard: str, meant: str) -> bool {
+    let a = onset.text.phonetic.code(heard, true)
+    let b = onset.text.phonetic.code(meant, true)
+    if first_of(a) != first_of(b) { return false }
+    let sound = onset.text.phonetic.distance(a, b)
+    if sound > 2 { return false }
+    if sound == 0 && onset.text.phonetic.distance(onset.text.phonetic.normalize(heard), onset.text.phonetic.normalize(meant)) <= 2 { return true }
+    let half = std.num.max(heard.len(), meant.len()) / 2
+    let letters = onset.text.phonetic.distance(heard, meant)
+    (sound <= 1 && letters <= half) || letters <= std.num.clamp(half, 2, 4)
+}
+
+/// Words with a capital that stand before a name.
+priv fn is_no_part_of_a_name(word: str) -> bool {
+    match word {
+        "A" | "An" | "Ask" | "At" | "Check" | "Dear" | "For" | "From" | "He" | "Hello" | "Hey" | "Hi" | "I" | "In"
+            | "It" | "My" | "On" | "Open" | "Our" | "Please" | "Run" | "She" | "Tell" | "That" | "The" | "They" | "This"
+            | "To" | "Use" | "We" | "With" | "Your" => true
+        _ => false
+    }
 }

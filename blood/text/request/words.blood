@@ -1,0 +1,477 @@
+namespace onset.text.request.words
+
+// What the words of a line say, for the prompt's rules and for the check of a model's lines. The port
+// of `crates/inflect-text/src/request/words.rs`. A set of words is a sorted list without doubles.
+
+/// A word of a text, without the marks around it.
+pub struct Word {
+    /// Lower case, with a straight apostrophe.
+    pub lower: str
+    pub start: u64
+    pub end: u64
+    /// First of a sentence, where a capital says nothing.
+    pub opens: bool
+    /// Starts with a digit.
+    digit: bool
+    /// Starts with a capital.
+    capital: bool
+    /// Written the way only a number, a name or a piece of code is: "v2", "iPhone", "src/app".
+    code: bool
+}
+
+priv fn Word.of(text: str, start: u64, opens: bool) -> Word {
+    let word = Word { lower: onset.core.chars.lowercase(onset.core.strings.straight(text)), start, end: start + text.len(), opens, digit: std.text.is_ascii_digit(text.byte(0)), capital: false, code: false }
+    let first = true
+    for c in text.chars() {
+        if (c >= '0' && c <= '9') || c == '_' || c == '/' || c == '@' || c == '\\' || (c == '.' && !first) {
+            word.code = true
+            break
+        }
+        if onset.core.chars.is_uppercase(c) {
+            if !first {
+                word.code = true
+                break
+            }
+            word.capital = true
+        }
+        first = false
+    }
+    word
+}
+
+pub fn Word.is_number(word: Word) -> bool { word.digit }
+
+/// A number in digits or as a word.
+pub fn Word.is_any_number(word: Word) -> bool { word.digit || number_word(word.lower).len() > 0 }
+
+/// A number, a name or a piece of code: a line without it says something else.
+pub fn Word.is_hard(word: Word) -> bool {
+    word.code || (word.capital && !word.opens && !is_never_a_name(word.lower)) || number_word(word.lower).len() > 0
+}
+
+priv fn is_never_a_name(word: str) -> bool {
+    match word {
+        "i" | "i'm" | "i'd" | "i've" | "i'll" | "ok" | "okay" => true
+        _ => false
+    }
+}
+
+pub fn words_of(text: str) -> Vec<Word> { words_until(text, std.u64.MAX, false) }
+
+/// The first `most` words of `text`, at least one.
+pub fn first_words(text: str, most: u64) -> Vec<Word> { words_until(text, most, false) }
+
+/// The first `most` words of `text`, or with `one_sentence` those before the second word that opens one.
+priv fn words_until(text: str, most: u64, one_sentence: bool) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(std.num.min(text.len() / 6 + 1, most))
+    let opens = true
+    let at: u64 = 0
+    while at < text.len() {
+        let end = onset.core.strings.word_end(text, at)
+        // One mark can stand before a path, an option or an address.
+        let from = at
+        let has_word = false
+        while from < end {
+            let next = std.text.decode_char(text, from)
+            if std.text.is_alphanumeric(next.c) {
+                has_word = true
+                break
+            }
+            if next.c == '/' || next.c == '_' || next.c == '.' || next.c == '@' {
+                has_word = onset.core.strings.any(text[from..end], std.text.is_alphanumeric)
+                break
+            }
+            from += next.len
+        }
+        if has_word {
+            if one_sentence && opens && out.len() > 0 { return out }
+            let word = onset.core.strings.trim_end_where(text[from..end], { c => !std.text.is_alphanumeric(c) && c != '_' })
+            out.push(Word.of(word, from, opens))
+            if out.len() == most { return out }
+            opens = false
+        }
+        if end > at && onset.core.strings.ends_with_any(onset.core.strings.trim_end_set(text[at..end], "\"”)"), ".!?:") { opens = true }
+        at = end
+        if at < text.len() {
+            if text.byte(at) == '\n' { opens = true }
+            at += std.text.decode_char(text, at).len
+        }
+    }
+    out
+}
+
+/// The word at `at` in lower case, or "" behind the last.
+pub fn lower_at(words: [Word], at: u64) -> view str from { words } { if at < words.len() { words[at].lower } else { "" } }
+
+/// `split_whitespace().count()`.
+pub fn count(text: str) -> u64 {
+    let n: u64 = 0
+    let at = onset.core.chars.skip_spaces(text, 0)
+    while at < text.len() {
+        n += 1
+        at = onset.core.chars.skip_spaces(text, onset.core.strings.word_end(text, at))
+    }
+    n
+}
+
+/// Adds `word` to a set.
+pub fn put(mut set: Vec<str>, move word: str) {
+    let at = place_of(set, word)
+    if at < set.len() && set[at] == word { return }
+    set.push(move word)
+    let to = set.len() - 1
+    while to > at {
+        set.swap(to, to - 1)
+        to -= 1
+    }
+}
+
+/// Where `word` is in a set, or where it belongs.
+priv fn place_of(set: [str], word: str) -> u64 {
+    let low: u64 = 0
+    let high = set.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if set[middle] < word { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// Whether a set has `word`.
+pub fn has(set: [str], word: str) -> bool {
+    let at = place_of(set, word)
+    at < set.len() && set[at] == word
+}
+
+/// Whether the set `all` has every word of the set `some`.
+pub fn is_subset(some: [str], all: [str]) -> bool {
+    let k: u64 = 0
+    for word in some {
+        while k < all.len() && all[k] < word { k += 1 }
+        if k == all.len() || all[k] != word { return false }
+        k += 1
+    }
+    true
+}
+
+/// A number as a word, in digits, or "".
+pub fn number_word(word: str) -> str {
+    match word {
+        "zero" => "0"
+        "two" => "2"
+        "three" => "3"
+        "four" => "4"
+        "five" => "5"
+        "six" => "6"
+        "seven" => "7"
+        "eight" => "8"
+        "nine" => "9"
+        "ten" => "10"
+        "eleven" => "11"
+        "twelve" => "12"
+        "fifteen" => "15"
+        "twenty" => "20"
+        "thirty" => "30"
+        "fifty" => "50"
+        "hundred" => "100"
+        "thousand" => "1000"
+        _ => ""
+    }
+}
+
+/// The part of a word its forms share.
+pub fn stem(whole: str) -> view str {
+    let word: view str = if whole.ends_with("'s") { whole[..whole.len() - 2] } else { whole[..] }
+    for b in std.bytes.of_str(word) { if b >= 128 || std.text.is_ascii_digit(b) { return word } }
+    for ending in ["ing", "ed", "es", "ly", "s", "e"] {
+        if word.len() < ending.len() + 3 || !word.ends_with(ending) { continue }
+        let n = word.len() - ending.len()
+        return word[..if n > 3 && word.byte(n - 1) == word.byte(n - 2) { n - 1 } else { n }]
+    }
+    word
+}
+
+/// What a word counts as when two lines are compared.
+pub fn key(word: str) -> str {
+    let number = number_word(word)
+    if number.len() > 0 { return number }
+    let stemmed = stem(word)
+    let same = same(stemmed)
+    if same.len() > 0 { same } else { stemmed.to_owned() }
+}
+
+/// The word that stands for `stemmed` and those that mean the same in a request, or "". All of them
+/// are stems.
+priv fn same(stemmed: str) -> str {
+    match stemmed {
+        "remov" | "delet" | "drop" | "rid" => "remov"
+        "pictur" | "imag" | "photo" => "pictur"
+        "megabyt" | "mb" => "megabyt"
+        "gigabyt" | "gb" => "gigabyt"
+        "big" | "bigger" | "larg" | "larger" | "biggest" | "largest" => "big"
+        "small" | "smaller" => "small"
+        "right-away" | "immediate" | "instant" => "right-away"
+        "twic" | "duplicat" => "twic"
+        "fix" | "repair" => "fix"
+        "wrong" | "incorrect" => "wrong"
+        "chang" | "edit" | "modify" | "alter" => "chang"
+        "show" | "display" | "appear" => "show"
+        "whol" | "full" | "entir" => "whol"
+        "bright" | "brighter" | "brightnes" => "bright"
+        "filenam" | "fil" => "filenam"
+        "login" | "log" => "login"
+        "begin" | "start" => "begin"
+        "percent" | "%" => "percent"
+        "reminder" | "remind" => "reminder"
+        "annoy" => "annoy"
+        "period" | "full-stop" => "period"
+        _ => ""
+    }
+}
+
+/// What a line says: its words without grammar and without words that name nothing.
+pub fn says(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words_of(text) { if !is_empty_word(word.lower) || word.is_hard() { put(mut out, key(word.lower)) } }
+    out
+}
+
+/// The numbers, names and code of a line.
+pub fn hard(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in words_of(text) { if word.is_hard() { put(mut out, key(word.lower)) } }
+    out
+}
+
+pub fn is_empty_word(word: str) -> bool { grammar(word) || vague(word) || word.ends_with("n't") }
+
+/// Grammar, which a line can change without saying something else. What of it bounds a request
+/// ("only", "not", "if") is checked by itself.
+priv fn grammar(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "and" | "or" | "but" | "so" | "to" | "of" | "in" | "on" | "at" | "by" | "for" | "with"
+            | "from" | "as" | "is" | "are" | "was" | "were" | "be" | "been" | "being" | "it" | "its" | "it's" | "this"
+            | "that" | "that's" | "these" | "those" | "there" | "there's" | "here" | "here's" | "i" | "i'm" | "i'd" | "i've"
+            | "i'll" | "me" | "my" | "mine" | "we" | "we're" | "we've" | "we'll" | "our" | "us" | "you" | "your" | "you're"
+            | "they" | "they're" | "them" | "their" | "he" | "he's" | "she" | "she's" | "his" | "her" | "do" | "does"
+            | "did" | "not" | "no" | "can" | "cannot" | "could" | "should" | "would" | "will" | "may" | "might" | "must"
+            | "have" | "has" | "had" | "if" | "then" | "than" | "when" | "while" | "where" | "which" | "who" | "whose"
+            | "what" | "what's" | "how" | "why" | "whether" | "just" | "also" | "too" | "very" | "only" | "once" | "one"
+            | "all" | "any" | "each" | "every" | "some" | "more" | "most" | "other" | "others" | "another" | "up" | "down"
+            | "out" | "off" | "over" | "into" | "onto" | "about" | "after" | "before" | "because" | "since" | "until"
+            | "unless" | "still" | "again" | "now" | "yet" | "let's" | "let" | "ought" | "both" | "same" | "own" | "such"
+            | "through" | "per" | "e.g" | "i.e" => true
+        _ => false
+    }
+}
+
+/// Words of talk that name nothing: "the thing is", "I really want it to look like".
+priv fn vague(word: str) -> bool {
+    match word {
+        "thing" | "things" | "stuff" | "really" | "look" | "looks" | "looked" | "looking" | "get" | "gets" | "got"
+            | "getting" | "give" | "gives" | "like" | "lot" | "lots" | "much" | "many" | "know" | "want" | "wants" | "need"
+            | "needs" | "say" | "says" | "said" | "go" | "goes" | "going" | "come" | "comes" | "coming" | "kind" | "sort"
+            | "bit" | "little" | "actually" | "basically" | "honestly" | "pretty" | "quite" | "totally" | "well" | "okay"
+            | "ok" | "yeah" | "right" | "make" | "makes" | "making" | "made" | "take" | "takes" | "taking" | "think"
+            | "thinking" | "guess" | "maybe" | "sure" | "probably" | "perhaps" | "possibly" | "even" | "already" | "way"
+            | "instead" | "rather" | "anyway" | "whatever" | "something" | "somebody" | "someone" | "anything"
+            | "everything" | "everybody" | "everyone" | "nothing" | "never" | "none" | "own" | "done" | "put" | "puts"
+            | "happen" | "happens" | "happened" | "order" | "couple" | "few" | "please" | "try" | "tries" | "trying"
+            | "keep" | "keeps" | "keeping" | "use" | "uses" | "using" | "used" | "be" | "seem" | "seems" | "feel" | "feels"
+            | "certain" | "supposed" | "able" | "without" | "either" | "neither" | "next" | "enough" | "nor" | "sit" | "lie"
+            | "lying" | "wait" | "sorry" | "yes" | "currently" | "existing" | "back" | "always" | "obviously" | "clearly"
+            | "literally" | "definitely" | "somehow" | "anyways" | "gonna" | "gotta" | "wanna" => true
+        _ => false
+    }
+}
+
+/// The word after these opens an order, whatever follows it.
+priv fn orders(word: str) -> bool {
+    match word {
+        "add" | "adjust" | "align" | "allow" | "apply" | "ask" | "avoid" | "bring" | "build" | "bump" | "call"
+            | "cancel" | "change" | "check" | "choose" | "clean" | "clear" | "close" | "collect" | "combine" | "commit"
+            | "compare" | "compress" | "confirm" | "connect" | "convert" | "copy" | "count" | "cover" | "create" | "cut"
+            | "debug" | "decide" | "define" | "delete" | "deploy" | "describe" | "design" | "disable" | "display"
+            | "document" | "download" | "draft" | "drop" | "duplicate" | "edit" | "enable" | "ensure" | "explain" | "export"
+            | "extend" | "extract" | "figure" | "fill" | "filter" | "find" | "finish" | "fix" | "follow" | "force"
+            | "forget" | "format" | "generate" | "get" | "give" | "go" | "group" | "handle" | "invalidate" | "rotate"
+            | "sketch" | "hold" | "have" | "hide" | "ignore" | "implement" | "import" | "improve" | "include" | "increase"
+            | "insert" | "install" | "investigate" | "join" | "keep" | "leave" | "let" | "limit" | "link" | "list" | "load"
+            | "log" | "look" | "lower" | "make" | "mark" | "match" | "measure" | "mention" | "merge" | "migrate" | "mock"
+            | "modify" | "move" | "name" | "note" | "open" | "optimize" | "organize" | "paint" | "pass" | "pause" | "pick"
+            | "pin" | "place" | "plan" | "point" | "post" | "prepare" | "preserve" | "prevent" | "print" | "profile"
+            | "publish" | "pull" | "push" | "put" | "raise" | "read" | "rebase" | "record" | "redirect" | "redo" | "reduce"
+            | "refactor" | "release" | "reload" | "remember" | "remove" | "rename" | "render" | "reopen" | "reorder"
+            | "replace" | "report" | "reproduce" | "reset" | "resize" | "respect" | "restart" | "restore" | "return"
+            | "reuse" | "revert" | "review" | "rewrite" | "round" | "run" | "save" | "scan" | "scroll" | "search" | "select"
+            | "send" | "separate" | "set" | "share" | "shorten" | "show" | "shrink" | "simplify" | "skip" | "sort" | "speed"
+            | "split" | "start" | "stop" | "store" | "stick" | "summarize" | "support" | "swap" | "switch" | "take" | "tell"
+            | "test" | "throw" | "tighten" | "toggle" | "track" | "translate" | "trim" | "try" | "turn" | "undo"
+            | "uninstall" | "update" | "upgrade" | "upload" | "use" | "validate" | "verify" | "wait" | "warn" | "work"
+            | "wrap" | "write" => true
+        _ => false
+    }
+}
+
+/// What may stand before an order: "and then", "only", "maybe".
+pub fn leads_to_an_order(word: str) -> bool {
+    match word {
+        "also" | "then" | "just" | "please" | "only" | "and" | "but" | "now" | "first" | "instead" | "maybe" | "always"
+            | "after" | "that" | "so" | "obviously" => true
+        _ => false
+    }
+}
+
+/// The verb of an order, when `text` is one, or "".
+pub fn order_of(text: str) -> str {
+    if !is_order(text) { return "" }
+    for word in words_of(text) { if !leads_to_an_order(word.lower) { return word.lower.clone() } }
+    ""
+}
+
+/// `word` is a program and `next` belongs to its command: "npm install", "git push".
+priv fn is_a_program(word: str, next: str) -> bool {
+    let program = match word {
+        "npm" | "npx" | "pnpm" | "kubectl" | "git" | "cargo" | "docker" | "gh" | "yarn" => true
+        _ => false
+    }
+    program
+        && next.len() > 0
+        && std.text.is_ascii_lower(next.byte(0))
+        && !is_a_finite_verb(next)
+        && !is_empty_word(next)
+        && onset.text.smart.code.keeps_its_case(word, next)
+}
+
+/// The pieces of a text that nobody may write another way: what is in quotation marks, code, paths,
+/// options, addresses, names with a capital inside, amounts with their sign, and a program with its
+/// command.
+pub fn exact(whole: str) -> Vec<str> {
+    let text = onset.text.accept.normalize_quotes(whole)
+    let out: Vec<str> = []
+    let from = text.find_byte_in(0, text.len(), '"')
+    while from < text.len() {
+        let to = text.find_byte_in(from + 1, text.len(), '"')
+        let quoted = onset.core.strings.trim_end_set(text[from + 1..to], ".,")
+        put(mut out, "\"$quoted\"")
+        from = if to < text.len() { text.find_byte_in(to + 1, text.len(), '"') } else { to }
+    }
+    let tokens: Vec<view str> = []
+    for token in onset.core.strings.words(text) {
+        let bare = onset.core.strings.trim_end_set(onset.core.strings.trim_start_set(token, "(\"`"), ".,;:!?)\"`")
+        if bare.len() > 0 { tokens.push(bare) }
+    }
+    for at in 0..tokens.len() {
+        let token = tokens[at]
+        if is_plain(token) { continue }
+        let next: view str = if at + 1 < tokens.len() { tokens[at + 1] } else { "" }
+        // No program has a longer name.
+        let lower = if token.len() <= 10 { onset.core.chars.lowercase(token) } else { "" }
+        if is_a_program(lower, next) {
+            put(mut out, "$lower $next")
+        } else if onset.text.smart.code.is_code(token) || onset.text.accept.has_camel_transition(token) || onset.core.strings.has_any(token, "$$€£%") {
+            put(mut out, token.to_owned())
+        }
+    }
+    out
+}
+
+/// Only letters, a capital at most as the first, and no program starts with that one: most words, and none is exact.
+priv fn is_plain(token: str) -> bool {
+    let bytes: [u8] = token
+    match std.text.ascii_lower(bytes[0]) {
+        'c' | 'd' | 'g' | 'k' | 'l' | 'n' | 'p' | 'y' => { return false }
+        _ => {}
+    }
+    std.text.is_ascii_alpha(bytes[0]) && bytes[1..].all(std.text.is_ascii_lower)
+}
+
+/// Orders that say more than the action: "Don't", "Never", "No icons", "Only the first one".
+priv fn opens_an_order(first: str) -> bool { first == "don't" || first == "never" || first == "let's" || first == "double" }
+
+/// `text` tells someone to do something.
+pub fn is_order(text: str) -> bool {
+    let words = words_until(text, std.u64.MAX, true)
+    let at: u64 = 0
+    while at < words.len() && leads_to_an_order(words[at].lower) { at += 1 }
+    if at == words.len() { return false }
+    let left = words.len() - at
+    is_an_order(words[at].lower, lower_at(words, at + 1), lower_at(words, at + 2), left, text)
+}
+
+/// `is_order` for words that `lower_words` gave, with a space between two.
+pub fn words_are_an_order(words: [str]) -> bool {
+    // A capital I with a dot is two characters in lower case, and only one of them a letter.
+    for word in words { if !word.is_ascii() { return is_order(joined(words)) } }
+    let at: u64 = 0
+    while at < words.len() && leads_to_an_order(words[at]) { at += 1 }
+    if at == words.len() { return false }
+    is_an_order(words[at], onset.core.strings.at(words, at + 1), onset.core.strings.at(words, at + 2), words.len() - at, "")
+}
+
+pub fn joined(words: [str]) -> str {
+    let out = ""
+    for word in words {
+        if out.len() > 0 { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+/// `count` words of `text` are left from `first` on.
+priv fn is_an_order(first: str, next: str, after: str, count: u64, text: str) -> bool {
+    // "The search" lost its "the": "Search is broken", "Test results are in the log".
+    if (orders(first) || is_a_program(first, next)) && !is_a_finite_verb(next) && !is_a_finite_verb(after) { return true }
+    if opens_an_order(first) { return true }
+    if first == "no" {
+        // "No icons.", but "No error, nothing."
+        if count <= 4 && !text.contains(",") { return true }
+        // "No backend, no error handling."
+        let denied: u64 = 0
+        let from: u64 = 0
+        while from <= text.len() {
+            let to = text.find_byte_in(from, text.len(), ',')
+            if starts_with_no(onset.core.chars.trim(text[from..to])) { denied += 1 }
+            from = to + 1
+        }
+        return denied > 1
+    }
+    first == "do" && match next {
+        "i" | "we" | "you" | "they" | "the" | "our" | "any" => false
+        _ => true
+    }
+}
+
+priv fn starts_with_no(text: str) -> bool { text.len() >= 3 && text.byte(2) == ' ' && text[..2].eq_ignore_ascii_case("no") }
+
+/// A verb that has its subject before it.
+pub fn is_a_finite_verb(word: str) -> bool {
+    match word {
+        "is" | "are" | "was" | "were" | "has" | "had" | "does" | "did" | "should" | "must" | "would" | "could"
+            | "can" | "will" | "might" | "may" | "isn't" | "aren't" | "wasn't" | "doesn't" | "didn't"
+            | "shouldn't" | "can't" | "won't" | "wouldn't" | "couldn't" | "hasn't" | "needs" | "looks"
+            | "works" | "seems" | "feels" | "takes" | "gets" | "goes" | "keeps" | "says" | "shows" | "comes"
+            | "makes" | "have" | "need" | "want" | "don't" | "it's" | "that's" | "they're" | "forgets"
+            | "fails" | "crashes" | "opens" | "closes" | "runs" | "starts" | "stops" | "jumps" | "loads"
+            | "drops" => true
+        _ => false
+    }
+}
+
+/// The line asks for something, as an order or a wish: "it should", "I want", "has to".
+pub fn wishes(text: str) -> bool {
+    if is_order(text) { return true }
+    let lower = std.text.with_capacity(text.len() + 2)
+    lower.push(" ")
+    lower.push(onset.core.chars.lowercase(onset.core.strings.straight(text)))
+    lower.push(" ")
+    for wish in WISHES { if lower.contains(wish) { return true } }
+    false
+}
+
+const WISHES: [str; 32] = [
+    " should", " must", " want", " need", "'d like", " would like", "'d rather", " has to ", " have to ",
+    " had to ", " prefer", " supposed to ", " ought ", " let's ", " would be great", " would be nice",
+    " make sure", " please", " can you ", " could you ", " can we ", " could we ", " wish", " would love",
+    " better ", " can't ", " cannot ", " may not ", " what if ", " so that ", " to be ", " for later"
+]
