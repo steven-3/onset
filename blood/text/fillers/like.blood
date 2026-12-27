@@ -66,7 +66,7 @@ pub fn has_digit(word: str) -> bool {
 }
 
 /// "Five", "twenty-five".
-priv fn is_number_in_words(word: str) -> bool {
+pub fn is_number_in_words(word: str) -> bool {
     let from: u64 = 0
     while true {
         let to = word.find_byte_in(from, word.len(), '-')
@@ -335,7 +335,8 @@ priv fn after_a_pause(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> b
     let after_word = word_after(s, next)
     if word is "i" | "we" && clause_verbs(after_word) { return true }
     if onset.text.fillers.intensifiers(word) { return !(word is "so" | "way" | "too") }
-    introductions(s.word(p)) && onset.text.fillers.is_subject(word) && !onset.text.fillers.reported_after_like(after_word) && !(after_word is "was" | "were")
+    introductions(s.word(p)) && onset.text.fillers.is_subject(word) && !onset.text.fillers.reported_after_like(after_word)
+        && !(after_word is "was" | "were")
 }
 
 /// Between a determiner and its noun: "the like main one", "this like odd color".
@@ -386,7 +387,9 @@ priv fn after_adjective(s: onset.text.fillers.tokens.Said, p: u64, next: u64) ->
 priv fn after_preposition(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
     let prev = s.word(p)
     let word = s.word(next)
-    if prev == "as" { return !(word is "that" | "him" | "me" | "them" | "us") && (onset.text.fillers.like_after_as(word) || is_content(s, next)) }
+    if prev == "as" {
+        return !(word is "that" | "him" | "me" | "them" | "us") && (onset.text.fillers.like_after_as(word) || is_content(s, next))
+    }
     // "Send it to like the whole team", but "I want it to like the photo".
     if prev == "to" && articles(word) {
         let .Some(b) = before(s, p) else { return false }
@@ -515,14 +518,17 @@ priv fn acts_on_it(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
 }
 
 /// A verb that is a noun too: "push", "copy", "email".
-priv fn may_be_a_noun(word: str) -> bool { onset.text.fillers.imperative_starters(word) || onset.text.fillers.ambiguous_verbs(word) || more_ambiguous_verbs(word) }
+priv fn may_be_a_noun(word: str) -> bool {
+    onset.text.fillers.imperative_starters(word) || onset.text.fillers.ambiguous_verbs(word) || more_ambiguous_verbs(word)
+}
 
 /// The word at `at` is a verb in its plain form. One that is also a noun counts only with
 /// its object ("push the", not "push notifications").
 priv fn is_verb(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
     let word = s.word(at)
     if onset.text.fillers.intensifiers(word) || is_ly_adverb(word) || word is "just" | "maybe" | "also" | "never" | "always" | "even" {
-        return after(s, at) is .Some(verb) && !onset.text.fillers.intensifiers(s.word(verb)) && !is_ly_adverb(s.word(verb)) && is_verb(s, verb)
+        return after(s, at) is .Some(verb) && !onset.text.fillers.intensifiers(s.word(verb)) && !is_ly_adverb(s.word(verb))
+            && is_verb(s, verb)
     }
     // "It doesn't like close", not "she doesn't like close friends".
     if word is "close" | "open" | "fit" | "load" | "respond" | "appear" | "stay"
@@ -578,7 +584,9 @@ priv fn after_subject(s: onset.text.fillers.tokens.Said, like: u64, before_like:
         "i" | "we" | "you" | "they" => {
             // "Can you like move it", but "can you like my post".
             if onset.text.fillers.is_modal(opener) && !(opener is "don't" | "didn't" | "would" | "wouldn't") { return is_verb(s, next) }
-            if onset.text.fillers.is_modal(opener) || opener is "did" | "before" | "after" | "once" | "unless" { return is_surely_a_verb(s, next) }
+            if onset.text.fillers.is_modal(opener) || opener is "did" | "before" | "after" | "once" | "unless" {
+                return is_surely_a_verb(s, next)
+            }
             // "If you like keep the old one" is "if you like, keep it".
             let opens = opener is "" | "and" | "but" | "so" | "because" | "then" | "or" | "also" | "now" | "maybe"
                 || (opener is "if" | "when" | "while" | "where" | "until" | "since" && prev != "you")

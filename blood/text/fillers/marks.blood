@@ -49,13 +49,20 @@ priv fn next(s: onset.text.fillers.tokens.Said, at: u64) -> view str {
 
 /// The word at `at` loses its capital, unless it may be a name.
 pub fn lower(mut s: onset.text.fillers.tokens.Said, at: u64, surely: bool) {
-    let word = s.word(at)
-    if word == "i" || word.starts_with("i'") { return }
-    if surely || is_someone(word) || onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.is_known_word(word) {
-        s.tokens[at].lower_first = true
-        s.tokens[at].transfer_cap = false
-    }
+    if (surely && !is_i(s.word(at))) || is_no_name(s.word(at)) { lower_token(mut s.tokens[at]) }
 }
+
+pub fn lower_token(mut t: onset.text.fillers.tokens.Token) {
+    t.lower_first = true
+    t.transfer_cap = false
+}
+
+/// A word that is written small inside a sentence.
+pub fn is_no_name(word: str) -> bool {
+    !is_i(word) && (is_someone(word) || onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.is_known_word(word))
+}
+
+priv fn is_i(word: str) -> bool { word == "i" || word.starts_with("i'") }
 
 priv fn is_someone(word: str) -> bool {
     word is "everybody" | "everyone" | "everything" | "somebody" | "someone" | "something" | "anybody" | "anyone"
@@ -67,7 +74,8 @@ priv fn is_article(word: str) -> bool { word is "the" | "a" | "an" | "my" | "our
 /// "Want to", "need to" and "used to" can end a sentence. What follows shows that this one did
 /// not: a verb in its plain form.
 priv fn is_open_to(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
-    s.word(i) == "to" && (onset.text.fillers.like.is_plain_verb(s.word(i + 1)) || onset.text.fillers.opens_with_a_verb(s.word(i + 1), next(s, i + 1)))
+    s.word(i) == "to" && (onset.text.fillers.like.is_plain_verb(s.word(i + 1))
+        || onset.text.fillers.opens_with_a_verb(s.word(i + 1), next(s, i + 1)))
 }
 
 /// A second comma within `count` words after `i` may close what the first one opened.
@@ -81,7 +89,10 @@ priv fn closes(s: onset.text.fillers.tokens.Said, i: u64, count: u64) -> bool {
 
 priv fn is_noun_like(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
     let word = s.word(at)
-    if onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.commas.is_auxiliary(word) || word is "so" | "that" | "then" | "back" | "no" | "yes" { return false }
+    if onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.commas.is_auxiliary(word) || word is "so" | "that"
+        | "then" | "back" | "no" | "yes" {
+        return false
+    }
     let bytes: [u8] = word
     for b in bytes { if !std.text.is_ascii_alnum(b) { return false } }
     s.tokens[at].opens_bare()
@@ -156,7 +167,9 @@ priv fn stops_too_soon(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
         return (len == 1 || !(last is "so" | "then")) && !s.tokens[i + 1].ends_sentence() && right != last
     }
     // "Equivalent to a. That is": the letter.
-    if is_article(last) { return len > 1 && last != "a" && !onset.text.fillers.commas.is_auxiliary(right) && !onset.text.fillers.is_function_stutter_word(right) }
+    if is_article(last) {
+        return len > 1 && last != "a" && !onset.text.fillers.commas.is_auxiliary(right) && !onset.text.fillers.is_function_stutter_word(right)
+    }
     if is_open_to(s, i) {
         // "I don't have to. Move it": an order after a whole answer has the same shape, so only
         // where someone or something is asked or meant to do it.
@@ -165,7 +178,8 @@ priv fn stops_too_soon(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
     }
     // "It was. Really good soup": the subject, its verb, and no word on what it was.
     if !(last is "is" | "was" | "are" | "were") || s.tokens[i + 1].ends_comma() { return false }
-    let names = (len == 2 && !onset.text.fillers.subject_root(s.word(start)).is_empty()) || (len == 3 && onset.text.fillers.like.starts_a_noun_phrase(s.word(start)))
+    let names = (len == 2 && !onset.text.fillers.subject_root(s.word(start)).is_empty())
+        || (len == 3 && onset.text.fillers.like.starts_a_noun_phrase(s.word(start)))
     let asked_before = start > 0 && s.tokens[start - 1].terminal_punct() == '?'
     let says_how = (onset.text.fillers.intensifiers(right) && !(right is "so" | "actually" | "basically"))
         || onset.text.fillers.like.is_quality(right)
@@ -182,10 +196,12 @@ priv fn question_goes_on(s: onset.text.fillers.tokens.Said, start: u64, i: u64) 
     let right = s.word(i + 1)
     let object = next(s, i + 1)
     // "Fit this", "carry it": a word with its object right behind it.
-    let takes_an_object = !onset.text.fillers.is_function_stutter_word(right) && !onset.text.fillers.commas.is_auxiliary(right) && !right.ends_with("ly")
+    let takes_an_object = !onset.text.fillers.is_function_stutter_word(right) && !onset.text.fillers.commas.is_auxiliary(right)
+        && !right.ends_with("ly")
         && !(right is "yes" | "no" | "when" | "while" | "since")
         && (is_article(object) || object is "this" | "these" | "it" | "them")
-    (takes_an_object || onset.text.fillers.like.is_plain_verb(right) || onset.text.fillers.opens_with_a_verb(right, object)) && s.sentence_mark(i + 1) == '?'
+    (takes_an_object || onset.text.fillers.like.is_plain_verb(right) || onset.text.fillers.opens_with_a_verb(right, object))
+        && s.sentence_mark(i + 1) == '?'
 }
 
 /// "We walked to The river": a small word with a capital, between two words without one.

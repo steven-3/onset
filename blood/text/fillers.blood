@@ -80,7 +80,7 @@ pub fn from_speech(text: str, depth: Depth) -> str {
     s.render()
 }
 
-priv fn looks_english_for_fillers(s: onset.text.fillers.tokens.Said) -> bool {
+pub fn looks_english_for_fillers(s: onset.text.fillers.tokens.Said) -> bool {
     let english: u64 = 0
     let hesitations: u64 = 0
     let other: u64 = 0
@@ -125,7 +125,7 @@ priv fn is_common_contraction(word: str) -> bool {
         | "here's" | "what's" | "who's" | "where's" | "when's" | "how's" | "let's"
 }
 
-priv fn remove_hesitations(mut s: onset.text.fillers.tokens.Said) {
+pub fn remove_hesitations(mut s: onset.text.fillers.tokens.Said) {
     // Read on the first hesitation only: most dictations have none.
     let talk: Option<TalkAboutWords> = .None
     for i in 0..s.tokens.len() {

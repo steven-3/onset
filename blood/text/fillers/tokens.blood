@@ -70,6 +70,11 @@ pub fn Token.is_bare(t: Token) -> bool { t.mark == 0 && t.trail_from == t.trail_
 /// The mark that ends the sentence here, or 0.
 pub fn Token.terminal_punct(t: Token) -> u8 { if t.extra_terminal != 0 { t.extra_terminal } else { t.stop } }
 
+/// One full stop and nothing else stands after the word, but for the mark a cut sentence left.
+pub fn Token.ends_with_a_stop(t: Token) -> bool {
+    t.mark == '.' || (t.mark == 0 && t.stop == '.' && t.trail_to == t.trail_from + 1)
+}
+
 /// Puts `mark` after the word in place of what stands there, or nothing for 0.
 pub fn Token.set_mark(mut t: Token, mark: u8) {
     t.trail_to = t.trail_from
@@ -196,9 +201,11 @@ pub fn Said.of(text: str, lower: str) -> Said from { text, lower } {
 
 /// The word at `i` in lower case, with a straight apostrophe, or "" past the end.
 pub fn Said.word(s: Said, i: u64) -> view str {
-    if i >= s.tokens.len() { return "" }
-    s.lower[s.tokens[i].low_from.to_u64()..s.tokens[i].low_to.to_u64()]
+    if i >= s.tokens.len() { "" } else { s.word_of(s.tokens[i]) }
 }
+
+/// The word of a token of this dictation in lower case.
+pub fn Said.word_of(s: Said, t: Token) -> view str from { s } { s.lower[t.low_from.to_u64()..t.low_to.to_u64()] }
 
 /// The word at a place there may be none of.
 pub fn Said.word_at(s: Said, i: Option<u64>) -> view str { if i is .Some(at) { s.word(at) } else { "" } }
@@ -262,6 +269,52 @@ pub fn Said.sentence_start(s: Said, i: u64) -> u64 {
 pub fn Said.sentence_mark(s: Said, i: u64) -> u8 {
     for at in i..s.tokens.len() { if s.tokens[at].ends_sentence() { return s.tokens[at].terminal_punct() } }
     0
+}
+
+// What `taken_back` asks of the words. It runs before the other rules and reads the marks more
+// closely than they do.
+
+/// A sentence ends after `at`. "Mr." ends none, and "8 a.m. ferry" goes on.
+pub fn Said.ends(s: Said, at: u64) -> bool {
+    if at >= s.tokens.len() { return true }
+    if !s.tokens[at].ends_sentence() { return false }
+    let short = match s.word(at) {
+        "mr" | "mrs" | "ms" | "dr" | "st" => true
+        "a.m" | "p.m" => at + 1 < s.tokens.len() && onset.core.strings.starts_lower(s.raw(at + 1))
+        _ => false
+    }
+    !(short && s.trailing(at) == ".")
+}
+
+/// The speaker stopped after `at`: a comma, a dash, or the end of a sentence.
+pub fn Said.stops(s: Said, at: u64) -> bool {
+    if at + 1 >= s.tokens.len() || s.tokens[at + 1].has_newline_before() || s.tokens[at].pauses() || s.ends(at) { return true }
+    !s.tokens[at].is_bare() && onset.core.strings.has_any(s.trailing(at), ",;:—–…")
+}
+
+/// A word follows `at` in the same sentence.
+pub fn Said.goes_on(s: Said, at: u64) -> bool {
+    at + 1 < s.tokens.len() && !s.tokens[at + 1].has_newline_before() && !s.ends(at)
+}
+
+/// The word after `at` when no mark stands between them.
+pub fn Said.then(s: Said, at: u64) -> view str { if s.stops(at) { "" } else { s.word(at + 1) } }
+
+pub fn Said.starts_a_sentence(s: Said, at: u64) -> bool {
+    at == 0 || at >= s.tokens.len() || s.tokens[at].has_newline_before() || s.ends(at - 1)
+}
+
+/// The first word of the sentence `at` stands in.
+pub fn Said.sentence(s: Said, at: u64) -> u64 {
+    let from = at
+    while !s.starts_a_sentence(from) { from -= 1 }
+    from
+}
+
+/// Where the words from `at` on stop: after the word that pauses.
+pub fn Said.stretch(s: Said, at: u64) -> u64 {
+    for k in at..s.tokens.len() { if s.stops(k) { return k + 1 } }
+    s.tokens.len()
 }
 
 /// Takes the tokens that are cut out of the list.

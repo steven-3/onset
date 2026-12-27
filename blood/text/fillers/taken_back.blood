@@ -1,7 +1,1676 @@
 namespace onset.text.fillers.taken_back
 
-// What the speaker took back: "at nine, no wait, at ten". The port of
-// `crates/inflect-text/src/fillers/taken_back.rs`, so far only what other modules use.
+// What a speaker said and took back: "on Monday, no, Tuesday", "I'll call him, no wait, I'll write to
+// him", "buy a hose, scratch that". Only the right version stays. The port of
+// `crates/inflect-text/src/fillers/taken_back.rs`.
+//
+// A few words announce it (`cues.blood`), and they are ordinary words too, so nothing goes on their
+// account alone. What goes is found by its shape: the nearest thing of the same kind
+// (`things.blood`), a phrase that opens with the same word, a clause that starts alike. A sentence that
+// would not read on without it stays as it was said, and so does every cue nothing fits.
+
+/// The longest phrase that is taken back, in words.
+const PHRASE: u64 = 8
+/// How far before the cue the thing it corrects may stand.
+const REACH: u64 = 12
 
 /// `text` without what the speaker took back, or `None` when nothing was.
-pub fn without_what_was_taken_back(_text: str) -> Option<str> { onset.text.not_ported.yet() }
+pub fn without_what_was_taken_back(text: str) -> Option<str> {
+    let lower = onset.text.fillers.tokens.lowered(text)
+    let s = onset.text.fillers.tokens.Said.of(text, lower)
+    let announced = false
+    let hesitates = false
+    for at in 0..s.tokens.len() {
+        if onset.text.fillers.taken_back.cues.may_open(s.word(at)) { announced = true }
+        if onset.text.fillers.is_hesitation_word(s.word(at)) { hesitates = true }
+    }
+    if !announced || !onset.text.fillers.looks_english_for_fillers(s) { return .None }
+    if hesitates {
+        onset.text.fillers.remove_hesitations(mut s)
+        s.compact()
+    }
+    if take_back(mut s) { .Some(s.render()) } else { .None }
+}
+
+/// Runs on compacted tokens and leaves them compacted. Says whether it changed them.
+priv fn take_back(mut s: onset.text.fillers.tokens.Said) -> bool {
+    let changed = false
+    let at: u64 = 1
+    while at < s.tokens.len() {
+        let .Some(cue) = onset.text.fillers.taken_back.cues.cue(s, at) else {
+            at += 1
+            continue
+        }
+        let .Some(fix) = correction(s, cue) else {
+            at = cue.end
+            continue
+        }
+        if takes_both(s, fix) { fix.to = fix.cue }
+        // "Something more like a list, no, more like a table": one "more" is enough.
+        let new = s.word(fix.new_from)
+        if fix.from > 1 && !s.stops(fix.from - 1) && s.word(fix.from - 1) == new && s.word(fix.from) != new { fix.from -= 1 }
+        // "No, Tuesday, no wait, Wednesday": the next one may correct this one.
+        at = fix.from + 1
+        apply(mut s, fix)
+        changed = true
+    }
+    changed
+}
+
+/// The words from `from` to `to` go, the new ones stand in their place, and what the speaker said
+/// between `to` and the cue comes after them.
+@derive(Copy)
+priv struct Fix {
+    from: u64
+    to: u64
+    /// Where the cue starts.
+    cue: u64
+    /// Both the same when all of it goes.
+    new_from: u64
+    new_to: u64
+    /// The token of an "it", or 0, and the words it stood for, which would go with the old ones.
+    it: u64 = 0
+    name_from: u64 = 0
+    name_to: u64 = 0
+}
+
+/// "Friday or Saturday, no, not Friday, Saturday or Sunday": two take the place of two. The one that
+/// was not named has to come back, for nobody took it back.
+priv fn takes_both(s: onset.text.fillers.tokens.Said, fix: Fix) -> bool {
+    let joiner = s.word(fix.to)
+    if fix.to + 2 > fix.cue || fix.to + 3 < fix.cue || !(joiner is "or" | "and") { return false }
+    let joined = false
+    for at in fix.new_from + 1..fix.new_to.saturating_sub(1) { if s.word(at) == joiner { joined = true } }
+    if !joined { return false }
+    for k in fix.to + 1..fix.cue { if !has_word(s, fix.new_from, fix.new_to, s.word(k)) { return false } }
+    true
+}
+
+priv fn has_word(s: onset.text.fillers.tokens.Said, from: u64, to: u64, word: str) -> bool {
+    for at in from..to { if s.word(at) == word { return true } }
+    false
+}
+
+priv fn apply(mut s: onset.text.fillers.tokens.Said, fix: Fix) {
+    let first = fix.from
+    let old = s.tokens[first]
+    let opens = s.starts_a_sentence(first)
+    let capital = opens && (old.starts_uppercase() || old.transfer_cap)
+    let new_opened = s.starts_a_sentence(fix.new_from)
+
+    let out: Vec<onset.text.fillers.tokens.Token> = Vec.with_capacity(s.tokens.len() + 8)
+    for k in 0..first { out.push(s.tokens[k]) }
+    for k in fix.new_from..fix.new_to {
+        if fix.it == 0 || k != fix.it {
+            out.push(s.tokens[k])
+            continue
+        }
+        for n in fix.name_from..fix.name_to { out.push(s.tokens[n]) }
+        out[out.len() - 1].end_as(s.tokens[k])
+    }
+    let new_end = out.len()
+    let nothing_new = new_end == first
+    for k in fix.to..fix.cue { out.push(s.tokens[k]) }
+    let rest = out.len()
+    if !nothing_new && rest > new_end {
+        // "On Thursday at three, no, Friday." ends after "three" now.
+        let end = out[new_end - 1]
+        out[rest - 1].end_as(end)
+        out[new_end - 1].end_as(s.tokens[fix.to - 1])
+    }
+    // "Can we meet on Monday? Sorry, Tuesday." still asks.
+    if !opens && rest > first && out[rest - 1].ends_with_a_stop() && asked_before(s, first, fix.new_from) { out[rest - 1].set_mark('?') }
+    if new_opened && !opens && !nothing_new {
+        let word = s.word_of(out[first])
+        if !onset.text.fillers.taken_back.things.is_day(word) && !onset.text.fillers.taken_back.things.is_month(word)
+            && onset.text.fillers.marks.is_no_name(word) {
+            onset.text.fillers.marks.lower_token(mut out[first])
+        }
+    }
+    for k in fix.new_to..s.tokens.len() { out.push(s.tokens[k]) }
+    if nothing_new && first > 0 && fix.new_to > 0 {
+        // The sentence before the cue ends where the last word left stands.
+        let end = s.tokens[fix.new_to - 1].terminal_punct()
+        if end != 0 && !out[first - 1].ends_sentence() {
+            out[first - 1].strip_trailing_comma()
+            out[first - 1].extra_terminal = end
+        }
+    }
+    if first < out.len() && (rest > first || opens) {
+        if capital {
+            out[first].transfer_cap = true
+            out[first].lower_first = false
+        }
+        out[first].breaks = old.breaks
+    }
+    s.tokens = move out
+}
+
+priv fn asked_before(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if s.tokens[k].ends_sentence() { return s.tokens[k].terminal_punct() == '?' } }
+    false
+}
+
+/// A common word, and no name.
+pub fn is_ordinary(word: str) -> bool { onset.text.fillers.is_known_word(word) || onset.text.fillers.is_function_stutter_word(word) }
+
+/// A noun, an adjective or a verb: no word that only joins others.
+priv fn is_content(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    !(word.is_empty() || onset.text.fillers.is_function_stutter_word(word)
+        || onset.text.fillers.taken_back.things.is_preposition(word) || onset.text.fillers.commas.is_auxiliary(word)
+        || onset.text.fillers.is_negated(word)
+        || joins(word) || points(word) || onset.text.fillers.taken_back.things.is_number(word)
+            || onset.text.fillers.is_subject_contraction(word)
+        || word is "yes" | "yeah" | "maybe" | "please" | "really" | "seriously" | "thanks" | "okay" | "very" | "too" | "so"
+        | "just" | "also" | "even" | "still" | "not" | "never" | "nothing" | "again" | "there" | "here" | "now" | "then"
+        | "what" | "who" | "why" | "how" | "where" | "which" | "than" | "anything" | "something" | "everything" | "someone"
+        | "anyone" | "everyone" | "oh" | "ah" | "hey" | "well" | "else")
+}
+
+/// Words that say a thing by itself: a subject with its verb, an order, a question.
+pub fn opens_a_new_clause(s: onset.text.fillers.tokens.Said, from: u64) -> bool {
+    let at = if s.word(from) is "only" | "also" | "just" | "maybe" | "then" | "instead" | "first" { from + 1 } else { from }
+    let word = s.word(at)
+    let next = s.then(at)
+    (!onset.text.fillers.subject_root(word).is_empty() && !next.is_empty())
+        || onset.text.fillers.is_subject(word)
+        || word is "let's" | "let" | "please" | "just" | "there's" | "that's" | "here's" | "if" | "when"
+        || onset.text.fillers.opens_with_a_verb(word, next)
+        || (onset.text.fillers.like.is_plain_verb(word) && !next.is_empty())
+        || (onset.text.fillers.commas.is_auxiliary(word) && !onset.text.fillers.subject_root(next).is_empty())
+        || says_what_it_does(s, at)
+}
+
+/// A verb of its own stands in the words from `at` to the next stop.
+priv fn says_what_it_does(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    for k in at + 1..s.stretch(at) { if onset.text.fillers.commas.is_auxiliary(s.word(k)) || tells(s, k) { return true } }
+    false
+}
+
+/// Where a correction is looked for.
+@derive(Copy)
+priv struct Place {
+    cue: onset.text.fillers.taken_back.cues.Cue
+    /// The first word of the sentence the cue corrects.
+    start: u64
+    /// The cue starts a sentence of its own.
+    crosses: bool
+}
+
+/// `new_from` to `new_to` in the place of everything from `from` to the cue.
+priv fn whole_fix(place: Place, from: u64, new_from: u64, new_to: u64) -> Fix {
+    Fix { from: from, to: place.cue.start, cue: place.cue.start, new_from: new_from, new_to: new_to }
+}
+
+/// "The third to the ninth of May, no, the fourth to the ninth of May": all of it again, with one
+/// other word. Only for a range, where neither half says enough.
+priv fn all_but_one_word(s: onset.text.fillers.tokens.Said, place: Place, new: u64) -> Option<Fix> {
+    let end = s.stretch(new)
+    let count = end - new
+    if count < 5 || place.crosses || place.cue.start < place.start + count || !(s.word(new) is "the" | "from" | "between") { return .None }
+    let start = place.cue.start - count
+    let is_a_range = false
+    for k in new + 1..end { if s.word(k) is "to" | "until" | "and" { is_a_range = true } }
+    if !is_a_range { return .None }
+    let others: u64 = 0
+    let other: u64 = 0
+    for k in 0..count {
+        if s.word(start + k) != s.word(new + k) {
+            others += 1
+            other = k
+        }
+    }
+    if others != 1 || other == 0 || !names(s.word(start + other)) || !names(s.word(new + other)) { return .None }
+    .Some(whole_fix(place, start, new, end))
+}
+
+priv fn names(word: str) -> bool { !onset.text.fillers.is_function_stutter_word(word) && !onset.text.fillers.is_negated(word) }
+
+/// What `cue` takes back, and what it puts there.
+priv fn correction(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue) -> Option<Fix> {
+    let last = cue.start - 1
+    let crosses = s.ends(last)
+    let whole = s.sentence(last)
+    // "Is it on Monday? No, Tuesday." answers.
+    if crosses && cue.only_no && s.tokens[last].terminal_punct() == '?' { return .None }
+    for k in whole..cue.start { if s.tokens[k].protected { return .None } }
+    if onset.text.fillers.taken_back.doubt.is_in_doubt(s, cue, whole) { return .None }
+    // "I don't mean the red one, I mean the blue one".
+    if cue.only_i_mean { for k in whole..cue.start { if s.word(k) is "mean" | "meant" { return .None } } }
+    let new = cue.end
+    // "On Monday and, sorry, on Friday too" adds one.
+    if cue.erases == .Nothing {
+        if s.word(last) == "and" { return .None }
+        for k in new..s.stretch(new) { if s.word(k) is "too" | "also" && s.stops(k) { return .None } }
+    }
+    let more = new < s.tokens.len() && !s.tokens[new].has_newline_before()
+    let place = Place { cue: cue, start: std.num.max(whole, cue.start.saturating_sub(3 * REACH)), crosses: crosses }
+    // Anything less than the sentence once more, and "delete that" may be an order about what it
+    // names.
+    if cue.erases == .Perhaps && crosses && !(more && is_said_anew(s, whole, new)) { return .None }
+    // "You're editing the wrong file. I meant the one in the web folder" explains the sentence
+    // before it. Only a day for a day, or a number for a number, is sure to correct one.
+    if cue.only_i_mean && crosses { return if more { same_kind(s, place, new) } else { .None } }
+    // Nobody stopped around it: "at six no seven", but "it makes no difference".
+    if !cue.paused_before || (cue.only_no && !cue.paused_after) {
+        // "Yes to the soup, no to the fish" answers twice.
+        if cue.only_no {
+            if crosses { return .None }
+            for k in whole..cue.start { if s.word(k) is "yes" | "yeah" | "no" { return .None } }
+        }
+        if !more || s.tokens[new].protected { return .None }
+        if same_kind(s, place, new) is .Some(fix) { return .Some(fix) }
+        if same_opening(s, place, new) is .Some(fix) { return .Some(fix) }
+        if cue.only_no { return .None }
+        if same_clause(s, place, new) is .Some(fix) { return .Some(fix) }
+        return same_name(s, place, new)
+    }
+    if more && !s.tokens[new].protected && corrected(s, place, whole, new) is .Some(fix) { return .Some(fix) }
+    erased(s, place, whole, more)
+}
+
+/// The first of the shapes that fits.
+priv fn corrected(s: onset.text.fillers.tokens.Said, place: Place, whole: u64, new: u64) -> Option<Fix> {
+    let cue = place.cue
+    if named_again(s, place, new) is .Some(fix) { return .Some(fix) }
+    if all_but_one_word(s, place, new) is .Some(fix) { return .Some(fix) }
+    if with_a_limit(s, place, new) is .Some(fix) { return .Some(fix) }
+    if same_clause(s, place, new) is .Some(fix) && !onset.text.fillers.taken_back.doubt.talks_back(s, cue, whole, fix.from, new) {
+        return .Some(fix)
+    }
+    if same_verb(s, place, new) is .Some(fix) { return .Some(fix) }
+    if another_order(s, place, new) is .Some(fix) { return .Some(fix) }
+    if same_kind(s, place, new) is .Some(fix) { return .Some(fix) }
+    if same_opening(s, place, new) is .Some(fix) { return .Some(fix) }
+    // "The page is, I mean, that's the problem": nothing was said yet to correct.
+    if (cue.force == .Strong || !place.crosses) && !(s.word(cue.start - 1) is "is" | "was" | "are" | "were" | "be") {
+        let frame = its_frame(s, new)
+        if frame != 0 && framed(s, place, new + frame) is .Some(fix)
+            && !onset.text.fillers.taken_back.doubt.talks_back(s, cue, whole, fix.from, new) {
+            return .Some(fix)
+        }
+    }
+    if same_name(s, place, new) is .Some(fix) { return .Some(fix) }
+    if same_ending(s, place, new) is .Some(fix) { return .Some(fix) }
+    one_word(s, place, new)
+}
+
+priv fn framed(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    if same_kind(s, place, at) is .Some(fix) { return .Some(fix) }
+    if same_opening(s, place, at) is .Some(fix) { return .Some(fix) }
+    same_name(s, place, at)
+}
+
+/// "On the server, no, only on the client": the limit goes with the phrase it stands before.
+priv fn with_a_limit(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    if !(s.word(at) is "only" | "just" | "maybe" | "probably" | "perhaps" | "mostly" | "mainly")
+        || !onset.text.fillers.taken_back.things.is_preposition(s.then(at)) {
+        return .None
+    }
+    let found = same_kind(s, place, at + 1)
+    if found is .None { found = same_opening(s, place, at + 1) }
+    let .Some(fix) = found else { return .None }
+    if fix.new_from != at + 1 || !onset.text.fillers.taken_back.things.is_preposition(s.word(fix.from)) { return .None }
+    .Some(Fix { new_from: at, ..fix })
+}
+
+/// "It's Tuesday", "make it ten": how many words before the new version only point at it.
+priv fn its_frame(s: onset.text.fillers.tokens.Said, at: u64) -> u64 {
+    let next = s.word(at + 1)
+    let frame: u64 = match s.word(at) {
+        "it's" | "that's" | "its" => 1
+        "it" | "that" => if next is "is" | "was" { 2 } else { 0 }
+        "make" | "do" | "say" => if next is "it" | "that" { 2 } else { 0 }
+        // "No, let's make it sixty", "no, let's say sixty". "No, let's make a list" is a new plan,
+        // and says nothing about the old one.
+        "let's" => {
+            if !(next is "make" | "do" | "say") { return 0 }
+            if s.word(at + 2) is "it" | "that" { 3 } else if next == "say" || is_only_a_number(s, at + 2) { 2 } else { 0 }
+        }
+        _ => 0
+    }
+    for k in at..at + frame { if s.stops(k) { return 0 } }
+    frame
+}
+
+priv fn is_only_a_number(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    onset.text.fillers.taken_back.things.thing(s, at) is .Some(thing) && s.stops(thing.end - 1)
+}
+
+/// The words from `at` on, once they stand where the old ones stood, read on: they are not the
+/// subject of a clause of their own.
+priv fn reads_on(s: onset.text.fillers.tokens.Said, end: u64, opens: bool) -> bool {
+    if s.stops(end - 1) { return true }
+    let word = s.word(end)
+    // "49, no, 59 euros a month".
+    if word is "a" | "an" && s.word(end + 1) is "minute" | "hour" | "day" | "night" | "week" | "month" | "year" | "person"
+        | "piece" | "user" | "seat" {
+        return true
+    }
+    if onset.text.fillers.commas.is_auxiliary(word) || is_a_deed(word) { return opens }
+    onset.text.fillers.subject_root(word).is_empty() && !points(word) && !(word is "said" | "yes" | "no")
+}
+
+/// "No, not Oleg, Olga."
+priv fn named_again(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    if s.word(at) != "not" || !s.goes_on(at) { return .None }
+    let end = s.stretch(at + 1)
+    let len = end - at - 1
+    let cue = place.cue.start
+    if len > 4 || !s.goes_on(end - 1) || cue < place.start + len || says_what_it_does(s, end) || s.word(end) == "but" { return .None }
+    let from = cue - len + 1
+    while from > place.start {
+        from -= 1
+        if says_the_same(s, from, from + len, at + 1, end) {
+            let stop = std.num.min(s.stretch(end), end + 6)
+            return .Some(Fix { from: from, to: from + len, cue: cue, new_from: end, new_to: stop })
+        }
+    }
+    .None
+}
+
+/// What the number counts stands right after it.
+priv fn counts(s: onset.text.fillers.tokens.Said, thing: onset.text.fillers.taken_back.things.Thing) -> bool {
+    !thing.has_unit() && thing.is_a_plain_number() && !s.stops(thing.end - 1) && is_content(s, thing.end) && !tells(s, thing.end)
+}
+
+/// A time for a time, a day for a day, an amount for an amount.
+priv fn same_kind(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    let .Some(new) = onset.text.fillers.taken_back.things.thing(s, at) else { return .None }
+    if is_a_marker_again(s, at, cue.start) { return .None }
+    let until = range_from(s, new)
+    if until != 0 { return same_range(s, place, new, until) }
+    let .Some(old) = old_thing(s, place, new) else { return .None }
+    // "From five to nine, no, from six": the start of the range is not where the cue stands.
+    if new.has_preposition && s.word(new.from) == "from" && s.word(old.from) == "to" { return .None }
+    if cue.wants_a_number && !new.is_a_plain_number() && old.kinds != new.kinds { return .None }
+    if onset.text.fillers.taken_back.doubt.denies_the_new_one(s, cue, old, new) { return .None }
+    if says_the_same(s, old.core, old.core_end, new.core, new.core_end) && old.has_unit() == new.has_unit()
+        && s.word(old.end) == s.word(new.end) {
+        return .None
+    }
+    let new_noun = counts(s, new)
+    let new_end = if new_noun { new.end + 1 } else { new.end }
+    // "I'd say Wednesday, no wait, Thursday works best."
+    let opens = old.from == place.start
+        || s.stops(old.from - 1)
+        // "Version two, no, three is out."
+        || (old.from == place.start + 1 && is_content(s, place.start) && !is_an_order(s, place.start))
+        || (cue.force == .Strong
+            && s.word(old.from - 1) is "say" | "think" | "guess" | "hope" | "believe" | "suppose" | "because" | "if")
+    let .Some(open) = where_it_opens(s, place, old, new) else { return .None }
+    let from = open.from
+    let new_from = open.new_from
+    if !reads_on(s, new_end, opens) || lists_another(s, new_end, new) { return .None }
+    // "At three, no, four people came."
+    if new_noun && old.has_preposition && s.word(old.from) is "at" | "by" | "until" | "till" && old.end == cue.start { return .None }
+    // "It was five, actually six people came".
+    if cue.force == .Low && !s.stops(new_end - 1) { return .None }
+    // "Two of them are broken, no, three of them": what comes after "of them" is still meant.
+    if counts_the_same(s, cue.start, from, old.end, new_from, new.end) is .Some(fix) { return .Some(fix) }
+
+    // "Two hours, no, three": the unit stays. "Two eggs, no, three eggs": it is there twice.
+    let tail = if old.has_unit() && !new.has_unit() && !new_noun { old.core_end } else { old.end }
+    let old_noun = counts(s, old) && old.end < cue.start
+    if new_noun || (new.has_unit() && old_noun) {
+        if old_noun {
+            let rest = old.end + 1
+            if rest < cue.start && (s.stops(new_end - 1) || s.word(rest) != s.word(new_end)) {
+                // "Two bags of rice, no, three bags."
+                let same = same_stem(s.word(old.end), s.word(new.end)) && s.stops(new_end - 1)
+                if !same || !is_a_tail(s, rest, cue.start) { return .None }
+                return .Some(Fix { from: from, to: rest, cue: cue.start, new_from: new_from, new_to: new_end })
+            }
+        } else if tail < cue.start {
+            return .None
+        }
+        tail = cue.start
+    } else if tail < cue.start {
+        let after = s.word(tail)
+        let counted = old.is_a_plain_number() && !onset.text.fillers.taken_back.things.is_preposition(after)
+        if counted && is_one(s.word(old.core)) != is_one(s.word(new.core)) { return .None }
+        let same = !s.stops(new_end - 1) && s.word(new_end) == after
+        let part_of_the_day = onset.text.fillers.taken_back.things.is_part_of_the_day(after)
+        if same || (part_of_the_day && new.has_unit()) {
+            tail = cue.start
+        } else if (part_of_the_day && s.word(new.core) == "tonight") || !is_a_tail(s, tail, cue.start)
+            || !(s.stops(new_end - 1) || counted || part_of_the_day) {
+            return .None
+        }
+    }
+    if tail < cue.start {
+        // Without a pause only the thing right before the cue is meant.
+        if !cue.paused_before { return .None }
+        // A weak word between two sentences: "We are three. Wait, five have come".
+        if place.crosses && cue.force < .Strong && !s.stops(new_end - 1) { return .None }
+    }
+    if cue.force == .Low && !cue.paused_before { return .None }
+    .Some(Fix { from: from, to: tail, cue: cue.start, new_from: new_from, new_to: new_end })
+}
+
+priv fn is_one(word: str) -> bool { word is "one" | "a" | "an" | "1" }
+
+priv fn same_stem(one: str, other: str) -> bool {
+    onset.text.accept.prompt.word_stem(one) == onset.text.accept.prompt.word_stem(other)
+}
+
+/// "January to March, no, January to April".
+priv fn same_range(s: onset.text.fillers.tokens.Said, place: Place, new: onset.text.fillers.taken_back.things.Thing, until: u64) -> Option<Fix> {
+    let k = place.cue.start
+    while k > place.start {
+        k -= 1
+        if onset.text.fillers.taken_back.things.thing(s, k) is .Some(found) && found.fits(new) && range_from(s, found) == place.cue.start {
+            let old = onset.text.fillers.taken_back.things.with_its_opening(s, place.start, found)
+            return .Some(whole_fix(place, if new.has_preposition { old.from } else { old.lead }, new.from, until))
+        }
+    }
+    .None
+}
+
+priv fn old_thing(s: onset.text.fillers.tokens.Said, place: Place, new: onset.text.fillers.taken_back.things.Thing) -> Option<onset.text.fillers.taken_back.things.Thing> {
+    let cue = place.cue.start
+    if onset.text.fillers.taken_back.things.thing_before(s, std.num.max(place.start, cue.saturating_sub(REACH)), cue, new) is .Some(old) {
+        return .Some(old)
+    }
+    // "A brush, no, two brushes": "a" counts too.
+    if cue < place.start + 2 { return .None }
+    let at = cue - 2
+    if !(s.word(at) is "a" | "an") || !new.is_a_plain_number() || s.stops(new.end - 1)
+        || !same_stem(s.word(new.end), s.word(at + 1)) {
+        return .None
+    }
+    .Some(.{ from: at, has_preposition: false, lead: at, core: at, core_end: at + 1, end: at + 1, kinds: new.kinds })
+}
+
+/// Where the old words and the new ones start.
+@derive(Copy)
+priv struct Open {
+    from: u64
+    new_from: u64
+}
+
+priv fn where_it_opens(s: onset.text.fillers.tokens.Said, place: Place, old: onset.text.fillers.taken_back.things.Thing, new: onset.text.fillers.taken_back.things.Thing) -> Option<Open> {
+    let from = if new.has_preposition || (old.has_preposition
+        && onset.text.fillers.taken_back.things.is_relative_day(s.word(new.core)) && s.word(old.from) == "on") {
+        old.from
+    } else if new.has_lead() || (new.is_a_date() && old.has_lead()) {
+        old.lead
+    } else {
+        old.core
+    }
+    let new_from = new.from
+    // "March 3rd, no, the 13th".
+    if old.is_a_date() && !new.is_a_date() && !new.is_a_day() && old.core_end > old.core + 1 {
+        from = old.core + 1
+        new_from = new.core
+    }
+    // "Server slash routes dot ts, no, index dot ts": the folder is still meant.
+    if new.is_code() && from == old.core {
+        if onset.text.fillers.taken_back.things.last_of_the_path(s, new) == new.core {
+            from = onset.text.fillers.taken_back.things.last_of_the_path(s, old)
+        }
+        if s.word(old.core).contains("/") && !s.word(new.core).contains("/") { return .None }
+    }
+    // "About a hundred, no, two hundred": the "a" is part of the old amount.
+    if from == old.core && from > place.start && s.word(from - 1) == "a"
+        && s.word(from) is "hundred" | "thousand" | "million" | "quarter" | "half" | "dozen" {
+        from -= 1
+    }
+    // "To anna at example dot com, no, anna dot b at example dot com": both are addresses.
+    if new.is_code() && old.is_code() && s.then(new.end - 1) == "at"
+        && onset.text.fillers.taken_back.things.thing(s, new.end + 1) is .Some(host) && host.is_code()
+        && old.core > place.start + 2 && s.word(old.core - 1) == "at"
+            && onset.text.fillers.taken_back.things.is_preposition(s.word(old.core - 3)) {
+        from = old.core - 2
+    }
+    if from <= place.start { return .Some(.{ from, new_from }) }
+    let before = from - 1
+    if s.word(before) is "not" | "never" | "no" { return .None }
+    // "Three or four days": both go. "Monday and Tuesday": which one is not said.
+    if s.word(before) is "or" | "and" && before > place.start && !s.stops(before) && !s.stops(before - 1)
+        && onset.text.fillers.taken_back.things.thing_before(s, place.start, before, old) is .Some(other) && other.end == before {
+        if s.word(before) == "and" { return .None }
+        from = other.from
+    }
+    .Some(.{ from, new_from })
+}
+
+/// "Three of the lamps work, no, four of the lamps": both numbers count the same things, and only the
+/// first time it is said what they do.
+priv fn counts_the_same(s: onset.text.fillers.tokens.Said, cue: u64, from: u64, to: u64, new_from: u64, new_to: u64) -> Option<Fix> {
+    let stop = s.stretch(new_to - 1)
+    let same = stop - new_to
+    let rest = to + same
+    if same == 0 || rest >= cue || cue - rest > PHRASE || !says_the_same(s, to, rest, new_to, stop) { return .None }
+    for k in from..cue - 1 { if s.stops(k) { return .None } }
+    // "Two of the big ones and four small ones" goes on, "two of the big ones and" breaks off.
+    if joins(s.word(rest)) && cue - rest <= 2 { return .None }
+    .Some(Fix { from: from, to: rest, cue: cue, new_from: new_from, new_to: stop })
+}
+
+/// The word at `at`, right after a noun, says what the noun does or is.
+priv fn does_something(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    if points(word) || onset.text.fillers.taken_back.things.is_preposition(word) || joins(word) { return false }
+    has_a_verb(s, at) || onset.text.fillers.like.is_plain_verb(word) || onset.text.fillers.opens_with_a_verb(word, "the")
+        || (word.len() > 4 && word.ends_with("ed"))
+        || (word.len() > 3 && word.ends_with("s") && !(word.len() > 4 && word.ends_with("ss")))
+}
+
+/// "Two, delete line four. Actually, two, delete line five": the number of a list item that is said
+/// anew, which `smart.lists` puts in its place.
+priv fn is_a_marker_again(s: onset.text.fillers.tokens.Said, at: u64, cue: u64) -> bool {
+    if !s.stops(at) { return false }
+    let word = s.word(at)
+    for k in 0..cue { if s.word(k) == word && s.stops(k) && (k == 0 || s.stops(k - 1)) { return true } }
+    false
+}
+
+/// "January to April", "nine to five": where the second one ends, or 0.
+priv fn range_from(s: onset.text.fillers.tokens.Said, thing: onset.text.fillers.taken_back.things.Thing) -> u64 {
+    if !(s.then(thing.end - 1) is "to" | "until" | "till" | "through") || s.word(thing.core) is "quarter" | "half" { return 0 }
+    if onset.text.fillers.taken_back.things.thing(s, thing.end + 1) is .Some(last) && !last.has_preposition
+        && last.fits(thing) { last.end } else { 0 }
+}
+
+priv fn says_the_same(s: onset.text.fillers.tokens.Said, a: u64, a_end: u64, b: u64, b_end: u64) -> bool {
+    if a_end - a != b_end - b { return false }
+    for n in 0..a_end - a { if s.word(a + n) != s.word(b + n) { return false } }
+    true
+}
+
+/// Words that may stay after the new version: "at three", "after lunch", "to the dinner".
+priv fn is_a_tail(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    if to > from + 5 { return false }
+    for k in from..to {
+        let word = s.word(k)
+        if (k + 1 < to && s.stops(k)) || onset.text.fillers.commas.is_auxiliary(word) || is_a_deed(word) || joins(word)
+            || !onset.text.fillers.subject_root(word).is_empty()
+            || onset.text.fillers.is_negated(word) {
+            return false
+        }
+    }
+    true
+}
+
+/// "Anna, no, Bob and Carla": two that may both be new, or one new and one more.
+priv fn lists_another(s: onset.text.fillers.tokens.Said, end: u64, new: onset.text.fillers.taken_back.things.Thing) -> bool {
+    !s.stops(end - 1) && s.word(end) is "and" | "or" && onset.text.fillers.taken_back.things.thing(s, end + 1) is .Some(more)
+        && more.fits(new)
+}
+
+/// "Platform two, sorry, platform nine": the word at `k` stands before a number, which is new or ends
+/// right before the cue.
+priv fn is_numbered(s: onset.text.fillers.tokens.Said, k: u64, cue: u64, is_new: bool) -> bool {
+    is_content(s, k) && !s.then(k).is_empty() && onset.text.fillers.taken_back.things.thing(s, k + 1) is .Some(thing)
+        && thing.core == k + 1 && thing.is_a_plain_number()
+        && (thing.end == cue || is_new)
+}
+
+/// The thing at `k` says when.
+priv fn is_a_when(s: onset.text.fillers.tokens.Said, k: u64) -> bool {
+    onset.text.fillers.taken_back.things.thing(s, k) is .Some(thing) && says_when(s, thing)
+}
+
+/// A phrase that opens with the same word: "in the kitchen, no, in the hallway", "the red cable, no,
+/// the blue cable", "milk and butter, no, milk and cheese".
+priv fn same_opening(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    if cue.force == .Low || cue.wants_a_number { return .None }
+    let first = s.word(at)
+    let more_of_it = first is "every" | "each" | "too" | "very" | "more" | "less"
+    let named = points(first)
+    let names = named || more_of_it
+    let leads = onset.text.fillers.taken_back.things.is_preposition(first)
+    let run_on = !cue.paused_before || !cue.paused_after
+    let thing = cue.force == .Strong && !run_on
+    // "Dash dash hard, no wait, dash dash soft".
+    let option = first is "dash" | "hyphen"
+    let numbered = is_numbered(s, at, cue.start, true)
+    if !(names || leads || option || numbered || (thing && is_content(s, at))) { return .None }
+    // The new phrase, up to a stop or to a word that joins.
+    let stretch = s.stretch(at)
+    let end = stretch
+    if names || leads {
+        end = at + 1
+        while end < stretch && !joins(s.word(end)) { end += 1 }
+    }
+    // "Chapter three, sorry, chapter four is the long one."
+    if numbered && place.start + 2 == cue.start && s.word(place.start) == first && is_numbered(s, place.start, cue.start, false) {
+        let .Some(number) = onset.text.fillers.taken_back.things.thing(s, at + 1) else { return .None }
+        return if reads_on(s, number.end, true) { .Some(whole_fix(place, place.start, at, number.end)) } else { .None }
+    }
+    if end == at + 1 || end - at > PHRASE + 2 || may_be_a_clause(s, at, end) { return .None }
+    if end < stretch && !(s.word(end) is "and" | "but" | "so" | "because" | "then" | "or") { return .None }
+    // "I'm nervous about the trip. I mean, my first flight": it explains.
+    // "It's too long, I mean, too boring" goes on.
+    if more_of_it && cue.only_i_mean { return .None }
+    let explains = place.crosses && cue.only_i_mean && cue.paused_after
+    if explains && !s.ends(end - 1) { return .None }
+
+    // "Bob and Carla", "the red one and the blue one".
+    let near = cue.start - 1
+    if near < place.start { return .None }
+    while near > place.start && near + PHRASE > cue.start && !s.stops(near - 1) { near -= 1 }
+    let found: Option<u64> = .None
+    let k = cue.start
+    while k > near {
+        k -= 1
+        // "At the bakery at three, no, at the station": not the hour.
+        if s.word(k) != first || (leads && is_a_when(s, k) && !is_a_when(s, at)) { continue }
+        // "Dash dash" is one sign, and starts with its first word.
+        if k > place.start && s.word(k - 1) == first && !s.stops(k - 1) { k -= 1 }
+        if names || leads || option || thing || is_numbered(s, k, cue.start, k == at) { found = .Some(k) }
+        break
+    }
+    if found is .None && named && !run_on && !explains {
+        k = cue.start
+        while k > near && found is .None {
+            k -= 1
+            if points(s.word(k)) { found = .Some(k) }
+        }
+    }
+    let .Some(from) = found else { return .None }
+    if named && !explains {
+        match which_phrase(s, place, at, end, from) {
+            .This(whole) => { from = whole }
+            .Before(fix) => { return .Some(fix) }
+            .Unclear => { return .None }
+        }
+    }
+    if from + 1 == cue.start { return .None }
+    for k in from..cue.start { if has_a_verb(s, k) { return .None } }
+    if says_the_same(s, from, cue.start, at, end) {
+        // "By mail, no, by mail and in the app": the new version says more.
+        let more = end < stretch && s.word(end) == "and" && cue.force == .Strong
+        return if more { .Some(whole_fix(place, from, at, stretch)) } else { .None }
+    }
+    if cue.start - from > end - at + 3 { return .None }
+    if from > place.start && s.word(from - 1) is "not" | "never" | "no" { return .None }
+    // "It's a good plan, I mean, a really good plan".
+    if cue.only_i_mean && holds(s, at, end, from, cue.start) { return .None }
+    // "To Hanna by Friday, no, to Felix".
+    let tail = when_of(s, from + 1, cue.start, at + 1, end) ?? cue.start
+    // "We painted the ceiling white, no, the walls": they are white now.
+    let last = cue.start - 1
+    // "Make the first row bold, no, the header": it says what to make of it.
+    let made = from > place.start && s.word(from - 1) is "make" | "keep" | "leave" | "turn" | "paint"
+    if named && tail == cue.start && (last - from == end - at || made) && last > from + 1 && is_content(s, last - 1)
+        && says_a_state(s.word(last)) && !says_a_state(s.word(last - 1)) && !says_a_state(s.word(end - 1)) {
+        tail = last
+    }
+    // Another preposition inside the old phrase says more than the new one takes back.
+    if prepositions(s, from + 1, tail) > prepositions(s, at + 1, end) {
+        let inner = from + 1
+        while !onset.text.fillers.taken_back.things.is_preposition(s.word(inner)) { inner += 1 }
+        // "To Hanna about the keys, no, to Felix", "the top of the page, no, the bottom".
+        match s.word(inner) {
+            "about" => { tail = inner }
+            "of" => { if are_opposites_or_colors(s.word(inner - 1), s.word(end - 1)) { tail = inner } }
+            _ => { return .None }
+        }
+    }
+    if tail < cue.start && !(s.stops(end - 1) && is_a_tail(s, tail, cue.start)) { return .None }
+    .Some(Fix { from: from, to: tail, cue: cue.start, new_from: at, new_to: end })
+}
+
+priv fn prepositions(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> u64 {
+    let count: u64 = 0
+    for k in from..to { if onset.text.fillers.taken_back.things.is_preposition(s.word(k)) { count += 1 } }
+    count
+}
+
+/// The phrase before a cue that the one after it corrects.
+@derive(Copy)
+priv enum Which {
+    /// The one that opens here and ends at the cue.
+    This(u64)
+    /// One with words after it that stay.
+    Before(Fix)
+    Unclear
+}
+
+/// A phrase opens at `k`.
+priv fn opens_a_phrase(s: onset.text.fillers.tokens.Said, place: Place, k: u64) -> bool {
+    points(s.word(k)) && !(k > place.start && points(s.word(k - 1)))
+}
+
+/// "Half a cup, no, a full cup", "half the cake, no, the whole cake".
+priv fn with_its_half(s: onset.text.fillers.tokens.Said, place: Place, k: u64) -> u64 {
+    if k > place.start && !s.stops(k - 1) && s.word(k - 1) is "half" | "double" | "twice" | "triple" { k - 1 } else { k }
+}
+
+priv fn is_alike(one: str, other: str) -> bool { same_stem(one, other) || are_opposites_or_colors(one, other) }
+
+/// The same prepositions stand in both stretches, in the same order.
+priv fn same_prepositions(s: onset.text.fillers.tokens.Said, a: u64, a_end: u64, b: u64, b_end: u64) -> bool {
+    let k = a
+    for n in b..b_end {
+        if !onset.text.fillers.taken_back.things.is_preposition(s.word(n)) { continue }
+        while k < a_end && !onset.text.fillers.taken_back.things.is_preposition(s.word(k)) { k += 1 }
+        if k >= a_end || s.word(k) != s.word(n) { return false }
+        k += 1
+    }
+    prepositions(s, k, a_end) == 0
+}
+
+/// Which phrase before the cue the one from `new` to `end` corrects, when `from` is where the nearest
+/// one opens.
+priv fn which_phrase(s: onset.text.fillers.tokens.Said, place: Place, new: u64, end: u64, from: u64) -> Which {
+    let cue = place.cue.start
+    let last = cue - 1
+    // The phrases that open at `from` and before it, the nearest first.
+    let opened: Vec<u64> = [from]
+    let k = from
+    while k > std.num.max(place.start, cue.saturating_sub(REACH)) && !s.stops(k - 1) {
+        k -= 1
+        if opens_a_phrase(s, place, k) { opened.push(k) }
+    }
+    if prepositions(s, new + 1, end) > 0 {
+        if same_prepositions(s, from + 1, cue, new + 1, end) { return .This(with_its_half(s, place, from)) }
+        // "The search above the list, no, the filter above the list".
+        for k in opened { if same_prepositions(s, k + 1, cue, new + 1, end) { return .This(with_its_half(s, place, k)) } }
+        // "On the desk, no, the shelf by the window" or "the lamp by the window"?
+        return if may_be_another(s, place, opened) { .Unclear } else { .This(with_its_half(s, place, from)) }
+    }
+    let head = end - 1
+    if !s.stops(head) || is_alike(s.word(last), s.word(head)) { return .This(with_its_half(s, place, from)) }
+    // "My left ear hurts, no, my right ear", "the red box to the shelf, no, the blue box": what was
+    // said about the one is meant of the other.
+    for k in opened {
+        let noun = k + 1
+        while noun < last && !onset.text.fillers.taken_back.things.is_preposition(s.word(noun)) && !opens_a_phrase(s, place, noun)
+            && !(is_content(s, noun) && is_alike(s.word(noun), s.word(head))) {
+            noun += 1
+        }
+        if noun >= last || onset.text.fillers.taken_back.things.is_preposition(s.word(noun)) || opens_a_phrase(s, place, noun) { continue }
+        let rest = noun + 1
+        for n in k..last { if s.stops(n) { return .Unclear } }
+        // "The left shelf lamp" is one thing.
+        if cue - rest > PHRASE || !(does_something(s, rest) || onset.text.fillers.taken_back.things.is_preposition(s.word(rest))) {
+            return .Unclear
+        }
+        return .Before(.{ from: with_its_half(s, place, k), to: rest, cue: cue, new_from: new, new_to: end })
+    }
+    // "The server crashed, no, the database": a sentence that opens with the old phrase and ends with
+    // it holds its verb.
+    if is_a_subject(s, place, from) && cue - from > 2 {
+        let does = cue - from == 3 && is_content(s, from + 1) && does_something(s, last)
+        let many = s.word(head).ends_with("s") && !s.word(last).ends_with("ed")
+        return if does && !many { .Before(.{ from: from, to: last, cue: cue, new_from: new, new_to: end }) } else { .Unclear }
+    }
+    if may_be_another(s, place, opened) { .Unclear } else { .This(with_its_half(s, place, from)) }
+}
+
+priv fn is_a_subject(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> bool {
+    at == place.start || s.stops(at - 1) || joins(s.word(at - 1))
+}
+
+/// "Show the total under the table": the total or the table? One that opens the sentence is its
+/// subject, and what follows the verb is corrected far more often.
+priv fn may_be_another(s: onset.text.fillers.tokens.Said, place: Place, opened: [u64]) -> bool {
+    for i in 1..opened.len() {
+        if is_a_subject(s, place, opened[i]) { continue }
+        let verb = false
+        for n in opened[i]..opened[0] { if has_a_verb(s, n) { verb = true } }
+        if !verb { return true }
+    }
+    false
+}
+
+/// Where the last words of the old ones say when, and the new ones do not say it anew: "by Friday".
+priv fn when_of(s: onset.text.fillers.tokens.Said, from: u64, to: u64, new_from: u64, new_to: u64) -> Option<u64> {
+    for when in from..to {
+        let .Some(wanted) = onset.text.fillers.taken_back.things.thing(s, when) else { continue }
+        if wanted.end != to || !says_when(s, wanted) { continue }
+        for k in new_from..new_to {
+            if onset.text.fillers.taken_back.things.thing(s, k) is .Some(thing) && says_when(s, thing)
+                && thing.fits(wanted) {
+                return .None
+            }
+        }
+        return .Some(when)
+    }
+    .None
+}
+
+/// "Friday", "at three", "until ten pm", and not every "one".
+priv fn says_when(s: onset.text.fillers.tokens.Said, thing: onset.text.fillers.taken_back.things.Thing) -> bool {
+    thing.is_a_day() || thing.is_a_date()
+        || (thing.is_a_time() && (thing.has_unit() || s.word(thing.from) is "at" | "by" | "until" | "till" | "before" | "after"))
+}
+
+/// The word at `at` is a verb with its subject. "The left shelf" holds none.
+priv fn tells(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    if !is_a_deed(s.word(at)) { return false }
+    let before = onset.text.fillers.back(s, at, 1)
+    // "The top left corner".
+    !points(before) && !(s.word(at) == "left" && before is "top" | "bottom" | "upper" | "lower" | "far" | "to" | "on")
+}
+
+/// The word at `at` says how or where something is. It is the verb in "they left on Monday, no,
+/// right", "we shared a room, no, private" and "we open on Sunday, no, closed", and "wet from the
+/// rain" says why.
+priv fn describes(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let before = s.word(at.saturating_sub(1))
+    let went = s.word(at) == "left" && tells(s, at)
+        && !(onset.text.fillers.like.is_plain_verb(before) || onset.text.fillers.opens_with_a_verb(before, "")
+            || onset.text.fillers.taken_back.things.is_preposition(before)
+            || before is "go" | "goes" | "went" | "turn" | "turns" | "turned")
+    !went && !points(s.word(at + 1)) && s.word(at + 1) != "from" && !(before is "i" | "we" | "they" | "he" | "she")
+}
+
+/// The word at `at` makes a clause of the words around it.
+pub fn has_a_verb(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    onset.text.fillers.commas.is_auxiliary(word) || tells(s, at) || onset.text.fillers.is_subject_contraction(word) || word is "i"
+        | "we" | "he" | "she" | "they" | "that's" | "let's"
+}
+
+/// The phrase may hold a verb no list knows: "the window stays closed", "the cook tasted it".
+pub fn may_be_a_clause(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to {
+        if has_a_verb(s, k) { return true }
+        let word = s.word(k)
+        if k > from && word is "it" | "him" | "them" | "me" | "us" { return true }
+        if k < from + 2 { continue }
+        if word.len() > 4 && word.ends_with("ed") { return true }
+        if k + 1 < to && word.ends_with("s") && !word.ends_with("ss") {
+            let verb: view str = word[..word.len() - 1]
+            if onset.text.fillers.like.is_plain_verb(verb) || onset.text.fillers.opens_with_a_verb(verb, "") { return true }
+        }
+    }
+    false
+}
+
+/// Every word from `from` to `to` that says something is one of the words from `many` to `many_end`.
+priv fn holds(s: onset.text.fillers.tokens.Said, many: u64, many_end: u64, from: u64, to: u64) -> bool {
+    for k in from..to {
+        if !is_content(s, k) && !onset.text.fillers.taken_back.things.is_number(s.word(k)) { continue }
+        let there = false
+        for m in many..many_end { if same_stem(s.word(m), s.word(k)) { there = true } }
+        if !there { return false }
+    }
+    true
+}
+
+/// Where the last clause before the cue that opens with `first` starts.
+priv fn clause_with(s: onset.text.fillers.tokens.Said, place: Place, first: str, order: bool, who: bool) -> Option<u64> {
+    let k = place.cue.start
+    while k > place.start {
+        k -= 1
+        if s.word(k) != first { continue }
+        if k == place.start || s.stops(k - 1) { return .Some(k) }
+        let before = s.word(k - 1)
+        if joins(before) || (order && before == "please") || (who && before is "that" | "if" | "when") { return .Some(k) }
+    }
+    .None
+}
+
+/// Where the thing or the name at `at` ends, or 0.
+priv fn end_of_what_is_swapped(s: onset.text.fillers.tokens.Said, at: u64) -> u64 {
+    if onset.text.fillers.taken_back.things.thing(s, at) is .Some(thing) { return thing.end }
+    onset.text.fillers.taken_back.things.name(s, at) ?? 0
+}
+
+priv fn denies(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if onset.text.fillers.is_negated(s.word(k)) { return true } }
+    false
+}
+
+/// A clause that starts as an earlier one did: "I'll call him tonight, no, I'll call him tomorrow",
+/// "close the window, sorry, close the door".
+priv fn same_clause(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    if cue.wants_a_number { return .None }
+    let end = s.stretch(at)
+    let first = s.word(at)
+    let is_order = is_an_order(s, at)
+    let who = !onset.text.fillers.subject_root(first).is_empty() || first == "let's"
+    let .Some(from) = clause_with(s, place, first, is_order, who) else { return .None }
+    // "First update the tests, no, first the docs": the verb was not said again.
+    let led = puts_in_order(first) && is_an_order(s, from + 1)
+    if led && !is_an_order(s, at + 1) {
+        let named = cue.force == .Strong && from + 2 < cue.start && at + 1 < end && !says_what_it_does(s, at)
+            && (points(s.word(at + 1)) || s.stops(at + 1)) && !onset.text.fillers.is_negated(s.word(at + 1))
+        return if named { .Some(whole_fix(place, from + 2, at + 1, end)) } else { .None }
+    }
+    let order = is_order || led
+    let old = cue.start - from
+    let new = end - at
+    let alike: u64 = 0
+    while alike < old && alike < new && s.word(from + alike) == s.word(at + alike) { alike += 1 }
+    if old > 3 * REACH / 2 || (new <= alike && old > new) { return .None }
+    let one = from + alike
+    let other = at + alike
+    let same_shape = has_same_shape(s, one, other, cue.start - 1, end - 1)
+    let enough = match cue.force {
+        .Strong => {
+            let spoken = if onset.text.fillers.is_subject_contraction(first) || first == "let's" { alike + 1 } else { alike }
+            let apart = if old > new { old - new } else { new - old }
+            order || (spoken >= 2 && (same_shape || spoken >= 3 || apart <= 1))
+        }
+        .Medium => {
+            if place.crosses {
+                // "We spoke on Monday. Sorry, we spoke on Sunday."
+                alike >= 2 && s.ends(end - 1) && onset.text.fillers.taken_back.things.thing(s, one) is .Some(a)
+                    && onset.text.fillers.taken_back.things.thing(s, other) is .Some(b) && a.fits(b)
+                    && a.end == cue.start && b.end == end
+            } else if first is "hi" | "hello" | "hey" | "dear" {
+                // "Hi Jonas, I mean, hi Jonah".
+                same_shape
+            } else if order {
+                same_shape || alike >= 2
+            } else {
+                alike >= 3 || (alike >= 2 && same_shape)
+            }
+        }
+        .Low => order && cue.paused_after && !place.crosses && (same_shape || alike >= 2)
+    }
+    if !enough || (denies(s, from, cue.start) && !denies(s, at, end)) { return .None }
+    if (cue.only_i_mean || cue.force == .Low) && holds(s, at, end, from, cue.start) { return .None }
+    let fix = whole_fix(place, from, at, end)
+    match it_stands_for(s, at, from, cue.start) {
+        .Nothing => {}
+        .Is { it, name_from, name_to } => {
+            fix.it = it
+            fix.name_from = name_from
+            fix.name_to = name_to
+        }
+        .Unknown => { if cue.erases == .Nothing { return .None } }
+    }
+    // "Ask Ben about the keys, no, ask Eva": what Ben was asked about is still meant.
+    let was = end_of_what_is_swapped(s, one)
+    if was != 0 && was < cue.start && end_of_what_is_swapped(s, other) == end && is_a_tail(s, was, cue.start) {
+        fix.to = was
+        return .Some(fix)
+    }
+    if cue.erases == .Nothing && when_of(s, from + 1, cue.start, at + 1, end) is .Some(when) {
+        // "Send it to Hanna by Friday, no, send it to Felix" still means Friday.
+        if s.stops(end - 1) && one < when {
+            fix.to = when
+        } else if one != when {
+            // "If they come at two, wait, if they come late".
+            return .None
+        }
+    }
+    .Some(fix)
+}
+
+/// The words at `one` and `other`, where two clauses part, or their last words, are of one kind.
+priv fn has_same_shape(s: onset.text.fillers.tokens.Said, one: u64, other: u64, one_last: u64, other_last: u64) -> bool {
+    let a = s.word(one)
+    let b = s.word(other)
+    a == b || (onset.text.fillers.taken_back.things.is_preposition(a) && onset.text.fillers.taken_back.things.is_preposition(b))
+        || (points(a) && points(b))
+        || is_alike(s.word(one_last), s.word(other_last))
+        || (onset.text.fillers.taken_back.things.thing(s, one) is .Some(x)
+            && onset.text.fillers.taken_back.things.thing(s, other) is .Some(y) && x.fits(y))
+        || (onset.text.fillers.taken_back.things.name(s, one) is .Some(_)
+            && onset.text.fillers.taken_back.things.name(s, other) is .Some(_))
+}
+
+/// "The train leaves at seven, no, it leaves at eight": the new clause only points at the subject, and
+/// says the verb again.
+priv fn same_verb(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    if cue.force < .Strong || place.crosses || !(s.word(at) is "it" | "he" | "she" | "they") || s.stops(at) { return .None }
+    let end = s.stretch(at)
+    let last = cue.start - 1
+    let from = place.start + 1
+    while from < last && s.word(from) != s.word(at + 1) { from += 1 }
+    if from >= last || end <= at + 2 || end - at > PHRASE { return .None }
+    // Its subject stands right before it, and is no other pronoun.
+    if !onset.text.fillers.subject_root(s.word(from - 1)).is_empty() || !is_content(s, from - 1) { return .None }
+    for k in from..last { if s.stops(k) { return .None } }
+    for k in from..cue.start { if onset.text.fillers.is_negated(s.word(k)) || joins(s.word(k)) { return .None } }
+    for k in at..end { if onset.text.fillers.is_negated(s.word(k)) || joins(s.word(k)) { return .None } }
+    let fix = whole_fix(place, from, at + 1, end)
+    if when_of(s, from + 1, cue.start, at + 2, end) is .Some(when) && when > from + 1 { fix.to = when }
+    .Some(fix)
+}
+
+/// "Put the lamp above the table, no, leave it on the shelf" and "show the date, no, hide it": two
+/// orders about one thing, and nobody means both. Whatever else the old one says ("for a year", "in
+/// euros") may still be meant or not, so then both stay.
+priv fn another_order(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    let verb = if s.word(at) == "let's" { at + 1 } else { at }
+    if !(s.then(verb) is "it" | "them") || s.trailing(cue.start - 1).contains("?") { return .None }
+    let .Some(from) = order_of(s, place) else { return .None }
+    let fix = whole_fix(place, from, at, s.stretch(at))
+    let rest = from + 2
+    match it_stands_for(s, at, from, cue.start) {
+        .Is { it, name_from, name_to } => {
+            if name_from != from + 1 || !is_only_a_thing(s, name_from, name_to) { return .None }
+            fix.it = it
+            fix.name_from = name_from
+            fix.name_to = name_to
+            rest = name_to
+        }
+        .Nothing => { if !(s.word(from + 1) is "it" | "them") { return .None } }
+        .Unknown => { return .None }
+    }
+    let old = s.word(from)
+    let new = s.word(verb)
+    let strong = cue.force == .Strong
+    let there = s.then(verb + 1)
+    let moved = strong && moves(old) && stays(new)
+        && (onset.text.fillers.taken_back.things.is_preposition(there) || there is "where" | "here" | "as" | "inside" | "outside")
+        && (says_only_where(s, rest, cue.start) || same_clock(s, rest, cue.start, verb + 2))
+    // "Hide the errors. No, show them to the admin" may still hide them from the others.
+    let kept_or_dropped = s.stops(verb + 1)
+        && ((keeps(old) && drops(new)) || (drops(old) && keeps(new)) || (strong && old != new && drops(old) && drops(new)))
+    if moved || (kept_or_dropped && rest >= cue.start) { return .Some(fix) }
+    if fix.it == 0 || !(old is "remove" | "delete") || !keeps(new) || !says_which(s, rest, cue.start) { return .None }
+    fix.name_to = cue.start
+    .Some(fix)
+}
+
+/// "Set the alarm for six. No, leave it at five."
+priv fn same_clock(s: onset.text.fillers.tokens.Said, from: u64, to: u64, at: u64) -> bool {
+    onset.text.fillers.taken_back.things.thing(s, from) is .Some(old) && old.has_preposition && old.end == to
+        && onset.text.fillers.taken_back.things.thing(s, at) is .Some(new) && old.fits(new)
+}
+
+/// Only words that lead to an order stand between `start` and `k`.
+priv fn opens_an_order(s: onset.text.fillers.tokens.Said, start: u64, k: u64) -> bool {
+    for n in start..k { if !joins(s.word(n)) && !(s.word(n) is "please" | "let's" | "okay" | "well") { return false } }
+    true
+}
+
+/// The verb of the order right before the cue, where the speaker gives it: not the one in "Rosa said,
+/// delete the file".
+priv fn order_of(s: onset.text.fillers.tokens.Said, place: Place) -> Option<u64> {
+    let start = place.start
+    let k = place.cue.start
+    while k > start {
+        k -= 1
+        let word = s.word(k)
+        if !(moves(word) || stays(word) || keeps(word) || drops(word)) { continue }
+        if !opens_an_order(s, start, k) && !s.stops(k - 1) && !(s.word(k - 1) is "and" | "then") { continue }
+        let first = start
+        while first <= k && opens_an_order(s, start, first + 1) { first += 1 }
+        return if first == k || (first < k && is_an_order(s, first)) { .Some(k) } else { .None }
+    }
+    .None
+}
+
+/// "The date", "the old logo". The last word of "the window open", "the banner daily" and "the start
+/// date" may say how it is, so only a word that describes may stand before the last one.
+priv fn is_only_a_thing(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    let last = to - 1
+    if names_no_thing(s.word(last)) || says_a_state(s.word(last)) { return false }
+    for k in from + 1..last { if !says_a_state(s.word(k)) { return false } }
+    true
+}
+
+/// "On the shelf", "to Thursday": where the old order puts it, and nothing else.
+priv fn says_only_where(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    if from >= to { return true }
+    let first = s.word(from)
+    let towards = first == "to"
+    if to - from < 2 || to - from > PHRASE { return false }
+    if !towards && !(first is "in" | "on" | "into" | "onto" | "under" | "above" | "below" | "behind" | "beside"
+        && points(s.word(from + 1))) {
+        return false
+    }
+    for k in from + 1..to {
+        let word = s.word(k)
+        if (onset.text.fillers.taken_back.things.is_preposition(word) && word != "of") || joins(word) || has_a_verb(s, k)
+            || names_no_thing(word) {
+            return false
+        }
+        if !towards && (onset.text.fillers.taken_back.things.is_part_of_the_day(word) || is_a_when(s, k)) { return false }
+        if k > from + 1 && onset.text.fillers.taken_back.things.is_relative_day(word) { return false }
+    }
+    true
+}
+
+/// "Under the field": nothing is deleted to there, so the words say which one is meant.
+priv fn says_which(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    s.word(from) is "under" | "above" | "below" | "behind" | "beside" && s.word(from + 1) == "the" && is_only_a_thing(s, from + 1, to)
+}
+
+/// A sentence that opens with its verb.
+pub fn is_an_order(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    let next = s.then(at)
+    if next.is_empty() || !onset.text.fillers.subject_root(word).is_empty() || puts_in_order(word)
+        || onset.text.fillers.like.is_ly_adverb(word) || !is_content(s, at) {
+        return false
+    }
+    onset.text.fillers.like.is_plain_verb(word) || onset.text.fillers.imperative_starters(word)
+        || onset.text.fillers.ambiguous_verbs(word) || points(next) || next is "it" | "them" | "me" | "us"
+}
+
+@derive(Copy)
+priv enum It {
+    /// The new version names what it is about.
+    Nothing
+    Is { it: u64, name_from: u64, name_to: u64 }
+    /// It points at something that would go.
+    Unknown
+}
+
+/// "Paint the fence white, no, paint it green": what the "it" after the first verb of the new version
+/// stood for goes with the old one.
+priv fn it_stands_for(s: onset.text.fillers.tokens.Said, at: u64, from: u64, to: u64) -> It {
+    let end = s.stretch(at)
+    let person = s.word(at + 1)
+    // "Tell Jorge that I'm late, no, tell him that I'm ill".
+    if person is "him" | "her" && s.word(at) == s.word(from) && s.word(from + 1) != person {
+        let on = s.then(at + 1)
+        let whose = person == "her" && !on.is_empty() && !joins(on) && !onset.text.fillers.taken_back.things.is_preposition(on)
+        if !whose {
+            let stop = onset.text.fillers.taken_back.things.name(s, from + 1) ?? 0
+            if stop == 0 && !on.is_empty() {
+                stop = from + 2
+                while stop < to && s.word(stop) != on { stop += 1 }
+                if stop >= to { stop = 0 }
+            }
+            return if stop != 0 && stop <= to
+                && stop - from <= 4 { .Is { it: at + 1, name_from: from + 1, name_to: stop } } else { .Unknown }
+        }
+    }
+    let it = at + 1
+    let it_end = std.num.min(end, at + 7)
+    while it < it_end && !(s.word(it) is "it" | "them" && is_content(s, it - 1)) { it += 1 }
+    if it >= it_end { return .Nothing }
+    // An "it" in what goes needs no name: someone gave one before.
+    let name = from + 1
+    while name < to
+        && !(points(s.word(name)) && !(s.word(name) is "a" | "an") && is_content(s, name - 1) && !s.stops(name - 1)) {
+        name += 1
+    }
+    if name >= to { return if has_word(s, from, to, s.word(it)) { .Nothing } else { .Unknown } }
+    let stop = name + 1
+    while stop < to && !ends_a_thing(s, stop) { stop += 1 }
+    if stop >= to {
+        stop = to
+        let follows = s.then(it)
+        if !follows.is_empty() && !onset.text.fillers.taken_back.things.is_preposition(follows) && !is_particle(follows)
+            && onset.text.fillers.taken_back.things.thing(s, it + 1) is .None
+            && same_stem(s.word(name - 1), s.word(it - 1)) {
+            stop -= 1
+        }
+    }
+    if stop < name + 2 || stop > name + 4 { return .Unknown }
+    for k in name + 1..stop { if !is_content(s, k) { return .Unknown } }
+    let last = s.word(stop - 1)
+    let many = last.ends_with("s") && !last.ends_with("ss")
+    if many == (s.word(it) == "them") { .Is { it: it, name_from: name, name_to: stop } } else { .Unknown }
+}
+
+/// The word at `k` is not part of the thing before it any more.
+priv fn ends_a_thing(s: onset.text.fillers.tokens.Said, k: u64) -> bool {
+    let word = s.word(k)
+    s.stops(k - 1) || onset.text.fillers.taken_back.things.is_preposition(word) || is_particle(word) || joins(word)
+        || onset.text.fillers.commas.is_auxiliary(word) || onset.text.fillers.taken_back.things.thing(s, k) is .Some(_)
+}
+
+/// A name for a name.
+priv fn same_name(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    if cue.force == .Low || (place.crosses && cue.force < .Strong) { return .None }
+    let last = cue.start - 1
+    let end = at + 1
+    let from = last
+    if onset.text.fillers.taken_back.things.name(s, at) is .Some(stop) {
+        let .Some(start) = onset.text.fillers.taken_back.things.name_before(s, place.start, cue.start) else { return .None }
+        end = stop
+        from = start
+    } else if !is_an_unmarked_name(s, cue, last) || !is_an_unmarked_name(s, cue, at) {
+        return .None
+    }
+    if from <= place.start || says_the_same(s, from, cue.start, at, end) { return .None }
+    // "Thanks, Maria. No, Tom, that is mine."
+    if place.crosses && s.stops(end - 1) && !s.ends(end - 1) { return .None }
+    if !reads_on(s, end, s.stops(from - 1) && !place.crosses) { return .None }
+    if !s.stops(end - 1) && s.word(end) is "and" | "or" && (onset.text.fillers.taken_back.things.name(s, end + 1) is .Some(_)
+        || is_an_unmarked_name(s, cue, end + 1)) {
+        return .None
+    }
+    if s.word(from - 1) is "not" | "and" | "or" && !s.stops(from - 1) { return .None }
+    .Some(whole_fix(place, from, at, end))
+}
+
+/// "She lives in lisbon i mean porto": without marks and capitals a word no list knows.
+priv fn is_an_unmarked_name(s: onset.text.fillers.tokens.Said, cue: onset.text.fillers.taken_back.cues.Cue, at: u64) -> bool {
+    if cue.paused_before || cue.paused_after || at >= s.tokens.len() || s.tokens[at].starts_uppercase() { return false }
+    // "If the option is supplied wait waits for one": a lone "wait" is a name or a verb too.
+    if cue.end == cue.start + 1 && s.word(cue.start) == "wait" { return false }
+    let word = s.word(at)
+    if word.len() <= 3 || !is_lowercase(word) { return false }
+    // "My nephew sorry gotta run", "he forgot the umbrella oh wait nevermind".
+    if onset.text.fillers.like.is_ly_adverb(word) || onset.text.fillers.like.is_ing_form(word) || word.ends_with("ed")
+        || names_no_thing(word) {
+        return false
+    }
+    let placed = if at < cue.start {
+        at > 0 && onset.text.fillers.taken_back.things.is_preposition(s.word(at - 1)) && !s.stops(at - 1)
+    } else {
+        s.stops(at) || onset.text.fillers.taken_back.things.is_preposition(s.word(at + 1)) || joins(s.word(at + 1))
+    }
+    placed && !is_ordinary(word) && is_content(s, at)
+}
+
+priv fn is_lowercase(word: str) -> bool {
+    let bytes: [u8] = word
+    for b in bytes { if b < 'a' || b > 'z' { return false } }
+    true
+}
+
+/// "Behind", "next to", "in front of": how many words it is, or 0.
+priv fn says_where(s: onset.text.fillers.tokens.Said, at: u64) -> u64 {
+    let word = s.word(at)
+    let next = s.then(at)
+    if ((word == "in" && next == "front") || (word == "on" && next == "top")) && s.then(at + 1) == "of" { return 3 }
+    if word is "next" | "close" && next == "to" { return 2 }
+    if onset.text.fillers.taken_back.things.is_preposition(word) { 1 } else { 0 }
+}
+
+/// "Milk, no, oat milk", and "the web first, then Android, no, iPhone first, then Android".
+priv fn same_ending(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    if cue.force == .Low || cue.only_i_mean || cue.wants_a_number { return .None }
+    let last = cue.start - 1
+    let stretch = s.stretch(at)
+    let end = at
+    while end < stretch && !onset.text.fillers.taken_back.things.is_preposition(s.word(end)) && !joins(s.word(end)) { end += 1 }
+    let follows = last > place.start
+    // "Top left, no, bottom right".
+    if end == at + 2 && follows && !s.stops(last - 1) && are_opposites_or_colors(s.word(last - 1), s.word(at))
+        && are_opposites_or_colors(s.word(last), s.word(at + 1)) {
+        return .Some(whole_fix(place, last - 1, at, end))
+    }
+    if follows && end >= at + 2 && end <= at + 3 && s.word(end - 1) == s.word(last) && is_content(s, last) && is_all_content(s, at, end) {
+        let before = last - 1
+        // "To the top right, no wait, bottom right".
+        if end == at + 2 && are_opposites_or_colors(s.word(before), s.word(at)) { return .Some(whole_fix(place, before, at, end)) }
+        // "Oak table, no, pine table": how much of it goes is not clear.
+        let is_all = s.stops(before) || !is_content(s, before) || takes_a_thing(s.word(before))
+        return if is_all { .Some(whole_fix(place, last, at, end)) } else { .None }
+    }
+    if cue.force < .Strong { return .None }
+    // "In front of the shed, no, behind the shed".
+    let opening = says_where(s, at)
+    if opening != 0 {
+        if cue.start + at + opening <= stretch + place.start { return .None }
+        let same = cue.start + at + opening - stretch
+        if same >= cue.start { return .None }
+        for from in std.num.max(same.saturating_sub(3), place.start + 1)..same {
+            let len = says_where(s, from)
+            if len == 0 || from + len != same { continue }
+            return if says_the_same(s, same, cue.start, at + opening, stretch) { .Some(whole_fix(place, from, at, stretch)) } else { .None }
+        }
+        return .None
+    }
+    // The end of both is the same, and one word or name before it is not.
+    for head in 1..3 {
+        let same = same_at_the_end(s, place, at + head)
+        if same == 0 { continue }
+        let tail = cue.start - same
+        if tail <= place.start || !counts_all(s, at, at + head) { continue }
+        let from = tail - 1
+        if !is_content(s, from) || s.stops(from) { return .None }
+        if from > place.start && points(s.word(from - 1)) { from -= 1 }
+        // "On the web first, no, iPhone first": it is not on an iPhone.
+        return .Some(whole_fix(place, from, at, at + head + same))
+    }
+    .None
+}
+
+priv fn is_all_content(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if !is_content(s, k) { return false } }
+    true
+}
+
+priv fn counts_all(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if !is_content(s, k) && !onset.text.fillers.taken_back.things.is_number(s.word(k)) { return false } }
+    true
+}
+
+/// How many of the last words before the cue are said again from `at` on: two or more, or 0.
+priv fn same_at_the_end(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> u64 {
+    let cue = place.cue.start
+    let stop = at
+    while stop < s.tokens.len() && !s.ends(stop) { stop += 1 }
+    if stop < s.tokens.len() { stop += 1 }
+    let same = std.num.min(stop.saturating_sub(at), cue - place.start)
+    while same >= 2 {
+        if says_the_same(s, cue - same, cue, at, at + same) { return same }
+        same -= 1
+    }
+    0
+}
+
+/// One word for another: "blue, no, green".
+priv fn one_word(s: onset.text.fillers.tokens.Said, place: Place, at: u64) -> Option<Fix> {
+    let cue = place.cue
+    let last = cue.start - 1
+    let new = s.word(at)
+    // "They are viewers by default, no, editors": the default is not what is corrected.
+    let set = last > place.start + 1 && !s.stops(last - 1) && is_a_set_phrase(s.word(last - 1), s.word(last))
+    if set {
+        last -= 2
+        // "They open on demand, no, request": there is no other thing it could stand for.
+        let old = s.word(last)
+        let is_a_verb = onset.text.fillers.like.is_plain_verb(old) || onset.text.fillers.ambiguous_verbs(old)
+            || onset.text.fillers.is_subject(onset.text.fillers.back(s, last, 1))
+        if !are_opposites_or_colors(old, new) && (is_a_verb || names_no_thing(new) || is_a_set_phrase(s.word(last + 1), new)) {
+            return .None
+        }
+    }
+    // "It is free on the web, no, paid": the word it is set against stands further back, and the last
+    // word is not what is corrected.
+    let old = s.word(last)
+    let alike = are_opposites_or_colors(old, new)
+    if !alike {
+        let against: u64 = 0
+        let k: u64 = 0
+        for n in place.start..last {
+            if are_opposites_or_colors(s.word(n), new) {
+                against += 1
+                k = n
+            }
+        }
+        if against > 1 { return .None }
+        // "Is it hot in there, no, cold" asks and answers, and "up to the roof" is one.
+        if against == 1 {
+            let swaps = cue.force == .Strong && s.stops(at) && !place.crosses
+                && !onset.text.fillers.commas.is_auxiliary(s.word(place.start)) && !is_particle(new)
+                && !s.stops(k) && is_a_tail(s, k + 1, cue.start) && describes(s, k)
+                    && !onset.text.fillers.is_negated(s.word(k.saturating_sub(1)))
+            return if swaps { .Some(.{ from: k, to: k + 1, cue: cue.start, new_from: at, new_to: at + 1 }) } else { .None }
+        }
+    }
+    // "Make it red. No wait, orange." Of two sentences only a plain swap is sure, and with a lone "no"
+    // only after an order: "I heard it is free. No, paid." says that it is not.
+    let across = place.crosses
+        && !(alike && cue.force == .Strong && s.stops(at) && (!cue.only_no || is_an_order(s, place.start)))
+    if cue.force == .Low || cue.wants_a_number || across || last == place.start || s.stops(last - 1) || (set && s.stops(last))
+        || old == new {
+        return .None
+    }
+    if !alike && !could_stand_there(s, place, last, at) { return .None }
+    // "Off, no, on the table" says where. "Turn it off, no, on" does not.
+    let the_other_way = alike && is_particle(old) && is_particle(new) && s.stops(at)
+    if !the_other_way && says_where(s, at) != 0 { return .None }
+    // "Salty, I mean sweet" corrects, "good, I mean, great" goes on.
+    let sure = alike || (cue.force == .Strong && cue.paused_after)
+        || (cue.force != .Strong && onset.text.fillers.like.is_quality(old) && onset.text.fillers.like.is_quality(new)
+            && !(cue.only_i_mean && cue.paused_after))
+    if !sure { return .None }
+    // "He left, no, stayed" would be fine. "It rained, no, people left" has a subject.
+    if !the_other_way && !(is_a_swap(s, last, at, alike) && ends_there(s, at, alike)) { return .None }
+    .Some(.{ from: last, to: last + 1, cue: cue.start, new_from: at, new_to: at + 1 })
+}
+
+priv fn is_a_swap(s: onset.text.fillers.tokens.Said, last: u64, at: u64, alike: bool) -> bool {
+    let old = s.word(last)
+    let new = s.word(at)
+    is_content(s, last) && is_content(s, at) && !is_particle(old)
+        && onset.text.fillers.like.is_ly_adverb(old) == onset.text.fillers.like.is_ly_adverb(new)
+        && onset.text.fillers.like.is_ing_form(old) == onset.text.fillers.like.is_ing_form(new)
+            && (alike || !(has_a_verb(s, last) || has_a_verb(s, at))) && onset.text.fillers.taken_back.things.name(s, at) is .None
+}
+
+/// "Go to the shop, no, back to the house" and "no, look in the cellar" say more than one word, so a
+/// preposition may follow only where the two are of one small set.
+priv fn ends_there(s: onset.text.fillers.tokens.Said, at: u64, alike: bool) -> bool {
+    let next = s.word(at + 1)
+    s.stops(at) || (alike && onset.text.fillers.taken_back.things.is_preposition(next)) || next is "and" | "but" | "so" | "because"
+}
+
+/// What a thing is like, or how it is.
+priv fn may_describe(word: str) -> bool {
+    is_a_color(word) || onset.text.fillers.like.is_quality(word) || says_a_state(word) || is_a_shape(word)
+        || (word.len() > 4 && word.ends_with("ed"))
+}
+
+/// "They get mails about updates by plan, no, invoices": many of something are said in the place of
+/// many.
+priv fn is_many(s: onset.text.fillers.tokens.Said, k: u64) -> bool {
+    let word = s.word(k)
+    word.len() > 3 && word.ends_with("s") && !word.ends_with("ss") && is_content(s, k)
+}
+
+/// The word at `at` could take the place of the one at `last`, though no list has the two together.
+priv fn could_stand_there(s: onset.text.fillers.tokens.Said, place: Place, last: u64, at: u64) -> bool {
+    let new = s.word(at)
+    let before = s.word(last - 1)
+    // "Rounded corners, no, square" and "a wooden table, no, round": the new word is said for the first
+    // of the two, and "rounded square" is neither.
+    if may_describe(before) && (may_describe(new) || (is_many(s, last) && !is_many(s, at))) { return false }
+    if onset.text.fillers.taken_back.things.is_preposition(before) && is_many(s, at) && !is_many(s, last) {
+        for k in place.start..last - 1 { if is_many(s, k) { return false } }
+    }
+    // "In the garage, no, upstairs", "take the bus, no, walk".
+    if (points(before) || onset.text.fillers.taken_back.things.is_preposition(before))
+        && (names_no_thing(new) || onset.text.fillers.like.is_plain_verb(new) || onset.text.fillers.imperative_starters(new)) {
+        return false
+    }
+    // "Free on the web, no, paid".
+    if points(before) && (onset.text.fillers.like.is_quality(new) || new.ends_with("ed") || says_a_state(new)) { return false }
+    !another_may_be_meant(s, place, last)
+}
+
+/// "Viewers by default, no, editors", "blue on hover, no, green": what the one new word stands for may
+/// be the last word or the one the last phrase was said about.
+priv fn another_may_be_meant(s: onset.text.fillers.tokens.Said, place: Place, last: u64) -> bool {
+    let phrase = if points(s.word(last - 1)) { last - 1 } else { last }
+    if phrase < place.start + 2 || !onset.text.fillers.taken_back.things.is_preposition(s.word(phrase - 1)) { return false }
+    let word = s.word(phrase - 2)
+    is_content(s, phrase - 2) && !has_a_verb(s, phrase - 2) && !onset.text.fillers.like.is_plain_verb(word)
+        && !onset.text.fillers.opens_with_a_verb(word, "the")
+}
+
+/// "Scratch that" with nothing in its place: the last sentence or clause goes.
+priv fn erased(s: onset.text.fillers.tokens.Said, place: Place, whole: u64, more: bool) -> Option<Fix> {
+    let cue = place.cue
+    if cue.erases == .Nothing || !cue.paused_before || (cue.rephrases && !more) { return .None }
+    // "We should repaint it, delete that, we should clean it first".
+    if cue.erases == .Perhaps && !(more && is_said_anew(s, whole, cue.end)) { return .None }
+    let from = whole
+    if !place.crosses {
+        let .Some(clause) = last_clause(s, whole, cue.start) else { return .None }
+        from = clause
+        // "If the paint is dry, scratch that."
+        if s.word(from) is "if" | "when" | "whenever" | "once" | "where" { return .None }
+    }
+    if !more { return if from == 0 { .None } else { .Some(whole_fix(place, from, cue.end, cue.end)) } }
+    // Only words that can stand alone may follow, or none.
+    if !s.ends(cue.end - 1) && !opens_a_new_clause(s, cue.end) { return .None }
+    // The next sentence stays as it is, and one in the same breath too.
+    let fix = whole_fix(place, from, cue.end, s.stretch(cue.end))
+    if it_stands_for(s, cue.end, from, cue.start) is .Is { it, name_from, name_to } {
+        fix.it = it
+        fix.name_from = name_from
+        fix.name_to = name_to
+    }
+    .Some(fix)
+}
+
+priv fn orders(s: onset.text.fillers.tokens.Said, k: u64) -> bool {
+    is_an_order(s, k) || (onset.text.fillers.taken_back.things.is_number(s.then(k)) && is_content(s, k) && !puts_in_order(s.word(k)))
+}
+
+/// The sentence at `other` is the one at `one` once more: the same person and verb, or the same order.
+/// "There's an old helper. Delete that. There's a new one" and "you may get a letter. Ignore that. You
+/// have paid" only open with the same word.
+priv fn is_said_anew(s: onset.text.fillers.tokens.Said, one: u64, other: u64) -> bool {
+    let first = s.word(one)
+    if first.is_empty() || first != s.word(other) { return false }
+    if orders(s, one) && orders(s, other) { return true }
+    let who = first[..first.find_byte_in(0, first.len(), '\'')]
+    if !(who is "i" | "we" | "he" | "she" | "they" | "let") { return false }
+    let again = onset.text.fillers.is_subject_contraction(first)
+    let one_end = std.num.min(s.stretch(one), one + PHRASE)
+    let other_end = std.num.min(s.stretch(other), other + PHRASE)
+    for k in one + 1..one_end {
+        let word = s.word(k)
+        if k != one + 1 && !is_a_verb(word) { continue }
+        // "I see a warning. Ignore that. I see another one": what is seen is there.
+        if word is "see" | "saw" | "have" | "had" | "got" | "get" | "find" | "found" | "notice" | "noticed" | "spotted"
+            | "added" | "made" | "wrote" {
+            return false
+        }
+        for m in other + 1..other_end { if (m == other + 1 || is_a_verb(s.word(m))) && same_stem(s.word(m), word) { again = true } }
+    }
+    again
+}
+
+priv fn is_a_verb(word: str) -> bool {
+    onset.text.fillers.commas.is_auxiliary(word) || onset.text.fillers.like.is_plain_verb(word)
+        || onset.text.fillers.opens_with_a_verb(word, "the")
+}
+
+/// Where the last clause before `end` starts, in the sentence that starts at `whole`.
+priv fn last_clause(s: onset.text.fillers.tokens.Said, whole: u64, end: u64) -> Option<u64> {
+    let to = end
+    while to > whole {
+        let from = to - 1
+        while from > whole && !s.stops(from - 1) { from -= 1 }
+        let opener = if from + 1 < to && joins(s.word(from)) { from + 1 } else { from }
+        if from == whole || (opener > from && is_an_order(s, opener)) || opens_a_new_clause(s, opener) {
+            // "Buy milk, eggs, scratch that": the last one, or all of them?
+            return if to == end { .Some(from) } else { .None }
+        }
+        to = from
+    }
+    .None
+}
+
+pub fn joins(word: str) -> bool {
+    word is "and" | "but" | "or" | "so" | "because" | "then" | "if" | "when" | "while" | "that" | "which" | "who"
+}
+
+/// Words that point at a thing, and open the name of one.
+pub fn points(word: str) -> bool {
+    word is "the" | "a" | "an" | "this" | "these" | "those" | "some" | "my" | "our" | "your" | "his" | "her" | "their" | "its"
+}
+
+/// Words before an order that say when it is meant: "first the docs" has no verb.
+pub fn puts_in_order(word: str) -> bool {
+    onset.text.fillers.taken_back.things.is_relative_day(word) || word is "first" | "second" | "third" | "then" | "next" | "last"
+        | "later" | "now" | "also" | "maybe"
+        | "perhaps" | "finally" | "afterwards" | "instead" | "only"
+}
+
+/// The second half of "turn off", "put down".
+priv fn is_particle(word: str) -> bool { word is "up" | "down" | "off" | "on" | "out" | "in" | "away" | "back" | "over" }
+
+/// A verb that says what its subject does.
+priv fn is_a_deed(word: str) -> bool {
+    word is "works" | "said" | "says" | "came" | "comes" | "went" | "goes" | "got" | "gets" | "left" | "took" | "takes" | "made"
+        | "makes" | "saw" | "gave" | "gives" | "told" | "tells" | "sounds" | "looks" | "seems" | "feels" | "needs" | "wants"
+        | "means" | "helps" | "starts" | "lives" | "knows" | "thinks" | "keeps" | "fits" | "sat" | "ran" | "stood" | "happened"
+        | "called" | "asked" | "wanted" | "needed" | "started" | "looked" | "worked" | "has" | "will" | "would"
+}
+
+/// Words that say how, when or where, or nothing at all, and never which thing.
+priv fn names_no_thing(word: str) -> bool {
+    word is "only" | "back" | "right" | "straight" | "ahead" | "forward" | "away" | "home" | "upstairs" | "downstairs"
+        | "outdoors" | "indoors" | "abroad" | "online" | "offline" | "nowhere" | "somewhere" | "elsewhere" | "everywhere"
+        | "anywhere" | "later" | "sooner" | "soon" | "early" | "late" | "already" | "always" | "sometimes" | "often" | "usually"
+        | "probably" | "perhaps" | "instead" | "together" | "alone" | "once" | "twice" | "ago" | "better" | "rather" | "anyway"
+        | "whatever" | "nevermind" | "typo" | "gotta" | "gonna" | "wanna" | "gimme" | "lemme" | "dunno" | "lol" | "haha" | "yep"
+        | "yup" | "nah" | "damn" | "cheers"
+}
+
+priv fn is_a_color(word: str) -> bool { small_set(word) == 1 }
+
+/// Two words of one small set, of which only one can be meant.
+priv fn are_opposites_or_colors(one: str, other: str) -> bool {
+    let set = small_set(one)
+    set != 0 && set == small_set(other)
+}
+
+/// The number of the small set a word is in, or 0. The first one is the colors.
+priv fn small_set(word: str) -> u8 {
+    match word {
+        "red" | "blue" | "green" | "yellow" | "black" | "white" | "gray" | "grey" | "brown" | "pink" | "purple" | "orange" | "beige"
+            | "silver" | "gold" => 1
+        "left" | "right" | "straight" => 2
+        "up" | "down" => 3
+        "upstairs" | "downstairs" => 4
+        "inside" | "outside" => 5
+        "early" | "late" => 6
+        "on" | "off" => 7
+        "in" | "out" => 8
+        "top" | "bottom" => 9
+        "front" | "back" => 10
+        "north" | "south" | "east" | "west" => 11
+        "bigger" | "smaller" | "larger" => 12
+        "higher" | "lower" => 13
+        "longer" | "shorter" => 14
+        "faster" | "slower" => 15
+        "open" | "closed" | "shut" => 16
+        "full" | "empty" => 17
+        "hot" | "cold" | "warm" => 18
+        "sweet" | "salty" | "sour" | "bitter" => 19
+        "wet" | "dry" => 20
+        "small" | "medium" | "large" | "big" => 21
+        "morning" | "afternoon" | "evening" => 22
+        "spring" | "summer" | "autumn" | "fall" | "winter" => 23
+        "breakfast" | "lunch" | "dinner" => 24
+        "brother" | "sister" => 25
+        "mother" | "father" => 26
+        "weekly" | "daily" | "monthly" | "yearly" => 27
+        "free" | "paid" => 28
+        "public" | "private" | "shared" => 29
+        "enabled" | "disabled" => 30
+        "visible" | "hidden" => 31
+        "required" | "optional" => 32
+        _ => 0
+    }
+}
+
+/// An order that brings something to another place.
+priv fn moves(word: str) -> bool { word is "put" | "move" | "place" | "set" }
+
+/// An order that leaves it where it is.
+priv fn stays(word: str) -> bool { word is "leave" | "keep" }
+
+/// An order by which something is there.
+priv fn keeps(word: str) -> bool { word is "show" | "keep" | "leave" | "enable" | "include" }
+
+/// An order by which it is not.
+priv fn drops(word: str) -> bool { word is "hide" | "remove" | "delete" | "drop" | "disable" | "skip" | "archive" }
+
+/// What something can be made: "make the title bigger", "keep the row visible".
+priv fn says_a_state(word: str) -> bool {
+    onset.text.fillers.like.is_quality(word) || is_a_color(word) || word is "bigger" | "smaller" | "larger" | "higher" | "lower"
+        | "longer" | "shorter"
+        | "faster" | "slower" | "wider" | "narrower" | "darker" | "lighter" | "thicker" | "thinner" | "taller" | "brighter"
+        | "bolder" | "simpler" | "easier" | "bold" | "italic" | "visible" | "hidden" | "public" | "private" | "optional"
+        | "required" | "paid" | "free" | "clickable" | "sticky" | "round" | "transparent"
+}
+
+/// What a corner, a table or a button can be, said like a thing.
+priv fn is_a_shape(word: str) -> bool {
+    word is "round" | "square" | "oval" | "flat" | "circular" | "rectangular" | "wooden" | "plastic"
+}
+
+/// "By default", "for now": it says how the whole sentence is meant, and no other word could take the
+/// place of its second one, as "machine" could in "by hand".
+priv fn is_a_set_phrase(one: str, two: str) -> bool {
+    match one {
+        "by" => two == "default"
+        "for" => two is "now" | "example" | "sure" | "once"
+        "at" => two is "first" | "least" | "most" | "once" | "all" | "last"
+        "in" => two is "general" | "particular"
+        "as" => two is "well" | "usual"
+        _ => false
+    }
+}
+
+/// A verb that names what it takes right after: "need milk".
+priv fn takes_a_thing(word: str) -> bool {
+    onset.text.fillers.opens_with_a_verb(word, "the") || onset.text.fillers.like.is_plain_verb(word) || word is "need" | "needs"
+        | "wants" | "buy" | "order" | "got"
+        | "gets" | "eat" | "drink" | "sell" | "bought" | "ordered" | "had" | "used" | "like" | "likes" | "bringing"
+}

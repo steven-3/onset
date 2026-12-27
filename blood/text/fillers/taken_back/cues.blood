@@ -1,0 +1,325 @@
+namespace onset.text.fillers.taken_back.cues
+
+// The words that take back what was said: "no wait", "I mean", "scratch that". Each of them says
+// something else far more often, so a cue is one only where the speaker stopped before it. The port of
+// `crates/inflect-text/src/fillers/taken_back/cues.rs`.
+
+@derive(Copy, Eq, Ord)
+pub enum Force {
+    /// "Actually" also stresses, and adds a detail.
+    Low
+    /// "Sorry", "wait" and "I mean" also excuse, stop and explain.
+    Medium
+    /// "No", "make that", "or rather".
+    Strong
+}
+
+@derive(Copy, Eq, Ord)
+pub enum Erases {
+    Nothing
+    /// "Delete that" may be an order about a file.
+    Perhaps
+    Surely
+}
+
+@derive(Copy)
+pub struct Cue {
+    pub start: u64
+    pub end: u64
+    pub force: Force
+    pub erases: Erases
+    /// "Let me rephrase": the new version follows.
+    pub rephrases: bool
+    /// The speaker stopped before it.
+    pub paused_before: bool
+    /// And after it.
+    pub paused_after: bool
+    /// "No" and nothing else, which also answers a question.
+    pub only_no: bool
+    pub only_i_mean: bool
+    /// "Make that": a number follows.
+    pub wants_a_number: bool
+    /// One announcement and no second one: "no", and not "no wait".
+    pub alone: bool
+    /// "Or actually", "or rather" may name what else would do.
+    pub offers: bool
+}
+
+/// One announcement: how many words, and what they weigh.
+@derive(Copy)
+priv struct Atom {
+    len: u64
+    force: Force = .Strong
+    erases: Erases = .Nothing
+    rephrases: bool = false
+}
+
+/// Cheap: whether `word` opens any cue but "or" and "oh", which open one with another word only.
+pub fn may_open(word: str) -> bool {
+    word is "no" | "nope" | "wait" | "sorry" | "mean" | "meant" | "actually" | "rather" | "scratch" | "strike" | "delete"
+        | "forget" | "ignore" | "disregard" | "never" | "rephrase" | "restate" | "correct" | "differently" | "correction"
+        | "hold" | "hang" | "oops" | "whoops" | "excuse" | "mistake" | "bad" | "make" | "again" | "over"
+}
+
+/// The announcement that starts at `at`, or the row of them.
+pub fn cue(s: onset.text.fillers.tokens.Said, at: u64) -> Option<Cue> {
+    if at == 0 { return .None }
+    let before = at - 1
+    if !may_start(s.word(at)) || s.tokens[at].protected || s.tokens[before].protected || s.tokens[at].has_newline_before()
+        || s.leading(at).contains("(") {
+        return .None
+    }
+    // "Dash dash no dash cache": the name of an option.
+    if onset.text.fillers.taken_back.things.is_sign(s.word(before)) { return .None }
+    let paused_before = s.stops(before)
+    // "He said, no, Tuesday", "the cook was like, scratch that".
+    if !s.ends(before) && (speaks(s.word(before)) || (!paused_before && waits(s.word(before)))) { return .None }
+    // "We should probably wait, no rush": what the sentence says, and no cue.
+    if !paused_before && s.word(at) == "wait" && leads_to_a_verb(s, before) { return .None }
+    let end = at
+    let found: Option<Cue> = .None
+    while end == at || !(end >= s.tokens.len() || s.tokens[end].has_newline_before()) {
+        // "Oh", "well" and "or" lead to one.
+        let from = end
+        while from < end + 2 && s.word(from) is "oh" | "or" | "well" | "yeah" | "okay" && s.goes_on(from) { from += 1 }
+        let .Some(one) = atom(s, from) else { break }
+        let stop = from + one.len
+        if !is_unbroken(s, end, stop) { break }
+        // "On Monday or, actually, on Tuesday" names both.
+        if end == at && !paused_before && s.word(at) == "or" && s.stops(at) && one.force < .Strong { return .None }
+        let or = false
+        for k in end..from { if s.word(k) == "or" { or = true } }
+        let force = if or && one.force == .Low && !(s.word(from) is "is" | "was") { Force.Medium } else { one.force }
+        found = .Some(joined(s, found, at, from, stop, Atom { force: force, ..one }, paused_before))
+        end = stop
+    }
+    let .Some(whole) = found else { return .None }
+    if s.word(whole.end) == "wait" && says_to_wait(s, whole.end) { return .None }
+    // "No, you know what, show all of it".
+    if whole.paused_after && whole.end + 3 < s.tokens.len() && s.word(whole.end) == "you" && s.word(whole.end + 1) == "know"
+        && s.word(whole.end + 2) == "what" && s.stops(whole.end + 2) && !s.ends(whole.end - 1) {
+        whole.end += 3
+    }
+    // "On Monday, or no, better on Tuesday" says which one is right with one word more.
+    if whole.force == .Strong && s.word(whole.end) is "rather" | "better" && s.goes_on(whole.end - 1) && !s.stops(whole.end)
+        && thing_or_phrase(s, whole.end + 1) {
+        whole.end += 1
+    }
+    // "He can wait. Never mind that."
+    if !whole.paused_before && s.ends(whole.end - 1) { return .None }
+    if is_meant_as_one(s, whole) { .Some(whole) } else { .None }
+}
+
+/// The first word of an announcement, or one that leads to it.
+priv fn may_start(word: str) -> bool {
+    word is "oh" | "or" | "well" | "yeah" | "okay" | "no" | "nope" | "rather" | "is" | "was" | "i" | "make" | "correction" | "sorry"
+        | "wait" | "oops" | "whoops" | "hold" | "hang" | "excuse" | "my" | "actually" | "scratch" | "strike" | "delete"
+        | "forget" | "ignore" | "disregard" | "never" | "let"
+}
+
+/// Nothing ends a sentence, a line or a quote between `from` and `to`.
+priv fn is_unbroken(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to {
+        if s.tokens[k].protected { return false }
+        if k + 1 < to && (s.ends(k) || s.tokens[k + 1].has_newline_before()) { return false }
+    }
+    true
+}
+
+/// The row of announcements that starts at `at`, with one more that starts at `from`.
+priv fn joined(s: onset.text.fillers.tokens.Said, last: Option<Cue>, at: u64, from: u64, stop: u64, one: Atom, paused_before: bool) -> Cue {
+    let paused_after = s.stops(stop - 1)
+    if last is .Some(cue) {
+        let force = std.num.max(cue.force, one.force)
+        let erases = std.num.max(cue.erases, one.erases)
+        return Cue {
+            start: at
+            end: stop
+            // "Oh wait, sorry" is no excuse.
+            force: if force == .Medium { .Strong } else { force }
+            erases: if erases == .Perhaps { .Surely } else { erases }
+            rephrases: one.rephrases || cue.rephrases
+            paused_before: paused_before
+            paused_after: paused_after
+            only_no: false
+            only_i_mean: false
+            wants_a_number: false
+            alone: false
+            offers: false
+        }
+    }
+    // "Or no" and "oh no" answer nothing. "Snow or no snow" does not correct.
+    let led = false
+    for k in at..from { if s.word(k) is "or" | "oh" { led = true } }
+    Cue {
+        start: at
+        end: stop
+        force: one.force
+        erases: one.erases
+        rephrases: one.rephrases
+        paused_before: paused_before
+        paused_after: paused_after
+        only_no: s.word(from) is "no" | "nope" && !(led && (paused_before || paused_after))
+        only_i_mean: s.word(from) == "i"
+        wants_a_number: s.word(from) == "make"
+        alone: true
+        offers: s.word(at) == "or" && s.word(stop - 1) is "actually" | "rather"
+    }
+}
+
+/// "Should", "can" or "to" stands at `at`, or before the adverbs that end there.
+priv fn leads_to_a_verb(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let k = at
+    while onset.text.fillers.like.is_ly_adverb(s.word(k)) || s.word(k) is "just" | "also" | "still" | "even" | "always" | "maybe"
+        | "rather" | "well" {
+        if k == 0 || at - k == 3 { return false }
+        k -= 1
+        if s.stops(k) { return false }
+    }
+    let word = s.word(k)
+    // Not "it" and "you": "I'll call you wait no".
+    onset.text.fillers.is_modal(word) || word.ends_with("'ll")
+        || word is "to" | "let's" | "please" | "may" | "i'd" | "we'd" | "i" | "we" | "they"
+}
+
+/// "On Tuesday", "at four", "nine": what can stand in the place of something said before.
+priv fn thing_or_phrase(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    onset.text.fillers.taken_back.things.is_preposition(s.word(at)) || onset.text.fillers.taken_back.things.thing(s, at) is .Some(_)
+}
+
+/// What follows a cue without a pause may be part of it: "sorry about", "wait until", "no one".
+priv fn is_meant_as_one(s: onset.text.fillers.tokens.Said, cue: Cue) -> bool {
+    if cue.paused_after { return true }
+    let next = s.word(cue.end)
+    match s.word(cue.end - 1) {
+        // "It can wait, no rush" denies the rush.
+        "no" => !(next is "one" | "matter" | "longer" | "more" | "way" | "rush" | "hurry" | "pressure" | "stress" | "worries"
+            | "worry" | "need" | "problem" | "problems" | "trouble" | "doubt" | "idea" | "clue" | "kidding" | "joke" | "offense"
+            | "harm" | "point" | "reason" | "big" | "thanks" | "thank")
+        "sorry" => !(next is "about" | "for" | "to" | "that" | "if" | "but" | "i" | "i'm" | "we" | "you" | "it")
+        "wait" => !(next is "until" | "till" | "for" | "to" | "a" | "an" | "and" | "here" | "there" | "while" | "longer" | "in"
+            | "outside" | "inside" | "what" | "is" | "why")
+        "mean" => !(next is "it" | "that" | "to" | "what" | "well" | "business")
+        "correction" | "mistake" | "bad" | "me" | "oops" | "whoops" | "on" | "sec" | "second" | "minute" | "moment" => false
+        // "Scratch that itch", "delete that row".
+        _ => cue.erases == .Nothing || onset.text.fillers.taken_back.opens_a_new_clause(s, cue.end)
+            || onset.text.fillers.taken_back.things.is_preposition(next)
+    }
+}
+
+/// "No, wait at the mill", "no, wait two minutes": an order. A speaker who corrects stops after
+/// the "wait" as well, or says "no wait" in one breath.
+priv fn says_to_wait(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    if at == 0 || !s.stops(at - 1) || s.stops(at) { return false }
+    if s.word(at + 1) is "at" | "by" | "near" | "behind" | "beside" | "under" | "with" | "on"
+        && s.word(at + 2) is "the" | "a" | "an" | "my" | "your" | "our" | "his" | "her" | "their" | "this" | "that" | "me" | "us" {
+        return true
+    }
+    for k in at + 2..at + 5 {
+        if s.stops(k - 1) { return false }
+        if onset.core.strings.trim_end_set(s.word(k), "s") is "second" | "minute" | "hour" | "day" | "week" | "month" | "year" {
+            return true
+        }
+    }
+    false
+}
+
+/// "I like it, hold on" and the like hold one cue each.
+priv fn atom(s: onset.text.fillers.tokens.Said, at: u64) -> Option<Atom> {
+    let next = s.word(at + 1)
+    let after = s.word(at + 2)
+    match s.word(at) {
+        "no" | "nope" | "correction" => .Some(.{ len: 1 })
+        "or" => if next == "rather" { .Some(.{ len: 2 }) } else { .None }
+        "rather" => if at > 0 && s.word(at - 1) == "or" { .Some(.{ len: 1 }) } else { .None }
+        "is" | "was" => if at > 0 && s.word(at - 1) == "or" && next == "it"
+            && s.stops(at + 1) { .Some(.{ len: 2, force: .Medium }) } else { .None }
+        "i" => {
+            if next == "meant" && !(after is "to" | "it" | "that" | "what") {
+                .Some(.{ len: 2 })
+            } else if next == "mean" {
+                .Some(.{ len: 2, force: .Medium })
+            } else {
+                .None
+            }
+        }
+        "make" => if next == "that" && at > 0 && s.stops(at - 1) { .Some(.{ len: 2 }) } else { .None }
+        "wait" => if says_to_wait(s, at) { .None } else { .Some(.{ len: 1, force: .Medium }) }
+        "sorry" | "oops" | "whoops" => .Some(.{ len: 1, force: .Medium })
+        "hold" | "hang" => {
+            let a_second = after == "a" && s.word(at + 3) is "sec" | "second" | "minute" | "moment"
+            if next == "on" { .Some(.{ len: if a_second { 4 } else { 2 }, force: .Medium }) } else { .None }
+        }
+        "excuse" => if next == "me" { .Some(.{ len: 2, force: .Medium }) } else { .None }
+        "my" => if next is "bad" | "mistake" { .Some(.{ len: 2, force: .Medium }) } else { .None }
+        "actually" => .Some(.{ len: 1, force: .Low })
+        "scratch" | "strike" => if next == "that" { .Some(.{ len: 2 + last_part(s, at + 2), erases: .Surely }) } else { .None }
+        "delete" | "forget" | "ignore" | "disregard" => delete_atom(s, at)
+        "never" => {
+            if next != "mind" { return .None }
+            let last = last_part(s, at + 3)
+            if after is "that" | "the" && last > 0 { return .Some(.{ len: 3 + last, erases: .Surely }) }
+            if after == "that" { return .Some(.{ len: 3, erases: .Perhaps }) }
+            // Not "never mind the rain".
+            if s.stops(at + 1) { .Some(.{ len: 2, erases: .Perhaps }) } else { .None }
+        }
+        "let" => if next == "me" { rephrase_atom(s, at) } else { .None }
+        _ => .None
+    }
+}
+
+/// "Delete that", "forget what I said", "ignore the last part".
+priv fn delete_atom(s: onset.text.fillers.tokens.Said, at: u64) -> Option<Atom> {
+    let next = s.word(at + 1)
+    let after = s.word(at + 2)
+    let third = s.word(at + 3)
+    let said: u64 = if next == "what" && after == "i" && third == "just" && s.word(at + 4) == "said" {
+        5
+    } else if (next is "what" | "that" && after == "i" && third == "said") || (next == "i" && after == "said" && third == "that") {
+        4
+    } else {
+        0
+    }
+    if said > 0 && s.stops(at + said - 1) { return .Some(.{ len: said, erases: .Surely }) }
+    if !(next is "that" | "the") { return .None }
+    let last = last_part(s, at + 2)
+    if last > 0 { return .Some(.{ len: 2 + last, erases: .Surely }) }
+    if next == "that" { .Some(.{ len: 2, erases: .Perhaps }) } else { .None }
+}
+
+/// "Let me rephrase that", "let me say it again".
+priv fn rephrase_atom(s: onset.text.fillers.tokens.Said, at: u64) -> Option<Atom> {
+    let what = s.word(at + 3)
+    let len: u64 = match s.word(at + 2) {
+        "rephrase" => if what is "that" | "this" | "it" | "myself" { 4 } else { 3 }
+        "restate" | "correct" => if what is "that" | "this" | "it" | "myself" { 4 } else { 0 }
+        "say" | "put" => if what is "that" | "it" && s.word(at + 4) is "differently" | "again" { 5 } else { 0 }
+        _ => 0
+    }
+    if len > 0 && s.stops(at + len - 1) { .Some(.{ len, erases: .Surely, rephrases: true }) } else { .None }
+}
+
+/// "Last part", "last sentence", "part" from `at` on.
+priv fn last_part(s: onset.text.fillers.tokens.Said, at: u64) -> u64 {
+    if !s.goes_on(at - 1) { return 0 }
+    match s.word(at) {
+        "last" => if names_a_part(s, at + 1) { 2 } else { 0 }
+        "part" | "bit" => if s.stops(at) { 1 } else { 0 }
+        _ => 0
+    }
+}
+
+priv fn names_a_part(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    s.word(at) is "part" | "bit" | "sentence" | "thing" | "line" | "one" | "point" && s.stops(at)
+}
+
+/// After these the words are someone's, or a plain "no".
+priv fn speaks(word: str) -> bool {
+    word is "said" | "says" | "say" | "saying" | "like" | "goes" | "went" | "wrote" | "writes" | "answered" | "replied"
+        | "shouted" | "asks" | "asked" | "think" | "thinks" | "told"
+}
+
+/// After these a cue is the word the sentence waited for: "I'm sorry", "to wait".
+priv fn waits(word: str) -> bool {
+    word is "i'm" | "be" | "don't" | "to" | "was" | "is" | "am" | "a" | "the" | "and" | "can't"
+}

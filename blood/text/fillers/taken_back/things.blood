@@ -1,0 +1,382 @@
+namespace onset.text.fillers.taken_back.things
+
+// The things a correction swaps: a time for a time, an amount for an amount, a name for a name. The
+// port of `crates/inflect-text/src/fillers/taken_back/things.rs`. What a thing is may be more than
+// one bit where only the rest of the sentence could tell.
+
+const TIME: u16 = 1
+const NUMBER: u16 = 2
+const MONEY: u16 = 4
+const PERCENT: u16 = 8
+const DAY: u16 = 16
+const DATE: u16 = 32
+/// "The fifth", "13th".
+const ORDINAL: u16 = 64
+/// "Twice", "three times".
+const OFTEN: u16 = 128
+/// "Budget dot pdf", "source slash main dot rs".
+const CODE: u16 = 256
+
+/// "On next Monday morning", "at three thirty pm", "about twenty dollars".
+@derive(Copy)
+pub struct Thing {
+    /// Where it starts, its preposition included.
+    pub from: u64
+    pub has_preposition: bool
+    /// Where it starts without the preposition: "next", "the", "about".
+    pub lead: u64
+    /// "Monday", "three thirty".
+    pub core: u64
+    pub core_end: u64
+    /// Its unit or part of the day included: "morning", "pm", "dollars".
+    pub end: u64
+    pub kinds: u16
+}
+
+pub fn Thing.has_unit(t: Thing) -> bool { t.end > t.core_end }
+
+pub fn Thing.has_lead(t: Thing) -> bool { t.core > t.lead }
+
+pub fn Thing.is_a_day(t: Thing) -> bool { t.kinds & DAY != 0 }
+
+pub fn Thing.is_a_date(t: Thing) -> bool { t.kinds & DATE != 0 }
+
+pub fn Thing.is_a_time(t: Thing) -> bool { t.kinds & TIME != 0 }
+
+pub fn Thing.is_a_plain_number(t: Thing) -> bool { t.kinds & NUMBER != 0 }
+
+pub fn Thing.is_code(t: Thing) -> bool { t.kinds & CODE != 0 }
+
+/// One can stand where the other stood.
+pub fn Thing.fits(t: Thing, other: Thing) -> bool {
+    let dates: u16 = DATE | ORDINAL
+    t.kinds & other.kinds != 0
+        || (t.kinds & dates != 0 && other.kinds & dates != 0)
+        // "The twelfth, no, Friday", "tomorrow, no, March third".
+        || one_of_each(t.kinds, other.kinds, DAY, dates)
+        // "2,400, sorry, 2,600 euros".
+        || one_of_each(t.kinds, other.kinds, NUMBER, MONEY | PERCENT)
+}
+
+priv fn one_of_each(one: u16, other: u16, a: u16, b: u16) -> bool { (one & a != 0 && other & b != 0) || (one & b != 0 && other & a != 0) }
+
+pub fn is_preposition(word: str) -> bool {
+    word is "at" | "on" | "in" | "by" | "to" | "from" | "for" | "with" | "of" | "about" | "into" | "onto" | "under" | "over"
+        | "behind" | "near" | "until" | "till" | "before" | "after" | "around" | "between" | "through" | "during" | "since"
+        | "without" | "above" | "below" | "beside" | "inside" | "outside" | "across" | "along" | "past" | "against"
+}
+
+pub fn is_day(word: str) -> bool {
+    word is "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" || is_relative_day(word)
+}
+
+/// A day that takes no "on".
+pub fn is_relative_day(word: str) -> bool { word is "today" | "tomorrow" | "tonight" | "yesterday" }
+
+pub fn is_month(word: str) -> bool {
+    word is "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october"
+        | "november" | "december"
+}
+
+pub fn is_part_of_the_day(word: str) -> bool { word is "morning" | "afternoon" | "evening" | "night" | "noon" | "midday" }
+
+/// A sign of a file name or a path, said out loud.
+pub fn is_sign(word: str) -> bool { word is "dot" | "slash" | "dash" | "hyphen" | "underscore" }
+
+priv fn has_letters(part: str) -> bool {
+    let bytes: [u8] = part
+    let count: u64 = 0
+    for b in bytes { if std.text.is_ascii_alpha(b) { count += 1 } }
+    count > 1
+}
+
+/// "Login.tsx" and "src/main.rs", as the recognizer may write them. Not "a.m" and "2.5".
+priv fn is_written_code(word: str) -> bool {
+    for at in 0..word.len() {
+        let b = word.byte(at)
+        if b == '.' || b == '/' || b == '_' { return has_letters(word[..at]) && has_letters(word[at + 1..]) }
+    }
+    false
+}
+
+/// How many digits `word` starts with.
+priv fn digits(word: str) -> u64 {
+    let at: u64 = 0
+    while at < word.len() && std.text.is_ascii_digit(word.byte(at)) { at += 1 }
+    at
+}
+
+priv fn is_ordinal(word: str) -> bool {
+    let count = digits(word)
+    if count > 0 && word[count..] is "st" | "nd" | "rd" | "th" { return true }
+    if word is "first" | "second" | "third" | "fourth" | "fifth" | "sixth" | "seventh" | "eighth" | "ninth" | "tenth"
+        | "eleventh" | "twelfth" | "thirteenth" | "fourteenth" | "fifteenth" | "sixteenth" | "seventeenth" | "eighteenth"
+        | "nineteenth" | "twentieth" | "thirtieth" {
+        return true
+    }
+    let dash = word.find_byte_in(0, word.len(), '-')
+    dash < word.len() && onset.text.fillers.is_number_word(word[..dash]) && is_ordinal(word[dash + 1..])
+}
+
+/// Digits, and the other bytes of `more`.
+priv fn is_figure(word: str, more: str) -> bool {
+    let bytes: [u8] = word
+    for b in bytes { if !std.text.is_ascii_digit(b) && more.find_byte_in(0, more.len(), b) == more.len() { return false } }
+    true
+}
+
+/// What a written or spoken number may be, or 0 when `word` is none.
+priv fn number_kinds(word: str) -> u16 {
+    if onset.text.fillers.like.is_number_in_words(word) { return NUMBER | TIME }
+    let bare = onset.core.strings.trim_start_set(word, "$€£")
+    if digits(bare) == 0 || is_ordinal(word) { return 0 }
+    if bare.len() < word.len() { return MONEY }
+    if word.ends_with("%") { return if is_figure(word[..word.len() - 1], ".") { PERCENT } else { 0 } }
+    if word.ends_with("am") || word.ends_with("pm") || word.ends_with("a.m") || word.ends_with("p.m") { return TIME }
+    // "40k", "16px".
+    let to = word.len()
+    while to > 0 && word.byte(to - 1) >= 'a' && word.byte(to - 1) <= 'z' { to -= 1 }
+    if to < word.len() && word.len() - to <= 2 && is_figure(word[..to], ".") { return NUMBER }
+    if !is_figure(word, ".,:") { return 0 }
+    if word.contains(":") { TIME } else { NUMBER | TIME }
+}
+
+pub fn is_number(word: str) -> bool { number_kinds(word) != 0 }
+
+/// What the words right after a number make of it: "pm", "percent", "dollars".
+priv fn unit_kinds(word: str) -> u16 {
+    match word {
+        "am" | "pm" | "a.m" | "p.m" | "o'clock" | "oclock" => TIME
+        "percent" => PERCENT
+        "times" => OFTEN
+        "dollars" | "dollar" | "bucks" | "euros" | "euro" | "pounds" | "cents" | "grand" => MONEY
+        _ => 0
+    }
+}
+
+/// The thing that starts at `from`, and its preposition when it has one.
+pub fn thing(s: onset.text.fillers.tokens.Said, from: u64) -> Option<Thing> {
+    let has_preposition = is_preposition(s.word(from)) && !s.then(from).is_empty()
+    let lead = if has_preposition { from + 1 } else { from }
+    let at = lead
+    while at < lead + 2 && s.word(at) is "the" | "next" | "this" | "last" | "about" | "around" | "only" | "like"
+        && !s.then(at).is_empty() {
+        at += 1
+    }
+    // "At a quarter past three".
+    if s.word(at) == "a" && s.then(at) == "quarter" { at += 1 }
+    let .Some(core) = core_at(s, at) else { return .None }
+    let word = s.word(core.end)
+    let found = Thing { from, has_preposition, lead, core: at, core_end: core.end, end: core.end, kinds: core.kinds }
+    if !s.stops(core.end - 1) {
+        if found.is_a_day() && is_part_of_the_day(word) { found.end += 1 }
+        // "3:30 am" is a time with its half of the day, as "3 am" is.
+        let unit = unit_kinds(word)
+        if unit != 0 && (core.kinds & NUMBER != 0 || unit & core.kinds & TIME != 0) {
+            found.kinds = unit
+            found.end += 1
+        }
+    }
+    // "Twice a day": the day is the unit.
+    if found.kinds == OFTEN {
+        found.core_end = found.end
+        if s.then(found.end - 1) is "a" | "an" | "per" | "every" | "each" && !s.then(found.end).is_empty() { found.end += 2 }
+    }
+    .Some(found)
+}
+
+/// Where the middle of a thing ends, and what it is.
+@derive(Copy)
+priv struct Core {
+    end: u64
+    kinds: u16
+}
+
+priv fn core_at(s: onset.text.fillers.tokens.Said, at: u64) -> Option<Core> {
+    if at >= s.tokens.len() || s.tokens[at].protected { return .None }
+    let word = s.word(at)
+    if is_day(word) { return .Some(.{ end: at + 1, kinds: DAY }) }
+    if word is "noon" | "midnight" | "midday" { return .Some(.{ end: at + 1, kinds: TIME }) }
+    if word is "once" | "twice" { return .Some(.{ end: at + 1, kinds: OFTEN }) }
+    if is_month(word) {
+        let day = s.then(at)
+        let numbered = is_number(day)
+        if !numbered && !is_ordinal(day) {
+            let named = !(word is "march" | "may") || s.tokens[at].starts_uppercase()
+            return if named { .Some(.{ end: at + 1, kinds: DATE }) } else { .None }
+        }
+        let twenty_first = numbered && !s.stops(at + 1) && is_ordinal(s.word(at + 2))
+        return .Some(.{ end: if twenty_first { at + 3 } else { at + 2 }, kinds: DATE })
+    }
+    // "Half past two", "quarter to five".
+    if word is "half" | "quarter" && s.then(at) is "past" | "to" | "after" && is_number(s.then(at + 1)) {
+        return .Some(.{ end: at + 3, kinds: TIME })
+    }
+    if is_ordinal(word) { return .Some(.{ end: at + 1, kinds: ORDINAL }) }
+    if end_of_code(s, at) is .Some(end) { return .Some(.{ end, kinds: CODE }) }
+    let kinds = number_kinds(word)
+    if kinds == 0 { return .None }
+    let end = at + 1
+    while !s.stops(end - 1) {
+        let then = s.word(end)
+        let more = number_kinds(then)
+        if more != 0 {
+            kinds &= more
+            end += 1
+        } else if is_ordinal(then) {
+            return .Some(.{ end: end + 1, kinds: ORDINAL })
+        } else if then is "and" | "point" && is_number(s.then(end)) {
+            // "A hundred and five", not "five and six".
+            if then == "and" && !(s.word(end - 1) is "hundred" | "thousand" | "million") { break }
+            end += 2
+        } else {
+            break
+        }
+    }
+    // "Seven thirty" stays both a time and a number.
+    .Some(.{ end, kinds: if kinds == 0 { NUMBER } else { kinds } })
+}
+
+/// "A red dot on the map" names no file.
+priv fn is_part_of_code(word: str) -> bool { !word.is_empty() && !is_sign(word) && !onset.text.fillers.is_function_stutter_word(word) }
+
+/// Where a file name or a path that starts at `at` ends: "config dot py".
+priv fn end_of_code(s: onset.text.fillers.tokens.Said, at: u64) -> Option<u64> {
+    if is_written_code(s.word(at)) { return .Some(at + 1) }
+    if !is_part_of_code(s.word(at)) { return .None }
+    let end = at + 1
+    let signed = false
+    while is_sign(s.then(end - 1)) && !s.stops(end) && is_part_of_code(s.word(end + 1)) {
+        if s.word(end) is "dot" | "slash" | "underscore" { signed = true }
+        end += 2
+    }
+    if signed { .Some(end) } else { .None }
+}
+
+/// Where the last name of a path starts: "routes" in "server slash routes dot ts".
+pub fn last_of_the_path(s: onset.text.fillers.tokens.Said, path: Thing) -> u64 {
+    let at = path.core_end
+    while at > path.core && s.word(at - 1) != "slash" { at -= 1 }
+    at
+}
+
+/// `found` is the middle or the end of a longer number or time.
+priv fn is_inside(s: onset.text.fillers.tokens.Said, start: u64, at: u64, found: Thing) -> bool {
+    // "Past two" and "two" are the end of "half past two".
+    for by in 1..3 {
+        if at >= start + by && s.word(at - by) is "half" | "quarter" && core_at(s, at - by) is .Some(core)
+            && core.end == found.end {
+            return true
+        }
+    }
+    if at <= start || s.stops(at - 1) || found.has_preposition || found.has_lead() { return false }
+    let before = at - 1
+    if is_number(s.word(before)) || is_sign(s.word(before)) { return true }
+    if found.kinds & (ORDINAL | NUMBER) != 0 && is_month(s.word(before)) && core_at(s, before) is .Some(_) { return true }
+    // "Ten" in "four hundred and ten", "one" in "two point one".
+    for k in std.num.max(start, at.saturating_sub(8))..before {
+        if is_number(s.word(k)) && core_at(s, k) is .Some(core) && core.end > at { return true }
+    }
+    false
+}
+
+priv fn no_stop(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if s.stops(k) { return false } }
+    true
+}
+
+/// The nearest thing before `end` that `wanted` could take the place of.
+pub fn thing_before(s: onset.text.fillers.tokens.Said, start: u64, end: u64, wanted: Thing) -> Option<Thing> {
+    let fitting: Vec<Thing> = []
+    let at = end
+    while at > start {
+        at -= 1
+        if thing(s, at) is .Some(found) && found.end <= end && found.fits(wanted) && !is_inside(s, start, at, found) { fitting.push(found) }
+    }
+    if fitting.is_empty() { return .None }
+    let first = fitting[0]
+    let noun = s.then(wanted.end - 1)
+    if ends_a_range(s, start, end, wanted, fitting) {
+        return .Some(Thing { from: first.core, has_preposition: false, lead: first.core, ..first })
+    }
+    // "Five people at eight, no, six people": the one that counts the same. Not across a pause,
+    // and not where a number stands right before: "5 seconds in dev, 10, no, 15 seconds".
+    let right_before = first.end == end && (wanted.has_preposition || !with_its_opening(s, start, first).has_preposition)
+    let nearest = first
+    // "Two of the small ones": what is counted comes after the "of".
+    if !right_before && !noun.is_empty() && (noun == "of" || !is_preposition(noun)) {
+        let most: Option<u64> = .None
+        for found in fitting {
+            if s.then(found.end - 1) != noun || !no_stop(s, found.end, end - 1) { continue }
+            // "Three of the lamps and five of the chairs, no, four of the lamps": the lamps.
+            let same: u64 = 0
+            while same < end - found.end && !s.word(wanted.end + same).is_empty()
+                && s.word(found.end + same) == s.word(wanted.end + same) { same += 1 }
+            if most is .Some(best) && same <= best { continue }
+            most = .Some(same)
+            nearest = found
+        }
+    }
+    .Some(with_its_opening(s, start, nearest))
+}
+
+/// "From ten seconds to thirty, no, twenty seconds": the last number is the one that ends the range,
+/// and its unit was said with the first.
+priv fn ends_a_range(s: onset.text.fillers.tokens.Said, start: u64, end: u64, wanted: Thing, fitting: [Thing]) -> bool {
+    let first = fitting[0]
+    if first.end != end || first.has_unit() || !first.is_a_plain_number() || wanted.has_preposition || first.core <= start + 1 {
+        return false
+    }
+    let to = first.core - 1
+    if s.word(to) != "to" || s.stops(to - 1) { return false }
+    let noun = s.then(wanted.end - 1)
+    for found in fitting {
+        if found.core == 0 || s.word(found.core - 1) != "from" || s.stops(found.end - 1) { continue }
+        let same_noun = found.end + 1 == to && s.word(found.end) == noun
+        if same_noun || (found.has_unit() && wanted.has_unit() && found.end == to) { return true }
+    }
+    false
+}
+
+/// "Monday" is found before "next" and "on" are.
+pub fn with_its_opening(s: onset.text.fillers.tokens.Said, start: u64, found: Thing) -> Thing {
+    for at in std.num.max(start, found.core.saturating_sub(3))..found.core {
+        if thing(s, at) is .Some(whole) && whole.core == found.core { return whole }
+    }
+    found
+}
+
+/// The word at `k` is part of a name that starts at `at`.
+priv fn is_part_of_a_name(s: onset.text.fillers.tokens.Said, k: u64, is_title: bool) -> bool {
+    if k >= s.tokens.len() || s.tokens[k].protected || !s.tokens[k].starts_uppercase() { return false }
+    let word = s.word(k)
+    word != "i" && !word.contains("i'")
+        && (is_title || !(onset.text.fillers.is_function_stutter_word(word) || word is "so" | "oh"))
+        && !is_day(word) && !is_month(word)
+}
+
+/// A name starts at `at`: where it ends.
+pub fn name(s: onset.text.fillers.tokens.Said, at: u64) -> Option<u64> {
+    // "The Long Road" opens with a word that is part of the name.
+    let title = s.word(at) is "the" | "a" | "an" && !s.then(at).is_empty()
+    if !is_part_of_a_name(s, at, title) || (s.starts_a_sentence(at) && onset.text.fillers.taken_back.is_ordinary(s.word(at))) {
+        return .None
+    }
+    let end = at + 1
+    while !s.stops(end - 1) {
+        if is_part_of_a_name(s, end, false) {
+            end += 1
+        } else if s.word(at) == "the" && s.word(end) is "of" | "the" | "and" | "de" | "van" && is_part_of_a_name(s, end + 1, false) {
+            end += 2
+        } else {
+            break
+        }
+    }
+    .Some(end)
+}
+
+/// Where the name that ends at `end` starts.
+pub fn name_before(s: onset.text.fillers.tokens.Said, start: u64, end: u64) -> Option<u64> {
+    for at in std.num.max(start, end.saturating_sub(6))..end { if name(s, at) is .Some(stop) && stop == end { return .Some(at) } }
+    .None
+}
