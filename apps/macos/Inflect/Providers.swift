@@ -80,7 +80,7 @@ struct ConnectedServices: View {
 
     private func use(of service: ProviderId) -> String {
         let modes = store.settings.modes.filter { $0.polish == .llm(service) }.map(\.name)
-        let fixes = store.settings.fixSlips == service ? "Fixes slips in every dictation." : nil
+        let fixes = store.settings.fixSlips == service ? "Fixes your slips." : nil
         let rewrites = modes.isEmpty ? nil : "Rewrites \(modes.formatted(.list(type: .and)))."
         let uses = [fixes, rewrites].compactMap(\.self)
         return uses.isEmpty ? "Not in use yet. Choose it for a mode in Modes." : uses.joined(separator: " ")

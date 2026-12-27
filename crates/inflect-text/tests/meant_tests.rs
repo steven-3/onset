@@ -3,8 +3,8 @@
 
 use inflect_core::{CodePlace, Mode};
 use inflect_text::{
-    Formatting, RejectReason, Spoken, VocabMatcher, build_correction_prompt, meant_by_model,
-    polish_for_place, polish_with_rules,
+    Formatting, RejectReason, Spoken, VocabMatcher, announces_a_slip, build_correction_prompt,
+    meant_by_model, polish_for_place, polish_with_rules,
 };
 
 const CASES: &str = include_str!("../../../fixtures/cleanup/slips.tsv");
@@ -21,6 +21,25 @@ fn cases() -> Vec<(bool, &'static str, &'static str)> {
             (kind == "fix", heard, if want == "=" { heard } else { want })
         })
         .collect()
+}
+
+/// Six of the sentences hold a slip that nothing announces. Those are left to the rules, because a
+/// service would have to read every dictation to find them.
+#[test]
+fn an_announced_slip_is_noticed_and_plain_words_are_not() {
+    let missed = cases()
+        .into_iter()
+        .filter(|(fix, heard, _)| *fix && !announces_a_slip(heard))
+        .count();
+    assert_eq!(missed, 6);
+    for plain in [
+        "",
+        "Send the invoice to Mark on Tuesday.",
+        "I just tried it and it takes like two seconds until it shows up.",
+        "There is no time to rewrite it, so ship what we have.",
+    ] {
+        assert!(!announces_a_slip(plain), "{plain}");
+    }
 }
 
 #[test]

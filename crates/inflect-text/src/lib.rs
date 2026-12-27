@@ -39,7 +39,7 @@ pub use learn::{
     teach_asked,
 };
 pub use letter::{Letter, lay_out_letter};
-pub use meant::{build_correction_prompt, meant_by_model};
+pub use meant::{announces_a_slip, build_correction_prompt, meant_by_model};
 pub use nearby::{Nearby, go_on, names_to_hear};
 pub use own_name::OwnName;
 pub use pieces::{Piece, fit_between, pieces};

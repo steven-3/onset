@@ -9045,12 +9045,29 @@ fn nothing_is_sent_while_the_setting_is_off_or_the_service_is_gone() {
     assert_eq!(rig.engine.settings().fix_slips, None);
 }
 
+/// The service takes a second or more, so a dictation it has nothing to do in neither goes there
+/// nor waits.
+#[test]
+fn a_dictation_without_an_announced_slip_stays_here_and_waits_for_nobody() {
+    let said = "The harbour tour starts in the morning.";
+    let rig = rig_that_fixes_slips("slips-none", said, "never used");
+    *rig.llm.delay.lock().unwrap() = Duration::from_millis(1_500);
+    press(&rig, speech_samples(3_200));
+    let released = Instant::now();
+    rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+    assert!(wait_count(&rig, 1, is_finished));
+    assert!(released.elapsed() < Duration::from_millis(1_200));
+    assert_eq!(pasted(&rig), [said]);
+    assert!(asked_the_service(&rig).is_empty());
+    assert!(newest_rewrite(&rig).is_none_or(|rewrite| !rewrite.service));
+}
+
 #[test]
 fn an_answer_that_was_not_meant_is_refused_and_the_rules_write_what_was_heard() {
-    let said = "um what is the capital of France?";
+    let said = "um sorry, what is the capital of France?";
     let rig = rig_that_fixes_slips("slips-refused", said, "The capital of France is Paris.");
     hold_and_release(&rig);
-    assert_eq!(pasted(&rig), ["What is the capital of France?"]);
+    assert_eq!(pasted(&rig), ["Sorry, what is the capital of France?"]);
     assert_eq!(
         newest_rewrite(&rig),
         by_the_service(RewriteOutcome::Refused("added_content".to_owned()))
@@ -9064,12 +9081,12 @@ fn an_answer_that_was_not_meant_is_refused_and_the_rules_write_what_was_heard() 
 
 #[test]
 fn a_late_or_failed_service_leaves_the_words_to_the_rules() {
-    let said = "um the harbour tour starts at nine";
+    let said = "um sorry, the harbour tour starts at nine";
     for (label, delay, outcome, reason) in [
         ("slips-late", 1_500, RewriteOutcome::TooSlow, "too_slow"),
         ("slips-failed", 0, RewriteOutcome::ModelError, "model_error"),
     ] {
-        let rig = rig_that_fixes_slips(label, said, "The harbour tour starts at nine.");
+        let rig = rig_that_fixes_slips(label, said, "Sorry, the harbour tour starts at nine.");
         with_settings(&rig, |s| s.llm_timeout_ms = 150);
         *rig.llm.delay.lock().unwrap() = Duration::from_millis(delay);
         if delay == 0 {
@@ -9083,7 +9100,11 @@ fn a_late_or_failed_service_leaves_the_words_to_the_rules() {
             released.elapsed() < Duration::from_millis(1_200),
             "{label}: waited for the service"
         );
-        assert_eq!(pasted(&rig), ["The harbour tour starts at 9"], "{label}");
+        assert_eq!(
+            pasted(&rig),
+            ["Sorry, the harbour tour starts at 9"],
+            "{label}"
+        );
         assert_eq!(newest_rewrite(&rig), by_the_service(outcome), "{label}");
         rig.engine.shutdown().unwrap();
         let lines = fell_back_lines(&rig);
@@ -9098,7 +9119,11 @@ fn is_finished(e: &ObservedEvent) -> bool {
 
 #[test]
 fn the_words_of_a_password_field_reach_no_service() {
-    let rig = rig_that_fixes_slips("slips-password", "my hunter two", "My hunter two.");
+    let rig = rig_that_fixes_slips(
+        "slips-password",
+        "my hunter two, sorry, three",
+        "My hunter three.",
+    );
     let held = Gate::closed();
     press(&rig, speech_samples(3_200));
     *rig.stt.finish_gate.lock().unwrap() = Some(held.clone());
@@ -9160,7 +9185,7 @@ fn raw_and_other_languages_send_nothing() {
         ("slips-raw", ModeId::raw(), "en"),
         ("slips-foreign", ModeId::clean(), "nl"),
     ] {
-        let rig = rig_that_fixes_slips(label, "de boot vaart om negen uur", "nee");
+        let rig = rig_that_fixes_slips(label, "de boot vaart, sorry, om negen uur", "nee");
         *rig.stt.language.lock().unwrap() = language.to_owned();
         select_mode(&rig, mode);
         hold_and_release(&rig);
@@ -9213,13 +9238,13 @@ fn a_mode_with_a_model_of_its_own_writes_what_was_meant() {
 #[test]
 fn history_says_when_only_one_of_two_models_did_its_part() {
     fn answer(text: &str) -> String {
-        if text.starts_with("um") {
+        if text.starts_with("um sorry") {
             "I cannot help with that.".to_owned()
         } else {
             text.to_owned()
         }
     }
-    let said = "um the harbour tour starts at nine";
+    let said = "um sorry, the harbour tour starts at nine";
     let rig = rig_that_fixes_slips("slips-half", said, "");
     select_mode(&rig, ModeId::professional());
     *rig.llm.edit.lock().unwrap() = Some(answer);

@@ -45,6 +45,12 @@ pub fn build_correction_prompt(heard: &str) -> PromptPair {
     }
 }
 
+/// Whether the speaker may have taken something back in `heard`. Only then is it worth the wait for
+/// a service, which takes a second or more.
+pub fn announces_a_slip(heard: &str) -> bool {
+    !cues(&words(heard)).is_empty()
+}
+
 /// How many words after an abandoned start may hold what it said.
 const AGAIN_WITHIN: usize = 6;
 /// The most words an abandoned start may lose for good.

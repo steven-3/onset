@@ -528,8 +528,8 @@ pub struct Settings {
     /// pause look as if Onset had stopped listening. Off, the bar gets its words at pauses, and
     /// a release in the middle of a sentence never waits for a preview's last few milliseconds.
     pub live_words: bool,
-    /// The connected service that reads every dictation after release and applies the slips the
-    /// speaker announces in it ("no wait, I meant Wednesday"). `None` until the user picks one,
+    /// The connected service that reads a dictation after release, when a slip may be announced in
+    /// it, and applies the slip ("no wait, I meant Wednesday"). `None` until the user picks one,
     /// which is their consent that the words go there, also where an app picked the style.
     pub fix_slips: Option<ProviderId>,
     /// Dictations leave out what other people in the room and a television say. Off until the user

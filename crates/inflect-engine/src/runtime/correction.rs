@@ -1,6 +1,6 @@
 //! Applying the slips a speaker announces ("oh fuck, I meant Wednesday"). When the user has picked
-//! a connected service for it, the service reads the whole dictation once, after release, and
-//! says what was meant. Then the text is written as ever, from those words. Without an answer in
+//! a connected service for it, the service reads a dictation in which a slip may be announced once,
+//! after release, and says what was meant. Every other dictation stays here and waits for nobody. Then the text is written as ever, from those words. Without an answer in
 //! time, or with one that cannot be what was meant, it is written from what was heard.
 //!
 //! Picking the service is the consent: this is the one case in which words leave the computer in
@@ -13,7 +13,7 @@ use inflect_core::{
     LlmCancel, LlmProvider, LlmRequest, ModeKind, Rewrite, RewriteOutcome, SessionId, SessionState,
     Transcript,
 };
-use inflect_text::{Formatting, build_correction_prompt, meant_by_model};
+use inflect_text::{Formatting, announces_a_slip, build_correction_prompt, meant_by_model};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -106,7 +106,7 @@ impl EngineActor {
         // Raw keeps every word. The announcements the check knows are English.
         if matches!(mode.kind, ModeKind::Raw)
             || formatting == Formatting::Foreign
-            || transcript.text.trim().is_empty()
+            || !announces_a_slip(&transcript.text)
             || !self.settings.is_a_service(&id)
         {
             return false;

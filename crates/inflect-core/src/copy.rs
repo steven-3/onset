@@ -124,7 +124,7 @@ pub fn own_voice_about(
 }
 
 /// Under "Fix slips with a service". Picking one is the consent, so this says where the words go.
-pub const FIX_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. For that, the words of every dictation leave your Mac and go to the service you pick, whatever the app or the mode. Never from a password field.";
+pub const FIX_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. Only a dictation in which you seem to take something back leaves your Mac, whatever the app or the mode, and takes a second longer. Never one in a password field.";
 
 /// The choice that sends nothing.
 pub const FIX_SLIPS_OFF: &str = "Off";
@@ -452,7 +452,8 @@ pub const CHATGPT_NOT_ELIGIBLE: &str =
 /// The switch in the sheet of ChatGPT that picks it for `fix_slips`.
 pub const CHATGPT_SLIPS: &str = "Fix my slips";
 pub const CHATGPT_SLIPS_ABOUT: &str = "Say \"no wait, I meant Wednesday\" and Onset puts it right. \
-    For that, the words of every dictation go to ChatGPT. Never your audio, and never from a password field.";
+    Only a dictation in which you seem to take something back goes to ChatGPT, and takes a second \
+    longer. Never your audio, and never from a password field.";
 pub const CHATGPT_TEST_ABOUT: &str = "Checks the sign-in and the model.";
 pub const CHATGPT_WELCOME: &str = "You're using your ChatGPT plan";
 pub const CHATGPT_WELCOME_ABOUT: &str = "Rewriting in the modes you pick ChatGPT for uses your \
@@ -571,8 +572,8 @@ pub fn language_model_needed(installed: LanguageModels) -> Option<&'static str> 
 /// Under a connected service: when Onset uses it.
 pub fn service_used_for(name: &str) -> String {
     format!(
-        "Onset sends your words to {name} in the modes you pick it for, and in every dictation when \
-         you pick it to fix slips. Never your audio. Otherwise styles chosen by app use only the \
+        "Onset sends your words to {name} in the modes you pick it for, and when you take \
+         something back if you pick it to fix slips. Never your audio. Otherwise styles chosen by app use only the \
          built-in model."
     )
 }

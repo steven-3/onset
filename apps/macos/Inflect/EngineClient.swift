@@ -169,7 +169,7 @@ nonisolated struct Settings: Codable {
     var liveWords = true
     /// What others in the room and a television say is left out.
     var ownVoice = false
-    /// The connected service that every dictation goes to, to apply the slips announced in it.
+    /// The connected service that a dictation with an announced slip goes to.
     var fixSlips: ProviderId?
     /// Auto and its rules. The engine supplies both.
     var appStyles = defaultAppStyles()
