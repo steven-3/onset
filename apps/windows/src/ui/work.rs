@@ -217,8 +217,7 @@ fn verdict(found: ConnectionVerdict) -> Verdict {
 fn unreachable(detail: String) -> Verdict {
     Verdict {
         works: false,
-        name: SERVICE_NOT_AVAILABLE,
-        SERVICE_UNREACHABLE,
+        name: SERVICE_UNREACHABLE,
         detail,
     }
 }

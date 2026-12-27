@@ -13,7 +13,7 @@ use openai::{ALL_SCOPES, OpenAi, Reply, api_error, browse, completed, deltas, qu
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -470,6 +470,54 @@ fn a_renewal_that_openai_could_not_answer_keeps_the_sign_in() {
     assert!(setup.error().contains("HTTP 503"));
     assert!(setup.status().state == IN_USE);
     setup.rewrite().expect("the next dictation");
+}
+
+/// Reads as `MemorySecrets` does, and stops writing when told to, as a locked Keychain does.
+struct Locked {
+    secrets: Arc<MemorySecrets>,
+    locked: AtomicBool,
+}
+
+impl SecretStore for Locked {
+    fn get(&self, key: &SecretRef) -> inflect_core::Result<Option<String>> {
+        self.secrets.get(key)
+    }
+    fn set(&self, key: &SecretRef, secret: &str) -> inflect_core::Result<()> {
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(inflect_core::InflectError::Io("locked".to_owned()));
+        }
+        self.secrets.set(key, secret)
+    }
+    fn delete(&self, key: &SecretRef) -> inflect_core::Result<()> {
+        self.secrets.delete(key)
+    }
+}
+
+/// The old refresh token works no more, so the new one may not get lost.
+#[test]
+fn tokens_the_store_did_not_take_are_used_and_saved_later() {
+    let mut setup = Setup::signed_in();
+    setup.expire();
+    let store = Arc::new(Locked {
+        secrets: Arc::clone(&setup.secrets),
+        locked: AtomicBool::new(true),
+    });
+    let key = SecretRef::new(SECRET);
+    let file = setup.lock_file.clone();
+    let endpoints = setup.openai.endpoints();
+    let secrets = Arc::clone(&store) as Arc<dyn SecretStore>;
+    let account = ChatGptAccount::new(secrets, key, file, &endpoints).expect("account");
+    setup.account = Arc::new(account);
+    setup.rewrite().expect("with the new token");
+    assert!(setup.record().to_string().contains("refresh-secret-1"));
+
+    store.locked.store(false, Ordering::SeqCst);
+    let refused = Reply::Json(401, json!({"detail": "No"}));
+    setup.openai.answer(RESPONSES, [refused]);
+    setup.rewrite().expect("renewed again");
+    let last = &setup.openai.requests(TOKENS)[2].form();
+    assert_eq!(last["refresh_token"], "refresh-secret-2");
+    assert!(setup.record().to_string().contains("refresh-secret-3"));
 }
 
 #[test]
