@@ -46,6 +46,9 @@ pub fn edit_from_dictation_model(rules: &str, wrote: &str, names: &[String]) -> 
         return ModelRewrite::Refused(RejectReason::AddedMarkup);
     }
     let sentences = split_sentences(rules);
+    if sentences.is_empty() {
+        return ModelRewrite::Refused(RejectReason::Empty);
+    }
     if sentences.iter().any(|sentence| !sentence.marker.is_empty()) {
         return ModelRewrite::Refused(RejectReason::ChangedListItem);
     }
