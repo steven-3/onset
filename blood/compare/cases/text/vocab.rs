@@ -113,7 +113,7 @@ const TERMS: &[(&str, &[&str], &[&str])] = &[
 ];
 
 /// `word` as somebody would misspell it, or as it could be written as a name.
-fn other_spelling(word: &str, random: &mut Random) -> String {
+pub fn other_spelling(word: &str, random: &mut Random) -> String {
     let mut chars: Vec<char> = word.chars().collect();
     if chars.is_empty() {
         return String::new();
