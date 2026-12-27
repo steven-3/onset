@@ -115,7 +115,7 @@ fn spoken(text: String, random: &mut Random) -> Spoken {
         _ => TUESDAY,
     };
     let minute = *random.pick(&[600, 600, 0, 10, 179, 180, 419, 420, 719, 720, 1_019, 1_020, 1_439, 990, 1_350]);
-    Spoken { text, now: day + minute * MINUTE + random.below(2) as u64 * 31_000, zone: zone(day, random) }
+    Spoken { text, now: day + minute * MINUTE + *random.pick(&[0, 1, 31_000, MINUTE - 1]), zone: zone(day, random) }
 }
 
 #[derive(Serialize, Deserialize)]
