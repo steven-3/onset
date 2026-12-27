@@ -1,0 +1,75 @@
+namespace compare.core.settings_schema
+
+@derive(std.Json)
+priv struct Shown {
+    descriptor: onset.core.settings_schema.SettingDescriptor
+    group: str
+    kind: str
+    default_text: str
+    /// On the Mac, Windows, Linux and the iPhone.
+    help_on: Vec<str>
+    label_is_enough: bool
+}
+
+priv fn shown(id: str) -> Option<Shown> {
+    let .Some(d) = onset.core.settings_schema.setting_descriptor(id) else { return .None }
+    let help_on: Vec<str> = [d.help_on(.MacOs), d.help_on(.Windows), d.help_on(.Linux), d.help_on(.Ios)]
+    let group = d.group.label()
+    let kind = d.kind.cli_label()
+    let default_text = d.default_value.format_cli()
+    let label_is_enough = d.label_is_enough()
+    .Some(Shown { descriptor: d, group, kind, default_text, help_on, label_is_enough })
+}
+
+@derive(std.Json)
+priv enum Value {
+    Bool { v: bool }
+    Choice { v: str }
+    Number { v: Option<u32> }
+    Shortcut { v: onset.core.settings.HotkeyBinding }
+    ListItem { v: Option<str> }
+}
+
+@derive(std.Json)
+priv struct Change {
+    settings: onset.core.settings.Settings
+    id: str
+    value: Value
+}
+
+@derive(std.Json)
+priv struct Changed {
+    before: Option<onset.core.settings_schema.SettingValue>
+    error: Option<onset.core.error.InflectError>
+    settings: onset.core.settings.Settings
+}
+
+priv fn change(c: Change) -> Changed {
+    let s = c.settings.clone()
+    let value: onset.core.settings_schema.SettingValue = match c.value {
+        .Bool { v } => .Bool(v)
+        .Choice { v } => .Choice(v.clone())
+        .Number { v } => .Number(v)
+        .Shortcut { v } => .Shortcut(v.clone())
+        .ListItem { v } => .ListItem(v.clone())
+    }
+    let before = (try onset.core.settings_schema.get_setting(s, c.id)).ok()
+    let error = (try onset.core.settings_schema.set_setting(mut s, c.id, value)).err()
+    Changed { before, error, settings: s }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "all" => c.run<bool, Vec<onset.core.settings_schema.SettingDescriptor>> { _ => onset.core.settings_schema.setting_descriptors() }
+        "one" => c.run(shown)
+        "change" => c.run(change)
+        "iphone" => c.run<bool, Vec<onset.core.settings_schema.IosSetting>> { _ => onset.core.settings_schema.IOS_SETTINGS.to_vec() }
+        "left_out" => c.run<bool, Vec<onset.core.settings_schema.NonUserFacingSetting>> { _ => onset.core.settings_schema.NON_USER_FACING_SETTINGS.to_vec() }
+        _ => {}
+    }
+}
+
+@export("compare_core_settings_schema")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,377 @@
+use crate::table::Module;
+use inflect_core::copy;
+use inflect_core::{
+    Activation, HistoryStatus, LanguageModels, ModeKind, ModelCapabilities, NotPastedReason,
+    Rewrite, Style,
+};
+use serde::{Deserialize, Serialize};
+
+/// Every constant, under its name. The case fails when `copy.rs` gets one that is not here, and here
+/// it has to be in the Blood table too.
+macro_rules! words {
+    ($($name:ident)*) => { &[$((stringify!($name), copy::$name)),*] };
+}
+#[rustfmt::skip]
+const WORDS: &[(&str, &str)] = words![
+    STATUS_READY
+    STATUS_PAUSED
+    STATUS_LISTENING
+    STATUS_LISTENING_ELLIPSIS
+    STATUS_TRANSCRIBING
+    STATUS_REWRITING
+    STATUS_INSERTING
+    STATUS_COPYING
+    STATUS_NO_SPEECH_MODEL
+    STATUS_NO_SPEECH_MODEL_SELECTED
+    MICROPHONE_ACCESS_OFF
+    OPEN_SETTINGS
+    DOWNLOAD
+    CONFIRM_TEXT_INSERTED
+    CONFIRM_COPIED_TO_CLIPBOARD
+    HISTORY_STATUS_NOT_PASTED
+    BLOCKED_BY_SYSTEM
+    BLOCKED_BY_UNKNOWN
+    HISTORY_STATUS_CANCELLED
+    HISTORY_OFF
+    HISTORY_EMPTY_PASTE
+    HISTORY_EMPTY_COPY
+    HISTORY_UNREADABLE
+    HISTORY_NO_MATCH
+    HISTORY_SEARCH
+    HISTORY_OLDER
+    HISTORY_FIX
+    HISTORY_FIX_HEARD
+    HISTORY_FIX_MEANT
+    HISTORY_FIX_ABOUT
+    HISTORY_FIX_NOT_FOUND
+    HISTORY_FIX_TOO_LONG
+    UNDO
+    OWN_VOICE_ABOUT
+    OWN_VOICE_MODEL
+    LEARN_NEEDS_HISTORY
+    ANY_LANGUAGE_LABEL
+    HISTORY_RAW
+    HISTORY_HIDDEN
+    PAGE_HISTORY
+    PAGE_MODES
+    PAGE_VOCABULARY
+    PAGE_MODELS
+    PAGE_SETTINGS
+    SETTINGS_GENERAL
+    SETTINGS_PRIVACY
+    SETTINGS_ABOUT
+    DAY_TODAY
+    DAY_YESTERDAY
+    SEARCH
+    COPY
+    COPIED
+    DELETE
+    CANCEL
+    REMEMBER
+    MORE
+    SAVE
+    DONE
+    EDIT
+    TRY_AGAIN
+    WAIT_FOR_DICTATION
+    MODE_NEW
+    MODE_EDIT
+    MODE_CREATE
+    MODE_DELETE
+    MODE_DELETE_ABOUT
+    MODE_NAME
+    MODE_INSTRUCTIONS
+    MODE_REWRITE_WITH
+    MODE_WORD_RULES
+    MODE_BUILT_IN_MODEL
+    MODE_TRY
+    MODE_TRYING
+    MODE_TRY_FIELD
+    MODE_TRY_SAMPLE
+    MODE_TRY_RULES_ONLY
+    MODE_AUTO
+    MODE_AUTO_ABOUT
+    AUTO_APPS
+    AUTO_APPS_SHOW
+    AUTO_APPS_HIDE
+    AUTO_OTHER_APPS
+    AUTO_AS_OTHER_APPS
+    AUTO_ADD_APP_ABOUT
+    STYLE_SELECTED_MODE
+    STYLE_ADD_APP
+    STYLE_ADD_APP_ABOUT
+    STYLE_CHOOSE_APP
+    STYLE_NO_APPS
+    WORD_ADD
+    WORD_EDIT
+    WORD_DELETE
+    WORD_FIND
+    WORD_NONE_FOUND
+    WORD_UNREADABLE
+    WORD_FIRST
+    WORD_FIRST_ABOUT
+    WORD_SPELLING
+    WORD_HEARD_AS
+    WORD_HEARD_AS_ABOUT
+    WORD_LEARNED
+    MODELS_SPEECH
+    MODELS_REWRITING
+    MODELS_SERVICES
+    MODEL_DOWNLOAD
+    MODEL_USE
+    MODEL_IN_USE
+    MODEL_RECOMMENDED
+    MODEL_NEXT
+    MODEL_CONNECTING
+    MODEL_CHECKING
+    MODEL_DELETE
+    MODEL_DELETE_ABOUT
+    SERVICE_CONNECT_ONE
+    SERVICE_CONNECT_ANOTHER
+    SERVICE_CHOOSE
+    SERVICE_CONNECT
+    SERVICE_DISCONNECT
+    SERVICE_DISCONNECT_ABOUT
+    SERVICE_NOT_USED
+    SERVICE_URL
+    SERVICE_KEY
+    SERVICE_KEEP_KEY
+    SERVICE_MODEL
+    SERVICE_NEEDS_URL
+    SERVICE_NEEDS_KEY
+    SERVICE_NEEDS_MODEL
+    SERVICE_TEST
+    SERVICE_TESTING
+    SERVICE_TEST_NAME
+    SERVICE_TEST_ABOUT
+    SERVICE_TEST_SAVE_FIRST
+    SERVICE_TEST_PASSED
+    SERVICE_BAD_KEY
+    SERVICE_WRONG_MODEL
+    SERVICE_UNREACHABLE
+    MODEL_CANCEL_DOWNLOAD
+    MODEL_SPEECH_CONNECTING
+    MODEL_SPEECH_CHECKING
+    MODEL_REWRITE_CONNECTING
+    MODEL_REWRITE_CHECKING
+    MODEL_SPEECH_QUEUED
+    MODEL_REWRITE_QUEUED
+    MODEL_NOT_CHOSEN
+    LANGUAGE_MODEL_OFFER
+    LANGUAGE_MODEL_WITHOUT
+    MIC_NONE
+    MIC_NOT_CONNECTED
+    MIC_CHOSEN_GONE
+    MIC_DISCONNECTED
+    MIC_CHANGED
+    MIC_BUSY
+    MIC_FAILED
+    DICTATION_KEPT
+    DICTATION_LOST
+    DICTATION_LOST_HISTORY_OFF
+    SPEECH_MODEL_NOT_LOADED
+    SPEECH_MODEL_NOT_LOADED_KEPT
+    MIC_WORDS_KEPT
+    NET_NOT_TRUSTED
+    NET_REFUSED
+    UPDATE_CHECK
+    UPDATE_CHECKING
+    UPDATE_UP_TO_DATE
+    UPDATE_READY
+    UPDATE_RESTART
+    UPDATE_NEWER_FORMAT
+    UPDATE_OPEN_RELEASES
+    UPDATE_CURRENT
+    UPDATE_STUCK
+    UPDATE_GOES_ON
+    UPDATE_RESTARTS
+    UPDATE_LATER
+    UPDATE_CLOSE
+    UPDATE_REPLACE_BY_HAND
+    UPDATE_REOPEN
+    UPDATE_CHECK_WAITS
+    UPDATE_DICTATION_UNSAVED
+];
+const SOURCE: &str = include_str!("../../../../crates/inflect-core/src/copy.rs");
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+enum Models {
+    None,
+    ForDictation,
+    FollowInstructions,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+enum Speech {
+    None,
+    Installed,
+    InUse,
+}
+
+/// What any of the lines can hold.
+#[derive(Serialize, Deserialize)]
+struct Say {
+    line: String,
+    text: String,
+    other: Option<String>,
+    list: Vec<String>,
+    number: u64,
+    small: u32,
+    on: bool,
+    also: bool,
+    activation: Activation,
+    reason: NotPastedReason,
+    status: HistoryStatus,
+    rewrite: Rewrite,
+    style: Option<Style>,
+    kind: ModeKind,
+    models: Models,
+    speech: Speech,
+    abilities: ModelCapabilities,
+}
+
+fn say(s: &Say) -> Option<String> {
+    let (text, other) = (s.text.as_str(), s.other.as_deref());
+    let percent = s.small.min(100) as u8;
+    let models = match s.models {
+        Models::None => LanguageModels::None,
+        Models::ForDictation => LanguageModels::ForDictation,
+        Models::FollowInstructions => LanguageModels::FollowInstructions,
+    };
+    Some(match s.line.as_str() {
+        "learned_word" => copy::learned_word(text),
+        "only_language" => copy::only_language(text),
+        "mode_try_title" => copy::mode_try_title(text),
+        "mode_sends_text" => copy::mode_sends_text(text),
+        "mode_try_sends_text" => copy::mode_try_sends_text(text),
+        "auto_mode_in" => copy::auto_mode_in(text),
+        "auto_apps_not_in_use" => copy::auto_apps_not_in_use(text),
+        "style_rule_name" => copy::style_rule_name(text),
+        "style_remove_app" => copy::style_remove_app(text),
+        "delete_question" => copy::delete_question(text),
+        "service_disconnect_question" => copy::service_disconnect_question(text),
+        "service_used_for" => copy::service_used_for(text),
+        "update_downloading" => copy::update_downloading(text),
+        "update_ready" => copy::update_ready(text),
+        "update_installing" => copy::update_installing(text),
+        "update_install_waits" => copy::update_install_waits(text),
+        "update_check_failed" => copy::update_check_failed(text),
+        "update_download_failed" => copy::update_download_failed(text),
+        "update_install_failed" => copy::update_install_failed(text),
+        "update_done" => copy::update_done(text),
+        "model_speech_download" => copy::model_speech_download(s.number),
+        "model_speech_download_again" => copy::model_speech_download_again(s.number),
+        "model_speech_question" => copy::model_speech_question(s.number),
+        "size_label" => copy::size_label(s.number),
+        "model_speech_downloading" => copy::model_speech_downloading(percent),
+        "model_rewrite_downloading" => copy::model_rewrite_downloading(percent),
+        "net_refused" => copy::net_refused(u16::try_from(s.small).unwrap_or(0)),
+        "language_model_keeps_text" => copy::language_model_keeps_text(),
+        "shortcut_hint" => copy::shortcut_hint(text, s.activation),
+        "talk_hint" => copy::talk_hint(text, s.activation),
+        "not_pasted_reason" => copy::not_pasted_reason(s.reason, other),
+        "not_pasted_line" => copy::not_pasted_line(s.reason, other, s.on),
+        "own_voice_about" => {
+            let model = other.map(|name| (name, s.abilities));
+            let (about, works) = copy::own_voice_about(s.on, model, s.also);
+            format!("{about} {works}")
+        }
+        "mode_in_use" => copy::mode_in_use(s.on, text, other),
+        "style_origin" => copy::style_origin(s.style.unwrap_or(Style::Casual), text, s.on),
+        "style_examples_on_windows" => copy::style_examples_on_windows(text)?.to_owned(),
+        "word_heard_as" => copy::word_heard_as(&s.list),
+        "word_delete_about" => copy::word_delete_about(text, &s.list),
+        "models_speech_about" => match s.speech {
+            Speech::None => copy::models_speech_about(false, false),
+            Speech::Installed => copy::models_speech_about(true, false),
+            Speech::InUse => copy::models_speech_about(s.on, true),
+        }
+        .to_owned(),
+        "models_rewriting_about" => copy::models_rewriting_about(models).to_owned(),
+        "model_license" => {
+            let it = copy::model_license(text)?;
+            format!("{} {} {}", it.about, it.read, it.page)
+        }
+        "models_services_about" => copy::models_services_about(s.on).to_owned(),
+        "model_about" => copy::model_about(text, s.small as usize, s.number),
+        "service_rewrites" => copy::service_rewrites(&s.list),
+        "language_model_needed" => copy::language_model_needed(models)?.to_owned(),
+        "rewrite_label" => copy::rewrite_label(&s.rewrite),
+        "mode_summary" => copy::mode_summary(&s.kind).to_owned(),
+        "mode_example" => copy::mode_example(&s.kind)?.to_owned(),
+        "history_status_label" => copy::history_status_label(s.status)?.to_owned(),
+        "format_delivery_confirmation" => copy::format_delivery_confirmation(s.on, other, s.style),
+        _ => "missing in cases/core/copy.rs".to_owned(),
+    })
+}
+
+/// The name of everything public in `copy.rs` that starts with `kind`.
+fn named(kind: &str) -> Vec<String> {
+    let lines = SOURCE.lines().filter_map(|line| line.strip_prefix(kind));
+    lines
+        .map(|rest| rest.split([':', '(', '<']).next().unwrap().to_owned())
+        .collect()
+}
+
+pub fn cases(module: &mut Module) {
+    let mut names = named("pub const ");
+    names.retain(|name| !name.starts_with("fn "));
+    module.case("word", names, |name| {
+        let word = WORDS.iter().find(|word| word.0 == name);
+        word.map_or("missing in cases/core/copy.rs", |word| word.1)
+    });
+    let mut lines = named("pub fn ");
+    lines.extend(named("pub const fn "));
+    let mut texts = module.some_texts(1_000);
+    texts.retain(|text| text.len() < 300);
+    let words = ["mail", "messages", "chat", "terminals", "code", "assistants", "AGPL-3.0", "agpl", "MIT", " ", ""];
+    let words = words.map(str::to_owned);
+    let mut random = module.random();
+    let asked: Vec<Say> = (0..60_000)
+        .map(|n| {
+            let mut text = || random.mostly(&texts, &words).clone();
+            let (one, other, few) = (text(), text(), [text(), text(), text(), text()]);
+            let outcome = random.pick(&[
+                "\"used\"", "\"partly_used\"", "\"no_model\"", "{\"refused\":\"password_field\"}",
+                "{\"refused\":\"too_long\"}", "\"too_slow\"", "\"model_error\"", "\"still_loading\"",
+            ]);
+            let rewrite = format!("{{\"outcome\":{outcome},\"service\":{}}}", random.one_in(2));
+            let kind = match random.below(6) {
+                0 => ModeKind::Raw,
+                1 => ModeKind::Clean,
+                2 => ModeKind::Professional,
+                3 => ModeKind::Casual,
+                4 => ModeKind::Prompt,
+                _ => ModeKind::Custom { instructions: other.clone() },
+            };
+            Say {
+                line: lines[n % lines.len()].clone(),
+                text: if random.one_in(5) { random.pick(&words).clone() } else { one },
+                other: (!random.one_in(3)).then_some(other),
+                list: few[random.below(5)..].to_vec(),
+                number: random.next() >> random.below(64),
+                small: (random.next() >> (32 + random.below(32))) as u32,
+                on: random.one_in(2),
+                also: random.one_in(2),
+                activation: *random.pick(&[Activation::Hold, Activation::Toggle, Activation::HoldAndDoubleTap]),
+                reason: *random.pick(&[NotPastedReason::DeliveryFailed, NotPastedReason::SecureField]),
+                status: *random.pick(&[
+                    HistoryStatus::Delivered,
+                    HistoryStatus::NotPasted(NotPastedReason::SecureField),
+                    HistoryStatus::Cancelled,
+                ]),
+                rewrite: serde_json::from_str(&rewrite).unwrap(),
+                style: random.one_in(2).then(|| *random.pick(&Style::ALL)),
+                kind,
+                models: *random.pick(&[Models::None, Models::ForDictation, Models::FollowInstructions]),
+                speech: *random.pick(&[Speech::None, Speech::Installed, Speech::InUse]),
+                abilities: ModelCapabilities {
+                    vocabulary_hints: random.one_in(2),
+                    word_timings: random.one_in(2),
+                    streaming: random.one_in(2),
+                },
+            }
+        })
+        .collect();
+    module.case("say", asked, say);
+}
