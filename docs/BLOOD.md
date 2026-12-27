@@ -139,6 +139,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text`: common_words, sounds, phonetic, learn/sound, learn/ordinary, smart/words, smart/english, smart/cues | 9 million, no difference | Word lists 3 to 8 times faster. Reading a text as English 25 % faster, how a word sounds the same, splitting into words 20 to 40 % slower, distance 32 % slower |
 | `text/accept/mail`, `own_words`, `prompt` and the checks in `accept` that they share | 1.1 million, no difference | Checks of an edit take half the time. Removing what a sentence only begins with 8 times faster, spoken fluff 7 times. Splitting into words 30 % slower. `list_marker_len` and `so_says_what_for` 10 to 20 ns more a call |
 | `text/accept/tidy`, `text/accept/cuts` and `check_model_output` of `accept`, in every mode and formatting | 1 million, no difference. 60,000 are whole edits of a model | 1.3 to 4 times faster: a model's edit is checked in 7 instead of 15 µs, spoken fluff cut in 6 to 11 instead of 16 to 26 µs. `only_leads_in` as fast |
+| `text/accept/dictation` | 173,000, no difference | 25 % faster: 5 instead of 6.5 µs for an edit |
 | `text/request` with its words, points, lines, layout, ask and check | 1.4 million, no difference. 28,000 of them are dictations with what a model made of them | 5 to 7 times faster: a prompt by the rules takes 13 instead of 68 µs, one with a model's lines 49 instead of 326 µs. `exact` 30 % slower. The instructions 0.2 µs once a request, `item_text`, `is_item` and `is_lettered` 10 to 30 ns more a call |
 | `text/known_names` with its list and signs | 470,000, no difference. With a vocabulary: see `text/vocab` | 2 to 4 times faster: a dictation takes 2.2 instead of 4.3 µs, and nothing is built at the first one |
 | `text/false_starts` | 257,000, no difference | looking for one 20 % faster, checking what a model cut 40 % faster |
@@ -150,7 +151,7 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/smart/halves` | 182,000, no difference | 40 % faster |
 | `text`, so far only what other modules call: casual, learn/judge, learn/teach, nearby/sound, smart, smart/code | 3 million, no difference | 40 % faster to 30 ns slower a call |
 
-Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app.
+Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for.
 
 Waits for step 8, the Windows app:
 

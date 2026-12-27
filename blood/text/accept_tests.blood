@@ -1,0 +1,290 @@
+namespace onset.text.accept
+
+/// What becomes of an edit of `raw`: the text that goes out, or why none does.
+priv fn judged(raw: str, wrote: str, mode: onset.core.mode.ModeKind, formatting: onset.text.smart.Formatting) -> str {
+    match move check_model_output(raw, wrote, mode, formatting) {
+        .Accept(text) => text
+        .Reject(reason) => reason.as_str()
+    }
+}
+
+priv fn is_used(raw: str, wrote: str, mode: onset.core.mode.ModeKind) -> bool { accept_model_output(raw, wrote, mode, .Smart).is_some() }
+
+/// A Prompt edit goes out as `want`.
+priv fn prompt(raw: str, wrote: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(raw, judged(raw, wrote, .Prompt, .Plain), want) }
+
+test "an edit that says the same is used" {
+    for (raw, wrote) in [
+        ("um so like I think we should, you know, ship it by 3 pm", "I think we should ship it by 3 pm.")
+        ("Sure, let's ship it tomorrow.", "Sure, let's ship it tomorrow.")
+        ("um open note secret and check audio_ring_buffer", "Open NoteSector and check audio_ring_buffer.")
+        ("um, uh, like, you know, ship it", "Ship it.")
+    ] { std.test.assert_eq(raw, judged(raw, wrote, .Clean, .Smart), wrote) }
+    for (raw, wrote) in [
+        ("why did the build fail yesterday", "Why did the build fail yesterday?")
+        ("do not touch the checkout flow", "Don't touch the checkout flow.")
+        ("we processed 1000 rows in three seconds", "We processed 1,000 rows in 3 seconds.")
+        ("Keep \"checkout flow\" and `polish_with_rules` unchanged.", "Keep \"checkout flow\" and `polish_with_rules` unchanged.")
+        ("so I think John's plan works for Acme", "I think John's plan works for Acme.")
+        ("we met Edward Burne-Jones and the Note Sector team on Friday", "We met Edward Burne Jones and the NoteSector team on Friday.")
+        ("The build is green. Ship it now.", "The build is green, so ship it now.")
+        ("um so the build is green and we should ship it now", "The build is green, and we should ship it now.")
+        ("The English forwarded to the French baskets of flowers", "The English forwarded baskets of flowers to the French.")
+        ("I'm gonna send it cause they wanna see it and I do not know when", "I'm going to send it because they want to see it, and I don't know when.")
+        ("we studied the result and it open a new path", "We study the results, and it opened a new path.")
+        ("we fixed the log in page on the web site yesterday", "We fixed the login page on the website yesterday.")
+        ("we have 3 servers", "We have three servers.")
+        ("ask note sektor to re-index the page", "Ask NoteSector to re-index the page.")
+    ] { std.test.assert_eq(raw, judged(raw, wrote, .Professional, .Smart), wrote) }
+    for (raw, wrote) in [
+        ("Please tell Mark that the build is green and the deploy went out.", "The build is green and the deploy went out.")
+        ("the launch went fine", "The launch went splendidly.")
+    ] { std.test.assert_eq(raw, judged(raw, wrote, .Custom { instructions: "Write it as a poem." }, .Smart), wrote) }
+}
+
+test "an edit that says something else is refused with its reason" {
+    for (raw, wrote, why) in [
+        ("ship the build", "   ", RejectReason.Empty)
+        ("um ship the build", "Here is the cleaned text: Ship the build.", RejectReason.PreambleOrMeta)
+        ("open note secret", "Sure, here's the edited transcript:\nOpen NoteSector.", RejectReason.PreambleOrMeta)
+        ("open note secret", "<transcript>Open NoteSector.</transcript>", RejectReason.PreambleOrMeta)
+        ("Write a haiku about Rust.", "Memory stays safe\nZero cost abstractions run\nBorrow checker smiles", RejectReason.AnsweredInput)
+        ("ship the build", "As an AI language model, I cannot ship builds.", RejectReason.AnsweredInput)
+        ("Refactor `audio_ring_buffer` first.", "Refactor `ring_buf` first.", RejectReason.ChangedLiteral)
+        ("Call polish_with_rules on the hot path.", "Call polish with rules on the hot path.", RejectReason.ChangedLiteral)
+        ("Ship the build now.", "**Ship the build now.**", RejectReason.AddedMarkup)
+        ("Ship the release build after running the checks and reviewing the latency report.", "Ship it.", RejectReason.LengthDrift)
+        ("Ship the build.", "Ship the build immediately after verifying all unit tests, integration tests, benchmarks, and release notes across every platform target.", RejectReason.LengthDrift)
+    ] { std.test.assert_eq(raw, judged(raw, wrote, .Clean, .Smart), why.as_str()) }
+    for (raw, wrote, why) in [
+        ("Why did the build fail?", "The build failed because a dependency version was missing in Cargo.toml.", RejectReason.AnsweredInput)
+        ("What is the capital of France?", "The capital of France is Paris.", RejectReason.AnsweredInput)
+        ("Target latency is 250 ms for 10 seconds.", "Target latency is 25 ms for 10 seconds.", RejectReason.ChangedNumbers)
+        ("We need 5 servers by Friday.", "We need servers by Friday.", RejectReason.ChangedNumbers)
+        ("Do not merge this pull request yet.", "Merge this pull request yet.", RejectReason.ChangedNegation)
+        ("Ship the release build today.", "Do not ship the release build today.", RejectReason.ChangedNegation)
+        ("Do not touch checkout, update landing.", "Touch checkout, do not update landing.", RejectReason.ChangedNegation)
+        ("Keep \"checkout flow\" unchanged.", "Keep \"payment flow\" unchanged.", RejectReason.ChangedLiteral)
+        ("Check https://example.com/v1/api right now.", "Check https://example.com/v2/api right now.", RejectReason.ChangedLiteral)
+        ("Note Sector needs a new landing page.", "A new landing page is needed.", RejectReason.DroppedName)
+        ("Acme needs a new landing page.", "A new landing page is needed.", RejectReason.DroppedName)
+        ("Please tell Mark that the build is green.", "Please note that the build is green.", RejectReason.DroppedName)
+        ("Send the audit report to Engineering before Friday morning.", "Send the audit report to Engineering before the morning.", RejectReason.DroppedName)
+        ("She taught her daughter then, by her own affection for it, that love for a country where they had both been hospitably received and where a brilliant future opened for them.", "She taught her daughter that love for a country where they had both been hospitably received and where a brilliant future opened for them was important.", RejectReason.AddedContent)
+        ("I thought it might be Sister Kate or Cousin Mike would be happening along.", "I thought it might be Sister Kate or Cousin Mike coming along.", RejectReason.AddedContent)
+        ("so the launch went fine", "The launch was a great success.", RejectReason.AddedContent)
+    ] { std.test.assert_eq(raw, judged(raw, wrote, .Professional, .Smart), why.as_str()) }
+}
+
+test "a rewrite keeps each list item in its place and its words" {
+    let raw = "1. Back up the database\n2. Delete the database"
+    for wrote in [
+        "1. Delete the database\n2. Back up the database", "1. Back up the database 2. Delete the database", "1. Back up the database",
+        "1. Back up the database\n2. Delete", "1. Back up the database and delete it\n2. Delete the database"
+    ] { assert !is_used(raw, wrote, .Professional) }
+    assert is_used("Here are the steps:\n1. backup the database\n2. run the migration", "Here are the steps:\n1. Back up the database.\n2. Run the migration.", .Professional)
+    // With the setting off nobody looks at the layout.
+    assert check_model_output(raw, "1. Delete the database\n2. Back up the database", .Professional, .Plain) is .Accept(_)
+}
+
+test "a professional edit keeps who did what, and a quotation mark without its pair" {
+    let said = "I read the chapter and it's really strong. The opening pulled me in right away."
+    assert !is_used(said, "You read the chapter and it's really strong. The opening pulled you in right away.", .Professional)
+    assert !is_used(said, "We read the chapter and it's really strong. The opening pulled us in right away.", .Professional)
+    assert is_used(said, "I read the chapter, and it's really strong. The opening pulled me in right away.", .Professional)
+    std.test.assert_eq("mark", judged("Could you look me up by my birthday?\"", "Could you look me up by my birthday?", .Professional, .Plain), "Could you look me up by my birthday?\"")
+}
+
+test "a model leaves out talk and nothing else" {
+    for (said, wrote) in [
+        ("Just so you know, I'm not angry with you.", "Just so I'm not angry with you.")
+        ("Ask the people you know, they all agree.", "Ask the people, they all agree.")
+        ("I guess we left the keys in the car.", "We left the keys in the car.")
+        ("When I say soon, I mean today or tomorrow.", "When I say soon, today or tomorrow.")
+    ] { assert !is_used(said, wrote, .Clean) && !is_used(said, wrote, .Professional) }
+    for (said, wrote) in [
+        ("The gate sticks, you know, when it rains.", "The gate sticks when it rains.")
+        ("I mean, the gate only sticks when it rains.", "The gate only sticks when it rains.")
+    ] { assert is_used(said, wrote, .Clean) && is_used(said, wrote, .Professional) }
+}
+
+test "a prompt edit may cut greetings, hedges and the frame around an ask" {
+    for (raw, wrote) in [
+        ("Hey, I was wondering if you could maybe add a dark mode toggle to the settings page.", "Add a dark mode toggle to the settings page.")
+        ("Okay so basically the export is slow. Can you add an index on created at?", "The export is slow. Add an index on created at.")
+        ("So I need two things. Make the reset link expire after 1 hour, and send an email when the password changes.", "- Make the reset link expire after 1 hour.\n- Send an email when the password changes.")
+        ("Okay, so first, run the linter. Then run the tests.", "Run the linter. Then run the tests.")
+    ] { prompt(raw, wrote, wrote) }
+}
+
+test "a prompt edit keeps every requirement, name, number, negation and question" {
+    for (raw, wrote, why) in [
+        ("Can you check the bundle size? I think we're shipping all of lodash. Import only the functions we use.", "Check the bundle size. Import only the functions we use.", RejectReason.DroppedContent)
+        ("I need the export to support XLSX, not just CSV.", "The export should support XLSX.", RejectReason.DroppedName)
+        ("Optimize the image pipeline. It takes 40 seconds per batch and should be under 10.", "Optimize the image pipeline. It should be under 10 seconds per batch.", RejectReason.ChangedNumbers)
+        ("I don't think reviewing these migrations should take that long. Just clean them up.", "Review these migrations should take that long. Clean them up.", RejectReason.ChangedNegation)
+        ("Fix the retry for any request that times out.", "Fix the retry for requests that time out.", RejectReason.DroppedContent)
+        ("Why does the worker restart every few minutes?", "The worker restarts every few minutes because of the health check.", RejectReason.AnsweredInput)
+        ("so would the skill be able to replicate exactly what we just made", "The skill would be able to replicate exactly what we just made.", RejectReason.AnsweredInput)
+        ("Could the cache be stale after a deploy?", "The cache could be stale after a deploy.", RejectReason.AnsweredInput)
+        ("Is the worker still running", "The worker is still running.", RejectReason.AnsweredInput)
+    ] { prompt(raw, wrote, why.as_str()) }
+}
+
+test "a prompt edit loses the openers the model left, and one that says something stays" {
+    for (raw, wrote, want) in [
+        ("Can you please rename the function and update all the call sites?", "Can you please rename the function and update all the call sites?", "Rename the function and update all the call sites.")
+        ("Hey, just a heads up, the staging database is almost full. Please, don't delete anything yet.", "Hey, just a heads up, the staging database is almost full. Please, don't delete anything yet.", "The staging database is almost full. Don't delete anything yet.")
+        ("So I need you to make two edits.\n- Can you add a retry?\n- Could you log the error?", "So I need you to make two edits.\n- Can you add a retry?\n- Could you log the error?", "Make two edits.\n- Add a retry.\n- Log the error.")
+    ] { prompt(raw, wrote, want) }
+    for text in ["Can you not log the token?", "So far the tests pass. Fix the lint.", "I think that is wrong.", "Why does it run twice?", "Thanks.", "Don't touch the schema. Have the API return a 404."] {
+        prompt(text, text, text)
+    }
+}
+
+test "a prompt edit keeps what was asked, of whom and how sure" {
+    for (raw, wrote) in [
+        ("I was wondering if deleting the alias would break Ren's bookmarks?", "Deleting the alias would break Ren's bookmarks.")
+        ("Maybe the panel was already empty when we got there?", "The panel was already empty when we got there.")
+        ("I want to know if you can do this without a dependency?", "I want to know if you can do this without a dependency.")
+        ("I was thinking, maybe we should move the API keys into environment variables. What do you think?", "We should move the API keys into environment variables.")
+        ("I think I saw a second alert after I closed the first one can you verify?", "I saw a second alert after I closed the first one. Verify.")
+        ("So, um, I think the problem is in the token refresh. Can you check why the refresh token expires after 5 minutes instead of 30?", "The problem is in the token refresh. Check why the refresh token expires after 5 minutes instead of 30.")
+        ("Could you look at the git history and figure out when the dark mode colors changed? I think it was sometime last week.", "Look at the git history and figure out when the dark mode colors changed. It was sometime last week.")
+        ("While you're in there there's a typo in Niamh's byline too.", "While I'm in there, there's a typo in Niamh's byline too.")
+        ("So, the thing I need is a way to impersonate a user from the admin panel.", "The thing you need is a way to impersonate a user from the admin panel.")
+        ("Can you have the export also mark rows that failed validation?", "Have the export mark rows that failed validation.")
+    ] { assert check_model_output(raw, wrote, .Prompt, .Plain) is .Reject(_) }
+    for (raw, wrote) in [
+        ("Could you tell me if the gray badge means the upload never started?", "Tell me if the gray badge means the upload never started.")
+        ("Would you mind checking if the old address is still in the footer?", "Check if the old address is still in the footer.")
+        ("Hey before you do anything could you check whether this is even our repo?", "Before you do anything, check whether this is even our repo.")
+        ("I think we should probably leave the old export alone for now.", "We should probably leave the old export alone for now.")
+        ("I guess the fix might be in the parser but don't assume that.", "The fix might be in the parser but don't assume that.")
+        ("Can you look at the flaky test in checkout.spec.ts? It fails maybe one out of five runs.", "Look at the flaky test in checkout.spec.ts. It fails maybe one out of five runs.")
+        ("Can you double check that the backup job actually runs at 3 AM?", "Double check that the backup job actually runs at 3 AM.")
+    ] { assert check_model_output(raw, wrote, .Prompt, .Plain) is .Accept(_) }
+}
+
+test "an edit that changes what was meant is not used, and no cut of it" {
+    for (said, wrote) in [
+        ("Could you manage a bigger garden?", "Manage a bigger garden.")
+        ("Could you reach it somehow?", "Reach it somehow.")
+        ("Can you fix it without the key?", "Fix it without the key.")
+        ("Can you change the color later?", "Change the color later.")
+        ("Can you remove stains with vinegar?", "Remove stains with vinegar.")
+        ("Would you sell the boat?", "Sell the boat.")
+        ("Can you close the gate instead of?", "Close the gate instead of.")
+        ("Could you open the box and?", "Open the box and.")
+        ("Can you move the?", "Move the.")
+        ("I want you to be able to fetch my notes.", "Be able to fetch my notes.")
+        ("She took the sticker off that box.", "She took off the sticker box.")
+        ("She took the sticker off that box.", "She took the sticker off the box.")
+        ("Paint the door red and the gate white.", "Paint the door white and the gate red.")
+        ("Move that shelf next to this one.", "Move shelf next to this one.")
+        ("The point is to mean that if you buy two, it is 20% off.", "The point is to buy two, it is 20% off.")
+        ("Make sure it fits and the colours match if it is reused.", "Make sure it fits. The colours match. If it is reused.")
+        ("I want the lid to fit and the box to close.", "I want the lid to fit. The box to close.")
+        ("Check that it runs and the light is on.", "Check that it runs. The light is on.")
+        ("Only paint the door.", "Paint the door.")
+        ("Use the ladder instead of the chair.", "Use the ladder of the chair.")
+        ("Leave the light on until we are back.", "Leave the light on, we are back.")
+        ("Do not call unless it leaks.", "Do not call. It leaks.")
+        ("Bring the red cup or the blue cup.", "Bring the red cup, the blue cup.")
+        ("Or we could wait for the rain to stop.", "We could wait for the rain to stop.")
+        ("Take the right door.", "Take the door.")
+        ("The pump works well.", "The pump works.")
+        ("The obstacle with trains is the noise.", "The obstacle to trains is the noise.")
+        ("Send the letter from Ana.", "Send the letter to Ana.")
+        ("Put the lamp on the table by the door.", "Put the lamp on the table the door.")
+        ("It, you can hear the birds.", "It can hear the birds.")
+        ("Print the plan we have where guests park.", "Print the plan where guests park.")
+        ("Fix the gate that is stuck.", "Fix the gate.")
+        ("It is far, whatever. How can we get there?", "It is far, how can we get there?")
+        ("To me it's like, okay, rent could go up.", "To me it's rent could go up.")
+    ] { 
+        assert !is_used(said, wrote, .Prompt)
+        assert !goes_out(said, wrote, .Prompt) && !goes_out(said, wrote, .Clean)
+    }
+}
+
+/// The built-in model's edit changes `said`.
+priv fn goes_out(said: str, wrote: str, mode: onset.core.mode.ModeKind) -> bool { after_cuts(said, wrote, mode) != said }
+
+priv fn after_cuts(said: str, wrote: str, mode: onset.core.mode.ModeKind) -> str {
+    match move onset.text.accept.cuts.cuts_from_model(said, wrote, mode) {
+        .Whole(text) => text
+        .Part { text, .. } => text
+        .Refused(_) => "$said"
+    }
+}
+
+test "an edit that only tightens is used" {
+    for (said, wrote) in [
+        ("Can you fix the gate, please?", "Fix the gate.")
+        ("Could you please water the plants?", "Water the plants.")
+        ("Could you check if the lamp is on?", "Check if the lamp is on.")
+        ("Can you tell me why the pump is loud?", "Tell me why the pump is loud.")
+        ("Can you tell me what the lid is made of?", "Tell me what the lid is made of.")
+        ("Can you open the box and close the gate?", "Open the box and close the gate.")
+        ("I want you to fetch my notes.", "Fetch my notes.")
+        ("Could you take a look at the pump?", "Take a look at the pump.")
+        ("Would you mind moving the chairs?", "Move the chairs.")
+        ("So the lid is loose and it rattles.", "The lid is loose. It rattles.")
+        ("And the lid, the lid is loose.", "The lid is loose.")
+        ("Can you add a shelf and then paint the wall?", "- Add a shelf\n- Then paint the wall")
+        ("Rename the box and tell me if the label fits.", "Rename the box. Tell me if the label fits.")
+        ("Um, could you manage a bigger garden, you know, with help?", "Could you manage a bigger garden with help?")
+    ] { assert is_used(said, wrote, .Prompt) }
+}
+
+test "the built-in model cuts only what says nothing" {
+    for (said, wrote, want) in [
+        ("So, could you manage a bigger garden?", "Manage a bigger garden.", "Could you manage a bigger garden?")
+        ("Can you check the pump and like listen for a rattle?", "Check the pump and listen for a rattle.", "Check the pump and listen for a rattle.")
+        ("The lid is basically stuck. Take the tape off that box.", "The lid is stuck, take off the tape box.", "The lid is basically stuck. Take the tape off that box.")
+        ("We can basically keep the lid. Take the tape off that box.", "We can keep the lid, take off the tape box.", "We can keep the lid. Take the tape off that box.")
+        ("Maybe the lid should be wider.", "The lid should be wider.", "Maybe the lid should be wider.")
+        ("Yeah, you can.", "You can.", "Yeah, you can.")
+        ("Could you maybe look into the noise in the pump?", "Look into the noise in the pump.", "Look into the noise in the pump.")
+        ("can you send the letter to ana", "Send the letter to Ana.", "Send the letter to Ana.")
+        ("Paint the lid, if it is dry call me.", "Paint the lid if it is dry, call me.", "Paint the lid, if it is dry call me.")
+        ("What I want is a yard that is not messy, you know what I mean?", "What I want is a yard that is not messy.", "What I want is a yard that is not messy.")
+        ("It's kind of dangerous for the dog.", "It's dangerous for the dog.", "It's kind of dangerous for the dog.")
+        ("It breaks when obviously with the lid open it can work.", "It breaks when with the lid open it can work.", "It breaks when obviously with the lid open it can work.")
+        ("We need obviously they want a roof.", "We need they want a roof.", "We need obviously they want a roof.")
+        ("The lid is obviously loose.", "The lid is loose.", "The lid is loose.")
+    ] { std.test.assert_eq(said, after_cuts(said, wrote, .Prompt), want) }
+    for (said, wrote, want) in [
+        ("Disable the disable button when it is off.", "Disable button when it is off.", "Disable the disable button when it is off.")
+        ("It's the one the coffee shop uses.", "It's the coffee shop uses.", "It's the one the coffee shop uses.")
+        ("She called it again and it rang again.", "She called it and it rang again.", "She called it again and it rang again.")
+        ("Make it super bright, actually, like a lamp.", "Make it super like a lamp.", "Make it super bright, actually, like a lamp.")
+        ("Sing the song, the slow one, at the end.", "Sing the slow one, at the end.", "Sing the song, the slow one, at the end.")
+        ("Leave it until the until it's dry.", "Leave it until it's dry.", "Leave it until it's dry.")
+        ("The cook was like, scratch that, we have no soup.", "The cook was we have no soup.", "The cook was like, scratch that, we have no soup.")
+        ("The driver was like, oh, you can sit here.", "The driver was oh, you can sit here.", "The driver was like, oh, you can sit here.")
+        ("Ask what size it is, so it will fit.", "Ask what size it will fit.", "Ask what size it is, so it will fit.")
+        ("Paint the lid, not the box, I meant the tray.", "Paint the lid, not the tray.", "Paint the lid, not the box, I meant the tray.")
+        ("So I'm like, fine, leave it there.", "So I'm fine, leave it there.", "So I'm like, fine, leave it there.")
+        ("Okay, honestly, I'm lost.", "Okay I'm lost.", "Okay, I'm lost.")
+        ("So what she does is she does the roof, she paints it.", "So what she does the roof, she paints it.", "So what she does is she does the roof, she paints it.")
+        ("It has lids and stuff, you know what I mean?", "It has lids and stuff.", "It has lids and stuff.")
+        ("He's kind of slow today.", "He's slow today.", "He's kind of slow today.")
+        ("Ask the neighbours, like, Pat and Lee.", "Ask the neighbours Pat and Lee.", "Ask the neighbours, Pat and Lee.")
+        ("It rained, basically, the match was off.", "It rained the match was off.", "It rained, the match was off.")
+        ("He left — you know — we stayed.", "He left we stayed.", "He left — we stayed.")
+        ("The gate opened, honestly, with a loud noise.", "The gate opened with a loud noise.", "The gate opened with a loud noise.")
+        ("It seems to, like, with the lid.", "It seems to with the lid.", "It seems to, like, with the lid.")
+        ("But we could, we could wait.", "We could wait.", "But we could wait.")
+        ("We should, we could paint it and then we should wait.", "We could paint it and then we should wait.", "We should, we could paint it and then we should wait.")
+        ("I don't, I like it when they don't call.", "I like it when they don't call.", "I don't, I like it when they don't call.")
+    ] { std.test.assert_eq(said, after_cuts(said, wrote, .Clean), want) }
+}
+
+test "an edit adds no quote marks" {
+    for wrote in ["The sign says “no parking” here.", "The sign says \"no parking\" here."] {
+        for mode in [onset.core.mode.ModeKind.Prompt, onset.core.mode.ModeKind.Clean, onset.core.mode.ModeKind.Professional] { assert !is_used("The sign says no parking here.", wrote, mode) }
+    }
+    assert is_used("The sign says \"no parking\" here, um, today.", "The sign says \"no parking\" here, today.", .Prompt)
+}
