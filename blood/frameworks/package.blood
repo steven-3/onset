@@ -6,7 +6,7 @@ Package {
     ffi: Ffi {
         symbols: []
         macos: Link {
-            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreAudio", "CoreFoundation", "Foundation", "Security"]
+            frameworks: ["AppKit", "AVFoundation", "ApplicationServices", "Carbon", "CoreAudio", "CoreFoundation", "Foundation", "Security"]
         }
     }
 }

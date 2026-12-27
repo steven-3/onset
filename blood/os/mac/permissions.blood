@@ -1,0 +1,131 @@
+/// What the user allows Onset, and asking for it. Only `request` can make the system ask the user.
+namespace onset.os.mac.permissions
+
+@target(os: "macos")
+pub shareable extern service Asking {
+    @objc_class("AVCaptureDevice") fn devices() -> onset.os.mac.cf.Ref
+    @objc("authorizationStatusForMediaType:") fn status(devices: onset.os.mac.cf.Ref, media: onset.os.mac.cf.Ref) -> i64
+    @objc("requestAccessForMediaType:completionHandler:") fn ask(devices: onset.os.mac.cf.Ref, media: onset.os.mac.cf.Ref, @ptr answer: [Block])
+    fn ask_listening() -> bool = "CGRequestListenEventAccess"
+    fn ask_access(options: onset.os.mac.cf.Ref) -> bool = "AXIsProcessTrustedWithOptions"
+    @c_symbol("kAXTrustedCheckOptionPrompt") fn prompt_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("_NSConcreteStackBlock") fn stack_block() -> std.ffi.Ptr<u8>
+    @c_symbol("onset_permission_answer") fn answer_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<Block>>, bool)>
+}
+
+pub bundle System = { onset.os.mac.apps.System, onset.os.mac.hotkey.Events, onset.os.mac.ax.Access, onset.os.mac.inject.Pasteboard, onset.os.mac.layout.Layouts, Asking }
+
+/// The value of `AVMediaTypeAudio`.
+const SOUND: str = "soun"
+
+pub fn check(kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState needs { System } {
+    match kind {
+        .Microphone => microphone()
+        .Accessibility => state(onset.os.mac.ax.trusted())
+        .InputMonitoring => state(onset.os.mac.hotkey.Events.may_listen())
+    }
+}
+
+priv fn state(granted: bool) -> onset.core.ports.PermissionState { if granted { .Granted } else { .Denied } }
+
+priv fn microphone() -> onset.core.ports.PermissionState needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let sound = onset.os.mac.cf.string(SOUND)
+    defer onset.os.mac.cf.release(move sound)
+    // `AVAuthorizationStatus`: 1 is restricted, 2 denied, 3 authorized.
+    match Asking.status(Asking.devices(), sound.as_ref()) {
+        3 => .Granted
+        1 | 2 => .Denied
+        _ => .NotDetermined
+    }
+}
+
+/// Asks the user, unless they have answered already. For the microphone it waits for their answer.
+pub fn request(kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState needs { System } {
+    match kind {
+        .Microphone => {
+            let now = microphone()
+            if now is .NotDetermined { ask_for_microphone() } else { now }
+        }
+        .Accessibility => {
+            let options = onset.os.mac.cf.dictionary([onset.os.mac.cf.constant(Asking.prompt_key())], [onset.os.mac.cf.yes()])
+            defer onset.os.mac.cf.release(move options)
+            state(Asking.ask_access(options.as_ref()))
+        }
+        .InputMonitoring => state(Asking.ask_listening())
+    }
+}
+
+pub fn settings_url(kind: onset.core.error.PermissionKind) -> str {
+    let part = match kind {
+        .Microphone => "Privacy_Microphone"
+        .Accessibility => "Privacy_Accessibility"
+        .InputMonitoring => "Privacy_ListenEvent"
+    }
+    "x-apple.systempreferences:com.apple.preference.security?$part"
+}
+
+/// An Objective-C block with one number in it. The system copies it, and calls `call` with the copy.
+@derive(Copy) @repr(C)
+struct Block {
+    isa: std.ffi.Ptr<u8>
+    flags: i32 = 0
+    unused: i32 = 0
+    call: std.ffi.CFn<fn(Option<std.ffi.Ptr<Block>>, bool)>
+    /// Two numbers: zero, and the size of this struct.
+    about: std.ffi.Ptr<u8>
+    number: u64
+}
+
+struct Answer { granted: Atomic<bool>, given: std.sync.WaitFlag }
+
+fn drop(move answer: Answer) {
+    let Answer { given, .. } = move answer
+    std.sync.WaitFlag.close(move given)
+}
+
+priv fn ask_for_microphone() -> onset.core.ports.PermissionState needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let sound = onset.os.mac.cf.string(SOUND)
+    defer onset.os.mac.cf.release(move sound)
+    state(answer_to({ block => Asking.ask(Asking.devices(), sound.as_ref(), [block]) }))
+}
+
+/// Gives `ask` a block, and waits for what it is called with.
+priv fn answer_to(ask: Block -> ()) -> bool needs { System } {
+    let answer = Shared.new(Answer { granted: Atomic.new(false), given: std.sync.WaitFlag.new() })
+    let about = onset.os.mac.cf.data([0, 0, 0, 0, 0, 0, 0, 0, std.mem.size_of<Block>().to_u8(), 0, 0, 0, 0, 0, 0, 0])
+    ask(Block { isa: Asking.stack_block(), call: Asking.answer_call(), about: onset.os.mac.layout.Layouts.bytes(about.as_ref()), number: onset.os.context.lend(answer.share()) })
+    let granted = answer.with({ a =>
+        let _ = a.given.wait_timeout(std.u64.MAX)
+        a.granted.load(.Acquire)
+    })
+    Shared.release_with(move answer, drop)
+    // `about` is not given back: the system may hold its copy of the block for longer. It is 16 bytes, and
+    // the user is asked once.
+    let _ = onset.os.mac.cf.keep(move about)
+    granted
+}
+
+@c_fn("onset_permission_answer")
+fn answered(block: Option<std.ffi.Ptr<Block>>, granted: bool) {
+    let .Some(own) = block else { return }
+    let number = provide { std.Unsafe } { own.read().number }
+    let .Some(answer) = move onset.os.context.share_of<Answer>(number) else { return }
+    onset.os.context.take_back_with<Answer>(number, drop)
+    answer.with({ a =>
+        a.granted.store(granted, .Release)
+        a.given.notify_all()
+    })
+    Shared.release_with(move answer, drop)
+}
+
+pub layer onset.core.ports.Permissions.Mac: onset.core.ports.Permissions needs { System } {
+    fn check(kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState { onset.os.mac.permissions.check(kind) }
+    fn request(kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState fails { onset.core.error.InflectError } { onset.os.mac.permissions.request(kind) }
+    fn open_settings(kind: onset.core.error.PermissionKind) fails { onset.core.error.InflectError } { if !onset.os.mac.apps.open(settings_url(kind)) { fail .Io("failed to open System Settings pane for $kind") } }
+    fn can_post_events() -> bool { onset.os.mac.inject.Pasteboard.may_post() }
+    fn is_secure_keyboard_input_enabled() -> bool { onset.os.mac.secure_input.is_on() }
+}

@@ -1,0 +1,63 @@
+/// `FrontApp` of the Mac.
+namespace onset.os.mac.front_app
+
+/// The most a paste waits to learn what stands before the cursor. An app that takes longer gets the text
+/// as it is.
+const CURSOR_BUDGET_NS: u64 = 30_000_000
+
+pub bundle System = { onset.os.mac.page.System, onset.os.mac.pasted_field.Observers, onset.os.mac.account.Account }
+
+priv fn look(at_cursor: bool, is_browser: str -> bool) -> onset.core.ports.FrontNow needs { System } {
+    let .Some(front) = onset.os.mac.apps.front() else { return onset.core.ports.FrontNow { app: .None, before_cursor: .None } }
+    let field = onset.os.mac.secure_input.focused_field(front, false)
+    defer onset.os.mac.secure_input.close(move field)
+    let app = onset.core.history.AppContext { bundle_id: front.bundle_id.clone(), app_name: front.app_name.clone(), secret: field.secret.clone(), is_secure_field: field.secret is .Some(_) }
+    // Nothing more is asked of a field that takes secret text.
+    if app.is_secure_field { return onset.core.ports.FrontNow { app: .Some(app), before_cursor: .None } }
+    let focused = field.as_ref()
+    let in_browser = front.bundle_id is .Some(id) && is_browser(id)
+    if move onset.os.mac.ax.focused_window(front.pid, focused) is .Some(window) {
+        defer onset.os.mac.ax.close(move window)
+        app.window_title = window.title.clone()
+        app.page = onset.os.mac.page.read(in_browser, focused, .Some(window.element.as_ref()), onset.os.mac.page.LOOK_BUDGET_NS)
+    } else { app.page = onset.os.mac.page.read(in_browser, focused, .None, onset.os.mac.page.LOOK_BUDGET_NS) }
+    let before_cursor: Option<std.text.Char> = if at_cursor && focused is .Some(element) { onset.os.mac.ax.before_cursor(element, CURSOR_BUDGET_NS) } else { .None }
+    onset.core.ports.FrontNow { app: .Some(app), before_cursor }
+}
+
+/// Whether the app is a browser, by the style's list or by the system's.
+priv fn is_browser(known: Shared<Mutex<onset.os.mac.page.Browsers>>, id: str) -> bool needs { onset.os.mac.apps.System } { onset.core.page.is_browser(id) || opens_web_links(known, id) }
+
+priv fn opens_web_links(known: Shared<Mutex<onset.os.mac.page.Browsers>>, id: str) -> bool needs { onset.os.mac.apps.System } { known.with_mutex({ mut all => all.has(id) }) }
+
+/// Asks the system for its browsers ahead of the first dictation. The first answer in a process takes about
+/// 0.1 s, so the app calls this on a thread that nothing waits for.
+pub fn warm() needs { onset.os.mac.apps.System } { let _ = onset.os.mac.apps.web_link_apps() }
+
+priv fn no_browsers() -> Shared<Mutex<onset.os.mac.page.Browsers>> { Shared.new_mutex<onset.os.mac.page.Browsers>(onset.os.mac.page.Browsers.new()) }
+
+priv fn forget_browsers(move known: Shared<Mutex<onset.os.mac.page.Browsers>>) { Shared.release_mutex(move known) }
+
+pub layer onset.core.ports.FrontApp.Mac: onset.core.ports.FrontApp needs { System } {
+    let browsers: Shared<Mutex<onset.os.mac.page.Browsers>> = no_browsers()
+    defer forget_browsers(move browsers)
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { look(false, { id => is_browser(browsers, id) }).app.clone() }
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } {
+        let .Some(front) = onset.os.mac.apps.front() else { return onset.platform.macos.secure_input.without_an_app_in_front(onset.os.mac.secure_input.is_on()) }
+        let field = onset.os.mac.secure_input.focused_field(front, false)
+        defer onset.os.mac.secure_input.close(move field)
+        field.secret.clone()
+    }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { look(true, { id => is_browser(browsers, id) }) }
+    fn web_page(app: onset.core.history.AppContext) -> Option<onset.core.page.WebPage> { onset.os.mac.page.read_later(app, { id => is_browser(browsers, id) }) }
+    fn account_name() -> Option<str> { onset.os.mac.account.full_name() }
+    fn app_names() -> Vec<str> { onset.os.mac.apps.names() }
+    fn screen_text(budget_ms: u64) -> Option<onset.core.ports.ScreenText> { onset.os.mac.screen_text.read(budget_ms, { id => opens_web_links(browsers, id) }) }
+    fn pasted_field(app: onset.core.history.AppContext) -> Option<onset.core.ports.PastedField> { onset.os.mac.pasted_field.pasted_field(app) }
+    fn field_cursor(field: onset.core.ports.PastedField) -> Option<u64> { onset.os.mac.pasted_field.cursor(field) }
+    fn read_field(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> onset.core.ports.FieldRead { onset.os.mac.pasted_field.read(field, range) }
+    fn read_field_after_leaving(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> Option<onset.core.ports.FieldText> { onset.os.mac.pasted_field.read_after_leaving(field, range) }
+    fn is_back_in_field(field: onset.core.ports.PastedField) -> bool { onset.os.mac.pasted_field.is_back(field) }
+    fn wait_for_field(field: onset.core.ports.PastedField, at_most_ms: u64) -> onset.core.ports.FieldNews { onset.os.mac.pasted_field.wait(field, at_most_ms) }
+    fn forget_field(field: onset.core.ports.PastedField) { onset.os.mac.pasted_field.forget(field) }
+}

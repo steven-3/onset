@@ -1,0 +1,239 @@
+/// The text field a dictation was pasted into, read again while the user may correct a name in it.
+///
+/// The app tells when its text, its cursor or the focus changes (`AXObserver`), so nothing is asked of it
+/// while nothing happens. Every read asks first whether the same field still has the focus, reads only the
+/// range it is given, and gives up when its time is over.
+///
+/// A field belongs to the thread that found it: the system tells its news to that one.
+namespace onset.os.mac.pasted_field
+
+const VALUE_CHANGED: str = "AXValueChanged"
+const CURSOR_MOVED: str = "AXSelectedTextChanged"
+const FIELD_GONE: str = "AXUIElementDestroyed"
+const FOCUS_MOVED: str = "AXFocusedUIElementChanged"
+const APP_LEFT: str = "AXApplicationDeactivated"
+
+/// The most one read may take, all its questions to the app together.
+const READ_BUDGET_NS: u64 = 150_000_000
+/// The most one question may take while the notifications are asked for, in seconds.
+const OBSERVE_TIMEOUT: f32 = 0.1
+
+@target(os: "macos")
+pub shareable extern service Observers {
+    fn observer_new(pid: i32, call: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, onset.os.mac.cf.Ref, Option<std.ffi.Ptr<()>>)>, mut observer: u64) -> i32 = "AXObserverCreate"
+    fn observe(observer: onset.os.mac.cf.Ref, element: onset.os.mac.cf.Ref, what: onset.os.mac.cf.Ref, context: u64) -> i32 = "AXObserverAddNotification"
+    fn source_of(observer: onset.os.mac.cf.Ref) -> onset.os.mac.cf.Ref = "AXObserverGetRunLoopSource"
+    fn loop_remove(run_loop: onset.os.mac.cf.Ref, source: onset.os.mac.cf.Ref, mode: onset.os.mac.cf.Ref) = "CFRunLoopRemoveSource"
+    fn loop_run_in(mode: onset.os.mac.cf.Ref, seconds: f64, until_first: bool) -> i32 = "CFRunLoopRunInMode"
+    @c_symbol("kCFRunLoopDefaultMode") fn default_mode() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("onset_field_told") fn told_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, onset.os.mac.cf.Ref, Option<std.ffi.Ptr<()>>)>
+}
+
+pub bundle System = { onset.os.mac.secure_input.System, Observers }
+
+/// What the app told since the last wait.
+struct News { changed: Atomic<bool>, focus: Atomic<bool>, left: Atomic<bool> }
+
+struct Field {
+    /// Addresses of objects that are given back in `forget`. No observer is 0.
+    element: u64
+    observer: u64
+    /// What the observer has as its context.
+    context: u64
+    news: Shared<News>
+    pid: i32
+    is_electron: bool
+    /// Off only for a test, whose window never comes to the front.
+    needs_focus: bool
+    /// The app told that the user left it or that the field is gone. The system can name the app as the one
+    /// in front for a moment longer.
+    is_left: Atomic<bool>
+}
+
+/// The field with the focus in the app in front, if that is still `app`. It is given back with `forget`.
+pub fn pasted_field(app: onset.core.history.AppContext) -> Option<onset.core.ports.PastedField> needs { System } {
+    let .Some(front) = onset.os.mac.apps.front() else { return .None }
+    if front.bundle_id != app.bundle_id || onset.os.mac.secure_input.is_on() { return .None }
+    let .Some(element) = move onset.os.mac.ax.focused(front.pid, front.is_electron) else { return .None }
+    if onset.os.mac.ax.is_secure(element.as_ref()) {
+        onset.os.mac.cf.release(move element)
+        return .None
+    }
+    .Some(of(move element, front.pid, front.is_electron, true))
+}
+
+/// `element` of the app `pid` whether or not it has the focus, for checks with a window of their own.
+pub fn of_element(move element: onset.os.mac.cf.Owned, pid: i32) -> onset.core.ports.PastedField needs { System } { of(move element, pid, false, false) }
+
+priv fn of(move element: onset.os.mac.cf.Owned, pid: i32, is_electron: bool, needs_focus: bool) -> onset.core.ports.PastedField needs { System } {
+    let news = Shared.new(News { changed: Atomic.new(false), focus: Atomic.new(false), left: Atomic.new(false) })
+    let context = onset.os.context.lend(news.share())
+    let observer = observed(element.as_ref(), pid, context)
+    let field = Field { element: onset.os.mac.cf.keep(move element), observer, context, news, pid, is_electron, needs_focus, is_left: Atomic.new(false) }
+    onset.core.ports.PastedField { id: onset.os.context.lend(Shared.new(field)) }
+}
+
+/// Asks the app to tell this thread about changes in `element`. 0 when it does not tell about its text, and
+/// then the caller looks again now and then.
+priv fn observed(element: onset.os.mac.cf.Ref, pid: i32, context: u64) -> u64 needs { System } {
+    let made: u64 = 0
+    if Observers.observer_new(pid, Observers.told_call(), mut made) != 0 { return 0 }
+    let .Some(observer) = move onset.os.mac.cf.given(made) else { return 0 }
+    onset.os.mac.ax.limit(element, OBSERVE_TIMEOUT)
+    let app = onset.os.mac.ax.app(pid)
+    defer onset.os.mac.cf.release(move app)
+    onset.os.mac.ax.limit(app.as_ref(), OBSERVE_TIMEOUT)
+    if !ask(observer.as_ref(), element, VALUE_CHANGED, context) {
+        onset.os.mac.cf.release(move observer)
+        return 0
+    }
+    for what in [CURSOR_MOVED, FIELD_GONE] { let _ = ask(observer.as_ref(), element, what, context) }
+    for what in [FOCUS_MOVED, APP_LEFT] { let _ = ask(observer.as_ref(), app.as_ref(), what, context) }
+    onset.os.mac.hotkey.Events.loop_add(onset.os.mac.hotkey.Events.loop_here(), Observers.source_of(observer.as_ref()), onset.os.mac.cf.constant(Observers.default_mode()))
+    onset.os.mac.cf.keep(move observer)
+}
+
+priv fn ask(observer: onset.os.mac.cf.Ref, element: onset.os.mac.cf.Ref, what: str, context: u64) -> bool needs { System } {
+    let name = onset.os.mac.cf.string(what)
+    defer onset.os.mac.cf.release(move name)
+    Observers.observe(observer, element, name.as_ref(), context) == 0
+}
+
+@c_fn("onset_field_told")
+fn told(_observer: Option<std.ffi.Ptr<u8>>, _element: Option<std.ffi.Ptr<u8>>, what: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) {
+    let said = provide { onset.os.mac.cf.Cf } { onset.os.mac.cf.text_of(what) ?? "" }
+    onset.os.context.with<News>(context, { news =>
+        if said == VALUE_CHANGED || said == CURSOR_MOVED { news.changed.store(true, .Relaxed) } else if said == FOCUS_MOVED { news.focus.store(true, .Relaxed) } else { news.left.store(true, .Relaxed) }
+    })
+}
+
+/// Runs `use_it` with the field, or gives `none` when it was forgotten.
+priv fn with<R>(field: onset.core.ports.PastedField, move none: R, use_it: Field -> R from { use_it }) -> R {
+    let .Some(own) = move onset.os.context.share_of<Field>(field.id) else { return none }
+    let result = own.with(use_it)
+    Shared.release_with(move own, drop)
+    result
+}
+
+priv fn drop(move field: Field) {
+    let Field { news, .. } = move field
+    Shared.release(move news)
+}
+
+/// The app tells nothing any more after this, which is called on the thread that found the field.
+pub fn forget(field: onset.core.ports.PastedField) needs { System } {
+    onset.os.context.take_back_with<Field>(field.id, { move own =>
+        if move onset.os.mac.cf.given(own.observer) is .Some(observer) {
+            Observers.loop_remove(onset.os.mac.hotkey.Events.loop_here(), Observers.source_of(observer.as_ref()), onset.os.mac.cf.constant(Observers.default_mode()))
+            onset.os.mac.cf.release(move observer)
+        }
+        onset.os.context.take_back<News>(own.context)
+        if move onset.os.mac.cf.given(own.element) is .Some(element) { onset.os.mac.cf.release(move element) }
+        drop(move own)
+    })
+}
+
+priv fn Field.at(f: Field) -> onset.os.mac.cf.Ref needs { onset.os.mac.cf.Cf } { onset.os.mac.cf.borrowed(f.element) }
+
+priv fn Field.is_in_front(f: Field) -> bool needs { System } { !f.is_left.load(.Relaxed) && (!f.needs_focus || onset.os.mac.apps.front_pid() == .Some(f.pid)) }
+
+priv fn Field.has_focus(f: Field) -> bool needs { System } {
+    if !f.needs_focus { return true }
+    let .Some(focused) = move onset.os.mac.ax.focused(f.pid, f.is_electron) else { return false }
+    defer onset.os.mac.cf.release(move focused)
+    onset.os.mac.cf.Cf.equal(focused.as_ref(), f.at())
+}
+
+pub fn cursor(field: onset.core.ports.PastedField) -> Option<u64> needs { System } {
+    with<Option<u64>>(field, .None, { f =>
+        onset.os.mac.ax.limit(f.at(), (READ_BUDGET_NS.to_f64() / 1e9).to_f32())
+        cursor_in(f.at())
+    })
+}
+
+priv fn cursor_in(element: onset.os.mac.cf.Ref) -> Option<u64> needs { System } { if onset.os.mac.ax.range(element, "AXSelectedTextRange") is .Some(selected) && selected.length == 0 && selected.location >= 0 { .Some(selected.location.to_u64()) } else { .None } }
+
+pub fn read(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> onset.core.ports.FieldRead needs { System } {
+    with<onset.core.ports.FieldRead>(field, .Left, { f =>
+        let deadline = std.perf.now_ns() + READ_BUDGET_NS
+        if !f.is_in_front() || onset.os.mac.secure_input.is_on() || !f.has_focus() || onset.os.mac.ax.is_secure(f.at()) { return .Left }
+        if text(f.at(), range, deadline) is .Some(found) { .Text(found.clone()) } else { .Unreadable }
+    })
+}
+
+pub fn read_after_leaving(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> Option<onset.core.ports.FieldText> needs { System } {
+    with<Option<onset.core.ports.FieldText>>(field, .None, { f =>
+        if !f.is_in_front() || onset.os.mac.secure_input.is_on() || onset.os.mac.ax.is_secure(f.at()) { return .None }
+        text(f.at(), range, std.perf.now_ns() + READ_BUDGET_NS)
+    })
+}
+
+priv fn text(element: onset.os.mac.cf.Ref, range: onset.core.voice.Span, deadline: u64) -> Option<onset.core.ports.FieldText> needs { System } {
+    if !onset.os.mac.ax.may_ask(element, deadline) { return .None }
+    let .Some(count) = onset.os.mac.ax.number(element, "AXNumberOfCharacters") else { return .None }
+    if count < 0 || !onset.os.mac.ax.may_ask(element, deadline) { return .None }
+    let length = count.to_u64()
+    let cursor = cursor_in(element)
+    let start = std.num.min(range.start, length)
+    if !onset.os.mac.ax.may_ask(element, deadline) { return .None }
+    let end = std.num.min(range.end, length)
+    let read = string(element, start, end)
+    if read is .None {
+        // Chromium counts the breaks between paragraphs in the length and not in a range, and reads
+        // nothing of a range that goes past the end. Its text markers count as it reads.
+        if !onset.os.mac.ax.may_ask(element, deadline) { return .None }
+        let .Some(in_markers) = length_in_markers(element) else { return .None }
+        length = in_markers
+        end = std.num.min(range.end, length)
+        if !onset.os.mac.ax.may_ask(element, deadline) { return .None }
+        read = string(element, std.num.min(start, end), end)
+    }
+    let .Some(text) = read else { return .None }
+    .Some(onset.core.ports.FieldText { text: text.clone(), start, at_end: end == length, cursor })
+}
+
+priv fn string(element: onset.os.mac.cf.Ref, start: u64, end: u64) -> Option<str> needs { System } {
+    if end <= start { return .Some("") }
+    onset.os.mac.ax.text_in_range(element, onset.os.mac.cf.Range { location: start.to_i64(), length: (end - start).to_i64() })
+}
+
+priv fn length_in_markers(element: onset.os.mac.cf.Ref) -> Option<u64> needs { System } {
+    let .Some(whole) = move onset.os.mac.ax.value_about(element, "AXTextMarkerRangeForUIElement", element) else { return .None }
+    defer onset.os.mac.cf.release(move whole)
+    let .Some(length) = onset.os.mac.ax.number_about(element, "AXLengthForTextMarkerRange", whole.as_ref()) else { return .None }
+    if length < 0 { .None } else { .Some(length.to_u64()) }
+}
+
+pub fn is_back(field: onset.core.ports.PastedField) -> bool needs { System } {
+    with(field, false, { f =>
+        if onset.os.mac.apps.front_pid() != .Some(f.pid) || !f.has_focus() { return false }
+        f.is_left.store(false, .Relaxed)
+        f.news.with({ news =>
+            news.left.store(false, .Relaxed)
+            news.focus.store(false, .Relaxed)
+        })
+        true
+    })
+}
+
+pub fn wait(field: onset.core.ports.PastedField, at_most_ms: u64) -> onset.core.ports.FieldNews needs { System } {
+    with<onset.core.ports.FieldNews>(field, .Left, { f =>
+        if f.observer == 0 { onset.os.mac.clock.sleep(at_most_ms * 1_000_000) } else { f.news.with({ news => run_until_told(news, std.perf.now_ns() + at_most_ms * 1_000_000) }) }
+        let (changed, focus, left) = f.news.with({ news => (news.changed.swap(false, .Relaxed), news.focus.swap(false, .Relaxed), news.left.swap(false, .Relaxed)) })
+        if left { f.is_left.store(true, .Relaxed) }
+        // An app can move the focus without the user: within a field, or away and back.
+        if (focus && !f.has_focus()) || !f.is_in_front() { .Left } else if changed { .Changed } else { .Nothing }
+    })
+}
+
+priv fn run_until_told(news: News, deadline: u64) needs { System } {
+    loop {
+        let left = deadline.saturating_sub(std.perf.now_ns())
+        // Comes back after the first thing the app tells.
+        let _ = Observers.loop_run_in(onset.os.mac.cf.constant(Observers.default_mode()), left.to_f64() / 1e9, true)
+        if left == 0 || news.changed.load(.Relaxed) || news.focus.load(.Relaxed) || news.left.load(.Relaxed) { return }
+    }
+}
+
+/// Whether the app tells about changes.
+pub fn is_told(field: onset.core.ports.PastedField) -> bool { with(field, false, { f => f.observer != 0 }) }

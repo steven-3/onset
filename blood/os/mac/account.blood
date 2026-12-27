@@ -1,0 +1,36 @@
+/// The person at this Mac: the name on their account and the language they chose.
+namespace onset.os.mac.account
+
+@target(os: "macos")
+pub shareable extern service Account {
+    fn name() -> onset.os.mac.cf.Ref = "NSFullUserName"
+    fn languages() -> Option<onset.os.mac.cf.Owned> = "CFLocaleCopyPreferredLanguages"
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Account }
+
+/// The full name on the account, as the person or their computer's setup wrote it. `None` when the system
+/// has none. It is for the end of the person's own mails: never log it or send it.
+pub fn full_name() -> Option<str> needs { System } {
+    let pool = onset.os.mac.cf.pool()
+    defer onset.os.mac.cf.drain(move pool)
+    let name = onset.core.chars.trimmed(onset.os.mac.cf.text_of(Account.name()) ?? "")
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+/// The first of the languages the user set for this computer, as a tag such as `en-US`.
+pub fn first_language() -> Option<str> needs { System } {
+    let .Some(languages) = move Account.languages() else { return .None }
+    defer onset.os.mac.cf.release(move languages)
+    let all = onset.os.mac.cf.array_of(languages.as_ref())
+    if all.is_empty() { .None } else { onset.os.mac.cf.text_of(all[0]) }
+}
+
+test "the account has a name, and the Mac a language" {
+    provide { System } {
+        // Nothing of them is shown here.
+        if full_name() is .Some(name) { assert onset.core.chars.trim(name).len() == name.len() }
+        assert (first_language() ?? "").len() >= 2
+        assert mac_frameworks.linked()
+    }
+}

@@ -1,0 +1,74 @@
+namespace compare.platform.macos.system
+
+priv bundle System = { onset.os.mac.front_app.System, onset.os.mac.permissions.System, onset.os.mac.memory.Pressure }
+
+priv fn number_for(text: str) -> u64 {
+    let number: u64 = 7
+    for i in 0..text.len() { number = (number * 31 + text.byte(i).to_u64()) % 1_000_003 }
+    number
+}
+
+@derive(std.Json)
+priv struct Front { pid: i32, id: Option<str>, name: str, is_electron: bool }
+
+priv fn front() -> Option<Front> needs { System } { if onset.os.mac.apps.front() is .Some(app) { .Some(Front { pid: app.pid, id: app.bundle_id.clone(), name: app.app_name.clone(), is_electron: app.is_electron }) } else { .None } }
+
+priv fn names() -> Vec<u64> needs { System } {
+    let all: Vec<u64> = []
+    for name in onset.os.mac.apps.names() { all.push(number_for(name)) }
+    all
+}
+
+@derive(std.Json)
+priv struct Person { name: Option<u64>, language: Option<str> }
+
+priv fn person() -> Person needs { System } { Person { name: if onset.os.mac.account.full_name() is .Some(name) { .Some(number_for(name)) } else { .None }, language: onset.os.mac.account.first_language() } }
+
+@derive(std.Json, Copy)
+priv struct Private { secure_input: bool, locked: bool, password_window: bool }
+
+priv fn private_now() -> Private needs { System } { Private { secure_input: onset.os.mac.secure_input.is_on(), locked: onset.os.mac.secure_input.is_screen_locked(), password_window: onset.os.mac.secure_input.is_password_window_open() } }
+
+@derive(std.Json)
+priv struct Allowed { state: str, settings: str }
+
+priv fn permission(name: str) -> Allowed needs { System } {
+    let kind: onset.core.error.PermissionKind = match name {
+        "microphone" => .Microphone
+        "accessibility" => .Accessibility
+        _ => .InputMonitoring
+    }
+    Allowed { state: onset.os.mac.permissions.check(kind).as_str(), settings: onset.os.mac.permissions.settings_url(kind) }
+}
+
+@derive(std.Json, Copy)
+priv struct Browser { opens: bool, is_one: bool, of_electron: bool }
+
+priv fn browser(id: str) -> Browser needs { System } {
+    let known = onset.os.mac.page.Browsers.new()
+    let opens = known.has(id)
+    Browser { opens, is_one: onset.platform.macos.browser.Browser.of_app(id, false, { _ => opens }) is .Some(_), of_electron: onset.platform.macos.browser.Browser.of_app(id, true, { _ => opens }) is .Some(_) }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { System } {
+    match name {
+        "front" => c.run<bool, Option<Front>> { _ => front() }
+        "names" => c.run<bool, Vec<u64>> { _ => names() }
+        "person" => c.run<bool, Person> { _ => person() }
+        "memory" => c.run<bool, Option<u64>> { _ => onset.os.mac.memory.total_bytes() }
+        "private" => c.run<bool, Private> { _ => private_now() }
+        "permission" => c.run<str, Allowed> { name => permission(name) }
+        "may_post" => c.run<bool, bool> { _ => onset.os.mac.inject.Pasteboard.may_post() }
+        "label" => c.run<str, Option<str>> { name => onset.os.mac.layout.label(name) }
+        "paste_key" => c.run<bool, u16> { _ => onset.os.mac.layout.paste_key() }
+        "browser" => c.run<str, Browser> { id => browser(id) }
+        _ => {}
+    }
+}
+
+@export("compare_platform_macos_system")
+pub fn call(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.os.mac.cf.Cf, onset.os.mac.ax.Access, onset.os.mac.apps.Workspace, onset.os.mac.hotkey.Events, onset.os.mac.clock.Clocks, onset.os.mac.secure_input.Session, onset.os.mac.page.Addresses, onset.os.mac.pasted_field.Observers, onset.os.mac.account.Account, onset.os.mac.inject.Pasteboard, onset.os.mac.layout.Layouts, onset.os.mac.permissions.Asking, onset.os.mac.memory.Pressure } {
+        compare.answer(name, input, time, mut out, { name, mut c => table(name, mut c) })
+    }
+}

@@ -1,7 +1,7 @@
 namespace onset.os.mac.keychain
 
 test "a key is saved, changed, read and deleted" {
-    provide { System, std.Unsafe } {
+    provide { System } {
         // A name of its own, so that no key of a user is ever touched.
         let service = "onset.blood.test.${std.perf.now_ns()}"
         defer delete(service, "key")?
@@ -13,5 +13,22 @@ test "a key is saved, changed, read and deleted" {
         assert get(service, "key")? is .None
         delete(service, "key")?
         assert mac_frameworks.linked()
+    }
+}
+
+test "the store of the app says what went wrong, and gives back what it kept" {
+    let service = "onset.blood.test.${std.perf.now_ns()}"
+    provide { onset.core.ports.SecretStore.Keychain(service), System } {
+        let key = onset.core.ids.SecretRef { text: " provider.key " }
+        defer onset.core.ports.SecretStore.delete(key)?
+        assert onset.core.ports.SecretStore.get(key)? is .None
+        onset.core.ports.SecretStore.set(key, "sëcret")?
+        assert (onset.core.ports.SecretStore.get(key)? ?? "") == "sëcret"
+        // Spaces around the name do not count.
+        assert (get(service, "provider.key")? ?? "") == "sëcret"
+        let empty = onset.core.ids.SecretRef { text: "  " }
+        assert (try onset.core.ports.SecretStore.get(empty)) == .Err(.Io("secret reference cannot be empty"))
+        let refused = "${told("get", "provider.key", -25293)}"
+        assert refused.starts_with("i/o error: keychain get failed for 'provider.key': ") && !refused.contains("sëcret")
     }
 }

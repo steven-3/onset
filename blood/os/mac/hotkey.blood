@@ -1,0 +1,466 @@
+/// The global shortcuts: an event tap that sees every key before the app in front does. It runs on a
+/// thread of its own. `onset.platform.hotkey.state` decides what a key does.
+///
+/// `event` answers for every key the user types, so it never waits: what other threads change it takes
+/// with `try_with`, and what it has to say goes into a queue without a limit. A trap in it ends only that
+/// call, and `tapped` then lets the key through. The state machine is outside its slot while a key is
+/// worked on, so after a trap the slot is empty, and the next key starts with a new machine.
+namespace onset.os.mac.hotkey
+
+/// Marks the keys that Onset itself sends, which are no shortcut: `INFLECT` in ASCII.
+pub const OWN_EVENT: i64 = 0x0049_4e46_4c45_4354
+
+const KEY_DOWN: u32 = 10
+const KEY_UP: u32 = 11
+const FLAGS_CHANGED: u32 = 12
+const TAP_TIMED_OUT: u32 = 0xffff_fffe
+const TAP_TURNED_OFF: u32 = 0xffff_ffff
+
+const FIELD_REPEAT: u32 = 8
+const FIELD_KEY: u32 = 9
+const FIELD_USER_DATA: u32 = 42
+
+/// `kCGEventSourceStateCombinedSessionState` and `kCGEventSourceStateHIDSystemState`.
+const SESSION_STATE: i32 = 0
+const HARDWARE_STATE: i32 = 1
+
+const KEEP: i32 = 1
+const SWALLOW: i32 = 2
+
+@target(os: "macos")
+pub shareable extern service Events {
+    fn may_listen() -> bool = "CGPreflightListenEventAccess"
+    fn tap_new(place: u32, order: u32, options: u32, mask: u64, call: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, onset.os.mac.cf.Ref, Option<std.ffi.Ptr<()>>) -> Option<onset.os.mac.cf.Ref>>, context: u64) -> Option<onset.os.mac.cf.Owned> = "CGEventTapCreate"
+    fn tap_enable(tap: onset.os.mac.cf.Ref, on: bool) = "CGEventTapEnable"
+    fn tap_is_enabled(tap: onset.os.mac.cf.Ref) -> bool = "CGEventTapIsEnabled"
+    fn field(event: onset.os.mac.cf.Ref, field: u32) -> i64 = "CGEventGetIntegerValueField"
+    fn flags(event: onset.os.mac.cf.Ref) -> u64 = "CGEventGetFlags"
+    fn timestamp(event: onset.os.mac.cf.Ref) -> u64 = "CGEventGetTimestamp"
+    fn key_state(state: i32, key: u16) -> bool = "CGEventSourceKeyState"
+    fn flags_state(state: i32) -> u64 = "CGEventSourceFlagsState"
+    fn secure_input() -> bool = "IsSecureEventInputEnabled"
+    fn tap_source(allocator: Option<onset.os.mac.cf.Ref>, tap: onset.os.mac.cf.Ref, order: i64) -> Option<onset.os.mac.cf.Owned> = "CFMachPortCreateRunLoopSource"
+    fn tap_is_valid(tap: onset.os.mac.cf.Ref) -> bool = "CFMachPortIsValid"
+    fn tap_invalidate(tap: onset.os.mac.cf.Ref) = "CFMachPortInvalidate"
+    fn source_new(allocator: Option<onset.os.mac.cf.Ref>, order: i64, context: SourceContext) -> Option<onset.os.mac.cf.Owned> = "CFRunLoopSourceCreate"
+    fn source_signal(source: onset.os.mac.cf.Ref) = "CFRunLoopSourceSignal"
+    fn source_invalidate(source: onset.os.mac.cf.Ref) = "CFRunLoopSourceInvalidate"
+    fn loop_here() -> onset.os.mac.cf.Ref = "CFRunLoopGetCurrent"
+    fn loop_add(run_loop: onset.os.mac.cf.Ref, source: onset.os.mac.cf.Ref, mode: onset.os.mac.cf.Ref) = "CFRunLoopAddSource"
+    fn loop_run() = "CFRunLoopRun"
+    fn loop_stop(run_loop: onset.os.mac.cf.Ref) = "CFRunLoopStop"
+    fn loop_wake(run_loop: onset.os.mac.cf.Ref) = "CFRunLoopWakeUp"
+    @c_symbol("kCFRunLoopCommonModes") fn common_modes() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("onset_hotkey_tap") fn tap_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, onset.os.mac.cf.Ref, Option<std.ffi.Ptr<()>>) -> Option<onset.os.mac.cf.Ref>>
+    @c_symbol("onset_hotkey_wake") fn wake_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+    fn guarded(kind: u32, event: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) -> i32 = "onset_hotkey_event"
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Events, onset.os.mac.ax.Access, onset.os.mac.clock.Clocks }
+
+@repr(C)
+struct SourceContext {
+    version: i64
+    info: u64
+    unused: [u64; 7]
+    perform: std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+}
+
+/// What the thread of the tap and the listener share.
+struct Tap {
+    /// Used only on the thread of the tap. Empty while a key is worked on, and after a trap.
+    machine: Mutex<Option<onset.platform.hotkey.state.HotkeyStateMachine>>
+    /// `generation` goes up with every change of it, and `taken` is the one that the machine has.
+    wanted: Mutex<onset.platform.hotkey.state.CompiledShortcuts>
+    generation: Atomic<u64>
+    taken: Atomic<u64>
+    /// Whether the app in front does not get the keys of a shortcut: only an active tap can do that.
+    swallows: Atomic<bool>
+    is_active_tap: Atomic<bool>
+    config: onset.platform.hotkey.state.HotkeyConfig
+    timebase: onset.platform.macos.clock.MachTimebase
+    signals: onset.platform.hotkey.tap_select.TapSignals
+    news: std.sync.Sink<onset.core.ports.HotkeyNews>
+    /// Addresses of the tap, of the run loop and of the source that wakes it, all alive while the thread
+    /// runs.
+    port: Atomic<u64>
+    run_loop: Atomic<u64>
+    source: Atomic<u64>
+    stopping: Atomic<bool>
+    /// Set once the thread runs its loop or has given up. `runs` says which.
+    ready: std.sync.WaitFlag
+    runs: Atomic<bool>
+}
+
+fn drop(move t: Tap) {
+    let Tap { machine, wanted, news, ready, .. } = move t
+    let _ = Mutex.into_inner(move machine)
+    let _ = Mutex.into_inner(move wanted)
+    std.sync.Sink.release(move news)
+    std.sync.WaitFlag.close(move ready)
+}
+
+linear struct Running { tap: Shared<Tap>, thread: std.sys.Thread<()>, number: u64 }
+
+/// Hears the shortcuts from `start` on.
+pub linear struct Listener {
+    priv running: Option<Running> = .None
+    /// The shortcut of `running`.
+    priv binding: onset.core.settings.HotkeyBinding = onset.core.settings.HotkeyBinding {}
+    priv paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = .None
+    priv config: onset.platform.hotkey.state.HotkeyConfig = onset.platform.hotkey.state.HotkeyConfig {}
+}
+
+pub fn Listener.new() -> Listener { Listener {} }
+
+fn compile(binding: onset.core.settings.HotkeyBinding) -> onset.platform.hotkey.state.CompiledBinding fails { onset.core.error.InflectError } {
+    match try onset.platform.hotkey.state.CompiledBinding.compile(binding) {
+        .Ok(compiled) => compiled
+        .Err(why) => fail .Deliver("invalid hotkey binding: $why")
+    }
+}
+
+/// Sends every press of `binding` to `news` until `stop`. The keys do not reach the app in front when
+/// Accessibility allows to hold them back.
+pub fn Listener.start(mut l: Listener, binding: onset.core.settings.HotkeyBinding, news: std.sync.Sink<onset.core.ports.HotkeyNews>) needs { System, std.sys.Threads } fails { onset.core.error.InflectError } {
+    let hold = compile(binding)?
+    // Asking for a tap without permission would make the system ask the user, at any moment.
+    if !Events.may_listen() && !onset.os.mac.ax.trusted() { fail .Permission(.InputMonitoring) }
+    l.stop()
+    l.binding = binding.clone()
+    let running = begin(onset.platform.hotkey.state.CompiledShortcuts { hold, paste_last: l.paste_last }, l.config, news, true)?
+    l.hold(move running)
+}
+
+fn begin(
+    shortcuts: onset.platform.hotkey.state.CompiledShortcuts,
+    config: onset.platform.hotkey.state.HotkeyConfig,
+    news: std.sync.Sink<onset.core.ports.HotkeyNews>,
+    tapped: bool,
+) -> Running needs { System, std.sys.Threads } fails { onset.core.error.InflectError } {
+    let tap = Shared.new(Tap {
+        machine: Mutex.new(.Some(onset.platform.hotkey.state.HotkeyStateMachine.new(shortcuts, config)))
+        wanted: Mutex.new(shortcuts)
+        generation: Atomic.new(0)
+        taken: Atomic.new(0)
+        swallows: Atomic.new(false)
+        is_active_tap: Atomic.new(false)
+        config
+        timebase: onset.os.mac.clock.timebase()
+        signals: onset.platform.hotkey.tap_select.TapSignals.new()
+        news: news.share()
+        port: Atomic.new(0)
+        run_loop: Atomic.new(0)
+        source: Atomic.new(0)
+        stopping: Atomic.new(false)
+        ready: std.sync.WaitFlag.new()
+        runs: Atomic.new(false)
+    })
+    let number = onset.os.context.lend(tap.share())
+    let options = std.sys.Thread.Options { name: .Some("inflect-hotkey") }
+    match move std.sys.Thread.spawn((number, shortcuts.may_swallow(), tapped), options, { move job => listen(job.0, job.1, job.2) }) {
+        .Ok(thread) => {
+            let _ = tap.with({ t => t.ready.wait_timeout(std.u64.MAX) })
+            let running = Running { tap, thread, number }
+            if running.tap.with({ t => t.runs.load(.Acquire) }) { return running }
+            end(move running)
+            fail refusal()
+        }
+        .Err(refused) => {
+            let why = "failed to spawn hotkey thread: ${refused.error}"
+            let std.sys.Thread.SpawnError { .. } = move refused
+            onset.os.context.take_back_with<Tap>(number, drop)
+            Shared.release_with(move tap, drop)
+            fail .Io(why)
+        }
+    }
+}
+
+/// Why the system made no tap.
+fn refusal() -> onset.core.error.InflectError needs { System } {
+    let (listening, trusted) = (Events.may_listen(), onset.os.mac.ax.trusted())
+    if !listening && !trusted { return .Permission(.InputMonitoring) }
+    if listening && trusted { return .Deliver("event tap creation failed despite granted permissions") }
+    .Deliver("event tap creation failed (listen_event_access=$listening, accessibility_trusted=$trusted)")
+}
+
+/// Ends the thread and waits for it.
+fn end(move r: Running) needs { onset.os.mac.cf.Cf, Events } {
+    let Running { tap, thread, number } = move r
+    tap.with({ t =>
+        t.stopping.store(true, .Release)
+        // The source stops the loop from within, so this also works right after the start.
+        if t.runs.load(.Acquire) { wake(t) }
+    })
+    std.sys.Thread.join(move thread)
+    onset.os.context.take_back_with<Tap>(number, drop)
+    Shared.release_with(move tap, drop)
+}
+
+/// Has `woken` run on the thread of the tap.
+fn wake(t: Tap) needs { onset.os.mac.cf.Cf, Events } {
+    Events.source_signal(onset.os.mac.cf.borrowed(t.source.load(.Acquire)))
+    Events.loop_wake(onset.os.mac.cf.borrowed(t.run_loop.load(.Acquire)))
+}
+
+fn Listener.hold(mut l: Listener, move running: Running) needs { onset.os.mac.cf.Cf, Events } { if move std.mem.replace(mut l.running, .Some(running)) is .Some(last) { end(move last) } }
+
+pub fn Listener.stop(mut l: Listener) needs { onset.os.mac.cf.Cf, Events } { if move l.running.take() is .Some(running) { end(move running) } }
+
+pub fn Listener.release(move l: Listener) needs { onset.os.mac.cf.Cf, Events } {
+    l.stop()
+    let Listener { running, .. } = move l
+    if move running is .Some(left) { end(move left) }
+}
+
+fn change(t: Tap, edit: (mut onset.platform.hotkey.state.CompiledShortcuts) -> () from { edit }) {
+    t.wanted.with(edit)
+    let _ = t.generation.fetch_add(1, .Release)
+}
+
+pub fn Listener.update_binding(mut l: Listener, binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } {
+    let hold = compile(binding)?
+    if l.running is .Some(running) {
+        l.binding = binding.clone()
+        running.tap.with({ t => change(t, { mut shortcuts => shortcuts.hold = hold }) })
+    }
+}
+
+/// The shortcut that pastes the last dictation, or none.
+pub fn Listener.set_paste_last(mut l: Listener, binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {
+    let paste_last: Option<onset.platform.hotkey.state.CompiledBinding> = if binding is .Some(keys) { .Some(compile(keys)?) } else { .None }
+    l.paste_last = paste_last
+    if l.running is .Some(running) { running.tap.with({ t => change(t, { mut shortcuts => shortcuts.paste_last = paste_last }) }) }
+}
+
+fn kind_of(t: Tap) -> onset.core.diagnostics.HotkeyTapKind { if t.is_active_tap.load(.Acquire) { .Active } else { .ListenOnly } }
+
+pub fn Listener.stats(l: Listener) -> onset.core.diagnostics.HotkeyTapStats {
+    let .Some(running) = l.running else { return onset.core.diagnostics.HotkeyTapStats {} }
+    running.tap.with({ t => onset.core.diagnostics.HotkeyTapStats { tap_kind: .Some(kind_of(t)), received_event: t.signals.received_event(), reenable_count: t.signals.reenable_count() } })
+}
+
+/// Makes sure that the shortcut is heard, for example after the Mac slept: turns the tap on again or
+/// makes a new one, and has the keyboard asked what is still held. With a new tap while the shortcut was
+/// held comes an `Up`, so that no recording goes on for ever.
+pub fn Listener.ensure_active(mut l: Listener) -> onset.core.diagnostics.HotkeyTapCheck needs { System, std.sys.Threads } fails { onset.core.error.InflectError } {
+    let .Some(running) = l.running else { return .NotRunning }
+    if !running.thread.is_finished() {
+        let check = running.tap.with({ t => turned_on(t) })
+        if check is .Some(done) { return done }
+    }
+    let binding = l.binding.clone()
+    let news = running.tap.with({ t =>
+        release_if_active(t)
+        t.news.share()
+    })
+    defer std.sync.Sink.release(move news)
+    l.stop()
+    l.start(binding, news)?
+    .Recreated { tap_kind: l.stats().tap_kind ?? .ListenOnly }
+}
+
+/// `None` when the tap is of no use any more.
+fn turned_on(t: Tap) -> Option<onset.core.diagnostics.HotkeyTapCheck> needs { onset.os.mac.cf.Cf, Events } {
+    let port = onset.os.mac.cf.borrowed(t.port.load(.Acquire))
+    if !Events.tap_is_valid(port) { return .None }
+    let check: onset.core.diagnostics.HotkeyTapCheck = .AlreadyEnabled
+    if !Events.tap_is_enabled(port) {
+        Events.tap_enable(port, true)
+        if !Events.tap_is_enabled(port) { return .None }
+        check = .Reenabled { count: t.signals.record_reenable() }
+    }
+    t.signals.request_reconcile()
+    wake(t)
+    .Some(check)
+}
+
+fn send(t: Tap, event: onset.core.ports.HotkeyEvent) { let _ = t.news.try_send(.Pressed(event)) }
+
+fn release_if_active(t: Tap) needs { onset.os.mac.clock.Clocks } {
+    if !t.signals.is_shortcut_active() { return }
+    t.signals.set_shortcut_active(false)
+    send(t, onset.core.ports.HotkeyEvent { kind: .Up, at_ms: onset.os.mac.clock.epoch_ms() })
+}
+
+/// The thread.
+priv fn listen(number: u64, wants_swallow: bool, tapped: bool) needs { System } {
+    let .Some(own) = move onset.os.context.share_of<Tap>(number) else { return }
+    own.with({ t =>
+        if tapped { with_tap(t, number, wants_swallow) } else { run(t, number, .None) }
+        // For a start that came to nothing. Otherwise somebody has read it long ago.
+        t.ready.notify_all()
+    })
+    Shared.release_with(move own, drop)
+}
+
+fn with_tap(t: Tap, number: u64, wants_swallow: bool) needs { System } {
+    let mask = (1u64 << KEY_DOWN) | (1u64 << KEY_UP) | (1u64 << FLAGS_CHANGED)
+    let access = onset.platform.hotkey.tap_select.Access { accessibility: onset.os.mac.ax.trusted(), listening: Events.may_listen() }
+    // The session's events, before all others that listen.
+    let .Some(selected) = move onset.platform.hotkey.tap_select.select_tap<onset.os.mac.cf.Owned>(wants_swallow, access, { kind => Events.tap_new(1, 0, if kind is .Active { 0 } else { 1 }, mask, Events.tap_call(), number) }) else { return }
+    let onset.platform.hotkey.tap_select.SelectedTap { tap, kind, swallow_enabled } = move selected
+    defer onset.os.mac.cf.release(move tap)
+    t.is_active_tap.store(kind is .Active, .Release)
+    t.swallows.store(swallow_enabled, .Release)
+    t.port.store(tap.as_ref().address(), .Release)
+    if move Events.tap_source(.None, tap.as_ref(), 0) is .Some(source) {
+        run(t, number, .Some(source.as_ref()))
+        Events.tap_enable(tap.as_ref(), false)
+        Events.source_invalidate(source.as_ref())
+        onset.os.mac.cf.release(move source)
+    }
+    Events.tap_invalidate(tap.as_ref())
+}
+
+/// Runs the loop of this thread until `end`.
+fn run(t: Tap, number: u64, taps: Option<onset.os.mac.cf.Ref>) needs { onset.os.mac.cf.Cf, Events } {
+    let here = Events.loop_here()
+    let modes = onset.os.mac.cf.constant(Events.common_modes())
+    let context = SourceContext { version: 0, info: number, unused: [0; 7], perform: Events.wake_call() }
+    if move Events.source_new(.None, 0, context) is .Some(source) {
+        Events.loop_add(here, source.as_ref(), modes)
+        if taps is .Some(tap) { Events.loop_add(here, tap, modes) }
+        t.run_loop.store(here.address(), .Release)
+        t.source.store(source.as_ref().address(), .Release)
+        t.runs.store(true, .Release)
+        t.ready.notify_all()
+        Events.loop_run()
+        Events.source_invalidate(source.as_ref())
+        onset.os.mac.cf.release(move source)
+    }
+}
+
+/// What the loop runs after `wake`: everything that a key must not wait for.
+@c_fn("onset_hotkey_wake")
+fn woken(context: Option<std.ffi.Ptr<()>>) {
+    provide { onset.os.mac.cf.Cf, Events, onset.os.mac.ax.Access, onset.os.mac.clock.Clocks } {
+        with_tap_of(context, { t =>
+            if t.stopping.load(.Acquire) {
+                Events.loop_stop(Events.loop_here())
+                return
+            }
+            if t.signals.take_reconcile() { reconcile(t) }
+            if t.signals.take_first_event() is .Some(unit) { let _ = t.news.try_send(.FirstEvent { tap_kind: kind_of(t), unit }) }
+            if t.signals.take_reenable() is .Some(count) { let _ = t.news.try_send(.Reenabled { count }) }
+        })
+    }
+}
+
+/// The number is in use only while the share is taken, so a trap in `body` does not lock it for ever.
+fn with_tap_of(context: Option<std.ffi.Ptr<()>>, body: Tap -> () from { body }) {
+    let .Some(at) = context else { return }
+    let .Some(own) = move onset.os.context.share_of<Tap>(at.raw()) else { return }
+    own.with(body)
+    Shared.release_with(move own, drop)
+}
+
+/// What the system calls with every key. A trap in `event` gives 0, and then the key goes on to the
+/// app: a fault of ours must not eat what the user types.
+@c_fn("onset_hotkey_tap")
+fn tapped(_proxy: Option<std.ffi.Ptr<u8>>, kind: u32, event: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) -> Option<onset.os.mac.cf.Ref> {
+    provide { Events } { if Events.guarded(kind, event, context) == SWALLOW { .None } else { .Some(event) } }
+}
+
+@c_fn("onset_hotkey_event")
+fn event(kind: u32, event: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) -> i32 {
+    let answer = KEEP
+    provide { onset.os.mac.cf.Cf, Events, onset.os.mac.ax.Access, onset.os.mac.clock.Clocks } { with_tap_of(context, { t => if hear(t, kind, event) { answer = SWALLOW } }) }
+    answer
+}
+
+/// Whether the app in front does not get this key.
+fn hear(t: Tap, kind: u32, event: onset.os.mac.cf.Ref) -> bool needs { System } {
+    if kind == TAP_TIMED_OUT || kind == TAP_TURNED_OFF {
+        Events.tap_enable(onset.os.mac.cf.borrowed(t.port.load(.Acquire)), true)
+        reconcile(t)
+        let _ = t.signals.record_reenable()
+        wake(t)
+        return false
+    }
+    if Events.field(event, FIELD_USER_DATA) == OWN_EVENT { return false }
+    let time = onset.platform.macos.clock.resolve_event_time_at(Events.timestamp(event), t.timebase, onset.os.mac.clock.uptime_ns(), onset.os.mac.clock.epoch_ms())
+    if !t.signals.received_event() && t.signals.record_event(time.unit) { wake(t) }
+    refresh(t)
+    let .Some(input) = decoded(kind, event, time) else { return false }
+    let decision = with_machine(t, { mut machine => machine.handle_checked(input, is_letter_down) }) ?? onset.platform.hotkey.state.DispatchDecision {}
+    if decision.event is .Some(told) { send(t, told) }
+    decision.swallow && t.swallows.load(.Relaxed)
+}
+
+/// Runs `body` with the machine outside its slot. After a trap there is none, so a new one is made, and a
+/// shortcut that was held counts as let go. `None` when that has to wait for another thread.
+fn with_machine<R: ?Discard>(t: Tap, body: (mut onset.platform.hotkey.state.HotkeyStateMachine) -> R from { body }) -> Option<R> needs { onset.os.mac.clock.Clocks } {
+    let taken: Option<onset.platform.hotkey.state.HotkeyStateMachine> = t.machine.try_with({ mut slot => slot.take() }) ?? .None
+    if taken is .None {
+        let .Some(shortcuts) = t.wanted.try_with({ mut wanted => wanted }) else { return .None }
+        release_if_active(t)
+        taken = .Some(onset.platform.hotkey.state.HotkeyStateMachine.new(shortcuts, t.config))
+    }
+    let .Some(machine) = taken else { return .None }
+    let result = body(mut machine)
+    t.signals.set_shortcut_active(machine.is_active())
+    let _ = t.machine.try_with({ mut slot => slot = .Some(machine) })
+    .Some(result)
+}
+
+/// Takes a changed shortcut, unless another thread changes it right now. Then the next key does.
+fn refresh(t: Tap) needs { onset.os.mac.clock.Clocks } {
+    let now = t.generation.load(.Acquire)
+    if now == t.taken.load(.Relaxed) { return }
+    let .Some(shortcuts) = t.wanted.try_with({ mut wanted => wanted }) else { return }
+    if with_machine(t, { mut machine => machine.apply(shortcuts) }) is .None { return }
+    t.swallows.store(t.is_active_tap.load(.Relaxed) && shortcuts.may_swallow(), .Relaxed)
+    t.taken.store(now, .Relaxed)
+}
+
+/// Asks the keyboard what is still held.
+fn reconcile(t: Tap) needs { System } {
+    let at_ms = onset.os.mac.clock.epoch_ms()
+    if with_machine(t, { mut machine => machine.reconcile(at_ms, is_down) }) is .Some(.Some(released)) { send(t, released) }
+}
+
+fn is_code_down(code: u16) -> bool needs { Events } { Events.key_state(SESSION_STATE, code) }
+
+fn is_down(key: onset.platform.hotkey.state.PhysicalKey) -> bool needs { Events } { if onset.platform.macos.keycodes.physical_to_keycode(key) is .Some(code) { is_code_down(code) } else { false } }
+
+/// While an app keeps typing private, the tap hears modifiers but no letters, so a letter it counts as
+/// held may be long gone and must not block the shortcut.
+fn is_letter_down(key: onset.platform.hotkey.state.PhysicalKey) -> bool needs { Events } { !Events.secure_input() && is_down(key) }
+
+fn decoded(kind: u32, event: onset.os.mac.cf.Ref, time: onset.platform.macos.clock.ResolvedEventTime) -> Option<onset.platform.hotkey.state.KeyInput> needs { Events } {
+    let key = onset.platform.macos.keycodes.keycode_to_physical(Events.field(event, FIELD_KEY).to_u16())
+    let modifiers = onset.platform.macos.keycodes.decode_modifiers(Events.flags(event), is_code_down)
+    let what: onset.platform.hotkey.state.KeyEventKind = match kind {
+        KEY_DOWN => .KeyDown
+        KEY_UP => .KeyUp
+        FLAGS_CHANGED => {
+            if !key.is_modifier() { return .None }
+            .ModifierChanged { pressed: modifiers & onset.platform.hotkey.state.bit(key) != 0 }
+        }
+        _ => return .None
+    }
+    let is_repeat = kind == KEY_DOWN && Events.field(event, FIELD_REPEAT) != 0
+    .Some(onset.platform.hotkey.state.KeyInput { kind: what, key, modifiers, is_repeat, monotonic_ms: time.uptime_ns / 1_000_000, epoch_ms: time.epoch_ms })
+}
+
+/// Whether Control, Option or Shift is held, by what the keyboard itself says.
+pub fn other_modifiers_are_down() -> bool needs { Events } { Events.flags_state(HARDWARE_STATE) & 0x000e_0000 != 0 }
+
+priv fn shared_listener() -> Shared<Mutex<Listener>> { Shared.new_mutex<Listener>(Listener.new()) }
+
+priv fn end_shared(move own: Shared<Mutex<Listener>>) needs { onset.os.mac.cf.Cf, Events } { Shared.release_mutex_with(move own, { move l => l.release() }) }
+
+pub layer onset.core.ports.HotkeyListener.Mac: onset.core.ports.HotkeyListener needs { System, std.sys.Threads } {
+    let own: Shared<Mutex<Listener>> = shared_listener()
+    defer end_shared(move own)
+    fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<onset.core.ports.HotkeyNews>) fails { onset.core.error.InflectError } {
+        defer std.sync.Sink.release(move news)
+        own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.start(binding, news) })?
+    }
+    fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.update_binding(binding) })? }
+    fn set_paste_last(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.set_paste_last(binding) })? }
+    fn stop() fails { onset.core.error.InflectError } { own.with_mutex({ mut l => l.stop() }) }
+    fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { own.with_mutex({ mut l => l.stats() }) }
+    fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<onset.core.diagnostics.HotkeyTapCheck, onset.core.error.InflectError>>({ mut l => try l.ensure_active() })? }
+}

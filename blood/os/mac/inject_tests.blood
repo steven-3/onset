@@ -1,0 +1,133 @@
+namespace onset.os.mac.inject
+
+/// A pasteboard that only this test knows. The clipboard of whoever sits here stays as it is.
+priv fn own() -> Board { .Named("onset.blood.test.${std.perf.now_ns()}") }
+
+priv const DELAY_MS: u64 = 40
+
+/// Whether the board has the bytes that are no text.
+priv fn has_bytes(board: Board) -> bool needs { Boards } {
+    let open = open(board)
+    defer close(move open)
+    for item in read(open.at).items { for (kind, bytes) in item { if kind == "onset.test.bytes" { return bytes.view_of() == b"\xde\xad\x00" } } }
+    false
+}
+
+priv fn is_marked(board: Board) -> bool needs { Boards } {
+    let open = open(board)
+    defer close(move open)
+    for mark in MARKS {
+        let kind = onset.os.mac.cf.string(mark)
+        defer onset.os.mac.cf.release(move kind)
+        if Pasteboard.get(open.at, kind.as_ref()) is .None { return false }
+    }
+    true
+}
+
+priv fn user_copies(board: Board, text: str) needs { Boards } fails { onset.core.error.InflectError } {
+    let open = open(board)
+    defer close(move open)
+    let _ = put(open.at, text, true)?
+}
+
+test "what was copied comes back, also what is no text and after several dictations" {
+    provide { Boards, std.sys.Threads.Live, onset.os.mac.clock.Clocks } {
+        let board = own()
+        defer forget(board)
+        let injector = Injector.new(DELAY_MS, board)
+        errdefer Injector.release(move injector)
+        let _ = injector.write(board, "copied before 🎙", .None)?
+        assert !is_marked(board)
+        let open = open(board)
+        assert set(open.at, "onset.test.bytes", b"\xde\xad\x00")
+        close(move open)
+        for words in ["dictated", "right after it"] {
+            let _ = injector.write(board, words, .Some(DELAY_MS * 1_000_000))?
+            injector.arm()
+            assert (text(board) ?? "") == words && is_marked(board) && !has_bytes(board)
+        }
+        injector.release()
+        assert (text(board) ?? "") == "copied before 🎙" && has_bytes(board)
+        assert mac_frameworks.linked()
+    }
+}
+
+test "what the user copies meanwhile stays" {
+    provide { Boards, std.sys.Threads.Live, onset.os.mac.clock.Clocks } {
+        let board = own()
+        defer forget(board)
+        let injector = Injector.new(DELAY_MS, board)
+        errdefer Injector.release(move injector)
+        let _ = injector.write(board, "before", .None)?
+        let _ = injector.write(board, "dictated", .Some(DELAY_MS * 1_000_000))?
+        injector.arm()
+        user_copies(board, "copied by the user")?
+        injector.release()
+        assert (text(board) ?? "") == "copied by the user"
+    }
+}
+
+test "words that are only copied stay, and an empty clipboard is empty again" {
+    provide { Boards } {
+        let board = own()
+        defer forget(board)
+        let restores = Restores {}
+        let _ = restores.write(board, "dictated", .Some(0))?
+        assert restores.step() is .None
+        assert text(board) is .None
+        let _ = restores.write(board, "dictated", .Some(0))?
+        let _ = restores.write(board, "copied", .None)?
+        assert restores.step() is .None
+        assert (text(board) ?? "") == "copied"
+    }
+}
+
+test "a paste on another board does not lose the clipboard" {
+    provide { Boards } {
+        let (board, other) = (own(), own())
+        defer {
+            forget(board)
+            forget(other)
+        }
+        let restores = Restores {}
+        let _ = restores.write(board, "before", .None)?
+        let _ = restores.write(board, "dictated", .Some(1_000_000_000))?
+        let _ = restores.write(other, "copied", .None)?
+        assert (text(board) ?? "") == "before" && (text(other) ?? "") == "copied"
+    }
+}
+
+test "words to copy go to the private board, and empty ones nowhere" {
+    provide { System, std.sys.Threads.Live } {
+        let board = own()
+        defer forget(board)
+        provide { onset.core.ports.TextInjector.Mac(DELAY_MS, board) } {
+            let copying = onset.core.settings.PasteBehavior { paste_at_cursor: false }
+            assert onset.core.ports.TextInjector.deliver("words", copying)? is .CopiedToClipboard
+            assert (try onset.core.ports.TextInjector.deliver("", copying)) == .Err(.Deliver("cannot deliver empty text"))
+        }
+        assert (text(board) ?? "") == "words"
+    }
+}
+
+test "the paste waits for the other modifiers, but not long" {
+    for (held_ms, waits_ms) in [(0u64, 0u64), (40, 40), (10_000, RELEASE_WITHIN_MS)] {
+        let waited = Atomic<u64>.new(0)
+        wait_for_release({ => waited.load(.Relaxed) < held_ms }, { ms => { let _ = waited.fetch_add(ms, .Relaxed) } })
+        assert waited.load(.Relaxed) == waits_ms
+    }
+}
+
+test "the key is Cmd-V with the mark of Onset, also while Shift is held" {
+    provide { Boards, onset.os.mac.hotkey.Events } {
+        let .Some(source) = move Pasteboard.source_new(-1) else { fail std.NotFound {} }
+        defer onset.os.mac.cf.release(move source)
+        for down in [true, false] {
+            let .Some(event) = move paste_key(source.as_ref(), 9, down) else { fail std.NotFound {} }
+            defer onset.os.mac.cf.release(move event)
+            assert onset.os.mac.hotkey.Events.flags(event.as_ref()) == COMMAND
+            assert onset.os.mac.hotkey.Events.field(event.as_ref(), 9) == 9
+            assert onset.os.mac.hotkey.Events.field(event.as_ref(), 42) == onset.os.mac.hotkey.OWN_EVENT
+        }
+    }
+}

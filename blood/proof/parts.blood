@@ -10,7 +10,7 @@ namespace onset.proof.parts
 pub fn parts(url: [u8], listen: bool, reply: onset.ffi.host.Reply) -> i32 {
     provide { std.Unsafe } { provide {
         onset.ffi.host.Host, std.sys.Threads.Live, onset.os.mac.cf.Cf, onset.os.mac.ax.Access
-        onset.os.mac.shortcut.Events, onset.os.mac.http.Http, onset.os.mac.paste.Pasteboard
+        onset.os.mac.hotkey.Events, onset.os.mac.clock.Clocks, onset.os.mac.http.Http, onset.os.mac.inject.Pasteboard
         onset.os.mac.keychain.Items, onset.os.mac.signature.Keys, onset.os.mac.mic.Audio
     } {
         let done: Vec<Part> = [
@@ -42,33 +42,19 @@ fn microphone(listen: bool) -> str needs { onset.os.mac.mic.System, std.Unsafe }
     }
 }
 
-fn shortcut() -> str needs { onset.os.mac.shortcut.System, std.sys.Threads, std.Unsafe } {
-    let presses: std.sync.Channel<onset.os.mac.shortcut.Press> = std.sync.Channel.unbounded()
-    let door = presses.sink()
+fn shortcut() -> str needs { onset.os.mac.hotkey.System, std.sys.Threads } {
+    let news: std.sync.Channel<onset.core.ports.HotkeyNews> = std.sync.Channel.unbounded()
+    let door = news.sink()
+    let listener = onset.os.mac.hotkey.Listener.new()
     // F20, which few keyboards have.
-    let result = match move (try onset.os.mac.shortcut.start(onset.os.mac.shortcut.Binding { key: 90, modifiers: 0 }, door)) {
-        .Ok(shortcut) => {
-            onset.os.mac.shortcut.stop(move shortcut)
-            "listened and stopped"
-        }
-        .Err(why) => "$why"
-    }
+    let result = if (try listener.start(onset.core.settings.HotkeyBinding { modifiers: [], key: .Some("F20") }, door)) is .Err(why) { "$why" } else { "listened and stopped" }
+    listener.release()
     std.sync.Sink.release(move door)
-    std.sync.Channel.release(move presses)
+    std.sync.Channel.release(move news)
     result
 }
 
-fn pasteboard() -> str needs { onset.os.mac.paste.System } {
-    let board = onset.os.mac.paste.Board.Named("onset.proof.${std.perf.now_ns()}")
-    let went: Option<bool> = try {
-        onset.os.mac.paste.copy(board, "before")?
-        let kept = onset.os.mac.paste.lend(board, "dictated")?
-        let lent = onset.os.mac.paste.text(board) ?? ""
-        onset.os.mac.paste.restore(board, kept) && lent == "dictated" && (onset.os.mac.paste.text(board) ?? "") == "before"
-    }
-    onset.os.mac.paste.forget(board)
-    if went ?? false { "lent and restored" } else { "failed" }
-}
+fn pasteboard() -> str needs { onset.os.mac.inject.Boards } { if onset.os.mac.inject.goes_and_comes_back() { "lent and restored" } else { "failed" } }
 
 fn keychain() -> str needs { onset.os.mac.keychain.System, std.Unsafe } {
     let found: Option<Option<str>> = try onset.os.mac.keychain.get("onset.proof", "none")
@@ -108,13 +94,18 @@ pub fn field(pid: i32, reply: onset.ffi.host.Reply) -> i32 {
     } }
 }
 
-fn read_field(within: onset.os.mac.cf.Ref, began: u64) -> Option<Field> needs { onset.os.mac.ax.System, std.Unsafe } {
+fn read_field(within: onset.os.mac.cf.Ref, began: u64) -> Option<Field> needs { onset.os.mac.ax.System } {
     let found: Option<Field> = .None
     Vec.drain_with(move onset.os.mac.ax.elements(within, "AXChildren"), { move child =>
         if found is .None {
             let role = onset.os.mac.ax.text(child.as_ref(), "AXRole") ?? ""
             if role == "AXTextArea" || role == "AXTextField" {
-                let before_cursor = onset.os.mac.ax.before_cursor(child.as_ref(), 120_000_000)
+                let before_cursor: Option<str> = .None
+                if onset.os.mac.ax.before_cursor(child.as_ref(), 120_000_000) is .Some(c) {
+                    let one = ""
+                    one.push_char(c)
+                    before_cursor = .Some(one)
+                }
                 let secure = onset.os.mac.ax.is_secure(child.as_ref())
                 found = .Some(Field { role, before_cursor, secure, micros: (std.perf.now_ns() - began) / 1000 })
             } else if role != "AXApplication" {

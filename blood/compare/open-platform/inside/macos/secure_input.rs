@@ -147,3 +147,11 @@ pub fn seen(made: &Made) -> Seen {
         asked: mac.asked.get(),
     }
 }
+
+pub fn locked() -> bool {
+    is_screen_locked()
+}
+
+pub fn window() -> bool {
+    is_password_window_open()
+}

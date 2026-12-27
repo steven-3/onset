@@ -1,0 +1,42 @@
+/// The clocks of the Mac that times of events are compared with.
+namespace onset.os.mac.clock
+
+@target(os: "macos")
+pub shareable extern service Clocks {
+    fn now(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    fn pause(microseconds: u32) -> i32 = "usleep"
+    fn timebase(mut out: onset.platform.macos.clock.MachTimebase) -> i32 = "mach_timebase_info"
+}
+
+/// `std.time.sleep` cannot be used in a thread that a layer starts, see `blood/compiler-bugs/`.
+pub fn sleep(ns: u64) needs { Clocks } {
+    let until = std.perf.now_ns() + ns
+    loop {
+        let left = until.saturating_sub(std.perf.now_ns())
+        if left == 0 { return }
+        // It wants less than a second, and a signal can end it early.
+        let _ = Clocks.pause(std.num.min(left / 1_000 + 1, 500_000).to_u32())
+    }
+}
+
+const REALTIME: u32 = 0
+/// Stands still while the Mac sleeps, as the time in an event does.
+const UPTIME: u32 = 8
+
+pub fn uptime_ns() -> u64 needs { Clocks } { Clocks.now(UPTIME) }
+
+pub fn epoch_ms() -> u64 needs { Clocks } { Clocks.now(REALTIME) / 1_000_000 }
+
+pub fn timebase() -> onset.platform.macos.clock.MachTimebase needs { Clocks } {
+    let base = onset.platform.macos.clock.MachTimebase { numer: 0, denom: 0 }
+    let _ = Clocks.timebase(mut base)
+    base
+}
+
+test "the clocks run" {
+    provide { Clocks } {
+        let (uptime, epoch) = (uptime_ns(), epoch_ms())
+        assert uptime > 0 && uptime_ns() >= uptime && epoch > 1_766_000_000_000
+        assert timebase().numer > 0 && timebase().denom > 0
+    }
+}

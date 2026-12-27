@@ -1,4 +1,7 @@
 /// CoreFoundation: the text, data and dictionaries that the system's C functions take and give.
+///
+/// Nothing here asks for `std.Unsafe`, so that a layer on top works on every thread. Turning an address
+/// into an object is left to two C functions of our own, `same` and `held_at`.
 namespace onset.os.mac.cf
 
 /// An object that this code has to give back with `release`. The compiler refuses to lose one.
@@ -21,6 +24,8 @@ pub shareable extern service Cf {
     fn string_new(allocator: Option<Ref>, bytes: [u8], encoding: u32, external: bool) -> Option<Owned> = "CFStringCreateWithBytes"
     fn string_length(text: Ref) -> i64 = "CFStringGetLength"
     fn string_bytes(text: Ref, move range: Range, encoding: u32, loss: u8, external: bool, mut out: [u8], mut used: i64) -> i64 = "CFStringGetBytes"
+    fn string_units(text: Ref, move range: Range, @ptr mut out: [u16]) = "CFStringGetCharacters"
+    fn from_units(allocator: Option<Ref>, units: [u16]) -> Option<Owned> = "CFStringCreateWithCharacters"
     fn data_new(allocator: Option<Ref>, bytes: [u8]) -> Option<Owned> = "CFDataCreate"
     fn data_length(data: Ref) -> i64 = "CFDataGetLength"
     fn data_bytes(data: Ref, move range: Range, @ptr mut out: [u8]) = "CFDataGetBytes"
@@ -28,7 +33,33 @@ pub shareable extern service Cf {
     @c_symbol("kCFTypeDictionaryKeyCallBacks") fn key_calls() -> std.ffi.Ptr<u8>
     @c_symbol("kCFTypeDictionaryValueCallBacks") fn value_calls() -> std.ffi.Ptr<u8>
     @c_symbol("kCFBooleanTrue") fn yes_at() -> std.ffi.Ptr<Ref>
+    fn equal(a: Ref, b: Ref) -> bool = "CFEqual"
+    fn lookup(dictionary: Ref, key: Ref) -> Option<Ref> = "CFDictionaryGetValue"
+    fn dictionary_type() -> u64 = "CFDictionaryGetTypeID"
+    fn array_type() -> u64 = "CFArrayGetTypeID"
+    fn array_length(array: Ref) -> i64 = "CFArrayGetCount"
+    fn array_at(array: Ref, at: i64) -> Option<Ref> = "CFArrayGetValueAtIndex"
+    fn array_new(allocator: Option<Ref>, @ptr values: [Ref], count: i64, calls: std.ffi.Ptr<u8>) -> Option<Owned> = "CFArrayCreate"
+    @c_symbol("kCFTypeArrayCallBacks") fn array_calls() -> std.ffi.Ptr<u8>
+    fn number_type() -> u64 = "CFNumberGetTypeID"
+    fn number_value(number: Ref, kind: i64, mut out: i32) -> bool = "CFNumberGetValue"
+    fn boolean_type() -> u64 = "CFBooleanGetTypeID"
+    fn boolean_value(value: Ref) -> bool = "CFBooleanGetValue"
+    fn pool_push() -> Pool = "objc_autoreleasePoolPush"
+    fn pool_pop(pool: Pool) = "objc_autoreleasePoolPop"
+    fn given_at(raw: u64) -> Option<Owned> = "onset_cf_same"
+    fn borrowed_at(raw: u64) -> Ref = "onset_cf_same"
+    fn held(at: std.ffi.Ptr<Ref>) -> Ref = "onset_cf_held_at"
 }
+
+/// What Cocoa hands out until `drain`.
+@repr(transparent) pub linear struct Pool { priv raw: u64 }
+
+@c_fn("onset_cf_same")
+fn same(raw: u64) -> u64 { raw }
+
+@c_fn("onset_cf_held_at")
+fn held_at(at: std.ffi.Ptr<Ref>) -> Ref { provide { std.Unsafe } { at.read() } }
 
 pub fn Owned.as_ref(object: Owned) -> Ref { Ref { raw: object.raw } }
 
@@ -39,19 +70,30 @@ pub fn release(move object: Owned) needs { Cf } {
 }
 
 /// The object that a system function wrote to an out parameter for this code to release, or none.
-pub fn given(raw: u64) -> Option<Owned> needs { std.Unsafe } {
-    if std.ffi.Ptr.from_raw<u8>(raw).is_null() { .None } else { .Some(Owned { raw }) }
+pub fn given(raw: u64) -> Option<Owned> needs { Cf } { Cf.given_at(raw) }
+
+/// The address of an object that this code keeps as a number, until `given` makes it one again.
+pub fn keep(move object: Owned) -> u64 {
+    let Owned { raw } = object
+    raw
 }
 
 /// The object at an address that this code kept as a number, which has to be alive still.
-pub fn borrowed(raw: u64) -> Ref needs { std.Unsafe } { Ref { raw: std.ffi.Ptr.from_raw<u8>(raw).raw() } }
+pub fn borrowed(raw: u64) -> Ref needs { Cf } { Cf.borrowed_at(raw) }
 
 pub fn Ref.address(object: Ref) -> u64 { object.raw }
 
 /// What a constant such as `kSecClass` holds. `at` is its address, which the linker knows.
-pub fn constant(at: std.ffi.Ptr<Ref>) -> Ref needs { std.Unsafe } { at.read() }
+pub fn constant(at: std.ffi.Ptr<Ref>) -> Ref needs { Cf } { Cf.held(at) }
 
-pub fn yes() -> Ref needs { Cf, std.Unsafe } { constant(Cf.yes_at()) }
+pub fn yes() -> Ref needs { Cf } { constant(Cf.yes_at()) }
+
+pub fn pool() -> Pool needs { Cf } { Cf.pool_push() }
+
+pub fn drain(move pool: Pool) needs { Cf } {
+    Cf.pool_pop(pool)
+    let Pool { raw: _ } = pool
+}
 
 /// Fails only when the system has no memory left.
 pub fn string(text: str) -> Owned needs { Cf } { made(Cf.string_new(.None, text, UTF8, false)) }
@@ -78,18 +120,72 @@ pub fn part_of(data: Ref, from: i64, length: i64) -> Vec<u8> needs { Cf } {
     out
 }
 
-/// The text of `value`, or none when it is something else. An unpaired half of a character
-/// becomes a question mark, because no UTF-8 text can hold it.
+/// The text of `value`, or none when it is something else. An unpaired half of a character, as at the
+/// start of a range that cuts an emoji, becomes U+FFFD, because no UTF-8 text can hold it.
 pub fn text_of(value: Ref) -> Option<str> needs { Cf } {
     if Cf.type_id(value) != Cf.string_type() { return .None }
     let length = Cf.string_length(value)
     // Every UTF-16 unit takes at most three bytes.
     let out: Vec<u8> = Vec.filled(length.to_u64() * 3, 0)
     let used: i64 = 0
-    let _ = Cf.string_bytes(value, Range { location: 0, length }, UTF8, '?', false, mut out, mut used)
+    // Without a stand-in for such a half it stops there, and says how far it came.
+    if Cf.string_bytes(value, Range { location: 0, length }, UTF8, 0, false, mut out, mut used) != length {
+        let units: Vec<u16> = Vec.filled(length.to_u64(), 0)
+        Cf.string_units(value, Range { location: 0, length }, mut units)
+        return .Some(whole_characters(units))
+    }
     out.truncate(used.to_u64())
     (try std.text.from_utf8(out)).ok()
 }
+
+/// The text of UTF-16 units, with U+FFFD for each half of a character without the other.
+priv fn whole_characters(units: [u16]) -> str {
+    let text = ""
+    let at: u64 = 0
+    while at < units.len() {
+        let unit = units[at].to_u32()
+        at += 1
+        if unit < 0xd800 || unit > 0xdfff {
+            text.push_char(std.text.Char(unit))
+        } else if std.utf16.is_high_surrogate(units[at - 1]) && at < units.len() && std.utf16.is_low_surrogate(units[at]) {
+            text.push_char(std.text.Char(0x1_0000 + ((unit - 0xd800) << 10) + (units[at].to_u32() - 0xdc00)))
+            at += 1
+        } else { text.push_char(std.text.Char(0xfffd)) }
+    }
+    text
+}
+
+/// The number in `value`, when it is one that fits.
+pub fn number_of(value: Ref) -> Option<i32> needs { Cf } {
+    if Cf.type_id(value) != Cf.number_type() { return .None }
+    let out: i32 = 0
+    // `kCFNumberSInt32Type`.
+    if Cf.number_value(value, 3, mut out) { .Some(out) } else { .None }
+}
+
+/// What a dictionary has for the text `key`.
+pub fn entry(dictionary: Ref, key: str) -> Option<Ref> needs { Cf } {
+    if Cf.type_id(dictionary) != Cf.dictionary_type() { return .None }
+    let name = string(key)
+    defer release(move name)
+    Cf.lookup(dictionary, name.as_ref())
+}
+
+/// Whether a dictionary says yes to `key`, as a boolean or a number.
+pub fn is_set(dictionary: Ref, key: str) -> bool needs { Cf } {
+    let .Some(value) = entry(dictionary, key) else { return false }
+    if Cf.type_id(value) == Cf.boolean_type() { Cf.boolean_value(value) } else { (number_of(value) ?? 0) != 0 }
+}
+
+/// What is in `list`, as long as that lives, or nothing when it is something else.
+pub fn array_of(list: Ref) -> Vec<Ref> needs { Cf } {
+    let all: Vec<Ref> = []
+    if Cf.type_id(list) != Cf.array_type() { return all }
+    for i in 0..Cf.array_length(list) { if Cf.array_at(list, i) is .Some(one) { all.push(one) } }
+    all
+}
+
+pub fn array(values: [Ref]) -> Owned needs { Cf } { made(Cf.array_new(.None, values, values.len().to_i64(), Cf.array_calls())) }
 
 priv fn made(move created: Option<Owned>) -> Owned {
     match move created {
@@ -108,10 +204,34 @@ test "text goes through the system and back" {
             assert (text_of(there.as_ref()) ?? "none") == text
             release(move there)
         }
+        // An emoji is two units. These begin with its second half, or end with its first.
+        for (units, text) in [([0xdca1u16, 0xd83d, 0xdca1], "\u{fffd}💡"), (['a', 'b', 0xd83d], "ab\u{fffd}")] {
+            let .Some(half) = move Cf.from_units(.None, units) else { fail std.NotFound {} }
+            assert (text_of(half.as_ref()) ?? "none") == text
+            release(move half)
+        }
         let bytes = data(b"\x00\xff")
         assert text_of(bytes.as_ref()) is .None
         assert bytes_of(bytes.as_ref()).view_of() == b"\x00\xff"
         release(move bytes)
         assert mac_frameworks.linked()
+    }
+}
+
+test "lists and dictionaries give back what is in them, and nothing of another kind" {
+    provide { Cf } {
+        let (key, text) = (string("key"), string("text"))
+        defer {
+            release(move key)
+            release(move text)
+        }
+        let entries = dictionary([key.as_ref(), text.as_ref()], [yes(), key.as_ref()])
+        defer release(move entries)
+        assert is_set(entries.as_ref(), "key") && !is_set(entries.as_ref(), "text") && !is_set(entries.as_ref(), "none")
+        assert number_of(key.as_ref()) is .None && entry(key.as_ref(), "key") is .None
+        let list = array([key.as_ref(), text.as_ref()])
+        defer release(move list)
+        let there = array_of(list.as_ref())
+        assert there.len() == 2 && Cf.equal(there[1], text.as_ref()) && array_of(key.as_ref()).len() == 0
     }
 }

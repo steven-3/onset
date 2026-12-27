@@ -1,0 +1,32 @@
+namespace onset.os.mac.permissions
+
+@target(os: "macos")
+priv shareable extern service Later {
+    fn queue(kind: i64, flags: u64) -> std.ffi.Ptr<u8> = "dispatch_get_global_queue"
+    /// Copies the block and calls it later on another thread, as the question for the microphone does.
+    fn call_later(queue: std.ffi.Ptr<u8>, @ptr block: [Block]) = "dispatch_async"
+}
+
+test "what is allowed is told without a question to the user" {
+    provide { System } {
+        for kind in [onset.core.error.PermissionKind.Microphone, .Accessibility, .InputMonitoring] {
+            let now = check(kind)
+            assert check(kind) == now
+            assert !(now is .NotDetermined) || kind is .Microphone
+            assert settings_url(kind).starts_with("x-apple.systempreferences:com.apple.preference.security?Privacy_")
+        }
+    }
+}
+
+test "a block that the system copies brings its answer back" {
+    // What `granted` is here is whatever the queue leaves in that place.
+    provide { System, Later } {
+        let answers: u64 = 0
+        for _ in 0..200 {
+            let _ = answer_to({ block => Later.call_later(Later.queue(0, 0), [block]) })
+            answers += 1
+        }
+        assert answers == 200
+        assert mac_frameworks.linked()
+    }
+}

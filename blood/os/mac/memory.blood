@@ -1,0 +1,104 @@
+/// How much memory the Mac has, and the system's own word on whether it is short. The system calls when
+/// that changes, so nothing here runs in between.
+namespace onset.os.mac.memory
+
+const NORMAL: u64 = 1
+const WARN: u64 = 2
+const CRITICAL: u64 = 4
+/// `QOS_CLASS_UTILITY`.
+const UTILITY: i64 = 0x11
+
+@target(os: "macos")
+pub shareable extern service Pressure {
+    fn read_u64(name: std.ffi.CStr, mut value: u64, mut size: u64, new: u64, new_size: u64) -> i32 = "sysctlbyname"
+    fn read_i32(name: std.ffi.CStr, mut value: i32, mut size: u64, new: u64, new_size: u64) -> i32 = "sysctlbyname"
+    @c_symbol("_dispatch_source_type_memorypressure") fn kind() -> std.ffi.Ptr<u8>
+    fn queue(kind: i64, flags: u64) -> std.ffi.Ptr<u8> = "dispatch_get_global_queue"
+    fn source_new(kind: std.ffi.Ptr<u8>, handle: u64, mask: u64, queue: std.ffi.Ptr<u8>) -> u64 = "dispatch_source_create"
+    fn data(source: u64) -> u64 = "dispatch_source_get_data"
+    fn on_event(source: u64, call: std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>) = "dispatch_source_set_event_handler_f"
+    fn on_cancel(source: u64, call: std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>) = "dispatch_source_set_cancel_handler_f"
+    fn set_context(source: u64, context: u64) = "dispatch_set_context"
+    fn resume(source: u64) = "dispatch_resume"
+    fn cancel(source: u64) = "dispatch_source_cancel"
+    fn release(source: u64) = "dispatch_release"
+    @c_symbol("onset_memory_changed") fn changed_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+    @c_symbol("onset_memory_ended") fn ended_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+}
+
+pub fn total_bytes() -> Option<u64> needs { Pressure } {
+    let bytes: u64 = 0
+    let size: u64 = 8
+    if Pressure.read_u64(c"hw.memsize", mut bytes, mut size, 0, 0) == 0 && size == 8 && bytes > 0 { .Some(bytes) } else { .None }
+}
+
+/// What the system says now. A source reports only changes.
+priv fn now() -> onset.core.ports.MemoryPressure needs { Pressure } {
+    let level: i32 = 0
+    let size: u64 = 4
+    if Pressure.read_i32(c"kern.memorystatus_vm_pressure_level", mut level, mut size, 0, 0) == 0 && size == 4 && level > 0 { pressure(level.to_u64()) } else { .Normal }
+}
+
+/// The worst of what is said.
+priv fn pressure(bits: u64) -> onset.core.ports.MemoryPressure { if bits & CRITICAL != 0 { .Critical } else if bits & WARN != 0 { .Short } else { .Normal } }
+
+struct Watching { source: u64, changed: std.sync.Sink<onset.core.ports.MemoryPressure> }
+
+/// Tells `changed` at once when memory is short already, and then with every change until `stop`.
+pub fn watch(move changed: std.sync.Sink<onset.core.ports.MemoryPressure>) -> Option<onset.core.ports.MemoryWatch> needs { Pressure } {
+    let first = now()
+    if first != .Normal { let _ = changed.try_send(first) }
+    let source = Pressure.source_new(Pressure.kind(), 0, NORMAL | WARN | CRITICAL, Pressure.queue(UTILITY, 0))
+    if source == 0 {
+        std.sync.Sink.release(move changed)
+        return .None
+    }
+    Pressure.set_context(source, onset.os.context.lend(Shared.new(Watching { source, changed })))
+    Pressure.on_event(source, Pressure.changed_call())
+    Pressure.on_cancel(source, Pressure.ended_call())
+    Pressure.resume(source)
+    .Some(onset.core.ports.MemoryWatch { id: source })
+}
+
+pub fn stop(watch: onset.core.ports.MemoryWatch) needs { Pressure } {
+    Pressure.cancel(watch.id)
+    Pressure.release(watch.id)
+}
+
+@c_fn("onset_memory_changed")
+fn told(context: Option<std.ffi.Ptr<()>>) { provide { Pressure } { onset.os.context.with<Watching>(context, { w => { let _ = w.changed.try_send(pressure(Pressure.data(w.source))) } }) } }
+
+/// Runs once, after the last `told`.
+@c_fn("onset_memory_ended")
+fn ended(context: Option<std.ffi.Ptr<()>>) {
+    let .Some(at) = context else { return }
+    onset.os.context.take_back_with<Watching>(at.raw(), { move w =>
+        let Watching { changed, .. } = move w
+        std.sync.Sink.release(move changed)
+    })
+}
+
+pub layer onset.core.ports.ComputerMemory.Mac: onset.core.ports.ComputerMemory needs { Pressure } {
+    fn total_bytes() -> Option<u64> { onset.os.mac.memory.total_bytes() }
+    fn watch(move changed: std.sync.Sink<onset.core.ports.MemoryPressure>) -> Option<onset.core.ports.MemoryWatch> { onset.os.mac.memory.watch(changed) }
+    fn stop_watching(watch: onset.core.ports.MemoryWatch) { onset.os.mac.memory.stop(watch) }
+}
+
+test "the Mac says how much memory it has, and the worst that is said counts" {
+    provide { Pressure } { assert (total_bytes() ?? 0) >= 4 << 30 }
+    assert pressure(0) is .Normal && pressure(1) is .Normal && pressure(1 | 2) is .Short && pressure(2 | 4) is .Critical
+}
+
+test "a watch that ends lets go of its news" {
+    provide { onset.core.ports.ComputerMemory.Mac, Pressure } {
+        let news = std.sync.Channel.unbounded<onset.core.ports.MemoryPressure>()
+        defer std.sync.Channel.release(move news)
+        let .Some(watch) = onset.core.ports.ComputerMemory.watch(news.sink()) else { fail std.NotFound {} }
+        onset.core.ports.ComputerMemory.stop_watching(watch)
+        // The channel ends once nobody can send to it any more.
+        let until = std.perf.now_ns() + 5_000_000_000
+        let is_closed = false
+        while !is_closed && std.perf.now_ns() < until { is_closed = news.try_recv() is .Err(.Closed) }
+        assert is_closed
+    }
+}

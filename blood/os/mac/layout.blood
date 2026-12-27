@@ -1,0 +1,107 @@
+/// What the keys type on the keyboard layout in use. An app looks at the letter of a shortcut and not at
+/// the place of its key, so on Dvorak the key that is V elsewhere is Command-K. Onset's own shortcut is
+/// the place of a key, by its name on a US keyboard.
+namespace onset.os.mac.layout
+
+/// The key of a US keyboard, for a layout that types no v at all.
+const US_V: u16 = 0x09
+/// Long enough for an app that is drawing. A program without a main loop never answers.
+const ANSWER_WITHIN_NS: u64 = 100_000_000
+/// The first keys, which type characters.
+const LETTER_KEYS: u16 = 0x33
+/// `cmdKey >> 8`, the way `UCKeyTranslate` wants modifiers.
+const COMMAND: u32 = 1
+
+@target(os: "macos")
+pub shareable extern service Layouts {
+    fn is_main_thread() -> i32 = "pthread_main_np"
+    fn current() -> Option<onset.os.mac.cf.Owned> = "TISCopyCurrentKeyboardLayoutInputSource"
+    fn property(source: onset.os.mac.cf.Ref, key: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref> = "TISGetInputSourceProperty"
+    @c_symbol("kTISPropertyUnicodeKeyLayoutData") fn layout_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    fn keyboard() -> u8 = "LMGetKbdType"
+    fn bytes(data: onset.os.mac.cf.Ref) -> std.ffi.Ptr<u8> = "CFDataGetBytePtr"
+    fn translate(layout: std.ffi.Ptr<u8>, key: u16, action: u16, modifiers: u32, keyboard: u32, options: u32, mut dead_keys: u32, capacity: u64, mut length: u64, @ptr mut text: [u16]) -> i32 = "UCKeyTranslate"
+    @c_symbol("_dispatch_main_q") fn main_queue() -> std.ffi.Ptr<u8>
+    fn dispatch(queue: std.ffi.Ptr<u8>, context: u64, work: std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>) = "dispatch_async_f"
+    @c_symbol("onset_layout_answer") fn answer_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Layouts }
+
+struct Answer { key: Atomic<u16>, given: std.sync.WaitFlag }
+
+fn drop(move answer: Answer) {
+    let Answer { given, .. } = move answer
+    std.sync.WaitFlag.close(move given)
+}
+
+/// The key that is Command-V now. Asked on the main thread, the only one macOS answers on.
+pub fn paste_key() -> u16 needs { System } {
+    if Layouts.is_main_thread() == 1 { return current_paste_key() }
+    let answer = Shared.new(Answer { key: Atomic.new(US_V), given: std.sync.WaitFlag.new() })
+    // `answer_on_main` takes this back, also when nobody waits for it any more.
+    Layouts.dispatch(Layouts.main_queue(), onset.os.context.lend(answer.share()), Layouts.answer_call())
+    let key = answer.with({ a => if a.given.wait_timeout(ANSWER_WITHIN_NS) { a.key.load(.Acquire) } else { US_V } })
+    Shared.release_with(move answer, drop)
+    key
+}
+
+@c_fn("onset_layout_answer")
+fn answer_on_main(context: Option<std.ffi.Ptr<()>>) {
+    let .Some(at) = context else { return }
+    let .Some(answer) = move onset.os.context.share_of<Answer>(at.raw()) else { return }
+    onset.os.context.take_back_with<Answer>(at.raw(), drop)
+    let key = provide { onset.os.mac.cf.Cf, Layouts } { current_paste_key() }
+    answer.with({ a =>
+        a.key.store(key, .Release)
+        a.given.notify_all()
+    })
+    Shared.release_with(move answer, drop)
+}
+
+fn current_paste_key() -> u16 needs { System } {
+    let .Some(source) = move Layouts.current() else { return US_V }
+    defer onset.os.mac.cf.release(move source)
+    let .Some(layout) = layout_of(source.as_ref()) else { return US_V }
+    key_for(layout, std.text.Char('v')) ?? US_V
+}
+
+/// What a layout types, which lives as long as `source`. Those for Chinese and Japanese have none.
+fn layout_of(source: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Ref> needs { System } { Layouts.property(source, onset.os.mac.cf.constant(Layouts.layout_key())) }
+
+/// The name a shortcut has for the key macOS numbers so.
+pub fn key_name(code: u16) -> Option<str> { onset.platform.macos.keycodes.keycode_to_physical(code).binding_key() }
+
+/// What stands on the key a shortcut calls `name`, on the main thread. Nothing for a key that types no
+/// character, such as an arrow.
+pub fn label(name: str) -> Option<str> needs { System } {
+    let .Some(key) = onset.platform.hotkey.state.PhysicalKey.from_binding_key(name) else { return .None }
+    if key is .Space || Layouts.is_main_thread() != 1 { return .None }
+    let .Some(code) = onset.platform.macos.keycodes.physical_to_keycode(key) else { return .None }
+    if code >= LETTER_KEYS { return .None }
+    let .Some(source) = move Layouts.current() else { return .None }
+    defer onset.os.mac.cf.release(move source)
+    let .Some(layout) = layout_of(source.as_ref()) else { return .None }
+    let .Some(c) = typed(layout, code, 0) else { return .None }
+    if onset.core.chars.is_control(c) || std.text.is_whitespace(c) { return .None }
+    let shown = ""
+    onset.core.chars.push_uppercase(mut shown, c)
+    .Some(shown)
+}
+
+/// The key that types `letter` while Command is down. Some layouts change with Command, such as "Dvorak -
+/// QWERTY ⌘", and those for other alphabets have Latin letters there.
+fn key_for(layout: onset.os.mac.cf.Ref, letter: std.text.Char) -> Option<u16> needs { System } {
+    for key in 0..LETTER_KEYS { if typed(layout, key, COMMAND) is .Some(c) && c == letter { return .Some(key) } }
+    .None
+}
+
+fn typed(layout: onset.os.mac.cf.Ref, key: u16, modifiers: u32) -> Option<std.text.Char> needs { System } {
+    let dead_keys: u32 = 0
+    let length: u64 = 0
+    let text: [u16; 4] = [0; 4]
+    // A key that goes down, without dead keys.
+    let status = Layouts.translate(Layouts.bytes(layout), key, 0, modifiers, Layouts.keyboard().to_u32(), 1, mut dead_keys, 4, mut length, mut text)
+    let is_half = text[0] >= 0xd800 && text[0] < 0xe000
+    if status == 0 && length == 1 && !is_half { .Some(std.text.Char(text[0].to_u32())) } else { .None }
+}

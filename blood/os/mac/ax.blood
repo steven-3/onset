@@ -1,9 +1,11 @@
-/// Reading other apps through Accessibility: the focused field, what stands before its cursor, and
-/// its window. An app that does not answer is given up after a moment, because a dictation waits.
+/// Reading other apps through Accessibility: elements, what they say of themselves, and the field that
+/// has the keyboard. An app that does not answer is given up after a moment, because a dictation waits.
+/// Nothing here says whether something may be read: `onset.os.mac.secure_input` does.
 namespace onset.os.mac.ax
 
 /// How long one question may take, in seconds.
-const TIMEOUT: f32 = 0.12
+pub const TIMEOUT: f32 = 0.12
+const LEAST_FOCUS_TIMEOUT: f32 = 0.02
 /// `kAXValueCFRangeType`.
 const RANGE: u32 = 4
 
@@ -18,12 +20,19 @@ pub shareable extern service Access {
     fn pid(element: onset.os.mac.cf.Ref, mut pid: i32) -> i32 = "AXUIElementGetPid"
     fn read(element: onset.os.mac.cf.Ref, name: onset.os.mac.cf.Ref, mut value: u64) -> i32 = "AXUIElementCopyAttributeValue"
     fn read_about(element: onset.os.mac.cf.Ref, name: onset.os.mac.cf.Ref, about: onset.os.mac.cf.Ref, mut value: u64) -> i32 = "AXUIElementCopyParameterizedAttributeValue"
+    fn read_all(element: onset.os.mac.cf.Ref, names: onset.os.mac.cf.Ref, options: u32, mut values: u64) -> i32 = "AXUIElementCopyMultipleAttributeValues"
+    fn may_set(element: onset.os.mac.cf.Ref, name: onset.os.mac.cf.Ref, mut may: u8) -> i32 = "AXUIElementIsAttributeSettable"
+    fn set(element: onset.os.mac.cf.Ref, name: onset.os.mac.cf.Ref, value: onset.os.mac.cf.Ref) -> i32 = "AXUIElementSetAttributeValue"
     fn range_new(kind: u32, range: onset.os.mac.cf.Range) -> Option<onset.os.mac.cf.Owned> = "AXValueCreate"
     fn range_of(value: onset.os.mac.cf.Ref, kind: u32, mut range: onset.os.mac.cf.Range) -> bool = "AXValueGetValue"
-    fn array_type() -> u64 = "CFArrayGetTypeID"
-    fn array_length(array: onset.os.mac.cf.Ref) -> i64 = "CFArrayGetCount"
-    fn array_at(array: onset.os.mac.cf.Ref, at: i64) -> Option<onset.os.mac.cf.Ref> = "CFArrayGetValueAtIndex"
+    fn pair_of(value: onset.os.mac.cf.Ref, kind: u32, mut pair: Pair) -> bool = "AXValueGetValue"
+    fn marker_range_type() -> u64 = "AXTextMarkerRangeGetTypeID"
+    fn marker_range_new(allocator: Option<onset.os.mac.cf.Ref>, start: onset.os.mac.cf.Ref, end: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Owned> = "AXTextMarkerRangeCreate"
+    fn marker_range_start(range: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Owned> = "AXTextMarkerRangeCopyStartMarker"
 }
+
+/// A point or a size.
+@derive(Copy) @repr(C) pub struct Pair { pub first: f64 = 0.0, pub second: f64 = 0.0 }
 
 pub bundle System = { onset.os.mac.cf.Cf, Access }
 
@@ -32,109 +41,29 @@ pub fn trusted() -> bool needs { Access } { Access.trusted() }
 /// The app with this process id, which need not exist.
 pub fn app(pid: i32) -> onset.os.mac.cf.Owned needs { System } {
     let app = Access.app(pid)
-    let _ = Access.set_timeout(app.as_ref(), TIMEOUT)
+    limit(app.as_ref(), TIMEOUT)
     app
 }
 
-/// The element that has the keyboard, if it belongs to the app `pid`: the system knows it best, and
-/// the app itself knows it when the system does not.
-pub fn focused(pid: i32) -> Option<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
-    let system = Access.system()
-    defer onset.os.mac.cf.release(move system)
-    let _ = Access.set_timeout(system.as_ref(), TIMEOUT)
-    let own = app(pid)
-    defer onset.os.mac.cf.release(move own)
-    for root in [system.as_ref(), own.as_ref()] {
-        if move element(root, "AXFocusedUIElement") is .Some(found) {
-            let owner: i32 = 0
-            if Access.pid(found.as_ref(), mut owner) == 0 && owner == pid { return .Some(found) }
-            onset.os.mac.cf.release(move found)
-        }
-    }
-    .None
-}
+/// The most seconds that each question to `element` may take from now on. Zero would be the system's own
+/// limit, which is long.
+pub fn limit(element: onset.os.mac.cf.Ref, seconds: f32) needs { Access } { let _ = Access.set_timeout(element, seconds) }
 
-/// The element that the attribute `name` holds.
-pub fn element(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
-    match move value(of, name) {
-        .Some(found) => {
-            if onset.os.mac.cf.Cf.type_id(found.as_ref()) == Access.element_type() {
-                let _ = Access.set_timeout(found.as_ref(), TIMEOUT)
-                return .Some(found)
-            }
-            onset.os.mac.cf.release(move found)
-            .None
-        }
-        .None => .None
-    }
-}
-
-/// The elements that the attribute `name` lists.
-pub fn elements(of: onset.os.mac.cf.Ref, name: str) -> Vec<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
-    let found: Vec<onset.os.mac.cf.Owned> = Vec.new_linear()
-    match move value(of, name) {
-        .Some(list) => {
-            defer onset.os.mac.cf.release(move list)
-            if onset.os.mac.cf.Cf.type_id(list.as_ref()) == Access.array_type() {
-                for i in 0..Access.array_length(list.as_ref()) {
-                    if Access.array_at(list.as_ref(), i) is .Some(element) {
-                        let _ = Access.set_timeout(element, TIMEOUT)
-                        found.push_linear(move onset.os.mac.cf.Cf.retain_object(element))
-                    }
-                }
-            }
-        }
-        .None => ()
-    }
-    found
-}
-
-pub fn text(of: onset.os.mac.cf.Ref, name: str) -> Option<str> needs { System, std.Unsafe } { text_in(move value(of, name)) }
-
-/// Whether the field takes a password.
-pub fn is_secure(field: onset.os.mac.cf.Ref) -> bool needs { System, std.Unsafe } {
-    (text(field, "AXSubrole") ?? "") == "AXSecureTextField" || (text(field, "AXRole") ?? "") == "AXSecureTextField"
-}
-
-/// The character right before the cursor. None at the start, when text is selected, and when the
-/// app has not told within `budget` nanoseconds. Reads no more of the user's text than one character
-/// takes. The caller has made sure that the field takes no password.
-pub fn before_cursor(field: onset.os.mac.cf.Ref, budget: u64) -> Option<str> needs { System, std.Unsafe } {
-    let deadline = std.perf.now_ns() + budget
-    if !may_wait(field, deadline) { return .None }
-    let cursor = onset.os.mac.cf.Range { location: 0, length: 0 }
-    match move value(field, "AXSelectedTextRange") {
-        .Some(selected) => {
-            defer onset.os.mac.cf.release(move selected)
-            if onset.os.mac.cf.Cf.type_id(selected.as_ref()) != Access.value_type() { return .None }
-            if !Access.range_of(selected.as_ref(), RANGE, mut cursor) { return .None }
-        }
-        .None => return .None
-    }
-    if cursor.length != 0 || cursor.location <= 0 || !may_wait(field, deadline) { return .None }
-    let length = std.num.min(cursor.location, 2)
-    match move Access.range_new(RANGE, onset.os.mac.cf.Range { location: cursor.location - length, length }) {
-        .Some(before) => {
-            defer onset.os.mac.cf.release(move before)
-            let .Some(read) = text_in(move value_about(field, "AXStringForRange", before.as_ref())) else { return .None }
-            let start: u64 = 0
-            for at in 0..read.len() { if read.is_char_boundary(at) { start = at } }
-            if read.is_empty() { .None } else { .Some(read[start..].clone()) }
-        }
-        .None => .None
-    }
-}
-
-/// Gives the next question the time that is left. Zero would mean the system's own wait, which is
-/// seconds.
-fn may_wait(element: onset.os.mac.cf.Ref, deadline: u64) -> bool needs { Access } {
+/// Gives the next question what is left until `deadline`, and says whether that is anything.
+pub fn may_ask(element: onset.os.mac.cf.Ref, deadline: u64) -> bool needs { Access } {
     let left = deadline.saturating_sub(std.perf.now_ns())
     if left == 0 { return false }
-    let _ = Access.set_timeout(element, (left.to_f64() / 1e9).to_f32())
+    limit(element, (left.to_f64() / 1e9).to_f32())
     true
 }
 
-fn value(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
+pub fn owner(element: onset.os.mac.cf.Ref) -> Option<i32> needs { Access } {
+    let pid: i32 = 0
+    if Access.pid(element, mut pid) == 0 { .Some(pid) } else { .None }
+}
+
+/// What the attribute `name` holds.
+pub fn value(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Owned> needs { System } {
     let key = onset.os.mac.cf.string(name)
     defer onset.os.mac.cf.release(move key)
     let found: u64 = 0
@@ -142,7 +71,8 @@ fn value(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Owned> ne
     onset.os.mac.cf.given(found)
 }
 
-fn value_about(of: onset.os.mac.cf.Ref, name: str, about: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Owned> needs { System, std.Unsafe } {
+/// What the attribute `name` says about `about`.
+pub fn value_about(of: onset.os.mac.cf.Ref, name: str, about: onset.os.mac.cf.Ref) -> Option<onset.os.mac.cf.Owned> needs { System } {
     let key = onset.os.mac.cf.string(name)
     defer onset.os.mac.cf.release(move key)
     let found: u64 = 0
@@ -150,11 +80,223 @@ fn value_about(of: onset.os.mac.cf.Ref, name: str, about: onset.os.mac.cf.Ref) -
     onset.os.mac.cf.given(found)
 }
 
-fn text_in(move value: Option<onset.os.mac.cf.Owned>) -> Option<str> needs { onset.os.mac.cf.Cf } {
+/// `value`, when it is of the kind `type_id`.
+priv fn of_type(move value: Option<onset.os.mac.cf.Owned>, type_id: u64) -> Option<onset.os.mac.cf.Owned> needs { onset.os.mac.cf.Cf } {
+    match move value {
+        .Some(found) => {
+            if onset.os.mac.cf.Cf.type_id(found.as_ref()) == type_id { return .Some(found) }
+            onset.os.mac.cf.release(move found)
+            .None
+        }
+        .None => .None
+    }
+}
+
+/// The element that the attribute `name` holds.
+pub fn element(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Owned> needs { System } { of_type(move value(of, name), Access.element_type()) }
+
+/// The elements that the attribute `name` lists.
+pub fn elements(of: onset.os.mac.cf.Ref, name: str) -> Vec<onset.os.mac.cf.Owned> needs { System } {
+    let found: Vec<onset.os.mac.cf.Owned> = Vec.new_linear()
+    if move value(of, name) is .Some(list) {
+        defer onset.os.mac.cf.release(move list)
+        for one in onset.os.mac.cf.array_of(list.as_ref()) { if onset.os.mac.cf.Cf.type_id(one) == Access.element_type() { found.push_linear(move onset.os.mac.cf.Cf.retain_object(one)) } }
+    }
+    found
+}
+
+pub fn text(of: onset.os.mac.cf.Ref, name: str) -> Option<str> needs { System } { text_in(move value(of, name)) }
+
+pub fn text_about(of: onset.os.mac.cf.Ref, name: str, about: onset.os.mac.cf.Ref) -> Option<str> needs { System } { text_in(move value_about(of, name, about)) }
+
+pub fn number(of: onset.os.mac.cf.Ref, name: str) -> Option<i32> needs { System } { number_in(move value(of, name)) }
+
+pub fn number_about(of: onset.os.mac.cf.Ref, name: str, about: onset.os.mac.cf.Ref) -> Option<i32> needs { System } { number_in(move value_about(of, name, about)) }
+
+pub fn range(of: onset.os.mac.cf.Ref, name: str) -> Option<onset.os.mac.cf.Range> needs { System } {
+    match move of_type(move value(of, name), Access.value_type()) {
+        .Some(found) => {
+            defer onset.os.mac.cf.release(move found)
+            let range = onset.os.mac.cf.Range { location: 0, length: 0 }
+            if Access.range_of(found.as_ref(), RANGE, mut range) { .Some(range) } else { .None }
+        }
+        .None => .None
+    }
+}
+
+/// The text of `field` in `range`, in UTF-16 units.
+pub fn text_in_range(field: onset.os.mac.cf.Ref, range: onset.os.mac.cf.Range) -> Option<str> needs { System } {
+    match move Access.range_new(RANGE, range) {
+        .Some(about) => {
+            defer onset.os.mac.cf.release(move about)
+            text_about(field, "AXStringForRange", about.as_ref())
+        }
+        .None => .None
+    }
+}
+
+pub fn is_settable(of: onset.os.mac.cf.Ref, name: str) -> bool needs { System } {
+    let key = onset.os.mac.cf.string(name)
+    defer onset.os.mac.cf.release(move key)
+    let may: u8 = 0
+    Access.may_set(of, key.as_ref(), mut may) == 0 && may != 0
+}
+
+/// Whether the field takes a password.
+pub fn is_secure(field: onset.os.mac.cf.Ref) -> bool needs { System } { (text(field, "AXSubrole") ?? "") == "AXSecureTextField" || (text(field, "AXRole") ?? "") == "AXSecureTextField" }
+
+/// The element of the app `pid` that has the keyboard, or would have it: the system knows it best, and
+/// the app itself knows it when the system does not.
+pub fn focused(pid: i32, is_electron: bool) -> Option<onset.os.mac.cf.Owned> needs { System } {
+    if !trusted() { return .None }
+    let own = app(pid)
+    defer onset.os.mac.cf.release(move own)
+    let first = focused_of(own.as_ref(), pid)
+    if !is_electron || (first is .Some(field) && (is_secure(field.as_ref()) || is_settable(field.as_ref(), "AXSelectedText"))) { return first }
+    // Such an app tells of the fields in its page only once it is asked to.
+    let key = onset.os.mac.cf.string("AXManualAccessibility")
+    defer onset.os.mac.cf.release(move key)
+    if Access.set(own.as_ref(), key.as_ref(), onset.os.mac.cf.yes()) != 0 { return first }
+    if move first is .Some(field) { onset.os.mac.cf.release(move field) }
+    focused_of(own.as_ref(), pid)
+}
+
+priv fn focused_of(app: onset.os.mac.cf.Ref, pid: i32) -> Option<onset.os.mac.cf.Owned> needs { System } {
+    let system = Access.system()
+    defer onset.os.mac.cf.release(move system)
+    limit(system.as_ref(), TIMEOUT)
+    for root in [system.as_ref(), app] {
+        if move element(root, "AXFocusedUIElement") is .Some(found) {
+            if owner(found.as_ref()) == .Some(pid) {
+                limit(found.as_ref(), TIMEOUT)
+                return .Some(found)
+            }
+            onset.os.mac.cf.release(move found)
+        }
+    }
+    .None
+}
+
+/// Who has the keyboard, and its element when it tells.
+pub linear struct Keyboard { pub pid: Option<i32>, pub element: Option<onset.os.mac.cf.Owned> }
+
+/// Asked of the system, because a floating panel can have the keyboard without its app being the one in
+/// front.
+pub fn keyboard(at_most_ns: u64) -> Keyboard needs { System } {
+    if !trusted() { return Keyboard { pid: .None, element: .None } }
+    let wait = std.num.max((at_most_ns.to_f64() / 1e9).to_f32().min(TIMEOUT), LEAST_FOCUS_TIMEOUT)
+    let system = Access.system()
+    defer onset.os.mac.cf.release(move system)
+    limit(system.as_ref(), wait)
+    if move element(system.as_ref(), "AXFocusedUIElement") is .Some(found) {
+        limit(found.as_ref(), wait)
+        return Keyboard { pid: owner(found.as_ref()), element: .Some(found) }
+    }
+    let pid: Option<i32> = match move element(system.as_ref(), "AXFocusedApplication") {
+        .Some(app) => {
+            defer onset.os.mac.cf.release(move app)
+            owner(app.as_ref())
+        }
+        .None => .None
+    }
+    Keyboard { pid, element: .None }
+}
+
+pub fn let_go(move k: Keyboard) needs { onset.os.mac.cf.Cf } {
+    let Keyboard { element, .. } = move k
+    if move element is .Some(found) { onset.os.mac.cf.release(move found) }
+}
+
+pub linear struct Window { pub element: onset.os.mac.cf.Owned, pub title: Option<str> }
+
+pub fn close(move window: Window) needs { onset.os.mac.cf.Cf } {
+    let Window { element, .. } = window
+    onset.os.mac.cf.release(move element)
+}
+
+/// The window around `focused`, or else the app's focused window, with its title. An app that takes
+/// longer than a moment for a question has none.
+pub fn focused_window(pid: i32, focused: Option<onset.os.mac.cf.Ref>) -> Option<Window> needs { System } {
+    if !trusted() { return .None }
+    let around: Option<Window> = if focused is .Some(field) { titled(move element(field, "AXWindow")) } else { .None }
+    if around is .Some(window) && window.title is .Some(_) { return around }
+    let own = app(pid)
+    defer onset.os.mac.cf.release(move own)
+    match move titled(move element(own.as_ref(), "AXFocusedWindow")) {
+        .Some(window) => {
+            if move around is .Some(other) { close(move other) }
+            .Some(window)
+        }
+        .None => around
+    }
+}
+
+priv fn titled(move window: Option<onset.os.mac.cf.Owned>) -> Option<Window> needs { System } {
+    match move window {
+        .Some(element) => {
+            limit(element.as_ref(), TIMEOUT)
+            let title = text(element.as_ref(), "AXTitle")
+            .Some(Window { element, title: if title is .Some(shown) && !shown.is_empty() { .Some(shown.clone()) } else { .None } })
+        }
+        .None => .None
+    }
+}
+
+/// The character right before the cursor on its line. None when text is selected, and when the app has
+/// not told within `budget` nanoseconds. Reads no more of the user's text than one character takes. The
+/// caller has made sure that the field takes no password.
+pub fn before_cursor(field: onset.os.mac.cf.Ref, budget: u64) -> Option<std.text.Char> needs { System } {
+    let deadline = std.perf.now_ns() + budget
+    if !may_ask(field, deadline) { return .None }
+    let .Some(cursor) = range(field, "AXSelectedTextRange") else { return .None }
+    if cursor.length != 0 || cursor.location <= 0 || !may_ask(field, deadline) { return .None }
+    let length = std.num.min(cursor.location, 2)
+    let .Some(read) = text_in_range(field, onset.os.mac.cf.Range { location: cursor.location - length, length }) else { return .None }
+    let last: Option<std.text.Char> = .None
+    for c in read.chars() { last = .Some(c) }
+    if last is .None || !may_ask(field, deadline) { return .None }
+    // At the start of a paragraph Chromium's range can point at the end of an earlier one. Its text
+    // markers tell the start of the line. Fields that have none count their characters right.
+    match move of_type(move value(field, "AXSelectedTextMarkerRange"), Access.marker_range_type()) {
+        .Some(selected) => {
+            defer onset.os.mac.cf.release(move selected)
+            if (from_line_start(field, selected.as_ref(), deadline) ?? 0) > 0 { last } else { .None }
+        }
+        // Out of time is not the same as having none.
+        .None => if may_ask(field, deadline) { last } else { .None }
+    }
+}
+
+/// How many characters are between the start of the line and the start of `selected`.
+priv fn from_line_start(field: onset.os.mac.cf.Ref, selected: onset.os.mac.cf.Ref, deadline: u64) -> Option<i32> needs { System } {
+    if !may_ask(field, deadline) { return .None }
+    let .Some(cursor) = move Access.marker_range_start(selected) else { return .None }
+    defer onset.os.mac.cf.release(move cursor)
+    let .Some(line) = move of_type(move value_about(field, "AXLineTextMarkerRangeForTextMarker", cursor.as_ref()), Access.marker_range_type()) else { return .None }
+    defer onset.os.mac.cf.release(move line)
+    let .Some(start) = move Access.marker_range_start(line.as_ref()) else { return .None }
+    defer onset.os.mac.cf.release(move start)
+    let .Some(before) = move Access.marker_range_new(.None, start.as_ref(), cursor.as_ref()) else { return .None }
+    defer onset.os.mac.cf.release(move before)
+    if !may_ask(field, deadline) { return .None }
+    number_about(field, "AXLengthForTextMarkerRange", before.as_ref())
+}
+
+priv fn text_in(move value: Option<onset.os.mac.cf.Owned>) -> Option<str> needs { onset.os.mac.cf.Cf } {
     match move value {
         .Some(found) => {
             defer onset.os.mac.cf.release(move found)
             onset.os.mac.cf.text_of(found.as_ref())
+        }
+        .None => .None
+    }
+}
+
+priv fn number_in(move value: Option<onset.os.mac.cf.Owned>) -> Option<i32> needs { onset.os.mac.cf.Cf } {
+    match move value {
+        .Some(found) => {
+            defer onset.os.mac.cf.release(move found)
+            onset.os.mac.cf.number_of(found.as_ref())
         }
         .None => .None
     }

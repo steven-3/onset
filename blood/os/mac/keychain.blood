@@ -14,6 +14,7 @@ pub shareable extern service Items {
     fn update(query: onset.os.mac.cf.Ref, attributes: onset.os.mac.cf.Ref) -> i32 = "SecItemUpdate"
     fn copy(query: onset.os.mac.cf.Ref, mut result: u64) -> i32 = "SecItemCopyMatching"
     fn delete(query: onset.os.mac.cf.Ref) -> i32 = "SecItemDelete"
+    fn words(status: i32, unused: u64) -> Option<onset.os.mac.cf.Owned> = "SecCopyErrorMessageString"
     @c_symbol("kSecClass") fn class_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
     @c_symbol("kSecClassGenericPassword") fn password() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
     @c_symbol("kSecAttrService") fn service_key() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
@@ -25,7 +26,9 @@ pub shareable extern service Items {
 pub bundle System = { onset.os.mac.cf.Cf, Items }
 
 /// The secret saved for `account`, or none.
-pub fn get(service: str, account: str) -> Option<str> needs { System, std.Unsafe } fails { Refused, std.Malformed } {
+pub fn get(service: str, account: str) -> Option<str> needs { System } fails { Refused, std.Malformed } { if bytes(service, account)? is .Some(secret) { .Some(std.text.from_utf8(secret)?) } else { .None } }
+
+priv fn bytes(service: str, account: str) -> Option<Vec<u8>> needs { System } fails { Refused } {
     let query = item(service, account, .Some((Items.return_key(), onset.os.mac.cf.yes())))
     defer onset.os.mac.cf.release(move query)
     let found: u64 = 0
@@ -33,7 +36,7 @@ pub fn get(service: str, account: str) -> Option<str> needs { System, std.Unsafe
     match move onset.os.mac.cf.given(found) {
         .Some(data) => {
             defer onset.os.mac.cf.release(move data)
-            .Some(std.text.from_utf8(onset.os.mac.cf.bytes_of(data.as_ref()))?)
+            .Some(onset.os.mac.cf.bytes_of(data.as_ref()))
         }
         .None => {
             allow_missing(status)?
@@ -42,7 +45,7 @@ pub fn get(service: str, account: str) -> Option<str> needs { System, std.Unsafe
     }
 }
 
-pub fn set(service: str, account: str, secret: str) needs { System, std.Unsafe } fails { Refused } {
+pub fn set(service: str, account: str, secret: str) needs { System } fails { Refused } {
     let data = onset.os.mac.cf.data(secret)
     defer onset.os.mac.cf.release(move data)
     let whole = item(service, account, .Some((Items.data_key(), data.as_ref())))
@@ -60,10 +63,46 @@ pub fn set(service: str, account: str, secret: str) needs { System, std.Unsafe }
 }
 
 /// Nothing to delete is no failure.
-pub fn delete(service: str, account: str) needs { System, std.Unsafe } fails { Refused } {
+pub fn delete(service: str, account: str) needs { System } fails { Refused } {
     let query = item(service, account, .None)
     defer onset.os.mac.cf.release(move query)
     allow_missing(Items.delete(query.as_ref()))?
+}
+
+/// The error of the app when the system refuses `what` for `account`.
+priv fn told(what: str, account: str, status: i32) -> onset.core.error.InflectError needs { System } {
+    let words = "error code $status"
+    if move Items.words(status, 0) is .Some(text) {
+        words = onset.os.mac.cf.text_of(text.as_ref()) ?? words
+        onset.os.mac.cf.release(move text)
+    }
+    .Io("keychain $what failed for '$account': $words")
+}
+
+priv fn account_of(key: onset.core.ids.SecretRef) -> str fails { onset.core.error.InflectError } {
+    let account = onset.core.chars.trimmed(key.text)
+    if account.is_empty() { fail .Io("secret reference cannot be empty") }
+    account
+}
+
+/// The keys of one `service`: `onset.core.paths.APP_BUNDLE_ID` for the app, and another for each test.
+pub layer onset.core.ports.SecretStore.Keychain(service: str): onset.core.ports.SecretStore needs { System } {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } {
+        let account = account_of(key)?
+        match try bytes(service, account) {
+            .Ok(.Some(secret)) => if (try std.text.from_utf8(secret)) is .Ok(text) { .Some(text.clone()) } else { fail .Io("keychain entry '$account' is not valid UTF-8") }
+            .Ok(.None) => .None
+            .Err(why) => fail told("get", account, why.status)
+        }
+    }
+    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } {
+        let account = account_of(key)?
+        if (try onset.os.mac.keychain.set(service, account, secret)) is .Err(why) { fail told("set", account, why.status) }
+    }
+    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } {
+        let account = account_of(key)?
+        if (try onset.os.mac.keychain.delete(service, account)) is .Err(why) { fail told("delete", account, why.status) }
+    }
 }
 
 /// The dictionary that names one item, with one more entry if given.
@@ -71,7 +110,7 @@ priv fn item(
     service: str,
     account: str,
     more: Option<(std.ffi.Ptr<onset.os.mac.cf.Ref>, onset.os.mac.cf.Ref)>,
-) -> onset.os.mac.cf.Owned needs { System, std.Unsafe } {
+) -> onset.os.mac.cf.Owned needs { System } {
     let service_name = onset.os.mac.cf.string(service)
     defer onset.os.mac.cf.release(move service_name)
     let account_name = onset.os.mac.cf.string(account)
