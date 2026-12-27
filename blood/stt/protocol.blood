@@ -1,0 +1,293 @@
+/// What Onset and the helper with the speech model say to each other: a tag, and after it JSON,
+/// sound or the number of a stream. Byte for byte what `crates/inflect-stt` writes, so an app and a
+/// helper of different languages understand each other.
+namespace onset.stt.protocol
+
+const LOAD: u8 = 0x01
+const WARM_UP: u8 = 0x02
+const TRANSCRIBE_BEGIN: u8 = 0x03
+const TRANSCRIBE_CHUNK: u8 = 0x04
+const TRANSCRIBE_FINISH: u8 = 0x05
+const STREAM_BEGIN: u8 = 0x06
+const STREAM_FEED: u8 = 0x07
+const STREAM_FINISH: u8 = 0x09
+const STREAM_ABORT: u8 = 0x0A
+const SHUTDOWN: u8 = 0x0B
+const INTERRUPT: u8 = 0x0D
+const OWN_VOICE: u8 = 0x0E
+const KNOWN_VOICE: u8 = 0x0F
+const STREAM_NAMES: u8 = 0x10
+
+const LOADED: u8 = 0x81
+const WARMED_UP: u8 = 0x82
+const ACK: u8 = 0x83
+const TRANSCRIPT: u8 = 0x84
+const STREAM_BEGUN: u8 = 0x85
+const STREAM_ACK: u8 = 0x86
+const STREAM_LIVE: u8 = 0x89
+const LEARNED_VOICE: u8 = 0x8A
+const ERROR: u8 = 0xFF
+
+@derive(std.Json, Eq)
+pub struct LoadedInfo {
+    pub capabilities: onset.core.model.ModelCapabilities
+    pub arch: str
+    pub variant: str
+    pub backend: str
+}
+
+/// Whether this model is sent audio while the key is held.
+///
+/// Whisper is not. It encodes a fixed 30 s window that cannot be interrupted, so nothing can be
+/// decoded ahead of release. Streamed, it also lost its punctuation on long recordings: of ten
+/// dictations of 27 to 46 s, seven came back without a comma or a capital, against none when the
+/// whole recording was decoded at release.
+pub fn LoadedInfo.streams_while_recording(i: LoadedInfo) -> bool { i.arch != "whisper" }
+
+@derive(std.Json, Copy, Eq)
+pub enum WireErrorKind {
+    NoModel
+    Stt
+    Io
+    Audio
+    /// An `Interrupt` ended the pass. The helper and its model are fine.
+    Interrupted
+}
+
+@derive(std.Json, Eq)
+pub struct WireError {
+    pub kind: WireErrorKind
+    pub message: str
+}
+
+pub fn WireError.of(err: onset.core.error.InflectError) -> WireError {
+    match err {
+        .NoModel => WireError { kind: .NoModel, message: "$err" }
+        .Audio(why) => WireError { kind: .Audio, message: why.clone() }
+        .Io(why) => WireError { kind: .Io, message: why.clone() }
+        .Stt(why) => WireError { kind: .Stt, message: why.clone() }
+        _ => WireError { kind: .Stt, message: "$err" }
+    }
+}
+
+pub fn WireError.into_inflect(e: WireError) -> onset.core.error.InflectError {
+    match e.kind {
+        .NoModel => .NoModel
+        .Audio => .Audio(e.message.clone())
+        .Io => .Io(e.message.clone())
+        .Stt | .Interrupted => .Stt(e.message.clone())
+    }
+}
+
+@derive(Eq)
+pub enum Request {
+    Load { model_path: str }
+    WarmUp { model_path: str }
+    TranscribeBegin { opts: onset.core.ports.SttOptions }
+    TranscribeChunk { samples: Vec<f32> }
+    TranscribeFinish
+    StreamBegin { stream_id: u64, opts: onset.core.ports.SttOptions }
+    StreamFeed { stream_id: u64, samples: Vec<f32> }
+    /// Names to listen for in what the stream decodes from here on.
+    StreamNames { stream_id: u64, names: Vec<str> }
+    StreamFinish { stream_id: u64 }
+    StreamAbort { stream_id: u64 }
+    Shutdown
+    /// Ends the pass of the transcription begun last, which then answers with an `Interrupted`
+    /// error. It is read beside the request in progress and never answered.
+    Interrupt
+    /// The speaker model for `SttEngine.set_own_voice`. Never answered: a helper without it works as
+    /// before.
+    OwnVoice { model_path: Option<str> }
+    /// The newest `LearnedVoice`, for a helper that starts anew. Never answered.
+    KnownVoice { sound: Vec<f32> }
+}
+
+@derive(Eq)
+pub enum Response {
+    Loaded(LoadedInfo)
+    WarmedUp
+    Ack
+    Transcript(onset.core.transcript.Transcript)
+    StreamBegun { stream_id: u64 }
+    StreamAck { stream_id: u64 }
+    /// Sent by the helper on its own whenever the live text of the stream changes, between the
+    /// replies to requests. It answers no request.
+    StreamLive { stream_id: u64, live: onset.core.ports.LiveText }
+    /// Sent by the helper on its own after a dictation that told how the user sounds. It is kept in
+    /// memory for the next helper. It answers no request.
+    LearnedVoice { sound: Vec<f32> }
+    Error(WireError)
+}
+
+@derive(std.Json)
+priv struct PathPayload { model_path: str }
+
+@derive(std.Json)
+priv struct LivePayload { stream_id: u64, live: onset.core.ports.LiveText }
+
+pub fn Request.to_frame(r: Request, max: u64) -> std.bytes.Bytes fails { onset.stt.framing.FrameError } {
+    match r {
+        .Load { model_path } => with_json(LOAD, PathPayload { model_path: model_path.clone() }, max)?
+        .WarmUp { model_path } => with_json(WARM_UP, PathPayload { model_path: model_path.clone() }, max)?
+        .TranscribeBegin { opts } => with_json(TRANSCRIBE_BEGIN, opts, max)?
+        .TranscribeChunk { samples } => chunk_frame(samples, max)?
+        .TranscribeFinish => bare(TRANSCRIBE_FINISH)
+        .StreamBegin { stream_id, opts } => onset.stt.framing.frame(numbered(STREAM_BEGIN, stream_id), std.bytes.of_str(std.json.encode(opts)), max)?
+        .StreamFeed { stream_id, samples } => feed_frame(stream_id, samples, max)?
+        .StreamNames { stream_id, names } => names_frame(stream_id, names, max)?
+        .StreamFinish { stream_id } => onset.stt.framing.frame(numbered(STREAM_FINISH, stream_id), [], max)?
+        .StreamAbort { stream_id } => onset.stt.framing.frame(numbered(STREAM_ABORT, stream_id), [], max)?
+        .Shutdown => bare(SHUTDOWN)
+        .Interrupt => bare(INTERRUPT)
+        .OwnVoice { model_path } => with_json(OWN_VOICE, model_path, max)?
+        .KnownVoice { sound } => onset.stt.framing.frame_with_sound([KNOWN_VOICE], sound, max)?
+    }
+}
+
+/// `Request.StreamFeed` from sound that somebody else keeps.
+pub fn feed_frame(stream_id: u64, samples: [f32], max: u64) -> std.bytes.Bytes fails { onset.stt.framing.FrameError } {
+    onset.stt.framing.frame_with_sound(numbered(STREAM_FEED, stream_id), samples, max)?
+}
+
+/// `Request.TranscribeChunk` from sound that somebody else keeps.
+pub fn chunk_frame(samples: [f32], max: u64) -> std.bytes.Bytes fails { onset.stt.framing.FrameError } {
+    onset.stt.framing.frame_with_sound([TRANSCRIBE_CHUNK], samples, max)?
+}
+
+pub fn names_frame(stream_id: u64, names: Vec<str>, max: u64) -> std.bytes.Bytes fails { onset.stt.framing.FrameError } {
+    onset.stt.framing.frame(numbered(STREAM_NAMES, stream_id), std.bytes.of_str(std.json.encode(names)), max)?
+}
+
+pub fn Request.from_frame(frame: [u8]) -> Request fails { onset.core.error.InflectError } {
+    if frame.len() == 0 { fail .Stt("empty request frame") }
+    let rest = frame[1..]
+    match frame[0] {
+        0x01 => .Load { model_path: json<PathPayload>(rest, "Load")?.model_path }
+        0x02 => .WarmUp { model_path: json<PathPayload>(rest, "WarmUp")?.model_path }
+        0x03 => .TranscribeBegin { opts: json(rest, "TranscribeBegin")? }
+        0x04 => .TranscribeChunk { samples: sound(rest)? }
+        0x05 => {
+            ensure_empty(rest, "TranscribeFinish")?
+            .TranscribeFinish
+        }
+        0x06 => {
+            let stream_id = number(rest, "StreamBegin")?
+            .StreamBegin { stream_id, opts: json(rest[8..], "StreamBegin")? }
+        }
+        0x07 => {
+            let stream_id = number(rest, "StreamFeed")?
+            .StreamFeed { stream_id, samples: sound(rest[8..])? }
+        }
+        0x10 => {
+            let stream_id = number(rest, "StreamNames")?
+            .StreamNames { stream_id, names: json(rest[8..], "StreamNames")? }
+        }
+        0x09 => .StreamFinish { stream_id: only_number(rest, "StreamFinish")? }
+        0x0A => .StreamAbort { stream_id: only_number(rest, "StreamAbort")? }
+        0x0B => {
+            ensure_empty(rest, "Shutdown")?
+            .Shutdown
+        }
+        0x0D => {
+            ensure_empty(rest, "Interrupt")?
+            .Interrupt
+        }
+        0x0E => .OwnVoice { model_path: json(rest, "OwnVoice")? }
+        0x0F => .KnownVoice { sound: sound(rest)? }
+        other => fail .Stt("unknown request frame tag 0x${hex(other)}")
+    }
+}
+
+pub fn Response.to_frame(r: Response, max: u64) -> std.bytes.Bytes fails { onset.stt.framing.FrameError } {
+    match r {
+        .Loaded(info) => with_json(LOADED, info, max)?
+        .WarmedUp => bare(WARMED_UP)
+        .Ack => bare(ACK)
+        .Transcript(transcript) => with_json(TRANSCRIPT, transcript, max)?
+        .StreamBegun { stream_id } => onset.stt.framing.frame(numbered(STREAM_BEGUN, stream_id), [], max)?
+        .StreamAck { stream_id } => onset.stt.framing.frame(numbered(STREAM_ACK, stream_id), [], max)?
+        .StreamLive { stream_id, live } => with_json(STREAM_LIVE, LivePayload { stream_id, live: live.clone() }, max)?
+        .LearnedVoice { sound } => onset.stt.framing.frame_with_sound([LEARNED_VOICE], sound, max)?
+        .Error(why) => with_json(ERROR, why, max)?
+    }
+}
+
+pub fn Response.from_frame(frame: [u8]) -> Response fails { onset.core.error.InflectError } {
+    if frame.len() == 0 { fail .Stt("empty response frame") }
+    let rest = frame[1..]
+    match frame[0] {
+        0x81 => .Loaded(json(rest, "Loaded")?)
+        0x82 => {
+            ensure_empty(rest, "WarmedUp")?
+            .WarmedUp
+        }
+        0x83 => {
+            ensure_empty(rest, "Ack")?
+            .Ack
+        }
+        0x84 => .Transcript(json(rest, "Transcript")?)
+        0x85 => .StreamBegun { stream_id: only_number(rest, "StreamBegun")? }
+        0x86 => .StreamAck { stream_id: only_number(rest, "StreamAck")? }
+        0x89 => {
+            let it: LivePayload = json(rest, "StreamLive")?
+            .StreamLive { stream_id: it.stream_id, live: it.live }
+        }
+        0x8A => .LearnedVoice { sound: sound(rest)? }
+        0xFF => .Error(json(rest, "Error")?)
+        other => fail .Stt("unknown response frame tag 0x${hex(other)}")
+    }
+}
+
+/// Sound from its bytes.
+pub fn sound(bytes: [u8]) -> Vec<f32> fails { onset.core.error.InflectError } {
+    if bytes.len() % 4 != 0 { fail .Stt("audio payload byte length ${bytes.len()} is not a multiple of 4") }
+    let out: Vec<f32> = Vec.with_capacity(bytes.len() / 4)
+    let at: u64 = 0
+    while at < bytes.len() {
+        out.push(std.f32.from_bits(std.bytes.load_u32_le(bytes, at)))
+        at += 4
+    }
+    out
+}
+
+priv fn numbered(tag: u8, stream_id: u64) -> Vec<u8> {
+    let out: Vec<u8> = [tag]
+    out.push_u64_le(stream_id)
+    out
+}
+
+/// Five bytes are never too many.
+priv fn bare(tag: u8) -> std.bytes.Bytes { (try onset.stt.framing.frame([tag], [], onset.stt.framing.MAX_FRAME_BYTES)).ok() ?? std.bytes.Bytes.new() }
+
+priv fn with_json<T: std.Json>(tag: u8, value: T, max: u64) -> std.bytes.Bytes fails { onset.stt.framing.FrameError } {
+    onset.stt.framing.frame([tag], std.bytes.of_str(std.json.encode(value)), max)?
+}
+
+priv fn number(bytes: [u8], label: str) -> u64 fails { onset.core.error.InflectError } {
+    if bytes.len() < 8 { fail .Stt("$label frame truncated before 8-byte stream id") }
+    std.bytes.load_u64_le(bytes, 0)
+}
+
+priv fn only_number(bytes: [u8], label: str) -> u64 fails { onset.core.error.InflectError } {
+    let found = number(bytes, label)?
+    ensure_empty(bytes[8..], label)?
+    found
+}
+
+priv fn ensure_empty(bytes: [u8], label: str) fails { onset.core.error.InflectError } {
+    if bytes.len() > 0 { fail .Stt("$label frame had ${bytes.len()} unexpected trailing bytes") }
+}
+
+priv fn json<T: std.Json>(bytes: [u8], label: str) -> T fails { onset.core.error.InflectError } {
+    try { std.json.decode_bytes<T>(bytes)? } catch {
+        std.json.Bad { at, expected, .. } => fail onset.core.error.InflectError.Stt("malformed $label payload: expected $expected at byte $at")
+    }
+}
+
+priv fn hex(b: u8) -> str {
+    let digits = "0123456789abcdef"
+    let high = (b / 16).to_u64()
+    let low = (b % 16).to_u64()
+    "${digits[high..high + 1]}${digits[low..low + 1]}"
+}

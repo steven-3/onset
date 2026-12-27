@@ -1,0 +1,44 @@
+namespace onset_worker
+
+/// The helper with the language model is the one that is called so.
+fn is_language_helper(program: str) -> bool {
+    let from = if (try program.rfind("/")) is .Ok(at) { at + 1 } else { 0 }
+    program[from..].contains("llm")
+}
+
+pub fn main() {
+    provide { std.sys.Host, std.sys.Threads.Live, onset_worker.c.Memory, onset_worker.c.Process, onset_worker.speech.Transcribe, onset_worker.language.Llama } {
+        // Without this the process would be killed for an answer that nobody waits for any more.
+        std.sys.Process.ignore_sigpipe()
+        let code = if is_language_helper(if std.os.argv0_bytes() is .Some(name) { name.into_str_lossy() } else { "" }) { language() } else { speech() }
+        onset_worker.c.Process.leave(code)
+    }
+}
+
+fn speech() -> i32 needs { std.sys.Host, std.sys.Threads, onset_worker.c.Memory, onset_worker.speech.Transcribe } {
+    if !onset_worker.speech.start() {
+        let _ = std.sys.Stdio.eprintln("transcribe.cpp is another version than this program was written for")
+        return 1
+    }
+    provide { onset.stt.recognizer.Recognizer.Cpp } { onset.stt.worker.run(onset.stt.worker.Config.from_env()) }
+    0
+}
+
+fn language() -> i32 needs { std.sys.Host, std.sys.Threads, onset_worker.c.Memory, onset_worker.c.Process, onset_worker.language.Llama } {
+    let args = match try onset.llm.worker.Args.parse(std.os.args()) {
+        .Ok(it) => it
+        .Err(why) => {
+            onset.llm.worker.emit(.Error { message: why.message.clone() })
+            return 2
+        }
+    }
+    let started = std.perf.now_ns()
+    match try onset_worker.language.load(args) {
+        .Ok(it) => provide { onset.llm.writer.LanguageModel.Cpp(it) } { onset.llm.worker.serve(args, started, { => onset_worker.c.Process.leave(0) }) }
+        .Err(why) => {
+            onset.llm.worker.emit(.Error { message: why.message.clone() })
+            return 1
+        }
+    }
+    0
+}

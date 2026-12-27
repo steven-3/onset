@@ -1,0 +1,142 @@
+/// A model helper as the app sees it: where its program is, and the process with its two pipes. No
+/// write and no read waits longer than its deadline, also when the helper hangs. A helper ends by
+/// itself when its stdin does, so also when Onset is killed.
+namespace onset.workers.process
+
+pub bundle System = { std.sys.Process, std.sys.Fs }
+
+/// How soon somebody who waits for a helper notices that it is to stop.
+const LOOK_AGAIN_NS: u64 = 2_000_000
+
+pub linear struct Helper { priv child: std.sys.IoChild }
+
+@derive(Copy, Eq)
+pub enum Trouble {
+    /// `written` is false while nothing of it went out, so that the helper is still good.
+    TimedOut { written: bool }
+    Stopped { written: bool }
+    /// It ended, or it closed the pipe.
+    Gone
+}
+
+pub fn start(program: str, args: Vec<str>, shows_errors: bool) -> Helper needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = if shows_errors { .Inherit } else { .Null }
+    let child = std.sys.spawn_io(command, options)?
+    Helper { child }
+}
+
+pub fn Helper.pid(h: Helper) -> u32 { h.child.pid() }
+
+pub fn Helper.has_ended(mut h: Helper) -> bool { h.exit() is .Some(_) }
+
+/// How it ended, when it has.
+pub fn Helper.exit(mut h: Helper) -> Option<std.sys.Exit> {
+    match try h.child.try_wait() { .Ok(it) => it, .Err(_) => .Some(.Unknown) }
+}
+
+/// Writes all of `bytes` until `deadline`, a time of `std.perf.now_ns`, or until `is_over`. After
+/// `Gone`, or when a part went out, the helper is of no more use.
+pub fn Helper.write(mut h: Helper, bytes: [u8], deadline: u64, is_over: () -> bool) fails { Trouble } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        if std.perf.now_ns() >= deadline { fail .TimedOut { written: sent > 0 } }
+        if is_over() { fail .Stopped { written: sent > 0 } }
+        try {
+            sent += h.child.write_some(bytes[sent..])?
+        } catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => {
+                // Full: it is busy with what it has. This takes in what it says meanwhile.
+                let ended = try { h.child.wait_within(LOOK_AGAIN_NS)? } catch { std.sys.IoError { .. } => fail Trouble.Gone }
+                if ended is .Some(_) { fail Trouble.Gone }
+            }
+            std.sys.IoError { .. } => fail Trouble.Gone
+        }
+    }
+}
+
+/// Waits until it says more, and adds that to `said`.
+pub fn Helper.read_more(mut h: Helper, mut said: std.bytes.Bytes, deadline: u64, is_over: () -> bool) fails { Trouble } {
+    loop {
+        let now = std.perf.now_ns()
+        if now >= deadline { fail .TimedOut { written: true } }
+        if is_over() { fail .Stopped { written: true } }
+        let read: u64 = try { h.child.read_stdout_within(mut said, std.num.min(deadline - now, LOOK_AGAIN_NS))? } catch {
+            std.sys.IoError { kind, .. } if kind is .TimedOut => continue
+            std.sys.IoError { .. } => fail Trouble.Gone
+        }
+        if read == 0 { fail .Gone }
+        return
+    }
+}
+
+/// Adds what it has said by now to `said`.
+pub fn Helper.read_now(mut h: Helper, mut said: std.bytes.Bytes) { while ((try h.child.read_stdout_within(mut said, 0)).ok() ?? 0) > 0 {} }
+
+/// Closes its stdin, which asks it to end, adds what it still says to `said`, and kills it when it
+/// has not ended after `grace` nanoseconds.
+pub fn end(move h: Helper, mut said: std.bytes.Bytes, grace: u64) needs { std.sys.Process } {
+    let Helper { child } = move h
+    child.close_stdin()
+    let deadline = std.perf.now_ns().saturating_add(grace)
+    loop {
+        let now = std.perf.now_ns()
+        if now >= deadline { break }
+        // Its pipe has to be emptied, or it may never come to its end.
+        let read = (try child.read_stdout_within(mut said, deadline - now)).ok() ?? 0
+        if read == 0 {
+            if (try child.wait_within(deadline.saturating_sub(std.perf.now_ns()))) is .Err(_) {}
+            break
+        }
+    }
+    std.sys.IoChild.abort(move child)
+}
+
+/// Ends it at once.
+pub fn kill(move h: Helper) needs { std.sys.Process } {
+    let Helper { child } = move h
+    std.sys.IoChild.abort(move child)
+}
+
+/// How it ended, in words for the log.
+pub fn exit_words(exit: std.sys.Exit) -> str {
+    match exit {
+        .Code { code } => "exit status: $code"
+        .Signal { number } => {
+            let name = match number {
+                4 => " (SIGILL)"
+                5 => " (SIGTRAP)"
+                6 => " (SIGABRT)"
+                9 => " (SIGKILL)"
+                10 => " (SIGBUS)"
+                11 => " (SIGSEGV)"
+                15 => " (SIGTERM)"
+                _ => ""
+            }
+            "signal: $number$name"
+        }
+        .Unknown => "unknown"
+    }
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let real = (try std.sys.Fs.resolve(path)).ok() ?? return false
+    (try std.sys.Fs.stat(real)) is .Ok(it) && it.kind == .File
+}
+
+pub fn first_file(paths: [str]) -> Option<str> needs { std.sys.Fs } {
+    for path in paths { if is_file(path) { return .Some(path.clone()) } }
+    .None
+}
+
+/// The file of this program, or nothing when the system does not say.
+pub fn own_program() -> str needs { std.sys.Process } { (try std.sys.Process.self_path()).ok() ?? "" }
+
+pub fn folder_of(path: str) -> str {
+    match try path.rfind("/") {
+        .Ok(at) => if at == 0 { "/" } else { path[..at].clone() }
+        .Err(_) => "."
+    }
+}

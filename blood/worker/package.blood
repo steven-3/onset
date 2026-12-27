@@ -1,0 +1,18 @@
+/// The two helpers with a model in them, as one program: called `inflect-stt-worker` it writes down
+/// speech, called `inflect-llm-worker` it answers with a language model. They are programs of their
+/// own because of the C and C++ in them, and because the memory of a model is only given back for
+/// certain when a process ends.
+///
+/// `LIBRARY_PATH` has to name the folder where `scripts/build-runtimes.sh` puts the libraries.
+Package {
+    name: "onset_worker"
+    entry: "onset_worker.main"
+    deps: [Dep { name: "onset", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["onset_worker_*", "transcribe_*", "llama_*", "memcpy", "memmove", "strlen", "_exit"]
+        macos: Link {
+            libs: ["transcribe", "llama", "ggml", "ggml-metal", "ggml-cpu", "ggml-base", "c++"]
+            frameworks: ["Foundation", "Metal", "MetalKit", "Accelerate"]
+        }
+    }
+}

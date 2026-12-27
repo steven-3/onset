@@ -1,0 +1,106 @@
+namespace compare.stt.vad
+
+/// A number that tells two sounds apart.
+pub fn mark(sound: [f32]) -> u32 {
+    let all = sound.len().to_u32()
+    for s in sound { all = std.u32.rotate_left(all, 5) ^ s.to_bits() }
+    all
+}
+
+@derive(std.Json)
+priv struct Followed {
+    sound: Vec<i16>
+    part: u64
+    enabled: bool
+    rms_threshold: f32
+    min_pause_ms: u32
+    min_audio_before_chunk_ms: u32
+    min_chunk_ms: u32
+    max_chunk_ms: u32
+    quiet_samples: u64
+    silence_samples: u64
+    /// After which part how many samples of what waits are dropped.
+    drops: Vec<Vec<u64>>
+}
+
+@derive(std.Json, Copy)
+priv struct Chunk { start: u64, start_ms: u32, mark: u32 }
+
+@derive(std.Json)
+priv struct Told { chunks: Vec<Chunk>, cuts: Vec<Vec<u64>>, heard: Vec<Vec<u64>>, rest: Option<Chunk> }
+
+priv fn told(it: onset.stt.vad.AudioChunk) -> Chunk { Chunk { start: it.start_sample, start_ms: onset.stt.vad.samples_to_ms(it.start_sample), mark: mark(it.samples) } }
+
+priv fn follow(it: Followed) -> Told {
+    let sound = compare.core.voice.samples(it.sound)
+    let cfg = onset.stt.vad.PauseChunkConfig {
+        enabled: it.enabled, rms_threshold: it.rms_threshold, min_pause_ms: it.min_pause_ms
+        min_audio_before_chunk_ms: it.min_audio_before_chunk_ms, min_chunk_ms: it.min_chunk_ms, max_chunk_ms: it.max_chunk_ms
+    }
+    let chunker = onset.stt.vad.PauseChunker.new(.Some(cfg))
+    let policy = onset.stt.vad.TailPolicy { quiet_samples: it.quiet_samples, silence_samples: it.silence_samples }
+    let tracker = onset.stt.vad.SpeechEndTracker.new()
+    let out = Told { chunks: [], cuts: [], heard: [], rest: .None }
+    let at: u64 = 0
+    let i: u64 = 0
+    while at < sound.len() {
+        let end = std.num.min(at + it.part, sound.len())
+        for chunk in chunker.push(sound[at..end]) { out.chunks.push(told(chunk)) }
+        let news = tracker.push(sound[at..end])
+        for drop in it.drops {
+            if drop[0] != i { continue }
+            let split = chunker.base_sample() + drop[1]
+            out.cuts.push([chunker.discard_prefix(split)])
+        }
+        if i % 4 == 0 {
+            out.heard.push([if news { 1 } else { 0 }, tracker.speech_end() ?? 0, tracker.quiet_samples() ?? 0, chunker.pending_len(), chunker.base_sample(), chunker.total_samples()])
+            if chunker.tail_cut(tracker.speech_end(), policy) is .Some(cut) { out.cuts.push([cut.start_sample, cut.end_sample, cut.silence_fill, if cut.settled { 1 } else { 0 }, mark(chunker.pending_until(cut.end_sample)).to_u64()]) }
+        }
+        at = end
+        i += 1
+    }
+    if chunker.take_remaining() is .Some(rest) { out.rest = .Some(told(rest)) }
+    out
+}
+
+@derive(std.Json)
+priv struct Sentence {
+    text: str
+    words: Vec<onset.stt.vad.TimedWord>
+    sound: Vec<i16>
+    lead: u64
+    min_commit_ms: u32
+    min_trailing_words: u64
+    min_trailing_ms: u32
+    max_cut_rms: f32
+}
+
+@derive(std.Json)
+priv struct Committed { committed: str, rest: str, words: u64, at: u64 }
+
+priv fn commit(it: Sentence) -> Option<Committed> {
+    let cfg = onset.stt.vad.SentenceCommitConfig { min_commit_ms: it.min_commit_ms, min_trailing_words: it.min_trailing_words, min_trailing_ms: it.min_trailing_ms, max_cut_rms: it.max_cut_rms }
+    match onset.stt.vad.find_confirmed_sentence_commit(it.text, it.words, compare.core.voice.samples(it.sound), it.lead, cfg) {
+        .None => .None
+        .Some(found) => .Some(Committed { committed: found.committed_text.clone(), rest: found.remainder_text.clone(), words: found.committed_word_count, at: found.split_sample })
+    }
+}
+
+/// What was said before, and how much of it the recognizer gets.
+@derive(std.Json)
+priv struct Before { text: str, most: u64 }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "trim" => c.run<Vec<i16>, Option<onset.core.voice.Span>> { sound => onset.stt.vad.trim_silence(compare.core.voice.samples(sound)) }
+        "follow" => c.run(follow)
+        "commit" => c.run(commit)
+        "join" => c.run<Vec<str>, str> { it => onset.stt.vad.join_chunk_text(it[0], it[1]) }
+        "prompt_tail" => c.run<Before, Option<str>> { it => onset.stt.vad.context_prompt_tail(it.text, it.most) }
+        "unspaced" => c.run<str, bool> { text => onset.stt.vad.is_unspaced(std.text.decode_char(text, 0).c) }
+        _ => {}
+    }
+}
+
+@export("compare_stt_vad")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }

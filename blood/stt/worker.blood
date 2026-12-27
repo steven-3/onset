@@ -1,0 +1,628 @@
+/// The helper with the speech model: answers the requests of Onset, one at a time. The reading of
+/// the pipe, the dictation that goes on and the speaker model have a thread of their own each.
+///
+/// It ends with its stdin, so also when Onset is killed. Whatever goes wrong inside a model takes
+/// only this program with it, and Onset starts another.
+namespace onset.stt.worker
+
+const MAX: u64 = onset.stt.framing.MAX_FRAME_BYTES
+const WARM_UP_SAMPLES: u64 = 8_000
+const SENTENCE_COMMIT_MIN_MS: u32 = 11_500
+
+pub bundle System = { onset.stt.recognizer.Recognizer, std.sys.Stdio, std.sys.Threads }
+
+/// All on, unless a test switches a part of it off.
+@derive(Copy)
+pub struct Config {
+    /// Silence around the speech is left out.
+    pub trim_silence: bool = true
+    /// Finished clauses of a long recording are transcribed at pauses.
+    pub pause_chunking: bool = true
+    /// The unsent sound is decoded as soon as the speaker goes quiet, so that a release after that
+    /// finds the transcript ready.
+    pub decode_ahead: bool = true
+    /// Decodes while the speaker talks, for the recording bar only, when a stream asks for it.
+    pub live_preview: bool = true
+}
+
+/// Reads `INFLECT_STT_NO_TRIM_SILENCE` and the like.
+pub fn Config.from_env() -> Config needs { std.sys.Env } {
+    Config {
+        trim_silence: !flag("INFLECT_STT_NO_TRIM_SILENCE")
+        pause_chunking: !flag("INFLECT_STT_NO_PAUSE_CHUNKING")
+        decode_ahead: !flag("INFLECT_STT_NO_DECODE_AHEAD")
+        live_preview: !flag("INFLECT_STT_NO_LIVE_PREVIEW")
+    }
+}
+
+pub fn flag(name: str) -> bool needs { std.sys.Env } {
+    match std.sys.Env.var(name) ?? "" {
+        "1" | "true" | "TRUE" | "yes" => true
+        _ => false
+    }
+}
+
+struct Model {
+    path: str
+    loaded: onset.stt.recognizer.Loaded
+    session: onset.stt.recognizer.Session
+    profile: onset.stt.clauses.ModelProfile
+}
+
+struct Stream {
+    id: u64
+    cmds: std.sync.Sink<onset.stt.clauses.StreamCmd>
+    /// Follows where speech ends, for a stream that decodes clauses.
+    tracker: Option<onset.stt.vad.SpeechEndTracker>
+    thread: std.sys.Thread<Result<Option<onset.core.transcript.Transcript>, onset.core.error.InflectError>>
+}
+
+struct Pending { opts: onset.core.ports.SttOptions, samples: Vec<f32> }
+
+struct Helper {
+    config: Config
+    gate: Shared<onset.stt.gate.Gate>
+    /// The number under which the recognizer asks the gate whether to stop.
+    stop: u64
+    room: Shared<onset.stt.own_voice.VoiceRoom>
+    model: Option<Model> = .None
+    /// The file of the speaker model. `None` writes down every voice.
+    own_voice: Option<str> = .None
+    stream: Option<Stream> = .None
+    pending: Option<Pending> = .None
+    /// Transcriptions begun. The thread that reads counts them too, see `Gate.interrupt`.
+    passes: u64 = 0
+    live_sent: u64 = 0
+}
+
+/// Runs until Onset closes the pipe, asks for the end, or sends something that is no request. What
+/// is still in memory then goes with the process.
+pub fn run(config: Config) needs { System } {
+    let news = std.sync.Channel.unbounded<onset.stt.gate.News>()
+    let gate = Shared.new(onset.stt.gate.Gate.new(news.sink()))
+    let asks = std.sync.Channel.unbounded<onset.stt.own_voice.Ask>()
+    let room = Shared.new(onset.stt.own_voice.VoiceRoom.new(asks.sink()))
+    let started = try start_threads(gate, news, room, move asks)
+    let helper = Helper { config, stop: onset.os.context.lend(gate.share()), gate: move gate, room: move room }
+    match move started {
+        .Ok(threads) => {
+            helper.serve(news)
+            helper.end()
+            let Threads { voices, reader } = move threads
+            std.sys.Thread.join(move voices)
+            std.sys.Thread.join(move reader)
+        }
+        .Err(why) => {
+            let _ = answer(refused(why))
+            helper.end()
+        }
+    }
+    std.sync.Channel.release(move news)
+}
+
+struct Threads { voices: std.sys.Thread<()>, reader: std.sys.Thread<()> }
+
+fn start_threads(gate: Shared<onset.stt.gate.Gate>, news: std.sync.Channel<onset.stt.gate.News>, room: Shared<onset.stt.own_voice.VoiceRoom>, move asks: std.sync.Channel<onset.stt.own_voice.Ask>) -> Threads needs { System } fails { onset.core.error.InflectError } {
+    let voices = follow_voices(room, move asks)?
+    match move std.sys.Thread.spawn(move Reader { gate: gate.share(), news: news.sink() }, std.sys.Thread.Options { name: .Some("onset-stdin") }, { move r =>
+        r.gate.with({ g => read(g, r.news) })
+        r.end()
+    }) {
+        .Ok(reader) => Threads { voices: move voices, reader: move reader }
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            arg.end()
+            room.with({ r => r.quit() })
+            std.sys.Thread.join(move voices)
+            fail no_thread("the thread that reads", error)
+        }
+    }
+}
+
+fn follow_voices(room: Shared<onset.stt.own_voice.VoiceRoom>, move asks: std.sync.Channel<onset.stt.own_voice.Ask>) -> std.sys.Thread<()> needs { System } fails { onset.core.error.InflectError } {
+    match move std.sys.Thread.spawn(move Voices { room: room.share(), asks: move asks }, std.sys.Thread.Options { name: .Some("onset-voices") }, { move v =>
+        v.room.with({ r => onset.stt.own_voice.follow(r, v.asks) })
+        v.end()
+    }) {
+        .Ok(thread) => thread
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            arg.end()
+            fail no_thread("the thread for voices", error)
+        }
+    }
+}
+
+struct Voices { room: Shared<onset.stt.own_voice.VoiceRoom>, asks: std.sync.Channel<onset.stt.own_voice.Ask> }
+
+fn Voices.end(move v: Voices) {
+    let Voices { room, asks } = move v
+    std.sync.Channel.close_drain(move asks, onset.stt.own_voice.unanswered)
+    Shared.release_with(move room, onset.stt.own_voice.VoiceRoom.end)
+}
+
+struct Reader { gate: Shared<onset.stt.gate.Gate>, news: std.sync.Sink<onset.stt.gate.News> }
+
+fn Reader.end(move r: Reader) {
+    let Reader { gate, news } = move r
+    std.sync.Sink.release(move news)
+    Shared.release_with(move gate, onset.stt.gate.Gate.end)
+}
+
+fn no_thread(what: str, why: std.sys.IoError) -> onset.core.error.InflectError { .Stt("failed to spawn $what: ${why.kind}") }
+
+/// Reads requests. An interruption acts at once, beside the request in progress.
+fn read(gate: onset.stt.gate.Gate, news: std.sync.Sink<onset.stt.gate.News>) needs { std.sys.Stdio } {
+    let inbox = onset.stt.framing.Inbox.new()
+    let last = loop {
+        match try next_request(mut inbox) {
+            .Ok(it) => match it {
+                .None => break onset.stt.gate.News.Eof
+                .Some(request) => match request {
+                    .Interrupt => gate.interrupt()
+                    _ => {
+                        if request is .TranscribeBegin { .. } { gate.pass_begins() }
+                        if news.try_send(.Request(request)) is .Err(_) { return }
+                    }
+                }
+            }
+            .Err(why) => break onset.stt.gate.News.Broken(why.clone())
+        }
+    }
+    gate.quit()
+    let _ = news.try_send(last)
+}
+
+fn next_request(mut inbox: onset.stt.framing.Inbox) -> Option<onset.stt.protocol.Request> needs { std.sys.Stdio } fails { onset.core.error.InflectError } {
+    loop {
+        match try inbox.take(MAX) {
+            .Err(why) => fail why.into_inflect()
+            .Ok(it) => if it is .Some(frame) { return .Some(onset.stt.protocol.Request.from_frame(frame)?) }
+        }
+        let read = try { std.sys.Stdio.read_in(mut inbox.bytes)? } catch {
+            std.sys.IoError { kind, .. } => fail onset.stt.framing.FrameError.Io("$kind").into_inflect()
+        }
+        if read == 0 {
+            if (try inbox.end()) is .Err(why) { fail why.into_inflect() }
+            return .None
+        }
+    }
+}
+
+/// Whether Onset still listens.
+fn answer(response: onset.stt.protocol.Response) -> bool needs { std.sys.Stdio } {
+    match try response.to_frame(MAX) {
+        .Ok(frame) => (try std.sys.Stdio.write_out(frame)) is .Ok(_)
+        .Err(_) => false
+    }
+}
+
+fn Helper.serve(mut h: Helper, news: std.sync.Channel<onset.stt.gate.News>) needs { System } {
+    while (try news.recv()) is .Ok(it) {
+        match it {
+            .Live => {
+                let id = match h.stream { .Some(stream) => stream.id, .None => continue }
+                let live = h.gate.with({ g => g.live() })
+                if live.revision == h.live_sent { continue }
+                h.live_sent = live.revision
+                if !answer(.StreamLive { stream_id: id, live }) { return }
+            }
+            .Eof => return
+            .Broken(why) => {
+                let _ = answer(refused(why))
+                return
+            }
+            .Request(request) => match request {
+                .OwnVoice { model_path } => h.set_own_voice(model_path)
+                .KnownVoice { sound } => h.room.with({ r => r.set_known(sound) })
+                _ => {
+                    if !answer(h.handle(request)) || request is .Shutdown { return }
+                    let learned = h.room.with({ r => r.learned() })
+                    if learned is .Some(sound) { if !answer(.LearnedVoice { sound }) { return } }
+                }
+            }
+        }
+    }
+}
+
+fn refused(why: onset.core.error.InflectError) -> onset.stt.protocol.Response { .Error(onset.stt.protocol.WireError.of(why)) }
+
+fn no(move why: str) -> onset.stt.protocol.Response { refused(.Stt(why)) }
+
+fn Helper.handle(mut h: Helper, request: onset.stt.protocol.Request) -> onset.stt.protocol.Response needs { System } {
+    match request {
+        .Load { model_path } => {
+            h.drop_stream()
+            h.pending = .None
+            match try h.load(model_path) {
+                .Ok(info) => .Loaded(info)
+                .Err(why) => refused(why)
+            }
+        }
+        .WarmUp { model_path } => match try warm_up(model_path) {
+            .Ok(_) => .WarmedUp
+            .Err(why) => refused(why)
+        }
+        .TranscribeBegin { opts } => {
+            h.passes += 1
+            if h.model is .None { return refused(.NoModel) }
+            if h.stream is .Some(_) { return no("cannot begin transcribe while a stream is active") }
+            h.pending = .Some(Pending { opts: opts.clone(), samples: [] })
+            .Ack
+        }
+        .TranscribeChunk { samples } => match std.mem.replace(mut h.pending, .None) {
+            .Some(it) => {
+                it.samples.reserve(samples.len())
+                for s in samples { it.samples.push(s) }
+                h.pending = .Some(it)
+                .Ack
+            }
+            .None => no("received TranscribeChunk without TranscribeBegin")
+        }
+        .TranscribeFinish => match std.mem.replace(mut h.pending, .None) {
+            .Some(it) => h.finish_transcribe(it)
+            .None => no("received TranscribeFinish without TranscribeBegin")
+        }
+        .StreamBegin { stream_id, opts } => {
+            h.live_sent = 0
+            if h.stream is .Some(_) { return no("stream already active") }
+            match move (try h.start_stream(stream_id, opts)) {
+                .Ok(stream) => {
+                    h.put(move stream)
+                    .StreamBegun { stream_id }
+                }
+                .Err(why) => refused(why)
+            }
+        }
+        .StreamFeed { stream_id, samples } => h.with_stream(stream_id, .Feed { samples: samples.clone(), speech_end: .None })
+        .StreamNames { stream_id, names } => h.with_stream(stream_id, .Names(names.clone()))
+        .StreamFinish { stream_id } => {
+            if !h.is_active(stream_id) { return no("no active stream with id $stream_id") }
+            match try h.finish_stream() {
+                .Ok(transcript) => .Transcript(transcript)
+                .Err(why) => refused(why)
+            }
+        }
+        .StreamAbort { stream_id } => {
+            if h.is_active(stream_id) { h.drop_stream() }
+            .Ack
+        }
+        .Shutdown => {
+            h.drop_stream()
+            h.pending = .None
+            h.unload()
+            .Ack
+        }
+        // These have no answer and never come here.
+        .Interrupt | .OwnVoice { .. } | .KnownVoice { .. } => .Ack
+    }
+}
+
+fn Helper.is_active(h: Helper, stream_id: u64) -> bool { h.stream is .Some(stream) && stream.id == stream_id }
+
+fn load_failed(path: str, why: onset.stt.recognizer.RunError) -> onset.core.error.InflectError { .Stt("model load failed ($path): ${why.message}") }
+
+fn Helper.load(mut h: Helper, path: str) -> onset.stt.protocol.LoadedInfo needs { System } fails { onset.core.error.InflectError } {
+    if h.model is .Some(model) && model.path == path { return model.loaded.info.clone() }
+    h.unload()
+    let loaded = match try onset.stt.recognizer.Recognizer.load(path) {
+        .Ok(it) => it
+        .Err(why) => fail load_failed(path, why)
+    }
+    let session = match try onset.stt.recognizer.Recognizer.open(loaded.model, h.stop) {
+        .Ok(it) => it
+        .Err(why) => {
+            onset.stt.recognizer.Recognizer.unload(loaded.model)
+            fail .Stt("session init failed: ${why.message}")
+        }
+    }
+    let info = loaded.info.clone()
+    let profile = onset.stt.clauses.ModelProfile.of(loaded)
+    h.model = .Some(Model { path: path.clone(), loaded, session, profile })
+    h.load_voice_model()
+    info
+}
+
+fn Helper.unload(mut h: Helper) needs { System } {
+    if h.model is .Some(model) {
+        onset.stt.recognizer.Recognizer.close(model.session)
+        onset.stt.recognizer.Recognizer.unload(model.loaded.model)
+        h.model = .None
+        h.room.with({ r => r.load(.None) })
+    }
+}
+
+fn Helper.can_leave_out_others(h: Helper) -> bool { h.model is .Some(model) && model.loaded.info.capabilities.can_leave_out_others() }
+
+fn Helper.load_voice_model(h: Helper) {
+    let path: Option<str> = if h.can_leave_out_others() { h.own_voice.clone() } else { .None }
+    h.room.with({ r => r.load(path) })
+}
+
+fn Helper.set_own_voice(mut h: Helper, model: Option<str>) {
+    if h.own_voice == model { return }
+    h.own_voice = model.clone()
+    h.load_voice_model()
+    if model is .None { h.room.with({ r => r.set_known([]) }) }
+}
+
+/// Pays the one-time cost of the Metal shaders for this model: loads it, transcribes half a second
+/// of silence and lets go of it.
+fn warm_up(path: str) needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    let model = match try onset.stt.recognizer.Recognizer.load(path) {
+        .Ok(it) => it.model
+        .Err(why) => fail load_failed(path, why)
+    }
+    defer onset.stt.recognizer.Recognizer.unload(model)
+    let session = match try onset.stt.recognizer.Recognizer.open(model, 0) {
+        .Ok(it) => it
+        .Err(why) => fail .Stt("session init failed: ${why.message}")
+    }
+    defer onset.stt.recognizer.Recognizer.close(session)
+    let silence: Vec<f32> = Vec.filled(WARM_UP_SAMPLES, 0.0)
+    if (try onset.stt.recognizer.Recognizer.run(session, silence, onset.stt.recognizer.RunOptions {})) is .Err(why) { fail .Stt("warm-up inference failed: ${why.message}") }
+}
+
+fn Helper.finish_transcribe(mut h: Helper, job: Pending) -> onset.stt.protocol.Response needs { System } {
+    let pass = h.passes
+    let interrupted = onset.stt.protocol.Response.Error(onset.stt.protocol.WireError { kind: .Interrupted, message: "the pass was interrupted" })
+    if h.gate.with({ g => g.is_interrupted(pass) }) { return interrupted }
+    match try h.transcribe(job.samples, job.opts, pass) {
+        .Ok(transcript) => .Transcript(transcript)
+        .Err(why) => if h.gate.with({ g => g.is_interrupted(pass) }) { interrupted } else { refused(why) }
+    }
+}
+
+/// An `Interrupt` ends it: the model asks between decoding steps. Whisper's encoder is not
+/// interrupted.
+fn Helper.transcribe(h: Helper, audio: [f32], opts: onset.core.ports.SttOptions, pass: u64) -> onset.core.transcript.Transcript needs { System } fails { onset.core.error.InflectError } {
+    let .Some(model) = h.model else { fail .NoModel }
+    h.gate.with({ g => g.runs_pass(pass) })
+    let result = try onset.stt.clauses.transcribe(model.session, model.loaded, h.config.trim_silence, audio, opts)
+    h.gate.with({ g => g.runs_pass(0) })
+    match result {
+        .Ok(transcript) => transcript
+        .Err(why) => fail why.clone()
+    }
+}
+
+struct Clauses {
+    gate: Shared<onset.stt.gate.Gate>
+    cmds: std.sync.Channel<onset.stt.clauses.StreamCmd>
+    follower: onset.stt.clauses.ClauseLoop
+}
+
+struct Buffered {
+    gate: Shared<onset.stt.gate.Gate>
+    cmds: std.sync.Channel<onset.stt.clauses.StreamCmd>
+    session: onset.stt.recognizer.Session
+    word_timings: bool
+    language: onset.stt.language.PassLanguage
+}
+
+fn Helper.start_stream(h: Helper, id: u64, opts: onset.core.ports.SttOptions) -> Stream needs { System } fails { onset.core.error.InflectError } {
+    let .Some(model) = h.model else { fail .NoModel }
+    if !model.loaded.info.streams_while_recording() { fail .NotImplemented("a stream for this model") }
+    h.gate.with({ g => g.open() })
+    let language = onset.stt.language.PassLanguage.new(opts.language, model.loaded.languages)
+    let caps = model.loaded.info.capabilities
+    let cmds = std.sync.Channel.unbounded<onset.stt.clauses.StreamCmd>()
+    let door = cmds.sink()
+
+    // Parakeet's own buffered streaming ignores vocabulary in transcribe.cpp 0.6.0, so with words to
+    // listen for its clauses are decoded one by one. So are those of a model of several languages: a
+    // native stream cannot decode its audio again when the text comes out in another language than
+    // the one spoken.
+    if caps.streaming && opts.hints.len() == 0 && model.loaded.languages.len() <= 1 {
+        let run_opts = onset.stt.clauses.build_run_options(opts, language, model.profile, .None, false)
+        if (try onset.stt.recognizer.Recognizer.stream_begin(model.session, run_opts, model.profile.supports_buffered_stream)) is .Err(why) {
+            std.sync.Sink.release(move door)
+            std.sync.Channel.release(move cmds)
+            fail .Stt("native stream begin failed: ${why.message}")
+        }
+        let job = Buffered { gate: h.gate.share(), cmds: move cmds, session: model.session, word_timings: opts.word_timings, language }
+        match move std.sys.Thread.spawn(move job, std.sys.Thread.Options { name: .Some("onset-stream") }, { move job =>
+            let result = job.gate.with({ g => try job.follow(g) })
+            job.end()
+            result
+        }) {
+            .Ok(thread) => return Stream { id, cmds: move door, tracker: .None, thread: move thread }
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error } = move refused
+                arg.end()
+                std.sync.Sink.release(move door)
+                fail no_thread("STT stream thread", error)
+            }
+        }
+    }
+
+    let config = h.config
+    let plan = onset.stt.clauses.ClausePlan {
+        // A clause decoded on its own comes back as a full sentence. Without a context prompt the
+        // next clause cannot continue it, so committing clauses early would put sentence breaks at
+        // every pause.
+        chunks: if config.pause_chunking && model.profile.supports_context_prompt { .Some(onset.stt.vad.PauseChunkConfig {}) } else { .None }
+        trim: config.trim_silence
+        decode_ahead: config.decode_ahead
+        // A model with its own streaming decoder lands here only with vocabulary, and that is
+        // Parakeet, whose passes cost about ten times the CPU of Cohere's. Previewing it took a 30 s
+        // dictation from 4 s to 24 s of CPU and made the release wait, so it shows only what it
+        // decodes at pauses.
+        live_preview: opts.live_preview && config.live_preview && config.decode_ahead && config.trim_silence && !caps.streaming
+        // Instead of blind commits at pauses, once enough audio is uncommitted, decodes ahead ask
+        // for the times of the words and commit earlier sentences only after the words behind them
+        // confirm where they end.
+        sentence_commit_min_ms: if config.pause_chunking && config.decode_ahead && config.trim_silence && !model.profile.supports_context_prompt && caps.word_timings { .Some(SENTENCE_COMMIT_MIN_MS) } else { .None }
+    }
+    let voice = onset.stt.own_voice.OwnVoice.new(h.room, h.own_voice is .Some(_))
+    let follower = onset.stt.clauses.ClauseLoop.new(model.session, opts.clone(), language, model.profile, plan, move voice)
+    let tracker: Option<onset.stt.vad.SpeechEndTracker> = if config.trim_silence { .Some(onset.stt.vad.SpeechEndTracker.new()) } else { .None }
+    match move std.sys.Thread.spawn(move Clauses { gate: h.gate.share(), cmds: move cmds, follower: move follower }, std.sys.Thread.Options { name: .Some("onset-stream") }, { move job =>
+        let gate = job.gate.share()
+        let result = gate.with({ g => try job.follower.run(g, job.cmds) })
+        Shared.release_with(move gate, onset.stt.gate.Gate.end)
+        job.end(result is .Ok(it) && it is .Some(_))
+        result
+    }) {
+        .Ok(thread) => Stream { id, cmds: move door, tracker, thread: move thread }
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            arg.end(false)
+            std.sync.Sink.release(move door)
+            fail no_thread("STT stream thread", error)
+        }
+    }
+}
+
+fn Clauses.end(move c: Clauses, complete: bool) {
+    let Clauses { gate, cmds, follower } = move c
+    follower.end(complete)
+    over(move gate, move cmds)
+}
+
+fn Buffered.end(move b: Buffered) needs { onset.stt.recognizer.Recognizer } {
+    let Buffered { gate, cmds, session, .. } = move b
+    onset.stt.recognizer.Recognizer.stream_drop(session)
+    over(move gate, move cmds)
+}
+
+fn over(move gate: Shared<onset.stt.gate.Gate>, move cmds: std.sync.Channel<onset.stt.clauses.StreamCmd>) {
+    std.sync.Channel.release(move cmds)
+    Shared.release_with(move gate, onset.stt.gate.Gate.end)
+}
+
+/// The dictation with a model that has a streaming decoder of its own.
+fn Buffered.follow(b: Buffered, gate: onset.stt.gate.Gate) -> Option<onset.core.transcript.Transcript> needs { onset.stt.recognizer.Recognizer } fails { onset.core.error.InflectError } {
+    let total: u64 = 0
+    let failed: Option<onset.core.error.InflectError> = .None
+    while (try b.cmds.recv()) is .Ok(cmd) {
+        match cmd {
+            // The one model that streams by itself takes no names.
+            .Names(_) => ()
+            .Feed { samples, .. } => {
+                if failed is .Some(_) { continue }
+                total += samples.len()
+                match try onset.stt.recognizer.Recognizer.stream_feed(b.session, samples) {
+                    .Ok(news) => if news is .Some(text) { let _ = gate.show(text) }
+                    .Err(why) => {
+                        let it = onset.core.error.InflectError.Stt("native stream feed failed: ${why.message}")
+                        gate.fail_with(it)
+                        failed = .Some(it)
+                    }
+                }
+            }
+            .Finish { started_at } => {
+                if failed is .Some(why) { fail why }
+                return match try onset.stt.recognizer.Recognizer.stream_finish(b.session) {
+                    .Ok(heard) => .Some(onset.stt.clauses.converted(heard, b.word_timings, b.language, 0, onset.stt.vad.samples_to_ms(total), onset.stt.clauses.elapsed_ms(started_at)))
+                    .Err(why) => fail .Stt("native stream finalize failed: ${why.message}")
+                }
+            }
+            .Abort => return .None
+        }
+    }
+    .None
+}
+
+/// Gives the stream sound or names. An error ends it.
+fn Helper.with_stream(mut h: Helper, id: u64, move cmd: onset.stt.clauses.StreamCmd) -> onset.stt.protocol.Response needs { System } {
+    if !h.is_active(id) { return no("no active stream with id $id") }
+    let failure = h.gate.with({ g => g.failure() })
+    if failure is .Some(why) {
+        h.drop_stream()
+        return refused(why)
+    }
+    match move std.mem.replace(mut h.stream, .None) {
+        .None => ()
+        .Some(stream) => {
+            let news = stream.send(move cmd)
+            h.put(move stream)
+            h.gate.with({ g =>
+                if news.resumed {
+                    g.unsettle()
+                    g.speech_resumed()
+                }
+                if news.paused { g.speech_paused() }
+            })
+        }
+    }
+    .StreamAck { stream_id: id }
+}
+
+fn Helper.put(mut h: Helper, move stream: Stream) {
+    match move std.mem.replace(mut h.stream, .Some(move stream)) { .None => (), .Some(old) => { let _ = old.end(.Abort) } }
+}
+
+/// What the newest sound says about the runs of the recognizer that go on.
+@derive(Copy)
+struct Heard { resumed: bool = false, paused: bool = false }
+
+/// The gate is told after this, so the stream thread finds the new sound as soon as its run stops.
+fn Stream.send(mut s: Stream, move cmd: onset.stt.clauses.StreamCmd) -> Heard {
+    let news = Heard {}
+    if cmd is .Feed { samples, .. } {
+        if samples.len() == 0 { return news }
+        let speech_end: Option<u64> = .None
+        if s.tracker is .Some(_) {
+            let tracker = std.mem.replace(mut s.tracker, .None) ?? onset.stt.vad.SpeechEndTracker.new()
+            news.resumed = tracker.push(samples)
+            speech_end = tracker.speech_end()
+            news.paused = tracker.quiet_samples() is .Some(long) && long >= onset.stt.vad.ms_to_samples(onset.stt.preview.PREVIEW_YIELD_QUIET_MS)
+            s.tracker = .Some(tracker)
+        }
+        let _ = s.cmds.try_send(.Feed { samples: samples.clone(), speech_end })
+        return news
+    }
+    let _ = s.cmds.try_send(cmd)
+    news
+}
+
+fn Helper.finish_stream(mut h: Helper) -> onset.core.transcript.Transcript needs { System } fails { onset.core.error.InflectError } {
+    let failure = h.gate.with({ g => g.failure() })
+    if failure is .Some(why) {
+        h.drop_stream()
+        fail why
+    }
+    let started_at = std.perf.now_ns()
+    h.gate.with({ g => g.finish() })
+    match move std.mem.replace(mut h.stream, .None) {
+        .None => fail .Stt("STT stream already closed")
+        .Some(stream) => match move stream.end(.Finish { started_at }) {
+            .Ok(it) => {
+                let .Some(transcript) = it else { fail .Stt("STT stream thread closed without returning transcript") }
+                transcript
+            }
+            .Err(why) => fail why
+        }
+    }
+}
+
+fn Helper.drop_stream(mut h: Helper) {
+    match move std.mem.replace(mut h.stream, .None) {
+        .None => ()
+        .Some(stream) => {
+            h.gate.with({ g => g.close() })
+            let _ = stream.end(.Abort)
+        }
+    }
+}
+
+/// Sends the last command and waits for the thread.
+fn Stream.end(move s: Stream, move last: onset.stt.clauses.StreamCmd) -> Result<Option<onset.core.transcript.Transcript>, onset.core.error.InflectError> {
+    let Stream { cmds, thread, .. } = move s
+    let _ = cmds.try_send(last)
+    std.sync.Sink.release(move cmds)
+    std.sys.Thread.join(move thread)
+}
+
+fn Helper.end(move h: Helper) needs { System } {
+    h.drop_stream()
+    h.unload()
+    h.room.with({ r => r.quit() })
+    let Helper { gate, room, stop, stream, .. } = move h
+    // `drop_stream` has ended it.
+    match move stream { .None => (), .Some(left) => { let _ = left.end(.Abort) } }
+    onset.os.context.take_back_with<onset.stt.gate.Gate>(stop, onset.stt.gate.Gate.end)
+    Shared.release_with(move gate, onset.stt.gate.Gate.end)
+    Shared.release_with(move room, onset.stt.own_voice.VoiceRoom.end)
+}

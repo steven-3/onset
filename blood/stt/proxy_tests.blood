@@ -1,0 +1,316 @@
+namespace onset.stt.proxy
+
+// `workers/fake.py` is the helper. What it does wrong is its first argument.
+
+priv fn faulty(mode: str, log: str) -> Config { Config { programs: ["workers/fake.py"], args: [mode.clone(), log.clone()], load_ms: 3_000, request_ms: 3_000, shutdown_ms: 2_000, most_bytes: 65_536 } }
+
+priv fn sound(samples: u64) -> Vec<f32> { Vec.filled(samples, 0.1) }
+
+priv fn opts() -> onset.core.ports.SttOptions { onset.core.ports.SttOptions { hints: [], word_timings: false } }
+
+priv fn runs(pid: u32) -> bool needs { std.sys.Process } {
+    let ps = std.sys.command("/bin/ps")
+    ps.args = ["-p", "$pid"]
+    let found: Option<std.sys.Output> = try std.sys.Process.run(ps)
+    found is .Some(out) && out.status == std.sys.Exit.Code { code: 0 }
+}
+
+/// Runs `body` with an engine whose helper goes wrong like `mode`, and gives what the helper noted.
+priv fn with_engine(config: Config, body: (mut Engine, Shared<Turns>) -> () from { body }) -> str needs { std.sys.Host } {
+    let turns = Shared.new(Turns.new())
+    let engine = Engine.new(config, turns)
+    body(mut engine, turns)
+    engine.end()
+    Shared.release_with(move turns, { move t => t.end() })
+    (try std.sys.Fs.read_text(config.args[1])).ok() ?? ""
+}
+
+/// `words` when `why` has them, so that a failure shows what there was instead.
+priv fn part(why: str, words: str) -> str { if why.contains(words) { words.clone() } else { why.clone() } }
+
+priv fn said<T>(result: Result<T, onset.core.error.InflectError>) -> str { if result is .Err(why) { "$why" } else { "no error" } }
+
+test "a recording, dictations and a warm-up go through one helper, which ends when it is asked" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let log = dir.join("log")?
+        let pid: Option<u32> = .None
+        let noted = with_engine(faulty("happy", log), { mut e, _ =>
+            assert (try e.warm_up("/m.gguf")) is .Ok(_)
+            assert !e.is_loaded()
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            pid = e.worker_pid()
+            assert e.capabilities() == onset.core.model.ModelCapabilities { vocabulary_hints: true, word_timings: true, streaming: true }
+            // More than one frame.
+            assert (try e.transcribe(sound(10_000), opts())) is .Ok(it) && it.text == "samples=10000"
+
+            let shows = opts()
+            shows.live_preview = true
+            for asks in [opts(), shows] {
+                let stream = (try e.start_stream(asks)).ok() ?? onset.core.ports.SttStream { id: 0 }
+                assert e.live(stream).revision == 0
+                assert (try e.listen_for(stream, ["Zoë"])) is .Ok(_)
+                for _ in 0..2 { assert (try e.feed(stream, sound(5_000))) is .Ok(_) }
+                assert e.live(stream).shown == if asks.live_preview { .Some("live:10000") } else { .None }
+                assert (try e.finish(stream)) is .Ok(it) && it.text == "stream=10000"
+                assert said(try e.feed(stream, sound(1))).contains("no longer active")
+                assert (try e.load("/m.gguf")) is .Ok(_)
+            }
+            // One that is given up leaves the helper and its model.
+            assert e.worker_pid() is .Some(_)
+            pid = e.worker_pid()
+            let given_up = (try e.start_stream(opts())).ok() ?? onset.core.ports.SttStream { id: 0 }
+            assert said(try e.start_stream(opts())).contains("already active")
+            assert said(try e.transcribe(sound(1), opts())).contains("while a stream is active")
+            e.drop_stream(given_up)
+            assert e.worker_pid() == pid
+            e.unload()
+            assert !e.is_loaded()
+            assert (try e.transcribe([], opts())) == .Err(.NoModel)
+        })
+        assert !runs(pid ?? 0)
+        assert noted.ends_with("shutdown\n")
+        assert noted.contains("names [\"Zoë\"]")
+    }
+}
+
+test "a helper that crashes, hangs or says nonsense fails its request, is gone, and the next one works" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        for (mode, words) in [
+            ("half a frame on load", "unexpected end of stream inside binary frame")
+            ("too long on load", "binary frame length 4294967295 exceeds maximum 65536 bytes")
+            ("nonsense on load", "malformed Loaded payload")
+            ("hang on load", "STT worker timed out after 300 ms during load")
+        ] {
+            let config = faulty(mode, dir.join("log")?)
+            config.load_ms = 300
+            let _ = with_engine(config, { mut e, _ =>
+                let why = said(try e.load("/m.gguf"))
+                std.test.assert_eq(mode, part(why, words), words)
+                assert e.worker_pid() is .None
+            })
+        }
+        for (mode, words) in [
+            ("crash on transcribe", "STT worker exited unexpectedly during transcribe_finish")
+            ("no memory", "STT worker exited unexpectedly during transcribe_finish")
+            ("closes its output", "STT worker exited unexpectedly during transcribe_begin")
+        ] {
+            let _ = with_engine(faulty(mode, dir.join("log")?), { mut e, _ =>
+                assert (try e.load("/m.gguf")) is .Ok(_)
+                let first = e.worker_pid() ?? 0
+                let why = said(try e.transcribe(sound(100), opts()))
+                std.test.assert_eq(mode, part(why, words), words)
+                assert !runs(first)
+                assert !e.is_loaded()
+                assert (try e.load("/m.gguf")) is .Ok(_)
+                assert e.worker_pid() is .Some(next) && next != first
+            })
+        }
+        for (mode, words) in [
+            ("dies in a dictation", "STT worker exited unexpectedly during stream_feed")
+            ("too long on feed", "binary frame length 10485760 exceeds")
+            ("hang on finish", "STT worker timed out after 402 ms during stream_finish")
+        ] {
+            let config = faulty(mode, dir.join("log")?)
+            config.request_ms = 400
+            let _ = with_engine(config, { mut e, _ =>
+                assert (try e.load("/m.gguf")) is .Ok(_)
+                let stream = (try e.start_stream(opts())).ok() ?? onset.core.ports.SttStream { id: 0 }
+                let why = "no error"
+                for _ in 0..2 { if why == "no error" { why = said(try e.feed(stream, sound(10))) } }
+                if why == "no error" { why = said(try e.finish(stream)) }
+                std.test.assert_eq(mode, part(why, words), words)
+                assert !e.is_loaded()
+                assert said(try e.finish(stream)).contains("unloaded during active stream")
+            })
+        }
+        let nowhere = faulty("happy", dir.join("log")?)
+        nowhere.programs = ["/none/of/these"]
+        let _ = with_engine(nowhere, { mut e, _ => assert said(try e.load("/m.gguf")).contains("searched: [/none/of/these]") })
+    }
+}
+
+priv fn is_noticed(mut e: Engine) -> bool needs { System, std.sys.Clock } {
+    for _ in 0..200 {
+        if !e.is_loaded() { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "a helper that ended by itself is noticed" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let _ = with_engine(faulty("happy", dir.join("log")?), { mut e, _ =>
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            let kill = std.sys.command("/bin/kill")
+            kill.args = ["-9", "${e.worker_pid() ?? 0}"]
+            let _: Option<std.sys.Output> = try std.sys.Process.run(kill)
+            assert is_noticed(mut e)
+            assert (try e.load("/m.gguf")) is .Ok(_)
+        })
+    }
+}
+
+test "a long recording gets the time its length needs" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let config = faulty("slow", dir.join("log")?)
+        config.request_ms = 250
+        let _ = with_engine(config, { mut e, _ =>
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            for (samples, fits) in [(16_000u64, true), (160, false)] {
+                let stream = (try e.start_stream(opts())).ok() ?? onset.core.ports.SttStream { id: 0 }
+                assert (try e.feed(stream, sound(samples))) is .Ok(_)
+                assert (try e.finish(stream)) is .Ok(_) == fits
+            }
+        })
+    }
+}
+
+test "Whisper gets no stream and keeps its helper" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let noted = with_engine(faulty("whisper", dir.join("log")?), { mut e, _ =>
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            let pid = e.worker_pid()
+            assert (try e.start_stream(opts())) is .Err(.NotImplemented(_))
+            assert e.worker_pid() == pid
+            assert (try e.transcribe(sound(10), opts())) is .Ok(_)
+        })
+        assert !noted.contains("stream")
+    }
+}
+
+test "the helper hears of the speaker model, and the next one of how the user sounds" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let noted = with_engine(faulty("own voice", dir.join("log")?), { mut e, _ =>
+            e.set_own_voice(.Some("/a.gguf"))
+            assert e.worker_pid() is .None
+            for _ in 0..2 {
+                assert (try e.load("/m.gguf")) is .Ok(_)
+                let stream = (try e.start_stream(opts())).ok() ?? onset.core.ports.SttStream { id: 0 }
+                assert (try e.finish(stream)) is .Ok(_)
+                e.unload()
+            }
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            // Turned off, it is forgotten.
+            e.set_own_voice(.None)
+            e.unload()
+            e.set_own_voice(.Some("/a.gguf"))
+            assert (try e.load("/m.gguf")) is .Ok(_)
+        })
+        let told: Vec<str> = []
+        for line in noted.lines() { if line.contains("voice") { told.push(line.clone()) } }
+        assert told == ["own voice \"/a.gguf\"", "own voice \"/a.gguf\"", "known voice [0.5, -0.5]", "own voice \"/a.gguf\"", "known voice [0.5, -0.5]", "own voice null", "own voice \"/a.gguf\""]
+    }
+}
+
+struct Later { turns: Shared<Turns>, log: str, stops: bool }
+
+/// Ends the turn from another thread as soon as the helper transcribes.
+priv fn interrupt_later(turns: Shared<Turns>, log: str, stops: bool) -> Option<std.sys.Thread<()>> needs { std.sys.Host, std.sys.Threads } {
+    match move std.sys.Thread.spawn(move Later { turns: turns.share(), log: log.clone(), stops }, std.sys.Thread.Options {}, { move l =>
+        let waited: u64 = 0
+        while waited < 1_000 && !((try std.sys.Fs.read_text(l.log)).ok() ?? "").contains("transcribing") {
+            std.sys.Clock.sleep(std.time.millis(2))
+            waited += 1
+        }
+        let to_the_end = l.stops
+        l.turns.with({ t => if to_the_end { t.stop() } else { t.interrupt() } })
+        let Later { turns: mine, .. } = move l
+        Shared.release_with(move mine, { move t => t.end() })
+    }) {
+        .Ok(thread) => .Some(move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            let Later { turns: unused, .. } = move arg
+            Shared.release_with(move unused, { move t => t.end() })
+            .None
+        }
+    }
+}
+
+test "a pass ends when its turn does, and a helper that will not end it is ended" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        for (mode, stops, keeps) in [("interruptible", false, true), ("deaf", false, false), ("deaf", true, false)] {
+            let dir = std.test.TempDir.new()?
+            defer dir.close_quiet()
+            let log = dir.join("log")?
+            let config = faulty(mode, log)
+            config.request_ms = 30_000
+            config.interrupt_ms = if stops { 30_000 } else { 200 }
+            let _ = with_engine(config, { mut e, turns =>
+                assert (try e.load("/m.gguf")) is .Ok(_)
+                let pid = e.worker_pid() ?? 0
+                let other = interrupt_later(turns, log, stops)
+                let began = std.perf.now_ns()
+                let result = try e.pass(sound(20_000), opts(), .Some(0))
+                assert std.perf.now_ns() - began < 10_000_000_000
+                if move other is .Some(thread) { std.sys.Thread.join(move thread) }
+                if keeps {
+                    assert result == .Ok(.None)
+                    assert e.worker_pid() == .Some(pid)
+                    assert (try e.pass(sound(10), opts(), .Some(1))) is .Ok(.Some(it)) && it.text == "samples=10"
+                } else {
+                    assert said(result).contains(if stops { "was stopped" } else { "did not end an interrupted pass" })
+                    assert !runs(pid)
+                    assert (try e.load("/m.gguf")) is .Ok(_)
+                }
+            })
+        }
+    }
+}
+
+test "a pass whose turn is over, or that finds a dictation, never reaches the helper" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let noted = with_engine(faulty("interruptible", dir.join("log")?), { mut e, turns =>
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            turns.with({ t => t.interrupt() })
+            assert (try e.pass(sound(20_000), opts(), .Some(0))) == .Ok(.None)
+            let stream = (try e.start_stream(opts())).ok() ?? onset.core.ports.SttStream { id: 0 }
+            assert (try e.pass(sound(20_000), opts(), .Some(1))) == .Ok(.None)
+            // An interruption during a dictation is not the dictation's.
+            turns.with({ t => t.interrupt() })
+            assert (try e.feed(stream, sound(320))) is .Ok(_)
+            assert (try e.finish(stream)) is .Ok(it) && it.text == "stream=320"
+        })
+        assert !noted.contains("interrupt") && !noted.contains("transcribing")
+    }
+}
+
+test "live text that comes too late is not shown in the next dictation" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let shows = opts()
+        shows.live_preview = true
+        let noted = with_engine(faulty("happy", dir.join("log")?), { mut e, _ =>
+            assert (try e.load("/m.gguf")) is .Ok(_)
+            let first = (try e.start_stream(shows)).ok() ?? onset.core.ports.SttStream { id: 0 }
+            assert (try e.feed(first, sound(320))) is .Ok(_)
+            assert (try e.finish(first)) is .Ok(_)
+            assert (try e.transcribe(sound(10), opts())) is .Ok(it) && it.text == "samples=10"
+            let next = (try e.start_stream(shows)).ok() ?? onset.core.ports.SttStream { id: 0 }
+            assert e.live(next) == onset.core.ports.LiveText { revision: 0, shown: .None, settled: .None }
+            assert (try e.feed(next, sound(640))) is .Ok(_)
+            assert e.live(next).shown == .Some("live:640")
+        })
+        assert noted.contains("late live")
+    }
+}
+
+test "the helper is looked for beside the program" {
+    assert places("/Applications/Onset.app/Contents/MacOS/Onset") == ["/Applications/Onset.app/Contents/MacOS/inflect-stt-worker", "/Applications/Onset.app/Contents/Helpers/inflect-stt-worker"]
+    assert places("onset").len() == 0
+}

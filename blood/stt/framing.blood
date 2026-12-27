@@ -1,0 +1,83 @@
+/// The frames between Onset and its helpers: a length in four bytes, little end first, and that many
+/// bytes after it. Pure: who reads and writes the pipe keeps the bytes.
+namespace onset.stt.framing
+
+pub const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024
+
+@derive(Eq)
+pub enum FrameError {
+    /// The pipe ended inside a frame.
+    UnexpectedEof
+    Oversized { len: u64, max: u64 }
+    Io(str)
+}
+
+impl Show for FrameError {
+    fn show(x: FrameError, mut s: str) {
+        match x {
+            .UnexpectedEof => s.push("unexpected end of stream inside binary frame")
+            .Oversized { len, max } => s.push("binary frame length $len exceeds maximum $max bytes")
+            .Io(why) => s.push("frame i/o error ($why)")
+        }
+    }
+}
+
+pub fn FrameError.into_inflect(x: FrameError) -> onset.core.error.InflectError { .Stt("$x") }
+
+/// What came through a pipe and was not taken out yet.
+pub struct Inbox {
+    pub bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Where the first frame that was not taken starts.
+    priv from: u64 = 0
+}
+
+pub fn Inbox.new() -> Inbox { Inbox {} }
+
+/// Takes out the next frame, once all of it is there. A length that is not allowed is refused before
+/// anything of it is awaited.
+pub fn Inbox.take(mut i: Inbox, max: u64) -> Option<Vec<u8>> fails { FrameError } {
+    let all = i.bytes.view_of()
+    let there = all.len() - i.from
+    let long: Option<u64> = if there < 4 { .None } else { .Some(std.bytes.load_u32_le(all, i.from).to_u64()) }
+    if long is .Some(len) {
+        if len > max { fail .Oversized { len, max } }
+        if there >= 4 + len {
+            let frame = all[i.from + 4..i.from + 4 + len].to_vec()
+            i.from += 4 + len
+            return .Some(frame)
+        }
+    }
+    // Only when more has to come, so that many small frames in one read are moved once.
+    if i.from > 0 {
+        i.bytes.consume(i.from)
+        i.from = 0
+    }
+    .None
+}
+
+/// The pipe has ended. That is an error inside a frame.
+pub fn Inbox.end(i: Inbox) fails { FrameError } { if i.bytes.len() > i.from { fail .UnexpectedEof } }
+
+/// A frame with `prefix` and `payload` in it.
+pub fn frame(prefix: [u8], payload: [u8], max: u64) -> std.bytes.Bytes fails { FrameError } {
+    let out = begun(prefix, payload.len(), max)?
+    out.push_bytes(payload)
+    out
+}
+
+/// A frame with `prefix` and sound in it, as `f32` with the little end first.
+pub fn frame_with_sound(prefix: [u8], samples: [f32], max: u64) -> std.bytes.Bytes fails { FrameError } {
+    let out = begun(prefix, samples.len() * 4, max)?
+    for s in samples { out.push_u32_le(s.to_bits()) }
+    out
+}
+
+priv fn begun(prefix: [u8], more: u64, max: u64) -> std.bytes.Bytes fails { FrameError } {
+    let len = prefix.len() + more
+    if len > max { fail .Oversized { len, max } }
+    let out = std.bytes.Bytes.new()
+    out.reserve(4 + len)
+    out.push_u32_le(len.to_u32())
+    out.push_bytes(prefix)
+    out
+}

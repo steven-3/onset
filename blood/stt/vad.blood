@@ -1,0 +1,422 @@
+/// Cuts a dictation into what the recognizer hears: without the silence around it, at pauses, and
+/// where a sentence is certain to have ended.
+namespace onset.stt.vad
+
+/// 20 ms.
+pub const FRAME_MS: u32 = 20
+pub const FRAME_SAMPLES: u64 = 320
+/// 80 ms, a frame of the recognizer.
+const TRIM_ALIGN_SAMPLES: u64 = 1_280
+
+/// Sound kept before the first speech and after the last.
+const TRIM_PAD_MS: u32 = 300
+/// With less silence than this around the speech nothing is cut, so that a short natural pause stays.
+const LEAST_TRIM_MS: u32 = 400
+
+/// The part of `samples` with speech in it and a little around it. The sound holds a voice, so
+/// whatever stands out from the room counts. `None` when nothing does.
+pub fn trim_silence(samples: [f32]) -> Option<onset.core.voice.Span> {
+    let .Some(speech) = onset.core.voice.sound_range(samples) else { return .None }
+    let pad = ms_to_samples(TRIM_PAD_MS)
+    let start = speech.start.saturating_sub(pad) / TRIM_ALIGN_SAMPLES * TRIM_ALIGN_SAMPLES
+    let end = std.num.min(speech.end + pad, samples.len())
+    if start + samples.len().saturating_sub(end) < ms_to_samples(LEAST_TRIM_MS) { return .Some(onset.core.voice.Span { start: 0, end: samples.len() }) }
+    .Some(onset.core.voice.Span { start, end })
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct PauseChunkConfig {
+    pub enabled: bool = true
+    pub rms_threshold: f32 = 0.012
+    pub min_pause_ms: u32 = 200
+    pub min_audio_before_chunk_ms: u32 = 10_000
+    pub min_chunk_ms: u32 = 4_000
+    pub max_chunk_ms: u32 = 15_000
+}
+
+@derive(std.Json, Eq)
+pub struct AudioChunk {
+    pub samples: Vec<f32>
+    pub start_sample: u64
+}
+
+@derive(Copy)
+priv struct SilenceGap { start_frame: u64, end_frame: u64 }
+
+priv fn SilenceGap.midpoint(g: SilenceGap) -> u64 { g.start_frame + (g.end_frame - g.start_frame) / 2 }
+
+/// Buffers streaming audio and gives finished clauses at pauses once a recording is long enough for
+/// that to make the release faster.
+pub struct PauseChunker {
+    priv cfg: PauseChunkConfig
+    priv pending: Vec<f32> = []
+    priv base_sample: u64 = 0
+    priv total_samples: u64 = 0
+    priv frame_rms: Vec<f32> = []
+    priv in_silence_start: Option<u64> = .None
+    priv pauses: Vec<SilenceGap> = []
+}
+
+/// With `None` it only buffers.
+pub fn PauseChunker.new(cfg: Option<PauseChunkConfig>) -> PauseChunker { PauseChunker { cfg: cfg ?? PauseChunkConfig { enabled: false } } }
+
+pub fn PauseChunker.total_samples(c: PauseChunker) -> u64 { c.total_samples }
+
+pub fn PauseChunker.base_sample(c: PauseChunker) -> u64 { c.base_sample }
+
+pub fn PauseChunker.pending_len(c: PauseChunker) -> u64 { c.pending.len() }
+
+/// Drops the start of what is pending, once its text was committed some other way.
+pub fn PauseChunker.discard_prefix(mut c: PauseChunker, split_sample: u64) -> u64 {
+    let clamped = std.num.min(split_sample, c.pending.len())
+    if clamped > 0 { let _ = c.drain_prefix(clamped / FRAME_SAMPLES, clamped) }
+    clamped
+}
+
+pub fn PauseChunker.push(mut c: PauseChunker, samples: [f32]) -> Vec<AudioChunk> {
+    c.total_samples += samples.len()
+    c.pending.reserve(samples.len())
+    for s in samples { c.pending.push(s) }
+    if !c.cfg.enabled { return [] }
+    c.scan_new_frames()
+
+    let least = ms_to_samples(c.cfg.min_audio_before_chunk_ms)
+    let most = ms_to_samples(c.cfg.max_chunk_ms)
+    let min_chunk = std.num.max(ms_to_frames(c.cfg.min_chunk_ms), 1)
+    let min_pause = std.num.max(ms_to_frames(c.cfg.min_pause_ms), 1)
+    let emitted: Vec<AudioChunk> = []
+    while c.pending.len() >= least {
+        let split = c.pause_split(min_chunk, min_pause)
+        if split is .None && c.pending.len() >= most { split = c.quietest_frame(min_chunk) }
+        let .Some(frame) = split else { break }
+        let split_sample = std.num.min(frame * FRAME_SAMPLES, c.pending.len())
+        if split_sample == 0 { break }
+        emitted.push(c.drain_prefix(frame, split_sample))
+    }
+    emitted
+}
+
+/// The audio a decode of everything not yet taken would hear, given where speech last ended in the
+/// whole stream. `None` when that audio holds no speech.
+///
+/// Recorded audio more than `quiet_samples` past the last speech is left out, so the cut stops moving
+/// once the speaker has been quiet that long and a decode started then stays valid.
+pub fn PauseChunker.tail_cut(c: PauseChunker, speech_end: Option<u64>, policy: TailPolicy) -> Option<TailCut> {
+    let .Some(end) = speech_end else { return .None }
+    if end <= c.base_sample { return .None }
+    let total = c.base_sample + c.pending.len()
+    let quiet_end = end + policy.quiet_samples
+    let end_sample = std.num.min(quiet_end, total)
+    .Some(TailCut { start_sample: c.base_sample, end_sample, silence_fill: policy.silence_samples.saturating_sub(end_sample.saturating_sub(end)), settled: quiet_end <= total })
+}
+
+/// Audio not yet taken, up to an absolute sample index.
+pub fn PauseChunker.pending_until(c: PauseChunker, end_sample: u64) -> [f32] { c.pending.view_of()[..std.num.min(end_sample.saturating_sub(c.base_sample), c.pending.len())] }
+
+pub fn PauseChunker.take_remaining(mut c: PauseChunker) -> Option<AudioChunk> {
+    if c.pending.len() == 0 { return .None }
+    let samples = std.mem.replace(mut c.pending, [])
+    let start_sample = c.base_sample
+    c.base_sample += samples.len()
+    c.frame_rms.clear()
+    c.in_silence_start = .None
+    c.pauses.clear()
+    .Some(AudioChunk { samples, start_sample })
+}
+
+priv fn PauseChunker.scan_new_frames(mut c: PauseChunker) {
+    let min_pause = std.num.max(ms_to_frames(c.cfg.min_pause_ms), 1)
+    for i in c.frame_rms.len()..c.pending.len() / FRAME_SAMPLES {
+        let rms = frame_rms(c.pending.view_of()[i * FRAME_SAMPLES..(i + 1) * FRAME_SAMPLES])
+        c.frame_rms.push(rms)
+        if rms < c.cfg.rms_threshold {
+            if c.in_silence_start is .None { c.in_silence_start = .Some(i) }
+        } else if c.in_silence_start is .Some(s) {
+            c.in_silence_start = .None
+            if i - s >= min_pause { c.pauses.push(SilenceGap { start_frame: s, end_frame: i }) }
+        }
+    }
+}
+
+priv fn PauseChunker.pause_split(c: PauseChunker, min_chunk: u64, min_pause: u64) -> Option<u64> {
+    let frames = c.frame_rms.len()
+    if c.in_silence_start is .Some(s) {
+        if frames.saturating_sub(s) >= min_pause {
+            let mid = s + (frames - s) / 2
+            if mid >= min_chunk { return .Some(mid) }
+        }
+    }
+    let i = c.pauses.len()
+    while i > 0 {
+        i -= 1
+        let mid = c.pauses[i].midpoint()
+        if mid >= min_chunk && mid < frames { return .Some(mid) }
+    }
+    .None
+}
+
+priv fn PauseChunker.quietest_frame(c: PauseChunker, min_chunk: u64) -> Option<u64> {
+    let end = c.frame_rms.len().saturating_sub(ms_to_frames(1_000))
+    if end <= min_chunk { return .None }
+    let best = min_chunk
+    let best_rms = std.f32.INFINITY
+    for i in min_chunk..end {
+        if c.frame_rms[i] < best_rms {
+            best_rms = c.frame_rms[i]
+            best = i
+        }
+    }
+    .Some(best)
+}
+
+priv fn PauseChunker.drain_prefix(mut c: PauseChunker, split_frame: u64, split_sample: u64) -> AudioChunk {
+    let rest = c.pending.view_of()[split_sample..].to_vec()
+    let samples = std.mem.replace(mut c.pending, rest)
+    samples.truncate(split_sample)
+    let start_sample = c.base_sample
+    c.base_sample += split_sample
+    c.frame_rms.drop_front(std.num.min(split_frame, c.frame_rms.len()))
+    if c.in_silence_start is .Some(s) { c.in_silence_start = .Some(s.saturating_sub(split_frame)) }
+    let next: Vec<SilenceGap> = []
+    for gap in c.pauses {
+        if gap.end_frame > split_frame { next.push(SilenceGap { start_frame: gap.start_frame.saturating_sub(split_frame), end_frame: gap.end_frame - split_frame }) }
+    }
+    c.pauses = next
+    AudioChunk { samples, start_sample }
+}
+
+/// How the end of a recording is handed to the recognizer.
+///
+/// The recognizer punctuates reliably only when it hears a stretch of silence after the last word.
+/// Waiting for that much real silence would delay decoding, so the recorded part is cut short and the
+/// rest is filled in.
+@derive(std.Json, Copy, Eq)
+pub struct TailPolicy {
+    /// Recorded audio kept after the last speech. Once the speaker has been quiet this long the tail
+    /// can be decoded ahead of release.
+    pub quiet_samples: u64
+    /// Silence the recognizer hears after the last speech, recorded and filled together.
+    pub silence_samples: u64
+}
+
+/// The part of a stream, in absolute samples, that a decode of the unsent audio hears.
+@derive(std.Json, Copy, Eq)
+pub struct TailCut {
+    pub start_sample: u64
+    pub end_sample: u64
+    /// Digital silence to append so the recognizer hears the whole tail the policy asks for.
+    pub silence_fill: u64
+    /// The speaker has been quiet long enough that more silence will not move the cut.
+    pub settled: bool
+}
+
+/// Follows a stream and remembers where speech last ended.
+pub struct SpeechEndTracker { priv voice: onset.core.voice.VoiceTracker }
+
+pub fn SpeechEndTracker.new() -> SpeechEndTracker { SpeechEndTracker { voice: onset.core.voice.VoiceTracker.new() } }
+
+/// Absolute sample index just past the last word.
+pub fn SpeechEndTracker.speech_end(t: SpeechEndTracker) -> Option<u64> { t.voice.words_end() }
+
+/// Quiet since the last word, in samples of whole frames.
+pub fn SpeechEndTracker.quiet_samples(t: SpeechEndTracker) -> Option<u64> { if t.speech_end() is .Some(end) { .Some(t.voice.heard() - end) } else { .None } }
+
+/// Whether these samples revealed words.
+pub fn SpeechEndTracker.push(mut t: SpeechEndTracker, samples: [f32]) -> bool {
+    let before = t.speech_end()
+    let _ = t.voice.push(samples)
+    t.speech_end() != before
+}
+
+/// Whether `c` is written without a space before the next word: Chinese and Japanese letters and
+/// marks.
+pub fn is_unspaced(c: std.text.Char) -> bool {
+    if c < 0x3001 { return false }
+    c <= 0x30ff || (c >= 0x31f0 && c <= 0x31ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) ||
+        (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff01 && c <= 0xff9f) || (c >= 0x20000 && c <= 0x3ffff)
+}
+
+pub fn join_chunk_text(existing: str, next: str) -> str {
+    let left = onset.core.strings.trim_end_where(existing, std.text.is_whitespace)
+    let right = onset.core.chars.trim(next)
+    if right.len() == 0 { return left.to_owned() }
+    if left.len() == 0 { return right.to_owned() }
+    let unspaced = onset.core.chars.last(left) is .Some(last) && is_unspaced(last) && onset.core.chars.first(right) is .Some(first) && is_unspaced(first)
+    if unspaced || onset.core.strings.starts_with_any(right, ",.!?;:") { "$left$right" } else { "$left $right" }
+}
+
+/// The end of what was said before, safe to give to the recognizer as the text it continues.
+pub fn context_prompt_tail(committed: str, max_chars: u64) -> Option<str> {
+    let clean = strip_control_tokens(committed)
+    let trimmed = onset.core.chars.trim(clean)
+    if trimmed.len() == 0 || max_chars == 0 { return .None }
+    let start = trimmed.len()
+    let left = max_chars
+    while start > 0 && left > 0 {
+        start = std.text.char_start_before(trimmed, start)
+        left -= 1
+    }
+    let tail: view str = trimmed[start..]
+    if start > 0 && onset.core.strings.find(tail, std.text.is_whitespace) is .Some(space) {
+        let whole = onset.core.chars.trim(tail[space..])
+        if whole.len() > 0 { return .Some(whole.to_owned()) }
+    }
+    .Some(tail.to_owned())
+}
+
+priv fn strip_control_tokens(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while (try text.find_from("<|", at)) is .Ok(open) {
+        out.push(text[at..open])
+        let .Ok(close) = (try text.find_from("|>", open + 2)) else {
+            at = open
+            break
+        }
+        at = close + 2
+    }
+    out.push(text[at..])
+    out
+}
+
+@derive(std.Json, Eq)
+pub struct TimedWord {
+    pub text: str
+    pub start_ms: u32
+    pub end_ms: u32
+}
+
+@derive(std.Json, Eq)
+pub struct SentenceCommit {
+    pub committed_text: str
+    pub remainder_text: str
+    pub committed_word_count: u64
+    pub split_sample: u64
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct SentenceCommitConfig {
+    pub min_commit_ms: u32 = 3_500
+    pub min_trailing_words: u64 = 4
+    pub min_trailing_ms: u32 = 1_500
+    pub max_cut_rms: f32 = 0.025
+}
+
+/// The last sentence in `words` that what was said after it proves to have ended, with quiet sound in
+/// `pending_audio` to cut at.
+///
+/// Times in `words` are counted from `lead_samples` in `pending_audio` on.
+pub fn find_confirmed_sentence_commit(full_text: str, words: [TimedWord], pending_audio: [f32], lead_samples: u64, cfg: SentenceCommitConfig) -> Option<SentenceCommit> {
+    if words.len() <= cfg.min_trailing_words || pending_audio.len() == 0 { return .None }
+    let last_end_ms = words[words.len() - 1].end_ms
+    let .Some(ends) = map_words_to_text_ends(full_text, words) else { return .None }
+    let i = words.len() - cfg.min_trailing_words
+    while i > 0 {
+        i -= 1
+        if i + 1 >= words.len() { continue }
+        let end_ms = words[i].end_ms
+        let next_ms = words[i + 1].start_ms
+        if end_ms < cfg.min_commit_ms { break }
+        if last_end_ms.saturating_sub(end_ms) < cfg.min_trailing_ms { continue }
+        if !is_strong_sentence_end(words[i].text) || !starts_capitalized(words[i + 1].text) { continue }
+        // Times that go far back come from an alignment that failed.
+        if next_ms.saturating_add(40) < end_ms { continue }
+        let .Some(split_sample) = find_quiet_cut_sample(pending_audio, lead_samples, end_ms, next_ms, cfg.max_cut_rms) else { continue }
+        let committed_text = onset.core.chars.trimmed(full_text[..ends[i]])
+        let remainder_text = onset.core.chars.trimmed(full_text[ends[i]..])
+        if committed_text.len() == 0 || remainder_text.len() == 0 { continue }
+        return .Some(SentenceCommit { committed_text, remainder_text, committed_word_count: i + 1, split_sample })
+    }
+    .None
+}
+
+priv fn map_words_to_text_ends(full_text: str, words: [TimedWord]) -> Option<Vec<u64>> {
+    let ends: Vec<u64> = Vec.with_capacity(words.len())
+    let at: u64 = 0
+    for word in words {
+        let needle = onset.core.chars.trim(word.text)
+        if needle.len() > 0 {
+            at = onset.core.chars.skip_spaces(full_text, at)
+            if !full_text[at..].starts_with(needle) { return .None }
+            at += needle.len()
+        }
+        ends.push(at)
+    }
+    .Some(ends)
+}
+
+priv fn is_strong_sentence_end(word: str) -> bool {
+    let trimmed = onset.core.strings.trim_end_set(onset.core.chars.trim(word), "\"')]\u{201D}\u{2019}")
+    if trimmed.len() == 0 || trimmed.ends_with("...") { return false }
+    if onset.core.strings.ends_with_any(trimmed, "!?") { return true }
+    if !trimmed.ends_with(".") { return false }
+    let stem: view str = trimmed[..trimmed.len() - 1]
+    // Single-letter initials ("J.") and abbreviations with stops inside ("U.S.", "e.g.").
+    if stem.len() == 0 || std.text.decode_char(stem, 0).len == stem.len() || stem.contains(".") { return false }
+    match onset.core.chars.ascii_lowercase(stem) {
+        "mr" | "mrs" | "ms" | "dr" | "prof" | "st" | "jr" | "sr" | "vs" | "etc" | "inc" | "ltd" | "corp" | "no" | "fig" => false
+        "approx" | "dept" | "gov" | "gen" | "col" | "lt" | "sgt" | "capt" | "rev" | "hon" | "sen" | "rep" => false
+        "jan" | "feb" | "mar" | "apr" | "jun" | "jul" | "aug" | "sep" | "sept" | "oct" | "nov" | "dec" => false
+        _ => true
+    }
+}
+
+priv fn starts_capitalized(word: str) -> bool {
+    onset.core.strings.starts_upper(onset.core.strings.trim_start_set(onset.core.strings.trim_start_where(word, std.text.is_whitespace), "\"'([\u{201C}\u{2018}"))
+}
+
+priv fn find_quiet_cut_sample(audio: [f32], lead_samples: u64, prev_end_ms: u32, next_start_ms: u32, max_cut_rms: f32) -> Option<u64> {
+    let end_sample = lead_samples + ms_to_samples(prev_end_ms)
+    let start_sample = lead_samples + ms_to_samples(next_start_ms)
+    let lo = std.num.min(end_sample, start_sample)
+    let hi = std.num.min(std.num.max(end_sample, start_sample), audio.len())
+    if lo >= audio.len() { return .None }
+
+    // The quietest 20 ms between the two words, and a little around for words that nearly touch.
+    let slack = ms_to_samples(20)
+    let from = lo.saturating_sub(slack)
+    let to = std.num.min(hi + slack, audio.len())
+    if to.saturating_sub(from) < FRAME_SAMPLES { return .None }
+
+    // The middle, when it is quiet already, so that both sides get the same silence.
+    let half = FRAME_SAMPLES / 2
+    let gap = hi.saturating_sub(lo)
+    let mid = lo + gap / 2
+    if gap >= FRAME_SAMPLES && mid >= half && mid + half <= audio.len() {
+        if frame_rms(audio[mid - half..mid + half]) <= max_cut_rms { return .Some(aligned_within(mid, lo, hi)) }
+    }
+
+    let best: Option<u64> = .None
+    let best_rms = std.f32.INFINITY
+    let at = from
+    while at + FRAME_SAMPLES <= to {
+        let rms = frame_rms(audio[at..at + FRAME_SAMPLES])
+        if rms < best_rms {
+            best_rms = rms
+            best = .Some(at + half)
+        }
+        at += half
+    }
+    if best is .Some(cut) && best_rms <= max_cut_rms { return .Some(aligned_within(cut, lo, hi)) }
+    .None
+}
+
+/// `cut` moved to a frame of the recognizer, when one is between the two words.
+priv fn aligned_within(cut: u64, lo: u64, hi: u64) -> u64 {
+    let before = cut / TRIM_ALIGN_SAMPLES * TRIM_ALIGN_SAMPLES
+    for at in [before, before + TRIM_ALIGN_SAMPLES] { if at > 0 && at >= lo && at <= hi { return at } }
+    cut
+}
+
+pub fn frame_rms(samples: [f32]) -> f32 {
+    if samples.len() == 0 { return 0.0 }
+    let sum: f64 = 0.0
+    for s in samples { sum += s.to_f64() * s.to_f64() }
+    (sum / samples.len().to_f64()).sqrt().to_f32()
+}
+
+pub fn ms_to_samples(ms: u32) -> u64 { ms.to_u64() * 16 }
+
+pub fn samples_to_ms(samples: u64) -> u32 { std.num.min(samples / 16, std.u32.MAX.to_u64()).to_u32() }
+
+priv fn ms_to_frames(ms: u32) -> u64 { (ms / FRAME_MS).to_u64() }

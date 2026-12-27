@@ -17,6 +17,7 @@ open-audio = { path = "open-audio" }
 open-llm = { path = "open-llm" }
 open-models = { path = "open-models" }
 open-platform = { path = "open-platform" }
+open-stt = { path = "open-stt" }
 open-text = { path = "open-text" }
 open-update = { path = "open-update" }
 objc2 = "0.6.5"
