@@ -1,0 +1,89 @@
+namespace onset.text.fillers.taken_back
+
+priv fn keeps_all(text: str) { assert without_what_was_taken_back(text) is .None }
+
+priv fn check(said: str, meant: str) needs { std.test.Asserts } { std.test.assert_eq(said, without_what_was_taken_back(said) ?? said.clone(), meant) }
+
+// Words that answer, excuse, stop someone or stress what they stand by.
+test "ordinary words take nothing back" {
+    keeps_all("It makes no difference to me.")
+    keeps_all("He has a coat but no shoes.")
+    keeps_all("Oh no, Kelda, what happened?")
+    keeps_all("Hold on to the rope with both hands.")
+    keeps_all("Let me look in my bag. Hang on a second.")
+    keeps_all("I'm nervous about the exam. I mean, it's a big day.")
+    keeps_all("I don't mean the red one, I mean the blue one.")
+    keeps_all("There is an old lamp in the cellar. Delete that file when you see it.")
+    keeps_all("The queue is full. Delete that. Then restart it.")
+    keeps_all("Thanks, Maria. No, Tom, that one is mine.")
+    keeps_all("Today no, tomorrow yes.")
+    keeps_all("Buy milk, eggs, bread, scratch that.")
+    keeps_all("Scratch that.")
+    keeps_all("I have one brother, no, two.")
+    keeps_all("Nobody said \"on Monday, no, Tuesday\" to me.")
+    keeps_all("On Monday\nNo, Tuesday")
+    keeps_all("If he doesn't eat, wait. If he doesn't eat for two days, call the doctor.")
+    keeps_all("And when the light is red, hold on. When the light is green, press the button.")
+    keeps_all("You're editing the wrong file. I meant the one in the web folder.")
+    keeps_all("She read the old report. I meant the new one, and I told her so.")
+}
+
+test "a day is still corrected across a full stop" {
+    check("We meet on Tuesday. I meant Wednesday.", "We meet on Wednesday.")
+}
+
+test "a correction that breaks off after \"and\" is no crash" {
+    check("She lives in lisbon i mean porto and", "She lives in porto and")
+}
+
+test "only the right version stays" {
+    check("We meet on Monday, no wait, on Tuesday at the harbor.", "We meet on Tuesday at the harbor.")
+    check("Set the limit to ninety, no wait, nineteen seconds.", "Set the limit to nineteen seconds.")
+    check("Move the call to Friday, no, Thursday, and tell Nadine about it.", "Move the call to Thursday, and tell Nadine about it.")
+    // In doubt, so it is left to a model.
+    keeps_all("Open the staging, sorry, production dashboard.")
+}
+
+priv struct Row {
+    is_corrected: bool
+    said: str
+    meant: str
+}
+
+/// `fixtures/cleanup/taken-back.tsv`: invented sentences, and what Clean writes for them.
+priv fn rows() -> Vec<Row> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<Row> = []
+    for line in std.text.lines(std.sys.Fs.read_text("../fixtures/cleanup/taken-back.tsv")?) {
+        if line.is_empty() || line.starts_with("#") || line.starts_with("id\t") { continue }
+        let cells = std.text.split(line, "\t")
+        all.push(.{ is_corrected: cells[2] == "fix", said: cells[4].clone(), meant: if cells[5] == "=" { cells[4].clone() } else { cells[5].clone() } })
+    }
+    all
+}
+
+/// The words of `text` in small letters. Capitals and marks are made by rules that come later.
+priv fn words(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c == ' ' || std.text.is_alphanumeric(c) { onset.core.chars.push_lowercase(mut out, c) }
+    }
+    out
+}
+
+test "the right version stays, and what was meant does too" {
+    provide { std.sys.Host } {
+        let corrected: u64 = 0
+        for row in rows()? {
+            if row.is_corrected { corrected += 1 }
+            let got = onset.text.fillers.remove_fillers(without_what_was_taken_back(row.said) ?? row.said.clone())
+            std.test.assert_eq(row.said, words(got), words(row.meant))
+        }
+        assert corrected >= 140
+    }
+}
+
+test "a second pass changes nothing" {
+    provide { std.sys.Host } {
+        for row in rows()? { if without_what_was_taken_back(row.said) is .Some(once) { keeps_all(once) } }
+    }
+}
