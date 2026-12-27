@@ -7416,7 +7416,7 @@ fn words_for_a_password_field_in_a_terminal_reach_no_language_model() {
     assert_eq!(style_choices(&rig)[0].style, None);
     assert_eq!(style_choices(&rig)[0].mode, ModeId::clean());
     let history = rig.engine.history().unwrap();
-    assert!(history[0].final_text.contains("hunter two"));
+    assert!(history[0].final_text.contains("hunter 2"));
     assert!(history[0].sensitive);
     assert_eq!(history[0].style, None);
 }
