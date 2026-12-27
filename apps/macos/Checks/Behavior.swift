@@ -1219,6 +1219,35 @@ struct Behavior {
         await autoTask.value
         precondition(coordinator.checkCallCount == 2, "Automatic check did not run once dictation became idle")
 
+        // The menu opens and the Mac wakes up: a look right away, unless one was a moment ago or the
+        // user turned automatic checks off.
+        for automatic in [true, false] {
+            let looker = UpdateCoordinator(
+                buildInfo: BuildInfo(version: "0.1.0-nightly.20261221", build: 202612211858, channel: .nightly, isDev: false),
+                currentStatus: { .ready },
+                currentSettings: { FfiUpdateSettings(channel: .nightly, autoCheck: automatic) },
+                checkFn: { _ in .upToDate },
+                downloadFn: { _, _ in throw EngineFailure(message: "unexpected download") },
+                initialDelay: .seconds(60),
+                checkInterval: { _ in .seconds(60) },
+                lookAgainAfter: .milliseconds(400),
+                onStateChange: { _ in },
+                onLog: { _, _, _ in }
+            )
+            looker.startScheduling(enabled: true)
+            looker.lookNow()
+            try await Task.sleep(for: .milliseconds(100))
+            looker.lookNow()
+            try await Task.sleep(for: .milliseconds(100))
+            precondition(looker.checkCallCount == (automatic ? 1 : 0), "Opening the menu looked \(looker.checkCallCount) times")
+            try await Task.sleep(for: .milliseconds(400))
+            looker.lookNow()
+            try await Task.sleep(for: .milliseconds(100))
+            precondition(looker.checkCallCount == (automatic ? 2 : 0), "Opening the menu later did not look again")
+            looker.stop()
+        }
+        print("PASS opening the menu or waking the Mac looks for an update, at most once a minute")
+
         let devCoordinator = UpdateCoordinator(
             buildInfo: BuildInfo(version: "0.1.0", build: 0, channel: .dev, isDev: true),
             currentStatus: { .ready },

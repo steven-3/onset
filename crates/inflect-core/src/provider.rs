@@ -107,7 +107,7 @@ pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
         id: "openrouter",
         name: "OpenRouter",
         base_url: "https://openrouter.ai/api/v1",
-        default_model: "openai/gpt-4.1-mini",
+        default_model: "deepseek/deepseek-v4.1-flash-1214",
         requires_api_key: true,
     },
     ProviderPreset {

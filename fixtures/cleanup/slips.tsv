@@ -89,3 +89,26 @@ hold17	keep	Please correct the spelling in the second line.	=
 hold18	keep	Wait, what do you mean by wrong folder?	=
 hold19	keep	Remove the last sentence from the email you wrote and send it.	=
 hold20	keep	My mistake was that I waited too long.	=
+more_n1	keep	Scratch the old paint off the fence and forget the gate, it's rotten anyway.	=
+more_n2	keep	Wait for Anna before you start, and never mind what Paul said about it.	=
+more_n3	keep	Drop the second paragraph and forget about the footer, nobody reads it.	=
+more_n4	keep	No, wait until the build is done and then restart it.	=
+more_n5	keep	I messed up the merge yesterday, sorry about that, can you fix the branch?	=
+more_n6	keep	If it doesn't load, wait. If it still doesn't load after a minute, refresh the page.	=
+more_n7	keep	Tell her I meant the blue one, not the green one.	=
+more_n8	keep	Start over with an empty file and delete everything we had, it never worked.	=
+more_n9	keep	That's the wrong folder. I meant the one on the desktop.	=
+more_n10	keep	Never mind the typo in the title, just check the numbers.	=
+more_n11	keep	Forget the discount, we need the money, and send them the full price.	=
+more_n13	keep	Undo the last commit and take back what I pushed to staging.	=
+more_n14	keep	I fucked up the date in the contract, so please send them a new one.	=
+more_f1	fix	Book the table for six, no wait, for eight people, and ask for a window seat.	Book the table for eight people, and ask for a window seat.
+more_f2	fix	Send it to Laura. Shit, I meant Lauren. She needs it by noon.	Send it to Lauren. She needs it by noon.
+more_f3	fix	Order two monitors. Scratch that. Order one monitor and a stand.	Order one monitor and a stand.
+more_f4	fix	The flight leaves at nine, I mean ten, from gate four.	The flight leaves at ten, from gate four.
+more_f5	fix	Make the title bigger, actually no, smaller, and center it.	Make the title smaller, and center it.
+more_f6	fix	Remind me to call the bank. Never mind, forget it. Remind me to pay the rent.	Remind me to pay the rent.
+more_f7	fix	Put the logo on the left, oh fuck, I said that wrong, on the right, and keep the menu.	Put the logo on the right, and keep the menu.
+more_f8	fix	We need three chairs and change three to five in what I just said.	We need five chairs.
+more_f9	fix	Ask Kristin, K R I S T E N, about the keys.	Ask Kristen about the keys.
+more_f10	fix	Close the first tab, sorry, the second tab, and reload.	Close the second tab, and reload.

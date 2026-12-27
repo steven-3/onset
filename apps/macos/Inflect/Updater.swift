@@ -550,6 +550,8 @@ nonisolated enum MacBundleApplier {
     private let unsavedWait: Duration
 
     private var scheduleTask: Task<Void, Never>?
+    private var lastLook: ContinuousClock.Instant?
+    private let lookAgainAfter: Duration
     private var activeTask: Task<UpdateState, Never>?
     /// The last download begun. It runs to its end also when its check was abandoned.
     private var download: Task<Result<FfiStagedUpdate, Error>, Never>?
@@ -577,6 +579,7 @@ nonisolated enum MacBundleApplier {
         retryDelay: @escaping (_ failures: UInt32) -> Duration = { .seconds(updateRetryDelaySecs(failures: $0)) },
         dictationRetryDelay: Duration = UpdateCoordinator.defaultDictationRetryDelay,
         unsavedWait: Duration = UpdateCoordinator.defaultUnsavedWait,
+        lookAgainAfter: Duration = .seconds(60),
         onStateChange: @escaping (UpdateState) -> Void,
         onLog: @escaping Log
     ) {
@@ -592,6 +595,7 @@ nonisolated enum MacBundleApplier {
         self.retryDelay = retryDelay
         self.dictationRetryDelay = dictationRetryDelay
         self.unsavedWait = unsavedWait
+        self.lookAgainAfter = lookAgainAfter
         self.onStateChange = onStateChange
         self.onLog = onLog
         self.lastChannel = currentSettings().channel
@@ -691,6 +695,14 @@ nonisolated enum MacBundleApplier {
         if let task = startCheckTask(manual: false) { _ = await task.value }
     }
 
+    /// Looks for an update now, because the menu opened or the Mac woke up: moments at which the
+    /// schedule may be behind and somebody looks. Not when the last look was a moment ago.
+    func lookNow() {
+        guard scheduleTask != nil else { return }
+        if let lastLook, ContinuousClock.now - lastLook < lookAgainAfter { return }
+        Task { await runAutomaticCheckOnce() }
+    }
+
     @discardableResult
     func performCheckAndStage(manual: Bool) async -> UpdateState {
         if let task = startCheckTask(manual: manual) ?? activeTask { return await task.value }
@@ -744,6 +756,7 @@ nonisolated enum MacBundleApplier {
         else if state == .waitingToCheck { enter(.checking) }
         let channel = currentSettings().channel
         checkCallCount += 1
+        lastLook = .now
         let checkFn = self.checkFn
         let outcome: Result<FfiUpdateCheckOutcome, Error> = await Task.detached(priority: .utility) {
             Result { try checkFn(channel) }
