@@ -1,10 +1,398 @@
 namespace onset.text.run_ons
 
-// Commas that should be full stops. The port of `crates/inflect-text/src/run_ons.rs`, so far only
-// what other modules use.
+// Sentences the recognizer joined with commas. Someone who dictates without long pauses gets "the lamp is broken,
+// it came on Friday, could you send a new one": three sentences. Written prose has an end mark there. No word
+// changes, so a wrong end mark costs little, and still one is set only between two sides that can each stand
+// alone. The port of `crates/inflect-text/src/run_ons.rs`.
+
+/// Subjects a clause opens with, with and without their verb.
+priv fn subjects(word: str) -> bool {
+    match word {
+        "he" | "he'd" | "he'll" | "he's" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "it" | "it'll" | "it's" | "she"
+            | "she'd" | "she'll" | "she's" | "that's" | "there's" | "they" | "they'd" | "they'll" | "they're" | "they've"
+            | "we" | "we'd" | "we'll" | "we're" | "we've" | "you" | "you'd" | "you'll" | "you're" | "you've" => true
+        _ => false
+    }
+}
+
+priv fn pointers(word: str) -> bool { word is "that" | "there" | "these" | "this" | "those" }
+
+priv fn determiners(word: str) -> bool {
+    match word {
+        "a" | "an" | "her" | "his" | "my" | "our" | "some" | "the" | "their" | "these" | "this" | "those" | "your" => true
+        _ => false
+    }
+}
+
+/// A part that opens with one of these waits for the main clause after its comma.
+priv fn waiting_words(word: str) -> bool {
+    match word {
+        "about" | "after" | "although" | "as" | "at" | "because" | "before" | "besides" | "by" | "during" | "even"
+            | "for" | "from" | "given" | "how" | "if" | "in" | "instead" | "of" | "on" | "once" | "over" | "since"
+            | "though" | "through" | "to" | "under" | "unless" | "until" | "what" | "whatever" | "when" | "whenever"
+            | "where" | "wherever" | "whether" | "which" | "while" | "who" | "why" | "with" | "without" => true
+        _ => false
+    }
+}
+
+/// Words no clause ends on.
+priv fn not_last(word: str) -> bool {
+    match word {
+        "a" | "an" | "from" | "going" | "gonna" | "gotta" | "he" | "hello" | "hey" | "hi" | "i" | "into" | "its"
+            | "like" | "my" | "of" | "our" | "she" | "the" | "their" | "they" | "to" | "wanna" | "we" | "with" | "your" => true
+        _ => false
+    }
+}
+
+/// More words whose part waits for the main clause: "now that it is dry", "like I said", "based on what they sent".
+priv fn waits_at_the_start(word: str) -> bool {
+    match word {
+        "assuming" | "based" | "compared" | "considering" | "depending" | "despite" | "except" | "given" | "having"
+            | "like" | "now" | "provided" | "providing" | "rather" | "regardless" | "seeing" | "supposing" => true
+        _ => false
+    }
+}
+
+/// Words that open a clause inside another one. A verb after one of them is not the main verb.
+priv fn opens_a_clause(word: str) -> bool {
+    match word {
+        "because" | "how" | "if" | "once" | "since" | "that" | "though" | "unless" | "until" | "what" | "whatever"
+            | "when" | "whenever" | "where" | "whether" | "which" | "while" | "who" | "whose" | "why" => true
+        _ => false
+    }
+}
+
+/// Words a main clause may have before its subject.
+priv fn leads(word: str) -> bool {
+    match word {
+        "actually" | "also" | "and" | "but" | "glad" | "happy" | "hope" | "just" | "maybe" | "no" | "oh" | "okay"
+            | "or" | "perhaps" | "so" | "sorry" | "then" | "today" | "tomorrow" | "well" | "yeah" | "yes" | "yesterday" => true
+        _ => false
+    }
+}
+
+/// "The day we moved in", "every time it rains".
+priv fn times(word: str) -> bool {
+    match word {
+        "afternoon" | "day" | "evening" | "hour" | "instant" | "minute" | "moment" | "month" | "morning" | "night"
+            | "second" | "time" | "way" | "week" | "weekend" | "year" => true
+        _ => false
+    }
+}
+
+priv fn joins(word: str) -> bool { word is "and" | "but" | "or" | "so" }
+
+/// Words that no "if" or "when" belongs to, so the clause it opens waits for what follows: "a bell where if I ring
+/// it, it stays on". In "call me when you arrive" it does not.
+priv fn leads_into_a_clause(word: str) -> bool {
+    match word {
+        "and" | "because" | "but" | "how" | "is" | "like" | "or" | "so" | "then" | "where" | "which" => true
+        _ => false
+    }
+}
+
+/// Verbs whose object may be the clause after the comma: "I think, we should".
+priv fn takes_a_clause(word: str) -> bool {
+    match word {
+        "ask" | "asked" | "believe" | "guess" | "hope" | "know" | "mean" | "means" | "said" | "say" | "saying"
+            | "says" | "see" | "sure" | "tell" | "that" | "think" | "thought" | "told" | "wrote" => true
+        _ => false
+    }
+}
+
+priv fn past(word: str) -> bool {
+    match word {
+        "broke" | "came" | "fell" | "forgot" | "found" | "gave" | "got" | "left" | "made" | "paid" | "ran" | "said"
+            | "sent" | "told" | "took" | "went" | "wrote" => true
+        _ => false
+    }
+}
+
+/// Openings of a new sentence that are no subject with its verb.
+const OPENINGS: [str; 15] = [
+    "also", "another thing", "as for", "feel free", "let me know", "let us know", "looking forward"
+    "on a different note", "on another note", "one more thing", "one other thing", "one thing", "regarding"
+    "thank you for", "thanks for"
+]
+
+/// As `format.asks`, but "do it like that one" is an order.
+priv fn asks(sentence: str) -> bool {
+    let first = onset.core.strings.first_word(sentence)
+    if first.eq_ignore_ascii_case("do") {
+        let rest: view str = sentence[onset.core.chars.skip_spaces(sentence, 0) + first.len()..]
+        if onset.core.chars.lowercase(onset.core.strings.first_word(rest)) is "it" | "that" | "the" | "these" | "this" | "those" { return false }
+    }
+    onset.text.format.asks(sentence)
+}
+
+priv struct Word {
+    start: u64
+    raw: view str
+    /// Without the marks around it, in lower case and with straight apostrophes.
+    lower: str
+}
+
+priv fn Word.ends_with_comma(word: Word) -> bool { word.raw.ends_with(",") }
+
+priv fn split(sentence: str) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(sentence.len() / 5 + 1)
+    let start = onset.core.chars.skip_spaces(sentence, 0)
+    while start < sentence.len() {
+        let end = onset.core.strings.word_end(sentence, start)
+        let raw: view str = sentence[start..end]
+        out.push(Word { start, raw, lower: onset.core.chars.lowercase(onset.core.strings.straight(onset.core.strings.bare(raw))) })
+        start = onset.core.chars.skip_spaces(sentence, end)
+    }
+    out
+}
+
+/// The word at `k`, or nothing.
+priv fn at(words: [Word], k: u64) -> view str from { words } { if k < words.len() { words[k].lower } else { "" } }
+
+/// How many words `words` has up to the first comma, that word included.
+priv fn part_len(words: [Word]) -> u64 {
+    for k in 0..words.len() { if words[k].ends_with_comma() { return k + 1 } }
+    words.len()
+}
+
+priv fn has_odd_quotes(raw: str) -> bool {
+    let odd = false
+    for c in raw.chars() { if c == '"' || c == 0x201c || c == 0x201d || c == '`' { odd = !odd } }
+    odd
+}
 
 /// Where the commas of `sentence` stand that could be full stops.
-pub fn breaks(_sentence: str) -> Vec<u64> { onset.text.not_ported.yet() }
+pub fn breaks(sentence: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !sentence.contains(",") { return out }
+    let words = split(sentence)
+    let from: u64 = 0
+    // The sentence opened with "if it rains," and its main clause is still to come.
+    let waiting = false
+    let quoted = false
+    for i in 0..words.len() {
+        if has_odd_quotes(words[i].raw) { quoted = !quoted }
+        if !words[i].ends_with_comma() { continue }
+        let part = words[from..i + 1]
+        from = i + 1
+        let joined = joins(part[0].lower)
+        let opens_with = part[if joined && part.len() > 1 { 1 } else { 0 }].lower
+        if leads_into_a_condition(part) || waiting_words(opens_with) || (opens_with == "the" && is_more(part)) || waits(part) || (joined && waits(part[1..])) {
+            waiting = true
+            continue
+        }
+        let whole = stands_alone(part)
+        if waiting { waiting = !whole || joined }
+        let rest = words[i + 1..]
+        if !quoted && whole && !waiting && opens_a_sentence(rest) && !lists_what_is_done(part, rest) { out.push(words[i].start + words[i].raw.len() - 1) }
+    }
+    out
+}
+
+/// "What I want is when you open it, it should ring", "and if it rains, we stay".
+priv fn leads_into_a_condition(part: [Word]) -> bool {
+    for k in 1..part.len() {
+        let opens = part[k].lower is "after" | "before" | "if" | "instead" | "once" | "unless" | "until" | "when" | "whenever" | "while"
+        if opens && (leads_into_a_clause(part[k - 1].lower) || takes_a_clause(part[k - 1].lower)) { return true }
+    }
+    false
+}
+
+/// "We washed the car, we dried the car, and we went home": one sentence that lists three things, all said of the
+/// same one. `part` is one of them and `rest` what follows.
+priv fn lists_what_is_done(part: [Word], rest: [Word]) -> bool {
+    let who: u64 = if joins(part[0].lower) { 1 } else { 0 }
+    let from: u64 = 0
+    while from < rest.len() {
+        if rest[from].lower is "and" | "or" {
+            return if from + 1 < rest.len() && who < part.len() { rest[from + 1].lower == part[who].lower } else { from + 1 >= rest.len() && who >= part.len() }
+        }
+        let len = part_len(rest[from..])
+        if !rest[from + len - 1].ends_with_comma() || who >= part.len() || rest[from].lower != part[who].lower { return false }
+        from += len
+    }
+    false
+}
+
+priv fn is_more(part: [Word]) -> bool { at(part, 1) is "better" | "earlier" | "faster" | "less" | "longer" | "more" | "sooner" }
+
+priv fn names_someone(part: [Word], k: u64) -> bool {
+    k < part.len() && (subjects(part[k].lower) || determiners(part[k].lower) || onset.core.strings.starts_upper(part[k].raw))
+}
+
+/// `part` only says when, how or on what terms the main clause after it holds: "every time I open the app", "having
+/// read it", "should you need anything".
+priv fn waits(part: [Word]) -> bool {
+    let first: view str = at(part, 0)
+    let second: view str = at(part, 1)
+    if waits_at_the_start(first) { return true }
+    // "Having" and "looking at the plan", but "parking is free" and "something came up".
+    if first.ends_with("ing") && !first.ends_with("thing") && !onset.text.fillers.commas.is_auxiliary(second) && !past(second) { return true }
+    // "Should you need it", but "should I send it" asks.
+    let turned_round = first is "had" | "should" | "were" && (names_someone(part, 1) || second == "there") && !(first == "should" && second is "i" | "we")
+    if turned_round { return true }
+    let opens = match first {
+        "just" => second == "to"
+        "not" => second == "only"
+        "no" => second == "sooner"
+        "all" => second == "things"
+        "so" => {
+            // "So it doesn't tip over, we screwed it to the wall" says what for.
+            (second == "that" && !onset.text.fillers.commas.is_auxiliary(at(part, 2)))
+                || (subjects(second) && at(part, 2) is "can" | "can't" | "cannot" | "could" | "couldn't" | "doesn't" | "don't" | "won't")
+        }
+        _ => false
+    }
+    if opens { return true }
+    for k in 0..part.len() {
+        let counted = part[k].lower is "any" | "each" | "every" | "first" | "last" | "next" | "the"
+        if counted && times(at(part, k + 1)) && names_someone(part, k + 2) { return true }
+        if (part[k].lower == "no" && at(part, k + 1) == "matter") || (part[k].lower == "now" && at(part, k + 1) == "that") { return true }
+    }
+    false
+}
+
+/// `part` has a verb of its own, and does not end on one that waits for the next clause.
+priv fn stands_alone(part: [Word]) -> bool {
+    if part.len() < 3 { return false }
+    // "I want to", "the lid should be", "it's sort of": the speaker broke off.
+    let last = part[part.len() - 1].lower
+    if onset.text.fillers.commas.is_auxiliary(last) || not_last(last) || takes_a_clause(last) { return false }
+    // "Hi Jonas I wanted to ask", and "okay so maybe".
+    let first: u64 = 0
+    if part[0].lower is "hello" | "hey" | "hi" {
+        first = part.find_index({ word => subjects(word.lower) }) ?? 1
+    } else {
+        while first < part.len() && (leads(part[first].lower) || part[first].lower.ends_with("ly")) { first += 1 }
+    }
+    // "Sorry for the late reply", "quick update on the move" and "just wanted to say thanks".
+    if part.len() > 3 {
+        let short: u64 = if part[0].lower is "and" | "but" | "so" | "also" | "then" { 1 } else { 0 }
+        let second: view str = part[short + 1].lower
+        let short_form = match part[short].lower {
+            "sorry" | "thanks" => second is "for" | "about"
+            "thank" => second == "you"
+            "quick" => second is "update" | "question" | "note"
+            "just" => second.ends_with("ed")
+            _ => false
+        }
+        if short_form { return true }
+    }
+    onset.text.fillers.opens_with_a_verb(at(part, first), at(part, first + 1))
+        || at(part, first) is "please" | "let" | "let's" | "feel"
+        || has_a_main_verb(part[std.num.min(first, part.len() - 1)..])
+}
+
+priv fn is_verb(word: str) -> bool { onset.text.fillers.commas.is_auxiliary(word) || word.ends_with("n't") }
+
+/// `part` has the verb of its subject, not only one of a clause inside it: "the bus we took was late", not "the bus
+/// we took".
+priv fn has_a_main_verb(part: [Word]) -> bool {
+    // "Could you send it", "don't wait".
+    if is_verb(at(part, 0)) { return true }
+    if subjects(at(part, 0)) { return part.len() > 1 }
+    let anyone = at(part, 0) is "anybody" | "anyone" | "everybody" | "everyone" | "people" | "those"
+    for k in 1..part.len() {
+        let word = part[k].lower
+        let before = part[k - 1].lower
+        // "The client wants it".
+        if k > 1 && word == "it" && before.len() > 3 && before.ends_with("s") { return true }
+        let clause = subjects(word) || (word is "that" | "which" | "who" && is_verb(at(part, k + 1)))
+        // Past the verb of the clause, only one that never follows another verb is sure.
+        if clause { return has_a_sure_verb(part, k + 2) }
+        if opens_a_clause(word) { return false }
+        // "The updated list" and "anyone interested in it" have no verb yet.
+        let is_past = word.len() > 4 && word.ends_with("ed") && !determiners(before) && !(anyone && k == 1)
+        // "Nice to have you here": the verb after "to" has no subject.
+        if before != "to" && (is_verb(word) || past(word) || is_past) { return true }
+    }
+    false
+}
+
+priv fn has_a_sure_verb(part: [Word], from: u64) -> bool {
+    for k in from..part.len() {
+        if part[k].lower is "are" | "can" | "could" | "has" | "is" | "should" | "was" | "were" | "will" | "would" && !subjects(part[k - 1].lower) { return true }
+    }
+    false
+}
+
+priv fn starts(words: [Word], phrase: str) -> bool { onset.core.strings.phrase_len(phrase, { k, part => at(words, k) == part }) > 0 }
+
+/// A sentence of its own may open at the first of `rest`: at least three words, with a subject and its verb, an order,
+/// or a question.
+priv fn opens_a_sentence(rest: [Word]) -> bool {
+    let len = part_len(rest)
+    let first: view str = at(rest, 0)
+    let second: view str = at(rest, 1)
+    for opening in OPENINGS { if starts(rest, opening) { return rest.len() > 2 } }
+    // "Her name is Dana Hale, that's with one L, and she starts in June": an aside.
+    if first == "that's" && joins(at(rest, len)) { return false }
+    // "They come on Monday, which is great."
+    if first is "which" | "who" && onset.text.fillers.commas.is_auxiliary(second) { return false }
+    // "It was late, I am afraid" is one sentence.
+    if len < 3 || (len == rest.len() && len == 3 && (starts(rest, "i am afraid") || starts(rest, "it turns out"))) { return false }
+    if first == "please" { return len > 3 && !determiners(second) && !waiting_words(second) && !joins(second) && second != "not" }
+    if subjects(first) || (pointers(first) && onset.text.fillers.commas.is_auxiliary(second)) { return true }
+    // "The gray one is too dark", not "the one that is broken", "the one you are using" or "a third when they are in".
+    if determiners(first) {
+        for k in 1..std.num.min(len, 6) {
+            if subjects(rest[k].lower) || opens_a_clause(rest[k].lower) { return false }
+            if k > 1 && onset.text.fillers.commas.is_auxiliary(rest[k].lower) { return true }
+        }
+        return false
+    }
+    if first.ends_with("n't") { return false }
+    let said = ""
+    for k in 0..len {
+        if k > 0 { said.push(" ") }
+        said.push(rest[k].raw)
+    }
+    asks(said)
+}
 
 /// `text` with an end mark at each such comma, or `None` without any.
-pub fn end_run_ons(_text: str) -> Option<str> { onset.text.not_ported.yet() }
+pub fn end_run_ons(text: str) -> Option<str> {
+    if !text.contains(",") { return .None }
+    // The commas of "best, Robin" are not sentence ends.
+    let end = onset.text.letter.sign_off_start(text)
+    let .Some(out) = with_end_marks(text[..end]) else { return .None }
+    out.push(text[end..])
+    .Some(out)
+}
+
+/// `end_run_ons` for a text without a sign-off.
+priv fn with_end_marks(text: str) -> Option<str> {
+    let out = std.text.with_capacity(text.len() + 32)
+    let changed = false
+    for sentence in onset.text.accept.tidy.split_sentences(text) {
+        out.push(sentence.marker)
+        let from: u64 = 0
+        if sentence.marker.len() == 0 {
+            for comma in breaks(sentence.text) {
+                let part: view str = sentence.text[from + leading(sentence.text[from..comma])..comma]
+                push_sentence(mut out, part, from)
+                out.push(if asks(part) { "? " } else { ". " })
+                from = comma + 1
+            }
+        }
+        let rest: view str = sentence.text[from + leading(sentence.text[from..])..]
+        if from == 0 {
+            out.push(rest)
+        } else {
+            changed = true
+            let last = onset.core.strings.trim_end_set(rest, ".")
+            push_sentence(mut out, last, from)
+            if last.len() < rest.len() && asks(last) { out.push("?") } else { out.push(rest[last.len()..]) }
+        }
+        out.push(sentence.gap)
+    }
+    if changed { .Some(out) } else { .None }
+}
+
+/// How many bytes of space `text` starts with.
+priv fn leading(text: str) -> u64 { onset.core.chars.skip_spaces(text, 0) }
+
+/// Adds `part`, with a capital unless it is the first of its sentence.
+priv fn push_sentence(mut out: str, part: str, from: u64) {
+    if from == 0 { out.push(part) } else { out.push(onset.text.accept.tidy.capitalized(part)) }
+}

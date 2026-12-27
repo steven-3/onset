@@ -1,7 +1,164 @@
 namespace onset.text.said_words
 
-// Words that someone is to say. The port of `crates/inflect-text/src/said_words.rs`, so far only what
-// other modules use.
+// Words the speaker gives someone to say ("you can just say, Hey, I moved the box") in quotation marks. The
+// recognizer shows them: a capital in the middle of a sentence, on a word that is no name, after a verb of saying.
+// The port of `crates/inflect-text/src/said_words.rs`.
+
+/// "say" and its like. Only what the listener is to say goes on past its sentence.
+priv fn say(word: str) -> bool { word is "say" | "reply" | "write" | "answer" }
+
+priv fn said(word: str) -> bool { word is "said" | "says" | "saying" | "asked" | "asks" | "replied" | "wrote" | "answered" }
+
+/// Words that open what someone says to someone, and name nobody.
+priv fn spoken_first(word: str) -> bool { word is "hello" | "hey" | "hi" | "no" | "okay" | "please" | "sorry" | "thanks" | "yes" }
+
+/// Ordinary words that recognizers write with a capital anywhere.
+priv fn always_capital(word: str) -> bool {
+    match word {
+        "i" | "i'd" | "i'll" | "i'm" | "i've" | "friday" | "monday" | "saturday" | "sunday" | "thursday" | "tuesday" | "wednesday" | "april"
+            | "august" | "december" | "february" | "january" | "july" | "june" | "march" | "may" | "november" | "october" | "september" => true
+        _ => false
+    }
+}
+
+priv fn lower(word: str) -> str { onset.core.chars.lowercase(onset.core.strings.straight(onset.core.strings.bare(word))) }
 
 /// `text` with quotation marks around the words someone is to say, or `None` without any.
-pub fn quote_said_words(_text: str) -> Option<str> { onset.text.not_ported.yet() }
+pub fn quote_said_words(text: str) -> Option<str> {
+    if onset.core.strings.has_any(text, "\"“”") { return .None }
+    // The name under a mail is not part of what someone is to say.
+    let end = onset.text.letter.sign_off_start(text)
+    let .Some(out) = with_quotes(text[..end]) else { return .None }
+    out.push(text[end..])
+    .Some(out)
+}
+
+/// `quote_said_words` for a text without a sign-off.
+priv fn with_quotes(text: str) -> Option<str> {
+    let sentences = onset.text.accept.tidy.split_sentences(text)
+    let out = std.text.with_capacity(text.len() + 32)
+    let changed = false
+    let at: u64 = 0
+    while at < sentences.len() {
+        let sentence = sentences[at]
+        out.push(sentence.marker)
+        at += 1
+        let .Some(found) = quoted(sentence.text) else {
+            out.push(sentence.text)
+            out.push(sentence.gap)
+            continue
+        }
+        changed = true
+        // "Hey, I moved the box. Can you check it?"
+        if found.goes_on && at < sentences.len() && !sentence.gap.contains("\n") && sentences[at].text.ends_with("?") && asks_for_something(sentences[at].text) {
+            out.push(found.text[..found.text.len() - 1])
+            out.push(sentence.gap)
+            out.push(sentences[at].text)
+            out.push("\"")
+            out.push(sentences[at].gap)
+            at += 1
+            continue
+        }
+        out.push(found.text)
+        out.push(sentence.gap)
+    }
+    if changed { .Some(out) } else { .None }
+}
+
+/// "Can you check it": what someone is told to say to someone may go on so.
+priv fn asks_for_something(sentence: str) -> bool {
+    let words = onset.core.strings.words(sentence)
+    words.len() > 1 && lower(words[0]) is "can" | "could" | "would" | "will" && lower(words[1]) == "you"
+}
+
+/// A word between two spaces. Two spaces beside each other have an empty one between them.
+@derive(Copy)
+priv struct Word { start: u64, raw: view str }
+
+priv fn split(sentence: str) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(sentence.len() / 5 + 1)
+    let start: u64 = 0
+    while start < sentence.len() {
+        let end = sentence.find_byte_in(start, sentence.len(), ' ')
+        out.push(Word { start, raw: sentence[start..onset.core.chars.skip_spaces_back(sentence, start, end)] })
+        start = end + 1
+    }
+    out
+}
+
+/// A sentence with what is said in marks, and whether the last of it ends the sentence and may go on in the next.
+priv struct Quoted { text: str, goes_on: bool }
+
+priv fn quoted(sentence: str) -> Option<Quoted> {
+    let words = split(sentence)
+    let out = ""
+    let copied: u64 = 0
+    let goes_on = false
+    let at: u64 = 1
+    while at < words.len() {
+        let .Some(greets) = opens(words, at) else {
+            at += 1
+            continue
+        }
+        let end = said_until(sentence, words, at, greets)
+        out.push(sentence[copied..words[at].start])
+        if !words[at - 1].raw.ends_with(",") {
+            out = out[..onset.core.chars.skip_spaces_back(out, 0, out.len())].clone()
+            out.push(", ")
+        }
+        out.push("\"")
+        out.push(onset.text.accept.tidy.capitalized(sentence[words[at].start..end]))
+        out.push("\"")
+        copied = end
+        goes_on = end == sentence.len() && greets && say(lower(words[at - 1].raw))
+        at += 1
+        while at < words.len() && words[at].start < end { at += 1 }
+    }
+    if copied == 0 { return .None }
+    out.push(sentence[copied..])
+    .Some(Quoted { text: out, goes_on })
+}
+
+/// Where what is said from the word `at` on ends.
+priv fn said_until(sentence: str, words: [Word], at: u64, greets: bool) -> u64 {
+    let end = sentence.len()
+    // "Say, Please ship it, or say, Please wait": the first ends before the second.
+    for k in at + 2..words.len() {
+        if !words[k - 1].raw.ends_with(",") || !(lower(words[k].raw) is "and" | "or") { continue }
+        let another = false
+        for j in k + 1..std.num.min(words.len(), k + 4) { if opens(words, j).is_some() { another = true } }
+        if another {
+            end = words[k - 1].start + words[k - 1].raw.len()
+            break
+        }
+    }
+    // Sentences the recognizer joined with commas: what is said ends with its own.
+    for comma in onset.text.run_ons.breaks(sentence) {
+        if comma > words[at].start && (!greets || !asks_for_something(sentence[comma + 1..])) { return std.num.min(end, comma + 1) }
+    }
+    end
+}
+
+/// Whether words that are said open at `at`, and whether they open with a greeting.
+priv fn opens(words: [Word], at: u64) -> Option<bool> {
+    let raw = words[at].raw
+    let before = words[at - 1].raw
+    let verb = lower(before)
+    let two_before = if at > 1 { lower(words[at - 2].raw) } else { "" }
+    let says = say(verb) || said(verb) || (verb is "him" | "her" | "them" | "me" | "us" && two_before is "tell" | "told" | "ask" | "asked")
+    if !says || at + 1 >= words.len() { return .None }
+    let word = lower(raw)
+    let spoken = spoken_first(word)
+    // "I must say, this is good", "that is to say".
+    let aside = two_before is "must" | "to" | "let's" | "gotta" | "i'd"
+    if aside && !spoken { return .None }
+    let pause = before.ends_with(",")
+    // "You can say, like, hey, I moved it" less its "like".
+    let greets = word is "hey" | "hi" | "hello"
+    if onset.core.strings.starts_upper(raw) && (spoken || (pause && onset.text.common_words.is_common_english_word(word) && !always_capital(word))) { return .Some(greets) }
+    if !raw.ends_with(",") { return .None }
+    if pause && spoken && !(word is "no" | "yes") { return .Some(greets) }
+    // "Say hello, say hello to Rosa" and "say hello, and then sit down" are done with the hello.
+    let done = lower(words[at + 1].raw) is "say" | "and" | "then" | "but" | "or" | "so"
+    if greets && verb == "say" && !aside && !done && at + 3 < words.len() { .Some(greets) } else { .None }
+}

@@ -1,0 +1,36 @@
+namespace compare.text.letter
+
+@derive(std.Json)
+priv struct Mail { text: str, to_mail: bool, account: str, edited: str }
+
+@derive(std.Json)
+priv struct Written { body: str, same: str, edited: str }
+
+@derive(std.Json, Copy)
+pub struct Place { start: u64, end: u64 }
+
+priv fn written(mail: Mail) -> Written {
+    let own = onset.text.own_name.OwnName.from_account(mail.account)
+    let letter = onset.text.letter.Letter.read(mail.text, mail.to_mail, own)
+    Written { body: letter.body().to_owned(), same: onset.text.letter.lay_out(mail.text, mail.to_mail, own), edited: letter.write(mail.edited) }
+}
+
+priv fn signed(text: str, to_mail: bool) -> Option<Place> {
+    let .Some(span) = onset.text.letter.signed_name(text, to_mail) else { return .None }
+    .Some(Place { start: span.start, end: span.end })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "written" => c.run(written)
+        "signed_name" => c.run<str, Option<Place>> { text => signed(text, false) }
+        "signed_name_in_a_mail" => c.run<str, Option<Place>> { text => signed(text, true) }
+        "sign_off_start" => c.run(onset.text.letter.sign_off_start)
+        _ => {}
+    }
+}
+
+@export("compare_text_letter")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

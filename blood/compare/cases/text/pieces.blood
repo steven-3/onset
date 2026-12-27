@@ -1,0 +1,14 @@
+namespace compare.text.pieces
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "pieces" => c.run<str, Vec<Vec<str>>> { text => onset.text.pieces.pieces(text).map({ piece => [piece.text.to_owned(), piece.gap.to_owned()] }) }
+        "fit_between" => c.run<compare.text.accept.Edit, str> { edit => onset.text.pieces.fit_between(edit.raw, edit.wrote) }
+        _ => {}
+    }
+}
+
+@export("compare_text_pieces")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

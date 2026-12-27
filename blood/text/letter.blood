@@ -1,11 +1,722 @@
 namespace onset.text.letter
 
-// Lays a dictation out as a letter. The port of `crates/inflect-text/src/letter.rs`, so far only
-// what other modules use.
+// Lays a dictated mail out as a mail: the greeting on a line of its own, the body in paragraphs, and the
+// sign-off with the name under it. Rules only, so a mail has its shape without a language model, and no word is
+// added: a mail without a greeting gets none. The port of `crates/inflect-text/src/letter.rs`.
+//
+// The words before the body and after it never go to a model. It edits the body, and the lines are put around
+// what comes back, so no edit can lose them.
 
-/// Where the name of who writes stands at the end of `text`: in a sign-off, or alone. "Thanks, Dana"
-/// with no greeting signs a mail (`to_mail`), and thanks Dana anywhere else.
-pub fn signed_name(_text: str, _to_mail: bool) -> Option<onset.core.voice.Span> { onset.text.not_ported.yet() }
+/// A dictation read as a mail.
+pub struct Letter {
+    /// The greeting. Where nothing is laid out, as it was said, with the space after it.
+    greeting: str
+    body: str
+    /// The lines of the sign-off.
+    sign_off: Vec<str>
+    /// "P.S. Bring the keys."
+    postscript: str
+    /// It is written as a mail. If not, it is the sentences that were said.
+    laid_out: bool
+}
+
+/// A body of this many sentences or fewer is one paragraph.
+const SHORT: u64 = 3
+
+/// Reads `text`, which the Professional rules wrote. In a mail (`to_mail`), a greeting with more than two
+/// sentences after it or a sign-off is enough; anywhere else a letter has both. `own_name` tells "Thanks,
+/// Robin" by Robin from thanks to Robin.
+pub fn Letter.read(text: str, to_mail: bool, own_name: Option<onset.text.own_name.OwnName>) -> Letter {
+    read_trimmed(onset.core.chars.trim(text), to_mail, own_name)
+}
+
+priv fn read_trimmed(whole: str, to_mail: bool, own_name: Option<onset.text.own_name.OwnName>) -> Letter {
+    let all = words_of(whole)
+    let ends = postscript_at(all)
+    let words = all[..ends]
+    let end = if ends == 0 { 0 } else { all[ends - 1].end }
+    let greeted = greeting(words)
+    let from: u64 = if greeted is .Some(found) { found.len } else { 0 }
+    let signed = sign_off(words, from, greeted, own_name)
+    let start = if from < ends { words[from].start } else { end }
+    let laid_out = start < end && onset.text.smart.english.looks_english(whole[..end]) && if signed is .Some(found) {
+        if greeted.is_some() { to_mail || found.is_sure() } else { to_mail && found.is_sure() }
+    } else {
+        greeted.is_some() && to_mail && sentence_count(whole[start..end]) >= SHORT
+    }
+    if !laid_out { return Letter { greeting: own(whole[..start]), body: own(whole[start..]), sign_off: [], postscript: "", laid_out } }
+    let body: view str = whole[start..if signed is .Some(found) { words[found.first].start } else { end }]
+    Letter {
+        greeting: if greeted is .Some(found) { found.line.clone() } else { "" }
+        body: onset.text.format.ensure_end_punctuation(onset.text.accept.tidy.capitalized(onset.core.chars.trim(body)), .Smart)
+        sign_off: if signed is .Some(found) { found.lines.clone() } else { [] }
+        postscript: if ends < all.len() { own(whole[all[ends].start..]) } else { "" }
+        laid_out
+    }
+}
+
+/// What a model may edit.
+pub fn Letter.body(letter: Letter) -> view str { letter.body }
+
+/// The whole text, with `body` for the words between the greeting and the sign-off.
+pub fn Letter.write(letter: Letter, body: str) -> str {
+    let edited = onset.core.chars.trim(body)
+    let out = letter.greeting.clone()
+    if !letter.laid_out {
+        out.push(edited)
+        return out
+    }
+    if edited.len() > 0 { add_part(mut out, paragraphs(edited)) }
+    if letter.sign_off.len() > 0 { add_part(mut out, std.text.join(letter.sign_off, "\n")) }
+    if letter.postscript.len() > 0 { add_part(mut out, letter.postscript) }
+    out
+}
+
+priv fn add_part(mut out: str, part: str) {
+    if out.len() > 0 { out.push("\n\n") }
+    out.push(part)
+}
+
+/// The number of the word that starts a "P.S." after the end of the mail, or how many words there are.
+priv fn postscript_at(words: [Word]) -> u64 {
+    for at in 1..words.len() { if (words[at].is("P.S") || words[at].is("PS")) && words[at - 1].pauses() { return at } }
+    words.len()
+}
+
+/// `text`, laid out when it reads as a mail.
+pub fn lay_out(text: str, to_mail: bool, own_name: Option<onset.text.own_name.OwnName>) -> str {
+    let letter = Letter.read(text, to_mail, own_name)
+    letter.write(letter.body)
+}
+
+/// A word of the text and the marks around it.
+@derive(Copy)
+priv struct Word {
+    /// Where the word and its marks stand.
+    start: u64
+    end: u64
+    core: view str
+    trail: view str
+}
+
+priv fn Word.is(word: Word, other: str) -> bool { word.core.eq_ignore_ascii_case(other) }
+
+/// The word in small letters, those of ASCII only.
+priv fn Word.small(word: Word) -> str { onset.core.chars.ascii_lowercase(word.core) }
+
+priv fn Word.is_capitalized(word: Word) -> bool { onset.core.strings.starts_upper(word.core) }
+
+/// "Mr." and "Dr.": the mark is part of the word.
+priv fn Word.is_short_title(word: Word) -> bool { word.trail == "." && word.small() is "dr" | "jr" | "mr" | "mrs" | "ms" | "prof" | "sr" }
+
+priv fn Word.pauses(word: Word) -> bool { word.trail.len() > 0 && onset.core.strings.has_any(word.trail, ",.!?;:…—–") && !word.is_short_title() }
+
+priv fn Word.ends_sentence(word: Word) -> bool { word.trail.len() > 0 && onset.core.strings.has_any(word.trail, ".!?…") && !word.is_short_title() }
+
+priv fn words_of(text: str) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(text.len() / 5 + 1)
+    let start = onset.core.chars.skip_spaces(text, 0)
+    while start < text.len() {
+        let end = onset.core.strings.word_end(text, start)
+        let raw: view str = text[start..end]
+        // "Hi Dana & Marcus,"
+        let core: view str = if raw == "&" { raw } else { onset.core.strings.bare(raw) }
+        // A word without letters is all marks.
+        let trail: view str = if core.len() == 0 { raw } else if raw == "&" { "" } else { raw[onset.core.strings.start_of_bare(raw) + core.len()..] }
+        out.push(Word { start, end, core, trail })
+        start = onset.core.chars.skip_spaces(text, end)
+    }
+    out
+}
+
+priv struct Greeting {
+    /// How many words it takes.
+    len: u64
+    /// "Hi Dana,"
+    line: str
+    /// The names in it, in lower case.
+    names: Vec<str>
+}
+
+priv fn groups(word: str) -> bool {
+    match word {
+        "all" | "both" | "everybody" | "everyone" | "folks" | "friends" | "guys" | "team" | "there" | "y'all" => true
+        _ => false
+    }
+}
+
+priv fn titles(word: str) -> bool { word is "dr" | "miss" | "mr" | "mrs" | "ms" | "prof" | "professor" }
+
+/// Words that open a sentence and never name someone.
+priv fn openers(word: str) -> bool {
+    match word {
+        "a" | "after" | "all" | "an" | "any" | "are" | "as" | "at" | "attached" | "can" | "checking" | "could" | "did"
+            | "do" | "following" | "for" | "from" | "got" | "great" | "have" | "he" | "here" | "here's" | "hope" | "hoping"
+            | "how" | "i" | "i'd" | "i'll" | "i'm" | "i've" | "if" | "in" | "is" | "it" | "it's" | "just" | "let" | "let's"
+            | "my" | "no" | "on" | "our" | "please" | "quick" | "she" | "so" | "sorry" | "thank" | "thanks" | "that" | "the"
+            | "there" | "these" | "they" | "this" | "wanted" | "we" | "we'd" | "we'll" | "we're" | "we've" | "what" | "when"
+            | "where" | "who" | "why" | "will" | "would" | "yes" | "you" | "your" => true
+        _ => false
+    }
+}
+
+/// Verbs that may have the name before them as their subject.
+priv fn verbs(word: str) -> bool {
+    match word {
+        "are" | "can" | "could" | "did" | "had" | "has" | "have" | "is" | "may" | "might" | "should" | "was" | "were"
+            | "will" | "would" => true
+        _ => false
+    }
+}
+
+priv fn subjects(word: str) -> bool {
+    match word {
+        "a" | "an" | "any" | "anyone" | "everybody" | "everyone" | "he" | "her" | "his" | "i" | "it" | "my" | "our"
+            | "she" | "someone" | "that" | "the" | "their" | "there" | "these" | "they" | "this" | "those" | "we" | "you"
+            | "your" => true
+        _ => false
+    }
+}
+
+priv fn lower(word: str) -> str { onset.core.chars.lowercase(onset.core.strings.straight(word)) }
+
+/// `word` names someone: a capital, letters only, and no word that opens a sentence.
+priv fn is_name(word: Word) -> bool {
+    word.is_capitalized()
+        && onset.core.strings.all(word.core, { c => std.text.is_alphabetic(c) || c == '-' || c == '\'' || c == 0x2019 || c == '.' })
+        && !openers(lower(word.core))
+}
+
+/// The word at `at` is there and names someone.
+priv fn name_at(words: [Word], at: u64) -> bool { at < words.len() && is_name(words[at]) }
+
+/// The word at `at` is there and pauses.
+priv fn pauses_at(words: [Word], at: u64) -> bool { at < words.len() && words[at].pauses() }
+
+/// "Hi Dana,", "Good morning everyone.", "Dear Mr. Whitlock," or "Hey," at the start.
+priv fn greeting(words: [Word]) -> Option<Greeting> {
+    if words.len() == 0 { return .None }
+    let first = words[0].small()
+    let concerns = words.len() > 4 && first == "to" && words[1].is("whom") && words[2].is("it") && words[3].is("may") && words[4].is("concern")
+    if concerns && words[4].pauses() { return .Some(line_of(words, 5, [])) }
+    let at: u64 = 0
+    if first is "hi" | "hey" | "hello" | "dear" | "greetings" {
+        at = 1
+    } else if first == "good" && words[0].trail.len() == 0 && words.len() > 1 && words[1].small() is "morning" | "afternoon" | "evening" {
+        at = 2
+    } else {
+        return .None
+    }
+    let formal = first == "dear"
+    let names: Vec<str> = []
+    // "Hi, Dana, we" greets Dana; "Hello, Dana wrote to me" does not.
+    let last = words[at - 1]
+    if last.ends_sentence() || (last.pauses() && !(name_at(words, at) && words[at].trail.starts_with(","))) {
+        return if formal || last.trail.contains("?") { .None } else { .Some(line_of(words, at, names)) }
+    }
+    // "Dear hiring manager,": whoever it is, up to the pause.
+    if formal {
+        for end in at..std.num.min(words.len(), at + 4) {
+            if !words[end].pauses() { continue }
+            if !titles(lower(words[end].core)) && onset.core.strings.starts_with_any(words[end].trail, ",.:") {
+                for word in words[at..end + 1] { names.push(lower(word.core)) }
+                return .Some(line_of(words, end + 1, names))
+            }
+            break
+        }
+    }
+    let from = at
+    while at < std.num.min(words.len(), from + 8) {
+        let word = words[at]
+        let said = lower(word.core)
+        let title = titles(said)
+        let group = groups(said)
+        let again = said == "again" && at == from
+        let after_name = at > from
+        let joins = said is "and" | "&" && after_name && name_at(words, at + 1) && word.trail.len() == 0
+        // "Hi Dana Great news": an ordinary word with no pause after it opens the first sentence.
+        let named = (is_name(word) || (!after_name && word.is_capitalized() && said.len() > 2 && word.trail.starts_with(",")))
+            && (!after_name || word.pauses() || words[at - 1].is("and") || words[at - 1].is("&") || titles(lower(words[at - 1].core)) || !onset.text.common_words.is_common_english_word(said))
+        // "hey dana, we": a name the recognizer does not know as one.
+        let unknown = !after_name && word.trail.starts_with(",") && onset.core.strings.all(word.core, std.text.is_alphabetic) && said.len() > 2
+            && !onset.text.smart.english.is_spoken_english_word(said) && !onset.text.common_words.is_common_english_word(said)
+        if !(title || group || again || joins || named || unknown) { break }
+        if !joins && !again && !group && !title { names.push(said) }
+        at += 1
+        let pause = !title && word.pauses()
+        // "Hi Dana, Marcus, and Lee,": the names go on.
+        let more = word.trail == "," && at < words.len()
+            && ((is_name(words[at]) && words[at].trail == "," && !words[at].is("and")) || (words[at].is("and") && name_at(words, at + 1) && pauses_at(words, at + 1)))
+        if pause && !more { break }
+    }
+    let end = words[at - 1]
+    // "Hi Dana I wanted to ask" greets; "Hello Dana wrote to me" does not.
+    if !end.pauses() && at < words.len() {
+        let next = lower(words[at].core)
+        if !(words[at].is_capitalized() || groups(end.small()) || openers(next)) { return .None }
+        // "Hi Dana and Marcus are coming", but "Hi Dana are you coming". "Hi there is a leak" may greet no one.
+        if verbs(next) || next.ends_with("n't") {
+            if at + 1 >= words.len() { return .None }
+            let subject = words[at + 1].small()
+            let asks = if end.is("there") { subject is "i" | "we" | "you" } else { subjects(subject) || words[at + 1].is_capitalized() }
+            if !asks { return .None }
+        }
+    }
+    if at > from && !end.trail.contains("?") && !end.is("and") && !end.is("&") { .Some(line_of(words, at, names)) } else { .None }
+}
+
+priv fn line_of(words: [Word], len: u64, move names: Vec<str>) -> Greeting {
+    let line = ""
+    for k in 0..len {
+        let word = words[k]
+        if k > 0 { line.push(" ") }
+        if k == 0 {
+            line.push(onset.text.accept.tidy.capitalized(word.core))
+        } else if word.is("and") {
+            line.push("and")
+        } else {
+            line.push(word.core)
+        }
+        if k + 1 == len {
+            line.push(",")
+        } else if word.trail.starts_with(".") && titles(lower(word.core)) {
+            line.push(".")
+        } else if k > 0 && word.trail.starts_with(",") {
+            line.push(",")
+        }
+    }
+    Greeting { len, line, names }
+}
+
+priv struct SignOff {
+    /// The number of its first word.
+    first: u64
+    /// "Best," and "Robin".
+    lines: Vec<str>
+    named: bool
+    /// "Thanks" may also just thank someone.
+    thanks: bool
+}
+
+priv fn SignOff.is_sure(sign_off: SignOff) -> bool { sign_off.named || !sign_off.thanks }
+
+/// Longest first, so that "best regards" is not read as "regards".
+const THANKS: [str; 12] = [
+    "thank you very much", "thank you in advance", "thank you so much", "thanks in advance", "thanks very much"
+    "thanks so much", "thank you again", "thanks again", "many thanks", "thanks a lot", "thank you", "thanks"
+]
+
+const FAREWELLS: [str; 40] = [
+    "thanks and best regards", "thanks and kind regards", "thanks and regards", "thanks and best"
+    "have a great weekend", "have a good weekend", "have a great day", "have a good one", "have a good day"
+    "with best regards", "with kind regards", "with warm regards", "yours faithfully", "sincerely yours"
+    "warmest regards", "yours sincerely", "kindest regards", "lots of love", "best regards", "best wishes"
+    "kind regards", "warm regards", "all the best", "see you soon", "yours truly", "all my best", "speak soon"
+    "talk soon", "take care", "with love", "my best", "respectfully", "sincerely", "cordially", "regards"
+    "warmly", "cheers", "yours", "best", "love"
+]
+
+priv fn hesitates(word: Word) -> bool { word.small() is "um" | "uh" | "er" | "erm" | "hmm" | "ah" }
+
+/// The words after one of these belong to it: "at the Best Western", "is called Cheers".
+priv fn leans_on(word: str) -> bool {
+    match word {
+        "a" | "about" | "am" | "an" | "and" | "are" | "as" | "at" | "be" | "been" | "being" | "by" | "called" | "for"
+            | "from" | "her" | "his" | "in" | "into" | "is" | "its" | "like" | "my" | "named" | "near" | "of" | "on" | "or"
+            | "our" | "say" | "saying" | "says" | "than" | "that" | "the" | "their" | "this" | "to" | "was" | "watch"
+            | "watched" | "were" | "with" | "your" => true
+        _ => false
+    }
+}
+
+/// Ordinary words that are first names too.
+priv fn words_and_names(word: str) -> bool {
+    match word {
+        "amber" | "art" | "baker" | "bill" | "chase" | "cook" | "dawn" | "dean" | "drew" | "faith" | "frank" | "gene"
+            | "grace" | "guy" | "holly" | "hope" | "hunter" | "jack" | "jean" | "joy" | "lance" | "lily" | "mark" | "mason"
+            | "max" | "may" | "miles" | "nick" | "pat" | "penny" | "pierce" | "ray" | "rob" | "robin" | "rose" | "ruby"
+            | "sandy" | "sky" | "sue" | "violet" | "wade" | "will" => true
+        _ => false
+    }
+}
+
+/// The sign-off phrase of `list` that starts at word `at`: how many words it takes, or 0.
+priv fn phrase_at(words: [Word], at: u64, list: [str]) -> u64 {
+    for phrase in list {
+        // No mark stands inside of it.
+        let len = onset.core.strings.phrase_len(phrase, { k, part => at + k < words.len() && words[at + k].is(part) && (k == 0 || words[at + k - 1].trail.len() == 0) })
+        if len > 0 { return len }
+    }
+    0
+}
+
+/// Where a sign-off starts, how long its phrase is, whether it thanks, and where the name after it starts.
+@derive(Copy)
+priv struct Found { first: u64, len: u64, thanks: bool, name: u64 }
+
+/// The sign-off at the end of `words`. No word before `from` is part of it.
+priv fn find_sign_off(words: [Word], from: u64) -> Option<Found> {
+    // The phrase and a name with a company after it.
+    let first = std.num.max(words.len().saturating_sub(10), from)
+    let found: Option<Found> = .None
+    while first < words.len() {
+        let len = phrase_at(words, first, FAREWELLS)
+        let thanks = len == 0
+        if thanks { len = phrase_at(words, first, THANKS) }
+        if len == 0 {
+            first += 1
+            continue
+        }
+        let name = first + len
+        while name < words.len() && hesitates(words[name]) { name += 1 }
+        // The last one counts: "Thanks. Best, Robin."
+        if opens_a_sign_off(words, Found { first, len, thanks, name }) && is_signature(words[name..], words[name - 1].pauses(), thanks) && (name < words.len() || found.is_none()) {
+            found = .Some(Found { first, len, thanks, name })
+        }
+        first += len
+    }
+    found
+}
+
+/// The phrase is not a part of the sentence before it, and of no thing: "at the Best Western".
+priv fn opens_a_sign_off(words: [Word], it: Found) -> bool {
+    // "Best" and "Love" open the names of shops and films too: "from Best Buy".
+    let one_word = it.len == 1 && !it.thanks
+    let before = it.first
+    let capital = words[it.first].is_capitalized() && (!one_word || (it.name < words.len() && words[it.name - 1].trail.contains(",")))
+    let opens = before == 0 || words[before - 1].pauses() || hesitates(words[before - 1]) || capital
+        // Speech the recognizer wrote without a mark: "by noon thank you Lena".
+        || (!one_word && !words[..before].any({ word => word.pauses() }))
+    if !opens { return false }
+    while before > 0 && hesitates(words[before - 1]) { before -= 1 }
+    if before > 0 && !words[before - 1].pauses() && leans_on(words[before - 1].small()) { return false }
+    if one_word && it.name < words.len() && !words[it.first..it.name].any({ word => word.pauses() }) {
+        let said = lower(words[it.name].core)
+        return !onset.text.learn.ordinary.is_ordinary(said) || words_and_names(said)
+    }
+    true
+}
+
+priv fn is_initial(word: Word) -> bool { word.core.len() == 1 && word.is_capitalized() }
+
+/// The words after a sign-off phrase are nothing, or the name of who writes.
+priv fn is_signature(words: [Word], paused: bool, thanks: bool) -> bool {
+    if words.len() == 0 { return true }
+    let first = words[0]
+    let name_len: u64 = 0
+    while name_len < words.len() {
+        let word = words[name_len]
+        name_len += 1
+        if word.trail.contains(",") || (word.pauses() && !is_initial(word)) { break }
+    }
+    for word in words[..std.num.min(name_len, words.len() - 1)] { if word.ends_sentence() && !is_initial(word) { return false } }
+    let lone_lower = words.len() == 1 && paused && !thanks && first.core.len() > 2
+        && onset.core.strings.all(first.core, std.text.is_alphabetic) && !onset.text.common_words.is_common_english_word(lower(first.core))
+    if lone_lower { return true }
+    if name_len > 3 || groups(first.small()) { return false }
+    for k in 0..name_len {
+        let word = words[k]
+        let named = is_name(word) || (word.is_capitalized() && words_and_names(lower(word.core))) || is_initial(word)
+            || (k > 0 && word.small() is "and" | "de" | "la" | "van" | "von" | "der" | "del")
+        if !named { return false }
+    }
+    // "Robin Hale, Blue Harbor Bakery."
+    let rest = words[name_len..]
+    if rest.len() == 0 { return true }
+    rest.len() <= 5 && rest[0].is_capitalized() && rest[..rest.len() - 1].all({ word => word.trail.len() == 0 })
+}
+
+/// The words as they were said, with a capital first and a comma last.
+priv fn phrase_line(words: [Word]) -> str {
+    let said = ""
+    for k in 0..words.len() {
+        if k > 0 { said.push(" ") }
+        said.push(words[k].core)
+    }
+    let line = onset.text.accept.tidy.capitalized(said)
+    line.push(",")
+    line
+}
+
+priv fn sign_off(words: [Word], from: u64, greeted: Option<Greeting>, own_name: Option<onset.text.own_name.OwnName>) -> Option<SignOff> {
+    let .Some(it) = find_sign_off(words, from) else { return signed_alone(words, from, greeted, own_name) }
+    let signed = words[it.name..]
+    if signed.len() == 0 {
+        // "Thanks." alone, and "Have a good weekend." only says so.
+        if (it.first == from && greeted.is_none()) || it.first == 0 || !words[it.first - 1].ends_sentence() || words[it.first].is("have") { return .None }
+    } else if it.thanks {
+        // "Hi Paul, no problem. Thanks, Paul." thanks Paul. Without a greeting nobody can tell.
+        let thanked = if greeted is .Some(found) { found.names.contains(lower(signed[0].core)) } else { true }
+        if thanked && !is_own(own_name, signed[0].core) { return .None }
+    }
+    let lines: Vec<str> = [phrase_line(words[it.first..it.first + it.len])]
+    let line = ""
+    for k in 0..signed.len() {
+        let word = signed[k]
+        if line.len() > 0 { line.push(" ") }
+        if k == 0 { line.push(onset.text.accept.tidy.capitalized(word.core)) } else { line.push(word.core) }
+        if word.is_short_title() || (word.core.len() == 1 && word.trail.starts_with(".")) { line.push(".") }
+        if word.trail.contains(",") { lines.push(std.mem.take(mut line)) }
+    }
+    if line.len() > 0 { lines.push(line) }
+    .Some(SignOff { first: it.first, named: signed.len() > 0, lines, thanks: it.thanks })
+}
+
+priv fn is_own(own_name: Option<onset.text.own_name.OwnName>, word: str) -> bool { if own_name is .Some(own) { own.is(word) } else { false } }
+
+/// "See you then. Robin." and "Thanks for all your help, Robin.": the name without a sign-off phrase, where it is
+/// the name on the account or cannot be who the mail goes to.
+priv fn signed_alone(words: [Word], from: u64, greeted: Option<Greeting>, own_name: Option<onset.text.own_name.OwnName>) -> Option<SignOff> {
+    if words.len() < from + 2 { return .None }
+    let at = words.len() - 1
+    let name = words[at]
+    let before = words[at - 1]
+    if onset.core.strings.has_any(name.trail, "?,") { return .None }
+    if !is_own(own_name, name.core) {
+        let .Some(found) = greeted else { return .None }
+        let said = lower(name.core)
+        if found.names.contains(said) || !is_name(name) || groups(said) || onset.text.learn.ordinary.is_ordinary(said) { return .None }
+    }
+    if before.trail != "," { return if before.ends_sentence() { .Some(SignOff { first: at, lines: [name.core.to_owned()], named: true, thanks: false }) } else { .None } }
+    let first = at
+    while first > from && !words[first - 1].ends_sentence() { first -= 1 }
+    let closes = words[first].small() is "have" | "hope" | "looking" | "see" | "talk" | "thank" | "thanks"
+    if !closes || at - first > 12 || words[first..at - 1].any({ word => word.pauses() }) { return .None }
+    .Some(SignOff { first, lines: [phrase_line(words[first..at]), name.core.to_owned()], named: true, thanks: false })
+}
+
+/// Where the name of who writes stands at the end of `text`: in a sign-off, or alone. It is not the name the
+/// greeting has, unless the sign-off can only be the writer's. "Thanks, Dana" with no greeting signs a mail
+/// (`to_mail`), and thanks Dana anywhere else.
+pub fn signed_name(text: str, to_mail: bool) -> Option<onset.core.voice.Span> {
+    let all = words_of(text)
+    let words = all[..postscript_at(all)]
+    if words.len() < 2 { return .None }
+    let greeted = greeting(words)
+    let last = words.len() - 1
+    let at = last
+    let sure = false
+    if find_sign_off(words, 0) is .Some(it) {
+        if it.thanks && greeted.is_none() && !to_mail && it.name == last { return .None }
+        at = it.name
+        sure = !it.thanks
+    } else {
+        // "That works for me, Dana" speaks to Dana. Without a sign-off the name is a sentence of its own, or
+        // stands after closing words in a mail to someone else.
+        let alone = words[last].is_capitalized() && words[last - 1].ends_sentence()
+        let from: u64 = if greeted is .Some(found) { found.len } else { 0 }
+        if !alone && signed_alone(words, from, greeted, .None).is_none() { return .None }
+    }
+    if at >= words.len() { return .None }
+    if !sure {
+        if at == 0 || !words[at - 1].pauses() { return .None }
+        if greeted is .Some(found) && found.names.contains(lower(words[at].core)) { return .None }
+    }
+    .Some(onset.core.voice.Span { start: words[at].start, end: words[last].end })
+}
 
 /// Where a named sign-off at the end of `text` starts, or the end of the text.
-pub fn sign_off_start(_text: str) -> u64 { onset.text.not_ported.yet() }
+pub fn sign_off_start(text: str) -> u64 {
+    let words = words_of(text)
+    if find_sign_off(words, 1) is .Some(it) && it.name < words.len() { words[it.first].start } else { text.len() }
+}
+
+/// A line of a list: "2. Bread" or "- Bread".
+priv fn is_item(line: str) -> bool {
+    let digits: u64 = 0
+    while digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) { digits += 1 }
+    (digits > 0 && line[digits..].starts_with(". ")) || line.starts_with("- ")
+}
+
+/// The body in paragraphs. Breaks the speaker asked for stay as they are, and a list stays with the sentence that
+/// announces it.
+priv fn paragraphs(body: str) -> str {
+    if !body.contains("\n") { return prose(body) }
+    if !body.split("\n").any({ line => is_item(line) }) { return "$body" }
+    let out = std.text.with_capacity(body.len() + 16)
+    let is_first = true
+    for block in body.split("\n\n") {
+        if !is_first { out.push("\n\n") }
+        is_first = false
+        let end = block.find_byte_in(0, block.len(), '\n')
+        if end < block.len() && is_item(block[..end]) {
+            out.push(block)
+        } else {
+            out.push(prose(block[..end]))
+            out.push(block[end..])
+        }
+    }
+    out
+}
+
+/// The full stop after `words[at]` is part of it: a title, an initial, or "No. 5".
+priv fn keeps_its_stop(words: [Word], at: u64) -> bool {
+    let word = words[at]
+    word.trail == "."
+        && (titles(lower(word.core))
+            || (is_initial(word) && !word.is("I"))
+            || word.is("mt")
+            || onset.text.casual.is_abbreviation(word.core)
+            || (word.is("no") && at + 1 < words.len() && words[at + 1].core.len() > 0 && std.text.is_ascii_digit(words[at + 1].core.byte(0))))
+}
+
+/// The sentences of a line. A full stop after a title or an initial ends none, and closing quotation marks belong to
+/// the sentence before them.
+priv fn sentences(text: str) -> Vec<view str> {
+    let words = words_of(text)
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    for at in 0..words.len() {
+        if at + 1 == words.len() || (words[at].ends_sentence() && !keeps_its_stop(words, at)) {
+            let sentence: view str = text[from..words[at].end]
+            out.push(sentence)
+            from = if at + 1 < words.len() { words[at + 1].start } else { text.len() }
+        }
+    }
+    out
+}
+
+priv fn sentence_count(text: str) -> u64 { sentences(text).len() }
+
+/// Sentences on one line, with an empty line where the subject changes.
+priv fn prose(text: str) -> str {
+    let sentences = sentences(text)
+    if sentences.len() <= SHORT { return "$text" }
+    let heads: Vec<Vec<str>> = Vec.with_capacity(sentences.len())
+    for sentence in sentences { heads.push(head(sentence)) }
+    let closing = closing_from(heads)
+    let out = std.text.with_capacity(text.len() + 16)
+    // How many sentences the paragraph has.
+    let held: u64 = 0
+    for at in 0..sentences.len() {
+        let breaks = at > 0
+            && (at == closing
+                || (at == 1 && is_courtesy(heads[0]))
+                || changes_the_subject(heads[at], held)
+                || (held > SHORT && at + 1 < closing && !changes_the_subject(heads[at + 1], held) && !leans_on_the_last(heads[at])
+                    && !shares_a_word(sentences[at - 1], sentences[at])))
+        if breaks {
+            out.push("\n\n")
+            held = 0
+        } else if at > 0 {
+            out.push(" ")
+        }
+        out.push(sentences[at])
+        held += 1
+    }
+    out
+}
+
+/// The first words of a sentence in lower case, without the "oh" or "and" it starts with.
+priv fn head(sentence: str) -> Vec<str> {
+    let all: Vec<str> = Vec.with_capacity(8)
+    let at = onset.core.chars.skip_spaces(sentence, 0)
+    while at < sentence.len() && all.len() < 8 {
+        let end = onset.core.strings.word_end(sentence, at)
+        all.push(lower(onset.core.strings.bare(sentence[at..end])))
+        at = onset.core.chars.skip_spaces(sentence, end)
+    }
+    let from: u64 = 0
+    while all.len() - from > 1 && all[from] is "oh" | "and" | "okay" | "ok" { from += 1 }
+    if from == 0 { all } else { all.slice(from, all.len()) }
+}
+
+priv fn starts_with(head: [str], phrase: str) -> bool { onset.text.accept.prompt.runs_at(head, 0, phrase) > 0 }
+
+const NEW_SUBJECT: [str; 23] = [
+    "another question", "another thing", "as far as", "as for", "by the way", "in addition", "in other news"
+    "last thing", "moving on", "on a different note", "on a separate note", "on a side note", "on another note"
+    "one last thing", "one more thing", "one other thing", "regarding", "separately", "speaking of"
+    "the other thing", "when it comes to", "with regard to", "with regards to"
+]
+
+priv fn changes_the_subject(head: [str], held: u64) -> bool {
+    for cue in NEW_SUBJECT { if starts_with(head, cue) { return true } }
+    if starts_with(head, "on the") && head[std.num.min(3, head.len())..std.num.min(6, head.len())].any({ word => word == "side" }) { return true }
+    held > 1 && head.len() > 3 && head[0] is "also" | "additionally" | "finally" | "lastly" | "meanwhile"
+}
+
+const COURTESIES: [str; 7] = ["i hope", "hope you", "hope this", "hope all", "hope everything", "how are you", "how have you been"]
+
+/// "I hope you're doing well."
+priv fn is_courtesy(head: [str]) -> bool {
+    for cue in COURTESIES { if starts_with(head, cue) { return true } }
+    false
+}
+
+const CLOSING: [str; 35] = [
+    "any questions", "don't hesitate", "feel free to call", "feel free to contact", "feel free to email"
+    "feel free to reach", "feel free to text", "happy to", "have a good", "have a great", "have a nice"
+    "hope to", "i appreciate", "i hope to", "i look forward", "i'm looking forward", "if you have any"
+    "if you need anything", "just let me know", "let me know", "let us know", "looking forward"
+    "please don't hesitate", "please feel free", "please let me", "please let us", "please reach out", "see you"
+    "talk to you", "tell me what", "tell me when", "tell me which", "thank you", "thanks", "we look forward"
+]
+
+priv fn closes(head: [str]) -> bool {
+    for cue in CLOSING { if starts_with(head, cue) { return true } }
+    false
+}
+
+/// The number of the sentence that starts the closing words: the last one, or the last two.
+priv fn closing_from(heads: [Vec<str>]) -> u64 {
+    let at = heads.len()
+    while at > 0 && at + 2 > heads.len() && closes(heads[at - 1]) { at -= 1 }
+    at
+}
+
+/// A sentence that goes on about the one before: "It says", "They want", "But", "I started on it".
+priv fn leans_on_the_last(head: [str]) -> bool {
+    if head.len() == 0 { return false }
+    let first: view str = head[0][..head[0].find_byte_in(0, head[0].len(), '\'')]
+    let leans = match first {
+        "but" | "because" | "he" | "her" | "his" | "if" | "it" | "its" | "or" | "she" | "so" | "that" | "their" | "then" | "there" | "these"
+            | "they" | "this" | "those" | "which" => true
+        _ => false
+    }
+    leans || (head.len() > 1 && head[1] == "just") || head[..std.num.min(5, head.len())].any({ word => word is "it" | "it's" | "them" })
+}
+
+/// Both sentences name the same thing.
+priv fn shares_a_word(one: str, other: str) -> bool {
+    let stems = stems_of(one)
+    stems_of(other).any({ word => stems.contains(word) })
+}
+
+/// The first five letters of each longer word.
+priv fn stems_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let end = from + (onset.core.strings.find(text[from..], { c => !std.text.is_alphanumeric(c) && c != '\'' }) ?? text.len() - from)
+        if end - from > 3 {
+            let word = lower(text[from..end])
+            if !common_in_mails(word) { out.push(first_letters(word, 5)) }
+        }
+        from = if end < text.len() { end + std.text.decode_char(text, end).len } else { end }
+    }
+    out
+}
+
+priv fn first_letters(word: str, count: u64) -> str {
+    let end: u64 = 0
+    for _ in 0..count { if end < word.len() { end += std.text.decode_char(word, end).len } }
+    word[..end].clone()
+}
+
+/// Longer words that say nothing of the subject.
+priv fn common_in_mails(word: str) -> bool {
+    match word {
+        "about" | "also" | "been" | "could" | "from" | "have" | "here" | "into" | "just" | "like" | "much" | "need"
+            | "really" | "should" | "some" | "that" | "them" | "then" | "there" | "they" | "this" | "very" | "want" | "were"
+            | "what" | "when" | "which" | "will" | "with" | "would" | "your" => true
+        _ => false
+    }
+}
+
+/// `text` as a text of its own. A copied part of a view still counts as lent.
+priv fn own(text: str) -> str {
+    let out = ""
+    out.push(text)
+    out
+}

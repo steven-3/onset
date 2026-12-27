@@ -144,7 +144,40 @@ pub fn trim_end_set(s: str, set: str) -> view str from { s } { trim_end_where(s,
 pub fn trim_set(s: str, set: str) -> view str from { s } { trim_where(s, { c => in_set(set, c) }) }
 
 /// `s.trim_matches(|c| !c.is_alphanumeric())`: a word without the marks around it.
-pub fn bare(s: str) -> view str { trim_where(s, { c => !std.text.is_alphanumeric(c) }) }
+pub fn bare(s: str) -> view str {
+    let from = start_of_bare(s)
+    let to = s.len()
+    while to > from {
+        // Most words end with a letter of ASCII.
+        let b = s.byte(to - 1)
+        if b < 128 {
+            if std.text.is_ascii_alnum(b) { break }
+            to -= 1
+            continue
+        }
+        let start = std.text.char_start_before(s, to)
+        if std.text.is_alphanumeric(std.text.decode_char(s, start).c) { break }
+        to = start
+    }
+    s[from..to]
+}
+
+/// Where the first letter or digit of `s` stands, or the end of a text that has none.
+pub fn start_of_bare(s: str) -> u64 {
+    let at: u64 = 0
+    while at < s.len() {
+        let b = s.byte(at)
+        if b < 128 {
+            if std.text.is_ascii_alnum(b) { return at }
+            at += 1
+            continue
+        }
+        let first = std.text.decode_char(s, at)
+        if std.text.is_alphanumeric(first.c) { return at }
+        at += first.len
+    }
+    at
+}
 
 /// `s.replace('’', "'")`.
 pub fn straight(s: str) -> str {
@@ -212,4 +245,18 @@ pub fn has_line(sorted: str, word: str) -> bool {
         }
     }
     false
+}
+
+/// How many words `phrase` has when `is_at` says yes to each of them and its number, and 0 otherwise.
+pub fn phrase_len(phrase: str, is_at: (u64, str) -> bool) -> u64 {
+    let from: u64 = 0
+    let n: u64 = 0
+    while from < phrase.len() {
+        let to = phrase.find_byte_in(from, phrase.len(), ' ')
+        let part = phrase[from..to].clone()
+        if !is_at(n, part) { return 0 }
+        n += 1
+        from = to + 1
+    }
+    n
 }

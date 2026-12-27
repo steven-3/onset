@@ -1,0 +1,14 @@
+namespace compare.text.run_ons
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "breaks" => c.run(onset.text.run_ons.breaks)
+        "end_run_ons" => c.run(onset.text.run_ons.end_run_ons)
+        _ => {}
+    }
+}
+
+@export("compare_text_run_ons")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

@@ -1,0 +1,13 @@
+namespace compare.text.said_words
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "quote_said_words" => c.run(onset.text.said_words.quote_said_words)
+        _ => {}
+    }
+}
+
+@export("compare_text_said_words")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

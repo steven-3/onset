@@ -1,0 +1,21 @@
+namespace compare.text.own_name
+
+@derive(std.Json)
+priv struct Heard { account: str, text: str, to_mail: bool }
+
+priv fn put_right(it: Heard) -> Option<str> {
+    let .Some(name) = onset.text.own_name.OwnName.from_account(it.account) else { return .None }
+    .Some(name.put_right(it.text, it.to_mail) ?? "")
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "put_right" => c.run(put_right)
+        _ => {}
+    }
+}
+
+@export("compare_text_own_name")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

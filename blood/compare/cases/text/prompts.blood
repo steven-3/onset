@@ -1,0 +1,30 @@
+namespace compare.text.prompts
+
+@derive(std.Json)
+priv struct Asked { text: str, mode: str, instructions: str, app: str, formatting: u8, entries: Vec<onset.core.vocab.VocabEntry> }
+
+@derive(std.Json)
+priv struct Dictated { text: str, names: Vec<str> }
+
+@derive(std.Json)
+pub struct Pair { system: str, user: str }
+
+pub fn pair(pair: onset.text.prompts.PromptPair) -> Pair { Pair { system: pair.system.clone(), user: pair.user.clone() } }
+
+priv fn mode(it: Asked) -> onset.core.mode.ModeKind {
+    if it.mode == "custom" { .Custom { instructions: it.instructions.clone() } } else { compare.text.accept.mode(it.mode) }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "piece" => c.run<Asked, Pair> { it => pair(onset.text.prompts.build_piece_prompt(mode(it), it.text, compare.text.accept.formatting(it.formatting))) }
+        "mode" => c.run<Asked, Pair> { it => pair(onset.text.prompts.build_mode_prompt(mode(it), it.text, it.app, it.entries, compare.text.accept.formatting(it.formatting))) }
+        "dictation" => c.run<Dictated, Pair> { it => pair(onset.text.prompts.build_dictation_prompt(it.text, it.names)) }
+        _ => {}
+    }
+}
+
+@export("compare_text_prompts")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
