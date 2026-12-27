@@ -213,7 +213,7 @@ fn polish_traced(
     }
     let formatting = smart::for_text(text, formatting);
     let text = code.as_deref().unwrap_or(text);
-    let repaired = smart::repair(text, matcher, fired);
+    let repaired = smart::repair(text, matcher, place, fired);
     let spelled = smart::respell(&repaired, formatting, fired);
     let cleaned = from_speech(&spelled.text, Depth::of(&mode.kind))?;
     let cleaned = if cleaned.trim().is_empty() {
@@ -308,7 +308,7 @@ pub fn prepare_for_place<'a>(
     let repaired = if as_heard {
         Cow::Borrowed(text)
     } else {
-        smart::repair(text, matcher, &mut Vec::new())
+        smart::repair(text, matcher, place, &mut Vec::new())
     };
     let spelled = smart::respell(&repaired, formatting, &mut Vec::new());
     let matched = if matches!(mode.kind, ModeKind::Raw) {

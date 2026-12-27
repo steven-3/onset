@@ -7,12 +7,17 @@
 //! on each side as a heap, and says how well each word of the group fits. The word changes only
 //! when another one fits better by [`SURE`]. In doubt it stays. The network is made by
 //! `scripts/sound-alikes` and runs in a few hundredths of a millisecond a word.
+//!
+//! Words of software that sound nearly like an ordinary one ("commit", "comet") are decided by the
+//! patterns in `software.rs`, under the same conditions.
 
 mod network;
+mod software;
 mod swaps;
 mod words;
 
 use super::words::{Word, split};
+use inflect_core::CodePlace;
 use swaps::SWAPS;
 use words::WORDS;
 
@@ -60,10 +65,15 @@ const SETS_AGAINST: &[&str] = &[
 
 /// `text` with each word that sounds like the one meant written as the one meant. A word `keep`
 /// names stays, whatever stands around it.
-pub(super) fn right_words(text: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
+pub(super) fn right_words(
+    text: &str,
+    place: CodePlace,
+    keep: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let may_be_another = |word: &str| swaps(word).is_some() || software::may_be(word);
     if !text
         .split_whitespace()
-        .any(|chunk| swaps(chunk.trim_matches(|c: char| !c.is_alphanumeric())).is_some())
+        .any(|chunk| may_be_another(chunk.trim_matches(|c: char| !c.is_alphanumeric())))
     {
         return None;
     }
@@ -84,17 +94,14 @@ pub(super) fn right_words(text: &str, keep: impl Fn(&str) -> bool) -> Option<Str
         };
         let quoted = in_quote;
         in_quote ^= (quotes(word.lead) + quotes(word.trail)) % 2 == 1;
-        let Some(found) = swaps(word.core).and_then(|_| find(&token.text)) else {
-            continue;
-        };
         if quoted
+            || !may_be_another(word.core)
             || !may_change(&words, &tokens, at)
-            || set_against(&tokens, at, WORDS[found].2)
             || keep(word.core)
         {
             continue;
         }
-        let Some(right) = meant(&tokens, at, found) else {
+        let Some(right) = meant(&tokens, at, place) else {
             continue;
         };
         // "The difference between a tale and a tail": both were said, so both were heard right.
@@ -104,7 +111,7 @@ pub(super) fn right_words(text: &str, keep: impl Fn(&str) -> bool) -> Option<Str
         }
         if let Some(tokens) = &without_like {
             let at = tokens.iter().position(|other| other.word == token.word);
-            if at.and_then(|at| meant(tokens, at, found)) != Some(right) {
+            if at.and_then(|at| meant(tokens, at, place)) != Some(right) {
                 continue;
             }
         }
@@ -286,8 +293,19 @@ fn set_against(tokens: &[Token], at: usize, others: &[u16]) -> bool {
 }
 
 /// The word that was meant, when it is another one than the word at `at`.
-fn meant(tokens: &[Token], at: usize, word: usize) -> Option<&'static str> {
-    let (written, common, others) = WORDS[word];
+fn meant(tokens: &[Token], at: usize, place: CodePlace) -> Option<&'static str> {
+    sounds_the_same(tokens, at).or_else(|| software::meant(tokens, at, place))
+}
+
+/// The word that sounds the same and fits better.
+fn sounds_the_same(tokens: &[Token], at: usize) -> Option<&'static str> {
+    let written = tokens[at].text.as_str();
+    let may_be = swaps(written)?;
+    let word = find(written)?;
+    let (_, common, others) = WORDS[word];
+    if set_against(tokens, at, others) {
+        return None;
+    }
     let fits = network::Fits::at(tokens, at);
     let (other, fit) = others
         .iter()
@@ -295,6 +313,6 @@ fn meant(tokens: &[Token], at: usize, word: usize) -> Option<&'static str> {
         .max_by(|a, b| a.1.total_cmp(&b.1))?;
     let (right, other_common, _) = WORDS[other];
     let advantage = (common as f32 / other_common as f32).ln().max(0.0) / 2.0;
-    let happens = swaps(written)?.iter().any(|(_, meant)| *meant == right);
+    let happens = may_be.iter().any(|(_, meant)| *meant == right);
     (happens && fit - fits.word(word) >= SURE + advantage).then_some(right)
 }

@@ -607,6 +607,194 @@ alike-stay26	alike	Chord changes are hard for beginners.	=
 alike-stay27	alike	I can't stretch my hand for that chord.	=
 alike-stay28	alike	What's the difference between a tale and a tail?	=
 alike-stay29	alike	The table has a column called cell and one called sell.	=
+# A word of software written as an ordinary one that sounds nearly the same: the words beside it say which one was meant
+software-paces-go01	software	It takes two seconds until it paces.	It takes 2 seconds until it pastes.
+software-paces-go02	software	I let go of the key and it takes forever until it paces the text.	I let go of the key and it takes forever until it pastes the text.
+software-paces-go03	software	It copies the text and paces it into the chat.	It copies the text and pastes it into the chat.
+software-paces-go04	software	The app freezes and then it paces twice.	The app freezes and then it pastes twice.
+software-paces-stay01	software	He paces around the room when he is on the phone.	=
+software-paces-stay02	software	He paces the floor of the server room until the deploy is done.	=
+software-paces-stay03	software	The two teams work at different paces.	=
+software-paces-stay04	software	The runner paces herself until it hurts.	=
+software-paces-stay05	software	She paces while the tests run.	=
+software-paces-stay06	software	The tiger lies still until it paces the cage again.	=
+software-paced-go01	software	Copy it and paced it.	Copy it and pasted it.
+software-paced-go02	software	I copied the link and paced it into the browser.	I copied the link and pasted it into the browser.
+software-paced-go03	software	The text gets paced twice.	The text gets pasted twice.
+software-paced-go04	software	Nothing gets paced when I release the key.	Nothing gets pasted when I release the key.
+software-paced-stay01	software	He paced around the room.	=
+software-paced-stay02	software	The film was well paced.	=
+software-paced-stay03	software	I paced myself during the release week.	=
+software-paced-stay04	software	She copied the file and paced the hall.	=
+software-paced-stay05	software	We paced the work so nobody burned out.	=
+software-paced-stay06	software	The updates were paced over the month.	=
+software-paced-stay07	software	He copied the drawing and paced the garden.	=
+software-paced-stay08	software	The text was paced too fast in the video for the app.	=
+software-pace-go01	software	Copy and pace it here.	Copy and paste it here.
+software-pace-go02	software	Please copy the error and pace it into the terminal.	Please copy the error and paste it into the terminal.
+software-pace-go03	software	When I pace the text into the editor, the cursor jumps.	When I paste the text into the editor, the cursor jumps.
+software-pace-go04	software	Can you pace it into the chat?	Can you paste it into the chat?
+software-pace-stay01	software	We ship at a good pace.	=
+software-pace-stay02	software	Keep up the pace with the refactor.	=
+software-pace-stay03	software	I can't keep pace with the agents.	=
+software-pace-stay04	software	Pace yourself, the migration is long.	=
+software-pace-stay05	software	Pick up the pace and copy the plan from last year.	=
+software-pace-stay06	software	The pace of the releases is fine.	=
+software-pace-stay07	software	They copy and pace each other on the track.	=
+software-pacing-go01	software	Copying and pacing takes too long.	Copying and pasting takes too long.
+software-pacing-go02	software	I keep pacing the error into the terminal.	I keep pasting the error into the terminal.
+software-pacing-go03	software	It stops pacing from the clipboard.	It stops pasting from the clipboard.
+software-pacing-stay01	software	He keeps pacing around the office.	=
+software-pacing-stay02	software	The pacing of the video is off.	=
+software-pacing-stay03	software	Stop pacing and sit down.	=
+software-pacing-stay04	software	She was pacing the hallway while the build ran.	=
+software-pacing-stay05	software	The pacing in the onboarding flow feels slow.	=
+software-comet-go01	software	Push the comet to main.	Push the commit to main.
+software-comet-go02	software	Revert the last comet.	Revert the last commit.
+software-comet-go03	software	Write a better comet message.	Write a better commit message.
+software-comet-go04	software	Comet and push the changes.	Commit and push the changes.
+software-comet-go05	software	Please comet this and open a pull request.	Please commit this and open a pull request.
+software-comet-go06	software	The bug came in with the last comet to the branch.	The bug came in with the last commit to the branch.
+software-comet-stay01	software	We saw a comet.	=
+software-comet-stay02	software	The comet was visible for a week.	=
+software-comet-stay03	software	Our new app shows where the comet is.	=
+software-comet-stay04	software	The last comet I saw was years ago.	=
+software-comet-stay05	software	We named the server after a comet.	=
+software-comet-stay06	software	The telescope app can find the last comet.	=
+software-comet-stay07	software	Show the last comet on the map in the app.	=
+software-comet-stay08	software	The first comet was brighter, write that in the code.	=
+software-comet-stay09	software	I made a comet for the school play.	=
+software-comet-stay10	software	Put a comet on the branch of the tree.	=
+software-comet-stay11	software	We push the comet across the canvas in the script.	=
+software-comets-go01	software	Squash the last two comets.	Squash the last 2 commits.
+software-comets-go02	software	The branch is three comets ahead of main.	The branch is 3 commits ahead of main.
+software-comets-go03	software	Push the comets to the branch.	Push the commits to the branch.
+software-comets-stay01	software	Comets have long tails.	=
+software-comets-stay02	software	The app lists all comets of this year.	=
+software-comets-stay03	software	Two comets were seen last night.	=
+software-comets-stay04	software	She writes code that tracks comets.	=
+software-comets-stay05	software	The last comets were hard to see with our telescope and the app.	=
+software-bill-go01	software	Run the bill again and send me the output of the script.	Run the build again and send me the output of the script.
+software-bill-go02	software	Install the latest nightly bill.	Install the latest nightly build.
+software-bill-go03	software	The new bill failed on the server.	The new build failed on the server.
+software-bill-go04	software	The bill script is broken.	The build script is broken.
+software-bill-go05	software	The nightly bill has a bug.	The nightly build has a bug.
+software-bill-stay01	software	The bill for the server is due.	=
+software-bill-stay02	software	Send the bill to the client.	=
+software-bill-stay03	software	We need to bill the client for the app.	=
+software-bill-stay04	software	Can you pay the bill for the hosting?	=
+software-bill-stay05	software	The senate passed the bill.	=
+software-bill-stay06	software	The last bill from the provider was too high.	=
+software-bill-stay07	software	The phone bill failed to arrive with the ticket.	=
+software-bill-stay08	software	The bill is wrong, open a ticket.	=
+software-bill-stay09	software	Cancel the bill and close the ticket.	=
+software-bill-stay10	software	Fix the bill in the app before the release.	=
+software-bill-stay11	software	The bill is broken into three parts in the app.	=
+software-bill-stay12	software	The bill script the lawyers wrote is long.	=
+software-bills-go01	software	The nightly bills are too slow.	The nightly builds are too slow.
+software-bills-go02	software	The last bills failed because of the script.	The last builds failed because of the script.
+software-bills-go03	software	Our debug bills take ten minutes.	Our debug builds take 10 minutes.
+software-bills-stay01	software	Pay the bills on Friday.	=
+software-bills-stay02	software	The app shows all my bills in one place.	=
+software-bills-stay03	software	The bills are due on the first.	=
+software-bills-stay04	software	The new bills from the hosting provider are too high.	=
+software-bills-stay05	software	Our server bills went up.	=
+software-bush-go01	software	Then git bush and tell me.	Then git push and tell me.
+software-bush-go02	software	Now bush it to main.	Now push it to main.
+software-bush-go03	software	Then bush the changes to the branch.	Then push the changes to the branch.
+software-bush-go04	software	Please bush to production.	Please push to production.
+software-bush-stay01	software	There is a bird in the bush.	=
+software-bush-stay02	software	Don't beat around the bush.	=
+software-bush-stay03	software	We planted a bush by the office.	=
+software-bush-stay04	software	The bush needs water.	=
+software-bush-stay05	software	The app can tell a bush from a tree.	=
+software-many-go01	software	The icon in the many bar is blurry.	The icon in the menu bar is blurry.
+software-many-go02	software	Click the many bar icon.	Click the menu bar icon.
+software-many-go03	software	The app sits in the Mac many bar.	The app sits in the Mac menu bar.
+software-many-go04	software	Open the first many item.	Open the first menu item.
+software-many-stay01	software	How many bar charts do we need?	=
+software-many-stay02	software	There are many bar stools in the store.	=
+software-many-stay03	software	The many bar owners in town are upset.	=
+software-many-stay04	software	How many item types does the app have?	=
+software-many-stay05	software	We tried many bar codes and none scanned.	=
+software-many-stay06	software	There are too many bars in this city.	=
+software-lock-go01	software	Check the lock file for errors.	Check the log file for errors.
+software-lock-go02	software	Look in the lock file, the server crashed.	Look in the log file, the server crashed.
+software-lock-go03	software	The debug lock file is empty.	The debug log file is empty.
+software-lock-go04	software	Tail the lock file.	Tail the log file.
+software-lock-stay01	software	Lock the file.	=
+software-lock-stay02	software	Delete the lock file and run the install again.	=
+software-lock-stay03	software	There is a conflict in the lock file.	=
+software-lock-stay04	software	Look at the lock file, two versions of the package are in there.	=
+software-lock-stay05	software	Commit the lock file too.	=
+software-lock-stay06	software	The lock file was made by npm.	=
+software-lock-stay07	software	Lock files belong in the repo.	=
+software-depths-go01	software	Install the depths first.	Install the deps first.
+software-depths-go02	software	Bump the depths to the newest version.	Bump the deps to the newest version.
+software-depths-go03	software	Update the depths in the repo.	Update the deps in the repo.
+software-depths-stay01	software	The depths of the ocean are dark.	=
+software-depths-stay02	software	We studied it in the depths of winter.	=
+software-depths-stay03	software	The chart shows the depths of the lake.	=
+software-depths-stay04	software	The app plots depths in metres.	=
+software-depths-stay05	software	I was in the depths of the code all day.	=
+software-depths-stay06	software	Update the depths in the scene of the app.	=
+software-colonel-go01	software	The Linux colonel is out of date.	The Linux kernel is out of date.
+software-colonel-go02	software	It is a colonel panic.	It is a kernel panic.
+software-colonel-go03	software	The app needs a colonel extension.	The app needs a kernel extension.
+software-colonel-stay01	software	The colonel gave the order.	=
+software-colonel-stay02	software	The colonel panics too easily.	=
+software-colonel-stay03	software	Ask the colonel about the app.	=
+software-colonel-stay04	software	He was a colonel in the army.	=
+software-colonel-stay05	software	The colonel sent a request to the server team.	=
+software-jit-go01	software	Run jit status.	Run git status.
+software-jit-go02	software	Do a jit pull before you start.	Do a git pull before you start.
+software-jit-go03	software	The jit commit is missing.	The git commit is missing.
+software-jit-stay01	software	The jit compiler is fast.	=
+software-jit-stay02	software	Turn the jit off.	=
+software-jit-stay03	software	We need a jit for the parser.	=
+software-jit-stay04	software	Is the jit on by default?	=
+software-jit-stay05	software	The jit makes the code faster.	=
+software-passer-go01	software	The JSON passer is broken.	The JSON parser is broken.
+software-passer-go02	software	Write a unit test for the passer.	Write a unit test for the parser.
+software-passer-go03	software	The passer crashes when the config is empty.	The parser crashes when the config is empty.
+software-passer-stay01	software	A passer by helped me with the laptop.	=
+software-passer-stay02	software	He is the best passer in the league.	=
+software-passer-stay03	software	The passer threw the ball.	=
+software-passer-stay04	software	The app rates every passer of the season.	=
+software-passer-stay05	software	A passer needs a strong arm.	=
+software-rejects-go01	software	Write a rejects for that.	Write a regex for that.
+software-rejects-go02	software	We need a simple rejects that finds dates.	We need a simple regex that finds dates.
+software-rejects-go03	software	Use a rejects pattern here.	Use a regex pattern here.
+software-rejects-stay01	software	The server rejects the request.	=
+software-rejects-stay02	software	The app rejects a password that is too short.	=
+software-rejects-stay03	software	She rejects the plan.	=
+software-rejects-stay04	software	The factory sells its rejects.	=
+software-rejects-stay05	software	If he rejects the pull request, tell me.	=
+software-root-go01	software	Add a root for the login page.	Add a route for the login page.
+software-root-go02	software	We need a new root for the settings page.	We need a new route for the settings page.
+software-root-go03	software	Add another root for the status endpoint.	Add another route for the status endpoint.
+software-root-stay01	software	You need root access for that.	=
+software-root-stay02	software	The root of the problem is the cache.	=
+software-root-stay03	software	Run it from the root of the repo.	=
+software-root-stay04	software	The root folder of the app is empty.	=
+software-root-stay05	software	Set the root password on the server.	=
+software-roots-go01	software	The API roots are missing.	The API routes are missing.
+software-roots-go02	software	Protect the new roots in the app.	Protect the new routes in the app.
+software-roots-go03	software	Add the missing roots to the server.	Add the missing routes to the server.
+software-roots-stay01	software	The roots of the tree are deep.	=
+software-roots-stay02	software	The company has its roots in software.	=
+software-roots-stay03	software	The code finds the roots of the equation.	=
+software-roots-stay04	software	The app keeps its roots in the open source world.	=
+software-roots-stay05	software	We went back to our roots with this version.	=
+software-toddle-go01	software	Toddle the setting off.	Toggle the setting off.
+software-toddle-go02	software	The dark-mode toddle does not work.	The dark-mode toggle does not work.
+software-toddle-go03	software	The scroll bar covers the toddle in the app.	The scroll bar covers the toggle in the app.
+software-toddle-go04	software	Click the toddle button.	Click the toggle button.
+software-toddle-stay01	software	The baby can toddle to the door.	=
+software-toddle-stay02	software	Children toddle before they run.	=
+software-toddle-stay03	software	We toddle along with the old version.	=
+software-toddle-stay04	software	Watch her toddle across the room.	=
+software-toddle-stay05	software	They toddle home after work.	=
 keep-01	review	The door, the back door, the garage, all locked.	=
 keep-02	review	Buy a pan, a small pan, and a lid.	=
 keep-03	review	In the morning, in the late morning, and at night.	=
