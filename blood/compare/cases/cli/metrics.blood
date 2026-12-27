@@ -1,0 +1,21 @@
+namespace compare.cli.metrics
+
+priv bundle Here = { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc, onset.cli.metrics.Counters, onset.os.mac.memory.Pressure, onset.os.mac.digest.Digest }
+
+priv fn table(name: str, mut c: compare.Call) needs { Here } {
+    match name {
+        "megabytes" => c.run<u64, f64> { bytes => onset.cli.metrics.megabytes(bytes) }
+        "machine" => c.run<bool, onset.cli.metrics.Machine> { _ => onset.cli.metrics.machine() }
+        "sum" => c.run<str, Option<str>> { path => (try onset.cli.metrics.sha256_of(path)).ok() }
+        "process" => c.run<u32, Option<onset.cli.metrics.ProcessMemory>> { pid => onset.cli.metrics.memory_of(pid) }
+        "load" => c.run<bool, Option<onset.cli.metrics.LoadAverage>> { _ => onset.cli.metrics.load_average() }
+        _ => {}
+    }
+}
+
+@export("compare_cli_metrics")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.Host, std.os.Libc, onset.cli.metrics.Counters, onset.os.mac.memory.Pressure, onset.os.mac.digest.Digest } {
+        compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) })
+    }
+}

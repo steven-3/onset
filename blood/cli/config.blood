@@ -1,10 +1,115 @@
-/// `inflect config`: the settings by their ids.
+/// `inflect config`: the settings by their ids. Beside the ones a user sees, it knows three of
+/// `onset.core.settings_schema.NON_USER_FACING_SETTINGS`.
 namespace onset.cli.config
 
-pub fn list(_s: onset.core.settings.Settings) -> str { onset.engine.not_ported.yet() }
+/// Every setting that a user sees, in columns.
+pub fn list(s: onset.core.settings.Settings) -> str {
+    let rows: Vec<[str; 4]> = [["ID", "KIND", "VALUE", "DEFAULT"]]
+    for desc in onset.core.settings_schema.setting_descriptors() {
+        let value = match try onset.core.settings_schema.get_setting(s, desc.id) { .Ok(it) => it.format_cli(), .Err(_) => "?" }
+        rows.push([desc.id.clone(), desc.kind.cli_label(), value, desc.default_value.format_cli()])
+    }
+    let widths: [u64; 3] = [0; 3]
+    for row in rows { for at in 0..3 { widths[at] = std.num.max(widths[at], row[at].len()) } }
+    let lines: Vec<str> = []
+    for row in rows {
+        let line = ""
+        for at in 0..3 {
+            line.push(row[at])
+            for _ in std.text.char_count(row[at])..widths[at] + 2 { line.push(" ") }
+        }
+        line.push(row[3])
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}
 
 /// All settings as JSON without a `key`.
-pub fn get(_s: onset.core.settings.Settings, _key: Option<str>) -> str fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn get(s: onset.core.settings.Settings, key: Option<str>) -> str fails { onset.core.error.InflectError } {
+    let .Some(id) = key else { return std.json.encode_pretty(s) }
+    if onset.core.settings_schema.setting_descriptor(id).is_some() { return onset.core.settings_schema.get_setting(s, id)?.format_cli() }
+    match id {
+        "llm_timeout_ms" => "${s.llm_timeout_ms}"
+        "warm.preroll_ms" => "${s.warm.preroll_ms}"
+        "history.max_entries" => if s.history.max_entries is .Some(n) { "$n" } else { "none" }
+        _ => fail .Io("unknown config key: $id")
+    }
+}
 
 /// Answers with the new value.
-pub fn set(mut _s: onset.core.settings.Settings, _key: str, _value: str) -> str fails { onset.core.error.InflectError } { onset.engine.not_ported.yet() }
+pub fn set(mut s: onset.core.settings.Settings, key: str, value: str) -> str fails { onset.core.error.InflectError } {
+    // The app registers itself with the system and reads the setting back from there.
+    if key == "launch_at_login" { fail .Io("launch_at_login can only be changed in the Settings of the Onset app") }
+    if onset.core.settings_schema.setting_descriptor(key) is .Some(desc) {
+        onset.core.settings_schema.set_setting(mut s, key, parsed(key, desc.kind, value)?)?
+    } else {
+        match key {
+            "llm_timeout_ms" => { s.llm_timeout_ms = number(key, value)? }
+            "warm.preroll_ms" => { s.warm.preroll_ms = number(key, value)? }
+            "history.max_entries" => { s.history.max_entries = number_or_none(key, value)? }
+            _ => fail .Io("unknown config key: $key")
+        }
+    }
+    get(s, .Some(key.clone()))?
+}
+
+priv fn parsed(key: str, kind: onset.core.settings_schema.SettingKind, raw: str) -> onset.core.settings_schema.SettingValue fails { onset.core.error.InflectError } {
+    let text = onset.core.chars.trimmed(raw)
+    match kind {
+        .Switch => .Bool(yes_or_no(key, raw)?)
+        .Choice(choices) => .Choice(choice(choices, text))
+        .Number { nullable, automatic_label, .. } => {
+            if automatic_label.is_some() && onset.core.chars.ascii_lowercase(text) == "automatic" { return .Number(.Some(onset.core.settings.WARM_AUTOMATIC)) }
+            .Number(if nullable { number_or_none(key, raw)? } else { .Some(number(key, raw)?) })
+        }
+        .Shortcut => match try onset.core.settings.HotkeyBinding.parse(raw) {
+            .Ok(binding) => .Shortcut(binding.clone())
+            .Err(why) => fail .Io("invalid hotkey '$raw': $why")
+        }
+        .PlatformList { nullable, .. } => .ListItem(if nullable && is_none(text) { .None } else { .Some(text) })
+    }
+}
+
+/// The id that `text` means, or `text` itself, which the setting then refuses.
+priv fn choice(choices: Vec<onset.core.settings_schema.SettingChoice>, text: str) -> str {
+    let is_switch = choices.len() == 2 && choices.any({ c => c.id == "true" }) && choices.any({ c => c.id == "false" })
+    if is_switch && (try yes_or_no("", text)) is .Ok(on) { return "$on" }
+    let small = onset.core.chars.ascii_lowercase(text)
+    for c in choices { if onset.core.chars.ascii_lowercase(c.id) == small || bare(c.id) == bare(text) { return c.id.clone() } }
+    small
+}
+
+/// Without case, lines and spaces.
+priv fn bare(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c != '-' && c != '_' && !std.text.is_whitespace(c) { onset.core.chars.push_lowercase(mut out, c) } }
+    out
+}
+
+priv fn is_none(text: str) -> bool { text.len() == 0 || text == "null" || onset.core.chars.ascii_lowercase(text) == "none" }
+
+priv fn yes_or_no(key: str, raw: str) -> bool fails { onset.core.error.InflectError } {
+    match onset.core.chars.ascii_lowercase(onset.core.chars.trim(raw)) {
+        "true" | "1" | "yes" | "on" => true
+        "false" | "0" | "no" | "off" => false
+        _ => fail .Io("invalid boolean for $key: $raw")
+    }
+}
+
+priv fn number(key: str, raw: str) -> u32 fails { onset.core.error.InflectError } {
+    let text = onset.core.chars.trim(raw)
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.to_owned() }
+    let n: u64 = 0
+    for at in 0..digits.len() {
+        let b = digits.byte(at)
+        if b < '0' || b > '9' || n > std.u32.MAX.to_u64() { fail .Io("invalid integer for $key: $raw") }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    if digits.len() == 0 || n > std.u32.MAX.to_u64() { fail .Io("invalid integer for $key: $raw") }
+    n.to_u32()
+}
+
+priv fn number_or_none(key: str, raw: str) -> Option<u32> fails { onset.core.error.InflectError } {
+    let text = onset.core.chars.trimmed(raw)
+    if is_none(text) { .None } else { .Some(number(key, text)?) }
+}

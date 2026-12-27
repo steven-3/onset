@@ -1,0 +1,23 @@
+namespace onset.cli.metrics
+
+test "a process that is there has figures, and one that is not has none" {
+    provide { Counters } {
+        let .Some(own) = own_memory() else { fail std.NotFound {} }
+        assert own.pid == std.os.current_pid() && own.rss_bytes > 0 && own.phys_footprint_bytes > 0
+        assert own.peak_phys_footprint_bytes >= own.phys_footprint_bytes
+        assert memory_of(std.u32.MAX) is .None
+        assert load_average() is .Some(_)
+    }
+}
+
+test "the sum of a file, and why there is none" {
+    provide { std.sys.Host, onset.os.mac.digest.Digest } {
+        let folder = std.r#test.TempDir.with_prefix("onset-metrics-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/model"
+        std.sys.Fs.write_atomic(path, "abc")?
+        std.test.assert_eq("abc", sha256_of(path)?, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let .Err(why) = try sha256_of("$path-not") else { fail std.NotFound {} }
+        assert "$why".contains("$path-not for hashing")
+    }
+}

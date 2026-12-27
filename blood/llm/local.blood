@@ -2,7 +2,7 @@
 /// helper, loads the model and answers is not ported yet: it brings a layer for this service.
 namespace onset.llm.local
 
-pub service LocalLlama {
+pub shareable service LocalLlama {
     fn complete(model_path: str, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError }
     /// Loads the model and asks for one word.
     fn check(model_path: str, timeout_ns: u64) -> onset.llm.http.Verdict

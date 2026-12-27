@@ -1,0 +1,31 @@
+namespace compare.cli.config
+
+@derive(std.Json)
+priv struct Change { settings: onset.core.settings.Settings, key: str, value: str }
+
+@derive(std.Json)
+priv struct Said { text: Option<str>, error: Option<onset.core.error.InflectError>, settings: Option<onset.core.settings.Settings> }
+
+priv fn get(c: Change) -> Said {
+    let said = try onset.cli.config.get(c.settings, .Some(c.key.clone()))
+    Said { text: said.clone().ok(), error: said.err(), settings: .None }
+}
+
+priv fn set(c: Change) -> Said {
+    let settings = c.settings.clone()
+    let said = try onset.cli.config.set(mut settings, c.key, c.value)
+    Said { text: said.clone().ok(), error: said.err(), settings: .Some(settings) }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "list" => c.run<onset.core.settings.Settings, str>(onset.cli.config.list)
+        "all" => c.run<onset.core.settings.Settings, Option<str>> { s => (try onset.cli.config.get(s, .None)).ok() }
+        "get" => c.run<Change, Said>(get)
+        "set" => c.run<Change, Said>(set)
+        _ => {}
+    }
+}
+
+@export("compare_cli_config")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
