@@ -219,10 +219,8 @@ impl Module {
             let theirs = self.ask(name, &line, false);
             asked += 1;
             // Every now and then one, so that they are of all kinds.
-            if asked.is_power_of_two() || asked % 7 == 0 {
-                if timed.len() < TIMED {
-                    timed.push(line.clone());
-                }
+            if (asked.is_power_of_two() || asked % 7 == 0) && timed.len() < TIMED {
+                timed.push(line.clone());
             }
             if ours != theirs && (saved || !close(&ours, &theirs, apart)) {
                 wrong += 1;

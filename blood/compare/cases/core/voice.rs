@@ -65,7 +65,7 @@ fn piece(said: &[Vec<f32>], random: &mut Random) -> Vec<f32> {
     let level = 10f32.powf(-(random.fraction() as f32 * 60.0 + 10.0) / 20.0);
     let turn = |hz: f32, i: usize| (std::f32::consts::TAU * hz * i as f32 / RATE as f32).sin();
     match random.below(8) {
-        0 | 1 | 2 if !said.is_empty() => {
+        0..=2 if !said.is_empty() => {
             let line = random.pick(said);
             let from = random.below(line.len());
             let to = (from + random.below(3 * RATE)).min(line.len());

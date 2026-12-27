@@ -50,4 +50,22 @@ The same small JSON program is 253 KB in Blood and 425 KB in Rust, with the same
 
 | Module | Comparisons | Speed against Rust |
 |---|---|---|
+| `core/chars` (what Rust's `char` and `str` know about letters) | every character, no difference | up to 18 ns more a call |
+| `core`: ids, error, secret_field, audio, transcript, vocab, provider, mode, model, paths, build_info, page, language, copy, history, diagnostics, failure, settings, settings_schema, pick, style, session, recording_sounds, ports, tokens | 1.3 million, no difference | mostly 1 to 5 times faster. Slower: finding the language model (0.2 µs more), `is_browser` and `is_terminal` (0.1 µs more) |
+| `core/fix_word`, `core/spacing` | 95,000 and 888,000, no difference | as fast, and 30 ns more |
+| `core/voice` | 704 sounds, a part of them from the voices of a Mac, no difference to the last bit | as fast to 20 % slower: about 1 ms for a whole recording |
+| `core/own_voice` | 860 sounds. The same people are left out at the same places. The sound given to the speaker model is the same to one part in ten million, because `pow` and `exp` are other functions | looking 10 % slower. Cutting parts out takes two to four times as long, 10 to 30 µs for a recording |
 | `text/phonetic` | 5.7 million, no difference | code 12 % slower, distance 32 % slower |
+
+Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed.
+
+Waits for step 8, the Windows app:
+
+- `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
+- In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.
+- The shortcut on Windows is the right Control key, and the words say "this PC".
+
+Waits for the step that needs it:
+
+- Leaving a process at once (`end_process.rs`) and replacing files with a second try (`fs_ops.rs`) go to `onset.os`.
+- A release build has to write `blood/core/build_values.blood` as it sets `ONSET_VERSION`, `ONSET_BUILD` and `ONSET_CHANNEL` for Rust.

@@ -32,7 +32,7 @@ fn main() {
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("modules.rs");
     std::fs::write(
         out,
-        format!("{modules}\nconst MODULES: &[(&str, fn(&mut table::Module))] = &[\n{table}];\n"),
+        format!("{modules}\ntype Cases = fn(&mut table::Module);\nconst MODULES: &[(&str, Cases)] = &[\n{table}];\n"),
     )
     .unwrap();
 }
