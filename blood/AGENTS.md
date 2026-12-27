@@ -42,7 +42,8 @@ priv fn table(name: str, mut c: compare.Call) {
 - `texts()` is every string in the Rust source of the module, all of `fixtures/`, and 20,000 changed copies. `some_texts(n)` leaves the fixtures out, `random()` makes the rest. All of it is the same in every run.
 - Several inputs or results are one struct with the same field names on both sides. Neither tuples nor Rust's `Result` have a match in `std.Json`.
 - A difference, a trap, a panic, a crash and an endless loop each name their input. The two time columns are for one answer without the JSON. Take them from a run of the module alone.
-- `open_text` is `inflect-text` with its private modules open. A function without any `pub` in Rust is compared through what calls it.
+- `open_text` is `inflect-text` with its private modules open, and so are `open_update` and `open_audio`. A function without any `pub` in Rust is compared through what calls it, or opened by a file such as `compare/open-audio/inside/mic.rs`, which becomes `mic::inside` and sees all of `mic`.
+- What touches the system gets it in the case: `provide` the layers in the `@export` function and give `compare.answer` a closure, as `cases/update/download.blood` does. Write files there with `std.sys.Fs.write_atomic`: `write` waits for the disk and takes 30 ms.
 - `values::<T>(&files, n)` reads saved files and `n` changed copies of them as `T`, for functions that take one. `saved` holds the pretty and the compact JSON to the byte. `random().mostly(often, seldom)` makes rare inputs. Case files may use each other (`crate::core_settings::files()`, `compare.core.style.App`).
 - A variant with one value in parentheses is `{"Name":v}` for serde and `{"Name":{"0":v}}` for `std.Json`. `case` takes the two as equal, `saved` does not (see "saved files" below).
 - `json!` turns an `f32` into an `f64`, which then differs. Answer with a `#[derive(Serialize)]` struct.

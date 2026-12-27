@@ -278,6 +278,11 @@ impl Module {
         (middle(ours), middle(theirs))
     }
 
+    /// What the Blood case `name` says to `input`, for what is no matter of being the same.
+    pub fn answer(&mut self, name: &str, input: &str) -> String {
+        self.ask(name, input, false)
+    }
+
     fn ask(&mut self, name: &str, input: &str, time: bool) -> String {
         loop {
             // SAFETY: every pointer goes with the length of what it points to, and Blood keeps none.
