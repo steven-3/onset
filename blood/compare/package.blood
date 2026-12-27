@@ -1,5 +1,5 @@
 Package {
     name: "compare"
     deps: [Dep { name: "onset", source: .Path { path: ".." }, allow_ffi: true }, Dep { name: "mac_frameworks", allow_ffi: true }]
-    ffi: Ffi { symbols: ["compare_*"] }
+    ffi: Ffi { symbols: ["compare_*", "CGEvent*", "onset_hotkey_tap"] }
 }
