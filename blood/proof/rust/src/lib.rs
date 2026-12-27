@@ -1,7 +1,9 @@
 //! `blood/proof/engine.blood` and `parts.blood` in Rust: the same C functions, so the same Swift
 //! app runs on both.
 use inflect_core::{AudioSource, HotkeyBinding, ProviderId, SecretRef};
-use inflect_platform::macos::{ax, hotkey::MacosHotkeyListener, inject, secrets::KeychainSecretStore};
+use inflect_platform::macos::{
+    ax, hotkey::MacosHotkeyListener, inject, secrets::KeychainSecretStore,
+};
 use objc2_application_services::AXUIElement;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -164,7 +166,9 @@ fn run(inbox: &Receiver<Message>, notices: &Sender<Notice>, turns: &AtomicU64) {
             Ok(Message::Query(query, reply)) => {
                 let wanted = query.search.as_deref().unwrap_or_default();
                 let limit = query.limit.unwrap_or(u32::MAX) as usize;
-                let found = history.iter().filter(|entry| entry.final_text.contains(wanted));
+                let found = history
+                    .iter()
+                    .filter(|entry| entry.final_text.contains(wanted));
                 let _ = reply.try_send(found.take(limit).cloned().collect());
             }
             Ok(Message::Trap) => panic!("asked to"),
@@ -192,7 +196,9 @@ fn example(number: usize) -> HistoryEntry {
         status: if number % 2 == 1 {
             HistoryStatus::Delivered
         } else {
-            HistoryStatus::NotPasted { reason: NotPastedReason::SecureField }
+            HistoryStatus::NotPasted {
+                reason: NotPastedReason::SecureField,
+            }
         },
         blocked_by: None,
     }
@@ -210,27 +216,35 @@ pub unsafe extern "C" fn onset_proof_engine_start(observer: *const Observer) -> 
         let (notices, told) = channel();
         let turns = Arc::new(AtomicU64::new(0));
         let count = Arc::clone(&turns);
-        let engine = std::thread::Builder::new().name("onset-engine".to_owned()).spawn(move || {
-            let last = last;
-            guard(|| run(&inbox, &notices, &count));
-            if onset_last_trap_code() != 0 {
-                (last.ended)(last.context);
-            }
-        });
-        let observer = std::thread::Builder::new().name("onset-observer".to_owned()).spawn(move || {
-            let observer = observer;
-            for notice in told {
-                match notice {
-                    Notice::Level(rms, peak) => (observer.level)(observer.context, rms, peak),
-                    Notice::Tell(event) => {
-                        let json = serde_json::to_vec(&event).expect("JSON");
-                        (observer.event)(observer.context, json.as_ptr(), json.len());
+        let engine = std::thread::Builder::new()
+            .name("onset-engine".to_owned())
+            .spawn(move || {
+                let last = last;
+                guard(|| run(&inbox, &notices, &count));
+                if onset_last_trap_code() != 0 {
+                    (last.ended)(last.context);
+                }
+            });
+        let observer = std::thread::Builder::new()
+            .name("onset-observer".to_owned())
+            .spawn(move || {
+                let observer = observer;
+                for notice in told {
+                    match notice {
+                        Notice::Level(rms, peak) => (observer.level)(observer.context, rms, peak),
+                        Notice::Tell(event) => {
+                            let json = serde_json::to_vec(&event).expect("JSON");
+                            (observer.event)(observer.context, json.as_ptr(), json.len());
+                        }
                     }
                 }
-            }
-        });
+            });
         let threads = vec![engine.expect("a thread"), observer.expect("a thread")];
-        Box::into_raw(Box::new(Engine { door: Mutex::new(door), turns, threads })) as u64
+        Box::into_raw(Box::new(Engine {
+            door: Mutex::new(door),
+            turns,
+            threads,
+        })) as u64
     })
 }
 
@@ -274,7 +288,12 @@ pub extern "C" fn onset_proof_engine_turns(number: u64) -> u64 {
 /// # Safety
 /// `query` points to `length` bytes and `reply` to a `Reply`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn onset_proof_query_history(number: u64, query: *const u8, length: usize, reply: *const Reply) -> i32 {
+pub unsafe extern "C" fn onset_proof_query_history(
+    number: u64,
+    query: *const u8,
+    length: usize,
+    reply: *const Reply,
+) -> i32 {
     // SAFETY: as above.
     let (query, reply) = unsafe { (std::slice::from_raw_parts(query, length), &*reply) };
     guard(|| {
@@ -284,7 +303,9 @@ pub unsafe extern "C" fn onset_proof_query_history(number: u64, query: *const u8
                 send(number, Message::Query(query, answer));
                 Ok(answered.recv().ok())
             }
-            Err(_) => Err(Failure::Io { message: "the query cannot be read".to_owned() }),
+            Err(_) => Err(Failure::Io {
+                message: "the query cannot be read".to_owned(),
+            }),
         })
     })
 }
@@ -310,28 +331,71 @@ struct Part {
 /// # Safety
 /// `reply` points to a `Reply`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn onset_proof_parts(_url: *const u8, _length: usize, listen: bool, reply: *const Reply) -> i32 {
+pub unsafe extern "C" fn onset_proof_parts(
+    _url: *const u8,
+    _length: usize,
+    listen: bool,
+    reply: *const Reply,
+) -> i32 {
     // SAFETY: as above.
     let reply = unsafe { &*reply };
     guard(|| {
         let mut parts = Vec::new();
         let mut part = |name, result| parts.push(Part { name, result });
         let mut microphone = inflect_audio::mic::MicAudioSource::new();
-        part("microphone", match microphone.list_devices() {
-            Ok(devices) if devices.is_empty() => "NoMicrophone".to_owned(),
-            Ok(_) if !listen => "there is one, not opened".to_owned(),
-            Ok(_) => format!("{:?}", microphone.start(None).and_then(|()| microphone.stop()).map(|heard| heard.len())),
-            Err(why) => why.to_string(),
-        });
+        part(
+            "microphone",
+            match microphone.list_devices() {
+                Ok(devices) if devices.is_empty() => "NoMicrophone".to_owned(),
+                Ok(_) if !listen => "there is one, not opened".to_owned(),
+                Ok(_) => format!(
+                    "{:?}",
+                    microphone
+                        .start(None)
+                        .and_then(|()| microphone.stop())
+                        .map(|heard| heard.len())
+                ),
+                Err(why) => why.to_string(),
+            },
+        );
         let mut listener = MacosHotkeyListener::new();
         let started = listener.start(&HotkeyBinding::right_option(), Box::new(|_| ()));
         part("shortcut", format!("{started:?}, {:?}", listener.stop()));
-        part("pasteboard", format!("{:?}", inject::verify_private_pasteboard_restore(Duration::from_millis(1))));
-        part("keychain", format!("{:?}", KeychainSecretStore::with_service("onset.proof").get(&SecretRef::new("none"))));
+        part(
+            "pasteboard",
+            format!(
+                "{:?}",
+                inject::verify_private_pasteboard_restore(Duration::from_millis(1))
+            ),
+        );
+        part(
+            "keychain",
+            format!(
+                "{:?}",
+                KeychainSecretStore::with_service("onset.proof").get(&SecretRef::new("none"))
+            ),
+        );
         let (_, key) = inflect_update::generate_keypair().expect("a key");
-        part("signature", format!("{:?}", inflect_update::verify_bytes(&key, b"words", "AAAA").is_err()));
-        let service = inflect_llm::OpenAiCompatibleProvider::new(ProviderId::new("proof"), "http://127.0.0.1:9", "none", None);
-        part("https", format!("{:?}", service.map(|service| service.test_connection(Duration::from_secs(1)))));
+        part(
+            "signature",
+            format!(
+                "{:?}",
+                inflect_update::verify_bytes(&key, b"words", "AAAA").is_err()
+            ),
+        );
+        let service = inflect_llm::OpenAiCompatibleProvider::new(
+            ProviderId::new("proof"),
+            "http://127.0.0.1:9",
+            "none",
+            None,
+        );
+        part(
+            "https",
+            format!(
+                "{:?}",
+                service.map(|service| service.test_connection(Duration::from_secs(1)))
+            ),
+        );
         reply.give(Ok(parts))
     })
 }
@@ -350,7 +414,8 @@ fn read_field(within: &AXUIElement, began: Instant) -> Option<Field> {
         match role.as_str() {
             "AXTextArea" | "AXTextField" => Some(Field {
                 role,
-                before_cursor: ax::char_before_cursor(&child, Duration::from_millis(120)).map(String::from),
+                before_cursor: ax::char_before_cursor(&child, Duration::from_millis(120))
+                    .map(String::from),
                 secure: ax::is_element_secure(&child),
                 micros: began.elapsed().as_micros() as u64,
             }),
