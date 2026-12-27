@@ -160,10 +160,33 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/vocab`, `text/vocab_support` | 255,000, no difference, with `known_names` beside words of the user and of a window | Finding words 10 % faster to 20 % slower. A text with 1,000 terms takes 0.46 ms, 10 % more, nearly all of it in `sounds.apart`. Building 1,000 terms takes 1.35 ms, a third more, and they hold 0.50 MB instead of 0.60 |
 | `text`: nearby, nearby/pick, nearby/place, nearby/sound, nearby/go_on | 0.36 million, no difference | A window read and a dictation put right 15 to 50 % faster: 60 µs and 27 µs. How a word sounds 5 times faster. `go_on` 30 ns slower (0.12 to 0.16 µs) |
 | `text/format`, `text/casual` | 0.67 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 3.2 µs for Casual. Looking for a question 35 % faster |
+| `update`: address, manifest, check, download | 0.7 million, no difference but for the stricter cases below. 30,000 are feeds: good, damaged, cut short, signed again by another key, of another channel, older, from a later schema | reading an address as fast to 6 times faster, a whole check (signature, manifest, policy) in 25 instead of 101 µs. Staged files read and cleaned 0.15 ms slower. A download of 150 MB from this Mac takes 0.13 instead of 0.11 s, see "Updates" |
+| `audio`: ring, meter, resample, vad, wav | 43,000 sounds and files, no difference to the last bit | resampling as fast, mixing channels 40 % faster, leaving silence out 10 % slower (2.1 instead of 1.9 ms for a recording). A level takes 0.2 µs more, reading a WAVE file twice as long (0.18 ms) |
+| `audio/mic` | 6,000 made-up courses of dictations with devices that go, change, refuse and deliver odd sound, no difference after any step | as fast |
 
-Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for.
+Found in the Rust on the way and fixed there: closing the idle microphone (`disarm`) while a recording ran ended the recording and lost its sound. The engine calls it only between dictations. Also: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for.
+
+### Updates
+
+- **The signature check is the system's**, not Blood's own, which is unaudited. Apple documents Ed25519 for Swift only (CryptoKit). `onset.os.mac.signature` calls the same code in Security.framework through names that are in no public header. If a later macOS drops one, every signature is refused, and then no update installs until somebody downloads one by hand. CryptoKit, called back in Swift, avoids that and can take its place in step 7. SHA-256 is CommonCrypto's, which is documented.
+- Blood refuses a little more than the Rust: a channel written as `{"nightly":null}`, and half a character (`\ud800`) also in fields nobody reads. `std.json` takes the second as U+FFFD, so `manifest` looks for it itself (`blood/compiler-bugs/`).
+- The Rust can also take a manifest with a test key when it is built for tests. Blood has only the key of the app; tests give another one to the policy.
+- URLSession replaces `ureq`. It holds the start of an answer back until 512 bytes came when a server names no type, and it obeys App Transport Security, so a feed at `http://127.0.0.1` may need an entry in `Info.plist`. Only `ONSET_UPDATE_FEED_URL` leads there.
+- **A download needs more memory**: 25 MB at its peak where the Rust needs 6, at 75 MB a second. URLSession reads ahead as fast as the network gives, and holding the request back changed nothing. From this Mac itself, 150 MB came at once and took 150 to 210 MB. A download task of URLSession that writes to a file would end that; the hash would then be made afterwards.
+- Making keys and signing releases (`onset-release-sign`) stays in Rust. It is a tool of ours that ships in no app, and has to move before the crate goes.
+
+### Sound
+
+- `onset.audio.mic` is the microphone as the engine sees it, and knows no system. `onset.os.mac.mic` opens the devices of a Mac through CoreAudio, without the AudioUnit that `cpal` puts in between. `onset.audio.pretend` is a microphone for tests.
+- The ids of microphones are the same as those of `cpal`, so saved choices stay. Only the first stream of a device is heard, as before.
+- When the system refuses for a reason we have no words for, the text after "Could not open the microphone." is another one.
+- When a recording starts, sound that comes in the few microseconds of the change can be lost in the Rust, at most 6 ms. Blood empties the queue before the change instead of after it, so it cannot.
+- Not checked, because this Mac has no microphone: sound from a real one, one that is unplugged or changes its rate while it records, Bluetooth, the question for permission, and a device with whole numbers instead of fractions. The callbacks were tried with made-up sound, one of them on the real-time thread of the speakers, where it asks for no memory.
 
 Waits for step 8, the Windows app:
+
+- In `audio`: WASAPI and what it says when Windows denies the microphone (`(os error 5)`, `0x80070005`), and PipeWire and ALSA on Linux. Both say nothing about how a microphone is connected.
+- In `update`: replacing the staged file with a second try while another program holds it, feeds in a folder with a drive letter, and an Ed25519 check for Windows.
 
 - `windows_helper.rs`, and starting and ending a process on Windows (`end_process.rs`).
 - In `paths`: the folders of Windows, and of Linux. In `failure`: home folders in other letter case, with `\\?\` and with both kinds of slash.
