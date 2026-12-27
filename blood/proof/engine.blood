@@ -41,8 +41,6 @@ pub enum Failure { Io { message: str }, NotImplemented { message: str } }
 pub enum Event {
     PartialText { text: str }
     DictationFinished { entry: HistoryEntry }
-    /// A thread of the engine trapped. The engine does nothing any more.
-    EngineEnded { message: str }
 }
 
 linear enum Message {
@@ -72,7 +70,6 @@ const LEVEL_EVERY: u64 = 33_000_000
 @target(os: "macos")
 shareable extern service Guard {
     fn engine(engine: u64) -> i32 = "onset_proof_engine_thread"
-    fn trap_text() -> std.ffi.CStr = "blood_last_trap_msg"
 }
 
 /// The engine thread, as a C function: a trap ends this call and not the thread, which then tells
@@ -193,15 +190,12 @@ fn keep(e: Engine, move started: std.Result<std.sys.Thread<()>, std.sys.Thread.S
 }
 
 /// Runs the engine and tells the app when it trapped.
-fn watch(number: u64) needs { Guard } {
+fn watch(number: u64) needs { Guard, onset.ffi.host.Host } {
     let finished = Guard.engine(number) == 1
     if onset.os.context.share_of<Engine>(number) is .Some(own) {
         own.with({ e =>
             e.ended.store(true, .Release)
-            if !finished {
-                let message = Guard.trap_text().to_str() ?? ""
-                let _ = e.notices.try_send(.Tell { event: .EngineEnded { message } })
-            }
+            if !finished { e.observer.send_ended() }
             let _ = e.notices.try_send(.Quit)
         })
         Shared.release_with(move own, drop)

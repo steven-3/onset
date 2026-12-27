@@ -10,11 +10,18 @@ func expect(_ holds: Bool, _ what: String) {
 
 func calls() throws {
     let before = threadCount()
-    var short: Engine? = try Engine(level: { _, _ in }, event: { _ in })
+    let ended = Atomic<Bool>(false)
+    // The last callback takes a while, and quit has to wait for it.
+    var short: Engine? = try Engine(event: { _ in Thread.sleep(forTimeInterval: 0.2); ended.store(true, ordering: .relaxed) })
     let during = threadCount()
-    withExtendedLifetime(short) {}
+    try short!.dictate(false)
+    _ = try short!.history(HistoryQuery())
     short = nil
-    expect(during == before + 2 && threadCount() == before, "the engine has two threads, and quit waits for both to end")
+    expect(ended.load(ordering: .relaxed), "quit waits for the last callback")
+    // The system still counts a thread for a moment after it was joined.
+    let start = ContinuousClock.now
+    while threadCount() > before, ContinuousClock.now - start < .seconds(1) { usleep(50) }
+    expect(during == before + 2 && threadCount() == before, "threads before, with and after an engine: \(before), \(during), \(threadCount()), \(ContinuousClock.now - start) later")
 
     let levels = Atomic<Int>(0), offMain = Atomic<Bool>(false)
     let events = Mutex<[Event]>([])
@@ -42,9 +49,9 @@ func calls() throws {
     expect((10...17).contains(levels.load(ordering: .relaxed)) && offMain.load(ordering: .relaxed), "\(levels.load(ordering: .relaxed)) levels in half a second, from a thread of Blood")
     expect(events.withLock { $0.first?.DictationFinished?.entry.id } == "entry-2", "an event with a struct arrives")
 
-    let start = ContinuousClock.now
+    let began = ContinuousClock.now
     for _ in 0..<2_000 { _ = try engine!.history(HistoryQuery()) }
-    print("      \((ContinuousClock.now - start) / 2_000) for a question with JSON both ways and a change of thread")
+    print("      \((ContinuousClock.now - began) / 2_000) for a question with JSON both ways and a change of thread")
     DispatchQueue.concurrentPerform(iterations: 64) { _ in
         for _ in 0..<50 { expect2((try? engine!.history(HistoryQuery()))??.count == 2) }
     }
@@ -62,7 +69,7 @@ func traps() throws {
     expect(try checked { onset_proof_trap(1) } == 2, "the next call works")
 
     let told = Mutex<String?>(nil)
-    let engine = try Engine(level: { _, _ in }, event: { event in told.withLock { $0 = event.EngineEnded?.message } })
+    let engine = try Engine(ended: { trapped in told.withLock { $0 = trapped.message } })
     try engine.trap()
     expect(try engine.history(HistoryQuery()) == nil, "a question to an engine that trapped ends")
     Thread.sleep(forTimeInterval: 0.1)
@@ -71,7 +78,7 @@ func traps() throws {
 }
 
 func idle(_ seconds: Double) throws {
-    let engine = try Engine(level: { _, _ in }, event: { _ in })
+    let engine = try Engine()
     Thread.sleep(forTimeInterval: 0.2)
     let turns = try engine.turns(), before = switches()
     Thread.sleep(forTimeInterval: seconds)

@@ -21,10 +21,14 @@ pub struct Observer {
     level: std.ffi.CFn<fn(std.ffi.MutPtr<()>, f32, f32)>
     /// Everything else, as the JSON of an event.
     event: std.ffi.CFn<fn(std.ffi.MutPtr<()>, std.ffi.Ptr<u8>, std.ffi.CSize)>
+    /// A thread of the engine trapped, and the engine does nothing any more. Called on that thread,
+    /// so `onset_last_trap_msg` says there what happened. It may come beside another call.
+    ended: std.ffi.CFn<fn(std.ffi.MutPtr<()>)>
 }
 
 pub shareable extern service Host {
     @indirect fn level(f: u64, context: Option<std.ffi.MutPtr<()>>, rms: f32, peak: f32)
+    @indirect fn ended(f: u64, context: Option<std.ffi.MutPtr<()>>)
     @indirect fn text(f: u64, context: Option<std.ffi.MutPtr<()>>, json: [u8])
 }
 
@@ -33,6 +37,8 @@ pub fn Observer.send_level(o: Observer, rms: f32, peak: f32) needs { Host } {
 }
 
 pub fn Observer.send(o: Observer, json: str) needs { Host } { Host.text(o.event.raw(), .Some(o.context), json) }
+
+pub fn Observer.send_ended(o: Observer) needs { Host } { Host.ended(o.ended.raw(), .Some(o.context)) }
 
 /// Where an answer goes: a function of the caller and its context.
 @derive(Copy) @repr(C)

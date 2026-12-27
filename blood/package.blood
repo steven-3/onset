@@ -2,5 +2,5 @@ Package {
     name: "onset"
     version: "0.1.0"
     test_deps: [Dep { name: "mac_frameworks", allow_ffi: true }]
-    ffi: Ffi { symbols: ["onset_*", "AudioDevice*", "AudioObject*", "CF*", "kCF*", "Sec*", "kSec*", "memmove", "@indirect", "blood_last_trap_msg"] }
+    ffi: Ffi { symbols: ["onset_*", "AudioDevice*", "AudioObject*", "AX*", "CF*", "CG*", "kCF*", "Sec*", "kSec*", "memmove", "@indirect"] }
 }

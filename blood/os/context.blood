@@ -13,7 +13,7 @@ pub fn lend<T: ?Discard + std.Portable + std.Storable + std.Shareable>(move valu
 
 /// Runs `use` with what was lent, unless it was taken back.
 @inline
-pub fn with<T: std.Portable + std.Storable + std.Shareable>(context: Option<std.ffi.Ptr<()>>, use_it: T -> () from { use_it }) {
+pub fn with<T: ?Discard + std.Portable + std.Storable + std.Shareable>(context: Option<std.ffi.Ptr<()>>, use_it: T -> () from { use_it }) {
     if context is .Some(at) {
         let _ = std.hot.try_with_box<Shared<T>, ()>(at.raw(), { shared => shared.with(use_it) })
     }

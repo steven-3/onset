@@ -43,6 +43,11 @@ pub fn given(raw: u64) -> Option<Owned> needs { std.Unsafe } {
     if std.ffi.Ptr.from_raw<u8>(raw).is_null() { .None } else { .Some(Owned { raw }) }
 }
 
+/// The object at an address that this code kept as a number, which has to be alive still.
+pub fn borrowed(raw: u64) -> Ref needs { std.Unsafe } { Ref { raw: std.ffi.Ptr.from_raw<u8>(raw).raw() } }
+
+pub fn Ref.address(object: Ref) -> u64 { object.raw }
+
 /// What a constant such as `kSecClass` holds. `at` is its address, which the linker knows.
 pub fn constant(at: std.ffi.Ptr<Ref>) -> Ref needs { std.Unsafe } { at.read() }
 

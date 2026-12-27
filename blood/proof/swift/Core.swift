@@ -72,16 +72,19 @@ struct Failure: Decodable, Sendable { let Io: Message?; let NotImplemented: Mess
 struct Event: Decodable, Sendable {
     struct Text: Decodable, Sendable { let text: String }
     struct Entry: Decodable, Sendable { let entry: HistoryEntry }
-    let PartialText: Text?; let DictationFinished: Entry?; let EngineEnded: Message?
+    let PartialText: Text?; let DictationFinished: Entry?
 }
 
 final class Engine: Sendable {
     private let number: UInt64
     private let observer: Observer
 
-    /// `level` and `event` run on a thread of the engine.
-    init(level: @escaping @Sendable (Float, Float) -> Void, event: @escaping @Sendable (Event) -> Void) throws {
-        observer = Observer(level: level, event: event)
+    /// All three run on a thread of the engine. `ended` gets what the engine trapped on.
+    init(
+        level: @escaping @Sendable (Float, Float) -> Void = { _, _ in }, event: @escaping @Sendable (Event) -> Void = { _ in },
+        ended: @escaping @Sendable (Trapped) -> Void = { _ in }
+    ) throws {
+        observer = Observer(level: level, event: event, ended: ended)
         var calls = onset_ffi_host_Observer(
             context: Unmanaged.passUnretained(observer).toOpaque(),
             level: { Observer.at($0)?.level($1, $2) },
@@ -90,7 +93,8 @@ final class Engine: Sendable {
                 // One that this version of the app does not know is no reason to stop.
                 guard let event = try? JSONDecoder.snake.decode(Event.self, from: Data(bytes: bytes, count: length)) else { return }
                 Observer.at(context)?.event(event)
-            })
+            },
+            ended: { Observer.at($0)?.ended(Trapped(message: String(cString: onset_last_trap_msg()))) })
         number = try checked { onset_proof_engine_start(&calls) }
     }
 
@@ -110,9 +114,11 @@ final class Engine: Sendable {
 private final class Observer: Sendable {
     let level: @Sendable (Float, Float) -> Void
     let event: @Sendable (Event) -> Void
-    init(level: @escaping @Sendable (Float, Float) -> Void, event: @escaping @Sendable (Event) -> Void) {
+    let ended: @Sendable (Trapped) -> Void
+    init(level: @escaping @Sendable (Float, Float) -> Void, event: @escaping @Sendable (Event) -> Void, ended: @escaping @Sendable (Trapped) -> Void) {
         self.level = level
         self.event = event
+        self.ended = ended
     }
     static func at(_ context: UnsafeMutableRawPointer?) -> Observer? {
         context.map { Unmanaged<Observer>.fromOpaque($0).takeUnretainedValue() }

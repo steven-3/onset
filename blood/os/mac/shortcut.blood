@@ -1,0 +1,247 @@
+/// The global shortcut: an event tap that sees every key before the app in front does. It runs on a
+/// thread of its own and must answer fast, or the system turns it off.
+namespace onset.os.mac.shortcut
+
+/// Marks the keys that Onset itself sends, which are no shortcut: `INFLECT` in ASCII.
+pub const OWN_EVENT: i64 = 0x0049_4e46_4c45_4354
+
+const KEY_DOWN: u32 = 10
+const KEY_UP: u32 = 11
+const FLAGS_CHANGED: u32 = 12
+const TAP_TIMED_OUT: u32 = 0xffff_fffe
+const TAP_TURNED_OFF: u32 = 0xffff_ffff
+
+const FIELD_REPEAT: u32 = 8
+const FIELD_KEY: u32 = 9
+const FIELD_USER_DATA: u32 = 42
+
+/// Command, Option, Control and Shift in the flags of an event.
+const MODIFIERS: u64 = 0x001e_0000
+
+const KEEP: i32 = 1
+const SWALLOW: i32 = 2
+
+@target(os: "macos")
+pub shareable extern service Events {
+    fn may_listen() -> bool = "CGPreflightListenEventAccess"
+    fn tap_new(place: u32, order: u32, options: u32, mask: u64, call: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, onset.os.mac.cf.Ref, Option<std.ffi.Ptr<()>>) -> Option<onset.os.mac.cf.Ref>>, context: u64) -> Option<onset.os.mac.cf.Owned> = "CGEventTapCreate"
+    fn tap_enable(tap: onset.os.mac.cf.Ref, on: bool) = "CGEventTapEnable"
+    fn field(event: onset.os.mac.cf.Ref, field: u32) -> i64 = "CGEventGetIntegerValueField"
+    fn flags(event: onset.os.mac.cf.Ref) -> u64 = "CGEventGetFlags"
+    fn tap_source(allocator: Option<onset.os.mac.cf.Ref>, tap: onset.os.mac.cf.Ref, order: i64) -> Option<onset.os.mac.cf.Owned> = "CFMachPortCreateRunLoopSource"
+    fn tap_invalidate(tap: onset.os.mac.cf.Ref) = "CFMachPortInvalidate"
+    fn source_new(allocator: Option<onset.os.mac.cf.Ref>, order: i64, context: SourceContext) -> Option<onset.os.mac.cf.Owned> = "CFRunLoopSourceCreate"
+    fn source_signal(source: onset.os.mac.cf.Ref) = "CFRunLoopSourceSignal"
+    fn source_invalidate(source: onset.os.mac.cf.Ref) = "CFRunLoopSourceInvalidate"
+    fn loop_here() -> onset.os.mac.cf.Ref = "CFRunLoopGetCurrent"
+    fn loop_add(run_loop: onset.os.mac.cf.Ref, source: onset.os.mac.cf.Ref, mode: onset.os.mac.cf.Ref) = "CFRunLoopAddSource"
+    fn loop_run() = "CFRunLoopRun"
+    fn loop_stop(run_loop: onset.os.mac.cf.Ref) = "CFRunLoopStop"
+    fn loop_wake(run_loop: onset.os.mac.cf.Ref) = "CFRunLoopWakeUp"
+    @c_symbol("kCFRunLoopCommonModes") fn common_modes() -> std.ffi.Ptr<onset.os.mac.cf.Ref>
+    @c_symbol("onset_shortcut_tap") fn tap_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, onset.os.mac.cf.Ref, Option<std.ffi.Ptr<()>>) -> Option<onset.os.mac.cf.Ref>>
+    @c_symbol("onset_shortcut_quit") fn quit_call() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+    fn listen(number: u64, tapped: bool) -> i32 = "onset_shortcut_listen"
+    fn guarded(kind: u32, event: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) -> i32 = "onset_shortcut_event"
+}
+
+pub bundle System = { onset.os.mac.cf.Cf, Events, onset.os.mac.ax.Access }
+
+@repr(C)
+struct SourceContext {
+    version: i64
+    info: u64
+    unused: [u64; 7]
+    perform: std.ffi.CFn<fn(Option<std.ffi.Ptr<()>>)>
+}
+
+/// A key with modifiers, as in Option+Space.
+@derive(Copy, Eq) pub struct Binding { pub key: u16, pub modifiers: u64 }
+
+@derive(Copy, Eq, Show) pub enum Press { Down, Up }
+
+@derive(Copy, Eq, Show) pub enum Failure {
+    /// Neither Input Monitoring nor Accessibility is allowed.
+    NotAllowed
+    Refused
+}
+
+struct State {
+    binding: Binding
+    held: Atomic<bool>
+    presses: std.sync.Sink<Press>
+    /// The tap, for turning it on again, and the run loop with its source, for ending it.
+    tap: Atomic<u64>
+    run_loop: Atomic<u64>
+    source: Atomic<u64>
+    /// 0 until the thread has said whether it runs, then 1 for yes and 2 for no.
+    ready: std.sync.WaitFlag
+    runs: Atomic<bool>
+}
+
+pub linear struct Shortcut { priv state: Shared<State>, priv thread: std.sys.Thread<()>, priv number: u64 }
+
+/// Sends every press of `binding` to `presses` until `stop`. The keys do not reach the app in front
+/// when Accessibility allows to hold them back.
+pub fn start(binding: Binding, presses: std.sync.Sink<Press>) -> Shortcut needs { System, std.sys.Threads, std.Unsafe } fails { Failure } {
+    // Asking for a tap without permission would make the system ask the user, at any moment.
+    if !Events.may_listen() && !onset.os.mac.ax.trusted() { fail .NotAllowed }
+    begin(binding, presses, true)?
+}
+
+fn begin(binding: Binding, presses: std.sync.Sink<Press>, tapped: bool) -> Shortcut needs { System, std.sys.Threads, std.Unsafe } fails { Failure } {
+    let state = Shared.new(State {
+        binding
+        held: Atomic.new(false)
+        presses: presses.share()
+        tap: Atomic.new(0)
+        run_loop: Atomic.new(0)
+        source: Atomic.new(0)
+        ready: std.sync.WaitFlag.new()
+        runs: Atomic.new(false)
+    })
+    let number = onset.os.context.lend(state.share())
+    let options = std.sys.Thread.Options { name: .Some("onset-shortcut") }
+    match move std.sys.Thread.spawn((number, tapped), options, { move job => { let _ = Events.listen(job.0, job.1) } }) {
+        .Ok(thread) => {
+            let _ = state.with({ s => s.ready.wait_timeout(std.u64.MAX) })
+            let shortcut = Shortcut { state, thread, number }
+            if !shortcut.state.with({ s => s.runs.load(.Acquire) }) {
+                stop(move shortcut)
+                fail .Refused
+            }
+            shortcut
+        }
+        .Err(refused) => {
+            let _ = refused.error
+            let std.sys.Thread.SpawnError { .. } = move refused
+            onset.os.context.take_back_with<State>(number, drop)
+            Shared.release_with(move state, drop)
+            fail .Refused
+        }
+    }
+}
+
+/// Ends the thread and waits for it.
+pub fn stop(move s: Shortcut) needs { Events, std.Unsafe } {
+    let Shortcut { state, thread, number } = move s
+    state.with({ s =>
+        if s.runs.load(.Acquire) {
+            // The source stops the loop from within, so this also works right after the start.
+            Events.source_signal(onset.os.mac.cf.borrowed(s.source.load(.Acquire)))
+            Events.loop_wake(onset.os.mac.cf.borrowed(s.run_loop.load(.Acquire)))
+        }
+    })
+    std.sys.Thread.join(move thread)
+    onset.os.context.take_back_with<State>(number, drop)
+    Shared.release_with(move state, drop)
+}
+
+fn drop(move s: State) {
+    let State { presses, ready, .. } = move s
+    std.sync.Sink.release(move presses)
+    std.sync.WaitFlag.close(move ready)
+}
+
+/// The thread. It is a C function because only one can hold `std.Unsafe` here.
+@c_fn("onset_shortcut_listen")
+fn listen(number: u64, tapped: bool) -> i32 {
+    let .Some(own) = onset.os.context.share_of<State>(number) else { return 0 }
+    provide { std.Unsafe, onset.os.mac.cf.Cf, Events } {
+        own.with({ s =>
+            if tapped {
+                if move tap(number) is .Some(tap) {
+                    s.tap.store(tap.as_ref().address(), .Release)
+                    if move Events.tap_source(.None, tap.as_ref(), 0) is .Some(source) {
+                        run(s, number, .Some(source.as_ref()))
+                        Events.source_invalidate(source.as_ref())
+                        onset.os.mac.cf.release(move source)
+                    }
+                    Events.tap_enable(tap.as_ref(), false)
+                    Events.tap_invalidate(tap.as_ref())
+                    onset.os.mac.cf.release(move tap)
+                }
+            } else {
+                run(s, number, .None)
+            }
+            // For a start that came to nothing. Otherwise somebody has read it long ago.
+            s.ready.notify_all()
+        })
+    }
+    Shared.release_with(move own, drop)
+    1
+}
+
+/// One that can hold keys back, or else one that only listens.
+fn tap(number: u64) -> Option<onset.os.mac.cf.Owned> needs { Events } {
+    let mask = (1u64 << KEY_DOWN) | (1u64 << KEY_UP) | (1u64 << FLAGS_CHANGED)
+    match move Events.tap_new(1, 0, 0, mask, Events.tap_call(), number) {
+        .Some(tap) => .Some(tap)
+        .None => Events.tap_new(1, 0, 1, mask, Events.tap_call(), number)
+    }
+}
+
+/// Runs the loop of this thread until `stop`.
+fn run(s: State, number: u64, taps: Option<onset.os.mac.cf.Ref>) needs { onset.os.mac.cf.Cf, Events, std.Unsafe } {
+    let here = Events.loop_here()
+    let modes = onset.os.mac.cf.constant(Events.common_modes())
+    let context = SourceContext { version: 0, info: number, unused: [0; 7], perform: Events.quit_call() }
+    if move Events.source_new(.None, 0, context) is .Some(quit) {
+        Events.loop_add(here, quit.as_ref(), modes)
+        if taps is .Some(source) { Events.loop_add(here, source, modes) }
+        s.run_loop.store(here.address(), .Release)
+        s.source.store(quit.as_ref().address(), .Release)
+        s.runs.store(true, .Release)
+        s.ready.notify_all()
+        Events.loop_run()
+        Events.source_invalidate(quit.as_ref())
+        onset.os.mac.cf.release(move quit)
+    }
+}
+
+@c_fn("onset_shortcut_quit")
+fn quit(_context: Option<std.ffi.Ptr<()>>) {
+    provide { Events } { Events.loop_stop(Events.loop_here()) }
+}
+
+/// What the system calls with every key. A trap in `event` gives 0, and then the key goes on to the
+/// app: a fault of ours must not eat what the user types.
+@c_fn("onset_shortcut_tap")
+fn tapped(_proxy: Option<std.ffi.Ptr<u8>>, kind: u32, event: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) -> Option<onset.os.mac.cf.Ref> {
+    provide { Events } { if Events.guarded(kind, event, context) == SWALLOW { .None } else { .Some(event) } }
+}
+
+@c_fn("onset_shortcut_event")
+fn event(kind: u32, event: onset.os.mac.cf.Ref, context: Option<std.ffi.Ptr<()>>) -> i32 {
+    let answer = KEEP
+    provide { std.Unsafe, Events } {
+        onset.os.context.with<State>(context, { s =>
+            if kind == TAP_TIMED_OUT || kind == TAP_TURNED_OFF {
+                Events.tap_enable(onset.os.mac.cf.borrowed(s.tap.load(.Acquire)), true)
+            } else if Events.field(event, FIELD_USER_DATA) != OWN_EVENT {
+                let key = Events.field(event, FIELD_KEY).to_u16()
+                let repeat = Events.field(event, FIELD_REPEAT) != 0
+                if decide(s, kind, key, Events.flags(event) & MODIFIERS, repeat) { answer = SWALLOW }
+            }
+        })
+    }
+    answer
+}
+
+/// Whether this key is part of the shortcut, and tells `presses` when it goes down or up.
+fn decide(s: State, kind: u32, key: u16, modifiers: u64, repeat: bool) -> bool {
+    let held = s.held.load(.Relaxed)
+    if kind == KEY_DOWN && key == s.binding.key && (held || modifiers == s.binding.modifiers) {
+        if !held && !repeat {
+            s.held.store(true, .Relaxed)
+            let _ = s.presses.try_send(.Down)
+        }
+        return true
+    }
+    if held && kind == KEY_UP && key == s.binding.key {
+        s.held.store(false, .Relaxed)
+        let _ = s.presses.try_send(.Up)
+        return true
+    }
+    false
+}
