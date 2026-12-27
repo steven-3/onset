@@ -126,7 +126,24 @@ Who waits for whom:
 - D waits for A with `learn/said_again`, which reads `spelled_words`.
 - Join often: a part that is green goes to the shared branch when others wait for it, not at the end.
 
-After them comes one agent with what stands on all four, 3,700 lines: `letter`, `own_name`, `run_ons`, `said_words`, `prompts`, `pieces`, `meant`, `pipeline`. Then `blood/text/not_ported.blood` goes.
+After them came what stands on all four, 3,700 lines: `letter`, `own_name`, `run_ons`, `said_words`, `prompts`, `pieces`, `meant`, `pipeline`. With that, step 2 is done: `blood/text` has everything that `crates/inflect-text` gives to others, and nothing in it is a placeholder. Only the list of false starts (`detect_false_start_candidates`) stays private, because nobody outside asks for it.
+
+### A whole dictation
+
+By the rules, on 10,807 texts from the tests and fixtures in each mode, without words of the user. The last two rows are made-up dictations.
+
+| | Rust | Blood |
+|---|---|---|
+| Clean | 29.2 µs | 22.6 µs |
+| Professional | 32.2 µs | 24.4 µs |
+| Casual | 28.0 µs | 21.9 µs |
+| Prompt | 83.8 µs | 32.4 µs |
+| A mode of the user's | 25.0 µs | 18.5 µs |
+| Raw | 0.10 µs | 0.07 µs |
+| Any mode, with words of the user and of the window | 263 µs | 205 µs |
+| The whole way through the engine: window, own name, letter, a model's answers | 435 µs | 237 µs |
+
+A single module that is slower than the Rust does not make a dictation slower, so none was worked on. **One slow spot is left, in both languages:** `accept/cuts` looks for a start that the speaker dropped, and takes more than the square of the length when a model left out a long run of words. 135 missing words take 7 ms, 2,720 take 9 s. The built-in model gets pieces of at most 40 words, so it never gets there. A service gets the whole dictation: one that answers ten minutes of speech with a line or two could hold the text back for seconds in Clean, Professional and Prompt. A limit on how many missing words are looked at would end it, first in the Rust.
 
 ## Ported
 
@@ -159,7 +176,10 @@ After them comes one agent with what stands on all four, 3,700 lines: `letter`, 
 | `text/smart`, all its rules together | 456,000, no difference, `repair` also with words of the user | 10 to 30 % faster: `repair` 4.6 µs, `respell` 1.3, `shape` 1.4 |
 | `text/vocab`, `text/vocab_support` | 255,000, no difference, with `known_names` beside words of the user and of a window | Finding words 10 % faster to 20 % slower. A text with 1,000 terms takes 0.46 ms, 10 % more, nearly all of it in `sounds.apart`. Building 1,000 terms takes 1.35 ms, a third more, and they hold 0.50 MB instead of 0.60 |
 | `text`: nearby, nearby/pick, nearby/place, nearby/sound, nearby/go_on | 0.36 million, no difference | A window read and a dictation put right 15 to 50 % faster: 60 µs and 27 µs. How a word sounds 5 times faster. `go_on` 30 ns slower (0.12 to 0.16 µs) |
-| `text/format`, `text/casual` | 0.67 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 3.2 µs for Casual. Looking for a question 35 % faster |
+| `text/format`, `text/casual` | 0.67 million, no difference | 5 to 10 % slower: 0.8 µs for a Clean text, 1.1 µs for Professional, 4.0 µs for Casual, which writes "wtf" and "omg" as the Rust does since. Looking for a question 35 % faster |
+| `text`: letter, own_name, run_ons, said_words | 0.57 million, no difference | A letter 10 % slower (6.4 µs), and looking for its signed name or its sign-off 0.5 and 0.7 µs more. The user's name put right as fast, run-on sentences 30 % faster, said words 8 % slower |
+| `text`: prompts, pieces, meant with its cues | 0.32 million, no difference | What a model says was meant is checked in 8 instead of 13 µs. The request for a piece 5 times faster, the others within 10 %. Cutting into pieces 20 % slower: 0.05 µs |
+| `text/pipeline` | 0.35 million, no difference: every fixture and every text of the Rust tests in every mode, and dictations with a vocabulary, a window and a model's answers | see "A whole dictation" |
 
 Found in the Rust on the way and fixed there: a failure reason with a no-break space right before a path with a query crashed. A prompt that moves a thing with lone marks in it ("the - - button ... No, put it in the menu.") stopped the app. An edit for a text without a sentence did too in `edit_from_dictation_model`, which the app never asks for.
 

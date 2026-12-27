@@ -49,7 +49,7 @@ pub fn cases(module: &mut Module) {
     let mut found = module.literals().to_vec();
     found.extend(texts::fixtures());
     let all = texts::with_changed_copies(found, 12_000, &mut random);
-    let asked: Vec<Asked> = all
+    let mut asked: Vec<Asked> = all
         .iter()
         .map(|text| Asked {
             text: text.clone(),
@@ -66,6 +66,13 @@ pub fn cases(module: &mut Module) {
             },
         })
         .collect();
+    // The request names only the first ways a term may be heard.
+    for it in &mut asked {
+        for entry in &mut it.entries {
+            let more = if random.one_in(4) { random.below(5) } else { 0 };
+            entry.heard_as.extend((0..more).map(|n| format!("{} {n}", entry.term.to_lowercase())));
+        }
+    }
     let dictated: Vec<Dictated> = all
         .iter()
         .map(|text| {

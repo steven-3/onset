@@ -129,12 +129,16 @@ test "a phrase that people type as letters is written as letters" {
     let own = terms()
     for case in [
         ["What the fuck?", "wtf?"]
+        ["What the fuck.", "wtf"]
         ["WHAT THE FUCK!", "wtf!"]
         ["Dude, what the fuck is he doing? I'm leaving.", "dude wtf is he doing? I'm leaving"]
         ["I have no idea what the hell that was.", "I have no idea wth that was"]
         ["Oh, my God, that's so good.", "omg that's so good"]
         ["Shut the fuck up, no way.", "stfu no way"]
         ["She said \"what the fuck\" to him.", "she said \"wtf\" to him"]
+        ["Oh my god! What the fuck?", "omg! wtf?"]
+        ["Who the fuck is that?", "who the fuck is that?"]
+        ["My god, that's late.", "my god that's late"]
         ["What the fuck's going on?", "what the fuck's going on?"]
         ["That's what. The hell with it.", "that's what the hell with it"]
         ["What\nthe hell", "what\nthe hell"]

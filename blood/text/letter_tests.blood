@@ -1,0 +1,195 @@
+namespace onset.text.letter
+
+/// The mail the rules make of `said`.
+priv fn written(said: str, to_mail: bool, formatting: onset.text.smart.Formatting) -> str {
+    lay_out(onset.text.pipeline.polish_with_rules(said, .Professional, [], formatting), to_mail, .None)
+}
+
+priv fn mail(said: str) -> str { written(said, true, .Plain) }
+
+/// `wrote` is `wanted`, with or without a paragraph at each "¦".
+priv fn is_like(wanted: str, wrote: str) -> bool {
+    let at: u64 = 0
+    let is_first = true
+    for part in wanted.split("¦") {
+        if !is_first { at = onset.core.chars.skip_spaces(wrote, at) }
+        is_first = false
+        if !wrote[at..].starts_with(part) { return false }
+        at += part.len()
+    }
+    at == wrote.len()
+}
+
+test "dictated mails get their lines" {
+    let count: u64 = 0
+    provide { std.sys.Host } {
+        for line in std.sys.Fs.read_text("../fixtures/letters/cases.tsv")?.lines() {
+            if !(line.starts_with("W") || line.starts_with("R") || line.starts_with("H")) { continue }
+            let cells = line.split("\t")
+            let to_mail = cells[1] == "mail"
+            let said = cells[3].clone()
+            if onset.text.own_name.OwnName.from_account(cells[2]) is .Some(name) && name.put_right(said, to_mail) is .Some(right) { said = right }
+            let wrote = written(said, to_mail, .Smart)
+            let wanted = cells[4].replace("\\n", "\n")
+            count += 1
+            if !is_like(wanted, wrote) { std.test.assert_eq(cells[0], wrote, wanted) }
+            std.test.assert_eq("${cells[0]} again", lay_out(wrote, to_mail, .None), wrote)
+        }
+    }
+    assert count == 44
+}
+
+test "a greeting is read as people say it" {
+    for case in [
+        ["Hi Dana, the", "Hi Dana,"]
+        ["Hi Dana. The", "Hi Dana,"]
+        ["Hi, Dana, the", "Hi Dana,"]
+        ["Hey Will, the", "Hey Will,"]
+        ["Hi Dana the", "Hi Dana,"]
+        ["Hey there, the", "Hey there,"]
+        ["Hello, the", "Hello,"]
+        ["Hi again, Dana, the", "Hi again, Dana,"]
+        ["Good morning, the", "Good morning,"]
+        ["Good evening Mr. and Mrs. Lund, the", "Good evening Mr. and Mrs. Lund,"]
+        ["Hi Dana, Marcus, and Lee, the", "Hi Dana, Marcus, and Lee,"]
+        ["Hi Dana and Marcus, the", "Hi Dana and Marcus,"]
+        ["Hi team, the", "Hi team,"]
+        ["Dear customer service, the", "Dear customer service,"]
+        ["To whom it may concern, the", "To whom it may concern,"]
+        ["Hi Mary Anne O'Neill, the", "Hi Mary Anne O'Neill,"]
+        ["hey zorina, the", "Hey zorina,"]
+    ] {
+        let wrote = mail("${case[0]} van is back. It has new tires. You can take it on Friday. I left the keys inside.")
+        std.test.assert_eq(case[0], wrote.lines()[0], case[1])
+    }
+}
+
+test "sentences stay sentences" {
+    for said in [
+        "The van is back. It has new tires. You can take it on Friday. I left the keys inside."
+        "Hi Dana, the van is back. You can take it."
+        "That works for me. Thanks."
+        "Sounds good. Thanks, Dana."
+        "Which of the three is best?"
+        "You are the best, Dana."
+        "Good morning is what they say here. It means hello. It is polite. Try it."
+        "Hello Dana wrote to me. She is late. She missed the bus. We should wait."
+    ] { assert !mail(said).contains(",\n") }
+    for said in [
+        "Hey Dana, can you look at this? It broke again. I tried it twice. It is still red."
+        "The van is back. Best, Robin."
+        "Hi Dana, the van is back. It has new tires. Thanks."
+    ] { assert !written(said, false, .Smart).contains("\n") }
+}
+
+test "a sign-off is read as people say it" {
+    for case in [
+        ["Best, Robin.", "Best,\nRobin"]
+        ["Best Robin", "Best,\nRobin"]
+        ["Best. Robin.", "Best,\nRobin"]
+        ["best, Robin", "Best,\nRobin"]
+        ["Best, Will.", "Best,\nWill"]
+        ["Best regards, Robin Hale.", "Best regards,\nRobin Hale"]
+        ["Thank you so much. Robin.", "Thank you so much,\nRobin"]
+        ["All the best, Robin J. Hale.", "All the best,\nRobin J. Hale"]
+        ["Cheers, Robin Hale, Blue Harbor Bakery.", "Cheers,\nRobin Hale\nBlue Harbor Bakery"]
+        ["Love, Dana and Lee.", "Love,\nDana and Lee"]
+        ["Best regards.", "Best regards,"]
+        ["Many thanks, Mr. Keller.", "Many thanks,\nMr. Keller"]
+        ["Best regards, Dr. Anna Berg.", "Best regards,\nDr. Anna Berg"]
+    ] { std.test.assert_eq(case[0], mail("Hi Marcus, the van is back. It has new tires. ${case[0]}"), "Hi Marcus,\n\nThe van is back. It has new tires.\n\n${case[1]}") }
+    // Said in one breath with the last sentence.
+    std.test.assert_eq("one breath", mail("Hi Marcus, the van is back, best, Robin."), "Hi Marcus,\n\nThe van is back.\n\nBest,\nRobin")
+}
+
+test "a name that starts like a sign-off stays whole" {
+    for said in [
+        "I picked up the new laptop yesterday at Best Buy."
+        "We booked two rooms at the Best Western."
+        "She wants to watch Love Actually."
+        "My favorite place to eat is Best Pizza."
+        "I went to the only store that had it, Best Buy."
+        "The new one is from Best Buy, Boston."
+        "We bought it at, uh, Best Buy."
+        "The bar is called Cheers, Boston."
+        "I just wanted to say Thank you, Lena."
+        "Where did we get the lamp? Best Buy."
+    ] {
+        let wrote = mail("Hi Dana, $said")
+        assert !wrote.contains(",\nB")
+        assert wrote.ends_with(said[(onset.core.strings.rfind(said, { c => c == ' ' }) ?? 0)..])
+        assert !mail(said).contains("\n")
+    }
+    for said in [
+        "We start on Monday Best, Robin."
+        "It is dry. Best Mark."
+    ] { assert mail("Hi Dana, $said").contains(".\n\nBest,\n") }
+}
+
+test "a sign-off said on its own starts with its first line" {
+    std.test.assert_eq("alone", mail("Best, Robin."), "Best,\nRobin")
+    std.test.assert_eq("after a greeting", mail("Hi Dana, thanks, Robin."), "Hi Dana,\n\nThanks,\nRobin")
+}
+
+test "a greeting leaves the subject of a sentence alone" {
+    for said in [
+        "Hi Dana and Marcus are coming on Friday. I will be there. The van is ready."
+        "Hi there are three things I need. The first is a van. The second is a driver."
+        "Hi there is a problem with the van. It is loud. We should call them."
+        "Hi Dana will be late today. She missed the bus. We should wait."
+        "Hi there isn't a key here. I looked twice. Can you call me?"
+    ] { assert !mail(said).contains("\n") }
+    for case in [
+        ["Hi Dana are you coming on Friday?", "Hi Dana,"]
+        ["Hi Dana can we meet on Friday?", "Hi Dana,"]
+        ["Hi Dana is the van ready?", "Hi Dana,"]
+        ["Hi there can you help me?", "Hi there,"]
+        ["Hi all have a look at the plan.", "Hi all,"]
+    ] { std.test.assert_eq(case[0], mail("${case[0]} I will be there. The van is loud.").lines()[0], case[1]) }
+}
+
+test "thanks with the name of who writes is a sign-off" {
+    let said = "That works for me. Thanks, Dana."
+    std.test.assert_eq("nobody", lay_out(said, true, .None), said)
+    std.test.assert_eq("Dana", lay_out(said, true, onset.text.own_name.OwnName.from_account("Dana Hale")), "That works for me.\n\nThanks,\nDana")
+}
+
+test "a paragraph that was asked for stays" {
+    let said = "Hi Dana, new paragraph, the van is back. New paragraph. It has new tires."
+    std.test.assert_eq(said, written(said, false, .Smart), "Hi Dana,\n\nThe van is back.\n\nIt has new tires.")
+}
+
+test "a name alone at the end is who writes" {
+    let me = onset.text.own_name.OwnName.from_account("Robin Hale")
+    for case in [
+        ["See you then. Robin.", " See you then.\n\nRobin"]
+        ["Thanks. Best, Robin.", " Thanks.\n\nBest,\nRobin"]
+        ["Thanks so much for your help, Robin.", "\n\nThanks so much for your help,\nRobin"]
+        ["Best, Robin. P.S. The blue ones are nicer.", "\n\nBest,\nRobin\n\nP.S. The blue ones are nicer."]
+        ["See you then, Marcus.", " See you then, Marcus."]
+    ] {
+        let rules = onset.text.pipeline.polish_with_rules("Hi Marcus, the tiles are here. Two of them are broken. ${case[0]}", .Professional, [], .Smart)
+        std.test.assert_eq(case[0], lay_out(rules, true, me), "Hi Marcus,\n\nThe tiles are here. Two of them are broken.${case[1]}")
+    }
+}
+
+test "a paragraph starts only where a sentence does" {
+    let said = "Hi Dana, the roof is done. The bill is paid. The keys are at the desk. As for Mr. Whitlock, he is happy. Dr. Sato wants to see it too. Let me know. Best, Robin."
+    let want = "Hi Dana,\n\nThe roof is done. The bill is paid. The keys are at the desk.\n\nAs for Mr. Whitlock, he is happy. Dr. Sato wants to see it too.\n\nLet me know.\n\nBest,\nRobin"
+    std.test.assert_eq(said, mail(said), want)
+    for named in [
+        "The bus stops at St. James on Friday."
+        "The room is No. 12 on the left."
+        "The van leaves at 10 a.m. Eastern time."
+        "The order went to Hale Inc. Boston."
+        "It takes approx. Two hours."
+    ] { assert mail("Hi Dana, the plumber was here. The kitchen floor is dry. The garden looks good. $named Tell everyone.").contains(named) }
+}
+
+test "a mail in another language stays as it was said" {
+    assert !mail("Hi Dana, der Wagen ist wieder da. Er hat neue Reifen. Du kannst ihn nehmen. Best, Robin.").contains("\n")
+}
+
+test "two people are greeted with a sign between them" {
+    std.test.assert_eq("&", lay_out("Hi Dana & Marcus, the van is back. Best, Owen", true, .None), "Hi Dana & Marcus,\n\nThe van is back.\n\nBest,\nOwen")
+}

@@ -11,6 +11,12 @@ const PIECES: &[&str] = &[
     "Could you wait?", "They know me.", "\n", "\"", "or", "and", "so", "2. Say,", "Best, Robin.", "’", "write,", "says", "It's fine,",
 ];
 
+/// Words that recognizers write with a capital anywhere, and some that they do not.
+const CAPITAL: &[&str] = &[
+    "I", "I'd", "I'll", "I'm", "I've", "Friday", "Monday", "Saturday", "Sunday", "Thursday", "Tuesday", "Wednesday", "April", "August", "December", "February",
+    "January", "July", "June", "March", "May", "November", "October", "September", "Morning", "It", "Summer", "Someone",
+];
+
 pub fn said(n: usize, random: &mut Random) -> Vec<String> {
     (0..n)
         .map(|_| {
@@ -31,5 +37,10 @@ pub fn cases(module: &mut Module) {
     let words = text_letter::listed(module);
     let sentences = said(4_000, &mut random);
     all.extend(text_letter::with_words(&sentences, &words, 30_000, &mut random));
+    for word in CAPITAL {
+        for before in ["Just say,", "He said,", "You can say,", "Reply and say,", "I must say,", "They asked,", "Say,"] {
+            all.extend([" works for us.", ", it works.", "?"].map(|after| format!("{before} {word}{after}")));
+        }
+    }
     module.case("quote_said_words", all, |text| quote_said_words(text));
 }

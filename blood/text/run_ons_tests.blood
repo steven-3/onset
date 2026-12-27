@@ -1,0 +1,88 @@
+namespace onset.text.run_ons
+
+test "sentences joined with commas get their end marks" {
+    for case in [
+        ["The lamp is broken, it came on Friday, could you send a new one.", "The lamp is broken. It came on Friday. Could you send a new one?"]
+        ["We moved the shelves, feel free to look at them, let me know what you think.", "We moved the shelves. Feel free to look at them. Let me know what you think."]
+        ["Sorry for the late reply, I was at the lake, the red boat is fine, the blue one is leaking.", "Sorry for the late reply. I was at the lake. The red boat is fine. The blue one is leaking."]
+        ["The plumber came by, he said the pipe is old, would Tuesday morning work for you.", "The plumber came by. He said the pipe is old. Would Tuesday morning work for you?"]
+        ["If it rains, we can go inside, the hall is open.", "If it rains, we can go inside. The hall is open."]
+        ["Every time I open it, the bell is ringing, you can hear it outside.", "Every time I open it, the bell is ringing. You can hear it outside."]
+        ["Everything is packed, we can leave at noon.", "Everything is packed. We can leave at noon."]
+        ["Dana and Marcus are here, they brought the tools.", "Dana and Marcus are here. They brought the tools."]
+        ["Can you call the shop, I need the part today.", "Can you call the shop? I need the part today."]
+        ["Just send it to me, I will have a look.", "Just send it to me. I will have a look."]
+        ["Yesterday we painted the fence, it looks good.", "Yesterday we painted the fence. It looks good."]
+        ["The item you ordered is out of stock, we expect it on Friday.", "The item you ordered is out of stock. We expect it on Friday."]
+        ["Okay so maybe add a lamp to the hall, it is dark.", "Okay so maybe add a lamp to the hall. It is dark."]
+        ["Hi Jonas I wanted to ask about the van, we need it on Friday.", "Hi Jonas I wanted to ask about the van. We need it on Friday."]
+        ["Just wanted to say thanks for dinner, we had a great time.", "Just wanted to say thanks for dinner. We had a great time."]
+        ["Should I refund the lamp or send a new one, let me know.", "Should I refund the lamp or send a new one? Let me know."]
+        ["The last bus was full, we had to walk.", "The last bus was full. We had to walk."]
+        ["Sorry I missed your call, I was in a meeting.", "Sorry I missed your call. I was in a meeting."]
+    ] { std.test.assert_eq(case[0], end_run_ons(case[0]) ?? "as it was", case[1]) }
+}
+
+test "a comma inside a sentence stays" {
+    for said in [
+        "If it's already open, you can come in."
+        "You pay a third at the start, a third when the doors are in, and the rest later."
+        "As soon as we know, I'll tell you."
+        "In the letter you sent, we found a mistake."
+        "You're coming on Friday, aren't you?"
+        "I think, we should wait."
+        "When I looked at it, and I did look, it was fine."
+        "The more you wait, the more it is going to cost."
+        "He took the car, the one that is red."
+        "Dana, you can come in."
+        "We need eggs, milk, and the bread is gone."
+        "He said, \"The door is open, you can come in.\""
+        "I bought a lamp, a chair, and a table."
+        "Last week, we moved the shelves."
+        "What I want is when you open it, it should ring."
+        "I wanted to, I just couldn't."
+        "The lid should be, it is closing too fast."
+        "I'd like a chair, please, not a table."
+        "Every time I open the app, it crashes right away."
+        "Every time Dana opens the door, it was stuck."
+        "I know that every time I open it, it crashes."
+        "Now that we have the keys, we can start on Monday."
+        "Now that we have the keys, and the floor is dry, we can start."
+        "Based on what we discussed, I will send the offer today."
+        "Having reviewed the contract, I have two questions."
+        "Assuming you are fine with it, I will book the room."
+        "The next time you come over, we can look at it."
+        "The last time we spoke, you said it was fine."
+        "The day we moved in, it was raining."
+        "The moment you are ready, we can leave."
+        "No matter what you decide, I am with you."
+        "Like I mentioned, the shop is closed on Monday."
+        "Just to be clear, I am not leaving."
+        "Looking at the numbers you sent, we are fine."
+        "Provided that it is dry, we can paint tomorrow."
+        "Depending on what they decided, we can start."
+        "Should you need anything, I am here."
+        "Had I known it was closed, I would have called."
+        "Were it my house, I would paint it."
+        "I think if we leave now, we can make it."
+        "I know when it rains, it leaks."
+        "The van that was parked outside, it is gone."
+        "The proposal I sent last week, we can change it."
+        "All things considered, it was a good week."
+        "So that everyone is prepared, I am sending the plan."
+        "Not only was it late, it was broken."
+        "Were there any problems, I would know."
+        "The lamp is broken, I am afraid."
+        "The updated list, I sent it yesterday."
+        "Anyone interested in the van, please let me know."
+        "So it doesn't fall, we tied it to the fence."
+        "We need a bell where if I ring it twice, it stays on."
+        "There is another one where instead of lamps, it was a row of candles."
+        "The van comes on Monday, which is great."
+        "Her name is Dana Hale, that's with one L, and she starts in June."
+        "I spoke to the baker, who is on holiday from Friday."
+        "So we can park the van, they opened the gate."
+        "We packed the van, we locked the shed, and we drove off."
+        "It was cold, it was dark, it was wet, and it was far."
+    ] { std.test.assert_eq(said, end_run_ons(said) ?? "as it was", "as it was") }
+}

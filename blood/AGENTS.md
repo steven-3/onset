@@ -68,16 +68,15 @@ None of them builds anything or asks for memory at run time.
 
 ## Texts between functions
 
-`text` is ported by several agents at once. What one module of it calls in another is there already with its signature, and with `onset.text.not_ported.yet()` as its body where nobody has ported it. The trap says `bounds_check in onset.text.not_ported.yet`, the backtrace who called.
-
-- The signatures are what the others write against. Whoever ports the body may change one, in a commit of its own that says so and changes its callers.
 - A `str` parameter lends. A function that makes text gives a `str`. One that may leave the text alone gives `Option<str>`, with `None` for "as it was", where Rust has a `Cow` or an `Option<String>`.
 - What is a part of the text that was given is a `view str`, also in a struct: `smart.words.Word` is four of them in 64 bytes and copies nothing. Such a `Vec<Word>` lives as long as the text. Say `from { text }` when the function takes more than one text, or the result also borrows the others, a literal included.
+- A `view str` local, or one in a struct, handed to a function whose result is kept counts as lent for as long as the result. When Blood refuses that, hand it to a small function that takes `str` and gives a `str`, or push it into a new `str`.
+- A struct that holds a list of somebody else's has a `[Word]` field. With `view [Word]` its length is refused (`blood/compiler-bugs/length-of-a-view-field.md`).
 - Where words stand is a `Span` of bytes. Words in lower case are a `Vec<str>`, handed on as `[str]`: up to 23 bytes ask for no memory.
 - `Option<&str>` where nothing and an empty text mean the same is a `str`: `onset.core.strings.at(words, i)` is the word or "".
 - A `Result` that is always `Ok` in Rust is the plain value here.
 - `onset.core.strings` has `split_whitespace`, `trim_matches`, `find`, `strip_suffix` and so on with a closure or a set of characters, for every script. Those of `std.text` know ASCII, or copy.
-- `VocabMatcher.empty()` answers as the Rust one does without words, so whoever takes a vocabulary can be compared before `vocab` is ported.
+- `VocabMatcher.empty()` answers as the Rust one does without words, so a test that needs no vocabulary passes that.
 
 ## From Rust to Blood
 

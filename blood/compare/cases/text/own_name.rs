@@ -44,6 +44,8 @@ pub fn cases(module: &mut Module) {
             "Hi Sophia, it works. Best, uh, ", "I'm Best ", "Ask ",
         ]);
         let after = random.pick(&[".", "", ",", " she runs the shop.", ", who is late.", " from the bakery.", "'s desk.", "?", " and I bake."]);
+        let tells = random.pick(&["he", "he's", "she", "she's", "they", "who", "whom", "my", "our", "your", "it", "we"]);
+        let after = if random.one_in(4) { format!(", {tells} runs the shop.") } else { (*after).to_owned() };
         heard.push(Heard { account, text: format!("{before}{name}{after}"), to_mail: random.one_in(2) });
     }
     module.case("put_right", heard, |it| {

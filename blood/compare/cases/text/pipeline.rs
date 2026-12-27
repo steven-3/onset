@@ -2,7 +2,7 @@ use crate::table::Module;
 use crate::text_accept::{MODES, edited, formatting, mode, test_texts};
 use crate::text_accept_cuts::talked;
 use crate::text_letter::{ACCOUNTS, mails};
-use crate::text_vocab::{other_spelling, vocabulary_for};
+use crate::text_vocab::{other_spelling, strings, vocabulary_for};
 use crate::texts::{self, Random};
 
 use inflect_core::{CodePlace, Mode, ModeKind, ScreenText, VocabEntry};
@@ -151,10 +151,17 @@ fn open_formatting(number: u8) -> open_text::Formatting {
     formatting(number)
 }
 
-/// Every text of the fixtures. A line of the scoreboard says first what it is.
+/// Every text of the fixtures and of the tests of the crate. A line of the scoreboard says first what it is.
 fn fixtures() -> Vec<String> {
-    texts::fixtures()
-        .into_iter()
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/inflect-text/tests");
+    let mut tests: Vec<_> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_file()).collect();
+    tests.sort();
+    let said = tests.iter().flat_map(|path| strings(&std::fs::read_to_string(path).unwrap())).filter(|text| text.contains(' '));
+    let mut all = texts::fixtures();
+    all.extend(said);
+    all.sort();
+    all.dedup();
+    all.into_iter()
         .map(|text| text.strip_prefix("said: ").or(text.strip_prefix("want: ")).map_or(text.clone(), str::to_owned))
         .collect()
 }
