@@ -779,8 +779,9 @@ impl MicAudioSource {
     }
 
     pub fn disarm(&mut self) {
-        if let MicState::PreRoll(mut active) = std::mem::replace(&mut self.state, MicState::Idle) {
+        if let MicState::PreRoll(active) = &mut self.state {
             active.stop_hardware();
+            self.state = MicState::Idle;
         }
     }
 
@@ -1178,6 +1179,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    // Failure mode: a call to close the idle microphone ends a recording and loses its sound.
+    #[test]
+    fn disarm_leaves_a_recording_alone() {
+        let backend = SimBackend::new(SAMPLE_RATE, 1, 64_000);
+        let mut mic = simulated_mic(backend.clone(), 100);
+        mic.start(None).expect("start");
+        let mut sim = backend.take_latest();
+        sim.ingress.push_interleaved(&[0.25f32; 800]);
+        mic.disarm();
+        assert!(mic.is_recording());
+        assert!(sim.alive.load(Ordering::Acquire));
+        assert_eq!(mic.stop().expect("stop").len(), 800);
     }
 
     #[test]
