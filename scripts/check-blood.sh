@@ -45,5 +45,6 @@ in_engine() {
     cargo "$command" --quiet --manifest-path blood/compare/engine/Cargo.toml --target-dir "$out/engine" "$@"
 }
 in_engine test
-ONSET_BLOOD_SERVICES=1 in_engine test --test chatgpt -- --test-threads 1
+# In brackets, as sh keeps a variable that is set for a function.
+(export ONSET_BLOOD_SERVICES=1; in_engine test --test chatgpt -- --test-threads 1)
 in_engine run --bin sequences -- --seconds 30 --from "$(date +%s)"
