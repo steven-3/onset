@@ -363,6 +363,7 @@ pub fn exact(whole: str) -> Vec<str> {
     }
     for at in 0..tokens.len() {
         let token = tokens[at]
+        if is_plain(token) { continue }
         let next: view str = if at + 1 < tokens.len() { tokens[at + 1] } else { "" }
         // No program has a longer name.
         let lower = if token.len() <= 10 { onset.core.chars.lowercase(token) } else { "" }
@@ -373,6 +374,16 @@ pub fn exact(whole: str) -> Vec<str> {
         }
     }
     out
+}
+
+/// Only letters, a capital at most as the first, and no program starts with that one: most words, and none is exact.
+priv fn is_plain(token: str) -> bool {
+    let bytes: [u8] = token
+    match std.text.ascii_lower(bytes[0]) {
+        'c' | 'd' | 'g' | 'k' | 'l' | 'n' | 'p' | 'y' => { return false }
+        _ => {}
+    }
+    std.text.is_ascii_alpha(bytes[0]) && bytes[1..].all(std.text.is_ascii_lower)
 }
 
 /// Orders that say more than the action: "Don't", "Never", "No icons", "Only the first one".
