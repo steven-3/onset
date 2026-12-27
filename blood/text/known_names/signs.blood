@@ -1,0 +1,242 @@
+namespace onset.text.known_names.signs
+
+// Whether the words around an ordinary word say that a name was said: "open cursor" and "the cursor
+// app", not "the cursor blinks". A word counts only in the same clause, and a name with a small
+// letter is a smaller mistake than a name in place of a word, so in doubt the answer is no. The port
+// of `crates/inflect-text/src/known_names/signs.rs`. The word lists take a word in lower case, and
+// "" for no word.
+
+/// A place in a dictation where a name may have been said: `words[start..end]`.
+@derive(Copy)
+pub struct Around {
+    pub words: [onset.text.smart.words.Word]
+    pub start: u64
+    pub end: u64
+}
+
+/// The word `back` places before the name in lower case, or "" when its clause does not have one.
+priv fn before(a: Around, back: u64) -> str {
+    if back > a.start { return "" }
+    for i in a.start - back..a.start {
+        if a.words[i].ends_clause() || a.words[i + 1].starts_line() { return "" }
+    }
+    onset.core.chars.ascii_lowercase(a.words[a.start - back].core)
+}
+
+/// The word `on` places after the name in lower case, or "" when its clause does not have one.
+priv fn after(a: Around, on: u64) -> str {
+    let at = a.end + on - 1
+    if at >= a.words.len() { return "" }
+    for i in a.end..at + 1 {
+        if a.words[i - 1].ends_clause() || a.words[i].starts_line() { return "" }
+    }
+    onset.core.chars.ascii_lowercase(a.words[at].core)
+}
+
+/// Whether `word` is one of `words`, which have a space between them.
+priv fn among(words: str, word: str) -> bool {
+    let from: u64 = 0
+    while from < words.len() {
+        let to = words.find_byte_in(from, words.len(), ' ')
+        if words[from..to] == word { return true }
+        from = to + 1
+    }
+    false
+}
+
+/// Whether the name fits here. `runs` is true when it is an app that runs on this computer.
+pub fn Around.shows(a: Around, heard: onset.text.known_names.list.Heard, sense: onset.text.known_names.list.Sense, runs: bool) -> bool {
+    if sense is .Always { return true }
+    if sense is .Running { return runs }
+    let kind = heard.kind
+    let next = after(a, 1)
+    let listed = among(heard.words, next)
+    if listed && sense is .Thing | .Loose | .Misheard { return false }
+    let prev = before(a, 1)
+    match sense {
+        .Thing => is_all_there_is(a) || is_named(a, kind, next) || is_led_to(a, kind.led_by(prev), prev, next, leads_to)
+            || is_installed(prev, next) || (a.end == a.start + 1 && opens_sentence(a) && (runs || is_about_software(a)))
+        .Loose => is_named(a, kind, next) || is_installed(prev, next)
+            || (is_led_to(a, kind.led_by(prev), prev, next, leads_to) && (runs || is_about_software(a)))
+        .Person => is_named(a, kind, next) || is_installed(prev, next)
+            || (is_led_to(a, gets(prev), prev, next, switches) && (runs || is_about_software(a)))
+        .Misheard => is_version(a, next) || is_installed(prev, next)
+            || ((kind.followed_by(next) || is_led_to(a, gets(prev), prev, next, switches)) && (runs || is_about_software(a)))
+        .Asked => listed || is_led_to(a, talks_to(prev), prev, next, { _ => false })
+        .Only => listed && (is_article(prev) || gets_one(prev)) && (runs || is_about_software(a))
+        .Always | .Running => false
+    }
+}
+
+/// The word after the name says what it is: "the Linear ticket", "Opus 4.5".
+priv fn is_named(a: Around, kind: onset.text.known_names.list.Kind, next: str) -> bool {
+    kind.followed_by(next) || (kind is .Model && is_version(a, next))
+}
+
+/// "I have Qwen installed", "I have Codex running".
+priv fn is_installed(prev: str, next: str) -> bool {
+    (next == "installed" || next == "running") && match prev {
+        "get" | "got" | "had" | "has" | "have" => true
+        _ => false
+    }
+}
+
+/// The name is what a command installs or starts: "brew install docker", "npx supabase".
+pub fn Around.is_typed_as_a_package(a: Around) -> bool {
+    for back in 1..=6 {
+        let word = before(a, back)
+        if word.len() == 0 { return false }
+        if word == "bunx" || word == "npx" { return back == 1 }
+        if installs(word) { return installer(before(a, back + 1)) }
+        // Other packages may stand between, but no words of a sentence.
+        if onset.text.learn.ordinary.is_function_word(word) { return false }
+    }
+    false
+}
+
+/// Nothing was said but the name, and it is heard as two words: "Type script."
+priv fn is_all_there_is(a: Around) -> bool { a.start == 0 && a.end == a.words.len() && a.end > 1 }
+
+priv fn opens_sentence(a: Around) -> bool {
+    a.start == 0 || a.words[a.start].starts_line() || a.words[a.start - 1].ends_sentence()
+}
+
+/// The name follows a word that `leads` to it, or a "to" with one of the words `to` before that, no
+/// article between, and the sentence goes on after it as it does after a name. In "in linear time",
+/// "ask opus questions" and "with notion of" it does not.
+priv fn is_led_to(a: Around, leads: bool, prev: str, next: str, to: fn(str) -> bool) -> bool {
+    if next == "of" || (next.len() > 0 && !onset.text.learn.ordinary.is_function_word(next) && !goes_on(next)) { return false }
+    if leads { return true }
+    if prev != "to" { return false }
+    for back in 2..=6 { if to(before(a, back)) { return true } }
+    false
+}
+
+/// "my", "an" or "the" stands before the name.
+pub fn Around.has_an_article(a: Around) -> bool { is_article(before(a, 1)) }
+
+/// The letters belong to a longer spelling: "N P R", "D U N S M U I R".
+pub fn Around.is_being_spelled(a: Around) -> bool { is_letter(before(a, 1)) || is_letter(after(a, 1)) }
+
+priv fn is_letter(word: str) -> bool { word.len() == 1 && std.text.is_ascii_alpha(word.byte(0)) && word != "a" && word != "i" }
+
+/// "2.5", "4", "two point five" after the name.
+priv fn is_version(a: Around, next: str) -> bool {
+    let dot = next.find_byte_in(0, next.len(), '.')
+    if dot < next.len() && is_digits(next[..dot]) && is_digits(next[dot + 1..]) { return true }
+    is_number(next) && after(a, 2) == "point"
+}
+
+priv fn is_digits(text: str) -> bool {
+    let bytes: [u8] = text
+    bytes.len() > 0 && bytes.all(std.text.is_ascii_digit)
+}
+
+/// Another word in the sentence is one of somebody who works with software, or a name that is no
+/// ordinary word.
+priv fn is_about_software(a: Around) -> bool {
+    let from = a.start
+    while from > 0 && !a.words[from - 1].ends_sentence() { from -= 1 }
+    for i in from..a.start { if onset.text.known_names.is_about_software(a.words[i].core) { return true } }
+    let at = a.end
+    while at < a.words.len() && !a.words[at - 1].ends_sentence() {
+        if onset.text.known_names.is_about_software(a.words[at].core) { return true }
+        at += 1
+    }
+    false
+}
+
+priv fn is_number(word: str) -> bool {
+    match word {
+        "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" => true
+        _ => is_digits(word)
+    }
+}
+
+priv fn installs(word: str) -> bool {
+    match word {
+        "add" | "create" | "exec" | "i" | "install" | "remove" | "uninstall" | "update" | "upgrade" => true
+        _ => false
+    }
+}
+
+priv fn installer(word: str) -> bool {
+    match word {
+        "apt" | "brew" | "bun" | "cargo" | "cask" | "npm" | "pip" | "pnpm" | "yarn" => true
+        _ => false
+    }
+}
+
+priv fn is_article(word: str) -> bool {
+    match word {
+        "a" | "an" | "her" | "his" | "my" | "new" | "old" | "our" | "the" | "their" | "this" | "your" => true
+        _ => false
+    }
+}
+
+/// Words after a name in a sentence that goes on: "open cursor first".
+priv fn goes_on(word: str) -> bool {
+    match word {
+        "again" | "also" | "first" | "instead" | "last" | "next" | "now" | "please" | "right" | "today" | "tomorrow"
+            | "tonight" | "yesterday" => true
+        _ => false
+    }
+}
+
+/// Words before a program somebody gets or starts.
+priv fn gets(word: str) -> bool {
+    match word {
+        "download" | "downloaded" | "downloading" | "install" | "installed" | "installing" | "run" | "running" | "tried"
+            | "try" | "use" | "using" => true
+        _ => false
+    }
+}
+
+/// Verbs before one of a thing: "we get CORS errors", "set CORS headers".
+priv fn gets_one(word: str) -> bool {
+    match word {
+        "add" | "fix" | "get" | "getting" | "got" | "see" | "seeing" | "set" => true
+        _ => false
+    }
+}
+
+/// Verbs that go over from one program to another with "to".
+priv fn switches(word: str) -> bool {
+    match word {
+        "move" | "moved" | "switch" | "switched" | "switching" => true
+        _ => false
+    }
+}
+
+/// Words before somebody who is asked for something.
+priv fn talks_to(word: str) -> bool {
+    match word {
+        "ask" | "asked" | "asking" | "let" | "tell" | "telling" | "told" => true
+        _ => false
+    }
+}
+
+/// Verbs that lead to a place with "to": "switch to", "send it to".
+pub fn leads_to(word: str) -> bool {
+    match word {
+        "add" | "added" | "back" | "connect" | "deploy" | "export" | "forward" | "import" | "log" | "migrate"
+            | "migrated" | "move" | "moved" | "moving" | "port" | "ported" | "post" | "posted" | "publish" | "push"
+            | "pushed" | "send" | "sent" | "set" | "ship" | "switch" | "switched" | "switching" | "sync" | "upload"
+            | "uploaded" => true
+        _ => false
+    }
+}
+
+/// Words that say a sentence is about software.
+pub fn is_software(word: str) -> bool {
+    match word {
+        "agent" | "agents" | "app" | "backend" | "branch" | "browser" | "bug" | "build" | "code" | "codebase"
+            | "commit" | "component" | "config" | "database" | "deploy" | "deployed" | "docs" | "editor" | "endpoint"
+            | "frontend" | "import" | "imports" | "install" | "installed" | "issue" | "issues" | "laptop" | "library"
+            | "locally" | "login" | "migrate" | "migrated" | "migration" | "model" | "models" | "package" | "plugin"
+            | "prompt" | "prompts" | "prototype" | "provider" | "release" | "repo" | "repository" | "request" | "script"
+            | "server" | "terminal" | "test" | "tests" | "thread" | "ticket" | "tickets" | "token" | "tokens" | "update"
+            | "upgrade" | "version" | "webhook" | "website" => true
+        _ => false
+    }
+}

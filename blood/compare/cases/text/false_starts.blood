@@ -1,0 +1,19 @@
+namespace compare.text.false_starts
+
+@derive(std.Json)
+priv struct Edit { rules: str, wrote: str }
+
+priv fn accept(edit: Edit) -> Option<str> { onset.text.false_starts.accept_clean_false_start_output(edit.rules, edit.wrote) }
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "has_false_start_candidate" => c.run(onset.text.false_starts.has_false_start_candidate)
+        "accept" => c.run(accept)
+        _ => {}
+    }
+}
+
+@export("compare_text_false_starts")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}
