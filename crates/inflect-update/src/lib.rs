@@ -24,12 +24,12 @@ use std::time::Duration;
 use thiserror::Error;
 
 /// How long after an automatic check that got its answer the next one starts. A Nightly can come out
-/// several times a day. A check reads two small files, so an hour costs next to nothing.
+/// several times a day. A check reads two small files, so that costs next to nothing.
 pub fn check_interval(channel: UpdateChannel) -> Duration {
-    const HOUR: u64 = 60 * 60;
+    const MINUTE: u64 = 60;
     Duration::from_secs(match channel {
-        UpdateChannel::Nightly => HOUR,
-        UpdateChannel::Stable => 24 * HOUR,
+        UpdateChannel::Nightly => 30 * MINUTE,
+        UpdateChannel::Stable => 24 * 60 * MINUTE,
     })
 }
 
@@ -37,7 +37,7 @@ pub fn check_interval(channel: UpdateChannel) -> Duration {
 /// `failures` in a row got none. A Mac or PC that starts without a network is not left without
 /// updates for a day.
 pub fn retry_delay(failures: u32) -> Duration {
-    const MINUTES: [u64; 4] = [1, 5, 15, 60];
+    const MINUTES: [u64; 4] = [1, 5, 15, 30];
     let step = (failures.saturating_sub(1) as usize).min(MINUTES.len() - 1);
     Duration::from_secs(MINUTES[step] * 60)
 }

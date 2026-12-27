@@ -1565,8 +1565,8 @@ struct Behavior {
         coordinator.settingsChanged(FfiUpdateSettings(channel: .nightly, autoCheck: true), allowAutoSchedule: true)
         try await Task.sleep(for: .milliseconds(300))
         precondition(feed.all.dropFirst(3) == [.nightly], "\(feed.all)")
-        precondition(updateCheckIntervalSecs(channel: .nightly) == 3600 && updateCheckIntervalSecs(channel: .stable) == 86_400)
-        precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 3600, 3600])
+        precondition(updateCheckIntervalSecs(channel: .nightly) == 1800 && updateCheckIntervalSecs(channel: .stable) == 86_400)
+        precondition([1, 2, 3, 4, 9].map { updateRetryDelaySecs(failures: $0) } == [60, 300, 900, 1800, 1800])
         print("PASS a check without an answer is tried again soon, and a new channel is checked at once")
     }
 

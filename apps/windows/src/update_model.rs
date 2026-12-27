@@ -383,14 +383,14 @@ mod tests {
     #[test]
     fn a_check_without_an_answer_is_not_put_off_for_a_day() {
         let minutes = |failures| next_check_after(failures, UpdateChannel::Stable).as_secs() / 60;
-        assert_eq!([1, 2, 3, 4, 50].map(minutes), [1, 5, 15, 60, 60]);
+        assert_eq!([1, 2, 3, 4, 50].map(minutes), [1, 5, 15, 30, 30]);
         assert_eq!(
             [UpdateChannel::Nightly, UpdateChannel::Stable].map(|channel| next_check_after(
                 0, channel
             )
             .as_secs()
                 / 60),
-            [60, 24 * 60]
+            [30, 24 * 60]
         );
     }
 }
