@@ -1,0 +1,94 @@
+namespace compare.engine.helper
+
+@derive(std.Json)
+priv struct Step {
+    what: str
+    after: u64
+    wakes: bool
+    text: str
+    on: bool
+    bytes: Vec<u8>
+    screen: onset.engine.helper.Screen
+    choice: onset.core.settings.HelperSettings
+    events: Vec<onset.engine.helper.agenda.Event>
+    reminders: Vec<onset.engine.helper.agenda.Reminder>
+    zone: onset.engine.helper.agenda.Zone
+}
+
+@derive(std.Json)
+priv struct Run { servers: Vec<onset.core.settings.HelperServer>, told: Vec<onset.core.settings.HelperTold>, start: u64, steps: Vec<Step> }
+
+@derive(std.Json)
+priv struct Said { text: str, view: onset.engine.helper.View, is_needed: bool, link: Option<onset.engine.helper.Link>, agenda_link: Option<onset.engine.helper.agenda.Link> }
+
+priv fn step_said(mut desk: onset.engine.helper.Desk, step: Step, now: u64) -> str {
+    match step.what {
+        "started" => return std.text.from_utf8_lossy(desk.started())
+        "ended" => desk.ended()
+        "connect" => return std.text.from_utf8_lossy(desk.connect(step.text))
+        "stop_connecting" => return std.text.from_utf8_lossy(desk.stop_connecting())
+        "disconnect" => return std.text.from_utf8_lossy(desk.disconnect(step.text))
+        "retry" => return std.text.from_utf8_lossy(desk.retry())
+        "receive" => {
+            let orders = desk.receive(step.bytes, now)
+            return "${orders.open ?? ""} ${orders.restart} ${std.json.encode(orders.save)}"
+        }
+        "pointed" => desk.pointed(step.on, now)
+        "later" => desk.later(now)
+        "opened" => desk.opened()
+        "set_agenda" => {
+            desk.set_agenda(step.events, step.reminders, step.zone, now)
+            let (from, to) = onset.engine.helper.agenda.span(step.zone, now)
+            return "$from $to"
+        }
+        "clear_agenda" => desk.clear_agenda()
+        "stop_kind" => return desk.stop_kind(now) ?? ""
+        "undo_stop" => return desk.undo_stop() ?? ""
+        "reminder_done" => desk.reminder_done(step.text)
+        _ => ()
+    }
+    ""
+}
+
+priv fn run_all(all: Run) -> Vec<Said> {
+    let desk = onset.engine.helper.Desk.new(all.servers, all.told)
+    let now = all.start
+    let wake_at: Option<u64> = .None
+    let said: Vec<Said> = []
+    for step in all.steps {
+        now = if step.wakes { wake_at ?? now } else { now + step.after }
+        let text = step_said(mut desk, step, now)
+        let view = desk.view(step.choice, step.screen, now)
+        wake_at = view.wake_at
+        let id = if view.waiting.len() > 0 { view.waiting[0].id.clone() } else { step.text.clone() }
+        let agenda_link: Option<onset.engine.helper.agenda.Link> = if view.coming.len() > 0 { desk.agenda_link(view.coming[0].id, step.on) } else { .None }
+        said.push(Said { text, is_needed: desk.is_needed(), link: desk.link(id), agenda_link, view })
+    }
+    said
+}
+
+priv fn frame(text: str) -> onset.engine.helper.View {
+    let desk = onset.engine.helper.Desk.new([onset.core.settings.HelperServer { server: "https://mini.example.ts.net", name: "Mini" }], [])
+    let _ = desk.connect("https://mini.example.ts.net").len()
+    let bytes: Vec<u8> = []
+    bytes.push_u32_le(text.len().to_u32())
+    bytes.push_bytes(text)
+    let _ = desk.receive(bytes, 5).restart
+    desk.view(onset.core.settings.HelperSettings {}, onset.engine.helper.Screen { free: true }, 5)
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "run" | "day" => c.run<Run, Vec<Said>> { all => run_all(all) }
+        "frame" => c.run<str, onset.engine.helper.View> { text => frame(text) }
+        "flight" => c.run<str, bool> { title => onset.engine.helper.agenda.flight.is_flight(title) }
+        "meeting" => c.run<str, Option<str>> { text => onset.engine.helper.agenda.meeting.meeting_link([text.clone()]) }
+        "standing_line" => c.run<onset.engine.helper.Standing, str> { standing => onset.engine.helper.standing_line(standing, "https://mini.example.ts.net") }
+        "refusal_line" => c.run<onset.engine.helper.Refusal, str> { why => onset.engine.helper.refusal_line(why) }
+        "restart_pause" => c.run<u32, u64> { ends => onset.engine.helper.restart_pause_ms(ends) }
+        _ => {}
+    }
+}
+
+@export("compare_engine_helper")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 { compare.answer(name, input, time, mut out, table) }
