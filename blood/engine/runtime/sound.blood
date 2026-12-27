@@ -1,0 +1,52 @@
+/// The microphone, or the recorded file that stands in for it (`Engine.set_audio_wav`).
+namespace onset.engine.runtime
+
+fn House.plays_a_file(h: House) -> bool { h.plays_file.load(.SeqCst) }
+
+/// Lets `use_it` have the file. Only when there is one. It is out of its lock meanwhile, which a trap would leave locked
+/// for good.
+fn House.with_file<R: std.Storable>(h: House, use_it: (mut onset.audio.wav.WavSource) -> R) -> R {
+    let file: Option<onset.audio.wav.WavSource> = .None
+    h.file.with({ mut there => std.mem.swap(mut there, mut file) })
+    let source = file ?? onset.audio.wav.WavSource.new("", .Realtime)
+    let made = use_it(mut source)
+    file = .Some(source)
+    // Another file may have been chosen meanwhile.
+    h.file.with({ mut there => if there is .None { std.mem.swap(mut there, mut file) } })
+    made
+}
+
+fn House.start_audio(h: House, device: Option<str>) needs { onset.core.ports.AudioSource, std.sys.Fs } fails { onset.core.error.InflectError } {
+    if !h.plays_a_file() { return onset.core.ports.AudioSource.start(device)? }
+    // Read outside of the lock, which a trap would leave locked for good.
+    let file = h.file.with({ mut file => file.clone() }) ?? onset.audio.wav.WavSource.new("", .Realtime)
+    file.start(std.perf.now_ns())?
+    h.file.with({ mut there => there = .Some(file.clone()) })
+}
+
+fn House.drain_audio(h: House, mut out: Vec<f32>) -> u64 needs { onset.core.ports.AudioSource } fails { onset.core.error.InflectError } {
+    if !h.plays_a_file() { return onset.core.ports.AudioSource.drain(mut out)? }
+    let now = std.perf.now_ns()
+    let more = h.with_file<Vec<f32>>({ mut file =>
+        let more: Vec<f32> = []
+        let _ = file.drain(mut more, now)
+        more
+    })
+    out.append_copy(more)
+    more.len()
+}
+
+fn House.stop_audio(h: House) -> Vec<f32> needs { onset.core.ports.AudioSource } fails { onset.core.error.InflectError } {
+    if !h.plays_a_file() { return onset.core.ports.AudioSource.stop()? }
+    let now = std.perf.now_ns()
+    h.with_file<Vec<f32>>({ mut file => file.stop(now) })
+}
+
+fn House.audio_level(h: House) -> onset.core.audio.AudioLevel needs { onset.core.ports.AudioSource } { if h.plays_a_file() { h.with_file<onset.core.audio.AudioLevel>({ mut file => file.level() }) } else { onset.core.ports.AudioSource.level() } }
+
+fn House.is_audio_exhausted(h: House) -> bool needs { onset.core.ports.AudioSource } { if h.plays_a_file() { h.with_file<bool>({ mut file => file.is_exhausted() }) } else { onset.core.ports.AudioSource.is_exhausted() } }
+
+/// A file has none.
+fn House.microphone(h: House) -> Option<onset.core.audio.Microphone> needs { onset.core.ports.AudioSource } { if h.plays_a_file() { .None } else { onset.core.ports.AudioSource.microphone() } }
+
+fn House.disarm_audio(h: House) needs { onset.core.ports.AudioSource } { if !h.plays_a_file() { onset.core.ports.AudioSource.disarm() } }

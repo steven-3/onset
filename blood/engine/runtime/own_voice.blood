@@ -1,0 +1,48 @@
+/// "Write only my voice": fetches the speaker model, and gives it to the speech helper while the setting is on
+/// and the model is there. Without it every voice is written down, as before. `onset.core.own_voice` has the
+/// rules.
+namespace onset.engine.runtime
+
+struct OwnVoice {
+    /// The speaker model, while dictations are to use it.
+    model: Option<str> = .None
+    /// The speech helper died. It comes back without the speaker model, so that the words of this dictation are safe
+    /// if that was why. The next dictation has it again.
+    rests: bool = false
+    /// The start has looked for a download that Onset quit in the middle of. It looks once: with no network the next
+    /// try is the user's, or the next start's.
+    has_looked: bool = false
+    /// The download under way was begun by the start. When it fails, the setting shows it and no message comes up, as
+    /// nobody asked for anything just now.
+    begun_by_start: bool = false
+}
+
+fn OwnVoice.path(o: OwnVoice) -> Option<str> { if o.rests { .None } else { o.model.clone() } }
+
+fn speaker_model() -> onset.core.ids.ModelId { onset.core.ids.ModelId { text: onset.core.own_voice.SPEAKER_MODEL.clone() } }
+
+/// The setting changed, or the models did.
+fn Actor.refresh_own_voice(mut a: Actor) needs { onset.engine.adapters.Models, onset.core.ports.SttEngine } {
+    a.own_voice.model = if a.settings.own_voice && (try onset.engine.adapters.Models.find(a.paths(), speaker_model())) is .Ok(.Some(model)) { .Some(model.path) } else { .None }
+    // Turned off, it leaves the memory now. During a dictation, or while the recognizer is at work, the next one
+    // brings the change.
+    if a.session is .Idle && a.try_take_recognizer() {
+        onset.core.ports.SttEngine.set_own_voice(a.own_voice.path())
+        a.give_back_recognizer()
+    }
+}
+
+/// Onset has started, and may have quit before the speaker model was there.
+fn Actor.go_on_with_own_voice(mut a: Actor) needs { onset.engine.adapters.Models, Hands } {
+    if std.mem.replace(mut a.own_voice.has_looked, true) { return }
+    let was_under_way = a.download_of(speaker_model()) is .Some(_)
+    a.own_voice_wanted()
+    a.own_voice.begun_by_start = !was_under_way && a.download_of(speaker_model()) is .Some(_)
+}
+
+/// The user turned the setting on or off, or chose another speech model.
+fn Actor.own_voice_wanted(mut a: Actor) needs { onset.engine.adapters.Models, Hands } {
+    if !a.settings.own_voice {
+        if a.download_of(speaker_model()) is .Some(at) { a.cancel_download(at) }
+    } else if a.own_voice.model is .None && a.next_speech_model() is .Some(_) && a.speech_capabilities().can_leave_out_others() { let _ = (try a.start_download(speaker_model())).is_ok() }
+}

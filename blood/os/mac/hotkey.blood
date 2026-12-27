@@ -477,6 +477,7 @@ pub layer onset.core.ports.HotkeyListener.Mac: onset.core.ports.HotkeyListener n
         own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.start(binding, news) })?
     }
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.update_binding(binding) })? }
+    fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { let _ = compile(binding)? }
     fn set_paste_last(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.set_paste_last(binding) })? }
     fn set_talk(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { own.with_mutex<Listener, Result<(), onset.core.error.InflectError>>({ mut l => try l.set_talk(binding) })? }
     fn stop() fails { onset.core.error.InflectError } { own.with_mutex({ mut l => l.stop() }) }

@@ -1,0 +1,1167 @@
+/// The Blood engine behind the Rust tests: `src/lib.rs` beside this file has the same API as the Rust engine, and
+/// calls it here. What the tests pretend, from the microphone to the paste, stays in Rust. Every such call goes
+/// back there as JSON through `Host`.
+namespace compare.engine
+
+shareable extern service Host {
+    /// Rust answers on this thread and keeps the answer until `take`. `sizes` is the length of the text and of
+    /// the sound. Not 0 when the Rust side panicked.
+    @indirect fn ask(at: u64, world: u64, what: [u8], input: [u8], sound: [f32], mut sizes: [u64]) -> i32
+    @indirect fn take(at: u64, mut text: [u8], mut sound: [f32])
+}
+
+pub bundle System = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Threads.Live, onset.os.rights.Rights }
+
+@derive(Copy)
+struct Rust { ask: u64, take: u64, world: u64 }
+
+struct World {
+    rust: Rust
+    /// The language models and the ChatGPT plan as the engine has them outside of tests, when they are asked for.
+    shelf: Option<onset.engine.runtime.ShelfAt> = .None
+}
+
+/// What dropping it takes.
+bundle Ends = { Host, onset.engine.runtime.Outside }
+
+/// What those ask of the system.
+bundle Mac = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Threads.Live, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Net.Live, onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.rsa.System }
+
+fn drop_world(move w: World) needs { Ends } { if w.shelf is .Some(it) { it.end() } }
+
+/// The input of a call that takes none.
+const NOTHING: u64 = 0
+
+/// `ok` holds the value, `error` the name of the error and its text.
+@derive(std.Json)
+struct Answer<T> { ok: Vec<T>, error: Vec<str> }
+
+@derive(std.Json)
+struct Nothing {}
+
+fn error_of(it: [str]) -> onset.core.error.InflectError {
+    let text = if it.len() > 1 { it[1].clone() } else { "" }
+    match it[0] {
+        "Permission" => .Permission(if text == "Microphone" { .Microphone } else if text == "Accessibility" { .Accessibility } else { .InputMonitoring })
+        "NoModel" => .NoModel
+        "Audio" => .Audio(text)
+        "Stt" => .Stt(text)
+        "Llm" => .Llm(text)
+        "Deliver" => .Deliver(text)
+        "Network" => .Network(text)
+        "NotImplemented" => .NotImplemented(text)
+        _ => .Io(text)
+    }
+}
+
+fn error_to(it: onset.core.error.InflectError) -> Vec<str> {
+    match it {
+        .Permission(kind) => ["Permission", match kind { .Microphone => "Microphone", .Accessibility => "Accessibility", .InputMonitoring => "InputMonitoring" }]
+        .NoModel => ["NoModel"]
+        .Audio(text) => ["Audio", text.clone()]
+        .Stt(text) => ["Stt", text.clone()]
+        .Llm(text) => ["Llm", text.clone()]
+        .Deliver(text) => ["Deliver", text.clone()]
+        .Io(text) => ["Io", text.clone()]
+        .Network(text) => ["Network", text.clone()]
+        .NotImplemented(text) => ["NotImplemented", text.clone()]
+    }
+}
+
+fn Rust.call(r: Rust, what: str, input: str, sound: [f32], mut heard: Vec<f32>) -> str needs { Host } {
+    let sizes: [u64; 2] = [0, 0]
+    let went = Host.ask(r.ask, r.world, what, input, sound, mut sizes)
+    // A panic of a Rust fake is a trap here.
+    assert went == 0
+    let text: Vec<u8> = Vec.filled(sizes[0], 0)
+    let more: Vec<f32> = Vec.filled(sizes[1], 0.0)
+    Host.take(r.take, mut text, mut more)
+    heard.append_copy(more)
+    std.text.from_utf8_lossy(text)
+}
+
+fn first<T: std.Clone>(all: Vec<T>) -> T { all[0].clone() }
+
+/// Tells Rust what cannot be read, and traps.
+fn decoded<T: std.Json + std.Clone>(r: Rust, what: str, text: str) -> T needs { Host } {
+    let made: Vec<T> = []
+    let why = ""
+    match try std.json.decode<T>(text) {
+        .Ok(it) => made.push(it)
+        .Err(bad) => { why = bad.format() }
+    }
+    if made.len() == 0 { let _ = r.call("broken", "$what: $why in $text", [], mut []) }
+    assert made.len() == 1
+    first(made)
+}
+
+fn Rust.get<I: std.Json, O: std.Json + std.Clone>(r: Rust, what: str, input: I) -> O needs { Host } {
+    let none: Vec<f32> = []
+    decoded<O>(r, what, r.call(what, std.json.encode(input), [], mut none))
+}
+
+fn open<T: std.Json + std.Clone>(r: Rust, what: str, text: str) -> T needs { Host } fails { onset.core.error.InflectError } {
+    let answer = decoded<Answer<T>>(r, what, text)
+    if answer.error.len() > 0 { fail error_of(answer.error) }
+    assert answer.ok.len() == 1
+    first(answer.ok)
+}
+
+fn Rust.ask<I: std.Json, O: std.Json + std.Clone>(r: Rust, what: str, input: I) -> O needs { Host } fails { onset.core.error.InflectError } {
+    let none: Vec<f32> = []
+    open<O>(r, what, r.call(what, std.json.encode(input), [], mut none))?
+}
+
+fn Rust.do<I: std.Json>(r: Rust, what: str, input: I) needs { Host } fails { onset.core.error.InflectError } { let _ = r.ask<I, Nothing>(what, input)? }
+
+// What has no JSON of its own, or another one than in Rust.
+
+/// `id` is the permission or the model.
+@derive(std.Json)
+struct Status { name: str, id: str = "", trigger: Option<onset.core.session.RecordingTrigger> = .None }
+
+fn status_of(it: onset.core.session.EngineStatus) -> Status {
+    match it {
+        .NeedsPermission(kind) => Status { name: "NeedsPermission", id: match kind { .Microphone => "Microphone", .Accessibility => "Accessibility", .InputMonitoring => "InputMonitoring" } }
+        .NoModel => Status { name: "NoModel" }
+        .LoadingModel(id) => Status { name: "LoadingModel", id: id.text.clone() }
+        .Ready => Status { name: "Ready" }
+        .Recording { trigger } => Status { name: "Recording", trigger: .Some(trigger) }
+        .Transcribing => Status { name: "Transcribing" }
+        .Polishing => Status { name: "Polishing" }
+        .Delivering => Status { name: "Delivering" }
+    }
+}
+
+@derive(std.Json)
+struct Seen { app: Option<onset.core.history.AppContext>, secret: Option<onset.core.secret_field.SecretField>, page: Option<onset.core.page.WebPage>, before: Option<str> = .None }
+
+fn Seen.app_of(s: Seen) -> Option<onset.core.history.AppContext> { if s.app is .Some(app) { .Some(onset.core.history.AppContext { secret: s.secret.clone(), page: s.page.clone(), ..app.clone() }) } else { .None } }
+
+fn seen(app: onset.core.history.AppContext) -> Seen { Seen { app: .Some(app.clone()), secret: app.secret.clone(), page: app.page.clone() } }
+
+@derive(std.Json)
+struct Screen { app_name: str, window_title: Option<str>, before_cursor: str, after_cursor: str, pieces: Vec<str> }
+
+@derive(std.Json)
+struct Field { kind: str, text: str = "", start: u64 = 0, at_end: bool = false, cursor: Option<u64> = .None }
+
+fn Field.text_of(f: Field) -> onset.core.ports.FieldText { onset.core.ports.FieldText { text: f.text.clone(), start: f.start, at_end: f.at_end, cursor: f.cursor } }
+
+@derive(std.Json)
+struct Request { id: u64, system_prompt: str, user_prompt: str, max_tokens: u32, temperature: f32, left_ns: u64 }
+
+fn request(writer: onset.engine.runtime.Writer, r: onset.core.ports.LlmRequest) -> Request { Request { id: writer.id, system_prompt: r.system_prompt.clone(), user_prompt: r.user_prompt.clone(), max_tokens: r.max_tokens, temperature: r.temperature, left_ns: r.deadline_ns.saturating_sub(std.perf.now_ns()) } }
+
+@derive(std.Json)
+struct Build { config: onset.core.provider.ProviderConfig, models_dir: str, warm: onset.core.settings.WarmPolicy, timeout_ns: u64 = 0 }
+
+@derive(std.Json)
+struct Timed { id: u64, ns: u64 }
+
+@derive(std.Json)
+struct Span { id: u64, start: u64, end: u64 }
+
+@derive(std.Json)
+struct Binding { binding: Option<onset.core.settings.HotkeyBinding>, door: u64 = 0 }
+
+@derive(std.Json)
+struct Listen { id: u64, names: Vec<str> }
+
+@derive(std.Json)
+struct Secret { key: onset.core.ids.SecretRef, secret: str }
+
+@derive(std.Json)
+struct Deliver { text: str, behavior: onset.core.settings.PasteBehavior }
+
+@derive(std.Json)
+struct Pull { id: Option<onset.core.ids.ModelId> = .None, spec: Option<onset.core.model.ModelSpec> = .None }
+
+@derive(std.Json)
+struct Pulled { progress: Vec<onset.core.model.DownloadProgress>, done: Vec<Answer<onset.core.model.InstalledModel>> }
+
+@derive(std.Json)
+struct Import { path: str, kind: Option<onset.core.model.ModelKind> }
+
+@derive(std.Json)
+struct Search { query: str, limit: u64 }
+
+@derive(std.Json)
+struct Account { state: str, plan_use: bool = false, email: Option<str>, knows_account: bool, limit_reached: bool, problem: Option<str> }
+
+layer onset.core.ports.AudioSource.Remote(r: Rust): onset.core.ports.AudioSource needs { Host } {
+    fn start(device: Option<str>) fails { onset.core.error.InflectError } { r.do("audio.start", device)? }
+    fn drain(mut out: Vec<f32>) -> u64 fails { onset.core.error.InflectError } {
+        let more: Vec<f32> = []
+        let _ = open<Nothing>(r, "audio.drain", r.call("audio.drain", "null", [], mut more))?
+        out.append_copy(more)
+        more.len()
+    }
+    fn stop() -> Vec<f32> fails { onset.core.error.InflectError } {
+        let tail: Vec<f32> = []
+        let _ = open<Nothing>(r, "audio.stop", r.call("audio.stop", "null", [], mut tail))?
+        tail
+    }
+    fn level() -> onset.core.audio.AudioLevel { r.get("audio.level", NOTHING) }
+    fn list_devices() -> Vec<onset.core.audio.AudioDevice> fails { onset.core.error.InflectError } { r.ask<u64, Vec<onset.core.audio.AudioDevice>>("audio.devices", NOTHING)? }
+    fn set_warm_policy(policy: onset.core.settings.WarmPolicy) fails { onset.core.error.InflectError } { r.do("audio.warm", policy)? }
+    fn disarm() { let _: Nothing = r.get("audio.disarm", NOTHING) }
+    fn is_exhausted() -> bool { r.get("audio.exhausted", NOTHING) }
+    fn requires_microphone_permission() -> bool { r.get("audio.asks", NOTHING) }
+    fn microphone() -> Option<onset.core.audio.Microphone> { r.get("audio.microphone", NOTHING) }
+}
+
+/// Where Rust sends what the system says of the memory.
+struct Pressure { door: std.sync.Sink<onset.core.ports.MemoryPressure> }
+
+layer onset.core.ports.ComputerMemory.Remote(r: Rust): onset.core.ports.ComputerMemory needs { Host } {
+    fn total_bytes() -> Option<u64> { r.get("memory.total", NOTHING) }
+    fn watch(move changed: std.sync.Sink<onset.core.ports.MemoryPressure>) -> Option<onset.core.ports.MemoryWatch> {
+        let door = onset.os.context.lend<Pressure>(move Shared.new(Pressure { door: changed }))
+        if r.get<u64, bool>("memory.watch", door) { return .Some(onset.core.ports.MemoryWatch { id: door }) }
+        onset.os.context.take_back_with<Pressure>(door, drop_pressure)
+        .None
+    }
+    fn stop_watching(watch: onset.core.ports.MemoryWatch) {
+        let _: Nothing = r.get("memory.stop", NOTHING)
+        onset.os.context.take_back_with<Pressure>(watch.id, drop_pressure)
+    }
+}
+
+fn drop_pressure(move p: Pressure) {
+    let Pressure { door } = move p
+    std.sync.Sink.release(move door)
+}
+
+@export("compare_engine_memory")
+pub fn memory_is(door: u64, pressure: u32) {
+    if move onset.os.context.share_of<Pressure>(door) is .Some(own) {
+        own.with({ p => p.door.try_send(if pressure == 0 { .Normal } else if pressure == 1 { .Short } else { .Critical }).is_ok() })
+        Shared.release_with(move own, drop_pressure)
+    }
+}
+
+layer onset.core.ports.SttEngine.Remote(r: Rust): onset.core.ports.SttEngine needs { Host } {
+    fn load(model_path: str) fails { onset.core.error.InflectError } { r.do("stt.load", model_path)? }
+    fn warm_up(model_path: str) fails { onset.core.error.InflectError } { r.do("stt.warm_up", model_path)? }
+    fn unload() { let _: Nothing = r.get("stt.unload", NOTHING) }
+    fn set_own_voice(model: Option<str>) { let _: Nothing = r.get("stt.own_voice", model) }
+    fn is_loaded() -> bool { r.get("stt.is_loaded", NOTHING) }
+    fn capabilities() -> onset.core.model.ModelCapabilities { r.get("stt.capabilities", NOTHING) }
+    fn transcribe(audio: [f32], opts: onset.core.ports.SttOptions) -> onset.core.transcript.Transcript fails { onset.core.error.InflectError } {
+        let none: Vec<f32> = []
+        open<onset.core.transcript.Transcript>(r, "stt.transcribe", r.call("stt.transcribe", std.json.encode(opts), audio, mut none))?
+    }
+    fn start_stream(opts: onset.core.ports.SttOptions) -> onset.core.ports.SttStream fails { onset.core.error.InflectError } { onset.core.ports.SttStream { id: r.ask<onset.core.ports.SttOptions, u64>("stt.start_stream", opts)? } }
+    fn feed(stream: onset.core.ports.SttStream, audio: [f32]) fails { onset.core.error.InflectError } {
+        let none: Vec<f32> = []
+        let _ = open<Nothing>(r, "stt.feed", r.call("stt.feed", std.json.encode(stream.id), audio, mut none))?
+    }
+    fn listen_for(stream: onset.core.ports.SttStream, names: [str]) fails { onset.core.error.InflectError } {
+        let all: Vec<str> = []
+        for name in names { all.push(name.clone()) }
+        r.do("stt.listen_for", Listen { id: stream.id, names: all })?
+    }
+    fn live(stream: onset.core.ports.SttStream) -> onset.core.ports.LiveText { r.get("stt.live", stream.id) }
+    fn finish(stream: onset.core.ports.SttStream) -> onset.core.transcript.Transcript fails { onset.core.error.InflectError } { r.ask<u64, onset.core.transcript.Transcript>("stt.finish", stream.id)? }
+    fn drop_stream(stream: onset.core.ports.SttStream) { let _: Nothing = r.get("stt.drop_stream", stream.id) }
+    fn worker_pid() -> Option<u32> { r.get("stt.pid", NOTHING) }
+    fn transcribe_unless_interrupted(audio: [f32], opts: onset.core.ports.SttOptions, turn: u64) -> Option<onset.core.transcript.Transcript> fails { onset.core.error.InflectError } {
+        let none: Vec<f32> = []
+        last_of(open<Vec<onset.core.transcript.Transcript>>(r, "stt.transcribe_unless", r.call("stt.transcribe_unless", std.json.encode(Unless { opts: opts.clone(), turn }), audio, mut none))?)
+    }
+}
+
+@derive(std.Json)
+struct Unless { opts: onset.core.ports.SttOptions, turn: u64 }
+
+layer onset.core.ports.SttInterrupt.Remote(r: Rust): onset.core.ports.SttInterrupt needs { Host } {
+    fn turn() -> u64 { r.get("turns.turn", NOTHING) }
+    fn interrupt() { let _: Nothing = r.get("turns.interrupt", NOTHING) }
+    fn stop() { let _: Nothing = r.get("turns.stop", NOTHING) }
+}
+
+/// Where Rust sends the keys.
+struct Keys { door: std.sync.Sink<onset.core.ports.HotkeyNews> }
+
+fn drop_keys(move k: Keys) {
+    let Keys { door } = move k
+    std.sync.Sink.release(move door)
+}
+
+layer onset.core.ports.HotkeyListener.Remote(r: Rust): onset.core.ports.HotkeyListener needs { Host } {
+    fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<onset.core.ports.HotkeyNews>) fails { onset.core.error.InflectError } {
+        let door = onset.os.context.lend<Keys>(move Shared.new(Keys { door: news }))
+        // Rust gives back the door of the listener before this one.
+        match try r.ask<Binding, u64>("keys.start", Binding { binding: .Some(binding.clone()), door }) {
+            .Ok(before) => if before > 0 { onset.os.context.take_back_with<Keys>(before, drop_keys) }
+            .Err(why) => {
+                onset.os.context.take_back_with<Keys>(door, drop_keys)
+                fail why.clone()
+            }
+        }
+    }
+    fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { r.do("keys.update", Binding { binding: .Some(binding.clone()) })? }
+    fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { r.do("keys.check", Binding { binding: .Some(binding.clone()) })? }
+    fn set_paste_last(binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } { r.do("keys.paste_last", Binding { binding: binding.clone() })? }
+    fn stop() fails { onset.core.error.InflectError } {
+        let door = r.ask<u64, u64>("keys.stop", NOTHING)?
+        if door > 0 { onset.os.context.take_back_with<Keys>(door, drop_keys) }
+    }
+    fn tap_stats() -> onset.core.diagnostics.HotkeyTapStats { r.get("keys.stats", NOTHING) }
+    fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { r.ask<u64, onset.core.diagnostics.HotkeyTapCheck>("keys.ensure", NOTHING)? }
+}
+
+/// `what` is 0 for a key (`HotkeyEventKind`, `at_ms`), 1 for the first event (tap, unit) and 2 for a count of
+/// taps switched on again.
+@export("compare_engine_key")
+pub fn key_came(door: u64, what: u32, kind: u32, number: u64) {
+    let news: onset.core.ports.HotkeyNews = match what {
+        0 => .Pressed(onset.core.ports.HotkeyEvent { kind: match kind { 0 => .Down, 1 => .Up, 2 => .DoubleTap, 3 => .Cancel, _ => .PasteLast }, at_ms: number })
+        1 => .FirstEvent { tap_kind: if kind == 0 { .Active } else { .ListenOnly }, unit: if number == 0 { .MachTicks } else if number == 1 { .Nanoseconds } else { .CallbackTime } }
+        _ => .Reenabled { count: number }
+    }
+    if move onset.os.context.share_of<Keys>(door) is .Some(own) {
+        own.with({ k => k.door.try_send(news).is_ok() })
+        Shared.release_with(move own, drop_keys)
+    }
+}
+
+layer onset.core.ports.TextInjector.Remote(r: Rust): onset.core.ports.TextInjector needs { Host } {
+    fn deliver(text: str, behavior: onset.core.settings.PasteBehavior) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { r.ask<Deliver, onset.core.ports.DeliveryOutcome>("paste.deliver", Deliver { text: text.clone(), behavior })? }
+    fn paste_and_put_back(text: str) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { r.ask<str, onset.core.ports.DeliveryOutcome>("paste.again", text)? }
+}
+
+layer onset.core.ports.Permissions.Remote(r: Rust): onset.core.ports.Permissions needs { Host } {
+    fn check(kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState { r.get("rights.check", kind) }
+    fn request(kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState fails { onset.core.error.InflectError } { r.ask<onset.core.error.PermissionKind, onset.core.ports.PermissionState>("rights.request", kind)? }
+    fn open_settings(kind: onset.core.error.PermissionKind) fails { onset.core.error.InflectError } { r.do("rights.open", kind)? }
+    fn can_post_events() -> bool { r.get("rights.can_post", NOTHING) }
+    fn is_secure_keyboard_input_enabled() -> bool { r.get("rights.secure_input", NOTHING) }
+}
+
+fn first_char(text: str) -> Option<std.text.Char> {
+    for c in text.chars() { return .Some(c) }
+    .None
+}
+
+layer onset.core.ports.FrontApp.Remote(r: Rust): onset.core.ports.FrontApp needs { Host } {
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { r.ask<u64, Seen>("front.current", NOTHING)?.app_of() }
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { last_of(r.ask<u64, Vec<onset.core.secret_field.SecretField>>("front.secret_field", NOTHING)?) }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } {
+        let it = r.ask<u64, Seen>("front.now", NOTHING)?
+        onset.core.ports.FrontNow { app: it.app_of(), before_cursor: if it.before is .Some(text) { first_char(text) } else { .None } }
+    }
+    fn web_page(app: onset.core.history.AppContext) -> Option<onset.core.page.WebPage> { r.get("front.page", seen(app)) }
+    fn account_name() -> Option<str> { r.get("front.account", NOTHING) }
+    fn app_names() -> Vec<str> { r.get("front.apps", NOTHING) }
+    fn screen_text(budget_ms: u64) -> Option<onset.core.ports.ScreenText> {
+        let .Some(it) = r.get<u64, Option<Screen>>("front.screen", budget_ms) else { return .None }
+        .Some(onset.core.ports.ScreenText { app_name: it.app_name.clone(), window_title: it.window_title.clone(), before_cursor: it.before_cursor.clone(), after_cursor: it.after_cursor.clone(), pieces: it.pieces.clone() })
+    }
+    fn pasted_field(app: onset.core.history.AppContext) -> Option<onset.core.ports.PastedField> { if r.get<Seen, Option<u64>>("field.open", seen(app)) is .Some(id) { .Some(onset.core.ports.PastedField { id }) } else { .None } }
+    fn field_cursor(field: onset.core.ports.PastedField) -> Option<u64> { r.get("field.cursor", field.id) }
+    fn read_field(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> onset.core.ports.FieldRead {
+        let it: Field = r.get("field.read", Span { id: field.id, start: range.start, end: range.end })
+        if it.kind == "text" { .Text(it.text_of()) } else if it.kind == "left" { .Left } else { .Unreadable }
+    }
+    fn read_field_after_leaving(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> Option<onset.core.ports.FieldText> {
+        let it: Field = r.get("field.read_after", Span { id: field.id, start: range.start, end: range.end })
+        if it.kind == "text" { .Some(it.text_of()) } else { .None }
+    }
+    fn is_back_in_field(field: onset.core.ports.PastedField) -> bool { r.get("field.is_back", field.id) }
+    fn wait_for_field(field: onset.core.ports.PastedField, at_most_ms: u64) -> onset.core.ports.FieldNews { r.get("field.wait", Timed { id: field.id, ns: at_most_ms * 1_000_000 }) }
+    fn forget_field(field: onset.core.ports.PastedField) { let _: Nothing = r.get("field.forget", field.id) }
+}
+
+layer onset.core.ports.SecretStore.Remote(r: Rust): onset.core.ports.SecretStore needs { Host } {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { last_of(r.ask<onset.core.ids.SecretRef, Vec<str>>("secrets.get", key)?) }
+    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { r.do("secrets.set", Secret { key: key.clone(), secret: secret.clone() })? }
+    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { r.do("secrets.delete", key)? }
+}
+
+/// The account renews its token on a thread of its own, which no layer with something in it may reach. So this
+/// one finds the Rust side in the environment, and a process has one engine at a time that uses it.
+layer SecretsOfTheProcess: onset.core.ports.SecretStore needs { Host, onset.os.homes.Environment } {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { last_of(rust_of_the_process()?.ask<onset.core.ids.SecretRef, Vec<str>>("secrets.get", key)?) }
+    fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError } { rust_of_the_process()?.do("secrets.set", Secret { key: key.clone(), secret: secret.clone() })? }
+    fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { rust_of_the_process()?.do("secrets.delete", key)? }
+}
+
+fn number_in(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
+
+fn rust_of_the_process() -> Rust needs { onset.os.homes.Environment } fails { onset.core.error.InflectError } {
+    let text = onset.os.homes.Environment.var(c"ONSET_BLOOD_SERVICES") ?? ""
+    let parts = std.text.split(text, " ")
+    if parts.len() != 3 { fail .Io("nobody keeps secrets here") }
+    Rust { ask: number_in(parts[0]), take: number_in(parts[1]), world: number_in(parts[2]) }
+}
+
+layer onset.core.ports.EngineObserver.Remote(r: Rust): onset.core.ports.EngineObserver needs { Host } {
+    fn on_status_changed(status: onset.core.session.EngineStatus) { let _: Nothing = r.get("tell.status", status_of(status)) }
+    fn on_audio_level(level: onset.core.audio.AudioLevel) { let _: Nothing = r.get("tell.level", level) }
+    fn on_partial_text(text: str) { let _: Nothing = r.get("tell.partial", text) }
+    fn on_dictation_finished(entry: onset.core.history.HistoryEntry) { let _: Nothing = r.get("tell.finished", entry) }
+    fn on_dictation_saved(entry: onset.core.history.HistoryEntry) { let _: Nothing = r.get("tell.saved", entry) }
+    fn on_dictation_unsaved(entry: onset.core.history.HistoryEntry) { let _: Nothing = r.get("tell.unsaved", entry) }
+    fn on_style_chosen(choice: onset.core.style.StyleChoice) { let _: Nothing = r.get("tell.style", choice) }
+    fn on_word_learned(word: onset.core.vocab.LearnedWord) { let _: Nothing = r.get("tell.word", word) }
+    fn on_download_progress(progress: onset.core.model.DownloadProgress) { let _: Nothing = r.get("tell.progress", progress) }
+    fn on_error(error: onset.core.error.InflectError) { let _: Nothing = r.get("tell.error", error_to(error)) }
+    fn shows_live_text() -> bool { r.get("tell.shows_live", NOTHING) }
+}
+
+/// How often a wait for Rust asks whether it is still wanted.
+const LOOK_EVERY: u64 = 2_000_000
+
+fn Rust.pull(r: Rust, what: Pull, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel needs { Host } fails { onset.core.error.InflectError } {
+    let id: u64 = r.get("models.pull", what)
+    let is_told = false
+    loop {
+        if !is_told && cancelled() {
+            let _: Nothing = r.get("models.cancel", id)
+            is_told = true
+        }
+        let news: Pulled = r.get("models.pulled", Timed { id, ns: LOOK_EVERY })
+        for progress in news.progress { on_progress(progress) }
+        if news.done.len() > 0 {
+            if news.done[0].error.len() > 0 { fail error_of(news.done[0].error) }
+            return news.done[0].ok[0].clone()
+        }
+    }
+}
+
+layer onset.engine.adapters.Models.Remote(r: Rust): onset.engine.adapters.Models needs { Host } {
+    fn catalog() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } { r.ask<u64, Vec<onset.core.model.ModelSpec>>("models.catalog", NOTHING)? }
+    fn installed(_paths: onset.core.paths.DataPaths) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError } { r.ask<u64, Vec<onset.core.model.InstalledModel>>("models.installed", NOTHING)? }
+    fn find(_paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> Option<onset.core.model.InstalledModel> fails { onset.core.error.InflectError } { last_of(r.ask<onset.core.ids.ModelId, Vec<onset.core.model.InstalledModel>>("models.find", id)?) }
+    fn pull(_paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } { r.pull(Pull { id: .Some(id.clone()) }, cancelled, on_progress)? }
+    fn pull_spec(_paths: onset.core.paths.DataPaths, spec: onset.core.model.ModelSpec, cancelled: () -> bool, on_progress: onset.core.model.DownloadProgress -> ()) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } { r.pull(Pull { spec: .Some(spec.clone()) }, cancelled, on_progress)? }
+    fn retry_delays() -> Vec<u64> { r.get("models.delays", NOTHING) }
+    fn import(_paths: onset.core.paths.DataPaths, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel fails { onset.core.error.InflectError } { r.ask<Import, onset.core.model.InstalledModel>("models.import", Import { path: path.clone(), kind })? }
+    fn remove(_paths: onset.core.paths.DataPaths, id: onset.core.ids.ModelId) -> bool fails { onset.core.error.InflectError } { r.ask<onset.core.ids.ModelId, bool>("models.remove", id)? }
+    fn disk_usage(_paths: onset.core.paths.DataPaths) -> onset.models.store.DiskUsage fails { onset.core.error.InflectError } { r.ask<u64, onset.models.store.DiskUsage>("models.usage", NOTHING)? }
+    fn lookup(url_or_ref: str) -> onset.models.huggingface.Repo fails { onset.core.error.InflectError } { r.ask<str, onset.models.huggingface.Repo>("models.lookup", url_or_ref)? }
+    fn search(query: str, limit: u64) -> Vec<onset.models.huggingface.SearchResult> fails { onset.core.error.InflectError } { r.ask<Search, Vec<onset.models.huggingface.SearchResult>>("models.search", Search { query: query.clone(), limit })? }
+    fn inspect(candidate: onset.models.huggingface.Candidate) -> onset.models.gguf.Inspection fails { onset.core.error.InflectError } { r.ask<onset.models.huggingface.Candidate, onset.models.gguf.Inspection>("models.inspect", candidate)? }
+}
+
+layer onset.engine.runtime.Writers.Remote(r: Rust): onset.engine.runtime.Writers needs { Host } {
+    fn build(_shelf: onset.engine.runtime.ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, warm: onset.core.settings.WarmPolicy) -> onset.engine.runtime.Writer fails { onset.core.error.InflectError } { onset.engine.runtime.Writer { id: r.ask<Build, u64>("llm.build", Build { config: config.clone(), models_dir: models_dir.clone(), warm })? } }
+    fn build_apple(_shelf: onset.engine.runtime.ShelfAt) -> Option<onset.engine.runtime.Writer> { if r.get<u64, Option<u64>>("llm.apple", NOTHING) is .Some(id) { .Some(onset.engine.runtime.Writer { id }) } else { .None } }
+    fn check(_shelf: onset.engine.runtime.ShelfAt, config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict { r.get("llm.check", Build { config: config.clone(), models_dir: models_dir.clone(), warm: onset.core.settings.WarmPolicy {}, timeout_ns }) }
+    fn hold(writer: onset.engine.runtime.Writer) { let _: Nothing = r.get("llm.hold", writer.id) }
+    fn let_go(writer: onset.engine.runtime.Writer) { let _: Nothing = r.get("llm.let_go", writer.id) }
+    fn warm(writer: onset.engine.runtime.Writer, deadline_ns: u64) fails { onset.core.error.InflectError } { r.do("llm.warm", Timed { id: writer.id, ns: deadline_ns.saturating_sub(std.perf.now_ns()) })? }
+    fn unload(writer: onset.engine.runtime.Writer) { let _: Nothing = r.get("llm.unload", writer.id) }
+    fn worker_pid(writer: onset.engine.runtime.Writer) -> Option<u32> { r.get("llm.pid", writer.id) }
+    fn is_ready_now(writer: onset.engine.runtime.Writer) -> bool { r.get("llm.is_ready", writer.id) }
+    fn is_made_for_dictation(writer: onset.engine.runtime.Writer) -> bool { r.get("llm.for_dictation", writer.id) }
+    fn prime(writer: onset.engine.runtime.Writer, it: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } { r.do("llm.prime", request(writer, it))? }
+    fn complete(writer: onset.engine.runtime.Writer, it: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } {
+        let id: u64 = r.get("llm.complete", request(writer, it))
+        let is_told = false
+        loop {
+            if !is_told && is_cancelled() {
+                let _: Nothing = r.get("llm.give_up", id)
+                is_told = true
+            }
+            let done: Vec<Answer<onset.core.ports.LlmResponse>> = r.get("llm.completed", Timed { id, ns: LOOK_EVERY })
+            if done.len() > 0 {
+                if done[0].error.len() > 0 { fail error_of(done[0].error) }
+                return done[0].ok[0].clone()
+            }
+        }
+    }
+    fn cancel(writer: onset.engine.runtime.Writer) { let _: Nothing = r.get("llm.cancel", writer.id) }
+}
+
+/// Where Rust says that the plan may be used.
+struct SignedIn { door: std.sync.Sink<()> }
+
+fn drop_signed_in(move s: SignedIn) {
+    let SignedIn { door } = move s
+    std.sync.Sink.release(move door)
+}
+
+/// `is_it` when the plan may be used. The other call, the last one, says that the sign-in is over.
+@export("compare_engine_signed_in")
+pub fn signed_in(door: u64, is_it: bool) {
+    if !is_it {
+        onset.os.context.take_back_with<SignedIn>(door, drop_signed_in)
+        return
+    }
+    if move onset.os.context.share_of<SignedIn>(door) is .Some(own) {
+        own.with({ s => s.door.try_send(()).is_ok() })
+        Shared.release_with(move own, drop_signed_in)
+    }
+}
+
+@derive(std.Json)
+struct SignIn { another: bool, door: u64 }
+
+layer onset.engine.runtime.Plan.Remote(r: Rust): onset.engine.runtime.Plan needs { Host } {
+    fn status(_shelf: onset.engine.runtime.ShelfAt) -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError } {
+        let it = r.ask<u64, Account>("plan.status", NOTHING)?
+        onset.llm.chatgpt.account.Status {
+            state: match it.state { "SignedOut" => .SignedOut, "WaitingForBrowser" => .WaitingForBrowser, "Connected" => .Connected { plan_use: it.plan_use }, _ => .SignInAgain }
+            email: it.email.clone()
+            knows_account: it.knows_account
+            limit_reached: it.limit_reached
+            problem: it.problem.clone()
+        }
+    }
+    fn start_sign_in(_shelf: onset.engine.runtime.ShelfAt, another_account: bool, move done: std.sync.Sink<()>) -> str fails { onset.core.error.InflectError } {
+        let door = onset.os.context.lend<SignedIn>(move Shared.new(SignedIn { door: done }))
+        r.ask<SignIn, str>("plan.sign_in", SignIn { another: another_account, door })?
+    }
+    fn cancel_sign_in(_shelf: onset.engine.runtime.ShelfAt) { let _: Nothing = r.get("plan.cancel", NOTHING) }
+    fn disconnect(_shelf: onset.engine.runtime.ShelfAt) -> bool fails { onset.core.error.InflectError } { r.ask<u64, bool>("plan.disconnect", NOTHING)? }
+    fn prepare(_shelf: onset.engine.runtime.ShelfAt, _model: str, deadline_ns: u64) fails { onset.core.error.InflectError } { r.do("plan.prepare", deadline_ns.saturating_sub(std.perf.now_ns()))? }
+}
+
+/// Runs an errand of the engine, with Rust for all it asks of the system.
+@export("compare_engine_run")
+pub fn run(errand: u64, step: u32) -> i32 {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        let .Some(number) = onset.engine.runtime.world_of(errand) else { return 1 }
+        let .Some(r) = rust_of(number) else { return 1 }
+        if shelf_of(number) is .Some(_) {
+            provide { std.Unsafe } { provide {
+                Host, Mac, onset.os.rights.Rights, onset.engine.runtime.Runner
+                onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
+                onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
+                onset.os.homes.Environment, SecretsOfTheProcess, onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
+                onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+            } {
+                onset.engine.runtime.run_errand(errand, step)
+            } }
+            return 1
+        }
+        provide { std.Unsafe } { provide {
+            Host, System, onset.engine.runtime.Runner
+            onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
+            onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
+            onset.core.ports.SecretStore.Remote(r), onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
+            onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
+        } {
+            onset.engine.runtime.run_errand(errand, step)
+        } }
+        1
+    } }
+}
+
+fn rust_of(world: u64) -> Option<Rust> needs { Ends } {
+    let found: Option<Rust> = .None
+    if move onset.os.context.share_of<World>(world) is .Some(own) {
+        found = .Some(own.with({ w => w.rust }))
+        Shared.release_with(move own, drop_world)
+    }
+    found
+}
+
+fn shelf_of(world: u64) -> Option<onset.engine.runtime.ShelfAt> needs { Ends } {
+    let found: Option<onset.engine.runtime.ShelfAt> = .None
+    if move onset.os.context.share_of<World>(world) is .Some(own) {
+        found = own.with({ w => w.shelf })
+        Shared.release_with(move own, drop_world)
+    }
+    found
+}
+
+struct Held { engine: onset.engine.runtime.Engine, world: u64 }
+
+fn drop_held(move h: Held) needs { Ends } {
+    let Held { engine, world } = move h
+    onset.engine.runtime.end(move engine)
+    onset.os.context.take_back_with<World>(world, drop_world)
+}
+
+@derive(std.Json)
+struct Open { root: str, local_root: str, is_app: bool, language: Option<str>, run: u64, models_dir: str, services: Option<Services> }
+
+/// Where the ChatGPT plan is, for a test that wants the engine's own.
+@derive(std.Json)
+struct Services { issuer: str, api: str }
+
+fn shelf_for(services: Option<Services>, paths: onset.core.paths.DataPaths) -> Option<onset.engine.runtime.ShelfAt> needs { std.sys.Env, onset.engine.runtime.Outside } {
+    let .Some(at) = services else { return .None }
+    match move (try onset.engine.runtime.Shelf.new(paths, onset.llm.chatgpt.account.Endpoints { issuer: at.issuer.clone(), api: at.api.clone() })) {
+        .Ok(made) => .Some(onset.engine.runtime.lend(move made))
+        .Err(_) => .None
+    }
+}
+
+/// 0 when it did not open: the answer then says why.
+@export("compare_engine_open")
+pub fn open_engine(ask: u64, take: u64, world: u64, input: [u8]) -> u64 {
+    let r = Rust { ask, take, world }
+    let number: u64 = 0
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.engine.runtime.Runner, onset.os.homes.Environment, SecretsOfTheProcess } {
+        let how: Open = decoded(r, "open", std.text.from_utf8_lossy(input))
+        let paths = onset.core.paths.DataPaths.from_roots(how.root, how.local_root).with_models_dir(how.models_dir)
+        let shelf = shelf_for(how.services, paths)
+        let own = onset.os.context.lend<World>(move Shared.new(World { rust: r, shelf }))
+        match move (try onset.engine.runtime.Engine.open(onset.engine.runtime.Caller { call: how.run, world: own, shelf: shelf ?? onset.engine.runtime.ShelfAt {} }, paths, if how.is_app { .File } else { .Disabled }, how.language)) {
+            .Ok(engine) => { number = onset.os.context.lend<Held>(move Shared.new(Held { engine, world: own })) }
+            .Err(why) => {
+                onset.os.context.take_back_with<World>(own, drop_world)
+                r.answer<Nothing>(.Err(why.clone()))
+            }
+        }
+    } }
+    number
+}
+
+fn Rust.answer<T: std.Json + std.Clone>(r: Rust, it: Result<T, onset.core.error.InflectError>) needs { Host } {
+    let answer: Answer<T> = match it {
+        .Ok(value) => Answer { ok: [value.clone()], error: [] }
+        .Err(why) => Answer { ok: [], error: error_to(why) }
+    }
+    let _ = r.call("answer", std.json.encode(answer), [], mut [])
+}
+
+@export("compare_engine_shut")
+pub fn shut(engine: u64) {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        if move onset.os.context.share_of<Held>(engine) is .Some(own) {
+            own.with({ h => h.engine.shutdown() })
+            Shared.release_with(move own, drop_held)
+        }
+    } }
+}
+
+@export("compare_engine_end")
+pub fn end_engine(engine: u64) {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        onset.os.context.take_back_with<Held>(engine, drop_held)
+    } }
+}
+
+@derive(std.Json)
+struct Learn { id: onset.core.ids.HistoryId, edited: str }
+
+@derive(std.Json)
+struct Access { permissions: onset.core.ports.PermissionStates, status: Status }
+
+@derive(std.Json)
+struct File { path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId> }
+
+@derive(std.Json)
+struct Polish { text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<Seen> }
+
+@derive(std.Json)
+struct ArmState { state: onset.core.diagnostics.HotkeyArmState, reason: Option<str> }
+
+@derive(std.Json)
+struct Update { step: onset.engine.log.UpdateStep, version: Option<str>, reason: Option<str> }
+
+@derive(std.Json)
+struct InFront { bundle_id: Option<str>, name: str }
+
+fn progress(r: Rust, it: onset.core.model.DownloadProgress) needs { Host } { let _: Nothing = r.get("pull.progress", it) }
+
+fn last_of<T: std.Clone>(all: Vec<T>) -> Option<T> { if all.len() > 0 { .Some(all[all.len() - 1].clone()) } else { .None } }
+
+fn as_list<T: std.Clone>(it: Option<T>) -> Vec<T> { if it is .Some(one) { [one.clone()] } else { [] } }
+
+fn account(it: onset.llm.chatgpt.account.Status) -> Account {
+    let state = match it.state { .SignedOut => "SignedOut", .WaitingForBrowser => "WaitingForBrowser", .Connected { .. } => "Connected", .SignInAgain => "SignInAgain" }
+    Account { state, plan_use: it.state is .Connected { plan_use } && plan_use, email: it.email.clone(), knows_account: it.knows_account, limit_reached: it.limit_reached, problem: it.problem.clone() }
+}
+
+/// Calls the function of the engine named `what`. The answer goes to Rust as an `Answer`. 0 when it trapped or the engine is gone.
+@export("compare_engine_call")
+pub fn call(engine: u64, ask: u64, take: u64, world: u64, what: [u8], input: [u8]) -> i32 {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+        let .Some(own) = move onset.os.context.share_of<Held>(engine) else { return 0 }
+        let r = Rust { ask, take, world }
+        if shelf_of(own.with({ h => h.world })) is .Some(_) {
+            provide { std.Unsafe } { provide { Host, Mac, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.os.homes.Environment, SecretsOfTheProcess, onset.engine.runtime.Plan.Real } {
+                own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
+            } }
+            Shared.release_with(move own, drop_held)
+            return 1
+        }
+        provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.engine.runtime.Plan.Remote(r) } {
+            own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
+        } }
+        Shared.release_with(move own, drop_held)
+        1
+    } }
+}
+
+fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) needs { Host, onset.engine.runtime.Hands, onset.engine.adapters.Models, onset.engine.runtime.Plan } {
+    match what {
+        "start" => call_start(e, r)
+        "stop" => call_stop(e, r)
+        "stop_if_nothing_waits" => call_stop_if_nothing_waits(e, r)
+        "ensure_hotkey_active" => call_ensure_hotkey_active(e, r)
+        "status" => call_status(e, r)
+        "speech_model_failed_to_load" => call_speech_model_failed_to_load(e, r)
+        "load_speech_model" => call_load_speech_model(e, r)
+        "is_model_loaded" => call_is_model_loaded(e, r)
+        "helper_pids" => call_helper_pids(e, r)
+        "unload_models" => call_unload_models(e, r)
+        "set_audio_wav" => call_set_audio_wav(e, r, input)
+        "set_observer" => call_set_observer(e, r, input)
+        "settings" => call_settings(e, r)
+        "update_settings" => call_update_settings(e, r, input)
+        "use_settings" => call_use_settings(e, r, input)
+        "auto_here" => call_auto_here(e, r)
+        "list_modes" => call_list_modes(e, r)
+        "create_mode" => call_create_mode(e, r, input)
+        "update_mode" => call_update_mode(e, r, input)
+        "delete_mode" => call_delete_mode(e, r, input)
+        "list_vocab" => call_list_vocab(e, r)
+        "create_vocab" => call_create_vocab(e, r, input)
+        "update_vocab" => call_update_vocab(e, r, input)
+        "delete_vocab" => call_delete_vocab(e, r, input)
+        "learn_from_correction" => call_learn_from_correction(e, r, input)
+        "undo_learned" => call_undo_learned(e, r, input)
+        "query_history" => call_query_history(e, r, input)
+        "history_entry" => call_history_entry(e, r, input)
+        "delete_history_entry" => call_delete_history_entry(e, r, input)
+        "clear_history" => call_clear_history(e, r)
+        "list_models" => call_list_models(e, r)
+        "catalog_models" => call_catalog_models(e, r)
+        "installed_models" => call_installed_models(e, r)
+        "start_model_download" => call_start_model_download(e, r, input)
+        "start_model_spec_download" => call_start_model_spec_download(e, r, input)
+        "cancel_model_download" => call_cancel_model_download(e, r, input)
+        "pull_model" => call_pull_model(e, r, input)
+        "pull_model_spec" => call_pull_model_spec(e, r, input)
+        "delete_model" => call_delete_model(e, r, input)
+        "import_local_model" => call_import_local_model(e, r, input)
+        "model_disk_usage" => call_model_disk_usage(e, r)
+        "lookup_huggingface_model" => call_lookup_huggingface_model(e, r, input)
+        "search_huggingface_models" => call_search_huggingface_models(e, r, input)
+        "inspect_huggingface_candidate" => call_inspect_huggingface_candidate(e, r, input)
+        "add_huggingface_model" => call_add_huggingface_model(e, r, input)
+        "select_model" => call_select_model(e, r, input)
+        "create_provider" => call_create_provider(e, r, input)
+        "update_provider" => call_update_provider(e, r, input)
+        "delete_provider" => call_delete_provider(e, r, input)
+        "test_provider" => call_test_provider(e, r, input)
+        "set_provider_api_key" => call_set_provider_api_key(e, r, input)
+        "delete_provider_api_key" => call_delete_provider_api_key(e, r, input)
+        "has_provider_api_key" => call_has_provider_api_key(e, r, input)
+        "check_permission" => call_check_permission(e, r, input)
+        "access" => call_access(e, r)
+        "request_permission" => call_request_permission(e, r, input)
+        "open_permission_settings" => call_open_permission_settings(e, r, input)
+        "list_microphones" => call_list_microphones(e, r)
+        "begin_dictation" => call_begin_dictation(e, r, input)
+        "end_dictation" => call_end_dictation(e, r)
+        "cancel_dictation" => call_cancel_dictation(e, r)
+        "transcribe_file" => call_transcribe_file(e, r, input)
+        "polish_text" => call_polish_text(e, r, input)
+        "diagnostics" => call_diagnostics(e, r)
+        "log_hotkey_arm_state" => call_log_hotkey_arm_state(e, r, input)
+        "log_update" => call_log_update(e, r, input)
+        "app_in_front" => call_app_in_front(e, r, input)
+        "chatgpt_status" => call_chatgpt_status(e, r)
+        "start_chatgpt_sign_in" => call_start_chatgpt_sign_in(e, r, input)
+        "cancel_chatgpt_sign_in" => call_cancel_chatgpt_sign_in(e, r)
+        "disconnect_chatgpt" => call_disconnect_chatgpt(e, r)
+        _ => { assert false }
+    }
+}
+
+fn call_start(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.start()?
+        Nothing {}
+    })
+}
+
+fn call_stop(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.stop()?
+        Nothing {}
+    })
+}
+
+fn call_stop_if_nothing_waits(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<bool>(try { e.stop_if_nothing_waits()? })
+}
+
+fn call_ensure_hotkey_active(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.ensure_hotkey_active()?
+        Nothing {}
+    })
+}
+
+fn call_status(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Status>(.Ok(status_of(e.status())))
+}
+
+fn call_speech_model_failed_to_load(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<bool>(.Ok(e.speech_model_failed_to_load()))
+}
+
+fn call_load_speech_model(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.load_speech_model()?
+        Nothing {}
+    })
+}
+
+fn call_is_model_loaded(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<bool>(.Ok(e.is_model_loaded()))
+}
+
+fn call_helper_pids(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<onset.engine.runtime.HelperPids>(.Ok(e.helper_pids()))
+}
+
+fn call_unload_models(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.unload_models()?
+        Nothing {}
+    })
+}
+
+fn call_set_audio_wav(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Option<str> = decoded(r, "set_audio_wav", input)
+    r.answer<Nothing>(try {
+        e.set_audio_wav(i)?
+        Nothing {}
+    })
+}
+
+fn call_set_observer(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: bool = decoded(r, "set_observer", input)
+    e.set_observer(i)
+    r.answer<Nothing>(.Ok(Nothing {}))
+}
+
+fn call_settings(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<onset.core.settings.Settings>(.Ok(e.settings()))
+}
+
+fn call_update_settings(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.settings.Settings = decoded(r, "update_settings", input)
+    r.answer<Nothing>(try {
+        e.update_settings(i)?
+        Nothing {}
+    })
+}
+
+fn call_use_settings(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.settings.Settings = decoded(r, "use_settings", input)
+    r.answer<Nothing>(try {
+        e.use_settings(i)?
+        Nothing {}
+    })
+}
+
+fn call_auto_here(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<onset.core.style.StyleChoice>(try { e.auto_here()? })
+}
+
+fn call_list_modes(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Vec<onset.core.mode.Mode>>(.Ok(e.list_modes()))
+}
+
+fn call_create_mode(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.mode.Mode = decoded(r, "create_mode", input)
+    r.answer<onset.core.mode.Mode>(try { e.create_mode(i)? })
+}
+
+fn call_update_mode(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.mode.Mode = decoded(r, "update_mode", input)
+    r.answer<onset.core.mode.Mode>(try { e.update_mode(i)? })
+}
+
+fn call_delete_mode(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ModeId = decoded(r, "delete_mode", input)
+    r.answer<Nothing>(try {
+        e.delete_mode(i)?
+        Nothing {}
+    })
+}
+
+fn call_list_vocab(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Vec<onset.core.vocab.VocabEntry>>(try { e.list_vocab()? })
+}
+
+fn call_create_vocab(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.vocab.VocabEntry = decoded(r, "create_vocab", input)
+    r.answer<onset.core.vocab.VocabEntry>(try { e.create_vocab(i)? })
+}
+
+fn call_update_vocab(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.vocab.VocabEntry = decoded(r, "update_vocab", input)
+    r.answer<onset.core.vocab.VocabEntry>(try { e.update_vocab(i)? })
+}
+
+fn call_delete_vocab(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.VocabId = decoded(r, "delete_vocab", input)
+    r.answer<bool>(try { e.delete_vocab(i)? })
+}
+
+fn call_learn_from_correction(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Learn = decoded(r, "learn_from_correction", input)
+    r.answer<Vec<onset.core.vocab.VocabEntry>>(try { as_list(e.learn_from_correction(i.id, i.edited)?) })
+}
+
+fn call_undo_learned(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.vocab.LearnedWord = decoded(r, "undo_learned", input)
+    r.answer<bool>(try { e.undo_learned(i)? })
+}
+
+fn call_query_history(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.engine.history_store.Query = decoded(r, "query_history", input)
+    r.answer<Vec<onset.core.history.HistoryEntry>>(try { e.query_history(i)? })
+}
+
+fn call_history_entry(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.HistoryId = decoded(r, "history_entry", input)
+    r.answer<Vec<onset.core.history.HistoryEntry>>(try { as_list(e.history_entry(i)?) })
+}
+
+fn call_delete_history_entry(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.HistoryId = decoded(r, "delete_history_entry", input)
+    r.answer<bool>(try { e.delete_history_entry(i)? })
+}
+
+fn call_clear_history(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.clear_history()?
+        Nothing {}
+    })
+}
+
+fn call_list_models(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<onset.engine.runtime.ModelList>(try { e.list_models()? })
+}
+
+fn call_catalog_models(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Vec<onset.core.model.ModelSpec>>(try { e.catalog_models()? })
+}
+
+fn call_installed_models(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Vec<onset.core.model.InstalledModel>>(try { e.installed_models()? })
+}
+
+fn call_start_model_download(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ModelId = decoded(r, "start_model_download", input)
+    r.answer<Nothing>(try {
+        e.start_model_download(i)?
+        Nothing {}
+    })
+}
+
+fn call_start_model_spec_download(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.model.ModelSpec = decoded(r, "start_model_spec_download", input)
+    r.answer<Nothing>(try {
+        e.start_model_spec_download(i)?
+        Nothing {}
+    })
+}
+
+fn call_cancel_model_download(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ModelId = decoded(r, "cancel_model_download", input)
+    r.answer<bool>(try { e.cancel_model_download(i)? })
+}
+
+fn call_pull_model(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.adapters.Models } {
+    let i: onset.core.ids.ModelId = decoded(r, "pull_model", input)
+    r.answer<onset.core.model.InstalledModel>(try { e.pull_model(i, { it => progress(r, it) })? })
+}
+
+fn call_pull_model_spec(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.adapters.Models } {
+    let i: onset.core.model.ModelSpec = decoded(r, "pull_model_spec", input)
+    r.answer<onset.core.model.InstalledModel>(try { e.pull_model_spec(i, { it => progress(r, it) })? })
+}
+
+fn call_delete_model(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ModelId = decoded(r, "delete_model", input)
+    r.answer<Nothing>(try {
+        e.delete_model(i)?
+        Nothing {}
+    })
+}
+
+fn call_import_local_model(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Import = decoded(r, "import_local_model", input)
+    r.answer<onset.core.model.InstalledModel>(try { e.import_local_model(i.path, i.kind)? })
+}
+
+fn call_model_disk_usage(e: onset.engine.runtime.Engine, r: Rust) needs { Host, onset.engine.adapters.Models } {
+    r.answer<onset.models.store.DiskUsage>(try { e.model_disk_usage()? })
+}
+
+fn call_lookup_huggingface_model(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.adapters.Models } {
+    let i: str = decoded(r, "lookup_huggingface_model", input)
+    r.answer<onset.models.huggingface.Repo>(try { e.lookup_huggingface_model(i)? })
+}
+
+fn call_search_huggingface_models(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.adapters.Models } {
+    let i: Search = decoded(r, "search_huggingface_models", input)
+    r.answer<Vec<onset.models.huggingface.SearchResult>>(try { e.search_huggingface_models(i.query, i.limit)? })
+}
+
+fn call_inspect_huggingface_candidate(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.adapters.Models } {
+    let i: onset.models.huggingface.Candidate = decoded(r, "inspect_huggingface_candidate", input)
+    r.answer<onset.models.gguf.Inspection>(try { e.inspect_huggingface_candidate(i)? })
+}
+
+fn call_add_huggingface_model(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.adapters.Models } {
+    let i: Import = decoded(r, "add_huggingface_model", input)
+    r.answer<onset.core.model.InstalledModel>(try { e.add_huggingface_model(i.path, i.kind)? })
+}
+
+fn call_select_model(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ModelId = decoded(r, "select_model", input)
+    r.answer<Nothing>(try {
+        e.select_model(i)?
+        Nothing {}
+    })
+}
+
+fn call_create_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.provider.ProviderConfig = decoded(r, "create_provider", input)
+    r.answer<onset.core.provider.ProviderConfig>(try { e.create_provider(i)? })
+}
+
+fn call_update_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.provider.ProviderConfig = decoded(r, "update_provider", input)
+    r.answer<onset.core.provider.ProviderConfig>(try { e.update_provider(i)? })
+}
+
+fn call_delete_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ProviderId = decoded(r, "delete_provider", input)
+    r.answer<Nothing>(try {
+        e.delete_provider(i)?
+        Nothing {}
+    })
+}
+
+fn call_test_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.ProviderId = decoded(r, "test_provider", input)
+    r.answer<onset.llm.http.Verdict>(try { e.test_provider(i)? })
+}
+
+fn call_set_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Secret = decoded(r, "set_provider_api_key", input)
+    r.answer<Nothing>(try {
+        e.set_provider_api_key(i.key, i.secret)?
+        Nothing {}
+    })
+}
+
+fn call_delete_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.SecretRef = decoded(r, "delete_provider_api_key", input)
+    r.answer<Nothing>(try {
+        e.delete_provider_api_key(i)?
+        Nothing {}
+    })
+}
+
+fn call_has_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.ids.SecretRef = decoded(r, "has_provider_api_key", input)
+    r.answer<bool>(try { e.has_provider_api_key(i)? })
+}
+
+fn call_check_permission(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.error.PermissionKind = decoded(r, "check_permission", input)
+    r.answer<onset.core.ports.PermissionState>(.Ok(e.check_permission(i)))
+}
+
+fn call_access(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Vec<Access>>(.Ok(if e.access() is .Some(it) { [Access { permissions: it.permissions, status: status_of(it.status) }] } else { [] }))
+}
+
+fn call_request_permission(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.error.PermissionKind = decoded(r, "request_permission", input)
+    r.answer<onset.core.ports.PermissionState>(try { e.request_permission(i)? })
+}
+
+fn call_open_permission_settings(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.error.PermissionKind = decoded(r, "open_permission_settings", input)
+    r.answer<Nothing>(try {
+        e.open_permission_settings(i)?
+        Nothing {}
+    })
+}
+
+fn call_list_microphones(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Vec<onset.core.audio.AudioDevice>>(try { e.list_microphones()? })
+}
+
+fn call_begin_dictation(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: onset.core.session.RecordingTrigger = decoded(r, "begin_dictation", input)
+    r.answer<Nothing>(try {
+        e.begin_dictation(i)?
+        Nothing {}
+    })
+}
+
+fn call_end_dictation(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.end_dictation()?
+        Nothing {}
+    })
+}
+
+fn call_cancel_dictation(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.cancel_dictation()?
+        Nothing {}
+    })
+}
+
+fn call_transcribe_file(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: File = decoded(r, "transcribe_file", input)
+    r.answer<onset.engine.runtime.TranscriptionRun>(try { e.transcribe_file(i.path, i.model, i.mode)? })
+}
+
+fn call_polish_text(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Polish = decoded(r, "polish_text", input)
+    r.answer<onset.engine.runtime.PolishRun>(try { e.polish_text(i.text, i.mode, i.timeout_ms, if i.app is .Some(it) { it.app_of() } else { .None })? })
+}
+
+fn call_diagnostics(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<onset.core.diagnostics.DiagnosticsSnapshot>(.Ok(e.diagnostics()))
+}
+
+fn call_log_hotkey_arm_state(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: ArmState = decoded(r, "log_hotkey_arm_state", input)
+    e.log_hotkey_arm_state(i.state, i.reason)
+    r.answer<Nothing>(.Ok(Nothing {}))
+}
+
+fn call_log_update(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: Update = decoded(r, "log_update", input)
+    e.log_update(i.step, i.version, i.reason)
+    r.answer<Nothing>(.Ok(Nothing {}))
+}
+
+fn call_app_in_front(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: InFront = decoded(r, "app_in_front", input)
+    e.app_in_front(i.bundle_id, i.name)
+    r.answer<Nothing>(.Ok(Nothing {}))
+}
+
+fn call_chatgpt_status(e: onset.engine.runtime.Engine, r: Rust) needs { Host, onset.engine.runtime.Plan } {
+    r.answer<Account>(try { account(e.chatgpt_status()?) })
+}
+
+fn call_start_chatgpt_sign_in(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host, onset.engine.runtime.Plan, onset.engine.runtime.Hands } {
+    let i: bool = decoded(r, "start_chatgpt_sign_in", input)
+    r.answer<str>(try { e.start_chatgpt_sign_in(i)? })
+}
+
+fn call_cancel_chatgpt_sign_in(e: onset.engine.runtime.Engine, r: Rust) needs { Host, onset.engine.runtime.Plan } {
+    r.answer<Nothing>(try {
+        e.cancel_chatgpt_sign_in()?
+        Nothing {}
+    })
+}
+
+fn call_disconnect_chatgpt(e: onset.engine.runtime.Engine, r: Rust) needs { Host, onset.engine.runtime.Plan } {
+    r.answer<bool>(try { e.disconnect_chatgpt()? })
+}

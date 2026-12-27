@@ -1,0 +1,62 @@
+# The Rust engine's own tests on the Blood engine: this library has the name and the API of
+# `inflect-engine`, and `bridge.blood` beside it runs the engine. `make blood` runs them.
+[package]
+name = "onset-blood-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[lib]
+name = "inflect_engine"
+doctest = false
+
+[workspace]
+
+[dependencies]
+rust-engine = { package = "inflect-engine", path = "../../../crates/inflect-engine" }
+inflect-audio = { path = "../../../crates/inflect-audio" }
+inflect-core = { path = "../../../crates/inflect-core" }
+inflect-llm = { path = "../../../crates/inflect-llm" }
+inflect-platform = { path = "../../../crates/inflect-platform" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+inflect-text = { path = "../../../crates/inflect-text" }
+inflect-models = { path = "../../../crates/inflect-models" }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "ring-io"] }
+
+[[test]]
+name = "traps"
+path = "tests/traps.rs"
+
+[[test]]
+name = "model_selection"
+path = "../../../crates/inflect-engine/tests/model_selection.rs"
+
+[[test]]
+name = "chatgpt"
+path = "../../../crates/inflect-engine/tests/chatgpt.rs"
+
+[[test]]
+name = "diagnostics_and_logging"
+path = "../../../crates/inflect-engine/tests/diagnostics_and_logging.rs"
+
+[[test]]
+name = "engine_runtime"
+path = "../../../crates/inflect-engine/tests/engine_runtime.rs"
+
+[[test]]
+name = "hotkey_lifecycle"
+path = "../../../crates/inflect-engine/tests/hotkey_lifecycle.rs"
+
+[[test]]
+name = "local_llm_cancel"
+path = "../../../crates/inflect-engine/tests/local_llm_cancel.rs"
+
+# The Blood engine is built with optimisation, and the two are compared by what comes first.
+[profile.dev]
+opt-level = 2
+debug = 1

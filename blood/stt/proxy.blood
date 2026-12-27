@@ -486,6 +486,7 @@ pub layer onset.core.ports.SttEngine.Helper(config: Config, turns: Shared<Turns>
     let engine: Shared<Mutex<Engine>> = shared(config, turns)
     defer end_shared(move engine)
     fn load(model_path: str) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.load(model_path) })? }
+    fn warm_up(model_path: str) fails { onset.core.error.InflectError } { engine.with_mutex<Engine, Result<(), onset.core.error.InflectError>>({ mut e => try e.warm_up(model_path) })? }
     fn unload() { engine.with_mutex({ mut e => e.unload() }) }
     fn set_own_voice(model: Option<str>) { engine.with_mutex({ mut e => e.set_own_voice(model) }) }
     fn is_loaded() -> bool { engine.with_mutex({ mut e => e.is_loaded() }) }

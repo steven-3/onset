@@ -30,6 +30,9 @@ pub fn build(config: onset.core.provider.ProviderConfig, models_dir: str) -> Pro
     }
 }
 
+/// The file of a model on this computer.
+pub fn Provider.file(p: Provider) -> Option<str> { if p is .Local(path) { .Some(path.clone()) } else { .None } }
+
 pub fn end(move p: Provider) needs { onset.os.mac.http.System } {
     match move p {
         .OpenAi(it) => it.end()

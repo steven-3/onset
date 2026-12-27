@@ -1,0 +1,274 @@
+/// Writes a text that is not a dictation under way: a recorded file, or a text the app hands over. It waits for the
+/// model on a thread of its own.
+namespace onset.engine.runtime
+
+@derive(std.Json)
+pub struct TranscriptionRun {
+    pub raw_text: str
+    pub final_text: str
+    pub audio_ms: u32
+    pub timings: onset.core.history.Timings
+}
+
+@derive(std.Json)
+pub struct PolishRun {
+    pub raw_text: str
+    pub final_text: str
+    pub mode_id: onset.core.ids.ModeId
+    pub used_llm: bool
+    pub fallback_reason: Option<str>
+    /// What the language model wrote, whether or not it was used.
+    pub model_text: Option<str>
+    pub rules_ms: u32
+    pub llm_ms: Option<u32>
+    pub total_ms: u32
+}
+
+/// How a text is written. It holds its models.
+struct PolishJob {
+    mode: onset.core.mode.Mode
+    writer: Option<WriterFor>
+    /// The installed model, for when Apple's turns out to be missing.
+    instead: Option<Writer>
+    /// Clean's model is still loading, so the rules write this text.
+    is_not_ready: bool
+    wait: u64
+    vocab: Vec<onset.core.vocab.VocabEntry>
+    matcher: Shared<onset.text.vocab.VocabMatcher>
+    bare: Shared<onset.text.nearby.Nearby>
+    smart_formatting: bool
+    /// The app the text is for, when the caller knows it.
+    app: Option<onset.core.history.AppContext>
+}
+
+@derive(Copy)
+struct WriterFor { writer: Writer, by: By }
+
+fn drop_polish_job(move j: PolishJob) {
+    let PolishJob { matcher, bare, .. } = move j
+    Shared.release(move matcher)
+    Shared.release(move bare)
+}
+
+fn Actor.polish_job(mut a: Actor, mode: onset.core.mode.Mode, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>) -> PolishJob needs { Ports } {
+    let writer: Option<WriterFor> = if a.editor(.None, mode) is .Model { writer: it, by } { .Some(WriterFor { writer: it, by }) } else { .None }
+    // Whether this Mac runs Apple's model shows only when it is asked.
+    let instead: Option<Writer> = if writer is .Some(it) && it.by is .Apple { a.local_writer_for(mode) } else { .None }
+    let wait_ms = std.num.max(timeout_ms ?? a.settings.llm_timeout_ms, 1)
+    let is_not_ready = false
+    if only_cuts(mode) && timeout_ms is .None {
+        wait_ms = std.num.min(wait_ms, CLEAN_WAIT_MS)
+        // As after a release: the next text finds the model loaded.
+        if writer is .Some(cold) && !Writers.is_ready_now(cold.writer) {
+            is_not_ready = true
+            writer = .None
+            a.warm_writer(cold.writer, .Local, mode)
+        }
+    }
+    // Held first: with short memory the next line lets go of an idle model at once.
+    if writer is .Some(it) { Writers.hold(it.writer) }
+    if instead is .Some(it) { Writers.hold(it) }
+    if writer is .Some(_) || is_not_ready { a.rearm_idle_unload() }
+    PolishJob {
+        mode: mode.clone()
+        writer
+        instead
+        is_not_ready
+        wait: wait_ms.to_u64() * MS
+        vocab: a.vocab_entries.clone()
+        matcher: a.vocab_matcher.share()
+        bare: a.bare_names.share()
+        smart_formatting: a.settings.smart_formatting
+        app: app.clone()
+    }
+}
+
+/// Writes `transcript`, and says which words of the vocabulary were in it.
+fn run_polish(house: Shared<House>, move job: PolishJob, transcript: onset.core.transcript.Transcript) -> (PolishRun, Vec<onset.core.ids.VocabId>) needs { Writers, Hands } {
+    let made = write_text(house, job, transcript)
+    if job.writer is .Some(it) { Writers.let_go(it.writer) }
+    if job.instead is .Some(it) { Writers.let_go(it) }
+    drop_polish_job(move job)
+    made
+}
+
+fn write_text(house: Shared<House>, job: PolishJob, transcript: onset.core.transcript.Transcript) -> (PolishRun, Vec<onset.core.ids.VocabId>) needs { Writers, Hands } {
+    let started = std.perf.now_ns()
+    let writer = job.writer
+    if writer is .Some(it) && it.by is .Apple && (try Writers.warm(it.writer, started + job.wait)) is .Err(why) && is_apple_missing("$why") { writer = if job.instead is .Some(other) { .Some(WriterFor { writer: other, by: .Local }) } else { .None } }
+    let by: By = if writer is .Some(it) { it.by } else if only_cuts(job.mode) { .Local } else { .Service }
+    let how = Making { mode: job.mode.clone(), formatting: onset.text.smart.Formatting.for_language(job.smart_formatting, transcript.language), prompt_formatting: onset.text.smart.Formatting.for_language(job.smart_formatting, .None), by }
+    let about = About { to_mail: job.app is .Some(app) && onset.core.style.is_mail(app), place: onset.core.style.CodePlace.of(job.app, job.mode.kind), own_name: house.with({ h => h.own_name() }) }
+    let draft = job.matcher.with({ matcher => job.bare.with({ bare => Draft.new(transcript.text, .Heard, how, matcher, about, bare) }) })
+    if writer is .Some(it) && Writers.is_made_for_dictation(it.writer) { draft.for_dictation_model(taught(job.vocab)) }
+    let run = PolishRun {
+        raw_text: transcript.text.clone()
+        final_text: ""
+        mode_id: job.mode.id.clone()
+        used_llm: false
+        fallback_reason: .None
+        model_text: .None
+        rules_ms: elapsed_ms(started)
+        llm_ms: .None
+        total_ms: 0
+    }
+    let sources = draft.sources()
+    let .Some(it) = writer else {
+        if job.mode.polish is .Llm(_) {
+            // The rules lay a prompt out. Nothing is missing.
+            if draft.prompt is .None { run.fallback_reason = .Some("no language model for this mode") }
+        } else if job.is_not_ready && sources.len() > 0 { run.fallback_reason = .Some("local model not ready") }
+        run.final_text = draft.rules.clone()
+        run.total_ms = elapsed_ms(started)
+        return (run, draft.hits)
+    }
+    // With nothing to ask the text still gets what every answer would have given, as a dictation does.
+    let asked = std.perf.now_ns()
+    let deadline = asked + job.wait
+    let answers = Answers {}
+    for source in sources { if !answers.has(source) && std.perf.now_ns() < deadline { answers.add(source, ask_and_wait(house, it, draft.request(source, job.vocab, deadline), deadline)) } }
+    let wrote: Vec<str> = []
+    for source in sources { if answers.text(source) is .Some(text) { wrote.push(text) } }
+    if wrote.len() > 0 { run.model_text = .Some(std.text.join(wrote, "\n")) }
+    if sources.len() > 0 { run.llm_ms = .Some(elapsed_ms(asked)) }
+    let finished = job.matcher.with({ matcher => draft.finish(answers, matcher) })
+    run.used_llm = finished.used
+    run.fallback_reason = finished.why_not
+    run.final_text = finished.text
+    run.total_ms = elapsed_ms(started)
+    (run, finished.hits)
+}
+
+/// A request somebody waits for until its deadline, and no longer.
+struct Single { writer: Writer, request: onset.core.ports.LlmRequest, is_given_up: Shared<Atomic<bool>>, to: std.sync.Sink<Answer> }
+
+fn drop_single(move s: Single) {
+    let Single { is_given_up, to, .. } = move s
+    Shared.release(move is_given_up)
+    std.sync.Sink.release(move to)
+}
+
+fn ask_for_one(move s: Single) needs { Writers } {
+    let Single { writer, request, is_given_up, to } = move s
+    let made = answer_of(try Writers.complete(writer, request, { => is_given_up.with({ it => it.load(.SeqCst) }) }), MAX_LLM_TOKENS)
+    Shared.release(move is_given_up)
+    let _ = to.try_send(made).is_ok()
+    std.sync.Sink.release(move to)
+}
+
+/// One request, given up at `deadline` without ending the helper.
+fn ask_and_wait(house: Shared<House>, it: WriterFor, request: onset.core.ports.LlmRequest, deadline: u64) -> Answer needs { Writers, Hands } {
+    let asked = if it.by.is_local() { onset.core.ports.LlmRequest { deadline_ns: deadline + LOCAL_ANSWER_LIMIT, ..request.clone() } } else { request.clone() }
+    let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+    let is_given_up = Shared.new(Atomic.new(false))
+    Writers.hold(it.writer)
+    let single = Single { writer: it.writer, request: asked, is_given_up: is_given_up.share(), to: answers.sink() }
+    let is_started = start(house, Hire { name: "llm-sync", kin: .Writer, writer: .Some(it.writer) }, move Work.AskOnce(single))
+    if !is_started { Writers.let_go(it.writer) }
+    let made: Answer = if !is_started { .Err(.Failed("spawn rewrite: no thread left")) } else {
+        match answers.recv_timeout(deadline.saturating_sub(std.perf.now_ns())) {
+            .Ok(wrote) => wrote
+            .Err(_) => {
+                is_given_up.with({ flag => flag.store(true, .SeqCst) })
+                Writers.cancel(it.writer)
+                .Err(.TooSlow)
+            }
+        }
+    }
+    Shared.release(move is_given_up)
+    std.sync.Channel.release(move answers)
+    made
+}
+
+struct PolishText { job: PolishJob, text: str, reply: Reply<Result<PolishRun, onset.core.error.InflectError>> }
+
+fn drop_polish_text(move p: PolishText) {
+    let PolishText { job, reply, .. } = move p
+    drop_polish_job(move job)
+    drop_reply(move reply)
+}
+
+fn polish_a_text(house: Shared<House>, move p: PolishText) needs { Writers, Hands } {
+    let PolishText { job, text, reply } = move p
+    let (run, hits) = run_polish(house, move job, onset.core.transcript.Transcript { text, ..empty_transcript() })
+    if hits.len() > 0 { house.with({ h => h.send(move Msg.RecordVocabHits(hits.clone())) }) }
+    answer(move reply, .Ok(run))
+}
+
+struct FileJob {
+    path: str
+    /// The model to hear it with.
+    model: Option<onset.core.ids.ModelId>
+    loaded: Option<onset.core.ids.ModelId>
+    options: onset.core.ports.SttOptions
+    job: PolishJob
+    reply: Reply<Result<TranscriptionRun, onset.core.error.InflectError>>
+}
+
+fn drop_file_job(move f: FileJob) {
+    let FileJob { job, reply, .. } = move f
+    drop_polish_job(move job)
+    drop_reply(move reply)
+}
+
+fn Actor.transcribe_file(mut a: Actor, path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>, move reply: Reply<Result<TranscriptionRun, onset.core.error.InflectError>>) needs { Ports } {
+    let target: Option<onset.core.ids.ModelId> = if model is .Some(id) { .Some(id.clone()) } else if a.settings.speech_model is .Some(id) { .Some(id.clone()) } else if a.resolved_speech_model() is .Some(it) { .Some(it.spec.id.clone()) } else { .None }
+    let written_in = a.resolve_mode(mode ?? a.settings.mode)
+    let options = onset.core.ports.SttOptions { without_slips: !(written_in.kind is .Raw), ..a.stt_options() }
+    let job = a.polish_job(written_in, .Some(a.settings.llm_timeout_ms), .None)
+    // The file may load another model. Cancelled audio waits to learn which.
+    if target is .Some(_) && target != a.loaded_model { a.set_kept_model(.None) }
+    let hire = Hire { name: "transcribe-file", ask: .Some(reply.ask) }
+    let _ = start(a.house, hire, move Work.TranscribeFile(FileJob { path: path.clone(), model: target, loaded: a.loaded_model.clone(), options, job, reply }))
+}
+
+fn transcribe_a_file(e: Errand, move f: FileJob) needs { onset.core.ports.SttEngine, onset.engine.adapters.Models, Writers, Hands, std.sys.Fs } {
+    let FileJob { path, model, loaded, options, job, reply } = move f
+    let heard = e.house.with({ h => try hear_a_file(e, h, path, model, loaded, options) })
+    match heard {
+        .Ok(transcript) => {
+            let started = std.perf.now_ns()
+            let (run, hits) = run_polish(e.house, move job, transcript)
+            if hits.len() > 0 { e.house.with({ h => h.send(move Msg.RecordVocabHits(hits.clone())) }) }
+            answer(move reply, .Ok(TranscriptionRun {
+                raw_text: transcript.text
+                final_text: run.final_text
+                audio_ms: transcript.audio_ms
+                timings: onset.core.history.Timings { stt_ms: .Some(transcript.infer_ms), polish_ms: .Some(elapsed_ms(started)) }
+            }))
+        }
+        .Err(why) => {
+            if job.writer is .Some(it) { Writers.let_go(it.writer) }
+            if job.instead is .Some(it) { Writers.let_go(it) }
+            drop_polish_job(move job)
+            answer(move reply, .Err(why))
+        }
+    }
+}
+
+fn hear_a_file(e: Errand, h: House, path: str, model: Option<onset.core.ids.ModelId>, loaded: Option<onset.core.ids.ModelId>, options: onset.core.ports.SttOptions) -> onset.core.transcript.Transcript needs { onset.core.ports.SttEngine, onset.engine.adapters.Models, std.sys.Fs } fails { onset.core.error.InflectError } {
+    let samples = onset.audio.wav.read_16k_mono(path)?
+    let speech = onset.audio.vad.trim_to_speech(samples)
+    h.take_recognizer(e.number)
+    defer h.give_back_recognizer()
+    if model is .Some(id) {
+        if loaded != model || !onset.core.ports.SttEngine.is_loaded() {
+            let .Some(installed) = onset.engine.adapters.Models.find(h.paths, id)? else { fail .NoModel }
+            let started = std.perf.now_ns()
+            onset.core.ports.SttEngine.load(installed.path)?
+            h.send(move Msg.ExternalModelLoaded { model: id.clone(), load_ms: elapsed_ms(started), capabilities: onset.core.ports.SttEngine.capabilities() })
+        }
+    } else if !onset.core.ports.SttEngine.is_loaded() { fail .NoModel }
+    onset.core.ports.SttEngine.transcribe(if speech.len() == 0 { samples[0..samples.len()] } else { samples[speech.start..speech.end] }, options)?
+}
+
+fn Actor.polish_text(mut a: Actor, text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>, move reply: Reply<Result<PolishRun, onset.core.error.InflectError>>) needs { Ports } {
+    let id = mode ?? a.settings.mode
+    let .Some(found) = a.settings.find_mode(id) else {
+        answer(move reply, .Err(.Io("unknown mode: ${id.text}")))
+        return
+    }
+    let job = a.polish_job(found, timeout_ms, app)
+    let hire = Hire { name: "polish", kin: .Writer, ask: .Some(reply.ask) }
+    let _ = start(a.house, hire, move Work.PolishText(PolishText { job, text: text.clone(), reply }))
+}

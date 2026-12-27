@@ -1,0 +1,403 @@
+/// Learns the spelling of a name from what the user does after a dictation: they correct it in the text field,
+/// say the same again and it comes out right, or spell it out loud. It also takes a learned word out again when
+/// the user writes what they had said in its place.
+///
+/// After a paste, a thread of its own (`inflect-learn`) looks at that field again for some minutes, while the
+/// user is in it, and at the dictations before that are still there. The next dictation only tells it to finish,
+/// and waits for nothing: an app that hangs holds up that thread and no other. What the thread reads stays in its
+/// memory. It hands over only the pair of words, with the dictated text they stand in, and only the pair is
+/// stored. No text goes into the log.
+///
+/// What counts as a correction is decided in `onset.text.learn.watch`, and what the vocabulary makes of it in
+/// `onset.text.learn.teach`.
+namespace onset.engine.runtime
+
+/// How long the field is looked at after a paste. People read a long message before they send it, and an app that
+/// tells of changes is asked nothing meanwhile.
+const WATCH_FOR: u64 = 180 * SECOND
+/// More time for a word that is being changed when that is over.
+const WATCH_LONGER: u64 = 4 * SECOND
+/// How often to see whether the user has come back to the field, as after looking a name up.
+const BACK_LOOK_EVERY: u64 = 500 * MS
+/// So many dictations before the last one are looked at with it, while they are in the field.
+const EARLIER: u64 = 3
+/// How long after a dictation the same words count as saying it again.
+const AGAIN_WITHIN: u64 = 90 * SECOND
+/// Longer texts are not compared with the one before. Nobody says that much again.
+const AGAIN_LONGEST: u64 = 1_500
+/// How long an app may take to tell of the field at all.
+const FIELD_SHOWS_WITHIN: u64 = 2 * SECOND
+/// How long the pasted text may take to show up in the field.
+const PASTE_SHOWS_WITHIN: u64 = 3 * SECOND
+const PASTE_LOOK_EVERY: u64 = 150 * MS
+/// How often to look without being told of a change, for apps that do not tell.
+const LOOK_EVERY: u64 = SECOND
+/// The same in an app that has told of a change before.
+const LOOK_EVERY_WHEN_TOLD: u64 = 3 * SECOND
+/// The longest wait for news in one go, so that a new dictation is noticed soon.
+const NEWS_WAIT: u64 = 250 * MS
+/// The least time between two looks while somebody types.
+const LOOK_GAP: u64 = 30 * MS
+/// So many reads in a row without an answer, and the field is given up.
+const UNREADABLE: u32 = 4
+/// So often is a word the user has undone learned again. Then never.
+const LEARNED_AGAIN: u32 = 1
+/// So many told words can be undone.
+const MOST_TOLD: u64 = 8
+
+/// A correction on its way from where it was noticed.
+struct Correction { watch: u64, noticed: onset.text.learn.watch.Noticed, dictation: Dictation }
+
+/// What a dictation put into a field, and the transcript it was made of.
+struct Dictation { pasted: str, said: str }
+
+struct Before { dictation: Dictation, app: Option<str>, at: u64 }
+
+struct LastLearned { watch: u64, word: onset.core.vocab.LearnedWord }
+
+/// A word that was told, and the entry it changed as it was before, for Undo.
+struct Told { word: onset.core.vocab.LearnedWord, before: Option<onset.core.vocab.VocabEntry> }
+
+struct Learning {
+    watches: u64 = 0
+    /// Watches up to this one teach nothing any more.
+    stopped: u64 = 0
+    /// Corrections that wait for the end of a dictation to be stored and told.
+    waiting: Vec<Correction> = []
+    last: Option<LastLearned> = .None
+    /// The dictations before, the newest last.
+    earlier: Vec<Before> = []
+    /// A word that came out differently when the same was said again. It counts once the user is done with that text
+    /// and has left the word as it is.
+    again: Option<Correction> = .None
+    told: Vec<Told> = []
+}
+
+/// The next dictation starts, so the field is looked at one last time.
+fn Actor.finish_learning(a: Actor) { a.house.with({ h => h.finished_watches.store(a.learning.watches, .SeqCst) }) }
+
+/// Nothing is looked at from now on, and nothing seen so far is learned.
+fn Actor.stop_learning(mut a: Actor) {
+    a.house.with({ h => h.dropped_watches.store(a.learning.watches, .SeqCst) })
+    a.learning.stopped = a.learning.watches
+    a.learning.waiting = []
+    a.learning.last = .None
+    a.learning.earlier = []
+    a.learning.again = .None
+}
+
+/// Whether the field `session` was pasted into may be looked at again. Not when the setting is off, and not when
+/// the dictation is kept private: a password field was part of it, or History saves nothing.
+fn Actor.may_learn_from(a: Actor, session: onset.core.ids.SessionId) -> bool { a.settings.learn_from_edits && a.settings.history.enabled && a.words_go_into_the_field() && !a.dictation_met_a_secret_field(session) }
+
+/// The transcript of the dictation that is being delivered.
+fn Actor.said_in_this_dictation(a: Actor) -> str { if a.session is .Delivering { text, .. } { text.raw_text.clone() } else { "" } }
+
+/// Starts to look at the field in `app` that has just taken `pasted`, and learns what the dictation says by itself.
+fn Actor.watch_pasted(mut a: Actor, app: onset.core.history.AppContext, pasted: str, said: str) needs { Ports } {
+    a.finish_learning()
+    a.learning.watches += 1
+    let dictation = Dictation { pasted: onset.core.chars.trim(pasted).to_owned(), said: said.clone() }
+    a.learn_from_the_words(a.learning.watches, app, dictation)
+    a.watch_the_field(a.learning.watches, app, dictation)
+}
+
+fn Actor.learn_from_the_words(mut a: Actor, watch: u64, app: onset.core.history.AppContext, dictation: Dictation) needs { Ports } {
+    let now = std.perf.now_ns()
+    let before: Option<Dictation> = .None
+    if a.learning.earlier.len() > 0 {
+        let last = a.learning.earlier[a.learning.earlier.len() - 1].clone()
+        if last.app == app.bundle_id && now.saturating_sub(last.at) < AGAIN_WITHIN { before = .Some(last.dictation) }
+    }
+    let again: Option<Correction> = .None
+    let went_on = false
+    if before is .Some(b) {
+        if b.pasted.len() <= AGAIN_LONGEST && dictation.pasted.len() <= AGAIN_LONGEST && onset.text.learn.said_again.said_again(b.pasted, dictation.pasted) is .Some(made) { again = .Some(Correction { watch, noticed: noticed(made), dictation: b.clone() }) }
+        // Said a third time: the second try was not right either.
+        went_on = again is .Some(_) || b.pasted == dictation.pasted
+    }
+    if std.mem.replace(mut a.learning.again, again) is .Some(last) && !went_on { a.learning.waiting.push(last) }
+
+    for made in onset.text.learn.said_again.spelled_out(dictation.said) {
+        // With smart formatting the text has the word as it was spelled. What it would have been says where it stands.
+        let pasted = replaced_once(dictation.pasted, made.replacement, made.heard)
+        if pasted.contains(made.heard) { a.learning.waiting.push(Correction { watch, noticed: noticed(made), dictation: Dictation { pasted, said: dictation.said.clone() } }) }
+    }
+    if (try a.raise_learned_capitals(dictation.said)) is .Err(why) { a.log_observer_error(why) }
+    if a.session is .Idle { a.learn_what_waits() }
+}
+
+/// `text` with the first `old` in it as `new`.
+fn replaced_once(text: str, old: str, new: str) -> str {
+    let .Ok(at) = try text.find(old) else { return text.clone() }
+    let (front, rest): (view str, view str) = (text[0..at], text[at + old.len()..text.len()])
+    "$front$new$rest"
+}
+
+fn Actor.raise_learned_capitals(mut a: Actor, said: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let known = a.vocab_entries.clone()
+    if !onset.text.learn.teach.raise_capitals(mut known, said) { return }
+    let entries = a.vocab_store.list()?
+    if onset.text.learn.teach.raise_capitals(mut entries, said) {
+        a.vocab_store.save(entries)?
+        a.set_vocab_cache(entries)
+    }
+}
+
+/// What the watching thread needs.
+struct Watching { watch: u64, app: onset.core.history.AppContext, dictations: Vec<Dictation>, terms: Vec<str> }
+
+fn Actor.watch_the_field(mut a: Actor, watch: u64, app: onset.core.history.AppContext, dictation: Dictation) needs { Hands } {
+    let now = std.perf.now_ns()
+    let dictations: Vec<Dictation> = [dictation.clone()]
+    let i = a.learning.earlier.len()
+    while i > 0 {
+        i -= 1
+        let e = a.learning.earlier[i].clone()
+        if e.app == app.bundle_id && now.saturating_sub(e.at) < WATCH_FOR { dictations.push(e.dictation) }
+    }
+    a.learning.earlier.push(Before { dictation: dictation.clone(), app: app.bundle_id.clone(), at: now })
+    a.learning.earlier.drop_front(a.learning.earlier.len().saturating_sub(EARLIER))
+    let terms: Vec<str> = []
+    for entry in a.vocab_entries { if entry.enabled { terms.push(onset.core.chars.trim(entry.term).to_owned()) } }
+    let _ = start(a.house, Hire { name: "learn" }, move Work.Watch(Watching { watch, app: app.clone(), dictations, terms }))
+}
+
+/// The user has sent the text of `watch` or is done with it, and has not said it again.
+fn Actor.field_left(mut a: Actor, watch: u64) needs { Ports } {
+    if watch <= a.learning.stopped || watch != a.learning.watches { return }
+    if std.mem.replace(mut a.learning.again, .None) is .Some(again) { a.correction_noticed(again) }
+}
+
+fn Actor.correction_noticed(mut a: Actor, correction: Correction) needs { Ports } {
+    if correction.watch <= a.learning.stopped { return }
+    let made = correction.noticed.correction.clone()
+    // The second try was no better, and the user has written the word themselves.
+    if a.learning.again.clone() is .Some(again) && again.noticed.correction.replacement == made.heard {
+        again.noticed.correction.replacement = made.replacement.clone()
+        a.learning.again = .Some(again)
+    }
+    let is_idle = a.session is .Idle
+    if !is_idle && correction.noticed.is_spelling && !a.is_undone(made) {
+        // The dictation under way may say the name. Its words are matched against the vocabulary in memory; the file
+        // and the notice wait until it is over.
+        let entries = a.vocab_entries.clone()
+        if onset.text.learn.teach.teach(mut entries, made, correction.dictation.pasted) is .Some(_) { a.set_vocab_cache(entries) }
+    }
+    a.learning.waiting.push(correction.clone())
+    if is_idle { a.learn_what_waits() }
+}
+
+/// Stores what was noticed and tells the user. Called when no dictation runs.
+fn Actor.learn_what_waits(mut a: Actor) needs { std.sys.Fs, std.sys.Clock } {
+    for correction in std.mem.replace(mut a.learning.waiting, []) {
+        let last = std.mem.replace(mut a.learning.last, .None)
+        match try a.learn(correction, last) {
+            .Ok(.Some(word)) => {
+                a.learning.last = .Some(LastLearned { watch: correction.watch, word: word.clone() })
+                a.tell(.WordLearned(word))
+            }
+            .Ok(.None) => ()
+            .Err(why) => a.log_observer_error(why)
+        }
+    }
+}
+
+fn Actor.learn(mut a: Actor, correction: Correction, last: Option<LastLearned>) -> Option<onset.core.vocab.LearnedWord> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let entries = a.vocab_store.list()?
+    let has_changed = false
+    // The user went on with the word after a pause. Only what it became counts.
+    if correction.noticed.replaces_last && last is .Some(it) && it.watch == correction.watch { has_changed = a.take_out(mut entries, it.word) }
+    let made = correction.noticed.correction.clone()
+    if onset.text.learn.teach.take_back(mut entries, made, correction.dictation.said) is .Some(term) {
+        a.vocab_store.save_undone(entries, made.replacement, term)?
+        a.set_vocab_cache(entries)
+        return .None
+    }
+    let before = entries.clone()
+    let learned: Option<onset.core.vocab.LearnedWord> = if !correction.noticed.is_spelling || a.is_undone(made) { .None } else { onset.text.learn.teach.teach(mut entries, made, correction.dictation.pasted) }
+    if has_changed || learned is .Some(_) { a.vocab_store.save(entries)? }
+    if learned is .Some(word) {
+        let was: Option<onset.core.vocab.VocabEntry> = if before.find_index({ it => it.id == word.entry_id }) is .Some(at) { .Some(before[at].clone()) } else { .None }
+        a.learning.told.push(Told { word: word.clone(), before: was })
+        a.learning.told.drop_front(a.learning.told.len().saturating_sub(MOST_TOLD))
+    }
+    // Also without a change: the words in memory may be ahead of the file.
+    a.set_vocab_cache(entries)
+    learned
+}
+
+/// Takes `word` out of `entries` again. An entry that is still as learning it left it goes back to what it was. One
+/// the user has changed since loses only that word.
+fn Actor.take_out(mut a: Actor, mut entries: Vec<onset.core.vocab.VocabEntry>, word: onset.core.vocab.LearnedWord) -> bool {
+    let told: Option<Told> = if a.learning.told.find_index({ it => it.word == word }) is .Some(at) { a.learning.told.try_remove(at) } else { .None }
+    if told is .Some(it) && it.before is .Some(before) && entries.find_index({ e => e.id == before.id }) is .Some(at) {
+        let now = entries[at].clone()
+        let heard_as = before.heard_as.clone()
+        heard_as.push(word.heard.clone())
+        if now.term == word.term && now.heard_as.find_index({ it => !heard_as.contains(it) }) is .None {
+            entries[at] = onset.core.vocab.VocabEntry { hits: now.hits, enabled: now.enabled, ..before }
+            return true
+        }
+    }
+    onset.text.learn.teach.forget(mut entries, word)
+}
+
+/// Whether the user has undone this pair so often that it is not learned again.
+fn Actor.is_undone(a: Actor, made: onset.text.learn.CorrectionCandidate) -> bool needs { std.sys.Fs } { a.vocab_store.undone(made.heard, made.replacement) > LEARNED_AGAIN }
+
+/// Takes a learned word out again. `false` when it is not there any more.
+fn Actor.undo_learned(mut a: Actor, word: onset.core.vocab.LearnedWord) -> bool needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let entries = a.vocab_store.list()?
+    if !a.take_out(mut entries, word) { return false }
+    a.vocab_store.save_undone(entries, word.heard, word.term)?
+    a.set_vocab_cache(entries)
+    true
+}
+
+/// A correction nobody made in the field.
+fn noticed(correction: onset.text.learn.CorrectionCandidate) -> onset.text.learn.watch.Noticed { onset.text.learn.watch.Noticed { correction: correction.clone(), is_spelling: true, replaces_last: false } }
+
+/// How far a watch has to go.
+@derive(Copy, Eq)
+enum Until { GoOn, LookOnceMore, StopNow }
+
+fn House.until(h: House, watch: u64) -> Until { if h.dropped_watches.load(.SeqCst) >= watch { .StopNow } else if h.finished_watches.load(.SeqCst) >= watch { .LookOnceMore } else { .GoOn } }
+
+fn watch_a_field(h: House, w: Watching) needs { onset.core.ports.FrontApp, std.sys.Clock } {
+    let texts: Vec<str> = []
+    for dictation in w.dictations { texts.push(dictation.pasted.clone()) }
+    follow_field(w.app, texts, w.terms, { => h.until(w.watch) }, { of, found => for noticed in found { h.send(move Msg.CorrectionNoticed(Correction { watch: w.watch, noticed: noticed.clone(), dictation: w.dictations[of].clone() })) } }, { => h.send(move Msg.FieldLeft { watch: w.watch }) })
+    if h.until(w.watch) is .GoOn { h.send(move Msg.FieldLeft { watch: w.watch }) }
+}
+
+/// Looks at the field `texts[0]` was pasted into until the user is done with it, a new dictation starts or the time
+/// is up, and tells what they corrected in which of `texts`. The others went in before, and are looked at while they
+/// are there. Calls `left` when the user goes somewhere else, though they may come back.
+fn follow_field(app: onset.core.history.AppContext, texts: [str], terms: [str], until: () -> Until, tell: (u64, Vec<onset.text.learn.watch.Noticed>) -> (), left: () -> ()) needs { onset.core.ports.FrontApp, std.sys.Clock } {
+    // An app on Chromium makes its fields known only after somebody has asked for them.
+    let asked_at = std.perf.now_ns()
+    let shown = onset.core.ports.FrontApp.pasted_field(app)
+    while shown is .None {
+        if !(until() is .GoOn) || std.perf.now_ns() - asked_at >= FIELD_SHOWS_WITHIN { return }
+        pause(PASTE_LOOK_EVERY)
+        shown = onset.core.ports.FrontApp.pasted_field(app)
+    }
+    let .Some(field) = shown else { return }
+    defer onset.core.ports.FrontApp.forget_field(field)
+    let .Some(newest) = find_pasted(field, texts[0], until) else { return }
+    let of: Vec<u64> = [0]
+    let watched: Vec<onset.text.learn.watch.Watched> = [newest]
+    for i in 1..texts.len() {
+        let text = texts[i]
+        // One that reads the same is the newest one.
+        if text == texts[0] { continue }
+        if watched[0].range_before(text) is .Some(range) && onset.core.ports.FrontApp.read_field(field, range) is .Text(read) && onset.text.learn.watch.Watched.find(text, read) is .Some(earlier) {
+            of.push(i)
+            watched.push(earlier)
+        }
+    }
+    for w in mut watched { w.knows(terms) }
+
+    let end = std.perf.now_ns() + WATCH_FOR
+    let every = LOOK_EVERY
+    let last_look = std.perf.now_ns()
+    let unreadable: u32 = 0
+    while watched.len() > 0 {
+        let news = onset.core.ports.FrontApp.wait_for_field(field, NEWS_WAIT / MS)
+        let asked = until()
+        if asked is .StopNow { return }
+        let is_last = asked is .LookOnceMore
+        let now = std.perf.now_ns()
+        let is_waiting = watched.find_index({ w => w.is_waiting() }) is .Some(_)
+        if now >= end && (!is_waiting || now >= end + WATCH_LONGER) { return }
+        match news {
+            .Left => {
+                for i in 0..watched.len() {
+                    let found: Vec<onset.text.learn.watch.Noticed> = match onset.core.ports.FrontApp.read_field_after_leaving(field, watched[i].range()) {
+                        .Some(text) => match watched[i].look(text, std.perf.now_ns()) {
+                            .There(seen) => {
+                                let all = seen
+                                all.append_cloned(watched[i].left())
+                                all
+                            }
+                            .Gone(seen) => seen
+                        }
+                        .None => watched[i].lost(std.perf.now_ns())
+                    }
+                    tell(of[i], found)
+                }
+                left()
+                while !onset.core.ports.FrontApp.is_back_in_field(field) {
+                    if !(until() is .GoOn) || std.perf.now_ns() >= end { return }
+                    pause(BACK_LOOK_EVERY)
+                }
+                continue
+            }
+            .Changed => {
+                for w in mut watched { w.app_tells() }
+                every = LOOK_EVERY_WHEN_TOLD
+                let since = std.perf.now_ns() - last_look
+                if since < LOOK_GAP { pause(LOOK_GAP - since) }
+            }
+            .Nothing => {
+                let since = std.perf.now_ns() - last_look
+                // A word that was changed counts after some seconds without news.
+                if !is_last && since < every && (!is_waiting || since < LOOK_EVERY) { continue }
+            }
+        }
+        last_look = std.perf.now_ns()
+        let (has_read_all, has_left) = (true, false)
+        let i: u64 = 0
+        while i < watched.len() {
+            let is_there = match onset.core.ports.FrontApp.read_field(field, watched[i].range()) {
+                .Text(text) => match watched[i].look(text, std.perf.now_ns()) {
+                    .There(seen) => {
+                        tell(of[i], seen)
+                        true
+                    }
+                    .Gone(seen) => {
+                        tell(of[i], seen)
+                        false
+                    }
+                }
+                .Unreadable => {
+                    has_read_all = false
+                    true
+                }
+                .Left => {
+                    has_left = true
+                    true
+                }
+            }
+            if is_there { i += 1 } else {
+                let _ = watched.try_remove(i)
+                let _ = of.try_remove(i)
+            }
+        }
+        unreadable = if has_read_all { 0 } else { unreadable + 1 }
+        let is_lost = has_left || unreadable >= UNREADABLE || (is_last && !has_read_all)
+        if is_last || is_lost {
+            for at in 0..watched.len() { tell(of[at], if is_lost { watched[at].lost(std.perf.now_ns()) } else { watched[at].left() }) }
+            // `wait_for_field` says so as well when the user has only gone somewhere else for a moment.
+            if is_last || !has_left { return }
+        }
+    }
+}
+
+/// Waits for the pasted text to show up at the cursor.
+fn find_pasted(field: onset.core.ports.PastedField, inserted: str, until: () -> Until) -> Option<onset.text.learn.watch.Watched> needs { onset.core.ports.FrontApp } {
+    let end = std.perf.now_ns() + PASTE_SHOWS_WITHIN
+    while until() is .GoOn && std.perf.now_ns() < end {
+        if onset.core.ports.FrontApp.field_cursor(field) is .Some(cursor) {
+            let .Some(range) = onset.text.learn.watch.Watched.first_range(inserted, cursor) else { return .None }
+            match onset.core.ports.FrontApp.read_field(field, range) {
+                .Text(text) => if onset.text.learn.watch.Watched.find(inserted, text) is .Some(watched) { return .Some(watched) }
+                .Unreadable => ()
+                .Left => return .None
+            }
+        }
+        if onset.core.ports.FrontApp.wait_for_field(field, PASTE_LOOK_EVERY / MS) is .Left { return .None }
+    }
+    .None
+}

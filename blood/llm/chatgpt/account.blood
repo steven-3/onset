@@ -87,6 +87,15 @@ pub fn Account.new(key: onset.core.ids.SecretRef, lock_file: str, endpoints: End
     Account { core: Shared.new(Core { key: key.clone(), lock_file: lock_file.clone(), server, api, inner }) }
 }
 
+/// The same account for another thread. `leave` it.
+pub fn Account.share(a: Account) -> Account { Account { core: a.core.share() } }
+
+/// Lets go of a share.
+pub fn leave(move a: Account) {
+    let Account { core } = move a
+    let_go(move core)
+}
+
 /// Waits for a renewal under way: stopped half way, it would lose the only refresh token that works.
 pub fn end(move a: Account) {
     a.cancel_sign_in()

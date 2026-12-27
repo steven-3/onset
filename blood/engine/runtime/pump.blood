@@ -1,0 +1,272 @@
+/// The recording: takes the sound from the microphone while the key is held, gives it to the recognizer as it
+/// comes, and hands all of it over once the key is up. It is the thread `inflect-audio-pump`.
+///
+/// Nothing said is lost with a trap here: every sample is also in `Live.sound` until the recording has been
+/// handed over, and `recover` hands that over instead.
+namespace onset.engine.runtime
+
+const PUMP_POLL: u64 = 15 * MS
+const LEVEL_EVERY: u64 = 50 * MS
+/// Quiet after which the speaker has stopped talking, in samples. Longer than the closed lips inside a word.
+const STOPPED_TALKING: u64 = 100 * 16
+/// Most time the microphone stays open after the release, for a word still being spoken.
+const MAX_RELEASE_TAIL: u64 = 300 * MS
+/// A microphone that sends nothing for this long has nothing more to wait for.
+const MIC_STALLED: u64 = 60 * MS
+const RELEASE_TAIL_POLL: u64 = 5 * MS
+
+@derive(Copy)
+struct StopCapture {
+    discard: bool
+    /// Let the speaker finish the word they are saying first.
+    hear_out: bool
+}
+
+const DISCARD: StopCapture = StopCapture { discard: true, hear_out: false }
+
+struct Recorded {
+    samples: Vec<f32> = []
+    /// Where somebody spoke in `samples`. `None` when nobody did.
+    speech: Option<onset.core.voice.Span> = .None
+    /// A loud sound in `samples` when nobody spoke, which may be a word that is all breath.
+    sound: Option<onset.core.voice.Span> = .None
+}
+
+/// A recording that has ended.
+struct Captured {
+    session: onset.core.ids.SessionId
+    recorded: Shared<Recorded>
+    stream: Option<onset.core.ports.SttStream>
+    /// The recognizer stream broke before the end. `recorded` has everything all the same.
+    is_stream_lost: bool
+}
+
+/// Leaves a stream open: only for what nobody took.
+fn drop_captured(move c: Captured) {
+    let Captured { recorded, .. } = move c
+    Shared.release(move recorded)
+}
+
+/// Closes its stream too.
+fn end_captured(move c: Captured) needs { onset.core.ports.SttEngine } {
+    let Captured { recorded, stream, .. } = move c
+    if stream is .Some(it) { onset.core.ports.SttEngine.drop_stream(it) }
+    Shared.release(move recorded)
+}
+
+/// The recording, when somebody spoke in it.
+fn sound_of(move c: Captured) -> Option<Shared<Recorded>> needs { onset.core.ports.SttEngine } {
+    let Captured { recorded, stream, .. } = move c
+    if stream is .Some(it) { onset.core.ports.SttEngine.drop_stream(it) }
+    if recorded.with({ r => r.speech is .Some(_) }) { return .Some(recorded) }
+    Shared.release(move recorded)
+    .None
+}
+
+struct Pumping { live: Shared<Live>, device: Option<str>, wants_ahead: bool, taught: Vec<str> }
+
+fn drop_pumping(move p: Pumping) {
+    let Pumping { live, .. } = move p
+    leave_live(move live)
+}
+
+/// What the recording has so far.
+struct Take {
+    samples: Vec<f32> = []
+    gate: onset.audio.vad.SpeechGate
+    /// What the gate let through of the newest sound.
+    fresh: Vec<f32> = []
+    /// What waits for a stream.
+    backlog: Vec<f32> = []
+    stream: Option<onset.core.ports.SttStream> = .None
+    is_stream_lost: bool = false
+}
+
+fn Take.hear(mut t: Take, l: Live, sound: [f32]) {
+    if sound.len() == 0 { return }
+    append(mut t.samples, sound)
+    l.sound.with({ mut all => append(mut all, sound) })
+    t.fresh.clear()
+    t.gate.pass(t.samples, mut t.fresh)
+}
+
+fn append(mut all: Vec<f32>, more: [f32]) {
+    all.reserve(more.len())
+    for x in more { all.push(x) }
+}
+
+fn Take.is_talking(t: Take) -> bool { t.gate.since_talk() is .Some(quiet) && quiet < STOPPED_TALKING }
+
+/// Gives the recognizer what `hear` found new.
+fn Take.feed(mut t: Take) needs { onset.core.ports.SttEngine } fails { onset.core.error.InflectError } {
+    if t.fresh.len() == 0 { return }
+    if t.stream is .Some(stream) {
+        onset.core.ports.SttEngine.feed(stream, t.fresh)?
+    } else if !t.is_stream_lost { t.backlog.append_copy(t.fresh) }
+}
+
+/// The recording has every sample, and goes on.
+fn Take.lose_stream(mut t: Take, h: House, l: Live, error: onset.core.error.InflectError) needs { onset.core.ports.SttEngine } {
+    if std.mem.replace(mut t.stream, .None) is .Some(stream) { l.close_stream(stream) }
+    t.is_stream_lost = true
+    h.send(move Msg.StreamLost { session: l.session, error: error.clone() })
+}
+
+/// Remembers the stream that has to be closed should this trap.
+fn Live.has_stream(l: Live, stream: onset.core.ports.SttStream) { l.open_stream.store(stream.id + 1, .SeqCst) }
+
+fn Live.close_stream(l: Live, stream: onset.core.ports.SttStream) needs { onset.core.ports.SttEngine } {
+    l.open_stream.store(0, .SeqCst)
+    onset.core.ports.SttEngine.drop_stream(stream)
+}
+
+/// Whose streams come too late closes them itself from now on.
+fn Live.take_no_more_streams(l: Live) needs { onset.core.ports.SttEngine } {
+    l.streams.close()
+    while l.streams.try_recv() is .Ok(late) { onset.core.ports.SttEngine.drop_stream(late) }
+}
+
+fn record(h: House, move p: Pumping) needs { onset.core.ports.AudioSource, onset.core.ports.SttEngine, std.sys.Clock, std.sys.Fs } {
+    let Pumping { live, device, wants_ahead, taught } = move p
+    defer leave_live(move live)
+    live.with({ l =>
+        let take = Take { gate: onset.audio.vad.SpeechGate.new() }
+        let is_wanted = record_until_stopped(h, l, mut take, device, wants_ahead, taught)
+        l.take_no_more_streams()
+        if !is_wanted {
+            if std.mem.replace(mut take.stream, .None) is .Some(stream) { l.close_stream(stream) }
+            take = Take { gate: onset.audio.vad.SpeechGate.new() }
+        }
+        let recorded = Shared.new(Recorded { speech: take.gate.speech(), sound: take.gate.sound_without_a_voice(), samples: take.samples })
+        l.open_stream.store(0, .SeqCst)
+        l.hand_over(move Captured { session: l.session, recorded, stream: take.stream, is_stream_lost: take.is_stream_lost })
+    })
+}
+
+/// Everything recorded is in `Live.recorded` from now on, for whoever loses it.
+fn Live.hand_over(l: Live, move captured: Captured) {
+    let before = l.recorded.with({ mut there => std.mem.replace(mut there, .Some(captured.recorded.share())) })
+    if move before is .Some(it) { Shared.release(move it) }
+    l.is_handed_over.store(true, .SeqCst)
+    if move l.captured.try_send(move captured) is .Err(refused) {
+        match move refused { .Full { item } | .Closed { item } => drop_captured(move item) }
+    }
+    l.sound.with({ mut all => all = [] })
+}
+
+/// The recording trapped: hands over what it had. Runs outside of any guard, so it looks at nothing.
+fn Live.recover(l: Live) {
+    if l.is_handed_over.load(.SeqCst) { return }
+    l.streams.close()
+    let samples = l.sound.with({ mut all => std.mem.replace(mut all, [])})
+    let speech: Option<onset.core.voice.Span> = if samples.len() > 0 { .Some(onset.core.voice.Span { start: 0, end: samples.len() }) } else { .None }
+    l.hand_over(move Captured { session: l.session, recorded: Shared.new(Recorded { samples, speech }), stream: .None, is_stream_lost: true })
+}
+
+/// `false` when nobody wants what was recorded.
+fn record_until_stopped(h: House, l: Live, mut take: Take, device: Option<str>, wants_ahead: bool, taught: [str]) -> bool needs { onset.core.ports.AudioSource, onset.core.ports.SttEngine, std.sys.Clock, std.sys.Fs } {
+    let session = l.session
+    if (try h.start_audio(device)) is .Err(error) {
+        h.send(move Msg.CaptureFailed { session, error })
+        return true
+    }
+    let sound: Vec<f32> = []
+    let (has_told_names, has_sent_first, has_sent_exhausted) = (false, false, false)
+    let level_at: Option<u64> = .None
+    let live = onset.core.ports.LiveText { revision: 0, shown: .None, settled: .None }
+    let stop = DISCARD
+    loop {
+        let fed: Result<(), onset.core.error.InflectError> = .Ok(())
+        if take.stream is .None && !take.is_stream_lost && l.streams.try_recv() is .Ok(arrived) {
+            l.has_stream(arrived)
+            take.stream = .Some(arrived)
+            if take.backlog.len() > 0 {
+                fed = try onset.core.ports.SttEngine.feed(arrived, take.backlog)
+                take.backlog = []
+            }
+        }
+        if !has_told_names && fed is .Ok(_) && take.stream is .Some(stream) && l.names_to_hear(taught) is .Some(names) {
+            has_told_names = true
+            if names.len() > 0 { fed = try onset.core.ports.SttEngine.listen_for(stream, names) }
+        }
+
+        sound.clear()
+        match try h.drain_audio(mut sound) {
+            .Ok(n) => {
+                if n > 0 {
+                    if !has_sent_first {
+                        has_sent_first = true
+                        h.send(move Msg.FirstAudioSample { session, at_ms: epoch_ms() })
+                    }
+                    take.hear(l, sound)
+                    if fed is .Ok(_) { fed = try take.feed() }
+                }
+                if !has_sent_exhausted && h.is_audio_exhausted() {
+                    has_sent_exhausted = true
+                    h.send(move Msg.AudioSourceExhausted { session, at_ms: epoch_ms() })
+                }
+            }
+            .Err(error) => {
+                let _ = (try h.stop_audio()).is_ok()
+                h.send(move Msg.CaptureFailed { session, error })
+                if std.mem.replace(mut take.stream, .None) is .Some(stream) { l.close_stream(stream) }
+                return true
+            }
+        }
+        if fed is .Err(error) { take.lose_stream(h, l, error) }
+
+        let now = std.perf.now_ns()
+        if has_sent_first && (level_at is .None || (level_at is .Some(at) && now.saturating_sub(at) >= LEVEL_EVERY)) {
+            level_at = .Some(now)
+            let level = h.audio_level()
+            if take.is_talking() { level = level.shown_while_talking() }
+            h.send(move Msg.PumpAudioLevel { session, level })
+        }
+
+        if take.stream is .Some(stream) {
+            let heard = onset.core.ports.SttEngine.live(stream)
+            if heard.revision != live.revision {
+                if heard.shown != live.shown && heard.shown is .Some(text) { h.send(move Msg.PumpPartialText { session, text: text.clone() }) }
+                if wants_ahead && heard.settled != live.settled { h.send(move Msg.PumpAheadText { session, text: heard.settled.clone() }) }
+                live = heard
+            }
+        }
+
+        match l.stop.recv_timeout(PUMP_POLL) {
+            .Ok(asked) => {
+                stop = asked
+                break
+            }
+            .Err(.Timeout) => ()
+            .Err(.Closed) => break
+        }
+    }
+    if stop.hear_out { hear_word_out(h, l, mut take) }
+    let rest = (try h.stop_audio()).ok() ?? []
+    if stop.discard { return false }
+    take.hear_and_feed(h, l, rest)
+    true
+}
+
+fn Take.hear_and_feed(mut t: Take, h: House, l: Live, sound: [f32]) needs { onset.core.ports.SttEngine } {
+    if sound.len() == 0 { return }
+    t.hear(l, sound)
+    if t.stream is .Some(_) && (try t.feed()) is .Err(error) { t.lose_stream(h, l, error) }
+}
+
+/// People let go while the last word is still in their mouth. Keeps recording until they have stopped talking,
+/// at most `MAX_RELEASE_TAIL`, and not at all when they already had.
+fn hear_word_out(h: House, l: Live, mut take: Take) needs { onset.core.ports.AudioSource, onset.core.ports.SttEngine, std.sys.Clock } {
+    let released = std.perf.now_ns()
+    let last_sound = released
+    let sound: Vec<f32> = []
+    loop {
+        sound.clear()
+        // What a failure leaves is what was recorded up to it.
+        if (try h.drain_audio(mut sound)) is .Ok(n) && n > 0 { last_sound = std.perf.now_ns() }
+        take.hear_and_feed(h, l, sound)
+        let now = std.perf.now_ns()
+        if !take.is_talking() || h.is_audio_exhausted() || now - last_sound >= MIC_STALLED || now - released >= MAX_RELEASE_TAIL { return }
+        pause(RELEASE_TAIL_POLL)
+    }
+}

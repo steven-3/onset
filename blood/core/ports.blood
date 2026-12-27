@@ -224,6 +224,8 @@ pub struct SttStream { pub id: u64 }
 
 pub service SttEngine {
     fn load(model_path: str) fails { onset.core.error.InflectError }
+    /// Reads the model, so that the next `load` finds it in the computer's cache. The one that is loaded stays.
+    fn warm_up(model_path: str) fails { onset.core.error.InflectError }
     fn unload()
     /// The speaker model with which dictations leave out what others say, for speech models that can
     /// (`ModelCapabilities.can_leave_out_others`). It is loaded and unloaded together with the speech model, and
@@ -245,13 +247,6 @@ pub service SttEngine {
     /// Like `transcribe`, for work that can wait, such as a cancelled dictation for History. `None` once
     /// `SttInterrupt.interrupt` has ended `turn`.
     fn transcribe_unless_interrupted(audio: [f32], opts: SttOptions, turn: u64) -> Option<onset.core.transcript.Transcript> fails { onset.core.error.InflectError }
-}
-
-/// Loads the model, so that the next `load` finds it in the computer's cache.
-pub fn warm_up(model_path: str) needs { SttEngine } fails { onset.core.error.InflectError } {
-    let was_loaded = SttEngine.is_loaded()
-    SttEngine.load(model_path)?
-    if !was_loaded { SttEngine.unload() }
 }
 
 /// Hands the recognizer back the moment a dictation needs it. A service of its own, because it is called from
@@ -306,6 +301,8 @@ pub service HotkeyListener {
     /// Sends to `news` from then on, from a thread of its own.
     fn start(binding: onset.core.settings.HotkeyBinding, move news: std.sync.Sink<HotkeyNews>) fails { onset.core.error.InflectError }
     fn update_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError }
+    /// Whether this computer can listen for it. Asked also while the listener is off.
+    fn check_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } { validate_binding(binding)? }
     /// The shortcut that sends `HotkeyEventKind.PasteLast`, or none. It holds for a listener that runs and
     /// for each later start.
     fn set_paste_last(_binding: Option<onset.core.settings.HotkeyBinding>) fails { onset.core.error.InflectError } {}
@@ -316,7 +313,7 @@ pub service HotkeyListener {
     fn ensure_active() -> onset.core.diagnostics.HotkeyTapCheck fails { onset.core.error.InflectError } { .AlreadyEnabled }
 }
 
-/// The check that every listener makes before it takes a shortcut.
+/// The least that every listener checks before it takes a shortcut.
 pub fn validate_binding(binding: onset.core.settings.HotkeyBinding) fails { onset.core.error.InflectError } {
     if (try binding.validate()) is .Err(why) { fail .Deliver("invalid hotkey binding: $why") }
 }

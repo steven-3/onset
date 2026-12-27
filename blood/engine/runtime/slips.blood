@@ -1,0 +1,163 @@
+/// Applying the slips a speaker announces ("oh no, I meant Wednesday"). When the user has picked a
+/// connected service for it, the service reads a dictation in which a slip may be announced once, after
+/// release, and says what was meant. Every other dictation stays here and waits for nobody. Then the text is
+/// written as ever, from those words. Without an answer in time, or with one that cannot be what was meant,
+/// it is written from what was heard.
+///
+/// Picking the service is the consent: this is the one case in which words leave the computer in a style
+/// that an app rule chose. What keeps them here otherwise keeps them here too: a password field, a cancel,
+/// and nothing is sent while the user is still speaking. The port of `runtime/correction.rs`.
+namespace onset.engine.runtime
+
+/// The most an answer may have, in tokens. Some models think in tokens before they write.
+const MOST_SLIP_TOKENS: u32 = 4_096
+
+/// Where the correction of a dictation stands.
+enum Slip {
+    /// Nothing was sent, and with the setting off nothing will be.
+    NotAsked
+    Asked(Asked)
+    /// `meant` is the words that were meant, or `None` when what was heard counts.
+    Done { meant: Option<str>, rewrite: onset.core.history.Rewrite }
+}
+
+struct Asked {
+    id: u64
+    /// What was sent, which the answer is held against.
+    heard: str
+    asked_at: u64
+    deadline: u64
+    writer: Writer
+}
+
+struct SlipQuestion { id: u64, request: onset.core.ports.LlmRequest, live: Shared<Live>, into_the_field: bool, writer: Writer }
+
+fn drop_slip_question(move q: SlipQuestion) {
+    let SlipQuestion { live, .. } = move q
+    leave_live(move live)
+}
+
+/// How the models that worked on the words did, together, for History.
+fn Meta.how_it_was_written(m: Meta) -> Option<onset.core.history.Rewrite> {
+    let .Done { rewrite: fixed, .. } = m.slip else { return m.rewrite.clone() }
+    let .Some(styled) = m.rewrite else { return .Some(fixed.clone()) }
+    let (has_fixed, has_styled) = (fixed.outcome.fell_back() is .None, styled.outcome.fell_back() is .None)
+    let outcome: onset.core.history.RewriteOutcome = if has_fixed && has_styled { styled.outcome.clone() } else if !has_fixed && !has_styled { fixed.outcome.clone() } else { .PartlyUsed }
+    .Some(onset.core.history.Rewrite { outcome, service: fixed.service || styled.service })
+}
+
+/// Asks what was meant with `transcript`, once. Returns whether an answer is awaited, which goes on with
+/// `write_out`. The time limit runs from `since`.
+fn Actor.waits_for_what_was_meant(mut a: Actor, session: onset.core.ids.SessionId, transcript: onset.core.transcript.Transcript, since: u64) -> bool needs { Ports } {
+    let .Some(id) = a.settings.fix_slips.clone() else { return false }
+    if !a.is_about(session) { return false }
+    match a.meta.slip {
+        .NotAsked => ()
+        .Asked(_) => return true
+        .Done { .. } => return false
+    }
+    let mode = a.dictation_mode(.Some(session))
+    let formatting = a.text_formatting(transcript.language)
+    // Raw keeps every word. The announcements the check knows are English.
+    if mode.kind is .Raw || formatting == .Foreign || !onset.text.meant.announces_a_slip(transcript.text) || !a.settings.is_a_service(id) { return false }
+    let writer: Option<Writer> = match a.resolve_provider_config(id, false) {
+        .Some(config) => (try a.get_or_build_writer(config)).ok()
+        .None => .None
+    }
+    let .Some(it) = writer else {
+        a.slip_done(session, .None, .ModelError)
+        return false
+    }
+    let reading = a.reading(session)
+    let heard = reading.with({ matcher, nearby, _ => with_names_nearby(transcript.text, mode.kind, matcher, formatting, nearby) })
+    drop_reading(move reading)
+    let deadline = since + std.num.max(a.settings.llm_timeout_ms, 1).to_u64() * MS
+    let asked = Asked { id: a.next_request(), heard, asked_at: since, deadline, writer: it }
+    a.look_at_field_on_release(session)
+    if !a.send_for_what_was_meant(session, asked) {
+        a.slip_done(session, .None, .ModelError)
+        return false
+    }
+    a.meta.slip = .Asked(asked)
+    true
+}
+
+fn Actor.send_for_what_was_meant(a: Actor, session: onset.core.ids.SessionId, asked: Asked) -> bool needs { Hands, Writers } {
+    let prompt = onset.text.meant.build_correction_prompt(asked.heard)
+    let most = word_count(asked.heard).saturating_mul(3).saturating_add(1_024)
+    let request = onset.core.ports.LlmRequest { system_prompt: prompt.system, user_prompt: prompt.user, max_tokens: std.num.min(most, MOST_SLIP_TOKENS), temperature: 0.0, deadline_ns: asked.deadline }
+    Writers.hold(asked.writer)
+    let question = SlipQuestion { id: asked.id, request, live: a.meta.live.share(), into_the_field: a.words_go_into_the_field(), writer: asked.writer }
+    let is_sent = start(a.house, Hire { name: "fix-slips", lost: .Slip { session }, kin: .Writer, writer: .Some(asked.writer) }, move Work.FixSlips(question))
+    if !is_sent { Writers.let_go(asked.writer) }
+    is_sent
+}
+
+fn word_count(text: str) -> u32 { std.num.min(onset.core.strings.words(text).len(), std.u32.MAX.to_u64()).to_u32() }
+
+fn fix_slips(h: House, move q: SlipQuestion) needs { Writers } {
+    let SlipQuestion { id, request, live, into_the_field, writer } = move q
+    defer leave_live(move live)
+    live.with({ l =>
+        let is_secret = into_the_field && l.secret_at_release(request.deadline_ns)
+        if h.is_slip_cancelled(id, l) { return }
+        let answer: Answer = if is_secret { .Err(.PasswordField) } else { answer_of(try Writers.complete(writer, request, { => h.is_slip_cancelled(id, l) }), request.max_tokens) }
+        if !h.is_slip_cancelled(id, l) { h.send(move Msg.Meant { session: l.session, answer }) }
+    })
+}
+
+fn House.is_slip_cancelled(h: House, id: u64, l: Live) -> bool { h.stopped_slips.load(.SeqCst) >= id || l.is_over() }
+
+/// The service answered, or cannot.
+fn Actor.handle_meant(mut a: Actor, session: onset.core.ids.SessionId, answer: Answer) needs { Ports } {
+    let .Some(asked) = a.take_asked(session) else { return }
+    match answer {
+        .Ok(wrote) => match onset.text.meant.meant_by_model(asked.heard, wrote) {
+            .Text(meant) => a.go_on_with(session, asked, .Some(meant.clone()), .Used)
+            .Refused(reason) => a.go_on_with(session, asked, .None, .Refused(reason.as_str()))
+        }
+        .Err(.PasswordField) => a.go_on_with(session, asked, .None, .Refused(PASSWORD_FIELD.clone()))
+        .Err(.TooSlow) => a.go_on_with(session, asked, .None, .TooSlow)
+        .Err(.Failed(_)) => a.go_on_with(session, asked, .None, .ModelError)
+    }
+}
+
+fn Actor.slip_deadline(a: Actor) -> Option<u64> { if a.meta.is_on && a.meta.slip is .Asked(asked) { .Some(asked.deadline) } else { .None } }
+
+/// Nobody waits any longer for what was meant.
+fn Actor.slip_time_is_up(mut a: Actor) needs { Ports } {
+    let session = a.meta.session
+    if a.take_asked(session) is .Some(asked) {
+        a.stop_slip(asked)
+        a.go_on_with(session, asked, .None, .TooSlow)
+    }
+}
+
+/// The dictation is over, or was cancelled.
+fn Actor.cancel_slip(mut a: Actor) needs { Writers } { if a.take_asked(a.meta.session) is .Some(asked) { a.stop_slip(asked) } }
+
+fn Actor.stop_slip(a: Actor, asked: Asked) needs { Writers } {
+    a.house.with({ h => h.stopped_slips.store(asked.id, .SeqCst) })
+    Writers.cancel(asked.writer)
+}
+
+fn Actor.take_asked(mut a: Actor, session: onset.core.ids.SessionId) -> Option<Asked> {
+    if !a.is_about(session) { return .None }
+    let .Asked(asked) = a.meta.slip.clone() else { return .None }
+    a.meta.slip = .NotAsked
+    .Some(asked)
+}
+
+fn Actor.go_on_with(mut a: Actor, session: onset.core.ids.SessionId, asked: Asked, meant: Option<str>, outcome: onset.core.history.RewriteOutcome) needs { Ports } {
+    a.slip_done(session, meant, outcome)
+    let .Polishing { transcript, .. } = a.session.clone() else { return }
+    a.write_out(session, transcript, asked.asked_at)
+}
+
+fn Actor.slip_done(mut a: Actor, session: onset.core.ids.SessionId, meant: Option<str>, outcome: onset.core.history.RewriteOutcome) needs { std.sys.Clock } {
+    if outcome.fell_back() is .Some(reason) { a.log_fell_back(session, a.dictation_mode(.Some(session)), "fix_slips_$reason") }
+    if !a.is_about(session) { return }
+    // A password field was seen before anything went out.
+    let service = !(outcome is .Refused(reason) && reason == PASSWORD_FIELD)
+    a.meta.slip = .Done { meant: meant.clone(), rewrite: onset.core.history.Rewrite { outcome: outcome.clone(), service } }
+}

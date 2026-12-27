@@ -1,0 +1,158 @@
+/// What a dictation that fails leaves behind.
+///
+/// The speech helper can time out or die, a model may not load, and a microphone can be pulled out in the
+/// middle of a sentence. The recording is still there, so it goes the way of a cancelled dictation's: into
+/// History, never into whatever is focused by then. The user reads plain words about it, and the log has
+/// the reason.
+namespace onset.engine.runtime
+
+/// Speech model loads that may fail in a row before the audio that waits for one is left until a dictation or
+/// a model pick starts the next.
+const MOST_FAILED_LOADS: u8 = 2
+
+/// What a dictation failed on.
+@derive(Copy, Eq)
+enum Fault {
+    /// The speech model did not load.
+    Load
+    /// The model was loaded, and gave no transcript.
+    Recognizer
+    /// The recording could not start or go on.
+    Capture
+}
+
+/// Speech model loads, for the audio that waits for one.
+struct SpeechLoads {
+    failed_in_a_row: u8 = 0
+    /// The load in flight was started for that audio alone. Nobody waits for it, so nobody is told when it
+    /// fails.
+    is_for_kept: bool = false
+    /// The model the last load failed on.
+    broken: Option<onset.core.ids.ModelId> = .None
+    /// Who waits for the load in flight.
+    waiting: Vec<Reply<Result<(), onset.core.error.InflectError>>>
+}
+
+fn SpeechLoads.new() -> SpeechLoads { SpeechLoads { waiting: Vec.new_linear() } }
+
+fn drop_loads(move s: SpeechLoads) {
+    let SpeechLoads { waiting, .. } = move s
+    Vec.drain_with(move waiting, { move reply => drop_reply(move reply) })
+}
+
+fn SpeechLoads.succeeded(mut s: SpeechLoads) {
+    s.failed_in_a_row = 0
+    s.is_for_kept = false
+    s.broken = .None
+    Vec.drain_with(move std.mem.replace(mut s.waiting, Vec.new_linear()), { move reply => answer(move reply, .Ok(())) })
+}
+
+/// Whether the user has to be told.
+fn SpeechLoads.failed(mut s: SpeechLoads, model: onset.core.ids.ModelId, error: onset.core.error.InflectError) -> bool {
+    s.broken = .Some(model.clone())
+    let was_asked_for = s.waiting.len() > 0
+    Vec.drain_with(move std.mem.replace(mut s.waiting, Vec.new_linear()), { move reply => answer(move reply, .Err(error.clone())) })
+    let was_for_kept = std.mem.replace(mut s.is_for_kept, false)
+    s.failed_in_a_row = if was_for_kept { s.failed_in_a_row.saturating_add(1) } else { 1 }
+    !was_for_kept && !was_asked_for
+}
+
+fn SpeechLoads.may_try_for_kept(s: SpeechLoads) -> bool { s.failed_in_a_row < MOST_FAILED_LOADS }
+
+/// Ends `session` because of `error`. What it recorded goes to History when History is on: `heard`, or what the
+/// capture or a transcription that waits for the model still holds.
+fn Actor.fail_dictation(mut a: Actor, session: onset.core.ids.SessionId, fault: Fault, error: onset.core.error.InflectError, move heard: Option<Shared<Recorded>>) needs { Ports } {
+    if a.session.session_id() != .Some(session) {
+        if move heard is .Some(it) { Shared.release(move it) }
+        return
+    }
+    let keep = a.settings.history.enabled
+    let sound: Option<Shared<Recorded>> = match move heard {
+        .Some(it) => .Some(it)
+        .None => a.take_recording(session, keep)
+    }
+    a.forget_dead_recognizer()
+    let is_kept = keep && sound is .Some(_)
+    if move sound is .Some(it) {
+        if keep {
+            a.keep(move a.kept_context(session, onset.core.history.Timings {}, .NotPasted(.DeliveryFailed)), move KeptText.Audio(it))
+        } else { Shared.release(move it) }
+    }
+    a.told_on_failure = .Some(plain_words(fault, error, is_kept, keep))
+    a.apply(.Failed { session, error: error.clone() })
+    a.told_on_failure = .None
+}
+
+/// The speech model the next dictation would use, when it is installed.
+fn Actor.next_speech_model(a: Actor) -> Option<onset.core.model.InstalledModel> needs { onset.engine.adapters.Models } {
+    match a.settings.speech_model {
+        .Some(id) => (try onset.engine.adapters.Models.find(a.paths(), id)).ok() ?? .None
+        .None => (try a.resolve_speech_model()).ok() ?? .None
+    }
+}
+
+fn Actor.speech_model_failed(a: Actor) -> bool needs { onset.engine.adapters.Models } {
+    let .Some(broken) = a.speech_loads.broken else { return false }
+    a.next_speech_model() is .Some(model) && model.spec.id == broken
+}
+
+fn Actor.load_speech_model_for(mut a: Actor, move reply: Reply<Result<(), onset.core.error.InflectError>>) needs { Ports } {
+    a.forget_dead_recognizer()
+    let .Some(model) = a.next_speech_model() else {
+        answer(move reply, .Err(.NoModel))
+        return
+    }
+    if a.model_load_in_flight is .None {
+        // A dictation that runs has it, or fails without it.
+        if a.loaded_model == .Some(model.spec.id.clone()) || !(a.session is .Idle) {
+            answer(move reply, .Ok(()))
+            return
+        }
+        a.start_model_load(model.spec.id, model.path)
+    }
+    a.speech_loads.waiting.push_linear(move reply)
+}
+
+/// The speech `session` recorded, if any. Ends the capture when it still runs.
+fn Actor.take_recording(mut a: Actor, session: onset.core.ids.SessionId, keep: bool) -> Option<Shared<Recorded>> needs { Ports } {
+    if a.session is .Recording { .. } {
+        // No look at release will come.
+        a.look_at_field(session, .Release)
+        a.stop_capture(session, !keep)
+    }
+    let captured: Option<Captured> = match move std.mem.replace(mut a.pending, .None) {
+        .Some(pending) => .Some(captured_of(move pending))
+        .None => match move std.mem.replace(mut a.captured, .None) {
+            .Some(it) => .Some(it)
+            .None => .None
+        }
+    }
+    if move captured is .Some(it) { sound_of(move it) } else { .None }
+}
+
+/// A helper that timed out or died took its model with it. Known at once, the audio that waits does not lose a
+/// try on it, and the next key press loads the model.
+fn Actor.forget_dead_recognizer(mut a: Actor) needs { onset.core.ports.SttEngine } {
+    if a.loaded_model is .None || !a.try_take_recognizer() { return }
+    let is_dead = !onset.core.ports.SttEngine.is_loaded()
+    a.give_back_recognizer()
+    if is_dead {
+        a.loaded_model = .None
+        a.loaded_capabilities = .None
+        a.set_kept_model(.None)
+        a.own_voice.rests = true
+    }
+}
+
+/// What the user reads instead of `error`.
+priv fn plain_words(fault: Fault, error: onset.core.error.InflectError, is_kept: bool, has_history: bool) -> onset.core.error.InflectError {
+    let words: str = match fault {
+        .Load => {
+            if error is .NoModel { return error.clone() }
+            if is_kept { onset.core.copy.SPEECH_MODEL_NOT_LOADED_KEPT.clone() } else { onset.core.copy.SPEECH_MODEL_NOT_LOADED.clone() }
+        }
+        .Capture => return if is_kept && error is .Audio(shown) { .Audio("$shown ${onset.core.copy.MIC_WORDS_KEPT}") } else { error.clone() }
+        .Recognizer => if is_kept { onset.core.copy.DICTATION_KEPT.clone() } else if has_history { onset.core.copy.DICTATION_LOST.clone() } else { onset.core.copy.DICTATION_LOST_HISTORY_OFF.clone() }
+    }
+    .Stt(words)
+}

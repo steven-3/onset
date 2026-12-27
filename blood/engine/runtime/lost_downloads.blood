@@ -1,0 +1,169 @@
+/// Model downloads. One that lost its network goes on by itself, where it stopped.
+namespace onset.engine.runtime
+
+/// A download under way.
+struct Download {
+    id: onset.core.ids.ModelId
+    number: u64
+    is_cancelled: bool = false
+    /// Asked for again after the cancel: what to fetch once this one has ended.
+    then: Option<Again> = .None
+    /// What to fetch, for a model the catalog does not have.
+    spec: Option<onset.core.model.ModelSpec>
+    first_bytes: Option<u64> = .None
+    /// Bytes came.
+    has_moved: bool = false
+    /// All of it came. What is wrong after that is wrong with the file.
+    is_complete: bool = false
+}
+
+struct Again { spec: Option<onset.core.model.ModelSpec> }
+
+struct LostDownload {
+    id: onset.core.ids.ModelId
+    spec: Option<onset.core.model.ModelSpec>
+    /// How often in a row it was lost without a byte in between.
+    times: u64
+    /// When it goes on. Empty while it does.
+    again: Option<u64>
+}
+
+fn Actor.download_of(a: Actor, id: onset.core.ids.ModelId) -> Option<u64> { a.downloads.find_index({ it => it.id == id }) }
+
+fn Actor.lost_download_of(a: Actor, id: onset.core.ids.ModelId) -> Option<u64> { a.lost_downloads.find_index({ it => it.id == id }) }
+
+/// Whether it was there.
+fn Actor.forget_lost_download(mut a: Actor, id: onset.core.ids.ModelId) -> Option<LostDownload> { if a.lost_download_of(id) is .Some(at) { a.lost_downloads.try_remove(at) } else { .None } }
+
+/// Whether `id` is on its way. One that was cancelled and has not ended yet is fetched again after it, as `spec`
+/// says.
+fn Actor.is_downloading(mut a: Actor, id: onset.core.ids.ModelId, spec: Option<onset.core.model.ModelSpec>) -> bool {
+    let .Some(at) = a.download_of(id) else { return false }
+    if a.downloads[at].is_cancelled { a.downloads[at].then = .Some(Again { spec: spec.clone() }) }
+    true
+}
+
+fn Actor.cancel_download(mut a: Actor, at: u64) {
+    a.downloads[at].is_cancelled = true
+    let number = a.downloads[at].number
+    a.house.with({ h => h.cancelled_downloads.with({ mut all => if !all.contains(number) { all.push(number) } }) })
+}
+
+fn Actor.download_progressed(mut a: Actor, progress: onset.core.model.DownloadProgress) {
+    let .Some(at) = a.download_of(progress.model_id) else { return }
+    match progress.phase {
+        .Downloading => {
+            let first = a.downloads[at].first_bytes ?? progress.downloaded_bytes
+            a.downloads[at].first_bytes = .Some(first)
+            a.downloads[at].has_moved = a.downloads[at].has_moved || progress.downloaded_bytes > first
+        }
+        .Verifying => { a.downloads[at].is_complete = true }
+        _ => ()
+    }
+}
+
+/// Plans the next try after `why`, unless the network was not the reason. The speaker model is tried once at each
+/// start, see `own_voice.blood`.
+fn Actor.plan_lost_download(mut a: Actor, download: Download, why: onset.core.error.InflectError) needs { onset.engine.adapters.Models } {
+    let lost = a.forget_lost_download(download.id)
+    let is_network = why is .Network(text) && !(onset.core.failure.WebFault.of(text) is .NotTrusted)
+    if !is_network || download.is_complete || download.id == speaker_model() { return }
+    let times: u64 = if lost is .Some(it) && !download.has_moved { it.times } else { 0 }
+    let delays = onset.engine.adapters.Models.retry_delays()
+    if times < delays.len() { a.lost_downloads.push(LostDownload { id: download.id.clone(), spec: download.spec.clone(), times: times + 1, again: .Some(std.perf.now_ns() + delays[times]) }) }
+}
+
+fn Actor.next_lost_download(a: Actor) -> Option<u64> {
+    let next: Option<u64> = .None
+    for lost in a.lost_downloads { next = sooner(next, lost.again) }
+    next
+}
+
+fn Actor.take_up_lost_downloads(mut a: Actor, now: u64) needs { Hands } {
+    let due: Vec<LostDownload> = []
+    for lost in mut a.lost_downloads { if lost.again is .Some(at) && now >= at {
+        lost.again = .None
+        due.push(lost.clone())
+    } }
+    for lost in due { a.begin_download(lost.id, lost.spec) }
+}
+
+fn Actor.start_download(mut a: Actor, id: onset.core.ids.ModelId) needs { onset.engine.adapters.Models, Hands } fails { onset.core.error.InflectError } {
+    if a.is_downloading(id, .None) { return }
+    if onset.engine.adapters.Models.catalog()?.find_index({ spec => spec.id == id }) is .None { fail .NoModel }
+    let _ = a.forget_lost_download(id)
+    a.begin_download(id, .None)
+}
+
+fn Actor.start_spec_download(mut a: Actor, spec: onset.core.model.ModelSpec) needs { Hands } {
+    if a.is_downloading(spec.id, .Some(spec.clone())) { return }
+    let _ = a.forget_lost_download(spec.id)
+    a.begin_download(spec.id, .Some(spec.clone()))
+}
+
+struct Fetching { id: onset.core.ids.ModelId, number: u64, spec: Option<onset.core.model.ModelSpec> }
+
+/// Fetches `spec`, or without one the model the catalog has under `id`.
+fn Actor.begin_download(mut a: Actor, id: onset.core.ids.ModelId, spec: Option<onset.core.model.ModelSpec>) needs { Hands } {
+    a.last_download += 1
+    let number = a.last_download
+    let download = Download { id: id.clone(), number, spec: spec.clone() }
+    if a.download_of(id) is .Some(at) { a.downloads[at] = download } else { a.downloads.push(download) }
+    a.start_or_lose(Hire { name: "download", lost: .Download { model: id.clone(), number } }, .None, move Work.Download(Fetching { id: id.clone(), number, spec: spec.clone() }))
+}
+
+fn House.is_download_cancelled(h: House, number: u64) -> bool { h.cancelled_downloads.with({ mut all => all.contains(number) }) }
+
+fn House.progressed(h: House, number: u64, progress: onset.core.model.DownloadProgress) { if !h.is_download_cancelled(number) { h.send(move Msg.DownloadProgressUpdate(progress.clone())) } }
+
+fn fetch_a_model(h: House, f: Fetching) needs { onset.engine.adapters.Models } {
+    let result = match f.spec {
+        .Some(spec) => try onset.engine.adapters.Models.pull_spec(h.paths, spec, { => h.is_download_cancelled(f.number) }, { progress => h.progressed(f.number, progress) })
+        .None => try onset.engine.adapters.Models.pull(h.paths, f.id, { => h.is_download_cancelled(f.number) }, { progress => h.progressed(f.number, progress) })
+    }
+    h.send(move Msg.DownloadFinished { model: f.id.clone(), number: f.number, cancelled: h.is_download_cancelled(f.number), result })
+}
+
+fn Actor.cancel_model_download(mut a: Actor, id: onset.core.ids.ModelId) -> bool {
+    let has_waited = a.forget_lost_download(id) is .Some(_)
+    if a.download_of(id) is .Some(at) {
+        a.cancel_download(at)
+        a.downloads[at].then = .None
+        return true
+    }
+    if has_waited { a.tell_download_failed(id, "cancelled") }
+    has_waited
+}
+
+fn Actor.download_finished(mut a: Actor, id: onset.core.ids.ModelId, number: u64, was_cancelled: bool, result: Result<onset.core.model.InstalledModel, onset.core.error.InflectError>) needs { Ports } {
+    a.house.with({ h => h.cancelled_downloads.with({ mut all => all.retain({ it => it != number }) }) })
+    let download: Option<Download> = if a.download_of(id) is .Some(at) { a.downloads.try_remove(at) } else { .None }
+    if download is .Some(it) && it.then is .Some(again) {
+        a.begin_download(id, again.spec)
+        return
+    }
+    // One that goes on by itself says once why it stopped.
+    let was_told = a.lost_download_of(id) is .Some(_)
+    let was_quiet = id == speaker_model() && std.mem.replace(mut a.own_voice.begun_by_start, false)
+    if was_cancelled {
+        let _ = a.forget_lost_download(id)
+        a.tell_download_failed(id, "cancelled")
+    } else {
+        match result {
+            .Err(why) => {
+                let message = a.house.with({ h => h.reason_of(why).detail() })
+                if download is .Some(it) { a.plan_lost_download(it, why) }
+                a.tell_download_failed(id, message)
+                if was_quiet || was_told { a.log_observer_error(why) } else { a.emit_observer(.Error(why.clone())) }
+            }
+            .Ok(model) => {
+                let _ = a.forget_lost_download(id)
+                a.warm_up_speech(model)
+                a.refresh_own_voice()
+            }
+        }
+    }
+    a.emit_status_if_changed()
+}
+
+fn Actor.tell_download_failed(a: Actor, id: onset.core.ids.ModelId, message: str) { a.tell(.DownloadProgress(onset.core.model.DownloadProgress { model_id: id.clone(), downloaded_bytes: 0, total_bytes: .None, phase: .Failed { message: message.clone() } })) }

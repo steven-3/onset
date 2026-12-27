@@ -1,0 +1,104 @@
+namespace onset.engine.runtime
+
+priv fn everything() -> onset.core.settings.HistoryPolicy { onset.core.settings.HistoryPolicy { enabled: true, max_entries: .None, retention_days: .None } }
+
+priv fn entry(id: str, created_at: u64) -> onset.core.history.HistoryEntry {
+    onset.core.history.HistoryEntry {
+        id: onset.core.ids.HistoryId { text: id.clone() }
+        created_at
+        raw_text: "words of $id"
+        final_text: "Words of $id."
+        mode: onset.core.ids.ModeId.clean()
+        model: onset.core.ids.ModelId { text: "cohere-nano" }
+        app: .None
+        audio_ms: 1_000
+        timings: onset.core.history.Timings {}
+    }
+}
+
+/// An engine's house in `folder` without its threads, and what its thread of History would hold.
+priv fn house_in(folder: str, policy: onset.core.settings.HistoryPolicy, move log: onset.engine.log.Log) -> House needs { std.sys.Fs, onset.os.homes.Environment } {
+    let h = House.new(Caller { call: 0, world: 0 }, onset.core.paths.DataPaths.from_root(folder), .None, .Cli, onset.core.settings.Settings { history: policy, ..onset.core.settings.Settings {} }, log.sender)
+    let _ = onset.engine.log.finish(move log, SECOND)
+    h
+}
+
+priv fn keeper(h: House) -> Keeper { Keeper { store: onset.engine.history_store.Store { path: h.paths.history_path() } } }
+
+priv fn text_in(h: House) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(h.paths.history_path())?) }
+
+/// A file that nobody may write, or that its owner may write again.
+priv fn set_writable(h: House, is_so: bool) needs { onset.os.rights.Rights } { assert (try onset.os.rights.set(h.paths.history_path(), if is_so { 384 } else { 256 })) is .Ok(_) }
+
+/// A house whose History holds "first", and that could not save "unsaved".
+priv fn after_a_failed_save(h: House, mut k: Keeper) needs { Files } fails { onset.core.error.InflectError, std.sys.IoError } {
+    let _ = k.store.append(entry("first", epoch_ms()), everything())?
+    set_writable(h, false)
+    h.history.not_saved.store(1, .SeqCst)
+    k.save(h, entry("unsaved", epoch_ms()))
+    set_writable(h, true)
+    assert !text_in(h)?.contains("unsaved") && h.history.has_unsaved()
+}
+
+test "with a window of zero days the first save leaves the disk" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights, onset.os.homes.Environment } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let h = house_in(folder.path(), onset.core.settings.HistoryPolicy { retention_days: .Some(0), ..everything() }, move onset.engine.log.open("", .Disabled)?)
+        defer { drop_house(move h) }
+        let k = keeper(h)
+        k.save(h, entry("first", epoch_ms()))
+        k.wake(h)
+        assert !text_in(h)?.contains("words of first") && text_in(h)?.len() > 21
+    }
+}
+
+test "a tidy that fails is not tried again at once" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights, onset.os.homes.Environment } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let h = house_in(folder.path(), onset.core.settings.HistoryPolicy { retention_days: .Some(1), ..everything() }, move onset.engine.log.open("", .Disabled)?)
+        defer { drop_house(move h) }
+        let k = keeper(h)
+        assert k.store.append(entry("old", epoch_ms() - 2 * MS_PER_DAY), everything())?
+        set_writable(h, false)
+        k.next_expiry = .Some(epoch_ms() - 1)
+        k.wake(h)
+        set_writable(h, true)
+        assert k.next_expiry is .Some(at) && at > epoch_ms()
+    }
+}
+
+test "a save that failed lands when History quits, also after a trap" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights, onset.os.homes.Environment } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let h = house_in(folder.path(), everything(), move onset.engine.log.open("", .Disabled)?)
+        defer { drop_house(move h) }
+        after_a_failed_save(h, mut keeper(h))?
+        // As if the thread had trapped with a third one in hand.
+        h.history.held.with({ mut held => held.at_work = .Some(entry("in-hand", epoch_ms())) })
+        h.history.not_saved.store(2, .SeqCst)
+        h.history.jobs.close()
+        keep_history(h)
+        let text = text_in(h)?
+        assert text.contains("\"id\":\"unsaved\"") && text.contains("\"id\":\"in-hand\"") && !h.history.has_unsaved()
+    }
+}
+
+test "a save that failed is tried again on a timer" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.rights.Rights, onset.os.homes.Environment } {
+        let folder = std.r#test.TempDir.with_prefix("onset-history-")?
+        defer { let _: Option<()> = try folder.close() }
+        let h = house_in(folder.path(), everything(), move onset.engine.log.open("", .Disabled)?)
+        defer { drop_house(move h) }
+        h.history.retry_after_ms = 20
+        let k = keeper(h)
+        after_a_failed_save(h, mut k)?
+        let wait = k.next_wake() ?? SECOND
+        assert wait <= 20 * MS
+        k.retry_at = .Some(0)
+        k.wake(h)
+        assert text_in(h)?.contains("\"id\":\"unsaved\"") && !h.history.has_unsaved()
+    }
+}

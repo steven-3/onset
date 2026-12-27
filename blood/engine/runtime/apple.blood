@@ -1,0 +1,57 @@
+/// Apple's on-device model, which writes the Prompt mode where a Mac has it. It is chosen before an installed
+/// language model: it needs no download, and its first line can be trusted. A Mac that cannot run it says so
+/// when the helper starts, and the installed model takes over.
+namespace onset.engine.runtime
+
+/// The user may switch Apple Intelligence on, or its model may still be on its way.
+const LOOK_AGAIN: u64 = 600 * SECOND
+/// How the helper says that this Mac has no such model.
+const APPLE_MODEL_UNAVAILABLE: str = "apple model unavailable"
+
+@derive(Copy)
+struct Apple {
+    /// Held.
+    writer: Option<Writer> = .None
+    /// Its helper is ready.
+    is_loaded: bool = false
+    /// This Mac could not run the model. Not asked for again before then.
+    missing_until: Option<u64> = .None
+}
+
+/// `error` is this Mac saying that it has no such model, rather than a request that failed.
+fn is_apple_missing(error: str) -> bool { error.contains(APPLE_MODEL_UNAVAILABLE) }
+
+/// Apple's model, for a mode it writes: Prompt, on the built-in model.
+fn Actor.apple_model_for(mut a: Actor, mode: onset.core.mode.Mode) -> Option<Writer> needs { Writers } {
+    if !a.may_use_apple(mode) { return .None }
+    if a.apple.writer is .None { a.apple.writer = Writers.build_apple(a.shelf()) }
+    a.apple.writer
+}
+
+fn Actor.may_use_apple(a: Actor, mode: onset.core.mode.Mode) -> bool {
+    let .Llm(id) = mode.polish else { return false }
+    if id != onset.core.ids.ProviderId.local() || !(mode.kind is .Prompt) { return false }
+    for provider in a.settings.providers {
+        if provider.id == id {
+            if !(provider.kind is .LocalLlama { .. }) { return false }
+            break
+        }
+    }
+    a.apple.missing_until is .None || (a.apple.missing_until is .Some(until) && std.perf.now_ns() >= until)
+}
+
+/// Takes it out of memory.
+fn Actor.unload_apple(mut a: Actor) needs { Writers } {
+    a.apple.is_loaded = false
+    if std.mem.replace(mut a.apple.writer, .None) is .Some(writer) {
+        Writers.unload(writer)
+        Writers.let_go(writer)
+    }
+}
+
+/// The installed model is loaded instead, for the dictation under way.
+fn Actor.handle_apple_model_missing(mut a: Actor) needs { onset.engine.adapters.Models, Writers, Files, Hands } {
+    a.apple.missing_until = .Some(std.perf.now_ns() + LOOK_AGAIN)
+    a.unload_apple()
+    if a.meta.is_on { a.warm_local_llm_if_active() }
+}

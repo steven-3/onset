@@ -1,0 +1,490 @@
+/// What the app changes: settings, modes, words, models and providers. Everything runs on the loop and is over at
+/// once, but for what is said otherwise.
+namespace onset.engine.runtime
+
+/// A language model that has been built, and what from. The actor holds it.
+struct BuiltWriter { config: onset.core.provider.ProviderConfig, writer: Writer }
+
+fn Actor.start_engine(mut a: Actor, move reply: Reply<Result<(), onset.core.error.InflectError>>) needs { Ports } {
+    let started = try a.start_hotkey()
+    a.emit_status_if_changed()
+    answer(move reply, started)
+    a.load_ahead()
+    a.go_on_with_own_voice()
+}
+
+fn Actor.access(mut a: Actor) -> Access needs { Ports } {
+    let states = a.log_readiness_change().states
+    a.is_microphone_granted = states.microphone is .Granted
+    Access { permissions: states, status: a.status_with({ => states.microphone }) }
+}
+
+fn Actor.request_permission(mut a: Actor, kind: onset.core.error.PermissionKind) -> onset.core.ports.PermissionState needs { Ports } fails { onset.core.error.InflectError } {
+    let state = try onset.core.ports.Permissions.request(kind)
+    let _ = a.log_readiness_change()
+    a.emit_status_if_changed()
+    state?
+}
+
+fn Actor.list_microphones(mut a: Actor) -> Vec<onset.core.audio.AudioDevice> needs { onset.core.ports.AudioSource } fails { onset.core.error.InflectError } {
+    // The audio is away while a dictation records.
+    if a.capture is .Some(_) { return a.devices.clone() }
+    if a.house.with({ h => h.plays_a_file() }) { return [] }
+    let devices = onset.core.ports.AudioSource.list_devices()?
+    a.devices = devices.clone()
+    devices
+}
+
+fn Actor.list_vocab(mut a: Actor) -> Vec<onset.core.vocab.VocabEntry> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let entries = a.vocab_store.list()?
+    a.set_vocab_cache(entries)
+    entries
+}
+
+/// Takes the language models out of memory, and forgets the services.
+fn Actor.unload_writers(mut a: Actor, reason: str) needs { Writers, std.sys.Clock } {
+    if std.mem.replace(mut a.local_writer, .None) is .Some(it) {
+        Writers.unload(it.writer)
+        a.let_go_of_built(it.writer)
+        a.log_model_unloaded(.Llm, .Some(it.config.id.text.clone()), reason)
+    }
+    a.unload_apple()
+    a.is_writer_loaded = false
+    a.writer_ms_per_word = .None
+    a.forget_services()
+}
+
+fn Actor.forget_services(mut a: Actor) needs { Writers } { for it in std.mem.replace(mut a.services, []) { a.let_go_of_built(it.writer) } }
+
+fn Actor.let_go_of_built(a: Actor, writer: Writer) needs { Writers } {
+    a.house.with({ h => h.built.with({ mut all => all.retain({ it => it != writer }) }) })
+    Writers.let_go(writer)
+}
+
+/// Checks `settings`, and applies them. `save` is off for a command whose options hold for one run.
+fn Actor.apply_settings(mut a: Actor, settings: onset.core.settings.Settings, save: bool) needs { Ports } fails { onset.core.error.InflectError } {
+    let before = a.settings.clone()
+    let is_hotkey_new = settings.hotkey != before.hotkey
+    let is_paste_last_new = is_hotkey_new || settings.paste_last != before.paste_last
+    let is_model_new = settings.speech_model != before.speech_model
+    let is_policy_new = settings.history != before.history
+    let is_warm_new = settings.warm != before.warm
+    let is_own_voice_new = settings.own_voice != before.own_voice
+    let are_providers_new = settings.providers != before.providers
+    let needs_another_model = is_warm_new || are_providers_new || is_model_new || settings.mode != before.mode || settings.app_styles != before.app_styles
+
+    if is_paste_last_new {
+        if settings.paste_last_trouble() is .Some(why) { fail .Deliver(why) }
+        onset.core.ports.HotkeyListener.check_binding(settings.paste_last.shortcut)?
+    }
+    if is_hotkey_new { if a.is_hotkey_started { onset.core.ports.HotkeyListener.update_binding(settings.hotkey)? } else { onset.core.ports.HotkeyListener.check_binding(settings.hotkey)? } }
+    if save && (try a.settings_store.save(settings)) is .Err(why) {
+        if is_hotkey_new && a.is_hotkey_started { let _ = (try onset.core.ports.HotkeyListener.update_binding(before.hotkey)).is_ok() }
+        fail why.clone()
+    }
+    if is_paste_last_new && (try onset.core.ports.HotkeyListener.set_paste_last(settings.paste_last_shortcut())) is .Err(why) { a.log_observer_error(why) }
+    if is_hotkey_new && a.is_hotkey_started { a.hotkey_is_active(onset.core.ports.HotkeyListener.tap_stats().tap_kind ?? .ListenOnly, settings.hotkey) }
+    if is_warm_new && a.capture is .None { let _ = (try onset.core.ports.AudioSource.set_warm_policy(settings.warm)).is_ok() }
+    if are_providers_new || settings.warm.unload_after_idle_secs != before.warm.unload_after_idle_secs { a.unload_writers("settings_changed") }
+    a.settings = settings.clone()
+    a.house.with({ h => h.settings.with({ mut there => there = settings.clone() }) })
+    if !settings.learn_from_edits || !settings.history.enabled { a.stop_learning() }
+    if !settings.paste_last.enabled { a.paste_last.unsaved = .None }
+
+    if is_model_new && a.session is .Idle && a.loaded_model != settings.speech_model {
+        a.let_go_of_speech_model("model_changed")
+        a.ensure_model_for_kept()
+    }
+    if is_model_new && settings.speech_model is .Some(id) && (try onset.engine.adapters.Models.find(a.paths(), id)) is .Ok(.Some(model)) { a.warm_up_speech(model) }
+    if is_own_voice_new || is_model_new {
+        a.refresh_own_voice()
+        a.own_voice_wanted()
+    }
+    if is_policy_new {
+        if !settings.history.enabled {
+            a.forget_kept_dictations("history_off")
+            a.paste_last.unsaved = .None
+        }
+        a.send_to_history(move HistoryJob.Policy(settings.history))
+    }
+    a.rearm_idle_unload()
+    if needs_another_model { a.load_ahead() }
+    a.emit_status_if_changed()
+}
+
+/// A mode from the list, else a built-in mode by its id, else Clean.
+fn Actor.resolve_mode(a: Actor, id: onset.core.ids.ModeId) -> onset.core.mode.Mode { a.settings.find_mode(id) ?? onset.core.mode.Mode.clean() }
+
+fn is_blank(text: str) -> bool { onset.core.chars.trim(text).len() == 0 }
+
+fn Actor.create_mode(mut a: Actor, mode: onset.core.mode.Mode) -> onset.core.mode.Mode needs { Ports } fails { onset.core.error.InflectError } {
+    if is_blank(mode.id.text) || is_blank(mode.name) { fail .Io("mode id and name cannot be empty") }
+    if a.settings.modes.find_index({ m => m.id == mode.id }) is .Some(_) { fail .Io("mode already exists: ${mode.id.text}") }
+    let next = a.settings.clone()
+    next.modes.push(mode.clone())
+    a.apply_settings(next, true)?
+    mode.clone()
+}
+
+fn Actor.update_mode(mut a: Actor, mode: onset.core.mode.Mode) -> onset.core.mode.Mode needs { Ports } fails { onset.core.error.InflectError } {
+    if is_blank(mode.name) { fail .Io("mode name cannot be empty") }
+    let next = a.settings.clone()
+    let .Some(at) = next.modes.find_index({ m => m.id == mode.id }) else { fail .Io("mode not found: ${mode.id.text}") }
+    next.modes[at] = mode.clone()
+    a.apply_settings(next, true)?
+    mode.clone()
+}
+
+fn Actor.delete_mode(mut a: Actor, id: onset.core.ids.ModeId) needs { Ports } fails { onset.core.error.InflectError } {
+    if a.settings.modes.len() <= 1 { fail .Io("cannot delete the last remaining mode") }
+    let next = a.settings.clone()
+    let before = next.modes.len()
+    next.modes.retain({ m => m.id != id })
+    if next.modes.len() == before { fail .Io("mode not found: ${id.text}") }
+    if next.mode == id { next.mode = next.modes[0].id.clone() }
+    if next.mode_for_other_apps == .Some(id.clone()) { next.mode_for_other_apps = .None }
+    a.apply_settings(next, true)?
+}
+
+/// The matcher for `entries`, which leaves the words alone that the user has put back.
+fn matcher(entries: [onset.core.vocab.VocabEntry], store: onset.engine.vocab_store.Store) -> onset.text.vocab.VocabMatcher needs { std.sys.Fs } {
+    let made = onset.text.vocab.VocabMatcher.compile(entries)
+    for undone in store.put_back() { made.leave(undone.heard, undone.term) }
+    made
+}
+
+fn Actor.set_vocab_cache(mut a: Actor, entries: Vec<onset.core.vocab.VocabEntry>) needs { std.sys.Fs } {
+    let old = std.mem.replace(mut a.vocab_matcher, Shared.new(matcher(entries, a.vocab_store)))
+    Shared.release(move old)
+    a.vocab_entries = entries.clone()
+}
+
+fn Actor.create_vocab(mut a: Actor, entry: onset.core.vocab.VocabEntry) -> onset.core.vocab.VocabEntry needs { Files } fails { onset.core.error.InflectError } {
+    if is_blank(entry.term) { fail .Io("vocabulary term cannot be empty") }
+    let made = entry.clone()
+    if is_blank(made.id.text) { made.id = onset.core.ids.VocabId { text: a.house.with({ h => h.unique_id("vocab") }) } }
+    let entries = a.vocab_store.list()?
+    if entries.find_index({ it => it.id == made.id }) is .Some(_) { fail .Io("vocabulary entry already exists: ${made.id.text}") }
+    entries.push(made.clone())
+    a.save_vocab(entries)?
+    made
+}
+
+fn Actor.save_vocab(mut a: Actor, entries: Vec<onset.core.vocab.VocabEntry>) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    a.vocab_store.save(entries)?
+    a.set_vocab_cache(entries)
+}
+
+fn Actor.update_vocab(mut a: Actor, entry: onset.core.vocab.VocabEntry) -> onset.core.vocab.VocabEntry needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if is_blank(entry.term) { fail .Io("vocabulary term cannot be empty") }
+    let entries = a.vocab_store.list()?
+    let .Some(at) = entries.find_index({ it => it.id == entry.id }) else { fail .Io("vocabulary entry not found: ${entry.id.text}") }
+    // The apps do not know which words are replaced only in names.
+    let made = onset.core.vocab.VocabEntry { in_names: entries[at].in_names.clone(), ..entry.clone() }
+    let guarded = made.clone()
+    made.in_names.retain({ word => onset.text.learn.teach.is_guard_of(word, guarded) })
+    entries[at] = made.clone()
+    a.save_vocab(entries)?
+    made
+}
+
+fn Actor.delete_vocab(mut a: Actor, id: onset.core.ids.VocabId) -> bool needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let entries = a.vocab_store.list()?
+    let before = entries.len()
+    entries.retain({ it => it.id != id })
+    if entries.len() == before { return false }
+    a.save_vocab(entries)?
+    true
+}
+
+fn Actor.record_vocab_hits(mut a: Actor, ids: [onset.core.ids.VocabId]) needs { std.sys.Fs } {
+    if ids.len() == 0 { return }
+    let .Ok(entries) = try a.vocab_store.list() else { return }
+    let has_changed = false
+    for id in ids { if entries.find_index({ it => it.id == id }) is .Some(at) {
+        entries[at].hits = entries[at].hits.saturating_add(1)
+        has_changed = true
+    } }
+    if has_changed { let _ = (try a.save_vocab(entries)).is_ok() }
+}
+
+fn Actor.learn_from_correction(mut a: Actor, final_text: str, edited: str) -> Option<onset.core.vocab.VocabEntry> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let .Some(candidate) = onset.text.learn.extract_correction(final_text, edited) else { return .None }
+    let entries = a.vocab_store.list()?
+    let learned = onset.text.learn.teach.teach_asked(mut entries, candidate, final_text)
+    if learned is .Some(_) { a.save_vocab(entries)? }
+    let found = entries.find_index({ it => if learned is .Some(word) { it.id == word.entry_id } else { onset.core.chars.ascii_lowercase(it.term) == onset.core.chars.ascii_lowercase(candidate.replacement) } })
+    if found is .Some(at) { .Some(entries[at].clone()) } else { .None }
+}
+
+fn Actor.resolve_speech_model(a: Actor) -> Option<onset.core.model.InstalledModel> needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    if a.settings.speech_model is .Some(id) { return onset.engine.adapters.Models.find(a.paths(), id)? }
+    for model in onset.engine.adapters.Models.installed(a.paths())? { if model.spec.kind is .Speech && model.spec.recommended { return .Some(model.clone()) } }
+    .None
+}
+
+fn Actor.resolved_speech_model(a: Actor) -> Option<onset.core.model.InstalledModel> needs { onset.engine.adapters.Models } { (try a.resolve_speech_model()).ok() ?? .None }
+
+/// What a model can do, as its helper said once it was loaded.
+struct Observed { id: onset.core.ids.ModelId, capabilities: onset.core.model.ModelCapabilities }
+
+fn Actor.observe_capabilities(mut a: Actor, id: onset.core.ids.ModelId, capabilities: onset.core.model.ModelCapabilities) {
+    a.forget_capabilities(id)
+    a.observed.push(Observed { id: id.clone(), capabilities })
+}
+
+fn Actor.forget_capabilities(mut a: Actor, id: onset.core.ids.ModelId) { a.observed.retain({ it => it.id != id }) }
+
+fn Actor.observed_spec(a: Actor, spec: onset.core.model.ModelSpec) -> onset.core.model.ModelSpec { if a.observed.find_index({ it => it.id == spec.id }) is .Some(at) { onset.core.model.ModelSpec { capabilities: a.observed[at].capabilities, ..spec.clone() } } else { spec.clone() } }
+
+fn Actor.speech_capabilities(a: Actor) -> onset.core.model.ModelCapabilities needs { onset.engine.adapters.Models } {
+    if a.loaded_capabilities is .Some(known) { return known }
+    if a.resolved_speech_model() is .Some(model) { a.observed_spec(model.spec).capabilities } else { onset.core.model.NO_CAPABILITIES }
+}
+
+/// The processes that run the models.
+@derive(std.Json, Copy, Eq)
+pub struct HelperPids { pub stt_worker: Option<u32> = .None, pub llm_worker: Option<u32> = .None }
+
+fn Actor.helper_pids(a: Actor) -> HelperPids needs { onset.core.ports.SttEngine, Writers } {
+    a.take_recognizer()
+    let stt = onset.core.ports.SttEngine.worker_pid()
+    a.give_back_recognizer()
+    let llm: Option<u32> = if a.local_writer is .Some(it) { Writers.worker_pid(it.writer) } else { .None }
+    if llm is .None && a.apple.writer is .Some(it) { llm = Writers.worker_pid(it) }
+    HelperPids { stt_worker: stt, llm_worker: llm }
+}
+
+fn Actor.unload_models(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
+    if !(a.session is .Idle) || a.model_load_in_flight is .Some(_) { fail .Stt("cannot unload models while dictation is active") }
+    // A pass on cancelled audio gives the recognizer back first. The audio waits.
+    a.set_kept_model(.None)
+    a.yield_recognizer()
+    a.take_recognizer()
+    onset.core.ports.SttEngine.unload()
+    a.give_back_recognizer()
+    if std.mem.replace(mut a.loaded_model, .None) is .Some(id) { a.log_model_unloaded(.Speech, .Some(id.text), "manual") }
+    a.loaded_capabilities = .None
+    a.house.with({ h => h.disarm_audio() })
+    a.unload_writers("manual")
+    a.idle_unload_at = .None
+    a.emit_status_if_changed()
+}
+
+/// Plays a file instead of the microphone, or stops that.
+fn Actor.set_audio_file(mut a: Actor, path: Option<str>) needs { Ports } fails { onset.core.error.InflectError } {
+    if !(a.session is .Idle) { fail .Audio("cannot switch audio source while dictation is active") }
+    a.house.with({ h =>
+        h.disarm_audio()
+        h.plays_file.store(path is .Some(_), .SeqCst)
+        h.file.with({ mut file => file = if path is .Some(it) { .Some(onset.audio.wav.WavSource.new(it, .Realtime)) } else { .None } })
+    })
+    a.needs_microphone = path is .None
+    if path is .None { let _ = (try onset.core.ports.AudioSource.set_warm_policy(a.settings.warm)).is_ok() }
+    a.emit_status_if_changed()
+}
+
+/// Reads the model once on a thread of its own, so that the computer has it at hand.
+fn Actor.warm_up_speech(mut a: Actor, model: onset.core.model.InstalledModel) needs { Hands } {
+    if !(model.spec.kind is .Speech) || a.warmed.contains(model.path) || a.warming.contains(model.path) { return }
+    a.warming.push(model.path.clone())
+    if !start(a.house, Hire { name: "stt-warm-up", kin: .WarmUp, lost: .WarmUp { path: model.path.clone() } }, move Work.WarmUp(model.path.clone())) { a.warming.retain({ it => it != model.path }) }
+}
+
+fn warm_up_the_model(e: Errand, h: House, path: str) needs { onset.core.ports.SttEngine } {
+    h.take_recognizer(e.number)
+    let ok = (try onset.core.ports.SttEngine.warm_up(path)).is_ok()
+    h.give_back_recognizer()
+    h.send(move Msg.WarmUpFinished { path: path.clone(), ok })
+}
+
+fn Actor.warm_up_finished(mut a: Actor, path: str, ok: bool) {
+    a.warming.retain({ it => it != path })
+    if ok && !a.warmed.contains(path) { a.warmed.push(path.clone()) }
+}
+
+fn Actor.catalog_models(a: Actor) -> Vec<onset.core.model.ModelSpec> needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } { onset.engine.adapters.Models.catalog()?.map({ spec => a.observed_spec(spec) }) }
+
+fn Actor.installed_models(a: Actor) -> Vec<onset.core.model.InstalledModel> needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } { onset.engine.adapters.Models.installed(a.paths())?.map({ model => onset.core.model.InstalledModel { spec: a.observed_spec(model.spec), ..model.clone() } }) }
+
+/// The models there are, and those on this computer.
+@derive(std.Json, Eq)
+pub struct ModelList { pub catalog: Vec<onset.core.model.ModelSpec>, pub installed: Vec<onset.core.model.InstalledModel> }
+
+fn Actor.list_models(a: Actor) -> ModelList needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } { ModelList { catalog: a.catalog_models()?, installed: a.installed_models()? } }
+
+fn Actor.import_model(mut a: Actor, path: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel needs { Ports } fails { onset.core.error.InflectError } {
+    let model = onset.engine.adapters.Models.import(a.paths(), path, kind)?
+    a.emit_status_if_changed()
+    model
+}
+
+/// A pass on cancelled audio gives the recognizer back, and its audio waits for the next model. When a pass still
+/// holds the recognizer, the next load replaces the old model instead: the loop never waits for one.
+fn Actor.let_go_of_speech_model(mut a: Actor, reason: str) needs { onset.core.ports.SttEngine, onset.core.ports.SttInterrupt, std.sys.Clock } {
+    a.set_kept_model(.None)
+    a.yield_recognizer()
+    if a.try_take_recognizer() {
+        onset.core.ports.SttEngine.unload()
+        a.give_back_recognizer()
+        if a.loaded_model is .Some(id) { a.log_model_unloaded(.Speech, .Some(id.text.clone()), reason) }
+    }
+    a.loaded_model = .None
+    a.loaded_capabilities = .None
+}
+
+fn Actor.delete_model(mut a: Actor, id: onset.core.ids.ModelId) needs { Ports } fails { onset.core.error.InflectError } {
+    let is_loaded = a.loaded_model == .Some(id.clone())
+    if is_loaded && !(a.session is .Idle) { fail .Stt("cannot delete speech model while dictation is active") }
+    if is_loaded {
+        a.let_go_of_speech_model("deleted")
+        a.idle_unload_at = .None
+    }
+    a.forget_capabilities(id)
+    // The setting goes with the model it needs, and the helper lets go of the file.
+    if id == speaker_model() && a.settings.own_voice { a.apply_settings(onset.core.settings.Settings { own_voice: false, ..a.settings.clone() }, true)? }
+    a.unload_writers("deleted")
+    // The selection changes only after a remove that succeeded. A remove that failed says nothing reliable about the
+    // store: a models folder on a drive that is offline reads as empty, and must not cost the user their chosen model.
+    if !onset.engine.adapters.Models.remove(a.paths(), id)? { fail .NoModel }
+    if a.settings.speech_model == .Some(id.clone()) { a.apply_settings(onset.core.settings.Settings { speech_model: .None, ..a.settings.clone() }, true)? } else { a.emit_status_if_changed() }
+}
+
+fn Actor.select_model(mut a: Actor, id: onset.core.ids.ModelId) needs { Ports } fails { onset.core.error.InflectError } {
+    if onset.engine.adapters.Models.find(a.paths(), id)? is .None { fail .NoModel }
+    a.apply_settings(onset.core.settings.Settings { speech_model: .Some(id.clone()), ..a.settings.clone() }, true)?
+}
+
+/// Fetches the model a link to Hugging Face means, on the thread that waits for it.
+fn add_from_hugging_face(h: House, link: str, kind: Option<onset.core.model.ModelKind>) -> onset.core.model.InstalledModel needs { onset.engine.adapters.Models } fails { onset.core.error.InflectError } {
+    let repo = onset.engine.adapters.Models.lookup(link)?
+    let candidate = if repo.selected is .Some(selected) { selected.clone() } else if repo.candidates.len() == 1 { repo.candidates[0].clone() } else {
+        if repo.candidates.len() == 0 { fail .Io("no .gguf files found in Hugging Face repository '${repo.repo}'") }
+        let files: Vec<str> = []
+        for it in repo.candidates { if files.len() < 5 { files.push(it.filename.clone()) } }
+        fail .Io("multiple .gguf files in '${repo.repo}'; specify one file (e.g. ${repo.repo}:${files[0]}): ${std.text.join(files, ", ")}")
+    }
+    let spec = match kind {
+        .Some(asked) => if (try onset.engine.adapters.Models.inspect(candidate)) is .Ok(inspection) { candidate.to_spec_of(asked, inspection) } else { candidate.to_spec(asked) }
+        .None => candidate.to_inspected_spec(onset.engine.adapters.Models.inspect(candidate)?)?
+    }
+    let model = onset.engine.adapters.Models.pull_spec(h.paths, spec, { => false }, { progress => h.send(move Msg.DownloadProgressUpdate(progress.clone())) })?
+    h.send(move Msg.SpeechModelInstalled(model.clone()))
+    model
+}
+
+fn Actor.create_provider(mut a: Actor, config: onset.core.provider.ProviderConfig) -> onset.core.provider.ProviderConfig needs { Ports } fails { onset.core.error.InflectError } {
+    if is_blank(config.id.text) || is_blank(config.name) { fail .Llm("provider id and name cannot be empty") }
+    if a.settings.providers.find_index({ it => it.id == config.id }) is .Some(_) { fail .Llm("provider already exists: ${config.id.text}") }
+    let next = a.settings.clone()
+    next.providers.push(config.clone())
+    a.apply_settings(next, true)?
+    config.clone()
+}
+
+fn Actor.update_provider(mut a: Actor, config: onset.core.provider.ProviderConfig) -> onset.core.provider.ProviderConfig needs { Ports } fails { onset.core.error.InflectError } {
+    if is_blank(config.name) { fail .Llm("provider name cannot be empty") }
+    let next = a.settings.clone()
+    let .Some(at) = next.providers.find_index({ it => it.id == config.id }) else { fail .Llm("provider not found: ${config.id.text}") }
+    next.providers[at] = config.clone()
+    a.apply_settings(next, true)?
+    config.clone()
+}
+
+fn Actor.delete_provider(mut a: Actor, id: onset.core.ids.ProviderId) needs { Ports } fails { onset.core.error.InflectError } {
+    if a.settings.providers.find_index({ it => it.id == id }) is .None { fail .Llm("provider not found: ${id.text}") }
+    let is_chatgpt = a.model_of_plan(id) is .Some(_)
+    a.remove_provider(id)?
+    if is_chatgpt { a.end_chatgpt_sign_in() }
+}
+
+/// Does nothing when there is no such provider.
+fn Actor.remove_provider(mut a: Actor, id: onset.core.ids.ProviderId) needs { Ports } fails { onset.core.error.InflectError } {
+    let next = a.settings.clone()
+    let .Some(at) = next.providers.find_index({ it => it.id == id }) else { return }
+    let .Some(deleted) = next.providers.try_remove(at) else { return }
+    // The key goes first: one that stays behind belongs to nothing anybody can see. What is kept of a ChatGPT plan
+    // goes with its sign-in, which has to end at OpenAI too.
+    if !(deleted.kind is .ChatGpt { .. }) && deleted.kind.key() is .Some(key) && next.providers.find_index({ it => it.kind.key() == .Some(key.clone()) }) is .None { onset.core.ports.SecretStore.delete(key)? }
+    if next.fix_slips == .Some(id.clone()) { next.fix_slips = .None }
+    for mode in mut next.modes { if mode.polish == .Llm(id.clone()) { mode.polish = .Rules } }
+    a.apply_settings(next, true)?
+}
+
+/// The provider `id` names, with the file of its model when it runs here. `None` when there is no such provider, or
+/// no model to run it with that can follow `instructions`, when it has to.
+fn Actor.resolve_provider_config(a: Actor, id: onset.core.ids.ProviderId, instructions: bool) -> Option<onset.core.provider.ProviderConfig> needs { onset.engine.adapters.Models, std.sys.Fs } {
+    let config = if a.settings.providers.find_index({ it => it.id == id }) is .Some(at) { a.settings.providers[at].clone() } else {
+        if id != onset.core.ids.ProviderId.local() { return .None }
+        onset.core.provider.ProviderConfig { id: onset.core.ids.ProviderId.local(), name: "Local Model", kind: .LocalLlama { model: onset.core.ids.ModelId { text: "" } } }
+    }
+    if config.kind is .LocalLlama { model } {
+        let .Some(file) = a.local_model_file(model, instructions) else { return .None }
+        config.kind = .LocalLlama { model: file }
+    }
+    .Some(config)
+}
+
+/// The file of the local model `named` in the settings: an installed one, or a file given by its path. When it is
+/// gone, cannot do the work, or none is named, another installed one.
+fn Actor.local_model_file(a: Actor, named: onset.core.ids.ModelId, instructions: bool) -> Option<onset.core.ids.ModelId> needs { onset.engine.adapters.Models, std.sys.Fs } {
+    let installed = (try onset.engine.adapters.Models.installed(a.paths())).ok() ?? []
+    if installed.find_index({ it => it.spec.id == named }) is .None && is_file(named.text) && !(instructions && onset.core.model.is_made_for_dictation(named.text)) { return .Some(named.clone()) }
+    let .Some(at) = onset.core.model.language_model(installed, .Some(named.clone()), instructions) else { return .None }
+    .Some(onset.core.ids.ModelId { text: installed[at].path.clone() })
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { path.len() > 0 && (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(file) && file.kind is .File }
+
+/// The actor holds what this gives. Whoever uses it for longer than a moment holds it too.
+fn Actor.get_or_build_writer(mut a: Actor, config: onset.core.provider.ProviderConfig) -> Writer needs { Writers, std.sys.Clock } fails { onset.core.error.InflectError } {
+    let is_local = config.kind is .LocalLlama { .. }
+    if is_local {
+        if a.local_writer.clone() is .Some(old) {
+            if old.config == config { return old.writer }
+            a.local_writer = .None
+            Writers.unload(old.writer)
+            a.let_go_of_built(old.writer)
+            a.is_writer_loaded = false
+            a.writer_ms_per_word = .None
+            a.log_model_unloaded(.Llm, .Some(old.config.id.text), "settings_changed")
+        }
+    } else if a.services.find_index({ it => it.config.id == config.id }) is .Some(at) {
+        let old = a.services[at].clone()
+        if old.config == config { return old.writer }
+    }
+    let writer = Writers.build(a.shelf(), config, a.paths().models_dir(), a.settings.warm)?
+    a.house.with({ h => h.built.with({ mut all => all.push(writer) }) })
+    let built = BuiltWriter { config: config.clone(), writer }
+    if is_local {
+        a.emit(.ModelLoaded { kind: .Llm, model_id: .Some(config.id.text.clone()), load_ms: .None })
+        a.local_writer = .Some(built)
+    } else {
+        if a.services.find_index({ it => it.config.id == config.id }) is .Some(at) && a.services.try_remove(at) is .Some(old) { a.let_go_of_built(old.writer) }
+        a.services.push(built)
+    }
+    writer
+}
+
+struct Checking { config: onset.core.provider.ProviderConfig, timeout: u64, reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>> }
+
+fn drop_checking(move c: Checking) {
+    let Checking { reply, .. } = move c
+    drop_reply(move reply)
+}
+
+/// The check runs on a thread of its own.
+fn Actor.test_provider(a: Actor, id: onset.core.ids.ProviderId, move reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>>) needs { onset.engine.adapters.Models, Files, Hands } {
+    // The one in use on the page Models, whatever it can do.
+    let .Some(config) = a.resolve_provider_config(id, false) else {
+        answer(move reply, .Err(.Llm("provider not found: ${id.text}")))
+        return
+    }
+    let hire = Hire { name: "llm-test", ask: .Some(reply.ask) }
+    let _ = start(a.house, hire, move Work.TestWriter(Checking { config, timeout: std.num.max(a.settings.llm_timeout_ms, 500).to_u64() * MS, reply }))
+}
+
+fn check_a_provider(h: House, move c: Checking) needs { Writers } {
+    let Checking { config, timeout, reply } = move c
+    answer(move reply, .Ok(Writers.check(h.shelf, config, h.paths.models_dir(), timeout)))
+}

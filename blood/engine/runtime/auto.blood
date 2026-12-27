@@ -1,0 +1,22 @@
+/// What the mode Auto does in the app in front, for the menu that shows it (`auto_choice`).
+///
+/// The menu reads the app and does not take what the shell said last (`Engine.app_in_front`): an id says
+/// neither which page a browser shows nor that the cursor is in a password field, and Windows says nothing.
+namespace onset.engine.runtime
+
+struct AutoLook { settings: onset.core.settings.Settings, reply: Reply<onset.core.style.StyleChoice> }
+
+/// Reads the app on a thread of its own, so that a key pressed meanwhile does not wait. A browser that does
+/// not tell its page at once is asked again, as at key down. Without a thread the caller gets no answer, and
+/// says nothing about the app.
+fn Actor.auto_here(a: Actor, move reply: Reply<onset.core.style.StyleChoice>) needs { Hands } {
+    let hire = Hire { name: "auto-here", ask: .Some(reply.ask) }
+    let _ = start(a.house, hire, move Work.AutoHere(AutoLook { settings: a.settings.clone(), reply }))
+}
+
+fn look_for_auto(move look: AutoLook) needs { onset.core.ports.FrontApp } {
+    let AutoLook { settings, reply } = move look
+    let app = (try onset.core.ports.FrontApp.current()).ok() ?? .None
+    if app is .Some(it) && page_is_untold(it) { app = .Some(ask_for_the_page(it)) }
+    answer(move reply, onset.core.pick.auto_choice(settings, app))
+}

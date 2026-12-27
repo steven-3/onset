@@ -1,0 +1,172 @@
+/// How long the models stay in memory between dictations, and when they are loaded before one.
+///
+/// The setting is a number of idle seconds, "keep loaded", or automatic. Automatic keeps a model on a
+/// computer that has room for it, while the system does not say that memory is short. Anywhere else a model
+/// leaves after `WARM_IDLE_SECS`, and at once when the system asks for memory between two dictations. A
+/// model that may stay is also loaded ahead: when the shortcut starts to work, and when an app comes to the
+/// front whose style needs it. Then no dictation waits for it. A dictation under way always keeps what it
+/// has.
+namespace onset.engine.runtime
+
+/// The least memory a computer needs for models to stay: 16 GB, less what some keep to themselves.
+const ROOMY: u64 = 15 << 30
+/// The models may take one part in so many of all memory. With the speech model that leaves 16 GB room for a
+/// language model of about 2 GB.
+const SHARE: u64 = 6
+/// How long after the system said that memory is short nothing is loaded ahead and automatic keeps nothing.
+/// Loading at once what was just given back would fill the memory again.
+const SHORT_FOR: u64 = 600 * SECOND
+/// How soon an unload that found the recognizer busy is tried again.
+const BUSY_RETRY: u64 = 50 * MS
+
+@derive(Copy)
+struct Memory {
+    total: Option<u64> = .None
+    pressure: onset.core.ports.MemoryPressure = .Normal
+    /// When the system last said that memory is short.
+    short_at: Option<u64> = .None
+    watch: Option<onset.core.ports.MemoryWatch> = .None
+}
+
+/// Hands on what the system says of the memory, until the watch ends.
+struct MemoryWire { news: std.sync.Channel<onset.core.ports.MemoryPressure> }
+
+fn Memory.watch(house: Shared<House>) -> Memory needs { onset.core.ports.ComputerMemory, Hands } {
+    let news: std.sync.Channel<onset.core.ports.MemoryPressure> = std.sync.Channel.unbounded()
+    let watch = onset.core.ports.ComputerMemory.watch(move news.sink())
+    if watch is .Some(_) { let _ = start(house, Hire { name: "memory-news" }, move Work.MemoryNews(MemoryWire { news })) } else { std.sync.Channel.release(move news) }
+    Memory { total: onset.core.ports.ComputerMemory.total_bytes(), watch }
+}
+
+fn hand_on_memory(h: House, move wire: MemoryWire) {
+    let MemoryWire { news } = move wire
+    while (try news.recv()).ok() is .Some(pressure) { h.send(move Msg.MemoryPressure(pressure)) }
+    std.sync.Channel.release(move news)
+}
+
+fn Memory.is_short(m: Memory, now: u64) -> bool { !(m.pressure is .Normal) || (m.short_at is .Some(at) && now.saturating_sub(at) < SHORT_FOR) }
+
+/// Whether models of `bytes` together may stay.
+fn Memory.has_room_for(m: Memory, bytes: u64, now: u64) -> bool { m.total is .Some(total) && total >= ROOMY && bytes <= total / SHARE && !m.is_short(now) }
+
+@derive(Copy, Eq)
+enum Model { Speech, Writer }
+
+/// The speech model, and the speaker model that comes and goes with it.
+fn Actor.speech_bytes(a: Actor) -> u64 needs { onset.engine.adapters.Models, std.sys.Fs } {
+    let speech: u64 = if a.next_speech_model() is .Some(model) { model.size_bytes } else { 0 }
+    speech + (if a.own_voice.model is .Some(path) { bytes_of(path) } else { 0 })
+}
+
+/// 0 for a file that is not there.
+fn bytes_of(path: str) -> u64 needs { std.sys.Fs } { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(file) { file.len } else { 0 } }
+
+/// The size of the built-in language model that is loaded or that the next rewrite would use, whichever is
+/// larger: one mode may use another model than the last.
+fn Actor.writer_bytes(a: Actor) -> u64 needs { onset.engine.adapters.Models, std.sys.Fs } {
+    let loaded: u64 = if a.local_writer is .Some(it) { model_bytes(it.config) } else { 0 }
+    // The system holds Apple's model, for every app.
+    if a.local_writer is .None && a.apple.writer is .Some(_) { return 0 }
+    let next = a.resolve_provider_config(onset.core.ids.ProviderId.local(), a.expected_mode().needs_instructions_followed())
+    std.num.max(loaded, if next is .Some(config) { model_bytes(config) } else { 0 })
+}
+
+fn model_bytes(config: onset.core.provider.ProviderConfig) -> u64 needs { std.sys.Fs } { if config.kind is .LocalLlama { model } { bytes_of(model.text) } else { 0 } }
+
+/// How long, in nanoseconds, a model stays once nothing needs it. `None` is for good.
+fn Actor.stay(a: Actor, model: Model) -> Option<u64> needs { onset.engine.adapters.Models, std.sys.Fs } {
+    let .Some(secs) = a.settings.warm.unload_after_idle_secs else { return .None }
+    if secs != onset.core.settings.WARM_AUTOMATIC { return .Some(secs.to_u64() * SECOND) }
+    // The speech model comes first: every dictation needs it.
+    let bytes = a.speech_bytes() + (if model is .Writer { a.writer_bytes() } else { 0 })
+    if a.memory.has_room_for(bytes, std.perf.now_ns()) { .None } else { .Some(onset.core.settings.WARM_IDLE_SECS.to_u64() * SECOND) }
+}
+
+/// How long the models that are loaded stay: the speech model's time, then the language model's. `None` for one
+/// that is not loaded, or stays.
+fn Actor.loaded_that_leave(a: Actor) -> (Option<u64>, Option<u64>) needs { onset.engine.adapters.Models, std.sys.Fs } {
+    (if a.loaded_model is .Some(_) { a.stay(.Speech) } else { .None }, if a.has_a_writer() { a.stay(.Writer) } else { .None })
+}
+
+/// A language model on this computer is in use.
+fn Actor.has_a_writer(a: Actor) -> bool { a.local_writer is .Some(_) || a.apple.writer is .Some(_) }
+
+fn Actor.may_unload(a: Actor) -> bool { a.session is .Idle && a.model_load_in_flight is .None && !a.is_kept_busy() }
+
+/// Counts the idle time from now.
+fn Actor.rearm_idle_unload(mut a: Actor) needs { Ports } {
+    a.idle_unload_at = .None
+    if !a.may_unload() { return }
+    let (speech, writer) = a.loaded_that_leave()
+    let .Some(first) = sooner(speech, writer) else { return }
+    if first == 0 { a.unload_idle_models("idle") } else { a.idle_unload_at = .Some(std.perf.now_ns() + first) }
+}
+
+/// The smaller of what is there.
+fn sooner(one: Option<u64>, other: Option<u64>) -> Option<u64> {
+    let .Some(x) = one else { return other }
+    let .Some(y) = other else { return one }
+    .Some(std.num.min(x, y))
+}
+
+/// The idle time is up.
+fn Actor.idle_time_is_up(mut a: Actor) needs { Ports } {
+    a.idle_unload_at = .None
+    if a.may_unload() { a.unload_idle_models("idle") }
+}
+
+/// Unloads the models that do not stay.
+fn Actor.unload_idle_models(mut a: Actor, reason: str) needs { Ports } {
+    let (speech, writer) = a.loaded_that_leave()
+    // Without a speech model nothing is dictated, and the microphone rests.
+    if (speech is .Some(_) || a.loaded_model is .None) && !a.unload_speech(reason) {
+        a.idle_unload_at = .Some(std.perf.now_ns() + BUSY_RETRY)
+        return
+    }
+    if writer is .Some(_) { a.unload_writers(reason) }
+    a.emit_status_if_changed()
+}
+
+/// `false` when the recognizer is at work.
+fn Actor.unload_speech(mut a: Actor, reason: str) -> bool needs { onset.core.ports.SttEngine, onset.core.ports.AudioSource, std.sys.Clock } {
+    if a.loaded_model is .Some(id) {
+        let name = id.text.clone()
+        if !a.try_take_recognizer() { return false }
+        onset.core.ports.SttEngine.unload()
+        a.give_back_recognizer()
+        a.loaded_model = .None
+        a.log_model_unloaded(.Speech, .Some(name), reason)
+    }
+    a.set_kept_model(.None)
+    a.loaded_capabilities = .None
+    if a.capture is .None { a.house.with({ h => h.disarm_audio() }) }
+    true
+}
+
+/// The system says how much memory is left. With the setting on automatic, the language model goes at once when
+/// it is short, and the speech model too when it is critical.
+fn Actor.memory_pressure_changed(mut a: Actor, pressure: onset.core.ports.MemoryPressure) needs { Ports } {
+    a.memory.pressure = pressure
+    if pressure is .Normal { return }
+    a.memory.short_at = .Some(std.perf.now_ns())
+    if a.settings.warm.unload_after_idle_secs != .Some(onset.core.settings.WARM_AUTOMATIC) || !a.may_unload() { return }
+    if a.has_a_writer() { a.unload_writers("memory_short") }
+    if pressure is .Critical { let _ = a.unload_speech("memory_short") }
+    a.rearm_idle_unload()
+    a.emit_status_if_changed()
+}
+
+/// Between dictations: loads the models the next one needs, those that may stay.
+fn Actor.load_ahead(mut a: Actor) needs { Ports } {
+    // A computer nobody knows the memory of loads nothing before it is asked to.
+    if !a.is_hotkey_started || !(a.session is .Idle) || a.memory.total is .None { return }
+    if a.loaded_model is .None && a.model_load_in_flight is .None && !a.speech_model_failed() && a.stay(.Speech) is .None {
+        if a.next_speech_model() is .Some(model) {
+            a.start_model_load(model.spec.id, model.path)
+            a.emit_status_if_changed()
+        }
+    }
+    let mode = a.expected_mode()
+    // Clean runs without the built-in model, and takes filler out with it.
+    if (mode.polish is .Llm(_) || mode.kind is .Clean) && a.stay(.Writer) is .None { a.warm_local_llm_for(mode) }
+}

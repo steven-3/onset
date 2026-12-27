@@ -3,7 +3,8 @@
 # gives the same answers as the Rust it replaces. It also runs the helper of docs/HELPER.md against a
 # made-up server. Of the apps, only the iPhone's uses it, see scripts/build-ios-core.sh.
 #
-# scripts/check-blood.sh [MODULE...]   only these modules, such as `text.phonetic` or all of `core`
+# scripts/check-blood.sh [MODULE...]   only these modules, such as `text.phonetic`, all of `core`, or
+#                                      `engine.runtime` for the engine as a whole
 set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH"
@@ -31,5 +32,18 @@ scripts/blood-data.py --check
         exit 1
     fi
 )
-ONSET_BLOOD_LIB="$out/libcompare.dylib" cargo run --quiet --release \
+export ONSET_BLOOD_LIB="$out/libcompare.dylib"
+[ "$*" = engine.runtime ] || cargo run --quiet --release \
     --manifest-path blood/compare/Cargo.toml --target-dir "$out/compare" -- "$@"
+
+# The engine: the Rust engine's own tests on the Blood engine, a trap in each of its parts, and both
+# engines on the same random events.
+[ $# -eq 0 ] || [ "$*" = engine.runtime ] || exit 0
+in_engine() {
+    command=$1
+    shift
+    cargo "$command" --quiet --manifest-path blood/compare/engine/Cargo.toml --target-dir "$out/engine" "$@"
+}
+in_engine test
+ONSET_BLOOD_SERVICES=1 in_engine test --test chatgpt -- --test-threads 1
+in_engine run --bin sequences -- --seconds 30 --from "$(date +%s)"

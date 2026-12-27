@@ -1,0 +1,413 @@
+/// What the threads of the engine share, and how a piece of work gets a thread of its own.
+///
+/// One thread, the loop in `actor.blood`, owns the dictation. Whatever takes time runs beside it as an
+/// `Errand` and sends a message back. Every errand, the loop included, runs inside one C function of the
+/// program that uses the engine (`Runner`): there it finds the microphone, the recognizer and all else
+/// it needs, and a trap in it ends that one call. `watch` then tells the loop what will not come
+/// (`Lost`), and gives back what the errand held.
+namespace onset.engine.runtime
+
+/// What the engine asks of the system. The C function of `Runner` provides all of it.
+pub bundle Ports = {
+    onset.core.ports.AudioSource, onset.core.ports.SttEngine, onset.core.ports.SttInterrupt, onset.core.ports.HotkeyListener, onset.core.ports.TextInjector, onset.core.ports.Permissions, onset.core.ports.FrontApp,
+    onset.core.ports.SecretStore, onset.core.ports.ComputerMemory, onset.core.ports.EngineObserver, onset.engine.adapters.Models, Writers, Plan, Files, Hands
+}
+
+pub bundle Files = { onset.engine.storage.Files, std.sys.Clock }
+
+/// What starting an errand takes.
+pub bundle Hands = { Runner, std.sys.Threads }
+
+pub shareable extern service Runner {
+    /// Calls the C function at `call`, which provides `Ports` and calls `run_errand`. 1 when that came to its end.
+    @indirect
+    fn run(call: u64, errand: u64, step: u32) -> i32
+}
+
+const WORK: u32 = 0
+const AFTERWARDS: u32 = 1
+const AFTER_A_TRAP: u32 = 2
+
+/// Lives as long as anybody works for the engine.
+struct House {
+    /// The C function every errand runs in, and a number that means something to that function alone.
+    call: u64
+    world: u64
+    /// Where the language models and the ChatGPT plan are.
+    shelf: ShelfAt
+    paths: onset.core.paths.DataPaths
+    /// The first language of this computer, such as `en-US`.
+    language: Option<str>
+    process: onset.core.diagnostics.DiagnosticsProcess
+    inbox: std.sync.Channel<Msg>
+    door: std.sync.Sink<Msg>
+    news: std.sync.Channel<News>
+    news_door: std.sync.Sink<News>
+    log: onset.engine.log.Sender
+    /// Holds one item while nobody uses the recognizer. A lock that a trap left behind could not be used again.
+    recognizer: std.sync.Channel<()>
+    /// The errand that uses it.
+    recognizer_with: Atomic<u64> = Atomic.new(0)
+    threads: Mutex<Vec<Hired>>
+    /// Counts up: errands, questions to the loop, sessions and the ids of what is saved.
+    errands: Atomic<u64> = Atomic.new(0)
+    asks: Atomic<u64> = Atomic.new(0)
+    sessions: Atomic<u64> = Atomic.new(0)
+    ids: Atomic<u64> = Atomic.new(0)
+    id_tag: u64
+    /// Questions nobody will answer, because the answer trapped.
+    unanswered: Mutex<Vec<u64>> = Mutex.new([])
+    /// The question the loop has in hand, or 0.
+    ask_in_hand: Atomic<u64> = Atomic.new(0)
+    /// The folders that say who the user is, kept out of the log.
+    homes: Vec<str>
+    /// Requests to a language model up to these numbers are cancelled.
+    stopped_rewrites: Atomic<u64> = Atomic.new(0)
+    stopped_slips: Atomic<u64> = Atomic.new(0)
+    /// Watches over a field up to these numbers look once more, or stop at once.
+    finished_watches: Atomic<u64> = Atomic.new(0)
+    dropped_watches: Atomic<u64> = Atomic.new(0)
+    cancelled_downloads: Mutex<Vec<u64>> = Mutex.new([])
+    /// The name on the account, read once.
+    own_name: Mutex<Option<onset.text.own_name.OwnName>> = Mutex.new(.None)
+    is_first_event_logged: Atomic<bool> = Atomic.new(false)
+    /// A file that is played in place of the microphone.
+    file: Mutex<Option<onset.audio.wav.WavSource>> = Mutex.new(.None)
+    plays_file: Atomic<bool> = Atomic.new(false)
+    /// The language models the actor holds.
+    built: Mutex<Vec<Writer>> = Mutex.new([])
+    /// The settings in force, for an actor that starts after a trap.
+    settings: Mutex<onset.core.settings.Settings>
+    has_observer: Atomic<bool> = Atomic.new(false)
+    is_hotkey_started: Atomic<bool> = Atomic.new(false)
+    hotkeys: Atomic<u64> = Atomic.new(0)
+    is_over: Atomic<bool> = Atomic.new(false)
+    /// How many actors there were.
+    rounds: Atomic<u64> = Atomic.new(0)
+    /// The shortcut worked when the last actor trapped.
+    was_listening: Atomic<bool> = Atomic.new(false)
+    kept: Mutex<Kept>
+    history: Desk
+    rescue: Mutex<Rescue>
+    /// How often the loop trapped without a dictation in between that went well.
+    falls: Atomic<u64> = Atomic.new(0)
+    /// The loop is over.
+    ended: std.sync.WaitFlag = std.sync.WaitFlag.new()
+}
+
+/// Who waits for a thread when the engine quits.
+@derive(Copy, Eq)
+enum Kin { Nobody, Writer, WarmUp, Kept, History, Observer, Main }
+
+struct Hired { thread: std.sys.Thread<()>, kin: Kin }
+
+fn drop_house(move h: House) {
+    let House { inbox, door, news, news_door, log, recognizer, threads, unanswered, cancelled_downloads, own_name, file, built, settings, kept, history, rescue, ended, .. } = move h
+    std.sync.Sink.release(move door)
+    std.sync.Channel.close_drain(move inbox, drop_message)
+    std.sync.Sink.release(move news_door)
+    std.sync.Channel.release(move news)
+    onset.engine.log.release(move log)
+    std.sync.Channel.release(move recognizer)
+    Vec.drain_with(move Mutex.into_inner(move threads), { move hired =>
+        let Hired { thread, .. } = move hired
+        let _ = onset.os.threads.leave(move thread)
+    })
+    let _ = Mutex.into_inner(move unanswered)
+    let _ = Mutex.into_inner(move cancelled_downloads)
+    let _ = Mutex.into_inner(move own_name)
+    let _ = Mutex.into_inner(move file)
+    let _ = Mutex.into_inner(move built)
+    let _ = Mutex.into_inner(move settings)
+    drop_kept(move Mutex.into_inner(move kept))
+    drop_desk(move history)
+    drop_rescue(move Mutex.into_inner(move rescue))
+    ended.close()
+}
+
+fn leave_house(move h: Shared<House>) { Shared.release_with(move h, drop_house) }
+
+fn Actor.shelf(a: Actor) -> ShelfAt { a.house.with({ h => h.shelf }) }
+
+fn House.send(h: House, move message: Msg) { send_through(h.door, move message) }
+
+fn send_through(door: std.sync.Sink<Msg>, move message: Msg) {
+    if move door.try_send(move message) is .Err(refused) {
+        match move refused { .Full { item } | .Closed { item } => drop_message(move item) }
+    }
+}
+
+fn House.tell(h: House, event: News) { let _ = h.news_door.try_send(event.clone()) }
+
+fn House.emit(h: House, event: onset.engine.log.Event) needs { std.sys.Clock } { h.log.emit(epoch_ms(), event) }
+
+fn House.unique_id(h: House, prefix: str) -> str needs { std.sys.Clock } { onset.core.ids.unique_id(prefix, epoch_ms(), h.id_tag, h.ids.fetch_add(1, .Relaxed) + 1) }
+
+fn House.reason_of(h: House, why: onset.core.error.InflectError) -> onset.core.failure.FailureReason { onset.core.failure.FailureReason.from_error(why, h.homes) }
+
+fn House.own_name(h: House) -> Option<onset.text.own_name.OwnName> { h.own_name.with({ mut name => name.clone() }) }
+
+fn House.next_ask(h: House) -> u64 { h.asks.fetch_add(1, .SeqCst) + 1 }
+
+/// Waits for the answer to question `ask`. `None` when none will come.
+fn House.wait_for_answer<T: std.Portable + std.Storable>(h: House, from_there: std.sync.Channel<T>, ask: u64) -> Option<T> {
+    loop {
+        let got = from_there.recv_timeout(100 * MS)
+        if got is .Err(.Closed) { return .None }
+        if got is .Ok(_) { return got.ok() }
+        if h.is_unanswered(ask) { return from_there.try_recv().ok() }
+    }
+}
+
+fn House.is_unanswered(h: House, ask: u64) -> bool {
+    h.is_over.load(.SeqCst) || h.unanswered.with({ mut asks =>
+        let was = asks.len()
+        asks.retain({ it => it != ask })
+        asks.len() < was
+    })
+}
+
+/// Waits for the recognizer. `errand` is who has it from then on, until `give_back_recognizer`.
+fn House.take_recognizer(h: House, errand: u64) {
+    let _ = (try h.recognizer.recv()).is_ok()
+    h.recognizer_with.store(errand, .SeqCst)
+}
+
+fn House.try_take_recognizer(h: House, errand: u64) -> bool {
+    let is_free = (try_recv_unit(h.recognizer))
+    if is_free { h.recognizer_with.store(errand, .SeqCst) }
+    is_free
+}
+
+fn try_recv_unit(c: std.sync.Channel<()>) -> bool { c.try_recv() is .Ok(_) }
+
+fn House.give_back_recognizer(h: House) {
+    h.recognizer_with.store(0, .SeqCst)
+    let _ = h.recognizer.try_send(())
+}
+
+fn epoch_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / MS }
+
+fn elapsed_ms(started_at: u64) -> u32 { std.num.min(std.perf.now_ns().saturating_sub(started_at) / MS, std.u32.MAX.to_u64()).to_u32() }
+
+const MS: u64 = 1_000_000
+const SECOND: u64 = 1_000_000_000
+
+fn pause(ns: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() }) }
+
+/// A thread that waits for a change of what a lock guards takes the flag while it holds the lock.
+struct Bell { flag: Shared<std.sync.WaitFlag> }
+
+fn Bell.new() -> Bell { Bell { flag: Shared.new(std.sync.WaitFlag.new()) } }
+
+/// Wakes everybody who took the flag so far.
+fn Bell.ring(mut b: Bell) {
+    let rung = std.mem.replace(mut b.flag, move Shared.new(std.sync.WaitFlag.new()))
+    rung.with({ f => f.notify_all() })
+    drop_flag(move rung)
+}
+
+fn drop_bell(move b: Bell) {
+    let Bell { flag } = move b
+    drop_flag(move flag)
+}
+
+fn drop_flag(move f: Shared<std.sync.WaitFlag>) { Shared.release_with(move f, { move flag => flag.close() }) }
+
+/// Waits for the next ring, at most until `deadline`. False when that has passed.
+fn wait_for(move flag: Shared<std.sync.WaitFlag>, deadline: Option<u64>) -> bool {
+    let left = match deadline {
+        .Some(at) => at.saturating_sub(std.perf.now_ns())
+        .None => std.i64.MAX.to_u64()
+    }
+    let is_rung = left > 0 && flag.with({ f => f.wait_timeout(left) })
+    drop_flag(move flag)
+    is_rung
+}
+
+/// Work with a thread of its own.
+struct Errand {
+    house: Shared<House>
+    number: u64
+    work: Mutex<Option<Work>>
+    /// What the loop is told when it trapped.
+    lost: Lost
+    /// The language model it uses.
+    writer: Option<Writer> = .None
+    /// The question it answers.
+    ask: Option<u64> = .None
+    /// The dictation whose sound or stream it has in hand.
+    live: Option<Shared<Live>>
+}
+
+/// What the loop gets to know of an errand that trapped.
+@derive(Eq)
+enum Lost {
+    Nothing
+    Capture { session: onset.core.ids.SessionId }
+    Transcript { session: onset.core.ids.SessionId }
+    Rewrite { session: onset.core.ids.SessionId, id: u64 }
+    Slip { session: onset.core.ids.SessionId }
+    Delivery { session: onset.core.ids.SessionId }
+    PasteLast
+    Load { model: onset.core.ids.ModelId }
+    WarmUp { path: str }
+    Download { model: onset.core.ids.ModelId, number: u64 }
+    /// A look at the field, which then counts as one that found a password.
+    Look { session: onset.core.ids.SessionId, of: LookKind }
+    /// These go on with the next item.
+    Loop
+    Observer
+    Kept
+    History
+}
+
+/// How `start` runs an errand.
+struct Hire { name: str, lost: Lost = .Nothing, kin: Kin = .Nobody, writer: Option<Writer> = .None, ask: Option<u64> = .None }
+
+/// Gives `work` a thread. False when the system has none left: then nothing of it happened, and `Lost` is not
+/// told.
+fn start(house: Shared<House>, hire: Hire, move work: Work) -> bool needs { Hands } { start_with(house, hire, .None, move work) }
+
+fn start_with(house: Shared<House>, hire: Hire, move live: Option<Shared<Live>>, move work: Work) -> bool needs { Hands } {
+    let number = house.with({ h => h.errands.fetch_add(1, .Relaxed) + 1 })
+    let errand = Errand { house: house.share(), number, work: Mutex.new(.Some(move work)), lost: hire.lost.clone(), writer: hire.writer, ask: hire.ask, live }
+    let lent = onset.os.context.lend<Errand>(move Shared.new(move errand))
+    let options = std.sys.Thread.Options { name: .Some("inflect-${hire.name}") }
+    let hired: Option<Hired> = match move std.sys.Thread.spawn(lent, options, { move lent => watch(lent) }) {
+        .Ok(thread) => .Some(Hired { thread, kin: hire.kin })
+        .Err(_) => .None
+    }
+    match move hired {
+        .Some(it) => {
+            keep_thread(house, move it)
+            true
+        }
+        .None => {
+            onset.os.context.take_back_with<Errand>(lent, drop_errand)
+            false
+        }
+    }
+}
+
+/// Keeps the handle, and joins the threads that are done, so that their stacks go.
+fn keep_thread(house: Shared<House>, move hired: Hired) {
+    let one: Option<Hired> = .Some(hired)
+    let done: Vec<Hired> = Vec.new_linear()
+    house.with({ h => h.threads.with({ mut threads =>
+        let i: u64 = 0
+        while i < threads.len() {
+            if std.sys.Thread.is_finished(threads[i].thread) {
+                if move threads.try_remove(i) is .Some(it) { done.push_linear(move it) }
+            } else { i += 1 }
+        }
+        if move std.mem.replace(mut one, .None) is .Some(it) { threads.push_linear(move it) }
+    }) })
+    if move one is .Some(it) { join(move it) }
+    Vec.drain_with(move done, join)
+}
+
+fn join(move hired: Hired) {
+    let Hired { thread, .. } = move hired
+    std.sys.Thread.join(move thread)
+}
+
+/// Joins the threads of `kin`.
+fn House.wait_for_threads(h: House, kin: Kin) {
+    let theirs: Vec<Hired> = Vec.new_linear()
+    h.threads.with({ mut threads =>
+        let i: u64 = 0
+        while i < threads.len() {
+            if threads[i].kin == kin {
+                if move threads.try_remove(i) is .Some(it) { theirs.push_linear(move it) }
+            } else { i += 1 }
+        }
+    })
+    Vec.drain_with(move theirs, join)
+}
+
+fn drop_errand(move e: Errand) {
+    let Errand { house, work, live, .. } = move e
+    if move live is .Some(it) { leave_live(move it) }
+    if move Mutex.into_inner(move work) is .Some(it) { drop_work(move it) }
+    leave_house(move house)
+}
+
+/// The thread of an errand. Nothing here can trap but the call.
+fn watch(lent: u64) needs { Hands } {
+    if move onset.os.context.share_of<Errand>(lent) is .Some(own) {
+        let call = own.with({ e => e.house.with({ h => h.call }) })
+        loop {
+            let is_done = Runner.run(call, lent, WORK) == 1
+            let _ = Runner.run(call, lent, if is_done { AFTERWARDS } else { AFTER_A_TRAP })
+            if !is_done { own.with({ e => e.house.with({ h => after_a_trap(h, e) }) }) }
+            // Those four live as long as the engine.
+            let goes_on = !is_done && own.with({ e => e.lost is .Loop | .Observer | .Kept | .History && e.house.with({ h => h.may_go_on(e.lost) }) })
+            if !goes_on { break }
+        }
+        if own.with({ e => e.lost is .Loop }) { own.with({ e => e.house.with({ h => h.ended.notify_all() }) }) }
+        Shared.release_with(move own, drop_errand)
+    }
+    onset.os.context.take_back_with<Errand>(lent, drop_errand)
+}
+
+fn after_a_trap(h: House, e: Errand) {
+    if h.recognizer_with.load(.SeqCst) == e.number { h.give_back_recognizer() }
+    if e.ask is .Some(ask) { h.nobody_answers(ask) }
+    match e.lost {
+        .Nothing | .Observer => ()
+        .Loop => {
+            let ask = h.ask_in_hand.swap(0, .SeqCst)
+            if ask > 0 { h.nobody_answers(ask) }
+        }
+        .Kept => h.kept_trapped()
+        .History => {
+            let ask = h.history.ask.swap(0, .SeqCst)
+            if ask > 0 { h.nobody_answers(ask) }
+        }
+        .Capture { .. } => {
+            if e.live is .Some(live) { live.with({ l => l.recover() }) }
+            h.send(move Msg.Lost(e.lost.clone()))
+        }
+        _ => h.send(move Msg.Lost(e.lost.clone()))
+    }
+}
+
+/// One that traps again and again would only burn power.
+const MOST_FALLS: u64 = 5
+
+fn House.may_go_on(h: House, lost: Lost) -> bool { !(lost is .Loop) || h.falls.fetch_add(1, .SeqCst) < MOST_FALLS }
+
+fn House.nobody_answers(h: House, ask: u64) { h.unanswered.with({ mut asks => asks.push(ask) }) }
+
+/// What the C function of `Runner` calls once it has provided `Ports`.
+pub fn run_errand(errand: u64, step: u32) needs { Ports } {
+    if move onset.os.context.share_of<Errand>(errand) is .Some(own) {
+        own.with({ e =>
+            if step == WORK {
+                let work = e.work.with({ mut w => std.mem.replace(mut w, .None) })
+                do_work(e, move work)
+                return
+            }
+            if e.writer is .Some(writer) { Writers.let_go(writer) }
+            if step == AFTER_A_TRAP && e.live is .Some(live) { live.with({ l => e.house.with({ h =>
+                if e.lost is .Capture { .. } && !l.is_handed_over.load(.SeqCst) { let _ = (try h.stop_audio()).is_ok() }
+                let open = l.open_stream.swap(0, .SeqCst)
+                if open > 0 { onset.core.ports.SttEngine.drop_stream(onset.core.ports.SttStream { id: open - 1 }) }
+            }) }) }
+        })
+        Shared.release_with(move own, drop_errand)
+    }
+}
+
+/// The number the program gave `open` for its own use, to find what it needs in its C function.
+pub fn world_of(errand: u64) -> Option<u64> {
+    match move onset.os.context.share_of<Errand>(errand) {
+        .Some(own) => {
+            let world = own.with({ e => e.house.with({ h => h.world }) })
+            Shared.release_with(move own, drop_errand)
+            .Some(world)
+        }
+        .None => .None
+    }
+}
