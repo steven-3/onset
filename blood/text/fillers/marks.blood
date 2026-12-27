@@ -1,5 +1,203 @@
 namespace onset.text.fillers.marks
 
-pub fn mend_marks(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }
+// Marks a recognizer wrote where the speaker only took a breath: a full stop after a word that
+// waits for the next one ("we painted the. Kitchen"), a comma between two words that belong together
+// ("the, blue pot"), a capital in the middle of a phrase. The word before the mark and the one after
+// it decide; where a sentence could end or a new one start, the mark stays. The port of
+// `crates/inflect-text/src/fillers/marks.rs`.
 
-pub fn drop_a_loose_end(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }
+/// Runs on compacted tokens.
+pub fn mend_marks(mut s: onset.text.fillers.tokens.Said) {
+    for i in 0..s.tokens.len().saturating_sub(1) {
+        if s.tokens[i].protected || s.tokens[i + 1].protected || s.tokens[i + 1].has_newline_before() { continue }
+        if s.tokens[i].trailing == "," && s.tokens[i].extra_terminal == 0 {
+            if comma_splits_a_phrase(s, i) { s.tokens[i].trailing = "" }
+        } else if s.tokens[i].ends_sentence() {
+            if stops_too_soon(s, i) {
+                // Behind a question that broke off comes its verb, never a name.
+                let asks = s.tokens[i].terminal_punct() == '?'
+                s.tokens[i].trailing = ""
+                s.tokens[i].extra_terminal = 0
+                // The capital came with the full stop, unless a name of two words follows.
+                let one_word = i + 2 >= s.tokens.len() || !s.tokens[i + 2].starts_uppercase()
+                let is_a_thing = one_word && is_article(s.word(i)) && onset.text.learn.ordinary.is_ordinary(s.word(i + 1))
+                lower(mut s, i + 1, asks || is_a_thing)
+            }
+        } else if s.tokens[i].trailing.is_empty() && is_a_stray_capital(s, i + 1) {
+            s.tokens[i + 1].lower_first = true
+        }
+    }
+}
+
+/// A word that joins two sentences and has no second one: "It's too loud. So".
+pub fn drop_a_loose_end(mut s: onset.text.fillers.tokens.Said) {
+    if s.tokens.len() < 3 { return }
+    let last = s.tokens.len() - 1
+    if s.word(last) is "so" | "and" | "but" | "or" | "because"
+        && s.is_sentence_start(last)
+        && !s.tokens[last].has_newline_before()
+        && !s.tokens[last].protected
+        && !s.tokens[last].trailing.contains("?") {
+        s.tokens[last].removed = true
+    }
+}
+
+/// The word after `at` when no mark stands between them.
+priv fn next(s: onset.text.fillers.tokens.Said, at: u64) -> view str {
+    if s.tokens[at].trailing.is_empty() && s.tokens[at].extra_terminal == 0 { s.word(at + 1) } else { "" }
+}
+
+/// The word at `at` loses its capital, unless it may be a name.
+pub fn lower(mut s: onset.text.fillers.tokens.Said, at: u64, surely: bool) {
+    let word = s.word(at)
+    if word == "i" || word.starts_with("i'") { return }
+    if surely || is_someone(word) || onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.is_known_word(word) {
+        s.tokens[at].lower_first = true
+        s.tokens[at].transfer_cap = false
+    }
+}
+
+priv fn is_someone(word: str) -> bool {
+    word is "everybody" | "everyone" | "everything" | "somebody" | "someone" | "something" | "anybody" | "anyone"
+        | "anything" | "nobody" | "noone" | "nothing"
+}
+
+priv fn is_article(word: str) -> bool { word is "the" | "a" | "an" | "my" | "our" | "your" | "their" | "its" | "every" }
+
+/// "Want to", "need to" and "used to" can end a sentence. What follows shows that this one did
+/// not: a verb in its plain form.
+priv fn is_open_to(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    s.word(i) == "to" && (onset.text.fillers.like.is_plain_verb(s.word(i + 1)) || onset.text.fillers.opens_with_a_verb(s.word(i + 1), next(s, i + 1)))
+}
+
+/// A second comma within `count` words after `i` may close what the first one opened.
+priv fn closes(s: onset.text.fillers.tokens.Said, i: u64, count: u64) -> bool {
+    for at in i + 1..std.num.min(i + 1 + count, s.tokens.len()) {
+        if s.tokens[at].ends_sentence() { return false }
+        if s.tokens[at].ends_comma() { return true }
+    }
+    false
+}
+
+priv fn is_noun_like(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    if onset.text.fillers.is_function_stutter_word(word) || onset.text.fillers.commas.is_auxiliary(word) || word is "so" | "that" | "then" | "back" | "no" | "yes" { return false }
+    let bytes: [u8] = word
+    for b in bytes { if !std.text.is_ascii_alnum(b) { return false } }
+    s.tokens[at].leading.is_empty()
+}
+
+priv fn comma_splits_a_phrase(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let left = s.word(i)
+    let right = s.word(i + 1)
+    // "The, um, red one": one name. "The A, B and C keys" has no comma after "the", and "the grades
+    // are A, A, B".
+    if is_article(left) { return s.tokens[i].word != "A" && is_noun_like(s, i + 1) && !closes(s, i, 2) && !right.ends_with("ly") }
+    let after = next(s, i + 1)
+    // "The wrong, door key", but "a big, red barn".
+    if i > 0 && is_article(s.word(i - 1)) && s.tokens[i - 1].trailing.is_empty() && onset.text.fillers.like.starts_a_noun_phrase(left) {
+        return is_noun_like(s, i + 1)
+            && !onset.text.fillers.like.starts_a_noun_phrase(right)
+            && !onset.text.fillers.like.is_quality(right)
+            && !after.is_empty()
+            && !onset.text.fillers.commas.is_auxiliary(after)
+            && !(right.ends_with("y") || right.ends_with("ed") || right.ends_with("ing"))
+            && !closes(s, i, 3)
+    }
+    if is_open_to(s, i) { return !closes(s, i, 3) }
+    if left is "and" | "but" | "because" {
+        let goes_on = onset.text.fillers.is_subject(right) || (left != "because" && is_article(right))
+        return goes_on && !after.is_empty() && !closes(s, i, 3)
+    }
+    if left is "in" | "on" | "at" | "into" | "from" | "of" | "with" | "for" {
+        return is_article(right) && !has_its_own_verb(s, i + 1) && !closes(s, i, 4) && !ends_a_clause_before(s, i)
+    }
+    // "I think, that we should": what is thought.
+    right == "that"
+        && left is "think" | "said" | "know" | "realized" | "noticed" | "hope" | "find" | "say" | "says" | "thought" | "means"
+            | "sure" | "believe"
+        && (onset.text.fillers.is_subject(after) || is_article(after))
+        && !closes(s, i, 6)
+}
+
+/// "Before we go on, a question": the comma after `i` ends the clause the sentence opens with.
+pub fn ends_a_clause_before(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let start = s.sentence_start(i)
+    if s.word(start) is "and" | "so" | "but" { start += 1 }
+    if !(s.word(start) is "before" | "after" | "when" | "if" | "once" | "while" | "until" | "unless" | "since") { return false }
+    if onset.text.fillers.subject_root(s.word(start + 1)).is_empty() { return false }
+    for at in start..i { if s.tokens[at].ends_comma() { return false } }
+    true
+}
+
+/// "In the hall the lamp was on": a verb after the phrase at `start` makes it a subject.
+priv fn has_its_own_verb(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    for at in start..std.num.min(start + 6, s.tokens.len()) {
+        let word = s.word(at)
+        if at > start && (onset.text.fillers.commas.is_auxiliary(word) || word.ends_with("ed") || word.ends_with("'s")) { return true }
+        if at > start + 1 && word.len() > 3 && word.ends_with("s") { return true }
+        if s.tokens[at].ends_comma() || s.tokens[at].ends_sentence() { return false }
+    }
+    false
+}
+
+/// The sentence that ends at `i` could not end there, and the next one goes on with it.
+priv fn stops_too_soon(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let last = s.word(i)
+    let right = s.word(i + 1)
+    let mark = s.tokens[i].terminal_punct()
+    if s.tokens[i].trailing.len() > 1 || right.is_empty() || (s.tokens[i].starts_uppercase() && !s.is_sentence_start(i)) { return false }
+    let start = s.sentence_start(i)
+    if mark == '?' { return question_goes_on(s, start, i) }
+    if mark != '.' { return false }
+    let len = i + 1 - start
+    if last is "so" | "and" | "but" | "because" | "or" | "then" {
+        // "So. We need a pan." and "on the hook and. The bike": "and so." is whole.
+        return (len == 1 || !(last is "so" | "then")) && !s.tokens[i + 1].ends_sentence() && right != last
+    }
+    // "Equivalent to a. That is": the letter.
+    if is_article(last) { return len > 1 && last != "a" && !onset.text.fillers.commas.is_auxiliary(right) && !onset.text.fillers.is_function_stutter_word(right) }
+    if is_open_to(s, i) {
+        // "I don't have to. Move it": an order after a whole answer has the same shape, so only
+        // where someone or something is asked or meant to do it.
+        for k in start..i { if onset.text.fillers.is_negated(s.word(k)) { return false } }
+        return len > 2 && !(s.word(i - 1) is "have" | "love" | "how" | "used" | "able")
+    }
+    // "It was. Really good soup": the subject, its verb, and no word on what it was.
+    if !(last is "is" | "was" | "are" | "were") || s.tokens[i + 1].ends_comma() { return false }
+    let names = (len == 2 && !onset.text.fillers.subject_root(s.word(start)).is_empty()) || (len == 3 && onset.text.fillers.like.starts_a_noun_phrase(s.word(start)))
+    let asked_before = start > 0 && s.tokens[start - 1].terminal_punct() == '?'
+    let says_how = (onset.text.fillers.intensifiers(right) && !(right is "so" | "actually" | "basically"))
+        || onset.text.fillers.like.is_quality(right)
+        || right is "much" | "not" | "quite" | "more"
+        || (len == 3 && onset.text.fillers.like.is_ly_adverb(right) && !right.starts_with("un"))
+    names && !asked_before && says_how
+}
+
+/// "Should we? Take the coats?": the verb of the question comes after the mark.
+priv fn question_goes_on(s: onset.text.fillers.tokens.Said, start: u64, i: u64) -> bool {
+    let asked = if s.word(start) is "how" | "what" | "why" | "when" | "where" | "so" | "and" | "but" { start + 1 } else { start }
+    if i != asked + 1 || onset.text.fillers.subject_root(s.word(i)).is_empty() { return false }
+    if !(s.word(asked) is "can" | "could" | "should" | "will" | "would" | "do" | "does" | "did") { return false }
+    let right = s.word(i + 1)
+    let object = next(s, i + 1)
+    // "Fit this", "carry it": a word with its object right behind it.
+    let takes_an_object = !onset.text.fillers.is_function_stutter_word(right) && !onset.text.fillers.commas.is_auxiliary(right) && !right.ends_with("ly")
+        && !(right is "yes" | "no" | "when" | "while" | "since")
+        && (is_article(object) || object is "this" | "these" | "it" | "them")
+    (takes_an_object || onset.text.fillers.like.is_plain_verb(right) || onset.text.fillers.opens_with_a_verb(right, object)) && s.sentence_mark(i + 1) == '?'
+}
+
+/// "We walked to The river": a small word with a capital, between two words without one.
+priv fn is_a_stray_capital(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    if !s.tokens[at].starts_uppercase() || at + 1 >= s.tokens.len() { return false }
+    s.word(at) is "the" | "and" | "but" | "or" | "of" | "to" | "in" | "on" | "at" | "for" | "with" | "from" | "that" | "this"
+        | "is" | "was" | "are" | "my" | "our" | "your" | "it" | "it's" | "we" | "they" | "you" | "because" | "if" | "when"
+        && !onset.core.strings.has_inner_upper(s.tokens[at].word)
+        && s.tokens[at].trailing.is_empty()
+        && s.tokens[at].leading.is_empty()
+        && !s.tokens[at - 1].starts_uppercase()
+        && !s.tokens[at - 1].word.is_empty()
+        && !s.tokens[at + 1].starts_uppercase()
+        && !s.tokens[at + 1].word.is_empty()
+}

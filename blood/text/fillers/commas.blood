@@ -1,7 +1,19 @@
 namespace onset.text.fillers.commas
 
-// The commas around what was cut. The port of `crates/inflect-text/src/fillers/commas.rs`, so far
-// only what other modules use.
+// How the two sides of a cut are joined, for the word rules, the Prompt cuts and a model's cuts. The
+// comma where a filler or a repeat was. A filler said between two pauses leaves both commas behind:
+// one stays when a new clause follows ("It broke, you know, we never tested it") or in a list, and
+// none inside a clause ("the, um, shared folder"). The port of
+// `crates/inflect-text/src/fillers/commas.rs`.
+
+/// Runs on compacted tokens, so the word after a cut is the next token.
+pub fn settle_commas(mut s: onset.text.fillers.tokens.Said) {
+    for i in 0..s.tokens.len().saturating_sub(1) {
+        let cut_here = s.tokens[i].had_hesitation_after || s.tokens[i].repeated
+        if !cut_here || !s.tokens[i].pauses() { continue }
+        if !comma_stays(s, i) { s.tokens[i].strip_trailing_comma() } else if s.tokens[i].trailing.is_empty() { s.tokens[i].trailing = "," }
+    }
+}
 
 /// On which side of what was cut a comma stood.
 @derive(Copy)
@@ -11,15 +23,83 @@ pub struct Pauses {
 }
 
 /// How the text before a cut and the text after it are joined: with a comma, or with nothing.
-pub fn joins_with_a_comma(_left: str, _right: str, _paused: Pauses) -> bool { onset.text.not_ported.yet() }
+pub fn joins_with_a_comma(left: str, right: str, paused: Pauses) -> bool {
+    if !paused.before && !paused.after { return false }
+    let count = onset.core.strings.words(left).len()
+    let text = "$left $right"
+    let lower = onset.text.fillers.tokens.lowered(text)
+    let s = onset.text.fillers.tokens.Said.of(text, lower)
+    if count == 0 || count >= s.tokens.len() { return false }
+    let i = count - 1
+    s.tokens[i].trailing = if paused.before { "," } else { "" }
+    s.tokens[i].had_hesitation_after = true
+    s.tokens[i].paused_after_cut = paused.after
+    comma_stays(s, i)
+}
 
-pub fn is_auxiliary(word: str) -> bool {
-    if onset.text.fillers.is_modal(word) { return true }
-    match word {
-        "am" | "is" | "are" | "was" | "were" | "be" | "been" | "do" | "does" | "did" | "have" | "has" | "had"
-            | "isn't" | "aren't" | "wasn't" | "weren't" | "may" => true
+/// Whether a comma stands between the words at `i` and `i + 1`, where something was cut and a
+/// pause was heard. The pause of the cut word goes with it; one the sentence needs stays, and
+/// one comma stays between two sides that would not read on.
+priv fn comma_stays(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let before = s.tokens[i].ends_comma()
+    let after = s.tokens[i].paused_after_cut
+    let word = s.word(i)
+    let next = s.word(i + 1)
+    let after_next = word_after_next(s, i)
+    if before && opens_before_a_pause(s, i) { return true }
+    // "Before we go on, um, a question": "go on" takes nothing after it. "When I click on, um, a
+    // button" does.
+    let ends_with_a_particle = i > 0 && match (s.word(i - 1), word) {
+        ("go" | "goes" | "move" | "moves" | "carry", "on") | ("log" | "logs" | "sign", "in") => true
         _ => false
     }
+    if before && ends_with_a_particle && onset.text.fillers.marks.ends_a_clause_before(s, i) { return true }
+    // "Send it to, um, you" is one phrase; "send it to, um, you could call" is not.
+    let object = next is "it" | "you" && onset.text.fillers.restarts.collide(word, next) && !is_auxiliary(after_next)
+    if s.tokens[i].had_hesitation_after && !object && (clash(word, next, after_next) || names_it_again(s, i)) { return true }
+    // "Too hot, I mean, too spicy": two that both count.
+    let again = next is "too" | "so" | "very" | "more" | "less" | "really" && i > 0 && s.word(i - 1) == next
+        && s.tokens[i - 1].trailing.is_empty()
+    if again && (before || after) { return true }
+    if before && after && opens_an_aside(s, i) { return true }
+    if !before || needs_more(s, i) { return false }
+    if after { new_clause_after(s, i) } else { !s.tokens[i].had_hesitation_after || !leads_on(s, i) }
+}
+
+/// How many words after `i` the sentence pauses, counted from 0, when it does within `within`.
+priv fn pause_after(s: onset.text.fillers.tokens.Said, i: u64, within: u64) -> Option<u64> {
+    for k in i + 1..std.num.min(i + 1 + within, s.tokens.len()) {
+        if s.tokens[k].ends_sentence() { return .None }
+        if s.tokens[k].ends_comma() { return .Some(k - i - 1) }
+    }
+    .None
+}
+
+/// "We should, um, I don't know, wait", "the, um, what's it called, the drill" and "the pump, um,
+/// that leaks, so": what follows is said beside the sentence or begins it again, and without the
+/// comma it would read on.
+priv fn opens_an_aside(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let .Some(ends) = pause_after(s, i, 6) else { return false }
+    if ends == 0 { return false }
+    match s.word(i + 1) {
+        "i" => s.word(i + 2) is "think" | "guess" | "forget" | "dunno" || (s.word(i + 2) == "don't" && s.word(i + 3) == "know" && ends == 2)
+        "what's" | "what" | "how" => {
+            for at in i + 2..i + 2 + ends { if s.word(at) is "called" | "name" | "say" { return true } }
+            false
+        }
+        "that" => {
+            // Only the first words of the sentence, and a verb after "that".
+            let verb = s.word(i + 2)
+            let first = s.sentence_start(i)
+            ends == 1 && verb.ends_with("s") && !verb.ends_with("ss") && i - first <= 2 && s.word(first) is "the" | "my" | "our"
+        }
+        _ => false
+    }
+}
+
+/// The word after the one after `i`, when the two stand together.
+priv fn word_after_next(s: onset.text.fillers.tokens.Said, i: u64) -> view str {
+    if s.tokens[i + 1].ends_sentence() || s.tokens[i + 1].ends_comma() { "" } else { s.word(i + 2) }
 }
 
 /// The words on the two sides of a cut do not fit together: the first waits for something, and what
@@ -27,49 +107,251 @@ pub fn is_auxiliary(word: str) -> bool {
 /// we need a roof", "when | with the lid open"). `after` is the word after `next`.
 pub fn clash(word: str, next: str, after: str) -> bool {
     if onset.text.fillers.restarts.collide(word, next) || onset.text.fillers.restarts.two_subjects(word, next) { return true }
-    let subject_follows = onset.text.fillers.is_subject(after)
-    match word {
-        "when" | "if" | "because" | "while" | "until" => { return next == "with" }
-        // "Which is, I mean, that's just odd".
-        "is" | "was" | "are" | "were" => {
-            match next {
-                "that's" | "it's" | "they're" | "he's" | "she's" | "we're" | "i'm" | "there's" => { return true }
-                _ => {}
-            }
-        }
-        _ => {}
+    if word is "when" | "if" | "because" | "while" | "until" { return next == "with" }
+    // "Which is, I mean, that's just odd".
+    if word is "is" | "was" | "are" | "were"
+        && next is "that's" | "it's" | "they're" | "he's" | "she's" | "we're" | "i'm" | "there's" {
+        return true
     }
-    let is_be = (onset.text.fillers.is_subject_contraction(word) && (word.ends_with("'s") || word.ends_with("'m")))
-        || word.ends_with("'re")
-        || word == "that's"
-        || word == "there's"
     // "A way to | do that" reads on, "a way to | do you know one" does not.
     let subject_after = if next == "do" {
-        after == "i" || after == "we" || after == "you" || after == "they"
+        after is "i" | "we" | "you" | "they"
     } else {
-        subject_follows || after == "this" || after == "that" || after == "there"
+        onset.text.fillers.is_subject(after) || after is "this" | "that" | "there"
     }
-    let asks = is_auxiliary(next) && subject_after
+    let asks = subject_after && is_auxiliary(next)
+    let is_be = (onset.text.fillers.is_subject_contraction(word) && (word.ends_with("'s") || word.ends_with("'m")))
+        || word.ends_with("'re")
+        || word is "that's" | "there's"
     if is_be { return asks }
-    let asks_what = (next == "how" || next == "what" || next == "why" || next == "where" || next == "who") && is_auxiliary(after)
-    let waits = match word {
-        "to" | "the" | "a" | "an" | "my" | "your" | "our" | "their" | "its" | "every" | "being" => true
-        _ => false
-    }
+    let waits = word is "to" | "the" | "a" | "an" | "my" | "your" | "our" | "their" | "its" | "every" | "being"
     // "The gate must be | it is too low" and "they want | they need a list".
-    let leads = match word {
-        "without" | "with" | "into" | "from" | "of" | "being" | "be" | "been" => true
-        _ => false
-    }
-    let has = match word {
-        "have" | "has" | "want" | "wants" | "need" | "needs" => true
-        _ => false
-    }
+    let leads = word is "without" | "with" | "into" | "from" | "of" | "being" | "be" | "been"
+    let has = word is "have" | "has" | "want" | "wants" | "need" | "needs"
+    if !waits && !leads && !has { return false }
     // "Without it" and "with you" are whole; "without it is" is not. "Where have they been" asks.
-    let whole = next == "it" || next == "you"
+    let whole = next is "it" | "you"
     let subject = onset.text.fillers.is_subject(next) && (!whole || (leads && is_auxiliary(after))) && !(has && after == "been")
-    let adverb = (next.len() > 4 && next.ends_with("ly")) || next == "maybe" || next == "also"
-    (waits && (asks || asks_what)) || ((leads || has) && subject) || ((waits || leads || has) && adverb && subject_follows)
+    let adverb = (next.len() > 4 && next.ends_with("ly")) || next is "maybe" | "also"
+    (waits && (asks || (next is "how" | "what" | "why" | "where" | "who" && is_auxiliary(after))))
+        || ((leads || has) && subject)
+        || (adverb && onset.text.fillers.is_subject(after))
 }
 
-pub fn settle_commas(mut _s: onset.text.fillers.tokens.Said) { onset.text.not_ported.yet() }
+/// "My garden tools, um, hand tools": the same thing named again, more exactly.
+priv fn names_it_again(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    if word.len() <= 2 || word == "that" || s.word(i + 1) == word || onset.text.fillers.is_function_stutter_word(word) || is_auxiliary(word) { return false }
+    for k in i + 1..std.num.min(i + 4, s.tokens.len()) {
+        if k > i + 1 && s.word(k) == word { return true }
+        let part_of_a_name = !onset.text.fillers.is_function_stutter_word(s.word(k)) || onset.text.fillers.np_openers(s.word(k))
+        if s.tokens[k].ends_sentence() || s.tokens[k].pauses() || !part_of_a_name { return false }
+    }
+    false
+}
+
+/// The word at `i` belongs to the one after the cut, so the comma between them only marked the
+/// pause: "it can even, um bake bread", "bake more, um round loaves".
+priv fn leads_on(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    let next = s.word(i + 1)
+    let after = word_after_next(s, i)
+    // "He left it, um in the yard": the rest of the sentence holds no clause of its own.
+    if next is "of" | "to" | "in" | "for" | "with" | "on" | "at" | "from" | "by" | "into" | "than" {
+        if s.tokens[i].starts_uppercase() || after is "which" | "whom" | "fact" | "example" | "course" { return false }
+        for k in i.saturating_sub(6)..i { if s.word(k) == next { return false } }
+        for k in i + 2..std.num.min(i + 10, s.tokens.len()) { if s.tokens[k].ends_comma() || onset.text.fillers.is_subject(s.word(k)) { return false } }
+        return true
+    }
+    // "The lid, um is broken", but "the lid, the red one, um is broken" and "is it, um is that".
+    if is_auxiliary(next) {
+        let k = i
+        while k > 0 && !s.tokens[k - 1].ends_sentence() {
+            k -= 1
+            if s.tokens[k].pauses() { return false }
+        }
+        return !(after is "" | "this" | "that" | "there" | "the") && !onset.text.fillers.is_subject(after) && !is_auxiliary(word)
+    }
+    if onset.text.fillers.is_subject(next) || onset.text.fillers.is_function_stutter_word(next) || s.tokens[i + 1].starts_uppercase() || clause_joiners(next) { return false }
+    if word is "even" | "only" | "really" | "very" | "never" | "always" { return i > 0 && !s.tokens[i - 1].ends_comma() }
+    // "The main, um hinge", and not "a big, um red barn".
+    let is_adjective = i > 0 && !s.tokens[i - 1].ends_comma() && s.word(i - 1) is "a" | "an" | "the" | "my" | "our" | "your"
+        && onset.text.fillers.like.starts_a_noun_phrase(word)
+    if !is_adjective && !(word is "more" | "another" | "some" | "any" | "many" | "few") { return false }
+    let is_verb = onset.text.fillers.opens_with_a_verb(next, after)
+        || (onset.text.fillers.like.may_take_an_object(next) && !onset.text.fillers.like.starts_a_noun_phrase(next) && !next.ends_with("thing"))
+    // "I want more, um people are waiting", but "the best, um part is the end".
+    let is_subject = is_auxiliary(after) && !(is_adjective && s.is_sentence_start(i - 1))
+    !is_subject && !is_verb && !(is_adjective && onset.text.fillers.like.starts_a_noun_phrase(next)) && !next.ends_with("ly") && next != "maybe"
+}
+
+/// The word at `i` cannot end a clause: "the", "we", "to", "should", "can you".
+pub fn needs_more(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    let next = s.word(i + 1)
+    // "It should now, um, start": the verb is still to come.
+    if i > 0 && word is "also" | "finally" | "just" | "now" | "soon" | "still" | "then"
+        && !s.tokens[i - 1].ends_comma() && onset.text.fillers.is_modal(s.word(i - 1)) && !onset.text.fillers.is_subject(next)
+        && i + 1 < s.tokens.len() && onset.text.fillers.opens_with_a_verb(next, word_after_next(s, i)) {
+        return true
+    }
+    let joins = next is "and" | "but" | "so" | "or" | "because"
+    // "I'd like, um, two rooms."
+    if word == "like" && i > 0 && s.word(i - 1) is "i'd" | "we'd" | "would" | "you'd" { return !joins }
+    match word {
+        "it" | "you" | "this" | "that" | "these" | "those" | "her" | "there" | "here" => {
+            // As an object it can end one: "open it", "told you".
+            if i == 0 || s.is_sentence_start(i) || s.tokens[i - 1].ends_comma() { return true }
+            let before = s.word(i - 1)
+            (is_auxiliary(before) && asks_with(s, i - 1))
+                || before is "and" | "but" | "so" | "or" | "because" | "if" | "when" | "that" | "then" | "what" | "where"
+                    | "how" | "why" | "while" | "until" | "since" | "before" | "after" | "unless"
+        }
+        // "In the yard" is one phrase; "we went in, the door was open" is two clauses.
+        "in" | "on" | "over" | "through" => onset.text.fillers.like.starts_a_noun_phrase(next) && !opens_with_a_subject(s, i + 1)
+        "him" | "them" | "us" | "me" | "once" | "all" | "both" | "still" | "though" | "after" | "before" => false
+        "so" | "then" => true
+        "need" | "needs" | "want" | "wants" | "gonna" | "gotta" | "wanna" | "get" | "have" | "has" | "had" | "let's"
+            | "please" => !joins
+        _ => if is_auxiliary(word) { !joins } else { onset.text.fillers.is_function_stutter_word(word) }
+    }
+}
+
+/// The helper verb at `at` stands before its subject: "can you", "what did it", not "if you
+/// have it".
+priv fn asks_with(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    at == 0 || s.is_sentence_start(at) || s.tokens[at - 1].ends_comma()
+        || s.word(at - 1) is "and" | "but" | "so" | "or" | "what" | "how" | "why" | "when" | "where" | "who" | "which"
+}
+
+pub fn is_auxiliary(word: str) -> bool {
+    onset.text.fillers.is_modal(word) || word is "am" | "is" | "are" | "was" | "were" | "be" | "been" | "do" | "does" | "did" | "have" | "has"
+        | "had" | "isn't" | "aren't" | "wasn't" | "weren't" | "may"
+}
+
+/// "Also, what about": an opener that a pause sets off from the sentence it opens.
+priv fn opens_before_a_pause(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    if !openers(word) && !(word.len() > 5 && word.ends_with("ly")) { return false }
+    s.is_sentence_start(i) || (i > 0 && s.word(i - 1) is "and" | "but" | "so" | "or" && s.is_sentence_start(i - 1))
+}
+
+priv fn is_a_number(s: onset.text.fillers.tokens.Said, i: u64) -> bool { s.tokens[i].is_numeric() || onset.text.fillers.is_number_word(s.word(i)) }
+
+priv fn new_clause_after(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    let next = s.word(i + 1)
+    let after = word_after_next(s, i)
+    if next is "and" | "but" | "so" | "or" | "maybe" { return true }
+    if next is "what" | "how" | "why" | "where" | "who" | "when" && is_auxiliary(after) { return true }
+    // "Eggs, um, milk, and bread" and "three, um, four": a list goes on.
+    if is_a_number(s, i) && is_a_number(s, i + 1) { return true }
+    // "Tea, milk, um, bread and jam."
+    let one_of_a_row = i > 0 && s.tokens[i - 1].ends_comma() && !onset.text.fillers.is_function_stutter_word(word)
+    if next == "etc" || (one_of_a_row && after is "and" | "or") { return true }
+    if closes_a_condition(s, i) { return true }
+    // "That's what he said, um, he said it twice."
+    let stands_together = i + 2 < s.tokens.len() && !s.tokens[i + 1].ends_sentence() && !s.tokens[i + 1].ends_comma()
+    if i > 0 && s.word(i - 1) == next && stands_together && after == word { return true }
+    if takes_a_clause(word) {
+        // "Saying, like, Hello" quotes.
+        return s.tokens[i + 1].starts_uppercase() && !next.starts_with("i'") && next != "i"
+            && word is "say" | "says" | "said" | "saying" | "ask" | "asked"
+    }
+    if names_who(s, i) || starts_with_its_verb(s, i, next, after) { return true }
+    let own_pause = pause_after(s, i, 8)
+    // "Besides, if we ship, we rest" but "what happens when the list is empty".
+    if next is "if" | "when" | "because" | "since" | "while" { return own_pause is .Some(_) }
+    if own_pause is .Some(at) && at < 2 && (next.len() > 2 || next == "my") && !is_auxiliary(next) && !next.ends_with("ly")
+        && !(next is "for" | "from" | "with" | "into" | "after" | "before" | "about" | "until" | "today" | "tomorrow" | "yesterday"
+            | "that" | "too" | "again") {
+        return true
+    }
+    if onset.text.fillers.is_subject(next) || clause_joiners(next) { return true }
+    if is_auxiliary(next) { return onset.text.fillers.is_subject(after) }
+    if next.len() > 5 && next.ends_with("ing") { return !onset.text.fillers.is_function_stutter_word(word) }
+    // "The part, um, that breaks" is one phrase, "it fails, um, that is bad" is two.
+    if next is "that" | "this" { return is_auxiliary(after) }
+    // "No gaps, um, good photos" and "the red one, um, some paper": two things, not one.
+    if (onset.text.fillers.like.starts_a_noun_phrase(next) || next is "stuff" | "things" | "something" | "just" | "especially")
+        && !onset.text.fillers.like.may_take_an_object(word) && !is_auxiliary(word) && !onset.text.fillers.is_function_stutter_word(word) {
+        return true
+    }
+    if onset.text.fillers.like_object_followers(next) { return opens_with_a_subject(s, i + 1) }
+    !word.ends_with("ly") && word != "also" && onset.text.fillers.opens_with_a_verb(next, after)
+}
+
+/// "If the lid is loose, um, tape it down": the clause a sentence opened with is whole, and the
+/// main one follows.
+priv fn closes_a_condition(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if i + 3 >= s.tokens.len() { return false }
+    let at = i
+    while at > 0 && !s.is_sentence_start(at) && !s.tokens[at - 1].ends_comma() { at -= 1 }
+    while at < i && s.word(at) is "and" | "but" | "so" { at += 1 }
+    let opens = at < i && s.word(at) is "if" | "when" | "while" | "once" | "since" | "because" | "unless" | "although"
+    if !opens { return false }
+    let has_a_verb = false
+    for k in at + 1..i { if is_auxiliary(s.word(k)) { has_a_verb = true } }
+    for k in i + 1..i + 4 { if s.tokens[k].ends_sentence() { return false } }
+    let word = s.word(i)
+    let next = s.word(i + 1)
+    let main_clause = next is "the" | "a" | "an" | "my" | "our" | "your" | "all" | "no" || onset.text.fillers.opens_with_a_verb(next, word_after_next(s, i))
+    has_a_verb && main_clause && !onset.text.fillers.like.may_take_an_object(word)
+        && (!onset.text.fillers.is_function_stutter_word(word) || word is "it" | "them" | "there" | "here" | "him" | "us" | "me")
+        && !(word is "very" | "really" | "too" | "so" | "even")
+}
+
+/// "Ask the neighbours, um, Pat and Lee": a name after a noun says who that is.
+priv fn names_who(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    i > 0 && s.tokens[i + 1].starts_uppercase() && !onset.text.fillers.is_subject(s.word(i + 1)) && onset.text.fillers.np_openers(s.word(i - 1))
+        && !onset.text.fillers.like.starts_a_noun_phrase(s.word(i)) && !onset.text.fillers.is_function_stutter_word(s.word(i))
+}
+
+/// "It rained, you know, people stayed home": a word for people, or any word after a phrase that
+/// was cut, with its verb right behind it.
+priv fn starts_with_its_verb(s: onset.text.fillers.tokens.Said, i: u64, next: str, verb: str) -> bool {
+    let people = next is "people" | "everyone" | "everybody" | "someone" | "somebody" | "nobody"
+    (people || s.tokens[i].phrase_after) && !onset.text.fillers.is_function_stutter_word(next)
+        && (is_auxiliary(verb) || (people && (verb.ends_with("ed") || verb is "went" | "came" | "left" | "said" | "got" | "just")))
+}
+
+/// "The tests pass" and "my build is red": a noun with its verb soon after.
+priv fn opens_with_a_subject(s: onset.text.fillers.tokens.Said, start: u64) -> bool {
+    for at in start..std.num.min(start + 5, s.tokens.len()) {
+        let word = s.word(at)
+        if at > start && is_auxiliary(word) { return true }
+        if s.tokens[at].ends_comma() || s.tokens[at].ends_sentence() { return false }
+        if at > start && word is "that" | "which" | "who" | "to" { return false }
+    }
+    false
+}
+
+/// Words that open a sentence before a pause: "also, what about the footer".
+priv fn openers(word: str) -> bool {
+    match word {
+        "again" | "alright" | "also" | "anyway" | "anyways" | "finally" | "first" | "hello" | "hey" | "hi" | "however"
+            | "look" | "no" | "now" | "oh" | "okay" | "right" | "second" | "sorry" | "sure" | "third" | "well" | "yeah"
+            | "yes" | "yo" => true
+        _ => false
+    }
+}
+
+/// Words that open a clause or a phrase of its own, which a pause sets off.
+priv fn clause_joiners(word: str) -> bool {
+    match word {
+        "actually" | "also" | "although" | "anyway" | "basically" | "especially" | "honestly" | "let" | "let's"
+            | "literally" | "not" | "obviously" | "okay" | "please" | "right" | "then" | "though" | "unless" | "which"
+            | "yeah" => true
+        _ => false
+    }
+}
+
+/// Verbs that a clause completes, so a pause inside one is no comma: "I think, um, we should".
+priv fn takes_a_clause(word: str) -> bool {
+    match word {
+        "ask" | "asked" | "believe" | "check" | "feel" | "figured" | "guess" | "hope" | "know" | "means" | "realized"
+            | "said" | "say" | "saying" | "says" | "see" | "sure" | "suppose" | "think" | "thinking" | "thought" | "told"
+            | "wish" | "wonder" | "wondering" => true
+        _ => false
+    }
+}
