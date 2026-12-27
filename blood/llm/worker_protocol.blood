@@ -1,0 +1,31 @@
+/// What the app and the helper with the language model write each other, one line of JSON each.
+namespace onset.llm.worker_protocol
+
+@derive(std.Json, Eq)
+@std.Json(tag: "cmd", rename_all: "snake_case")
+pub enum Request {
+    Complete {
+        id: u64
+        system_prompt: str
+        user_prompt: str
+        max_tokens: u32
+        temperature: f32
+        timeout_ms: u64
+    }
+    Cancel { id: u64 }
+    Shutdown
+}
+
+@derive(std.Json, Eq)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Event {
+    Ready { load_ms: u64 }
+    Token { text: str }
+    Done {
+        infer_ms: u32
+        prompt_tokens: Option<u32>
+        completion_tokens: Option<u32>
+    }
+    Cancelled
+    Error { message: str }
+}

@@ -1,0 +1,18 @@
+namespace onset.llm.anthropic
+
+// What only the real address gets. Nothing is sent.
+
+priv fn body(base: str, model: str) -> str needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let p = Anthropic.new(onset.core.ids.ProviderId { text: "claude" }, base, model, "key")?
+    defer p.end()
+    p.payload("Edit.", "so um hello", 1_024, true)
+}
+
+test "only the default model is asked not to think" {
+    provide { onset.os.mac.http.System } {
+        std.test.assert_eq("default", body(BASE_URL, "claude-haiku-5-5")?, "{\"model\":\"claude-haiku-5-5\",\"max_tokens\":1024,\"stream\":true,\"thinking\":{\"type\":\"disabled\"},\"system\":\"Edit.\",\"messages\":[{\"role\":\"user\",\"content\":\"so um hello\"}]}")
+        for (base, model) in [(BASE_URL, "claude-opus-5-6"), (BASE_URL, "claude-haiku-5-5-20260101"), ("https://proxy.example.com", "claude-haiku-5-5")] {
+            assert !body(base, model)?.contains("thinking")
+        }
+    }
+}

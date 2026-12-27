@@ -1,0 +1,122 @@
+namespace compare.llm.services
+
+@derive(std.Json)
+priv struct Work {
+    base: str
+    service: str
+    model: str
+    key: str
+    system: str
+    user: str
+    max_tokens: u32
+    temperature: f32
+    timeout_ms: u64
+    breaks: bool
+}
+
+@derive(std.Json)
+priv struct Good { text: str, prompt: Option<u32>, completion: Option<u32> }
+
+@derive(std.Json)
+priv struct Answer { value: Option<Good>, said: str, tokens: Vec<str>, seen: Vec<compare.wire.Seen> }
+
+@derive(std.Json)
+priv struct Checked { value: Option<onset.llm.http.Verdict>, said: str, seen: Vec<compare.wire.Seen> }
+
+priv fn asked(w: Work, mut tokens: Vec<str>) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let id = onset.core.ids.ProviderId { text: w.service.clone() }
+    let req = onset.core.ports.LlmRequest {
+        system_prompt: w.system.clone()
+        user_prompt: w.user.clone()
+        max_tokens: w.max_tokens
+        temperature: w.temperature
+        deadline_ns: std.perf.now_ns() + w.timeout_ms * 1_000_000
+    }
+    match w.service {
+        "anthropic" => {
+            let p = onset.llm.anthropic.Anthropic.new(id, w.base, w.model, w.key)?
+            defer p.end()
+            p.complete(req, { token =>
+                tokens.push(token.clone())
+                true
+            })?
+        }
+        "gemini" => {
+            let p = onset.llm.gemini.Gemini.new(id, w.base, w.model, w.key)?
+            defer p.end()
+            p.complete(req, { token =>
+                tokens.push(token.clone())
+                true
+            })?
+        }
+        _ => {
+            let p = onset.llm.openai.OpenAi.new(id, "${w.base}/v1", w.model, .Some(w.key.clone()))?
+            defer p.end()
+            p.complete(req, { token =>
+                tokens.push(token.clone())
+                true
+            })?
+        }
+    }
+}
+
+priv fn seen(base: str) -> Vec<compare.wire.Seen> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    compare.wire.seen(client, base)
+}
+
+priv fn complete(w: Work) -> Answer needs { onset.os.mac.http.System } {
+    let tokens: Vec<str> = []
+    let result = try asked(w, mut tokens)
+    let seen = seen(w.base)
+    match result {
+        .Ok(it) => Answer { value: .Some(Good { text: it.text.clone(), prompt: it.prompt_tokens, completion: it.completion_tokens }), said: "", tokens, seen }
+        .Err(why) => if w.breaks { Answer { value: .None, said: compare.wire.BROKE, tokens: [], seen } } else { Answer { value: .None, said: compare.wire.plain("$why"), tokens, seen } }
+    }
+}
+
+priv fn verdict(w: Work) -> onset.llm.http.Verdict needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let id = onset.core.ids.ProviderId { text: w.service.clone() }
+    let timeout = w.timeout_ms * 1_000_000
+    compare.llm.http.plain_verdict(match w.service {
+        "anthropic" => {
+            let p = onset.llm.anthropic.Anthropic.new(id, w.base, w.model, w.key)?
+            defer p.end()
+            p.check(timeout)
+        }
+        "gemini" => {
+            let p = onset.llm.gemini.Gemini.new(id, w.base, w.model, w.key)?
+            defer p.end()
+            p.check(timeout)
+        }
+        _ => {
+            let p = onset.llm.openai.OpenAi.new(id, "${w.base}/v1", w.model, .Some(w.key.clone()))?
+            defer p.end()
+            p.check(timeout)
+        }
+    })
+}
+
+priv fn check(w: Work) -> Checked needs { onset.os.mac.http.System } {
+    let result = try verdict(w)
+    let seen = seen(w.base)
+    match result {
+        .Ok(it) => Checked { value: .Some(it.clone()), said: "", seen }
+        .Err(why) => Checked { value: .None, said: compare.wire.plain("$why"), seen }
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.os.mac.http.System } {
+    match name {
+        "complete" => c.run<Work, Answer>(complete)
+        "check" => c.run<Work, Checked>(check)
+        "nobody" => c.run<Work, Option<onset.llm.http.Verdict>> { w => (try verdict(w)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_llm_services")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.os.mac.http.System } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

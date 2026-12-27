@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Data for the Blood port. blood/AGENTS.md, "Word lists", says which form is for what.
 
-  scripts/blood-data.py            write blood/text/data/*.blood from the word files and the network
-  scripts/blood-data.py --check    fail if one of the word files is stale
+  scripts/blood-data.py            write blood/text/data/*.blood from the word files and the network,
+                                   and blood/models/data/catalog.blood from the list of models
+  scripts/blood-data.py --check    fail if one of them but the network is stale
   scripts/blood-data.py --list crates/inflect-text/src/letter.rs GREETINGS
                                    print a list of a Rust file as a Blood `match`, to paste
 
@@ -17,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 FROM = ROOT / "crates" / "inflect-text" / "data"
 NETWORK = ROOT / "crates" / "inflect-text" / "src" / "smart" / "sound_alikes" / "network.bin"
 TO = ROOT / "blood" / "text" / "data"
+CATALOG = ROOT / "crates" / "inflect-models" / "data" / "catalog.json"
 WIDTH = 110
 STRING = r'"((?:[^"\\]|\\.)*)"'
 
@@ -32,6 +34,13 @@ def data_files() -> dict[pathlib.Path, str]:
             f"/// Sorted, for `onset.core.strings.has_line`.\n"
             f'pub const WORDS: str = """\n' + "\n".join(words) + '\n"""\n'
         )
+    catalog = CATALOG.read_text()
+    assert '"#' not in catalog
+    out[ROOT / "blood" / "models" / "data" / "catalog.blood"] = (
+        "namespace onset.models.data.catalog\n\n"
+        f"// Generated from {CATALOG.relative_to(ROOT)} by scripts/blood-data.py. Do not edit.\n\n"
+        f'pub const JSON: str = r#"{catalog}"#\n'
+    )
     return out
 
 
@@ -55,6 +64,7 @@ def network() -> str:
 
 
 def write(path: pathlib.Path, text: str) -> None:
+    path.parent.mkdir(exist_ok=True)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 
@@ -101,7 +111,6 @@ def main() -> None:
         source = pathlib.Path(sys.argv[2]).read_text()
         print("\n\n".join(as_match(source, name) for name in sys.argv[3:]))
         return
-    TO.mkdir(exist_ok=True)
     write(TO / "network.blood", network())
     files = data_files()
     if sys.argv[1:] == ["--check"]:

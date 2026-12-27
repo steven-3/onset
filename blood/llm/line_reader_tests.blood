@@ -1,0 +1,65 @@
+namespace onset.llm.line_reader
+
+// The helper is the other end of a connection on this Mac.
+
+priv linear struct Pair { ours: LineReader, helper: std.os.Fd }
+
+priv fn pair(most: u64) -> Pair needs { System, std.sys.Net } fails { std.sys.IoError, onset.core.error.InflectError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let helper = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
+    errdefer std.sys.Net.close_quiet(move helper)
+    Pair { ours: with_limit(std.sys.Net.accept(listener)?, most)?, helper }
+}
+
+/// What comes of `sent` when the helper then ends.
+priv fn read(sent: [u8], most: u64) -> Vec<str> needs { System, std.sys.Net } fails { std.sys.IoError, onset.core.error.InflectError } {
+    let Pair { ours, helper } = pair(most)?
+    defer end(move ours)
+    let sending = try std.sys.Net.send(helper, sent)
+    std.sys.Net.close_quiet(move helper)
+    sending?
+    let told: Vec<str> = []
+    loop {
+        match try ours.next(std.perf.now_ns() + 2_000_000_000) {
+            .Ok(.Line(line)) => told.push(line.clone())
+            .Ok(.Eof) => return told
+            .Ok(.TimedOut) => told.push("timed out")
+            .Err(why) => told.push("$why")
+        }
+    }
+}
+
+test "lines are cut at their ends, whatever comes with them" {
+    provide { std.sys.Host } {
+        std.test.assert_eq("ends", read(b"alpha\r\nbeta\r\n\r\n\ngamma\r\r\n", MAX_LINE)?, ["alpha", "beta", "", "", "gamma"])
+        std.test.assert_eq("no end", read(b"ready\n{\"type\":\"done\"}", MAX_LINE)?, ["ready", "{\"type\":\"done\"}"])
+        std.test.assert_eq("nothing", read(b"", MAX_LINE)?, [])
+        std.test.assert_eq("not a text", read(b"ok\n\xff\nlater\n", MAX_LINE)?, ["ok", "language model error: invalid UTF-8 from llama worker"])
+        std.test.assert_eq("just fits", read(b"12345678\n", 8)?, ["12345678"])
+        std.test.assert_eq("too long", read(b"ok\n123456789\nlater\n", 8)?, ["ok", "language model error: local llama worker line exceeded maximum allowed length"])
+        std.test.assert_eq("too long without an end", read(b"123456789", 8)?, ["language model error: local llama worker line exceeded maximum allowed length"])
+        let long: Vec<u8> = Vec.filled(100_000, 'a')
+        let line = read(long, MAX_LINE)?
+        assert line.len() == 1 && line[0].len() == 100_000
+    }
+}
+
+test "a line that comes in parts is waited for, and no longer than the deadline" {
+    provide { std.sys.Host } {
+        let Pair { ours, helper } = pair(MAX_LINE)?
+        defer end(move ours)
+        defer std.sys.Net.close_quiet(move helper)
+        let text = "café 🚀 日本語"
+        let bytes: [u8] = text
+        for i in 0..bytes.len() {
+            std.sys.Net.send(helper, bytes[i..i + 1])?
+            if i == 4 { assert ours.next(std.perf.now_ns() + 30_000_000)? is .TimedOut }
+        }
+        std.sys.Net.send(helper, "\nsecond\n")?
+        std.test.assert_eq("line", ours.next(std.perf.now_ns() + 2_000_000_000)?, TimedLine.Line(text))
+        // It is there already, so a deadline that has passed does not matter.
+        std.test.assert_eq("second", ours.next(0)?, TimedLine.Line("second"))
+        assert ours.next(0)? is .TimedOut && ours.next(std.perf.now_ns() + 50_000_000)? is .TimedOut
+    }
+}

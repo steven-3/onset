@@ -1,0 +1,50 @@
+/// The models that Onset offers by itself, each with its size and its SHA-256.
+namespace onset.models.catalog
+
+@derive(std.Json)
+struct Document {
+    speech: Vec<onset.core.model.ModelSpec> = []
+    llm: Vec<onset.core.model.ModelSpec> = []
+    speaker: Vec<onset.core.model.ModelSpec> = []
+}
+
+pub fn builtin() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } { parsed(onset.models.data.catalog.JSON)? }
+
+pub fn of_kind(kind: onset.core.model.ModelKind) -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } {
+    let all = builtin()?
+    all.retain({ spec => spec.kind == kind })
+    all
+}
+
+pub fn find(id: onset.core.ids.ModelId) -> Option<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } {
+    for spec in move builtin()? { if spec.id == id { return .Some(spec) } }
+    .None
+}
+
+/// The one to offer first of `kind`.
+pub fn recommended(kind: onset.core.model.ModelKind) -> onset.core.model.ModelSpec fails { onset.core.error.InflectError } {
+    let all = of_kind(kind)?
+    let best = all.find_index({ spec => spec.recommended }) ?? 0
+    all.get_cloned(best) ?? fail .NoModel
+}
+
+pub fn parsed(json: str) -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError } {
+    let document: Document = try { std.json.decode(json)? } catch { why => fail onset.core.error.InflectError.Io("invalid model catalog json: ${why.format()}") }
+    let all: Vec<onset.core.model.ModelSpec> = []
+    add(document.speech, .Speech, "Speech", mut all)?
+    add(document.llm, .Llm, "Llm", mut all)?
+    add(document.speaker, .Speaker, "Speaker", mut all)?
+    all
+}
+
+priv fn add(section: Vec<onset.core.model.ModelSpec>, kind: onset.core.model.ModelKind, name: str, mut all: Vec<onset.core.model.ModelSpec>) fails { onset.core.error.InflectError } {
+    for spec in section {
+        if onset.core.chars.trim(spec.id.text).len() == 0 { fail .Io("catalog model has empty id") }
+        if spec.kind != kind {
+            let found = match spec.kind { .Speech => "Speech", .Llm => "Llm", .Speaker => "Speaker" }
+            fail .Io("catalog model '${spec.id}' has kind $found in $name section")
+        }
+        if all.any({ other => other.id == spec.id }) { fail .Io("duplicate catalog model id '${spec.id}'") }
+        all.push(spec.clone())
+    }
+}

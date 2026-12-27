@@ -1,0 +1,63 @@
+namespace compare.models.huggingface
+
+@derive(std.Json)
+priv struct Asked { base: str, input: str, limit: u64 }
+
+@derive(std.Json)
+priv struct Chosen { candidate: onset.models.huggingface.Candidate, inspection: onset.models.gguf.Inspection, kind: onset.core.model.ModelKind }
+
+@derive(std.Json)
+priv struct Specs {
+    id: onset.core.ids.ModelId
+    plain: onset.core.model.ModelSpec
+    of: onset.core.model.ModelSpec
+    of_file: Option<onset.core.model.ModelSpec>
+    why: Option<str>
+}
+
+priv fn specs(it: Chosen) -> Specs {
+    let of_file: Option<onset.core.model.ModelSpec> = .None
+    let why: Option<str> = .None
+    match try it.candidate.to_inspected_spec(it.inspection) {
+        .Ok(spec) => { of_file = .Some(spec.clone()) }
+        .Err(error) => { why = .Some("$error") }
+    }
+    Specs { id: it.candidate.model_id(), plain: it.candidate.to_spec(it.kind), of: it.candidate.to_spec_of(it.kind, it.inspection), of_file, why }
+}
+
+priv fn lookup(it: Asked) -> compare.wire.Told<onset.models.huggingface.Repo> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let result = try onset.models.huggingface.lookup_at(client, "${it.base}//", it.input)
+    compare.wire.told(move result, compare.wire.seen(client, it.base))
+}
+
+priv fn search(it: Asked) -> compare.wire.Told<Vec<onset.models.huggingface.SearchResult>> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    let result = try onset.models.huggingface.search_at(client, it.base, it.input, it.limit)
+    compare.wire.told(move result, compare.wire.seen(client, it.base))
+}
+
+priv fn nobody(base: str) -> compare.wire.Told<onset.models.huggingface.Repo> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    compare.wire.told(try onset.models.huggingface.lookup_at(client, base, "a/b"), [])
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { onset.os.mac.http.System } {
+    match name {
+        "parse" => c.run<str, compare.wire.Told<onset.models.huggingface.Link>> { text => compare.wire.told(try onset.models.huggingface.parse(text), []) }
+        "download_url" => c.run<onset.core.model.ModelSource, compare.wire.Told<str>> { source => compare.wire.told(try onset.models.huggingface.download_url(source), []) }
+        "specs" => c.run(specs)
+        "lookup" => c.run<Asked, compare.wire.Told<onset.models.huggingface.Repo>>(lookup)
+        "search" | "huge" => c.run<Asked, compare.wire.Told<Vec<onset.models.huggingface.SearchResult>>>(search)
+        "nobody" => c.run<str, compare.wire.Told<onset.models.huggingface.Repo>>(nobody)
+        _ => {}
+    }
+}
+
+@export("compare_models_huggingface")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { onset.os.mac.http.System } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

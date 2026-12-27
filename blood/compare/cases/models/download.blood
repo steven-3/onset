@@ -1,0 +1,82 @@
+namespace compare.models.download
+
+@derive(std.Json)
+priv struct Work {
+    folder: str
+    base: str
+    spec: onset.core.model.ModelSpec
+    part: Option<str>
+    there: Option<str>
+    margin: u64
+    stall_ms: u64
+    cancelled: bool
+    cancel_at_download: bool
+}
+
+@derive(std.Json)
+priv struct Told { value: Option<onset.models.download.Outcome>, said: str, told: Vec<Vec<str>>, left: Vec<Vec<str>>, seen: Vec<compare.wire.Seen> }
+
+priv bundle Mac = { onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk }
+
+pub fn left(folder: str) -> Vec<Vec<str>> needs { std.sys.Fs, onset.os.mac.digest.Digest } fails { std.sys.IoError } {
+    let all: Vec<Vec<str>> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = "$folder/${entry.name}"
+        let sum = if onset.models.download.file_size(path) is .Some(_) { onset.models.download.measured(path)?.1 } else { "a folder" }
+        all.push([entry.name.clone(), sum])
+    }
+    all.sort_by({ a, b => a[0].cmp(b[0]) })
+    all
+}
+
+priv fn shown(text: str, root: str) -> str { compare.wire.plain(text.replace(root, "{root}")) }
+
+priv fn download(w: Work) -> Told needs { std.sys.Fs, Mac } fails { std.sys.IoError } {
+    let root = "${w.folder}/blood"
+    std.sys.Fs.remove_tree(root)?
+    std.sys.Fs.make_dir_all(root)?
+    if w.part is .Some(text) { std.sys.Fs.write_atomic("$root/m.gguf.part", text)? }
+    if w.there is .Some(text) { std.sys.Fs.write_atomic("$root/m.gguf", text)? }
+    let cancel = std.sync.Atomic.new(w.cancelled)
+    let downloader = onset.models.download.Downloader { progress_ns: 1_000_000_000_000, margin: w.margin, stall_ns: w.stall_ms * 1_000_000 }
+    let told: Vec<Vec<str>> = []
+    let result = try downloader.download(w.spec, "$root/m.gguf", { => cancel.load(.SeqCst) }, { progress =>
+        if w.cancel_at_download && progress.phase is .Downloading { cancel.store(true, .SeqCst) }
+        let why = if progress.phase is .Failed { message } { shown(message, root) } else { "" }
+        let phase = match progress.phase { .Resolving => "Resolving", .Downloading => "Downloading", .Verifying => "Verifying", .Completed => "Completed", .Failed { .. } => "Failed" }
+        let total = match progress.total_bytes { .Some(all) => "$all", .None => "" }
+        told.push([progress.model_id.text.clone(), "${progress.downloaded_bytes}", total, phase, why])
+    })
+    let left = left(root)?
+    let value: Option<onset.models.download.Outcome> = .None
+    let said = ""
+    match move result {
+        .Ok(got) => {
+            got.path = shown(got.path, root)
+            value = .Some(got)
+        }
+        .Err(why) => {
+            said = shown("$why", root)
+            if said.contains(compare.wire.BROKE) {
+                // Whether that is before or after the first bytes, and after how many, is up to the system.
+                left.retain({ file => file[0] != "m.gguf.part" })
+                told = []
+            }
+        }
+    }
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    Told { value, said, told, left, seen: compare.wire.seen(client, w.base) }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { std.sys.Fs, Mac } {
+    match name {
+        "download" => c.run<Work, Option<Told>> { w => (try download(w)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_models_download")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, Mac } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

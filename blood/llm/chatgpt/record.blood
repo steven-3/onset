@@ -1,0 +1,107 @@
+/// What is kept of a sign-in, as one secret. Nothing here has `Show`, so that no token can reach a log.
+namespace onset.llm.chatgpt.record
+
+const PLAN_SCOPE: str = "chatgpt.tokens.use.direct"
+/// A token with less time than this left is not sent any more.
+const LAST_SECONDS: u64 = 30
+/// A token with less time than this left is renewed while it is still used.
+const RENEW_AHEAD: u64 = 10 * 60
+
+@derive(std.Json, Eq)
+pub struct Record {
+    /// Names this installation to OpenAI. Random, and the same for every sign-in.
+    pub host_id: str
+    /// Given out in a first sign-in that did not get to its end. The next one goes on with it.
+    pub unfinished_client: Option<str>
+    pub account: Option<Account>
+}
+
+@derive(std.Json, Eq)
+pub struct Account {
+    pub client_id: str
+    pub issuer: str
+    pub subject: str
+    pub email: Option<str>
+    pub session: Session
+}
+
+@derive(Eq)
+pub enum Session {
+    /// The user disconnected. The account is remembered, and nothing of the sign-in.
+    SignedOut
+    /// OpenAI ended it. The ID token names the account in the next sign-in.
+    Ended(Ended)
+    Active(Tokens)
+}
+
+@derive(std.Json, Eq)
+pub struct Ended { pub id_token: str }
+
+@derive(std.Json, Eq)
+pub struct Tokens {
+    pub id_token: str
+    pub access_token: str
+    pub refresh_token: Option<str>
+    pub scopes: Vec<str>
+    pub saved_at: u64
+    pub expires_in: u64
+    pub earliest_refresh_at: Option<u64>
+}
+
+impl std.Json for Session {
+    fn to_json(x: Session, mut out: [u8], mut at: u64) {
+        match x {
+            .SignedOut => onset.core.wire.put_name(mut out, mut at, "SignedOut")
+            .Ended(it) => onset.core.wire.put_variant(mut out, mut at, "Ended", it)
+            .Active(it) => onset.core.wire.put_variant(mut out, mut at, "Active", it)
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Session fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Session fails { std.json.Bad } {
+        let from = at
+        let it = onset.core.wire.open_variant(bytes, mut at, depth)?
+        if it.name == "SignedOut" && !it.has_value { return .SignedOut }
+        if !it.has_value { fail onset.core.wire.unknown(from, "Session") }
+        let session: Session = match it.name {
+            "Ended" => {
+                let ended: Ended = std.Json.from_json_at(bytes, mut at, depth + 1)?
+                .Ended(ended)
+            }
+            "Active" => {
+                let tokens: Tokens = std.Json.from_json_at(bytes, mut at, depth + 1)?
+                .Active(tokens)
+            }
+            _ => fail onset.core.wire.unknown(from, "Session")
+        }
+        onset.core.wire.close_variant(bytes, mut at)?
+        session
+    }
+    fn absent() -> Session fails { std.json.Bad } { fail onset.core.wire.missing("Session") }
+}
+
+pub fn Record.tokens(r: Record) -> Option<Tokens> {
+    if r.account is .Some(account) && account.session is .Active(tokens) { return .Some(tokens.clone()) }
+    .None
+}
+
+/// Whether Onset may use the plan.
+pub fn Tokens.plan_use(t: Tokens) -> bool {
+    for scope in t.scopes { if scope == PLAN_SCOPE { return true } }
+    false
+}
+
+pub fn Tokens.is_usable(t: Tokens, now: u64) -> bool { t.left(now) > LAST_SECONDS }
+
+pub fn Tokens.is_due(t: Tokens, now: u64) -> bool { t.left(now) < RENEW_AHEAD && t.refresh_token is .Some(_) && (t.earliest_refresh_at ?? 0) <= now }
+
+/// Seconds. None when the clock was set back to before the token came.
+fn Tokens.left(t: Tokens, now: u64) -> u64 {
+    if now < t.saved_at { return 0 }
+    t.saved_at.saturating_add(t.expires_in).saturating_sub(now)
+}
+
+/// Seconds since 1970.
+pub fn now() -> u64 needs { std.sys.Clock } {
+    let time = std.sys.Clock.wall()
+    if time.ns < 0 { 0 } else { time.ns.to_u64() / 1_000_000_000 }
+}

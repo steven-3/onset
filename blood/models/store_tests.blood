@@ -1,0 +1,102 @@
+namespace onset.models.store
+
+priv const MODEL: str = "0123456789abcdef"
+
+priv bundle Mac = { onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk }
+
+priv fn store_in(folder: str) -> Store { Store.new(onset.core.paths.DataPaths.from_root(folder), onset.models.download.Downloader {}) }
+
+/// Downloads a small model into `store`.
+priv fn pulled(store: Store) -> onset.core.model.InstalledModel needs { std.sys.Host, std.sys.Threads, Mac } fails { std.sys.IoError, onset.core.error.InflectError } {
+    let got: Result<onset.core.model.InstalledModel, onset.core.error.InflectError> = .Err(.NoModel)
+    let _ = onset.update.check.with_server([onset.update.check.Page { path: "/small", body: MODEL }], { base =>
+        got = try store.pull_spec(onset.models.download.test_spec("$base/small", MODEL), { => false }, { _ => () })
+    })?
+    match move got { .Ok(model) => model, .Err(why) => fail why }
+}
+
+test "a downloaded model is listed, and goes with its file" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-store-")?
+        defer { let _: Option<()> = try folder.close() }
+        let store = store_in(folder.path())
+        assert store.installed()?.is_empty() && store.disk_usage()? == DiskUsage {}
+        let model = pulled(store)?
+        std.sys.Fs.write_atomic("${store.models_dir()}/stray.gguf", "stray")?
+        assert store.installed()? == [model.clone()] && store.disk_usage()?.managed_bytes == 16 && store.disk_usage()?.total_bytes == 21
+        assert store.remove(model.spec.id)? && !store.remove(model.spec.id)?
+        assert !std.sys.Fs.exists(model.path)? && std.sys.Fs.exists("${store.models_dir()}/stray.gguf")?
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a model that is being downloaded is not removed, and nobody waits for that" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-store-")?
+        defer { let _: Option<()> = try folder.close() }
+        let store = store_in(folder.path())
+        let model = pulled(store)?
+        let lock = onset.models.download.lock_target(model.path)?
+        let from = std.perf.now_ns()
+        let refused = try store.remove(model.spec.id)
+        let took = std.perf.now_ns() - from
+        onset.os.lock.release(move lock)
+        assert refused is .Err(.Io(why)) && why.contains("is being downloaded") && took < 1_000_000_000
+        assert store.find(model.spec.id)? is .Some(_)
+        assert store.remove(model.spec.id)?
+        assert mac_frameworks.linked()
+    }
+}
+
+priv fn allow(folder: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let command = std.sys.command("/bin/chmod")
+    command.args = [mode.clone(), folder.clone()]
+    let _ = std.sys.Process.run(command)?
+}
+
+test "a file that cannot be deleted stays on the list, and one that is gone needs no list" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-store-")?
+        defer { let _: Option<()> = try folder.close() }
+        let store = store_in(folder.path())
+        let models = store.models_dir()
+        let model = pulled(store)?
+        let part = onset.models.download.part_path(model.path)
+        for has_part in [true, false] {
+            if has_part { std.sys.Fs.write_atomic(part, "0123")? }
+            allow(models, "555")?
+            let refused = try store.remove(model.spec.id)
+            allow(models, "755")?
+            assert refused is .Err(.Io(_)) && std.sys.Fs.exists(model.path)? && store.find(model.spec.id)? is .Some(_)
+            if has_part { std.sys.Fs.remove(part)? }
+        }
+        // The file can go here, and the list cannot be written.
+        let deep = "$models/deep/small.gguf"
+        std.sys.Fs.make_dir_all("$models/deep")?
+        std.sys.Fs.rename(model.path, deep)?
+        let list = std.sys.Fs.read_text("$models/manifest.json")?
+        std.sys.Fs.write_atomic("$models/manifest.json", list.replace(model.path, deep))?
+        allow(models, "555")?
+        let removed = try store.remove(model.spec.id)
+        allow(models, "755")?
+        assert removed is .Ok(true) && !std.sys.Fs.exists(deep)? && store.find(model.spec.id)? is .None
+        // The entry that stayed goes with the next removal.
+        assert store.remove(model.spec.id)? && !store.remove(model.spec.id)?
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a model of the user stays where it is when it leaves the list" {
+    provide { std.sys.Host, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-store-")?
+        defer { let _: Option<()> = try folder.close() }
+        let store = store_in(folder.path())
+        let path = "${folder.path()}/mine.gguf"
+        std.sys.Fs.write_atomic(path, b"GGUF\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0")?
+        assert (try store.import(path)) is .Err(.Io(why)) && why.contains("general.architecture")
+        let first = store.import_as(path, .Llm)?
+        assert first.spec.id.text == "local-mine" && store.import_as(path, .Llm)?.spec.id == first.spec.id
+        assert store.remove(first.spec.id)? && std.sys.Fs.exists(path)?
+        assert mac_frameworks.linked()
+    }
+}

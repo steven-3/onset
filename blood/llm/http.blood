@@ -1,0 +1,221 @@
+/// What all requests to a language model of a service have in common. A service gets the user's key,
+/// so its address is https or on this Mac, no redirect is followed, and no failure says the key.
+namespace onset.llm.http
+
+pub const MAX_ERROR: u64 = 64 * 1024
+/// The name and version that the crate sends.
+const AGENT: str = "inflect-llm/0.1.0"
+
+/// What a test of a service showed.
+@derive(std.Json, Eq, Show)
+pub enum Verdict {
+    Works
+    BadKey { detail: str }
+    WrongModel { detail: str }
+    Unreachable { detail: str }
+    /// The service is there and the account may not use it now, such as at a usage limit.
+    NotAvailable { detail: str }
+}
+
+/// An address that may get a key.
+@derive(Eq)
+pub struct BaseUrl {
+    pub text: str
+    pub host: str
+}
+
+pub fn BaseUrl.parse(raw: str) -> BaseUrl fails { onset.core.error.InflectError } {
+    let url = try { std.url.parse(onset.core.chars.trim(raw))? } catch { _ => fail onset.core.error.InflectError.Llm("invalid provider base URL") }
+    if url.userinfo.len() > 0 { fail .Llm("provider base URL must not contain embedded credentials") }
+    if url.host == "" { fail .Llm("provider base URL is missing a host") }
+    match url.scheme {
+        "https" => ()
+        "http" => { if !is_this_mac(url.host) { fail .Llm("non-loopback provider base URL must use https") } }
+        _ => fail .Llm("unsupported provider URL scheme '${url.scheme}'; use https")
+    }
+    BaseUrl { text: onset.core.strings.trim_end_set(url.text, "/").to_owned(), host: url.host }
+}
+
+pub fn BaseUrl.endpoint(base: BaseUrl, path: str) -> str { "${base.text}/${onset.core.strings.trim_start_set(path, "/")}" }
+
+/// `host` as `std.url` writes it: an address in numbers always as four of them.
+priv fn is_this_mac(host: str) -> bool {
+    if host == "[::1]" { return true }
+    let name: view str = onset.core.strings.trim_end_set(host, ".")
+    if name == "localhost" || name.ends_with(".localhost") { return true }
+    let bytes: [u8] = host
+    for b in bytes { if b != '.' && (b < '0' || b > '9') { return false } }
+    host.starts_with("127.")
+}
+
+/// Sends `body` to `url`, or asks for it when there is none, and waits for the head of the answer,
+/// whatever its status. `deadline` is a time of `std.perf.now_ns`.
+pub fn send(client: onset.os.mac.http.Client, url: str, body: Option<str>, move headers: Vec<(str, str)>, deadline: u64) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let all = move headers
+    all.push(("User-Agent", AGENT))
+    all.push(("Accept-Language", "*"))
+    let bytes: Option<Vec<u8>> = match body { .Some(text) => .Some(std.bytes.of_str(text)), .None => .None }
+    match move (try client.send(onset.os.mac.http.Request { url: url.clone(), body: bytes, headers: all }, deadline)) {
+        .Ok(answer) => answer
+        .Err(why) => fail transport_failure("HTTP request failed", why, deadline)
+    }
+}
+
+pub fn expired() -> onset.core.error.InflectError { .Network("request deadline expired") }
+
+pub fn transport_failure(what: str, why: onset.os.mac.http.Failure, deadline: u64) -> onset.core.error.InflectError {
+    if why is .TimedOut || std.perf.now_ns() >= deadline { return expired() }
+    .Network("$what: ${why.words()}")
+}
+
+/// The service stopped at the token limit, so the end of the text is missing. The caller has the
+/// whole dictation and is better off with that.
+pub fn cut_off() -> onset.core.error.InflectError { .Llm("the answer was cut off at its length limit") }
+
+/// The answer ended and nothing in it said that it is whole, as when the connection broke.
+pub fn broken_off() -> onset.core.error.InflectError { .Network("the answer stopped before it was complete") }
+
+/// The user or the app ended the request.
+pub fn cancelled() -> onset.core.error.InflectError { .Llm("request cancelled") }
+
+/// All of a small answer. Nothing when it is longer than `most`, no text, or breaks off.
+pub fn whole_text(mut answer: onset.os.mac.http.Answer, most: u64, deadline: u64) -> str {
+    let body: Vec<u8> = []
+    loop {
+        let .Ok(more) = try answer.read(mut body, deadline) else { return "" }
+        if body.len() > most { return "" }
+        if !more { break }
+    }
+    std.text.from_utf8(body) ?? ""
+}
+
+priv fn member(value: std.json.Value, name: str) -> Option<std.json.Value> { (try value.get(name)).ok() }
+
+/// What an error says, where it is JSON as the services write it, or else its start.
+priv fn message_of(body: str) -> Option<str> {
+    let text = onset.core.chars.trimmed(body)
+    if text.len() == 0 { return .None }
+    if (try std.json.decode<std.json.Value>(text)) is .Ok(value) {
+        if member(value, "error") is .Some(error) {
+            if member(error, "message") is .Some(.Str(message)) { return .Some(message.clone()) }
+            if error is .Str(message) { return .Some(message.clone()) }
+        }
+        if member(value, "message") is .Some(.Str(message)) { return .Some(message.clone()) }
+    }
+    let end: u64 = 0
+    let n: u64 = 0
+    while end < text.len() && n < 240 {
+        end += 1
+        while end < text.len() && text.byte(end) & 0xc0 == 0x80 { end += 1 }
+        n += 1
+    }
+    .Some(text[..end].clone())
+}
+
+/// Reads why a request was not answered, and says so. `answer` has a status that is not 2xx.
+pub fn refusal(service: str, mut answer: onset.os.mac.http.Answer, deadline: u64) -> onset.core.error.InflectError needs { onset.os.mac.http.System } {
+    let status = answer.status
+    let wait = answer.header("retry-after")
+    let detail = message_of(whole_text(mut answer, MAX_ERROR, deadline)) ?? "empty error response"
+    if status == 401 || status == 403 { return .Llm("$service authentication failed (HTTP $status): $detail") }
+    if status == 429 {
+        let after = match wait { .Some(seconds) => ", retry-after ${seconds}s", .None => "" }
+        return .Llm("$service rate limited (HTTP 429$after): $detail")
+    }
+    if status >= 500 && status < 600 { return .Network("$service server error (HTTP $status): $detail") }
+    .Llm("$service request failed (HTTP $status): $detail")
+}
+
+/// What the answer to a tiny request says about the key and the model.
+pub fn verdict(status: i64, body: str, knows_google_keys: bool) -> Verdict {
+    if is_good(status) { return .Works }
+    let detail = message_of(body) ?? "HTTP $status"
+    let low_body = onset.core.chars.ascii_lowercase(body)
+    let low = onset.core.chars.ascii_lowercase(detail)
+    if status == 401 || status == 403 { return .BadKey { detail } }
+    if knows_google_keys && status == 400 && (low_body.contains("api_key_invalid") || low.contains("api key not valid") || low.contains("invalid api key")) {
+        return .BadKey { detail }
+    }
+    // A model that thinks before it writes has no room to answer in the probe's one token. It took
+    // the key and the name.
+    if status == 400 && low.contains("model output limit was reached") { return .Works }
+    let names_model = low_body.contains("model_not_found") || low_body.contains("invalid_model") || low.contains("model") || (status == 404 && low.contains("not found"))
+    if (status == 404 || status == 400) && names_model { return .WrongModel { detail } }
+    .Unreachable { detail: "HTTP $status: $detail" }
+}
+
+/// Sends the tiny request and says what came of it.
+pub fn probe(client: onset.os.mac.http.Client, url: str, move body: str, move headers: Vec<(str, str)>, knows_google_keys: bool, timeout_ns: u64) -> Verdict needs { onset.os.mac.http.System } {
+    if timeout_ns == 0 { return .Unreachable { detail: "timeout expired" } }
+    let deadline = std.perf.now_ns().saturating_add(timeout_ns)
+    match move (try send(client, url, .Some(move body), move headers, deadline)) {
+        .Ok(answer) => {
+            let answer = move answer
+            defer onset.os.mac.http.close(move answer)
+            verdict(answer.status, whole_text(mut answer, MAX_ERROR, deadline), knows_google_keys)
+        }
+        .Err(why) => .Unreachable { detail: "$why" }
+    }
+}
+
+pub fn is_good(status: i64) -> bool { status >= 200 && status < 300 }
+
+/// An answer that comes as events. `end_events` it.
+pub linear struct Events {
+    priv answer: onset.os.mac.http.Answer
+    priv reader: onset.net.sse.Reader
+    priv ready: Vec<onset.net.sse.Event>
+    priv next: u64
+    /// Told once the events before it were taken.
+    priv failure: Option<onset.core.error.InflectError>
+    priv ended: bool
+    priv deadline: u64
+}
+
+pub fn events(move answer: onset.os.mac.http.Answer, deadline: u64) -> Events {
+    Events { answer, reader: onset.net.sse.Reader.new(), ready: [], next: 0, failure: .None, ended: false, deadline }
+}
+
+/// The next event, as soon as it is there. None at the end of the answer.
+pub fn Events.take(mut e: Events) -> Option<onset.net.sse.Event> fails { onset.core.error.InflectError } {
+    let bytes: Vec<u8> = []
+    loop {
+        if std.perf.now_ns() >= e.deadline { fail expired() }
+        if e.next < e.ready.len() {
+            e.next += 1
+            return .Some(e.ready[e.next - 1].clone())
+        }
+        if e.failure is .Some(why) { fail why.clone() }
+        if e.ended { return .None }
+        e.ready.clear()
+        e.next = 0
+        bytes.clear()
+        let more = try { e.answer.read(mut bytes, e.deadline)? } catch { why => fail transport_failure("failed reading response stream", why, e.deadline) }
+        let read = if more { try e.reader.feed(bytes, mut e.ready) } else { try e.reader.end(mut e.ready) }
+        e.ended = !more
+        if read is .Err(why) {
+            e.failure = .Some(match why {
+                .LineTooLong => .Network("failed reading response stream: SSE line exceeds maximum allowed length")
+                .NotUtf8 => .Llm("invalid UTF-8 in SSE stream")
+            })
+        }
+    }
+}
+
+/// Reads and forgets the rest of the answer, as far as it is there already. Whether its end came.
+pub fn Events.has_ended(mut e: Events) -> bool {
+    let bytes: Vec<u8> = []
+    loop {
+        if e.ended { return true }
+        bytes.clear()
+        let .Ok(more) = try e.answer.read(mut bytes, 0) else { return false }
+        e.ended = !more
+    }
+}
+
+pub fn end_events(move e: Events) needs { onset.os.mac.http.System } {
+    let Events { answer, reader: _, ready: _, next: _, failure: _, ended: _, deadline: _ } = move e
+    onset.os.mac.http.close(move answer)
+}
+
+pub fn ms_since(from: u64) -> u32 { std.num.min((std.perf.now_ns() - from) / 1_000_000, std.u32.MAX.to_u64()).to_u32() }

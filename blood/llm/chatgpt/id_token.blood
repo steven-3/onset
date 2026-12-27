@@ -1,0 +1,122 @@
+/// Checks an ID token against the keys OpenAI publishes.
+namespace onset.llm.chatgpt.id_token
+
+/// How far the clock of this computer may be off.
+const LEEWAY: u64 = 60
+
+@derive(std.Json)
+pub struct KeySet { keys: Vec<Key> }
+
+@derive(std.Json)
+struct Key {
+    kty: str
+    kid: Option<str>
+    alg: Option<str>
+    @std.Json(rename: "use")
+    purpose: Option<str>
+    n: Option<str>
+    e: Option<str>
+}
+
+@derive(std.Json)
+struct Header { alg: str, kid: Option<str> }
+
+@derive(std.Json)
+struct Claims {
+    iss: str
+    /// One name, or a list of them.
+    aud: std.json.Value
+    azp: Option<str>
+    sub: str
+    exp: u64
+    iat: u64
+    nonce: Option<str>
+    email: Option<str>
+}
+
+pub struct Identity { pub issuer: str, pub subject: str, pub email: Option<str> }
+
+/// What the token must say.
+pub struct Expected { pub issuer: str, pub client_id: str, pub nonce: str }
+
+/// The first check that failed.
+@derive(Copy)
+pub enum Check { Form, Header, Algorithm, Key, Signature, Claims, Issuer, Audience, Time, Nonce, Subject }
+
+pub fn Check.name(c: Check) -> str {
+    match c {
+        .Form => "form"
+        .Header => "header"
+        .Algorithm => "algorithm"
+        .Key => "key"
+        .Signature => "signature"
+        .Claims => "claims"
+        .Issuer => "issuer"
+        .Audience => "audience"
+        .Time => "time"
+        .Nonce => "nonce"
+        .Subject => "subject"
+    }
+}
+
+/// `now` is in seconds since 1970.
+pub fn validate(token: str, keys: KeySet, expected: Expected, now: u64) -> Identity needs { onset.os.mac.rsa.System } fails { Check } {
+    let parts = token.split(".")
+    if parts.len() != 3 { fail .Form }
+
+    let .Some(header) = decode_json<Header>(parts[0]) else { fail .Header }
+    if header.alg != "RS256" { fail .Algorithm }
+    let kid = header.kid ?? ""
+    if kid == "" { fail .Key }
+    let found: Option<Key> = .None
+    for key in keys.keys {
+        if key.kid != header.kid || key.kty != "RSA" || (key.alg ?? "RS256") != "RS256" || (key.purpose ?? "sig") != "sig" { continue }
+        if found is .Some(_) { fail .Key }
+        found = .Some(key.clone())
+    }
+    let .Some(key) = found else { fail .Key }
+    let .Some(n) = number(key.n) else { fail .Key }
+    let .Some(e) = number(key.e) else { fail .Key }
+    let .Some(signature) = decode(parts[2]) else { fail .Signature }
+    let signed = token[..parts[0].len() + 1 + parts[1].len()]
+    if !onset.os.mac.rsa.fits(n, e, std.bytes.of_str(signed), signature) { fail .Signature }
+
+    let .Some(claims) = decode_json<Claims>(parts[1]) else { fail .Claims }
+    let .Some(audience) = names(claims.aud) else { fail .Claims }
+    if claims.iss != expected.issuer { fail .Issuer }
+    let is_named = false
+    for name in audience { is_named = is_named || name == expected.client_id }
+    // More than one could use the token, so it has to say that we asked for it.
+    if !is_named || (claims.aud is .List { .. } && audience.len() != 1 && (claims.azp is .None || (claims.azp ?? "") != expected.client_id)) { fail .Audience }
+    if claims.exp.saturating_add(LEEWAY) <= now || claims.iat > now + LEEWAY { fail .Time }
+    if claims.nonce is .None || (claims.nonce ?? "") != expected.nonce { fail .Nonce }
+    if claims.sub == "" { fail .Subject }
+    Identity { issuer: claims.iss.clone(), subject: claims.sub.clone(), email: claims.email.clone() }
+}
+
+fn names(audience: std.json.Value) -> Option<Vec<str>> {
+    match audience {
+        .Str(one) => .Some([one.clone()])
+        .List { items } => {
+            let all: Vec<str> = []
+            for i in 0..items.len() { if items[i] is .Str(one) { all.push(one.clone()) } else { return .None } }
+            .Some(all)
+        }
+        _ => .None
+    }
+}
+
+/// Without the zeros in front. None for 0.
+fn number(text: Option<str>) -> Option<Vec<u8>> {
+    let bytes = decode(text?)?
+    let start: u64 = 0
+    while start < bytes.len() && bytes[start] == 0 { start += 1 }
+    if start == bytes.len() { .None } else { .Some(bytes[start..].to_vec()) }
+}
+
+fn decode(text: str) -> Option<Vec<u8>> { (try std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad)).ok() }
+
+fn decode_json<T: std.Json>(text: str) -> Option<T> {
+    let words = (try std.text.from_utf8(decode(text)?)).ok()?
+    (try std.json.decode<T>(words)).ok()
+}

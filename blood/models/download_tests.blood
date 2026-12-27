@@ -1,0 +1,143 @@
+namespace onset.models.download
+
+// Small made-up models, from a server on this Mac.
+
+priv const MODEL: str = "0123456789abcdef"
+
+priv bundle Mac = { onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk }
+
+pub fn test_spec(url: str, text: str) -> onset.core.model.ModelSpec needs { onset.os.mac.digest.Digest } {
+    onset.core.model.ModelSpec {
+        id: onset.core.ids.ModelId { text: "small" }
+        kind: .Llm
+        name: "Small"
+        source: .Url { url: url.clone() }
+        sha256: .Some(onset.update.check.sha256(std.bytes.of_str(text)))
+        size_bytes: text.len()
+        license: "MIT"
+        description: .None
+        benchmarks: .None
+    }
+}
+
+priv struct Got { result: Result<Outcome, onset.core.error.InflectError>, told: Vec<onset.core.model.DownloadProgress>, left: Vec<str>, asked: Vec<str>, ms: u64 }
+
+/// Downloads `text` in a folder where `part` lies already. It is cancelled once it has run for `cancel_ms`.
+priv fn got(text: str, page: onset.update.check.Page, part: str, d: Downloader, cancel_ms: u64) -> Got needs { std.sys.Host, std.sys.Threads, Mac } fails { std.sys.IoError } {
+    let folder = std.r#test.TempDir.with_prefix("onset-models-")?
+    defer { let _: Option<()> = try folder.close() }
+    let to = "${folder.path()}/small.gguf"
+    if part != "" { std.sys.Fs.write_atomic("${to}.part", part)? }
+    let result: Result<Outcome, onset.core.error.InflectError> = .Err(.NoModel)
+    let told: Vec<onset.core.model.DownloadProgress> = []
+    let from = std.perf.now_ns()
+    let ms: u64 = 0
+    let asked = onset.update.check.with_server([page.clone()], { base =>
+        result = try d.download(test_spec("$base/small", text), to, { => std.perf.now_ns() - from >= cancel_ms * 1_000_000 }, { p => told.push(p.clone()) })
+        ms = (std.perf.now_ns() - from) / 1_000_000
+    })?
+    let left = [entry.name.clone() for entry in std.sys.Fs.list(folder.path())? if entry.name != ".locks"]
+    Got { result, told, left, asked, ms }
+}
+
+priv const LONG: u64 = 60_000
+
+test "a model arrives, is told about now and then, and is not fetched again" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let text = "model ".repeat(200_000)
+        let folder = std.r#test.TempDir.with_prefix("onset-models-")?
+        defer { let _: Option<()> = try folder.close() }
+        let to = "${folder.path()}/small.gguf"
+        let phases: Vec<onset.core.model.DownloadPhase> = []
+        let asked = onset.update.check.with_server([onset.update.check.Page { path: "/small", body: text.clone(), pieces: 8, pause_ms: 30 }], { base =>
+            let d = Downloader { progress_ns: 100_000_000 }
+            let spec = test_spec("$base/small", text)
+            let first = try d.download(spec, to, { => false }, { p => phases.push(p.phase.clone()) })
+            assert first is .Ok(it) && it.size_bytes == 1_200_000 && !it.already_installed
+            assert phases.len() >= 5 && phases.len() <= 8
+            assert phases[0] is .Resolving && phases[phases.len() - 2] is .Verifying && phases[phases.len() - 1] is .Completed
+            let second = try d.download(spec, to, { => false }, { _ => () })
+            assert second is .Ok(it) && it.already_installed && it.sha256 == (spec.sha256 ?? "")
+        })?
+        assert asked.len() == 1 && std.sys.Fs.read_text(to)? == text && !std.sys.Fs.exists("${to}.part")?
+        assert mac_frameworks.linked()
+    }
+}
+
+test "what was there already is not asked for again, and the sum is that of the whole" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let rest = onset.update.check.Page { path: "/small", status: 206, body: "6789abcdef", head: "content-range: bytes 6-15/16\r\n" }
+        let good = got(MODEL, rest, "012345", Downloader {}, LONG)?
+        assert good.result is .Ok(it) && it.size_bytes == 16 && good.left == ["small.gguf"]
+        assert good.asked.len() == 1 && good.asked[0].contains("Range: bytes=6-\r\n")
+        // Another beginning than that of the file.
+        let wrong = got(MODEL, rest, "01234x", Downloader {}, LONG)?
+        assert wrong.result is .Err(.Network(why)) && why.contains("SHA-256 mismatch") && wrong.left.is_empty()
+        // Complete, but it did not get its name.
+        let whole = got(MODEL, rest, MODEL, Downloader {}, LONG)?
+        assert whole.result is .Ok(_) && whole.asked.is_empty()
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a break keeps what came, and a damaged file goes" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let cut = got(MODEL, onset.update.check.Page { path: "/small", body: "0123", length: .Some(16) }, "", Downloader {}, LONG)?
+        assert cut.result is .Err(.Network(_)) && cut.left == ["small.gguf.part"]
+        assert cut.told[cut.told.len() - 1].phase is .Failed { .. }
+        let other = got(MODEL, onset.update.check.Page { path: "/small", body: "0123456789abcdeF" }, "", Downloader {}, LONG)?
+        assert other.result is .Err(.Network(why)) && why.contains("SHA-256 mismatch") && other.left.is_empty()
+        let longer = got(MODEL, onset.update.check.Page { path: "/small", body: "0123456789abcdef!" }, "", Downloader {}, LONG)?
+        assert longer.result is .Err(.Network(why)) && why.contains("server reported 17 bytes") && longer.left.is_empty()
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a cancel is heard where nothing arrives, and a server that stands still is given up" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let page = onset.update.check.Page { path: "/small", body: "0123", length: .Some(16), hold_ms: 1_500 }
+        let cancelled = got(MODEL, page, "", Downloader {}, 300)?
+        assert cancelled.result is .Err(.Io(why)) && why == "download cancelled"
+        assert cancelled.ms < 1_000 && cancelled.left == ["small.gguf.part"]
+        let still = got(MODEL, page, "", Downloader { stall_ns: 200_000_000 }, LONG)?
+        assert still.result is .Err(.Network(why)) && why.contains("stream read error")
+        assert still.ms < 1_000 && still.left == ["small.gguf.part"]
+        // Longer than that in all, but never without anything for so long.
+        let slow = got(MODEL, onset.update.check.Page { path: "/small", body: MODEL, pieces: 8, pause_ms: 60 }, "", Downloader { stall_ns: 300_000_000 }, LONG)?
+        assert slow.result is .Ok(_) && slow.ms >= 400
+        assert mac_frameworks.linked()
+    }
+}
+
+test "a full disk is said before anything is asked" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let full = got(MODEL, onset.update.check.Page { path: "/small", body: MODEL }, "", Downloader { margin: std.u64.MAX }, LONG)?
+        assert full.result is .Err(.Io(why)) && why.contains("insufficient disk space") && full.asked.is_empty()
+        assert mac_frameworks.linked()
+    }
+}
+
+priv struct Second { url: str, to: str }
+
+test "two at once fetch it once" {
+    provide { std.sys.Host, std.sys.Threads.Live, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-models-")?
+        defer { let _: Option<()> = try folder.close() }
+        let to = "${folder.path()}/small.gguf"
+        let asked = onset.update.check.with_server([onset.update.check.Page { path: "/small", body: MODEL, pieces: 4, pause_ms: 60 }], { base =>
+            let other = std.sys.Thread.spawn(Second { url: "$base/small", to: to.clone() }, std.sys.Thread.Options {}, { move s =>
+                let _ = (try Downloader {}.download(test_spec(s.url, MODEL), s.to, { => false }, { _ => () })).is_ok()
+            })
+            assert (try Downloader {}.download(test_spec("$base/small", MODEL), to, { => false }, { _ => () })) is .Ok(_)
+            match move other {
+                .Ok(thread) => std.sys.Thread.join(move thread)
+                .Err(refused) => {
+                    let std.sys.Thread.SpawnError { arg: _, error: _ } = move refused
+                    assert false
+                }
+            }
+        })?
+        assert asked.len() == 1 && std.sys.Fs.read_text(to)? == MODEL
+        assert mac_frameworks.linked()
+    }
+}

@@ -1,0 +1,57 @@
+namespace compare.llm.factory
+
+@derive(std.Json)
+priv struct Work { config: onset.core.provider.ProviderConfig, models: str, asks: bool }
+
+@derive(std.Json)
+priv struct Told { made: str, verdict: Option<onset.llm.http.Verdict> }
+
+/// The name of a key says what is kept there.
+priv layer onset.core.ports.SecretStore.Kept: onset.core.ports.SecretStore {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } {
+        match key.text {
+            "missing" => .None
+            "locked" => fail .Llm("the keychain is locked")
+            "blank" => .Some(" \n")
+            other => .Some(" sk-$other\n")
+        }
+    }
+    fn set(_key: onset.core.ids.SecretRef, _secret: str) fails { onset.core.error.InflectError } { }
+    fn delete(_key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } { }
+}
+
+/// No model on this Mac is asked.
+priv layer onset.llm.local.LocalLlama.None: onset.llm.local.LocalLlama {
+    fn complete(_model_path: str, _req: onset.core.ports.LlmRequest, _on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } { fail .Llm("not here") }
+    fn check(model_path: str, _timeout_ns: u64) -> onset.llm.http.Verdict { .NotAvailable { detail: model_path.clone() } }
+}
+
+priv bundle Here = { onset.llm.factory.System, onset.llm.local.LocalLlama }
+
+priv fn made(w: Work) -> str needs { Here } fails { onset.core.error.InflectError } {
+    let provider = onset.llm.factory.build(w.config, w.models)?
+    let path: str = if w.config.kind is .LocalLlama { .. } {
+        match provider.check(0) { .NotAvailable { detail } => detail.clone(), _ => "" }
+    } else { w.config.id.text.clone() }
+    onset.llm.factory.end(move provider)
+    path
+}
+
+priv fn build(w: Work) -> Told needs { Here } {
+    Told {
+        made: match try made(w) { .Ok(path) => path.clone(), .Err(why) => compare.wire.plain("$why") }
+        verdict: if w.asks { .Some(compare.llm.http.plain_verdict(onset.llm.factory.check(w.config, w.models, 5_000_000_000))) } else { .None }
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { Here } {
+    match name {
+        "build" => c.run<Work, Told>(build)
+        _ => {}
+    }
+}
+
+@export("compare_llm_factory")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.Host, onset.os.mac.http.System, onset.core.ports.SecretStore.Kept, onset.llm.local.LocalLlama.None } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

@@ -1,0 +1,80 @@
+namespace compare.models.store
+
+@derive(std.Json)
+priv struct File { name: str, text: str }
+
+@derive(std.Json)
+priv struct Step { what: str, of: str, kind: onset.core.model.ModelKind, spec: Option<onset.core.model.ModelSpec> }
+
+@derive(std.Json)
+priv struct Work { folder: str, files: Vec<File>, manifest: Option<str>, steps: Vec<Step> }
+
+@derive(std.Json)
+priv struct Told { told: Vec<str>, left: Vec<Vec<str>>, outside: Vec<Vec<str>>, locks: Vec<Vec<str>>, manifest: str }
+
+priv bundle Mac = { onset.os.mac.http.System, onset.os.mac.digest.Digest, onset.os.mac.disk.Disk }
+
+priv fn timeless(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in std.text.lines(text) {
+        let parts: Option<std.text.Pair> = try line.split_once("\"installed_at\": ")
+        if parts is .Some(pair) && pair.after.len() >= 10 { lines.push("${pair.before}now") } else { lines.push(line.clone()) }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn said<T: std.Json>(result: Result<T, onset.core.error.InflectError>, root: str) -> str {
+    match result {
+        .Ok(value) => timeless(std.json.encode_pretty(value).replace(root, "{root}"))
+        .Err(why) => compare.wire.plain("$why".replace(root, "{root}"))
+    }
+}
+
+priv fn step(store: onset.models.store.Store, s: Step, root: str) -> str needs { std.sys.Fs, std.sys.Clock, Mac } {
+    let id = onset.core.ids.ModelId { text: s.of.clone() }
+    let .Some(made) = s.spec else { return "no spec" }
+    let .Ok(spec) = try std.json.decode<onset.core.model.ModelSpec>(std.json.encode(made).replace("{root}", root)) else { return "no spec" }
+    match s.what {
+        "installed" => said(try store.installed(), root)
+        "find" => said(try store.resolve_path(id), root)
+        "remove" => said(try store.remove(id), root)
+        "usage" => said(try store.disk_usage(), root)
+        "import" => said(try store.import("$root/${s.of}"), root)
+        "import_as" => said(try store.import_as("$root/${s.of}", s.kind), root)
+        "pull" => said(try store.pull(id, { => true }, { _ => () }), root)
+        "pull_spec" => said(try store.pull_spec(spec, { => true }, { _ => () }), root)
+        _ => match try store.space_short(spec) {
+            .Ok(short) => "${short is .Some(it) && it.needed == std.u64.MAX && it.free > 0}"
+            .Err(why) => compare.wire.plain("$why")
+        }
+    }
+}
+
+priv fn steps(w: Work) -> Told needs { std.sys.Fs, std.sys.Clock, Mac } fails { std.sys.IoError } {
+    let root = "${w.folder}/blood"
+    std.sys.Fs.remove_tree(root)?
+    std.sys.Fs.make_dir_all("$root/models/folder")?
+    std.sys.Fs.make_dir_all("$root/models-2")?
+    for file in w.files { std.sys.Fs.write_atomic("$root/${file.name}", file.text)? }
+    std.sys.Fs.symlink("$root/theirs.gguf", "$root/a link.gguf")?
+    if w.manifest is .Some(text) { std.sys.Fs.write_atomic("$root/models/manifest.json", text.replace("{root}", root))? }
+    let store = onset.models.store.Store.new(onset.core.paths.DataPaths.from_root(root), onset.models.download.Downloader { margin: std.u64.MAX })
+    let told = [step(store, s, root) for s in w.steps]
+    let manifest = (std.sys.Fs.read_text("$root/models/manifest.json") ?? "").replace(root, "{root}")
+    let left = compare.models.download.left("$root/models")?
+    left.retain({ file => file[0] != "manifest.json" })
+    let locks: Vec<Vec<str>> = if std.sys.Fs.exists("$root/models/.locks")? { compare.models.download.left("$root/models/.locks")? } else { [] }
+    Told { told, left, outside: compare.models.download.left(root)?, locks, manifest: timeless(manifest) }
+}
+
+priv fn table(name: str, mut c: compare.Call) needs { std.sys.Fs, std.sys.Clock, Mac } {
+    match name {
+        "steps" => c.run<Work, Option<Told>> { w => (try steps(w)).ok() }
+        _ => {}
+    }
+}
+
+@export("compare_models_store")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, Mac } { compare.answer(name, input, time, mut out, { n, mut c => table(n, mut c) }) }
+}

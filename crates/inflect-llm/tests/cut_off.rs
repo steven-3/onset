@@ -1,5 +1,5 @@
-//! What a service's answer is worth when it stopped at the token limit: nothing, since the end
-//! of the dictation is missing from it.
+//! What a service's answer is worth when it stopped at the token limit, or before the service said
+//! that it is whole: nothing, since the end of the dictation is missing from it.
 mod common;
 
 use common::{MockAction, MockServer, sample_request};
@@ -41,5 +41,25 @@ fn an_answer_cut_off_at_the_token_limit_is_an_error() {
     );
     for error in [openai, anthropic, gemini] {
         assert!(error.contains("cut off"), "{error}");
+    }
+}
+
+/// The connection may have broken where that does not show, such as behind a proxy.
+#[test]
+fn an_answer_that_just_ends_is_an_error() {
+    let id = || ProviderId::new("service");
+    let openai = error_of(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"We should\"},\"finish_reason\":null}]}\n\n",
+        |url| {
+            let url = format!("{url}/v1");
+            Box::new(OpenAiCompatibleProvider::new(id(), url, "model", None).expect("provider"))
+        },
+    );
+    let gemini = error_of(
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"We should\"}]}}]}\n\n",
+        |url| Box::new(GeminiProvider::with_base_url(id(), url, "model", "key").expect("provider")),
+    );
+    for error in [openai, gemini] {
+        assert!(error.contains("before it was complete"), "{error}");
     }
 }

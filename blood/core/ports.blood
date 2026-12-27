@@ -371,7 +371,7 @@ pub service FrontApp {
     fn forget_field(_field: PastedField) {}
 }
 
-pub service SecretStore {
+pub shareable service SecretStore {
     fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError }
     fn set(key: onset.core.ids.SecretRef, secret: str) fails { onset.core.error.InflectError }
     fn delete(key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError }

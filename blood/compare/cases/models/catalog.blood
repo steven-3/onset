@@ -1,0 +1,17 @@
+namespace compare.models.catalog
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "builtin" => c.run<u64, Option<Vec<onset.core.model.ModelSpec>>> { _ => (try onset.models.catalog.builtin()).ok() }
+        "of_kind" => c.run<onset.core.model.ModelKind, Option<Vec<onset.core.model.ModelSpec>>> { kind => (try onset.models.catalog.of_kind(kind)).ok() }
+        "recommended" => c.run<onset.core.model.ModelKind, Option<onset.core.model.ModelSpec>> { kind => (try onset.models.catalog.recommended(kind)).ok() }
+        "find" => c.run<onset.core.ids.ModelId, Option<onset.core.model.ModelSpec>> { id => (try onset.models.catalog.find(id)).ok() ?? .None }
+        "parsed" => c.run<str, compare.wire.Told<Vec<onset.core.model.ModelSpec>>> { text => compare.wire.told(try onset.models.catalog.parsed(text), []) }
+        _ => {}
+    }
+}
+
+@export("compare_models_catalog")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

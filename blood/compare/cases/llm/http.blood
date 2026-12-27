@@ -1,0 +1,35 @@
+namespace compare.llm.http
+
+@derive(std.Json)
+priv struct Answer { status: i64, body: str, google: bool }
+
+priv fn base_url(raw: str) -> compare.wire.Told<Vec<str>> {
+    match try onset.llm.http.BaseUrl.parse(raw) {
+        .Ok(base) => compare.wire.told(.Ok([base.text.clone(), base.host.clone(), base.endpoint("//v1/messages")]), [])
+        .Err(why) => compare.wire.told(.Err(why.clone()), [])
+    }
+}
+
+/// `v` with only the words that both sides have.
+pub fn plain_verdict(v: onset.llm.http.Verdict) -> onset.llm.http.Verdict {
+    match v {
+        .Works => .Works
+        .BadKey { detail } => .BadKey { detail: compare.wire.plain(detail) }
+        .WrongModel { detail } => .WrongModel { detail: compare.wire.plain(detail) }
+        .Unreachable { detail } => .Unreachable { detail: compare.wire.plain(detail) }
+        .NotAvailable { detail } => .NotAvailable { detail: compare.wire.plain(detail) }
+    }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "base_url" => c.run(base_url)
+        "verdict" => c.run<Answer, onset.llm.http.Verdict> { a => plain_verdict(onset.llm.http.verdict(a.status, a.body, a.google)) }
+        _ => {}
+    }
+}
+
+@export("compare_llm_http")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

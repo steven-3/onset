@@ -1,0 +1,149 @@
+/// Claude, over Anthropic's own API.
+namespace onset.llm.anthropic
+
+pub const BASE_URL: str = "https://api.anthropic.com"
+pub const VERSION: str = "2026-10-21"
+
+pub struct Anthropic {
+    id: onset.core.ids.ProviderId
+    base: onset.llm.http.BaseUrl
+    model: str
+    key: str
+    client: onset.os.mac.http.Client
+}
+
+@derive(std.Json)
+struct Message { role: str, content: str }
+
+@derive(std.Json)
+struct Thinking {
+    @std.Json(rename: "type")
+    kind: str
+}
+
+@derive(std.Json)
+struct Payload {
+    model: str
+    max_tokens: u32
+    stream: bool
+    @std.Json(omit_empty)
+    thinking: Option<Thinking>
+    @std.Json(omit_empty)
+    system: Option<str>
+    messages: Vec<Message>
+}
+
+@derive(std.Json)
+struct Event {
+    @std.Json(rename: "type")
+    kind: Option<str>
+    message: Option<Start>
+    delta: Option<Delta>
+    usage: Option<Usage>
+    error: Option<Fault>
+}
+
+@derive(std.Json, Copy)
+struct Start { usage: Option<Usage> }
+
+@derive(std.Json)
+struct Delta {
+    @std.Json(rename: "type")
+    kind: Option<str>
+    text: Option<str>
+    stop_reason: Option<str>
+}
+
+@derive(std.Json, Copy)
+struct Usage { input_tokens: Option<u32>, output_tokens: Option<u32> }
+
+@derive(std.Json)
+struct Fault { message: Option<str> }
+
+/// `base_url` is `BASE_URL`, or the address of a test's own server.
+pub fn Anthropic.new(id: onset.core.ids.ProviderId, base_url: str, model: str, key: str) -> Anthropic needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let base = onset.llm.http.BaseUrl.parse(base_url)?
+    let name = onset.core.chars.trimmed(model)
+    if name.len() == 0 { fail .Llm("model name must not be empty") }
+    let word = onset.core.chars.trimmed(key)
+    if word.len() == 0 { fail .Llm("Anthropic API key must not be empty") }
+    Anthropic { id: id.clone(), base, model: name, key: word, client: onset.os.mac.http.Client.new() }
+}
+
+pub fn Anthropic.end(move p: Anthropic) needs { onset.os.mac.http.System } {
+    let Anthropic { id: _, base: _, model: _, key: _, client } = move p
+    client.end()
+}
+
+fn Anthropic.payload(p: Anthropic, system: str, user: str, max_tokens: u32, stream: bool) -> str {
+    // Claude Haiku 5.5 thinks before it answers unless asked not to. That takes the time and the
+    // token limit of a dictation, and none of it reaches the text.
+    let thinks = p.base.host == "api.anthropic.com" && p.model == "claude-haiku-5-5"
+    std.json.encode(Payload {
+        model: p.model.clone()
+        max_tokens
+        stream
+        thinking: if thinks { .Some(Thinking { kind: "disabled" }) } else { .None }
+        system: if system == "" { .None } else { .Some(system.clone()) }
+        messages: [Message { role: "user", content: user.clone() }]
+    })
+}
+
+fn Anthropic.headers(p: Anthropic, streams: bool) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("content-type", "application/json"), ("x-api-key", p.key.clone()), ("anthropic-version", VERSION)]
+    if streams { all.push(("accept", "text/event-stream")) }
+    all
+}
+
+pub fn Anthropic.check(p: Anthropic, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System } {
+    onset.llm.http.probe(p.client, p.base.endpoint("v1/messages"), p.payload("", "ping", 1, false), p.headers(false), false, timeout_ns)
+}
+
+pub fn Anthropic.complete(p: Anthropic, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let started = std.perf.now_ns()
+    if started >= req.deadline_ns { fail onset.llm.http.expired() }
+    let body = p.payload(req.system_prompt, req.user_prompt, std.num.max(req.max_tokens, 1), true)
+    let answer = onset.llm.http.send(p.client, p.base.endpoint("v1/messages"), .Some(body), p.headers(true), req.deadline_ns)?
+    if !onset.llm.http.is_good(answer.status) {
+        defer onset.os.mac.http.close(move answer)
+        fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
+    }
+    let events = onset.llm.http.events(move answer, req.deadline_ns)
+    defer onset.llm.http.end_events(move events)
+
+    let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
+    while events.take()? is .Some(came) {
+        let data = onset.core.chars.trimmed(came.data)
+        if data == "" { continue }
+        let event: Event = try { std.json.decode(data)? } catch { why => fail onset.core.error.InflectError.Llm("malformed Anthropic SSE event: ${why.format()}") }
+        let kind = event.kind ?? (came.event ?? "")
+        match kind {
+            "message_start" => {
+                if event.message is .Some(start) && start.usage is .Some(usage) {
+                    if usage.input_tokens is .Some(_) { out.prompt_tokens = usage.input_tokens }
+                    if usage.output_tokens is .Some(_) { out.completion_tokens = usage.output_tokens }
+                }
+            }
+            "content_block_delta" => {
+                if event.delta is .Some(delta) && delta.kind is .Some("text_delta") && delta.text is .Some(text) && text != "" {
+                    out.text.push(text)
+                    if !on_token(text) { fail onset.llm.http.cancelled() }
+                }
+            }
+            "message_delta" => {
+                if event.delta is .Some(delta) && delta.stop_reason is .Some("max_tokens") { fail onset.llm.http.cut_off() }
+                if event.usage is .Some(usage) && usage.output_tokens is .Some(_) { out.completion_tokens = usage.output_tokens }
+            }
+            "message_stop" => {
+                out.infer_ms = onset.llm.http.ms_since(started)
+                return out
+            }
+            "error" => {
+                let said: Option<str> = match event.error { .Some(fault) => fault.message.clone(), .None => .None }
+                fail .Llm(said ?? "Anthropic stream returned error")
+            }
+            _ => ()
+        }
+    }
+    fail .Llm("Anthropic stream closed before message_stop")
+}

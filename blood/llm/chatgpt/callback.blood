@@ -1,0 +1,125 @@
+/// The page on this computer that the browser comes back to after a sign-in.
+namespace onset.llm.chatgpt.callback
+
+pub const PATH: str = "/auth/callback"
+const LOOK_AGAIN_MS: i64 = 50
+/// A browser opens connections it may never use.
+const REQUEST_LIMIT: u64 = 1_000_000_000
+const REQUEST_BYTES: u64 = 16 * 1024
+
+/// The browser came back, and waits for its page. `finish` it.
+pub linear struct Callback {
+    params: Vec<(str, str)>
+    browser: std.os.Fd
+}
+
+@derive(Copy, Eq)
+pub enum Unanswered { Cancelled, TimedOut }
+
+pub bundle System = { std.sys.Net, std.sys.Clock }
+
+/// Waits for the browser to bring `state` back, until `deadline` or as long as `goes_on` says. Any other
+/// request gets a page that says so, and the wait goes on: anything on this computer can ask for this
+/// address. `listener` does not block.
+pub fn wait(listener: std.os.Fd, state: str, deadline: u64, goes_on: () -> bool from { goes_on }) -> Callback needs { System } fails { Unanswered } {
+    loop {
+        if !goes_on() { fail .Cancelled }
+        if std.perf.now_ns() >= deadline { fail .TimedOut }
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(browser) => {
+                if move greeted(move browser, state) is .Some(back) { return back }
+            }
+            .Err(_) => std.time.sleep(std.time.millis(LOOK_AGAIN_MS))
+        }
+    }
+}
+
+/// The browser when it brought `state`. Any other one has its answer.
+fn greeted(move browser: std.os.Fd, state: str) -> Option<Callback> needs { System } {
+    let peer = move browser
+    let target = read_target(peer)
+    let params: Option<Vec<(str, str)>> = if target is .Some(asked) { params_of(asked) } else { .None }
+    if params is .Some(all) && param(all, "state") is .Some(given) && given == state {
+        return .Some(Callback { params: all.clone(), browser: peer })
+    }
+    if params is .Some(_) { answer(peer, "400 Bad Request", onset.core.copy.CHATGPT_PAGE_OLD) } else if target is .Some(_) { answer(peer, "404 Not Found", "") }
+    std.sys.Net.close_quiet(move peer)
+    .None
+}
+
+fn param(all: Vec<(str, str)>, name: str) -> Option<str> {
+    for (key, value) in all { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+/// None also for one without a value.
+pub fn Callback.param(c: Callback, name: str) -> Option<str> {
+    let value = param(c.params, name) ?? ""
+    if value == "" { .None } else { .Some(value) }
+}
+
+pub fn finish(move c: Callback, signed_in: bool) needs { System } {
+    let Callback { params: _, browser } = move c
+    answer(browser, "200 OK", if signed_in { onset.core.copy.CHATGPT_PAGE_DONE } else { onset.core.copy.CHATGPT_PAGE_FAILED })
+    std.sys.Net.close_quiet(move browser)
+}
+
+/// The address in the first line of a GET, once its headers have all come.
+fn read_target(browser: std.os.Fd) -> Option<str> needs { System } {
+    let deadline = std.perf.now_ns() + REQUEST_LIMIT
+    let request = std.bytes.Bytes.new()
+    while !has_end(request.view_of()) {
+        if std.perf.now_ns() >= deadline || request.len() > REQUEST_BYTES { return .None }
+        match try std.sys.Net.recv_upto(browser, mut request, 2048) {
+            .Ok(0) => return .None
+            .Ok(_) => ()
+            .Err(why) => {
+                if why.kind != .WouldBlock { return .None }
+                std.time.sleep(std.time.millis(2))
+            }
+        }
+    }
+    let text = (try std.text.from_utf8(request.view_of().to_vec())).ok()?
+    let words = text.split("\r\n")[0].split(" ")
+    if words[0] != "GET" || words.len() < 2 { return .None }
+    .Some(words[1].clone())
+}
+
+fn has_end(request: [u8]) -> bool {
+    for i in 4..=request.len() { if request[i - 4..i] == b"\r\n\r\n" { return true } }
+    false
+}
+
+/// None for another page. A name given twice is not taken, and nothing else then: which one counts
+/// would be a guess.
+pub fn params_of(target: str) -> Option<Vec<(str, str)>> {
+    let url = (try std.url.parse(address(target))).ok()?
+    if url.path != PATH { return .None }
+    let params: Vec<(str, str)> = []
+    for pair in (url.query ?? "").split("&") {
+        if pair == "" { continue }
+        let name = ""
+        let value = ""
+        let at = onset.core.strings.find(pair, { c => c == '=' }) ?? pair.len()
+        std.enc.push_percent_decode_form_lossy(mut name, pair[..at])
+        if at < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[at + 1..]) }
+        if param(params, name) is .Some(_) { return .Some([]) }
+        params.push((name, value))
+    }
+    .Some(params)
+}
+
+/// `target` as a page of this computer, unless it is a whole address.
+fn address(target: str) -> str {
+    if target.starts_with("//") { return "http:$target" }
+    if target.starts_with("/") || target.starts_with("\\") { return "http://127.0.0.1$target" }
+    if (try std.url.parse(target)).is_ok() { return target.clone() }
+    "http://127.0.0.1/$target"
+}
+
+fn answer(browser: std.os.Fd, status: str, words: str) needs { System } {
+    let page = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Onset</title><meta name=\"color-scheme\" content=\"light dark\"><body style=\"font:16px system-ui;margin:20vh auto;max-width:26em;padding:0 1em\"><p>$words</p></body></html>"
+    if (try std.sys.Net.set_nonblocking(browser, false)) is .Err(_) { return }
+    // The browser may be gone by now.
+    let _ = (try std.sys.Net.send(browser, "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n$page")).is_ok()
+}

@@ -30,12 +30,15 @@ pub fn Sha256.add(mut s: Sha256, bytes: [u8]) needs { Digest } {
     }
 }
 
-/// The sum in small hexadecimal digits. Nothing can be added afterwards.
-pub fn Sha256.hex(mut s: Sha256) -> str needs { Digest } {
+/// The 32 bytes of the sum. Nothing can be added afterwards.
+pub fn Sha256.sum(mut s: Sha256) -> [u8; 32] needs { Digest } {
     let out: [u8; 32] = [0; 32]
     let _ = Digest.finish(mut out, mut s.context)
-    std.enc.hex_32(out)
+    out
 }
+
+/// The sum in small hexadecimal digits. Nothing can be added afterwards.
+pub fn Sha256.hex(mut s: Sha256) -> str needs { Digest } { std.enc.hex_32(s.sum()) }
 
 test "the sums of FIPS 180-4, in one piece and in many" {
     provide { Digest } {

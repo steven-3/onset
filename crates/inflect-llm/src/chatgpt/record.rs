@@ -89,7 +89,9 @@ impl Tokens {
         if now < self.saved_at {
             return 0;
         }
-        (self.saved_at + self.expires_in).saturating_sub(now)
+        self.saved_at
+            .saturating_add(self.expires_in)
+            .saturating_sub(now)
     }
 }
 
@@ -97,4 +99,25 @@ pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The time comes from the server, and a sum that starts at 0 again would renew the token at
+    /// every request.
+    #[test]
+    fn a_token_that_lasts_for_ever_is_usable() {
+        let tokens = Tokens {
+            id_token: String::new(),
+            access_token: String::new(),
+            refresh_token: Some(String::new()),
+            scopes: Vec::new(),
+            saved_at: now(),
+            expires_in: u64::MAX,
+            earliest_refresh_at: None,
+        };
+        assert!(tokens.is_usable() && !tokens.is_due());
+    }
 }

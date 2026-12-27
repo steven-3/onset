@@ -1,0 +1,82 @@
+/// RSA signatures with SHA-256 (RS256, PKCS#1 v1.5), checked by the system.
+namespace onset.os.mac.rsa
+
+// What the names of the system stand for. They are written out because reading a name takes
+// `std.Unsafe`, which no other thread may have.
+const TYPE: str = "type"
+const RSA: str = "42"
+const CLASS: str = "kcls"
+const PUBLIC: str = "0"
+const ALGORITHM: str = "algid:sign:RSA:message-PKCS1v15:SHA256"
+
+pub bundle System = { onset.os.mac.signature.System }
+
+/// Whether `signature` is the one that the owner of the key made over exactly `signed`. `n` and `e` are
+/// the numbers of the public key, the highest byte first and not 0. A key has 2048 to 8192 bits.
+pub fn fits(n: [u8], e: [u8], signed: [u8], signature: [u8]) -> bool needs { System } {
+    if n.len() < 256 || n.len() > 1024 || signature.len() != n.len() || n[n.len() - 1] & 1 == 0 { return false }
+    // An odd number from 3 on, of 33 bits at most.
+    if e.len() == 0 || e.len() > 5 || (e.len() == 5 && e[0] > 1) || e[e.len() - 1] & 1 == 0 || (e.len() == 1 && e[0] < 3) { return false }
+    let numbers: Vec<u8> = []
+    put(mut numbers, INTEGER, positive(n))
+    put(mut numbers, INTEGER, positive(e))
+    let key: Vec<u8> = []
+    put(mut key, SEQUENCE, numbers)
+    let bytes = onset.os.mac.cf.data(key)
+    defer onset.os.mac.cf.release(move bytes)
+    let attributes = about()
+    defer onset.os.mac.cf.release(move attributes)
+    match move onset.os.mac.signature.Keys.key_new(bytes.as_ref(), attributes.as_ref(), .None) {
+        .Some(owner) => {
+            defer onset.os.mac.cf.release(move owner)
+            let algorithm = onset.os.mac.cf.string(ALGORITHM)
+            defer onset.os.mac.cf.release(move algorithm)
+            let message = onset.os.mac.cf.data(signed)
+            defer onset.os.mac.cf.release(move message)
+            let proof = onset.os.mac.cf.data(signature)
+            defer onset.os.mac.cf.release(move proof)
+            onset.os.mac.signature.Keys.verify(owner.as_ref(), algorithm.as_ref(), message.as_ref(), proof.as_ref(), .None)
+        }
+        .None => false
+    }
+}
+
+/// What the bytes are: the public half of an RSA key.
+fn about() -> onset.os.mac.cf.Owned needs { onset.os.mac.cf.Cf } {
+    let kind = onset.os.mac.cf.string(TYPE)
+    defer onset.os.mac.cf.release(move kind)
+    let rsa = onset.os.mac.cf.string(RSA)
+    defer onset.os.mac.cf.release(move rsa)
+    let class = onset.os.mac.cf.string(CLASS)
+    defer onset.os.mac.cf.release(move class)
+    let public = onset.os.mac.cf.string(PUBLIC)
+    defer onset.os.mac.cf.release(move public)
+    onset.os.mac.cf.dictionary([kind.as_ref(), class.as_ref()], [rsa.as_ref(), public.as_ref()])
+}
+
+// The key as PKCS#1 writes it, in DER.
+const INTEGER: u8 = 2
+const SEQUENCE: u8 = 0x30
+
+/// With a first bit that does not say that it is negative.
+fn positive(number: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = if number[0] >= 0x80 { [0] } else { [] }
+    out.push_bytes(number)
+    out
+}
+
+fn put(mut out: Vec<u8>, kind: u8, bytes: [u8]) {
+    out.push(kind)
+    let length = bytes.len()
+    if length < 0x80 {
+        out.push(length.to_u8())
+    } else if length < 0x100 {
+        out.push(0x81)
+        out.push(length.to_u8())
+    } else {
+        out.push(0x82)
+        out.push((length >> 8).to_u8())
+        out.push((length & 0xff).to_u8())
+    }
+    out.push_bytes(bytes)
+}

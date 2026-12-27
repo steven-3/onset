@@ -1,0 +1,338 @@
+/// What kind of model a GGUF file holds, from the notes at its start. A file may come from anywhere,
+/// so every length in it is checked before anything is read or kept.
+namespace onset.models.gguf
+
+const HEADER: u64 = 24
+const MAX_KEY: u64 = 64 * 1024
+const MAX_STORED_TEXT: u64 = 8 * 1024
+const MAX_LANGUAGES: u64 = 512
+/// A real file has three of them. One made to do harm could have millions.
+const MAX_SIZES: u64 = 64
+const MAX_ARRAY_DEPTH: u64 = 4
+/// How much of a file is in memory at a time.
+const WINDOW: u64 = 8 * 1024
+const REMOTE_PREFIXES: [u64; 3] = [64 * 1024, 256 * 1024, 1024 * 1024]
+
+@derive(std.Json, Copy, Eq)
+pub enum Kind { Speech, Llm, Unknown }
+
+pub fn Kind.as_model_kind(k: Kind) -> Option<onset.core.model.ModelKind> {
+    match k {
+        .Speech => .Some(.Speech)
+        .Llm => .Some(.Llm)
+        .Unknown => .None
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct Inspection {
+    pub version: u32
+    pub tensor_count: u64
+    pub kv_count: u64
+    pub kv_read: u64
+    pub truncated: bool
+    pub architecture: Option<str>
+    pub name: Option<str>
+    pub general_type: Option<str>
+    pub file_type: Option<u32>
+    pub license: Option<str>
+    pub languages: Vec<str>
+    pub streaming: Option<bool>
+    pub word_timestamps: Option<bool>
+    pub kind: Kind
+    pub reason: str
+}
+
+struct Found {
+    architecture: Option<str> = .None
+    name: Option<str> = .None
+    general_type: Option<str> = .None
+    file_type: Option<u32> = .None
+    license: Option<str> = .None
+    languages: Vec<str> = []
+    streaming: Option<bool> = .None
+    word_timestamps: Option<bool> = .None
+    has_stt_key: bool = false
+    has_clip_key: bool = false
+    /// The keys with the measures of a language model.
+    sizes: Vec<str> = []
+}
+
+enum Stop { Truncated, Invalid(str) }
+
+/// The file, of which `bytes` are in memory from `start` on. Without a file they are everything.
+linear struct Source {
+    file: Option<std.os.Fd>
+    bytes: std.bytes.Bytes
+    start: u64
+    at: u64
+    len: u64
+}
+
+pub fn inspect_bytes(move bytes: Vec<u8>) -> Inspection needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let len = bytes.len()
+    inspected(Source { file: .None, bytes: std.bytes.Bytes.from_vec(move bytes), start: 0, at: 0, len })?.0
+}
+
+pub fn inspect_file(path: str) -> Inspection needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let file = try { std.sys.Fs.open(path, .Read)? } catch { why => fail onset.core.error.InflectError.Io("failed to open GGUF '$path': ${why.kind}") }
+    let len = std.sys.Fs.size(file) ?? 0
+    inspected(Source { file: .Some(move file), bytes: std.bytes.Bytes.new(), start: 0, at: 0, len })?.0
+}
+
+/// Reads as little of the file at `url` as says what it is.
+pub fn inspect_remote(client: onset.os.mac.http.Client, url: str) -> Inspection needs { std.sys.Fs, onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let last: Option<Inspection> = .None
+    for size in REMOTE_PREFIXES {
+        let bytes = remote_prefix(client, url, size)?
+        let short = bytes.len() < size
+        let len = bytes.len()
+        let (inspection, can_improve) = inspected(Source { file: .None, bytes: std.bytes.Bytes.from_vec(move bytes), start: 0, at: 0, len })?
+        if !can_improve || short { return inspection }
+        last = .Some(inspection)
+    }
+    last ?? fail .Network("failed to inspect remote GGUF at '$url'")
+}
+
+priv fn remote_prefix(client: onset.os.mac.http.Client, url: str, size: u64) -> Vec<u8> needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let answer = onset.models.web.follow(client, url, .Some("bytes=0-${size - 1}"), onset.models.web.HEAD_NS, { => false })?
+    defer onset.os.mac.http.close(move answer)
+    if answer.status != 200 && answer.status != 206 { fail .Network(onset.core.copy.net_refused(answer.status.to_u16())) }
+    let deadline = std.perf.now_ns() + onset.models.web.BODY_NS
+    let out: Vec<u8> = []
+    while out.len() < size {
+        let more = try { answer.read(mut out, deadline)? } catch { why => fail onset.core.error.InflectError.Network("failed reading GGUF prefix from '$url': ${why.words()}") }
+        if !more { break }
+    }
+    out.truncate(size)
+    out
+}
+
+/// What the file is, and whether more of it could say more.
+priv fn inspected(move source: Source) -> (Inspection, bool) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let s = move source
+    defer end(move s)
+    let header = try { s.take(HEADER)? } catch { _ => fail onset.core.error.InflectError.Io("file is too short to be a GGUF header") }
+    if header.view_of()[..4] != b"GGUF" { fail .Io("invalid GGUF magic bytes (expected 'GGUF')") }
+    let version = number(header, 4, 4).to_u32()
+    if version != 2 && version != 3 { fail .Io("unsupported GGUF version $version (only versions 2 and 3 are supported)") }
+    let tensor_count = number(header, 8, 8)
+    let kv_count = number(header, 16, 8)
+
+    let found = Found {}
+    let kv_read: u64 = 0
+    let truncated = false
+    while kv_read < kv_count {
+        match try s.entry(mut found) {
+            .Ok(_) => { kv_read += 1 }
+            .Err(.Truncated) => {
+                truncated = true
+                break
+            }
+            .Err(.Invalid(why)) => fail .Io(why.clone())
+        }
+    }
+    let (kind, reason, can_improve) = classified(found, truncated)
+    let inspection = Inspection {
+        version
+        tensor_count
+        kv_count
+        kv_read
+        truncated
+        architecture: found.architecture
+        name: found.name
+        general_type: found.general_type
+        file_type: found.file_type
+        license: found.license
+        languages: found.languages
+        streaming: found.streaming
+        word_timestamps: found.word_timestamps
+        kind
+        reason
+    }
+    (inspection, can_improve)
+}
+
+priv fn end(move s: Source) needs { std.sys.Fs } {
+    let Source { file, bytes: _, start: _, at: _, len: _ } = move s
+    match move file { .Some(fd) => std.sys.Fs.close_quiet(move fd), .None => () }
+}
+
+/// `size` bytes of `bytes` from `at` on as a number, little end first.
+priv fn number(bytes: Vec<u8>, at: u64, size: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..size { out |= bytes[at + i].to_u64() << (i * 8) }
+    out
+}
+
+/// The next `size` bytes. `size` has a limit wherever this is called.
+priv fn Source.take(mut s: Source, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    if size > s.len - s.at { fail .Truncated }
+    let from = s.at - s.start
+    if s.at < s.start || from + size > s.bytes.len() {
+        let .Some(file) = s.file else { fail .Truncated }
+        s.bytes.clear()
+        s.start = s.at
+        let want = std.num.min(std.num.max(size, WINDOW), s.len - s.at)
+        try {
+            while s.bytes.len() < size {
+                if std.sys.Fs.read_at(file, s.start + s.bytes.len(), want - s.bytes.len(), mut s.bytes)? == 0 { fail Stop.Truncated }
+            }
+        } catch {
+            std.sys.IoError { kind, .. } => fail Stop.Invalid("failed reading GGUF stream: $kind")
+            _ => ?
+        }
+        from = 0
+    }
+    let out = s.bytes.view_of()[from..from + size].to_vec()
+    s.at += size
+    out
+}
+
+priv fn Source.skip(mut s: Source, size: u64) fails { Stop } {
+    if size > std.u64.MAX - s.at { fail .Invalid("GGUF offset overflow") }
+    if size > s.len - s.at { fail .Truncated }
+    s.at += size
+}
+
+priv fn Source.u32(mut s: Source) -> u32 needs { std.sys.Fs } fails { Stop } { number(s.take(4)?, 0, 4).to_u32() }
+
+priv fn Source.u64(mut s: Source) -> u64 needs { std.sys.Fs } fails { Stop } { number(s.take(8)?, 0, 8) }
+
+priv fn Source.flag(mut s: Source) -> bool needs { std.sys.Fs } fails { Stop } { s.take(1)?[0] != 0 }
+
+priv fn Source.text(mut s: Source, most: u64) -> str needs { std.sys.Fs } fails { Stop } {
+    let size = s.u64()?
+    if size > most { fail .Invalid("GGUF string length $size exceeds cap $most") }
+    std.text.from_utf8_lossy(s.take(size)?)
+}
+
+priv const TEXT: u32 = 8
+priv const LIST: u32 = 9
+
+/// One note: its name, the type of its value, and the value.
+priv fn Source.entry(mut s: Source, mut found: Found) needs { std.sys.Fs } fails { Stop } {
+    let key = s.text(MAX_KEY)?
+    let value_type = s.u32()?
+    if key.starts_with("stt.") { found.has_stt_key = true }
+    if key.starts_with("clip.") { found.has_clip_key = true }
+    match key {
+        "general.architecture" if value_type == TEXT => { found.architecture = .Some(s.text(MAX_STORED_TEXT)?) }
+        "general.name" if value_type == TEXT => { found.name = .Some(s.text(MAX_STORED_TEXT)?) }
+        "general.type" if value_type == TEXT => { found.general_type = .Some(s.text(MAX_STORED_TEXT)?) }
+        "general.license" if value_type == TEXT => { found.license = .Some(s.text(MAX_STORED_TEXT)?) }
+        "general.file_type" if value_type == 4 => { found.file_type = .Some(s.u32()?) }
+        "stt.capability.streaming" if value_type == 7 => { found.streaming = .Some(s.flag()?) }
+        "stt.capability.word_timestamps" if value_type == 7 => { found.word_timestamps = .Some(s.flag()?) }
+        "general.languages" if value_type == LIST => {
+            let of = s.u32()?
+            let count = s.u64()?
+            if of == TEXT && count <= MAX_LANGUAGES {
+                let languages: Vec<str> = []
+                for _ in 0..count { languages.push(s.text(128)?) }
+                found.languages = languages
+            } else {
+                s.skip_list(of, count, 1)?
+            }
+        }
+        _ => s.skip_value(value_type, 0)?
+    }
+    if key.ends_with(".block_count") || key.ends_with(".context_length") || key.ends_with(".embedding_length") {
+        if found.sizes.len() < MAX_SIZES && !found.sizes.contains(key) { found.sizes.push(key) }
+    }
+}
+
+/// The bytes of a value of a type that always has the same size.
+priv fn width(value_type: u32) -> Option<u64> {
+    match value_type {
+        0 | 1 | 7 => .Some(1)
+        2 | 3 => .Some(2)
+        4 | 5 | 6 => .Some(4)
+        10 | 11 | 12 => .Some(8)
+        _ => .None
+    }
+}
+
+priv fn Source.skip_value(mut s: Source, value_type: u32, depth: u64) needs { std.sys.Fs } fails { Stop } {
+    if width(value_type) is .Some(size) {
+        s.skip(size)?
+        return
+    }
+    match value_type {
+        8 => {
+            let size = s.u64()?
+            s.skip(size)?
+        }
+        9 => {
+            if depth >= MAX_ARRAY_DEPTH { fail .Invalid("GGUF metadata array nesting depth exceeded") }
+            let of = s.u32()?
+            let count = s.u64()?
+            s.skip_list(of, count, depth + 1)?
+        }
+        _ => fail .Invalid("unknown GGUF metadata value type $value_type")
+    }
+}
+
+priv fn Source.skip_list(mut s: Source, of: u32, count: u64, depth: u64) needs { std.sys.Fs } fails { Stop } {
+    if width(of) is .Some(size) {
+        if count > std.u64.MAX / size { fail .Invalid("GGUF array byte length overflow") }
+        s.skip(count * size)?
+        return
+    }
+    // Each takes at least eight bytes of the file, or ends this.
+    for _ in 0..count { s.skip_value(of, depth)? }
+}
+
+/// The kind, why, and whether more of the file could change it.
+priv fn classified(found: Found, truncated: bool) -> (Kind, str, bool) {
+    if found.general_type is .Some(of) && onset.core.chars.ascii_lowercase(of) != "model" {
+        return (.Unknown, "GGUF general.type is '$of', not a runnable model", false)
+    }
+    let .Some(arch) = found.architecture else {
+        let why = if truncated { "GGUF prefix truncated before general.architecture" } else { "GGUF header does not declare general.architecture" }
+        return (.Unknown, why, truncated)
+    }
+    if transcribe_non_asr_arches(arch) {
+        return (.Unknown, "transcribe.cpp auxiliary audio architecture '$arch' does not transcribe speech", false)
+    }
+    if transcribe_asr_arches(arch) {
+        if found.has_stt_key { return (.Speech, "transcribe.cpp speech architecture '$arch' with stt.* metadata", false) }
+        return (.Speech, "transcribe.cpp speech architecture '$arch' (no stt.* keys read)", truncated)
+    }
+    if found.has_stt_key { return (.Speech, "unlisted architecture '$arch' carries transcribe.cpp stt.* metadata", false) }
+    if non_text_llm_arches(arch) || found.has_clip_key {
+        return (.Unknown, "architecture '$arch' is not a text-generation language model", false)
+    }
+    let sizes: u64 = 0
+    for name in ["${arch}.block_count", "${arch}.context_length", "${arch}.embedding_length"] {
+        if found.sizes.contains(name) { sizes += 1 }
+    }
+    if sizes >= 2 { return (.Llm, "llama.cpp language model architecture '$arch'", false) }
+    (.Unknown, "unrecognized GGUF architecture '$arch'", truncated)
+}
+
+priv fn transcribe_asr_arches(word: str) -> bool {
+    match word {
+        "canary" | "canary_qwen" | "cohere_asr" | "cohere_v2" | "funasr_nano" | "gigaam" | "granite_speech"
+            | "granite_speech5_ctc" | "granite_speech_nar" | "medasr" | "moonshine" | "moonshine_streaming" | "moss"
+            | "parakeet" | "qwen3_asr" | "sensevoice" | "voxtral" | "voxtral_realtime" | "whisper" => true
+        _ => false
+    }
+}
+
+priv fn transcribe_non_asr_arches(word: str) -> bool {
+    match word {
+        "ecapa_tdnn" | "nemotron3_diar" | "sava" | "silero_vad" | "smart_turn" | "sortformer" => true
+        _ => false
+    }
+}
+
+priv fn non_text_llm_arches(word: str) -> bool {
+    match word {
+        "bert" | "clip" | "cohere_asr_v2" | "deepseek2-ocr" | "eurobert" | "gemma-embedding" | "gemma-embedding2"
+            | "jina-bert-v2" | "jina-bert-v3" | "kokoro" | "llama-embed" | "modern-bert" | "moshi" | "neo-bert"
+            | "nomic-bert" | "nomic-bert-moe" | "paddleocr" | "pockettts" | "qwen3tts" | "t5encoder" | "tiny-voca"
+            | "wavtokenizer-dec" | "zonos3" => true
+        _ => false
+    }
+}

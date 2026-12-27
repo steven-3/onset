@@ -1,0 +1,479 @@
+/// Hugging Face: what a link or a search there leads to, and where to download it. Only public
+/// models, without an account.
+namespace onset.models.huggingface
+
+const SITE: str = "https://huggingface.co"
+const MAX_ANSWER: u64 = 10 * 1024 * 1024
+const MAX_REDIRECTS: u64 = 10
+
+@derive(std.Json, Eq)
+pub struct Link {
+    pub repo: str
+    pub revision: Option<str>
+    pub filename: Option<str>
+}
+
+/// One GGUF file of a repository.
+@derive(std.Json, Eq)
+pub struct Candidate {
+    pub repo: str
+    pub revision: str
+    pub filename: str
+    pub size_bytes: u64
+    pub sha256: Option<str>
+    pub download_url: str
+    pub license: str
+    pub languages: Vec<str>
+}
+
+@derive(std.Json, Eq)
+pub struct Repo {
+    pub repo: str
+    pub pinned_revision: str
+    pub license: str
+    pub languages: Vec<str>
+    pub pipeline_tag: Option<str>
+    pub library_name: Option<str>
+    pub candidates: Vec<Candidate>
+    pub selected: Option<Candidate>
+}
+
+@derive(std.Json, Eq)
+pub struct SearchResult {
+    pub repo: str
+    pub downloads: u64
+    pub likes: u64
+    pub pipeline_tag: Option<str>
+    pub license: Option<str>
+    pub gated: bool
+}
+
+priv fn last_part(path: str) -> str {
+    let from = path.len()
+    while from > 0 && path.byte(from - 1) != '/' { from -= 1 }
+    path[from..].clone()
+}
+
+pub fn Candidate.model_id(c: Candidate) -> onset.core.ids.ModelId {
+    let name = last_part(c.filename)
+    let stem = name.strip_suffix(".gguf") ?? (name.strip_suffix(".GGUF") ?? c.filename.clone())
+    onset.core.ids.ModelId { text: "${slug(c.repo)}--${slug(stem)}" }
+}
+
+pub fn Candidate.to_spec(c: Candidate, kind: onset.core.model.ModelKind) -> onset.core.model.ModelSpec {
+    onset.core.model.ModelSpec {
+        id: c.model_id()
+        kind
+        name: last_part(c.filename).strip_suffix(".gguf") ?? c.filename.clone()
+        source: .HuggingFace { repo: c.repo.clone(), revision: c.revision.clone(), filename: c.filename.clone() }
+        sha256: c.sha256.clone()
+        size_bytes: c.size_bytes
+        license: c.license.clone()
+        languages: c.languages.clone()
+        description: .Some("${c.repo} (${c.filename})")
+        benchmarks: .None
+    }
+}
+
+/// The spec, with the kind that the file itself says.
+pub fn Candidate.to_inspected_spec(c: Candidate, inspection: onset.models.gguf.Inspection) -> onset.core.model.ModelSpec fails { onset.core.error.InflectError } {
+    let .Some(kind) = inspection.kind.as_model_kind() else { fail .Io("cannot build ModelSpec for '${c.filename}': ${inspection.reason}") }
+    c.to_spec_of(kind, inspection)
+}
+
+/// The spec of a model known to be of `kind`, whatever `inspection` took it for.
+pub fn Candidate.to_spec_of(c: Candidate, kind: onset.core.model.ModelKind, inspection: onset.models.gguf.Inspection) -> onset.core.model.ModelSpec {
+    let spec = c.to_spec(kind)
+    if inspection.name is .Some(name) && !is_blank(name) { spec.name = name.clone() }
+    if inspection.languages.len() > 0 { spec.languages = inspection.languages.clone() }
+    if inspection.license is .Some(license) && !is_blank(license) && spec.license == "unknown" { spec.license = license.clone() }
+    if kind is .Speech { spec.capabilities = capabilities(inspection) }
+    spec
+}
+
+/// What a speech model can do, as far as its file says.
+pub fn capabilities(inspection: onset.models.gguf.Inspection) -> onset.core.model.ModelCapabilities {
+    onset.core.model.ModelCapabilities {
+        vocabulary_hints: false
+        word_timings: inspection.word_timestamps ?? false
+        streaming: inspection.streaming ?? false
+    }
+}
+
+pub fn is_blank(text: str) -> bool { onset.core.chars.trim(text).len() == 0 }
+
+/// The repository that `input` names, with its GGUF files. Its revision is a commit, so that what is
+/// downloaded later is what was looked at.
+pub fn lookup(client: onset.os.mac.http.Client, input: str) -> Repo needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { lookup_at(client, SITE, input)? }
+
+pub fn search(client: onset.os.mac.http.Client, query: str, limit: u64) -> Vec<SearchResult> needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { search_at(client, SITE, query, limit)? }
+
+/// `lookup` with another site, for tests.
+pub fn lookup_at(client: onset.os.mac.http.Client, site: str, input: str) -> Repo needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let base = without_slashes(site)
+    let link = parse(input)?
+    let repo = link.repo
+    let about_url = if link.revision is .Some(revision) { "$base/api/models/$repo/revision/${escaped(revision)}" } else { "$base/api/models/$repo" }
+    let about: About = asked(client, about_url, repo, link.revision)?
+    if about.private { fail .Network("repository '$repo' is private; Onset only installs public models without a token") }
+    if about.disabled { fail .Network("repository '$repo' is disabled on Hugging Face") }
+    if about.gated.yes { fail .Network("repository '$repo' is gated on Hugging Face and requires approval; Onset only installs ungated public models without login") }
+    let commit = onset.core.chars.trimmed(about.sha ?? "")
+    if commit.len() == 0 { fail .Network("Hugging Face did not return a commit SHA for '$repo'") }
+
+    let license = license_of(about)
+    let languages: Vec<str> = []
+    let library_name: Option<str> = .None
+    if about.card is .Some(card) {
+        languages = card.language.names.clone()
+        library_name = card.library_name.clone()
+    }
+    let files: Vec<File> = asked(client, "$base/api/models/$repo/tree/${escaped(commit)}?recursive=true", repo, .Some(commit.clone()))?
+    let candidates: Vec<Candidate> = []
+    for file in files {
+        if file.kind != "file" || !is_gguf(file.path) { continue }
+        let size = file.size
+        let sum: Option<str> = .None
+        if file.lfs is .Some(lfs) {
+            size = lfs.size ?? file.size
+            if lfs.oid is .Some(oid) && is_sha256(oid) { sum = .Some(onset.core.chars.ascii_lowercase(oid)) }
+        }
+        candidates.push(Candidate {
+            repo: repo.clone()
+            revision: commit.clone()
+            filename: file.path.clone()
+            size_bytes: size
+            sha256: sum
+            download_url: "${folder_url(base, repo, commit)}${escaped_path(file.path)}"
+            license: license.clone()
+            languages: languages.clone()
+        })
+    }
+    candidates.sort_by({ a, b => a.filename.cmp(b.filename) })
+
+    let selected: Option<Candidate> = .None
+    if link.filename is .Some(wanted) {
+        if !is_gguf(wanted) { fail .Io("requested file '$wanted' is not a .gguf model file") }
+        for candidate in candidates { if candidate.filename == wanted && selected is .None { selected = .Some(candidate.clone()) } }
+        if selected is .None { fail .Network("file '$wanted' was not found in '$repo' at revision '$commit'") }
+    }
+    Repo { repo, pinned_revision: commit, license, languages, pipeline_tag: about.pipeline_tag, library_name, candidates, selected }
+}
+
+/// The most downloaded models with GGUF files that `query` finds.
+pub fn search_at(client: onset.os.mac.http.Client, site: str, query: str, limit: u64) -> Vec<SearchResult> needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let base = without_slashes(site)
+    let most = std.num.clamp(limit, 1, 50)
+    let words = onset.core.chars.trimmed(query)
+    let wanted = if words.len() == 0 { "" } else { "search=${escaped(words)}&" }
+    let items: Vec<Item> = asked(client, "$base/api/models?${wanted}filter=gguf&sort=downloads&direction=-1&limit=$most", words, .None)?
+    let found: Vec<SearchResult> = []
+    for item in items {
+        if item.private { continue }
+        found.push(SearchResult {
+            repo: item.id.clone()
+            downloads: item.downloads
+            likes: item.likes
+            pipeline_tag: item.pipeline_tag.clone()
+            license: tagged_license(item.tags)
+            gated: item.gated.yes
+        })
+    }
+    found
+}
+
+pub fn inspect_candidate(client: onset.os.mac.http.Client, candidate: Candidate) -> onset.models.gguf.Inspection needs { std.sys.Fs, onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    onset.models.gguf.inspect_remote(client, candidate.download_url)?
+}
+
+priv fn asked<T: std.Json>(client: onset.os.mac.http.Client, url: str, repo: str, revision: Option<str>) -> T needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let answer = followed(client, url)?
+    defer onset.os.mac.http.close(move answer)
+    let deadline = std.perf.now_ns() + onset.models.web.BODY_NS
+    let body: Vec<u8> = []
+    loop {
+        let more = try { answer.read(mut body, deadline)? } catch { why => fail onset.core.error.InflectError.Network("failed reading Hugging Face response: ${why.words()}") }
+        if body.len() > MAX_ANSWER { fail .Network("failed reading Hugging Face response: more than $MAX_ANSWER bytes") }
+        if !more { break }
+    }
+    let text = try { std.text.from_utf8(body)? } catch { _ => fail onset.core.error.InflectError.Network("failed reading Hugging Face response: stream did not contain valid UTF-8") }
+    if answer.status >= 200 && answer.status < 300 {
+        return try { std.json.decode<T>(text)? } catch { why => fail onset.core.error.InflectError.Network("invalid Hugging Face JSON from '$url': ${why.format()}") }
+    }
+    if answer.status == 401 || answer.status == 403 {
+        fail .Network("repository '$repo' is private, gated, or does not exist on Hugging Face (public repos only; no login or token is used)")
+    }
+    if answer.status == 404 {
+        if revision is .Some(named) { fail .Network("repository '$repo' or revision '$named' was not found on Hugging Face") }
+        fail .Network("repository '$repo' was not found on Hugging Face")
+    }
+    fail .Network(onset.core.copy.net_refused(answer.status.to_u16()))
+}
+
+priv fn followed(client: onset.os.mac.http.Client, first: str) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let url = first.clone()
+    for _ in 0..=MAX_REDIRECTS {
+        let answer = onset.models.web.asked(client, url, .None, .Some("application/json"), onset.models.web.HEAD_NS)?
+        if !(answer.status is 301 | 302 | 303 | 307 | 308) { return answer }
+        let location = answer.header("location")
+        onset.os.mac.http.close(move answer)
+        let .Some(to) = location else { fail .Network(onset.core.failure.web_request_failure(first, "a redirect that leads nowhere")) }
+        let .Ok(next) = try std.url.resolve(url, to) else { fail .Network(onset.core.failure.web_request_failure(first, "a redirect that leads nowhere")) }
+        url = next.href()
+    }
+    fail .Network(onset.core.failure.web_request_failure(first, "too many redirects"))
+}
+
+/// Reads `owner/name` or an address of a model, of one of its revisions, or of a file in it.
+pub fn parse(input: str) -> Link fails { onset.core.error.InflectError } {
+    let whole = onset.core.chars.trimmed(input)
+    if whole.len() == 0 { fail .Io("Hugging Face reference cannot be empty") }
+    let end: u64 = 0
+    while end < whole.len() && whole.byte(end) != '#' && whole.byte(end) != '?' { end += 1 }
+    let text = whole[..end].clone()
+
+    let address: Option<str> = .None
+    if text.starts_with("https://") { address = .Some(text[8..].clone()) } else if text.starts_with("http://") { address = .Some(text[7..].clone()) }
+    let path = text.clone()
+    if address is .Some(rest) {
+        let parts: Option<std.text.Pair> = try rest.split_once("/")
+        let .Some(pair) = parts else { fail .Io("missing repository path in Hugging Face URL '$whole'") }
+        if !is_site(pair.before) { fail .Io("unsupported host '${pair.before}'; expected huggingface.co or hf.co") }
+        path = pair.after.clone()
+    } else {
+        let parts: Option<std.text.Pair> = try text.split_once("/")
+        if parts is .Some(pair) && is_site(pair.before) { path = pair.after.clone() }
+    }
+
+    let parts: Vec<str> = []
+    let raw = without_slashes(path).split("/")
+    for part in raw { if part.len() == 0 { fail .Io("malformed Hugging Face path '$whole'") } }
+    for part in raw {
+        let name = decoded(part)?
+        if name.len() == 0 || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0") {
+            fail .Io("invalid path segment in Hugging Face reference '$whole'")
+        }
+        parts.push(name)
+    }
+    let first = onset.core.chars.ascii_lowercase(parts[0])
+    if first == "datasets" || first == "spaces" { fail .Io("'$whole' is a Hugging Face ${parts[0]} link; only model repositories are supported") }
+    if parts.len() < 2 { fail .Io("expected 'owner/repo' or a Hugging Face model URL, got '$whole'") }
+    check_name(parts[0], whole)?
+    check_name(parts[1], whole)?
+    let repo = "${parts[0]}/${parts[1]}"
+    if parts.len() == 2 { return Link { repo, revision: .None, filename: .None } }
+    if parts.len() == 4 && parts[2] == "tree" { return Link { repo, revision: .Some(parts[3].clone()), filename: .None } }
+    if parts.len() >= 5 && (parts[2] == "blob" || parts[2] == "resolve") {
+        return Link { repo, revision: .Some(parts[3].clone()), filename: .Some(std.text.join(parts.slice(4, parts.len()), "/")) }
+    }
+    fail .Io("unsupported Hugging Face model link shape '$whole'")
+}
+
+/// Where the file of a model is downloaded.
+pub fn download_url(source: onset.core.model.ModelSource) -> str fails { onset.core.error.InflectError } {
+    match source {
+        .HuggingFace { repo, revision, filename } => {
+            let link = parse(repo)?
+            if link.revision is .Some(_) || link.filename is .Some(_) { fail .Io("ModelSource::HuggingFace repo must be 'owner/repo', got '$repo'") }
+            let commit = onset.core.chars.trimmed(revision)
+            if commit.len() == 0 || commit.contains("/") || commit.contains("\\") || commit == ".." { fail .Io("invalid Hugging Face revision '$revision'") }
+            if !is_plain_path(filename) { fail .Io("invalid model filename '$filename'") }
+            "${folder_url(SITE, link.repo, commit)}${escaped_path(filename)}"
+        }
+        .Url { url } => {
+            let text = onset.core.chars.trimmed(url)
+            if !text.starts_with("https://") && !text.starts_with("http://") { fail .Io("model URL must start with http:// or https://, got '$url'") }
+            text
+        }
+        .LocalFile { path } => fail .Io("local model '$path' does not have a download URL")
+    }
+}
+
+/// Where the files of a repository are at a revision.
+priv fn folder_url(site: str, repo: str, revision: str) -> str { "${without_slashes(site)}/$repo/resolve/${escaped(revision)}/" }
+
+priv fn escaped_path(path: str) -> str { std.text.join([escaped(part) for part in path.split("/")], "/") }
+
+priv fn is_site(host: str) -> bool {
+    match onset.core.chars.ascii_lowercase(host) {
+        "huggingface.co" | "www.huggingface.co" | "hf.co" | "www.hf.co" => true
+        _ => false
+    }
+}
+
+priv fn check_name(name: str, whole: str) fails { onset.core.error.InflectError } {
+    let ok = name.len() > 0 && !name.starts_with(".")
+    let bytes: [u8] = name
+    for b in bytes { if !(is_alphanumeric(b) || b == '-' || b == '_' || b == '.') { ok = false } }
+    if !ok { fail .Io("invalid repository identifier in '$whole'") }
+}
+
+priv fn is_plain_path(path: str) -> bool {
+    let text = onset.core.chars.trimmed(path)
+    if text.contains("\\") || text.contains("\0") { return false }
+    for part in text.split("/") { if part.len() == 0 || part == "." || part == ".." { return false } }
+    true
+}
+
+pub fn is_gguf(path: str) -> bool { path.len() > 5 && onset.core.chars.ascii_lowercase(path).ends_with(".gguf") }
+
+priv fn is_sha256(text: str) -> bool {
+    if text.len() != 64 { return false }
+    let bytes: [u8] = text
+    for b in bytes { if std.enc.hex_nibble(b) is .None { return false } }
+    true
+}
+
+pub fn is_alphanumeric(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// Small letters, digits, dots and underlines of `text`, with one dash for whatever else stands
+/// between them.
+pub fn slug(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let dash = false
+    for c in text.chars() {
+        if (c < 128 && is_alphanumeric(c.to_u8())) || c == '.' || c == '_' {
+            onset.core.chars.push_lowercase(mut out, c)
+            dash = false
+        } else if !dash && out.len() > 0 {
+            out.push("-")
+            dash = true
+        }
+    }
+    if dash { out[..out.len() - 1].clone() } else { out }
+}
+
+priv fn without_slashes(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '/' { end -= 1 }
+    text[..end].clone()
+}
+
+priv fn escaped(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let from: u64 = 0
+    let bytes: [u8] = text
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if is_alphanumeric(b) || b == '-' || b == '_' || b == '.' || b == '~' { continue }
+        if from < i { out.push(text[from..i]) }
+        out.push("%")
+        out.push(std.enc.hex_str_in([b], .Upper))
+        from = i + 1
+    }
+    if from < bytes.len() { out.push(text[from..]) }
+    out
+}
+
+priv fn decoded(text: str) -> str fails { onset.core.error.InflectError } {
+    let bytes: [u8] = text
+    let out: Vec<u8> = Vec.with_capacity(bytes.len())
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] != '%' {
+            out.push(bytes[at])
+            at += 1
+            continue
+        }
+        if at + 2 >= bytes.len() { fail .Io("truncated percent-encoding in '$text'") }
+        let .Some(high) = std.enc.hex_nibble(bytes[at + 1]) else { fail .Io("invalid hex escape in URL") }
+        let .Some(low) = std.enc.hex_nibble(bytes[at + 2]) else { fail .Io("invalid hex escape in URL") }
+        out.push(high * 16 + low)
+        at += 3
+    }
+    try { std.text.from_utf8(out)? } catch { _ => fail onset.core.error.InflectError.Io("invalid UTF-8 in URL path '$text'") }
+}
+
+priv fn license_of(about: About) -> str {
+    if about.card is .Some(card) {
+        if card.license_name is .Some(name) && !is_blank(name) { return onset.core.chars.trimmed(name) }
+        if card.license is .Some(license) && !is_blank(license) { return onset.core.chars.trimmed(license) }
+    }
+    tagged_license(about.tags) ?? "unknown"
+}
+
+priv fn tagged_license(tags: Vec<str>) -> Option<str> {
+    for tag in tags { if tag.starts_with("license:") { return .Some(tag[8..].clone()) } }
+    .None
+}
+
+// What Hugging Face answers.
+
+@derive(std.Json)
+struct About {
+    sha: Option<str>
+    gated: Gate = Gate { yes: false }
+    private: bool = false
+    disabled: bool = false
+    pipeline_tag: Option<str>
+    tags: Vec<str> = []
+    @std.Json(rename: "cardData") card: Option<Card>
+}
+
+@derive(std.Json)
+struct Card {
+    license: Option<str>
+    license_name: Option<str>
+    library_name: Option<str>
+    language: Languages = Languages { names: [] }
+}
+
+@derive(std.Json)
+struct File {
+    @std.Json(rename: "type") kind: str
+    path: str
+    size: u64 = 0
+    lfs: Option<Lfs>
+}
+
+@derive(std.Json)
+struct Lfs { oid: Option<str>, size: Option<u64> }
+
+@derive(std.Json)
+struct Item {
+    id: str
+    downloads: u64 = 0
+    likes: u64 = 0
+    private: bool = false
+    gated: Gate = Gate { yes: false }
+    pipeline_tag: Option<str>
+    tags: Vec<str> = []
+}
+
+/// `false`, or how one asks for access, such as `"manual"`.
+@derive(Copy) struct Gate { yes: bool }
+
+impl std.Json for Gate {
+    fn to_json(x: Gate, mut out: [u8], mut at: u64) { std.Json.to_json(x.yes, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Gate fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Gate fails { std.json.Bad } {
+        let value: std.json.Value = std.Json.from_json_at(bytes, mut at, depth)?
+        let yes = match value {
+            .Null => false
+            .Bool { value } => value
+            .Str { value } => value.len() > 0 && onset.core.chars.ascii_lowercase(value) != "false"
+            _ => true
+        }
+        Gate { yes }
+    }
+    fn absent() -> Gate fails { std.json.Bad } { fail onset.core.wire.missing("gated") }
+}
+
+/// One name or a list of them.
+struct Languages { names: Vec<str> }
+
+impl std.Json for Languages {
+    fn to_json(x: Languages, mut out: [u8], mut at: u64) { std.Json.to_json(x.names, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Languages fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Languages fails { std.json.Bad } {
+        let value: std.json.Value = std.Json.from_json_at(bytes, mut at, depth)?
+        let names: Vec<str> = []
+        match value {
+            .Str { value } => names.push(value.clone())
+            .List { items } => { for i in 0..items.len() { if items.get(i) is .Str { value } { names.push(value.clone()) } } }
+            _ => ()
+        }
+        Languages { names }
+    }
+    fn absent() -> Languages fails { std.json.Bad } { fail onset.core.wire.missing("language") }
+}

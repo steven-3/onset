@@ -1,0 +1,160 @@
+/// Every service that answers like OpenAI's chat completions, also on this Mac.
+namespace onset.llm.openai
+
+pub struct OpenAi {
+    id: onset.core.ids.ProviderId
+    base: onset.llm.http.BaseUrl
+    model: str
+    key: Option<str>
+    client: onset.os.mac.http.Client
+}
+
+@derive(std.Json)
+struct Message { role: str, content: str }
+
+@derive(std.Json)
+struct Reasoning { effort: str }
+
+/// Which companies OpenRouter may send a request to.
+@derive(std.Json)
+struct Hosts {
+    order: Vec<str>
+    /// Only those that keep nothing of it.
+    zdr: bool
+}
+
+@derive(std.Json)
+struct Payload {
+    model: str
+    messages: Vec<Message>
+    stream: bool
+    @std.Json(omit_empty)
+    temperature: Option<f32>
+    @std.Json(omit_empty)
+    max_tokens: Option<u32>
+    @std.Json(omit_empty)
+    max_completion_tokens: Option<u32>
+    @std.Json(omit_empty)
+    reasoning_effort: Option<str>
+    @std.Json(omit_empty)
+    reasoning: Option<Reasoning>
+    @std.Json(omit_empty)
+    provider: Option<Hosts>
+}
+
+@derive(std.Json)
+struct Chunk { choices: Vec<Choice> = [], usage: Option<Usage>, error: Option<Fault> }
+
+@derive(std.Json)
+struct Choice { delta: Option<Delta>, finish_reason: Option<str> }
+
+@derive(std.Json)
+struct Delta { content: Option<str> }
+
+@derive(std.Json, Copy)
+struct Usage { prompt_tokens: Option<u32>, completion_tokens: Option<u32> }
+
+@derive(std.Json)
+struct Fault { message: Option<str> }
+
+pub fn OpenAi.new(id: onset.core.ids.ProviderId, base_url: str, model: str, key: Option<str>) -> OpenAi needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let base = onset.llm.http.BaseUrl.parse(base_url)?
+    let name = onset.core.chars.trimmed(model)
+    if name.len() == 0 { fail .Llm("model name must not be empty") }
+    let word = onset.core.chars.trimmed(key ?? "")
+    OpenAi { id: id.clone(), base, model: name, key: if word.len() == 0 { .None } else { .Some(word) }, client: onset.os.mac.http.Client.new() }
+}
+
+pub fn OpenAi.end(move p: OpenAi) needs { onset.os.mac.http.System } {
+    let OpenAi { id: _, base: _, model: _, key: _, client } = move p
+    client.end()
+}
+
+fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperature: f32, stream: bool) -> str {
+    let messages: Vec<Message> = []
+    if system != "" { messages.push(Message { role: "system", content: system.clone() }) }
+    messages.push(Message { role: "user", content: user.clone() })
+    let limit: Option<u32> = if max_tokens > 0 { .Some(max_tokens) } else { .None }
+    let is_reasoner = p.takes_completion_tokens()
+    let is_openrouters = p.is_openrouters_default()
+    std.json.encode(Payload {
+        model: p.model.clone()
+        messages
+        stream
+        temperature: if is_reasoner { .None } else { .Some(temperature) }
+        max_tokens: if is_reasoner { .None } else { limit }
+        max_completion_tokens: if is_reasoner { limit } else { .None }
+        // Cerebras runs its default model with high reasoning unless asked not to. That takes the time
+        // and the token limit of a dictation, and none of it reaches the text.
+        reasoning_effort: if p.base.host == "api.cerebras.ai" && p.model == "qwen-3.8-27b" { .Some("none") } else { .None }
+        reasoning: if is_openrouters { .Some(Reasoning { effort: "none" }) } else { .None }
+        provider: if is_openrouters { .Some(Hosts { order: ["primeintellect"], zdr: true }) } else { .None }
+    })
+}
+
+/// OpenRouter's default model thinks before it answers unless asked not to, and some sixty companies
+/// run it. The first in the order answers a dictation in a quarter of a second. Another one takes
+/// over only while that one is down, and only one that keeps no text.
+fn OpenAi.is_openrouters_default(p: OpenAi) -> bool { p.base.host == "openrouter.ai" && p.model == "deepseek/deepseek-v4.1-flash-1214" }
+
+fn OpenAi.takes_completion_tokens(p: OpenAi) -> bool {
+    p.base.host == "api.openai.com" && (p.model.starts_with("gpt-5") || p.model.starts_with("o1") || p.model.starts_with("o3") || p.model.starts_with("o4"))
+}
+
+fn OpenAi.headers(p: OpenAi, streams: bool) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("content-type", "application/json")]
+    if streams { all.push(("accept", "text/event-stream")) }
+    if p.key is .Some(word) { all.push(("authorization", "Bearer $word")) }
+    all
+}
+
+pub fn OpenAi.check(p: OpenAi, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System } {
+    onset.llm.http.probe(p.client, p.base.endpoint("chat/completions"), p.payload("", "ping", 1, 0.0, false), p.headers(false), false, timeout_ns)
+}
+
+pub fn OpenAi.complete(p: OpenAi, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let started = std.perf.now_ns()
+    if started >= req.deadline_ns { fail onset.llm.http.expired() }
+    let body = p.payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature, true)
+    let answer = onset.llm.http.send(p.client, p.base.endpoint("chat/completions"), .Some(body), p.headers(true), req.deadline_ns)?
+    if !onset.llm.http.is_good(answer.status) {
+        defer onset.os.mac.http.close(move answer)
+        fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
+    }
+    let events = onset.llm.http.events(move answer, req.deadline_ns)
+    defer onset.llm.http.end_events(move events)
+
+    let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
+    let has_any = false
+    let is_whole = false
+    while events.take()? is .Some(event) {
+        let data = onset.core.chars.trimmed(event.data)
+        if data == "" { continue }
+        if data == "[DONE]" {
+            has_any = true
+            is_whole = true
+            break
+        }
+        let chunk: Chunk = try { std.json.decode(data)? } catch { why => fail onset.core.error.InflectError.Llm("malformed OpenAI-compatible SSE chunk: ${why.format()}") }
+        if chunk.error is .Some(fault) { fail .Llm(fault.message ?? "provider stream returned error") }
+        has_any = true
+        if chunk.usage is .Some(usage) {
+            if usage.prompt_tokens is .Some(_) { out.prompt_tokens = usage.prompt_tokens }
+            if usage.completion_tokens is .Some(_) { out.completion_tokens = usage.completion_tokens }
+        }
+        for choice in chunk.choices {
+            if choice.delta is .Some(delta) && delta.content is .Some(text) && text != "" {
+                out.text.push(text)
+                if !on_token(text) { fail onset.llm.http.cancelled() }
+            }
+            if choice.finish_reason is .Some(why) {
+                if why == "length" { fail onset.llm.http.cut_off() }
+                is_whole = true
+            }
+        }
+    }
+    if !has_any { fail .Llm("provider stream ended without any completion chunks") }
+    if !is_whole && out.text != "" { fail onset.llm.http.broken_off() }
+    out.infer_ms = onset.llm.http.ms_since(started)
+    out
+}

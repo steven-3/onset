@@ -71,6 +71,13 @@ pub fn bytes_of(data: Ref) -> Vec<u8> needs { Cf } {
     out
 }
 
+/// `length` bytes of `data`, which has to be data with at least so many after `from`.
+pub fn part_of(data: Ref, from: i64, length: i64) -> Vec<u8> needs { Cf } {
+    let out: Vec<u8> = Vec.filled(length.to_u64(), 0)
+    Cf.data_bytes(data, Range { location: from, length }, mut out)
+    out
+}
+
 /// The text of `value`, or none when it is something else. An unpaired half of a character
 /// becomes a question mark, because no UTF-8 text can hold it.
 pub fn text_of(value: Ref) -> Option<str> needs { Cf } {

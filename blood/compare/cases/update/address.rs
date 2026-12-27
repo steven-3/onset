@@ -17,7 +17,7 @@ const FIRST: &[&str] = &[
 
 /// An address made of parts that matter to the policy, most of the time a good one, and sometimes
 /// with a character changed.
-fn address(random: &mut Random) -> String {
+pub fn address(random: &mut Random) -> String {
     if random.one_in(4) {
         let tag = *random.pick(&["nightly", "v0.2.0", "a%20b", "\u{e9}", "a b", "%41"]);
         let name = *random.mostly(&["Onset.zip", "Onset-Setup-0.2.0.exe"], &["", "a/b", "\u{1f600}.zip", "a|b", "%20", "a%0a", "x?", "x#"]);
