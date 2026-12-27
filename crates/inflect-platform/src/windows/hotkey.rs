@@ -1,4 +1,4 @@
-use crate::hotkey::state::{HotkeyConfig, PhysicalKey};
+use crate::hotkey::state::{CompiledBinding, CompiledShortcuts, HotkeyConfig, PhysicalKey};
 use crate::hotkey::tap_select::TapSignals;
 use crate::monotonic_now_ns;
 use crate::windows::INPUT_MARKER;
@@ -513,6 +513,7 @@ fn query_keyboard_raw_input_ownership(hwnd: HWND) -> Option<RawInputOwnership> {
 pub struct WindowsHotkeyListener {
     config: HotkeyConfig,
     running: Option<RunningHook>,
+    paste_last: Option<CompiledBinding>,
     hooks: HotkeyTapHooks,
 }
 
@@ -536,6 +537,7 @@ impl WindowsHotkeyListener {
         Self {
             config: HotkeyConfig::default(),
             running: None,
+            paste_last: None,
             hooks: HotkeyTapHooks::default(),
         }
     }
@@ -544,6 +546,7 @@ impl WindowsHotkeyListener {
         Self {
             config,
             running: None,
+            paste_last: None,
             hooks: HotkeyTapHooks::default(),
         }
     }
@@ -565,7 +568,10 @@ impl WindowsHotkeyListener {
         binding: &HotkeyBinding,
         callback: TimestampedCallback,
     ) -> Result<()> {
-        let compiled = validate_windows_binding(binding)?;
+        let compiled = CompiledShortcuts {
+            hold: validate_windows_binding(binding)?,
+            paste_last: self.paste_last,
+        };
         let accept_injected = accept_injected_from_env();
 
         self.stop()?;
@@ -663,6 +669,23 @@ impl WindowsHotkeyListener {
             }
         })?;
         running.binding = binding.clone();
+        Ok(())
+    }
+
+    pub fn set_paste_last(&mut self, binding: Option<&HotkeyBinding>) -> Result<()> {
+        let paste_last = binding.map(validate_windows_binding).transpose()?;
+        self.paste_last = paste_last;
+        if let Some(running) = &self.running {
+            // Each key press looks for a change too, so a loop that misses this message is no
+            // reason to fail.
+            running.shared_binding.try_change(
+                |shortcuts| shortcuts.paste_last = paste_last,
+                || {
+                    let _ = running.exit_state.post_if_alive(WM_APP_BINDING_UPDATED);
+                    Ok::<(), InflectError>(())
+                },
+            )?;
+        }
         Ok(())
     }
 
@@ -844,7 +867,7 @@ fn ensure_window_class_registered(hinstance: HINSTANCE) -> Result<()> {
 
 #[allow(clippy::too_many_arguments)]
 fn run_hook_thread(
-    compiled: crate::hotkey::state::CompiledBinding,
+    compiled: CompiledShortcuts,
     config: HotkeyConfig,
     accept_injected: bool,
     shared_binding: Arc<SharedWindowsBinding>,

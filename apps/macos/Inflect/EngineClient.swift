@@ -134,6 +134,11 @@ nonisolated struct PasteBehavior: Codable {
     var restoreClipboard = true
 }
 
+nonisolated struct PasteLast: Codable {
+    var enabled = false
+    var shortcut = HotkeyBinding(modifiers: [.control, .command], key: "V")
+}
+
 nonisolated struct WarmPolicy: Codable {
     var unloadAfterIdleSecs: UInt32? = automaticIdleSecs()
     var prerollMs: UInt32 = 0
@@ -158,6 +163,7 @@ nonisolated struct Settings: Codable {
     var modes: [Mode] = []
     var providers: [ProviderConfig] = []
     var paste = PasteBehavior()
+    var pasteLast = PasteLast()
     var warm = WarmPolicy()
     var history = HistoryPolicy()
     var sounds = true

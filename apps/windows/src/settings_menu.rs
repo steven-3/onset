@@ -52,6 +52,11 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("F9", " (with Fn on some laptops)"),
 ];
 
+/// The keys offered to paste the last dictation. Neither types a character on a keyboard with
+/// AltGr, and no app gets a key pressed with Win.
+const PASTE_LAST_SHORTCUTS: &[(&str, &str)] =
+    &[("Option+Command+V", ""), ("Control+Shift+Command+V", "")];
+
 /// One mode as the Mode submenu lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuMode {
@@ -151,7 +156,14 @@ pub(crate) fn setting_choices(
     lists: &MenuLists,
 ) -> Choices {
     match (&desc.kind, value) {
-        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => shortcut_choices(binding),
+        (SettingKind::Shortcut, SettingValue::Shortcut(binding)) => {
+            let offered = if desc.id == "hotkey" {
+                SHORTCUTS
+            } else {
+                PASTE_LAST_SHORTCUTS
+            };
+            shortcut_choices(offered, binding)
+        }
         (SettingKind::Choice { choices }, _) => Choices {
             note: None,
             list: choices
@@ -212,11 +224,11 @@ pub(crate) struct Choices {
     pub list: Vec<(String, SettingValue)>,
 }
 
-/// `SHORTCUTS`, and the one set now if it is another.
-fn shortcut_choices(now: &HotkeyBinding) -> Choices {
+/// The keys that are `offered`, and the one set now if it is another.
+fn shortcut_choices(offered: &[(&str, &str)], now: &HotkeyBinding) -> Choices {
     // As the engine writes it, so that the same keys in another order are the same shortcut.
     let same = |binding: &HotkeyBinding| binding.to_string() == now.to_string();
-    let mut list: Vec<(String, HotkeyBinding)> = SHORTCUTS
+    let mut list: Vec<(String, HotkeyBinding)> = offered
         .iter()
         .filter_map(|(keys, note)| {
             let binding = HotkeyBinding::parse(keys).ok()?;

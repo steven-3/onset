@@ -15,6 +15,7 @@ mod memory;
 mod messages;
 mod nearby;
 mod own_voice;
+mod paste_last;
 mod pipeline;
 mod requests;
 mod rewrite;
@@ -346,6 +347,7 @@ pub(crate) fn spawn_runtime(
         vocab_matcher,
         own_name: rewrite::read_own_name(&front_app),
         learning: learning::Learning::default(),
+        paste_last: paste_last::PasteLast::default(),
         settings_store,
         history,
         vocab_store,
@@ -444,6 +446,7 @@ pub(crate) struct EngineActor {
     own_name: Arc<OnceLock<Option<OwnName>>>,
     /// Corrections the user makes in the text field after a paste.
     learning: learning::Learning,
+    paste_last: paste_last::PasteLast,
     settings_store: SettingsStore,
     history: history::HistoryWorker,
     vocab_store: VocabStore,
@@ -623,6 +626,7 @@ impl EngineActor {
             EngineMsg::CorrectionNoticed(correction) => self.correction_noticed(correction),
             EngineMsg::FieldLeft { watch } => self.field_left(watch),
             EngineMsg::HistorySaved { entry, result } => self.history_saved(*entry, result),
+            EngineMsg::PasteLastDone { result } => self.paste_last_done(result),
             EngineMsg::KeptReady { entry, generation } => self.kept_ready(*entry, generation),
             EngineMsg::KeptIdle => self.rearm_idle_unload(),
             EngineMsg::KeptNeedsModel => self.kept_needs_model(),

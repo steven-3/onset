@@ -355,6 +355,30 @@ impl CompiledBinding {
     }
 }
 
+/// The shortcuts a listener hears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompiledShortcuts {
+    pub hold: CompiledBinding,
+    /// Pastes the last dictation, while that is on.
+    pub paste_last: Option<CompiledBinding>,
+}
+
+impl From<CompiledBinding> for CompiledShortcuts {
+    fn from(hold: CompiledBinding) -> Self {
+        Self {
+            hold,
+            paste_last: None,
+        }
+    }
+}
+
+impl CompiledShortcuts {
+    /// Whether one of them has a key that the app in front must not get.
+    pub fn may_swallow(&self) -> bool {
+        !self.hold.is_modifier_only() || self.paste_last.is_some()
+    }
+}
+
 fn modifier_is_physically_down(
     modifier: Modifier,
     is_key_down: &mut impl FnMut(PhysicalKey) -> bool,
@@ -437,6 +461,10 @@ impl HeldKeys {
 #[derive(Debug, Clone)]
 pub struct HotkeyStateMachine {
     binding: CompiledBinding,
+    paste_last: Option<CompiledBinding>,
+    /// The key of `paste_last` has pasted and is still down. Its repeats and its release are kept
+    /// from the app as well.
+    paste_last_key_down: bool,
     config: HotkeyConfig,
     state: HoldState,
     last_tap_up_monotonic_ms: Option<u64>,
@@ -451,6 +479,8 @@ impl HotkeyStateMachine {
         let compiled = CompiledBinding::compile(binding)?;
         Ok(Self {
             binding: compiled,
+            paste_last: None,
+            paste_last_key_down: false,
             config,
             state: HoldState::Idle,
             last_tap_up_monotonic_ms: None,
@@ -458,9 +488,12 @@ impl HotkeyStateMachine {
         })
     }
 
-    pub fn from_compiled(binding: CompiledBinding, config: HotkeyConfig) -> Self {
+    pub fn from_compiled(shortcuts: impl Into<CompiledShortcuts>, config: HotkeyConfig) -> Self {
+        let shortcuts = shortcuts.into();
         Self {
-            binding,
+            binding: shortcuts.hold,
+            paste_last: shortcuts.paste_last,
+            paste_last_key_down: false,
             config,
             state: HoldState::Idle,
             last_tap_up_monotonic_ms: None,
@@ -476,8 +509,11 @@ impl HotkeyStateMachine {
         matches!(self.state, HoldState::Active { .. })
     }
 
-    pub fn apply_compiled(&mut self, compiled: CompiledBinding) {
-        self.binding = compiled;
+    pub fn apply_compiled(&mut self, shortcuts: impl Into<CompiledShortcuts>) {
+        let shortcuts = shortcuts.into();
+        self.binding = shortcuts.hold;
+        self.paste_last = shortcuts.paste_last;
+        self.paste_last_key_down = false;
         self.state = HoldState::Idle;
         self.last_tap_up_monotonic_ms = None;
         self.held_keys.clear();
@@ -502,6 +538,9 @@ impl HotkeyStateMachine {
         mut is_key_down: impl FnMut(PhysicalKey) -> bool,
     ) -> Option<HotkeyEvent> {
         self.held_keys.forget_released(&mut is_key_down);
+        if let Some(CompiledBinding::Combo { key, .. }) = self.paste_last {
+            self.paste_last_key_down &= is_key_down(key);
+        }
 
         let shortcut_down = self.binding.is_physically_down(&mut is_key_down);
         let key_still_down = match self.binding {
@@ -575,6 +614,9 @@ impl HotkeyStateMachine {
         if !input.is_repeat {
             self.held_keys.insert(input.key);
         }
+        if let Some(decision) = self.paste_last_key(input) {
+            return decision;
+        }
 
         match &self.binding {
             CompiledBinding::ModifierOnly(_) => {
@@ -643,6 +685,9 @@ impl HotkeyStateMachine {
 
     fn handle_key_up(&mut self, input: KeyInput) -> DispatchDecision {
         self.held_keys.remove(input.key);
+        if let Some(decision) = self.paste_last_key(input) {
+            return decision;
+        }
 
         if input.key == PhysicalKey::Escape {
             return DispatchDecision {
@@ -682,6 +727,45 @@ impl HotkeyStateMachine {
         DispatchDecision {
             event: None,
             swallow: false,
+        }
+    }
+
+    /// What the key of the paste shortcut does. `None` when this is another key, or that key
+    /// without its modifiers. While hold to talk is held, every key stays what it is without the
+    /// paste shortcut.
+    fn paste_last_key(&mut self, input: KeyInput) -> Option<DispatchDecision> {
+        let shortcut = self.paste_last?;
+        let CompiledBinding::Combo { key, .. } = shortcut else {
+            return None;
+        };
+        if input.key != key {
+            return None;
+        }
+        let swallow = |event| {
+            Some(DispatchDecision {
+                event,
+                swallow: true,
+            })
+        };
+        match input.kind {
+            KeyEventKind::KeyUp if self.paste_last_key_down => {
+                self.paste_last_key_down = false;
+                swallow(None)
+            }
+            KeyEventKind::KeyDown if input.is_repeat && self.paste_last_key_down => swallow(None),
+            KeyEventKind::KeyDown
+                if !input.is_repeat
+                    && !self.is_active()
+                    && shortcut.combo_modifiers_match(input.modifiers) =>
+            {
+                self.paste_last_key_down = true;
+                self.last_tap_up_monotonic_ms = None;
+                swallow(Some(HotkeyEvent {
+                    kind: HotkeyEventKind::PasteLast,
+                    at_ms: input.epoch_ms,
+                }))
+            }
+            _ => None,
         }
     }
 

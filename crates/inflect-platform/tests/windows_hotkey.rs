@@ -1240,7 +1240,7 @@ fn update_binding_never_leaves_a_hold_stuck_and_respects_lock_contention() {
 
     // Simulate mutex contention during binding update: must not block or drop the pending update.
     let mut guard = shared.compiled.lock().unwrap();
-    *guard = combo;
+    *guard = combo.into();
     shared
         .generation
         .fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -1850,6 +1850,53 @@ fn menu_mask_triggers_for_alt_and_win_bindings_and_swallowed_alt_win_combos_only
 }
 
 #[test]
+fn the_paste_shortcut_is_kept_from_the_app_and_opens_no_menu() {
+    let hold = validate_windows_binding(&HotkeyBinding::right_control()).unwrap();
+    let paste = HotkeyBinding::parse("Command+Option+V").unwrap();
+    let shared = SharedWindowsBinding::new(hold);
+    let (mut proc, _) = make_processor("Right Control", false);
+    let change = shared.try_change(
+        |shortcuts| shortcuts.paste_last = Some(validate_windows_binding(&paste).unwrap()),
+        || Ok::<(), ()>(()),
+    );
+    change.unwrap();
+    assert_eq!(proc.refresh_binding(&shared, 0, 0), None);
+    assert!(proc.swallow_enabled());
+
+    const V: Key = (0x56, 0x2F, 0);
+    let win = ll_down(VK_LWIN, 0x5B, LLKHF_EXTENDED, 1_000);
+    assert!(!send(&mut proc, win, 0).decision.swallow);
+    let alt = ll_down(VK_LMENU, 0x38, LLKHF_ALTDOWN, 1_010);
+    assert!(!send(&mut proc, alt, 10).decision.swallow);
+    for at in [20, 400] {
+        let down = send(&mut proc, key_down(V, 1_000 + at), u64::from(at));
+        assert_eq!(kind(&down), Some(HotkeyEventKind::PasteLast));
+        assert!(down.decision.swallow);
+        assert!(
+            down.needs_menu_mask,
+            "letting go of Win opens the Start menu"
+        );
+        let again = send(&mut proc, key_down(V, 1_100 + at), u64::from(at) + 100);
+        assert_eq!(kind(&again), None, "a key repeat pasted");
+        assert!(again.decision.swallow);
+        let up = send(&mut proc, key_up(V, 1_200 + at), u64::from(at) + 200);
+        assert!(up.decision.swallow && up.decision.event.is_none());
+    }
+    // Alone it is a letter.
+    send(&mut proc, key_up((VK_LMENU, 0x38, 0), 2_000), 1_000);
+    let lwin = (VK_LWIN, 0x5B, LLKHF_EXTENDED);
+    send(&mut proc, key_up(lwin, 2_010), 1_010);
+    assert!(!send(&mut proc, key_down(V, 2_100), 1_100).decision.swallow);
+
+    // A press right before the listener stops pastes nothing, and ends no hold.
+    let gate = CallbackDeliveryGate::new();
+    assert!(gate.should_deliver(HotkeyEventKind::Down, false));
+    assert!(gate.should_deliver(HotkeyEventKind::PasteLast, false));
+    assert!(!gate.should_deliver(HotkeyEventKind::PasteLast, true));
+    assert!(gate.should_deliver(HotkeyEventKind::Up, true));
+}
+
+#[test]
 fn overrun_make_code_and_unmapped_raw_packets_are_ignored_by_witness() {
     let (mut proc, _) = make_processor("Right Control", false);
 
@@ -2093,7 +2140,7 @@ fn shared_binding_try_publish_leaves_old_binding_and_hold_intact_on_notify_error
         shared.generation.load(std::sync::atomic::Ordering::Acquire),
         0
     );
-    assert_eq!(*shared.compiled.lock().unwrap(), initial);
+    assert_eq!(*shared.compiled.lock().unwrap(), initial.into());
 
     // Neither try_refresh_binding nor refresh_binding sees a change; active hold stays intact.
     assert_eq!(proc.try_refresh_binding(&shared, mono(50), epoch(50)), None);

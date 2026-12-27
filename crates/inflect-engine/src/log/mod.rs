@@ -42,6 +42,7 @@ pub enum HotkeyLogAction {
     Up,
     DoubleTap,
     Cancel,
+    PasteLast,
 }
 
 impl HotkeyLogAction {
@@ -50,6 +51,7 @@ impl HotkeyLogAction {
             Self::Down | Self::DoubleTap => "hotkey.press",
             Self::Up => "hotkey.release",
             Self::Cancel => "hotkey.cancel",
+            Self::PasteLast => "hotkey.paste_last",
         }
     }
 
@@ -59,6 +61,7 @@ impl HotkeyLogAction {
             Self::Up => "up",
             Self::DoubleTap => "double_tap",
             Self::Cancel => "cancel",
+            Self::PasteLast => "paste_last",
         }
     }
 }

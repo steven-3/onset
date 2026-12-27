@@ -641,6 +641,13 @@ pub fn format_hotkey_symbols(binding: FfiHotkeyBinding) -> String {
     binding.display_symbols()
 }
 
+/// What is wrong with the two shortcuts in `settings` together, in words for the user.
+#[uniffi::export]
+pub fn shortcut_problem(settings: FfiSettings) -> Option<String> {
+    let checked = inflect_core::Settings::from(settings).check_paste_last();
+    checked.err().map(str::to_owned)
+}
+
 /// The name a shortcut has for a key, from the number macOS gives its place on the keyboard.
 #[cfg(target_os = "macos")]
 #[uniffi::export]
@@ -726,6 +733,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         undo: copy::UNDO.to_owned(),
         learn_needs_history: copy::LEARN_NEEDS_HISTORY.to_owned(),
         fix_slips_off: copy::FIX_SLIPS_OFF.to_owned(),
+        paste_last_record: copy::PASTE_LAST_RECORD.to_owned(),
         fix_slips_connect: copy::FIX_SLIPS_CONNECT.to_owned(),
         language_model_offer: copy::LANGUAGE_MODEL_OFFER.to_owned(),
         language_model_without: copy::LANGUAGE_MODEL_WITHOUT.to_owned(),

@@ -21,8 +21,9 @@ use inflect_platform::windows::input_logic::{
     ModifierSnapshot, PasteChord, PasteProfile, RestorePolicy, SHELL_TARGET_ERROR, SelfPrivilege,
     TargetTokenProbe, UipiAccess, VK_INSERT, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
     VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V, build_paste_key_sequence_for,
-    deliver_with_backend, evaluate_uipi_access, paste_profile_for_exe, send_actions_with,
-    unmatched_key_ups, wait_for_modifier_release_for_chord,
+    deliver_with_backend, evaluate_uipi_access, paste_and_put_back_with_backend,
+    paste_profile_for_exe, send_actions_with, unmatched_key_ups,
+    wait_for_modifier_release_for_chord,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -1491,4 +1492,62 @@ fn a_copy_gives_up_on_a_clipboard_that_never_frees() {
         "waited {waited:?}"
     );
     assert_eq!(backend.system_text.borrow().as_deref(), Some("orig"));
+}
+
+#[test]
+fn a_paste_that_puts_back_never_leaves_the_words_on_the_clipboard() {
+    let cfg = DeliveryConfig {
+        restore_delay: Duration::from_millis(250),
+        modifier_timeout: Duration::from_millis(20),
+        modifier_poll_interval: Duration::from_millis(5),
+        pasteboard_base_dir: Path::new("/tmp/onset-put-back-test"),
+        pasteboard_env: None,
+    };
+    let paste = |backend: &FakeBackend| {
+        let state = Mutex::new(RestoreStateMachine::default());
+        let result = paste_and_put_back_with_backend(backend, &state, "again", &cfg);
+        (result, state)
+    };
+
+    // It goes back later, also where a dictation stays: an app Windows says nothing of, and a
+    // remote desktop, which gets more time to fetch the words.
+    let mut unknown = FakeBackend::new("mine");
+    unknown.uipi = UipiAccess::Unknown;
+    let mut remote = FakeBackend::new("mine");
+    remote.exe_name = Some("mstsc.exe".to_owned());
+    for backend in [FakeBackend::new("mine"), unknown, remote] {
+        let (result, state) = paste(&backend);
+        assert_eq!(result.unwrap(), DeliveryOutcome::Pasted);
+        assert_eq!(*backend.worker_armed.borrow(), 1);
+        assert!(state.lock().unwrap().pending.is_some());
+    }
+
+    // It goes back at once when nothing was pasted.
+    let mut left = FakeBackend::new("mine");
+    left.change_hwnd_after_write = Some(0x2002);
+    let mut blocked = FakeBackend::new("mine");
+    blocked.fail_send = true;
+    for backend in [left, blocked] {
+        let (result, state) = paste(&backend);
+        assert!(result.is_err());
+        assert_eq!(backend.system_text.borrow().as_deref(), Some("mine"));
+        assert!(state.lock().unwrap().pending.is_none());
+    }
+
+    // The keys of the shortcut are still down: they are let go before Ctrl+V.
+    let held = FakeBackend::new("mine");
+    *held.modifiers.borrow_mut() = ModifierSnapshot {
+        lwin: true,
+        lalt: true,
+        ..ModifierSnapshot::default()
+    };
+    paste(&held).0.unwrap();
+    let sent = held.sent_keys.borrow();
+    let at = |vk: u16, up: bool| {
+        let mut keys = sent[0].iter();
+        keys.position(|key| key.vk == vk && key.key_up == up)
+            .unwrap()
+    };
+    assert!(at(VK_LWIN, true) < at(VK_V, false) && at(VK_LMENU, true) < at(VK_V, false));
+    assert!(at(VK_LCONTROL, false) < at(VK_V, false));
 }

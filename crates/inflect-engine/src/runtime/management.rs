@@ -95,6 +95,7 @@ impl EngineActor {
 
     pub(super) fn apply_settings(&mut self, settings: Settings, save: bool) -> Result<()> {
         let hotkey_changed = settings.hotkey != self.settings.hotkey;
+        let paste_last_changed = hotkey_changed || settings.paste_last != self.settings.paste_last;
         let model_changed = settings.speech_model != self.settings.speech_model;
         let history_policy_changed = settings.history != self.settings.history;
         let warm_changed = settings.warm != self.settings.warm;
@@ -106,6 +107,13 @@ impl EngineActor {
             || settings.mode != self.settings.mode
             || settings.app_styles != self.settings.app_styles;
 
+        if paste_last_changed {
+            settings
+                .check_paste_last()
+                .map_err(|why| InflectError::Deliver(why.to_owned()))?;
+            self.hotkey
+                .validate_binding(&settings.paste_last.shortcut)?;
+        }
         if hotkey_changed {
             if self.hotkey_started {
                 self.hotkey.update_binding(&settings.hotkey)?;
@@ -118,6 +126,11 @@ impl EngineActor {
                 let _ = self.hotkey.update_binding(&self.settings.hotkey);
             }
             return Err(err);
+        }
+        if paste_last_changed
+            && let Err(err) = self.hotkey.set_paste_last(settings.paste_last_shortcut())
+        {
+            self.log_observer_error(&err);
         }
         if hotkey_changed && self.hotkey_started {
             let tap_kind = self
@@ -139,6 +152,9 @@ impl EngineActor {
         self.settings = settings;
         if !self.settings.learn_from_edits || !self.settings.history.enabled {
             self.learning.stop();
+        }
+        if !self.settings.paste_last.enabled {
+            self.paste_last.forget();
         }
 
         if model_changed
@@ -164,6 +180,7 @@ impl EngineActor {
         if history_policy_changed {
             if !self.settings.history.enabled {
                 self.forget_kept_dictations("history_off");
+                self.paste_last.forget();
             }
             self.history.send(HistoryCmd::Policy(self.settings.history));
         }

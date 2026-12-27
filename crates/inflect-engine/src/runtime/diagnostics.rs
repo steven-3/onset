@@ -172,6 +172,13 @@ impl EngineActor {
             return Ok(());
         }
         self.install_hotkey_hooks();
+        // Hold to talk works without it.
+        if let Err(err) = self
+            .hotkey
+            .set_paste_last(self.settings.paste_last_shortcut())
+        {
+            self.log_observer_error(&err);
+        }
         let generation = self.hotkey_generation.wrapping_add(1);
         self.hotkey_generation = generation;
         let tx = self.self_tx.clone();
@@ -325,6 +332,13 @@ impl EngineActor {
                     action: HotkeyLogAction::Up,
                 });
                 self.apply_session_event(SessionEvent::HotkeyUp { at_ms: event.at_ms });
+            }
+            HotkeyEventKind::PasteLast => {
+                self.log.emit(LogEvent::HotkeyAction {
+                    at_ms: epoch_ms(),
+                    action: HotkeyLogAction::PasteLast,
+                });
+                self.paste_last_pressed();
             }
             HotkeyEventKind::Cancel => {
                 if self.session != SessionState::Idle && self.cancel_active_session_internal() {
