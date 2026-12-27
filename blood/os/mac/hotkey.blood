@@ -81,8 +81,8 @@ struct Tap {
     timebase: onset.platform.macos.clock.MachTimebase
     signals: onset.platform.hotkey.tap_select.TapSignals
     news: std.sync.Sink<onset.core.ports.HotkeyNews>
-    /// Addresses of the tap, of the run loop and of the source that wakes it, all alive while the thread
-    /// runs.
+    /// Addresses of the tap, of the run loop and of the source that wakes it. `end` lets go of them after
+    /// the thread, which may end between two calls of `wake`.
     port: Atomic<u64>
     run_loop: Atomic<u64>
     source: Atomic<u64>
@@ -193,9 +193,17 @@ fn end(move r: Running) needs { onset.os.mac.cf.Cf, Events } {
         if t.runs.load(.Acquire) { wake(t) }
     })
     std.sys.Thread.join(move thread)
+    tap.with({ t =>
+        for held in [t.port.swap(0, .AcqRel), t.run_loop.swap(0, .AcqRel), t.source.swap(0, .AcqRel)] {
+            if move onset.os.mac.cf.given(held) is .Some(object) { onset.os.mac.cf.release(move object) }
+        }
+    })
     onset.os.context.take_back_with<Tap>(number, drop)
     Shared.release_with(move tap, drop)
 }
+
+/// The address of an object that stays alive until `end`.
+fn held(object: onset.os.mac.cf.Ref) -> u64 needs { onset.os.mac.cf.Cf } { onset.os.mac.cf.keep(onset.os.mac.cf.Cf.retain_object(object)) }
 
 /// Has `woken` run on the thread of the tap.
 fn wake(t: Tap) needs { onset.os.mac.cf.Cf, Events } {
@@ -303,7 +311,7 @@ fn with_tap(t: Tap, number: u64, wants_swallow: bool) needs { System } {
     defer onset.os.mac.cf.release(move tap)
     t.is_active_tap.store(kind is .Active, .Release)
     t.swallows.store(swallow_enabled, .Release)
-    t.port.store(tap.as_ref().address(), .Release)
+    t.port.store(held(tap.as_ref()), .Release)
     if move Events.tap_source(.None, tap.as_ref(), 0) is .Some(source) {
         run(t, number, .Some(source.as_ref()))
         Events.tap_enable(tap.as_ref(), false)
@@ -321,8 +329,8 @@ fn run(t: Tap, number: u64, taps: Option<onset.os.mac.cf.Ref>) needs { onset.os.
     if move Events.source_new(.None, 0, context) is .Some(source) {
         Events.loop_add(here, source.as_ref(), modes)
         if taps is .Some(tap) { Events.loop_add(here, tap, modes) }
-        t.run_loop.store(here.address(), .Release)
-        t.source.store(source.as_ref().address(), .Release)
+        t.run_loop.store(held(here), .Release)
+        t.source.store(held(source.as_ref()), .Release)
         t.runs.store(true, .Release)
         t.ready.notify_all()
         Events.loop_run()
