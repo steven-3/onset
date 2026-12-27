@@ -1,0 +1,16 @@
+namespace compare.text.request.ask
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "prompt_instructions" => c.run(onset.text.request.ask.prompt_instructions)
+        "item_text" => c.run<str, str> { text => onset.text.request.ask.item_text(text).to_owned() }
+        "is_item" => c.run(onset.text.request.ask.is_item)
+        "is_lettered" => c.run(onset.text.request.ask.is_lettered)
+        _ => {}
+    }
+}
+
+@export("compare_text_request_ask")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

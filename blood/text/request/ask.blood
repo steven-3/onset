@@ -1,0 +1,228 @@
+namespace onset.text.request.ask
+
+// What a model is asked about a prompt. The instructions are the same for every request, so a model that
+// keeps what it has read reads them once. The port of `crates/inflect-text/src/request/ask.rs`.
+
+@derive(Copy, Eq)
+pub enum Part {
+    /// The whole prompt.
+    Whole
+    /// The lines of a group.
+    Lines
+    /// The line that says what to do.
+    Lead
+}
+
+const RULES: str = """
+    You turn notes from a dictation into the prompt that the speaker would have typed to a coding assistant after thinking for a moment. A prompt has a first line and lines with the details. Write only the part that is asked for.
+    The first line is one plain sentence of at most 12 words. It starts with a verb and names the main thing to do, to fix or to find out. It has no details, no reasons and no list.
+    The lines each start with "- ": one short line for every note, in the same order, as an instruction or a plain fact. Go through the notes one by one and leave none out. Keep every reason, condition, name, file, path, command and number, every "not", "don't", "only" and "if", and every "I think" and "maybe". Keep "should" and "I want", or write an instruction. Use the speaker's own words, but write them the way people type, not the way they talk. When the speaker corrects something, write only the corrected version.
+    Never add a requirement, a heading or an answer.
+    """
+
+const CHAT: str = """
+    The chat window.
+    It jumps to the top every time a new message comes in.
+    That's really annoying when you're reading.
+    It should stay where it is, and only if I'm already at the bottom it should scroll down.
+    """
+
+const REPORT: str = """
+    I've been looking at the report page and there's a couple of things.
+    The table is too wide, on my 13 inch screen I have to scroll sideways, and nobody needs the ID column, so take that out.
+    The totals should be at the top, not at the bottom, because people don't scroll.
+    The filter, it forgets what I picked when I reload.
+    It should remember that.
+    We had that before in version 3, so maybe it's still in there somewhere.
+    Don't bring back the old filter design.
+    """
+
+/// The instructions for every request about a prompt, to a model that also writes first lines or to one
+/// that does not. Apple's model does well with few examples, and reads the instructions again for every
+/// request.
+pub fn prompt_instructions(leads: bool) -> str {
+    let out = std.text.with_capacity(6_000)
+    out.push(RULES)
+    out.push("\n\nExamples:")
+    if !leads {
+        add(
+            mut out,
+            .Whole,
+            """
+            Rename the helper file to dates.ts, and don't touch the imports in the old folder, because the old folder goes away next week anyway.
+            """,
+            """
+            Rename the helper file to dates.ts, but don't touch the imports in the old folder, because it goes away next week anyway.
+            """
+        )
+    }
+    add(
+        mut out,
+        .Whole,
+        """
+        I want the reminder mail to go out at 8.
+        No, at 9 in the morning.
+        It should have the name of the project in the subject.
+        I get like two of them, or not two, more like four of them every day, so there should only be one a day.
+        The text, I don't really have a problem with the text, leave that alone.
+        """,
+        """
+        Send the reminder mail at 9 in the morning.
+        - Put the name of the project in the subject.
+        - I get about four of them every day. Send only one a day.
+        - Leave the text alone.
+        """
+    )
+    if leads {
+        add(
+            mut out,
+            .Lines,
+            """
+            It jumps to the top every time a new message comes in.
+            That's really annoying when you're reading.
+            It should stay where it is, and only if I'm already at the bottom it should scroll down.
+            """,
+            """
+            - It jumps to the top every time a new message comes in. That's annoying when you're reading.
+            - Keep it where it is, and only scroll down if I'm already at the bottom.
+            """
+        )
+    }
+    if leads {
+        add(
+            mut out,
+            .Lead,
+            CHAT,
+            """
+            Stop the chat window from jumping to the top when a new message comes in.
+            """
+        )
+    }
+    add(
+        mut out,
+        .Lines,
+        """
+        The table is too wide, on my 13 inch screen I have to scroll sideways, and nobody needs the ID column, so take that out.
+        The totals should be at the top, not at the bottom, because people don't scroll.
+        """,
+        """
+        - The table is too wide: on my 13 inch screen I have to scroll sideways. Take out the ID column, nobody needs it.
+        - Put the totals at the top, not at the bottom, because people don't scroll.
+        """
+    )
+    if leads {
+        add(
+            mut out,
+            .Lead,
+            REPORT,
+            """
+            Fix the table, the totals and the filter on the report page.
+            """
+        )
+    }
+    if !leads {
+        add(
+            mut out,
+            .Lines,
+            """
+            We had that before in version 3, so maybe it's still in there somewhere.
+            Don't bring back the old filter design.
+            """,
+            """
+            - We had that before in version 3, so maybe it's still in there somewhere.
+            - Don't bring back the old filter design.
+            """
+        )
+    }
+    if leads {
+        add(
+            mut out,
+            .Lead,
+            """
+            The upload fails for one out of five people.
+            I don't want you to just raise the timeout.
+            Find out why it fails.
+            My guess is the proxy, but I'm not sure.
+            """,
+            """
+            Find out why the upload fails for one out of five people.
+            """
+        )
+    }
+    if !leads {
+        add(
+            mut out,
+            .Lines,
+            """
+            What I want is that it asks me before it overwrites a file.
+            It keeps opening the old folder, like the one from last week.
+            """,
+            """
+            - It should ask me before it overwrites a file.
+            - Don't keep opening the old folder, like the one from last week.
+            """
+        )
+    }
+    if !leads {
+        add(
+            mut out,
+            .Whole,
+            """
+            The chat window.
+            It jumps to the top every time a new message comes in.
+            That's really annoying when you're reading.
+            It should stay where it is, and only if I'm already at the bottom it should scroll down.
+            I think it's only since we changed the list, but I'm not sure.
+            """,
+            """
+            Stop the chat window from jumping to the top when a new message comes in.
+            - That's annoying when you're reading.
+            - Keep it where it is, and only scroll down if I'm already at the bottom.
+            - I think it started when we changed the list, but I'm not sure.
+            """
+        )
+    }
+    out
+}
+
+/// Adds an example: notes, and what a good answer to them is.
+priv fn add(mut out: str, part: Part, notes: str, wrote: str) {
+    out.push("\n")
+    out.push(about(part, notes))
+    out.push("\n")
+    out.push(wrote)
+    out.push("\n")
+}
+
+/// The request for one part of a prompt. No two parts of a dictation have the same.
+pub fn about(part: Part, notes: str) -> str {
+    let ask = match part {
+        .Whole => "Write the whole prompt."
+        .Lines => "Write only the lines."
+        .Lead => "Write only the first line."
+    }
+    "<transcript>\n$notes\n</transcript>\n$ask"
+}
+
+pub fn is_item(line: str) -> bool { item_text(line).len() < onset.core.chars.trim(line).len() }
+
+/// "A. We wait for legal", as a list by letters is written.
+pub fn is_lettered(line: str) -> bool { line.len() > 2 && std.text.is_ascii_upper(line.byte(0)) && line.matches_at(1, ". ") }
+
+/// A line without its "- " or "2. ".
+pub fn item_text(whole: str) -> view str {
+    let line = onset.core.chars.trim(whole)
+    let mark: u64 = 0
+    if line.starts_with("- ") || line.starts_with("* ") {
+        mark = 2
+    } else if line.starts_with("• ") {
+        mark = 4
+    } else if is_lettered(line) {
+        mark = 3
+    } else {
+        let digits: u64 = 0
+        while digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) { digits += 1 }
+        if digits > 0 && (line.matches_at(digits, ". ") || line.matches_at(digits, ") ")) { mark = digits + 1 }
+    }
+    onset.core.chars.trim(line[mark..])
+}

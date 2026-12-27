@@ -1,0 +1,38 @@
+namespace compare.text.request.lines
+
+@derive(std.Json)
+priv struct Seen { text: str, joined: str, marks: str, goes_on: Option<str> }
+
+priv fn seen(text: str) -> Vec<Seen> {
+    onset.text.request.lines.lines(text).map({ line =>
+        let marks = ""
+        if line.step { marks.push("step ") }
+        if line.topic { marks.push("topic ") }
+        if line.follows { marks.push("follows ") }
+        if line.aside { marks.push("aside") }
+        Seen { text: line.text.clone(), joined: line.joined.clone(), marks, goes_on: line.goes_on.clone() }
+    })
+}
+
+priv fn announced(text: str) -> Option<str> {
+    let .Some(count) = onset.text.request.lines.announced_count(text) else { return .None }
+    if count is .Some(n) { .Some("$n") } else { .Some("some") }
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "lines" => c.run(seen)
+        "spoken_list" => c.run(onset.text.request.lines.spoken_list)
+        "announces_a_count" => c.run(onset.text.request.lines.announces_a_count)
+        "announces_with_words" => c.run(onset.text.request.lines.announces_with_words)
+        "announced_count" => c.run(announced)
+        "ended" => c.run(onset.text.request.lines.ended)
+        "decapitalized" => c.run(onset.text.request.lines.decapitalized)
+        _ => {}
+    }
+}
+
+@export("compare_text_request_lines")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

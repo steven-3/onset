@@ -1,0 +1,429 @@
+namespace onset.text.request.points
+
+// What belongs together in a prompt. A line that only says something with the one before it stays
+// beside it, so a point is said once and whole: "You hit enter and it closes the keyboard. That drove
+// me crazy. It should add a line." `layout.blood` says how the points stand on the page. The port of
+// `crates/inflect-text/src/request/points.rs`.
+
+/// A point of more words than this is hard to read at once.
+pub const LONG_POINT: u64 = 70
+/// After "the last thing is a question", a point of up to this many words has only begun.
+const HARDLY_SAID: u64 = 20
+/// "The search is a mess": what follows up to this many words may say more about it.
+const FEW_TO_TELL: u64 = 15
+/// "I'm good at chess. I'm bad at cards.": two sentences this short are one thought.
+const A_FEW_WORDS: u64 = 8
+
+/// The lines of each point, in the order they were said.
+pub fn points(lines: [onset.text.request.lines.Line]) -> Vec<Vec<u64>> {
+    let row = in_a_row(lines)
+    let asks_for_a_text = lines.len() > 0 && wants_something_made(lines[0])
+    let out: Vec<Vec<u64>> = []
+    let words: u64 = 0
+    for at in 0..lines.len() {
+        let count = lines[at].words()
+        if out.len() > 0 && words + count <= LONG_POINT && stays(lines, row, out[out.len() - 1], at, words, asks_for_a_text) {
+            out[out.len() - 1].push(at)
+            words += count
+        } else {
+            out.push([at])
+            words = count
+        }
+    }
+    out
+}
+
+/// The line at `at` stands beside `point`, which has `words` words.
+priv fn stays(lines: [onset.text.request.lines.Line], row: [Option<u64>], point: [u64], at: u64, words: u64, asks_for_a_text: bool) -> bool {
+    let text = lines[at].text
+    if lines[at].step || lines[at].topic || lines[at].aside || lines[at].follows || row[at].is_some() { return false }
+    let counted = false
+    let counted_on = false
+    for k in point {
+        if lines[k].step || lines[k].topic { return false }
+        if row[k] is .Some(nth) {
+            counted = true
+            if nth > 0 { counted_on = true }
+        }
+    }
+    // "When an order has both" is about the first one too.
+    if counted_on && speaks_of_both(text) { return false }
+    if goes_on_with(lines, point, at, asks_for_a_text) { return true }
+    if words <= HARDLY_SAID && leads_on(lines[point[0]].text) { return true }
+    if opens_a_point(text) { return false }
+    // What is said between "the first one" and "the second one".
+    if counted && row[at..].any({ which => which.is_some() }) { return true }
+    words <= FEW_TO_TELL && tells_more(lines[point[0]].text, text)
+}
+
+/// Whether the line at `at` says something only with the ones of `point`, which stand before it.
+priv fn goes_on_with(lines: [onset.text.request.lines.Line], point: [u64], at: u64, asks_for_a_text: bool) -> bool {
+    let text = lines[at].text
+    let last = lines[at - 1].text
+    if leads_on(last) { return true }
+    if opens_a_point(text) { return false }
+    let joined = lines[at].joined
+    let end = onset.core.strings.find(joined, { c => c == ' ' || c == ',' }) ?? joined.len()
+    let first: view str = joined[..end]
+    // "But the search is a mess" goes on to the search.
+    if first.eq_ignore_ascii_case("but") && !opens_with_a_thing(text) { return true }
+    if first.eq_ignore_ascii_case("for") {
+        let words = onset.text.request.words.words_of(text)
+        let second = onset.text.request.words.lower_at(words, 1)
+        if second == "example" || second == "instance" { return true }
+    }
+    // "So maybe we need a limit" draws from what was said.
+    let asks = text.ends_with("?")
+    if first.eq_ignore_ascii_case("so") && !asks && draws_from(text) { return true }
+    if last.ends_with("?") && !asks && answers(text) { return true }
+    // "Write an ad. ... The number is 12. Don't make it sound like a bank.": "it" is the ad. "Call it
+    // Otto" says what the thing just named is.
+    let names = first.eq_ignore_ascii_case("call") || first.eq_ignore_ascii_case("name")
+    if asks_for_a_text && !names && onset.text.request.words.is_order(text) && !onset.text.request.words.is_order(last) && !names_those(text) { return false }
+    if points_back(text) || is_one_more_of_a_kind(last, text) { return true }
+    // A new question is a new point, also when it names something that was named.
+    if asks {
+        let told: u64 = 0
+        for k in point { told += lines[k].words() }
+        if told > HARDLY_SAID { return false }
+    }
+    if says_why(last, text) { return true }
+    // Whether it goes on about a thing the point has named: "the first result was a playlist and the
+    // band was eighth", "the band should come first". "The cancel button" is not "the save button".
+    let things = things_in(text)
+    if things.len() == 0 { return false }
+    for k in point {
+        let before = lines[k].text
+        // "Three lists: the open ones, the late ones, and the old ones" names what the next lines are
+        // about, one after the other.
+        if before.contains(":") && before.contains(",") { continue }
+        if things_in(before).any({ thing => things.contains(thing) }) { return true }
+    }
+    false
+}
+
+priv fn speaks_of_both(text: str) -> bool {
+    let words = onset.text.request.words.words_of(text)
+    for at in 0..std.num.min(words.len(), 6) {
+        let word = words[at].lower
+        if word == "both" || word == "either" || word == "neither" { return true }
+    }
+    false
+}
+
+/// "The first one ...", "The second one ...": which one each line begins, when at least two are said
+/// in their order.
+pub fn in_a_row(lines: [onset.text.request.lines.Line]) -> Vec<Option<u64>> {
+    let out = Vec.filled<Option<u64>>(lines.len(), .None)
+    let run: Vec<u64> = []
+    for at in 0..lines.len() {
+        if ordinal(lines[at].text) is .Some(which) {
+            if which == run.len() {
+                run.push(at)
+            } else if which == 0 && run.len() < 2 {
+                run = [at]
+            }
+        }
+    }
+    if run.len() > 1 { for which in 0..run.len() { out[run[which]] = .Some(which) } }
+    out
+}
+
+/// 0 for "The first one is slow", "First topic, the letter".
+pub fn ordinal(text: str) -> Option<u64> {
+    let words = onset.text.request.words.first_words(text, 2)
+    let at: u64 = if onset.text.request.words.lower_at(words, 0) == "the" { 1 } else { 0 }
+    match onset.text.request.words.lower_at(words, at) {
+        "first" => .Some(0)
+        "second" => .Some(1)
+        "third" => .Some(2)
+        "fourth" => .Some(3)
+        "fifth" => .Some(4)
+        "sixth" => .Some(5)
+        _ => .None
+    }
+}
+
+/// "Write me a letter", "I need a plan for the summer": what comes next says how it should be.
+pub fn wants_something_made(line: onset.text.request.lines.Line) -> bool {
+    let words = onset.text.request.words.first_words(line.text, 4)
+    let second = onset.text.request.words.lower_at(words, 1)
+    let third = onset.text.request.words.lower_at(words, 2)
+    match onset.text.request.words.lower_at(words, 0) {
+        "write" | "draft" | "create" | "plan" | "design" | "draw" | "build" => true
+        "find" | "make" | "give" | "help" => second == "me" || second == "us" || second == "a" || second == "an"
+        "can" | "could" => second == "you" && (third == "make" || third == "plan" || third == "design" || third == "draw" || third == "build")
+        "i" | "we" => (second == "need" || second == "want") && (third == "a" || third == "an")
+        "what" => second == "i" && (third == "need" || third == "want") && onset.text.request.words.lower_at(words, 3) == "is"
+        _ => false
+    }
+}
+
+/// "Maybe we need a limit", "I'd rather wait".
+priv fn draws_from(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 1)
+    let draws = match onset.text.request.words.lower_at(words, 0) {
+        "maybe" | "i" | "i'd" | "i'm" | "we" => true
+        _ => false
+    }
+    draws && !onset.text.request.words.is_order(text)
+}
+
+/// "I'd say keep both", "I think so", "If so, that's bad" after a question.
+priv fn answers(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 2)
+    let second = onset.text.request.words.lower_at(words, 1)
+    match onset.text.request.words.lower_at(words, 0) {
+        "yes" | "no" | "probably" | "because" => true
+        "if" => second == "so" || second == "not" || second == "yes" || second == "no"
+        "i" => second == "think" || second == "guess" || second == "don't" || second == "believe" || second == "suppose"
+        "i'd" => second == "say"
+        _ => false
+    }
+}
+
+/// "Take that out", "call them": what the order is about was said just before.
+priv fn names_those(text: str) -> bool {
+    for word in onset.text.request.words.first_words(text, 4) {
+        match word.lower {
+            "that" | "this" | "those" | "these" | "them" | "him" | "her" | "there" => { return true }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// "I'm good at chess. I'm bad at cards.", "I have the receipts. I kept the box."
+priv fn is_one_more_of_a_kind(last: str, text: str) -> bool {
+    // "The same for the other page." "Same style as on the other page" says how the thing should be.
+    let words = onset.text.request.words.first_words(text, 3)
+    let second = onset.text.request.words.lower_at(words, 1)
+    let same = match onset.text.request.words.lower_at(words, 0) {
+        "the" => second == "same" && match onset.text.request.words.lower_at(words, 2) {
+            "for" | "in" | "on" | "with" | "goes" => true
+            _ => false
+        }
+        "same" => second != "style"
+        _ => false
+    }
+    same || (is_of_me(last) && is_of_me(text))
+}
+
+priv fn is_of_me(text: str) -> bool {
+    if text.ends_with("?") { return false }
+    let words = onset.text.request.words.first_words(text, A_FEW_WORDS + 1)
+    let of_me = match onset.text.request.words.lower_at(words, 0) {
+        "i" | "i'm" | "i've" | "we" | "we're" | "we've" => true
+        _ => false
+    }
+    of_me && words.len() <= A_FEW_WORDS && !onset.text.request.words.wishes(text)
+}
+
+/// "Don't merge them. Merging text has never gone well."
+priv fn says_why(last: str, text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 1)
+    let doing = onset.text.request.words.lower_at(words, 0)
+    if !doing.ends_with("ing") { return false }
+    let done = onset.text.request.words.key(doing)
+    for word in onset.text.request.words.words_of(last) {
+        if !onset.text.request.words.is_empty_word(word.lower) && onset.text.request.words.key(word.lower) == done { return true }
+    }
+    false
+}
+
+/// "Now the stuff that's not good.", "The last thing, and this is more of a question.": what it is
+/// about comes next.
+priv fn leads_on(text: str) -> bool {
+    if !text.ends_with(".") { return false }
+    let words = onset.text.request.words.first_words(text, 11)
+    if words.len() > 10 { return false }
+    let second = onset.text.request.words.lower_at(words, 1)
+    match onset.text.request.words.lower_at(words, 0) {
+        "now" | "then" => second == "the"
+        "the" => is_which(second) && onset.text.request.words.lower_at(words, 2) == "thing"
+        _ => false
+    }
+}
+
+priv fn is_which(word: str) -> bool { word == "last" || word == "other" || word == "next" || word == "first" }
+
+/// Words by which a speaker goes on to something else.
+pub fn opens_a_point(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 3)
+    let second = onset.text.request.words.lower_at(words, 1)
+    let third = onset.text.request.words.lower_at(words, 2)
+    match onset.text.request.words.lower_at(words, 0) {
+        "separately" | "secondly" | "finally" | "lastly" | "another" | "next" | "first" | "second" | "third" => true
+        // "Back to the letter".
+        "back" => second == "to"
+        "going" => second == "back" && third == "to"
+        // "Otherwise nobody finds it" needs what was said, "otherwise go ahead" does not.
+        "otherwise" => onset.text.request.words.is_order(onset.core.strings.trim_start_set(text[words[0].end..], ", "))
+        // "When you're done with that, compare the two."
+        "when" | "once" => (second == "you're" || second == "that's" || second == "it's" || second == "this") && third == "done"
+        "what" => second == "i" && (third == "want" || third == "need" || third == "would" || third == "really")
+        "the" => is_which(second) && third == "thing"
+        _ => leads_on(text) || is_about_all(text)
+    }
+}
+
+/// "Fix all of them", "do both today": it is about every point before it.
+priv fn is_about_all(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 7)
+    for at in 1..std.num.min(words.len(), 6) {
+        if words[at].lower != "all" && words[at].lower != "both" { continue }
+        match onset.text.request.words.lower_at(words, at + 1) {
+            "of" | "these" | "those" | "three" | "four" | "" | "and" => { return onset.text.request.words.is_order(text) }
+            _ => {}
+        }
+    }
+    false
+}
+
+pub fn opens_with_a_thing(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 2)
+    let which = match onset.text.request.words.lower_at(words, 0) {
+        "the" | "my" | "our" | "a" | "an" => true
+        _ => false
+    }
+    which && words.len() > 1 && !onset.text.request.words.is_empty_word(words[1].lower)
+}
+
+/// "The search is a mess. You type a title and you get every book": what happens, after the few words
+/// that say of what.
+priv fn tells_more(first: str, text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 1)
+    let happens = match onset.text.request.words.lower_at(words, 0) {
+        "you" | "i" | "we" | "when" | "whenever" | "if" | "sometimes" => true
+        _ => false
+    }
+    // "I'm bad at cards. I have two hours a day": the second says nothing of cards.
+    happens && (first.starts_with("There") || opens_with_a_thing(first)) && tells(first) && tells(text)
+}
+
+/// `wishes` is so for every order.
+priv fn tells(text: str) -> bool { !text.ends_with("?") && !onset.text.request.words.wishes(text) }
+
+/// Whether the first thing `text` speaks of was named before: "That drove me crazy", "I think it's
+/// because we wait", "Look into that and fix it", "Find out why".
+pub fn points_back(text: str) -> bool {
+    let words = onset.text.request.words.words_of(text)
+    let is_order = onset.text.request.words.is_order(text)
+    // Behind the verb of an order: "mention" in "don't mention that".
+    let object = std.u64.MAX
+    if is_order {
+        let at: u64 = 0
+        while onset.text.request.words.leads_to_an_order(words[at].lower) { at += 1 }
+        let verb = words[at].lower
+        object = at + 1
+        if verb == "don't" || verb == "never" || verb == "let's" || verb == "double" { object += 1 }
+    }
+    for at in 0..words.len() {
+        let word = words[at].lower
+        let before: view str = if at > 0 { words[at - 1].lower } else { "" }
+        let next = onset.text.request.words.lower_at(words, at + 1)
+        match word {
+            "it" => { return !is_weather(words, at) && !is_a_wish(words, at) }
+            "its" | "it's" | "it'll" | "it'd" | "they" | "they're" | "them" | "their" | "he" | "he's" | "he'll" | "she's"
+                | "she'll" | "they'll" | "she" | "him" | "his" | "her" | "instead" | "both" | "ones" | "those" => { return true }
+            // "There's this gap" names something new, and "this button" may be the one in sight.
+            "this" | "these" => { return next.len() == 0 || onset.text.request.words.is_empty_word(next) }
+            "that" | "that's" => {
+                if !leads_to_a_clause(before) { return true }
+                continue
+            }
+            "there" => {
+                if says_of_those(words, at) { return true }
+                // "Is there a way to see it?"
+                let asks = match before {
+                    "is" | "are" | "was" | "were" | "isn't" | "aren't" => true
+                    _ => false
+                }
+                let states = match next {
+                    "is" | "are" | "was" | "were" | "should" | "must" | "has" => true
+                    _ => false
+                }
+                if !asks && !states { return true }
+                continue
+            }
+            _ => {}
+        }
+        // "I already saw a few."
+        if at + 1 == words.len() && (word == "few" || word == "some" || word == "none" || word == "more") { return true }
+        if word == "a" && next == "few" { continue }
+        let is_article = match word {
+            "the" | "a" | "an" | "my" | "our" | "your" | "every" | "each" | "another" | "any" | "some" | "all" | "no" | "one" => true
+            _ => false
+        }
+        if is_article {
+            if next.len() > 0 && !onset.text.request.words.is_empty_word(next) { return false }
+            continue
+        }
+        if at == 0 && (word == "like" || word == "because") { return true }
+        // "I lost two of them".
+        if next == "of" { continue }
+        if words[at].is_hard() { return false }
+        if onset.text.request.words.is_empty_word(word) { continue }
+        // "Don't write dream home, everybody writes that" names it itself.
+        if at >= object && word.len() > 3 && !word.ends_with("ly") { return false }
+        // "Users can't sign in because it hangs."
+        if at == 0 && !is_order && word != "right" && word != "maybe" && word != "nobody" && word != "currently" { return false }
+    }
+    is_order && !onset.text.request.check.names_something(text) && !onset.text.request.check.rules_out(text)
+}
+
+/// "It might rain on Sunday."
+priv fn is_weather(words: [onset.text.request.words.Word], it: u64) -> bool {
+    for at in it + 1..std.num.min(words.len(), it + 4) {
+        match words[at].lower {
+            "rain" | "rains" | "raining" | "snow" | "snows" => { return true }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// "It would be nice if the header ..."
+priv fn is_a_wish(words: [onset.text.request.words.Word], it: u64) -> bool {
+    let may = onset.text.request.words.lower_at(words, it + 1)
+    if (may != "would" && may != "might" && may != "could") || onset.text.request.words.lower_at(words, it + 2) != "be" { return false }
+    words[it..].any({ word => word.lower == "if" })
+}
+
+/// "I think that the page ...", "make sure that users ...", "everything that breaks".
+priv fn leads_to_a_clause(word: str) -> bool {
+    match word {
+        "think" | "sure" | "say" | "says" | "know" | "hope" | "mean" | "means" | "everything" | "something" | "anything"
+            | "nothing" | "all" | "so" => true
+        _ => false
+    }
+}
+
+/// "There are maybe 20 of those."
+priv fn says_of_those(words: [onset.text.request.words.Word], there: u64) -> bool {
+    for at in there + 1..words.len() {
+        let word = words[at].lower
+        if words[at - 1].lower == "of" && (word == "those" || word == "them" || word == "these") { return true }
+    }
+    false
+}
+
+/// "The band", "a photo", "the actual band": what a text speaks of, by the word after its article.
+priv fn things_in(text: str) -> Vec<str> {
+    let words = onset.text.request.words.words_of(text)
+    let out: Vec<str> = []
+    for before in 1..words.len() {
+        let is_article = match words[before - 1].lower {
+            "the" | "a" | "an" | "my" | "our" | "your" | "that" | "this" | "no" => true
+            _ => false
+        }
+        if !is_article { continue }
+        let says_which = match words[before].lower {
+            "actual" | "whole" | "entire" | "same" | "new" | "old" | "current" | "real" | "right" => true
+            _ => false
+        }
+        let thing = onset.text.request.words.lower_at(words, if says_which { before + 1 } else { before })
+        if thing.len() > 0 && thing != "ones" && !onset.text.request.words.is_empty_word(thing) { out.push(onset.text.request.words.key(thing)) }
+    }
+    out
+}

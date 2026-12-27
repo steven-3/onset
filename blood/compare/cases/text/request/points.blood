@@ -1,0 +1,23 @@
+namespace compare.text.request.points
+
+priv fn made(text: str) -> Vec<bool> {
+    onset.text.request.lines.lines(text).map({ line => onset.text.request.points.wants_something_made(line) })
+}
+
+priv fn table(name: str, mut c: compare.Call) {
+    match name {
+        "points" => c.run<str, Vec<Vec<u64>>> { text => onset.text.request.points.points(onset.text.request.lines.lines(text)) }
+        "in_a_row" => c.run<str, Vec<Option<u64>>> { text => onset.text.request.points.in_a_row(onset.text.request.lines.lines(text)) }
+        "wants_something_made" => c.run(made)
+        "ordinal" => c.run(onset.text.request.points.ordinal)
+        "opens_a_point" => c.run(onset.text.request.points.opens_a_point)
+        "opens_with_a_thing" => c.run(onset.text.request.points.opens_with_a_thing)
+        "points_back" => c.run(onset.text.request.points.points_back)
+        _ => {}
+    }
+}
+
+@export("compare_text_request_points")
+pub fn run(name: [u8], input: [u8], time: bool, mut out: [u8]) -> u64 {
+    compare.answer(name, input, time, mut out, table)
+}

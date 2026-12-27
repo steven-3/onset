@@ -1,20 +1,454 @@
 namespace onset.text.request
 
-// A dictation as the lines of a prompt. The port of `crates/inflect-text/src/request/mod.rs`, so far
-// only what other modules use.
+// A dictation as a prompt for an AI assistant. A short request is one paragraph, a few things to do are one
+// plain line and a list, and what tells more is paragraphs, one for each point (`request/points.blood`). The
+// rules write it by themselves (`request/lines.blood`). A language model says the lines the way people type
+// (`request/ask.blood`), and each line it writes is used only when it says what was said, no more and no less
+// (`request/check.blood`). The port of `crates/inflect-text/src/request/mod.rs`.
+
+/// A request of one or two sentences up to this many words stays one line.
+pub const ONE_LINE: u64 = 30
+/// A group of lines a model writes at once ends at the first line end past this many words,
+const ENOUGH: u64 = 15
+/// and before a line that would take it past this many.
+const MOST: u64 = 30
+/// A first line longer than this says more than what to do.
+pub const LONGEST_LEAD: u64 = 20
 
 /// A dictation as the rules turn it into a prompt, and what a model is asked about it.
 pub struct PromptDraft {
+    lines: Vec<onset.text.request.lines.Line> = []
     /// The words themselves, for a dictation with no line that says something, and for one the
     /// speaker laid out as a list.
     words: str
+    /// The words end without a mark, as a command does.
+    open: bool = true
+    /// Another language than English: only the layout is made.
+    foreign: bool = false
+}
+
+/// What the model that is asked can do.
+@derive(Copy)
+pub struct Model {
+    /// Its first line can be trusted.
+    pub leads: bool
+    /// It writes all of the prompt at once.
+    pub whole: bool
+}
+
+/// What a model made of a prompt, as far as it is used.
+pub struct PromptRewrite {
+    pub text: str
+    /// Some of it is the model's.
+    pub used: bool
+    /// Why some of the model's text was left out.
+    pub refused: Option<onset.text.accept.RejectReason>
 }
 
 /// `words` is the dictation after the word rules, in the speaker's sentences.
-pub fn PromptDraft.new(_words: str, _formatting: onset.text.smart.Formatting) -> PromptDraft { onset.text.not_ported.yet() }
+pub fn PromptDraft.new(words: str, formatting: onset.text.smart.Formatting) -> PromptDraft {
+    let open = onset.core.chars.last(words) is .Some(c) && std.text.is_alphanumeric(c)
+    if formatting == .Foreign || onset.text.smart.english.looks_foreign(words) { return PromptDraft { words: "$words", open, foreign: true } }
+    if onset.text.request.lines.spoken_list(words) is .Some(listed) { return PromptDraft { words: listed, open } }
+    PromptDraft { lines: onset.text.request.lines.lines(words), words: "$words", open }
+}
 
 /// A text that is finished as it is, such as a command for a terminal.
-pub fn PromptDraft.as_typed(_text: str) -> PromptDraft { onset.text.not_ported.yet() }
+pub fn PromptDraft.as_typed(text: str) -> PromptDraft { PromptDraft { words: "$text" } }
+
+/// Whether the text is in a language the check of a model's lines cannot read.
+pub fn PromptDraft.is_foreign(draft: PromptDraft) -> bool { draft.foreign }
+
+/// The words before they are laid out.
+pub fn PromptDraft.words(draft: PromptDraft) -> str { draft.words.clone() }
 
 /// The prompt as the rules write it.
-pub fn PromptDraft.text(_draft: PromptDraft) -> str { onset.text.not_ported.yet() }
+pub fn PromptDraft.text(draft: PromptDraft) -> str {
+    if draft.foreign { return foreign_lines(draft.words) }
+    if draft.lines.len() == 0 { return draft.words.clone() }
+    if draft.is_one_line() { return draft.one_line() }
+    laid_out(draft.lines)
+}
+
+/// What to ask a model, each text to be sent beside `prompt_instructions`, the most useful last ones first.
+pub fn PromptDraft.asks(draft: PromptDraft, model: Model) -> Vec<str> {
+    let asks: Vec<str> = []
+    if !draft.is_worth_asking() { return asks }
+    if model.whole {
+        asks.push(draft.ask(.Whole, 0, draft.lines.len()))
+        return asks
+    }
+    let groups = draft.groups()
+    for at in 0..groups.len() {
+        // The last lines are still good in the speaker's words when time runs out.
+        if at + 1 == groups.len() && model.leads && draft.wants_a_lead() { asks.push(draft.asks_for_lead()) }
+        asks.push(draft.ask(.Lines, groups[at].start, groups[at].end))
+    }
+    if groups.len() == 0 && model.leads && draft.wants_a_lead() { asks.push(draft.asks_for_lead()) }
+    asks
+}
+
+/// Little is left to say better in a few words, and nobody waits for it. Questions stay as they are.
+priv fn PromptDraft.is_worth_asking(draft: PromptDraft) -> bool { !draft.lines.all({ line => line.text.ends_with("?") }) && !draft.is_one_line() }
+
+/// Steps say what to do by themselves.
+priv fn PromptDraft.wants_a_lead(draft: PromptDraft) -> bool {
+    !draft.lines[0].step && !(draft.lines.len() > 1 && draft.lines[1].step) && !onset.text.request.lines.announces_with_words(draft.lines[0].text)
+}
+
+/// The first line a model wrote before the speaker was done, when what came after leaves it right. The model
+/// need not be asked for another one. `answer` gives the answer to a text from `asks`.
+pub fn PromptDraft.early_lead(draft: PromptDraft, answer: str -> Option<str>) -> Option<str> {
+    let count = draft.lines.len()
+    let end = count
+    while end > count - count / 2 {
+        end -= 1
+        if turns(draft.lines[end].text) { return .None }
+        if answer(draft.ask(.Lead, 0, end)) is .Some(wrote) {
+            let checked = onset.text.request.check.Checked.new(draft.lines)
+            if checked.lead(wrote) is .Some(lead) { return .Some(lead) }
+        }
+    }
+    .None
+}
+
+/// After such a line the ones before it may no longer hold.
+priv fn turns(text: str) -> bool {
+    takes_back(text) || onset.text.request.words.words_of(text).any({ word => word.lower is "actually" | "instead" | "rather" | "wait" | "forget" })
+}
+
+/// The request for the first line alone.
+pub fn PromptDraft.asks_for_lead(draft: PromptDraft) -> str { draft.ask(.Lead, 0, draft.lines.len()) }
+
+/// Whether it is a request of a few words, which nobody should wait for.
+pub fn PromptDraft.is_short(draft: PromptDraft) -> bool { draft.lines.len() > 0 && draft.count() <= ONE_LINE }
+
+priv fn PromptDraft.count(draft: PromptDraft) -> u64 {
+    let sum: u64 = 0
+    for line in draft.lines { sum += line.words() }
+    sum
+}
+
+/// The prompt with what a model answered. `answer` gives the answer to a text from `asks`.
+pub fn PromptDraft.with_answers(draft: PromptDraft, model: Model, answer: str -> Option<str>) -> PromptRewrite {
+    let checked = onset.text.request.check.Checked.new(draft.lines)
+    if model.whole && draft.is_worth_asking() {
+        let .Some(wrote) = answer(draft.ask(.Whole, 0, draft.lines.len())) else { return draft.by_rules(.None) }
+        return draft.with_whole(wrote, mut checked)
+    }
+    let items: Vec<onset.text.request.check.Out> = []
+    let at: u64 = 0
+    for group in draft.groups() {
+        draft.add_rule_items(at, group.start, mut items)
+        at = group.end
+        if answer(draft.ask(.Lines, group.start, group.end)) is .Some(wrote) {
+            for item in move checked.lines(wrote, group) { items.push(item) }
+        } else {
+            draft.add_rule_items(group.start, group.end, mut items)
+        }
+    }
+    draft.add_rule_items(at, draft.lines.len(), mut items)
+    let lead: Option<str> = .None
+    if model.leads && draft.is_worth_asking() && draft.wants_a_lead() {
+        lead = if answer(draft.asks_for_lead()) is .Some(wrote) { checked.lead(wrote) } else { draft.early_lead(answer) }
+    }
+    draft.finished(lead, items, checked.refused)
+}
+
+priv fn PromptDraft.with_whole(draft: PromptDraft, wrote: str, mut checked: onset.text.request.check.Checked) -> PromptRewrite {
+    let all = onset.core.voice.Span { start: 0, end: draft.lines.len() }
+    let text = onset.core.chars.trim(wrote)
+    let end = text.find_byte_in(0, text.len(), '\n')
+    let first: view str = text[..end]
+    let rest: view str = text[std.num.min(end + 1, text.len())..]
+    if onset.core.chars.trim(rest).len() == 0 || onset.text.request.ask.is_item(first) {
+        let items = checked.lines(wrote, all)
+        return draft.finished(.None, items, checked.refused)
+    }
+    let made = checked.whole(first, rest, all)
+    let items: Vec<onset.text.request.check.Out> = []
+    // The topic is said in the first line. Without one it keeps its own.
+    if made.lead.is_none() && draft.lines[0].topic { draft.add_rule_items(0, 1, mut items) }
+    for item in made.items { items.push(item.clone()) }
+    draft.finished(made.lead, items, checked.refused)
+}
+
+priv fn PromptDraft.by_rules(draft: PromptDraft, refused: Option<onset.text.accept.RejectReason>) -> PromptRewrite {
+    PromptRewrite { text: draft.text(), used: false, refused }
+}
+
+priv fn PromptDraft.finished(draft: PromptDraft, lead: Option<str>, items: [onset.text.request.check.Out], refused: Option<onset.text.accept.RejectReason>) -> PromptRewrite {
+    if lead is .Some(first) { return PromptRewrite { text: draft.assemble(first, items), used: true, refused } }
+    let used = items.any({ item => item.by_model })
+    // With every line as the speaker said it, the rules know best what belongs together.
+    let as_said = items.len() == draft.lines.len()
+    if as_said { for at in 0..items.len() { if items[at].text != draft.lines[at].text { as_said = false } } }
+    if !used || as_said { return PromptRewrite { text: draft.text(), used, refused } }
+    PromptRewrite { text: laid_out(draft.with_lines(items)), used: true, refused }
+}
+
+priv fn PromptDraft.is_one_line(draft: PromptDraft) -> bool {
+    if draft.lines.len() == 1 { return true }
+    if draft.lines.len() != 2 { return false }
+    let line = draft.lines[1]
+    let apart = if draft.lines[0].topic {
+        // "My order. One large pizza and two salads." says nothing of its topic.
+        onset.text.request.words.wishes(line.text)
+            || onset.text.request.words.words_of(line.text).any({ word => onset.text.request.words.is_a_finite_verb(word.lower) })
+    } else {
+        draft.lines[0].step || line.step
+    }
+    !apart && draft.count() <= ONE_LINE
+}
+
+priv fn PromptDraft.one_line(draft: PromptDraft) -> str {
+    let text = draft.lines[0].text.clone()
+    for line in draft.lines[1..] {
+        text.push(" ")
+        text.push(line.joined)
+    }
+    if draft.open && text.ends_with(".") { onset.text.request.lines.cut_last(mut text) }
+    text
+}
+
+priv fn PromptDraft.ask(draft: PromptDraft, part: onset.text.request.ask.Part, from: u64, to: u64) -> str {
+    let notes = ""
+    for at in from..to {
+        if at > from { notes.push("\n") }
+        notes.push(draft.lines[at].text)
+    }
+    onset.text.request.ask.about(part, notes)
+}
+
+/// The lines a model writes together. Where a group ends depends only on what is before it and on the line
+/// after it, so the first groups stay the same while the speaker goes on.
+priv fn PromptDraft.groups(draft: PromptDraft) -> Vec<onset.core.voice.Span> {
+    let out: Vec<onset.core.voice.Span> = []
+    let words: u64 = 0
+    for at in 0..draft.lines.len() {
+        let line = draft.lines[at]
+        if line.step || (line.topic && at == 0) || draft.introduces_steps(at) {
+            words = MOST
+            continue
+        }
+        let count = line.words()
+        let full = words >= ENOUGH || words + count > MOST
+        let last = out.len().saturating_sub(1)
+        if out.len() > 0 && out[last].end == at && (!full || takes_back(line.text)) {
+            out[last].end = at + 1
+            words += count
+        } else {
+            out.push(onset.core.voice.Span { start: at, end: at + 1 })
+            words = count
+        }
+    }
+    out
+}
+
+/// "Do this in this order:" before the steps.
+priv fn PromptDraft.introduces_steps(draft: PromptDraft, at: u64) -> bool {
+    at + 1 < draft.lines.len() && draft.lines[at + 1].step && !draft.lines[at].step
+        && (draft.lines[at].text.ends_with(":") || points_at_steps(draft.lines[at].text))
+}
+
+priv fn PromptDraft.add_rule_items(draft: PromptDraft, from: u64, to: u64, mut items: Vec<onset.text.request.check.Out>) {
+    for at in from..to { items.push(onset.text.request.check.Out { text: draft.lines[at].text.clone(), from: [at], step: draft.lines[at].step, by_model: false }) }
+}
+
+/// The lines with a model's words in place of the speaker's.
+priv fn PromptDraft.with_lines(draft: PromptDraft, items: [onset.text.request.check.Out]) -> Vec<onset.text.request.lines.Line> {
+    let out: Vec<onset.text.request.lines.Line> = []
+    for item in items {
+        if item.from.len() == 0 { continue }
+        let line = draft.lines[item.from[0]].clone()
+        if item.text != line.text {
+            line.text = item.text.clone()
+            line.joined = item.text.clone()
+            line.goes_on = .None
+        }
+        out.push(line)
+    }
+    out
+}
+
+/// The first line a model wrote and the lines under it.
+priv fn PromptDraft.assemble(draft: PromptDraft, wrote: str, items: [onset.text.request.check.Out]) -> str {
+    let lead = "$wrote"
+    let kept: Vec<u64> = []
+    for at in 0..items.len() {
+        let item = items[at]
+        // The topic is said in the first line.
+        if item.from.len() > 0 && draft.lines[0].topic && item.from.all({ line => line == 0 }) { continue }
+        if !item.step {
+            // A line that says the same as the first one or as the line before it.
+            let before: view str = if kept.len() > 0 { items[kept[kept.len() - 1]].text } else { lead }
+            if onset.text.request.check.is_said_again(item.text, before) || onset.text.request.check.is_said_again(item.text, lead) { continue }
+            if kept.len() == 0 && says_it_fuller(item.text, lead) {
+                lead = item.text.clone()
+                continue
+            }
+        }
+        kept.push(at)
+    }
+    if kept.len() > 0 && items[kept[0]].step && lead.ends_with(".") {
+        onset.text.request.lines.cut_last(mut lead)
+        lead.push(":")
+    }
+    let number: u64 = 0
+    for at in kept {
+        if lead.len() > 0 { lead.push("\n") }
+        if items[at].step {
+            number += 1
+            lead.push("$number. ")
+        } else {
+            number = 0
+            lead.push("- ")
+        }
+        lead.push(items[at].text)
+    }
+    lead
+}
+
+/// "I need a script that finds doubles" and "Write a script that finds doubles in downloads": the fuller one
+/// says what to do.
+priv fn says_it_fuller(text: str, lead: str) -> bool {
+    onset.text.request.check.asks(text)
+        && onset.text.request.check.is_all_in(lead.replace(" also ", " "), text)
+        && onset.text.request.words.count(text) <= LONGEST_LEAD + 4
+        && (onset.text.request.words.is_order(text) || !onset.text.request.words.is_order(lead))
+}
+
+/// The speaker's lines, each once, as `request/layout.blood` puts them on the page.
+priv fn laid_out(lines: [onset.text.request.lines.Line]) -> str {
+    let out = ""
+    for block in onset.text.request.layout.blocks(lines) {
+        if !block.is_list {
+            if said(lines, block.lines) is .Some(text) {
+                if out.len() > 0 { out.push("\n\n") }
+                out.push(text)
+            }
+            continue
+        }
+        if out.len() > 0 { out.push("\n\n") }
+        let first = true
+        if said(lines, block.lines) is .Some(text) {
+            let lead = "$text"
+            let steps = block.items.len() > 0 && lines[block.items[0][0]].step
+            let named = block.lines.len() == 1 && block.lines[0] == 0 && lines[0].topic
+            let few = onset.text.request.words.count(lead) <= LONGEST_LEAD
+            if lead.ends_with(".")
+                && (named || (steps && few) || onset.text.request.lines.announced_count(lines[block.lines[block.lines.len() - 1]].text).is_some()) {
+                onset.text.request.lines.cut_last(mut lead)
+                lead.push(":")
+            }
+            out.push(if named { onset.text.accept.tidy.capitalized(lead) } else { lead.clone() })
+            // A paragraph that does not lead to the steps stands apart from them.
+            if steps && !lead.ends_with(":") { out.push("\n") }
+            first = false
+        }
+        let number: u64 = 0
+        for item in block.items {
+            let .Some(text) = said(lines, item) else { continue }
+            if !first { out.push("\n") }
+            first = false
+            let line = lines[item[0]]
+            if line.step {
+                number += 1
+                out.push("$number. $text")
+            } else {
+                out.push("- ")
+                // Below another item, a "but" at the start of one has nothing to turn against.
+                if text.starts_with(line.joined) {
+                    out.push(line.text)
+                    out.push(text[line.joined.len()..])
+                } else {
+                    out.push(text)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The lines of a point together, unless all of them are said again right after.
+priv fn said(lines: [onset.text.request.lines.Line], point: [u64]) -> Option<str> {
+    let kept: Vec<u64> = []
+    for at in point { if !is_said_again_next(lines, at) { kept.push(at) } }
+    if kept.len() == 0 { .None } else { .Some(said_together(lines, kept)) }
+}
+
+/// What is said twice in a row stands there once. A step is done as often as it was said, and with something in
+/// between ("Turn left. Go on. Turn left.") the second is another.
+priv fn is_said_again_next(lines: [onset.text.request.lines.Line], at: u64) -> bool {
+    at + 1 < lines.len() && !lines[at].step && !lines[at + 1].step && onset.text.request.check.is_said_again(lines[at].text, lines[at + 1].text)
+}
+
+/// The lines of a point as the speaker said them. A "but" at its start stays: without it, what is said against
+/// something reads as the next thing to do.
+priv fn said_together(lines: [onset.text.request.lines.Line], point: [u64]) -> str {
+    let first = lines[point[0]]
+    let out = if first.joined.starts_with("But ") && point[0] > 0 { first.joined.clone() } else { first.text.clone() }
+    for k in 1..point.len() {
+        let line = lines[point[k]]
+        if first.topic && k == 1 {
+            // "The search: it's better, but not great."
+            let name = onset.core.strings.trim_end_set(out, ".:").to_owned()
+            out = "$name: ${onset.text.request.lines.decapitalized(line.text)}"
+        } else if point[k - 1] + 1 == point[k] {
+            line.add_to(mut out)
+        } else {
+            out.push(" ")
+            out.push(line.joined)
+        }
+    }
+    out
+}
+
+/// The words of a line in another language, each sentence on its own line.
+priv fn foreign_lines(words: str) -> str {
+    let sentences = onset.text.accept.tidy.split_sentences(words)
+    sentences.retain({ sentence => onset.core.strings.any(sentence.text, { c => std.text.is_alphanumeric(c) }) })
+    if words.contains("\n") || sentences.len() < 2 || (sentences.len() == 2 && onset.text.request.words.count(words) <= ONE_LINE) { return "$words" }
+    let out = onset.text.request.lines.ended(sentences[0].text)
+    for sentence in sentences[1..] {
+        out.push("\n- ")
+        out.push(onset.text.request.lines.ended(sentence.text))
+    }
+    out
+}
+
+/// "Do that in this order", "Write that into the readme".
+priv fn points_at_steps(text: str) -> bool {
+    onset.text.request.words.first_words(text, 4).any({ word => word.lower is "this" | "that" | "these" | "it" | "following" })
+        && (onset.text.request.words.is_order(text) || onset.core.chars.lowercase(text).contains("order"))
+}
+
+/// "No, at 9", "Or not two, more like four": it belongs to the line before it.
+pub fn takes_back(text: str) -> bool {
+    let words = onset.text.request.words.first_words(text, 4)
+    let second = onset.text.request.words.lower_at(words, 1)
+    let third = onset.text.request.words.lower_at(words, 2)
+    match onset.text.request.words.lower_at(words, 0) {
+        // "Wait, one more thing."
+        "no" | "wait" | "sorry" =>
+            !(words[0].lower == "wait" && (second == "one" || second == "another"))
+                && (text.matches_at(words[0].end, ",") || second == "wait" || second == "sorry" || second == "no")
+        "or" => second == "no" || second == "not" || second == "rather" || second == "actually"
+        "actually" => second == "no" || second == "wait" || actually_turns(text)
+        "hold" | "hang" => second == "on"
+        "scratch" => second == "that"
+        "never" => second == "mind"
+        "on" => second == "second" && (third == "thought" || third == "thoughts")
+        // "Not five, more like three." "Not delete, pause." adds to what was said.
+        "not" => words.len() > 1 && text.matches_at(words[1].end, ",") && (third == "but" || third == "more" || third == "like" || third == "rather")
+        _ => false
+    }
+}
+
+/// "Actually, keep it." "Actually, the header is wrong too" goes on.
+priv fn actually_turns(text: str) -> bool {
+    let words = onset.text.request.words.words_of(text)
+    if onset.text.request.words.is_order(text) && !words.any({ word => word.lower == "also" || word.lower == "too" }) { return true }
+    words[1..std.num.min(words.len(), 4)].any({ word => word.lower is "it" | "that" | "them" | "not" | "don't" })
+        && !words[1..].any({ word => onset.text.request.words.is_a_finite_verb(word.lower) && word.lower != "don't" })
+}
