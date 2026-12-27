@@ -235,6 +235,19 @@ final class MockEngineClient: EngineClient {
         return id == "custom" ? .unreachable(detail: "Check the endpoint URL and try again.") : .works
     }
     func saveAPIKey(_ key: String, for ref: SecretRef) {}
+    var chatgpt = ChatGptStatus(state: .signedOut, email: nil, knowsAccount: false, limitReached: false, problem: nil)
+    func chatgptStatus() async -> ChatGptStatus { chatgpt }
+    /// Opens no browser. A check sets how it goes on.
+    func startChatgptSignIn(anotherAccount: Bool) async -> String {
+        chatgpt.state = .waitingForBrowser
+        return ""
+    }
+    func cancelChatgptSignIn() async { chatgpt.state = .signedOut }
+    func disconnectChatgpt() async -> Bool {
+        chatgpt.state = .signedOut
+        deleteProvider("chatgpt")
+        return true
+    }
     func polish(_ text: String, mode: ModeId) async -> PreviewResult {
         PreviewResult(text: text, fallback: "Demo mode does not run a model.")
     }

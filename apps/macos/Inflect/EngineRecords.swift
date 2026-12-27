@@ -84,6 +84,7 @@ extension ProviderConfig {
             .openAiCompatible(baseUrl: url, model: model, key: key.map { SecretRef($0) })
         case let .anthropic(model, key): .anthropic(model: model, key: SecretRef(key))
         case let .gemini(model, key): .gemini(model: model, key: SecretRef(key))
+        case let .chatGpt(model, key): .chatGpt(model: model, key: SecretRef(key))
         }
     }
     var record: FfiProviderConfig {
@@ -92,6 +93,7 @@ extension ProviderConfig {
         case let .openAiCompatible(url, model, key): .openAiCompatible(baseUrl: url, model: model, keyRef: key?.value)
         case let .anthropic(model, key): .anthropic(model: model, keyRef: key.value)
         case let .gemini(model, key): .gemini(model: model, keyRef: key.value)
+        case let .chatGpt(model, key): .chatGpt(model: model, keyRef: key.value)
         }
         return FfiProviderConfig(id: id.value, name: name, kind: backend)
     }

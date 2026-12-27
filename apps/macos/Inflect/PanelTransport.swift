@@ -46,6 +46,11 @@ extension FfiAudioLevel: BindingRecord, @retroactive Codable {
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiAudioLevel.write }
 }
 
+extension FfiChatGptStatus: BindingRecord, @retroactive Codable {
+    nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiChatGptStatus.read }
+    nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiChatGptStatus.write }
+}
+
 extension FfiConnectionVerdict: BindingRecord, @retroactive Codable {
     nonisolated static var readValue: (inout (data: Data, offset: Int)) throws -> Self { FfiConverterTypeFfiConnectionVerdict.read }
     nonisolated static var writeValue: (Self, inout [UInt8]) -> Void { FfiConverterTypeFfiConnectionVerdict.write }

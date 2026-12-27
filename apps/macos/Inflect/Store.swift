@@ -26,6 +26,8 @@ import ServiceManagement
     private(set) var installed: [InstalledModel] = []
     private(set) var catalog: [ModelSpec] = []
     private(set) var diskBytes: UInt64 = 0
+    /// Nil until it was asked for.
+    var chatgpt: ChatGptStatus?
     private(set) var microphones: [AudioDevice] = []
     @ObservationIgnored private var recorderWatch: [NSObjectProtocol] = []
     private(set) var status: EngineStatus
@@ -106,6 +108,14 @@ import ServiceManagement
         case .none, .failed: false
         default: true
         }
+    }
+    /// Reads the settings again too: a sign-in adds the service, and disconnecting takes it out.
+    func readChatgpt() async {
+        do {
+            let status = try await engine.chatgptStatus()
+            if chatgpt != nil && chatgpt?.state != status.state { reload() }
+            chatgpt = status
+        } catch { self.error = error.userMessage }
     }
     func dismissLanguageModelOffer() {
         languageModelOfferDismissed = true

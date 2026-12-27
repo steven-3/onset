@@ -72,6 +72,7 @@ nonisolated enum ModelKind: String, Codable {
 typealias ModelSource = FfiModelSource
 typealias ModelCandidate = FfiHuggingFaceCandidate
 typealias ConnectionVerdict = FfiConnectionVerdict
+typealias ChatGptStatus = FfiChatGptStatus
 typealias ModelBenchmarks = FfiModelBenchmarks
 
 nonisolated struct ModelSpec: Identifiable, Codable {
@@ -111,6 +112,7 @@ nonisolated enum ProviderKind: Equatable, Codable {
     case openAiCompatible(baseUrl: String, model: String, key: SecretRef?)
     case anthropic(model: String, key: SecretRef)
     case gemini(model: String, key: SecretRef)
+    case chatGpt(model: String, key: SecretRef)
 }
 
 nonisolated struct ProviderConfig: Identifiable, Equatable, Codable {
@@ -306,6 +308,12 @@ nonisolated enum EngineEvent: Codable {
     func deleteProvider(_ id: ProviderId) throws
     func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict
     func saveAPIKey(_ key: String, for ref: SecretRef) throws
+    func chatgptStatus() async throws -> ChatGptStatus
+    /// The page to open in the browser. It can hold a token: never show or log it.
+    func startChatgptSignIn(anotherAccount: Bool) async throws -> String
+    func cancelChatgptSignIn() async throws
+    /// False when OpenAI did not confirm that the sign-in has ended there.
+    func disconnectChatgpt() async throws -> Bool
     func polish(_ text: String, mode: ModeId) async throws -> PreviewResult
     func check(_ permission: PermissionKind) -> PermissionState
     func request(_ permission: PermissionKind) async throws -> PermissionState

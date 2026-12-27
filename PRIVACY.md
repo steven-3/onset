@@ -27,10 +27,11 @@ It also reads the name of the app in front, the title of its window and in a bro
 
 ## What is kept
 
-History keeps the text of your dictations until you delete it or the time you set is over. Settings > Privacy turns it off. Everything Onset keeps is in `~/Library/Application Support/Onset` on your Mac. Keys for services are in the Keychain.
+History keeps the text of your dictations until you delete it or the time you set is over. Settings > Privacy turns it off. Everything Onset keeps is in `~/Library/Application Support/Onset` on your Mac. Keys for services are in the Keychain, and so is the sign-in to ChatGPT: its tokens, the email address of the account, and a random number that names this Mac to OpenAI.
 
 ## What leaves your Mac
 
 - Searching for or downloading a model asks Hugging Face, when you do it.
 - A mode that you connect to a language model service sends the text of each dictation in that mode to it, with spellings from your Vocabulary.
+- **Continue with ChatGPT** signs you in at OpenAI, in your browser. Onset asks for your name and email address, which come with every sign-in, and for the use of your ChatGPT plan. It gets neither your password nor your conversations. A mode that you pick ChatGPT for then sends the text of each dictation in that mode to OpenAI, with the request not to store it. When you hold the key in such a mode, Onset opens the connection to OpenAI ahead. Nothing you say goes over it before your words are written down. **Disconnect** ends the sign-in at OpenAI and deletes the tokens on your Mac. The account's address stays in the Keychain for the next sign-in.
 - Looking for updates asks GitHub, when **Check automatically** is on. It sends the version of Onset and nothing about you.

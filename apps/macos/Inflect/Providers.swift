@@ -16,14 +16,15 @@ struct ProviderPreset: Hashable, Identifiable {
                        local: !$0.requiresApiKey, service: $0.protocol)
     }
     static let openai = presets.first { $0.id == "openai" } ?? custom
-    static let services = presets.filter(\.local) + presets.filter { !$0.local } + [custom]
+    /// Those with an address or a key. ChatGPT has a row and a sheet of its own.
+    static let services = presets.filter { $0.local && $0.service != .chatGpt } + presets.filter { !$0.local } + [custom]
 }
 
 extension ProviderConfig {
     var keyRef: SecretRef? {
         switch kind {
         case .localLlama: nil
-        case let .anthropic(_, ref), let .gemini(_, ref): ref
+        case let .anthropic(_, ref), let .gemini(_, ref), let .chatGpt(_, ref): ref
         case let .openAiCompatible(_, _, ref): ref
         }
     }
@@ -36,12 +37,13 @@ extension ConnectionVerdict {
         case .badKey: "Bad API key"
         case .wrongModel: "Wrong model"
         case .unreachable: "Unreachable"
+        case .notAvailable: CoreCopy.serviceNotAvailable
         }
     }
     var detail: String? {
         switch self {
         case .works: nil
-        case let .badKey(detail), let .wrongModel(detail), let .unreachable(detail): detail
+        case let .badKey(detail), let .wrongModel(detail), let .unreachable(detail), let .notAvailable(detail): detail
         }
     }
 }
@@ -54,9 +56,12 @@ struct ConnectedServices: View {
     var body: some View {
         let services = ProviderPreset.services.map { ($0, store.service($0)) }
         let connected = services.filter { $0.1 != nil }.map(\.0)
-        CardGroup(CoreCopy.modelsServices, about: modelsServicesAbout(connected: !connected.isEmpty)) {
+        let chatgpt = store.settings.providers.contains { $0.id == .chatgpt }
+        CardGroup(CoreCopy.modelsServices, about: modelsServicesAbout(connected: chatgpt || !connected.isEmpty)) {
+            ChatGptRow(use: use(of: .chatgpt))
+            Rule()
             ForEach(connected) { service in
-                SettingRow(service.rawValue, help: use(of: service)) {
+                SettingRow(service.rawValue, help: use(of: service.id)) {
                     Button("Edit") { sheet = service }.accessibilityLabel("Edit \(service.rawValue)")
                 }
                 Rule()
@@ -73,8 +78,8 @@ struct ConnectedServices: View {
         .sheet(item: $sheet) { ServiceSheet(preset: $0, saved: store.service($0)) }
     }
 
-    private func use(of service: ProviderPreset) -> String {
-        let modes = store.settings.modes.filter { $0.polish == .llm(service.id) }.map(\.name)
+    private func use(of service: ProviderId) -> String {
+        let modes = store.settings.modes.filter { $0.polish == .llm(service) }.map(\.name)
         return modes.isEmpty ? "Not in use yet. Choose it for a mode in Modes." : "Rewrites \(modes.formatted(.list(type: .and)))."
     }
 }

@@ -379,6 +379,34 @@ struct Behavior {
         try expect(await words(ServiceSheet(preset: openai, saved: store.service(openai))),
                    shows: ["API key", "Test connection", "Disconnect"], "A connected service")
 
+        // ChatGPT is signed in to instead: no key, and one main button for each state.
+        try expect(await words(ModelsPage()), shows: [CoreCopy.chatgptAbout, CoreCopy.chatgptContinue], hides: ["Edit ChatGPT"],
+                   "Models before a ChatGPT sign-in")
+        let plan = ProviderConfig(id: .chatgpt, name: "ChatGPT", kind: .chatGpt(model: "gpt-6-luna", key: "sample"))
+        let states: [(FfiChatGptState, limit: Bool, shows: [String], hides: [String])] = [
+            (.signedOut, false, [CoreCopy.chatgptSignedOut, CoreCopy.chatgptContinue], ["API key", "Disconnect"]),
+            (.waitingForBrowser, false, [CoreCopy.chatgptWaiting, "Cancel"], [CoreCopy.chatgptContinue]),
+            (.connected(planUse: false), false, [CoreCopy.chatgptPlanOff, CoreCopy.chatgptAllowPlan, "Disconnect"], [CoreCopy.chatgptInUse]),
+            (.signInAgain, false, [CoreCopy.chatgptSignInAgain, CoreCopy.chatgptOtherAccount], [CoreCopy.chatgptInUse]),
+            (.connected(planUse: true), true, [CoreCopy.chatgptLimit, CoreCopy.chatgptManageUsage], [CoreCopy.chatgptInUse]),
+            (.connected(planUse: true), false, [CoreCopy.chatgptInUse, CoreCopy.chatgptManageUsage, "Test connection", "Disconnect"],
+             ["API key", CoreCopy.chatgptContinue])
+        ]
+        for (state, limit, shown, hidden) in states {
+            let known = state != .signedOut && state != .waitingForBrowser
+            engine.chatgpt = ChatGptStatus(state: state, email: known ? "person@example.com" : nil, knowsAccount: known,
+                                           limitReached: limit, problem: nil)
+            engine.deleteProvider(plan.id)
+            if known { engine.createProvider(plan) }
+            store.reload()
+            await store.readChatgpt()
+            try expect(await words(ChatGptSheet()), shows: shown, hides: hidden, "ChatGPT, \(state)")
+        }
+        try expect(await words(ModelsPage()), shows: ["Edit ChatGPT", CoreCopy.chatgptInUse], hides: [CoreCopy.chatgptContinue],
+                   "Models with a ChatGPT plan")
+        engine.deleteProvider(plan.id)
+        store.reload()
+
         engine.entries[0].rewrite = "Word rules only: no language model for this mode"
         store.reload()
         try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")

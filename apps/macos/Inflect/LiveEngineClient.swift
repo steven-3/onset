@@ -179,6 +179,12 @@ final class LiveEngineClient: EngineClient {
     func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict {
         try await run { try $0.testProvider(id: id.value) }
     }
+    func chatgptStatus() async throws -> ChatGptStatus { try await run { try $0.chatgptStatus() } }
+    func startChatgptSignIn(anotherAccount: Bool) async throws -> String {
+        try await run { try $0.startChatgptSignIn(anotherAccount: anotherAccount) }
+    }
+    func cancelChatgptSignIn() async throws { try await run { try $0.cancelChatgptSignIn() } }
+    func disconnectChatgpt() async throws -> Bool { try await run { try $0.disconnectChatgpt() } }
     func saveAPIKey(_ key: String, for ref: SecretRef) throws {
         try handle.setProviderApiKey(keyRef: ref.value, secret: key)
     }

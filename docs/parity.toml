@@ -245,6 +245,14 @@ windows = { status = "partial", note = "the Models page connects a service, test
 ios = { status = "not-started", note = ". Not planned for the first version", checked = "" }
 
 [[features]]
+id = "chatgpt-plan"
+group = "dictation"
+title = "Rewrite with the user's own ChatGPT plan, signed in to in the browser and without an API key"
+mac = { status = "partial", note = "the first of the connected services. Continue with ChatGPT opens the browser. The sheet says whether Onset waits for it, uses the plan, may not use it, reached a usage limit or needs another sign-in, with the model, a test, Manage usage and Disconnect, which ends the sign-in at OpenAI too. The tokens are one record in the Keychain, renewed by one request at a time, also with the command line beside the app. Key down opens the connection and renews a token that runs out, so the words wait for neither. GPT-6 Luna is asked not to think. After a usage limit no request is made for five minutes. One account at a time. The button has no ChatGPT logo yet", checked = "Wire tests against a made-up OpenAI (`inflect-llm/tests/chatgpt_wire.rs`), a whole dictation through the engine (`inflect-engine/tests/chatgpt.rs`), Behavior check and pictures of every state. A sign-in at the real OpenAI, the real model and the real Keychain with it: unchecked" }
+windows = { status = "not-started", note = ". The sign-in is in the shared engine and no page offers it. The Credential Manager holds 2,560 bytes in one record, which may be too few for the tokens", checked = "" }
+ios = { status = "not-started", note = "", checked = "" }
+
+[[features]]
 id = "app-aware-formatting"
 group = "dictation"
 title = "App-aware formatting"

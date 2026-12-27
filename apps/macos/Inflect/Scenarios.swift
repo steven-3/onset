@@ -196,6 +196,30 @@ extension SnapshotRenderer {
             try workspace("models", .models, height: Self.wholePage)
             try service("service", .openai, verdict: scenario == .rejected ?
                         .badKey(detail: "The provider rejected this API key. Replace it, save, and test again.") : nil)
+            if scenario == .typical, let client = store.engine as? MockEngineClient {
+                let plan = ProviderConfig(id: .chatgpt, name: "ChatGPT", kind: .chatGpt(model: "gpt-6-luna", key: "sample"))
+                func chatgpt(_ name: String, _ state: FfiChatGptState, limit: Bool = false, problem: String? = nil) throws {
+                    let known = state != .signedOut && state != .waitingForBrowser
+                    client.chatgpt = ChatGptStatus(state: state, email: known ? "person@example.com" : nil, knowsAccount: known,
+                                                   limitReached: limit, problem: problem)
+                    client.deleteProvider(plan.id)
+                    if known { client.createProvider(plan) }
+                    store.reload()
+                    store.chatgpt = client.chatgpt
+                    try render("chatgpt-" + name) { ChatGptSheet() }
+                }
+                try chatgpt("signed-out", .signedOut)
+                try chatgpt("declined", .signedOut, problem: "The sign-in was declined in the browser.")
+                try chatgpt("waiting", .waitingForBrowser)
+                try chatgpt("plan-off", .connected(planUse: false))
+                try chatgpt("again", .signInAgain)
+                try chatgpt("limit", .connected(planUse: true), limit: true)
+                try chatgpt("in-use", .connected(planUse: true))
+                try render("chatgpt-welcome") { ChatGptSheet(welcome: true) }
+                try workspace("models-chatgpt", .models, height: Self.wholePage)
+                client.deleteProvider(plan.id)
+                store.reload()
+            }
             for tab in SettingsTab.allCases {
                 store.tab = tab
                 try workspace(String(describing: tab), .settings, height: tab == .general ? Self.wholePage : LayoutSize.window.height)
