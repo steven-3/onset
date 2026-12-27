@@ -107,9 +107,21 @@ fn ordinary_words_take_nothing_back() {
         "I have one brother, no, two.",
         "Nobody said \"on Monday, no, Tuesday\" to me.",
         "On Monday\nNo, Tuesday",
+        "If he doesn't eat, wait. If he doesn't eat for two days, call the doctor.",
+        "And when the light is red, hold on. When the light is green, press the button.",
+        "You're editing the wrong file. I meant the one in the web folder.",
+        "She read the old report. I meant the new one, and I told her so.",
     ] {
         assert_eq!(without_what_was_taken_back(said), said);
     }
+}
+
+#[test]
+fn a_day_is_still_corrected_across_a_full_stop() {
+    assert_eq!(
+        without_what_was_taken_back("We meet on Tuesday. I meant Wednesday."),
+        "We meet on Wednesday."
+    );
 }
 
 #[test]

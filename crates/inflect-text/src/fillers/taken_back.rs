@@ -440,6 +440,11 @@ impl<'t> Said<'t, '_> {
         if doubtful && !(more && self.is_said_anew(whole, new)) {
             return None;
         }
+        // "You're editing the wrong file. I meant the one in the web folder" explains the sentence
+        // before it. Only a day for a day, or a number for a number, is sure to correct one.
+        if cue.only_i_mean && crosses {
+            return self.same_kind(&place, new).filter(|_| more);
+        }
         // Nobody stopped around it: "at six no seven", but "it makes no difference".
         let run_on = !cue.paused_before || (cue.only_no && !cue.paused_after);
         // "Yes to the soup, no to the fish" answers twice.
