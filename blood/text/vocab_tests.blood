@@ -1,0 +1,170 @@
+namespace onset.text.vocab
+
+priv fn entry(term: str, heard_as: [str]) -> onset.core.vocab.VocabEntry {
+    let heard: Vec<str> = []
+    for word in heard_as { heard.push(word.clone()) }
+    onset.core.vocab.VocabEntry { id: onset.core.ids.VocabId { text: "v-$term" }, term: term.clone(), heard_as: heard, source: .Manual, enabled: true, hits: 0, in_names: [] }
+}
+
+priv fn terms(all: [str]) -> VocabMatcher {
+    let entries: Vec<onset.core.vocab.VocabEntry> = []
+    for term in all { entries.push(entry(term, [])) }
+    VocabMatcher.compile(entries)
+}
+
+priv fn note_sector() -> VocabMatcher {
+    let entries: Vec<onset.core.vocab.VocabEntry> = [entry("NoteSector", ["note secret"]), entry("Claude", ["cloud"])]
+    for term in ["Kubernetes", "Postgres", "Anthropic", "FastAPI", "TypeScript", "Tailwind", "Inflect"] { entries.push(entry(term, [])) }
+    VocabMatcher.compile(entries)
+}
+
+priv fn check_all(m: VocabMatcher, said: [[str; 2]]) needs { std.test.Asserts } {
+    for pair in said { std.test.assert_eq(pair[0], m.apply(pair[0]), pair[1]) }
+}
+
+test "what a word is heard as becomes the word, the longest first" {
+    let m = VocabMatcher.compile([entry("NoteSector", ["note secret"]), entry("NoteSector Pro", ["note secret pro"])])
+    check_all(m, [
+        ["Open note secret and check the crawl errors.", "Open NoteSector and check the crawl errors."]
+        ["OPEN NOTE SECRET right now!", "OPEN NoteSector right now!"]
+        ["Check note secret's crawl errors on staging.", "Check NoteSector's crawl errors on staging."]
+        ["Check note secret’s crawl errors on staging.", "Check NoteSector’s crawl errors on staging."]
+        ["We deployed two note secrets yesterday.", "We deployed two NoteSectors yesterday."]
+        ["Upgrade to note secret pro today.", "Upgrade to NoteSector Pro today."]
+        ["Use (note secret), not the old crawler.", "Use (NoteSector), not the old crawler."]
+        ["\"note secret\" is ready.", "\"NoteSector\" is ready."]
+        ["Run notesecret and notesecret's indexer.", "Run NoteSector and NoteSector's indexer."]
+        ["Inspect the note. Secret logs are elsewhere.", "Inspect the note. Secret logs are elsewhere."]
+        ["Check the note, secret files are missing.", "Check the note, secret files are missing."]
+        ["Check the note\nsecret files are missing.", "Check the note\nsecret files are missing."]
+        ["Do not alter my_note_secret or https://example.com/note/secret.", "Do not alter my_note_secret or https://example.com/note/secret."]
+    ])
+}
+
+test "a term is found written apart, with hyphens and in any case" {
+    check_all(note_sector(), [
+        ["Open note sector right now.", "Open NoteSector right now."]
+        ["Open notesector right now.", "Open NoteSector right now."]
+        ["Open Note Sector right now.", "Open NoteSector right now."]
+        ["Open note-sector right now.", "Open NoteSector right now."]
+        ["Open NoteSector right now.", "Open NoteSector right now."]
+        ["Check note sector's dashboard.", "Check NoteSector's dashboard."]
+        ["We run two note sectors in production.", "We run two NoteSectors in production."]
+        ["We run two notesectors in production.", "We run two NoteSectors in production."]
+        ["Write type script with tail wind and fast api.", "Write TypeScript with Tailwind and FastAPI."]
+        ["Deploy kuber netes with fast a p i.", "Deploy Kubernetes with FastAPI."]
+    ])
+}
+
+test "a term is found with a few letters wrong, and nothing near it is taken" {
+    check_all(note_sector(), [
+        ["Open note sektor now.", "Open NoteSector now."]
+        ["Open notes sector now.", "Open NoteSector now."]
+        ["Open note secter now.", "Open NoteSector now."]
+        ["Open knote sector now.", "Open NoteSector now."]
+        ["Open noet sector now.", "Open NoteSector now."]
+        ["Open node sector now.", "Open NoteSector now."]
+        ["Open notesektor now.", "Open NoteSector now."]
+        ["Check note sektor's crawl report.", "Check NoteSector's crawl report."]
+        ["Deploy to kuberneties today.", "Deploy to Kubernetes today."]
+        ["Deploy to coobernetes today.", "Deploy to Kubernetes today."]
+        ["Call antropic API.", "Call Anthropic API."]
+        ["Query postgress directly.", "Query Postgres directly."]
+        ["The note speaker gave a keynote.", "The note speaker gave a keynote."]
+        ["Build a note map for indexing.", "Build a note map for indexing."]
+        ["Restart the note server immediately.", "Restart the note server immediately."]
+        ["A boat sector appeared on radar.", "A boat sector appeared on radar."]
+        ["Do not infect or inflict harm on the system.", "Do not infect or inflict harm on the system."]
+        ["Let us reflect on the tail end of the sprint.", "Let us reflect on the tail end of the sprint."]
+        ["Build a fast app with real clout.", "Build a fast app with real clout."]
+    ])
+}
+
+test "a secret and a cloud stay what they are" {
+    check_all(note_sector(), [
+        ["Please keep the note secret until launch.", "Please keep the note secret until launch."]
+        ["We kept our note secret from competitors.", "We kept our note secret from competitors."]
+        ["Make the note secret for now.", "Make the note secret for now."]
+        ["Rotate the note secret key immediately.", "Rotate the note secret key immediately."]
+        ["Do not leak the note secrets.", "Do not leak the note secrets."]
+        ["Cloud storage is nearly full.", "Cloud storage is nearly full."]
+        ["Deploy to Google Cloud Platform.", "Deploy to Google Cloud Platform."]
+        ["Back it up in the cloud.", "Back it up in the cloud."]
+        ["A dark rain cloud rolled in.", "A dark rain cloud rolled in."]
+        ["AWS cloud infrastructure costs rose.", "AWS cloud infrastructure costs rose."]
+        ["Open note secret and check crawl errors.", "Open NoteSector and check crawl errors."]
+        ["Keep using note secret for crawls.", "Keep using NoteSector for crawls."]
+        ["Check the note secret dashboard.", "Check the NoteSector dashboard."]
+        ["Note secret's staging report is ready.", "NoteSector's staging report is ready."]
+        ["Check kubernetes' cluster health.", "Check Kubernetes' cluster health."]
+        ["Ask cloud to refactor this function.", "Ask Claude to refactor this function."]
+        ["Open cloud code in the terminal.", "Open Claude code in the terminal."]
+    ])
+}
+
+test "what nobody listed is not guessed from its letters" {
+    let m = terms(["NoteSector"])
+    for text in ["Please keep the note secret.", "Open note secret now."] { std.test.assert_eq(text, m.apply(text), text) }
+}
+
+test "an entry that is off does nothing, and what was found is told" {
+    let entries = [entry("NoteSector", ["note secret"]), entry("Claude", ["cloud"])]
+    entries[0].enabled = false
+    let result = VocabMatcher.compile(entries).apply_with_hits("Open note secret and ask cloud.")
+    assert result.text == "Open note secret and ask Claude."
+    assert result.matched_ids.len() == 1 && result.matched_ids[0].text == "v-Claude"
+}
+
+test "the hints are each term once, the ones used most first" {
+    let entries = [entry("NoteSector", []), entry("  Claude  ", []), entry("notesector", []), entry("DisabledTerm", []), entry("   ", [])]
+    entries[0].hits = 2
+    entries[1].hits = 10
+    entries[2].hits = 1
+    entries[3].enabled = false
+    let m = VocabMatcher.compile(entries)
+    assert std.text.join(m.hints().to_vec(), "|") == "Claude|NoteSector"
+    assert !m.is_empty()
+}
+
+test "a name is found by its sound in the words written for it" {
+    let m = terms(["Tobiah Lindqvist", "Vexera", "Quorbit", "NoteHarbor", "T3 Code", "Kasimir Dolan"])
+    check_all(m, [
+        ["I asked Tobia Lindquist twice.", "I asked Tobiah Lindqvist twice."]
+        ["Open Vexara now.", "Open Vexera now."]
+        ["Is vexera's page up?", "Is Vexera's page up?"]
+        ["We moved to Corbit last week.", "We moved to Quorbit last week."]
+        ["Put it in note harber today.", "Put it in NoteHarbor today."]
+        ["Start tea three code again.", "Start T3 Code again."]
+        ["Start T three code again.", "Start T3 Code again."]
+        ["Casimir Dolan has it.", "Kasimir Dolan has it."]
+    ])
+    for text in [
+        "It isn't a note for the harbor."
+        "Take three codes with you."
+        "The orbit is stable, and the core bit is new."
+        "I met Travis and Alexis at the harbor."
+        "He was vexed by the error."
+        "The castle is on the hill."
+    ] { std.test.assert_eq(text, m.apply(text), text) }
+    assert m.apply_as_written("open vexara").text == "open vexara"
+}
+
+test "an ordinary word is a term only where a name stands" {
+    let marc = entry("Marc", ["mark"])
+    marc.in_names.push("mark")
+    let m = VocabMatcher.compile([marc])
+    check_all(m, [["Ask Mark about it.", "Ask Marc about it."], ["Please mark the date.", "Please mark the date."]])
+}
+
+test "a word that was put back or spelled out stays" {
+    let m = terms(["Vexera"])
+    assert m.apply_with_hits_keeping("Open vexara.", ["vexara"]).text == "Open vexara."
+    m.leave("Vexara", "Vexera")
+    assert m.apply("Open vexara.") == "Open vexara."
+}
+
+test "the user's own words come before the built-in names" {
+    let m = VocabMatcher.compile([entry("Penn", []), entry("Versal Labs", ["versal"]), entry("T3 Code", [])])
+    for text in ["Pull the Penn model.", "Mail versal today.", "Open T three code."] { assert onset.text.known_names.write_names(text, m).is_none() }
+    assert m.apply("Open T three code.") == "Open T3 Code."
+}

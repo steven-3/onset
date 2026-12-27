@@ -1,0 +1,57 @@
+namespace onset.text.smart.numbers
+
+priv fn assert_written(said: str, want: str) needs { std.test.Asserts } {
+    std.test.assert_eq(said, format_numbers(said, .Plain) ?? said.clone(), want)
+}
+
+priv fn assert_joined(said: str, want: str) needs { std.test.Asserts } {
+    std.test.assert_eq(said, join_units(said) ?? said.clone(), want)
+}
+
+test "times are written with their AM or PM" {
+    assert_written("Meet at 3.30pm today", "Meet at 3:30 PM today")
+    assert_written("See you at 9 a.m. and later", "See you at 9 AM and later")
+    assert_written("The call is at three thirty pm.", "The call is at 3:30 PM.")
+    assert_written("We work from nine thirty to six.", "We work from 9:30 to 6.")
+    assert_written("It is at three thirty. Am I late?", "It is at 3:30. Am I late?")
+    assert_written("The flight is three thirty from Seattle", "The flight is three thirty from Seattle")
+}
+
+test "money, shares, dates and versions" {
+    assert_written("It costs twenty five dollars and fifty cents.", "It costs $25.50.")
+    assert_written("We are at fifty percent.", "We are at 50%.")
+    assert_written("We ship on march twenty first two thousand twenty six.", "We ship on March 21, 2026.")
+    assert_written("Install v two point one now", "Install v2.1 now")
+    assert_written("one point five million people", "1.5 million people")
+    assert_written("The Q three revenue", "The Q3 revenue")
+    assert_written("Set the opacity to point five.", "Set the opacity to 0.5.")
+}
+
+test "figures of speech and two numbers side by side stay" {
+    assert_written("I told you a hundred times", "I told you a hundred times")
+    assert_written("the eleventh hour", "the eleventh hour")
+    assert_written("the nineteen nineties", "the nineteen nineties")
+    assert_written("two or three hundred", "two or three hundred")
+}
+
+test "a number too large for the machine is no crash" {
+    assert_written("99999999999999999999 people", "99999999999999999999 people")
+    assert format_numbers("18446744073709551615 point five thousand", .Plain).is_some()
+}
+
+test "years are written before a stutter is taken out of them" {
+    assert (format_spoken_years("in twenty twenty four we shipped") ?? "") == "in 2024 we shipped"
+    assert (format_spoken_years("The twenty twenty six budget") ?? "") == "The 2026 budget"
+    assert format_spoken_years("maybe twenty thirty").is_none()
+}
+
+test "what belongs to one number is joined" {
+    assert_joined("$14 50 cents", "$14.50")
+    assert_joined("$14 50 cents less", "$14 50 cents less")
+    assert_joined("ten x faster", "10x faster")
+    assert_joined("two K followers", "2K followers")
+    assert_joined("two fifty five", "255")
+    assert_joined("Meet at two fifty five", "Meet at two fifty five")
+    assert_joined("nine ninety nine a month", "$9.99 a month")
+    assert_joined("Dinner at 6 30.", "Dinner at 6:30.")
+}

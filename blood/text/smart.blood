@@ -59,7 +59,12 @@ pub fn respell(_text: str, _formatting: Formatting, mut _fired: Vec<str>) -> Res
 
 /// The words the speaker spelled out right after saying them: what was said (`heard`), and what they
 /// spelled.
-pub fn spelled_words(_text: str) -> Vec<onset.text.learn.CorrectionCandidate> { onset.text.not_ported.yet() }
+pub fn spelled_words(text: str) -> Vec<onset.text.learn.CorrectionCandidate> {
+    let spells = onset.text.smart.english.looks_english(text) && onset.text.smart.cues.cues(text) & onset.text.smart.cues.SPELLING != 0
+    if !spells { return [] }
+    let .Some(found) = onset.text.smart.spelling.respell(text) else { return [] }
+    found.pairs
+}
 
 /// Applies the spoken formatting commands, numbers and lists. `None` when they change nothing.
 pub fn shape(_text: str, _formatting: Formatting, _figures: onset.text.smart.counts.Figures, mut _fired: Vec<str>) -> Option<str> {

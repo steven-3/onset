@@ -1,0 +1,25 @@
+namespace onset.text.smart.runs
+
+priv fn assert_written(said: str, want: str) needs { std.test.Asserts } { std.test.assert_eq(said, join_runs(said) ?? said.clone(), want) }
+
+test "digits said one by one are one number" {
+    assert_written("the code is four seven two nine", "the code is 4729")
+    assert_written("My number is five five five, oh one two three.", "My number is 555-0123.")
+    assert_written("the pin is double four seven", "the pin is 447")
+    assert_written("Call five five five one two three four five six seven", "Call 555-123-4567")
+}
+
+test "groups and set phrases" {
+    assert_written("port fifty four thirty two", "port 5432")
+    assert_written("room two twelve", "room 212")
+    assert_written("we split it fifty fifty", "we split it 50/50")
+    assert_written("support twenty four seven", "support 24/7")
+    assert_written("she has twenty twenty vision", "she has 20/20 vision")
+    assert_written("nineteen twenty by ten eighty", "1920 by 1080")
+}
+
+test "counting and numbers that count something stay" {
+    assert_written("one two three four", "one two three four")
+    assert_written("four of the five two star hotels", "four of the five two star hotels")
+    assert_written("fifty fifty people", "fifty fifty people")
+}
