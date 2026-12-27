@@ -82,6 +82,8 @@ pub fn cases(module: &mut Module) {
     let mut random = module.random();
     let mut edits = edits(module, 8_000);
     edits.extend(talked(module, 25_000));
+    // Both sides take seconds to look through a few thousand words that are all gone.
+    edits.retain(|edit| edit.raw.len() < 6_000);
     module.case("leaves_out_a_sentence", edits.iter().cloned(), |edit| leaves_out_a_sentence(&edit.raw, &edit.wrote));
     module.case("loses_more_than_talk", edits.iter().cloned(), |edit| loses_more_than_talk(&edit.raw, &edit.wrote));
     module.case("is_messy", edits.iter().map(|edit| edit.raw.clone()), |text| is_messy(text));

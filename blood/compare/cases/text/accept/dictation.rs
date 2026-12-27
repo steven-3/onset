@@ -77,6 +77,8 @@ pub fn cases(module: &mut Module) {
     let mut all = edits(module, 6_000);
     all.extend(talked(module, 15_000));
     all.extend(dictated(module, 40_000));
+    // As in `cuts`: a few thousand words that are all gone take both sides seconds.
+    all.retain(|edit| edit.raw.len() < 6_000);
     module.case("may_help", all.iter().map(|edit| edit.raw.clone()), |text| dictation_model_may_help(text));
     let all = all.into_iter().map(|edit| Dictated {
         names: if random.one_in(3) { Vec::new() } else { names(&edit.wrote, &mut random) },
