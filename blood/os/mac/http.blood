@@ -93,9 +93,23 @@ pub struct Request {
 }
 
 /// What the session tells the thread that asked.
-enum Step { Head { status: i64 }, Data { bytes: Vec<u8> }, Done, Failed { code: i64, text: str } }
+pub enum Step {
+    Head { status: i64 }
+    Data { bytes: Vec<u8> }
+    Done
+    Failed { code: i64, text: str }
+    /// Not from the network: another thread wants whoever waits at this queue to look up.
+    Called
+}
 
-struct Flight { steps: std.sync.Channel<Step>, door: std.sync.Sink<Step> }
+/// A step of the request that was opened with this number.
+pub struct Arrival { pub request: u64, pub step: Step }
+
+struct Flight { request: u64, door: std.sync.Sink<Arrival> }
+
+fn Flight.tell(flight: Flight, move step: Step) {
+    let _ = flight.door.try_send(Arrival { request: flight.request, step: move step })
+}
 
 /// One for the whole app: it holds the open connections.
 pub struct Client { priv session: onset.os.mac.cf.Owned, priv class: Class }
@@ -149,7 +163,7 @@ fn head(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, re
     provide { std.Unsafe } {
         provide { Http, Blocks } {
             let status = Http.status(response)
-            onset.os.context.with<Flight>(flight_of(this), { flight => { let _ = flight.door.try_send(.Head { status }) } })
+            onset.os.context.with<Flight>(flight_of(this), { flight => flight.tell(.Head { status }) })
             Blocks.allow(answer.read().call, answer, ALLOW)
         }
     }
@@ -165,7 +179,7 @@ fn moved(_this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, 
 fn data(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, data: onset.os.mac.cf.Ref) {
     provide { std.Unsafe, System } {
         let bytes = onset.os.mac.cf.bytes_of(data)
-        onset.os.context.with<Flight>(flight_of(this), { flight => { let _ = flight.door.try_send(.Data { bytes: bytes.clone() }) } })
+        onset.os.context.with<Flight>(flight_of(this), { flight => flight.tell(.Data { bytes: bytes.clone() }) })
     }
 }
 
@@ -176,22 +190,29 @@ fn done(this: onset.os.mac.cf.Ref, _selector: u64, _session: u64, _task: u64, er
             .None => .Done
             .Some(why) => .Failed { code: Http.error_code(why), text: onset.os.mac.cf.text_of(Http.error_text(why)) ?? "" }
         }
-        onset.os.context.with<Flight>(flight_of(this), { flight => { let _ = flight.door.try_send(step.clone()) } })
+        onset.os.context.with<Flight>(flight_of(this), { flight => flight.tell(step.clone()) })
     }
+}
+
+/// A request under way, whose steps go to the queue it was opened with. `drop_task` it, which also
+/// stops it.
+pub linear struct Task {
+    priv task: onset.os.mac.cf.Owned
+    priv delegate: onset.os.mac.cf.Owned
+    priv number: u64
 }
 
 /// An answer whose head is there. `close` it, which also stops what is still under way.
 pub linear struct Answer {
     pub status: i64
-    priv task: onset.os.mac.cf.Owned
-    priv delegate: onset.os.mac.cf.Owned
-    priv number: u64
-    priv flight: Shared<Flight>
+    priv task: Task
+    priv steps: std.sync.Channel<Arrival>
     priv ended: bool
 }
 
-/// Sends `request` and waits for the head of the answer. `deadline` is a time of `std.perf.now_ns`.
-pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer needs { System } fails { Failure } {
+/// Starts `request` and does not wait. What arrives for it goes to `door` with the number `request_id`,
+/// so one thread can wait for many answers.
+pub fn Client.open(client: Client, request: Request, request_id: u64, door: std.sync.Sink<Arrival>) -> Task needs { System } fails { Failure } {
     let pool = Http.pool_push()
     defer end_pool(move pool)
     let made = Http.request(Http.requests(), address(request.url)?)
@@ -208,16 +229,39 @@ pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer ne
     }
     // Ours is the deadline that counts. This one only has to be later.
     Http.set_timeout(made, 3600.0)
-    let steps: std.sync.Channel<Step> = std.sync.Channel.unbounded()
-    let flight = Shared.new(Flight { door: steps.sink(), steps })
-    let number = onset.os.context.lend(flight.share())
+    let number = onset.os.context.lend(Shared.new(Flight { request: request_id, door: door.share() }))
     let delegate = Http.delegate_new(client.class)
     let _ = Http.set_field(delegate.as_ref(), c"flight", number)
     let task = onset.os.mac.cf.Cf.retain_object(Http.task(client.session.as_ref(), made))
     Http.set_delegate(task.as_ref(), delegate.as_ref())
-    let answer = Answer { status: 0, task, delegate, number, flight, ended: false }
+    Http.resume(task.as_ref())
+    Task { task, delegate, number }
+}
+
+/// After this nothing arrives for it any more, but its last steps may still be in the queue.
+pub fn drop_task(move task: Task) needs { System } {
+    let Task { task: object, delegate, number } = move task
+    Http.cancel(object.as_ref())
+    onset.os.context.take_back_with<Flight>(number, land)
+    onset.os.mac.cf.release(move object)
+    onset.os.mac.cf.release(move delegate)
+}
+
+/// Sends `request` and waits for the head of the answer. `deadline` is a time of `std.perf.now_ns`.
+pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer needs { System } fails { Failure } {
+    let steps: std.sync.Channel<Arrival> = std.sync.Channel.unbounded()
+    let door = steps.sink()
+    let opened = try client.open(request, 0, door)
+    std.sync.Sink.release(move door)
+    let task = match move opened {
+        .Ok(task) => task
+        .Err(why) => {
+            std.sync.Channel.release(move steps)
+            fail why
+        }
+    }
+    let answer = Answer { status: 0, task, steps, ended: false }
     errdefer close(move answer)
-    Http.resume(answer.task.as_ref())
     match answer.step(deadline)? {
         .Head { status } => { answer.status = status }
         _ => fail .Network { code: 0, text: "no answer" }
@@ -244,6 +288,12 @@ fn address(text: str) -> onset.os.mac.cf.Ref needs { System } fails { Failure } 
     url
 }
 
+/// Whether a request there can carry a secret: over https, or to this Mac.
+pub fn is_safe(url: str) -> bool needs { System } {
+    let found: Option<onset.os.mac.cf.Ref> = try address(url)
+    found is .Some(_)
+}
+
 fn lower(part: Option<onset.os.mac.cf.Ref>) -> str needs { onset.os.mac.cf.Cf } {
     match part { .Some(text) => std.text.ascii_lower_str(onset.os.mac.cf.text_of(text) ?? ""), .None => "" }
 }
@@ -261,8 +311,9 @@ fn is_this_mac(host: str) -> bool {
 
 fn Answer.step(mut answer: Answer, deadline: u64) -> Step fails { Failure } {
     let wait = deadline.saturating_sub(std.perf.now_ns())
-    match answer.flight.with({ flight => flight.steps.recv_timeout(wait) }) {
-        .Ok(step) => {
+    match answer.steps.recv_timeout(wait) {
+        .Ok(arrival) => {
+            let step = arrival.step.clone()
             if step is .Failed { code, text } { fail .Network { code, text: text.clone() } }
             step
         }
@@ -284,7 +335,7 @@ pub fn Answer.read(mut answer: Answer, mut out: Vec<u8>, deadline: u64) -> bool 
 pub fn Answer.header(answer: Answer, name: str) -> Option<str> needs { System } {
     let pool = Http.pool_push()
     defer end_pool(move pool)
-    let .Some(response) = Http.response(answer.task.as_ref()) else { return .None }
+    let .Some(response) = Http.response(answer.task.task.as_ref()) else { return .None }
     let field = onset.os.mac.cf.string(name)
     defer onset.os.mac.cf.release(move field)
     let .Some(value) = Http.header(response, field.as_ref()) else { return .None }
@@ -292,16 +343,12 @@ pub fn Answer.header(answer: Answer, name: str) -> Option<str> needs { System } 
 }
 
 pub fn close(move answer: Answer) needs { System } {
-    let Answer { status: _, task, delegate, number, flight, ended } = move answer
-    if !ended { Http.cancel(task.as_ref()) }
-    onset.os.context.take_back_with<Flight>(number, land)
-    onset.os.mac.cf.release(move task)
-    onset.os.mac.cf.release(move delegate)
-    Shared.release_with(move flight, land)
+    let Answer { status: _, task, steps, ended: _ } = move answer
+    drop_task(move task)
+    std.sync.Channel.release(move steps)
 }
 
 fn land(move flight: Flight) {
-    let Flight { steps, door } = move flight
+    let Flight { request: _, door } = move flight
     std.sync.Sink.release(move door)
-    std.sync.Channel.release(move steps)
 }
