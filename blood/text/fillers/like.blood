@@ -1,7 +1,791 @@
 namespace onset.text.fillers.like
 
-// "Like" as a filler and as a word. The port of `crates/inflect-text/src/fillers/like.rs`, so far
-// only what other modules use.
+// Whether a "like" fills a gap or carries meaning. It means something as the verb ("I like it"), a
+// comparison ("looks like rain"), an example ("tools like ripgrep"), a quote ("I was like, wait"), a
+// rough amount ("like 20 minutes") or the word itself. The words on both sides decide: each rule
+// names a place where none of these can stand, and a "like" in no such place stays. The port of
+// `crates/inflect-text/src/fillers/like.rs`. `like` is where the word stands, `p` the word before it
+// and `next` the one after it.
+
+/// The word before `at` in the same stretch of speech, with no pause between.
+priv fn before(s: onset.text.fillers.tokens.Said, at: u64) -> Option<u64> {
+    if s.tokens[at].has_newline_before() { return .None }
+    let prev = s.prev(at)
+    if prev is .Some(p) && (s.tokens[p].ends_sentence() || s.tokens[p].pauses()) { .None } else { prev }
+}
+
+priv fn word_before(s: onset.text.fillers.tokens.Said, at: u64) -> view str { s.word_at(before(s, at)) }
+
+priv fn after(s: onset.text.fillers.tokens.Said, at: u64) -> Option<u64> {
+    if s.tokens[at].ends_sentence() || s.tokens[at].pauses() { return .None }
+    let next = s.next(at)
+    if next is .Some(n) && s.tokens[n].has_newline_before() { .None } else { next }
+}
+
+priv fn word_after(s: onset.text.fillers.tokens.Said, at: u64) -> view str { s.word_at(after(s, at)) }
+
+priv fn is_name(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    s.tokens[at].starts_uppercase() && !s.word(at).starts_with("i'") && s.word(at) != "i"
+}
+
+/// A word with a meaning of its own, not one that joins, points or counts.
+priv fn is_content(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    word.len() > 1
+        && std.text.is_alphabetic(std.text.decode_char(word, 0).c)
+        && !onset.text.fillers.is_function_stutter_word(word)
+        && !after_a_comparing_like(word)
+        && !onset.text.fillers.is_modal(word)
+        && !onset.text.fillers.is_subject(word)
+        && !is_amount(s, at)
+}
+
+/// "Like" before an amount says it is rough: "20 minutes", "a hundred", "half the page".
+priv fn is_amount(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    match word {
+        "one" => {
+            let next = word_after(s, at)
+            units_of_time(next) || onset.text.fillers.is_number_word(next)
+        }
+        "a" | "an" | "every" => {
+            let next = word_after(s, at)
+            units_of_time(next) || next is "few" | "couple" | "hundred" | "thousand" | "million" | "dozen" | "third"
+                | "quarter" | "half" | "fourth" | "fifth" | "sixth" | "eighth" | "tenth" | "fraction"
+        }
+        "half" | "twice" | "several" | "most" | "dozens" | "hundreds" | "thousands" | "millions" | "double" | "triple"
+            | "once" | "around" | "almost" | "noon" | "midnight" => true
+        _ => has_digit(word) || is_number_in_words(word)
+    }
+}
+
+pub fn has_digit(word: str) -> bool {
+    let bytes: [u8] = word
+    for b in bytes { if std.text.is_ascii_digit(b) { return true } }
+    false
+}
+
+/// "Five", "twenty-five".
+priv fn is_number_in_words(word: str) -> bool {
+    let from: u64 = 0
+    while true {
+        let to = word.find_byte_in(from, word.len(), '-')
+        if !onset.text.fillers.is_number_word(word[from..to]) { return false }
+        if to == word.len() { return true }
+        from = to + 1
+    }
+    false
+}
+
+/// The word `at` leans on, with the adverbs and "not" between left out: "is" for "is just".
+priv fn governor(s: onset.text.fillers.tokens.Said, from: u64) -> u64 {
+    let at = from
+    for _ in 0..3 {
+        let word = s.word(at)
+        let is_of = word == "of" && word_before(s, at) is "kind" | "sort"
+        let is_adverb = is_of || is_ly_adverb(word) || word is "just" | "even" | "still" | "also" | "not" | "maybe" | "now"
+            | "always" | "already" | "never" | "kinda" | "all"
+        if !is_adverb { return at }
+        let .Some(p) = before(s, at) else { return at }
+        at = if word == "of" { before(s, p) ?? p } else { p }
+    }
+    at
+}
+
+pub fn is_filler_like(s: onset.text.fillers.tokens.Said, like: u64) -> bool {
+    let prev = s.prev(like)
+    let paused_before = prev is .Some(p) && s.tokens[p].pauses()
+    let pauses = s.tokens[like].pauses()
+    let .Some(next) = s.next(like) else { return paused_before && pauses }
+    // 'She was like, "Really?"' and 'a sign like "Closed"': what it leads to is quoted.
+    if onset.core.strings.has_any(s.leading(next), "\"“‘") { return false }
+    // "They'd like to join", but "it is easy, like, to lose it".
+    let set_off = paused_before && pauses
+    if s.tokens[like].ends_sentence() || s.tokens[next].has_newline_before() || (s.word(next) == "to" && !set_off) { return false }
+    if says_a_thing(s, like, next) { return true }
+    if onset.text.fillers.is_mentioned_like(s, like) { return false }
+    if s.word(next) == "like" { return true }
+    if is_one_of_the_actions(s, like, prev, next) { return false }
+    if set_off {
+        if prev is .Some(p) && reports(s, p, next) { return false }
+        return !(s.word(next) is "boom" | "bam" | "bang" | "wow" | "whoa")
+    }
+    if s.is_sentence_start(like) { return pauses || opens_a_sentence(s, next) || before_a_stutter(s, next) }
+    let .Some(p) = prev else { return false }
+    if s.tokens[p].ends_sentence() || is_amount(s, next) { return false }
+    // "I don't want to, like break it": the pause is part of the filler.
+    let half_said = s.word(p) is "to" | "gonna" | "wanna" | "gotta" | "the" | "a" | "an" | "my" | "your" | "our" | "even"
+    if paused_before && !half_said { return after_a_pause(s, p, next) }
+    if pauses && (leaves_a_gap(s, p) || starts_over(s, like, p, next)) { return true }
+    after_determiner(s, like, p, next)
+        || after_adjective(s, p, next)
+        || after_preposition(s, p, next)
+        || after_be(s, like, p, next)
+        || before_verb(s, p, next)
+        || after_subject(s, like, p, next)
+        || before_object(s, like, p, next)
+        || after_joiner(s, p, next)
+        || before_degree(s, like, p, next)
+        || leaves_no_room(s, p, next)
+}
+
+/// What stands before waits for a thing, a verb or a clause and gets it right after "like",
+/// so nothing is left for "like" to compare.
+priv fn leaves_no_room(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    let prev = s.word(p)
+    let word = s.word(next)
+    let after_word = word_after(s, next)
+    let stands_as_one = word is "it" | "him" | "her" | "them" | "me" | "us" | "crazy" | "hell" | "mad" | "new"
+    if after_the_noun_like(word) || stands_as_one { return false }
+    let names = articles(word) || is_name(s, next) || is_content(s, next)
+        || (word is "these" | "those" | "this" && !after_word.is_empty())
+    // "Make like some variations", "use like warm water". Not "it is used like a brush",
+    // and not "tools I use like the saw", where the verb has its thing before it.
+    // "Changes" and "uses" are things too, unless somebody does them.
+    let someone_does = word_before(s, p) is "it" | "he" | "she" | "that" | "this" | "which" | "who"
+    if takes_a_thing(prev)
+        || (someone_does && onset.core.strings.before(prev, "s") is .Some(base) && (takes_a_thing(base) || base == "change")) {
+        return names && !is_left_open(s, p)
+    }
+    match prev {
+        // "Send it", "tell me how like": what is asked follows.
+        "how" | "why" => { return !(word is "a" | "an" | "the" | "her" | "his" | "my") || !after_word.is_empty() }
+        "versus" | "vs" | "than" => { return names }
+        // "Sat in on like the first lesson", "the button on like my jacket", "as in like how tall".
+        "in" | "on" | "at" => {
+            let earlier = word_before(s, p)
+            return earlier == "as" || (names && (earlier is "about" | "up" | "over" || follows_a_noun(s, p)))
+        }
+        _ => {}
+    }
+    // "Access to like a garden", "next to like the door".
+    if prev == "to" && articles(word) {
+        let earlier = word_before(s, p)
+        // "I want it to like the photo" holds the verb.
+        if earlier is "it" | "them" {
+            let mover: view str = if before(s, p) is .Some(b) { word_before(s, b) } else { "" }
+            return mover is "turn" | "change" | "transform" | "compare" | "convert"
+        }
+        return earlier is "access" | "close" | "next" | "similar" | "compared" | "according" | "related" | "connected"
+            | "due" | "back" | "over"
+    }
+    // "It means that like if it rains", "make sure like the oven is off".
+    let leads_to_a_clause = if prev == "that" {
+        tells_that(word_before(s, p)) || word_before(s, p) is "mean" | "means" | "realized"
+    } else {
+        // "I think like the customer does" says how.
+        prev is "sure" | "mean" | "means" || (prev == "think" && !articles(word))
+    }
+    if leads_to_a_clause {
+        return is_a_clause(s, next)
+            || (word is "if" | "when" | "everything" | "everyone" | "there's" && !after_word.is_empty())
+            || (prev == "that" && word is "that" | "the" | "this" && !after_word.is_empty())
+            || (onset.text.fillers.is_subject(word) && after_word is "should" | "can" | "will" | "could" | "need" | "have"
+                && !onset.text.fillers.reported_after_like(after_word))
+    }
+    // "Also like where is my hat": a question.
+    if prev == "also" { return asks(s, next) }
+    // "It said like wet paint", "you could say like happy birthday".
+    if prev is "say" | "says" | "said" | "saying" {
+        return is_content(s, next) && !names_words(s) && !(word_before(s, p) is "people" | "don't" | "never" | "always" | "not")
+    }
+    // "And this like yellow chair, it wobbles": "this" would like, not "this like".
+    if prev is "this" | "that" && word_before(s, p) is "" | "and" | "but" | "so" {
+        return attributes(word) || is_quality(word)
+            || (is_content(s, next) && after(s, next) is .Some(a) && is_content(s, a) && !is_finite_verb(after_word))
+    }
+    false
+}
+
+/// "The button on", "my jacket on": a noun, or a name inside a sentence, before the word at `p`.
+priv fn follows_a_noun(s: onset.text.fillers.tokens.Said, p: u64) -> bool {
+    let .Some(noun) = before(s, p) else { return false }
+    let .Some(d) = before(s, noun) else { return false }
+    is_name(s, noun) || (is_content(s, noun) && (before_a_noun(s.word(d)) || attributes(s.word(d))))
+}
+
+priv fn is_action(word: str) -> bool {
+    word is "follow" | "share" | "comment" | "subscribe" | "save" | "repost" | "retweet"
+}
+
+/// "Follow, like, and share": one verb in a row of them.
+priv fn is_one_of_the_actions(s: onset.text.fillers.tokens.Said, like: u64, prev: Option<u64>, next: u64) -> bool {
+    if !s.tokens[like].pauses() { return false }
+    let after_next = s.next(next)
+    if s.word(next) is "and" | "or" {
+        return is_action(s.word_at(after_next)) || (prev is .Some(p) && s.tokens[p].pauses() && is_action(s.word(p)))
+    }
+    // "Like, save it for later" opens with a filler.
+    is_action(s.word(next))
+        && (s.tokens[next].pauses() || s.tokens[next].ends_sentence() || after_next is .None || s.word_at(after_next) is "and" | "or")
+}
+
+/// "But like, move it": a pause right after a word that joins clauses and "like".
+priv fn leaves_a_gap(s: onset.text.fillers.tokens.Said, p: u64) -> bool {
+    s.word(p) is "and" | "but" | "or" | "so" | "because" | "then" | "if" | "when" && onset.text.fillers.talk_about_words(s) != .Yes
+}
+
+/// "The lid can be like, the lid can be flat": the clause begins again after "like". After any
+/// other word it may be the verb: "whatever you like, whatever you want".
+priv fn starts_over(s: onset.text.fillers.tokens.Said, like: u64, p: u64, next: u64) -> bool {
+    // "What it is like, what it is for".
+    if !be_forms(s.word(p)) || s.word(next) is "what" | "how" { return false }
+    let .Some(second) = after(s, next) else { return false }
+    for k in like.saturating_sub(8)..like.saturating_sub(1) {
+        if s.word(k) != s.word(next) || s.word(k + 1) != s.word(second) { continue }
+        let opens = s.is_sentence_start(k) || before(s, k) is .None || word_before(s, k) is "and" | "but" | "so" | "or" | "because"
+        if !opens { continue }
+        let at = k
+        while at < like && !s.tokens[at].ends_sentence() { at += 1 }
+        if at == like { return true }
+    }
+    false
+}
+
+/// "She says like a name": something is said. "People say like a lot" names the word.
+priv fn says_a_thing(s: onset.text.fillers.tokens.Said, like: u64, next: u64) -> bool {
+    let .Some(p) = before(s, like) else { return false }
+    let prev = s.word(p)
+    if prev == "called" { return be_forms(word_before(s, p)) && is_name(s, next) }
+    if !(prev is "say" | "says" | "said" | "saying") { return false }
+    // "It says like, no results": what a page says, not the word.
+    if prev == "says" && s.tokens[like].pauses() { return word_before(s, p) == "it" }
+    // "We can say like that the door is open": what is said is a clause.
+    if s.word(next) == "that" {
+        let .Some(n) = after(s, next) else { return false }
+        let clause = if s.word(n) == "like" { after(s, n) ?? n } else { n }
+        return is_a_clause(s, clause) && !names_words(s)
+    }
+    // "He said like, close the door" and "she keeps saying like we never call".
+    if prev is "said" | "saying" && !names_words(s) {
+        let clause = onset.text.fillers.is_subject(s.word(next)) && !onset.text.fillers.reported_after_like(word_after(s, next))
+        if s.tokens[like].pauses() || clause { return true }
+    }
+    prev != "saying"
+        && s.word(next) is "a" | "an"
+        && !(word_after(s, next) is "lot" | "bit" | "ton" | "bunch")
+        && !is_amount(s, next)
+        && !(word_before(s, p) is "people" | "don't" | "never" | "always" | "not")
+}
+
+/// The dictation talks about a word, so "saying like" may name this one.
+priv fn names_words(s: onset.text.fillers.tokens.Said) -> bool {
+    for i in 0..s.tokens.len() { if s.word(i) is "word" | "words" | "filler" | "fillers" { return true } }
+    false
+}
+
+/// "To me it's, like, okay, rent could go up" and "he was, like, no, we are not": what was
+/// thought or said follows, and "like" sets it off.
+priv fn reports(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    let of_someone = match s.word(p) {
+        "it's" | "i'm" | "he's" | "she's" | "we're" | "they're" | "you're" => true
+        "is" | "was" | "were" | "am" | "are" => onset.text.fillers.is_subject(word_before(s, p))
+        _ => false
+    }
+    let word = s.word(next)
+    of_someone && (onset.text.fillers.is_subject(word)
+        || (s.tokens[next].pauses() && word is "okay" | "ok" | "oh" | "no" | "yes" | "yeah" | "hey" | "wait" | "well"))
+}
+
+/// "Like" before a full clause. "Like I said" and "Like a glove" compare, and "Like it's my
+/// fault" says the opposite, so only a few subjects and verbs count.
+priv fn opens_a_sentence(s: onset.text.fillers.tokens.Said, next: u64) -> bool {
+    if asks(s, next) || opens_a_clause(s, next) || is_verb(s, next) { return true }
+    let verb = word_after(s, next)
+    s.word(next) is "i" | "we" && (clause_verbs(verb) || verb is "also" | "still" | "are" | "am")
+}
+
+/// "Like he, he keeps ringing": the subject said twice opens a clause of its own.
+priv fn before_a_stutter(s: onset.text.fillers.tokens.Said, next: u64) -> bool {
+    // "Like you, you know him" compares.
+    if !(s.word(next) is "i" | "we" | "he" | "she" | "they") || !s.tokens[next].pauses() { return false }
+    let .Some(again) = s.next(next) else { return false }
+    let verb = word_after(s, again)
+    s.word(again) == s.word(next) && !verb.is_empty() && !onset.text.fillers.reported_after_like(verb)
+}
+
+/// A word that starts a clause and that "like" cannot take: "but like please wait".
+priv fn opens_a_clause(s: onset.text.fillers.tokens.Said, next: u64) -> bool {
+    // "Like there's no tomorrow" compares.
+    opens_after_like(s.word(next)) || (s.word(next) == "there's" && word_after(s, next) != "no")
+}
+
+/// A question or a request opens right after "like": "like why is it empty".
+priv fn asks(s: onset.text.fillers.tokens.Said, next: u64) -> bool {
+    let word = s.word(next)
+    match word {
+        "what" | "why" | "how" | "where" | "who" | "when" | "which" => {
+            let then = word_after(s, next)
+            then is "is" | "are" | "do" | "does" | "did" | "am" | "was" | "were" | "can" | "could" | "should" | "would"
+                | "will" | "about" | "if" | "come" | "isn't" | "aren't" | "don't" | "doesn't" | "didn't" | "can't"
+                && !(word == "when" && then == "if")
+        }
+        "can" | "could" | "should" | "would" | "do" | "does" | "did" | "are" | "is" => {
+            let then = word_after(s, next)
+            then is "i" | "we" | "you" | "it" | "they" | "he" | "she" | "there" | "this" && !(word == "do" && then == "it")
+        }
+        _ => false
+    }
+}
+
+/// ", like": an example or a comparison mostly, but not before a clause of its own.
+priv fn after_a_pause(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    let word = s.word(next)
+    if asks(s, next) || opens_a_clause(s, next) { return true }
+    let after_word = word_after(s, next)
+    if word is "i" | "we" && clause_verbs(after_word) { return true }
+    if onset.text.fillers.intensifiers(word) { return !(word is "so" | "way" | "too") }
+    introductions(s.word(p)) && onset.text.fillers.is_subject(word) && !onset.text.fillers.reported_after_like(after_word) && !(after_word is "was" | "were")
+}
+
+/// Between a determiner and its noun: "the like main one", "this like odd color".
+priv fn after_determiner(s: onset.text.fillers.tokens.Said, like: u64, p: u64, next: u64) -> bool {
+    let prev = s.word(p)
+    let earlier = word_before(s, p)
+    if before_a_noun(prev) {
+        // "Leave a like below", "give it a like if you agree".
+        if prev == "a" && (earlier is "leave" | "drop" | "give" | "gave" | "it"
+            || s.word(next) is "below" | "here" | "there" | "please" | "if" | "when") {
+            return false
+        }
+        // "And the like," is an idiom.
+        if s.tokens[like].pauses() {
+            if prev != "the" { return is_content(s, next) }
+            return !(earlier is "and" | "or") && !(s.word(next) is "and" | "or" | "but" | "so")
+        }
+        return is_content(s, next) && !after_the_noun_like(s.word(next))
+    }
+    let points = match prev {
+        // "We need some like glue", but "I know some like coffee" has a subject and a verb.
+        "some" => needs_an_object(earlier) || takes_an_object(earlier) || be_forms(earlier)
+        "any" | "no" => !earlier.is_empty()
+        // "Treat this like garbage" compares, "create this like timer" does not.
+        "this" | "that" | "these" | "those" => before_a_pointed_noun(earlier)
+        _ => false
+    }
+    points && is_content(s, next) && !is_name(s, next)
+}
+
+/// Between an adjective and its noun: "an odd like green", "the same like button row".
+priv fn after_adjective(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    if !attributes(s.word(p)) || !is_content(s, next) || after_the_noun_like(s.word(next)) { return false }
+    let at = p
+    for _ in 0..2 {
+        let .Some(b) = s.prev(at) else { return false }
+        // "This, um, odd like green": the hesitation was cut, not the phrase.
+        if s.tokens[b].ends_sentence() || (s.tokens[b].ends_comma() && !s.tokens[b].had_hesitation_after) { return false }
+        let word = s.word(b)
+        if before_a_noun(word) || word is "this" | "that" | "these" | "those" | "some" | "any" | "no" { return true }
+        if !attributes(word) && !onset.text.fillers.intensifiers(word) { return false }
+        at = b
+    }
+    false
+}
+
+/// Between a preposition and what it takes: "with like a linker error", "about like one page".
+priv fn after_preposition(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    let prev = s.word(p)
+    let word = s.word(next)
+    if prev == "as" { return !(word is "that" | "him" | "me" | "them" | "us") && (onset.text.fillers.like_after_as(word) || is_content(s, next)) }
+    // "Send it to like the whole team", but "I want it to like the photo".
+    if prev == "to" && articles(word) {
+        let .Some(b) = before(s, p) else { return false }
+        return moves_to(s.word(b)) || moves_to(word_before(s, b))
+    }
+    if prev == "about" && word is "how" | "what" | "when" | "where" | "why" | "who" { return after(s, next) is .Some(_) }
+    if !takes_an_object(prev) || after_the_noun_like(word) || is_name(s, next) || is_left_open(s, p) { return false }
+    if prev == "of" && word_before(s, p) is "kind" | "sort" { return false }
+    word == "one"
+        || (articles(word) && !(prev is "from" | "at" | "by" | "through"))
+        || is_content(s, next)
+        || (prev == "for" && is_ly_adverb(word))
+}
+
+/// The word at `p` closes a relative clause, so its object came before it: "tools we have",
+/// "things to look for", "the page it came from".
+priv fn is_left_open(s: onset.text.fillers.tokens.Said, p: u64) -> bool {
+    let at = p
+    if takes_an_object(s.word(p)) {
+        let .Some(verb) = before(s, p) else { return false }
+        at = verb
+    }
+    let .Some(subject) = before(s, at) else { return false }
+    let subject_word = s.word(subject)
+    if !(subject_word is "to" | "people" | "who" | "that" | "which" || onset.text.fillers.is_subject(subject_word)) { return false }
+    let .Some(head) = before(s, subject) else { return false }
+    let head_word = s.word(head)
+    // "I want you to make": the one who does it, unless it is "a thing for you to make".
+    if subject_word == "to" && onset.text.fillers.is_subject(head_word) { return word_before(s, head) == "for" }
+    head_word is "what" | "that" | "which" | "whatever" | "ones" | "one" | "something" | "anything" | "nothing" | "everything"
+        | "someone"
+        || (is_content(s, head) && !before_an_infinitive(head_word))
+}
+
+/// After a form of "be", where an adjective, an adverb or a verb form cannot be compared to.
+priv fn after_be(s: onset.text.fillers.tokens.Said, like: u64, p: u64, next: u64) -> bool {
+    let be = governor(s, p)
+    // "Are you like serious": the subject stands after its verb.
+    let asked: view str = ""
+    if s.word(p) is "you" | "they" | "we" | "he" | "she" | "it" | "this" | "that" && before(s, p) is .Some(verb)
+        && s.word(verb) is "are" | "is" | "was" | "were" | "aren't" | "isn't" {
+        asked = s.word(p)
+        be = verb
+    }
+    let be_word = s.word(be)
+    let word = s.word(next)
+    if s.word(p) == "there" && be_forms(word_before(s, p)) { return word is "a" | "an" | "some" | "any" }
+    if be_word is "where's" | "how's" { return articles(word) }
+    if !be_forms(be_word) { return false }
+    let subject = asked
+    if asked.is_empty() {
+        // "There must be like a good way."
+        if be_word == "be" && before(s, be) is .Some(m) && onset.text.fillers.is_modal(s.word(m)) && word_before(s, m) == "there" {
+            return word is "a" | "an" | "some" | "any"
+        }
+        subject = word_before(s, be)
+    }
+    let after_next = after(s, next)
+    let after_word = s.word_at(after_next)
+    if onset.text.fillers.intensifiers(word) {
+        return !(word == "so" && after_word is "many" | "much" | "what")
+            && !(word == "way" && after_word is "back" | "the" | "they" | "we" | "you")
+    }
+    // "There is like a gap" introduces its noun.
+    if subject == "there" || be_word == "there's" {
+        return word is "a" | "an" | "some" | "any" | "no"
+            || is_content(s, next)
+            || (word is "this" | "these" && after_next is .Some(a) && is_content(s, a))
+    }
+    let pauses = s.tokens[like].pauses()
+    if labels(subject) {
+        return word is "if" | "when" | "how" | "why" | "what" | "where"
+            || (onset.text.fillers.is_subject(word) && after_next is .Some(_) && (pauses || !(after_word is "was" | "were")))
+            || (pauses && is_ing_form(word))
+    }
+    if pauses { return false }
+    // "It's like trying to read in the dark" compares, "she's like trying to read" does not.
+    let acts = be_word is "i'm" | "we're" | "you're" | "they're" | "he's" | "she's"
+        || subject is "i" | "we" | "you" | "they" | "he" | "she" | "i've" | "we've" | "you've" | "they've"
+    if is_ing_form(word) {
+        // "He's not like helping anyone": "any" goes with "not", so the verb is "is helping".
+        return acts || (word_before(s, like) == "not" && after_word is "any" | "anything" | "anyone" | "much")
+    }
+    if is_ly_adverb(word) { return acts || !is_ing_form(after_word) }
+    if acts && word is "in" | "on" | "at" | "near" | "still" | "already" | "always" | "never" | "about" { return true }
+    let goes_on = after_next is .Some(a) && (is_content(s, a) || is_amount(s, a) || s.word(a) is "one" | "ones")
+    !goes_on && (is_quality(word) || (word.len() > 5 && word.ends_with("ed") && !after_word.is_empty()))
+}
+
+/// Before the verb of a subject, a helper verb or a request: "we can like move it".
+priv fn before_verb(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    let prev = s.word(p)
+    let helper = s.word(governor(s, p))
+    let asks = prev is "please" | "maybe" | "even" | "only" | "then" | "or" | "and" | "but"
+    let helps = onset.text.fillers.is_modal(helper)
+        || helper is "to" | "gonna" | "wanna" | "gotta" | "may" | "do" | "does" | "did" | "let's" | "please"
+        || helper.ends_with("'ll")
+        || prev == "just"
+    if !asks && !helps { return false }
+    let word = s.word(next)
+    // "I don't like text that jumps around", "I paint and like work that pays": the noun, not
+    // a verb with its object.
+    let needs_a_verb = onset.text.fillers.is_modal(helper) || helps_a_verb(helper) || helper == "may" || helper.ends_with("'ll")
+    if helper is "don't" | "didn't" | "doesn't" | "would" | "wouldn't" | "do" | "does" | "did"
+        || (!needs_a_verb && may_be_a_second_verb(s, p)) {
+        return is_surely_a_verb(s, next)
+    }
+    if onset.text.fillers.intensifiers(word) && prev is "can" | "could" | "can't" | "won't" { return true }
+    is_verb(s, next) || (helps_a_verb(prev) && acts_on_it(s, next))
+}
+
+/// Any word with "it" or "them" right behind it and nothing said of those: "break it". Only
+/// after a word that a verb must follow, as "I like coffee, it wakes me" holds a noun.
+priv fn acts_on_it(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let .Some(object) = after(s, at) else { return false }
+    let word = s.word(at)
+    if !is_content(s, at) || word.ends_with("s") || is_ing_form(word) { return false }
+    let then = word_after(s, object)
+    // "To like borrow a tent": a noun has no article right behind it.
+    let takes_a_thing = articles(s.word(object))
+        && !(then is "" | "lot" | "bit" | "little" | "ton" | "most" | "best" | "least" | "more")
+    if takes_a_thing { return word.len() > 2 && !is_quality(word) }
+    s.word(object) is "it" | "them" | "him" | "me" | "us"
+        && !is_finite_verb(then)
+        && !(then.len() > 3 && (then.ends_with("s") || then.ends_with("ed")))
+}
+
+/// A verb that is a noun too: "push", "copy", "email".
+priv fn may_be_a_noun(word: str) -> bool { onset.text.fillers.imperative_starters(word) || onset.text.fillers.ambiguous_verbs(word) || more_ambiguous_verbs(word) }
+
+/// The word at `at` is a verb in its plain form. One that is also a noun counts only with
+/// its object ("push the", not "push notifications").
+priv fn is_verb(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    if onset.text.fillers.intensifiers(word) || is_ly_adverb(word) || word is "just" | "maybe" | "also" | "never" | "always" | "even" {
+        return after(s, at) is .Some(verb) && !onset.text.fillers.intensifiers(s.word(verb)) && !is_ly_adverb(s.word(verb)) && is_verb(s, verb)
+    }
+    // "It doesn't like close", not "she doesn't like close friends".
+    if word is "close" | "open" | "fit" | "load" | "respond" | "appear" | "stay"
+        && word_after(s, at) is "" | "anymore" | "again" | "yet" | "properly" | "right" | "when" | "if" | "until" {
+        return true
+    }
+    if is_plain_verb(word) { return true }
+    let .Some(object) = after(s, at) else { return false }
+    let then = s.word(object)
+    if then is "on" | "in" | "off" && word is "click" | "tap" | "focus" | "hover" | "land" | "log" | "sign" | "work" { return true }
+    if !may_be_a_noun(word) { return false }
+    articles(then)
+        || then is "it" | "me" | "him" | "her" | "them" | "us" | "all" | "both" | "every" | "everything" | "something"
+            | "anything" | "up" | "out" | "back" | "rid" | "into" | "through" | "if" | "whether" | "what" | "how" | "off"
+            | "away" | "down" | "along"
+        || (then is "this" | "that" | "these" | "those" && !is_finite_verb(word_after(s, object)))
+        || is_name(s, object)
+        || (!then.is_empty() && std.text.is_ascii_digit(then.byte(0)))
+        || (word is "start" | "stop" | "keep" | "try" && is_ing_form(then))
+        || (word == "go" && then is "to" | "on" | "through")
+}
+
+/// `is_verb` where "like" may be the verb itself and the next word a noun with more behind it:
+/// "I like work that matters", "I like email the most". Only a pronoun or a particle shows
+/// that such a word is a verb.
+priv fn is_surely_a_verb(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    if !is_verb(s, at) { return false }
+    if !may_be_a_noun(word) || onset.text.fillers.plain_verbs(word) || more_plain_verbs(word) { return true }
+    let then = word_after(s, at)
+    !(articles(then) || then is "this" | "that" | "these" | "those" | "if" | "whether")
+}
+
+/// Between a subject and its verb: "it like needs", "the menu like keeps closing".
+priv fn after_subject(s: onset.text.fillers.tokens.Said, like: u64, before_like: u64, next: u64) -> bool {
+    // "I then like opened it": the subject stands before "then".
+    let p = before_like
+    if s.word(p) is "then" | "just" | "also" | "still" && before(s, p) is .Some(b) && onset.text.fillers.is_subject(s.word(b)) { p = b }
+    let prev = s.word(p)
+    let word = s.word(next)
+    let after_word = word_after(s, next)
+    let opener = word_before(s, p)
+    // "She thinks that like the lid is loose."
+    if prev == "that" && tells_that(opener) && is_a_clause(s, next) { return true }
+    if prev is "that" | "which" | "that's" | "it's" && is_finite_verb(word) && !onset.text.fillers.is_subject(after_word) { return true }
+    match prev {
+        "he" | "she" | "it" | "this" => { return after_someone(s, like, next, opener) }
+        "i've" | "we've" | "you've" | "they've" => {
+            return word is "been" | "never" | "already" | "always" | "just" | "got" | "done" | "seen" | "tried" | "had"
+                | "lost" | "gone"
+                || (word.len() > 4 && word.ends_with("ed"))
+        }
+        "i" | "we" | "you" | "they" => {
+            // "Can you like move it", but "can you like my post".
+            if onset.text.fillers.is_modal(opener) && !(opener is "don't" | "didn't" | "would" | "wouldn't") { return is_verb(s, next) }
+            if onset.text.fillers.is_modal(opener) || opener is "did" | "before" | "after" | "once" | "unless" { return is_surely_a_verb(s, next) }
+            // "If you like keep the old one" is "if you like, keep it".
+            let opens = opener is "" | "and" | "but" | "so" | "because" | "then" | "or" | "also" | "now" | "maybe"
+                || (opener is "if" | "when" | "while" | "where" | "until" | "since" && prev != "you")
+            return opens && !onset.text.fillers.is_subject(after_word)
+                && (onset.text.fillers.is_modal(word) || is_surely_a_verb(s, next) || is_past_verb(s, next))
+        }
+        // "Tell me like what happened": the one told stands before what is told.
+        "me" | "us" | "him" | "her" | "them" => {
+            return opener is "tell" | "tells" | "told" | "show" | "shows" | "showed" | "give" | "gives" | "gave" | "send"
+                | "sent" | "ask" | "asked"
+                && word is "what" | "how" | "where" | "why" | "who" | "the"
+        }
+        _ => {}
+    }
+    // A verb of thinking opens a clause: "I was thinking like maybe we wait".
+    if prev.ends_with("ing") || prev is "think" | "thought" | "mean" | "means" | "guess" {
+        return opens_a_clause(s, next) && !after_word.is_empty()
+    }
+    // A single thing "likes", so "the menu like closes" holds no verb "like".
+    word is "is" | "was" | "has" | "isn't" | "wasn't" | "hasn't" | "doesn't" | "didn't" | "can't" | "won't" | "keeps"
+        | "gets" | "goes" | "looks" | "seems" | "needs"
+        && !(prev is "people" | "men" | "women" | "children" | "folks" | "team" | "family" | "look" | "feel" | "sound"
+            | "seem" | "taste" | "smell" | "act" | "something" | "anything")
+        && !prev.ends_with("s")
+        && is_content(s, p)
+        && !more_plain_verbs(prev)
+        && !onset.text.fillers.plain_verbs(prev)
+        && (before_a_noun(opener) || opener is "this" | "that" || attributes(opener))
+}
+
+/// After "he", "she", "it" or "this", with `opener` before that.
+priv fn after_someone(s: onset.text.fillers.tokens.Said, like: u64, next: u64, opener: str) -> bool {
+    let word = s.word(next)
+    let after_word = word_after(s, next)
+    let opens = opener is "" | "and" | "but" | "so" | "because" | "then" | "if" | "when"
+    // "It like sits there", "she like asked": no thing is named after "like".
+    let acts = (word.len() > 3 && word.ends_with("s") && !word.ends_with("ss")) || (word.len() > 4 && word.ends_with("ed"))
+    if opens && acts && !after_word.is_empty() && !s.tokens[like].pauses() && is_content(s, next) { return true }
+    if opener is "make" | "makes" | "made" | "do" | "does" | "did" | "doesn't" | "didn't" | "would" | "will" | "might" | "could"
+        | "can" | "should" | "won't" | "let" | "help" || onset.text.fillers.is_subject(after_word) {
+        return false
+    }
+    (is_finite_verb(word) && (opens || !after_word.is_empty()) && opener != "leave")
+        || (opens && word is "just" | "never" | "always" | "says" | "takes")
+        || is_past_verb(s, next)
+        || (is_ly_adverb(word) && (is_finite_verb(after_word) || after_word.ends_with("s") || after_word.ends_with("ed")))
+}
+
+/// A verb in the past with what it acts on: "I then like opened it".
+priv fn is_past_verb(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    if word is "went" | "got" | "came" { return true }
+    let past = (word.len() > 4 && word.ends_with("ed"))
+        || word is "made" | "took" | "saw" | "found" | "gave" | "told" | "put" | "ran" | "did" | "kept" | "left" | "sent"
+            | "wrote" | "broke" | "said" | "threw" | "built" | "set"
+    if !past { return false }
+    let object = word_after(s, at)
+    articles(object) || object is "it" | "me" | "him" | "her" | "them" | "us" | "this" | "that"
+}
+
+/// Between a verb that needs an object and that object: "they need like a new folder".
+priv fn before_object(s: onset.text.fillers.tokens.Said, like: u64, p: u64, next: u64) -> bool {
+    let prev = s.word(p)
+    let word = s.word(next)
+    match prev {
+        "take" | "takes" | "took" | "taking" => { return word is "forever" | "ages" || onset.text.fillers.intensifiers(word) }
+        "follow" | "follows" | "following" => { return attributes(word) }
+        _ => {}
+    }
+    if !needs_an_object(prev) || is_left_open(s, p) || is_name(s, next) || after_the_noun_like(word) { return false }
+    let earlier = word_before(s, p)
+    // "A group is created like a limiter" has its object before the verb.
+    if ((prev.ends_with("ed") && prev != "need") || prev is "got" | "gave")
+        && !(onset.text.fillers.is_subject(earlier) || earlier is "have" | "has" | "had" | "just" | "also") {
+        return false
+    }
+    // "It gets like a sauna in here" compares.
+    let turns_into = prev is "get" | "gets" | "getting" | "got" && earlier is "it" | "this" | "that" | "things" | "it's"
+    is_content(s, next) || s.tokens[like].pauses() || (!turns_into && (articles(word) || word == "one"))
+}
+
+/// After a word that joins clauses: "because like we never set it", "but like please wait".
+priv fn after_joiner(s: onset.text.fillers.tokens.Said, p: u64, next: u64) -> bool {
+    let prev = s.word(p)
+    let conditional = prev is "because" | "if" | "when" | "while" | "until" | "since" | "unless" | "though" | "although"
+        | "whether" | "where"
+    if !conditional && !(prev is "and" | "but" | "or" | "so" | "then" | "well" | "maybe" | "plus") { return false }
+    let word = s.word(next)
+    let after_word = word_after(s, next)
+    let as_someone_did = onset.text.fillers.reported_after_like(after_word)
+    // "But like this page, it scrolls" compares, "but like this is broken" does not.
+    let points = word is "this" | "that" && !is_finite_verb(after_word)
+    if conditional {
+        return !as_someone_did && !points && !(after_word is "was" | "were")
+            && (onset.text.fillers.is_subject(word)
+                || word is "this" | "that" | "there"
+                || (articles(word) && !pauses_soon(s, next))
+                || is_noun_clause(s, next))
+    }
+    // "I tried it and like the colors": the subject before may have "like" as its second verb.
+    if prev is "and" | "but" | "or" && may_be_a_second_verb(s, p) {
+        return asks(s, next)
+            || opens_a_clause(s, next)
+            || is_noun_clause(s, next)
+            || (is_finite_verb(word) && !onset.text.fillers.is_subject(after_word))
+            || (word is "we" | "they" | "it" | "it's" | "there" && !as_someone_did
+                && (is_finite_verb(after_word) || clause_verbs(after_word)))
+    }
+    if asks(s, next)
+        || opens_a_clause(s, next)
+        || is_noun_clause(s, next)
+        || (is_finite_verb(word) && !onset.text.fillers.is_subject(after_word))
+        || (word is "kind" | "sort" && after_word == "of")
+        || word is "once" | "whenever" {
+        return true
+    }
+    // "I tried it and like it more" holds the verb.
+    if word is "it" | "you" || (prev == "maybe" && onset.text.fillers.is_subject(word)) {
+        let takes_a_verb = is_finite_verb(after_word)
+            || clause_verbs(after_word)
+            || (after_word.len() > 3 && (after_word.ends_with("s") || after_word.ends_with("ed")))
+        return !as_someone_did && !(after_word is "was" | "were") && (takes_a_verb || word.contains("'"))
+    }
+    if onset.text.fillers.clause_starters(word) || onset.text.fillers.imperative_starters(word) {
+        return !as_someone_did && !points && !after_word.is_empty()
+            && !(prev is "then" | "or" && after_word is "was" | "were")
+    }
+    if onset.text.fillers.intensifiers(word) || is_ly_adverb(word) { return !(word is "so" | "way") }
+    if prev == "maybe" && word is "a" | "an" | "some" | "another" { return true }
+    // "Do it like this and like the old one" compares twice.
+    let at = p
+    while at > 0 && !s.tokens[at - 1].ends_sentence() {
+        at -= 1
+        if !s.tokens[at].removed && s.word(at) == "like" { return false }
+    }
+    if attributes(word) && is_content(s, next) { return true }
+    if is_quality(word) && !(prev == "maybe" && after(s, next) is .Some(a) && is_content(s, a)) { return true }
+    match word {
+        // "And like a fool I agreed" compares.
+        "a" | "an" | "some" | "another" => !pauses_soon(s, next) && !s.is_sentence_start(p)
+        "the" | "my" | "our" | "your" => !pauses_soon(s, next) && !s.is_sentence_start(p) && prev is "and" | "or" | "but"
+        _ => false
+    }
+}
+
+/// A pause within five words, in the same sentence.
+priv fn pauses_soon(s: onset.text.fillers.tokens.Said, from: u64) -> bool {
+    for k in from..std.num.min(from + 5, s.tokens.len()) {
+        if k > from && s.tokens[k - 1].ends_sentence() { return false }
+        if s.tokens[k].pauses() { return true }
+    }
+    false
+}
+
+/// A subject with its verb starts at `at`: "it is", "the door is".
+priv fn is_a_clause(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    if is_noun_clause(s, at) { return true }
+    if !(s.word(at) is "i" | "we" | "you" | "they" | "he" | "she" | "it" | "there") { return false }
+    // "I said that like you would" compares.
+    let .Some(verb) = after(s, at) else { return false }
+    let does = s.word(verb)
+    after(s, verb) is .Some(_) && !onset.text.fillers.reported_after_like(does)
+        && (is_finite_verb(does) || does is "are" | "am" | "were" | "have")
+}
+
+/// Someone who can like a thing stands in the sentence before the word at `p`.
+priv fn may_be_a_second_verb(s: onset.text.fillers.tokens.Said, p: u64) -> bool {
+    let at = p
+    while at > 0 && !s.tokens[at - 1].ends_sentence() {
+        at -= 1
+        if !s.tokens[at].removed && s.word(at) is "i" | "we" | "you" | "they" | "people" | "users" | "everyone" | "i've" | "we've"
+            | "you've" | "they've" | "people've" | "users've" | "everyone've" | "i'd" | "we'd" | "you'd" | "they'd"
+            | "people'd" | "users'd" | "everyone'd" {
+            return true
+        }
+    }
+    false
+}
+
+/// A noun with its verb: "the server crashes", "the user taps the card".
+priv fn is_noun_clause(s: onset.text.fillers.tokens.Said, next: u64) -> bool {
+    if !articles(s.word(next)) { return false }
+    let .Some(noun) = after(s, next) else { return false }
+    let at = noun
+    for _ in 0..2 {
+        let .Some(verb) = after(s, at) else { return false }
+        let word = s.word(verb)
+        // "The way it", "the one that works", "the logo Ana has".
+        if onset.text.fillers.is_subject(word) || word is "that" | "which" | "who" || is_name(s, verb) { return false }
+        if is_finite_verb(word) || word is "are" | "were" { return true }
+        if word.len() > 3 && word.ends_with("s") && is_content(s, verb) {
+            let object = word_after(s, verb)
+            if articles(object) || object is "it" | "them" | "me" | "you" { return true }
+        }
+        at = verb
+    }
+    false
+}
+
+/// Between a word of degree and its adjective: "too like bright".
+priv fn before_degree(s: onset.text.fillers.tokens.Said, like: u64, p: u64, next: u64) -> bool {
+    s.word(p) is "too" | "very" | "super" | "pretty" | "extremely" | "completely"
+        && (s.tokens[like].pauses() || attributes(s.word(next)) || is_quality(s.word(next)))
+}
+
+/// A determiner or an adjective that opens a noun phrase.
+pub fn starts_a_noun_phrase(word: str) -> bool { articles(word) || attributes(word) }
 
 /// A verb in its plain form that is no noun.
 pub fn is_plain_verb(word: str) -> bool {
@@ -11,17 +795,244 @@ pub fn is_plain_verb(word: str) -> bool {
         || (word.len() > 6 && (word.ends_with("ize") || word.ends_with("ify")))
 }
 
+/// A verb, or an adjective before its noun: what comes next completes it.
+pub fn may_take_an_object(word: str) -> bool {
+    word.ends_with("ed")
+        || word.ends_with("ing")
+        || word.ends_with("ly")
+        || attributes(word)
+        || needs_an_object(word)
+        || onset.text.fillers.plain_verbs(word)
+        || more_plain_verbs(word)
+        || may_be_a_noun(word)
+        || word is "made" | "took" | "saw" | "found" | "told" | "ran" | "kept" | "left" | "sent" | "wrote" | "broke"
+            | "built" | "says" | "makes" | "keeps" | "shows" | "like" | "takes" | "looks" | "feels" | "seems" | "sounds"
+            | "also"
+}
+
 /// A verb nobody stops after: "we need", "want to buy".
 pub fn names_what_it_takes(word: str) -> bool { needs_an_object(word) || takes_a_thing(word) }
 
-priv fn more_plain_verbs(word: str) -> bool {
+priv fn is_finite_verb(word: str) -> bool {
+    onset.text.fillers.is_modal(word) || word is "is" | "isn't" | "does" | "was" | "wasn't" | "has" | "hasn't" | "needs" | "works" | "looks"
+        | "breaks" | "keeps" | "gets" | "goes" | "seems" | "makes" | "wants" | "shows"
+}
+
+/// An adjective that says what something is: "weird", "careful", "nervous".
+pub fn is_quality(word: str) -> bool {
+    if qualities(word) { return true }
+    word.len() > 6
+        && (word.ends_with("ful") || word.ends_with("ous") || word.ends_with("able") || word.ends_with("ible") || word.ends_with("less"))
+        && !(word is "vegetable" | "mouthful" | "handful" | "spoonful")
+}
+
+/// "Weirdly", "slowly": an adverb of manner, not "family" or "daily".
+pub fn is_ly_adverb(word: str) -> bool {
+    word.len() > 4 && word.ends_with("ly")
+        && !(word is "reply" | "apply" | "imply" | "early" | "daily" | "silly" | "jelly" | "belly" | "bully" | "rally" | "tally"
+            | "holly" | "curly" | "hilly" | "chilly" | "smelly" | "family" | "supply" | "assembly" | "friendly" | "likely"
+            | "weekly" | "monthly" | "yearly" | "hourly" | "nightly" | "lovely" | "anomaly" | "butterfly" | "italy" | "elderly"
+            | "costly" | "lonely" | "deadly" | "orderly" | "multiply" | "comply" | "timely" | "lively" | "quarterly" | "homely"
+            | "monopoly" | "july")
+}
+
+pub fn is_ing_form(word: str) -> bool {
+    word.len() > 4 && word.ends_with("ing")
+        && !(word is "thing" | "bring" | "string" | "spring" | "nothing" | "something" | "anything" | "everything" | "morning"
+            | "evening" | "ceiling" | "swing" | "sting" | "sling" | "during" | "plumbing" | "pudding" | "wedding" | "lightning")
+}
+
+/// Words that follow a "like" that compares, or that say how or when: "like new", "like before".
+priv fn after_a_comparing_like(word: str) -> bool {
     match word {
-        "allow" | "arrive" | "ask" | "avoid" | "begin" | "borrow" | "buy" | "choose" | "consider" | "continue"
-            | "convert" | "create" | "decide" | "delete" | "describe" | "enable" | "ensure" | "explain" | "extract"
-            | "follow" | "forget" | "generate" | "happen" | "hear" | "implement" | "improve" | "include" | "install"
-            | "learn" | "listen" | "lose" | "maintain" | "pick" | "prevent" | "provide" | "receive" | "recommend"
-            | "remember" | "remind" | "remove" | "replace" | "say" | "select" | "send" | "speak" | "spend" | "suggest"
-            | "teach" | "throw" | "write" => true
+        "always" | "anybody" | "anyone" | "anything" | "before" | "crazy" | "ever" | "everybody" | "everyone"
+            | "everything" | "hell" | "mad" | "magic" | "myself" | "never" | "new" | "nobody" | "normal" | "nothing" | "now"
+            | "one" | "ones" | "shit" | "so" | "somebody" | "someone" | "something" | "that" | "today" | "tomorrow" | "too"
+            | "usual" | "yesterday" | "yourself" => true
+        _ => false
+    }
+}
+
+priv fn units_of_time(word: str) -> bool {
+    match word {
+        "day" | "days" | "hour" | "hours" | "minute" | "minutes" | "month" | "months" | "second" | "seconds" | "week"
+            | "weeks" | "year" | "years" => true
+        _ => false
+    }
+}
+
+priv fn articles(word: str) -> bool {
+    match word {
+        "a" | "an" | "another" | "his" | "its" | "my" | "our" | "some" | "the" | "their" | "your" => true
+        _ => false
+    }
+}
+
+/// Words that a noun must follow, so the "like" after one is no verb and compares nothing.
+priv fn before_a_noun(word: str) -> bool {
+    match word {
+        "a" | "an" | "another" | "each" | "every" | "his" | "its" | "my" | "our" | "the" | "their" | "your" => true
+        _ => false
+    }
+}
+
+/// What follows the noun "like" ("the like button", "a like count") or its old adjective ("in a
+/// like manner").
+priv fn after_the_noun_like(word: str) -> bool {
+    match word {
+        "action" | "amount" | "animation" | "api" | "button" | "buttons" | "came" | "comes" | "count" | "counter"
+            | "counts" | "endpoint" | "event" | "events" | "feature" | "icon" | "kind" | "limit" | "list" | "manner"
+            | "mind" | "minded" | "notification" | "notifications" | "number" | "operator" | "pattern" | "query" | "rate"
+            | "ratio" | "reaction" | "row" | "state" | "status" | "system" | "table" | "total" | "way" => true
+        _ => false
+    }
+}
+
+/// Words after which "this" and "that" point at the noun that follows. After "treat", "use" or
+/// "do" they stand alone, and "like" compares.
+priv fn before_a_pointed_noun(word: str) -> bool {
+    match word {
+        "all" | "about" | "add" | "adds" | "create" | "created" | "creates" | "for" | "from" | "get" | "gets" | "got"
+            | "had" | "has" | "have" | "in" | "into" | "is" | "need" | "needs" | "of" | "on" | "see" | "there's" | "want"
+            | "was" | "with" => true
+        _ => false
+    }
+}
+
+/// Adjectives that stand before a noun, not nouns themselves.
+priv fn attributes(word: str) -> bool {
+    match word {
+        "actual" | "basic" | "beautiful" | "best" | "better" | "big" | "bigger" | "biggest" | "broken" | "certain"
+            | "clean" | "clear" | "cool" | "correct" | "crazy" | "current" | "custom" | "dedicated" | "different" | "easy"
+            | "empty" | "entire" | "exact" | "extra" | "fake" | "fancy" | "fast" | "final" | "first" | "fresh" | "full"
+            | "giant" | "good" | "great" | "hidden" | "huge" | "important" | "initial" | "interesting" | "last" | "little"
+            | "live" | "long" | "low" | "main" | "major" | "massive" | "minor" | "modern" | "nasty" | "new" | "next"
+            | "nice" | "normal" | "odd" | "old" | "older" | "only" | "overall" | "particular" | "perfect" | "proper"
+            | "quick" | "random" | "real" | "regular" | "right" | "same" | "second" | "separate" | "short" | "similar"
+            | "simple" | "single" | "slight" | "small" | "smaller" | "solid" | "special" | "specific" | "standard"
+            | "strange" | "strong" | "stupid" | "subtle" | "terrible" | "third" | "tiny" | "total" | "typical" | "ugly"
+            | "usable" | "useful" | "weird" | "whole" | "wrong" => true
+        _ => false
+    }
+}
+
+/// Adjectives that say what something is: "it's like weird".
+priv fn qualities(word: str) -> bool {
+    match word {
+        "angry" | "annoying" | "awesome" | "awful" | "awkward" | "bad" | "big" | "blank" | "blurry" | "boring"
+            | "broken" | "buggy" | "cheap" | "clean" | "clunky" | "cold" | "confused" | "confusing" | "cool" | "crooked"
+            | "cute" | "dark" | "dead" | "different" | "difficult" | "dirty" | "disabled" | "disgusting" | "done" | "dumb"
+            | "easy" | "empty" | "enabled" | "expensive" | "fast" | "fine" | "flat" | "full" | "funny" | "gone" | "good"
+            | "grainy" | "great" | "gross" | "green" | "blue" | "gray" | "black" | "white" | "bright" | "clever" | "smart"
+            | "intelligent" | "consistent" | "private" | "public" | "active" | "inactive" | "interactive" | "aggressive"
+            | "automatic" | "dynamic" | "static" | "generic" | "optional" | "minimal" | "native" | "intense" | "sharp"
+            | "soft" | "loose" | "tight" | "thick" | "thin" | "tall" | "steady" | "stable" | "unstable" | "optimized"
+            | "happy" | "hard" | "heavy" | "hidden" | "hot" | "huge" | "impossible" | "insane" | "invisible" | "laggy"
+            | "large" | "late" | "loud" | "low" | "messy" | "missing" | "nice" | "noisy" | "obvious" | "odd" | "off" | "ok"
+            | "okay" | "old" | "outdated" | "perfect" | "perfectly" | "quick" | "ready" | "red" | "responsive"
+            | "ridiculous" | "sad" | "scary" | "short" | "sick" | "silly" | "simple" | "slow" | "small" | "smooth" | "stale"
+            | "strange" | "stuck" | "stupid" | "terrible" | "tiny" | "tired" | "transparent" | "ugly" | "unique"
+            | "unusable" | "useless" | "visible" | "warm" | "weak" | "weird" | "wide" | "wild" | "wrong" => true
+        _ => false
+    }
+}
+
+/// Prepositions that are no part of a verb such as "log in" or "turn on".
+priv fn takes_an_object(word: str) -> bool {
+    match word {
+        "about" | "at" | "between" | "by" | "during" | "for" | "from" | "into" | "of" | "than" | "via" | "with"
+            | "without" => true
+        _ => false
+    }
+}
+
+/// Words before "to" and a verb that open no relative clause: "want to look for", "how to ask for".
+priv fn before_an_infinitive(word: str) -> bool {
+    match word {
+        "able" | "agreed" | "about" | "actually" | "ahead" | "already" | "basically" | "begin" | "came" | "decided"
+            | "easy" | "forget" | "forgot" | "going" | "good" | "got" | "happy" | "hard" | "have" | "having" | "help"
+            | "hoping" | "like" | "literally" | "looking" | "maybe" | "need" | "needed" | "needs" | "now" | "obviously"
+            | "plan" | "planning" | "possible" | "probably" | "ready" | "really" | "remember" | "said" | "say" | "start"
+            | "started" | "supposed" | "sure" | "tell" | "think" | "today" | "tried" | "try" | "trying" | "used" | "want"
+            | "wanted" | "wants" => true
+        _ => false
+    }
+}
+
+/// Words that a verb must follow.
+priv fn helps_a_verb(word: str) -> bool {
+    match word {
+        "to" | "gonna" | "wanna" | "gotta" | "can" | "could" | "should" | "will" | "let's" | "please" => true
+        _ => false
+    }
+}
+
+/// Verbs whose "that" opens a clause.
+priv fn tells_that(word: str) -> bool {
+    match word {
+        "know" | "say" | "saying" | "says" | "said" | "see" | "sure" | "think" | "thinks" | "thought" => true
+        _ => false
+    }
+}
+
+/// Verbs that take something to a place or a person.
+priv fn moves_to(word: str) -> bool {
+    match word {
+        "belongs" | "change" | "changed" | "connect" | "export" | "give" | "gave" | "go" | "goes" | "listen" | "move"
+            | "moved" | "moves" | "point" | "points" | "send" | "sends" | "sent" | "switch" | "switched" | "talk" | "talked"
+            | "upload" | "went" => true
+        _ => false
+    }
+}
+
+priv fn be_forms(word: str) -> bool {
+    match word {
+        "are" | "aren't" | "be" | "been" | "being" | "gets" | "getting" | "he's" | "i'm" | "is" | "isn't" | "it's"
+            | "she's" | "that's" | "there's" | "they're" | "was" | "wasn't" | "we're" | "were" | "weren't" | "you're" => true
+        _ => false
+    }
+}
+
+/// What "is like" explains and does not compare: "the problem is like when it's empty".
+priv fn labels(word: str) -> bool {
+    match word {
+        "catch" | "concern" | "goal" | "idea" | "issue" | "part" | "point" | "problem" | "question" | "reason"
+            | "thing" | "things" => true
+        _ => false
+    }
+}
+
+/// Openers that make a pause before "like" one of speech: "also, like we never tested".
+priv fn introductions(word: str) -> bool {
+    match word {
+        "actually" | "also" | "anyway" | "anyways" | "honestly" | "no" | "off" | "okay" | "right" | "so" | "well"
+            | "yeah" | "yes" => true
+        _ => false
+    }
+}
+
+/// Words that start a clause and that "like" cannot take: "but like please wait".
+priv fn opens_after_like(word: str) -> bool {
+    match word {
+        "actually" | "basically" | "because" | "come" | "honestly" | "let" | "let's" | "literally" | "maybe"
+            | "obviously" | "okay" | "please" | "probably" | "seriously" | "yeah" => true
+        _ => false
+    }
+}
+
+/// Verbs that make "I" or "we" after "like" a clause of its own.
+priv fn clause_verbs(word: str) -> bool {
+    match word {
+        "can" | "can't" | "cannot" | "could" | "couldn't" | "don't" | "doesn't" | "feel" | "guess" | "have" | "just"
+            | "keep" | "know" | "mean" | "need" | "really" | "should" | "shouldn't" | "think" | "want" | "will" | "won't" => true
+        _ => false
+    }
+}
+
+/// Verbs, in the forms that no passive has, that say nothing without the thing they are done to.
+priv fn takes_a_thing(word: str) -> bool {
+    match word {
+        "bring" | "buy" | "include" | "make" | "making" | "take" | "taking" | "understand" | "use" | "using" => true
         _ => false
     }
 }
@@ -35,9 +1046,28 @@ priv fn needs_an_object(word: str) -> bool {
     }
 }
 
-priv fn takes_a_thing(word: str) -> bool {
+/// Verbs in their plain form, besides `plain_verbs`, that are no noun either.
+priv fn more_plain_verbs(word: str) -> bool {
     match word {
-        "bring" | "buy" | "include" | "make" | "making" | "take" | "taking" | "understand" | "use" | "using" => true
+        "allow" | "arrive" | "ask" | "avoid" | "begin" | "borrow" | "buy" | "choose" | "consider" | "continue"
+            | "convert" | "create" | "decide" | "delete" | "describe" | "enable" | "ensure" | "explain" | "extract"
+            | "follow" | "forget" | "generate" | "happen" | "hear" | "implement" | "improve" | "include" | "install"
+            | "learn" | "listen" | "lose" | "maintain" | "pick" | "prevent" | "provide" | "receive" | "recommend"
+            | "remember" | "remind" | "remove" | "replace" | "say" | "select" | "send" | "speak" | "spend" | "suggest"
+            | "teach" | "throw" | "write" => true
+        _ => false
+    }
+}
+
+/// Verbs, besides `ambiguous_verbs`, that are nouns too and need their object to count.
+priv fn more_ambiguous_verbs(word: str) -> bool {
+    match word {
+        "attach" | "block" | "click" | "combine" | "connect" | "cover" | "crop" | "cut" | "download" | "email"
+            | "export" | "fill" | "filter" | "force" | "grab" | "group" | "help" | "highlight" | "hit" | "hold" | "import"
+            | "link" | "log" | "map" | "mark" | "mention" | "name" | "pay" | "place" | "play" | "post" | "press" | "print"
+            | "pull" | "record" | "report" | "reset" | "resize" | "restart" | "reuse" | "scan" | "scroll" | "search"
+            | "share" | "skip" | "sort" | "spell" | "step" | "store" | "swap" | "tag" | "talk" | "text" | "touch" | "track"
+            | "train" | "trigger" | "upload" | "wait" | "walk" | "watch" | "work" | "zoom" => true
         _ => false
     }
 }

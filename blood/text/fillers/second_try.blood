@@ -1,0 +1,652 @@
+namespace onset.text.fillers.second_try
+
+// A stretch the speaker gave up and said again another way: "into boxes, into smaller boxes", "are
+// you, do you", "it just they left". No phrase is listed. What shows it is the shape: the first try
+// stops at a word that waits for more, or the second opens as the first did and holds all it said. A
+// first try that says something of its own stays, and so does one that denies, counts or limits
+// something the second does not. The port of `crates/inflect-text/src/fillers/second_try.rs`.
+
+/// The longest first try looked at, in words.
+const LONGEST: u64 = 9
+/// How much later than in the first try a word may come back in the second.
+const LATER: u64 = 4
+
+/// Runs on compacted tokens, so the word after another is the next token. Says whether it cut.
+pub fn remove_first_tries(mut s: onset.text.fillers.tokens.Said) -> bool {
+    let cut_any = false
+    let i: u64 = 0
+    while i + 1 < s.tokens.len() {
+        let .Some(end) = second_try(s, i) else {
+            i += 1
+            continue
+        }
+        if s.is_sentence_start(i) && (s.tokens[i].starts_uppercase() || s.tokens[i].transfer_cap) { s.tokens[end].transfer_cap = true }
+        s.tokens[end].breaks = s.tokens[i].breaks
+        for at in i..end { s.tokens[at].removed = true }
+        cut_any = true
+        i = end
+    }
+    cut_any
+}
+
+/// Where the second try starts, when the words from `i` on are a first one that may go.
+priv fn second_try(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    if first_try(s, i) is .Some(end) && may_go(s, i, end) { return .Some(end) }
+    across_a_stop(s, i)
+}
+
+/// The word after `at` when no mark stands between them.
+priv fn next(s: onset.text.fillers.tokens.Said, at: u64) -> view str {
+    if at >= s.tokens.len() || s.tokens[at].pauses() || s.tokens[at].ends_sentence() { "" } else { s.word(at + 1) }
+}
+
+/// Where the second try starts, when the words from `i` on are a first one.
+priv fn first_try(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    if half_a_word(s, i) is .Some(end) { return .Some(end) }
+    if two_openers(s, i) { return .Some(i + 1) }
+    if word_around_an_adverb(s, i) { return .Some(i + 1) }
+    if subject_without_a_verb(s, i) is .Some(end) { return .Some(end) }
+    if order_after_a_subject(s, i) { return .Some(i + 2) }
+    if verb_before_its_pronoun(s, i) is .Some(end) { return .Some(end) }
+    if is_twice(s, i) { return .Some(i + 1) }
+    if another_subject(s, i) { return .Some(i + 2) }
+    if given_up_opening(s, i) is .Some(end) { return .Some(end) }
+    if opens_twice(s, i) is .Some(end) { return .Some(end) }
+    if led_nowhere(s, i) is .Some(end) { return .Some(end) }
+    if only_pointed(s, i) { return .Some(i + 1) }
+    let first = s.word(i)
+    if onset.text.fillers.is_function_stutter_word(first) || first is "so" | "that" { said_again(s, i) } else { .None }
+}
+
+/// Nothing in the way of a cut: quotes, line and sentence ends, or a word said on purpose.
+priv fn may_go(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    if !onset.text.fillers.restarts.in_one_go(s, from, to) { return false }
+    for k in from..to { if s.leading(k).contains("(") { return false } }
+    true
+}
+
+/// The second try opens as the first did.
+priv fn said_again(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    if s.word(i) == "a" && next(s, i) == "a" && is_a_letter(s, i) { return .None }
+    // The nearest one: "in the, in the box in the hall".
+    for m in i + 1..std.num.min(i + LONGEST, s.tokens.len() - 1) {
+        // What stands in the way of a nearer one stands in the way of the rest.
+        if !onset.text.fillers.restarts.in_one_go(s, i, m) { return .None }
+        if is_second_try(s, i, m) { return .Some(m) }
+    }
+    .None
+}
+
+priv fn is_second_try(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    let first = s.word(i)
+    let again = s.word(m)
+    let end = m - 1
+    let paused = s.tokens[end].pauses()
+    // Both tries have to open alike, or a pause has to stand between them.
+    if first != again && !paused { return false }
+    // "Look at the at sign", "at the at rule".
+    if again == "at" && next(s, m) is "sign" | "signs" | "symbol" | "mention" | "mentions" | "rule" | "rules" | "handle" { return false }
+    // A pause inside it: two parts of what was said, not one try.
+    for k in i..end { if s.tokens[k].pauses() || !s.tokens[k].is_bare() { return false } }
+    if !onset.text.fillers.is_stutter_trailing_sep(s.trailing(end)) { return false }
+    if first == again && opens_alike(s, i, m, paused) { return true }
+    if !paused { return false }
+    // "Are you, do you want": the question had its subject and no verb.
+    if end == i + 1 && onset.text.fillers.commas.is_auxiliary(first) && onset.text.fillers.commas.is_auxiliary(again) && !onset.text.fillers.is_negated(first)
+        && !onset.text.fillers.subject_root(s.word(end)).is_empty() && s.word(end) == s.word(m + 1) && !next(s, m + 1).is_empty()
+        && starts_a_clause(s, i) {
+        return true
+    }
+    // "I'm not sure they, I don't think they have": both tries lead to the same word.
+    let who = onset.text.fillers.subject_root(first)
+    if who.is_empty() || onset.text.fillers.subject_root(again) != who || end <= i || !starts_a_clause(s, i) { return false }
+    if !waits(s, end) && !(s.word(end) == "to" && is_someone(s.word(end - 1))) { return false }
+    for k in i + 1..end { if !is_light(s.word(k)) { return false } }
+    comes_back(s, end, m, end - i) && keeps_the_limits(s, i, m)
+}
+
+/// Both tries open with the same word.
+priv fn opens_alike(s: onset.text.fillers.tokens.Said, i: u64, m: u64, paused: bool) -> bool {
+    let first = s.word(i)
+    let end = m - 1
+    let last = s.word(end)
+    let len = m - i
+    let same: u64 = 0
+    while same < len && s.word(i + same) == s.word(m + same) { same += 1 }
+    // Said twice word for word: `repeats` weighs that.
+    if same == len || s.word(m + 1).is_empty() || !keeps_the_limits(s, i, m) { return false }
+    // "The bigger it is, the harder": and "as good as", "so do I, so do you".
+    if first is "as" | "than" | "both" | "either" | "neither" | "nor" | "not" || answers(s, end) || compares(s, i) { return false }
+    let who = !onset.text.fillers.subject_root(first).is_empty()
+    // "My tools and all I have, and my car" adds one.
+    if first is "and" | "or" && same < 2 && onset.text.fillers.subject_root(s.word(i + 1)).is_empty() { return false }
+    // "I'm not what I do, I am what I can do", "if they take it seriously, it may hurt": the
+    // first words end a clause that is whole.
+    if !opens_a_name(last) {
+        if relates(s, i) || (who && !starts_a_clause(s, i)) { return false }
+        if onset.text.fillers.commas.is_auxiliary(last) { for k in i + 1..end { if asks_for(s.word(k)) || is_condition(s.word(k)) { return false } } }
+    }
+    // "To her and to him", "it stung him and he left": "and" joins two parts. Only a clause
+    // that comes back whole was given up there.
+    let held = holds_all(s, i, m)
+    if held && (joins(last) || is_condition(last)) { held = who && starts_a_clause(s, i) && all_come_back(s, i, end, m, len) }
+    let same_shape = same >= 2 && !joins(last)
+    // Without a pause only a word that cannot stand before the second try shows it, and only
+    // close by: "because the because it's", not "what you mean when you say it".
+    let breaks_off = opens_a_name(last)
+        || (onset.text.fillers.is_subject_contraction(last) && (joins(first) || is_condition(first) || is_adverb(first)))
+    let heard = paused || (breaks_off && len <= same + 2)
+    // "Why can't I, why do I": what is asked is whole without its verb.
+    if heard && len > 1 && (held || same_shape) && waits(s, end) && !is_whole_without(s, i, end) { return true }
+    if !paused { return false }
+    // "It just, it takes forever".
+    if who && len > 1 && only_adverbs(s, i + 1, m) { return true }
+    if len > 1 && left_hanging(s, i, m) && !(first is "what" | "where" | "who" | "how" | "which" | "why") {
+        // "The meeting is over, the meeting notes are out": the verb has what it says.
+        let whole = who
+        for k in i + 1..end { if onset.text.fillers.commas.is_auxiliary(s.word(k)) { whole = true } }
+        // "It is, it just needs a push" answers.
+        whole = whole && !all_come_back(s, i, m, m, len)
+        // "If I can, if you can" are two conditions.
+        if held && !whole && !is_condition(first) && !is_a_splice(s, i, m) { return true }
+    }
+    // "Into issues, into smaller boxes".
+    if leads_a_phrase(first) { return names_it_better(s, i, m) }
+    // "Is the oven, is the big oven free": a question that names its subject only.
+    len == 3 && onset.text.fillers.commas.is_auxiliary(first) && !onset.text.fillers.is_negated(first) && starts_a_clause(s, i)
+        && points_or_owns(s.word(i + 1)) && points_or_owns(s.word(m + 1)) && comes_back(s, end, m, len)
+}
+
+/// Every word from `from` to `to`, but for the adverbs, is said again in the second try.
+priv fn all_come_back(s: onset.text.fillers.tokens.Said, from: u64, to: u64, m: u64, len: u64) -> bool {
+    for k in from..to { if !is_adverb(s.word(k)) && !comes_back(s, k, m, len) { return false } }
+    true
+}
+
+priv fn only_adverbs(s: onset.text.fillers.tokens.Said, from: u64, to: u64) -> bool {
+    for k in from..to { if !is_adverb(s.word(k)) { return false } }
+    true
+}
+
+/// "So we can, so I can hang it": a helper verb stands where its verb should. "What it's for, what
+/// it costs" is whole: "what" is what it takes.
+priv fn left_hanging(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    let end = m - 1
+    let last = s.word(end)
+    if !onset.text.fillers.commas.is_auxiliary(last) && !leads_a_phrase(last) { return false }
+    // "The can" and "his will" are things.
+    if end > i && opens_a_name(s.word(end - 1)) { return false }
+    // "Are you in, are you out?" asks twice.
+    if !says_which_way(last) { return true }
+    for k in m..s.tokens.len() { if !s.tokens[k].is_bare() { return !says_which_way(s.word(k)) } }
+    true
+}
+
+priv fn is_another(word: str) -> bool { word is "next" | "other" | "another" | "second" }
+
+/// A phrase and the same phrase with more in it. Not when the second opens a clause of its
+/// own: "check the logs, the old logs will tell you".
+priv fn names_it_better(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    let says_something = false
+    let had_another = false
+    for k in i..m {
+        let word = s.word(k)
+        // "This is the third one, this third" holds a verb, and so does "at the gate wait for me,
+        // at the next gate wait for me again".
+        if onset.text.fillers.commas.is_auxiliary(word) || !onset.text.fillers.subject_root(word).is_empty() || (k > i + 2 && onset.text.fillers.opens_with_a_verb(word, "the")) { return false }
+        if !onset.text.fillers.is_function_stutter_word(word) { says_something = true }
+        if is_another(word) { had_another = true }
+    }
+    if !says_something { return false }
+    if !had_another { for k in m..m + m - i + LATER { if is_another(s.word(k)) { return false } } }
+    holds_what_it_says(s, i, m) && is_named_at_once(s, i, m) && !is_an_item(s, i, m) && !is_a_splice(s, i, m)
+}
+
+/// "The door, the back door, the garage", "a pan, a small pan, and a lid": the second phrase
+/// stops, and another one of the same shape comes after it. Both are items of a list.
+priv fn is_an_item(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    // "In a week, in a month, in three months".
+    if i > 0 && s.tokens[i - 1].pauses() {
+        let k = i
+        while k > i.saturating_sub(LONGEST) && !s.tokens[k - 1].ends_sentence() {
+            k -= 1
+            if s.word(k) == s.word(i) { return true }
+        }
+    }
+    let len = s.tokens.len()
+    for k in m..std.num.min(m + m - i + 1, len) { if onset.text.fillers.is_number_word(s.word(k)) && !stands_in(s, k, i, m) { return true } }
+    let stop = m
+    let last = std.num.min(m + m - i + LATER, len)
+    while stop < last && s.tokens[stop].is_bare() { stop += 1 }
+    if stop == last || s.trailing(stop) != "," { return false }
+    let item = if s.word(stop + 1) is "and" | "or" { stop + 2 } else { stop + 1 }
+    (leads_a_phrase(s.word(m)) && leads_a_phrase(s.word(item))) || (points_or_owns(s.word(m)) && points_or_owns(s.word(item)))
+}
+
+/// The word at `k` stands between `from` and `to`.
+priv fn stands_in(s: onset.text.fillers.tokens.Said, k: u64, from: u64, to: u64) -> bool {
+    for j in from..to { if s.word(j) == s.word(k) { return true } }
+    false
+}
+
+/// The last word of the first phrase comes back in the second before another phrase starts:
+/// not in "that name, a function with that name".
+priv fn is_named_at_once(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    let name = m
+    while name > i && onset.text.fillers.is_function_stutter_word(s.word(name - 1)) { name -= 1 }
+    if name == i { return false }
+    let said = onset.text.accept.prompt.word_stem(s.word(name - 1))
+    for k in m + 1..std.num.min(m + m - i + LATER, s.tokens.len()) {
+        if s.tokens[k - 1].pauses() || leads_a_phrase(s.word(k)) || joins(s.word(k)) { return false }
+        if onset.text.accept.prompt.word_stem(s.word(k)) == said { return true }
+    }
+    false
+}
+
+/// Every word of the first phrase but the one that opens it is in the second, before that one
+/// stops: not in "a white candle, a red candle, and one more white candle" nor in "a cut in the
+/// prices, a real cut".
+priv fn holds_what_it_says(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    let stop = m
+    while stop < s.tokens.len() {
+        stop += 1
+        if !s.tokens[stop - 1].is_bare() || joins(next(s, stop - 1)) { break }
+    }
+    // In the same order: not "the plan to the day, the day to the plan".
+    let from = m + 1
+    for k in i + 1..m {
+        let word = s.word(k)
+        if points_or_owns(word) || is_adverb(word) { continue }
+        while from < stop && onset.text.accept.prompt.word_stem(s.word(from)) != onset.text.accept.prompt.word_stem(word) { from += 1 }
+        if from >= stop { return false }
+        from += 1
+    }
+    true
+}
+
+/// A finite verb follows the second phrase, so it is the subject of a new clause.
+priv fn is_a_splice(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    // "The soup was, the soup is still salty" gave the same clause up.
+    if !points_or_owns(s.word(m)) || onset.text.fillers.commas.is_auxiliary(s.word(m - 1)) || s.is_sentence_start(i) { return false }
+    for k in m + 1..std.num.min(m + 6, s.tokens.len()) {
+        let word = s.word(k)
+        if onset.text.fillers.commas.is_auxiliary(word) || word.ends_with("'s") || word.ends_with("'ll") { return true }
+        let stops = s.tokens[k].pauses() || s.tokens[k].ends_sentence()
+        // "The logs fail" needs no helper; a plural noun does not follow another noun.
+        if k > m + 1 && (word.ends_with("ed") || (word.len() > 3 && word.ends_with("s"))) { return !stops }
+        if stops { return false }
+    }
+    false
+}
+
+/// Every word of the first try that says something is said again in the second.
+priv fn holds_all(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    for k in i..m { if !is_light(s.word(k)) && !comes_back(s, k, m, m - i) { return false } }
+    true
+}
+
+/// The word at `k` stands in the second try too, not much later than in the first.
+priv fn comes_back(s: onset.text.fillers.tokens.Said, k: u64, m: u64, len: u64) -> bool {
+    let said = onset.text.accept.prompt.word_stem(s.word(k))
+    for j in m..std.num.min(m + len + LATER, s.tokens.len()) {
+        if j > m && s.tokens[j - 1].ends_sentence() { return false }
+        if onset.text.accept.prompt.word_stem(s.word(j)) == said { return true }
+    }
+    false
+}
+
+/// What the first try denies, counts or limits, the second does too.
+priv fn keeps_the_limits(s: onset.text.fillers.tokens.Said, i: u64, m: u64) -> bool {
+    let denies = false
+    for k in i..m {
+        let word = s.word(k)
+        if onset.text.fillers.is_negated(word) { denies = true }
+        let limits = s.tokens[k].is_numeric()
+            || (onset.text.fillers.is_number_word(word) && word != "one")
+            || word is "only" | "without" | "unless" | "except" | "until" | "instead"
+            || (is_condition(word) && word != "when")
+        if limits && !comes_back(s, k, m, m - i) { return false }
+    }
+    if !denies { return true }
+    for k in m..m + m - i + LATER { if onset.text.fillers.is_negated(s.word(k)) { return true } }
+    false
+}
+
+/// The word at `at` cannot end what someone says, whatever came before it.
+priv fn waits(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    let word = s.word(at)
+    // "I like her, I don't like her brother."
+    if word == "her" { return false }
+    // "From the A to B", "if a is less than b return a".
+    if opens_a_name(word) { return !is_a_letter(s, at) }
+    if joins(word) || is_condition(word) { return word != "so" && word != "then" }
+    // "It's", "we're": the verb is there and what it says is not. "I", "we": no verb.
+    onset.text.fillers.is_subject_contraction(word) || word is "i" | "we" | "he" | "she" | "they"
+}
+
+/// "A" stands for something: "from A to B", "if a is less than b", "type a a b".
+priv fn is_a_letter(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    if s.word(at) != "a" { return false }
+    if s.raw(at) == "A" { return true }
+    for k in 0..s.tokens.len() {
+        if s.word(k) != "a" { continue }
+        let then = next(s, k)
+        if onset.text.fillers.commas.is_auxiliary(then) || then is "than" | "a" | "b" | "plus" | "equals" { return true }
+    }
+    false
+}
+
+/// "The more we have, the more we want", "the sooner the better".
+priv fn compares(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    s.word(i) == "the" && (s.word(i + 1) is "more" | "less" | "worse" || s.word(i + 1).ends_with("er"))
+}
+
+/// The word before `i` ties it to a clause: "what I do", "where there's a will".
+priv fn relates(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if i == 0 || s.tokens[i - 1].pauses() || s.tokens[i - 1].ends_sentence() { return false }
+    let before = s.word(i - 1)
+    is_condition(before) || asks_for(before) || before is "that" | "all" | "everything" | "whatever" | "as" | "than"
+}
+
+/// "Why can't I, do I need one" and "she knew what I meant by the": a question word or a
+/// comparison before the stop lets a sentence end where it would not.
+priv fn is_whole_without(s: onset.text.fillers.tokens.Said, i: u64, end: u64) -> bool {
+    if !(s.word(end) is "i" | "we" | "he" | "she" | "they") { return false }
+    let before = s.word(end - 1)
+    (end > i && onset.text.fillers.commas.is_auxiliary(before)) || before is "than" | "as" | "and" | "or"
+}
+
+/// "So do I", "neither can we".
+priv fn answers(s: onset.text.fillers.tokens.Said, end: u64) -> bool {
+    end >= 2 && onset.text.fillers.commas.is_auxiliary(s.word(end - 1)) && s.word(end - 2) is "so" | "neither" | "nor"
+}
+
+priv fn is_someone(word: str) -> bool { word is "you" | "him" | "her" | "them" | "us" | "me" | "it" }
+
+priv fn is_adverb(word: str) -> bool {
+    word is "just" | "also" | "even" | "still" | "maybe" | "always" | "already" | "then"
+        || onset.text.fillers.like.is_ly_adverb(word)
+        || (onset.text.fillers.intensifiers(word) && !(word is "so" | "way" | "too" | "pretty"))
+}
+
+/// Words that lead to what is said and say little themselves: "I want", "I'm not sure".
+priv fn is_light(word: str) -> bool {
+    onset.text.fillers.is_function_stutter_word(word)
+        || onset.text.fillers.commas.is_auxiliary(word)
+        || onset.text.fillers.is_negated(word)
+        || is_adverb(word)
+        || word is "want" | "need" | "think" | "know" | "guess" | "feel" | "mean" | "sure" | "going" | "gonna" | "like"
+            | "try" | "trying" | "got" | "get" | "said" | "say"
+}
+
+priv fn starts_a_clause(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    onset.text.fillers.restarts.opens_a_clause(s, i) || (i > 0 && s.word(i - 1) is "and" | "but" | "so" | "or" | "because")
+}
+
+/// `whole` starts with `half` and has two letters more.
+priv fn completes(whole: str, half: str) -> bool { whole.len() > half.len() + 1 && whole.starts_with(half) }
+
+/// "The bo the bottles", "a garden, gardener", "every everyone": the start of a word
+/// before the whole word.
+priv fn half_a_word(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let half = s.word(i)
+    if s.tokens[i].starts_uppercase() && !s.is_sentence_start(i) { return .None }
+    // "Every everyone", "any anything", "some something".
+    if half is "every" | "any" | "some" && completes(s.word(i + 1), half) {
+        return if s.word(i + 1)[half.len()..] is "one" | "body" | "thing" | "where" { .Some(i + 1) } else { .None }
+    }
+    // "The bo the bottles", "a wall a wallpaper sample".
+    if points_or_owns(half) && points_or_owns(s.word(i + 2)) && !s.tokens[i + 1].starts_uppercase() {
+        let part = s.word(i + 1)
+        let whole = s.word(i + 3)
+        if part.len() > 1 && completes(whole, part) && onset.text.fillers.restarts.is_plain(whole) && !whole.ends_with("ly")
+            && (half == s.word(i + 2) || !onset.text.fillers.is_known_word(part)) {
+            return .Some(i + 2)
+        }
+    }
+    // "More scre screws".
+    let whole = next(s, i)
+    let broke_off = i > 0 && half.len() >= 2 && half.len() <= 5 && completes(whole, half) && onset.text.fillers.restarts.is_plain(half)
+        && !s.tokens[i].starts_uppercase() && !onset.text.fillers.is_known_word(half) && onset.text.fillers.is_known_word(whole)
+    if broke_off { .Some(i + 1) } else { .None }
+}
+
+/// "A the same key": two words in a row that each open the name of a thing.
+priv fn two_openers(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    let then = next(s, i)
+    let plain = !s.tokens[i].starts_uppercase() || s.is_sentence_start(i)
+    let opens = word is "the" | "a" | "an" || (owns(word) && word != "her")
+    // "The a option" and "the my keyword" name the second word.
+    let follows = then is "the" | "this" | "these" | "those" || (word == "a" && then == "an")
+    // "Its the best": what a recognizer writes for "it's the".
+    let is_it = word == "its" && then == "the"
+    if plain && opens && follows && !is_it && word != then && !s.tokens[i + 1].starts_uppercase() && !next(s, i + 1).is_empty() { return true }
+    // "When it the engine starts".
+    if word != "it" || i == 0 || !(then is "the" | "my" | "our" | "your") { return false }
+    is_condition(s.word(i - 1)) || s.word(i - 1) == "because"
+}
+
+/// "For specifically for", "only will only": one word on both sides of an adverb or a helper.
+priv fn word_around_an_adverb(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let word = s.word(i)
+    let mid = next(s, i)
+    if mid.is_empty() || next(s, i + 1) != word || next(s, i + 2).is_empty() { return false }
+    ((leads_a_phrase(word) || word == "to") && is_adverb(mid))
+        || (word is "only" | "just" | "also" | "still" | "even" && onset.text.fillers.commas.is_auxiliary(mid) && !onset.text.fillers.is_negated(mid))
+}
+
+/// A subject that no verb follows: "it just they left", "we're I'm trying", "but I because".
+priv fn subject_without_a_verb(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let who = onset.text.fillers.subject_root(s.word(i))
+    if who.is_empty() || !starts_a_clause(s, i) || s.tokens[i].protected { return .None }
+    let contracted = onset.text.fillers.is_subject_contraction(s.word(i))
+    let m = i + 1
+    while !contracted && m < i + 3 && s.word(m) is "just" | "also" | "really" { m += 1 }
+    for k in i..m { if s.tokens[k].pauses() || s.tokens[k].ends_sentence() { return .None } }
+    let then = s.word(m)
+    let verb = next(s, m)
+    let another = onset.text.fillers.subject_root(then) is "i" | "we" | "he" | "she" | "they"
+    if another && !verb.is_empty() && !(verb is "who" | "that" | "and" | "or") && (contracted || m > i + 1) {
+        if verb is "think" | "guess" | "believe" | "suppose" | "mean" | "hope" | "know" | "feel" {
+            // "It's I think the best": the words between two pauses that were not heard.
+            let clause = next(s, m + 1)
+            if !onset.text.fillers.is_subject(clause) && !(m > i + 1 && points(clause)) { return .None }
+        }
+        return .Some(m)
+    }
+    // "You instead of waiting outside, you can sit": the same subject comes with its verb.
+    if m == i + 1 && !contracted && then is "instead" | "if" | "when" | "after" {
+        for end in m + 1..std.num.min(m + LONGEST, s.tokens.len()) {
+            if !s.tokens[end].pauses() && !s.tokens[end].ends_sentence() { continue }
+            return if s.tokens[end].pauses() && onset.text.fillers.subject_root(s.word(end + 1)) == who { .Some(m) } else { .None }
+        }
+    }
+    .None
+}
+
+/// "The kids want to, they want to sleep", "the roof isn't, it isn't finished": the verb is
+/// said again after a pronoun for its subject.
+priv fn verb_before_its_pronoun(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    if i == 0 { return .None }
+    let verb = s.word(i)
+    let leads = s.word(i + 1) == "to" && !onset.text.fillers.is_function_stutter_word(verb)
+    let end = if leads { i + 1 } else { i }
+    if !(leads || onset.text.fillers.commas.is_auxiliary(verb)) || !s.tokens[end].pauses() { return .None }
+    let noun = s.word(i - 1)
+    if noun.is_empty() || onset.text.fillers.is_function_stutter_word(noun) || s.is_sentence_start(i) || s.tokens[i - 1].pauses() { return .None }
+    let again = end + 2
+    if !(s.word(end + 1) is "it" | "they" | "he" | "she") || next(s, again + end - i).is_empty() { return .None }
+    for k in i..end + 1 { if s.word(k) != s.word(again + k - i) { return .None } }
+    // "I know where the key is, it is gone": whole after a question word.
+    let k = i
+    while k > 0 && !s.tokens[k - 1].ends_sentence() {
+        k -= 1
+        let word = s.word(k)
+        if is_condition(word) || word is "what" | "where" | "how" | "who" | "why" | "that" | "which" | "as" | "than" { return .None }
+    }
+    .Some(again)
+}
+
+/// "The trouble is, is the pump": one of them goes. "What it is, is a leak" needs both, and
+/// "the question is, is it safe" asks.
+priv fn is_twice(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let verb = s.word(i)
+    if !(verb is "is" | "was") || s.word(i + 1) != verb || !s.tokens[i].pauses() || s.is_sentence_start(i) { return false }
+    let subject = s.word(i - 1)
+    if !onset.text.fillers.subject_root(subject).is_empty() || subject is "this" | "that" | "there" | "what" | "who" | "where" | "how" | "one" { return false }
+    let then = next(s, i + 1)
+    !(then is "" | "it" | "he" | "she" | "there" | "this" | "anyone" | "anybody") && s.sentence_mark(i) != '?'
+}
+
+/// "You can we can take the bus": the same helper verb with another subject.
+priv fn another_subject(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let verb = next(s, i)
+    if verb.is_empty() || next(s, i + 2) != verb || !onset.text.fillers.commas.is_auxiliary(verb) { return false }
+    let who = onset.text.fillers.subject_root(s.word(i))
+    let other = onset.text.fillers.subject_root(next(s, i + 1))
+    !who.is_empty() && !other.is_empty() && who != other
+        && !onset.text.fillers.is_subject_contraction(s.word(i)) && !onset.text.fillers.is_subject_contraction(next(s, i + 1))
+        && !next(s, i + 3).is_empty() && starts_a_clause(s, i)
+}
+
+/// The next word after `i` with a mark behind it, when it is one of the `count` after it.
+priv fn next_mark(s: onset.text.fillers.tokens.Said, i: u64, count: u64) -> Option<u64> {
+    for k in i + 1..std.num.min(i + 1 + count, s.tokens.len()) { if !s.tokens[k].is_bare() { return .Some(k) } }
+    .None
+}
+
+/// "What I wanted", "what we mean".
+priv fn explains(s: onset.text.fillers.tokens.Said, at: u64) -> bool {
+    s.word(at) == "what" && s.word(at + 1) is "i" | "we" && s.word(at + 2) is "wanted" | "want" | "meant" | "mean"
+}
+
+/// "I was going to, well, what I wanted to ask is", "can you make the, so there's this chart,
+/// can you make it smaller": the opening stops at a word that waits, another clause starts,
+/// and nothing it said is lost.
+priv fn given_up_opening(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let .Some(end) = next_mark(s, i, 6) else { return .None }
+    if !starts_a_clause(s, i) { return .None }
+    let then = end + 1
+    while s.word(then) is "well" | "so" | "okay" && s.tokens[then].pauses() { then += 1 }
+    if explains(s, then) && s.word(end) == "to" && !onset.text.fillers.subject_root(s.word(i)).is_empty() {
+        let plans = true
+        for k in i..end { if !is_light(s.word(k)) && s.word(k) != "about" { plans = false } }
+        if plans { return .Some(then) }
+    }
+    if end == i + 1 || !opens_a_name(s.word(end)) { return .None }
+    if !(s.word(then) is "so" | "well" | "okay" | "there's" | "there") && onset.text.fillers.subject_root(s.word(then)).is_empty() { return .None }
+    let stop = then
+    while stop < then + 16 && stop < s.tokens.len() && (stop == then || !s.tokens[stop - 1].ends_sentence()) { stop += 1 }
+    for k in i..end { if !stands_in(s, k, then, stop) { return .None } }
+    .Some(then)
+}
+
+/// "Are you? Are you still there", "I was going to. Well, what I wanted to say is": the
+/// recognizer heard a sentence end where the speaker started again.
+priv fn across_a_stop(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let .Some(end) = next_mark(s, i, 6) else { return .None }
+    if !s.tokens[end].ends_sentence() || (!s.is_sentence_start(i) && !starts_a_clause(s, i)) { return .None }
+    let then = end + 1
+    for k in i..std.num.min(then + 4, s.tokens.len()) {
+        if s.tokens[k].protected || (k > i && s.tokens[k].has_newline_before()) { return .None }
+    }
+    let who = onset.text.fillers.subject_root(s.word(i))
+    if end == i + 1 && onset.text.fillers.commas.is_auxiliary(s.word(i)) && !onset.text.fillers.subject_root(s.word(end)).is_empty() && s.word(then) == s.word(i)
+        && next(s, then) == s.word(end) && !next(s, then + 1).is_empty() && !next(s, then + 2).is_empty() {
+        return .Some(then)
+    }
+    let start = if s.word(then) == "well" { then + 1 } else { then }
+    let plans = !who.is_empty() && s.word(end) == "to" && s.word(end - 1) is "going" | "about" | "trying"
+    if plans && explains(s, start) { .Some(start) } else { .None }
+}
+
+/// "Need to buy, need to buy soil": a clause opens, and opens with the same words again and
+/// goes on. "When you do it, do it well" opens another one.
+priv fn opens_twice(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let .Some(last) = next_mark(s, i, 5) else { return .None }
+    let again = last + 1
+    let len = again - i
+    if s.word(i) != s.word(again) || s.trailing(last) != "," || s.tokens[last].protected || !s.tokens[i].is_bare() { return .None }
+    for k in 1..len { if s.word(i + k) != s.word(again + k) { return .None } }
+    let on = next(s, again + len - 1)
+    if on.is_empty() || joins(on) || relates(s, i) || s.word(i) is "how" | "what" | "why" | "who" | "where" { return .None }
+    // "Get one, get one free" and "he said, he said it twice" are whole both times.
+    let named = points_or_owns(on) || onset.text.fillers.is_number_word(on)
+    // "Dana will, Dana will bring it".
+    let helps = onset.text.fillers.commas.is_auxiliary(s.word(last)) && !onset.text.fillers.is_negated(s.word(last))
+    if !onset.text.fillers.like.names_what_it_takes(s.word(last)) && !named && !helps { return .None }
+    let hesitated = s.tokens[last].had_hesitation_after && !onset.text.fillers.subject_root(s.word(i)).is_empty()
+    if hesitated || starts_a_clause(s, i) { .Some(again) } else { .None }
+}
+
+/// "What if we just, okay, let's ask them", "maybe we could, I don't know, let's ask them":
+/// an idea that stops before its verb, and one that does not.
+priv fn led_nowhere(s: onset.text.fillers.tokens.Said, i: u64) -> Option<u64> {
+    let .Some(end) = next_mark(s, i, 5) else { return .None }
+    let first = s.word(i)
+    let last = s.word(end)
+    let wonders = first is "what" | "maybe"
+    if !s.tokens[end].pauses() || (!wonders && onset.text.fillers.subject_root(first).is_empty()) { return .None }
+    // "Yes, we can, let's go" and "it is what it is, let's go" say all they mean to.
+    if last != "just" && !(wonders && onset.text.fillers.commas.is_auxiliary(last) && !onset.text.fillers.is_negated(last)) { return .None }
+    for k in i..end + 1 { if !is_light(s.word(k)) && !(s.word(k) is "what" | "if" | "maybe") { return .None } }
+    if !starts_a_clause(s, i) { return .None }
+    let then = end + 1
+    if s.word(then) == "i" && s.word(then + 1) == "don't" && s.word(then + 2) == "know" && s.tokens[then + 2].pauses() { then += 3 }
+    while s.word(then) is "well" | "okay" | "so" | "no" && s.tokens[then].pauses() { then += 1 }
+    let new = s.word(then) == "let's" || (s.word(then) == "what" && s.word(then + 1) == "if")
+    if new && !next(s, then).is_empty() { .Some(then) } else { .None }
+}
+
+/// "It was empty, and that's, I mean, nobody reads that": the first one says nothing yet.
+priv fn only_pointed(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    if !(s.word(i) is "that's" | "it's" | "there's") || !s.tokens[i].pauses() { return false }
+    let who = s.word(i + 1)
+    let someone = !onset.text.fillers.subject_root(who).is_empty()
+        || who is "nobody" | "somebody" | "everybody" | "everyone" | "someone" | "people"
+    someone && !next(s, i + 1).is_empty() && !next(s, i + 2).is_empty() && starts_a_clause(s, i)
+}
+
+/// "It just make sure the lid is closed": the verb does not go with the subject, and is an
+/// order without it.
+priv fn order_after_a_subject(s: onset.text.fillers.tokens.Said, i: u64) -> bool {
+    let contracted = s.word(i) is "it's" | "that's"
+    if !(contracted || s.word(i) is "it" | "that" | "this") || s.word(i + 1) != "just" || !s.is_sentence_start(i) { return false }
+    let verb = s.word(i + 2)
+    // "That just put me off" is in the past.
+    if !contracted && verb is "let" | "put" | "set" | "cut" | "hit" | "read" | "shut" | "split" | "have" { return false }
+    let object = next(s, i + 2)
+    (onset.text.fillers.like.is_plain_verb(verb) || onset.text.fillers.imperative_starters(verb))
+        && !(verb is "have" | "want" | "be" | "know" | "see" | "think")
+        && !object.is_empty()
+        && onset.text.fillers.opens_with_a_verb(verb, object)
+}
+
+/// Words that open the name of a thing and point at it.
+priv fn points(word: str) -> bool { word is "the" | "a" | "an" | "this" | "that" | "these" | "those" | "some" }
+
+/// A word that only the name of a thing can follow.
+priv fn opens_a_name(word: str) -> bool { owns(word) || word is "the" | "a" | "an" | "every" }
+
+priv fn owns(word: str) -> bool { word is "my" | "our" | "your" | "their" | "its" | "his" | "her" }
+
+priv fn points_or_owns(word: str) -> bool { points(word) || owns(word) }
+
+priv fn joins(word: str) -> bool { word is "and" | "but" | "or" | "so" | "because" | "then" }
+
+priv fn is_condition(word: str) -> bool {
+    word is "if" | "when" | "unless" | "until" | "while" | "whether" | "although" | "since"
+}
+
+/// "What", "where": a question word, which also ties one clause to another.
+priv fn asks_for(word: str) -> bool { word is "what" | "where" | "who" | "how" | "which" | "why" | "whom" | "whose" }
+
+/// "In" or "out", "on" or "off".
+priv fn says_which_way(word: str) -> bool { word is "in" | "out" | "on" | "off" | "up" | "down" }
+
+/// A preposition that opens a phrase.
+priv fn leads_a_phrase(word: str) -> bool {
+    word is "in" | "on" | "at" | "for" | "of" | "with" | "from" | "into" | "through" | "about" | "by" | "under" | "over"
+        | "between" | "around" | "near"
+}

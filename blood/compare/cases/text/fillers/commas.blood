@@ -1,9 +1,15 @@
 namespace compare.text.fillers.commas
 
+@derive(std.Json)
+priv struct Cut { left: str, right: str, before: bool, after: bool }
+
 priv fn table(name: str, mut c: compare.Call) {
     match name {
         "is_auxiliary" => c.run(onset.text.fillers.commas.is_auxiliary)
         "clash" => c.run<compare.text.fillers.Beside, bool> { i => onset.text.fillers.commas.clash(i.word, i.next, i.after) }
+        "joins_with_a_comma" => c.run<Cut, bool> { i =>
+            onset.text.fillers.commas.joins_with_a_comma(i.left, i.right, .{ before: i.before, after: i.after })
+        }
         _ => {}
     }
 }
