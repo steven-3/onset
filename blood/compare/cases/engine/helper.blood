@@ -15,6 +15,8 @@ priv struct Step {
     zone: onset.engine.helper.agenda.Zone
     service: Option<str>
     done: Option<onset.engine.helper.ask.Done>
+    /// The question of a part of an answer.
+    id: u64
 }
 
 @derive(std.Json)
@@ -47,6 +49,7 @@ priv fn step_said(mut desk: onset.engine.helper.Desk, step: Step, now: u64) -> s
         "stop_kind" => return desk.stop_kind(now) ?? ""
         "undo_stop" => return desk.undo_stop() ?? ""
         "talk_done" => if step.done is .Some(done) { desk.talk_done(done, now) }
+        "talk_part" => return "${desk.talk_part(step.id, step.text)}"
         "escape" => return "${desk.escape()}"
         "reminder_done" => desk.reminder_done(step.text)
         _ => ()

@@ -36,10 +36,10 @@ pub fn end(engine: u64) {
 }
 
 @export("onset_mac_engine")
-pub fn engine_call(engine: u64, what: [u8], input: [u8], reply: onset.ffi.host.Reply) -> i32 {
+pub fn engine_call(engine: u64, what: [u8], input: [u8], parts: onset.ffi.host.Reply, reply: onset.ffi.host.Reply) -> i32 {
     provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, std.sys.Threads.Live, onset.ffi.mac.app.Parts } { provide { onset.core.ports.SecretStore.OfOnset } { provide { onset.engine.adapters.Models.Real, onset.engine.runtime.Plan.Real } {
         let .Some(own) = move onset.os.context.share_of<onset.ffi.mac.app.Running>(engine) else { return refused(reply, .Io("engine is shut down")) }
-        let gave = own.with({ r => onset.ffi.mac.calls.call(r.engine, text(what), input, reply) })
+        let gave = own.with({ r => onset.ffi.mac.calls.call(r.engine, text(what), input, parts, reply) })
         Shared.release_with(move own, onset.ffi.mac.app.drop_running)
         gave
     } } } }

@@ -184,3 +184,66 @@ test "a card stays to be read and shares the queue" {
     let _ = talk.say("what's next", until + 2 * MINUTE) == Order.Nothing
     assert talk.title(onset.engine.helper.Screen { free: false, ..FREE }, until + 2 * MINUTE) == "Coming up"
 }
+
+priv fn Talk.asks(mut t: Talk, words: str) -> u64 { if t.say(words, TEN) is .Ask { id, .. } { id } else { 0 } }
+
+priv fn Talk.line(mut t: Talk, now: u64) -> str { if t.desk.view(t.choice, FREE, now).alert is .Some(alert) { alert.line.clone() } else { "" } }
+
+test "an answer grows on its card and stays until it was read" {
+    let talk = Talk {}
+    let id = talk.asks("How far is the moon?")
+    assert talk.title(FREE, TEN) == onset.core.copy.ASK_THINKING
+    assert !talk.desk.talk_part(id, " **") && talk.title(FREE, TEN) == onset.core.copy.ASK_THINKING
+    for (text, line) in [("**Ab", "Ab"), ("**About*", "About"), ("**About** 384,000 km.\n\n- ", "About 384,000 km."), ("**About** 384,000 km.\n\n- Far", "About 384,000 km. Far")] {
+        assert talk.desk.talk_part(id, text)
+        let .Some(card) = talk.desk.view(talk.choice, FREE, TEN).alert else { assert false }
+        assert card.mark is .Answer && card.title == "How far is the moon?" && card.button == "" && card.step == onset.engine.helper.Step.Nothing
+        std.test.assert_eq(text, card.line, line)
+        assert !talk.desk.talk_part(id, text)
+    }
+    // It waits for the rest as long as that takes.
+    let late = TEN + 10 * MINUTE
+    assert talk.title(FREE, late) == "How far is the moon?"
+    // Read under the pointer, it does not go when the last word comes.
+    talk.desk.pointed(true, late)
+    talk.desk.talk_done(.Answered { id, answer: "About 384,000 km. Far away." }, late)
+    let .Some(whole) = talk.desk.view(talk.choice, FREE, late + MINUTE).alert else { assert false }
+    assert whole.step == onset.engine.helper.Step.Copy { text: "About 384,000 km. Far away." }
+    talk.desk.pointed(false, late + MINUTE)
+    assert talk.title(FREE, late + 2 * MINUTE) == ""
+}
+
+test "a part changes only the question that waits" {
+    let talk = Talk {}
+    let first = talk.asks("How far is the moon?")
+    let second = talk.asks("And the sun?")
+    assert !talk.desk.talk_part(first, "Old") && talk.title(FREE, TEN) == onset.core.copy.ASK_THINKING
+    // Escape gives it up, also in the middle.
+    assert talk.desk.talk_part(second, "About") && talk.desk.escape() && !talk.desk.talk_part(second, "About 150")
+    talk.desk.talk_done(.Answered { id: second, answer: "About 150 million km." }, TEN)
+    assert talk.title(FREE, TEN) == ""
+    // Half an answer is none, and a part that comes after the end changes nothing.
+    let id = talk.asks("And the sun?")
+    assert talk.desk.talk_part(id, "About 150")
+    talk.desk.talk_done(.NotAnswered { id, why: .Failed }, TEN)
+    assert !talk.desk.talk_part(id, "About 150 million")
+    // Who was asked is not said.
+    for why in [onset.engine.runtime.NoAnswer.Failed, .TooSlow, .Offline] {
+        let asked = talk.asks("And the sun?")
+        talk.desk.talk_done(.NotAnswered { id: asked, why }, TEN)
+        let .Some(card) = talk.desk.view(talk.choice, FREE, TEN).alert else { assert false }
+        assert card.mark is .Failed && !card.title.contains("Made-up") && !card.line.contains("Made-up")
+    }
+}
+
+test "a dictation hides a growing answer and it comes back grown" {
+    let talk = Talk {}
+    let id = talk.asks("How far is the moon?")
+    assert talk.desk.talk_part(id, "About") && talk.line(TEN) == "About"
+    assert talk.title(BUSY, TEN + 100) == ""
+    assert talk.desk.talk_part(id, "About 384,000") && talk.title(BUSY, TEN + 200) == ""
+    assert talk.line(TEN + 300) == "About 384,000"
+    // What an older wish of the user says meanwhile gives way to the next words.
+    talk.desk.talk_done(.ShotCopied, TEN + 300)
+    assert talk.desk.talk_part(id, "About 384,000 km.") && talk.line(TEN + 10 * MINUTE) == "About 384,000 km."
+}

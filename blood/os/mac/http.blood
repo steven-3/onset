@@ -119,6 +119,8 @@ pub struct Request {
     pub url: str
     /// Without one this is a GET, else a POST.
     pub body: Option<Vec<u8>> = .None
+    /// Asks for the head of the answer alone.
+    pub is_head: bool = false
     pub headers: Vec<(str, str)> = []
     /// Holds no secret and what comes is checked, so any server may be asked, also without https.
     pub is_public: bool = false
@@ -264,6 +266,7 @@ pub fn Client.open(client: Client, request: Request, request_id: u64, door: std.
     let pool = Http.pool_push()
     defer end_pool(move pool)
     let made = Http.request(Http.requests(), address(request.url, request.is_public)?)
+    if request.is_head { set_text(made, "HEAD", { to, method => Http.set_method(to, method) }) }
     if request.body is .Some(bytes) {
         set_text(made, "POST", { to, method => Http.set_method(to, method) })
         let body = onset.os.mac.cf.data(bytes)

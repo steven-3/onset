@@ -41,8 +41,8 @@ fn done(to: onset.ffi.host.Reply, it: Result<(), onset.core.error.InflectError>)
     }
 }
 
-/// 0 for a name that is no call.
-pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } {
+/// 0 for a name that is no call. `parts` gets what a call has before its answer, each a text as it is. Only "answer" has.
+pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset.ffi.host.Reply, to: onset.ffi.host.Reply) -> i32 needs { Needs } {
     match what {
         "start" => done(to, try { e.start()? })
         "stop" => done(to, try { e.stop()? })
@@ -79,7 +79,7 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], to: onset.ff
         })
         "answer" => to.give<onset.engine.helper.ask.Done, onset.core.error.InflectError>(try {
             let it: Question = read(input)?
-            match e.answer(it.system, it.user) {
+            match e.answer(it.system, it.user, { text => { let _ = parts.bytes(text) } }) {
                 .Ok(answer) => .Answered { id: it.id, answer }
                 .Err(why) => .NotAnswered { id: it.id, why }
             }

@@ -50,5 +50,10 @@ in_engine() {
 }
 in_engine test
 # In brackets, as sh keeps a variable that is set for a function.
-(export ONSET_BLOOD_SERVICES=1; in_engine test --test chatgpt -- --test-threads 1)
+(
+    export ONSET_BLOOD_SERVICES=1
+    in_engine test --test chatgpt -- --test-threads 1
+    # Questions over HTTP, by the services of Blood.
+    in_engine test --test engine_runtime -- --test-threads 1 from_the_key_to the_connection_for_a_question an_answer_that_breaks_off
+)
 in_engine run --bin sequences -- --seconds 30 --from "$(date +%s)"

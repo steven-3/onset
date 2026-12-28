@@ -26,6 +26,8 @@ enum Work {
     Deliver(Parcel)
     PasteLast(Repeat)
     AnswerQuestion(Asking)
+    /// To the service that may be asked next.
+    OpenConnection(Writer)
     Watch(Watching)
     Download(Fetching)
     WarmUp(str)
@@ -55,7 +57,7 @@ fn drop_work(move w: Work) {
         .PasteLast(it) => drop_repeat(move it)
         .AnswerQuestion(it) => drop_asking(move it)
         .TestWriter(it) => drop_checking(move it)
-        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) => ()
+        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) | .OpenConnection(_) => ()
     }
 }
 
@@ -106,6 +108,7 @@ fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
         .Deliver(it) => deliver_the_words(h, move it)
         .PasteLast(it) => paste_the_last(h, move it)
         .AnswerQuestion(it) => answer_a_question(move it)
+        .OpenConnection(writer) => { let _ = (try Writers.warm(writer, std.perf.now_ns() + ANSWER_LIMIT)).is_ok() }
         .Watch(it) => watch_a_field(h, it)
         .Download(it) => fetch_a_model(h, it)
         .WarmUp(path) => warm_up_the_model(e, h, path)
