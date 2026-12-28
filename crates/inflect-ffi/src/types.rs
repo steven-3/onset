@@ -1699,6 +1699,7 @@ pub struct FfiSharedCopy {
     pub chatgpt_continue: String,
     pub chatgpt_about: String,
     pub chatgpt_signed_out: String,
+    pub browser_again: String,
     pub chatgpt_waiting: String,
     pub chatgpt_waiting_about: String,
     pub chatgpt_plan_off: String,
@@ -1735,6 +1736,7 @@ pub struct FfiSharedCopy {
     pub helper_connect: String,
     pub helper_connect_title: String,
     pub helper_connect_another: String,
+    pub helper_open_app: String,
     pub helper_address: String,
     pub helper_address_example: String,
     pub helper_address_about: String,
@@ -1776,6 +1778,8 @@ pub struct FfiSharedCopy {
     pub talk_record: String,
     pub answers_about: String,
     pub answers_connect: String,
+    pub answers_other: String,
+    pub answers_on: String,
 }
 
 /// What the updater is doing, for the one line the app shows about it.

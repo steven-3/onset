@@ -16,6 +16,8 @@ struct Setup: View {
     @State private var pressed: UInt16?
     @State private var lastDown: TimeInterval?
     var meetBuddy: () -> Void = {}
+    /// Access came while the user was in System Settings.
+    var comeForward: () -> Void = {}
     var finish: () -> Void
 
     private var models: [ModelSpec] { store.catalog.filter { $0.kind == .speech } }
@@ -36,13 +38,17 @@ struct Setup: View {
                 case .test: test
                 case .buddy:
                     BuddyPortrait()
-                    heading("Meet \(CoreCopy.buddyName)", "Get alerts from your apps or hold a shortcut to ask a question.")
+                    heading("Meet \(CoreCopy.buddyName)", "Optional. Hold \(store.settings.helper.talkShortcut.display) to ask about your day or set a reminder.")
                 }
                 Button(nextTitle, action: advance)
                     .buttonStyle(step == .test && !hasTried && text.isEmpty ? .quiet : .main)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityLabel(step == .access && missing != nil ? store.permissionAction(missing ?? .microphone, includeName: true) : nextTitle)
                     .disabled(step == .model && (model == nil || (downloading && failure == nil && !installed)))
+                if step == .access, let other = otherDelivery {
+                    Button(other.title) { store.deliveryChoice.wrappedValue = other.choice }.buttonStyle(.quiet)
+                        .accessibilityIdentifier("paste.paste_at_cursor")
+                }
                 if step == .buddy {
                     Button("Finish setup", action: finish).buttonStyle(.quiet).keyboardShortcut(.cancelAction)
                 }
@@ -69,8 +75,21 @@ struct Setup: View {
             .motion(step)
             .motion(downloading)
             .motion(missing)
-        .onChange(of: missing) {
-            if step == .access && missing == nil { step = .model }
+        .onChange(of: missing) { old, new in
+            guard step == .access else { return }
+            if new == nil { step = .model }
+            if let old, store.permissions[old] == .granted, !NSApp.isActive { comeForward() }
+        }
+        // macOS does not say when a switch in System Settings changes.
+        .task(id: step) {
+            while step == .access, !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                store.refreshPermissions()
+            }
+        }
+        // Nobody waits at a finished download for a click.
+        .onChange(of: installed) {
+            if step == .model && downloading && installed { advance() }
         }
         .onChange(of: step) { old, _ in
             if old == .test { stopTrial() }
@@ -166,14 +185,8 @@ struct Setup: View {
     }
 
     @ViewBuilder private var welcome: some View {
-        heading("Dictate anywhere on your Mac",
-                store.settings.paste.pasteAtCursor ? "Hold your shortcut, speak, and let go to insert the words." :
-                    "Hold your shortcut, speak, and let go to copy the words.")
-        Card {
-            SettingItem("paste.paste_at_cursor", plain: true) {
-                Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: SettingMeta.label("paste.paste_at_cursor"))
-            }
-        }
+        heading("Dictate anywhere on your Mac", "Hold a key, speak, and let go. " +
+                (store.settings.paste.pasteAtCursor ? "Your words appear where you type." : "Your words are ready to paste."))
         Label("Your audio stays on this Mac.", systemImage: "lock").muted()
     }
 
@@ -181,11 +194,20 @@ struct Setup: View {
         store.requiredPermissions.first { store.permissions[$0] != .granted }
     }
 
+    /// The other place for the words, offered where it asks for another permission.
+    private var otherDelivery: (title: String, choice: DeliveryChoice)? {
+        switch missing {
+        case .accessibility: ("Only copy my words instead", .clipboard)
+        case .inputMonitoring: ("Type at my cursor instead", .cursor)
+        case .microphone, nil: nil
+        }
+    }
+
     private var accessTitle: String {
         switch missing {
         case .microphone: "Allow microphone access"
-        case .accessibility: "Allow text insertion"
-        case .inputMonitoring: "Enable Input Monitoring"
+        case .accessibility: "Let Onset type for you"
+        case .inputMonitoring: "Let Onset hear your shortcut"
         case nil: "Access granted"
         }
     }
@@ -194,8 +216,8 @@ struct Setup: View {
         if let missing {
             let why = switch missing {
             case .microphone: "Onset uses the microphone only when you dictate."
-            case .accessibility: "Onset needs Accessibility to type at your cursor."
-            case .inputMonitoring: "Input Monitoring lets Onset hear your shortcut in any app."
+            case .accessibility: "macOS calls this Accessibility. Onset uses it to type at your cursor."
+            case .inputMonitoring: "macOS calls this Input Monitoring. Your shortcut needs it."
             }
             heading(accessTitle, why)
             Card {
@@ -213,7 +235,7 @@ struct Setup: View {
                     downloading ? "Downloading your speech model" : "Choose a speech model",
                 failed ? "Try again or choose another speech model." :
                 downloading && installed ? "Continue to try your shortcut." :
-                downloading ? "Once the download finishes, you can try your dictation shortcut." :
+                downloading ? "Setup goes on by itself when it is done." :
                     "It turns your voice into text on this Mac. You can switch later.")
         if downloading, let model {
             Card {

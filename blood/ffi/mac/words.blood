@@ -163,6 +163,7 @@ fn call_about_settings(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 
             to.say(binding.display_symbols())
         }
         "shortcut_problem" => to.say(onset.ffi.mac.calls.read<onset.ffi.mac.records.AppSettings>(input)?.read().shortcut_trouble())
+        "suggested_answers" => to.say(onset.ffi.mac.calls.read<onset.ffi.mac.records.AppSettings>(input)?.read().suggested_answers())
         "hotkey_key_name" => to.say(onset.os.mac.layout.key_name(onset.ffi.mac.calls.read(input)?))
         "language_menu" => {
             let it: Languages = onset.ffi.mac.calls.read(input)?
@@ -185,6 +186,12 @@ fn call_about_words(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 nee
         }
         "answers_with" => to.say(onset.core.copy.answers_with(onset.ffi.mac.calls.read(input)?))
         "answers_consent" => to.say(onset.core.copy.answers_consent(onset.ffi.mac.calls.read(input)?))
+        "connections_missing" => {
+            let names: Vec<str> = onset.ffi.mac.calls.read(input)?
+            to.say(onset.core.copy.connections_missing(names))
+        }
+        "answers_use" => to.say(onset.core.copy.answers_use(onset.ffi.mac.calls.read(input)?))
+        "ask_hint" => to.say(onset.core.copy.ask_hint(onset.ffi.mac.calls.read(input)?))
         "update_line" => to.say(update_line(onset.ffi.mac.calls.read(input)?))
         "mode_summary" => to.say(onset.core.copy.mode_summary(onset.ffi.mac.calls.read(input)?))
         "auto_mode_in" => to.say(onset.core.copy.auto_mode_in(onset.ffi.mac.calls.read(input)?))
@@ -367,6 +374,7 @@ fn shared_copy() -> Map<str, str> {
     all.insert("chatgpt_continue", onset.core.copy.CHATGPT_CONTINUE.clone())
     all.insert("chatgpt_about", onset.core.copy.CHATGPT_ABOUT.clone())
     all.insert("chatgpt_signed_out", onset.core.copy.CHATGPT_SIGNED_OUT.clone())
+    all.insert("browser_again", onset.core.copy.BROWSER_AGAIN.clone())
     all.insert("chatgpt_waiting", onset.core.copy.CHATGPT_WAITING.clone())
     all.insert("chatgpt_waiting_about", onset.core.copy.CHATGPT_WAITING_ABOUT.clone())
     all.insert("chatgpt_plan_off", onset.core.copy.CHATGPT_PLAN_OFF.clone())
@@ -403,6 +411,7 @@ fn shared_copy() -> Map<str, str> {
     all.insert("helper_connect", onset.core.copy.HELPER_CONNECT.clone())
     all.insert("helper_connect_title", onset.core.copy.HELPER_CONNECT_TITLE.clone())
     all.insert("helper_connect_another", onset.core.copy.HELPER_CONNECT_ANOTHER.clone())
+    all.insert("helper_open_app", onset.core.copy.HELPER_OPEN_APP.clone())
     all.insert("helper_address", onset.core.copy.HELPER_ADDRESS.clone())
     all.insert("helper_address_example", onset.core.copy.HELPER_ADDRESS_EXAMPLE.clone())
     all.insert("helper_address_about", onset.core.copy.HELPER_ADDRESS_ABOUT.clone())
@@ -444,5 +453,7 @@ fn shared_copy() -> Map<str, str> {
     all.insert("talk_record", onset.core.copy.TALK_RECORD.clone())
     all.insert("answers_about", onset.core.copy.ANSWERS_ABOUT.clone())
     all.insert("answers_connect", onset.core.copy.ANSWERS_CONNECT.clone())
+    all.insert("answers_other", onset.core.copy.ANSWERS_OTHER.clone())
+    all.insert("answers_on", onset.core.copy.ANSWERS_ON.clone())
     all
 }

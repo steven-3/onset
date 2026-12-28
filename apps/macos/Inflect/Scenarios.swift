@@ -227,7 +227,8 @@ extension SnapshotRenderer {
                 }
                 try chatgpt("signed-out", .signedOut)
                 try chatgpt("declined", .signedOut, problem: "The sign-in was declined in the browser.")
-                try chatgpt("waiting", .waitingForBrowser)
+                try chatgpt("asked", .waitingForBrowser)
+                try render("chatgpt-waiting") { ChatGptSheet(signInPage: URL(string: "https://example.com")) }
                 try chatgpt("plan-off", .connected(planUse: false))
                 try chatgpt("again", .signInAgain)
                 try chatgpt("limit", .connected(planUse: true), limit: true, fixing: true)
@@ -635,7 +636,10 @@ extension SnapshotRenderer {
         let services = [ProviderConfig(id: "a", name: "OpenRouter", kind: .openAiCompatible(baseUrl: "https://openrouter.ai/api/v1", model: "m", key: nil)),
                         ProviderConfig(id: "b", name: "Groq", kind: .openAiCompatible(baseUrl: "https://api.groq.com/openai/v1", model: "m", key: nil))]
         let before = store.settings
-        client.helper = HelperState(view: HelperSample(nil).view())
+        // A Mac with none of the programs.
+        let sample = HelperSample(nil)
+        client.helper = HelperState(view: sample.view())
+        client.helper.connections = sample.desk.connections(around: FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false))
         for (name, count, on, answers) in [("off", 0, false, nil), ("no-service", 0, true, nil), ("service-off", 1, true, nil),
                                            ("service-on", 1, true, "a"), ("services", 2, true, "b")] as [(String, Int, Bool, ProviderId?)] {
             store.update {
@@ -647,6 +651,17 @@ extension SnapshotRenderer {
                 ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
+        // From "Connect ChatGPT…" to the first question.
+        store.update { ($0.providers, $0.helper.talk, $0.helper.answers) = ([], true, nil) }
+        for state in [FfiChatGptState.signedOut, .connected(planUse: true)] {
+            client.chatgpt = ChatGptStatus(state: state, email: nil, knowsAccount: state != .signedOut, limitReached: false, problem: nil)
+            store.chatgpt = client.chatgpt
+            if state != .signedOut { store.update { $0.providers = [ProviderConfig(id: .chatgpt, name: "ChatGPT", kind: .chatGpt(model: "m", key: "sample"))] } }
+            try writePair(to: folder, name: state == .signedOut ? "answers-connect" : "answers-connected") {
+                ZStack { if wallpaper == nil { Onset.desktop }; ChatGptSheet(answers: true).windowSurface() }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        store.chatgpt = nil
         store.update { $0 = before }
         client.helper = HelperState()
     }

@@ -78,5 +78,7 @@ test "the line after a dictation says where the text went" {
     assert format_delivery_confirmation(true, .Some("Terminal"), .Some(.Prompt)) == "Prompt · Added to Terminal"
     assert history_status_label(.Delivered) is .None
     assert history_status_label(.NotPasted(.DeliveryFailed)) == .Some("Not pasted")
-    assert history_status_label(.Cancelled) == .Some("Cancelled")
+    assert connections_missing(["Codex"]) == "Buddy also works with Codex once it is on this Mac."
+    assert connections_missing(["Codex", "Grok Bot"]) == "Buddy also works with Codex and Grok Bot once they are on this Mac."
+    assert history_status_label(.Cancelled) == .Some("Canceled")
 }

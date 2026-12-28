@@ -112,37 +112,42 @@ enum Buddy: CaseIterable {
 
     /// Unit coordinates, with y up. The two pairs of side lobes fold into the ball.
     struct Shape {
-        var body: CGFloat = 1
+        var body: CGFloat = 0.84
         var height: CGFloat = 1
-        var tip: CGFloat = 0
+        var tip: CGFloat = 1
+        /// How far the tip curls to the right, in parts of half the body.
+        var lean: CGFloat = 0.34
         var lift: CGFloat = 0
         var spread: CGFloat = 0
         var bars: CGFloat = 0
         var drops: CGFloat = 0
-        var gaze: CGPoint = CGPoint(x: 0.102, y: 0.088)
-        var eye: CGPoint = CGPoint(x: 0.038, y: 0.164)
+        var gaze: CGPoint = CGPoint(x: 0, y: -0.12)
+        var eye: CGPoint = CGPoint(x: 0, y: 0.02)
         var bend: CGFloat = 0
         var tilt: CGFloat = 0
         var wink: CGFloat = 0
         var eyes: CGFloat = 1
+        /// A smile with two small teeth. Only a large face shows it.
+        var fangs: CGFloat = 0
         var beat: CGFloat = 0
 
         func toward(_ end: Shape, by t: CGFloat) -> Shape {
             func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + t * (b - a) }
             func point(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: mix(a.x, b.x), y: mix(a.y, b.y)) }
             return Shape(body: mix(body, end.body), height: mix(height, end.height),
-                         tip: mix(tip, end.tip), lift: mix(lift, end.lift),
+                         tip: mix(tip, end.tip), lean: mix(lean, end.lean), lift: mix(lift, end.lift),
                          spread: mix(spread, end.spread), bars: mix(bars, end.bars),
                          drops: mix(drops, end.drops), gaze: point(gaze, end.gaze),
                          eye: point(eye, end.eye), bend: mix(bend, end.bend),
                          tilt: mix(tilt, end.tilt), wink: mix(wink, end.wink),
-                         eyes: mix(eyes, end.eyes), beat: mix(beat, end.beat))
+                         eyes: mix(eyes, end.eyes), fangs: mix(fangs, end.fangs), beat: mix(beat, end.beat))
         }
 
         /// A rounded dome and a circular base. Pull the handles towards the centre to form a tip.
-        private func lobe(_ path: CGMutablePath, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, tip: CGFloat) {
+        private func lobe(_ path: CGMutablePath, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, tip: CGFloat,
+                          lean: CGFloat = 0) {
             guard width > 0, height > 0 else { return }
-            let r = width / 2, h = height / 2
+            let r = width / 2, h = height / 2, peak = lean * r
             let joint = -h * 0.24 * tip
             let tangent = r * 0.5523
             func p(_ u: CGFloat, _ v: CGFloat) -> CGPoint { CGPoint(x: x + u, y: y + v) }
@@ -151,10 +156,10 @@ enum Buddy: CaseIterable {
                 let edge = r * side, handle = tangent * side
                 let base = p(handle, -h), corner = p(edge, joint - (joint + h) * 0.5523)
                 let shoulder = p(edge, joint + h * (0.5523 - 0.04 * tip))
-                let top = p(handle * (1 - 0.74 * tip), h)
+                let top = p(peak + handle * (1 - 0.74 * tip), h - h * 0.12 * tip)
                 if side == 1 {
                     path.addCurve(to: p(edge, joint), control1: base, control2: corner)
-                    path.addCurve(to: p(0, h), control1: shoulder, control2: top)
+                    path.addCurve(to: p(peak, h), control1: shoulder, control2: top)
                 } else {
                     path.addCurve(to: p(edge, joint), control1: top, control2: shoulder)
                     path.addCurve(to: p(0, -h), control1: corner, control2: base)
@@ -169,7 +174,7 @@ enum Buddy: CaseIterable {
             context.translateBy(x: center.x, y: center.y + lift * width)
             context.scaleBy(x: width, y: width)
             let path = CGMutablePath()
-            lobe(path, x: 0, y: 0, width: body, height: height, tip: tip)
+            lobe(path, x: 0, y: 0, width: body, height: height, tip: tip, lean: lean)
             for side: CGFloat in [-1, 1] {
                 let w = 0.105 * bars + 0.25 * drops
                 let h = (0.48 + side * 0.12 * beat) * bars + 0.31 * drops
@@ -192,9 +197,9 @@ enum Buddy: CaseIterable {
             if template { context.setBlendMode(.clear) }
             context.setStrokeColor(NSColor.white.cgColor)
             context.setLineCap(.round)
-            context.setLineWidth(0.115 * min(1, eyes))
+            context.setLineWidth(0.165 * min(1, eyes))
             for side: CGFloat in [-1, 1] {
-                let x = gaze.x + side * 0.143 * min(1, body * 1.4)
+                let x = gaze.x + side * 0.16 * min(1, body * 1.4)
                 let y = gaze.y - side * gaze.x * 0.14
                 let dx = (eye.x + side * tilt) / 2
                 let dy = (eye.y + side * wink) / 2
@@ -202,6 +207,23 @@ enum Buddy: CaseIterable {
                 context.addQuadCurve(to: CGPoint(x: x + dx, y: y + dy), control: CGPoint(x: x, y: y + bend))
             }
             context.strokePath()
+            guard fangs > 0, !template, width >= DesignTokens.Bar.buddyWidth else { return }
+            // A smile with a tooth at each end of its middle.
+            let mouth = CGPoint(x: gaze.x, y: gaze.y - 0.135)
+            context.setLineWidth(0.034 * fangs)
+            context.move(to: CGPoint(x: mouth.x - 0.12, y: mouth.y + 0.012))
+            context.addQuadCurve(to: CGPoint(x: mouth.x + 0.12, y: mouth.y + 0.012),
+                                 control: CGPoint(x: mouth.x, y: mouth.y - 0.055))
+            context.strokePath()
+            context.setFillColor(NSColor.white.cgColor)
+            for side: CGFloat in [-1, 1] {
+                let x = mouth.x + side * 0.066, y = mouth.y - 0.012
+                context.move(to: CGPoint(x: x - 0.03, y: y))
+                context.addLine(to: CGPoint(x: x + 0.03, y: y))
+                context.addLine(to: CGPoint(x: x, y: y - 0.085 * fangs))
+                context.closePath()
+            }
+            context.fillPath()
         }
 
         var image: NSImage {
@@ -232,31 +254,29 @@ enum Buddy: CaseIterable {
     func shape(phase: CGFloat = 0, voice: CGFloat = 0) -> Shape {
         let pulse = sin(phase * 2 * .pi)
         switch self {
-        case .idle: return Shape()
+        case .idle: return Shape(fangs: 1)
         case .listening:
-            return Shape(body: 0.49, height: 0.76 + 0.2 * voice, tip: 0.34,
-                         spread: 0.30, bars: 0.72 + 0.28 * voice, gaze: .zero,
-                         eye: CGPoint(x: 0.012, y: 0.13 + 0.09 * voice), eyes: 0.78, beat: pulse)
+            return Shape(body: 0.52, height: 0.80 + 0.18 * voice, tip: 0.9, lean: 0,
+                         spread: 0.30, bars: 0.72 + 0.28 * voice, gaze: CGPoint(x: 0, y: -0.09),
+                         eye: CGPoint(x: 0, y: 0.02 + 0.07 * voice), eyes: 0.72, beat: pulse)
         case .thinking:
-            return Shape(body: 0.31, height: 0.39, tip: 0.86, lift: 0.035 * cos(phase * 4 * .pi),
+            return Shape(body: 0.31, height: 0.39, tip: 0.86, lean: 0, lift: 0.035 * cos(phase * 4 * .pi),
                          spread: 0.36, drops: 1, eyes: 0, beat: pulse)
         case .answering:
-            return Shape(body: 0.91, height: 0.98, tip: 0.56, gaze: CGPoint(x: 0.086 * pulse, y: -0.078),
-                         eye: CGPoint(x: 0.022 * pulse, y: 0.155))
+            return Shape(lean: 0.34 + 0.16 * pulse, gaze: CGPoint(x: 0.05 * pulse, y: -0.11), fangs: 1)
         case .waiting:
-            return Shape(body: 0.92, tip: 0.22, gaze: CGPoint(x: -0.055, y: 0.11),
-                         eye: CGPoint(x: -0.05, y: 0.20), wink: 0.092)
+            return Shape(lean: -0.2, gaze: CGPoint(x: -0.03, y: -0.05), eye: CGPoint(x: 0, y: 0.055), wink: 0.045, fangs: 1)
         case .reminder:
-            return Shape(body: 0.82, tip: 1, gaze: CGPoint(x: -0.048, y: -0.096), eye: CGPoint(x: -0.025, y: 0.14))
+            return Shape(body: 0.76, lean: 0, gaze: CGPoint(x: -0.03, y: -0.17), eyes: 0.95)
         case .done:
-            return Shape(height: 0.92, gaze: CGPoint(x: 0.036, y: 0.028),
-                         eye: CGPoint(x: 0.142, y: 0), bend: 0.17, eyes: 0.85)
+            return Shape(body: 0.88, height: 0.94, gaze: CGPoint(x: 0, y: -0.12),
+                         eye: CGPoint(x: 0.13, y: 0), bend: 0.15, eyes: 0.52, fangs: 1)
         case .failed:
-            return Shape(height: 0.86, gaze: CGPoint(x: 0, y: -0.056),
-                         eye: CGPoint(x: 0, y: -0.10), tilt: 0.137, eyes: 0.9)
+            return Shape(body: 0.92, height: 0.84, tip: 0.8, lean: -0.3, gaze: CGPoint(x: 0, y: -0.13),
+                         eye: CGPoint(x: 0, y: -0.09), tilt: 0.12, eyes: 0.52)
         case .sleeping:
-            return Shape(height: 0.68, lift: -0.12, gaze: CGPoint(x: 0, y: -0.032),
-                         eye: CGPoint(x: 0.14, y: 0), bend: -0.082, eyes: 0.72)
+            return Shape(body: 0.98, height: 0.70, tip: 0.6, lean: 0.2, lift: -0.12, gaze: CGPoint(x: 0, y: -0.10),
+                         eye: CGPoint(x: 0.13, y: 0), bend: -0.08, eyes: 0.48)
         }
     }
 
@@ -268,7 +288,7 @@ enum Buddy: CaseIterable {
 
         /// The shoulders must open far enough for the drop before it leaves the edge.
         static func arrival(_ pose: Buddy, at time: Double) -> Turn {
-            Turn(from: Shape(body: 0.36, tip: 1, lift: 0.58, eyes: 0), to: pose,
+            Turn(from: Shape(body: 0.36, lean: 0, lift: 0.58, eyes: 0), to: pose,
                  start: time + DesignTokens.DurationSeconds.barMorph / 2)
         }
 
@@ -286,10 +306,11 @@ enum Buddy: CaseIterable {
         let look = pow(sin(t * .pi), 2)
         let closed = max(0, 1 - abs(t - 0.59) * 10)
         var shape = Shape()
-        shape.gaze.x -= look * (left ? 0.244 : -0.035)
-        shape.gaze.y += look * (left ? -0.102 : 0.11)
-        shape.eye = CGPoint(x: 0.38 * shape.gaze.x + closed * 0.08, y: shape.eye.y * (1 - closed))
-        shape.eyes -= closed * 0.4
+        shape.gaze.x += look * (left ? -0.13 : 0.13)
+        shape.gaze.y += look * 0.05
+        shape.lean += look * (left ? 0.16 : -0.30)
+        shape.eye = CGPoint(x: closed * 0.10, y: shape.eye.y * (1 - closed))
+        shape.eyes -= closed * 0.55
         return shape
     }
 

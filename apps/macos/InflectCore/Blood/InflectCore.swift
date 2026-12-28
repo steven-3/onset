@@ -417,6 +417,16 @@ public func answersConsent(service: String) -> String { (try? words("answers_con
 /// The label of the switch that lets this service answer questions, and what it then gets.
 public func answersWith(service: String) -> String { (try? words("answers_with", service)) ?? "" }
 
+public func connectionsMissing(names: [String]) -> String { (try? words("connections_missing", names)) ?? "" }
+public func answersUse(service: String) -> String { (try? words("answers_use", service)) ?? "" }
+
+public func askHint(shortcut: String) -> String { (try? words("ask_hint", shortcut)) ?? "" }
+
+/// The id of the connected service to suggest for answering questions.
+public func suggestedAnswers(settings: FfiSettings) -> String? {
+    (try? words("suggested_answers", SettingsOnTheWire(settings)) as String?) ?? nil
+}
+
 public func appBundleId() -> String { (try? words("app_bundle_id")) ?? "" }
 
 /// Above the apps of Auto while another mode is picked.

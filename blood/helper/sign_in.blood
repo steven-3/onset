@@ -8,6 +8,8 @@ namespace onset_helper.sign_in
 
 const READS: str = "orchestration:read"
 const WRITES: str = "orchestration:operate"
+/// T3 Code gives this for Full access alone.
+const FULL: str = "settings:write"
 const PATH: str = "/callback"
 /// The page that the browser shows at the end. It must not promise that the sign-in worked.
 const LAST_PAGE: str = "<!doctype html><meta charset=utf-8><title>Onset</title><body style='font:16px -apple-system;margin:20vh auto;max-width:24em;text-align:center'>You can close this page and go back to Onset."
@@ -62,6 +64,9 @@ struct Registered { client_id: str }
 @derive(std.Json)
 struct Token { access_token: str, scope: str = "" }
 
+/// A sign-in. `limited`: the user gave less than Full access, so it may not write to every thread.
+pub struct Given { pub token: str, pub limited: bool }
+
 /// Signs in to `server`, an `origin`, to read or to write. `show` gets the address of the page to open, and `stop` says
 /// whether to give up.
 pub fn run(
@@ -71,7 +76,7 @@ pub fn run(
     limits: onset_helper.limits.Limits,
     show: str -> () from { show },
     stop: () -> bool from { stop },
-) -> str needs { onset.os.mac.http.System, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Refusal } {
+) -> Given needs { onset.os.mac.http.System, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Refusal } {
     let about = read<Metadata>(client, onset.os.mac.http.Request { url: "$server/.well-known/oauth-authorization-server" }, limits)?
     // The token goes nowhere but to the server that the user named.
     let ours = about.authorization_endpoint.starts_with("$server/") && about.token_endpoint.starts_with("$server/") && about.registration_endpoint.starts_with("$server/")
@@ -121,7 +126,7 @@ pub fn run(
         let _ = revoke(client, server, token.access_token, limits)
         fail .ReadOnly
     }
-    token.access_token.clone()
+    Given { token: token.access_token.clone(), limited: token.scope != "" && !token.scope.split(" ").contains(FULL) }
 }
 
 /// Ends the sign-in at the server. True when the server said so.

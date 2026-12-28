@@ -37,6 +37,8 @@ pub struct Item {
     /// Milliseconds since 1970.
     pub time: i64
     pub link: Option<str>
+    /// A thread of T3 Code with Full access.
+    pub full: bool = false
 }
 
 /// `text` on one line, without characters that hide or turn around what is shown, and with at most

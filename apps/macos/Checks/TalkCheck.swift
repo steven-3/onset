@@ -197,7 +197,9 @@ extension Behavior {
             throw EngineFailure(message: "Cannot send a question")
         }
         try await Task.sleep(for: .milliseconds(400))
-        precondition(engine.questions == [question, "How far is the Sun?"] && !window.canBecomeKey)
+        // A follow-up takes the earlier question and answer of the card along.
+        let followUp = #"{"question":"How far is the Sun?","earlier":[{"question":"How far is the Moon?","answer":"About 384,400 km."}]}"#
+        precondition(engine.questions == [question, followUp] && !window.canBecomeKey, "\(engine.questions)")
         guard let next = view.subviews.compactMap({ $0 as? NSTextField }).first, next.accessibilityPerformPress(),
               let editor = next.currentEditor() as? NSTextView else {
             throw EngineFailure(message: "Missing the next follow-up field")
@@ -205,7 +207,8 @@ extension Behavior {
         editor.insertText("How fast does light travel?", replacementRange: editor.selectedRange())
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         try await Task.sleep(for: .milliseconds(400))
-        precondition(engine.questions.last == "How fast does light travel?" && !window.canBecomeKey)
+        precondition(engine.questions.last?.hasPrefix(#"{"question":"How fast does light travel?","earlier":[{"question":"How far is the Moon?""#) == true && !window.canBecomeKey,
+                     "\(engine.questions)")
         try press(CoreCopy.updateClose)
         try await Task.sleep(for: .milliseconds(300))
         precondition(pill.isGone)

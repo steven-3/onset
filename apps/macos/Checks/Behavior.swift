@@ -281,8 +281,8 @@ struct Behavior {
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
-        func words(_ view: some View) async throws -> String {
-            let page = NSHostingView(rootView: view.onset(store))
+        func words(_ view: some View, of shown: Store? = nil) async throws -> String {
+            let page = NSHostingView(rootView: view.onset(shown ?? store))
             page.sizingOptions = []
             page.frame = CGRect(origin: .zero, size: LayoutSize.window)
             panel.setContentSize(LayoutSize.window)
@@ -467,6 +467,54 @@ struct Behavior {
         try expect(await words(HistoryPage()), hides: ["Word rules only"], "A History row before What you said")
         try expect(await words(HistoryPage(raw: true)), shows: ["Word rules only: no language model for this mode"], "A History row with its raw words")
         print("PASS the app says when Professional has no language model, offers it, and stops once it is there")
+
+        // Buddy, from nothing to a service that answers, without leaving its page.
+        engine.deleteProvider(openai.id)
+        store.reload()
+        engine.chatgpt = ChatGptStatus(state: .signedOut, email: nil, knowsAccount: false, limitReached: false, problem: nil)
+        store.update { ($0.helper.talk, $0.helper.answers) = (false, nil) }
+        await store.readChatgpt()
+        try expect(await words(BuddyPage()), shows: ["Turn on Buddy", CoreCopy.answersConnect], "Buddy before it is on")
+        try await clickControl("Turn on Buddy")
+        precondition(store.settings.helper.talk, "Turn on Buddy left it off")
+        try expect(visibleWords(), shows: ["choose who answers", CoreCopy.answersOther], hides: ["Turn on Buddy"], "Buddy without a service")
+        try expect(await words(ChatGptSheet(answers: true)), shows: [answersConsent(service: "ChatGPT"), CoreCopy.chatgptContinue],
+                   hides: ["Fix my slips"], "ChatGPT, asked to answer")
+        precondition(store.settings.helper.answers == nil, "ChatGPT answers before anybody signed in")
+        engine.chatgpt.state = .waitingForBrowser
+        await store.readChatgpt()
+        try await Task.sleep(for: .milliseconds(250))
+        engine.createProvider(plan)
+        engine.chatgpt.state = .connected(planUse: true)
+        try await Task.sleep(for: .milliseconds(750))
+        try expect(visibleWords(), shows: [CoreCopy.answersOn], hides: ["Fix my slips"], "ChatGPT, connected to answer")
+        precondition(store.settings.helper.answers == .chatgpt && store.settings.fixSlips == nil, "Connecting ChatGPT to answer did something else")
+        store.update { $0.helper.answers = nil }
+        try expect(await words(BuddyPage()), shows: [answersUse(service: "ChatGPT"), answersConsent(service: "ChatGPT")], "Buddy beside a connected service")
+        try await clickControl("helper.answers")
+        precondition(store.settings.helper.answers == .chatgpt, "One click did not choose the connected service")
+        engine.helper.connections = HelperSample(nil).desk.connections(around: FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false))
+        try expect(await words(BuddyPage(), of: Store(engine)), shows: [connectionsMissing(names: ["Claude Code", "Codex", "Grok Bot"])],
+                   hides: ["Codex is not on this Mac."], "Programs that are not installed")
+        engine.helper = HelperState()
+        print("PASS Buddy is set up on its own page, and says what a service gets before it is chosen")
+
+        // Setup goes on when the switch in System Settings changes, and a No to macOS opens nothing.
+        engine.permissions = [.microphone: .granted, .accessibility: .denied]
+        // The engine tells the newest store what it reads.
+        let fresh = Store(engine)
+        try expect(await words(Setup(step: .access, finish: {}), of: fresh), shows: ["Let Onset type for you", "Only copy my words instead"], "Setup without Accessibility")
+        engine.permissions[.accessibility] = .granted
+        try await Task.sleep(for: .milliseconds(1500))
+        try expect(visibleWords(), shows: ["Choose a speech model"], hides: ["Let Onset type for you"], "Setup after Accessibility was allowed")
+        engine.permissions[.microphone] = nil
+        engine.refuses = true
+        fresh.refreshPermissions()
+        await fresh.request(.microphone)
+        precondition(engine.openedSettings.isEmpty, "A No to macOS opened System Settings")
+        await fresh.request(.microphone)
+        precondition(engine.openedSettings == [.microphone], "The button after a No opened nothing")
+        print("PASS Setup sees a permission by itself, and a No to macOS is left alone")
     }
 
     /// A click on a mode picks it for every app and one on Auto lets the app choose again. The two buttons of
@@ -646,8 +694,8 @@ struct Behavior {
         cancelled.status = .cancelled
         precondition(HistoryPage.Disclosure.newest.shows(cancelled, newest: cancelled.id))
         precondition(cancelled.recentText == "New.")
-        precondition(cancelledSecret.recentAccessibilityLabel(time: "9:41").contains("Cancelled"))
-        precondition(cancelled.recentHelp.hasPrefix("Cancelled") && cancelled.recentAccessibilityLabel(time: "9:41").hasPrefix("Cancelled"))
+        precondition(cancelledSecret.recentAccessibilityLabel(time: "9:41").contains("Canceled"))
+        precondition(cancelled.recentHelp.hasPrefix("Canceled") && cancelled.recentAccessibilityLabel(time: "9:41").hasPrefix("Canceled"))
         var refused = saved
         refused.status = .notPasted(.deliveryFailed)
         precondition(refused.recentHelp.hasPrefix("Not pasted") && refused.recentAccessibilityLabel(time: "9:41").hasPrefix("Not pasted"))
@@ -1949,7 +1997,7 @@ struct Behavior {
         engine.failsToDelete = false
         store.deleteHistory(entry.id)
         try expect(!store.history.contains { $0.id == entry.id }, "A deleted dictation stayed in History")
-        try expect(shortcutHint(shortcut: "F5", activation: .toggle) == "Press F5 to talk", "Hold, for a key that is pressed")
+        try expect(shortcutHint(shortcut: "F5", activation: .toggle) == "Press F5 to dictate", "Hold, for a key that is pressed")
         try expect(Settings().smartFormatting == Settings(try coreDefaults()).smartFormatting, "Other defaults than the engine's")
         print("PASS Settings, Models and History say what the engine does")
     }

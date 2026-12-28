@@ -17,6 +17,7 @@ struct ProviderPreset: Hashable, Identifiable {
     }
     static let openai = presets.first { $0.id == "openai" } ?? custom
     /// Those with an address or a key. ChatGPT has a row and a sheet of its own.
+    static let answering = presets.filter { $0.id == .chatgpt } + services
     static let services = presets.filter { $0.local && $0.service != .chatGpt } + presets.filter { !$0.local } + [custom]
 }
 
@@ -198,6 +199,8 @@ struct ServiceSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let preset: ProviderPreset
+    /// Opened to let the service answer questions, which it then does as soon as it is connected.
+    private let answers: Bool
     private let example: ConnectionVerdict?
     @State private var endpoint: String
     @State private var model: String
@@ -210,8 +213,9 @@ struct ServiceSheet: View {
     /// An answer is about the settings it was asked with, so each change starts the test over.
     @State private var edition = 0
 
-    init(preset: ProviderPreset, saved: ProviderConfig?, example: ConnectionVerdict? = nil) {
+    init(preset: ProviderPreset, saved: ProviderConfig?, answers: Bool = false, example: ConnectionVerdict? = nil) {
         self.preset = preset
+        self.answers = answers
         self.example = example
         _managing = State(initialValue: example != nil)
         let fields = Self.fields(preset, saved)
@@ -244,7 +248,7 @@ struct ServiceSheet: View {
             if let saved, !managing {
                 SheetPage(preset.rawValue) {
                     ConnectedAccount()
-                    ServiceSlips(service: saved)
+                    if answers { AnswersIntro(service: saved.name, connected: true) } else { ServiceSlips(service: saved) }
                 } buttons: {
                     Button(CoreCopy.serviceSettings) { managing = true }.buttonStyle(.quiet).padding(.leading, -Space.gap)
                     Spacer()
@@ -269,6 +273,7 @@ struct ServiceSheet: View {
 
     private var editor: some View {
         SheetPage(preset.rawValue) {
+            if answers { AnswersIntro(service: preset.rawValue) }
             if preset.local || preset == .custom {
                 LineField(CoreCopy.serviceUrl, text: $endpoint).labeled(CoreCopy.serviceUrl)
             } else if saved == nil {
@@ -338,6 +343,7 @@ struct ServiceSheet: View {
             if !key.isEmpty, let ref = config.keyRef { try engine.saveAPIKey(key, for: ref) }
             if saved == nil { try engine.createProvider(config) } else { try engine.updateProvider(config) }
         }) {
+            if answers { store.update { $0.helper.answers = preset.id } }
             key = ""
             reveal = false
             problem = nil

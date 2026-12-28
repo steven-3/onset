@@ -9,14 +9,22 @@
 ///
 /// A message leaves only through `Desk.send_draft`, which the shell calls for a click on Send, with the text
 /// that stands on the card. No word that is spoken can do that. Approvals are only ever opened in T3 Code.
+///
+/// A message that did not go out is a draft again, with the reason above it. Only a click on Cancel, "never mind" or
+/// the switch gives it up: while something else is on the card it waits in `Threads.kept`.
 namespace onset.engine.helper.threads
 
 /// The helper has 7 seconds for all servers.
 const LOOK_MS: u64 = 9_000
-/// It tries twice, for 5 seconds each.
+/// The helper sends nothing after this long, and says by then how it went.
+const SEND_BY_MS: u64 = 12_000
 const SEND_MS: u64 = 14_000
 /// What waits for a choice or for Send goes away by itself after this long.
 const PATIENCE_MS: u64 = 5 * 60 * 1000
+/// The page in the browser stays open for ten minutes.
+const ALLOWING_MS: u64 = 11 * 60 * 1000
+/// A message that did not go out.
+const UNSENT_MS: u64 = 24 * 60 * 60 * 1000
 const ROWS: u64 = 5
 const READ_THREADS: u64 = 5
 const READ_MESSAGES: u64 = 10
@@ -51,6 +59,8 @@ struct Thread {
     waits_for: WaitsFor = .Nothing
     since: u64 = 0
     settled: bool = false
+    /// It has Full access, and only a sign-in with the same may write to it.
+    full: bool = false
     link: Option<str> = .None
 }
 
@@ -95,10 +105,16 @@ priv struct Page { server: str, url: str }
 priv struct OfServer { server: str }
 
 @derive(std.Json)
+priv struct Allowed { server: str, limited: bool = false }
+
+@derive(std.Json)
+priv struct Forbidden { server: str, revoked: bool }
+
+@derive(std.Json)
 priv struct NotAllowed { server: str, why: str }
 
 @derive(std.Json)
-priv struct Machine { server: str, writes: bool = false }
+priv struct Machine { server: str, writes: bool = false, limited: bool = false }
 
 @derive(std.Json)
 priv struct Machines { servers: Vec<Machine> }
@@ -118,13 +134,13 @@ priv struct Reading { @std.Json(rename: "do") what: str, id: u64, threads: Vec<P
 priv struct Asking { @std.Json(rename: "do") what: str, id: u64, server: str, thread: str }
 
 @derive(std.Json)
-priv struct Sending { @std.Json(rename: "do") what: str, id: u64, server: str, thread: str, text: str }
+priv struct Sending { @std.Json(rename: "do") what: str, id: u64, server: str, thread: str, text: str, key: str, until: u64 }
 
 @derive(std.Json)
 priv struct Answer { thread: str, request: str, question: str, value: str, many: bool }
 
 @derive(std.Json)
-priv struct Answering { @std.Json(rename: "do") what: str, id: u64, server: str, answer: Answer }
+priv struct Answering { @std.Json(rename: "do") what: str, id: u64, server: str, answer: Answer, until: u64 }
 
 // What the shell shows.
 
@@ -161,6 +177,10 @@ pub struct Draft {
     pub text: str
     /// Why it cannot go out as it is, or empty.
     pub problem: str
+    /// Why it did not go out and what to do, above everything else, or empty.
+    pub note: str
+    /// The word on the button that opens the thread, where that comes first. Else empty.
+    pub open: str
     pub send: str
     pub cancel: str
 }
@@ -229,12 +249,30 @@ priv struct Errand {
     question: Option<Question> = .None
     text: str = ""
     problem: str = ""
+    /// Why the last Send did not work, in the word of the helper. Empty before that.
+    why: str = ""
+    note: str = ""
+    /// To look there first is better than to send it again.
+    opens: bool = false
+    /// The frame of the last Send, its words, and the name of that message at T3 Code.
+    sending: u64 = 0
+    sent: str = ""
+    key: str = ""
+    /// How often it was sent without a word of what became of it.
+    doubts: u64 = 0
 }
 
-priv struct Writer { server: str, allowed: bool = false, is_asking: bool = false, refused: str = "" }
+/// It was sent, and is not known to have arrived.
+priv fn Errand.is_unsent(e: Errand) -> bool { e.stage is .Sending || !e.why.is_empty() }
+
+/// `limited`: with less than Full access, so not to every thread. `is_ending`: it was given back, and the server has
+/// not said so yet.
+priv struct Writer { server: str, allowed: bool = false, limited: bool = false, is_asking: bool = false, is_ending: bool = false, refused: str = "" }
 
 struct Threads {
     errand: Option<Errand> = .None
+    /// Messages on their way, or not sent, whose card had to go.
+    kept: Vec<Errand> = []
     last_id: u64 = 0
     /// Frames for the helper that the shell has not taken yet.
     out: Vec<u8> = []
@@ -254,9 +292,12 @@ struct Threads {
 
 fn Threads.new() -> Threads { Threads {} }
 
-/// The card is gone, and whatever was under way with it.
+/// The user wants no more of what waits for them. What is on its way is not theirs to stop any more.
+fn Threads.give_up(mut t: Threads) { if t.errand is .Some(errand) && !(errand.stage is .Sending) { t.errand = .None } }
+
+/// The card is gone, and whatever was under way with it, but for a message.
 fn Threads.close(mut t: Threads) {
-    t.errand = .None
+    if move t.errand.take() is .Some(errand) && errand.is_unsent() { t.kept.push(errand) }
     t.shown = []
     t.about = ""
     t.allow = ""
@@ -269,6 +310,9 @@ priv fn Threads.next_id(mut t: Threads) -> u64 {
     t.last_id += 1
     t.last_id
 }
+
+/// Whether there is a sign-in that may write to this machine.
+fn Threads.may_write_to(t: Threads, server: str) -> bool { t.writers.any({ it => it.server == server && it.allowed }) }
 
 priv fn Threads.writer(mut t: Threads, server: str) -> u64 {
     if t.writers.find_index({ it => it.server == server }) is .Some(at) { return at }
@@ -305,7 +349,7 @@ priv fn of_item(item: onset.engine.helper.Item) -> Option<Thread> {
         .Finished => .Finished
         .Failed => .Failed
     }
-    .Some(Thread { id: item.id.clone(), source: if is_agent { item.server.clone() } else { T3_CODE }, server: item.server.clone(), thread, place: item.place.clone(), title: item.title.clone(), state, waits_for: if state is .Waiting { .Answer } else { .Nothing }, since: item.time, link: item.link.clone() })
+    .Some(Thread { id: item.id.clone(), source: if is_agent { item.server.clone() } else { T3_CODE }, server: item.server.clone(), thread, place: item.place.clone(), title: item.title.clone(), state, waits_for: if state is .Waiting { .Answer } else { .Nothing }, since: item.time, full: item.full, link: item.link.clone() })
 }
 
 /// Text from outside once more on one line, because nothing here depends on the helper.
@@ -390,9 +434,10 @@ priv fn onset.engine.helper.Desk.await_threads(mut d: onset.engine.helper.Desk, 
 
 /// Waits for the user.
 priv fn onset.engine.helper.Desk.offer(mut d: onset.engine.helper.Desk, move errand: Errand, stage: Stage, alert: onset.engine.helper.Alert, threads: Vec<Thread>, now: u64) {
+    let patience = if errand.is_unsent() { UNSENT_MS } else if stage is .Allowing { ALLOWING_MS } else { PATIENCE_MS }
     errand.stage = stage
     d.ask.threads.errand = .Some(errand)
-    d.show_threads(alert, threads, .Until(now + PATIENCE_MS), now)
+    d.show_threads(alert, threads, .Until(now + patience), now)
 }
 
 /// A yes to a draft, which only a click can give. The draft stays.
@@ -466,6 +511,12 @@ priv fn Threads.waited(mut t: Threads, id: u64, stage: Stage) -> Option<Errand> 
     if is_it { t.errand.take() } else { .None }
 }
 
+/// The message that went out with the frame `id` and whose card is gone.
+priv fn Threads.waited_unseen(mut t: Threads, id: u64) -> Option<Errand> {
+    let .Some(at) = t.kept.find_index({ it => it.stage is .Sending && it.id == id }) else { return .None }
+    (try t.kept.remove(at)).ok()
+}
+
 /// A frame of the helper that is about this. All of it is read before anything changes.
 fn onset.engine.helper.Desk.take_threads(mut d: onset.engine.helper.Desk, event: str, frame: [u8], now: u64, mut orders: onset.engine.helper.Orders) fails { std.json.Bad } {
     match event {
@@ -473,10 +524,12 @@ fn onset.engine.helper.Desk.take_threads(mut d: onset.engine.helper.Desk, event:
             let it: Machines = std.json.decode_bytes(frame)?
             for machine in it.servers {
                 let at = d.ask.threads.writer(machine.server)
-                d.ask.threads.writers[at] = Writer { server: machine.server.clone(), allowed: machine.writes }
+                d.ask.threads.writers[at] = Writer { server: machine.server.clone(), allowed: machine.writes, limited: machine.limited }
             }
             // It was turned off while no helper ran.
             if d.ask.threads.may_write is .Some(may) && !may { d.forbid_writing() }
+            // It was allowed, and the helper ended before it could say so.
+            for machine in it.servers { if machine.writes { d.go_on_allowed(machine.server, now) } }
         }
         "threads" => {
             let it: Listed = std.json.decode_bytes(frame)?
@@ -504,11 +557,21 @@ fn onset.engine.helper.Desk.take_threads(mut d: onset.engine.helper.Desk, event:
                 }
                 let thread = errand.targets[0].clone()
                 d.conclude(opening(plain(.Finished, onset.core.copy.threads_sent_to(thread.title), line), thread), [thread], now)
+            } else {
+                // The user is with something else, and it went well.
+                let _ = d.ask.threads.waited_unseen(it.id)
             }
         }
         "not_sent" => {
             let it: NotSent = std.json.decode_bytes(frame)?
-            if move d.ask.threads.waited(it.id, .Sending) is .Some(errand) { d.was_not_sent(errand.targets[0], it.why, now) }
+            if move d.ask.threads.waited(it.id, .Sending) is .Some(errand) {
+                d.was_not_sent(errand, it.why, now)
+            } else if move d.ask.threads.waited_unseen(it.id) is .Some(errand) {
+                d.failed(mut errand, it.why)
+                d.ask.threads.kept.push(errand)
+            } else if it.why == "too_late" {
+                d.never_went(it.id, now)
+            }
         }
         "allow_page" => {
             let it: Page = std.json.decode_bytes(frame)?
@@ -516,14 +579,10 @@ fn onset.engine.helper.Desk.take_threads(mut d: onset.engine.helper.Desk, event:
             if d.ask.threads.writers[at].is_asking && onset.engine.helper.is_web_page(it.url) { orders.open = .Some(it.url.clone()) }
         }
         "allowed" => {
-            let it: OfServer = std.json.decode_bytes(frame)?
+            let it: Allowed = std.json.decode_bytes(frame)?
             let at = d.ask.threads.writer(it.server)
-            d.ask.threads.writers[at] = Writer { server: it.server.clone(), allowed: true }
-            if !d.agenda.choice.write_threads {
-                d.forbid_writing()
-            } else if d.ask.threads.errand is .Some(waits) && waits.stage is .Allowing && waits.targets[0].server == it.server {
-                if move d.ask.threads.errand.take() is .Some(errand) { d.go_on(errand, now) }
-            }
+            d.ask.threads.writers[at] = Writer { server: it.server.clone(), allowed: true, limited: it.limited }
+            if d.agenda.choice.write_threads { d.go_on_allowed(it.server, now) } else { d.forbid_writing() }
         }
         "not_allowed" => {
             let it: NotAllowed = std.json.decode_bytes(frame)?
@@ -534,7 +593,8 @@ fn onset.engine.helper.Desk.take_threads(mut d: onset.engine.helper.Desk, event:
             if d.ask.threads.errand is .Some(waits) && waits.stage is .Allowing && waits.targets[0].server == it.server { if move d.ask.threads.errand.take() is .Some(errand) { d.offer_allowing(errand, refused, now) } }
         }
         "forbidden" | "disconnected" => {
-            let it: OfServer = std.json.decode_bytes(frame)?
+            let it: Forbidden = std.json.decode_bytes(frame)?
+            if event == "forbidden" && !it.revoked && d.ask.threads.writers.any({ writer => writer.server == it.server && writer.is_ending }) { d.could_not_revoke() }
             d.ask.threads.writers.retain { writer => writer.server != it.server }
         }
         // Of a newer helper.
@@ -734,11 +794,10 @@ priv fn onset.engine.helper.Desk.go_on(mut d: onset.engine.helper.Desk, move err
     match errand.wish.clone() {
         .Whether { .. } => d.conclude(standing(thread, now), [thread], now)
         .Tell { .. } => {
-            let at = d.ask.threads.writer(thread.server)
             if thread.waits_for is .Approval {
                 d.ask_what_it_wants(errand, now)
-            } else if !d.ask.threads.writers[at].allowed {
-                d.offer_allowing(errand, onset.core.copy.THREADS_NOT_ALLOWED_ABOUT, now)
+            } else if d.lacks(errand) is .Some(line) {
+                d.offer_allowing(errand, line, now)
             } else if thread.state is .Waiting {
                 d.ask_what_it_wants(errand, now)
             } else {
@@ -749,11 +808,30 @@ priv fn onset.engine.helper.Desk.go_on(mut d: onset.engine.helper.Desk, move err
     }
 }
 
-/// Waits until the user allowed it in the browser, and then goes on by itself.
+/// What the user has to allow before `errand` can go out.
+priv fn onset.engine.helper.Desk.lacks(d: onset.engine.helper.Desk, errand: Errand) -> Option<str> {
+    let thread = errand.targets[0]
+    let known = Writer { server: "" }
+    for writer in d.ask.threads.writers { if writer.server == thread.server { known = writer.clone() } }
+    if !known.allowed { return .Some(if errand.why == "sign_in_needed" { onset.core.copy.THREADS_SIGN_IN_ENDED } else { onset.core.copy.THREADS_NOT_ALLOWED_ABOUT }) }
+    if known.limited && (thread.full || errand.why == "too_little") { .Some(onset.core.copy.THREADS_TOO_LITTLE) } else { .None }
+}
+
+/// Waits until the user allowed it in the browser, and then goes on by itself. A message that was sent already stays
+/// on the card.
 priv fn onset.engine.helper.Desk.offer_allowing(mut d: onset.engine.helper.Desk, move errand: Errand, line: str, now: u64) {
     let thread = errand.targets[0].clone()
-    d.offer(errand, .Allowing, plain(.Hint, onset.core.copy.THREADS_NOT_ALLOWED, line), [thread.clone()], now)
+    let title = if errand.why.is_empty() { onset.core.copy.THREADS_NOT_ALLOWED } else if errand.doubts > 0 { onset.core.copy.threads_unsure_to(thread.title) } else { onset.core.copy.threads_not_sent_to(thread.title) }
+    errand.note = line.clone()
+    errand.opens = false
+    d.offer(errand, .Allowing, plain(.Hint, title, line), [thread.clone()], now)
     d.ask.threads.allow = thread.server.clone()
+}
+
+/// T3 Code allowed it, and something may have waited for that.
+priv fn onset.engine.helper.Desk.go_on_allowed(mut d: onset.engine.helper.Desk, server: str, now: u64) {
+    if !(d.ask.threads.errand is .Some(waits) && waits.stage is .Allowing && waits.targets[0].server == server) { return }
+    if move d.ask.threads.errand.take() is .Some(errand) { if errand.why.is_empty() { d.go_on(errand, now) } else { d.show_unsent(errand, now) } }
 }
 
 /// "“Login page” still runs", with its time.
@@ -896,6 +974,10 @@ priv fn option_of(question: Question, said: str) -> Option<u64> {
 /// Shows what would be sent, and to whom.
 priv fn onset.engine.helper.Desk.draft(mut d: onset.engine.helper.Desk, move errand: Errand, now: u64) {
     errand.id = d.ask.threads.next_id()
+    d.present(errand, now)
+}
+
+priv fn onset.engine.helper.Desk.present(mut d: onset.engine.helper.Desk, move errand: Errand, now: u64) {
     let thread = errand.targets[0].clone()
     let title = if errand.question is .Some(_) { onset.core.copy.threads_answer_to(thread.title) } else { onset.core.copy.threads_send_to(thread.title) }
     let line = if errand.text.is_empty() { errand.problem.clone() } else { errand.text.clone() }
@@ -935,17 +1017,22 @@ pub fn onset.engine.helper.Desk.send_draft(mut d: onset.engine.helper.Desk, numb
         if at is .Some(i) { value = question.options[i].value.clone() } else if !question.free { problem = onset.core.copy.THREADS_PICK_ONE.clone() }
     }
     errand.text = words.clone()
+    errand.problem = problem.clone()
     if !problem.is_empty() {
-        errand.problem = problem
         d.ask.threads.errand = .Some(errand)
         return false
     }
     let thread = errand.targets[0].clone()
     errand.id = d.ask.threads.next_id()
+    errand.sending = errand.id
+    let until = now + SEND_BY_MS
+    // The same message again only while nobody knows whether it arrived.
+    if errand.doubts == 0 || words != errand.sent || errand.key.is_empty() { errand.key = "$now-${errand.id}" }
+    errand.sent = words.clone()
     if errand.question is .Some(question) {
-        d.ask.threads.tell(Answering { what: "answer", id: errand.id, server: thread.server.clone(), answer: Answer { thread: thread.thread.clone(), request: errand.request.clone(), question: question.id.clone(), value, many: question.many } })
+        d.ask.threads.tell(Answering { what: "answer", id: errand.id, server: thread.server.clone(), answer: Answer { thread: thread.thread.clone(), request: errand.request.clone(), question: question.id.clone(), value, many: question.many }, until })
     } else {
-        d.ask.threads.tell(Sending { what: "send", id: errand.id, server: thread.server.clone(), thread: thread.thread.clone(), text: words })
+        d.ask.threads.tell(Sending { what: "send", id: errand.id, server: thread.server.clone(), thread: thread.thread.clone(), text: words, key: errand.key.clone(), until })
     }
     d.await_threads(errand, .Sending, onset.core.copy.THREADS_SENDING, now)
     true
@@ -954,29 +1041,98 @@ pub fn onset.engine.helper.Desk.send_draft(mut d: onset.engine.helper.Desk, numb
 /// Cancel on a draft, or on a choice.
 pub fn onset.engine.helper.Desk.cancel_draft(mut d: onset.engine.helper.Desk) {
     d.is_pointed_at = false
+    d.ask.threads.give_up()
     d.ask.close()
 }
 
-priv fn onset.engine.helper.Desk.was_not_sent(mut d: onset.engine.helper.Desk, thread: Thread, why: str, now: u64) {
-    if why == "unsure" {
-        d.conclude(opening(plain(.Failed, onset.core.copy.THREADS_UNSURE, onset.core.copy.THREADS_UNSURE_ABOUT), thread), [thread.clone()], now)
+/// Whether a message that did not go out is on the card. Escape was for the app in front, and does not take it away.
+fn onset.engine.helper.Desk.shows_unsent(d: onset.engine.helper.Desk) -> bool { d.ask.threads.errand is .Some(errand) && errand.is_unsent() && !(errand.stage is .Sending) }
+
+/// It is a draft again.
+priv fn Errand.fail(mut e: Errand, why: str) {
+    e.stage = .Drafting
+    e.why = why.clone()
+    if why == "unsure" { e.doubts += 1 }
+    // What was meant as an answer can still be a message.
+    if why == "answered_already" {
+        e.question = .None
+        e.request = ""
+    }
+    // What T3 Code refused once under a name it refuses for good. The others were refused before it looked at that.
+    if !(why is "unsure" | "too_late" | "not_allowed" | "sign_in_needed" | "too_little" | "gone") { e.key = "" }
+}
+
+priv fn onset.engine.helper.Desk.failed(mut d: onset.engine.helper.Desk, mut errand: Errand, why: str) {
+    let at = d.ask.threads.writer(errand.targets[0].server)
+    if why is "not_allowed" | "sign_in_needed" { d.ask.threads.writers[at].allowed = false }
+    if why == "too_little" { d.ask.threads.writers[at].limited = true }
+    errand.fail(why)
+}
+
+priv fn onset.engine.helper.Desk.was_not_sent(mut d: onset.engine.helper.Desk, move errand: Errand, why: str, now: u64) {
+    d.failed(mut errand, why)
+    d.show_unsent(errand, now)
+}
+
+/// The helper let go of the message with the frame `id` after the card had said that it may have arrived.
+priv fn onset.engine.helper.Desk.never_went(mut d: onset.engine.helper.Desk, id: u64, now: u64) {
+    for at in 0..d.ask.threads.kept.len() { if d.ask.threads.kept[at].sending == id { d.ask.threads.kept[at].was_dropped() } }
+    if !(d.shows_unsent() && d.ask.threads.errand is .Some(shown) && shown.sending == id && shown.why == "unsure") { return }
+    let .Some(errand) = move d.ask.threads.errand.take() else { return }
+    errand.was_dropped()
+    // The number stays, and with it what the user has typed since.
+    d.show_unsent(errand, now)
+}
+
+priv fn Errand.was_dropped(mut e: Errand) {
+    if e.why != "unsure" { return }
+    e.doubts -= 1
+    e.why = "too_late"
+}
+
+/// The message as it was, with the reason above it and what to do. What only the user can allow goes on by itself after
+/// that.
+priv fn onset.engine.helper.Desk.show_unsent(mut d: onset.engine.helper.Desk, move errand: Errand, now: u64) {
+    let thread = errand.targets[0].clone()
+    let is_unsure = errand.doubts > 0 && errand.why != "gone" && errand.why != "answered_already"
+    let title = if is_unsure { onset.core.copy.threads_unsure_to(thread.title) } else { onset.core.copy.threads_not_sent_to(thread.title) }
+    let is_known = d.find(thread.server) is .Some(_)
+    if !d.agenda.choice.write_threads || !is_known {
+        let line = if is_unsure { onset.core.copy.THREADS_UNSURE_ABOUT } else if is_known { onset.core.copy.THREADS_WRITING_OFF_ABOUT } else { onset.core.copy.THREADS_NOT_CONNECTED_ABOUT }
+        d.conclude(plain(.Failed, title, line), [thread], now)
         return
     }
-    let line = match why {
-        "not_allowed" => onset.core.copy.THREADS_NOT_ALLOWED_ABOUT
-        "sign_in_needed" => onset.core.copy.THREADS_SIGN_IN_ENDED
-        "too_little" => onset.core.copy.THREADS_TOO_LITTLE
-        "gone" => onset.core.copy.THREADS_GONE
-        "answered_already" => onset.core.copy.THREADS_ANSWERED_ALREADY
-        _ => onset.core.copy.THREADS_REFUSED
+    if d.lacks(errand) is .Some(line) {
+        d.offer_allowing(errand, line, now)
+        return
     }
-    let is_about_rights = why is "not_allowed" | "sign_in_needed" | "too_little"
-    d.conclude(opening(plain(.Failed, onset.core.copy.THREADS_NOT_SENT, line), thread), [thread.clone()], now)
-    if is_about_rights {
-        let at = d.ask.threads.writer(thread.server)
-        if why != "too_little" { d.ask.threads.writers[at].allowed = false }
-        d.ask.threads.allow = thread.server.clone()
+    errand.note = if is_unsure { onset.core.copy.THREADS_UNSURE_ABOUT } else {
+        match errand.why {
+            // It was allowed since.
+            "not_allowed" | "sign_in_needed" | "too_little" => ""
+            "too_late" => onset.core.copy.THREADS_TOO_LATE
+            "gone" => onset.core.copy.THREADS_GONE
+            "answered_already" => onset.core.copy.THREADS_ANSWERED_ALREADY
+            _ => onset.core.copy.THREADS_REFUSED
+        }
     }
+    errand.opens = !errand.note.is_empty() && !(errand.why is "too_late" | "gone" && !is_unsure) && thread.link is .Some(_)
+    if errand.note.is_empty() {
+        d.present(errand, now)
+    } else {
+        let line = errand.note.clone()
+        d.offer(errand, .Drafting, plain(.Failed, title, line), [thread], now)
+    }
+}
+
+/// A message that did not go out, once nothing else is on the card.
+fn onset.engine.helper.Desk.bring_back(mut d: onset.engine.helper.Desk, now: u64) -> bool {
+    if d.ask.is_shown() || d.ask.threads.errand is .Some(_) { return false }
+    let .Some(at) = d.ask.threads.kept.find_index({ it => !(it.stage is .Sending) }) else { return false }
+    let back = (try d.ask.threads.kept.remove(at)).ok()
+    let .Some(errand) = move back else { return false }
+    d.show_unsent(errand, now)
+    true
 }
 
 // The sign-in that may write.
@@ -994,7 +1150,7 @@ priv fn onset.engine.helper.Desk.forbid_writing(mut d: onset.engine.helper.Desk)
     for i in 0..d.ask.threads.writers.len() {
         let writer = d.ask.threads.writers[i].clone()
         if writer.allowed || writer.is_asking { d.ask.threads.out.push_bytes(onset.engine.helper.command("forbid", writer.server)) }
-        d.ask.threads.writers[i] = Writer { server: writer.server.clone() }
+        d.ask.threads.writers[i] = Writer { server: writer.server.clone(), is_ending: writer.allowed || writer.is_ending }
     }
 }
 
@@ -1011,26 +1167,32 @@ fn onset.engine.helper.Desk.tick_threads(mut d: onset.engine.helper.Desk, now: u
         } else {
             d.forbid_writing()
             if d.ask.threads.errand is .Some(waits) && waits.stage is .Drafting | .Allowing { d.cancel_draft() }
+            d.ask.threads.kept.retain { it => it.stage is .Sending }
         }
     }
     if d.ask.threads.may_write is .None && !is_on { d.forbid_writing() }
     d.ask.threads.may_write = .Some(is_on)
-    // What waits for the user goes with its card, and that stays while the pointer is on it.
+    for at in 0..d.ask.threads.kept.len() { if d.ask.threads.kept[at].stage is .Sending && now >= d.ask.threads.kept[at].until { d.ask.threads.kept[at].fail("unsure") } }
+    // What waits for the user goes with its card, and that stays while the pointer is on it. A message only makes room.
     if d.ask.threads.errand is .Some(waits) && waits.stage is .Choosing | .Allowing | .Drafting {
-        if !d.ask.is_there(d.ask.threads.number) { d.ask.threads.errand = .None }
+        if !d.ask.is_there(d.ask.threads.number) { if move d.ask.threads.errand.take() is .Some(errand) && errand.is_unsent() && d.ask.is_shown() { d.ask.threads.kept.push(errand) } }
         return
     }
     if !(d.ask.threads.errand is .Some(late) && now >= late.until) { return }
     let .Some(errand) = move d.ask.threads.errand.take() else { return }
     match errand.stage {
-        .Sending => d.was_not_sent(errand.targets[0], "unsure", now)
+        .Sending => d.was_not_sent(errand, "unsure", now)
         // The sessions of this Mac are known without T3 Code.
         .Listing if errand.threads.len() > 0 => d.found(errand, [known.server.clone() for known in d.servers], now)
         _ => d.conclude(plain(.Failed, onset.core.copy.THREADS_NO_REPLY, onset.core.copy.THREADS_NO_REPLY_ABOUT), [], now)
     }
 }
 
-fn Threads.wake_at(t: Threads) -> Option<u64> { if t.errand is .Some(errand) && !(errand.stage is .Choosing | .Allowing | .Drafting) { .Some(errand.until) } else { .None } }
+fn Threads.wake_at(t: Threads) -> Option<u64> {
+    let at = if t.errand is .Some(errand) && !(errand.stage is .Choosing | .Allowing | .Drafting) { errand.until } else { std.u64.MAX }
+    for it in t.kept { if it.stage is .Sending { at = std.num.min(at, it.until) } }
+    if at == std.u64.MAX { .None } else { .Some(at) }
+}
 
 /// Bytes for the helper since the last call.
 pub fn onset.engine.helper.Desk.outgoing(mut d: onset.engine.helper.Desk) -> Vec<u8> { std.mem.replace(mut d.ask.threads.out, []) }
@@ -1049,8 +1211,8 @@ pub fn onset.engine.helper.Desk.threads_view(mut d: onset.engine.helper.Desk, no
         for known in d.servers {
             let writer = Writer { server: "" }
             for it in d.ask.threads.writers { if it.server == known.server { writer = it.clone() } }
-            let line = if writer.is_asking { onset.core.copy.HELPER_IN_BROWSER.clone() } else if !writer.refused.is_empty() { writer.refused.clone() } else if writer.allowed { onset.core.copy.THREADS_MAY_WRITE.clone() } else { onset.core.copy.THREADS_MAY_READ.clone() }
-            writing.push(Writing { server: known.server.clone(), name: known.name.clone(), line, allowed: writer.allowed, button: if writer.allowed { "" } else { onset.core.copy.THREADS_ALLOW.clone() } })
+            let line = if writer.is_asking { onset.core.copy.THREADS_IN_BROWSER.clone() } else if !writer.refused.is_empty() { writer.refused.clone() } else if writer.allowed && writer.limited { onset.core.copy.THREADS_MAY_WRITE_LITTLE.clone() } else if writer.allowed { onset.core.copy.THREADS_MAY_WRITE.clone() } else { onset.core.copy.THREADS_MAY_READ.clone() }
+            writing.push(Writing { server: known.server.clone(), name: known.name.clone(), line, allowed: writer.allowed, button: if writer.allowed && !writer.limited { "" } else { onset.core.copy.THREADS_ALLOW.clone() } })
         }
     }
     View {
@@ -1072,10 +1234,10 @@ priv fn onset.engine.helper.Desk.threads_card(d: onset.engine.helper.Desk, now: 
     let picks = false
     if t.errand is .Some(errand) {
         picks = errand.stage is .Choosing
-        if errand.stage is .Drafting {
+        if errand.stage is .Drafting || (errand.stage is .Allowing && errand.is_unsent()) {
             let thread = errand.targets[0]
             let (question, options, free): (str, Vec<str>, bool) = if errand.question is .Some(it) { (it.text.clone(), [option.label.clone() for option in it.options], it.free) } else { ("", [], true) }
-            draft = .Some(Draft { number: errand.id, id: thread.id.clone(), title: thread.title.clone(), place: thread.place.clone(), question: onset.engine.helper.tidy(question, LINE_CHARS), options, free, text: errand.text.clone(), problem: errand.problem.clone(), send: onset.core.copy.THREADS_SEND, cancel: onset.core.copy.THREADS_CANCEL })
+            draft = .Some(Draft { number: errand.id, id: thread.id.clone(), title: thread.title.clone(), place: thread.place.clone(), question: onset.engine.helper.tidy(question, LINE_CHARS), options, free, text: errand.text.clone(), problem: errand.problem.clone(), note: errand.note.clone(), open: if errand.opens { onset.core.copy.HELPER_OPEN } else { "" }, send: if errand.doubts > 0 { onset.core.copy.THREADS_SEND_AGAIN } else { onset.core.copy.THREADS_SEND }, cancel: onset.core.copy.THREADS_CANCEL })
         }
     }
     if t.shown.is_empty() && t.allow.is_empty() { return .None }

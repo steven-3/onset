@@ -497,14 +497,14 @@ fn a_correction_replaces_one_word_and_stays_open_until_it_worked() {
 #[test]
 fn an_empty_history_says_how_this_shortcut_ends_a_dictation() {
     for (activation, how) in [
-        (Activation::Hold, "Hold Right Ctrl to talk, then let go."),
+        (Activation::Hold, "Hold Right Ctrl to dictate, then let go."),
         (
             Activation::HoldAndDoubleTap,
-            "Hold Right Ctrl to talk, then let go.",
+            "Hold Right Ctrl to dictate, then let go.",
         ),
         (
             Activation::Toggle,
-            "Press Right Ctrl to talk, then press it again.",
+            "Press Right Ctrl to dictate, then press it again.",
         ),
     ] {
         let settings = Settings {

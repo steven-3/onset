@@ -834,6 +834,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         chatgpt_continue: copy::CHATGPT_CONTINUE.to_owned(),
         chatgpt_about: copy::CHATGPT_ABOUT.to_owned(),
         chatgpt_signed_out: copy::CHATGPT_SIGNED_OUT.to_owned(),
+        browser_again: copy::BROWSER_AGAIN.to_owned(),
         chatgpt_waiting: copy::CHATGPT_WAITING.to_owned(),
         chatgpt_waiting_about: copy::CHATGPT_WAITING_ABOUT.to_owned(),
         chatgpt_plan_off: copy::CHATGPT_PLAN_OFF.to_owned(),
@@ -870,6 +871,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         helper_connect: copy::HELPER_CONNECT.to_owned(),
         helper_connect_title: copy::HELPER_CONNECT_TITLE.to_owned(),
         helper_connect_another: copy::HELPER_CONNECT_ANOTHER.to_owned(),
+        helper_open_app: copy::HELPER_OPEN_APP.to_owned(),
         helper_address: copy::HELPER_ADDRESS.to_owned(),
         helper_address_example: copy::HELPER_ADDRESS_EXAMPLE.to_owned(),
         helper_address_about: copy::HELPER_ADDRESS_ABOUT.to_owned(),
@@ -911,6 +913,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         talk_record: copy::TALK_RECORD.to_owned(),
         answers_about: copy::ANSWERS_ABOUT.to_owned(),
         answers_connect: copy::ANSWERS_CONNECT.to_owned(),
+        answers_other: copy::ANSWERS_OTHER.to_owned(),
+        answers_on: copy::ANSWERS_ON.to_owned(),
     }
 }
 
@@ -923,6 +927,28 @@ pub fn answers_with(service: String) -> String {
 #[uniffi::export]
 pub fn answers_consent(service: String) -> String {
     copy::answers_consent(&service)
+}
+
+#[uniffi::export]
+pub fn answers_use(service: String) -> String {
+    copy::answers_use(&service)
+}
+
+#[uniffi::export]
+pub fn connections_missing(names: Vec<String>) -> String {
+    copy::connections_missing(&names)
+}
+
+#[uniffi::export]
+pub fn ask_hint(shortcut: String) -> String {
+    copy::ask_hint(&shortcut)
+}
+
+/// The id of the connected service to suggest for answering questions.
+#[uniffi::export]
+pub fn suggested_answers(settings: FfiSettings) -> Option<String> {
+    let settings = inflect_core::Settings::from(settings);
+    settings.suggested_answers().map(|id| id.0.clone())
 }
 
 /// The words for one step of an update.

@@ -23,9 +23,10 @@ pub enum Command {
     Read { id: u64, threads: Vec<Place>, since: i64 }
     /// What a thread waits for.
     Asks { id: u64, server: str, thread: str }
-    /// Writes to a thread. The user saw the text and the thread, and pressed Send.
-    Send { id: u64, server: str, thread: str, text: str }
-    Answer { id: u64, server: str, answer: onset_helper.look.Answer }
+    /// Writes to a thread. The user saw the text and the thread, and pressed Send. The same `key` is the same message.
+    /// Nothing goes out after `until`, in milliseconds since 1970: the app has given up by then.
+    Send { id: u64, server: str, thread: str, text: str, key: str, until: i64 }
+    Answer { id: u64, server: str, answer: onset_helper.look.Answer, until: i64 }
 }
 
 /// A thread by its names at the source.
@@ -37,7 +38,14 @@ pub struct Place { pub server: str, pub thread: str }
 pub enum Standing { Connecting, SigningIn, Connected, SignInNeeded, Unreachable, TooOld }
 
 @derive(std.Json)
-pub struct ServerState { pub server: str, pub name: str, pub state: Standing, pub writes: bool }
+pub struct ServerState {
+    pub server: str
+    pub name: str
+    pub state: Standing
+    pub writes: bool
+    /// It writes only to threads that may do less than Full access.
+    pub limited: bool
+}
 
 /// What the app gets.
 @derive(std.Json)
@@ -59,7 +67,7 @@ pub enum Frame {
     /// All sessions of the agents in a terminal, whenever one of them changes.
     Sessions { sessions: Vec<onset_helper.sessions.Told> }
     AllowPage { server: str, url: str }
-    Allowed { server: str }
+    Allowed { server: str, limited: bool }
     NotAllowed { server: str, why: onset_helper.sign_in.Refusal }
     Forbidden { server: str, revoked: bool }
     /// `silent` are the servers that did not answer in time.
@@ -80,9 +88,9 @@ pub enum Word {
 }
 
 /// One sign-in, as the Keychain keeps it. Without a token the server asks for a new one. `writer` is the one
-/// that may write, or empty.
+/// that may write, or empty, and `limited` says that it has less than Full access.
 @derive(std.Json)
-struct Kept { server: str, name: str, token: str, writer: str = "" }
+struct Kept { server: str, name: str, token: str, writer: str = "", limited: bool = false }
 
 @derive(std.Json)
 struct Keeping { servers: Vec<Kept> }
@@ -90,7 +98,9 @@ struct Keeping { servers: Vec<Kept> }
 const KEYCHAIN: str = "${onset.core.paths.APP_BUNDLE_ID}.helper"
 const ACCOUNT: str = "t3code"
 
-struct Known { server: str, name: str, token: str, writer: str = "", state: Standing, is_allowing: bool = false }
+struct Known { server: str, name: str, token: str, writer: str = "", limited: bool = false, state: Standing, is_allowing: bool = false }
+
+fn some(token: str) -> Option<str> { if token == "" { .None } else { .Some(token.clone()) } }
 
 /// A question to several servers. Their answers go out as one.
 struct Round {
@@ -178,8 +188,9 @@ fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
         o.send(.Refused { server: "", why: .Keychain })
     }
     for kept in saved ?? [] {
-        o.servers.push(Known { server: kept.server.clone(), name: kept.name.clone(), token: kept.token.clone(), writer: kept.writer.clone(), state: if kept.token == "" { .SignInNeeded } else { .Connecting } })
-        if kept.token != "" { o.order(mut ways, door, kept.server, .Follow { token: kept.token.clone(), writer: if kept.writer == "" { .None } else { .Some(kept.writer.clone()) } }) }
+        o.servers.push(Known { server: kept.server.clone(), name: kept.name.clone(), token: kept.token.clone(), writer: kept.writer.clone(), limited: kept.limited, state: if kept.token == "" { .SignInNeeded } else { .Connecting } })
+        // Also one that only writes: somebody has to use it after the next sign-in, and to end it.
+        if kept.token != "" || kept.writer != "" { o.order(mut ways, door, kept.server, .Follow { token: some(kept.token), writer: some(kept.writer) }) }
     }
     loop {
         let due = std.num.min(o.gather.next_due() ?? std.u64.MAX, o.sessions.next_due(o.limits) ?? std.u64.MAX)
@@ -220,7 +231,7 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
     match command {
         .State => {
             let servers: Vec<ServerState> = []
-            for s in o.servers { servers.push(ServerState { server: s.server.clone(), name: s.name.clone(), state: s.state, writes: s.writer != "" }) }
+            for s in o.servers { servers.push(ServerState { server: s.server.clone(), name: s.name.clone(), state: s.state, writes: s.writer != "", limited: s.limited }) }
             o.send(.State { servers, waiting: o.waiting.clone() })
         }
         .Retry => for s in o.servers.clone() { if s.token != "" { o.order(mut ways, door, s.server, .Retry) } }
@@ -252,6 +263,7 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
             let .Some(at) = o.place_of(origin) else { return }
             // Gone from this Mac at once, as with Disconnect.
             o.servers[at].writer = ""
+            o.servers[at].limited = false
             let _ = o.keep()
             o.stop_allowing(mut ways, door, origin)
             o.order(mut ways, door, origin, .Forbid)
@@ -268,8 +280,8 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
             o.ask_around(id, all, true, since, mut ways, door)
         }
         .Asks { id, server, thread } => if o.answers(server) { o.order(mut ways, door, server, .Asks { id, thread: thread.clone() }) } else { o.send(.Asks { id, asks: .None, approval: .None, reached: false }) }
-        .Send { id, server, thread, text } => if o.may_write(server) { o.order(mut ways, door, server, .Send { id, thread: thread.clone(), text: text.clone() }) } else { o.send(.NotSent { id, why: .NotAllowed }) }
-        .Answer { id, server, answer } => if o.may_write(server) { o.order(mut ways, door, server, .Answer { id, answer: answer.clone() }) } else { o.send(.NotSent { id, why: .NotAllowed }) }
+        .Send { id, server, thread, text, key, until } => if o.may_write(server) { o.order(mut ways, door, server, .Send { id, thread: thread.clone(), text: text.clone(), key: key.clone(), until }) } else { o.send(.NotSent { id, why: .NotAllowed }) }
+        .Answer { id, server, answer, until } => if o.may_write(server) { o.order(mut ways, door, server, .Answer { id, answer: answer.clone(), until }) } else { o.send(.NotSent { id, why: .NotAllowed }) }
         .Connect { server } => {
             let .Some(origin) = onset_helper.sign_in.origin(server) else {
                 o.send(.Refused { server: server.clone(), why: .BadAddress })
@@ -302,7 +314,7 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
             let known = (try o.servers.remove(at)).ok()
             o.keep()
             o.forget(origin)
-            if known is .Some(k) && k.token == "" && k.state != .SigningIn { o.send(.Disconnected { server: origin, revoked: false }) } else { o.order(mut ways, door, origin, .SignOut) }
+            if known is .Some(k) && k.token == "" && k.writer == "" && k.state != .SigningIn { o.send(.Disconnected { server: origin, revoked: false }) } else { o.order(mut ways, door, origin, .SignOut) }
         }
     }
 }
@@ -403,7 +415,7 @@ fn Office.order_to(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>,
 }
 
 fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report, mut ways: Vec<Way>, door: std.sync.Sink<Word>) needs { System } {
-    if report is .Allowed { writer } {
+    if report is .Allowed { writer, .. } {
         // Turned off or disconnected while the answer was on its way.
         if !(o.place_of(server) is .Some(there) && o.servers[there].is_allowing) {
             o.order(mut ways, door, server, .Drop { writer: writer.clone() })
@@ -428,7 +440,7 @@ fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report,
         .NotSignedIn { why } => {
             if o.servers[at].token != "" {
                 o.servers[at].state = .Connecting
-            } else if o.servers[at].name == "" {
+            } else if o.servers[at].name == "" && o.servers[at].writer == "" {
                 o.servers.retain({ known => known.server != server })
             } else {
                 o.servers[at].state = .SignInNeeded
@@ -451,11 +463,12 @@ fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report,
             o.send(.SignInNeeded { server: server.clone() })
         }
         .AllowPage { url } => o.send(.AllowPage { server: server.clone(), url: url.clone() })
-        .Allowed { writer } => {
+        .Allowed { writer, limited } => {
             o.servers[at].writer = writer.clone()
+            o.servers[at].limited = limited
             o.servers[at].is_allowing = false
             if !o.keep() { o.send(.Refused { server: server.clone(), why: .Keychain }) }
-            o.send(.Allowed { server: server.clone() })
+            o.send(.Allowed { server: server.clone(), limited })
         }
         .NotAllowed { why } => if o.servers[at].is_allowing {
             o.servers[at].is_allowing = false
@@ -546,7 +559,7 @@ fn Office.kept(o: Office) -> Option<Vec<Kept>> needs { onset.os.mac.keychain.Sys
 fn Office.keep(o: Office) -> bool needs { onset.os.mac.keychain.System, std.Unsafe } {
     if !o.may_save { return false }
     let servers: Vec<Kept> = []
-    for s in o.servers { if s.token != "" || s.name != "" { servers.push(Kept { server: s.server.clone(), name: s.name.clone(), token: s.token.clone(), writer: s.writer.clone() }) } }
+    for s in o.servers { if s.token != "" || s.writer != "" || s.name != "" { servers.push(Kept { server: s.server.clone(), name: s.name.clone(), token: s.token.clone(), writer: s.writer.clone(), limited: s.limited }) } }
     let saved: Option<()> = if servers.len() == 0 { try onset.os.mac.keychain.delete(o.keychain, ACCOUNT) } else { try onset.os.mac.keychain.set(o.keychain, ACCOUNT, std.json.encode(Keeping { servers })) }
     saved is .Some(_)
 }

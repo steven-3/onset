@@ -102,7 +102,7 @@ impl Dialog {
                      {microphone}\
                      Onset is the icon near the clock. If you do not see it, click the small \
                      arrow there.\n\n\
-                     To use another key, click the Onset icon, then Settings, then Hold to talk."
+                     To use another key, click the Onset icon, then Settings, then Hold to dictate."
                 )
             }
             Self::DownloadFailed { problem } => {

@@ -144,7 +144,7 @@ fn parts(state: &BarState, fonts: &Fonts, scale: f32) -> Vec<Part> {
                 type_size::CONTROL,
                 bar::RECOVERY_WIDTH * 2.0,
             )),
-            label("to talk", bar::WINDOWS_WIDTH),
+            label("to dictate", bar::WINDOWS_WIDTH),
         ],
         BarState::Recording {
             trigger,

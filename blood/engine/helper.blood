@@ -60,6 +60,8 @@ pub struct Item {
     pub line: str
     pub time: u64
     pub link: Option<str>
+    /// A thread of T3 Code that has Full access.
+    pub full: bool = false
 }
 
 /// Where a thread opens.
@@ -376,7 +378,7 @@ pub fn Desk.disconnect(mut d: Desk, server: str) -> Vec<u8> {
     d.not_revoked = false
     let was_signed_in = true
     if d.find(server) is .Some(at) {
-        was_signed_in = !(d.servers[at].standing is .SignInNeeded)
+        was_signed_in = !(d.servers[at].standing is .SignInNeeded) || d.ask.threads.may_write_to(server)
         let _ = (try d.servers.remove(at)).is_ok()
     }
     d.drop_items({ item => item.server == server })
@@ -568,6 +570,9 @@ priv fn Desk.add(mut d: Desk, given: Item, now: u64) {
     d.waiting.push(Waiting { item, due })
 }
 
+/// The helper forgot a sign-in and could not tell T3 Code.
+fn Desk.could_not_revoke(mut d: Desk) { d.not_revoked = true }
+
 fn Desk.find(d: Desk, server: str) -> Option<u64> {
     for at in 0..d.servers.len() { if d.servers[at].server == server { return .Some(at) } }
     .None
@@ -608,6 +613,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     d.news.retain { news => now < news.since + STALE_MS && if news.item.state is .Failed { choice.failed } else { choice.finished } }
     if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }
     d.ask.end_shown(screen, d.is_pointed_at, now)
+    if d.bring_back(now) { d.ask.end_shown(screen, false, now) }
     // An answer goes before all news, which then waits as it does for a dictation.
     let around = Screen { free: screen.free && !d.ask.holds_alerts(), ..screen }
     let is_free = around.shows()

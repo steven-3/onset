@@ -400,7 +400,7 @@ def step_6e_fresh_pc(
         checks.check(onset_pid() == first_pid, "4: in the process that asked for the model")
 
         # === 5. Another shortcut, from the Settings page ===
-        # 9 is "Hold to talk", under the three tabs. F8 is the fourth of its keys.
+        # 9 is "Hold to dictate", under the three tabs. F8 is the fourth of its keys.
         window(5, "10-window-settings", "the Settings page", lambda w: w.choose(9, 4))
         checks.check(wait_until(lambda: (settings().get("hotkey") or {}).get("key") == "F8", 5.0), "5: F8 is saved as the shortcut", str(settings().get("hotkey")))
         time.sleep(0.4)

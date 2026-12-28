@@ -44,13 +44,16 @@ class T3:
     # What the user may pick on its page, and the scopes a token then has. It never looks at the scope that a client
     # asks for.
     ACCESS = {"read-only": "orchestration:read", "approval-required": "orchestration:read orchestration:operate",
+              "auto": "orchestration:read orchestration:operate",
               "full-access": "orchestration:read orchestration:operate settings:write source-control:write"}
-    MODES = ("read-only", "approval-required", "full-access")
+    MODES = ("read-only", "approval-required", "auto", "full-access")
 
     def __init__(self, port=0):
         self.tokens, self.revoked, self.asked, self.events = set(), [], [], []
         # Token to access, and what was written, as (thread, text or answers).
         self.access, self.written, self.swallow, self.clients = {}, [], 0, []
+        # Seconds that the next answers to a tool wait, and the code that writes are refused with.
+        self.hold, self.refuse = {}, None
         self.threads, self.questions, self.streams = {}, {}, []
         self.lock = threading.RLock()
         self.epoch, self.too_old, self.garbage, self.codes = "a", False, False, {}
@@ -131,6 +134,8 @@ class T3:
         assert h.headers["mcp-name"] == params["name"] and h.headers["mcp-method"] == message["method"]
         if message["method"] == "events/stream":
             return self.stream(h, params)
+        # Taken off first, so that only one request waits.
+        time.sleep(self.hold.pop(params["name"], 0))
         with self.lock:
             self.asked.append((params["name"], params["arguments"]))
             if params["name"] == "t3_thread_send" or params["arguments"].get("action") == "respond":
@@ -153,6 +158,8 @@ class T3:
     def write(self, access, name, args):
         """A message or an answer. A refusal is its code."""
         thread = self.threads.get(args["threadId"])
+        if self.refuse:
+            return self.refuse
         if access == "read-only":
             return "capability_denied"
         if not thread:
@@ -271,8 +278,8 @@ class T3:
 
 
 class Helper:
-    def __init__(self, keychain):
-        self.process = subprocess.Popen([PROGRAM, "--keychain", keychain, "--limits", json.dumps(LIMITS)],
+    def __init__(self, keychain, limits={}):
+        self.process = subprocess.Popen([PROGRAM, "--keychain", keychain, "--limits", json.dumps({**LIMITS, **limits})],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.frames, self.all = queue.Queue(), []
         threading.Thread(target=self.read, daemon=True).start()
@@ -313,6 +320,8 @@ class Desk:
 
     def __init__(self, check, **choice):
         self.check, self.choice = check, {"talk": True, **choice}
+        # A minute after the turns began. None: the real time, which a message needs.
+        self.now = 1798372870000
         self.process = subprocess.Popen([DESK], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         check.addCleanup(self.end)
         self.do("started")
@@ -323,7 +332,7 @@ class Desk:
         self.process.stdout.close()
 
     def do(self, what, text="", number=0, bytes=()):
-        order = {"what": what, "now": 1798372870000, "text": text, "number": number, "bytes": list(bytes), "choice": self.choice}
+        order = {"what": what, "now": self.now or int(time.time() * 1000), "text": text, "number": number, "bytes": list(bytes), "choice": self.choice}
         self.process.stdin.write(json.dumps(order) + "\n")
         self.process.stdin.flush()
         seen = json.loads(self.process.stdout.readline())
@@ -433,7 +442,7 @@ class Check(unittest.TestCase):
         old, self.helper = self.helper, self.start()
         self.expect("connected", name="Test Mac")
         self.helper.send({"do": "state"})
-        self.expect("state", servers=[{"server": self.t3.url, "name": "Test Mac", "state": "connected", "writes": False}], waiting=[])
+        self.expect("state", servers=[{"server": self.t3.url, "name": "Test Mac", "state": "connected", "writes": False, "limited": False}], waiting=[])
 
         self.helper.send({"do": "disconnect", "server": self.t3.url})
         self.expect("disconnected", server=self.t3.url, revoked=True)
@@ -582,14 +591,18 @@ class Check(unittest.TestCase):
 
     def allow(self, access="full-access"):
         self.back(self.t3, {**self.page(self.t3, writes=True), "access": access})
-        self.expect("allowed", server=self.t3.url)
+        self.expect("allowed", server=self.t3.url, limited=access != "full-access")
+
+    @staticmethod
+    def soon(seconds=12):
+        return int((time.time() + seconds) * 1000)
 
     def test_lists_the_threads_of_all_servers(self):
         other = self.server()
         self.connect()
         self.connect(other)
         self.t3.thread("login", "running")
-        self.t3.thread("gate", "completed", settled=True)
+        self.t3.thread("gate", "completed", settled=True, runtimeMode="full-access")
         self.t3.thread("pond", "failed", link="https://example.com/x")
         self.t3.thread("child", "running", relationshipToParent="subagent")
         self.t3.thread("goes on", "completed", pendingBackgroundTasks=[{"taskId": "1", "kind": "subagent"}])
@@ -607,9 +620,9 @@ class Check(unittest.TestCase):
         self.assertEqual((found["login"]["since"], found["gate"]["since"]), (began, ended))
         self.assertEqual(found["login"], {
             "id": f"t3code {self.t3.url} login", "source": "t3_code", "server": self.t3.url, "thread": "login", "place": "Garden",
-            "title": "Title of login", "state": "working", "waits_for": "nothing", "since": began, "settled": False,
+            "title": "Title of login", "state": "working", "waits_for": "nothing", "since": began, "settled": False, "full": False,
             "link": "https://app.t3.codes/threads/env/login"})
-        self.assertEqual((found["pond"]["link"], found["gate"]["settled"]), (None, True))
+        self.assertEqual((found["pond"]["link"], found["gate"]["settled"], found["gate"]["full"]), (None, True, True))
         self.assertNotIn("child", [a.get("threadId") for _, a in self.t3.asked])
         # One that does not answer holds nobody up, and is named.
         other.garbage = True
@@ -646,7 +659,7 @@ class Check(unittest.TestCase):
         reader = self.t3.tokens.copy()
         self.t3.thread("login", "running")
         self.t3.thread("gate", "completed")
-        send = {"do": "send", "id": 1, "server": self.t3.url, "thread": "login", "text": "Also run the \"tests\"\nplease"}
+        send = {"do": "send", "id": 1, "server": self.t3.url, "thread": "login", "text": "Also run the \"tests\"\nplease", "key": "1", "until": self.soon(60)}
         self.helper.send(send)
         self.expect("not_sent", id=1, why="not_allowed")
         self.assertNotIn("t3_thread_send", [name for name, _ in self.t3.asked])
@@ -668,11 +681,11 @@ class Check(unittest.TestCase):
         self.helper.send(send)
         self.expect("sent", id=1, how="steered")
         self.assertEqual([w[1:] for w in self.t3.written], [("login", send["text"])])
-        self.helper.send({**send, "id": 2, "thread": "gate", "text": "Go on"})
+        self.helper.send({**send, "id": 2, "thread": "gate", "text": "Go on", "key": "2"})
         self.expect("sent", id=2, how="started")
         self.t3.thread("roof", "completed", runtimeMode="full-access")
         for id, thread, text, why in ((3, "roof", "Go on", "too_little"), (4, "none", "Go on", "gone"), (5, "gate", " \n", "refused")):
-            self.helper.send({**send, "id": id, "thread": thread, "text": text})
+            self.helper.send({**send, "id": id, "thread": thread, "text": text, "key": str(id)})
             self.expect("not_sent", id=id, why=why)
         self.assertEqual(len(self.t3.written), 2)
 
@@ -681,11 +694,11 @@ class Check(unittest.TestCase):
         self.helper = self.start()
         self.expect("connected")
         self.t3.swallow = 1
-        self.helper.send({**send, "id": 6, "text": "Once"})
+        self.helper.send({**send, "id": 6, "text": "Once", "key": "6"})
         self.expect("sent", id=6)
         self.assertEqual([w[2] for w in self.t3.written].count("Once"), 1)
         self.t3.swallow = 2
-        self.helper.send({**send, "id": 7, "text": "Lost"})
+        self.helper.send({**send, "id": 7, "text": "Lost", "key": "7"})
         self.expect("not_sent", id=7, why="unsure")
 
         # Reading goes on with the first sign-in when the second one ends.
@@ -714,6 +727,79 @@ class Check(unittest.TestCase):
         self.assertEqual(self.t3.tokens, set())
         self.assertEqual(self.helper.end(), (0, ""))
 
+    def test_sends_nothing_after_its_time(self):
+        self.connect()
+        self.allow()
+        self.t3.thread("login", "running")
+        self.t3.ask("shed", question=[{"id": "color", "question": "Red or blue?", "options": [], "allowCustomAnswer": True}])
+        self.expect("waiting")
+        send = {"do": "send", "server": self.t3.url, "thread": "login", "key": "a"}
+        # The helper is busy with a slow answer of the server until the time is over.
+        self.t3.hold["t3_thread_list"] = 1.4
+        self.helper.send({"do": "threads", "id": 1})
+        time.sleep(0.2)
+        self.helper.send({**send, "id": 2, "text": "Late", "until": self.soon(0.5)})
+        answer = {"thread": "shed", "request": "q", "question": "color", "value": "Red", "many": False}
+        self.helper.send({"do": "answer", "id": 3, "server": self.t3.url, "answer": answer, "until": self.soon(0.5)})
+        self.helper.send({**send, "id": 4, "text": "In time", "until": self.soon(30)})
+        self.expect("threads", id=1)
+        self.expect("not_sent", id=2, why="too_late")
+        self.expect("not_sent", id=3, why="too_late")
+        self.expect("sent", id=4)
+        self.assertEqual([w[-1] for w in self.t3.written], ["In time"])
+        # A request that hangs is given up at that time too, and not asked again after it.
+        self.t3.hold["t3_thread_send"] = 2.5
+        until = self.soon(1)
+        self.helper.send({**send, "id": 5, "text": "Slow", "key": "b", "until": until})
+        self.expect("not_sent", id=5, why="unsure")
+        self.assertLess(time.time() * 1000, until + 700)
+        # The server takes it all the same. The same key again makes no second message of it.
+        time.sleep(2)
+        self.helper.send({**send, "id": 6, "text": "Slow", "key": "b", "until": self.soon()})
+        self.expect("sent", id=6)
+        self.assertEqual([w[-1] for w in self.t3.written].count("Slow"), 1)
+
+    def test_the_permission_ends_without_the_reading_one(self):
+        """The 30 days of the sign-in that reads are over, and the one that writes still counts."""
+        def without_reader(restart):
+            self.connect()
+            readers = self.t3.tokens.copy()
+            self.allow()
+            writer = (self.t3.tokens - readers).pop()
+            for token in readers:
+                self.t3.tokens.discard(token)
+            self.t3.send(self.t3.message("terminated", error={"code": -32024, "message": "Access revoked"}))
+            self.expect("sign_in_needed")
+            if restart:
+                self.assertEqual(self.helper.end(), (0, ""))
+                self.helper = self.start()
+            self.assertEqual(self.t3.tokens, {writer})
+            return writer
+
+        for restart in (False, True):
+            without_reader(restart)
+            self.helper.send({"do": "forbid", "server": self.t3.url})
+            self.expect("forbidden", server=self.t3.url, revoked=True)
+            self.assertEqual(self.t3.tokens, set())
+            self.helper.send({"do": "disconnect", "server": self.t3.url})
+            self.expect("disconnected", revoked=False)
+
+            without_reader(restart)
+            self.helper.send({"do": "disconnect", "server": self.t3.url})
+            self.expect("disconnected", server=self.t3.url, revoked=True)
+            self.assertEqual(self.t3.tokens, set())
+            self.assertNotEqual(subprocess.run(["security", "find-generic-password", "-s", self.keychain], capture_output=True).returncode, 0)
+
+        # What the state says is what it can do, also after a new sign-in.
+        self.t3.thread("login", "running")
+        writer = without_reader(True)
+        self.connect()
+        self.helper.send({"do": "state"})
+        self.assertTrue(self.expect("state")["servers"][0]["writes"])
+        self.helper.send({"do": "send", "id": 1, "server": self.t3.url, "thread": "login", "text": "Go on", "key": "a", "until": self.soon()})
+        self.expect("sent", id=1)
+        self.assertIn(writer, self.t3.tokens)
+
     def test_answers_a_question_and_never_an_approval(self):
         self.connect()
         self.allow()
@@ -728,12 +814,12 @@ class Check(unittest.TestCase):
              "free": False, "many": False, "needed": True},
             {"id": "note", "text": "Note", "options": [], "free": True, "many": False, "needed": False}]})
         answer = {"thread": "shed", "request": "q", "question": "color", "value": "red-1", "many": False}
-        self.helper.send({"do": "answer", "id": 2, "server": self.t3.url, "answer": answer})
+        self.helper.send({"do": "answer", "id": 2, "server": self.t3.url, "answer": answer, "until": self.soon(60)})
         frames = {f["event"]: f for f in (self.helper.next(), self.helper.next())}
         self.assertEqual(frames["sent"]["how"], "answered")
         self.assertIn("no_longer_waiting", frames)
         self.assertEqual(self.t3.written, [("answer", "shed", {"color": "red-1"})])
-        self.helper.send({"do": "answer", "id": 3, "server": self.t3.url, "answer": answer})
+        self.helper.send({"do": "answer", "id": 3, "server": self.t3.url, "answer": answer, "until": self.soon(60)})
         self.expect("not_sent", id=3, why="answered_already")
 
         self.t3.ask("roof", approve="rm -rf build")
@@ -779,6 +865,7 @@ class Check(unittest.TestCase):
         desk.do("say", "Tell the login thread to also run the tests")
         self.assertEqual((desk.alert["mark"], self.helper.frames.qsize()), ("Hint", 0))
         # The switch opens the page, and the words wait for it.
+        desk.now = None
         desk.choice["write_threads"] = True
         desk.do("view")
         page = desk.hear("allow_page")["open"]
@@ -820,6 +907,112 @@ class Check(unittest.TestCase):
         desk.do("view")
         desk.hear("forbidden")
         self.assertEqual(len(self.t3.tokens), 1)
+
+    def drafted(self, access="full-access", words="Tell the login thread to also run the tests", **thread):
+        """A desk that may write, with a draft on its card."""
+        self.t3.thread("login", "running", **thread)
+        self.connect()
+        self.allow(access)
+        desk = Desk(self, write_threads=True)
+        desk.now = None
+        desk.hear("state")
+        desk.do("say", words)
+        desk.hear("threads")
+        return desk
+
+    def allow_on(self, desk, access):
+        desk.do("allow", self.t3.url)
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(desk.hear("allow_page")["open"]).query))
+        self.back(self.t3, {**query, "access": access})
+        desk.hear("allowed")
+
+    def test_desk_keeps_a_message_that_was_refused(self):
+        desk = self.drafted()
+        text = "Also run the tests, twice"
+        for code, word in (("thread_not_found", "gone"), ("orchestration_error", "did not take it"), ("invalid_request", "did not take it")):
+            self.t3.refuse = code
+            self.assertTrue(desk.do("send", text, desk.card["draft"]["number"])["did"])
+            desk.hear("not_sent")
+            draft = desk.card["draft"]
+            self.assertEqual((draft["text"], desk.alert["title"]), (text, "Not sent to “Title of login”"))
+            self.assertIn(word, draft["note"])
+        # The sign-in that writes is over. The message goes on after a new one.
+        self.t3.refuse = None
+        self.t3.tokens = {t for t in self.t3.tokens if self.t3.access[t] == "read-only"}
+        desk.do("send", text, desk.card["draft"]["number"])
+        desk.hear("not_sent")
+        self.assertEqual((desk.card["draft"]["text"], desk.card["allow"]["server"]), (text, self.t3.url))
+        self.assertIn("Full access", desk.card["draft"]["note"])
+        self.allow_on(desk, "full-access")
+        self.assertEqual((desk.card["draft"]["text"], desk.card["draft"]["note"], desk.card["allow"]), (text, "", None))
+        self.assertEqual(self.t3.written, [])
+        desk.do("send", text, desk.card["draft"]["number"])
+        desk.hear("sent")
+        self.assertEqual([w[1:] for w in self.t3.written], [("login", text)])
+
+    def test_desk_asks_for_full_access_before_the_user_writes(self):
+        desk = self.drafted("approval-required", runtimeMode="full-access")
+        self.assertEqual((desk.card["draft"], desk.card["allow"]["server"]), (None, self.t3.url))
+        self.assertIn("pick Full access", desk.alert["line"])
+        self.assertIn("pick Full access", desk.view["writing"][0]["line"])
+        self.allow_on(desk, "auto")
+        self.assertIsNone(desk.card["draft"])
+        self.allow_on(desk, "full-access")
+        self.assertEqual(desk.card["draft"]["text"], "Also run the tests")
+        # The thread got more rights while the message was written.
+        self.allow_on(desk, "approval-required")
+        self.t3.thread("shed", "running")
+        desk.do("say", "Tell the shed thread to go on")
+        desk.hear("threads")
+        self.t3.thread("shed", "running", runtimeMode="full-access")
+        desk.do("send", "Go on", desk.card["draft"]["number"])
+        desk.hear("not_sent")
+        self.assertEqual((desk.card["draft"]["text"], desk.card["allow"]["server"]), ("Go on", self.t3.url))
+        self.allow_on(desk, "full-access")
+        desk.do("send", "Go on", desk.card["draft"]["number"])
+        desk.hear("sent")
+        self.assertEqual([w[1:] for w in self.t3.written], [("shed", "Go on")])
+
+    def test_desk_sends_one_message_when_the_answer_is_lost(self):
+        desk = self.drafted()
+        self.t3.swallow = 2
+        desk.do("send", "Run them", desk.card["draft"]["number"])
+        desk.hear("not_sent")
+        draft = desk.card["draft"]
+        self.assertEqual((desk.alert["title"], draft["text"], draft["open"]), ("Did “Title of login” get it?", "Run them", "Open"))
+        # It did arrive. Also a new helper sends it under the same name.
+        self.assertEqual(len(self.t3.written), 1)
+        self.helper.end()
+        self.helper = self.start()
+        self.expect("connected")
+        desk.do("send", "Run them", draft["number"])
+        desk.hear("sent")
+        self.assertEqual(len(self.t3.written), 1)
+
+    def test_desk_gives_up_no_message_that_arrives_later(self):
+        """One request that hangs for longer than the card waits."""
+        desk = self.drafted()
+        self.helper.end()
+        self.helper = Helper(self.keychain, {"look_answer_ms": 20000, "look_ms": 1000})
+        self.addCleanup(lambda: self.helper.process.poll() is None and self.helper.end())
+        self.expect("connected")
+        for id in (900, 901):
+            self.helper.send({"do": "threads", "id": id})
+            self.expect("threads", id=id)
+            if id == 900:
+                self.t3.hold["t3_thread_list"] = 16
+        began = time.time()
+        desk.do("send", "Run them", desk.card["draft"]["number"])
+        time.sleep(14.1)
+        desk.do("view")
+        self.assertEqual((desk.alert["title"], desk.card["draft"]["text"]), ("Did “Title of login” get it?", "Run them"))
+        desk.hear("not_sent")
+        self.assertGreater(time.time() - began, 15)
+        self.assertEqual((desk.alert["title"], desk.card["draft"]["text"]), ("Not sent to “Title of login”", "Run them"))
+        self.assertEqual(self.t3.written, [])
+        desk.do("send", "Run them", desk.card["draft"]["number"])
+        desk.hear("sent")
+        self.assertEqual(len(self.t3.written), 1)
 
     def test_says_when_t3_code_is_too_old(self):
         self.t3.too_old = True

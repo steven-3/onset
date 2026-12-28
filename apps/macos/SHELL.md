@@ -18,7 +18,7 @@ Opening Onset in Finder, Spotlight, or the Dock shows the workspace after setup.
 
 ## First run
 
-Choose **Paste at cursor** or **Clipboard only** on the first setup screen. Then allow the microphone when macOS asks for permission. To insert at the cursor, grant Accessibility. To copy only, use Input Monitoring if Accessibility is unavailable. Return to Onset after changing permissions. Choose a model and try the shortcut in the test field. In the popover, open the Onset menu to run setup again.
+Allow the microphone when macOS asks for permission. To insert at the cursor, grant Accessibility. To copy only, choose **Only copy my words instead** there, which needs Input Monitoring. Setup sees a changed permission by itself and comes back to the front. Download a model and try the shortcut in the test field. In the popover, open the Onset menu to run setup again.
 
 The bundle identifier is `app.onset.mac`. Settings, vocabulary, history and models default to `~/Library/Application Support/Onset`. Onset leaves previous installations alone. The new bundle can require new permission grants. An explicit `INFLECT_HOME` isolates data and skips setup persistence and login registration. `INFLECT_MODELS_DIR` overrides model storage independently.
 

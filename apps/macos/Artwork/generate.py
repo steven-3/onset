@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate the Dock icon, status templates and app mark from the two Paper SVGs.
+"""Regenerate the Dock icon with its blood moon, status templates and app mark from the two Paper SVGs.
 
 Requires librsvg (brew install librsvg) and macOS iconutil only at design time.
 """
+import math
 import subprocess
 import sys
 import tempfile
@@ -30,18 +31,72 @@ def render(content, grid, size, output, extra=0):
                    check=True, input=svg.encode())
 
 
+TILE = ("M256 47C333 47 371 47 402 62C422 72 440 90 450 110C465 141 465 179 465 256C465 333 465 371 450 402"
+        "C440 422 422 440 402 450C371 465 333 465 256 465C179 465 141 465 110 450C90 440 72 422 62 402"
+        "C47 371 47 333 47 256C47 179 47 141 62 110C72 90 90 72 110 62C141 47 179 47 256 47Z")
+# Middle and radius of each crater in parts of the moon's radius, as in Inflect/Dither.swift.
+CRATERS = [(-.38, -.52, .17), (.12, -.70, .10), (-.05, -.30, .13), (.42, -.42, .20), (-.62, -.12, .12), (.02, .10, .22),
+           (.55, .05, .10), (-.35, .28, .15), (.30, .45, .16), (-.12, -.86, .06), (.66, -.62, .07), (-.70, -.48, .07)]
+
+
+def threshold(column, row):
+    value = 0
+    for bit in range(3):
+        across, down = column >> bit & 1, row >> bit & 1
+        value |= ((across ^ down) << 1 | down) << (2 * (2 - bit))
+    return (value + .5) / 64
+
+
+def moon(x, y):
+    """How red a point is, with a glow outside the moon."""
+    away = math.hypot(x, y)
+    if away > 1:
+        return .22 * math.exp(-7 * (away - 1))
+    light = -.42 * x - .62 * y + .66 * math.sqrt(1 - away * away)
+    tone = .12 + .86 * min(max(light, 0), 1)
+    for left, top, radius in CRATERS:
+        across, down = (x - left) / radius, (y - top) / radius
+        reach = math.hypot(across, down)
+        if reach < 1:
+            tone += .20 * (across + down) * reach - .24 * (1 - reach * reach)
+    return min(max(tone, 0), 1)
+
+
+def rising(cell=4, middle=(256, 502), radius=266):
+    """The moon in two reds as runs of square cells."""
+    inks = ["", ""]
+    for row in range(512 // cell):
+        run = None
+        for column in range(512 // cell + 1):
+            level = 0
+            if column < 512 // cell:
+                tone = 2 * moon(((column + .5) * cell - middle[0]) / radius, ((row + .5) * cell - middle[1]) / radius)
+                level = min(int(tone) + (tone % 1 > threshold(column & 7, row & 7)), 2)
+            if run and run[0] != level:
+                inks[run[0] - 1] += f"M{run[1] * cell} {row * cell}h{(column - run[1]) * cell}v{cell}H{run[1] * cell}Z"
+                run = None
+            if level and not run:
+                run = (level, column)
+    return inks
+
+
+shade, blood = rising()
 plate = f"""
 <defs>
   <linearGradient id="face" x2="20%" y2="100%">
-    <stop stop-color="#25282D"/><stop offset=".48" stop-color="#111215"/><stop offset="1" stop-color="#060709"/>
+    <stop stop-color="#241012"/><stop offset=".48" stop-color="#110B0C"/><stop offset="1" stop-color="#070506"/>
   </linearGradient>
   <linearGradient id="rim" x2="0%" y2="100%">
-    <stop stop-color="#74777D"/><stop offset=".3" stop-color="#34373C"/><stop offset="1" stop-color="#101113"/>
+    <stop stop-color="#8A3A42"/><stop offset=".3" stop-color="#3C2023"/><stop offset="1" stop-color="#140C0D"/>
   </linearGradient>
+  <clipPath id="tile"><path d="{TILE}"/></clipPath>
+  <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter>
 </defs>
-<path d="M256 47C333 47 371 47 402 62C422 72 440 90 450 110C465 141 465 179 465 256C465 333 465 371 450 402C440 422 422 440 402 450C371 465 333 465 256 465C179 465 141 465 110 450C90 440 72 422 62 402C47 371 47 333 47 256C47 179 47 141 62 110C72 90 90 72 110 62C141 47 179 47 256 47Z"
- fill="url(#face)" stroke="url(#rim)" stroke-width="3"/>
-<path d="{path}" fill="#FAFAFA" transform="translate(120 122) scale(8.625)"/>
+<path d="{TILE}" fill="url(#face)"/>
+<g clip-path="url(#tile)" shape-rendering="crispEdges"><path d="{shade}" fill="#7A0E1E"/><path d="{blood}" fill="#DC1F3A"/></g>
+<path d="{TILE}" fill="none" stroke="url(#rim)" stroke-width="3"/>
+<g transform="translate(120 122)" filter="url(#soft)" opacity=".75"><path d="{path}" fill="#080405" transform="scale(8.625)"/></g>
+<path d="{path}" fill="#FBF6F3" transform="translate(120 122) scale(8.625)"/>
 """
 # A separate six-point lane keeps the three blades intact at 1x and 2x.
 templates = {
@@ -50,7 +105,7 @@ templates = {
     "Processing": '<path d="M36 10h8v4h-8z M36 18h8v4h-8z"/>',
     "Error": '<path d="M38 6h4v12h-4z M38 22h4v4h-4z"/>',
 }
-readme_icon = resources.parents[2] / "assets" / "icon.svg"
+readme_icon = resources.parents[2] / "assets" / "icon-blood.svg"
 readme_icon.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">{plate}</svg>\n')
 resources.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory() as temp:

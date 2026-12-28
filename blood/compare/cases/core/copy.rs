@@ -172,6 +172,7 @@ const WORDS: &[(&str, &str)] = words![
     CHATGPT_CONTINUE
     CHATGPT_ABOUT
     CHATGPT_SIGNED_OUT
+    BROWSER_AGAIN
     CHATGPT_WAITING
     CHATGPT_WAITING_ABOUT
     CHATGPT_PLAN_OFF
@@ -254,6 +255,7 @@ const WORDS: &[(&str, &str)] = words![
     HELPER_CONNECT
     HELPER_CONNECT_TITLE
     HELPER_CONNECT_ANOTHER
+    HELPER_OPEN_APP
     HELPER_ADDRESS
     HELPER_ADDRESS_EXAMPLE
     HELPER_ADDRESS_ABOUT
@@ -346,6 +348,8 @@ const WORDS: &[(&str, &str)] = words![
     TALK_SAME_AS_PASTE_LAST
     ANSWERS_ABOUT
     ANSWERS_CONNECT
+    ANSWERS_OTHER
+    ANSWERS_ON
     ASK_THINKING
     ASK_NOT_HEARD
     ASK_NOTHING_WAITS
@@ -421,11 +425,14 @@ const WORDS: &[(&str, &str)] = words![
     THREADS_NOT_ALLOWED_ABOUT
     THREADS_ALLOW
     THREADS_MAY_WRITE
+    THREADS_MAY_WRITE_LITTLE
+    THREADS_IN_BROWSER
     THREADS_MAY_READ
     THREADS_READ_ONLY
     THREADS_ASKS_SEVERAL
     THREADS_ASKS_SEVERAL_ABOUT
     THREADS_SEND
+    THREADS_SEND_AGAIN
     THREADS_CANCEL
     THREADS_ANSWER
     THREADS_PICK_ONE
@@ -436,13 +443,12 @@ const WORDS: &[(&str, &str)] = words![
     THREADS_STEERED
     THREADS_QUEUED
     THREADS_ANSWERED
-    THREADS_NOT_SENT
     THREADS_SIGN_IN_ENDED
     THREADS_TOO_LITTLE
     THREADS_GONE
     THREADS_ANSWERED_ALREADY
     THREADS_REFUSED
-    THREADS_UNSURE
+    THREADS_TOO_LATE
     THREADS_UNSURE_ABOUT
     UPDATE_REPLACE_BY_HAND
     UPDATE_REOPEN
@@ -568,8 +574,11 @@ fn say(s: &Say) -> Option<String> {
         "threads_send_to" => copy::threads_send_to(&s.text),
         "threads_answer_to" => copy::threads_answer_to(&s.text),
         "threads_sent_to" => copy::threads_sent_to(&s.text),
+        "threads_not_sent_to" => copy::threads_not_sent_to(&s.text),
+        "threads_unsure_to" => copy::threads_unsure_to(&s.text),
         "connection_machines" => copy::connection_machines(s.number % 4, (s.number >> 2) % 4),
         "connection_missing" => copy::connection_missing(&s.text),
+        "connections_missing" => copy::connections_missing(&s.list),
         "ask_not_connected" => copy::ask_not_connected(&s.text),
         "agenda_off_about" => copy::agenda_off_about(&s.text),
         "clock_time" => copy::clock_time((s.number % 1440) as u32, s.number % 7 < 3),
@@ -581,6 +590,8 @@ fn say(s: &Say) -> Option<String> {
         "agenda_several" => copy::agenda_several(s.number % 4, (s.number >> 2) % 4),
         "answers_with" => copy::answers_with(text),
         "answers_consent" => copy::answers_consent(text),
+        "answers_use" => copy::answers_use(text),
+        "ask_hint" => copy::ask_hint(text),
         "ask_service" => copy::ask_service(text),
         "ask_too_slow" => copy::ask_too_slow(text),
         "ask_failed" => copy::ask_failed(text),

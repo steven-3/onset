@@ -85,7 +85,7 @@ pub fn sample_model() -> Model {
     let host = HostState {
         status: "Ready".to_owned(),
         tone: Tone::Ready,
-        hint: Some("Hold Right Ctrl to talk".to_owned()),
+        hint: Some("Hold Right Ctrl to dictate".to_owned()),
         notice: None,
         settings,
         editable: true,

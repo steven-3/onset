@@ -77,6 +77,9 @@ pub fn question(to: Access, thread: str, id: str) -> onset.os.mac.http.Request {
 
 // Answers
 
+/// The mode of a thread that may do everything. Only a sign-in with the same may write to it.
+pub const FULL_ACCESS: str = "full-access"
+
 /// What the head of an answer says, before anybody reads the rest.
 pub fn check_status(status: i64) fails { Trouble } {
     if status == 200 { return }
@@ -131,6 +134,7 @@ struct Detail {
     relationship_to_parent: Option<str> = .None
     delegated_from: Option<std.json.Value> = .None
     pending_request_count: u64 = 0
+    runtime_mode: str = ""
     archived: bool = false
     settled: bool = false
     snoozed: bool = false
@@ -150,6 +154,8 @@ pub struct Reading { priv thread: Detail, priv recent_runs: Vec<Run> = [], priv 
 pub fn Reading.title(r: Reading) -> str { r.thread.title.clone() }
 
 pub fn Reading.project(r: Reading) -> str { r.thread.project_id.clone() }
+
+pub fn Reading.is_full(r: Reading) -> bool { r.thread.runtime_mode == FULL_ACCESS }
 
 pub fn Reading.link(r: Reading) -> Option<str> { r.thread.link.clone() }
 

@@ -1297,6 +1297,7 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var chatgptContinue = ""
     public var chatgptAbout = ""
     public var chatgptSignedOut = ""
+    public var browserAgain = ""
     public var chatgptWaiting = ""
     public var chatgptWaitingAbout = ""
     public var chatgptPlanOff = ""
@@ -1333,6 +1334,7 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var helperConnect = ""
     public var helperConnectTitle = ""
     public var helperConnectAnother = ""
+    public var helperOpenApp = ""
     public var helperAddress = ""
     public var helperAddressExample = ""
     public var helperAddressAbout = ""
@@ -1374,6 +1376,8 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var talkRecord = ""
     public var answersAbout = ""
     public var answersConnect = ""
+    public var answersOther = ""
+    public var answersOn = ""
 }
 
 public struct FfiStagedUpdate: Hashable, Sendable, Codable {

@@ -28,8 +28,8 @@ pub const DOWNLOAD: &str = "Download";
 /// What starts a dictation. Under the state in the window.
 pub fn shortcut_hint(shortcut: &str, activation: Activation) -> String {
     match activation {
-        Activation::Toggle => format!("Press {shortcut} to talk"),
-        Activation::Hold | Activation::HoldAndDoubleTap => format!("Hold {shortcut} to talk"),
+        Activation::Toggle => format!("Press {shortcut} to dictate"),
+        Activation::Hold | Activation::HoldAndDoubleTap => format!("Hold {shortcut} to dictate"),
     }
 }
 
@@ -79,10 +79,10 @@ pub const PASTE_LAST_ABOUT: &str =
     "Puts your last dictation where the cursor is now. Your clipboard stays as it was.";
 pub const PASTE_LAST_RECORD: &str = "Press the keys that paste your last dictation.";
 pub const PASTE_LAST_NEEDS_KEY: &str = "Add a letter or another key to this shortcut.";
-pub const PASTE_LAST_SAME_KEYS: &str = "Hold to talk uses these keys. Choose other ones.";
+pub const PASTE_LAST_SAME_KEYS: &str = "Hold to dictate uses these keys. Choose other ones.";
 pub const PASTE_LAST_NOTHING: &str = "No dictation to paste";
 
-pub const HISTORY_STATUS_CANCELLED: &str = "Cancelled";
+pub const HISTORY_STATUS_CANCELLED: &str = "Canceled";
 pub const HISTORY_OFF: &str = "History is off";
 pub const HISTORY_EMPTY_PASTE: &str = "Your first dictation will appear here.";
 pub const HISTORY_EMPTY_COPY: &str = "Dictations will be copied to the clipboard.";
@@ -488,6 +488,8 @@ pub const CHATGPT_CONTINUE: &str = "Continue with ChatGPT";
 pub const CHATGPT_ABOUT: &str = "Fix spoken mistakes with your ChatGPT plan.";
 pub const CHATGPT_SIGNED_OUT: &str =
     "After sign-in, you choose whether to turn on Fix my slips. Onset charges nothing.";
+/// For somebody who closed the page of a sign-in, of any service.
+pub const BROWSER_AGAIN: &str = "Open browser again";
 pub const CHATGPT_WAITING: &str = "Finish signing in to ChatGPT";
 pub const CHATGPT_WAITING_ABOUT: &str =
     "Allow Onset to use your plan in the browser, then return here.";
@@ -547,7 +549,7 @@ pub fn talk_hint(shortcut: &str, activation: Activation) -> String {
         Activation::Hold | Activation::HoldAndDoubleTap => "Hold",
         Activation::Toggle => "Press",
     };
-    format!("{press} {shortcut} to talk")
+    format!("{press} {shortcut} to dictate")
 }
 
 // Getting the two models: the speech model Onset cannot work without, and the optional one that
@@ -884,10 +886,11 @@ pub const HELPER_ABOUT: &str = "Tells you when a thread waits for you, has finis
 pub const HELPER_CONNECT: &str = "Connect…";
 pub const HELPER_CONNECT_TITLE: &str = "Connect T3 Code";
 pub const HELPER_CONNECT_ANOTHER: &str = "Another machine";
-pub const HELPER_ADDRESS: &str = "Address";
+pub const HELPER_OPEN_APP: &str = "Open T3 Code";
+pub const HELPER_ADDRESS: &str = "MCP URL";
 pub const HELPER_ADDRESS_EXAMPLE: &str = "https://my-mac.example.ts.net/mcp";
 pub const HELPER_ADDRESS_ABOUT: &str = "In T3 Code, open Settings > Sharing & access and copy the \
-     MCP URL. T3 Code on another machine needs Tailscale HTTPS or T3 Connect, in the same place.";
+     MCP URL. If T3 Code runs on another machine, first turn on Tailscale HTTPS or T3 Connect there.";
 pub const HELPER_ASKING: &str = "Looking for T3 Code…";
 pub const HELPER_IN_BROWSER: &str = "Finish in your browser";
 pub const HELPER_IN_BROWSER_ABOUT: &str = "Allow Onset to read your threads, then return here. A code it may ask for is in T3 Code, under \
@@ -915,7 +918,7 @@ pub const HELPER_LOCKED: &str =
 pub const HELPER_BAD_ADDRESS: &str = "This address does not work. Copy the MCP URL from T3 Code. \
      It starts with https://, or with http://localhost for T3 Code on this Mac.";
 pub const HELPER_NOT_FOUND: &str =
-    "No T3 Code answers at this address. Check the address, and that T3 Code runs there.";
+    "T3 Code did not answer. Check the MCP URL, that T3 Code is open there, and your connection.";
 pub const HELPER_DENIED: &str = "The sign-in was declined in the browser.";
 pub const HELPER_TIMED_OUT: &str = "The browser did not come back. Try again.";
 pub const HELPER_NO_TOKEN: &str = "T3 Code did not finish the sign-in. Try again.";
@@ -966,6 +969,8 @@ pub const THREADS_NOT_ALLOWED: &str = "T3 Code has not allowed Buddy to write";
 pub const THREADS_NOT_ALLOWED_ABOUT: &str = "Allow it in your browser and pick Full access there. With less, Buddy can only write to threads that ask before they act.";
 pub const THREADS_ALLOW: &str = "Allow in browser";
 pub const THREADS_MAY_WRITE: &str = "Buddy may write to its threads.";
+pub const THREADS_MAY_WRITE_LITTLE: &str = "Buddy may only write to threads that ask before they act. Allow it again and pick Full access.";
+pub const THREADS_IN_BROWSER: &str = "Continue in your browser and pick Full access there.";
 pub const THREADS_MAY_READ: &str =
     "Buddy may only read its threads until you allow more in your browser.";
 pub const THREADS_READ_ONLY: &str =
@@ -973,6 +978,7 @@ pub const THREADS_READ_ONLY: &str =
 pub const THREADS_ASKS_SEVERAL: &str = "asks several questions";
 pub const THREADS_ASKS_SEVERAL_ABOUT: &str = "Answer them in T3 Code.";
 pub const THREADS_SEND: &str = "Send";
+pub const THREADS_SEND_AGAIN: &str = "Send again";
 pub const THREADS_CANCEL: &str = "Cancel";
 pub const THREADS_ANSWER: &str = "Answer";
 pub const THREADS_PICK_ONE: &str = "Pick one of its answers.";
@@ -983,17 +989,17 @@ pub const THREADS_STARTED: &str = "The thread runs now.";
 pub const THREADS_STEERED: &str = "The agent reads it while it works.";
 pub const THREADS_QUEUED: &str = "The agent reads it when its turn ends.";
 pub const THREADS_ANSWERED: &str = "The agent goes on with your answer.";
-pub const THREADS_NOT_SENT: &str = "Your message was not sent";
 pub const THREADS_SIGN_IN_ENDED: &str =
-    "The permission to write has ended. Allow it again in your browser.";
+    "The permission to write has ended. Allow it again and pick Full access.";
 pub const THREADS_TOO_LITTLE: &str =
     "This thread may do more than T3 Code lets Buddy do. Allow it again and pick Full access.";
-pub const THREADS_GONE: &str = "The thread is gone.";
-pub const THREADS_ANSWERED_ALREADY: &str = "Its question was already answered.";
-pub const THREADS_REFUSED: &str = "T3 Code did not take it. Write it there.";
-pub const THREADS_UNSURE: &str = "Your message may not have arrived";
+pub const THREADS_GONE: &str = "The thread is gone. Copy your message before you cancel.";
+pub const THREADS_ANSWERED_ALREADY: &str =
+    "Its question was already answered. You can send this as a message.";
+pub const THREADS_REFUSED: &str = "T3 Code did not take it. You can write it there.";
+pub const THREADS_TOO_LATE: &str = "T3 Code did not answer in time. Nothing was sent.";
 pub const THREADS_UNSURE_ABOUT: &str =
-    "T3 Code did not answer. Look there before you send it again.";
+    "T3 Code did not answer. Your message may have arrived, so look there first.";
 /// How long something takes or is ago, for a narrow column.
 pub fn threads_span(ms: u64) -> String {
     let minutes = ms / 60_000;
@@ -1023,6 +1029,14 @@ pub fn threads_answer_to(title: &str) -> String {
 pub fn threads_sent_to(title: &str) -> String {
     format!("Sent to “{title}”")
 }
+/// Above a message that did not go out.
+pub fn threads_not_sent_to(title: &str) -> String {
+    format!("Not sent to “{title}”")
+}
+/// Above one that nobody answered for.
+pub fn threads_unsure_to(title: &str) -> String {
+    format!("Did “{title}” get it?")
+}
 
 // What Onset is connected to, one row each (docs/HELPER.md).
 pub const HELPER_ALERTS: &str = "Alerts";
@@ -1050,8 +1064,7 @@ pub const CONNECTION_AGENT_NOT_WRITTEN: &str =
 pub const CONNECTION_GROK: &str = "Grok";
 pub const CONNECTION_GROK_ABOUT: &str = "Answers your questions, with your own xAI key.";
 pub const CONNECTION_GROK_ANSWERS: &str = "Answers your questions.";
-pub const CONNECTION_GROK_NOT_ASKED: &str =
-    "Connected. Choose it under “Answer questions” to ask it.";
+pub const CONNECTION_GROK_NOT_ASKED: &str = "Connected. Choose it above to ask it.";
 pub const CONNECTION_GROK_BOT: &str = "Grok Bot";
 pub const CONNECTION_GROK_BOT_ABOUT: &str =
     "Say “ask Grok Bot” and your question. It opens there, ready to send.";
@@ -1064,6 +1077,19 @@ pub const ASK_GROK_BOT_EMPTY_ABOUT: &str = "Say “ask Grok Bot what is new toda
 /// A connection whose program is not installed.
 pub fn connection_missing(name: &str) -> String {
     format!("{name} is not on this Mac.")
+}
+
+/// The programs that are not here share one line under the connections.
+pub fn connections_missing(names: &[String]) -> String {
+    let once = if names.len() == 1 {
+        "it is"
+    } else {
+        "they are"
+    };
+    format!(
+        "Buddy also works with {} once {once} on this Mac.",
+        and_list(names)
+    )
 }
 
 /// The user asked for an agent or an app that Onset does not know yet.
@@ -1175,7 +1201,7 @@ pub fn agenda_several(events: u64, reminders: u64) -> String {
 pub const AGENDA_ABOUT: &str =
     "Tells you at the right moment. Stays on this Mac unless a service answers your questions.";
 pub const AGENDA_ALLOW: &str = "Allow…";
-pub const AGENDA_SYSTEM_SETTINGS: &str = "System Settings…";
+pub const AGENDA_SYSTEM_SETTINGS: &str = "Open System Settings";
 pub const AGENDA_ASKING: &str = "macOS asks you now whether Onset may read it.";
 pub const AGENDA_CALENDAR_UNASKED: &str = "macOS has to allow Onset to read your calendars.";
 pub const AGENDA_CALENDAR_REFUSED: &str = "macOS does not let Onset read your calendars. Allow \
@@ -1200,13 +1226,26 @@ pub const TALK_ABOUT: &str =
     "Try “what’s next” or “remind me at 5 to call the bank”. Never typed and never kept.";
 pub const TALK_RECORD: &str = "Press the keys you want to hold while you talk to Buddy.";
 pub const TALK_SAME_AS_HOLD: &str =
-    "Hold to talk and Talk to Blood Buddy would share keys. Choose other ones.";
+    "Hold to dictate and Talk to Blood Buddy would share keys. Choose other ones.";
 pub const TALK_SAME_AS_PASTE_LAST: &str =
     "Paste last dictation and Talk to Blood Buddy would share keys. Choose other ones.";
 /// Under "Answer questions" while no service is chosen.
-pub const ANSWERS_ABOUT: &str =
-    "A connected service answers other questions. Without it, your words stay on this Mac.";
-pub const ANSWERS_CONNECT: &str = "Connect a service…";
+pub const ANSWERS_ABOUT: &str = "For anything but your day and reminders, Buddy asks a service you connect. Without one, your words stay on this Mac.";
+/// The service that most people have an account for comes first.
+pub const ANSWERS_CONNECT: &str = "Connect ChatGPT…";
+pub const ANSWERS_OTHER: &str = "Other service";
+/// In the sheet of a service, once it was connected to answer.
+pub const ANSWERS_ON: &str = "Buddy can answer your questions now.";
+
+/// Chooses a service that is connected already.
+pub fn answers_use(service: &str) -> String {
+    format!("Use {service}")
+}
+
+/// How to call Buddy, wherever that helps.
+pub fn ask_hint(shortcut: &str) -> String {
+    format!("Hold {shortcut} to ask Buddy")
+}
 
 pub fn answers_with(service: &str) -> String {
     format!("Answer questions with {service}")
@@ -1224,7 +1263,7 @@ pub fn answers_consent(service: &str) -> String {
 
 pub const ASK_THINKING: &str = "Thinking…";
 pub const ASK_NOT_HEARD: &str = "Buddy missed that. Try again.";
-pub const ASK_NOTHING_WAITS: &str = "No thread waits for you";
+pub const ASK_NOTHING_WAITS: &str = "Nothing is waiting for you";
 pub const ASK_NOTHING_NEXT: &str = "Nothing is coming up";
 pub const ASK_NOTHING_TODAY: &str = "Nothing more today";
 pub const ASK_NOTHING_TOMORROW: &str = "Nothing tomorrow";
@@ -1532,7 +1571,7 @@ mod tests {
         );
         assert_eq!(
             history_status_label(HistoryStatus::Cancelled),
-            Some("Cancelled")
+            Some("Canceled")
         );
     }
 }

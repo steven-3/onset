@@ -67,7 +67,10 @@ struct ChatGptSheet: View {
     @State private var working = false
     @State private var disconnecting = false
     @State private var message: String?
+    @State var signInPage: URL?
     @State var managing = false
+    /// Opened to let ChatGPT answer questions, which it then does as soon as it is connected.
+    var answers = false
 
     private var status: ChatGptStatus? { store.chatgpt }
     private var saved: ProviderConfig? { store.settings.providers.first { $0.id == .chatgpt } }
@@ -95,6 +98,9 @@ struct ChatGptSheet: View {
         .task { await store.readChatgpt() }
         .task(id: waiting) { await wait() }
         .onChange(of: savedModel, initial: true) { model = savedModel ?? "" }
+        .onChange(of: answers && saved != nil && status?.state == .connected(planUse: true), initial: true) { _, ready in
+            if ready && store.settings.helper.answers != .chatgpt { store.update { $0.helper.answers = .chatgpt } }
+        }
         .confirmationDialog(serviceDisconnectQuestion(name: "ChatGPT"), isPresented: $disconnecting) {
             Button(CoreCopy.serviceDisconnect, systemImage: "minus.circle", role: .destructive) { Task { await disconnect() } }
         } message: { Text(CoreCopy.serviceDisconnectAbout) }
@@ -104,9 +110,14 @@ struct ChatGptSheet: View {
         SheetPage("ChatGPT") {
             switch status.state {
             case .signedOut:
-                Text(CoreCopy.chatgptAbout).font(Type.label)
-                Card { SlipExample() }
-                Text("\(status.title) \(CoreCopy.chatgptPlanLimits)").muted().fixedSize(horizontal: false, vertical: true)
+                if answers {
+                    AnswersIntro(service: "ChatGPT")
+                    Text(CoreCopy.chatgptPlanLimits).muted()
+                } else {
+                    Text(CoreCopy.chatgptAbout).font(Type.label)
+                    Card { SlipExample() }
+                    Text("\(status.title) \(CoreCopy.chatgptPlanLimits)").muted().fixedSize(horizontal: false, vertical: true)
+                }
                 if let email = status.email { Text(email).muted() }
             case .waitingForBrowser:
                 HStack(spacing: Space.gap) {
@@ -119,7 +130,9 @@ struct ChatGptSheet: View {
                 } else {
                     ConnectedAccount(email: status.email)
                 }
-                if let saved {
+                if answers {
+                    AnswersIntro(service: "ChatGPT", connected: true)
+                } else if let saved {
                     ServiceSlips(service: saved, paused: status.limitReached)
                 }
             case .connected(planUse: false), .signInAgain:
@@ -128,6 +141,9 @@ struct ChatGptSheet: View {
             problem
         } buttons: {
             if waiting {
+                if let signInPage {
+                    Button(CoreCopy.browserAgain) { NSWorkspace.shared.open(signInPage) }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+                }
                 Spacer()
                 Button("Cancel") { Task { await cancel() } }.keyboardShortcut(.cancelAction)
             } else {
@@ -143,7 +159,7 @@ struct ChatGptSheet: View {
                     Button("\(CoreCopy.chatgptManageUsage) ↗") { NSWorkspace.shared.open(url) }
                         .buttonStyle(.main).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Done") { dismiss() }.buttonStyle(store.settings.fixSlips == .chatgpt ? .main : .other)
+                    Button("Done") { dismiss() }.buttonStyle(answers || store.settings.fixSlips == .chatgpt ? .main : .other)
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -221,7 +237,8 @@ struct ChatGptSheet: View {
                 let page = try await store.engine.startChatgptSignIn(anotherAccount: another)
                 managing = false
                 await store.readChatgpt()
-                if let url = URL(string: page) { NSWorkspace.shared.open(url) }
+                signInPage = URL(string: page)
+                if let signInPage { NSWorkspace.shared.open(signInPage) }
             } catch { message = error.userMessage }
         }
     }

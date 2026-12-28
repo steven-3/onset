@@ -71,7 +71,7 @@ extension Application {
                 try await press("Try again")
                 try await Task.sleep(for: .seconds(5))
             }
-            try await press("Continue")
+            // Setup went on by itself.
             try await press("Record shortcut")
             try send(.keyDown, key: "r", code: 15, flags: [.control, .shift])
             try await Task.sleep(for: .milliseconds(200))

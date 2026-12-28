@@ -143,7 +143,6 @@ struct BuddyPortrait: View {
 struct BuddyPage: View {
     @Environment(Store.self) private var store
     @State private var sheet: ConnectionSheet?
-    @State private var hadService = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -152,26 +151,34 @@ struct BuddyPage: View {
                 VStack(alignment: .leading, spacing: Space.optical) {
                     Text(CoreCopy.buddyName).font(Type.page).tracking(DesignTokens.TypeSize.trackingPage * TypeSize.page)
                         .accessibilityAddTraits(.isHeader)
-                    let shortcut = store.settings.helper.talkShortcut.display
-                    Text(store.settings.helper.talk ? "Hold \(shortcut) to ask about your day or set a reminder." :
-                            "Turn on \(CoreCopy.talkToOnset) below, then hold \(shortcut) to ask.")
-                        .font(Type.body).muted()
+                    Text(nextStep).font(Type.body).muted().fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Space.small)
+                if !store.settings.helper.talk {
+                    Button("Turn on Buddy") { store.update { $0.helper.talk = true } }.buttonStyle(.main)
                 }
             }.padding(.top, Space.row).frame(height: LayoutSize.header)
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.section) {
-                    CardGroup("Connections") {
-                        let items = connections
-                        ForEach(items) { item in
-                            if item.id != items.first?.id { Rule(inset: Space.row + LayoutSize.appIcon + Space.gap) }
-                            ConnectionRow(item: item) { sheet = store.act(on: item) }
-                        }
-                    }
+                    TalkGroup()
                     Text(store.helper.view.machines.isEmpty && !hasAgent ? "Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”"
                          : hasAgent ? "Try asking “What’s next?”, “What are my agents doing?” or “Is Claude done?”"
                          : "Try asking “What’s next?”, “What are my agents doing?” or “What did the login thread do?”")
                         .font(Type.body).muted().padding(.leading, Space.unit)
-                    TalkGroup()
+                    VStack(alignment: .leading, spacing: Space.small) {
+                        let missing = connections.filter(isMissing)
+                        let items = connections.filter { !isMissing($0) }
+                        CardGroup("Connections") {
+                            ForEach(items) { item in
+                                if item.id != items.first?.id { Rule(inset: Space.row + LayoutSize.appIcon + Space.gap) }
+                                ConnectionRow(item: item) { sheet = store.act(on: item) }
+                            }
+                        }
+                        if !missing.isEmpty {
+                            Text(connectionsMissing(names: missing.map(\.name))).font(Type.body).muted()
+                                .fixedSize(horizontal: false, vertical: true).padding(.leading, Space.unit)
+                        }
+                    }
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda
                     }
@@ -179,28 +186,33 @@ struct BuddyPage: View {
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()
         }
-        .sheet(item: $sheet, onDismiss: letGrokAnswer) { stage in
+        .sheet(item: $sheet) { stage in
             switch stage {
-            case .service(let preset): ServiceSheet(preset: preset, saved: store.service(preset))
+            case .service(let preset, let answers): ServiceSheet(preset: preset, saved: store.service(preset), answers: answers)
             case .t3Code(let address): HelperSheet(address: address)
             case .machines: MachineSheet()
             }
         }
-        .onChange(of: sheet) { _, stage in if case .service(let preset) = stage { hadService = store.service(preset) != nil } }
         .onAppear(perform: look)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
+    }
+
+    /// What is missing next, and once nothing is, how to ask.
+    private var nextStep: String {
+        let helper = store.settings.helper
+        let shortcut = helper.talkShortcut.display
+        if !helper.talk { return "Hold \(shortcut) anywhere to ask about your day, set a reminder or take a screenshot." }
+        if store.settings.answersWith == nil { return askHint(shortcut: shortcut) + ". Next, choose who answers your questions." }
+        return "Hold \(shortcut) and ask anything."
     }
 
     private var hasAgent: Bool {
         store.helper.connections.contains { ["claude_code", "codex"].contains($0.id) && $0.action?.step == .disconnect }
     }
 
-    /// Whoever connects Grok here wants to ask it. A service that was chosen before stays.
-    private func letGrokAnswer() {
-        guard !hadService, store.settings.helper.answers == nil, store.settings.providers.contains(where: { $0.id == .grok }) else { return }
-        hadService = true
-        store.update { $0.helper.answers = .grok }
-    }
+    /// Its program is not on this Mac, so there is nothing to connect. While the helper itself cannot
+    /// run, the rows stay and say why.
+    private func isMissing(_ item: FfiConnection) -> Bool { item.state == .notInstalled && store.helper.support == .ready }
 
     private func look() {
         // Claude Code may have come to this Mac since.
@@ -212,7 +224,7 @@ struct BuddyPage: View {
     private var connections: [FfiConnection] {
         let helper = store.helper
         if !helper.connections.isEmpty { return helper.connections }
-        return [machines, source("calendar", .calendar, helper.calendar), source("reminders", .reminders, helper.reminders)]
+        return [source("calendar", .calendar, helper.calendar), source("reminders", .reminders, helper.reminders), machines]
     }
 
     private var machines: FfiConnection {
@@ -344,6 +356,7 @@ extension AgendaKind {
 /// Talking to Buddy: its shortcut, and which service answers what is no command.
 struct TalkGroup: View {
     @Environment(Store.self) private var store
+    @State private var connecting: ProviderPreset?
 
     var body: some View {
         Card {
@@ -354,32 +367,91 @@ struct TalkGroup: View {
             Rule()
             answers
         }
+        .task { if store.settings.providers.contains(where: { $0.id == .chatgpt }) { await store.readChatgpt() } }
+        .sheet(item: $connecting) { service in
+            if service.id == .chatgpt { ChatGptSheet(answers: true) }
+            else { ServiceSheet(preset: service, saved: store.service(service), answers: true) }
+        }
     }
 
     @ViewBuilder private var answers: some View {
         let id = "helper.answers"
         let services = store.settings.providers.filter(\.isAService)
-        let chosen = services.first { $0.id == store.settings.helper.answers }
-        // With one service the switch names it. With several the menu does.
-        let named = chosen ?? (services.count == 1 ? services[0] : nil)
+        let chosen = store.settings.answersWith
+        // The words say what a service gets before the click that chooses it.
+        let named = chosen ?? store.settings.suggestedAnswers
         let consent = named.map { answersConsent(service: $0.name) + ($0.id == .chatgpt ? " " + CoreCopy.chatgptPlanLimits : "") }
         SettingRow(named.map { answersWith(service: $0.name) } ?? SettingMeta.label(id),
                    help: consent ?? (services.isEmpty ? CoreCopy.answersAbout : SettingMeta.help(id))) {
-            if services.isEmpty {
-                Button(CoreCopy.answersConnect) { store.openLanguageModels() }.accessibilityIdentifier(id)
+            let talk = store.settings.helper.talk
+            if chosen == nil {
+                HStack(spacing: Space.small) {
+                    others(than: named?.id ?? .chatgpt, services)
+                    Button(named.map { answersUse(service: $0.name) } ?? CoreCopy.answersConnect) { use(named?.id ?? .chatgpt) }
+                        .buttonStyle(talk ? .main : .other).accessibilityIdentifier(id)
+                }.disabled(!talk)
             } else if services.count == 1, let only = named {
                 Toggle(answersWith(service: only.name), isOn: Binding(
                     get: { chosen != nil }, set: { on in store.update { $0.helper.answers = on ? only.id : nil } }))
-                    .disabled(!store.settings.helper.talk).accessibilityIdentifier(id)
+                    .disabled(!talk).accessibilityIdentifier(id)
             } else {
                 MenuButton(SettingMeta.label(id), value: chosen?.name ?? CoreCopy.fixSlipsOff) {
                     Picker(SettingMeta.label(id), selection: store.binding(\.helper.answers)) {
                         Text(CoreCopy.fixSlipsOff).tag(ProviderId?.none)
                         ForEach(services) { Text($0.name).tag(Optional($0.id)) }
                     }.pickerStyle(.inline)
-                }.disabled(!store.settings.helper.talk).accessibilityIdentifier(id)
+                }.disabled(!talk).accessibilityIdentifier(id)
             }
         }
+    }
+
+    /// Every other service: those that are connected answer at once, the rest are connected first.
+    private func others(than first: ProviderId, _ connected: [ProviderConfig]) -> some View {
+        MenuButton(CoreCopy.answersOther, value: CoreCopy.answersOther) {
+            ForEach(connected.filter { $0.id != first }) { service in
+                Button(answersUse(service: service.name)) { use(service.id) }
+            }
+            Divider()
+            ForEach(ProviderPreset.answering.filter { preset in preset.id != first && !connected.contains { $0.id == preset.id } }) { preset in
+                Button("\(preset.rawValue)…") { connecting = preset }
+            }
+        }
+    }
+
+    /// Chooses a service, or opens its sheet when something is missing there.
+    private func use(_ id: ProviderId) {
+        let ready = store.settings.providers.contains { $0.id == id } && (id != .chatgpt || store.chatgpt?.signIn == nil)
+        if ready { store.update { $0.helper.answers = id } }
+        else { connecting = ProviderPreset.answering.first { $0.id == id } }
+    }
+}
+
+/// In the sheet of a service that was opened to let it answer: what it gets, and once it is connected
+/// how to ask.
+struct AnswersIntro: View {
+    @Environment(Store.self) private var store
+    let service: String
+    var connected = false
+
+    var body: some View {
+        if connected {
+            VStack(alignment: .leading, spacing: Space.unit) {
+                Text(CoreCopy.answersOn).font(Type.label)
+                Text(askHint(shortcut: store.settings.helper.talkShortcut.display) + ".").muted()
+            }
+        } else {
+            Text(answersWith(service: service)).font(Type.label)
+            Text(answersConsent(service: service)).muted().fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension Settings {
+    /// The connected service that answers questions.
+    var answersWith: ProviderConfig? { providers.first { $0.id == helper.answers && $0.isAService } }
+    var suggestedAnswers: ProviderConfig? {
+        let id = InflectCore.suggestedAnswers(settings: record)
+        return providers.first { $0.id.value == id }
     }
 }
 
@@ -469,6 +541,14 @@ struct HelperSheet: View {
     @State var address = ""
 
     private var given: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private static let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.t3tools.t3code")
+    /// While the MCP URL is asked for, which T3 Code shows.
+    private var offersApp: Bool {
+        switch store.helper.view.attempt {
+        case .refused, nil: true
+        default: false
+        }
+    }
 
     var body: some View {
         let attempt = store.helper.view.attempt
@@ -490,6 +570,11 @@ struct HelperSheet: View {
                 }
             }
         } buttons: {
+            if attempt == .inBrowser {
+                Button(CoreCopy.browserAgain) { store.askHelper(.stopConnecting); connect() }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+            } else if offersApp, let app = Self.app {
+                Button(CoreCopy.helperOpenApp) { NSWorkspace.shared.open(app) }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+            }
             Spacer()
             switch attempt {
             case .asking, .inBrowser:

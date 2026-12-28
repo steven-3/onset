@@ -514,6 +514,16 @@ pub fn Settings.shortcut_trouble(s: Settings) -> Option<str> {
     s.talk_trouble()
 }
 
+/// The connected service to suggest for answering questions: a ChatGPT plan, which costs nothing extra,
+/// else the one that fixes slips, else the first that writes a mode, else the first.
+pub fn Settings.suggested_answers(s: Settings) -> Option<onset.core.ids.ProviderId> {
+    let services = [provider.id.clone() for provider in s.providers if s.is_a_service(provider.id)]
+    for id in services { if id.text == "chatgpt" { return .Some(id.clone()) } }
+    for id in services { if s.fix_slips is .Some(fixes) && fixes == id { return .Some(id.clone()) } }
+    for id in services { for mode in s.modes { if mode.polish is .Llm(by) && by == id { return .Some(id.clone()) } } }
+    if services.len() > 0 { .Some(services[0].clone()) } else { .None }
+}
+
 /// Whether `id` is a connected service, and not the model on this computer.
 pub fn Settings.is_a_service(s: Settings, id: onset.core.ids.ProviderId) -> bool {
     for provider in s.providers { if provider.id == id && !(provider.kind is .LocalLlama { .. }) { return true } }

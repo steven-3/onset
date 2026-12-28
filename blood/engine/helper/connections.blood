@@ -76,17 +76,17 @@ pub struct Around {
 
 fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
 
-/// In the order in which the app shows them.
+/// In the order in which the app shows them: what everybody has comes first.
 pub fn onset.engine.helper.Desk.connections(mut d: onset.engine.helper.Desk, around: Around) -> Vec<Connection> {
     d.has_grok_bot = around.grok_bot
     [
+        agenda("calendar", onset.core.copy.CONNECTION_CALENDAR, onset.core.copy.CONNECTION_CALENDAR_ABOUT, around.calendar)
+        agenda("reminders", onset.core.copy.CONNECTION_REMINDERS, onset.core.copy.CONNECTION_REMINDERS_ABOUT, around.reminders)
         t3_code(d, around.support)
         d.agent_row(onset.engine.agents.CLAUDE_CODE, around.support)
         d.agent_row(onset.engine.agents.CODEX, around.support)
         grok(around)
         grok_bot(around.grok_bot)
-        agenda("calendar", onset.core.copy.CONNECTION_CALENDAR, onset.core.copy.CONNECTION_CALENDAR_ABOUT, around.calendar)
-        agenda("reminders", onset.core.copy.CONNECTION_REMINDERS, onset.core.copy.CONNECTION_REMINDERS_ABOUT, around.reminders)
     ]
 }
 

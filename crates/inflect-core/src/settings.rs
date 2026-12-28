@@ -1,8 +1,8 @@
 use crate::build_info::{BuildInfo, UpdateChannel};
 use crate::copy;
 use crate::ids::{ModeId, ModelId, ProviderId};
-use crate::mode::Mode;
-use crate::provider::{ProviderConfig, ProviderKind};
+use crate::mode::{Mode, PolishBackend};
+use crate::provider::{CHATGPT_ID, ProviderConfig, ProviderKind};
 use crate::style::AppStyles;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -796,6 +796,27 @@ impl Settings {
         })
     }
 
+    /// The connected service to suggest for answering questions: a ChatGPT plan, which costs nothing
+    /// extra, else the one that fixes slips, else the first that writes a mode, else the first.
+    pub fn suggested_answers(&self) -> Option<&ProviderId> {
+        let services = || {
+            self.providers
+                .iter()
+                .map(|provider| &provider.id)
+                .filter(|id| self.is_a_service(id))
+        };
+        let writes = |id: &&ProviderId| {
+            self.modes
+                .iter()
+                .any(|mode| matches!(&mode.polish, PolishBackend::Llm(by) if by == *id))
+        };
+        services()
+            .find(|id| id.0 == CHATGPT_ID)
+            .or_else(|| services().find(|id| self.fix_slips.as_ref() == Some(id)))
+            .or_else(|| services().find(writes))
+            .or_else(|| services().next())
+    }
+
     /// The mode with this id: one from the list, else a built-in one the list does not show.
     pub fn find_mode(&self, id: &ModeId) -> Option<Mode> {
         self.modes
@@ -809,6 +830,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::SecretRef;
 
     #[test]
     fn parses_single_modifiers_including_left_right_and_aliases() {
@@ -973,6 +995,35 @@ mod tests {
         // It would paste whenever somebody touches that key.
         let bare = check("Right Option", "Left Option");
         assert_eq!(bare, Err(copy::PASTE_LAST_NEEDS_KEY));
+    }
+
+    #[test]
+    fn a_service_that_is_used_already_is_suggested_for_answers() {
+        let service = |id: &str| ProviderConfig {
+            id: id.into(),
+            name: id.to_owned(),
+            kind: ProviderKind::Gemini {
+                model: "m".to_owned(),
+                key: SecretRef::new("k"),
+            },
+        };
+        let mut settings = Settings::default();
+        settings.providers.push(ProviderConfig {
+            kind: ProviderKind::LocalLlama { model: "m".into() },
+            ..service("local")
+        });
+        assert_eq!(settings.suggested_answers(), None);
+        for id in ["first", "writes", "fixes"] {
+            settings.providers.push(service(id));
+        }
+        let suggested = |settings: &Settings| settings.suggested_answers().unwrap().0.clone();
+        assert_eq!(suggested(&settings), "first");
+        settings.modes[0].polish = PolishBackend::Llm("writes".into());
+        assert_eq!(suggested(&settings), "writes");
+        settings.fix_slips = Some("fixes".into());
+        assert_eq!(suggested(&settings), "fixes");
+        settings.providers.push(service(CHATGPT_ID));
+        assert_eq!(suggested(&settings), CHATGPT_ID);
     }
 
     #[test]

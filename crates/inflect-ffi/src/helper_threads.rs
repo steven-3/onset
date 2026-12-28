@@ -45,6 +45,10 @@ pub struct FfiThreadDraft {
     pub text: String,
     /// Why it cannot go out as it is, or empty.
     pub problem: String,
+    /// Why it did not go out and what to do, above everything else, or empty.
+    pub note: String,
+    /// The word on the button that opens the thread and comes first, or empty.
+    pub open: String,
     pub send: String,
     pub cancel: String,
 }

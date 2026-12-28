@@ -72,6 +72,7 @@ priv fn table(name: str, mut c: compare.Call) {
         "check" => c.run(check)
         "find_mode" => c.run<Wanted, Option<onset.core.mode.Mode>> { w => w.settings.find_mode(w.id) }
         "shortcuts" => c.run(shortcuts)
+        "suggested_answers" => c.run<onset.core.settings.Settings, Option<onset.core.ids.ProviderId>> { s => s.suggested_answers() }
         "is_a_service" => c.run<onset.core.settings.Settings, bool> { s => if s.fix_slips is .Some(id) { s.is_a_service(id) } else { false } }
         _ => {}
     }

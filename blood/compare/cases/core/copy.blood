@@ -167,6 +167,7 @@ priv fn words() -> Vec<Word> {
         Word { name: "CHATGPT_CONTINUE", text: onset.core.copy.CHATGPT_CONTINUE.clone() },
         Word { name: "CHATGPT_ABOUT", text: onset.core.copy.CHATGPT_ABOUT.clone() },
         Word { name: "CHATGPT_SIGNED_OUT", text: onset.core.copy.CHATGPT_SIGNED_OUT.clone() },
+        Word { name: "BROWSER_AGAIN", text: onset.core.copy.BROWSER_AGAIN.clone() },
         Word { name: "CHATGPT_WAITING", text: onset.core.copy.CHATGPT_WAITING.clone() },
         Word { name: "CHATGPT_WAITING_ABOUT", text: onset.core.copy.CHATGPT_WAITING_ABOUT.clone() },
         Word { name: "CHATGPT_PLAN_OFF", text: onset.core.copy.CHATGPT_PLAN_OFF.clone() },
@@ -249,6 +250,7 @@ priv fn words() -> Vec<Word> {
         Word { name: "HELPER_CONNECT", text: onset.core.copy.HELPER_CONNECT.clone() },
         Word { name: "HELPER_CONNECT_TITLE", text: onset.core.copy.HELPER_CONNECT_TITLE.clone() },
         Word { name: "HELPER_CONNECT_ANOTHER", text: onset.core.copy.HELPER_CONNECT_ANOTHER.clone() },
+        Word { name: "HELPER_OPEN_APP", text: onset.core.copy.HELPER_OPEN_APP.clone() },
         Word { name: "HELPER_ADDRESS", text: onset.core.copy.HELPER_ADDRESS.clone() },
         Word { name: "HELPER_ADDRESS_EXAMPLE", text: onset.core.copy.HELPER_ADDRESS_EXAMPLE.clone() },
         Word { name: "HELPER_ADDRESS_ABOUT", text: onset.core.copy.HELPER_ADDRESS_ABOUT.clone() },
@@ -341,6 +343,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "TALK_SAME_AS_PASTE_LAST", text: onset.core.copy.TALK_SAME_AS_PASTE_LAST.clone() },
         Word { name: "ANSWERS_ABOUT", text: onset.core.copy.ANSWERS_ABOUT.clone() },
         Word { name: "ANSWERS_CONNECT", text: onset.core.copy.ANSWERS_CONNECT.clone() },
+        Word { name: "ANSWERS_OTHER", text: onset.core.copy.ANSWERS_OTHER.clone() },
+        Word { name: "ANSWERS_ON", text: onset.core.copy.ANSWERS_ON.clone() },
         Word { name: "ASK_THINKING", text: onset.core.copy.ASK_THINKING.clone() },
         Word { name: "ASK_NOT_HEARD", text: onset.core.copy.ASK_NOT_HEARD.clone() },
         Word { name: "ASK_NOTHING_WAITS", text: onset.core.copy.ASK_NOTHING_WAITS.clone() },
@@ -416,11 +420,14 @@ priv fn words() -> Vec<Word> {
         Word { name: "THREADS_NOT_ALLOWED_ABOUT", text: onset.core.copy.THREADS_NOT_ALLOWED_ABOUT.clone() },
         Word { name: "THREADS_ALLOW", text: onset.core.copy.THREADS_ALLOW.clone() },
         Word { name: "THREADS_MAY_WRITE", text: onset.core.copy.THREADS_MAY_WRITE.clone() },
+        Word { name: "THREADS_MAY_WRITE_LITTLE", text: onset.core.copy.THREADS_MAY_WRITE_LITTLE.clone() },
+        Word { name: "THREADS_IN_BROWSER", text: onset.core.copy.THREADS_IN_BROWSER.clone() },
         Word { name: "THREADS_MAY_READ", text: onset.core.copy.THREADS_MAY_READ.clone() },
         Word { name: "THREADS_READ_ONLY", text: onset.core.copy.THREADS_READ_ONLY.clone() },
         Word { name: "THREADS_ASKS_SEVERAL", text: onset.core.copy.THREADS_ASKS_SEVERAL.clone() },
         Word { name: "THREADS_ASKS_SEVERAL_ABOUT", text: onset.core.copy.THREADS_ASKS_SEVERAL_ABOUT.clone() },
         Word { name: "THREADS_SEND", text: onset.core.copy.THREADS_SEND.clone() },
+        Word { name: "THREADS_SEND_AGAIN", text: onset.core.copy.THREADS_SEND_AGAIN.clone() },
         Word { name: "THREADS_CANCEL", text: onset.core.copy.THREADS_CANCEL.clone() },
         Word { name: "THREADS_ANSWER", text: onset.core.copy.THREADS_ANSWER.clone() },
         Word { name: "THREADS_PICK_ONE", text: onset.core.copy.THREADS_PICK_ONE.clone() },
@@ -431,13 +438,12 @@ priv fn words() -> Vec<Word> {
         Word { name: "THREADS_STEERED", text: onset.core.copy.THREADS_STEERED.clone() },
         Word { name: "THREADS_QUEUED", text: onset.core.copy.THREADS_QUEUED.clone() },
         Word { name: "THREADS_ANSWERED", text: onset.core.copy.THREADS_ANSWERED.clone() },
-        Word { name: "THREADS_NOT_SENT", text: onset.core.copy.THREADS_NOT_SENT.clone() },
         Word { name: "THREADS_SIGN_IN_ENDED", text: onset.core.copy.THREADS_SIGN_IN_ENDED.clone() },
         Word { name: "THREADS_TOO_LITTLE", text: onset.core.copy.THREADS_TOO_LITTLE.clone() },
         Word { name: "THREADS_GONE", text: onset.core.copy.THREADS_GONE.clone() },
         Word { name: "THREADS_ANSWERED_ALREADY", text: onset.core.copy.THREADS_ANSWERED_ALREADY.clone() },
         Word { name: "THREADS_REFUSED", text: onset.core.copy.THREADS_REFUSED.clone() },
-        Word { name: "THREADS_UNSURE", text: onset.core.copy.THREADS_UNSURE.clone() },
+        Word { name: "THREADS_TOO_LATE", text: onset.core.copy.THREADS_TOO_LATE.clone() },
         Word { name: "THREADS_UNSURE_ABOUT", text: onset.core.copy.THREADS_UNSURE_ABOUT.clone() },
         Word { name: "UPDATE_REPLACE_BY_HAND", text: onset.core.copy.UPDATE_REPLACE_BY_HAND.clone() },
         Word { name: "UPDATE_REOPEN", text: onset.core.copy.UPDATE_REOPEN.clone() },
@@ -542,8 +548,11 @@ priv fn say(s: Say) -> Option<str> {
         "threads_send_to" => .Some(onset.core.copy.threads_send_to(s.text))
         "threads_answer_to" => .Some(onset.core.copy.threads_answer_to(s.text))
         "threads_sent_to" => .Some(onset.core.copy.threads_sent_to(s.text))
+        "threads_not_sent_to" => .Some(onset.core.copy.threads_not_sent_to(s.text))
+        "threads_unsure_to" => .Some(onset.core.copy.threads_unsure_to(s.text))
         "connection_machines" => .Some(onset.core.copy.connection_machines(s.number % 4, (s.number >> 2) % 4))
         "connection_missing" => .Some(onset.core.copy.connection_missing(s.text))
+        "connections_missing" => .Some(onset.core.copy.connections_missing(s.list))
         "ask_not_connected" => .Some(onset.core.copy.ask_not_connected(s.text))
         "agenda_off_about" => .Some(onset.core.copy.agenda_off_about(s.text))
         "clock_time" => .Some(onset.core.copy.clock_time((s.number % 1440).to_u32(), s.number % 7 < 3))
@@ -555,6 +564,8 @@ priv fn say(s: Say) -> Option<str> {
         "agenda_several" => .Some(onset.core.copy.agenda_several(s.number % 4, (s.number >> 2) % 4))
         "answers_with" => .Some(onset.core.copy.answers_with(s.text))
         "answers_consent" => .Some(onset.core.copy.answers_consent(s.text))
+        "answers_use" => .Some(onset.core.copy.answers_use(s.text))
+        "ask_hint" => .Some(onset.core.copy.ask_hint(s.text))
         "ask_service" => .Some(onset.core.copy.ask_service(s.text))
         "ask_too_slow" => .Some(onset.core.copy.ask_too_slow(s.text))
         "ask_failed" => .Some(onset.core.copy.ask_failed(s.text))

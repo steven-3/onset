@@ -349,7 +349,7 @@ struct LiveWords: View {
     }
 }
 
-/// “Text inserted”, “Interrupted” or “Cancelled”. On a narrow phone the sign alone.
+/// “Text inserted”, “Interrupted” or “Canceled”. On a narrow phone the sign alone.
 struct BarMessage: View {
     let state: BarState
     let metrics: BarMetrics

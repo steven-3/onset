@@ -143,6 +143,9 @@ struct MenuPopover: View {
                     Text(store.availability).font(Type.label.weight(DesignTokens.TypeWeight.semibold))
                 }
                 if store.paused || !blocked { Text(hint).font(Type.body).muted().oneLine(hint) }
+                if !store.paused && !blocked && store.settings.helper.talk {
+                    Text(askHint(shortcut: store.settings.helper.talkShortcut.display)).font(Type.body).muted()
+                }
             }.accessibilityElement(children: .combine)
             Spacer(minLength: Space.small)
             if store.paused {
@@ -168,7 +171,7 @@ struct MenuPopover: View {
     private var hint: String {
         if store.paused { return "Resume Onset to use the shortcut." }
         let hold = shortcutHint(shortcut: store.settings.hotkey.display, activation: store.settings.activation)
-        return store.handsFree.wrappedValue ? hold + " · Double-tap to lock" : hold
+        return store.handsFree.wrappedValue ? hold + " · Double-tap locks" : hold
     }
 
     private var blocker: some View {

@@ -44,10 +44,14 @@ public struct FfiThreadDraft: Hashable, Sendable, Codable {
     public var text: String
     /// Why it cannot go out as it is, or empty.
     public var problem: String
+    /// Why it did not go out and what to do, above everything else, or empty.
+    public var note: String
+    /// The word on the button that opens the thread and comes first, or empty.
+    public var open: String
     public var send: String
     public var cancel: String
 
-    public init(number: UInt64, id: String, title: String, place: String, question: String, options: [String], free: Bool, text: String, problem: String, send: String, cancel: String) {
+    public init(number: UInt64, id: String, title: String, place: String, question: String, options: [String], free: Bool, text: String, problem: String, note: String, open: String, send: String, cancel: String) {
         self.number = number
         self.id = id
         self.title = title
@@ -57,6 +61,8 @@ public struct FfiThreadDraft: Hashable, Sendable, Codable {
         self.free = free
         self.text = text
         self.problem = problem
+        self.note = note
+        self.open = open
         self.send = send
         self.cancel = cancel
     }

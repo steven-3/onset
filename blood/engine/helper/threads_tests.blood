@@ -104,7 +104,7 @@ test "status comes as rows from the machines, without a service" {
     b.hear(listed(1, [], ""))
     assert b.card().starts_with("Running now")
     b.asks("anything waiting for me", [some()[0].clone()])
-    assert b.card() == "No thread waits for you"
+    assert b.card() == "Nothing is waiting for you"
     b.asks("did anything fail", some())
     assert b.card().starts_with("Failed today | Failed 1 h")
 }
@@ -199,7 +199,7 @@ test "a message goes out only for a click, as it stands on the card" {
     assert !b.desk.send_draft(draft.number + 1, draft.text, b.now) && !b.desk.send_draft(draft.number, "  ", b.now) && b.sends().is_empty()
     assert b.view().card is .Some(empty) && empty.draft is .Some(told) && told.problem == onset.core.copy.THREADS_EMPTY
     assert b.desk.send_draft(draft.number, "Run\u{202e} all tests\nand lint", b.now)
-    assert b.sends() == "{\"do\":\"send\",\"id\":3,\"server\":\"$MINI\",\"thread\":\"login\",\"text\":\"Run all tests\\nand lint\"}"
+    assert b.sends() == "{\"do\":\"send\",\"id\":3,\"server\":\"$MINI\",\"thread\":\"login\",\"text\":\"Run all tests\\nand lint\",\"key\":\"$NOW-3\",\"until\":${NOW + SEND_BY_MS}}"
     // Once.
     assert !b.desk.send_draft(draft.number, draft.text, b.now)
     b.hear("{\"event\":\"sent\",\"id\":3,\"how\":\"steered\"}")
@@ -246,9 +246,10 @@ test "an answer is one of the options, and its value goes out" {
     assert draft.text == "Red" && draft.question == "Which color?" && draft.options == ["Dark blue", "Red"] && !draft.free
     assert !b.desk.send_draft(draft.number, "Green", b.now) && b.sends().is_empty()
     assert b.desk.send_draft(draft.number, "Dark blue", b.now)
-    assert b.sends() == "{\"do\":\"answer\",\"id\":4,\"server\":\"$MINI\",\"answer\":{\"thread\":\"mail\",\"request\":\"r\",\"question\":\"q\",\"value\":\"blue\",\"many\":false}}"
+    assert b.sends() == "{\"do\":\"answer\",\"id\":4,\"server\":\"$MINI\",\"answer\":{\"thread\":\"mail\",\"request\":\"r\",\"question\":\"q\",\"value\":\"blue\",\"many\":false},\"until\":${NOW + SEND_BY_MS}}"
     b.now += SEND_MS
-    assert b.card().starts_with("Your message may not have arrived")
+    assert b.card().starts_with("Did “Send mail in the evening” get it?")
+    assert b.draft() is .Some(kept) && kept.text == "Dark blue" && kept.options == ["Dark blue", "Red"]
 }
 
 test "options are found by name, number and place" {
@@ -285,7 +286,7 @@ test "nothing is written without the switch and the permission" {
 
     b.asks("tell the login thread to also run the tests", some())
     let .Some(card) = b.view().card else { assert false }
-    assert card.draft is .None && card.allow is .Some(allow) && allow.server == MINI
+    assert card.draft is .None && card.allow is .Some(allow) && allow.server == MINI && b.view().writing[0].line == onset.core.copy.THREADS_READ_ONLY
     b.desk.allow_writing(MINI)
     // In the browser now. The words are still there afterwards.
     b.now += MINUTE
@@ -293,6 +294,195 @@ test "nothing is written without the switch and the permission" {
     assert b.view().card is .Some(next) && next.draft is .Some(draft) && draft.text == "Also run the tests"
     b.choice.write_threads = false
     assert b.view().card is .None
+}
+
+// A message that did not go out.
+
+priv fn Bench.draft(mut b: Bench) -> Option<Draft> { if b.view().card is .Some(card) { card.draft.clone() } else { .None } }
+
+/// Sends the draft that is on the card, and gives the frame that went out.
+priv fn Bench.send(mut b: Bench, text: str) -> str {
+    let _ = b.sends()
+    let .Some(draft) = b.draft() else { return "no draft" }
+    if !b.desk.send_draft(draft.number, text, b.now) { return "not sent" }
+    b.sends()
+}
+
+priv fn Bench.fails(mut b: Bench, why: str) { b.hear("{\"event\":\"not_sent\",\"id\":${b.desk.ask.threads.last_id},\"why\":\"$why\"}") }
+
+/// A message to the login thread that was sent.
+priv fn sent(full: bool) -> Bench {
+    let b = bench()
+    let _ = b.say("tell the login thread to also run the tests")
+    b.hear(std.text.replace(listed(1, some(), ""), "\"settled\"", "\"full\":$full,\"settled\""))
+    assert b.send("Run the tests twice").contains("\"do\":\"send\"")
+    b
+}
+
+/// The name of the message in a frame.
+priv fn key(frame: str) -> str {
+    let parts = frame.split("\"key\":\"")
+    if parts.len() != 2 { return "" }
+    let rest = parts[1].split("\"")
+    rest[0].clone()
+}
+
+test "a message that T3 Code refuses is a draft again" {
+    for why in ["too_late", "gone", "answered_already", "refused", "something_new"] {
+        let b = sent(false)
+        b.fails(why)
+        let .Some(draft) = b.draft() else { assert false }
+        assert draft.text == "Run the tests twice" && !draft.note.is_empty() && draft.send == "Send"
+        assert b.card() == "Not sent to “Fix the login page” | ${draft.note}"
+        assert draft.open.is_empty() == (why is "too_late" | "gone")
+        // Escape and an hour do not take it, and a yes does not send it.
+        assert !b.desk.escape()
+        b.now += HOUR
+        let _ = b.say("yes")
+        assert b.draft() == .Some(draft.clone()) && b.sends().is_empty()
+        assert b.send(draft.text).contains("Run the tests twice")
+        b.hear("{\"event\":\"sent\",\"id\":${b.desk.ask.threads.last_id},\"how\":\"started\"}")
+        assert b.card().starts_with("Sent to") && b.draft() is .None
+    }
+}
+
+test "without the permission the message waits for it" {
+    for why in ["not_allowed", "sign_in_needed", "too_little"] {
+        let b = sent(false)
+        b.fails(why)
+        let .Some(draft) = b.draft() else { assert false }
+        assert draft.text == "Run the tests twice" && draft.note.contains("Full access") && b.send(draft.text) == "not sent"
+        assert b.view().card is .Some(card) && card.allow is .Some(allow) && allow.server == MINI
+        b.desk.allow_writing(MINI)
+        assert b.sends() == "{\"do\":\"allow\",\"server\":\"$MINI\"}"
+        b.now += 10 * MINUTE
+        b.hear("{\"event\":\"not_allowed\",\"server\":\"$MINI\",\"why\":\"timed_out\"}")
+        assert b.draft() is .Some(still) && still.text == draft.text && still.number == draft.number
+        b.desk.allow_writing(MINI)
+        if why == "too_little" {
+            // Less than before does not help.
+            b.hear("{\"event\":\"allowed\",\"server\":\"$MINI\",\"limited\":true}")
+            assert b.draft() is .Some(less) && less.note == onset.core.copy.THREADS_TOO_LITTLE
+        }
+        b.hear("{\"event\":\"allowed\",\"server\":\"$MINI\",\"limited\":false}")
+        let .Some(next) = b.draft() else { assert false }
+        // The number stays, and with it what was typed meanwhile.
+        assert next.text == draft.text && next.number == draft.number && next.note.is_empty() && b.card().starts_with("Send to")
+        assert b.send(next.text).contains("Run the tests twice")
+    }
+}
+
+test "too little is said before the user writes" {
+    let b = bench()
+    b.hear("{\"event\":\"state\",\"servers\":[{\"server\":\"$MINI\",\"name\":\"Mini\",\"state\":\"connected\",\"writes\":true,\"limited\":true}]}")
+    let writing = b.view().writing
+    assert writing[0].allowed && writing[0].line == onset.core.copy.THREADS_MAY_WRITE_LITTLE && writing[0].button == onset.core.copy.THREADS_ALLOW
+    let _ = b.say("tell the login thread to also run the tests")
+    b.hear(std.text.replace(listed(1, some(), ""), "\"settled\"", "\"full\":true,\"settled\""))
+    assert b.card() == "T3 Code has not allowed Buddy to write | ${onset.core.copy.THREADS_TOO_LITTLE}" && b.draft() is .None
+    b.hear("{\"event\":\"allowed\",\"server\":\"$MINI\",\"limited\":false}")
+    assert b.draft() is .Some(draft) && draft.text == "Also run the tests" && b.view().writing[0].button.is_empty()
+}
+
+test "a message without an answer goes again as the same one" {
+    let b = sent(false)
+    let first = b.desk.ask.threads.last_id
+    b.now += SEND_MS
+    let .Some(draft) = b.draft() else { assert false }
+    assert b.card().starts_with("Did “Fix the login page” get it?") && draft.text == "Run the tests twice"
+    assert draft.note == onset.core.copy.THREADS_UNSURE_ABOUT && draft.open == "Open" && draft.send == "Send again"
+    let again = b.send(draft.text)
+    assert key(again) == "$NOW-$first"
+    b.fails("unsure")
+    // Other words are another message, and so are the same after T3 Code said no.
+    assert key(b.send("Run them once")) != "$NOW-$first"
+    for before in ["", "unsure"] {
+        let c = sent(false)
+        if !before.is_empty() {
+            c.fails(before)
+            assert key(c.send("Run the tests twice")) == "$NOW-$first"
+        }
+        c.fails("refused")
+        let new = key(c.send("Run the tests twice"))
+        assert !new.is_empty() && new != "$NOW-$first"
+    }
+    // Without the permission it is as unsure as before.
+    let d = sent(false)
+    d.fails("unsure")
+    let _ = d.send("Run the tests twice")
+    d.fails("sign_in_needed")
+    assert d.card().starts_with("Did “Fix the login page” get it?") && d.view().card is .Some(card) && card.allow is .Some(_)
+    d.hear("{\"event\":\"allowed\",\"server\":\"$MINI\",\"limited\":false}")
+    assert d.draft() is .Some(unsure) && unsure.note == onset.core.copy.THREADS_UNSURE_ABOUT
+}
+
+test "what the helper dropped was not sent" {
+    let b = sent(false)
+    let id = b.desk.ask.threads.last_id
+    b.now += SEND_MS
+    let .Some(before) = b.draft() else { assert false }
+    b.now += 2_000
+    b.hear("{\"event\":\"not_sent\",\"id\":$id,\"why\":\"too_late\"}")
+    let .Some(draft) = b.draft() else { assert false }
+    assert draft.note == onset.core.copy.THREADS_TOO_LATE && draft.number == before.number && draft.send == "Send"
+}
+
+test "a message is not lost behind something else" {
+    for way in 0..4 {
+        let b = sent(false)
+        let id = b.desk.ask.threads.last_id
+        // The card is gone before the answer comes, or the message was on it again already.
+        if way == 2 { b.fails("refused") }
+        if way == 1 { assert b.desk.escape() } else if way == 3 { b.desk.opened() } else { let _ = b.say("take a screenshot") }
+        if way == 0 {
+            b.desk.talk_done(.ShotCopied, b.now)
+            b.hear("{\"event\":\"not_sent\",\"id\":$id,\"why\":\"refused\"}")
+            assert b.draft() is .None && !b.card().starts_with("Not sent")
+            b.now += MINUTE
+        }
+        // The helper died with it.
+        if way is 1 | 3 {
+            assert b.draft() is .None && b.desk.view(b.choice, FREE, b.now).wake_at == .Some(NOW + SEND_MS)
+            b.desk.ended()
+            b.now += SEND_MS
+        }
+        assert b.draft() is .Some(draft) && draft.text == "Run the tests twice"
+        let _ = b.say("never mind")
+        assert b.draft() is .None
+        b.now += HOUR
+        assert b.draft() is .None
+    }
+    let fine = sent(false)
+    let _ = fine.desk.escape()
+    fine.hear("{\"event\":\"sent\",\"id\":${fine.desk.ask.threads.last_id},\"how\":\"started\"}")
+    fine.now += SEND_MS
+    assert fine.card().is_empty()
+}
+
+test "Cancel and the switch give up a message" {
+    for way in 0..2 {
+        let b = sent(false)
+        b.fails("refused")
+        assert b.draft() is .Some(_)
+        if way == 0 { b.desk.cancel_draft() } else { b.choice.write_threads = false }
+        assert b.draft() is .None
+        b.choice.write_threads = true
+        assert b.draft() is .None
+    }
+}
+
+test "a permission that T3 Code could not be told about is said" {
+    let b = bench()
+    b.choice.write_threads = false
+    let _ = b.view()
+    b.hear("{\"event\":\"forbidden\",\"server\":\"$MINI\",\"revoked\":false}")
+    assert b.desk.view(b.choice, FREE, b.now).not_revoked
+    // The reading sign-in is over, and the other one is not.
+    let c = bench()
+    c.hear("{\"event\":\"sign_in_needed\",\"server\":\"$MINI\"}")
+    let _ = c.desk.disconnect(MINI)
+    c.hear("{\"event\":\"disconnected\",\"server\":\"$MINI\",\"revoked\":false}")
+    assert c.desk.view(c.choice, FREE, c.now).not_revoked
 }
 
 test "a start opens no page" {

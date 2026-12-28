@@ -40,6 +40,11 @@ extension FfiThreadState {
     }
 }
 
+extension FfiThreadDraft {
+    /// Between the title and the text: why it did not go out, then what the thread asked, else its project.
+    var about: [String] { [note, question.isEmpty && note.isEmpty ? place : question].filter { !$0.isEmpty } }
+}
+
 /// Where the parts of a draft stand, from the top left corner of the card.
 struct DraftLayout {
     let draft: FfiThreadDraft

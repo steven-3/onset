@@ -296,7 +296,7 @@ extension HistoryEntry {
         switch status {
         case .delivered: nil
         case .notPasted(let reason): notPastedReason(reason: reason.record, blockedBy: blockedBy)
-        case .cancelled: "The dictation was cancelled"
+        case .cancelled: "The dictation was canceled"
         }
     }
 

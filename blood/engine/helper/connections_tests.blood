@@ -43,6 +43,13 @@ test "T3 Code says what stands in the way of the machine that needs the user" {
     assert row(trying, Around {}, "t3_code")?.state is .Connecting
 }
 
+test "what everybody has comes before the programs of a few" {
+    let ids: Vec<str> = []
+    let d = desk([])
+    for one in d.connections(Around {}) { ids.push(one.id.clone()) }
+    assert ids == ["calendar", "reminders", "t3_code", "claude_code", "codex", "grok", "grok_bot"]
+}
+
 test "the calendar offers what helps with what macOS says" {
     let refused = row(desk([]), Around { calendar: .Some(.Refused) }, "calendar")?
     assert refused.state is .NeedsYou && refused.action is .Some(action) && action.step is .SystemSettings

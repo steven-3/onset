@@ -275,7 +275,7 @@ pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 10] = [
     },
 ]
 
-priv fn activation_choices() -> Vec<SettingChoice> { [SettingChoice { id: "hold", label: "Hold to talk" }, SettingChoice { id: "toggle", label: "Toggle" }, SettingChoice { id: "hold_and_double_tap", label: "Hold and double-tap" }] }
+priv fn activation_choices() -> Vec<SettingChoice> { [SettingChoice { id: "hold", label: "Hold to dictate" }, SettingChoice { id: "toggle", label: "Toggle" }, SettingChoice { id: "hold_and_double_tap", label: "Hold and double-tap" }] }
 priv fn delivery_choices() -> Vec<SettingChoice> { [SettingChoice { id: "true", label: "Paste at cursor" }, SettingChoice { id: "false", label: "Clipboard only" }] }
 priv fn update_channel_choices() -> Vec<SettingChoice> { [SettingChoice { id: "stable", label: "Stable" }, SettingChoice { id: "nightly", label: "Nightly" }] }
 
@@ -287,7 +287,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "hotkey"
             group: .Dictation
-            label: "Hold to talk"
+            label: "Hold to dictate"
             help: "Release to insert text. Esc cancels."
             kind: .Shortcut
             default_value: .Shortcut(defaults.hotkey.clone())
@@ -509,7 +509,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.waiting"
             group: .Helper
-            label: "When a thread waits for me"
+            label: "When an agent waits for me"
             help: "Shows its question. The menu keeps it until it is answered."
             kind: .Switch
             default_value: .Bool(defaults.helper.waiting)
@@ -518,7 +518,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.finished"
             group: .Helper
-            label: "When a thread has finished"
+            label: "When an agent has finished"
             help: "Shows its name for a moment."
             kind: .Switch
             default_value: .Bool(defaults.helper.finished)
@@ -527,7 +527,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.failed"
             group: .Helper
-            label: "When a thread has failed"
+            label: "When an agent has failed"
             help: "Shows its name for a moment."
             kind: .Switch
             default_value: .Bool(defaults.helper.failed)
@@ -546,7 +546,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "helper.write_threads"
             group: .Helper
             label: "Let Buddy answer threads"
-            help: "You see every message first and press Send. T3 Code asks for permission in your browser."
+            help: "You see every message first and press Send. T3 Code asks in your browser: pick Full access there, or Buddy cannot write to most threads."
             kind: .Switch
             default_value: .Bool(defaults.helper.write_threads)
             platforms: [.MacOs]

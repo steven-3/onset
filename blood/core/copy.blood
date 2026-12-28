@@ -29,7 +29,7 @@ pub const BLOCKED_BY_SYSTEM: str = "A macOS password window"
 /// It may be the app in front as well as one behind it.
 pub const BLOCKED_BY_UNKNOWN: str = "An app"
 
-pub const HISTORY_STATUS_CANCELLED: str = "Cancelled"
+pub const HISTORY_STATUS_CANCELLED: str = "Canceled"
 pub const HISTORY_OFF: str = "History is off"
 pub const HISTORY_EMPTY_PASTE: str = "Your first dictation will appear here."
 pub const HISTORY_EMPTY_COPY: str = "Dictations will be copied to the clipboard."
@@ -86,7 +86,7 @@ pub fn only_language(name: str) -> str { "This speech model knows only ${name}."
 pub const PASTE_LAST_ABOUT: str = "Puts your last dictation where the cursor is now. Your clipboard stays as it was."
 pub const PASTE_LAST_RECORD: str = "Press the keys that paste your last dictation."
 pub const PASTE_LAST_NEEDS_KEY: str = "Add a letter or another key to this shortcut."
-pub const PASTE_LAST_SAME_KEYS: str = "Hold to talk uses these keys. Choose other ones."
+pub const PASTE_LAST_SAME_KEYS: str = "Hold to dictate uses these keys. Choose other ones."
 pub const PASTE_LAST_NOTHING: str = "No dictation to paste"
 
 pub const HISTORY_RAW: str = "What you said"
@@ -244,6 +244,7 @@ pub const SERVICE_NOT_AVAILABLE: str = "Not available"
 pub const CHATGPT_CONTINUE: str = "Continue with ChatGPT"
 pub const CHATGPT_ABOUT: str = "Fix spoken mistakes with your ChatGPT plan."
 pub const CHATGPT_SIGNED_OUT: str = "After sign-in, you choose whether to turn on Fix my slips. Onset charges nothing."
+pub const BROWSER_AGAIN: str = "Open browser again"
 pub const CHATGPT_WAITING: str = "Finish signing in to ChatGPT"
 pub const CHATGPT_WAITING_ABOUT: str = "Allow Onset to use your plan in the browser, then return here."
 pub const CHATGPT_PLAN_OFF: str = "Allow Onset to use your plan"
@@ -396,7 +397,7 @@ pub fn update_done(version: str) -> str { "Onset is now version ${version}" }
 
 /// What starts a dictation. Under the state in the window.
 pub fn shortcut_hint(shortcut: str, activation: onset.core.settings.Activation) -> str {
-    if activation is .Toggle { "Press $shortcut to talk" } else { "Hold $shortcut to talk" }
+    if activation is .Toggle { "Press $shortcut to dictate" } else { "Hold $shortcut to dictate" }
 }
 
 /// Under the state in the sidebar.
@@ -681,9 +682,10 @@ pub const HELPER_ABOUT: str = "Tells you when a thread waits for you, has finish
 pub const HELPER_CONNECT: str = "Connect…"
 pub const HELPER_CONNECT_TITLE: str = "Connect T3 Code"
 pub const HELPER_CONNECT_ANOTHER: str = "Another machine"
-pub const HELPER_ADDRESS: str = "Address"
+pub const HELPER_OPEN_APP: str = "Open T3 Code"
+pub const HELPER_ADDRESS: str = "MCP URL"
 pub const HELPER_ADDRESS_EXAMPLE: str = "https://my-mac.example.ts.net/mcp"
-pub const HELPER_ADDRESS_ABOUT: str = "In T3 Code, open Settings > Sharing & access and copy the MCP URL. T3 Code on another machine needs Tailscale HTTPS or T3 Connect, in the same place."
+pub const HELPER_ADDRESS_ABOUT: str = "In T3 Code, open Settings > Sharing & access and copy the MCP URL. If T3 Code runs on another machine, first turn on Tailscale HTTPS or T3 Connect there."
 pub const HELPER_ASKING: str = "Looking for T3 Code…"
 pub const HELPER_IN_BROWSER: str = "Finish in your browser"
 pub const HELPER_IN_BROWSER_ABOUT: str = "Allow Onset to read your threads, then return here. A code it may ask for is in T3 Code, under Settings > Sharing & access."
@@ -698,7 +700,7 @@ pub const HELPER_UNREACHABLE: str = "Cannot be reached. Check that this machine 
 pub const HELPER_TOO_OLD: str = "Its T3 Code is too old for this. Update T3 Code there. Onset looks again every hour."
 pub const HELPER_LOCKED: str = "The Keychain does not give Onset the sign-in. Unlock it, and Onset connects by itself."
 pub const HELPER_BAD_ADDRESS: str = "This address does not work. Copy the MCP URL from T3 Code. It starts with https://, or with http://localhost for T3 Code on this Mac."
-pub const HELPER_NOT_FOUND: str = "No T3 Code answers at this address. Check the address, and that T3 Code runs there."
+pub const HELPER_NOT_FOUND: str = "T3 Code did not answer. Check the MCP URL, that T3 Code is open there, and your connection."
 pub const HELPER_DENIED: str = "The sign-in was declined in the browser."
 pub const HELPER_TIMED_OUT: str = "The browser did not come back. Try again."
 pub const HELPER_NO_TOKEN: str = "T3 Code did not finish the sign-in. Try again."
@@ -773,11 +775,14 @@ pub const THREADS_NOT_ALLOWED: str = "T3 Code has not allowed Buddy to write"
 pub const THREADS_NOT_ALLOWED_ABOUT: str = "Allow it in your browser and pick Full access there. With less, Buddy can only write to threads that ask before they act."
 pub const THREADS_ALLOW: str = "Allow in browser"
 pub const THREADS_MAY_WRITE: str = "Buddy may write to its threads."
+pub const THREADS_MAY_WRITE_LITTLE: str = "Buddy may only write to threads that ask before they act. Allow it again and pick Full access."
+pub const THREADS_IN_BROWSER: str = "Continue in your browser and pick Full access there."
 pub const THREADS_MAY_READ: str = "Buddy may only read its threads until you allow more in your browser."
 pub const THREADS_READ_ONLY: str = "T3 Code only allowed reading. Allow it again and pick Full access."
 pub const THREADS_ASKS_SEVERAL: str = "asks several questions"
 pub const THREADS_ASKS_SEVERAL_ABOUT: str = "Answer them in T3 Code."
 pub const THREADS_SEND: str = "Send"
+pub const THREADS_SEND_AGAIN: str = "Send again"
 pub const THREADS_CANCEL: str = "Cancel"
 pub const THREADS_ANSWER: str = "Answer"
 pub const THREADS_PICK_ONE: str = "Pick one of its answers."
@@ -788,14 +793,13 @@ pub const THREADS_STARTED: str = "The thread runs now."
 pub const THREADS_STEERED: str = "The agent reads it while it works."
 pub const THREADS_QUEUED: str = "The agent reads it when its turn ends."
 pub const THREADS_ANSWERED: str = "The agent goes on with your answer."
-pub const THREADS_NOT_SENT: str = "Your message was not sent"
-pub const THREADS_SIGN_IN_ENDED: str = "The permission to write has ended. Allow it again in your browser."
+pub const THREADS_SIGN_IN_ENDED: str = "The permission to write has ended. Allow it again and pick Full access."
 pub const THREADS_TOO_LITTLE: str = "This thread may do more than T3 Code lets Buddy do. Allow it again and pick Full access."
-pub const THREADS_GONE: str = "The thread is gone."
-pub const THREADS_ANSWERED_ALREADY: str = "Its question was already answered."
-pub const THREADS_REFUSED: str = "T3 Code did not take it. Write it there."
-pub const THREADS_UNSURE: str = "Your message may not have arrived"
-pub const THREADS_UNSURE_ABOUT: str = "T3 Code did not answer. Look there before you send it again."
+pub const THREADS_GONE: str = "The thread is gone. Copy your message before you cancel."
+pub const THREADS_ANSWERED_ALREADY: str = "Its question was already answered. You can send this as a message."
+pub const THREADS_REFUSED: str = "T3 Code did not take it. You can write it there."
+pub const THREADS_TOO_LATE: str = "T3 Code did not answer in time. Nothing was sent."
+pub const THREADS_UNSURE_ABOUT: str = "T3 Code did not answer. Your message may have arrived, so look there first."
 
 /// How long something takes or is ago, for a narrow column.
 pub fn threads_span(ms: u64) -> str {
@@ -827,6 +831,12 @@ pub fn threads_sent_to(title: str) -> str {
     "Sent to “$title”"
 }
 
+/// Above a message that did not go out.
+pub fn threads_not_sent_to(title: str) -> str { "Not sent to “$title”" }
+
+/// Above one that nobody answered for.
+pub fn threads_unsure_to(title: str) -> str { "Did “$title” get it?" }
+
 // What Onset is connected to, one row each (docs/HELPER.md).
 pub const HELPER_ALERTS: str = "Alerts"
 pub const HELPER_ALERTS_ABOUT: str = "Buddy tells you about threads in T3 Code and sessions in a terminal."
@@ -847,7 +857,7 @@ pub const CONNECTION_AGENT_NOT_WRITTEN: str = "Onset could not write its setting
 pub const CONNECTION_GROK: str = "Grok"
 pub const CONNECTION_GROK_ABOUT: str = "Answers your questions, with your own xAI key."
 pub const CONNECTION_GROK_ANSWERS: str = "Answers your questions."
-pub const CONNECTION_GROK_NOT_ASKED: str = "Connected. Choose it under “Answer questions” to ask it."
+pub const CONNECTION_GROK_NOT_ASKED: str = "Connected. Choose it above to ask it."
 pub const CONNECTION_GROK_BOT: str = "Grok Bot"
 pub const CONNECTION_GROK_BOT_ABOUT: str = "Say “ask Grok Bot” and your question. It opens there, ready to send."
 // After the name of an agent, for “is Codex done?”.
@@ -858,6 +868,12 @@ pub const ASK_GROK_BOT_EMPTY_ABOUT: str = "Say “ask Grok Bot what is new today
 
 /// A connection whose program is not installed.
 pub fn connection_missing(name: str) -> str { "$name is not on this Mac." }
+
+/// The programs that are not here share one line under the connections.
+pub fn connections_missing(names: [str]) -> str {
+    let once = if names.len() == 1 { "it is" } else { "they are" }
+    "Buddy also works with ${and_list(names)} once $once on this Mac."
+}
 
 /// The user asked for an agent or an app that Onset does not know yet.
 pub fn ask_not_connected(name: str) -> str { "$name is not connected" }
@@ -881,7 +897,7 @@ pub const AGENDA_TOMORROW: str = "Tomorrow"
 pub const AGENDA_OFF: str = "Buddy won’t show these alerts"
 pub const AGENDA_ABOUT: str = "Tells you at the right moment. Stays on this Mac unless a service answers your questions."
 pub const AGENDA_ALLOW: str = "Allow…"
-pub const AGENDA_SYSTEM_SETTINGS: str = "System Settings…"
+pub const AGENDA_SYSTEM_SETTINGS: str = "Open System Settings"
 pub const AGENDA_ASKING: str = "macOS asks you now whether Onset may read it."
 pub const AGENDA_CALENDAR_UNASKED: str = "macOS has to allow Onset to read your calendars."
 pub const AGENDA_CALENDAR_REFUSED: str = "macOS does not let Onset read your calendars. Allow full access for Onset in System Settings."
@@ -942,13 +958,15 @@ pub const BUDDY_ANSWERING: str = "Answering"
 pub const TALK_TO_ONSET: str = "Talk to Blood Buddy"
 pub const TALK_ABOUT: str = "Try “what’s next” or “remind me at 5 to call the bank”. Never typed and never kept."
 pub const TALK_RECORD: str = "Press the keys you want to hold while you talk to Buddy."
-pub const TALK_SAME_AS_HOLD: str = "Hold to talk and Talk to Blood Buddy would share keys. Choose other ones."
+pub const TALK_SAME_AS_HOLD: str = "Hold to dictate and Talk to Blood Buddy would share keys. Choose other ones."
 pub const TALK_SAME_AS_PASTE_LAST: str = "Paste last dictation and Talk to Blood Buddy would share keys. Choose other ones."
-pub const ANSWERS_ABOUT: str = "A connected service answers other questions. Without it, your words stay on this Mac."
-pub const ANSWERS_CONNECT: str = "Connect a service…"
+pub const ANSWERS_ABOUT: str = "For anything but your day and reminders, Buddy asks a service you connect. Without one, your words stay on this Mac."
+pub const ANSWERS_CONNECT: str = "Connect ChatGPT…"
+pub const ANSWERS_OTHER: str = "Other service"
+pub const ANSWERS_ON: str = "Buddy can answer your questions now."
 pub const ASK_THINKING: str = "Thinking…"
 pub const ASK_NOT_HEARD: str = "Buddy missed that. Try again."
-pub const ASK_NOTHING_WAITS: str = "No thread waits for you"
+pub const ASK_NOTHING_WAITS: str = "Nothing is waiting for you"
 pub const ASK_NOTHING_NEXT: str = "Nothing is coming up"
 pub const ASK_NOTHING_TODAY: str = "Nothing more today"
 pub const ASK_NOTHING_TOMORROW: str = "Nothing tomorrow"
@@ -988,6 +1006,12 @@ pub const ASK_OFFLINE: str = "No connection"
 pub const ASK_TRY_AGAIN: str = "Try again in a moment."
 
 pub fn answers_with(service: str) -> str { "Answer questions with $service" }
+
+/// Chooses a service that is connected already.
+pub fn answers_use(service: str) -> str { "Use $service" }
+
+/// How to call Buddy, wherever that helps.
+pub fn ask_hint(shortcut: str) -> str { "Hold $shortcut to ask Buddy" }
 
 /// All that a question sends, before and after the switch is on.
 pub fn answers_consent(service: str) -> str {

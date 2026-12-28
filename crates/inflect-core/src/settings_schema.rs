@@ -311,7 +311,7 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
 const ACTIVATION_CHOICES: &[SettingChoice] = &[
     SettingChoice {
         id: "hold",
-        label: "Hold to talk",
+        label: "Hold to dictate",
     },
     SettingChoice {
         id: "toggle",
@@ -353,7 +353,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "hotkey",
             group: SettingGroup::Dictation,
-            label: "Hold to talk",
+            label: "Hold to dictate",
             help: "Release to insert text. Esc cancels.",
             kind: SettingKind::Shortcut,
             default: SettingValue::Shortcut(defaults.hotkey),
@@ -610,7 +610,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.waiting",
             group: SettingGroup::Helper,
-            label: "When a thread waits for me",
+            label: "When an agent waits for me",
             help: "Shows its question. The menu keeps it until it is answered.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.helper.waiting),
@@ -620,7 +620,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.finished",
             group: SettingGroup::Helper,
-            label: "When a thread has finished",
+            label: "When an agent has finished",
             help: "Shows its name for a moment.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.helper.finished),
@@ -629,7 +629,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.failed",
             group: SettingGroup::Helper,
-            label: "When a thread has failed",
+            label: "When an agent has failed",
             help: "Shows its name for a moment.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.helper.failed),
@@ -648,7 +648,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "helper.write_threads",
             group: SettingGroup::Helper,
             label: "Let Buddy answer threads",
-            help: "You see every message first and press Send. T3 Code asks for permission in your browser.",
+            help: "You see every message first and press Send. T3 Code asks in your browser: pick Full access there, or Buddy cannot write to most threads.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.helper.write_threads),
             platforms: &[SettingPlatform::MacOs],

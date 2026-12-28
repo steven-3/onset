@@ -169,10 +169,10 @@ import ServiceManagement
     }
     func request(_ kind: PermissionKind) async {
         do {
-            if permissions[kind] != .denied || kind != .microphone {
-                permissions[kind] = try await engine.request(kind)
-            }
-            if permissions[kind] != .granted { try engine.openSettings(kind) }
+            let asks = kind == .microphone && permissions[kind] != .denied
+            if asks || kind != .microphone { permissions[kind] = try await engine.request(kind) }
+            // Somebody who has just said no to macOS is told where to change it, and not sent there.
+            if permissions[kind] != .granted && !asks { try engine.openSettings(kind) }
             refreshPermissions()
         } catch { self.error = error.userMessage }
     }

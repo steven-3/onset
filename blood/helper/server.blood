@@ -2,8 +2,8 @@
 namespace onset_helper.server
 
 pub enum Order {
-    /// `writer` is the sign-in that may write, if there is one.
-    Follow { token: str, writer: Option<str> }
+    /// `writer` is the sign-in that may write. Either may be missing.
+    Follow { token: Option<str>, writer: Option<str> }
     SignIn
     SignOut
     Retry
@@ -21,8 +21,8 @@ pub enum Order {
     Threads { id: u64 }
     Read { id: u64, threads: Vec<str>, since: i64 }
     Asks { id: u64, thread: str }
-    Send { id: u64, thread: str, text: str }
-    Answer { id: u64, answer: onset_helper.look.Answer }
+    Send { id: u64, thread: str, text: str, key: str, until: i64 }
+    Answer { id: u64, answer: onset_helper.look.Answer, until: i64 }
 }
 
 /// Whether the streams end for it. What the user asks is answered beside them.
@@ -43,7 +43,7 @@ pub enum Report {
     NoLongerWaiting { ids: Vec<str> }
     /// The page to open for the sign-in that may write, and how it ended.
     AllowPage { url: str }
-    Allowed { writer: str }
+    Allowed { writer: str, limited: bool }
     NotAllowed { why: onset_helper.sign_in.Refusal }
     Forbidden { revoked: bool }
     /// None when the server did not answer.
@@ -184,7 +184,7 @@ fn Follower.obey(
     match order {
         .Retry => {}
         .Follow { token, writer } => {
-            f.token = .Some(token.clone())
+            f.token = token.clone()
             f.writer = writer.clone()
         }
         .Allow => {
@@ -192,7 +192,7 @@ fn Follower.obey(
                 { url => f.tell(office, .AllowPage { url: url.clone() }) },
                 { => is_wanted_elsewhere(orders) })
             match signed_in {
-                .Ok(token) => f.tell(office, .Allowed { writer: token.clone() })
+                .Ok(given) => f.tell(office, .Allowed { writer: given.token.clone(), limited: given.limited })
                 // Nobody asks about a page that another one took the place of.
                 .Err(why) => if !is_wanted_elsewhere(orders) { f.tell(office, .NotAllowed { why }) }
             }
@@ -203,12 +203,12 @@ fn Follower.obey(
                 { url => f.tell(office, .Page { url: url.clone() }) },
                 { => is_wanted_elsewhere(orders) })
             match signed_in {
-                .Ok(token) => {
+                .Ok(given) => {
                     // One sign-in for each server, or the old one stays in T3 Code's list.
                     if old is .Some(before) { let _ = onset_helper.sign_in.revoke(client, f.server, before, f.limits) }
-                    f.token = .Some(token.clone())
+                    f.token = .Some(given.token.clone())
                     f.start_over()
-                    f.tell(office, .SignedIn { token: token.clone() })
+                    f.tell(office, .SignedIn { token: given.token.clone() })
                 }
                 .Err(why) => {
                     f.tell(office, .NotSignedIn { why })
@@ -218,9 +218,9 @@ fn Follower.obey(
             }
         }
         .SignOut => {
-            let token = std.mem.replace(mut f.token, .None)
-            let revoked = token is .Some(there) && onset_helper.sign_in.revoke(client, f.server, there, f.limits)
-            if std.mem.replace(mut f.writer, .None) is .Some(writer) { let _ = onset_helper.sign_in.revoke(client, f.server, writer, f.limits) }
+            let (token, writer) = (std.mem.replace(mut f.token, .None), std.mem.replace(mut f.writer, .None))
+            let revoked = token is .Some(_) || writer is .Some(_)
+            for one in [token, writer] { if one is .Some(there) && !onset_helper.sign_in.revoke(client, f.server, there, f.limits) { revoked = false } }
             let _ = f.watch.end()
             f.start_over()
             f.tell(office, .SignedOut { revoked })
@@ -256,8 +256,8 @@ fn Follower.serve(mut f: Follower, order: Order, client: onset.os.mac.http.Clien
             let approval: Option<Option<str>> = if asks is .Some(.None) { try f.approval(client, thread) } else { .Some(.None) }
             f.tell(office, .Asks { id, reached: asks is .Some(_) && approval is .Some(_), asks: asks ?? .None, approval: approval ?? .None })
         }
-        .Send { id, thread, text } => f.tell(office, .Written { id, result: f.send(client, thread, text) })
-        .Answer { id, answer } => f.tell(office, .Written { id, result: f.answer(client, answer) })
+        .Send { id, thread, text, key, until } => f.tell(office, .Written { id, result: f.send(client, thread, text, key, until) })
+        .Answer { id, answer, until } => f.tell(office, .Written { id, result: f.answer(client, answer, until) })
         _ => ()
     }
 }
@@ -480,6 +480,7 @@ fn Follower.look(
         place: onset_helper.item.tidy(place, limits.place_chars)
         title: onset_helper.item.tidy(there.title(), limits.title_chars)
         line: onset_helper.item.tidy(thread.line, limits.line_chars)
+        full: there.is_full()
         time: if held.time > 0 { held.time } else { std.time.wall_ns() / 1_000_000 }
         link: if there.link() is .Some(link) { onset_helper.t3.checked_link(link, onset_helper.t3.Target { server: f.server.clone(), environment, thread: held.thread.clone() }) } else { .None }
     } })

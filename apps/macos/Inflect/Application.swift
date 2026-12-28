@@ -269,17 +269,25 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func openSetup() {
         show(setup: true) {
             Setup(meetBuddy: { [weak self] in self?.finishSetup(buddy: true) },
+                  comeForward: { [weak self] in self?.bringForward() },
                   finish: { [weak self] in self?.finishSetup(buddy: false) })
         }
     }
 
     private func finishSetup(buddy: Bool) {
-        if !store.engine.isDemo && !Self.isolated { UserDefaults.standard.set(true, forKey: "CompletedSetup") }
-        if buddy { open(.buddy) }
+        keepSetupDone()
+        if buddy {
+            store.update { $0.helper.talk = true }
+            open(.buddy)
+        }
         else {
             store.showHint()
             window?.close()
         }
+    }
+
+    private func keepSetupDone() {
+        if !store.engine.isDemo && !Self.isolated { UserDefaults.standard.set(true, forKey: "CompletedSetup") }
     }
 
     /// The store of an open workspace. Setup has no pages.
@@ -375,6 +383,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow, closed === window else { return }
+        // Whoever closes setup once dictation works is done with it.
+        if showingSetup, loaded?.status == .ready { keepSetupDone() }
         window = nil
         closed.contentView = nil
         showingSetup = false

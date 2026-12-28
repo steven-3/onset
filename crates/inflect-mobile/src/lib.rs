@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(words.text_inserted, "Text inserted");
         assert_eq!(words.copied_to_clipboard, "Copied to clipboard");
         assert_eq!(words.not_pasted, "Not pasted");
-        assert_eq!(words.cancelled, "Cancelled");
+        assert_eq!(words.cancelled, "Canceled");
         assert_eq!(words.history_off, "History is off");
         assert_eq!(
             words.history_empty,

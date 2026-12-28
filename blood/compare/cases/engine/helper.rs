@@ -150,8 +150,9 @@ fn snake(it: impl Debug) -> String {
     out
 }
 
+/// `full` says who may write to a thread. The Rust desk writes to none and does not know it, and no frame here has it.
 fn item(it: &HelperItem) -> Value {
-    json!({"id": it.id, "server": it.server, "state": snake(it.state), "place": it.place, "title": it.title, "line": it.line, "time": it.time, "link": it.link})
+    json!({"id": it.id, "server": it.server, "state": snake(it.state), "place": it.place, "title": it.title, "line": it.line, "time": it.time, "link": it.link, "full": false})
 }
 
 fn alert(it: &HelperAlert) -> Value {

@@ -123,8 +123,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                     visibleLines = []
                     self.threads = threads
                     if let draft = threads?.card?.draft {
-                        let about = draft.question.isEmpty ? draft.place : draft.question
-                        message = Self.lines(about, most: 2, room: room, font: Self.lineFont)
+                        message = draft.about.flatMap { Self.lines($0, most: 3, room: room, font: Self.lineFont) }
                         let layout = DraftLayout(draft, text: text ?? draft.text, top: top, left: leading, room: room, about: message)
                         self.draft = layout
                         height = layout.height
@@ -449,7 +448,10 @@ final class PillView: NSView, NSTextFieldDelegate {
                         controls.append(Control(name: chip.name, action: .option(index), frame: frame, selected: index == draft.chosen))
                     }
                     y = rect.maxY - draft.buttons - AlertLayout.button
-                    button(draft.draft.send, .sendDraft)
+                    if let allow = threads?.card?.allow { button(allow.button, .thread(.allowWriting(allow.server))) } else {
+                        if !draft.draft.open.isEmpty { button(draft.draft.open, .step(.open(id: draft.draft.id))) }
+                        button(draft.draft.send, .sendDraft, main: draft.draft.open.isEmpty)
+                    }
                     button(draft.draft.cancel, .thread(.cancel), main: false)
                     return controls
                 }

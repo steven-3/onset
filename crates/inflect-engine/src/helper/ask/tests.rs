@@ -380,7 +380,7 @@ fn a_list_is_short_and_in_order() {
         ("what's still open", "Nothing is open"),
         ("did I forget anything", "Nothing that Buddy knows of"),
         ("what's on tomorrow", "Nothing tomorrow"),
-        ("open the thread that waits", "No thread waits for you"),
+        ("open the thread that waits", "Nothing is waiting for you"),
     ] {
         assert_eq!(empty.listed(words, TEN), (line.to_owned(), Vec::new()));
     }

@@ -716,7 +716,7 @@ mod tests {
             (
                 "activation",
                 vec![
-                    ("Hold to talk", choice("hold")),
+                    ("Hold to dictate", choice("hold")),
                     ("Toggle", choice("toggle")),
                     ("Hold and double-tap", choice("hold_and_double_tap")),
                 ],

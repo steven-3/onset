@@ -40,6 +40,8 @@ pub struct Thread {
     pub since: i64
     /// The user put it away.
     pub settled: bool
+    /// It has Full access, and only a sign-in with the same may write to it.
+    pub full: bool
     pub link: Option<str>
 }
 
@@ -105,6 +107,8 @@ pub enum Unsent {
     AnsweredAlready
     /// No answer came, so it may have arrived.
     Unsure
+    /// Its time was over before it went out. It never will.
+    TooLate
     Refused
 }
 
@@ -153,6 +157,7 @@ struct Row {
     title: str = ""
     link: Option<str> = .None
     status: str = ""
+    runtime_mode: str = ""
     waiting_for_input: bool = false
     relationship_to_parent: Option<str> = .None
     delegated_from: Option<std.json.Value> = .None
@@ -321,6 +326,7 @@ fn onset_helper.server.Follower.threads(mut f: onset_helper.server.Follower, cli
                 waits_for
                 since
                 settled: row.settled
+                full: row.runtime_mode == onset_helper.t3.FULL_ACCESS
                 link: if row.link is .Some(link) { onset_helper.t3.checked_link(link, onset_helper.t3.Target { server: f.server.clone(), environment: environment.clone(), thread: row.thread_id.clone() }) } else { .None }
             })
         }
@@ -381,10 +387,13 @@ fn onset_helper.server.Follower.approval(f: onset_helper.server.Follower, client
     if state.waits { .Some(onset_helper.item.tidy(state.line, f.limits.line_chars)) } else { .None }
 }
 
-/// The one place where something is written. `request` is asked again once when nothing came back.
-fn onset_helper.server.Follower.write(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, request: onset.os.mac.http.Request, answers: bool) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System } {
+/// The one place where something is written. `request` is asked again once when nothing came back, and never after
+/// `until`. That is a time of the wall clock, because the other one stands still while the Mac sleeps.
+fn onset_helper.server.Follower.write(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, request: onset.os.mac.http.Request, answers: bool, until: i64) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System, std.sys.Clock } {
     for turn in 0..2 {
-        match try onset_helper.web.ask(client, request, quick(f.limits)) {
+        let left = until - std.time.wall_ns() / 1_000_000
+        if left <= 0 { return .Err(if turn == 0 { .TooLate } else { .Unsure }) }
+        match try onset_helper.web.ask(client, request, onset_helper.limits.Limits { answer_ms: std.num.min(f.limits.look_answer_ms, left.to_u64()), ..f.limits.clone() }) {
             .Ok(answer) => {
                 if answer.status == 401 || answer.status == 403 { return .Err(.SignInNeeded) }
                 if answer.status == 200 {
@@ -403,17 +412,16 @@ fn onset_helper.server.Follower.writer_access(f: onset_helper.server.Follower) -
     if f.writer is .Some(token) { .Some(onset_helper.t3.Access { server: f.server.clone(), token: token.clone() }) } else { .None }
 }
 
-fn onset_helper.server.Follower.send(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, thread: str, text: str) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System, std.sys.Random } {
+fn onset_helper.server.Follower.send(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, thread: str, text: str, key: str, until: i64) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System, std.sys.Clock } {
     let .Some(access) = f.writer_access() else { return .Err(.NotAllowed) }
-    if onset.core.chars.trim(text).is_empty() || text.len() > f.limits.send_bytes { return .Err(.Refused) }
-    let bytes = try { std.sys.Random.bytes(16)? } catch { _ => return .Err(.Refused) }
-    f.write(client, sending(access, thread, text, "onset-${std.enc.base64_str(bytes, .UrlNoPad)}"), false)
+    if onset.core.chars.trim(text).is_empty() || text.len() > f.limits.send_bytes || key.is_empty() { return .Err(.Refused) }
+    f.write(client, sending(access, thread, text, "onset-$key"), false, until)
 }
 
-fn onset_helper.server.Follower.answer(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, answer: Answer) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System } {
+fn onset_helper.server.Follower.answer(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, answer: Answer, until: i64) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System, std.sys.Clock } {
     let .Some(access) = f.writer_access() else { return .Err(.NotAllowed) }
     if onset.core.chars.trim(answer.value).is_empty() || answer.value.len() > f.limits.send_bytes { return .Err(.Refused) }
-    f.write(client, answering(access, answer), true)
+    f.write(client, answering(access, answer), true, until)
 }
 
 priv fn row(fields: str) -> State {

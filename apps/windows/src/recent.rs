@@ -104,7 +104,7 @@ pub fn status_label(status: HistoryStatus) -> Option<&'static str> {
     match status {
         HistoryStatus::Delivered => None,
         HistoryStatus::NotPasted(_) => Some("Not pasted"),
-        HistoryStatus::Cancelled => Some("Cancelled"),
+        HistoryStatus::Cancelled => Some("Canceled"),
     }
 }
 
@@ -233,7 +233,7 @@ mod tests {
     //    a NUL or another control character cuts the menu text short.
     // 4. Long words are not cut, are cut without an ellipsis, or are cut inside a character, so
     //    the UTF-16 menu text holds half a surrogate pair.
-    // 5. "Not pasted" or "Cancelled" is missing, shows for a delivered dictation, or the time is
+    // 5. "Not pasted" or "Canceled" is missing, shows for a delivered dictation, or the time is
     //    missing; a time that could not be formatted leaves a stray separator.
     // 6. Two dictations in the same minute look alike because neither shows its seconds.
     // 7. More than two dictations are listed, they are not in the order History gave them
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(
             recent_menu_items(Some(&list), false, &clock),
             vec![
-                dictation(0, "Send the report by Friday\tCancelled · 10:42", true),
+                dictation(0, "Send the report by Friday\tCanceled · 10:42", true),
                 dictation(1, "Call Sam\tNot pasted · 9:51", true),
             ]
         );
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(
             recent_menu_items(Some(&list), false, &no_clock),
             vec![
-                dictation(0, "Send the report by Friday\tCancelled", true),
+                dictation(0, "Send the report by Friday\tCanceled", true),
                 dictation(1, "Call Sam\tNot pasted", true),
             ]
         );
@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(
             recent_menu_items(Some(&list), true, &clock),
             vec![
-                dictation(0, "second\tCancelled · 10:43", false),
+                dictation(0, "second\tCanceled · 10:43", false),
                 dictation(1, "first\t10:42", false),
             ]
         );
@@ -594,7 +594,7 @@ mod tests {
         }]);
         assert_eq!(
             recent_menu_items(Some(&list), false, &clock),
-            vec![dictation(0, "No words\tCancelled · 10:42", false)]
+            vec![dictation(0, "No words\tCanceled · 10:42", false)]
         );
         assert_eq!(text_to_copy(Some(&list), 0, false), None);
     }

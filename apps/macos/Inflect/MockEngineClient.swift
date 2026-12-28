@@ -5,7 +5,10 @@ import ServiceManagement
 final class MockEngineClient: EngineClient {
     let isDemo: Bool
     func shutdown() {}
-    func openSettings(_ kind: PermissionKind) {}
+    /// Says no to macOS, and the panes that were opened.
+    var refuses = false
+    private(set) var openedSettings: [PermissionKind] = []
+    func openSettings(_ kind: PermissionKind) { openedSettings.append(kind) }
     var observer: ((EngineEvent) -> Void)?
     var status = EngineStatus.ready { didSet { observer?(.statusChanged(status)) } }
     var settings = Settings(
@@ -277,6 +280,10 @@ final class MockEngineClient: EngineClient {
 
     func check(_ permission: PermissionKind) -> PermissionState { permissions[permission] ?? .notDetermined }
     func request(_ permission: PermissionKind) async -> PermissionState {
+        if refuses {
+            permissions[permission] = .denied
+            return .denied
+        }
         permissions[permission] = .granted
         let access: PermissionKind = settings.paste.pasteAtCursor || check(.accessibility) == .granted ? .accessibility : .inputMonitoring
         if let missing = [PermissionKind.microphone, access].first(where: { check($0) != .granted }) {

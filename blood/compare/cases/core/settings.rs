@@ -130,5 +130,6 @@ pub fn cases(module: &mut Module) {
     let mut services = module.values::<Settings>(&refs, 2_000);
     // Ids of the services in the file, one of the model here, and one of nobody.
     services.iter_mut().for_each(|settings| settings.fix_slips = Some((*random.pick(&["groq", "local", "mine", "chatgpt", "gone"])).into()));
+    module.case("suggested_answers", services.clone(), |s| s.suggested_answers().cloned());
     module.case("is_a_service", services, |s| s.fix_slips.as_ref().is_some_and(|id| s.is_a_service(id)));
 }
