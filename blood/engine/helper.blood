@@ -549,6 +549,9 @@ priv fn Desk.find(d: Desk, server: str) -> Option<u64> {
     .None
 }
 
+/// The sign-in under way, or how the last one ended.
+fn Desk.trying(d: Desk) -> Option<Attempt> { if d.attempt is .Some(trying) { .Some(trying.state.clone()) } else { .None } }
+
 priv fn Desk.is_trying(d: Desk, server: str) -> bool { d.attempt is .Some(trying) && trying.server == server }
 
 priv fn Desk.stand(mut d: Desk, server: str, standing: Standing) { if d.find(server) is .Some(at) { d.servers[at].standing = standing } }
@@ -603,7 +606,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     let are_threads_held_back = d.shown is .None && (d.news.len() > 0 || is_due)
     View {
         servers: d.servers.clone()
-        attempt: if d.attempt is .Some(trying) { .Some(trying.state.clone()) } else { .None }
+        attempt: d.trying()
         not_revoked: d.not_revoked
         waiting: d.waiting_items()
         coming: d.agenda.coming(now)

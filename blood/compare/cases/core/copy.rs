@@ -278,6 +278,12 @@ const WORDS: &[(&str, &str)] = words![
     HELPER_TOO_MANY
     HELPER_KEYCHAIN
     HELPER_BAD_COMMAND
+    CONNECTION_T3_CODE
+    CONNECTION_T3_CODE_ABOUT
+    CONNECTION_CALENDAR
+    CONNECTION_CALENDAR_ABOUT
+    CONNECTION_REMINDERS
+    CONNECTION_REMINDERS_ABOUT
     AGENDA_JOIN
     AGENDA_DONE
     AGENDA_STOP
@@ -472,6 +478,7 @@ fn say(s: &Say) -> Option<String> {
         "helper_more" => copy::helper_more(s.number),
         "helper_waiting_count" => copy::helper_waiting_count(s.number),
         "helper_connected" => copy::helper_connected(&s.text),
+        "connection_machines" => copy::connection_machines(s.number % 4, (s.number >> 2) % 4),
         "agenda_off_about" => copy::agenda_off_about(&s.text),
         "clock_time" => copy::clock_time((s.number % 1440) as u32, s.number % 7 < 3),
         "agenda_in" => copy::agenda_in(s.number % 1500),
