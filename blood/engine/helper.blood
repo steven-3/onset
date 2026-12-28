@@ -636,6 +636,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     if !d.is_pointed_at && d.shown is .Some(shown) { wake_at = sooner(wake_at, shown.until) }
     if d.ask.wake_at(d.is_pointed_at) is .Some(time) { wake_at = sooner(wake_at, time) }
     if d.ask.threads.wake_at() is .Some(time) { wake_at = sooner(wake_at, time) }
+    if d.ask.chat_wake_at() is .Some(time) { wake_at = sooner(wake_at, time) }
     let (is_agenda_held_back, wants_somebody) = d.agenda.waits(around, now)
     let are_threads_held_back = d.shown is .None && (d.news.len() > 0 || is_due)
     View {

@@ -497,6 +497,19 @@ impl FfiHelperDesk {
     /// question stands alone.
     pub fn talk_started(&self, _now: u64) {}
 
+    /// For the live chat, which only the Blood engine has.
+    pub fn chat_started(&self, _shortcut: String) {}
+
+    pub fn chat_ended(&self, _answers_the_rest: bool, _now: u64) {}
+
+    pub fn chat_waits(&self, _words: String) -> bool {
+        false
+    }
+
+    pub fn next_words(&self, _now: u64) -> Option<String> {
+        None
+    }
+
     /// See `HelperDesk::talk_part`.
     pub fn talk_part(&self, id: u64, text: String) -> bool {
         self.desk().talk_part(id, &text)

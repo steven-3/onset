@@ -32,6 +32,8 @@ layer onset.core.ports.EngineObserver.InSwift(s: Shell): onset.core.ports.Engine
     fn on_word_learned(word: onset.core.vocab.LearnedWord) { s.tell("learned", word) }
     fn on_talk_started() { s.tell("talk_started", Nothing {}) }
     fn on_talk(words: str) { s.tell("talk", words) }
+    fn on_chat_started() { s.tell("chat_started", Nothing {}) }
+    fn on_chat_ended(answers_the_rest: bool) { s.tell("chat_ended", answers_the_rest) }
     fn on_escape() { s.tell("escape", Nothing {}) }
     fn on_download_progress(progress: onset.core.model.DownloadProgress) { s.tell("download", progress) }
     fn on_error(error: onset.core.error.InflectError) { s.tell("error", error) }

@@ -204,10 +204,15 @@ pub struct KeyInput {
     pub epoch_ms: u64
 }
 
+/// A press this short is a tap, and two of them this close are a double tap: the one that starts a hands-free
+/// dictation and the one that opens a chat with Buddy.
+pub const TAP_MS: u64 = 300
+pub const BETWEEN_TAPS_MS: u64 = 350
+
 @derive(Copy, Eq)
 pub struct HotkeyConfig {
-    pub max_tap_duration_ms: u64 = 300
-    pub double_tap_window_ms: u64 = 350
+    pub max_tap_duration_ms: u64 = TAP_MS
+    pub double_tap_window_ms: u64 = BETWEEN_TAPS_MS
 }
 
 @derive(Copy, Eq)
@@ -419,8 +424,11 @@ pub fn HotkeyStateMachine.handle(mut m: HotkeyStateMachine, input: KeyInput) -> 
         }
     }
     if done.event is .None && of_talk.event is .Some(event) {
-        // It has no double tap.
-        let kind: onset.core.ports.HotkeyEventKind = if event.kind == .Down || event.kind == .DoubleTap { .TalkDown } else { event.kind }
+        let kind: onset.core.ports.HotkeyEventKind = match event.kind {
+            .Down => .TalkDown
+            .DoubleTap => .TalkDoubleTap
+            other => other
+        }
         done.event = .Some(onset.core.ports.HotkeyEvent { kind, at_ms: event.at_ms })
     }
     DispatchDecision { event: done.event, swallow: done.swallow || of_talk.swallow }

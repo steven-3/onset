@@ -115,6 +115,8 @@ pub enum HotkeyEventKind {
     /// The shortcut that talks to Onset went down. Its release is `Up`, as for hold to talk, and another
     /// key while it is held is `Cancel`.
     TalkDown
+    /// The same, right after a tap of it.
+    TalkDoubleTap
 }
 
 @derive(std.Json, Copy, Eq)
@@ -436,6 +438,11 @@ pub service EngineObserver {
     fn on_talk_started() {}
     /// What the user said to Onset. It was not typed, and nobody keeps it.
     fn on_talk(_words: str) {}
+    /// The user opened a chat with a double tap. The microphone is on until `on_chat_ended`, and `on_talk` comes for each
+    /// thing they say. The status is that of a hands-free recording.
+    fn on_chat_started() {}
+    /// `answers_the_rest`: what was said last may still come. Otherwise the user gave the chat up, or it broke off.
+    fn on_chat_ended(_answers_the_rest: bool) {}
     /// Escape, while no dictation runs and the user may talk to Onset.
     fn on_escape() {}
     fn on_download_progress(progress: onset.core.model.DownloadProgress)

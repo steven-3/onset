@@ -33,6 +33,7 @@ priv fn named(kind: onset.core.ports.HotkeyEventKind) -> str {
         .Cancel => "Cancel"
         .PasteLast => "PasteLast"
         .TalkDown => "TalkDown"
+        .TalkDoubleTap => "TalkDoubleTap"
     }
 }
 
@@ -156,8 +157,7 @@ priv fn with_talk(hold: str, talk: str) -> HotkeyStateMachine fails { onset.core
 test "the talk shortcut is held like hold to talk and beside it" {
     let both = RIGHT_OPTION | RIGHT_COMMAND
     let m = with_talk("Right Option", "Right Command")?
-    // Twice in a row it is no double tap: it has no hands-free mode.
-    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 0), lift(.RightCommand, NONE, 50), press(.RightCommand, RIGHT_COMMAND, 100)]) == "TalkDown@0 Up@50 TalkDown@100"
+    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 0), lift(.RightCommand, NONE, 50), press(.RightCommand, RIGHT_COMMAND, 100)]) == "TalkDown@0 Up@50 TalkDoubleTap@100"
     assert m.is_active()
     assert course(mut m, [lift(.RightCommand, NONE, 150)]) == "Up@150"
     assert !m.is_active()
@@ -170,6 +170,20 @@ test "the talk shortcut is held like hold to talk and beside it" {
     assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 4_000)]) == "TalkDown@4000"
     assert m.reconcile(4_500, { _ => false }) == .Some(onset.core.ports.HotkeyEvent { kind: .Up, at_ms: 4_500 })
     assert !m.is_active()
+}
+
+test "a double tap of the talk shortcut is two short presses with nothing typed between or beside them" {
+    let m = with_talk("Right Option", "Right Command")?
+    // The first was long, the gap was long, or a letter came between.
+    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 0), lift(.RightCommand, NONE, 301), press(.RightCommand, RIGHT_COMMAND, 400), lift(.RightCommand, NONE, 900)]) == "TalkDown@0 Up@301 TalkDown@400 Up@900"
+    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 2_000), lift(.RightCommand, NONE, 2_100), press(.RightCommand, RIGHT_COMMAND, 2_451), lift(.RightCommand, NONE, 2_900)]) == "TalkDown@2000 Up@2100 TalkDown@2451 Up@2900"
+    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 4_000), lift(.RightCommand, NONE, 4_100), down(.Letter('A'), NONE, 4_150), up(.Letter('A'), NONE, 4_180), press(.RightCommand, RIGHT_COMMAND, 4_250), lift(.RightCommand, NONE, 4_900)]) == "TalkDown@4000 Up@4100 TalkDown@4250 Up@4900"
+    // A copy right after a tap, and two copies in a row.
+    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 6_000), lift(.RightCommand, NONE, 6_100), press(.RightCommand, RIGHT_COMMAND, 6_200), down(.Letter('C'), RIGHT_COMMAND, 6_250), up(.Letter('C'), RIGHT_COMMAND, 6_300), lift(.RightCommand, NONE, 6_350)]) == "TalkDown@6000 Up@6100 TalkDoubleTap@6200 Cancel@6250"
+    assert course(mut m, [press(.RightCommand, RIGHT_COMMAND, 8_000), down(.Letter('C'), RIGHT_COMMAND, 8_050), up(.Letter('C'), RIGHT_COMMAND, 8_080), lift(.RightCommand, NONE, 8_100), press(.RightCommand, RIGHT_COMMAND, 8_200), lift(.RightCommand, NONE, 8_900)]) == "TalkDown@8000 Cancel@8050 TalkDown@8200 Up@8900"
+    // With a key, which the app does not get.
+    let keyed = with_talk("Right Option", "Control+Space")?
+    assert course(mut keyed, [down(.Space, LEFT_CONTROL, 0), up(.Space, LEFT_CONTROL, 80), down(.Space, LEFT_CONTROL, 200), up(.Space, LEFT_CONTROL, 280)]) == "TalkDown@0* Up@80* TalkDoubleTap@200* Up@280*"
 }
 
 test "of two shortcuts with a key only the first is held" {

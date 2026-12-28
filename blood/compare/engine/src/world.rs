@@ -31,6 +31,10 @@ use std::time::{Duration, Instant};
 /// Whether a text field of Onset itself has the keyboard. The Rust engine has no such question.
 pub static IN_OWN_FIELD: AtomicBool = AtomicBool::new(false);
 
+/// Set in the time of a `TalkDown` that comes right after a tap. Rust has no such key, because only the Blood engine
+/// has the live chat. What that tells comes to `on_talk` in angle brackets, for the same reason.
+pub const SECOND_TAP: u64 = 1 << 63;
+
 pub type Progress<'a> = &'a mut dyn FnMut(DownloadProgress);
 pub type Parts<'a> = &'a mut dyn FnMut(&str);
 
@@ -780,6 +784,11 @@ impl World {
             "tell.word" => self.tell(|it| it.on_word_learned(read::<LearnedWord>(input))),
             "tell.talk_started" => self.tell(|it| it.on_talk_started()),
             "tell.talk" => self.tell(|it| it.on_talk(read(input))),
+            "tell.chat_started" => self.tell(|it| it.on_talk("<the chat begins>".to_owned())),
+            "tell.chat_ended" => {
+                let rest = if read::<bool>(input) { "<the chat ends>" } else { "<the chat breaks off>" };
+                self.tell(|it| it.on_talk(rest.to_owned()))
+            }
             "tell.escape" => self.tell(|it| it.on_escape()),
             "tell.progress" => self.tell(|it| it.on_download_progress(read(input))),
             "tell.error" => self.tell(|it| it.on_error(error_of(&read::<Vec<String>>(input)))),
@@ -886,10 +895,11 @@ impl World {
                             HotkeyEventKind::DoubleTap => 2,
                             HotkeyEventKind::Cancel => 3,
                             HotkeyEventKind::PasteLast => 4,
+                            HotkeyEventKind::TalkDown if event.at_ms & SECOND_TAP != 0 => 6,
                             HotkeyEventKind::TalkDown => 5,
                         };
                         // SAFETY: Blood looks the number up.
-                        unsafe { (Blood::get().key)(door, 0, kind, event.at_ms) }
+                        unsafe { (Blood::get().key)(door, 0, kind, event.at_ms & !SECOND_TAP) }
                         // One more thread stands between a key and the engine than in Rust. The
                         // tests ask what a key did right after it.
                         std::thread::sleep(Duration::from_millis(5));

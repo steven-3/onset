@@ -109,6 +109,7 @@ struct Ask {
     /// The user was asked whether Buddy may see the window, since the start.
     has_offered_window: bool = false
     threads: onset.engine.helper.threads.Threads = onset.engine.helper.threads.Threads.new()
+    chat: Chat = Chat {}
 }
 
 fn Ask.new() -> Ask { Ask {} }
@@ -195,11 +196,12 @@ fn Ask.alert(a: Ask) -> Option<onset.engine.helper.Alert> { if a.card is .Some(c
 /// The pages that the answer on the screen cites.
 fn Ask.sources(a: Ask) -> Vec<onset.engine.helper.ask.sources.Source> { if a.card is .Some(card) && card.is_seen { card.sources.clone() } else { [] } }
 
-fn Ask.is_held(a: Ask) -> bool { a.is_pinned || a.has_words || a.threads.is_written() }
+fn Ask.is_held(a: Ask) -> bool { a.chat.is_open || a.is_pinned || a.has_words || a.threads.is_written() }
 
 /// What was asked and answered goes with the card.
 fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
     a.hear(screen.bar_free, now)
+    a.look_after_chat(now)
     a.end_card(screen, is_pointed_at, now)
     if !a.holds_alerts() && a.asking is .None { a.earlier = Earlier {} }
 }
@@ -308,6 +310,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
             if service is .Some(name) {
                 // Another service has not heard the questions before this one, and does not get them.
                 if earlier.service == name { d.ask.earlier = Earlier { exchanges: onset.engine.helper.ask.question.latest(earlier.exchanges), ..earlier.clone() } }
+                if d.ask.earlier.is_private && onset.engine.helper.ask.question.stands_alone(words) && !onset.engine.helper.ask.question.is_about_the_day(words) { d.ask.earlier = Earlier {} }
                 let is_seen = d.ask.earlier.is_about_the_window || onset.engine.helper.ask.window.is_asked_about(words, !d.ask.earlier.exchanges.is_empty())
                 if is_seen && !choice.read_window && !d.ask.has_offered_window {
                     // Once, so that nobody who does not want it hears of it again and again.
@@ -338,7 +341,10 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
 }
 
 /// The user holds the talk key. The bar has not shown it yet.
-pub fn onset.engine.helper.Desk.talk_started(mut d: onset.engine.helper.Desk, now: u64) { d.ask.listen(now) }
+pub fn onset.engine.helper.Desk.talk_started(mut d: onset.engine.helper.Desk, now: u64) {
+    d.ask.chat.last_words_until = .None
+    d.ask.listen(now)
+}
 
 /// Whether the answer to question `id` is still wanted. Its request ends when it is not.
 pub fn onset.engine.helper.Desk.waits_for(d: onset.engine.helper.Desk, id: u64) -> bool { d.ask.waits_for(id) }
@@ -361,6 +367,7 @@ pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u
 }
 
 pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
+    if !(done is .Answered { .. } | .NotAnswered { .. }) { d.ask.chat.is_order_out = false }
     // The card of an answer that came in parts stays, and the pointer may be on it.
     let has_grown = d.ask.card is .Some(old) && old.is_seen && old.until is .None && old.alert.mark is .Answer
     let again = ""

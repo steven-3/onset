@@ -19,8 +19,11 @@ struct BarPicture: NSViewRepresentable {
     var life = Buddy.Life()
     #endif
 
-    init(_ state: PillState, words: String = "", levels: [Float] = voice, threads: ThreadExtras? = nil) {
-        frame = .settled(.init(state: state, words: words, threads: threads))
+    /// What Buddy hears in a live chat.
+    var heard = ""
+
+    init(_ state: PillState, words: String = "", levels: [Float] = voice, threads: ThreadExtras? = nil, chat: Bool = false) {
+        frame = .settled(.init(state: state, words: words, threads: threads, chat: chat))
         self.levels = levels
     }
     init(frame: PillView.Frame) { self.frame = frame }
@@ -28,14 +31,16 @@ struct BarPicture: NSViewRepresentable {
     /// The same moment around a notch.
     func around(_ notch: CGSize) -> BarPicture {
         guard let face = frame.layers.last?.face else { return self }
-        var picture = BarPicture(frame: .settled(.init(state: face.state, words: face.words, notch: notch, threads: face.threads)))
+        var picture = BarPicture(frame: .settled(.init(state: face.state, words: face.words, notch: notch, threads: face.threads, chat: face.chat)))
         picture.levels = levels
+        picture.heard = heard
         return picture
     }
 
     func makeNSView(context: Context) -> PillView {
         let face = frame.layers.last?.face
         let view = PillView(face?.state ?? .noModel, words: face?.words ?? "", levels: levels, initial: frame)
+        view.heard = heard
         #if BEHAVIOR || WALKTHROUGH
         if let moment { view.picture(moment.turn, at: moment.time, life: life) }
         #endif
@@ -183,9 +188,20 @@ extension SnapshotRenderer {
             ("timeout", "Answer timed out", BarPicture(.alert(failed))),
             ("update", "Update ready", BarPicture(.update("1.2.3")))
         ]
+        let chat = HelperSample()
+        chat.desk.chatStarted(shortcut: HelperChoice().talkShortcut.display)
+        let first = try show(chat).frame.layers[0].face.state
+        var speaking = BarPicture(first, levels: Array(BarPicture.voice[9...13]), chat: true)
+        speaking.heard = "How far is"
+        var following = BarPicture(answer.frame.layers[0].face.state, levels: Array(BarPicture.voice[9...13]), chat: true)
+        following.heard = "And how long would a passenger jet need for the whole trip to the"
+        let chats: [(name: String, bar: BarPicture)] = [
+            ("chat-open", BarPicture(first, levels: [], chat: true)), ("chat-speaking", speaking),
+            ("chat-thinking", BarPicture(thinking.frame.layers[0].face.state, words: question, levels: [], chat: true)), ("chat-following", following)
+        ]
         let cases = directory.appending(path: "use-cases", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: cases, withIntermediateDirectories: true)
-        for example in examples {
+        for example in examples.map({ (name: $0.name, bar: $0.bar) }) + chats {
             for screen in [display, book] {
                 let notch = screen.notch?.size
                 let picture = notch.map { example.bar.around($0) } ?? example.bar

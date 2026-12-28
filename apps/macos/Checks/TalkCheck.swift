@@ -113,6 +113,7 @@ extension Behavior {
         checkBuddyLife()
         try await checkBuddyControls()
         try await checkWritingOnTheCard()
+        try await checkChat()
 
         // The reminder as EventKit gets it, on no list.
         let store = EKEventStore(), due = Date(ms: AgendaSample.time(0, "15:30"))

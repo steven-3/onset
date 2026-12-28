@@ -50,6 +50,7 @@ priv fn told(news: std.sync.Channel<onset.core.ports.HotkeyNews>) -> str {
                 .Cancel => "Cancel "
                 .PasteLast => "PasteLast "
                 .TalkDown => "TalkDown "
+                .TalkDoubleTap => "TalkDoubleTap "
             })
         }
     }

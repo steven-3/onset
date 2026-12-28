@@ -1,0 +1,194 @@
+namespace onset.engine.helper.ask
+
+/// What the app does with a desk while the chat is open: every word goes through here, and what waits comes back.
+priv struct Chatting { talk: Talk = Talk {}, asked: Vec<str> = [], ids: Vec<u64> = [], now: u64 = TEN }
+
+priv fn Chatting.new() -> Chatting {
+    let c = Chatting {}
+    c.talk.desk.chat_started("Right ⌘")
+    c.look()
+    c
+}
+
+/// Looks at the desk as the app does, and gives the words whose turn it is.
+priv fn Chatting.look(mut c: Chatting) {
+    for _ in 0..8 {
+        let _ = c.talk.desk.view(c.talk.choice, FREE, c.now)
+        let .Some(words) = c.talk.desk.next_words(c.now) else { return }
+        c.go(words)
+    }
+}
+
+priv fn Chatting.go(mut c: Chatting, words: str) {
+    let order = c.talk.say(words, c.now)
+    c.talk.desk.sent_out(order)
+    if order is .Ask { id, user, .. } {
+        c.ids.push(id)
+        c.asked.push(user.clone())
+    }
+}
+
+priv fn Chatting.say(mut c: Chatting, words: str) {
+    if !c.talk.desk.chat_waits(words) { c.go(words) }
+    c.look()
+}
+
+priv fn Chatting.answer(mut c: Chatting, at: u64, answer: str) {
+    c.talk.desk.talk_done(.Answered { id: c.ids[at], answer: answer.clone() }, c.now)
+    c.look()
+}
+
+priv fn Chatting.card(mut c: Chatting) -> onset.engine.helper.Alert { c.talk.desk.view(c.talk.choice, FREE, c.now).alert ?? card(.Off, "", "") }
+
+test "the card is there from the start, stays, and says how to end the chat" {
+    let c = Chatting.new()
+    let first = c.card()
+    assert first.title == onset.core.copy.CHAT_OPEN && first.line.contains("Right ⌘")
+    c.now += HOUR
+    assert c.card() == first
+    // An answer stays too, however long it is there.
+    c.say("How far is the moon?")
+    c.answer(0, "About 384,000 km.")
+    c.now += HOUR
+    assert c.card().line == "About 384,000 km."
+    // What took its place, such as a picture of the screen, gives it back.
+    assert c.talk.desk.view(c.talk.choice, BUSY, c.now).alert is .None
+    assert c.card().line == "About 384,000 km."
+    // A card whose button was used makes room for the first one.
+    c.talk.desk.opened()
+    assert c.card() == first
+}
+
+test "words that come while Buddy answers wait, and are asked in order with what was said before" {
+    let c = Chatting.new()
+    c.say("What is the capital of France?")
+    c.say("And of Spain?")
+    c.say("And of Italy?")
+    assert c.asked.len() == 1 && c.card().mark is .Asking
+    c.answer(0, "Paris.")
+    // The answer is there to be read first.
+    assert c.asked.len() == 1 && c.card().line == "Paris."
+    let wake = c.talk.desk.view(c.talk.choice, FREE, c.now).wake_at ?? 0
+    assert wake > c.now + 1_000 && wake <= c.now + MOST_READING_MS
+    c.now = wake
+    c.look()
+    assert c.asked.len() == 2 && c.asked[1].contains("And of Spain?") && c.asked[1].contains("Paris.")
+    c.answer(1, "Madrid.")
+    c.now += MOST_READING_MS
+    c.look()
+    assert c.asked.len() == 3 && c.asked[2].contains("And of Italy?") && c.asked[2].contains("Madrid.")
+    c.answer(2, "Rome.")
+    // With nothing before them they do not wait.
+    c.say("And of Peru?")
+    assert c.asked.len() == 4
+}
+
+test "a question without an answer lets the next one go on, and so do orders and lists" {
+    let c = Chatting.new()
+    c.say("What is the capital of France?")
+    c.say("Remind me at 5 to call the bank")
+    c.say("Take a screenshot")
+    c.talk.desk.talk_done(.NotAnswered { id: c.ids[0], why: .Offline }, c.now)
+    c.look()
+    assert c.card().title == onset.core.copy.ASK_OFFLINE && c.talk.desk.ask.adding is .None
+    c.now += MOST_READING_MS
+    c.look()
+    assert c.talk.desk.ask.adding is .Some(_)
+    c.now += MINUTE
+    c.look()
+    // The screenshot waits until the reminder is there.
+    assert c.talk.desk.ask.chat.waiting.len() == 1
+    c.talk.desk.talk_done(.RemindersRefused, c.now)
+    c.look()
+    c.now += MOST_READING_MS
+    c.look()
+    assert c.talk.desk.ask.chat.waiting.is_empty() && c.talk.desk.ask.chat.is_order_out
+    c.talk.desk.talk_done(.ShotCopied, c.now)
+    c.talk.has([event("Made-up meeting", c.now + HOUR)], [])
+    c.say("What is next?")
+    assert c.card().mark is .List
+}
+
+test "never mind drops what waits, and sounds take nothing off the card" {
+    let c = Chatting.new()
+    c.say("What is the capital of France?")
+    c.say("And of Spain?")
+    c.say("never mind")
+    assert c.card().title == onset.core.copy.CHAT_OPEN && !c.talk.desk.waits_for(c.ids[0])
+    c.now += MINUTE
+    c.look()
+    assert c.asked.len() == 1
+    c.say("How far is the moon?")
+    c.answer(1, "About 384,000 km.")
+    for words in ["", "um", "…"] { c.say(words) }
+    assert c.card().line == "About 384,000 km."
+}
+
+test "at the end the card goes as after a held question, and the last words still get their turn" {
+    let c = Chatting.new()
+    c.talk.desk.chat_ended(true, c.now)
+    assert c.card().title.is_empty()
+    // Two things were said just before it.
+    c.say("What is the capital of Peru?")
+    c.say("And of Chile?")
+    assert c.asked.len() == 1 && c.talk.desk.ask.chat.waiting.len() == 1
+    c.say("never mind")
+    c.asked = []
+    c.ids = []
+    c.talk.desk.chat_started("Right ⌘")
+    c.look()
+    c.say("What is the capital of France?")
+    c.talk.desk.chat_ended(true, c.now)
+    // The recognizer needed a moment longer for these.
+    c.say("And of Spain?")
+    assert c.asked.len() == 1
+    c.answer(0, "Paris.")
+    c.now += MOST_READING_MS
+    c.look()
+    c.answer(1, "Madrid.")
+    assert c.card().line == "Madrid."
+    c.now += MINUTE
+    assert c.card().title.is_empty()
+    // From then on a question that is held takes the place of the one before, as always.
+    c.say("What is the capital of France?")
+    c.say("And of Spain?")
+    assert c.asked.len() == 4
+}
+
+test "given up, a chat drops its question and what waits, but not what is typed" {
+    let c = Chatting.new()
+    c.say("What is the capital of France?")
+    c.say("And of Spain?")
+    c.talk.desk.chat_ended(false, c.now)
+    assert !c.talk.desk.waits_for(c.ids[0]) && c.card().title.is_empty()
+    c.now += MINUTE
+    c.look()
+    assert c.asked.len() == 1
+    for is_first in [true, false] {
+        c.talk.desk.chat_started("Right ⌘")
+        c.look()
+        if !is_first {
+            c.say("How far is the moon?")
+            c.answer(1, "About 384,000 km.")
+        }
+        let shown = c.card()
+        c.talk.desk.held(false, true)
+        c.talk.desk.chat_ended(false, c.now)
+        c.now += HOUR
+        assert c.card() == shown
+        c.talk.desk.held(false, false)
+        assert c.card().title.is_empty()
+    }
+}
+
+test "news waits until the chat is over" {
+    let c = Chatting.new()
+    let soon = event("Made-up meeting", c.now + 5 * MINUTE)
+    c.talk.has([soon], [])
+    for _ in 0..5 {
+        c.now += MINUTE
+        assert c.card().title == onset.core.copy.CHAT_OPEN
+    }
+    c.talk.desk.chat_ended(true, c.now)
+    assert c.card().title == "Made-up meeting"
+}

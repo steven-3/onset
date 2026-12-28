@@ -163,6 +163,21 @@ fn needs_the_day(text: str) -> bool {
     !is_of_the_world
 }
 
+priv const LEANS: [str; 3] = [
+    "and|or|but|so|then|also|what_about|how_about|why|really|are_you_sure|thats|thats_not|no|yes|which"
+    "it|its|that|this|these|those|them|they|theyre|their|he|hes|she|shes|him|her|his|there|then|instead|else|again|more|other|others|one|ones|both|same|before|after|first|second|last|earlier|former|latter|answer|you_said|you_say|you_mean"
+    "shorter|longer|simpler|another"
+]
+
+/// Whether a question can be understood without the ones before it. In doubt it cannot. One that can starts anew after
+/// an answer about the user's own things: these then do not go along with it, and it may be looked up.
+fn stands_alone(text: str) -> bool {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    if words.len() < 4 || onset.engine.helper.ask.words.follows(words, 0, LEANS[0]) is .Some(_) { return false }
+    for from in 0..words.len() { for pattern in LEANS[1..] { if onset.engine.helper.ask.words.follows(words, from, pattern) is .Some(_) { return false } } }
+    true
+}
+
 /// What the service gets: the instructions and the message.
 @derive(std.Json, Eq)
 struct Asked { system: str, user: str }

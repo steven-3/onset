@@ -14,6 +14,8 @@ enum News {
     TalkStarted
     /// They are the user's: never log them.
     Talk(str)
+    ChatStarted
+    ChatEnded { answers_the_rest: bool }
     Escape
     DownloadProgress(onset.core.model.DownloadProgress)
     Error(onset.core.error.InflectError)
@@ -100,6 +102,11 @@ enum Msg {
     AppInFront(Option<AppInFront>)
     /// The ChatGPT plan may be used.
     PlanConnected
+    /// Somebody began to say something in the chat.
+    ChatIsSpokenTo { session: onset.core.ids.SessionId }
+    ChatHeard { session: onset.core.ids.SessionId, heard: Result<onset.core.transcript.Transcript, onset.core.error.InflectError> }
+    /// The user types on Buddy's card, or reads an answer that came.
+    ChatGoesOn
 }
 
 fn drop_message(move m: Msg) {
@@ -107,6 +114,6 @@ fn drop_message(move m: Msg) {
         .Ask(ask) => drop_ask(move ask)
         .Shutdown(reply) => drop_reply(move reply)
         .TranscriptDone(it) => drop_transcribed(move it)
-        .LogHotkeyArmState { .. } | .LogUpdate { .. } | .Lost(_) | .CorrectionNoticed(_) | .FieldLeft { .. } | .Hotkey { .. } | .FirstAudioSample { .. } | .PumpAudioLevel { .. } | .PumpPartialText { .. } | .PumpAheadText { .. } | .AppleModelMissing | .Meant { .. } | .RewriteAnswer { .. } | .CaptureFailed { .. } | .StreamLost { .. } | .AudioSourceExhausted { .. } | .ModelLoaded { .. } | .WarmUpFinished { .. } | .SpeechModelInstalled(_) | .HistorySaved { .. } | .PasteLastDone(_) | .KeptReady { .. } | .KeptIdle | .KeptNeedsModel | .DeliverDone(_) | .DownloadProgressUpdate(_) | .DownloadFinished { .. } | .ExternalModelLoaded { .. } | .RecordVocabHits(_) | .MicrophoneAnswer { .. } | .AttachStream { .. } | .WarmLocalLlm | .AppLooked { .. } | .OtherAppAtPaste { .. } | .MemoryPressure(_) | .WriterLoaded(_) | .AppInFront(_) | .PlanConnected => ()
+        .LogHotkeyArmState { .. } | .LogUpdate { .. } | .Lost(_) | .CorrectionNoticed(_) | .FieldLeft { .. } | .Hotkey { .. } | .FirstAudioSample { .. } | .PumpAudioLevel { .. } | .PumpPartialText { .. } | .PumpAheadText { .. } | .AppleModelMissing | .Meant { .. } | .RewriteAnswer { .. } | .CaptureFailed { .. } | .StreamLost { .. } | .AudioSourceExhausted { .. } | .ModelLoaded { .. } | .WarmUpFinished { .. } | .SpeechModelInstalled(_) | .HistorySaved { .. } | .PasteLastDone(_) | .KeptReady { .. } | .KeptIdle | .KeptNeedsModel | .DeliverDone(_) | .DownloadProgressUpdate(_) | .DownloadFinished { .. } | .ExternalModelLoaded { .. } | .RecordVocabHits(_) | .MicrophoneAnswer { .. } | .AttachStream { .. } | .WarmLocalLlm | .AppLooked { .. } | .OtherAppAtPaste { .. } | .MemoryPressure(_) | .WriterLoaded(_) | .AppInFront(_) | .PlanConnected | .ChatIsSpokenTo { .. } | .ChatHeard { .. } | .ChatGoesOn => ()
     }
 }

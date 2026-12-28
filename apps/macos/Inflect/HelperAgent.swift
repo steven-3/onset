@@ -46,8 +46,10 @@ final class HelperAgent {
     /// Nothing of Onset may be in the picture.
     private var shooting = false
     private var hasGrokBot = false
-    /// The last question that came from the field of a card.
-    private var typed = ""
+    /// The questions that came from the field of a card, of which one may still wait for its answer.
+    private var typed: Set<String> = []
+    /// While a live chat is open: what ends it although nobody touched its card.
+    private var chat: [(NotificationCenter, NSObjectProtocol)]?
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -90,11 +92,20 @@ final class HelperAgent {
             self?.desk.pointed(over: over, now: Self.now)
             self?.refresh()
         }
-        pill.onHeld = { [desk] in desk.held(pinned: $0, words: $1) }
-        pill.onWritten = { [desk] in desk.draftWritten(number: $0, text: $1) }
+        // Also comes with every new card and with each part of an answer.
+        pill.onHeld = { [weak self, desk] in
+            desk.held(pinned: $0, words: $1)
+            if self?.chat != nil { self?.engine.chatGoesOn() }
+        }
+        pill.onWritten = { [weak self, desk] in
+            desk.draftWritten(number: $0, text: $1)
+            if self?.chat != nil { self?.engine.chatGoesOn() }
+        }
         pill.onFollowUp = { [weak self] in
-            self?.typed = $0
-            self?.talked($0)
+            guard let self else { return }
+            if chat == nil { typed = [] }
+            typed.insert($0)
+            talked($0)
         }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
         // One change of a calendar comes as several.
@@ -391,7 +402,7 @@ final class HelperAgent {
         var threads = desk.threads(now: now)
         if let ask = threads.ask { answer(ask) }
         // What was only said has no field to go back to.
-        if threads.again != typed { threads.again = "" }
+        if !typed.contains(threads.again) { threads.again = "" }
         pill.tell(view.alert, question: question, threads: ThreadExtras(threads, beside: view.alert))
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
@@ -413,6 +424,7 @@ final class HelperAgent {
             onChange?(state)
         }
         if readsAgain { look() }
+        if let words = desk.nextWords(now: now) { carryOut(words) }
     }
 
     private var around: FfiConnectionsAround {
@@ -463,14 +475,53 @@ final class HelperAgent {
         // Comes before the bar shows the recording, which takes the place of the card.
         case .talkStarted: desk.talkStarted(now: Self.now)
         case .talk(let words): talked(words)
+        // Before the status says that something is recorded.
+        case .chatStarted: beginChat()
+        case .chatEnded(let answersTheRest): chatIsOver(answersTheRest: answersTheRest)
         case .escape: if desk.escape() { refresh() }
         default: break
         }
     }
 
+    /// The microphone is on, and this card says so until it is off.
+    private func beginChat() {
+        guard chat == nil else { return }
+        let workspace = NSWorkspace.shared.notificationCenter
+        var ends = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
+            .map { (workspace, $0) }
+        ends.append((DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")))
+        chat = ends.map { center, name in
+            (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.giveUpChat() } })
+        }
+        pill.chatting = true
+        desk.chatStarted(shortcut: engine.settings.helper.talkShortcut.display)
+        refresh()
+    }
+
+    /// The close button, and a Mac that sleeps or is locked.
+    private func giveUpChat() {
+        guard chat != nil else { return }
+        do { try engine.cancelDictation() } catch { engine.observer?(.error(error.userMessage)) }
+        chatIsOver(answersTheRest: false)
+    }
+
+    private func chatIsOver(answersTheRest: Bool) {
+        guard let ends = chat else { return }
+        for (center, observer) in ends { center.removeObserver(observer) }
+        chat = nil
+        pill.chatting = false
+        desk.chatEnded(answersTheRest: answersTheRest, now: Self.now)
+        refresh()
+    }
+
     private func talked(_ words: String) {
+        guard engine.settings.helper.talk else { return }
+        // In a chat words can come while Buddy still answers. `refresh` gets them back when it is their turn.
+        if desk.chatWaits(words: words) { refresh() } else { carryOut(words) }
+    }
+
+    private func carryOut(_ words: String) {
         let settings = engine.settings
-        guard settings.helper.talk else { return }
         let service = settings.providers.first { $0.id == settings.helper.answers && $0.isAService }?.name
         // A reminder can be for a day of next year.
         let order = desk.talked(words: words, choice: settings.helper.record, service: service, zone: FfiAgendaZone(days: 400), now: Self.now)
@@ -568,6 +619,11 @@ final class HelperAgent {
                 openMenu?()
             case .unmake(let id): return unmake(id)
             case .copy(let text):
+                // The card of a chat stays.
+                if chat != nil {
+                    if copyText(text) { pill.copiedFromChat() }
+                    return
+                }
                 desk.opened()
                 if copyText(text) { return pill.copied() }
             case .reveal(let path):
@@ -583,7 +639,9 @@ final class HelperAgent {
                 return talked(words)
             case .nothing: break
             }
-        case .dismiss: desk.dismissed(now: Self.now)
+        case .dismiss:
+            giveUpChat()
+            desk.dismissed(now: Self.now)
         case .thread(let request): return thread(request)
         // The card stays: one answer has several pages. Nothing but a page of the web is opened, whatever it says.
         case .source(let address):

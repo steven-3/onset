@@ -22,6 +22,9 @@ public protocol FfiEngineObserver: AnyObject, Sendable {
     /// See `EngineObserver` in blood/core/ports.blood: what is said now is for Onset, what was said, and Escape at rest.
     func onTalkStarted()
     func onTalk(words: String)
+    /// The microphone stays on from the one to the other, and `onTalk` comes for each thing the user says.
+    func onChatStarted()
+    func onChatEnded(answersTheRest: Bool)
     func onEscape()
     /// The style of the dictation under way is known. Once per dictation while app styles are
     /// on, shortly after the key goes down.
@@ -106,6 +109,9 @@ public final class InflectHandle: Sendable {
     /// A text field of Onset's own panel has the keyboard, with this before the cursor, or nil when it is elsewhere. The
     /// panel takes it without coming to the front, so nobody else can tell the engine.
     public func ownField(beforeCursor: String?) { let _: Bool? = try? ask("own_field", beforeCursor) }
+
+    /// See `Engine.chat_goes_on` in blood/engine/runtime/front.blood. Returns at once.
+    public func chatGoesOn() { try? order("chat_goes_on") }
 
     /// The mode Auto uses, or would use, in the app in front. Can take half a second in a browser.
     public func autoHere() throws -> FfiStyleChoice { try ask("auto_here") }
@@ -417,6 +423,17 @@ public final class FfiHelperDesk: Sendable {
     /// See `Desk.talk_started` in blood/engine/helper.
     public func talkStarted(now: UInt64) { try? order("talk_started", now) }
 
+    /// See blood/engine/helper/ask/chat.blood for these four.
+    public func chatStarted(shortcut: String) { try? order("chat_started", shortcut) }
+
+    public func chatEnded(answersTheRest: Bool, now: UInt64) {
+        try? order("chat_ended", ["answers_the_rest": answersTheRest, "now": now] as Fields)
+    }
+
+    public func chatWaits(words: String) -> Bool { (try? ask("chat_waits", words)) ?? false }
+
+    public func nextWords(now: UInt64) -> String? { (try? ask("next_words", now) as String?) ?? nil }
+
     /// See `Desk.talked` in blood/engine/helper. `zone` covers the next 400 days here.
     public func talked(words: String, choice: FfiHelperSettings, service: String?, zone: FfiAgendaZone, now: UInt64) -> FfiTalkOrder {
         (try? ask("talked", ["words": words, "choice": choice, "service": service, "zone": zone, "now": now] as Fields)) ?? .nothing
@@ -443,6 +460,9 @@ public func answersWith(service: String) -> String { (try? words("answers_with",
 
 public func connectionsMissing(names: [String]) -> String { (try? words("connections_missing", names)) ?? "" }
 public func answersUse(service: String) -> String { (try? words("answers_use", service)) ?? "" }
+
+/// How to find the live chat.
+public func chatHint(shortcut: String) -> String { (try? words("chat_hint", shortcut)) ?? "" }
 
 public func askHint(shortcut: String) -> String { (try? words("ask_hint", shortcut)) ?? "" }
 
@@ -817,7 +837,7 @@ private let newsCame: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UI
 /// See `Told` in blood/ffi/mac/app.blood.
 private enum News: Decodable {
     case status(FfiEngineStatus), partialText(String), finished(FfiHistoryEntry), saved(FfiHistoryEntry), unsaved(FfiHistoryEntry)
-    case style(FfiStyleChoice), learned(FfiLearnedWord), talkStarted, talk(String), escape
+    case style(FfiStyleChoice), learned(FfiLearnedWord), talkStarted, talk(String), chatStarted, chatEnded(Bool), escape
     case download(FfiDownloadProgress), error(FfiError)
 
     private enum CodingKeys: CodingKey { case what, it }
@@ -835,6 +855,8 @@ private enum News: Decodable {
         case "learned": self = .learned(try it())
         case "talk_started": self = .talkStarted
         case "talk": self = .talk(try it())
+        case "chat_started": self = .chatStarted
+        case "chat_ended": self = .chatEnded(try it())
         case "escape": self = .escape
         case "download": self = .download(try it())
         case "error": self = .error(try it())
@@ -853,6 +875,8 @@ private enum News: Decodable {
         case let .learned(word): observer.onWordLearned(word: word)
         case .talkStarted: observer.onTalkStarted()
         case let .talk(words): observer.onTalk(words: words)
+        case .chatStarted: observer.onChatStarted()
+        case let .chatEnded(answersTheRest): observer.onChatEnded(answersTheRest: answersTheRest)
         case .escape: observer.onEscape()
         case let .download(progress): observer.onDownloadProgress(progress: progress)
         case let .error(error): observer.onError(error: error)

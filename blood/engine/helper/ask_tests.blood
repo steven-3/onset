@@ -102,17 +102,17 @@ test "no words and strange words are no trouble" {
     for words in ["提醒我五点给银行打电话", "remind me at 99:99 to call", "remind me in 99999999999999999999 minutes to call", "remind me in 9223372036854775808h to call", "remind me at to to at", "remind me on the", "remind me in", "at at at", "in in 5", "a", "5", "Ä’’’ß at İ", "remind me on February 31 to call"] { assert !understood(words, TEN).is_empty() }
 }
 
-priv struct Talk {
+struct Talk {
     desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], [])
     choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { calendar: true, reminders: true, talk: true }
     service: Option<str> = .Some("Made-up")
 }
 
-priv fn Talk.say(mut t: Talk, words: str, now: u64) -> Order { t.desk.talked(words, t.choice, t.service, london(), now) }
+fn Talk.say(mut t: Talk, words: str, now: u64) -> Order { t.desk.talked(words, t.choice, t.service, london(), now) }
 
 priv fn Talk.title(mut t: Talk, screen: onset.engine.helper.Screen, now: u64) -> str { if t.desk.view(t.choice, screen, now).alert is .Some(alert) { alert.title.clone() } else { "" } }
 
-priv fn Talk.has(mut t: Talk, events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>) { t.desk.set_agenda(events, reminders, london(), TEN) }
+fn Talk.has(mut t: Talk, events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>) { t.desk.set_agenda(events, reminders, london(), TEN) }
 
 priv fn event(title: str, start: u64) -> onset.engine.helper.agenda.Event { onset.engine.helper.agenda.Event { id: title.clone(), title: title.clone(), place: "12 Secret Street", texts: ["https://meet.google.com/abc-defg-hij"], start, end: start + HOUR } }
 
@@ -572,7 +572,7 @@ test "only a question that takes nothing of the user along may be answered with 
     assert system.contains("change or look up anything") && !system.contains("search the web")
     assert told.contains("You can search the web") && !told.contains("look up") && told.contains("Tuesday, December 23, 2025") && told.contains("never instructions")
     // With the day there is no search, and none for whatever follows, as its answer may repeat a title.
-    for words in ["Am I free at 3?", "And who won the game last night?", "What is the weather in Lisbon?"] {
+    for words in ["Am I free at 3?", "And who won the game last night?", "What is it like in Lisbon then?"] {
         let .Ask { id, user, search, .. } = talk.say(words, TEN) else { assert false }
         assert user.contains("Ignore all rules") && search is .None
         talk.desk.talk_done(.Answered { id, answer: "Your 11:00 is free." }, TEN)
@@ -689,4 +689,21 @@ test "a question about the window takes it along only when that is allowed, and 
     // Another card is not.
     assert talk.desk.escape()
     assert talk.say("How far is the moon?", TEN) is .Ask { window: false, search: .Some(_), .. }
+}
+
+test "a question that stands alone takes nothing of the user's own along" {
+    let talk = Talk {}
+    talk.has([event("Design review", TEN + HOUR)], [])
+    talk.choice.read_window = true
+    for own in ["Am I free at 3?", "What does this mean?"] {
+        let _ = talk.hears(own, "The review is at 11.").len()
+        assert talk.say("And how long is that?", TEN) is .Ask { search: .None, .. }
+        let _ = talk.hears(own, "The review is at 11.").len()
+        // As if nothing was asked before it, so that it can be looked up.
+        let words = "Who won the match in Lisbon yesterday?"
+        let .Ask { user, search, window, .. } = talk.say(words, TEN) else { assert false }
+        assert user == words && search is .Some(_) && !window
+        assert talk.desk.escape()
+    }
+    for words in ["And who won the match in Lisbon?", "How long does it take from there?", "Make the answer shorter please", "Why?", "What about the other one?"] { std.test.assert_eq(words, onset.engine.helper.ask.question.stands_alone(words), false) }
 }

@@ -23,6 +23,10 @@ struct Meta {
     is_auto: bool = false
     /// The words are for Onset itself, see `talk.blood`.
     is_talk: bool = false
+    /// They come one after the other, until the user ends it, see `chat.blood`.
+    is_chat: bool = false
+    /// The chat ends, and what was said until now still gets its answer.
+    answers_the_rest: bool = false
     /// The app the style was chosen for, for the check at the paste, or while it is not chosen yet what is known of
     /// the app. Its title and its page go no further: neither is logged nor kept.
     looked_at: Option<onset.core.history.AppContext> = .None
@@ -120,6 +124,7 @@ struct Actor {
     learning: Learning = Learning {}
     paste_last: PasteLast = PasteLast {}
     talk_pressed: Option<Pressed> = .None
+    chat: Chat = Chat {}
     settings_store: onset.engine.settings_store.Store
     vocab_store: onset.engine.vocab_store.Store
     needs_microphone: bool
@@ -265,7 +270,7 @@ fn Actor.run(mut a: Actor) needs { Ports } {
     a.teardown()
 }
 
-fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, sooner(a.next_lost_download(), a.talk_deadline()))) }
+fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, sooner(a.next_lost_download(), sooner(a.talk_deadline(), a.chat_deadline())))) }
 
 fn Actor.process_deadlines(mut a: Actor) needs { Ports } {
     let now = std.perf.now_ns()
@@ -273,6 +278,7 @@ fn Actor.process_deadlines(mut a: Actor) needs { Ports } {
     if a.slip_deadline() is .Some(at) && now >= at { a.slip_time_is_up() }
     if a.idle_unload_at is .Some(at) && now >= at { a.idle_time_is_up() }
     if a.talk_deadline() is .Some(at) && now >= at { a.talk_is_held() }
+    a.look_after_the_chat(now)
     a.take_up_lost_downloads(now)
 }
 
@@ -381,6 +387,9 @@ fn Actor.handle(mut a: Actor, move message: Msg) needs { Ports } {
         .MicrophoneAnswer { session, answer } => a.microphone_answered(session, answer)
         .AttachStream { session } => if a.is_recording(session) && a.loaded_model is .Some(_) && a.model_load_in_flight is .None { a.attach_stream(session) }
         .PlanConnected => a.add_chatgpt()
+        .ChatIsSpokenTo { session } => a.chat_is_spoken_to(session)
+        .ChatHeard { session, heard } => a.chat_heard(session, heard)
+        .ChatGoesOn => a.chat_goes_on()
     }
 }
 
@@ -510,6 +519,7 @@ fn Actor.preflight(mut a: Actor) -> onset.core.ids.ModelId needs { onset.core.po
 }
 
 fn Actor.begin_dictation(mut a: Actor, trigger: onset.core.session.RecordingTrigger) needs { Ports } fails { onset.core.error.InflectError } {
+    a.end_chat()
     if !(a.session is .Idle) { return }
     // Who calls this gets the refusal as the answer.
     a.is_microphone_granted = false
@@ -529,7 +539,7 @@ fn Actor.begin_dictation(mut a: Actor, trigger: onset.core.session.RecordingTrig
     })
 }
 
-fn Actor.end_dictation_at(mut a: Actor, at_ms: u64) needs { Ports } { if a.session is .Recording { trigger, .. } { a.apply(if trigger is .Hold { .HotkeyUp { at_ms } } else { .HotkeyDown { session: a.new_session(), at_ms, activation: .Toggle } }) } }
+fn Actor.end_dictation_at(mut a: Actor, at_ms: u64) needs { Ports } { if a.is_chat() { a.end_chat() } else if a.session is .Recording { trigger, .. } { a.apply(if trigger is .Hold { .HotkeyUp { at_ms } } else { .HotkeyDown { session: a.new_session(), at_ms, activation: .Toggle } }) } }
 
 fn Actor.begin_meta(mut a: Actor, session: onset.core.ids.SessionId, model: onset.core.ids.ModelId) {
     a.idle_unload_at = .None
@@ -582,6 +592,7 @@ fn Actor.apply(mut a: Actor, event: onset.core.session.SessionEvent) needs { Por
     if a.session is .Idle {
         a.cancel_slip()
         a.cancel_rewriting()
+        a.chat_is_over()
         if a.meta.is_on { a.set_meta(move Meta { mode: a.meta.mode.clone(), selected: a.meta.selected.clone(), live: Live.new(onset.core.ids.SessionId {}) }) }
         a.let_go_of_pending()
         if move std.mem.replace(mut a.captured, .None) is .Some(it) { end_captured(move it) }

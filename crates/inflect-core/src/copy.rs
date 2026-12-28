@@ -1235,6 +1235,9 @@ pub const BUDDY_NAME: &str = "Blood Buddy";
 pub const BUDDY_KEEP_OPEN: &str = "Keep open";
 pub const BUDDY_UNPIN: &str = "Unpin";
 pub const BUDDY_FOLLOW_UP: &str = "Follow up…";
+/// The first card of a live chat, and its field.
+pub const CHAT_OPEN: &str = "What’s on your mind?";
+pub const CHAT_FIELD: &str = "Talk or type…";
 pub const BUDDY_SEND: &str = "Send";
 pub const BUDDY_ANSWERING: &str = "Answering";
 pub const TALK_TO_ONSET: &str = "Talk to Blood Buddy";
@@ -1261,6 +1264,17 @@ pub fn answers_use(service: &str) -> String {
 /// How to call Buddy, wherever that helps.
 pub fn ask_hint(shortcut: &str) -> String {
     format!("Hold {shortcut} to ask Buddy")
+}
+
+/// How to find the live chat, on the Buddy page.
+pub fn chat_hint(shortcut: &str) -> String {
+    format!(
+        "Press {shortcut} twice for a live chat. Buddy keeps listening until you press it again."
+    )
+}
+
+pub fn chat_open_about(shortcut: &str) -> String {
+    format!("Talk, or type below. Press {shortcut} to end.")
 }
 
 pub fn answers_with(service: &str) -> String {

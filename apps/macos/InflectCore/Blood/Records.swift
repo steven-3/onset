@@ -1391,6 +1391,7 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var buddyKeepOpen = ""
     public var buddyUnpin = ""
     public var buddyFollowUp = ""
+    public var chatField = ""
     public var buddySend = ""
     public var buddyAnswering = ""
     public var talkToOnset = ""

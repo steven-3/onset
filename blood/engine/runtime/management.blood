@@ -94,6 +94,7 @@ fn Actor.apply_settings(mut a: Actor, asked: onset.core.settings.Settings, save:
     if are_providers_new || settings.warm.unload_after_idle_secs != before.warm.unload_after_idle_secs { a.unload_writers("settings_changed") }
     a.settings = settings.clone()
     a.house.with({ h => h.settings.with({ mut there => there = settings.clone() }) })
+    if !settings.helper.talk && a.is_chat() && a.cancel_active_session() { a.end_cancelled_dictation() }
     if !settings.learn_from_edits || !settings.history.enabled { a.stop_learning() }
     if !settings.paste_last.enabled { a.paste_last.unsaved = .None }
 

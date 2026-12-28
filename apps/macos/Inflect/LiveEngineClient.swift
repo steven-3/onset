@@ -31,6 +31,8 @@ private nonisolated final class LiveObserver: FfiEngineObserver {
     }
     func onTalkStarted() { DispatchQueue.main.async { [receive] in receive(.talkStarted) } }
     func onTalk(words: String) { DispatchQueue.main.async { [receive] in receive(.talk(words)) } }
+    func onChatStarted() { DispatchQueue.main.async { [receive] in receive(.chatStarted) } }
+    func onChatEnded(answersTheRest: Bool) { DispatchQueue.main.async { [receive] in receive(.chatEnded(answersTheRest: answersTheRest)) } }
     func onEscape() { DispatchQueue.main.async { [receive] in receive(.escape) } }
     func onStyleChosen(choice: FfiStyleChoice) {
         DispatchQueue.main.async { [receive] in receive(.styleChosen(choice)) }
@@ -219,6 +221,7 @@ final class LiveEngineClient: EngineClient {
     func ensureHotkeyActive() async throws { try await run { try $0.ensureHotkeyActive() } }
     func appInFront(_ bundleId: String?, name: String) { handle.appInFront(bundleId: bundleId, name: name) }
     func ownField(_ beforeCursor: String?) { handle.ownField(beforeCursor: beforeCursor) }
+    func chatGoesOn() { handle.chatGoesOn() }
     func fetchStatus() async -> EngineStatus {
         guard let (record, pasteAtCursor) = try? await run({ ($0.status(), $0.settings().paste.pasteAtCursor) }) else {
             return .noModel

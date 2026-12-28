@@ -309,6 +309,9 @@ pub fn Engine.begin_dictation(e: Engine, trigger: onset.core.session.RecordingTr
 
 pub fn Engine.end_dictation(e: Engine) fails { onset.core.error.InflectError } { e.order(.EndDictation)? }
 
+/// The user types on Buddy's card, or an answer came for them to read, so the chat is not left alone yet. Returns at once.
+pub fn Engine.chat_goes_on(e: Engine) { e.house.with({ h => h.send(move Msg.ChatGoesOn) }) }
+
 pub fn Engine.cancel_dictation(e: Engine) fails { onset.core.error.InflectError } { e.order(.CancelDictation)? }
 
 pub fn Engine.transcribe_file(e: Engine, path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>) -> TranscriptionRun fails { onset.core.error.InflectError } { e.try_ask<TranscriptionRun>({ move reply => .TranscribeFile { path: path.clone(), model: model.clone(), mode: mode.clone(), reply } })? }

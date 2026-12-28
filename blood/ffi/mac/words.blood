@@ -197,6 +197,7 @@ fn call_about_words(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 nee
             to.say(onset.core.copy.connections_missing(names))
         }
         "answers_use" => to.say(onset.core.copy.answers_use(onset.ffi.mac.calls.read(input)?))
+        "chat_hint" => to.say(onset.core.copy.chat_hint(onset.ffi.mac.calls.read(input)?))
         "ask_hint" => to.say(onset.core.copy.ask_hint(onset.ffi.mac.calls.read(input)?))
         "update_line" => to.say(update_line(onset.ffi.mac.calls.read(input)?))
         "mode_summary" => to.say(onset.core.copy.mode_summary(onset.ffi.mac.calls.read(input)?))
@@ -459,6 +460,7 @@ fn shared_copy() -> Map<str, str> {
     all.insert("buddy_keep_open", onset.core.copy.BUDDY_KEEP_OPEN.clone())
     all.insert("buddy_unpin", onset.core.copy.BUDDY_UNPIN.clone())
     all.insert("buddy_follow_up", onset.core.copy.BUDDY_FOLLOW_UP.clone())
+    all.insert("chat_field", onset.core.copy.CHAT_FIELD.clone())
     all.insert("buddy_send", onset.core.copy.BUDDY_SEND.clone())
     all.insert("buddy_answering", onset.core.copy.BUDDY_ANSWERING.clone())
     all.insert("talk_to_onset", onset.core.copy.TALK_TO_ONSET.clone())

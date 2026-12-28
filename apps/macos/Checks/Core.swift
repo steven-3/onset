@@ -55,6 +55,8 @@ final class Listener: FfiEngineObserver, @unchecked Sendable {
     func onDictationUnsaved(entry: FfiHistoryEntry) { add("unsaved \(entry.status) \(entry.finalText)"); self.entry.signal() }
     func onTalkStarted() { add("talk started") }
     func onTalk(words: String) { add("talk \(words)") }
+    func onChatStarted() { add("chat started") }
+    func onChatEnded(answersTheRest: Bool) { add("chat ended \(answersTheRest)") }
     func onEscape() { add("escape") }
     func onStyleChosen(choice: FfiStyleChoice) { add("style") }
     func onWordLearned(word: FfiLearnedWord) { add("learned \(word.term)") }
@@ -449,6 +451,8 @@ final class Ends: FfiEngineObserver, @unchecked Sendable {
     func onDictationUnsaved(entry: FfiHistoryEntry) {}
     func onTalkStarted() {}
     func onTalk(words: String) {}
+    func onChatStarted() {}
+    func onChatEnded(answersTheRest: Bool) {}
     func onEscape() {}
     func onStyleChosen(choice: FfiStyleChoice) {}
     func onWordLearned(word: FfiLearnedWord) {}

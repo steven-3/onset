@@ -72,9 +72,15 @@ final class PillView: NSView, NSTextFieldDelegate {
         private(set) var answer: [NSAttributedString] = []
         var pinned = false
         var take: Take?
+        /// The live chat is open: he listens, whatever else the card shows.
+        private(set) var chat = false
+        /// The field is there on every card.
+        private var hasField = false
         /// The character listens and works for a dictation as it does for a question.
         fileprivate var pose: Buddy? {
             switch take {
+            // He has nothing else to do.
+            case nil where chat && (complete || card?.mark == .hint): .listening
             case nil: state.buddy
             case .listening: .listening
             case .working: .thinking
@@ -82,7 +88,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         }
         var complete: Bool { card?.mark == .answer && card?.button.isEmpty == false }
         /// It has the field for a question: after an answer, and to ask again what the user typed and nobody answered.
-        var asks: Bool { complete || threads?.again.isEmpty == false }
+        var asks: Bool { draft == nil && (hasField || complete || threads?.again.isEmpty == false) }
         /// The pages that a whole answer cites, below it.
         private var sources: [FfiSource] { complete ? threads?.sources ?? [] : [] }
         /// Where they stand, from the top of the card.
@@ -99,6 +105,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         private var cuts: [Int] = []
         var hover: Action?
         var press: Action?
+        /// Copy was pressed a moment ago, on a card that stays.
+        var copied = false
 
         var scene: Scene {
             if state.buddy != nil { return .buddy }
@@ -109,8 +117,10 @@ final class PillView: NSView, NSTextFieldDelegate {
         fileprivate var covered: Bool { !locked && (hover ?? press) == .cancel }
 
         init(state: PillState, words: String = "", limit: CGFloat = size.width, notch: CGSize? = nil, threads: ThreadExtras? = nil, draft text: String? = nil,
-             previous: Face? = nil) {
+             chat: Bool = false, field: Bool = false, previous: Face? = nil) {
             self.state = state
+            self.chat = chat
+            hasField = chat || field
             self.notch = notch
             if case .listening(.handsFree, _) = state { locked = true } else { locked = false }
             if previous?.state == state {
@@ -137,7 +147,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                 leading = inset + metrics.buddySymbol + Space.gap
                 trailing = inset
                 let room = width - leading - trailing
-                let compact = conversation && words.isEmpty && buddy.working && card?.mark != .answer
+                let compact = !chat && conversation && words.isEmpty && buddy.working && card?.mark != .answer
                 header = max(notch?.height ?? 0, compact ? metrics.buddyCompactHeader : metrics.buddyHeader)
                 let top = header + Space.small
                 self.threads = threads
@@ -154,19 +164,20 @@ final class PillView: NSView, NSTextFieldDelegate {
                     message = Self.lines(card.line, most: 2, room: room, font: Self.lineFont)
                     let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
                     height = top + max(content, metrics.buddySymbol) + AlertLayout.pad
-                        + (threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
+                        + (hasField || threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                     return
                 }
                 let reply = card.flatMap { $0.mark == .answer ? $0 : nil }
                 self.words = reply?.title ?? words
                 visibleLines = Self.wrap(self.words, width: room, previous: previous, cuts: &cuts)
                 let body = reply?.line ?? (buddy == .failed ? state.message : "")
-                answer = Self.answerLines(body, room: room)
+                answer = chat && buddy == .thinking ? [NSAttributedString(string: CoreCopy.askThinking, attributes: [.font: Self.answerFont, .foregroundColor: Ink.barMuted])]
+                    : Self.answerLines(body, room: room)
                 message = answer.map { $0.string.trimmingCharacters(in: .whitespaces) }
                 let rows = Self.questionHeight(visibleLines.count) + CGFloat(answer.count) * DesignTokens.TypeSize.lineEntry
                 // The rising dots have their own room below the text. Trade that space for
                 // the field when the last line arrives, keeping the question in place.
-                let footer = buddy == .answering ? metrics.buddyGlow
+                let footer = hasField ? AlertLayout.pad + metrics.buddyField + Space.gap : buddy == .answering ? metrics.buddyGlow
                     : AlertLayout.pad + (card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                 let text = max(rows, metrics.buddySymbol)
                 sourcesTop = top + text + Space.gap
@@ -420,7 +431,7 @@ final class PillView: NSView, NSTextFieldDelegate {
 
         var label: String {
             switch take {
-            case nil: state.message
+            case nil: chat ? CoreCopy.statusListening + ". " + state.message : state.message
             case .listening: CoreCopy.statusListening
             case .working(let stage): stage
             }
@@ -459,10 +470,10 @@ final class PillView: NSView, NSTextFieldDelegate {
                     controls.append(Control(name: "Stop", action: .stop, frame: CGRect(x: right - stop, y: rect.maxY - (header + stop) / 2, width: stop, height: stop)))
                 }
                 if take == nil { round(CoreCopy.updateClose, state == .talking ? .cancel : .dismiss, "xmark") }
-                if take == nil, complete || card?.mark == .list {
+                if take == nil, !chat, complete || card?.mark == .list {
                     round(pinned ? CoreCopy.buddyUnpin : CoreCopy.buddyKeepOpen, .pin, pinned ? "pin.fill" : "pin", selected: pinned)
                 }
-                if complete, take == nil { round(CoreCopy.copy, .copyAnswer, "doc.on.doc") }
+                if complete, take == nil { round(CoreCopy.copy, .copyAnswer, copied ? "checkmark" : "doc.on.doc") }
                 if asks {
                     let target = field.offsetBy(dx: rect.minX, dy: rect.minY).insetBy(dx: Space.tight, dy: Space.tight)
                     controls.append(Control(name: CoreCopy.buddySend, action: .send,
@@ -667,6 +678,28 @@ final class PillView: NSView, NSTextFieldDelegate {
     private var draftText: (number: UInt64, text: String)?
     /// What was typed after an answer. It outlives a dictation, and the next answer.
     private var followText = ""
+    /// The live chat is open. Set by its owner before the card comes.
+    var chat = false {
+        didSet {
+            guard chat != oldValue else { return }
+            heard = ""
+            // What is typed stays, also on a card that has no field otherwise.
+            keepsField = !chat && !followText.isEmpty
+            guard case .alert = face.state, window?.isVisible == true else { return }
+            let height = intrinsicContentSize.height
+            // In a chat the field keeps the keyboard for the next question. After it the keyboard goes back.
+            if !chat, followText.isEmpty { endEditing() }
+            change()
+            changePose(face.pose, appearing: false)
+            if intrinsicContentSize.height > height { onResize?() }
+        }
+    }
+    private var keepsField = false
+    /// What Buddy hears now, in the place where one would type it. Never in the field itself, whose words are typed.
+    var heard = "" {
+        didSet { if heard != oldValue { showPlaceholder() } }
+    }
+    private var copied: Task<Void, Never>?
     /// The card that the user pinned.
     private var pinned: HelperAlert?
     /// How the user holds the card: with its pin, or with words that they typed after an answer.
@@ -821,7 +854,8 @@ final class PillView: NSView, NSTextFieldDelegate {
 
     init(_ state: PillState, words: String = "", levels: [Float] = [], initial: Frame? = nil) {
         let threads = initial?.layers.last?.face.threads
-        face = Face(state: state, words: words, notch: initial?.layers.last?.face.notch, threads: threads)
+        chat = initial?.layers.last?.face.chat == true
+        face = Face(state: state, words: words, notch: initial?.layers.last?.face.notch, threads: threads, chat: chat)
         displayed = initial ?? .settled(face)
         self.levels = levels
         self.threads = threads
@@ -861,7 +895,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
 
     private func laidOut(_ state: PillState, words: String, limit: CGFloat = PillView.size.width, notch: CGSize?) -> Face {
-        var next = Face(state: state, words: words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, previous: face)
+        var next = Face(state: state, words: words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, chat: chat, field: keepsField, previous: face)
         next.take = take
         next.pinned = pinned != nil && next.card == pinned
         return next
@@ -914,9 +948,42 @@ final class PillView: NSView, NSTextFieldDelegate {
             field.frame = CGRect(x: box.minX + Space.row, y: round(box.midY - size / 2),
                                  width: box.width - Space.row - box.height, height: size)
             field.alphaValue = displayed.alpha * displayed.fieldOpacity(face)
+            showPlaceholder()
             button(for: .send)?.setAccessibilityEnabled(canSend)
         } else {
             endEditing()
+        }
+    }
+
+    /// The end of what is heard, as in a field that is typed into.
+    private func showPlaceholder() {
+        guard let field = followUp else { return }
+        var words = Substring(heard)
+        if !words.isEmpty {
+            while Self.measure("…\(words)", Self.wordsFont) > field.frame.width - Space.small, let space = words.firstIndex(of: " ") {
+                words = words[words.index(after: space)...]
+            }
+            if words.count < heard.count { words = "…" + words }
+        }
+        let hint = chat ? CoreCopy.chatField : CoreCopy.buddyFollowUp
+        let shown = NSAttributedString(string: words.isEmpty ? hint : String(words), attributes: [.font: Self.wordsFont, .foregroundColor: words.isEmpty ? Ink.barMuted : Ink.barText])
+        if field.placeholderAttributedString != shown { field.placeholderAttributedString = shown }
+        if field.accessibilityLabel() != hint { field.setAccessibilityLabel(hint) }
+    }
+
+    func showCopied() {
+        copied?.cancel()
+        func show(_ on: Bool) {
+            face.copied = on
+            configure()
+            displayed = .settled(face)
+            animation?.target = displayed
+            needsDisplay = true
+        }
+        show(true)
+        copied = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.confirmation))
+            if !Task.isCancelled, self != nil { show(false) }
         }
     }
 
@@ -981,8 +1048,6 @@ final class PillView: NSView, NSTextFieldDelegate {
         field.usesSingleLineMode = true
         field.lineBreakMode = .byClipping
         field.cell?.isScrollable = true
-        field.placeholderAttributedString = NSAttributedString(string: CoreCopy.buddyFollowUp, attributes: [.foregroundColor: Ink.barMuted])
-        field.setAccessibilityLabel(CoreCopy.buddyFollowUp)
         field.stringValue = followText
         field.delegate = self
         addSubview(field)
@@ -1112,6 +1177,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     func show(_ state: PillState, words: String, levels: [Float], appearing: Bool) {
         self.levels = levels
         if case .alert(let card) = state, card != pinned { pinned = nil }
+        if face.state != state { keepsField = false }
         face = laidOut(state, words: words, limit: limit, notch: notch)
         changePose(face.pose, appearing: appearing)
         configure()
@@ -1145,6 +1211,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         take = nil
         // A bar that goes makes room for the card that waited for it, with its pin.
         if case .alert = face.state { pinned = nil }
+        keepsField = false
         endEditing()
         endDraft()
         subviews = []
@@ -1311,7 +1378,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         let phase = still ? 0 : age / DesignTokens.DurationSeconds.buddyPulse
         let middle = rect.maxY - face.header / 2
         let (center, side, down) = buddyPlace(face, in: rect)
-        if buddy.working, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, let rise = Self.rise {
+        if buddy.working, !face.chat, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, let rise = Self.rise {
             context.saveGState()
             context.interpolationQuality = .none
             let height = DesignTokens.Bar.buddyGlow
@@ -1338,7 +1405,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         let controls = face.controls(in: rect)
         // The title moves to the edge once Buddy has left the header.
         var start = rect.minX + Space.gap + (1 - down) * (DesignTokens.Bar.buddyCompact + Space.small)
-        if face.take == nil, face.source == nil, !face.conversation, let badge = face.state.badge {
+        if face.take == nil, face.source == nil, !face.conversation, !face.chat, let badge = face.state.badge {
             // What it is about, where no app says so.
             let size = DesignTokens.Bar.buddySource
             let symbol = face.card.flatMap { face.threads?.symbol($0) }
@@ -1347,7 +1414,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             start += size + Space.small
         }
         let room = rect.midX - (face.notch?.width ?? 0) / 2 - start - Space.unit
-        if face.take == nil, let source = face.source {
+        if face.take == nil, !face.chat, let source = face.source {
             let size = DesignTokens.Bar.buddySource
             let box = CGRect(x: start, y: middle - size / 2, width: size, height: size)
             draw(source, in: box)
@@ -1355,7 +1422,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             // Beside a camera there is room for "Claude", and the logo says the rest.
             let name = Self.measure(source.name, font) > left ? source.name.components(separatedBy: " ")[0] : source.name
             label(name, x: box.maxX + Space.unit, width: left, font: font, middle: middle)
-        } else if pose == .done, face.conversation {
+        } else if pose == .done, face.conversation, !face.chat {
             let title = CoreCopy.agendaDone
             let chip = CGRect(x: start, y: middle - NotchLayout.stop / 2, width: Self.measure(title, Self.buttonFont) + Space.menu,
                               height: NotchLayout.stop)
@@ -1364,6 +1431,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         } else {
             let title = switch pose {
             case _ where face.take != nil: face.label
+            // All through a chat, because the microphone is on.
+            case _ where face.chat: CoreCopy.statusListening
             case .listening: CoreCopy.statusListening
             // "Sending…" to a thread is no thought.
             case .thinking: face.card?.title ?? CoreCopy.askThinking
@@ -1374,14 +1443,16 @@ final class PillView: NSView, NSTextFieldDelegate {
             let fit = Self.measure(title, font) <= room ? font : NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold)
             label(title, x: start, width: room, font: fit, middle: middle)
         }
-        if pose.working {
-            let beside = controls.first { $0.frame.minY < middle && $0.frame.maxY > middle }
+        let listens = pose == .listening || (face.chat && face.take == nil)
+        if pose.working || listens {
+            // Copy stands left of the close button, on an answer in a chat.
+            let beside = controls.filter { $0.frame.minY < middle && $0.frame.maxY > middle }.min { $0.frame.minX < $1.frame.minX }
             let end = (beside?.frame.minX ?? rect.maxX) - Space.gap
             if beside != nil {
                 Ink.barControl.setFill()
                 NSRect(x: end, y: middle - Space.small, width: Space.hairline, height: Space.row).fill()
             }
-            if pose == .listening {
+            if listens {
                 let x = end - Space.gap - Waveform.width(Waveform.wordsCount)
                 Waveform.draw(levels, count: Waveform.wordsCount, voice: still ? 0 : 1,
                               at: CGPoint(x: x, y: middle), color: Ink.bloodBright, most: NotchLayout.wave, in: context)

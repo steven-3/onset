@@ -7,6 +7,7 @@ namespace onset.ffi.mac.desk
 @derive(std.Json) priv struct TalkDone { done: onset.engine.helper.ask.Done, now: u64 }
 @derive(std.Json) priv struct TalkPart { id: u64, text: str }
 @derive(std.Json, Copy) priv struct Pointed { over: bool, now: u64 }
+@derive(std.Json, Copy) priv struct ChatEnded { answers_the_rest: bool, now: u64 }
 @derive(std.Json, Copy) priv struct Held { pinned: bool, words: bool }
 @derive(std.Json) priv struct Agenda { events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64 }
 @derive(std.Json) priv struct Linked { id: str, joins: bool }
@@ -49,8 +50,12 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         }
         "talked" => {
             let it: Talk = onset.ffi.mac.calls.read(input)?
-            to.say(d.talked(it.words, it.choice, it.service, it.zone, it.now))
+            let order = d.talked(it.words, it.choice, it.service, it.zone, it.now)
+            d.sent_out(order)
+            to.say(order)
         }
+        "chat_waits" => to.say(d.chat_waits(onset.ffi.mac.calls.read<str>(input)?))
+        "next_words" => to.say(d.next_words(onset.ffi.mac.calls.read<u64>(input)?))
         "talk_part" => {
             let it: TalkPart = onset.ffi.mac.calls.read(input)?
             to.say(d.talk_part(it.id, it.text))
@@ -114,6 +119,11 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
             d.held(it.pinned, it.words)
         }
         "talk_started" => d.talk_started(onset.ffi.mac.calls.read<u64>(input)?)
+        "chat_started" => d.chat_started(onset.ffi.mac.calls.read<str>(input)?)
+        "chat_ended" => {
+            let it: ChatEnded = onset.ffi.mac.calls.read(input)?
+            d.chat_ended(it.answers_the_rest, it.now)
+        }
         "later" => d.later(onset.ffi.mac.calls.read<u64>(input)?)
         "opened" => d.opened()
         "dismissed" => d.dismissed(onset.ffi.mac.calls.read<u64>(input)?)

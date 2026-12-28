@@ -349,6 +349,8 @@ const WORDS: &[(&str, &str)] = words![
     BUDDY_KEEP_OPEN
     BUDDY_UNPIN
     BUDDY_FOLLOW_UP
+    CHAT_OPEN
+    CHAT_FIELD
     BUDDY_SEND
     BUDDY_ANSWERING
     TALK_TO_ONSET
@@ -614,6 +616,8 @@ fn say(s: &Say) -> Option<String> {
         "answers_consent" => copy::answers_consent(text, s.other.as_deref()),
         "answers_use" => copy::answers_use(text),
         "ask_hint" => copy::ask_hint(text),
+        "chat_hint" => copy::chat_hint(text),
+        "chat_open_about" => copy::chat_open_about(text),
         "ask_service" => copy::ask_service(text),
         "ask_nothing_on" => copy::ask_nothing_on(text),
         "ask_open_source" => copy::ask_open_source(text),

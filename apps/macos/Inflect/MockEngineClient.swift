@@ -93,6 +93,10 @@ final class MockEngineClient: EngineClient {
     /// What was before the cursor in Buddy's field, each time it changed.
     private(set) var ownFields: [String?] = []
     func ownField(_ beforeCursor: String?) { ownFields.append(beforeCursor) }
+    /// How often the live chat heard of the user, and how often it was given up.
+    private(set) var signsOfLife = 0
+    private(set) var cancelled = 0
+    func chatGoesOn() { signsOfLife += 1 }
     func saveHelperTold(_ told: [HelperTold]) { helperTold = told }
     /// What a made-up service answers, and what it was asked.
     var answer: @MainActor (UInt64) async -> FfiTalkDone = { .notAnswered(id: $0, why: .off) }
@@ -345,6 +349,7 @@ final class MockEngineClient: EngineClient {
         }
     }
     func cancelDictation() {
+        cancelled += 1
         session?.cancel()
         session = nil
         status = .ready

@@ -67,7 +67,8 @@ priv fn run(course: Course) -> Vec<str> {
                     .DoubleTap => "double"
                     .Cancel => "cancel"
                     .PasteLast => "paste"
-                    .TalkDown => "talk"
+                    // Only Blood has the chat that a double tap opens. For the Rust each press is one of its own.
+                    .TalkDown | .TalkDoubleTap => "talk"
                 }
                 "$kind ${event.at_ms}"
             }

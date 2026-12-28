@@ -108,10 +108,30 @@ final class RecordingPill {
     private(set) var state: PillState?
     /// The bar shows a dictation or a message about one.
     var busy: Bool {
-        switch state {
+        // Whatever the bar shows gives way to the card that says that Buddy listens.
+        if chatting { return false }
+        return switch state {
         case nil, .alert, .heard(ready: true): false
         default: true
         }
+    }
+    /// The live chat is open. Its card is an alert of the desk, and says all the time that Buddy listens.
+    var chatting = false {
+        didSet {
+            guard chatting != oldValue else { return }
+            if chatting {
+                waveform = Waveform()
+                talking = false
+            }
+            view.update(waveform.levels)
+            view.chat = chatting
+            onIndicatorChange?()
+        }
+    }
+    /// What Buddy does in the menu bar, and the words for it.
+    var buddy: (Buddy, String)? {
+        if chatting { return (.listening, PillState.talking.message) }
+        return state.flatMap { state in state.buddy.map { ($0, state.message) } }
     }
     /// `busy` changed, or may have.
     var onBusyChange: (() -> Void)?
@@ -200,6 +220,12 @@ final class RecordingPill {
     /// Nothing of it is on the screen, also not on its way out.
     var isGone: Bool { !panel.isVisible }
 
+    /// The card stays where it is, and its button says so.
+    func copiedFromChat() {
+        view.showCopied()
+        announce(PillState.inserted(.clipboard).message)
+    }
+
     func copied() { show(.inserted(.clipboard), for: .milliseconds(DesignTokens.DurationMs.confirmation)) }
 
     func offerUpdate(_ version: String) {
@@ -244,7 +270,7 @@ final class RecordingPill {
             return true
         }
         if case .statusChanged(.recording) = event, view.take == nil {
-            guard case .alert = state, view.editing, !talking else { return false }
+            guard case .alert = state, view.editing, !talking, !chatting else { return false }
             waveform = Waveform()
             view.update(waveform.levels)
             delivery = .pending
@@ -275,8 +301,26 @@ final class RecordingPill {
         return true
     }
 
+    /// The chat is a recording that goes on while its card shows other things.
+    private func receiveInChat(_ event: EngineEvent) -> Bool {
+        guard chatting else { return false }
+        switch event {
+        case .statusChanged(.recording): break
+        case .audioLevel(let level):
+            waveform.append(level.rms)
+            view.update(waveform.levels)
+        case .partialText(let text): view.heard = Self.preview(text)
+        case .error(let message):
+            // It is over with this, and the engine says so next.
+            chatting = false
+            trouble(.missed(message))
+        default: return false
+        }
+        return true
+    }
+
     func receive(_ event: EngineEvent) {
-        if receiveInField(event) { return }
+        if receiveInField(event) || receiveInChat(event) { return }
         switch event {
         case .statusChanged(let status):
             switch status {

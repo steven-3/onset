@@ -321,7 +321,7 @@ layer onset.core.ports.HotkeyListener.Remote(r: Rust): onset.core.ports.HotkeyLi
 @export("compare_engine_key")
 pub fn key_came(door: u64, what: u32, kind: u32, number: u64) {
     let news: onset.core.ports.HotkeyNews = match what {
-        0 => .Pressed(onset.core.ports.HotkeyEvent { kind: match kind { 0 => .Down, 1 => .Up, 2 => .DoubleTap, 3 => .Cancel, 4 => .PasteLast, _ => .TalkDown }, at_ms: number })
+        0 => .Pressed(onset.core.ports.HotkeyEvent { kind: match kind { 0 => .Down, 1 => .Up, 2 => .DoubleTap, 3 => .Cancel, 4 => .PasteLast, 5 => .TalkDown, _ => .TalkDoubleTap }, at_ms: number })
         1 => .FirstEvent { tap_kind: if kind == 0 { .Active } else { .ListenOnly }, unit: if number == 0 { .MachTicks } else if number == 1 { .Nanoseconds } else { .CallbackTime } }
         _ => .Reenabled { count: number }
     }
@@ -413,6 +413,8 @@ layer onset.core.ports.EngineObserver.Remote(r: Rust): onset.core.ports.EngineOb
     fn on_word_learned(word: onset.core.vocab.LearnedWord) { let _: Nothing = r.get("tell.word", word) }
     fn on_talk_started() { let _: Nothing = r.get("tell.talk_started", NOTHING) }
     fn on_talk(words: str) { let _: Nothing = r.get("tell.talk", words) }
+    fn on_chat_started() { let _: Nothing = r.get("tell.chat_started", NOTHING) }
+    fn on_chat_ended(answers_the_rest: bool) { let _: Nothing = r.get("tell.chat_ended", answers_the_rest) }
     fn on_escape() { let _: Nothing = r.get("tell.escape", NOTHING) }
     fn on_download_progress(progress: onset.core.model.DownloadProgress) { let _: Nothing = r.get("tell.progress", progress) }
     fn on_error(error: onset.core.error.InflectError) { let _: Nothing = r.get("tell.error", error_to(error)) }
@@ -779,6 +781,10 @@ fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) need
         "log_hotkey_arm_state" => call_log_hotkey_arm_state(e, r, input)
         "log_update" => call_log_update(e, r, input)
         "app_in_front" => call_app_in_front(e, r, input)
+        "chat_goes_on" => {
+            e.chat_goes_on()
+            r.answer<Nothing>(.Ok(Nothing {}))
+        }
         "chatgpt_status" => call_chatgpt_status(e, r)
         "start_chatgpt_sign_in" => call_start_chatgpt_sign_in(e, r, input)
         "cancel_chatgpt_sign_in" => call_cancel_chatgpt_sign_in(e, r)

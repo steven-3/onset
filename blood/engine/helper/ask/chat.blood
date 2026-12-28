@@ -1,0 +1,98 @@
+/// The card of a live chat (docs/HELPER.md). `runtime/chat.blood` listens and tells the words, and this keeps them in
+/// order: each is a question or an order of its own, as if it had been said with the shortcut held.
+///
+/// Words that come while Buddy still works on the ones before wait for their turn. They do not take the place of the
+/// question under way, although a question that is held does: "What is the capital of France?" and, a second later, "And
+/// of Spain?" are both to be answered, and the second one needs the answer to the first. Only "never mind" goes first,
+/// and takes what waits with it.
+namespace onset.engine.helper.ask
+
+/// An answer with more words waiting behind it stays for half as long as another one, and for no longer than this.
+const MOST_READING_MS: u64 = 4_000
+/// After the end of a chat the recognizer may still work on what was said last.
+const LAST_WORDS_MS: u64 = 30_000
+
+struct Chat {
+    is_open: bool = false
+    /// It has ended, and until then the last words may still come. They get their turn like those before.
+    last_words_until: Option<u64> = .None
+    /// How it ends, for the first card.
+    shortcut: str = ""
+    /// In memory only, as everything that is said here.
+    waiting: Vec<str> = []
+    /// Until when the answer on the card is read, while words wait.
+    read_until: Option<u64> = .None
+    /// A screenshot is taken, or a reminder written.
+    is_order_out: bool = false
+}
+
+/// What an order or a question did is not on the card yet.
+priv fn Ask.is_busy(a: Ask) -> bool { a.chat.is_order_out || a.asking is .Some(_) || (a.card is .Some(card) && card.until is .None && card.alert.mark is .Asking) }
+
+/// While the chat is open its card is there, so that everybody sees that Buddy listens.
+fn Ask.look_after_chat(mut a: Ask, now: u64) {
+    if a.chat.is_open && a.card is .None {
+        a.last_number = 0
+        a.card = .Some(Card { alert: card(.Hint, onset.core.copy.CHAT_OPEN, onset.core.copy.chat_open_about(a.chat.shortcut)), until: .None })
+    }
+    if a.chat.waiting.is_empty() || a.is_busy() {
+        a.chat.read_until = .None
+    } else if a.chat.read_until is .None {
+        let reading = if a.card is .Some(card) && card.until is .Some(_) { std.num.min(reading_ms(card.alert) / 2, MOST_READING_MS) } else { 0 }
+        a.chat.read_until = .Some(now + reading)
+    }
+    if a.chat.last_words_until is .Some(until) && now >= until { a.chat.last_words_until = .None }
+}
+
+/// When the next words have their turn.
+fn Ask.chat_wake_at(a: Ask) -> Option<u64> { a.chat.read_until }
+
+/// The user tapped the shortcut twice. An answer that is still on the card stays, and what is said now follows up on it.
+pub fn onset.engine.helper.Desk.chat_started(mut d: onset.engine.helper.Desk, shortcut: str) {
+    d.ask.chat.is_open = true
+    d.ask.chat.last_words_until = .None
+    d.ask.chat.shortcut = shortcut.clone()
+}
+
+/// Buddy listens no more. With `answers_the_rest` the last words may still come, and the card goes as after a question
+/// that was held. Otherwise the user gave it up, or it broke off: what waits is dropped, and the card stays only for
+/// what Escape leaves too.
+pub fn onset.engine.helper.Desk.chat_ended(mut d: onset.engine.helper.Desk, answers_the_rest: bool, now: u64) {
+    if !d.ask.chat.is_open { return }
+    d.ask.chat.is_open = false
+    d.ask.chat.last_words_until = if answers_the_rest { .Some(now + LAST_WORDS_MS) } else { .None }
+    if !answers_the_rest {
+        d.ask.chat.waiting = []
+        if d.escape() { return }
+    }
+    if d.ask.card is .Some(first) && first.until is .None && !d.ask.is_busy() { d.ask.card = if d.ask.has_words { .Some(Card { until: .Some(now), ..first.clone() }) } else { .None } }
+    d.ask.stay(now)
+}
+
+/// Whether `words` of a chat have to wait. They then come back from `next_words`.
+pub fn onset.engine.helper.Desk.chat_waits(mut d: onset.engine.helper.Desk, words: str) -> bool {
+    if !d.ask.chat.is_open && d.ask.chat.last_words_until is .None { return false }
+    match onset.engine.helper.ask.wish.understand(words) {
+        // Not worth taking an answer off the card.
+        .Nothing => return true
+        .NeverMind => {
+            d.ask.chat.waiting = []
+            return false
+        }
+        _ => ()
+    }
+    if d.ask.chat.waiting.is_empty() && !d.ask.is_busy() { return false }
+    d.ask.chat.waiting.push(words.clone())
+    true
+}
+
+/// The words whose turn it is, for `talked`. To be asked after every `view`.
+pub fn onset.engine.helper.Desk.next_words(mut d: onset.engine.helper.Desk, now: u64) -> Option<str> {
+    if d.ask.is_busy() || now < (d.ask.chat.read_until ?? now) { return .None }
+    let words = try { d.ask.chat.waiting.remove(0)? } catch { std.NotFound { .. } => return .None }
+    d.ask.chat.read_until = .None
+    .Some(words)
+}
+
+/// The shell carries out `order`, and says so with `talk_done`.
+pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } { d.ask.chat.is_order_out = true } }

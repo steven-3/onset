@@ -179,7 +179,7 @@ fn Actor.ensure_hotkey_active(mut a: Actor) needs { Ports } fails { onset.core.e
 }
 
 fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.HotkeyEvent) needs { Ports } {
-    if !a.is_hotkey_started || generation != a.hotkey_generation { return }
+    if !a.is_hotkey_started || generation != a.hotkey_generation || a.chat_takes(event) { return }
     // Another key, a release or hold to talk came before it was held for long enough.
     if std.mem.replace(mut a.talk_pressed, .None) is .Some(_) && event.kind is .Up | .Cancel { return }
     match event.kind {
@@ -200,7 +200,7 @@ fn Actor.handle_hotkey(mut a: Actor, generation: u64, event: onset.core.ports.Ho
             a.emit(.HotkeyAction { action: .PasteLast })
             a.paste_last_pressed()
         }
-        .TalkDown => {
+        .TalkDown | .TalkDoubleTap => {
             a.emit(.HotkeyAction { action: .Talk })
             a.talk_key_down(event.at_ms)
         }

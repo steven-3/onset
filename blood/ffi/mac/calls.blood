@@ -170,6 +170,10 @@ fn call_about_services(e: onset.engine.runtime.Engine, what: str, input: [u8], t
         "list_microphones" => to.give<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>(try { e.list_microphones()? })
         "begin_dictation" => done(to, try { e.begin_dictation(read(input)?)? })
         "end_dictation" => done(to, try { e.end_dictation()? })
+        "chat_goes_on" => {
+            e.chat_goes_on()
+            done(to, .Ok(()))
+        }
         "cancel_dictation" => done(to, try { e.cancel_dictation()? })
         _ => 0
     }

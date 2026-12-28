@@ -344,6 +344,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "BUDDY_KEEP_OPEN", text: onset.core.copy.BUDDY_KEEP_OPEN.clone() },
         Word { name: "BUDDY_UNPIN", text: onset.core.copy.BUDDY_UNPIN.clone() },
         Word { name: "BUDDY_FOLLOW_UP", text: onset.core.copy.BUDDY_FOLLOW_UP.clone() },
+        Word { name: "CHAT_OPEN", text: onset.core.copy.CHAT_OPEN.clone() },
+        Word { name: "CHAT_FIELD", text: onset.core.copy.CHAT_FIELD.clone() },
         Word { name: "BUDDY_SEND", text: onset.core.copy.BUDDY_SEND.clone() },
         Word { name: "BUDDY_ANSWERING", text: onset.core.copy.BUDDY_ANSWERING.clone() },
         Word { name: "TALK_TO_ONSET", text: onset.core.copy.TALK_TO_ONSET.clone() },
@@ -588,6 +590,8 @@ priv fn say(s: Say) -> Option<str> {
         "answers_consent" => .Some(onset.core.copy.answers_consent(s.text, s.other))
         "answers_use" => .Some(onset.core.copy.answers_use(s.text))
         "ask_hint" => .Some(onset.core.copy.ask_hint(s.text))
+        "chat_hint" => .Some(onset.core.copy.chat_hint(s.text))
+        "chat_open_about" => .Some(onset.core.copy.chat_open_about(s.text))
         "ask_service" => .Some(onset.core.copy.ask_service(s.text))
         "ask_nothing_on" => .Some(onset.core.copy.ask_nothing_on(s.text))
         "ask_open_source" => .Some(onset.core.copy.ask_open_source(s.text))

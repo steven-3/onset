@@ -317,8 +317,11 @@ nonisolated enum EngineEvent: Codable {
     /// The style of the dictation under way, once the app it goes to is known.
     case styleChosen(StyleChoice)
     /// The words under way are for Onset itself, the words once they are recognized, and Escape while
-    /// nothing is recorded. The resident process keeps all three to itself.
+    /// nothing is recorded. The resident process keeps all of these to itself.
     case talkStarted, talk(String), escape
+    /// The live chat: the microphone is on from the one to the other, and `talk` comes for each thing the user says. The
+    /// last words may come after the end, unless it broke off or was given up.
+    case chatStarted, chatEnded(answersTheRest: Bool)
     /// The answer to `refreshAccess`, by its number. In order with the status events around it.
     case accessRead(Int, Access)
     /// The app updater state changed in the owner process.
@@ -397,6 +400,8 @@ nonisolated enum EngineEvent: Codable {
     func appInFront(_ bundleId: String?, name: String)
     /// A field of Buddy's card has the keyboard, with this before the cursor, or nil when it is elsewhere.
     func ownField(_ beforeCursor: String?)
+    /// The user types on the card of the live chat, or an answer came there for them to read.
+    func chatGoesOn()
     func fetchStatus() async -> EngineStatus
     func beginDictation(_ trigger: RecordingTrigger) throws
     func endDictation() throws
@@ -439,6 +444,7 @@ extension EngineClient {
     func ensureHotkeyActive() async throws {}
     func appInFront(_ bundleId: String?, name: String) {}
     func ownField(_ beforeCursor: String?) {}
+    func chatGoesOn() {}
     func fetchStatus() async -> EngineStatus { status }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String? = nil) {}
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?) {}

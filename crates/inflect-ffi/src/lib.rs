@@ -43,6 +43,9 @@ pub trait FfiEngineObserver: Send + Sync {
     /// See `EngineObserver`: what is said now is for Onset, what was said, and Escape at rest.
     fn on_talk_started(&self);
     fn on_talk(&self, words: String);
+    /// Only the engine in Blood has the live chat and tells of it.
+    fn on_chat_started(&self);
+    fn on_chat_ended(&self, answers_the_rest: bool);
     fn on_escape(&self);
     /// The style of the dictation under way is known. Once per dictation while app styles are
     /// on, shortly after the key goes down.
@@ -179,6 +182,9 @@ impl InflectHandle {
 
     /// Only the engine in Blood knows of the fields on Buddy's card.
     pub fn own_field(&self, _before_cursor: Option<String>) {}
+
+    /// Only the engine in Blood has the live chat.
+    pub fn chat_goes_on(&self) {}
 
     pub fn log_hotkey_arm_state(&self, state: FfiHotkeyArmState, reason: Option<String>) {
         self.engine.log_hotkey_arm_state(state.into(), reason);
@@ -916,6 +922,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         buddy_keep_open: copy::BUDDY_KEEP_OPEN.to_owned(),
         buddy_unpin: copy::BUDDY_UNPIN.to_owned(),
         buddy_follow_up: copy::BUDDY_FOLLOW_UP.to_owned(),
+        chat_field: copy::CHAT_FIELD.to_owned(),
         buddy_send: copy::BUDDY_SEND.to_owned(),
         buddy_answering: copy::BUDDY_ANSWERING.to_owned(),
         talk_to_onset: copy::TALK_TO_ONSET.to_owned(),
@@ -947,6 +954,11 @@ pub fn answers_use(service: String) -> String {
 #[uniffi::export]
 pub fn connections_missing(names: Vec<String>) -> String {
     copy::connections_missing(&names)
+}
+
+#[uniffi::export]
+pub fn chat_hint(shortcut: String) -> String {
+    copy::chat_hint(&shortcut)
 }
 
 #[uniffi::export]

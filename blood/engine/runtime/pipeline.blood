@@ -118,6 +118,11 @@ fn Actor.start_capture(mut a: Actor, session: onset.core.ids.SessionId) needs { 
         old.live.with({ l => let _ = l.stop.try_send(DISCARD).is_ok() })
         end_captured(move a.wait_for_captured(move old))
     }
+    if a.is_chat() {
+        // It opens its streams itself, one for each thing that is said.
+        if a.start_listening_in_chat(session) { a.set_capture(move .Some(ActiveCapture { session, live: a.meta.live.share(), is_stream_requested: true })) } else { a.apply(.Failed { session, error: .Io("spawn chat: no thread left") }) }
+        return
+    }
     let wants_ahead = a.may_rewrite_ahead()
     let pumping = Pumping { live: a.meta.live.share(), device: a.settings.mic_device.clone(), wants_ahead, taught: a.vocab_matcher.with({ m => m.hints().to_vec() }) }
     if !start_with(a.house, Hire { name: "audio-pump", lost: .Capture { session } }, .Some(a.meta.live.share()), move Work.Record(pumping)) {

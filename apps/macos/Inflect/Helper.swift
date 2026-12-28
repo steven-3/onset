@@ -146,7 +146,13 @@ struct BuddyPage: View {
             }.padding(.top, Space.row).frame(height: LayoutSize.header)
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.section) {
-                    TalkGroup()
+                    VStack(alignment: .leading, spacing: Space.small) {
+                        TalkGroup()
+                        if store.settings.helper.talk {
+                            Text(chatHint(shortcut: store.settings.helper.talkShortcut.display)).font(Type.body).muted()
+                                .fixedSize(horizontal: false, vertical: true).padding(.leading, Space.unit)
+                        }
+                    }
                     Text(store.helper.view.machines.isEmpty && !hasAgent ? "Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”"
                          : hasAgent ? "Try asking “What’s next?”, “What are my agents doing?” or “Is Claude done?”"
                          : "Try asking “What’s next?”, “What are my agents doing?” or “What did the login thread do?”")

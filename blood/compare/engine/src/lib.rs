@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-pub use world::IN_OWN_FIELD;
+pub use world::{IN_OWN_FIELD, SECOND_TAP};
 use world::{Blood, Nothing, Progress, World};
 
 /// How many errands of the Blood engines trapped so far.
@@ -170,6 +170,10 @@ impl Engine {
 
     pub fn app_in_front(&self, bundle_id: Option<String>, name: String) {
         let _ = self.run("app_in_front", &json!({ "bundle_id": bundle_id, "name": name }));
+    }
+
+    pub fn chat_goes_on(&self) {
+        let _ = self.run("chat_goes_on", &());
     }
 
     pub fn start(&self) -> Result<()> {

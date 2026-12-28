@@ -381,8 +381,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             let image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: label)
             image?.isTemplate = true
             item?.button?.image = image
-        } else if let state = pill.state, let buddy = state.buddy {
-            label = state.message
+        } else if let (buddy, does) = pill.buddy {
+            label = does
             buddyMenu.show(buddy, on: item?.button)
         } else if status == .ready, engine.settings.helper.talk {
             label = paused ? CoreCopy.statusPaused : status.label
@@ -411,7 +411,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             default: progress[value.modelId] = value
             }
         case .partialText: return
-        case .talkStarted, .talk, .escape: return helper.receive(event)
+        case .talkStarted, .talk, .chatStarted, .chatEnded, .escape: return helper.receive(event)
         default: break
         }
         send(.event(event))

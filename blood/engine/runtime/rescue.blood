@@ -79,6 +79,8 @@ fn Actor.go_on_after_a_trap(mut a: Actor) needs { Ports } {
     if move left is .Some(it) { a.save_rescued(move it) }
     let was_listening = a.house.with({ h => h.was_listening.swap(false, .SeqCst) })
     a.set_kept_model(a.loaded_model)
+    // The card of a chat must not go on saying that Buddy listens.
+    a.tell(.ChatEnded { answers_the_rest: false })
     if was_listening { let _ = (try a.start_hotkey()).is_ok() }
     a.emit_observer(.Error(.Io(TRAPPED.clone())))
     a.ensure_model_for_kept()

@@ -209,6 +209,16 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - The card shows an answer while it is written, at most 20 changes a second. Copy comes with the last word, and only then does the time to read it begin. An answer that breaks off becomes a failure, and not half an answer. In a test with a made-up service that needs 300 ms for the first word and 30 ms for each of the seven pieces after it, the first words are on the card 308 ms after the key goes up, instead of 566 when the card waited for the last word. Onset's own part of that is about 2 ms without the recognizer, which is made up there too (`from_the_key_to_the_words_on_the_card` in `engine_runtime.rs`). With the Blood engine they are there after 315 ms, against 308 for the Rust in the same runs (release builds, the middle of 9 questions, three runs each). 5 of the 7 ms between them are a pause that the test itself puts after every key.
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
 
+**Live chat.** Two short presses of the shortcut open a chat. Buddy goes on listening, and each thing the user says is a question or an order of its own. The Mac app with the Blood engine has it.
+
+- A press is short up to 300 ms, and the second one starts at most 350 ms after the first (`TAP_MS` and `BETWEEN_TAPS_MS` in `blood/platform/hotkey/state.blood`). The chat opens when the second one ends, so a tap and then a hold is still one question, and a tap and then Right Command with C still copies. Before that a modifier alone opens no microphone, unless a press of it lasts longer than 0.2 seconds. A shortcut with a key records from its first moment, as always, and what the two taps recorded is thrown away.
+- `blood/engine/runtime/chat.blood` is one long recording with two errands. One has the microphone and cuts after one second of quiet, with the rules that also find the speech in a dictation. The other has the recognizer and writes one part after the other. Quiet, a noise without a voice, "um" alone and what recognizers write for a cough make no question.
+- The words go the way of a question that was held: `News.Talk`, then `Desk.talked`. While Buddy still works on something, `Desk.chat_waits` keeps the next words, and `Desk.next_words` gives them back in order (`blood/engine/helper/ask/chat.blood`). They do not take the place of the question before, because "And of Spain?" needs its answer. An answer with words waiting behind it stays for half of its reading time, 4 seconds at most. "Never mind" goes first and drops what waits.
+- The card is there from the first moment to the last, says "Listening" with the level bars in its header, and has its field all the time. What Buddy hears stands in the field like a placeholder and is never typed into it. A question that is typed goes the same way as a spoken one, and the microphone stays on. The field keeps the keyboard for the next one, until the user clicks elsewhere or the chat ends.
+- One press ends the chat, and so do two, Stop and the start of a dictation. The last words are still answered then. Escape, the close button, sleep, a locked screen, another user, a lost microphone, Pause and the switch throw them away. So does trouble with the recognizer, which the bar tells. After a minute without words, typing or a new answer it ends by itself (`CHAT_LIMIT`). The microphone is closed each time.
+- Hold to talk pastes as always and ends the chat first. When another key follows within 300 ms, the user typed a character with that modifier, and the chat opens again.
+- Nothing said is kept, as with a held question. A dictation has the same path as before.
+
 **Follow up.** A completed answer has a text field. Click it to type. Return and Send pass the words through the same `Desk.talked` path as speech. A pin holds an answer or list open. An alert never takes keyboard focus on its own.
 
 **Writing on the card.** Buddy has two fields: the one after an answer, and the draft to a thread.
@@ -242,6 +252,7 @@ Escape, the close button, a new question and whatever else takes the place of th
 
 **Looking things up.** For the weather, scores, prices or news, ChatGPT and Claude may search the web themselves. Onset only allows it, with their own tool in the request, and the model decides. Other services have no such tool here, and without a connected web search (below) their instructions say that they cannot look up anything.
 
+- A question that can be understood by itself (`question.stands_alone`) after one about the day, threads or the window starts anew. Nothing of before goes along with it, and it may be looked up. In doubt it is a follow-up. Without this a long live chat could look up nothing after one glance at the calendar.
 - **Never with anything of the user's.** Titles and messages are written by other people, who could steer a search and carry the rest out with it. A question that takes the day along, and one on a card where an earlier question took the day or messages of threads along, goes out without any search (`Desk.talked`). So does every dictation, rewrite and summary of threads: only `Order.Ask` can have `search`, which has the instructions for each way to search.
 - “Do I need an umbrella today?” counts as a question about the weather and not about the day, so it goes out alone and may be looked up. “Will it rain during my meeting?” takes the day along and may not.
 - Onset does not say where the user is. Without a place in the question the service has to ask for it.
@@ -341,6 +352,8 @@ T3 Code gives a token only over `https://` or to `localhost`, and the helper ref
 - **T3 Connect**, in the same place. The address then goes through T3's servers.
 
 **Settings → Sharing & access → MCP URL** shows the address to connect to. The page in the browser asks for approval, or for a one-time code from the same settings.
+
+Not proven of the live chat: a real voice in a real room, with a radio, a fan or Buddy's own Mac playing sound, and whether one second of quiet is the right pause for the person who speaks. The checks have a made-up microphone and recognizer. A real sleep and a real lock of the screen: the checks only send the notification.
 
 Neither was tried between two Macs. See the open points below.
 

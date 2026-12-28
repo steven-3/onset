@@ -67,7 +67,10 @@ priv fn course(c: Course) -> Done needs { System } {
         }
         .None => {}
     }
-    while news.try_recv() is .Ok(one) { if one is .Pressed(event) { done.told.push(event.kind) } }
+    while news.try_recv() is .Ok(one) { if one is .Pressed(event) {
+        // Only Blood has the chat that a double tap opens. For the Rust each press is one of its own.
+        done.told.push(if event.kind is .TalkDoubleTap { .TalkDown } else { event.kind })
+    } }
     done
 }
 

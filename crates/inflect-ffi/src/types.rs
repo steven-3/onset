@@ -1785,6 +1785,7 @@ pub struct FfiSharedCopy {
     pub buddy_keep_open: String,
     pub buddy_unpin: String,
     pub buddy_follow_up: String,
+    pub chat_field: String,
     pub buddy_send: String,
     pub buddy_answering: String,
     pub talk_to_onset: String,

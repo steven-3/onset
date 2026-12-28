@@ -1,0 +1,456 @@
+/// The live chat with Buddy, which a double tap of the talk shortcut opens: Buddy goes on listening, and each thing the
+/// user says is a question of its own.
+///
+/// For the loop it is one long hands-free recording that is for Onset (`talk.blood`), so the microphone, its trouble and
+/// the end are those of a dictation. Two errands work on it. `listen_in_chat` has the microphone and cuts what it hears
+/// where somebody stops talking. `hear_the_chat` has the recognizer and writes one part after the other, so the words
+/// come in the order in which they were said. They go the way of a question that was held (`News.Talk`).
+///
+/// Nothing said is kept: a part of the sound is gone once it was heard, and the words are in no file, not in History and
+/// not in the log, also when it fails.
+namespace onset.engine.runtime
+
+/// Two presses of at most `TAP_MS`, at most `BETWEEN_TAPS_MS` apart, are a double tap (`platform/hotkey/state.blood`).
+const TAP_MS: u64 = onset.platform.hotkey.state.TAP_MS
+/// From the first press of a double tap to the end of its second.
+const DOUBLE_TAP_TAKES_MS: u64 = 2 * TAP_MS + onset.platform.hotkey.state.BETWEEN_TAPS_MS
+/// A chat in which nobody says or types anything ends after this long.
+const CHAT_LIMIT: u64 = 60 * SECOND
+/// Quiet after which somebody has said what they wanted. Shorter cuts sentences where people think, and an answer
+/// waits for it.
+const SAID_SAMPLES: u64 = 1_000 * 16
+/// Of that quiet, what stays for the next words, whose soft beginning may be in it.
+const LEFT_SAMPLES: u64 = 500 * 16
+/// Somebody who talks without a pause is heard in parts of this length. A radio would fill the memory otherwise.
+const LONGEST_SAMPLES: u64 = 120 * 1_000 * 16
+/// Of a long silence only the end is kept, as much as `VoiceTracker` needs to know the room.
+const LONG_SILENCE_SAMPLES: u64 = 30 * 1_000 * 16
+const ROOM_SAMPLES: u64 = 3 * 1_000 * 16
+/// How long words wait for the speech model, which may have to be loaded first.
+const MODEL_WAIT: u64 = 30 * SECOND
+
+/// The talk shortcut went down.
+@derive(Copy)
+struct TalkPress { at_ms: u64, is_second: bool }
+
+/// What the loop knows of the chat, and of the taps that open and close it.
+struct Chat {
+    press: Option<TalkPress> = .None
+    /// The last tap closed a chat. The next one is no second tap then.
+    has_closed: bool = false
+    /// A double tap came while the words of something else were still on their way.
+    is_wanted: bool = false
+    /// Hold to talk ended the chat. Another key until then means that the user types a character with it.
+    returns_until_ms: u64 = 0
+    /// The last thing said or typed.
+    quiet_since: u64 = 0
+    /// Parts that somebody began to say and that are not written yet. Until they are, nobody is silent.
+    unheard: u64 = 0
+    /// A chat that ended and whose last words are still wanted.
+    last: Option<onset.core.ids.SessionId> = .None
+}
+
+fn Actor.is_chat(a: Actor) -> bool { a.is_talk() && a.meta.is_chat }
+
+/// What a key means for the chat. True when it means nothing else.
+fn Actor.chat_takes(mut a: Actor, event: onset.core.ports.HotkeyEvent) -> bool needs { Ports } {
+    match event.kind {
+        .TalkDown | .TalkDoubleTap => {
+            let is_right_after_the_end = std.mem.replace(mut a.chat.has_closed, false) && event.kind is .TalkDoubleTap
+            a.chat.press = .Some(TalkPress { at_ms: event.at_ms, is_second: event.kind is .TalkDoubleTap && !is_right_after_the_end })
+            if is_right_after_the_end && a.session is .Idle {
+                // Most likely the second tap of two that were to end it, so also a shortcut with a key is held for a moment
+                // before the microphone opens again.
+                a.talk_pressed = .Some(Pressed { until: std.perf.now_ns() + HELD, at_ms: event.at_ms })
+                return true
+            }
+            // He listens already. What this press is, its release says.
+            a.is_chat()
+        }
+        .Up => {
+            let .Some(press) = std.mem.replace(mut a.chat.press, .None) else { return false }
+            let is_tap = event.at_ms.saturating_sub(press.at_ms) <= TAP_MS
+            if a.is_chat() {
+                if is_tap {
+                    a.chat.has_closed = true
+                    a.end_chat()
+                }
+                return true
+            }
+            if !is_tap || !press.is_second { return false }
+            a.talk_pressed = .None
+            a.give_up_the_taps(event.at_ms)
+            a.open_chat(event.at_ms)
+            true
+        }
+        .Cancel => {
+            // Another key beside the shortcut, such as in a copy with Right Command. Escape comes without a press.
+            let is_typed = std.mem.replace(mut a.chat.press, .None) is .Some(_)
+            if a.is_chat() { return is_typed }
+            let returns = event.at_ms <= std.mem.replace(mut a.chat.returns_until_ms, 0)
+            if !returns || !(a.session is .Recording { .. }) || !a.cancel_active_session() { return false }
+            a.end_cancelled_dictation()
+            a.open_chat(event.at_ms)
+            true
+        }
+        .Down | .DoubleTap => {
+            a.chat.is_wanted = false
+            a.chat.returns_until_ms = if a.is_chat() { event.at_ms + TAP_MS } else { 0 }
+            // The dictation starts at once, as always.
+            a.end_chat()
+            false
+        }
+        .PasteLast => false
+    }
+}
+
+/// A shortcut with a key records from its first moment on. What the two taps recorded is no question. A question from
+/// before them is, and the chat waits for it.
+fn Actor.give_up_the_taps(mut a: Actor, now_ms: u64) needs { Ports } {
+    let began: u64 = match a.session {
+        .Recording { begun, .. } | .Transcribing { begun, .. } => begun.started_at_ms
+        _ => return
+    }
+    if a.is_talk() && began + DOUBLE_TAP_TAKES_MS >= now_ms && a.cancel_active_session() { a.end_cancelled_dictation() }
+}
+
+fn Actor.open_chat(mut a: Actor, at_ms: u64) needs { Ports } {
+    if !a.settings.helper.talk { return }
+    if !(a.session is .Idle) {
+        // The words of a dictation or a question are on their way. One that still records goes on instead.
+        a.chat.is_wanted = !(a.session is .Recording { .. })
+        return
+    }
+    if !a.is_ready_for_the_key() { return }
+    a.chat = Chat { quiet_since: std.perf.now_ns() }
+    a.meta.is_talk = true
+    a.meta.is_chat = true
+    a.meta.is_auto = false
+    a.meta.is_looking = false
+    a.tell(.ChatStarted)
+    a.apply(.HotkeyDoubleTap { session: a.meta.session, at_ms, activation: .Toggle })
+}
+
+/// The user is done, or silent for long. The microphone is closed when this returns. What was said until now is still
+/// answered.
+fn Actor.end_chat(mut a: Actor) needs { Ports } {
+    if !a.is_chat() { return }
+    a.meta.answers_the_rest = true
+    // Before the one that `apply` sends, which throws away what is not heard yet.
+    if a.capture is .Some(capture) { capture.live.with({ l => let _ = l.stop.try_send(StopCapture { discard: false, hear_out: false }).is_ok() }) }
+    a.apply(.Cancel { keep: false })
+}
+
+/// Its recording has ended, however that came.
+fn Actor.chat_is_over(mut a: Actor) needs { onset.core.ports.SttInterrupt } {
+    if !a.is_chat() { return }
+    let answers_the_rest = a.meta.answers_the_rest
+    if answers_the_rest { a.chat.last = .Some(a.meta.session) } else {
+        a.meta.live.with({ l => l.is_cancelled.store(true, .SeqCst) })
+        onset.core.ports.SttInterrupt.interrupt()
+    }
+    a.tell(.ChatEnded { answers_the_rest })
+}
+
+fn Actor.chat_deadline(a: Actor) -> Option<u64> { if a.is_chat() && a.chat.unheard == 0 { .Some(a.chat.quiet_since + CHAT_LIMIT) } else { .None } }
+
+/// After each message.
+fn Actor.look_after_the_chat(mut a: Actor, now: u64) needs { Ports } {
+    if a.chat_deadline() is .Some(at) && now >= at { a.end_chat() }
+    if a.chat.is_wanted && a.session is .Idle {
+        a.chat.is_wanted = false
+        a.open_chat(epoch_ms())
+    }
+}
+
+/// Somebody types on the card, or an answer came that they read.
+fn Actor.chat_goes_on(mut a: Actor) { a.chat.quiet_since = std.perf.now_ns() }
+
+/// Somebody began to say something.
+fn Actor.chat_is_spoken_to(mut a: Actor, session: onset.core.ids.SessionId) needs { Ports } {
+    if !a.is_chat() || !a.is_about(session) { return }
+    a.chat.unheard += 1
+    a.connect_for_a_question()
+}
+
+/// What one part of the chat says.
+fn Actor.chat_heard(mut a: Actor, session: onset.core.ids.SessionId, heard: Result<onset.core.transcript.Transcript, onset.core.error.InflectError>) needs { Ports } {
+    let is_open = a.is_chat() && a.is_about(session)
+    if !is_open && a.chat.last != .Some(session) { return }
+    if is_open { a.chat.unheard = a.chat.unheard.saturating_sub(1) }
+    match heard {
+        .Ok(transcript) => {
+            let words = a.chat_words(transcript)
+            if words.len() == 0 { return }
+            a.chat_goes_on()
+            a.tell(.Talk(words))
+        }
+        .Err(why) => if is_open { a.fail_dictation(session, .Recognizer, why, .None) } else {
+            a.log_observer_error(why)
+            a.tell(.Error(.Stt(onset.core.copy.ASK_NOT_HEARD.clone())))
+        }
+    }
+}
+
+/// The words as a held question has them (`talk_text`), or nothing when it was filler alone, or what recognizers write
+/// for a cough or a chair. Nobody asked for an answer to that.
+fn Actor.chat_words(a: Actor, transcript: onset.core.transcript.Transcript) -> str {
+    let text = a.talk_by_rules(transcript)
+    if onset.core.voice.is_guess_for_a_noise(text) { return "" }
+    onset.core.chars.trim(text).to_owned()
+}
+
+// The two errands.
+
+/// What they share.
+struct ChatLine {
+    chat: Shared<Live>
+    /// Parts on their way to the recognizer, which has one stream at a time.
+    in_hand: Atomic<u64> = Atomic.new(0)
+}
+
+fn leave_line(move line: Shared<ChatLine>) {
+    Shared.release_with(move line, { move it =>
+        let ChatLine { chat, .. } = move it
+        leave_live(move chat)
+    })
+}
+
+fn ChatLine.is_over(line: ChatLine) -> bool { line.chat.with({ l => l.is_over() }) }
+
+struct ChatListening { line: Shared<ChatLine>, device: Option<str>, options: onset.core.ports.SttOptions, own_voice: Option<str>, parts: std.sync.Sink<Captured> }
+
+fn drop_chat_listening(move c: ChatListening) {
+    let ChatListening { line, parts, .. } = move c
+    std.sync.Sink.release(move parts)
+    leave_line(move line)
+}
+
+struct ChatHearing { line: Shared<ChatLine>, options: onset.core.ports.SttOptions, own_voice: Option<str>, parts: std.sync.Channel<Captured> }
+
+fn drop_chat_hearing(move c: ChatHearing) {
+    let ChatHearing { line, parts, .. } = move c
+    std.sync.Channel.close_drain(move parts, drop_captured)
+    leave_line(move line)
+}
+
+/// In the place of `Work.Record`. False when there is no thread for it.
+fn Actor.start_listening_in_chat(mut a: Actor, session: onset.core.ids.SessionId) -> bool needs { Ports } {
+    let options = a.stt_options()
+    let own_voice = a.own_voice.path()
+    let line = Shared.new(ChatLine { chat: a.meta.live.share() })
+    let parts: std.sync.Channel<Captured> = std.sync.Channel.unbounded()
+    let listening = ChatListening { line: line.share(), device: a.settings.mic_device.clone(), options: options.clone(), own_voice: own_voice.clone(), parts: parts.sink() }
+    // Its own `Live`, for the stream that a trap leaves open.
+    let ears = Live.new(session)
+    if !start_with(a.house, Hire { name: "chat-stt", lost: .Transcript { session } }, .Some(ears), move Work.HearChat(ChatHearing { line, options, own_voice, parts })) {
+        drop_chat_listening(move listening)
+        return false
+    }
+    start_with(a.house, Hire { name: "chat-mic", lost: .Capture { session } }, .Some(a.meta.live.share()), move Work.ListenInChat(listening))
+}
+
+fn listen_in_chat(e: Errand, h: House, move c: ChatListening) needs { onset.core.ports.AudioSource, onset.core.ports.SttEngine, std.sys.Clock, std.sys.Fs } {
+    let ChatListening { line, device, options, own_voice, parts } = move c
+    line.with({ it => it.chat.with({ l =>
+        let ear = ChatEar { errand: e.number, options: options.clone(), own_voice: own_voice.clone(), take: Take { gate: onset.audio.vad.SpeechGate.new() } }
+        ear.listen(h, l, it, device, parts)
+        ear.forget()
+        // The loop waits for this, and then the microphone is closed.
+        l.hand_over(move Captured { session: l.session, recorded: Shared.new(Recorded {}), stream: .None, is_stream_lost: false })
+    }) })
+    std.sync.Sink.release(move parts)
+    leave_line(move line)
+}
+
+/// The part that is being said.
+struct ChatEar {
+    errand: u64
+    options: onset.core.ports.SttOptions
+    own_voice: Option<str>
+    take: Take
+    /// The loop knows that somebody talks.
+    is_told: bool = false
+    live: onset.core.ports.LiveText = onset.core.ports.LiveText { revision: 0, shown: .None, settled: .None }
+}
+
+/// Goes on with the last `kept` samples, which are quiet.
+fn ChatEar.start_over(mut c: ChatEar, kept: u64) {
+    let from = c.take.samples.len().saturating_sub(kept)
+    let rest: Vec<f32> = c.take.samples[from..].to_vec()
+    c.take = Take { gate: onset.audio.vad.SpeechGate.new() }
+    c.is_told = false
+    c.live = onset.core.ports.LiveText { revision: 0, shown: .None, settled: .None }
+    c.take.hear_in_chat(rest)
+}
+
+fn ChatEar.forget(mut c: ChatEar) needs { onset.core.ports.SttEngine } { if std.mem.replace(mut c.take.stream, .None) is .Some(stream) { onset.core.ports.SttEngine.drop_stream(stream) } }
+
+/// `Take.hear`, without a second copy of the sound for a trap: what was said to Onset is not saved.
+fn Take.hear_in_chat(mut t: Take, sound: [f32]) {
+    append(mut t.samples, sound)
+    t.fresh.clear()
+    t.gate.pass(t.samples, mut t.fresh)
+}
+
+fn ChatEar.listen(mut c: ChatEar, h: House, l: Live, line: ChatLine, device: Option<str>, parts: std.sync.Sink<Captured>) needs { onset.core.ports.AudioSource, onset.core.ports.SttEngine, std.sys.Clock, std.sys.Fs } {
+    let session = l.session
+    if (try h.start_audio(device)) is .Err(error) {
+        h.send(move Msg.CaptureFailed { session, error })
+        return
+    }
+    let sound: Vec<f32> = []
+    let has_sent_first = false
+    let level_at: u64 = 0
+    let stop = DISCARD
+    loop {
+        sound.clear()
+        match try h.drain_audio(mut sound) {
+            .Ok(n) => if n > 0 {
+                if !has_sent_first {
+                    has_sent_first = true
+                    h.send(move Msg.FirstAudioSample { session, at_ms: epoch_ms() })
+                }
+                c.hear(h, l, line, sound)
+            }
+            .Err(error) => {
+                let _ = (try h.stop_audio()).is_ok()
+                h.send(move Msg.CaptureFailed { session, error })
+                return
+            }
+        }
+        let now = std.perf.now_ns()
+        if has_sent_first && now.saturating_sub(level_at) >= LEVEL_EVERY {
+            level_at = now
+            let level = h.audio_level()
+            if c.take.is_talking() { level = level.shown_while_talking() }
+            h.send(move Msg.PumpAudioLevel { session, level })
+        }
+        c.show_live_words(h, l)
+
+        // A file that stands in for the microphone is quiet from its end on.
+        let quiet = if h.is_audio_exhausted() { SAID_SAMPLES } else { c.take.gate.since_talk() ?? 0 }
+        let heard = c.take.samples.len()
+        if c.take.gate.had_speech() && (quiet >= SAID_SAMPLES || heard >= LONGEST_SAMPLES) {
+            // The field of the card is free for the next words.
+            if c.live.shown is .Some(_) { h.send(move Msg.PumpPartialText { session, text: "" }) }
+            c.hand_on(line, parts, session)
+            c.start_over(if quiet >= SAID_SAMPLES { LEFT_SAMPLES } else { 0 })
+        } else if !c.take.gate.had_speech() && heard >= LONG_SILENCE_SAMPLES { c.start_over(ROOM_SAMPLES) }
+
+        match l.stop.recv_timeout(PUMP_POLL) {
+            .Ok(asked) => {
+                stop = asked
+                break
+            }
+            .Err(.Timeout) => ()
+            .Err(.Closed) => break
+        }
+    }
+    let rest = (try h.stop_audio()).ok() ?? []
+    if stop.discard { return }
+    c.hear(h, l, line, rest)
+    if c.take.gate.had_speech() { c.hand_on(line, parts, session) }
+}
+
+fn ChatEar.hear(mut c: ChatEar, h: House, l: Live, line: ChatLine, sound: [f32]) needs { onset.core.ports.SttEngine } {
+    c.take.hear_in_chat(sound)
+    if !c.take.gate.had_speech() { return }
+    if !c.is_told {
+        c.is_told = true
+        h.send(move Msg.ChatIsSpokenTo { session: l.session })
+    }
+    // While the part before this one is written, this waits, and is written as a whole should it end first.
+    if c.take.stream is .None && !c.take.is_stream_lost && line.in_hand.load(.SeqCst) == 0 && h.try_take_recognizer(c.errand) {
+        c.open_stream()
+        h.give_back_recognizer()
+    }
+    let fed: Result<(), onset.core.error.InflectError> = if c.take.stream is .Some(stream) && c.take.backlog.len() > 0 {
+        let waited = std.mem.replace(mut c.take.backlog, [])
+        try onset.core.ports.SttEngine.feed(stream, waited)
+    } else { .Ok(()) }
+    if fed is .Ok(_) { fed = try c.take.feed() }
+    if fed is .Err(_) {
+        // The recording has every sample, and `hear_the_chat` tells of a helper that died.
+        c.forget()
+        c.take.is_stream_lost = true
+    }
+}
+
+/// Not every model has streams, and one that has to be loaded first has none yet.
+fn ChatEar.open_stream(mut c: ChatEar) needs { onset.core.ports.SttEngine } {
+    if !onset.core.ports.SttEngine.is_loaded() { return }
+    onset.core.ports.SttEngine.set_own_voice(c.own_voice)
+    match try onset.core.ports.SttEngine.start_stream(c.options) {
+        .Ok(stream) => c.take.stream = .Some(stream)
+        .Err(_) => c.take.is_stream_lost = true
+    }
+}
+
+fn ChatEar.show_live_words(mut c: ChatEar, h: House, l: Live) needs { onset.core.ports.SttEngine } {
+    let .Some(stream) = c.take.stream else { return }
+    let heard = onset.core.ports.SttEngine.live(stream)
+    if heard.revision == c.live.revision { return }
+    if heard.shown != c.live.shown && heard.shown is .Some(text) { h.send(move Msg.PumpPartialText { session: l.session, text: text.clone() }) }
+    c.live = heard
+}
+
+fn ChatEar.hand_on(mut c: ChatEar, line: ChatLine, parts: std.sync.Sink<Captured>, session: onset.core.ids.SessionId) {
+    let _ = line.in_hand.fetch_add(1, .SeqCst)
+    let recorded = Shared.new(Recorded { speech: c.take.gate.speech(), samples: std.mem.replace(mut c.take.samples, []) })
+    let part = Captured { session, recorded, stream: std.mem.replace(mut c.take.stream, .None), is_stream_lost: c.take.is_stream_lost }
+    if move parts.try_send(move part) is .Err(refused) {
+        match move refused { .Full { item } | .Closed { item } => drop_captured(move item) }
+    }
+}
+
+/// Writes what was said, one part after the other. Its thread is gone with the last one.
+fn hear_the_chat(e: Errand, h: House, move c: ChatHearing) needs { onset.core.ports.SttEngine, onset.core.ports.SttInterrupt, std.sys.Clock } {
+    let ChatHearing { line, options, own_voice, parts } = move c
+    if e.live is .Some(ears) { line.with({ it => ears.with({ own =>
+        loop {
+            match move parts.recv_timeout(100 * MS) {
+                .Ok(part) => {
+                    if it.is_over() { end_captured(move part) } else { hear_a_part(e, h, own, it, options, own_voice, move part) }
+                    let _ = it.in_hand.fetch_sub(1, .SeqCst)
+                }
+                // The thread that listens may have trapped, and its share of the queue is still there.
+                .Err(.Timeout) => if it.is_over() { break }
+                .Err(.Closed) => break
+            }
+        }
+    }) }) }
+    std.sync.Channel.close_drain(move parts, drop_captured)
+    leave_line(move line)
+}
+
+fn hear_a_part(e: Errand, h: House, own: Live, line: ChatLine, options: onset.core.ports.SttOptions, own_voice: Option<str>, move part: Captured) needs { onset.core.ports.SttEngine, onset.core.ports.SttInterrupt, std.sys.Clock } {
+    let Captured { session, recorded, stream, .. } = move part
+    let hearing = Hearing { errand: e.number, options: options.clone(), turn: onset.core.ports.SttInterrupt.turn() }
+    if stream is .Some(it) { own.has_stream(it) }
+    let heard: Result<onset.core.transcript.Transcript, onset.core.error.InflectError> = recorded.with({ r =>
+        let first: Result<onset.core.transcript.Transcript, onset.core.error.InflectError> = if stream is .Some(_) || wait_for_the_model(e, h, line, own_voice) { hearing.hear_speech(h, own, r.samples, r.speech, stream).0 } else { .Err(.NoModel) }
+        let .Err(why) = first else { return first }
+        if line.is_over() { return first }
+        // The helper died with it, or before. It is started again, and the words are still here.
+        h.send(move Msg.StreamLost { session, error: why.clone() })
+        pause(PUMP_POLL)
+        if wait_for_the_model(e, h, line, own_voice) { hearing.hear_speech(h, own, r.samples, r.speech, .None).0 } else { first }
+    })
+    Shared.release(move recorded)
+    if !line.is_over() { h.send(move Msg.ChatHeard { session, heard }) }
+}
+
+/// False when the chat is over, or no model comes.
+fn wait_for_the_model(e: Errand, h: House, line: ChatLine, own_voice: Option<str>) -> bool needs { onset.core.ports.SttEngine, std.sys.Clock } {
+    let until = std.perf.now_ns() + MODEL_WAIT
+    while !line.is_over() && std.perf.now_ns() < until {
+        h.take_recognizer(e.number)
+        let is_loaded = onset.core.ports.SttEngine.is_loaded()
+        if is_loaded { onset.core.ports.SttEngine.set_own_voice(own_voice) }
+        h.give_back_recognizer()
+        if is_loaded { return true }
+        pause(PUMP_POLL)
+    }
+    false
+}
