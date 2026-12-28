@@ -21,9 +21,11 @@ struct VocabularyPage: View {
             }
             if store.vocabulary.isEmpty {
                 EmptyPage(symbol: SectionName.vocabulary.symbol, title: "Add your first word",
-                          message: "Add a name or phrase, then enter the ways Onset hears it. You can also fix a word in History.") { add }
+                          message: "Enter the spelling you want and how Onset hears it.") { add }
             } else if words.isEmpty {
-                EmptyPage(symbol: "magnifyingglass", title: "Nothing found", message: "No word has “\(query)” in it.") {}
+                EmptyPage(symbol: "magnifyingglass", title: "Nothing found", message: "Try the spelling or how Onset heard it.") {
+                    Button("Clear search") { query = "" }
+                }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.gap) {
@@ -55,22 +57,22 @@ struct VocabularyPage: View {
         return HStack(spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.unit) {
                 HStack(spacing: Space.small) {
-                    Text(word.term).font(Type.label).lineLimit(2).help(word.term)
+                    Text(word.term).font(Type.label.weight(DesignTokens.TypeWeight.medium)).lineLimit(2).help(word.term)
                     if word.source == .learned { Text(word.source.rawValue).pill().besideName() }
                 }
-                Text("Heard as \(heard)").font(Type.body).muted().lineLimit(2).help(heard)
+                if !heard.isEmpty { Text("Heard as \(heard)").font(Type.body).muted().lineLimit(2).help(heard) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
                 Button("Edit \(word.term)", systemImage: "pencil") { editing = word }
                 Button("Delete \(word.term)", systemImage: "trash") { removing = word }
             }.buttonStyle(.icon).revealed(over).rowEnd()
-        }.cardRow().contentShape(Rectangle())
+        }.cardRow().background(over ? Onset.button : .clear).contentShape(Rectangle())
             .motion(over, curve: Motion.pointer)
             .onHover { hover = $0 ? word.id : nil }
             .onTapGesture(count: 2) { editing = word }
             .contextMenu {
                 Button("Edit…") { editing = word }
-                Button("Delete…", role: .destructive) { removing = word }
+                Button("Delete…", systemImage: "trash", role: .destructive) { removing = word }
             }
     }
 }
@@ -108,11 +110,11 @@ struct WordEditor: View {
                 .labeled("Heard as", group: true)
             Button("Add another mishearing", systemImage: "plus") { word.heardAs.append("") }.buttonStyle(.quiet).padding(.leading, -Space.gap)
             Text(existing ? "Onset will write \(word.term) whenever it hears \(word.heardAs.count == 2 ? "either phrase" : "a listed phrase")." :
-                    "Add a word or phrase that Onset often gets wrong. Use the spelling you want in your final text.")
+                    "Use one field for each way Onset hears the word.")
                 .muted().fixedSize(horizontal: false, vertical: true)
         } buttons: {
             if existing {
-                Button("Delete word", role: .destructive) { dismiss(); remove() }.buttonStyle(.quiet).padding(.leading, -Space.gap)
+                Button("Delete word", systemImage: "trash", role: .destructive) { dismiss(); remove() }.buttonStyle(.quiet).padding(.leading, -Space.gap)
             }
             Spacer()
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -137,7 +139,7 @@ struct DeleteWord: View {
         } buttons: {
             Spacer()
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-            Button("Delete word", role: .destructive) {
+            Button("Delete word", systemImage: "trash", role: .destructive) {
                 if store.perform({ try $0.deleteWord(word.id) }) { dismiss() }
             }
         }

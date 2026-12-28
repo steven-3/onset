@@ -261,7 +261,7 @@ struct ServiceSheet: View {
             if changed { problem = nil }
         }
         .confirmationDialog(serviceDisconnectQuestion(name: preset.rawValue), isPresented: $disconnecting) {
-            Button(CoreCopy.serviceDisconnect, role: .destructive) {
+            Button(CoreCopy.serviceDisconnect, systemImage: "minus.circle", role: .destructive) {
                 if store.perform({ try $0.deleteProvider(preset.id) }) { dismiss() }
             }
         } message: { Text(CoreCopy.serviceDisconnectAbout) }
@@ -289,7 +289,7 @@ struct ServiceSheet: View {
             if let problem { Text(problem).foregroundStyle(Onset.danger) }
         } buttons: {
             if saved != nil {
-                Button(CoreCopy.serviceDisconnect + "…", role: .destructive) { disconnecting = true }
+                Button(CoreCopy.serviceDisconnect + "…", systemImage: "minus.circle", role: .destructive) { disconnecting = true }
                     .buttonStyle(.quiet).padding(.leading, -Space.gap)
             }
             Spacer()

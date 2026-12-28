@@ -76,7 +76,7 @@ struct MenuPopover: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.row) {
+        VStack(alignment: .leading, spacing: Space.card) {
             header
             if updating { update }
             // Both together take no more room than four rows.
@@ -94,7 +94,7 @@ struct MenuPopover: View {
             }
             footer
         }.padding(Space.row).frame(width: LayoutSize.popover)
-            .background(Onset.canvas, in: .rect(cornerRadius: Radius.menu))
+            .glass(.popover, in: .rect(cornerRadius: Radius.window))
             .motion(store.paused)
             .motion(missing)
             .motion(store.languageModelOffer?.id)
@@ -136,7 +136,7 @@ struct MenuPopover: View {
             VStack(alignment: .leading, spacing: Space.optical) {
                 HStack(spacing: Space.small) {
                     StatusDot(color: store.stateColor)
-                    Text(store.availability).font(Type.label.weight(DesignTokens.TypeWeight.medium))
+                    Text(store.availability).font(Type.label.weight(DesignTokens.TypeWeight.semibold))
                 }
                 if store.paused || !blocked { Text(hint).font(Type.body).muted().oneLine(hint) }
             }.accessibilityElement(children: .combine)
@@ -144,7 +144,8 @@ struct MenuPopover: View {
             if store.paused {
                 Button("Resume") { store.togglePause() }.buttonStyle(updateReady ? .other : .main)
             } else if !blocked {
-                Button("Pause", systemImage: "pause") { store.togglePause() }.buttonStyle(.icon).help("Pause")
+                Button("Pause", systemImage: "pause.fill") { store.togglePause() }
+                    .buttonStyle(.icon).background(Onset.button, in: Circle()).help("Pause")
                     .disabled(!store.ready || store.microphones.isEmpty || store.activeModel == nil)
             }
             Menu {
@@ -154,7 +155,8 @@ struct MenuPopover: View {
                     Button("Demo dictation", action: demo).keyboardShortcut("d")
                 }
             } label: { Label("Onset options", systemImage: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize().rowEnd()
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.icon).fixedSize()
+                .background(Onset.button, in: Circle())
                 .accessibilityLabel("Onset options")
         }.padding(.leading, Space.unit)
     }
@@ -181,9 +183,9 @@ struct MenuPopover: View {
                 }.font(Type.body).muted().fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Space.small) {
                     if let missing {
-                        Button(store.permissionAction(missing)) { Task { await store.request(missing) } }.buttonStyle(.main)
+                        Button(store.permissionAction(missing)) { Task { await store.request(missing) } }.buttonStyle(updateReady ? .other : .main)
                     } else {
-                        Button("Choose model") { store.modelKind = .speech; open(.models) }.buttonStyle(.main)
+                        Button("Choose model") { store.modelKind = .speech; open(.models) }.buttonStyle(updateReady ? .other : .main)
                     }
                     Button("Open setup", action: setup)
                 }.padding(.top, Space.small)
@@ -200,7 +202,7 @@ struct MenuPopover: View {
                     Button(device.name) { store.update { $0.micDevice = device.isDefault ? nil : device.id } }
                 }
             } label: { device("mic", mic) }.buttonStyle(.row).disabled(store.microphones.isEmpty)
-            Rule()
+            Rule(inset: Space.gap + LayoutSize.appIconSmall + Space.inset)
             PopoverMenu("Speech model", value: model, identifier: "speech_model") {
                 ForEach(store.installed.map(\.spec).filter { $0.kind == .speech }) { item in
                     Button(item.name) { store.perform { try $0.selectModel(item.id) } }
@@ -222,7 +224,6 @@ struct MenuPopover: View {
         let entries = store.history.prefix(3)
         return VStack(alignment: .leading, spacing: Space.small) {
             if store.settings.history.enabled {
-                Text("Recent").groupName().padding(.leading, Space.unit)
                 if entries.isEmpty {
                     Card {
                         Text(store.settings.paste.pasteAtCursor ? CoreCopy.historyEmptyPaste : CoreCopy.historyEmptyCopy)
@@ -231,7 +232,7 @@ struct MenuPopover: View {
                 } else {
                     Card {
                         ForEach(entries) { entry in
-                            if entry.id != entries.first?.id { Rule() }
+                            if entry.id != entries.first?.id { Rule(inset: Space.gap + LayoutSize.appIconSmall + Space.inset) }
                             row(entry)
                         }
                     }
@@ -262,7 +263,7 @@ struct MenuPopover: View {
                 HistoryMark(entry: entry).labelStyle(.iconOnly)
                 Text(entry.time).monospacedDigit().muted().fixedSize().opacity(points ? 0 : 1)
                     .overlay(alignment: .trailing) {
-                        Image(systemName: entry.keptFromPasswordField ? "chevron.right" : done ? "checkmark" : "square.on.square")
+                        Image(systemName: entry.keptFromPasswordField ? "chevron.right" : done ? "checkmark" : "doc.on.doc")
                             .foregroundStyle(done ? Onset.success : Onset.secondary).opacity(points ? 1 : 0)
                     }
             }.font(Type.body).padding(.horizontal, Space.gap).frame(height: Space.setup)
@@ -280,7 +281,7 @@ struct MenuPopover: View {
         HStack(spacing: Space.small) {
             Button("Open Onset") { open(.history) }.buttonStyle(stopped || updateReady ? .other : .main)
                 .keyboardShortcut(stopped ? nil : KeyboardShortcut(.return, modifiers: []))
-            Button("Settings…") { open(.settings) }.keyboardShortcut(",")
+            Button("Settings") { open(.settings) }.keyboardShortcut(",")
             Spacer()
             Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.quiet).keyboardShortcut("q")
         }
