@@ -486,8 +486,9 @@ final class HelperSample {
     func stopKind() { _ = desk.stopKind(now: now) }
     /// Says `words` to Onset. `done` is how the order went.
     func say(_ words: String, _ done: ((UInt64) -> FfiTalkDone)? = nil, service: String? = "OpenRouter") {
-        let order = desk.talked(words: words, choice: choice, service: service,
+        var order = desk.talked(words: words, choice: choice, service: service,
                                 zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: false), now: now)
+        if order == .findApp { order = desk.pickApp(apps: AppSample.all, now: now) }
         var asked: UInt64 = 0
         if case .ask(let id, _, _, _, _) = order { asked = id }
         if let done { desk.talkDone(done: done(asked), now: now) }
@@ -559,10 +560,32 @@ final class AgendaSample: AgendaSource {
         items.reminders.removeAll { $0.id == id }
         return items.reminders.count < before
     }
+    func addEvent(_ title: String, start: UInt64, end: UInt64, wholeDay: Bool) async -> String? {
+        guard !fails else { return nil }
+        items.events.append(FfiAgendaEvent(id: "made \(title)", title: title, place: "", texts: [], start: start, end: end, travelMs: 0, allDay: wholeDay, skipped: false))
+        return "made \(title)"
+    }
+    func removeEvent(_ id: String) async -> Bool {
+        let before = items.events.count
+        items.events.removeAll { $0.id == id }
+        return items.events.count < before
+    }
     func page(_ link: FfiAgendaLink) -> URL? {
         if case .call(let web) = link { URL(string: web) } else { nil }
     }
     func rest() { rested = true }
+}
+
+/// Opens nothing.
+final class AppSample: AppSource {
+    static let all = ["Calendar", "Google Chrome", "Google Drive", "Mail", "Safari", "Spotify"].map { FfiApp(name: $0, file: $0, path: "/made-up/\($0).app") }
+    var opens = true
+    private(set) var opened: [String] = []
+    func installed() async -> [FfiApp] { Self.all }
+    func open(_ path: String) async -> Bool {
+        opened.append(path)
+        return opens
+    }
 }
 
 /// Takes no picture of anything.
@@ -594,7 +617,12 @@ extension SnapshotRenderer {
             ("What’s on tomorrow?", nil, nil),
             ("Remind me at 5 to call the bank", { _ in .reminded(id: "made") }, nil),
             ("Remind me to buy milk, eggs and bread", { _ in .reminded(id: "made") }, nil),
+            ("Put lunch with Ada on my calendar tomorrow at 1", { _ in .eventAdded(id: "made") }, nil),
+            ("Put lunch with Ada on my calendar", nil, nil),
             ("Undo that", nil, nil),
+            ("Open Google", nil, nil),
+            ("Open Photoshop", nil, nil),
+            ("Set a pasta timer for 9 minutes", nil, nil),
             ("Take a screenshot", { _ in .shotSaved(path: "/made-up.png") }, nil),
             ("Copy a screenshot of this window", { _ in .shotCopied }, nil),
             ("Take a screenshot", { _ in .shotRefused }, nil),
@@ -605,7 +633,10 @@ extension SnapshotRenderer {
             (question, { .notAnswered(id: $0, why: .tooSlow) }, "OpenRouter"),
             (question, nil, nil),
         ]
-        let alerts = said.compactMap { words, done, service in
+        let timer = HelperSample()
+        timer.say("Set a pasta timer for 9 minutes")
+        timer.now += 9 * 60_000
+        let alerts = [timer.view().alert].compactMap(\.self) + said.compactMap { words, done, service in
             let sample = HelperSample()
             sample.news("waiting", 0)
             sample.news("waiting", 3)
@@ -614,7 +645,7 @@ extension SnapshotRenderer {
             return sample.view().alert
         }
         for (name, notch) in [("cards", nil), ("cards-notch", CGSize(width: 200, height: 38))] as [(String, CGSize?)] {
-            try writePair(to: folder, name: name, size: CGSize(width: notch == nil ? 1780 : 1400, height: 1100)) {
+            try writePair(to: folder, name: name, size: CGSize(width: notch == nil ? 1780 : 1400, height: 1500)) {
                 ZStack {
                     Onset.desktop
                     HStack(alignment: .top, spacing: Space.section) {

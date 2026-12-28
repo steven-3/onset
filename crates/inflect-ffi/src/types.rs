@@ -1,12 +1,12 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HelperServer, HelperSettings,
-    HelperTold, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, HotkeyBinding, InflectError,
-    InstalledModel, LanguageMenu, LearnedWord, Mode, ModeId, ModeKind, ModePick, ModelBenchmarks,
-    ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, Modifier, NotPastedReason,
-    PasteBehavior, PasteLast, PermissionKind, PermissionState, PolishBackend, ProviderConfig,
-    ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger, SecretRef,
-    SettingChoice, SettingDescriptor, SettingGroup, SettingKind, SettingListSource,
+    HelperTimer, HelperTold, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, HotkeyBinding,
+    InflectError, InstalledModel, LanguageMenu, LearnedWord, Mode, ModeId, ModeKind, ModePick,
+    ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, Modifier,
+    NotPastedReason, PasteBehavior, PasteLast, PermissionKind, PermissionState, PolishBackend,
+    ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger,
+    SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind, SettingListSource,
     SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel,
     UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
 };
@@ -824,6 +824,16 @@ mirror! { both HelperTold:
     }
 }
 
+mirror! { both HelperTimer:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHelperTimer {
+        pub id: u64,
+        pub name: String,
+        pub ends: u64,
+        pub length_ms: u64,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiHelperSettings {
     pub waiting: bool,
@@ -838,6 +848,7 @@ pub struct FfiHelperSettings {
     pub due: bool,
     pub today: bool,
     pub told: Vec<FfiHelperTold>,
+    pub timers: Vec<FfiHelperTimer>,
     pub talk: bool,
     pub talk_shortcut: FfiHotkeyBinding,
     /// The service that may answer questions.
@@ -864,6 +875,7 @@ impl From<HelperSettings> for FfiHelperSettings {
             due: value.due,
             today: value.today,
             told: value.told.into_iter().map(Into::into).collect(),
+            timers: value.timers.into_iter().map(Into::into).collect(),
             talk: value.talk,
             talk_shortcut: value.talk_shortcut.into(),
             answers: value.answers.map(|id| id.as_str().to_owned()),
@@ -890,6 +902,7 @@ impl From<FfiHelperSettings> for HelperSettings {
             due: value.due,
             today: value.today,
             told: value.told.into_iter().map(Into::into).collect(),
+            timers: value.timers.into_iter().map(Into::into).collect(),
             talk: value.talk,
             talk_shortcut: value.talk_shortcut.into(),
             answers: value.answers.map(ProviderId::new),

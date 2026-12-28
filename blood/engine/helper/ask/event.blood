@@ -1,0 +1,289 @@
+/// "Put lunch with Ada on my calendar tomorrow at 1", by rules alone as in `wish`. Either the calendar is named, or a new
+/// appointment, meeting or call is, with a day or a time. A day or a time that is missing is asked for and never guessed.
+namespace onset.engine.helper.ask.event
+
+const MINUTE: u64 = 60 * 1000
+const HOUR: u64 = 60 * MINUTE
+priv const DAY_MINUTES: i64 = 24 * 60
+/// As in Calendar.
+const USUAL: u64 = HOUR
+
+/// What was said of an event, whole or not.
+@derive(Eq)
+struct Event {
+    /// Empty when nothing was said.
+    title: str = ""
+    when: onset.engine.helper.ask.when.When = onset.engine.helper.ask.when.When.none()
+    length_ms: Option<u64> = .None
+    /// "Until 3"
+    until: Option<onset.engine.helper.ask.when.When> = .None
+    is_all_day: bool = false
+}
+
+@derive(Eq)
+enum Wish {
+    Add(Event)
+    /// "Every Monday", which Onset does not do.
+    AddAgainAndAgain
+}
+
+/// When it is, or what is missing for that.
+@derive(Copy, Eq)
+enum Time {
+    At { start: u64, end: u64, whole_day: bool }
+    NoDay
+    NoClock
+    Neither
+    /// Today, and over.
+    Over
+}
+
+priv const CALENDAR: [str; 3] = ["on|in|to|into|onto my|our|the calendar", "to|on calendar", "on|in|to|into|onto my|our agenda|diary|schedule"]
+priv const ADDS: [str; 2] = ["put|add|enter|schedule|pop|stick|block|get down|in|off|out?", "make|create a|an"]
+/// Without the calendar only these words are clear enough. "Book" and "arrange" ask for more than an entry.
+priv const MAKES: str = "add|create|schedule|set_up|put_in|enter me? a|an|another|the new|quick|short?"
+priv const NEW: str = "add|create|schedule|set_up|put_in|put|enter|make me? a|an|another new|quick|short?"
+
+priv fn is_noun(word: str) -> bool { word is "appointment" | "event" | "meeting" | "call" }
+
+/// What people put on a calendar that is no event, or an order of its own.
+priv fn is_foreign(word: str) -> bool {
+    match word {
+        "account" | "accounts" | "google" | "outlook" | "icloud" | "link" | "links" | "feed" | "holidays" | "birthdays" | "widget" | "column" | "button" | "feature" | "page" | "app" | "color" | "colour" | "reminder" | "reminders" | "timer" | "invite" |
+            "invites" | "file" | "code" | "website" => true
+        _ => false
+    }
+}
+
+/// "... and remind me", "... and send it to Kim"
+priv fn is_second_order(words: [onset.engine.helper.ask.words.Word], i: u64) -> bool {
+    if !(words[i].low is "and" | "then" | "but") { return false }
+    match onset.engine.helper.ask.words.at(words, i + 1) {
+        "then" | "put" | "add" | "remind" | "tell" | "send" | "invite" | "email" | "mail" | "write" | "set" | "open" | "book" | "message" | "text" | "let" | "make" | "create" | "delete" | "cancel" | "move" | "notify" | "ask" | "check" | "give" | "show" => true
+        _ => false
+    }
+}
+
+/// No title of its own.
+priv fn is_nothing(title: str) -> bool {
+    match onset.core.chars.lowercase(title) {
+        "" | "it" | "this" | "that" | "something" | "events" | "an event" | "event" | "a new event" | "new event" | "things" | "stuff" | "an entry" | "entry" | "this event" | "that event" | "everything" => true
+        _ => false
+    }
+}
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    // "Put lunch on my calendar, how?"
+    if onset.engine.helper.ask.wish.is_only_asked(all, range.from) || range.to > 0 && all[range.to - 1].low is "how" | "why" | "where" { return .None }
+    let known = onset.engine.helper.ask.when.When.none()
+    let from = range.from
+    // "Tomorrow at 1, put lunch with Ada on my calendar"
+    if onset.engine.helper.ask.when.read(all, from) is .Some(said) && said.when.is_clear() {
+        known = said.when
+        from = onset.engine.helper.ask.wish.trimmed(all, said.end, range.to, []).from
+    }
+    if from >= range.to { return .None }
+    let words = all[from..range.to]
+    let is_polite = onset.engine.helper.ask.wish.is_polite_question(all, from)
+    let .Some(found) = named(words) else { return .None }
+    for i in 0..words.len() {
+        if is_foreign(words[i].low) || is_second_order(words, i) { return .None }
+        // Several days are more than this can do.
+        if i > 0 && words[i].low is "to" | "until" | "till" | "through" | "thru" && onset.engine.helper.ask.when.read(words, i + 1) is .Some(last) && last.when.has_day() { return .None }
+    }
+    for i in 0..words.len() { if onset.engine.helper.ask.wish.repeats(words, i) { return .Some(.AddAgainAndAgain) } }
+    let event = said_of(found.rest, known)
+    if event.length_ms is .Some(length) && length > 24 * HOUR { return .None }
+    let has_time = event.when.is_clear() || event.is_all_day
+    // "Can you put events on my calendar?" asks what is possible, and "create a meeting agenda" is about something else.
+    if !has_time && (is_polite || !found.has_calendar) { return .None }
+    if is_nothing(event.title) { event.title = "" }
+    if !has_time && event.title.is_empty() && !found.is_new { return .None }
+    .Some(.Add(event))
+}
+
+priv struct Named { rest: str, has_calendar: bool, is_new: bool }
+
+/// The words of the event, without those that ask for it.
+priv fn named(words: [onset.engine.helper.ask.words.Word]) -> Option<Named> {
+    if onset.engine.helper.ask.words.furthest(words, 0, ADDS) is .Some(start) {
+        for i in start..words.len() {
+            if onset.engine.helper.ask.words.furthest(words, i, CALENDAR) is .Some(end) {
+                // "On the calendar of my phone", "to the schedule page"
+                if i > start && end < words.len() && !goes_on(words, end) { return .None }
+                let is_new = onset.engine.helper.ask.words.follows(words, 0, NEW) is .Some(_)
+                return .Some(Named { rest: onset.engine.helper.ask.words.without(words[start..], i - start, end - start), has_calendar: true, is_new })
+            }
+        }
+    }
+    let .Some(start) = onset.engine.helper.ask.words.follows(words, 0, MAKES) else { return .None }
+    // "A dentist appointment", "a 30 minute call with Kim"
+    for i in start..std.num.min(words.len(), start + 5) {
+        if is_noun(words[i].low) {
+            // "A call sheet" and "a meeting agenda" are no events.
+            let next = i + 1
+            if next < words.len() && !goes_on(words, next) && !(words[next].low is "with" | "for" | "at" | "called" | "named" | "about" | "titled") { return .None }
+            return .Some(Named { rest: onset.engine.helper.ask.words.written(words[start..]), has_calendar: false, is_new: true })
+        }
+    }
+    .None
+}
+
+/// A time, how long, or for what comes next.
+priv fn goes_on(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool {
+    words[from].low is "for" | "from" | "all" | "every" | "each" | "called" | "named" | "titled" | "at" | "until" | "till" | "weekly" | "daily" || onset.engine.helper.ask.when.read(words, from) is .Some(_)
+}
+
+/// Reads its times out of the words. What is left is the title.
+fn said_of(text: str, known: onset.engine.helper.ask.when.When) -> Event {
+    let event = Event { when: known.clone() }
+    let rest = text.replace("-minute ", " minute ").replace("-hour ", " hour ")
+    // "From 3 to 4" goes first, as "3 to 4" is also three minutes before four.
+    for is_range in [true, false] {
+        let has_more = true
+        while has_more {
+            has_more = false
+            let words = onset.engine.helper.ask.words.words_of(rest)
+            for i in 0..words.len() {
+                let end = if is_range { range_at(words, i, mut event) } else { time_at(words, i, mut event) }
+                if end is .Some(after) {
+                    rest = onset.engine.helper.ask.words.without(words, i, after)
+                    has_more = true
+                    break
+                }
+            }
+        }
+    }
+    event.title = titled(rest)
+    event
+}
+
+/// "From 3 to 4 pm". Where it ends, once it is part of the event.
+priv fn range_at(words: [onset.engine.helper.ask.words.Word], i: u64, mut event: Event) -> Option<u64> {
+    if event.until is .Some(_) { return .None }
+    let is_said = words[i].low is "from" | "between"
+    let from = if is_said || words[i].low == "at" { i + 1 } else { i }
+    for at in from + 1..std.num.min(words.len(), from + 4) {
+        if !(words[at].low is "to" | "until" | "till") && !(words[at].low == "and" && words[i].low == "between") { continue }
+        let .Some(start) = onset.engine.helper.ask.when.clock_of(words[..at], from) else { return .None }
+        let .Some(stop) = onset.engine.helper.ask.when.clock_of(words, at + 1) else { return .None }
+        if start.end != at { return .None }
+        // "Ten to six" and "quarter to six" are times of their own, and so may "at 10 to 6" be.
+        if !is_said && words[at].low == "to" && !(start.when.is_strong || onset.engine.helper.ask.words.number(words, from) is .Some(hour) && hour.value != 5 && hour.value != 10) { return .None }
+        let .Some(both) = event.when.and(start.when) else { return .None }
+        event.when = both
+        event.until = .Some(stop.when)
+        return .Some(stop.end)
+    }
+    .None
+}
+
+priv const ALL_DAY: str = "all_day|all-day|for_the_whole_day|the_whole_day|for_the_entire_day|the_entire_day|for_the_day|whole_day"
+
+/// A day, a time or a length that starts at `i`. Where it ends, once it is part of the event.
+priv fn time_at(words: [onset.engine.helper.ask.words.Word], i: u64, mut event: Event) -> Option<u64> {
+    if !event.is_all_day && onset.engine.helper.ask.words.follows(words, i, ALL_DAY) is .Some(end) {
+        event.is_all_day = true
+        return .Some(end)
+    }
+    if event.length_ms is .None && event.until is .None {
+        // "For an hour", and "a 30 minute call"
+        let is_for = words[i].low is "for" | "lasting"
+        if (is_for || i <= 1 && onset.engine.helper.ask.when.read(words, i) is .None) && onset.engine.helper.ask.timer.length(words, if is_for { i + 1 } else { i }) is .Some(length) && length.ms >= MINUTE && (is_for || length.ms < 24 * HOUR && length.end < words.len() || onset.engine.helper.ask.words.at(words, length.end) is "for" | "of") {
+            event.length_ms = .Some(length.ms)
+            return .Some(length.end)
+        }
+        if words[i].low is "until" | "till" && onset.engine.helper.ask.when.clock_of(words, i + 1) is .Some(stop) {
+            event.until = .Some(stop.when)
+            return .Some(stop.end)
+        }
+    }
+    let read = if words[i].low is "from" | "starting" { onset.engine.helper.ask.when.clock_of(words, i + 1) } else { onset.engine.helper.ask.when.read(words, i) }
+    let .Some(said) = read else { return .None }
+    // "The Friday meeting" keeps its name: in the middle only what can be nothing but a time.
+    let leads = words[i].low is "on" | "at" | "by" | "for" | "this" | "next" | "today" | "tomorrow" | "tonight" | "in" | "around" | "from" | "starting"
+    if said.when.is_clear() && !said.when.is_strong && !leads && i > 0 && said.end < words.len() { return .None }
+    let .Some(both) = event.when.and(said.when) else { return .None }
+    event.when = both
+    .Some(said.end)
+}
+
+priv const HEAD: [str; 4] = [
+    "a|an|the|my new?"
+    "a|an|the|my? new|quick? calendar? event|entry called|named|titled|for|about|that|saying?"
+    "a|an|the|my? new|quick? appointment|meeting|call called|named|titled"
+    "for|about|that|of|and|as|with|called|named|titled"
+]
+
+priv fn titled(text: str) -> str {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let from = onset.engine.helper.ask.words.furthest(words, 0, HEAD) ?? 0
+    // Words that only led to a time.
+    let to = words.len()
+    while to > from && words[to - 1].low is "on" | "at" | "for" | "from" | "and" | "in" | "by" | "to" { to -= 1 }
+    if from >= to { return "" }
+    onset.engine.helper.ask.wish.capital(onset.engine.helper.ask.words.written(words[from..to]))
+}
+
+/// The words are only a time, as the answer to "when?". Together with what was said before.
+fn with_words(event: Event, text: str) -> Option<Event> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let said = onset.engine.helper.ask.words.written(all[range.from..range.to])
+    // "One o'clock" and "3 pm" too.
+    for words in [said.clone(), "at $said"] {
+        let more = said_of(words, event.when)
+        if more.title.is_empty() && (more.when != event.when || more.is_all_day) {
+            return .Some(Event {
+                title: event.title.clone()
+                when: more.when.clone()
+                length_ms: if more.length_ms is .Some(_) { more.length_ms } else { event.length_ms }
+                until: if more.until is .Some(_) { more.until.clone() } else { event.until.clone() }
+                is_all_day: event.is_all_day || more.is_all_day
+            })
+        }
+    }
+    .None
+}
+
+fn Event.time(e: Event, zone: onset.engine.helper.agenda.Zone, now: u64) -> Time {
+    let has_day = e.when.has_day()
+    if e.is_all_day {
+        if !has_day { return .NoDay }
+        let day = zone.day(e.when.due(zone, now).at)
+        return .At { start: zone.at(day, 0), end: zone.at(day + 1, 0), whole_day: true }
+    }
+    // "Tomorrow afternoon" is not when it starts.
+    if !e.when.has_exact_clock() { return if has_day { .NoClock } else { .Neither } }
+    if !has_day { return .NoDay }
+    let due = e.when.due(zone, now)
+    if due.whole_day { return .Over }
+    if e.until is .Some(stop) { return e.until_time(stop, due.at, zone, now) }
+    .At { start: due.at, end: due.at + (e.length_ms ?? USUAL), whole_day: false }
+}
+
+/// "From 3 to 4 pm": the end says what the start left open.
+priv fn Event.until_time(e: Event, stop: onset.engine.helper.ask.when.When, start: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> Time {
+    let (day, usual) = zone.local(start)
+    let starts: Vec<i64> = [usual]
+    for minute in e.when.minutes() { starts.push(minute) }
+    let from = usual
+    let length = DAY_MINUTES
+    for one in starts {
+        for other in stop.minutes() {
+            let between = (other - one + 2 * DAY_MINUTES) % DAY_MINUTES
+            if between > 0 && between < length {
+                from = one
+                length = between
+            }
+        }
+    }
+    if length == DAY_MINUTES { return .NoClock }
+    let at = zone.at(day, from)
+    if at <= now { return .Over }
+    let to = from + length
+    .At { start: at, end: zone.at(day + to / DAY_MINUTES, to % DAY_MINUTES), whole_day: false }
+}

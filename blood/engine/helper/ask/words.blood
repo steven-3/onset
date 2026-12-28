@@ -64,6 +64,9 @@ fn written(words: [Word]) -> str {
     onset.core.strings.trim_where(all, { c => onset.core.strings.in_set(".,;:!?-", c) || onset.core.chars.is_control(c) }).to_owned()
 }
 
+/// The rest of them without those from `from` to before `to`, to be read again.
+fn without(words: [Word], from: u64, to: u64) -> str { "${written(words[..from])} ${written(words[to..])}" }
+
 fn has(words: [Word], word: str) -> bool {
     for it in words { if it.low == word { return true } }
     false

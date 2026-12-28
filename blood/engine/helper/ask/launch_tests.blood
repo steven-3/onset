@@ -1,0 +1,77 @@
+/// How the desk opens apps and pages. The wordings are in `wordings.txt`.
+namespace onset.engine.helper.ask.launch
+
+priv const TEN: u64 = 20_445 * 24 * 60 * 60 * 1000 + 10 * 60 * 60 * 1000
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), service: Option<str> = .Some("Made-up") }
+
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order { t.desk.talked(words, onset.core.settings.HelperSettings { talk: true }, t.service, onset.engine.helper.agenda.Zone { offsets: [] }, TEN) }
+
+priv fn Talk.card(mut t: Talk) -> onset.engine.helper.Alert {
+    let shown = t.desk.view(onset.core.settings.HelperSettings { talk: true }, onset.engine.helper.Screen { free: true, bar_free: true }, TEN).alert
+    shown ?? onset.engine.helper.ask.card(.Off, "no card", "")
+}
+
+priv fn apps() -> Vec<App> { [App { name: name.clone(), file: name.clone(), path: "/Applications/$name.app" } for name in ["Chrome Uninstaller", "Google Chrome", "Google Drive", "Spotify"]] }
+
+test "an app opens by its name, from the list alone" {
+    let talk = Talk {}
+    assert talk.say("Open Chrome") is .FindApp
+    assert talk.desk.pick_app(apps(), TEN) == onset.engine.helper.ask.Order.OpenApp { path: "/Applications/Google Chrome.app" }
+    assert talk.card().title == "no card"
+    // Only once, and not after something else was said or closed.
+    assert talk.desk.pick_app(apps(), TEN) is .Nothing
+    assert talk.say("Open Spotify") is .FindApp
+    let _ = talk.say("never mind")
+    assert talk.desk.pick_app(apps(), TEN) is .Nothing
+    talk.desk.talk_done(.AppFailed, TEN)
+    assert talk.card().mark is .Failed && talk.card().title == onset.core.copy.ASK_APP_FAILED
+}
+
+test "two apps that fit are named, and one that is missing is said" {
+    let talk = Talk {}
+    assert talk.say("Open Google") is .FindApp
+    assert talk.desk.pick_app(apps(), TEN) is .Nothing
+    let card = talk.card()
+    assert card.title == "Several apps fit “Google”" && card.rows.len() == 2 && card.rows[0].title == "Google Chrome" && card.rows[1].title == "Google Drive"
+    for (words, name) in [("Open Photoshop", "Photoshop"), ("Launch Final Cut.", "Final Cut"), ("Open the Photoshop app", "Photoshop")] {
+        assert talk.say(words) is .FindApp
+        assert talk.desk.pick_app(apps(), TEN) is .Nothing
+        assert talk.card().title == "No app is called “$name”" && talk.card().mark is .Hint
+    }
+    // The first of two with the same name.
+    let twice = apps()
+    twice.push(App { name: "Spotify", file: "Spotify", path: "/Users/someone/Applications/Spotify.app" })
+    assert talk.say("Open Spotify") is .FindApp
+    assert talk.desk.pick_app(twice, TEN) == onset.engine.helper.ask.Order.OpenApp { path: "/Applications/Spotify.app" }
+}
+
+test "words that may be a question go to the service when no app fits" {
+    let talk = Talk {}
+    for words in ["Open the door", "Open bank account", "Can you open Photoshop?"] {
+        assert talk.say(words) is .FindApp
+        let .Ask { user, .. } = talk.desk.pick_app(apps(), TEN) else { assert false }
+        assert user == words
+    }
+    talk.service = .None
+    assert talk.say("Open the door") is .FindApp && talk.desk.pick_app(apps(), TEN) is .Nothing
+    assert talk.card().title == onset.core.copy.ASK_NO_SERVICE
+}
+
+test "a page is asked for with https and only when it is a domain" {
+    let talk = Talk {}
+    assert talk.say("Open github.com") == onset.engine.helper.ask.Order.OpenPage { address: "https://github.com" }
+    for bad in ["", ".", "com", ".com", "a..com", "a.com.", "-a.com", "a-.com", "a.exe", "a.com:80", "a@b.com", "a.com/../b", "a.com//b", "a.com/?q=1", "a.com/%2e", "file:///a.com", "javascript:a.com", "https://", "https:///a.com", "192.168.0.1", "ä.com", "a_b.com"] { assert address(bad) is .None }
+    let long = "a"
+    while long.len() < 64 { long.push("a") }
+    assert address("$long.com") is .None && address("${long[..63]}.com") is .Some(_)
+}
+
+test "Buddy adds and opens nothing for the text of a page or an odd name" {
+    for words in ["open ../../etc", "open /bin/sh", "open spotify; rm -rf ~", "open $(whoami)", "open \"\"", "open ….com", "open 提醒", "open \u{202e}moc.elgoog"] {
+        let talk = Talk {}
+        let order = talk.say(words)
+        assert !(order is .OpenPage { .. } | .OpenApp { .. })
+        if order is .FindApp { assert !(talk.desk.pick_app(apps(), TEN) is .OpenApp { .. }) }
+    }
+}

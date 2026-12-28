@@ -116,6 +116,23 @@ public struct FfiThreadWriting: Hashable, Sendable, Codable {
     }
 }
 
+/// What the shell does for the timers, beside the card. Made by blood/engine/helper/timers.blood.
+public struct FfiTimersView: Hashable, Sendable, Codable {
+    /// Play the sound once now.
+    public var rings: Bool
+    public var isRunning: Bool
+    public var keepsAwake: Bool
+    /// Keep these in the settings.
+    public var save: [FfiHelperTimer]?
+
+    public init(rings: Bool, isRunning: Bool, keepsAwake: Bool, save: [FfiHelperTimer]?) {
+        self.rings = rings
+        self.isRunning = isRunning
+        self.keepsAwake = keepsAwake
+        self.save = save
+    }
+}
+
 /// For `Engine.answer`, as `FfiTalkOrder.ask`.
 public struct FfiThreadQuestion: Hashable, Sendable, Codable {
     public var id: UInt64

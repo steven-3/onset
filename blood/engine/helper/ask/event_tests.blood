@@ -1,0 +1,90 @@
+/// What Buddy puts into the calendar, and how he asks for what is missing. The wordings are in `wordings.txt`.
+namespace onset.engine.helper.ask.event
+
+priv const HOUR_MS: u64 = 60 * 60 * 1000
+/// Tuesday, December 23, 2025, in Greenwich.
+priv const TUESDAY: u64 = 20_445 * 24 * HOUR_MS
+priv const TEN: u64 = TUESDAY + 10 * HOUR_MS
+priv const WEDNESDAY: u64 = TUESDAY + 24 * HOUR_MS
+
+priv fn london() -> onset.engine.helper.agenda.Zone { onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] } }
+
+priv struct Talk {
+    desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], [])
+    choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { calendar: true, talk: true }
+}
+
+priv fn Talk.say(mut t: Talk, words: str, now: u64) -> onset.engine.helper.ask.Order { t.desk.talked(words, t.choice, .Some("Made-up"), london(), now) }
+
+priv fn Talk.card(mut t: Talk, now: u64) -> onset.engine.helper.Alert {
+    let .Some(alert) = t.desk.view(t.choice, onset.engine.helper.Screen { free: true, bar_free: true }, now).alert else { return onset.engine.helper.ask.card(.Off, "no card", "") }
+    alert
+}
+
+priv fn lunch(start: u64) -> onset.engine.helper.ask.Order { onset.engine.helper.ask.Order.AddEvent { title: "Lunch with Ada", start, end: start + HOUR_MS, whole_day: false } }
+
+test "an event is added, shown with its day and time, and taken back" {
+    let talk = Talk {}
+    assert talk.say("Put lunch with Ada on my calendar tomorrow at 1", TEN) == lunch(WEDNESDAY + 13 * HOUR_MS)
+    assert talk.card(TEN).title == "no card"
+    talk.desk.talk_done(.EventAdded { id: "made" }, TEN)
+    let card = talk.card(TEN)
+    assert card.mark is .Event && card.title == "Lunch with Ada" && card.what == "at 13:00 tomorrow" && card.line == "Added to Calendar, until 14:00."
+    assert card.button == onset.core.copy.UNDO && card.step == onset.engine.helper.Step.UnmakeEvent { id: "made" }
+    assert talk.say("undo that", TEN + 1000) == onset.engine.helper.ask.Order.RemoveEvent { id: "made" }
+    talk.desk.talk_done(.EventRemoved { removed: true }, TEN + 1000)
+    assert talk.card(TEN + 1000).title == onset.core.copy.ASK_EVENT_REMOVED
+    assert talk.say("undo that", TEN + 2000) == onset.engine.helper.ask.Order.Nothing
+}
+
+test "without the calendar nothing is added and no question goes out" {
+    let talk = Talk { choice: onset.core.settings.HelperSettings { reminders: true, talk: true } }
+    assert talk.say("Put lunch with Ada on my calendar tomorrow at 1", TEN) == onset.engine.helper.ask.Order.Nothing
+    let card = talk.card(TEN)
+    assert card.title == onset.core.copy.ASK_EVENT_OFF && card.step is .Settings
+    // macOS may still refuse it.
+    let on = Talk {}
+    let _ = on.say("Put lunch with Ada on my calendar tomorrow at 1", TEN)
+    on.desk.talk_done(.EventRefused, TEN)
+    assert on.card(TEN).mark is .Failed && on.card(TEN).step is .Settings
+    on.desk.talk_done(.EventFailed, TEN)
+    assert on.card(TEN).title == onset.core.copy.ASK_EVENT_FAILED
+}
+
+test "a day or a time that is missing is asked for, and the next words bring it" {
+    for (said, title, line, then) in [
+        ("Put lunch with Ada on my calendar", onset.core.copy.ASK_EVENT_WHEN, "Say “tomorrow at 1” to add “Lunch with Ada”.", "Tomorrow at 1."),
+        ("Put lunch with Ada on my calendar tomorrow", onset.core.copy.ASK_EVENT_CLOCK, "Say “at 1” to add “Lunch with Ada”.", "At 1|1 pm|one o'clock|13:00|1"),
+        ("Put lunch with Ada on my calendar at 1", onset.core.copy.ASK_EVENT_DAY, "Say “tomorrow” to add “Lunch with Ada”.", "Tomorrow|on Wednesday, please|January 7"),
+        ("Put lunch with Ada on my calendar today at 9 am", onset.core.copy.ASK_EVENT_OVER, "Say “tomorrow” to add “Lunch with Ada”.", "tomorrow")
+    ] {
+        for answer in then.split("|") {
+            let talk = Talk {}
+            assert talk.say(said, TEN) == onset.engine.helper.ask.Order.Nothing
+            let card = talk.card(TEN)
+            assert card.mark is .Hint && card.title == title && card.line == line
+            let start = if said.ends_with("9 am") { WEDNESDAY + 9 * HOUR_MS } else if answer == "January 7" { WEDNESDAY + 14 * 24 * HOUR_MS + 13 * HOUR_MS } else { WEDNESDAY + 13 * HOUR_MS }
+            assert talk.say(answer, TEN + 5000) == lunch(start)
+        }
+    }
+    // One thing after the other.
+    let talk = Talk {}
+    let _ = talk.say("Put lunch with Ada on my calendar for 2 hours", TEN)
+    assert talk.say("tomorrow", TEN) == onset.engine.helper.ask.Order.Nothing
+    assert talk.card(TEN).title == onset.core.copy.ASK_EVENT_CLOCK
+    assert talk.say("at 1", TEN) == onset.engine.helper.ask.Order.AddEvent { title: "Lunch with Ada", start: WEDNESDAY + 13 * HOUR_MS, end: WEDNESDAY + 15 * HOUR_MS, whole_day: false }
+}
+
+test "other words after the question are what they always are" {
+    let talk = Talk {}
+    let _ = talk.say("Put lunch with Ada on my calendar", TEN)
+    assert talk.say("How far is the moon?", TEN) is .Ask { .. }
+    let _ = talk.say("Put lunch with Ada on my calendar", TEN)
+    assert talk.say("Remind me tomorrow at 1 to call the bank", TEN) is .Remind { .. }
+    let _ = talk.say("Put lunch with Ada on my calendar", TEN)
+    let _ = talk.say("never mind", TEN)
+    assert talk.say("tomorrow at 1", TEN) is .Ask { .. }
+    // Much later it is a question of its own.
+    let _ = talk.say("Put lunch with Ada on my calendar", TEN)
+    assert talk.say("tomorrow at 1", TEN + 2 * 60 * 1000) is .Ask { .. }
+}

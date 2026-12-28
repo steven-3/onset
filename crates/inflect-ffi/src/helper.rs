@@ -24,6 +24,7 @@ mirror! { sent HelperMark:
         Shot,
         List,
         Hint,
+        Timer,
     }
 }
 
@@ -38,6 +39,8 @@ mirror! { sent HelperStep:
         Done { id: String },
         Undo,
         Unmake { id: String },
+        UnmakeEvent { id: String },
+        StopTimer { id: u64 },
         Copy { text: String },
         Reveal { path: String },
         Settings,
@@ -244,6 +247,11 @@ mirror! { sent TalkOrder:
         Shot { of: FfiShotOf, copies: bool },
         Remind { title: String, due: u64, whole_day: bool },
         Unmake { id: String },
+        AddEvent { title: String, start: u64, end: u64, whole_day: bool },
+        RemoveEvent { id: String },
+        FindApp,
+        OpenApp { path: String },
+        OpenPage { address: String },
         Open { id: String },
         Ask { id: u64, system: String, user: String },
     }
@@ -267,6 +275,11 @@ mirror! { both TalkDone:
         RemindersRefused,
         ReminderFailed,
         Unmade { removed: bool },
+        EventAdded { id: String },
+        EventRefused,
+        EventFailed,
+        EventRemoved { removed: bool },
+        AppFailed,
         ShotSaved { path: String },
         ShotCopied,
         ShotCancelled,

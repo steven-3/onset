@@ -14,7 +14,7 @@ extension Behavior {
         engine.settings.helper.answers = "test"
         engine.answer = { .answered(id: $0, answer: "About 384,400 km.") }
         let pill = RecordingPill(engine: engine, chooseModel: {})
-        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample())
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample(), apps: AppSample())
         defer { agent.stop() }
         func settle(_ ms: Int = 400) async throws { try await Task.sleep(for: .milliseconds(ms)) }
         func expect(_ value: Bool, _ message: String) throws { guard value else { throw EngineFailure(message: message) } }

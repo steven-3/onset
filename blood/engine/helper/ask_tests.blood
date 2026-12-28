@@ -20,8 +20,60 @@ priv fn moment(due: onset.engine.helper.ask.when.Due, now: u64, zone: onset.engi
     if due.whole_day { day } else { "$day ${zone.clock(due.at)}" }
 }
 
-priv fn understood(words: str, now: u64) -> str {
-    match onset.engine.helper.ask.wish.understand(words) {
+priv fn understood(words: str, now: u64) -> str { told(onset.engine.helper.ask.wish.understand(words), now) }
+
+/// Also in the other words that only this engine knows.
+priv fn understood_by_buddy(words: str, now: u64) -> str {
+    let wish = wish_of(words)
+    if wish is .Question && onset.engine.helper.ask.timer.understand(words) is .Some(of_timer) {
+        return match of_timer {
+            .Set { name, length_ms } => "${named(name)} for ${onset.core.copy.timer_span(length_ms / 1000)}"
+            .SetWithout { name } => "${named(name)} for how long"
+            .Left { name } => onset.core.chars.trimmed("left $name")
+            .Stop { name, all } => if all { "stop all" } else { onset.core.chars.trimmed("stop $name") }
+        }
+    }
+    if wish is .Question && onset.engine.helper.ask.event.understand(words) is .Some(of_event) {
+        return match of_event {
+            .Add(event) => on_calendar(event, now)
+            .AddAgainAndAgain => "event again and again"
+        }
+    }
+    if wish is .Question && onset.engine.helper.ask.launch.understand(words) is .Some(opens) {
+        return match opens {
+            .Page { address } => "page $address"
+            .App { name, is_sure, is_whole } => {
+                let found = onset.engine.helper.ask.launch.fitting(name, installed(), is_whole)
+                if found.len() == 1 { "app ${found[0].name}" } else if found.len() > 1 { "several" } else if is_sure { "no app $name" } else { "question" }
+            }
+        }
+    }
+    told(wish, now)
+}
+
+priv fn installed() -> Vec<onset.engine.helper.ask.launch.App> {
+    [onset.engine.helper.ask.launch.App { name: name.clone(), file: name.clone(), path: "/Applications/$name.app" } for name in ["1Password", "Calendar", "Chrome Remote Uninstaller", "FaceTime", "Finder", "Google Chrome", "Google Drive", "Mail", "Messages", "Microsoft Word", "Music", "Notes", "OpenVPN Connect", "Photos", "Reminders", "Safari", "Spotify", "System Settings", "T3 Code (Nightly)", "Terminal", "Visual Studio Code"]]
+}
+
+priv fn on_calendar(event: onset.engine.helper.ask.event.Event, now: u64) -> str {
+    let title = if event.title.is_empty() { "Event" } else { event.title }
+    match event.time(london(), now) {
+        .At { start, end, whole_day } => {
+            assert end > start && (whole_day || start > now)
+            let from = moment(onset.engine.helper.ask.when.Due { at: start, whole_day }, now, london())
+            if whole_day { "$title @ $from, all day" } else { "$title @ $from to ${london().clock(end)}" }
+        }
+        .NoDay => "$title, which day"
+        .NoClock => "$title, what time"
+        .Neither => "$title, when"
+        .Over => "$title, over"
+    }
+}
+
+priv fn named(timer: str) -> str { if timer.is_empty() { onset.core.copy.ASK_TIMER } else { timer.clone() } }
+
+priv fn told(wish: onset.engine.helper.ask.wish.Wish, now: u64) -> str {
+    match wish {
         .Nothing => "nothing"
         .NeverMind => "never mind"
         .Undo => "undo"
@@ -52,30 +104,67 @@ priv fn understood(words: str, now: u64) -> str {
     }
 }
 
+/// What `wish` takes for a question, and what is an order here.
+priv fn is_order_here(words: str) -> bool {
+    match words {
+        "stop the timer" | "open safari" | "open my mail" => true
+        _ => false
+    }
+}
+
+/// The sentences that mean something else than the file says, and at least `least` have to be there.
+priv fn wrong(all: str, least: u64, understood: (str, u64) -> str) -> str {
+    let out = ""
+    let meant = ""
+    let counted: u64 = 0
+    for line in all.lines() {
+        if line.starts_with("== ") {
+            meant = line[3..].clone()
+        } else if !line.is_empty() && !line.starts_with("#") {
+            let words = line.clone()
+            let wanted = meant.clone()
+            if (try std.text.split_once(line, " = ")) is .Ok(pair) {
+                words = pair.before.clone()
+                wanted = pair.after.clone()
+            }
+            for said in [words.clone(), onset.core.chars.lowercase(words), onset.core.strings.trim_end_set(words, ".?!").to_owned().replace("'", "’")] {
+                let got = understood(said, TEN).replace("’", "'")
+                if onset.core.chars.ascii_lowercase(got) != onset.core.chars.ascii_lowercase(wanted) { out.push("\n$said: $got, and not $wanted") }
+            }
+            counted += 1
+        }
+    }
+    if counted < least { out.push("\nonly $counted") }
+    out
+}
+
 test "every wording means what it should" {
     provide { std.sys.Host } {
-        let all = std.sys.Fs.read_text("../crates/inflect-engine/src/helper/ask/wordings.txt")?
-        let meant = ""
-        let counted: u64 = 0
-        for line in all.lines() {
-            if line.starts_with("== ") {
-                meant = line[3..].clone()
-            } else if !line.is_empty() && !line.starts_with("#") {
-                let words = line.clone()
-                let wanted = meant.clone()
-                if (try std.text.split_once(line, " = ")) is .Ok(pair) {
-                    words = pair.before.clone()
-                    wanted = pair.after.clone()
-                }
-                for said in [words.clone(), onset.core.chars.lowercase(words), onset.core.strings.trim_end_set(words, ".?!").to_owned().replace("'", "’")] {
-                    let got = understood(said, TEN).replace("’", "'")
-                    std.test.assert_eq(said, onset.core.chars.ascii_lowercase(got), onset.core.chars.ascii_lowercase(wanted))
-                }
-                counted += 1
+        let all = ""
+        let shared = std.sys.Fs.read_text("../crates/inflect-engine/src/helper/ask/wordings.txt")?
+        all.push(wrong(shared, 400, understood))
+        // The other words take nothing away from what these mean.
+        all.push(wrong(shared, 400, { words, now => if is_order_here(onset.core.chars.lowercase(onset.core.strings.trim_end_set(words, ".?!").to_owned())) { "question" } else { understood_by_buddy(words, now) } }))
+        all.push(wrong(std.sys.Fs.read_text("engine/helper/ask/wordings.txt")?, 100, understood_by_buddy))
+        if !all.is_empty() { std.sys.Stdio.eprintln(all) }
+        assert all.is_empty()
+    }
+}
+
+test "no part of a sentence is trouble" {
+    provide { std.sys.Host } {
+        for file in ["../crates/inflect-engine/src/helper/ask/wordings.txt", "engine/helper/ask/wordings.txt"] {
+            for line in std.sys.Fs.read_text(file)?.lines() {
+                let words = onset.engine.helper.ask.words.words_of(line)
+                for from in 0..words.len() { for to in from + 1..=words.len() { assert !understood_by_buddy(onset.engine.helper.ask.words.written(words[from..to]), TEN).is_empty() } }
             }
         }
-        assert counted > 400
     }
+}
+
+test "a statement with a question mark is no order, and one that asks politely is" {
+    for words in ["I have to remember to breathe, how?", "I should remember to declare my tips?", "Remember to call the bank at 5?"] { assert understood_by_buddy(words, TEN) == "question" }
+    for words in ["Can you ping me at 5 about the call?", "Could you please make a note to buy milk?"] { assert understood_by_buddy(words, TEN) != "question" }
 }
 
 priv fn at(hour: u64, minute: u64) -> u64 { TUESDAY + hour * HOUR + minute * MINUTE }
@@ -706,4 +795,14 @@ test "a question that stands alone takes nothing of the user's own along" {
         assert talk.desk.escape()
     }
     for words in ["And who won the match in Lisbon?", "How long does it take from there?", "Make the answer shorter please", "Why?", "What about the other one?"] { std.test.assert_eq(words, onset.engine.helper.ask.question.stands_alone(words), false) }
+}
+
+test "a reminder for a place is not one for today" {
+    let talk = Talk {}
+    for words in ["Remind me when I get home to water the plants", "Remind me to buy milk when I leave work", "remind me as soon as I arrive to call Ada"] {
+        assert talk.say(words, TEN) is .Nothing
+        std.test.assert_eq(words, talk.title(FREE, TEN), onset.core.copy.ASK_REMINDER_PLACE)
+    }
+    assert talk.say("Remind me at 6 when I get home to water the plants", TEN) is .Remind { whole_day: false, .. }
+    assert talk.say("Remind me to call mom", TEN) is .Remind { .. }
 }

@@ -1,0 +1,84 @@
+/// The other ordinary ways to ask for a reminder: "ping me at 5 about the call". `wish` takes these for questions, and
+/// has to, because the engine in Rust does. A sentence has to begin as an order. In doubt it stays a question.
+namespace onset.engine.helper.ask.remind
+
+/// What has to stand behind the words that ask for it.
+@derive(Copy, Eq)
+priv enum Needs {
+    Anything
+    /// "To buy milk"
+    To
+    /// "To buy milk" and a time somewhere.
+    ToAndTime
+    /// A time somewhere.
+    Time
+    /// "At 5 to buy milk", as "tell me at 5" may want the news.
+    TimeFirst
+}
+
+priv struct Way { before: str, needs: Needs }
+
+priv const WAYS: [Way; 18] = [
+    Way { before: "dont|do_not|never let me forget", needs: .Anything }
+    Way { before: "note|a_note to_self|to_myself|to_me", needs: .Anything }
+    Way { before: "make|take|leave|write|add a|another? quick|mental? note to_self|to_myself", needs: .Anything }
+    Way { before: "i want|need|would_like|d_like to_be|to_get reminded", needs: .Anything }
+    Way { before: "id_like to_be|to_get reminded", needs: .Anything }
+    Way { before: "i need|have|want|ought|got to remember", needs: .To }
+    Way { before: "i must|should|gotta remember", needs: .To }
+    Way { before: "ive_got|i_have_got to remember", needs: .To }
+    Way { before: "i must_not|mustnt|cant|cannot|shouldnt|should_not|better_not|dont_want_to|do_not_want_to|really_cant forget", needs: .To }
+    Way { before: "help me remember|not_forget|not_to_forget", needs: .To }
+    Way { before: "make sure|certain i|that_i remember", needs: .To }
+    Way { before: "make|take|add|set|create me? a|another? quick|mental|little? note", needs: .To }
+    Way { before: "set|create|add|make|put me? a|another|one? new? task|todo|to-do|to_do", needs: .To }
+    Way { before: "remember|dont_forget|do_not_forget", needs: .ToAndTime }
+    Way { before: "ping|nudge|alert|notify|poke|buzz|prod me again|also|please?", needs: .Time }
+    Way { before: "give me a|another? quick|little|gentle? nudge|ping|poke|buzz|shout|heads_up|heads-up", needs: .Time }
+    Way { before: "set|make|create|add|put|schedule|get me|up|in? a|another|one|the? new|quick? reminder", needs: .Time }
+    Way { before: "tell|text|message me", needs: .TimeFirst }
+]
+
+/// It waits for something that Onset does not see.
+priv fn is_condition(word: str) -> bool { word is "when" | "whenever" | "if" | "once" | "unless" | "while" | "until" | "till" }
+
+/// The word is about sending it somewhere else.
+priv fn is_elsewhere(word: str) -> bool { word is "slack" | "teams" | "discord" | "whatsapp" | "telegram" | "imessage" | "email" | "e-mail" | "sms" }
+
+priv fn is_nothing(word: str) -> bool { word is "it" | "this" | "that" | "them" | "her" | "him" | "you" | "again" | "please" | "something" | "anything" | "things" | "stuff" }
+
+fn understand(words: [onset.engine.helper.ask.words.Word]) -> Option<onset.engine.helper.ask.wish.Wish> {
+    let onset.engine.helper.ask.wish.Range { from, to: end } = onset.engine.helper.ask.wish.trimmed(words, 0, words.len(), onset.engine.helper.ask.wish.AFTER_TITLE)
+    if onset.engine.helper.ask.wish.is_only_asked(words, from) { return .None }
+    let known: Option<onset.engine.helper.ask.when.When> = .None
+    // "At 5, ping me about the call"
+    if onset.engine.helper.ask.when.read(words, from) is .Some(said) && said.when.is_clear() {
+        known = .Some(said.when)
+        from = onset.engine.helper.ask.wish.trimmed(words, said.end, end, []).from
+    }
+    for way in WAYS { if onset.engine.helper.ask.words.follows(words, from, way.before) is .Some(start) && start < end && read(words, start, end, way.needs, known) is .Some(wish) { return .Some(wish) } }
+    .None
+}
+
+priv fn read(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, needs: Needs, known: Option<onset.engine.helper.ask.when.When>) -> Option<onset.engine.helper.ask.wish.Wish> {
+    for i in start..end {
+        if onset.engine.helper.ask.wish.repeats(words, i) { return .Some(.RemindAgainAndAgain) }
+        if needs is .Time | .TimeFirst | .ToAndTime && (is_condition(words[i].low) || is_elsewhere(words[i].low)) { return .None }
+    }
+    let has_first = known is .Some(_)
+    // "Make a note tomorrow to buy milk"
+    let rest = start
+    if onset.engine.helper.ask.when.read(words, start) is .Some(said) && said.end <= end {
+        rest = said.end
+        if said.when.has_clock() { has_first = true }
+    }
+    let next = onset.engine.helper.ask.words.at(words, rest)
+    if needs is .To | .ToAndTime && (next != "to" || rest + 1 >= end) { return .None }
+    if needs is .TimeFirst && (!has_first || !(next is "to" | "about" | "that") || rest + 1 >= end) { return .None }
+    // "Don't let me forget what she said" is no reminder, and neither is "don't let me forget it".
+    if onset.engine.helper.ask.wish.is_asking(next) && next != "of" { return .None }
+    if needs is .Anything && (rest >= end || (rest + 1 == end && is_nothing(next))) { return .None }
+    let wish = onset.engine.helper.ask.wish.of_title(words, start, end, known)
+    if needs is .Time | .TimeFirst | .ToAndTime && !(wish is .Remind { when, .. } && when.is_clear()) { return .None }
+    .Some(wish)
+}

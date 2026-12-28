@@ -30,6 +30,10 @@ protocol AgendaSource: AnyObject {
     func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String?
     /// Takes out a reminder that `add` made.
     func remove(_ id: String) async -> Bool
+    /// Puts an event into the calendar that Calendar uses for new ones. Answers with its id.
+    func addEvent(_ title: String, start: UInt64, end: UInt64, wholeDay: Bool) async -> String?
+    /// Takes out an event that `addEvent` made.
+    func removeEvent(_ id: String) async -> Bool
     /// Where the event or the reminder opens in its own app.
     func page(_ link: FfiAgendaLink) -> URL?
     /// Nothing is read any more.
@@ -161,6 +165,36 @@ final class EventKitAgenda: AgendaSource {
     @concurrent private nonisolated static func remove(_ id: String, in held: Store) async -> Bool {
         guard let reminder = held.store.calendarItem(withIdentifier: id) as? EKReminder else { return false }
         do { try held.store.remove(reminder, commit: true) } catch { return false }
+        return true
+    }
+
+    func addEvent(_ title: String, start: UInt64, end: UInt64, wholeDay: Bool) async -> String? {
+        await Self.addEvent(title, start: Date(ms: start), end: Date(ms: end), wholeDay: wholeDay, in: store)
+    }
+
+    @concurrent private nonisolated static func addEvent(_ title: String, start: Date, end: Date, wholeDay: Bool, in held: Store) async -> String? {
+        guard let calendar = held.store.defaultCalendarForNewEvents else { return nil }
+        let event = madeEvent(title, start: start, end: end, wholeDay: wholeDay, in: held.store)
+        event.calendar = calendar
+        do { try held.store.save(event, span: .thisEvent, commit: true) } catch { return nil }
+        return event.eventIdentifier
+    }
+
+    nonisolated static func madeEvent(_ title: String, start: Date, end: Date, wholeDay: Bool, in store: EKEventStore) -> EKEvent {
+        let event = EKEvent(eventStore: store)
+        event.title = title
+        event.isAllDay = wholeDay
+        event.startDate = start
+        // Its last day, where the engine says when it is over.
+        event.endDate = wholeDay ? max(start, end.addingTimeInterval(-1)) : end
+        return event
+    }
+
+    func removeEvent(_ id: String) async -> Bool { await Self.removeEvent(id, in: store) }
+
+    @concurrent private nonisolated static func removeEvent(_ id: String, in held: Store) async -> Bool {
+        guard let event = held.store.event(withIdentifier: id) else { return false }
+        do { try held.store.remove(event, span: .thisEvent, commit: true) } catch { return false }
         return true
     }
 

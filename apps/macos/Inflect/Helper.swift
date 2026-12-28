@@ -79,6 +79,7 @@ extension HelperMark {
         case .shot: "camera.viewfinder"
         case .list: "list.bullet"
         case .hint: "info.circle"
+        case .timer: "timer"
         }
     }
 }

@@ -1,0 +1,202 @@
+/// "Open Spotify" and "open github.com", by rules alone as in `wish`. An app is only a name here: the desk looks for it
+/// among those that are installed. A page needs its domain, and is always asked for with https.
+namespace onset.engine.helper.ask.launch
+
+@derive(Eq)
+enum Wish {
+    /// `is_sure`: the words are an order also where no app has that name. `is_whole`: only the whole name counts, as in
+    /// "my calendar".
+    App { name: str, is_sure: bool, is_whole: bool }
+    Page { address: str }
+}
+
+/// An app of this Mac, as the shell found it.
+@derive(std.Json, Eq)
+pub struct App {
+    /// As the Finder shows it.
+    pub name: str
+    /// Its file, without its ending.
+    pub file: str
+    pub path: str
+}
+
+priv const LONGEST_NAME: u64 = 4
+priv const LONGEST_ADDRESS: u64 = 200
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    if page(words) is .Some(address) { return .Some(.Page { address }) }
+    app(words, onset.engine.helper.ask.wish.is_polite_question(all, range.from))
+}
+
+// Pages
+
+priv const TO_PAGE: str = "open|open_up|go_to|visit|browse_to|take_me_to|bring_up|pull_up|show_me|load the? website|site|page|webpage|web_page?"
+
+priv fn page(words: [onset.engine.helper.ask.words.Word]) -> Option<str> {
+    let .Some(from) = onset.engine.helper.ask.words.follows(words, 0, TO_PAGE) else { return .None }
+    let said = ""
+    let to = from
+    // "GitHub dot com"
+    while to < words.len() {
+        let word = plain(words[to].written)
+        if to > from && !(words[to].low == "dot") && words[to - 1].low != "dot" { break }
+        if to > from && words[to].low == "dot" { said.push(".") } else { said.push(word) }
+        to += 1
+    }
+    let is_end = to == words.len() || onset.engine.helper.ask.words.follows(words, to, "in|on|with my|the browser|web_browser") is .Some(end) && end == words.len()
+    if is_end { address(said) } else { .None }
+}
+
+priv fn plain(written: str) -> view str from { written } { onset.core.strings.trim_where(written, { c => !std.text.is_alphanumeric(c) && c != '/' && c != '-' }) }
+
+/// Its https address, when `said` is a domain that people open, with or without a path.
+fn address(said: str) -> Option<str> {
+    if said.len() > LONGEST_ADDRESS { return .None }
+    let low = onset.core.chars.ascii_lowercase(said)
+    let start: u64 = if low.starts_with("https://") { 8 } else if low.starts_with("http://") { 7 } else { 0 }
+    let slash = onset.core.strings.find(low[start..], { c => c == '/' })
+    let end = if slash is .Some(at) { start + at } else { low.len() }
+    if !is_domain(low[start..end]) { return .None }
+    let path: view str = said[end..]
+    for i in 0..path.len() { if !is_of_path(path.byte(i)) { return .None } }
+    if path.contains("..") || path.contains("//") { return .None }
+    .Some("https://${low[start..end]}$path")
+}
+
+priv fn is_of_path(b: u8) -> bool { (std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b)) || b == '/' || b == '-' || b == '_' || b == '.' || b == '~' }
+
+/// Letters, digits and hyphens between dots, with an ending below.
+priv fn is_domain(host: str) -> bool {
+    let from: u64 = 0
+    let labels: u64 = 0
+    for i in 0..=host.len() {
+        if i < host.len() && host.byte(i) != '.' {
+            if !(std.text.is_ascii_alpha(host.byte(i)) || std.text.is_ascii_digit(host.byte(i))) && host.byte(i) != '-' { return false }
+            continue
+        }
+        if i == from || i - from > 63 || host.byte(from) == '-' || host.byte(i - 1) == '-' { return false }
+        labels += 1
+        if i == host.len() { return labels >= 2 && is_ending(host[from..i]) }
+        from = i + 1
+    }
+    false
+}
+
+/// Of domains, and not of files: "main.rs", "notes.md" and "setup.sh" are no pages.
+priv fn is_ending(label: str) -> bool {
+    match label {
+        "com" | "org" | "net" | "edu" | "gov" | "int" | "io" | "ai" | "app" | "dev" | "co" | "me" | "tv" | "info" | "biz" | "gg" | "fm" | "xyz" | "so" | "to" | "ly" | "chat" | "blog" | "shop" | "store" | "tech" | "cloud" | "design" | "online" | "site" | "website" |
+            "news" | "live" | "video" | "music" | "studio" | "agency" | "wiki" | "page" | "link" | "us" | "uk" | "ca" | "au" | "nz" | "ie" | "de" | "at" | "ch" | "fr" | "it" | "es" | "pt" | "nl" | "be" | "lu" | "dk" | "se" | "no" | "fi" | "is" | "cz" | "gr" | "eu" | "ee" |
+            "lt" | "lv" | "hu" | "ro" | "tr" | "il" | "in" | "jp" | "kr" | "cn" | "hk" | "tw" | "sg" | "th" | "id" | "br" | "mx" | "ar" | "cl" | "za" => true
+        _ => false
+    }
+}
+
+// Apps
+
+priv const TO_APP: str = "open|launch|open_up|fire_up|start|start_up|switch_to|bring_up|pull_up"
+priv const IS_APP: [str; 1] = ["app|application|program"]
+
+/// What "open" and "launch" mean something else before.
+priv fn is_other(word: str) -> bool {
+    match word {
+        "source" | "sesame" | "ended" | "ends" | "minded" | "mic" | "mike" | "ai" | "office" | "house" | "table" | "bar" | "enrollment" | "position" | "positions" | "question" | "questions" | "relationship" | "wide" | "water" | "world" | "day" | "date" |
+            "party" | "plan" | "i" | "we" | "it" | "that" | "this" | "them" | "up" => true
+        _ => false
+    }
+}
+
+priv fn app(all: [onset.engine.helper.ask.words.Word], is_polite: bool) -> Option<Wish> {
+    let .Some(from) = onset.engine.helper.ask.words.follows(all, 0, TO_APP) else { return .None }
+    let to = all.len()
+    let says_app = false
+    if to > from + 1 && all[to - 1].low is "app" | "application" | "program" {
+        says_app = true
+        to -= 1
+    }
+    let start = from
+    if start < to && all[start].low is "my" | "the" | "that" { start += 1 }
+    if start + 1 < to && all[start].low is "app" | "application" | "program" {
+        says_app = true
+        start = onset.engine.helper.ask.words.follows(all, start + 1, "called|named?") ?? start + 1
+    }
+    if start >= to || to - start > LONGEST_NAME || all[start].low is "a" | "an" | "another" | "some" | "any" | "every" | "all" | "new" { return .None }
+    let name = onset.engine.helper.ask.words.written(all[start..to])
+    // "192.168.0.1" and "~/Documents" are no names.
+    if !onset.core.strings.any(name, { c => std.text.is_alphabetic(c) }) || onset.core.strings.any(name, { c => onset.core.strings.in_set("/\\:@~<>", c) }) { return .None }
+    let has_article = start > from && !says_app
+    let is_named = has_capital(all[start].written) || says_app
+    let is_sure = is_named && !is_polite && !has_article && !is_other(all[start].low) && to - start <= 2 && all[0].low is "open" | "launch"
+    .Some(.App { name, is_sure, is_whole: has_article })
+}
+
+priv fn has_capital(word: str) -> bool {
+    for i in 0..word.len() { if (word.byte(i) >= 'A' && word.byte(i) <= 'Z') || std.text.is_ascii_digit(word.byte(i)) { return true } }
+    false
+}
+
+/// Small letters and digits alone, with "one" as "1".
+priv fn parts(name: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for word in onset.engine.helper.ask.words.words_of(name.replace("-", " ")) {
+        let part = ""
+        for c in word.low.chars() { if std.text.is_alphanumeric(c) { part.push_char(c) } }
+        if part.is_empty() { continue }
+        all.push(match part {
+            "one" => "1"
+            "two" => "2"
+            "three" => "3"
+            _ => part
+        })
+    }
+    all
+}
+
+priv fn joined(parts: [str]) -> str {
+    let all = ""
+    for part in parts { all.push(part) }
+    all
+}
+
+/// Other names of apps that come with macOS or that nobody calls by their whole name.
+priv fn other_name(said: str) -> str {
+    match said {
+        "settings" | "preferences" | "systempreferences" | "macsettings" => "systemsettings"
+        "vscode" => "visualstudiocode"
+        "email" | "emails" | "mails" => "mail"
+        "imessage" | "texts" => "messages"
+        "itunes" => "music"
+        "contact" => "contacts"
+        _ => ""
+    }
+}
+
+/// Those that `name` can mean, the first of each name. Its whole name goes before a part of it.
+fn fitting(name: str, all: [App], is_whole: bool) -> Vec<App> {
+    // Nobody wants an uninstaller to open because they said "Chrome".
+    let apps = [app.clone() for app in all if !joined(parts("${app.name} ${app.file}")).contains("uninstall")]
+    let said = parts(name)
+    if said.is_empty() { return [] }
+    let whole = joined(said)
+    let other = other_name(whole)
+    for wanted in [whole.clone(), other] {
+        for app in apps { if !wanted.is_empty() && (joined(parts(app.name)) == wanted || joined(parts(app.file)) == wanted) { return [app.clone()] } }
+    }
+    let found: Vec<App> = []
+    // "Go" and "it" are a part of too much.
+    if is_whole || whole.len() < 3 { return found }
+    for app in apps {
+        let has_all = (holds(parts(app.name), said) || holds(parts(app.file), said)) && !(for it in found { if it.name == app.name { break true } } else { false })
+        if has_all { found.push(app.clone()) }
+    }
+    found
+}
+
+priv fn holds(name: [str], said: [str]) -> bool {
+    for part in said { if !(for it in name { if it == part { break true } } else { false }) { return false } }
+    true
+}

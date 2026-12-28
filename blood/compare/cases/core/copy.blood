@@ -309,6 +309,7 @@ priv fn words() -> Vec<Word> {
         Word { name: "SEARCH_DISCONNECT_ABOUT", text: onset.core.copy.SEARCH_DISCONNECT_ABOUT.clone() },
         Word { name: "ASK_AGENT_NONE", text: onset.core.copy.ASK_AGENT_NONE.clone() },
         Word { name: "ASK_NO_AGENTS", text: onset.core.copy.ASK_NO_AGENTS.clone() },
+        Word { name: "HAND_OVER_COPIED", text: onset.core.copy.HAND_OVER_COPIED.clone() },
         Word { name: "ASK_GROK_BOT_EMPTY", text: onset.core.copy.ASK_GROK_BOT_EMPTY.clone() },
         Word { name: "ASK_GROK_BOT_EMPTY_ABOUT", text: onset.core.copy.ASK_GROK_BOT_EMPTY_ABOUT.clone() },
         Word { name: "AGENDA_JOIN", text: onset.core.copy.AGENDA_JOIN.clone() },
@@ -357,6 +358,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "ANSWERS_CONNECT", text: onset.core.copy.ANSWERS_CONNECT.clone() },
         Word { name: "ANSWERS_OTHER", text: onset.core.copy.ANSWERS_OTHER.clone() },
         Word { name: "ANSWERS_ON", text: onset.core.copy.ANSWERS_ON.clone() },
+        Word { name: "ASK_REMINDER_PLACE", text: onset.core.copy.ASK_REMINDER_PLACE.clone() },
+        Word { name: "ASK_REMINDER_PLACE_ABOUT", text: onset.core.copy.ASK_REMINDER_PLACE_ABOUT.clone() },
         Word { name: "ASK_WINDOW", text: onset.core.copy.ASK_WINDOW.clone() },
         Word { name: "ASK_WINDOW_ALLOW", text: onset.core.copy.ASK_WINDOW_ALLOW.clone() },
         Word { name: "ASK_THINKING", text: onset.core.copy.ASK_THINKING.clone() },
@@ -396,6 +399,28 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_REMINDER_FAILED", text: onset.core.copy.ASK_REMINDER_FAILED.clone() },
         Word { name: "ASK_REMINDER_REMOVED", text: onset.core.copy.ASK_REMINDER_REMOVED.clone() },
         Word { name: "ASK_REMINDER_NOT_REMOVED", text: onset.core.copy.ASK_REMINDER_NOT_REMOVED.clone() },
+        Word { name: "ASK_EVENT_ADDED", text: onset.core.copy.ASK_EVENT_ADDED.clone() },
+        Word { name: "ASK_EVENT_ADDED_ALL_DAY", text: onset.core.copy.ASK_EVENT_ADDED_ALL_DAY.clone() },
+        Word { name: "ASK_EVENT_WHEN", text: onset.core.copy.ASK_EVENT_WHEN.clone() },
+        Word { name: "ASK_EVENT_CLOCK", text: onset.core.copy.ASK_EVENT_CLOCK.clone() },
+        Word { name: "ASK_EVENT_DAY", text: onset.core.copy.ASK_EVENT_DAY.clone() },
+        Word { name: "ASK_EVENT_OVER", text: onset.core.copy.ASK_EVENT_OVER.clone() },
+        Word { name: "ASK_EVENT_SAY_WHEN", text: onset.core.copy.ASK_EVENT_SAY_WHEN.clone() },
+        Word { name: "ASK_EVENT_SAY_CLOCK", text: onset.core.copy.ASK_EVENT_SAY_CLOCK.clone() },
+        Word { name: "ASK_EVENT_SAY_DAY", text: onset.core.copy.ASK_EVENT_SAY_DAY.clone() },
+        Word { name: "ASK_EVENT_EMPTY", text: onset.core.copy.ASK_EVENT_EMPTY.clone() },
+        Word { name: "ASK_EVENT_EMPTY_ABOUT", text: onset.core.copy.ASK_EVENT_EMPTY_ABOUT.clone() },
+        Word { name: "ASK_EVENT_REPEATS", text: onset.core.copy.ASK_EVENT_REPEATS.clone() },
+        Word { name: "ASK_EVENT_REPEATS_ABOUT", text: onset.core.copy.ASK_EVENT_REPEATS_ABOUT.clone() },
+        Word { name: "ASK_EVENT_OFF", text: onset.core.copy.ASK_EVENT_OFF.clone() },
+        Word { name: "ASK_EVENT_OFF_ABOUT", text: onset.core.copy.ASK_EVENT_OFF_ABOUT.clone() },
+        Word { name: "ASK_EVENT_REFUSED", text: onset.core.copy.ASK_EVENT_REFUSED.clone() },
+        Word { name: "ASK_EVENT_REFUSED_ABOUT", text: onset.core.copy.ASK_EVENT_REFUSED_ABOUT.clone() },
+        Word { name: "ASK_EVENT_FAILED", text: onset.core.copy.ASK_EVENT_FAILED.clone() },
+        Word { name: "ASK_EVENT_REMOVED", text: onset.core.copy.ASK_EVENT_REMOVED.clone() },
+        Word { name: "ASK_EVENT_NOT_REMOVED", text: onset.core.copy.ASK_EVENT_NOT_REMOVED.clone() },
+        Word { name: "ASK_APP_NONE_ABOUT", text: onset.core.copy.ASK_APP_NONE_ABOUT.clone() },
+        Word { name: "ASK_APP_FAILED", text: onset.core.copy.ASK_APP_FAILED.clone() },
         Word { name: "ASK_NOTHING_TO_UNDO", text: onset.core.copy.ASK_NOTHING_TO_UNDO.clone() },
         Word { name: "ASK_SHOT_SAVED", text: onset.core.copy.ASK_SHOT_SAVED.clone() },
         Word { name: "ASK_SHOT_COPIED", text: onset.core.copy.ASK_SHOT_COPIED.clone() },
@@ -406,6 +431,21 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_NO_SERVICE_ABOUT", text: onset.core.copy.ASK_NO_SERVICE_ABOUT.clone() },
         Word { name: "ASK_OFFLINE", text: onset.core.copy.ASK_OFFLINE.clone() },
         Word { name: "ASK_TRY_AGAIN", text: onset.core.copy.ASK_TRY_AGAIN.clone() },
+        Word { name: "ASK_TIMER", text: onset.core.copy.ASK_TIMER.clone() },
+        Word { name: "ASK_TIMER_WAKE", text: onset.core.copy.ASK_TIMER_WAKE.clone() },
+        Word { name: "ASK_TIMER_UP", text: onset.core.copy.ASK_TIMER_UP.clone() },
+        Word { name: "ASK_TIMER_STOP", text: onset.core.copy.ASK_TIMER_STOP.clone() },
+        Word { name: "ASK_TIMER_STOPPED", text: onset.core.copy.ASK_TIMER_STOPPED.clone() },
+        Word { name: "ASK_TIMERS_STOPPED", text: onset.core.copy.ASK_TIMERS_STOPPED.clone() },
+        Word { name: "ASK_TIMER_NONE", text: onset.core.copy.ASK_TIMER_NONE.clone() },
+        Word { name: "ASK_TIMER_WHICH", text: onset.core.copy.ASK_TIMER_WHICH.clone() },
+        Word { name: "ASK_TIMER_EMPTY", text: onset.core.copy.ASK_TIMER_EMPTY.clone() },
+        Word { name: "ASK_TIMER_EMPTY_ABOUT", text: onset.core.copy.ASK_TIMER_EMPTY_ABOUT.clone() },
+        Word { name: "ASK_TIMER_TOO_LONG", text: onset.core.copy.ASK_TIMER_TOO_LONG.clone() },
+        Word { name: "ASK_TIMER_TOO_LONG_ABOUT", text: onset.core.copy.ASK_TIMER_TOO_LONG_ABOUT.clone() },
+        Word { name: "ASK_TIMER_TOO_MANY", text: onset.core.copy.ASK_TIMER_TOO_MANY.clone() },
+        Word { name: "ASK_TIMER_TOO_MANY_ABOUT", text: onset.core.copy.ASK_TIMER_TOO_MANY_ABOUT.clone() },
+        Word { name: "ASK_TIMER_SILENT", text: onset.core.copy.ASK_TIMER_SILENT.clone() },
         Word { name: "THREADS_LOOKING", text: onset.core.copy.THREADS_LOOKING.clone() },
         Word { name: "THREADS_NOT_CONNECTED", text: onset.core.copy.THREADS_NOT_CONNECTED.clone() },
         Word { name: "THREADS_NOT_CONNECTED_ABOUT", text: onset.core.copy.THREADS_NOT_CONNECTED_ABOUT.clone() },
@@ -596,9 +636,22 @@ priv fn say(s: Say) -> Option<str> {
         "ask_nothing_on" => .Some(onset.core.copy.ask_nothing_on(s.text))
         "ask_open_source" => .Some(onset.core.copy.ask_open_source(s.text))
         "ask_window_about" => .Some(onset.core.copy.ask_window_about(s.text))
+        "hand_over_paste" => .Some(onset.core.copy.hand_over_paste(s.text))
         "ask_too_slow" => .Some(onset.core.copy.ask_too_slow(s.text))
         "ask_failed" => .Some(onset.core.copy.ask_failed(s.text))
         "ask_offline_about" => .Some(onset.core.copy.ask_offline_about(s.text))
+        "timer_span" => .Some(onset.core.copy.timer_span(s.number % 100_000))
+        "timer_for" => .Some(onset.core.copy.timer_for(s.number % 100_000))
+        "timer_of" => .Some(onset.core.copy.timer_of(s.number % 100_000))
+        "timer_left" => .Some(onset.core.copy.timer_left(s.number % 100_000))
+        "timer_left_short" => .Some(onset.core.copy.timer_left_short(s.number % 100_000))
+        "timer_ends" => .Some(onset.core.copy.timer_ends(s.text))
+        "timer_ended" => .Some(onset.core.copy.timer_ended(s.number % 1500))
+        "timers_running" => .Some(onset.core.copy.timers_running(s.number % 9))
+        "event_until" => .Some(onset.core.copy.event_until(s.text))
+        "event_say" => .Some(onset.core.copy.event_say("at 1", s.text))
+        "app_none" => .Some(onset.core.copy.app_none(s.text))
+        "apps_several" => .Some(onset.core.copy.apps_several(s.text))
         "ask_reminder_when" => {
             let day: onset.core.copy.AskDay = if s.number % 3 == 0 { .Today } else if s.number % 3 == 1 { .Tomorrow } else { .Other(s.text.clone()) }
             .Some(onset.core.copy.ask_reminder_when(day, s.other))

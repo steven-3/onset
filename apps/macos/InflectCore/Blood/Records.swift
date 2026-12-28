@@ -571,6 +571,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var due: Bool
     public var today: Bool
     public var told: [FfiHelperTold]
+    public var timers: [FfiHelperTimer]
     public var talk: Bool
     public var talkShortcut: FfiHotkeyBinding
     /// The service that may answer questions.
@@ -581,7 +582,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     /// The connected web search. Only the engine changes it, with its key.
     public var webSearch: String?
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -594,6 +595,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.due = due
         self.today = today
         self.told = told
+        self.timers = timers
         self.talk = talk
         self.talkShortcut = talkShortcut
         self.answers = answers
@@ -601,6 +603,33 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.writeThreads = writeThreads
         self.readWindow = readWindow
         self.webSearch = webSearch
+    }
+}
+
+/// A timer that Buddy keeps.
+public struct FfiApp: Hashable, Sendable, Codable {
+    public var name: String
+    public var file: String
+    public var path: String
+
+    public init(name: String, file: String, path: String) {
+        self.name = name
+        self.file = file
+        self.path = path
+    }
+}
+
+public struct FfiHelperTimer: Hashable, Sendable, Codable {
+    public var id: UInt64
+    public var name: String
+    public var ends: UInt64
+    public var lengthMs: UInt64
+
+    public init(id: UInt64, name: String, ends: UInt64, lengthMs: UInt64) {
+        self.id = id
+        self.name = name
+        self.ends = ends
+        self.lengthMs = lengthMs
     }
 }
 
@@ -1830,6 +1859,7 @@ public enum FfiHelperMark: String, Sendable, Codable {
     case shot = "Shot"
     case list = "List"
     case hint = "Hint"
+    case timer = "Timer"
 }
 
 public enum FfiHelperStep: Hashable, Sendable {
@@ -1840,6 +1870,8 @@ public enum FfiHelperStep: Hashable, Sendable {
     case done(id: String)
     case undo
     case unmake(id: String)
+    case unmakeEvent(id: String)
+    case stopTimer(id: UInt64)
     case copy(text: String)
     case reveal(path: String)
     case settings
@@ -1860,6 +1892,8 @@ extension FfiHelperStep: Decodable {
         case "Done": self = .done(id: try it.field("id"))
         case "Undo": self = .undo
         case "Unmake": self = .unmake(id: try it.field("id"))
+        case "UnmakeEvent": self = .unmakeEvent(id: try it.field("id"))
+        case "StopTimer": self = .stopTimer(id: try it.field("id"))
         case "Copy": self = .copy(text: try it.field("text"))
         case "Reveal": self = .reveal(path: try it.field("path"))
         case "Settings": self = .settings
@@ -1882,6 +1916,8 @@ extension FfiHelperStep: Encodable {
         case let .done(id): try encoder.variant("Done") { try $0.put("id", id) }
         case .undo: try encoder.plain("Undo")
         case let .unmake(id): try encoder.variant("Unmake") { try $0.put("id", id) }
+        case let .unmakeEvent(id): try encoder.variant("UnmakeEvent") { try $0.put("id", id) }
+        case let .stopTimer(id): try encoder.variant("StopTimer") { try $0.put("id", id) }
         case let .copy(text): try encoder.variant("Copy") { try $0.put("text", text) }
         case let .reveal(path): try encoder.variant("Reveal") { try $0.put("path", path) }
         case .settings: try encoder.plain("Settings")
@@ -2280,6 +2316,11 @@ public enum FfiTalkDone: Hashable, Sendable {
     case remindersRefused
     case reminderFailed
     case unmade(removed: Bool)
+    case eventAdded(id: String)
+    case eventRefused
+    case eventFailed
+    case eventRemoved(removed: Bool)
+    case appFailed
     case shotSaved(path: String)
     case shotCopied
     case shotCancelled
@@ -2298,6 +2339,11 @@ extension FfiTalkDone: Decodable {
         case "RemindersRefused": self = .remindersRefused
         case "ReminderFailed": self = .reminderFailed
         case "Unmade": self = .unmade(removed: try it.field("removed"))
+        case "EventAdded": self = .eventAdded(id: try it.field("id"))
+        case "EventRefused": self = .eventRefused
+        case "EventFailed": self = .eventFailed
+        case "EventRemoved": self = .eventRemoved(removed: try it.field("removed"))
+        case "AppFailed": self = .appFailed
         case "ShotSaved": self = .shotSaved(path: try it.field("path"))
         case "ShotCopied": self = .shotCopied
         case "ShotCancelled": self = .shotCancelled
@@ -2317,6 +2363,11 @@ extension FfiTalkDone: Encodable {
         case .remindersRefused: try encoder.plain("RemindersRefused")
         case .reminderFailed: try encoder.plain("ReminderFailed")
         case let .unmade(removed): try encoder.variant("Unmade") { try $0.put("removed", removed) }
+        case let .eventAdded(id): try encoder.variant("EventAdded") { try $0.put("id", id) }
+        case .eventRefused: try encoder.plain("EventRefused")
+        case .eventFailed: try encoder.plain("EventFailed")
+        case let .eventRemoved(removed): try encoder.variant("EventRemoved") { try $0.put("removed", removed) }
+        case .appFailed: try encoder.plain("AppFailed")
         case let .shotSaved(path): try encoder.variant("ShotSaved") { try $0.put("path", path) }
         case .shotCopied: try encoder.plain("ShotCopied")
         case .shotCancelled: try encoder.plain("ShotCancelled")
@@ -2333,7 +2384,13 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case shot(of: FfiShotOf, copies: Bool)
     case remind(title: String, due: UInt64, wholeDay: Bool)
     case unmake(id: String)
+    case addEvent(title: String, start: UInt64, end: UInt64, wholeDay: Bool)
+    case removeEvent(id: String)
+    case findApp
+    case openApp(path: String)
+    case openPage(address: String)
     case `open`(id: String)
+    case handOver(page: String, words: String)
     /// `search` is there only when the web may be searched for it.
     case ask(id: UInt64, system: String, user: String, search: FfiQuestionSearch?, window: Bool)
 }
@@ -2346,7 +2403,13 @@ extension FfiTalkOrder: Decodable {
         case "Shot": self = .shot(of: try it.field("of"), copies: try it.field("copies"))
         case "Remind": self = .remind(title: try it.field("title"), due: try it.field("due"), wholeDay: try it.field("wholeDay"))
         case "Unmake": self = .unmake(id: try it.field("id"))
+        case "AddEvent": self = .addEvent(title: try it.field("title"), start: try it.field("start"), end: try it.field("end"), wholeDay: try it.field("wholeDay"))
+        case "RemoveEvent": self = .removeEvent(id: try it.field("id"))
+        case "FindApp": self = .findApp
+        case "OpenApp": self = .openApp(path: try it.field("path"))
+        case "OpenPage": self = .openPage(address: try it.field("address"))
         case "Open": self = .`open`(id: try it.field("id"))
+        case "HandOver": self = .handOver(page: try it.field("page"), words: try it.field("words"))
         case "Ask": self = .ask(id: try it.field("id"), system: try it.field("system"), user: try it.field("user"), search: try it.maybe("search"), window: try it.field("window"))
         default: throw it.unknown
         }

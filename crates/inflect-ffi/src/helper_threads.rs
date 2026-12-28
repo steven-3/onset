@@ -1,8 +1,10 @@
-//! The records of `FfiHelperDesk.threads`. Only the engine in Blood lists, reads and answers threads
+//! The records of `FfiHelperDesk.threads` and `.timers`. Only the engine in Blood lists, reads and answers threads
 //! (blood/engine/helper/threads.blood). Here they are for the shell, which is the same for both, and the desk
 //! in Rust has nothing to show.
 
 use crate::FfiHelperDesk;
+use crate::helper::FfiTalkOrder;
+use crate::types::FfiHelperTimer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiThreadState {
@@ -105,6 +107,25 @@ pub struct FfiThreadsView {
     pub again: String,
 }
 
+/// An app of this Mac: its name in the Finder, and its file without its ending.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiApp {
+    pub name: String,
+    pub file: String,
+    pub path: String,
+}
+
+/// What the shell does for the timers, beside the card.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTimersView {
+    /// Play the sound once now.
+    pub rings: bool,
+    pub is_running: bool,
+    pub keeps_awake: bool,
+    /// Keep these in the settings.
+    pub save: Option<Vec<FfiHelperTimer>>,
+}
+
 #[uniffi::export]
 impl FfiHelperDesk {
     /// Bytes for the helper since the last call.
@@ -149,6 +170,25 @@ impl FfiHelperDesk {
     }
 
     pub fn held(&self, _pinned: bool, _words: bool) {}
+
+    /// Call it after `view`. Only the desk in Blood keeps timers.
+    pub fn timers(&self, _sounds: bool, _now: u64) -> FfiTimersView {
+        FfiTimersView {
+            rings: false,
+            is_running: false,
+            keeps_awake: false,
+            save: None,
+        }
+    }
+
+    pub fn restore_timers(&self, _timers: Vec<FfiHelperTimer>) {}
+
+    pub fn stop_timer(&self, _id: u64, _now: u64) {}
+
+    /// After `FfiTalkOrder::FindApp`, which only the desk in Blood gives.
+    pub fn pick_app(&self, _apps: Vec<FfiApp>, _now: u64) -> FfiTalkOrder {
+        FfiTalkOrder::Nothing
+    }
 
     pub fn allow_writing(&self, _server: String) {}
 }

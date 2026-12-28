@@ -7,7 +7,7 @@
     <key>CFBundleIconName</key>
     <string>Onset</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Onset tells you shortly before an event starts. What it reads stays on this Mac, unless you let a service answer your questions.</string>
+    <string>Onset tells you shortly before an event starts, and adds one when you say so. What it reads stays on this Mac, unless you let a service answer your questions.</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Onset saves a screenshot here when you ask for one.</string>
     <key>NSRemindersFullAccessUsageDescription</key>

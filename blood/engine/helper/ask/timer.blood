@@ -1,0 +1,248 @@
+/// "Set a timer for 10 minutes", "how long is left on it" and "stop it", by rules alone as in `wish`. The whole
+/// sentence has to be about a timer of the user's own. `timers` keeps them.
+namespace onset.engine.helper.ask.timer
+
+const SECOND: u64 = 1000
+const MINUTE: u64 = 60 * SECOND
+const HOUR: u64 = 60 * MINUTE
+
+@derive(Eq)
+enum Wish {
+    /// The name is empty when none was said.
+    Set { name: str, length_ms: u64 }
+    /// "Set a timer", without a time.
+    SetWithout { name: str }
+    /// How long is left, of the one with this name or of all.
+    Left { name: str }
+    Stop { name: str, all: bool }
+}
+
+@derive(Copy, Eq)
+struct Length { ms: u64, end: u64 }
+
+priv const NOUN: str = "timer|countdown|alarm|count_down"
+priv const NOUNS: str = "timers|countdowns|alarms"
+
+fn understand(text: str) -> Option<Wish> {
+    // "A 10-minute timer"
+    let plain = text.replace("-", " ")
+    let all = onset.engine.helper.ask.words.words_of(plain)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) && all[range.from].low != "is" && !asks(all[range.from].low) { return .None }
+    let words = all[range.from..range.to]
+    if stop(words) is .Some(wish) { return .Some(wish) }
+    if left(words) is .Some(wish) { return .Some(wish) }
+    set(words)
+}
+
+/// The words are only a length, as the answer to "for how long?".
+fn only_length(text: str) -> Option<u64> {
+    let plain = text.replace("-", " ")
+    let all = onset.engine.helper.ask.words.words_of(plain)
+    let range = onset.engine.helper.ask.wish.core(all)
+    let from = if onset.engine.helper.ask.words.at(all, range.from) is "for" | "in" | "after" { range.from + 1 } else { range.from }
+    if length(all, from) is .Some(said) && said.end == range.to { .Some(said.ms) } else { .None }
+}
+
+// How long
+
+/// Milliseconds in one, and the letters that only stand right behind digits.
+priv fn unit(word: str) -> Option<u64> {
+    match word {
+        "second" | "seconds" | "sec" | "secs" => .Some(SECOND)
+        "minute" | "minutes" | "min" | "mins" => .Some(MINUTE)
+        "hour" | "hours" | "hr" | "hrs" => .Some(HOUR)
+        "day" | "days" => .Some(24 * HOUR)
+        "week" | "weeks" => .Some(7 * 24 * HOUR)
+        _ => .None
+    }
+}
+
+priv fn short_unit(word: str) -> Option<u64> {
+    match word {
+        "s" => .Some(SECOND)
+        "m" => .Some(MINUTE)
+        "h" => .Some(HOUR)
+        _ => unit(word)
+    }
+}
+
+@derive(Copy)
+priv struct Part { ms: u64, unit: u64, end: u64 }
+
+priv fn part(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Part> {
+    for (minutes, some) in [(30u64, "a? half an? hour"), (15u64, "a? quarter of_an? hour"), (45u64, "three quarters of_an? hour"), (45u64, "three_quarter hour")] { if onset.engine.helper.ask.words.follows(words, from, some) is .Some(end) { return .Some(Part { ms: minutes * MINUTE, unit: MINUTE, end }) } }
+    if onset.engine.helper.ask.words.follows(words, from, "half a minute") is .Some(end) { return .Some(Part { ms: 30 * SECOND, unit: SECOND, end }) }
+    // Nobody waits for more of anything.
+    let most: u64 = 20_000
+    if onset.engine.helper.ask.when.counted(words, from) is .Some(count) {
+        let word = onset.engine.helper.ask.words.at(words, count.end)
+        let is_digits = onset.engine.helper.ask.words.are_digits(onset.engine.helper.ask.words.at(words, from))
+        let each = if is_digits { short_unit(word) } else { unit(word) }
+        let .Some(ms) = each else { return .None }
+        return .Some(Part { ms: std.num.min(count.halves, most) * ms / 2, unit: ms, end: count.end + 1 })
+    }
+    // "20min" is one word.
+    let glued = onset.engine.helper.ask.words.at(words, from)
+    let digits: u64 = 0
+    while digits < glued.len() && std.text.is_ascii_digit(glued.byte(digits)) { digits += 1 }
+    if digits == glued.len() { return .None }
+    let .Some(count) = onset.engine.helper.ask.words.natural(glued[..digits]) else { return .None }
+    let .Some(ms) = short_unit(glued[digits..]) else { return .None }
+    .Some(Part { ms: std.num.min(count, most) * ms, unit: ms, end: from + 1 })
+}
+
+/// "10 minutes", "an hour and a half", "1 minute 30".
+fn length(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Length> {
+    let .Some(all) = part(words, from) else { return .None }
+    let is_open = true
+    while is_open {
+        let next = if onset.engine.helper.ask.words.at(words, all.end) == "and" { all.end + 1 } else { all.end }
+        if part(words, next) is .Some(more) && more.unit < all.unit {
+            all = Part { ms: all.ms + more.ms, unit: more.unit, end: more.end }
+        } else {
+            is_open = false
+        }
+    }
+    if onset.engine.helper.ask.words.reads(words, all.end, "and a half") is .Some(end) { all = Part { ms: all.ms + all.unit / 2, unit: all.unit, end } }
+    if all.ms == 0 { return .None }
+    .Some(Length { ms: all.ms, end: all.end })
+}
+
+// Setting one
+
+priv const VERB: [str; 4] = [
+    "set|start|begin|make|create|add|run|put|give|get|do|have me|us? up|on|off|another?"
+    "i need|want|would_like|d_like to_set|to_start|to_have?"
+    "id_like to_set|to_start|to_have?"
+    "time_for|kick_off"
+]
+priv const WAKE: str = "wake|get me|us up? in|after"
+priv const LONGEST_NAME: u64 = 5
+
+/// What a timer is made of elsewhere, or a word that is never in a name.
+priv fn is_foreign(word: str) -> bool {
+    match word {
+        "app" | "apps" | "swift" | "react" | "javascript" | "typescript" | "js" | "python" | "java" | "rust" | "css" | "html" | "code" | "function" | "script" | "widget" | "component" | "website" | "site" | "page" | "game" | "excel" | "word" |
+            "powerpoint" | "slides" | "notion" | "iphone" | "phone" | "ipad" | "watch" | "android" | "alexa" | "siri" | "microwave" | "is" | "are" | "was" | "were" | "what" | "whats" | "how" | "why" | "who" | "which" | "where" | "if" | "when" |
+            "best" | "good" | "works" | "broken" | "went" | "goes" | "said" | "says" => true
+        _ => false
+    }
+}
+
+/// A name of nothing but usual words, with a capital. None when it cannot be one.
+priv fn name_of(words: [onset.engine.helper.ask.words.Word], from: u64, to: u64) -> Option<str> {
+    let start = onset.engine.helper.ask.words.follows(words, from, "the|my|a|an|some|our") ?? from
+    if start >= to || to - start > LONGEST_NAME { return .None }
+    for i in start..to { if is_foreign(words[i].low) || onset.engine.helper.ask.words.are_digits(words[i].low) { return .None } }
+    .Some(onset.engine.helper.ask.wish.capital(onset.engine.helper.ask.words.written(words[start..to])))
+}
+
+/// "Pasta" is a pasta timer, and "check the oven" is its own name.
+priv fn timer_named(name: str) -> str { if onset.core.strings.words(name).len() == 1 { "$name timer" } else { name.clone() } }
+
+priv fn set(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    if onset.engine.helper.ask.words.follows(words, 0, WAKE) is .Some(from) && length(words, from) is .Some(said) && said.end == words.len() { return .Some(.Set { name: onset.core.copy.ASK_TIMER_WAKE, length_ms: said.ms }) }
+    let left_over = onset.engine.helper.ask.words.written(words)
+    let found: Option<Length> = .None
+    for i in 0..words.len() {
+        if length(words, i) is .Some(said) {
+            // "For 10 minutes", but "for the pasta".
+            let start = if i > 0 && words[i - 1].low is "for" | "of" | "to" | "in" | "with" | "from" { i - 1 } else { i }
+            left_over = onset.engine.helper.ask.words.without(words, start, said.end)
+            found = .Some(said)
+            break
+        }
+    }
+    let rest = onset.engine.helper.ask.words.words_of(left_over)
+    let verb = onset.engine.helper.ask.words.furthest(rest, 0, VERB)
+    let head = verb ?? 0
+    let article = onset.engine.helper.ask.words.follows(rest, head, "a|an|another|one|the|my|that? new|quick|short|little?") ?? head
+    let at = article
+    while at < rest.len() && onset.engine.helper.ask.words.follows(rest, at, NOUN) is .None { at += 1 }
+    let .Some(after) = onset.engine.helper.ask.words.follows(rest, at, NOUN) else { return .None }
+    let name = ""
+    if at > article {
+        if at - article > 3 { return .None }
+        let .Some(before) = name_of(rest, article, at) else { return .None }
+        name = if onset.core.strings.words(before).len() <= 2 { "$before timer" } else { before }
+    }
+    if after < rest.len() {
+        let .Some(from) = onset.engine.helper.ask.words.follows(rest, after, "for|called|named|about|to|labeled|labelled") else { return .None }
+        let .Some(behind) = name_of(rest, from, rest.len()) else { return .None }
+        name = timer_named(behind)
+    }
+    let .Some(said) = found else {
+        // "Create a timer" may want a program. A countdown and an alarm may be for a day or a time.
+        let is_plain = rest[at].low == "timer" && (name.is_empty() || rest[0].low is "set" | "start")
+        return if is_plain && (verb is .Some(_) || rest.len() == 1) { .Some(.SetWithout { name }) } else { .None }
+    }
+    // Without a verb only "10 minute timer", "timer for 10 minutes" and "pasta timer 10 minutes".
+    if verb is .None && (rest[0].low is "the" | "my" | "that" || at > article + 1) { return .None }
+    .Some(.Set { name, length_ms: said.ms })
+}
+
+// Those that run
+
+priv fn asks(word: str) -> bool { word is "how" | "hows" | "what" | "whats" | "when" | "whens" | "is" | "are" | "do" | "show" | "check" | "wheres" | "any" | "time" | "which" | "tell" }
+
+/// What a question about the user's own timer is made of, beside its name.
+priv fn is_of_asking(word: str) -> bool {
+    match word {
+        "how" | "hows" | "what" | "whats" | "when" | "whens" | "is" | "are" | "do" | "show" | "check" | "wheres" | "any" | "time" | "which" | "tell" | "me" | "my" | "the" | "that" | "this" | "it" | "on" | "for" | "until" | "till" |
+            "to" | "of" | "i" | "will" | "be" | "there" | "timer" | "timers" | "minutes" | "seconds" | "hours" | "still" | "at" | "does" | "all" | "more" | "yet" | "or" | "not" | "before" | "with" | "in" => true
+        _ => is_key(word)
+    }
+}
+
+/// One of these has to be there.
+priv fn is_key(word: str) -> bool { word is "left" | "remaining" | "remain" | "remains" | "long" | "longer" | "much" | "many" | "status" | "end" | "ends" | "over" | "done" | "finished" | "running" | "up" | "off" | "have" | "go" | "going" }
+
+priv const LEFT: [str; 4] = [
+    "show|check|list|see me? my|the|all|all_my? timer|timers"
+    "do i have|do_i_still_have|have_i_got a|any timer|timers running|on|going|set|left?"
+    "is there a|any timer running|on|going|set|left?"
+    "timer|timers status|left|check"
+]
+
+priv fn left(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    if onset.engine.helper.ask.words.are(words, LEFT) { return .Some(.Left { name: "" }) }
+    if !asks(words[0].low) { return .None }
+    let has_key = false
+    let from = words.len()
+    let to: u64 = 0
+    let timer: Option<u64> = .None
+    for i in 0..words.len() {
+        if is_key(words[i].low) { has_key = true }
+        if words[i].low is "timer" | "timers" { timer = .Some(i) }
+        if !is_of_asking(words[i].low) {
+            from = std.num.min(from, i)
+            to = i + 1
+        }
+    }
+    let .Some(at) = timer else { return .None }
+    // "What is the timer for" asks something else, and so does "how long is a timer".
+    if !has_key { return .None }
+    if from >= to { return .Some(.Left { name: "" }) }
+    // What is left over has to be a name, right before the timer.
+    if to != at || to - from > 3 { return .None }
+    .Some(.Left { name: onset.engine.helper.ask.words.written(words[from..to]) })
+}
+
+priv fn stop(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    let end = words.len()
+    let from: Option<u64> = onset.engine.helper.ask.words.furthest(words, 0, ["cancel|stop|end|delete|remove|clear|kill|dismiss|silence|mute|turn_off|switch_off|shut_off|get_rid_of the|my|that|this|these|those|all|all_my|all_the|all_of_my|both|both_my|any|every?"])
+    if from is .None && onset.engine.helper.ask.words.at(words, end - 1) == "off" {
+        end -= 1
+        from = onset.engine.helper.ask.words.follows(words, 0, "turn|switch|shut the|my|that|this|all|all_my|all_the?")
+    }
+    let .Some(start) = from else { return .None }
+    let at = start
+    while at < end && onset.engine.helper.ask.words.follows(words, at, "$NOUN|$NOUNS") is .None { at += 1 }
+    let .Some(after) = onset.engine.helper.ask.words.follows(words, at, "$NOUN|$NOUNS") else { return .None }
+    if after != end || at - start > 3 { return .None }
+    // "Stop a timer" asks how.
+    if at > start && words[start].low is "a" | "an" { return .None }
+    let is_many = onset.engine.helper.ask.words.follows(words, at, NOUNS) is .Some(_)
+    .Some(.Stop { name: onset.engine.helper.ask.words.written(words[start..at]), all: is_many })
+}

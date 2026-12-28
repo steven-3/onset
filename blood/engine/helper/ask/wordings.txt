@@ -1,0 +1,535 @@
+# What people say to Buddy in other words than those of crates/inflect-engine/src/helper/ask/wordings.txt, which both
+# engines read, and what it has to mean. Read by `ask_tests.blood`. Only the engine in Blood knows these.
+# A timer is "name for how long". An app that opens is "app name", from the list in `installed`, and a page "page address". An event is "title @ day start to end", and what is missing when that is asked for.
+# It is Tuesday, December 23, 10:00. A reminder is "title @ day time", and only the day without a time.
+
+== remind
+I need to remember to call the dentist at three = Call the dentist @ today 15:00
+I need to remember to call the dentist at 3. = Call the dentist @ today 15:00
+I have to remember to water the plants tomorrow = Water the plants @ tomorrow
+I've got to remember to send the invoice on Friday = Send the invoice @ Friday
+I must remember to pay the rent = Pay the rent @ today
+I should remember to bring the charger tomorrow morning = Bring the charger @ tomorrow 9:00
+I can't forget to call Anna at 4 = Call Anna @ today 16:00
+I mustn't forget to buy milk tonight = Buy milk @ today 20:00
+I don't want to forget to book the hotel tomorrow = Book the hotel @ tomorrow
+Um, I need to remember to call the bank at 5, thanks = Call the bank @ today 17:00
+Don't let me forget the laundry in 20 minutes = The laundry @ today 10:20
+Don't let me forget my passport tomorrow morning = My passport @ tomorrow 9:00
+Please don't let me forget the cake at 4 = The cake @ today 16:00
+Do not let me forget the parking meter in an hour = The parking meter @ today 11:00
+Make a note to buy milk tomorrow = Buy milk @ tomorrow
+Can you make a note to buy milk tomorrow? = Buy milk @ tomorrow
+Make a quick note to call Tom at noon = Call Tom @ today 12:00
+Make a note tomorrow to buy milk = Buy milk @ tomorrow
+Make a note to self to renew the passport on Monday = Renew the passport @ Monday
+Take a note to order printer paper = Order printer paper @ today
+Note to self: buy milk = Buy milk @ today
+Note to self, call the garage at 2 = Call the garage @ today 14:00
+Ping me at 5 about the call = The call @ today 17:00
+Can you ping me at 5 about the call? = The call @ today 17:00
+Hey, could you ping me in 10 minutes to check the oven? = Check the oven @ today 10:10
+Ping me in half an hour = Reminder @ today 10:30
+At 5 ping me about the call = The call @ today 17:00
+Tomorrow at 9, nudge me to send the report = Send the report @ tomorrow 9:00
+Nudge me to stand up in an hour = Stand up @ today 11:00
+Alert me at 3 about the parcel = The parcel @ today 15:00
+Notify me tomorrow at 8 to take out the bins = Take out the bins @ tomorrow 8:00
+Give me a nudge at 4 to call Kim = Call Kim @ today 16:00
+Give me a heads up at noon about lunch = Lunch @ today 12:00
+Tell me at 5 to call the bank = Call the bank @ today 17:00
+Tell me in 20 minutes to check the oven = Check the oven @ today 10:20
+Set a reminder for Friday to pay rent = Pay rent @ Friday
+Set a reminder for Friday to pay rent. = Pay rent @ Friday
+Set a reminder pay rent on Friday = Pay rent @ Friday
+Add a reminder call the plumber tomorrow at 10 = Call the plumber @ tomorrow 10:00
+Add a task to call the plumber tomorrow = Call the plumber @ tomorrow
+Create a to-do to clean the desk = Clean the desk @ today
+Help me remember to take my pills at 8 = Take my pills @ today 20:00
+Make sure I remember to lock the shed tonight = Lock the shed @ today 20:00
+Remember to call the bank at 5 = Call the bank @ today 17:00
+Don't forget to call the bank at 5 = Call the bank @ today 17:00
+I want to be reminded to stretch at 4 = Stretch @ today 16:00
+I'd like to be reminded about the parcel tomorrow = The parcel @ tomorrow
+I need to be reminded of the exam on Friday = The exam @ Friday
+
+== remind again and again
+Ping me every day at 9 to stretch
+Don't let me forget my pills every morning
+I need to remember to stretch every hour
+
+== timer
+Set a timer for 10 minutes = Timer for 10 minutes
+Set a timer for ten minutes. = Timer for 10 minutes
+Set a timer for 10 minutes, please = Timer for 10 minutes
+Hey Onset, can you set a timer for 10 minutes? = Timer for 10 minutes
+Could you set a 10 minute timer for me? = Timer for 10 minutes
+Set a 10-minute timer = Timer for 10 minutes
+Set a ten-minute timer = Timer for 10 minutes
+Set me a timer for 5 minutes = Timer for 5 minutes
+Set the timer to 20 minutes = Timer for 20 minutes
+Set timer for 3 minutes = Timer for 3 minutes
+Start a timer for an hour and a half = Timer for 1 hour 30 minutes
+Start a timer of 90 seconds = Timer for 1 minute 30 seconds
+Start a 1 hour 20 minute timer = Timer for 1 hour 20 minutes
+Set a timer for one hour and 5 minutes = Timer for 1 hour 5 minutes
+Set a timer for two and a half minutes = Timer for 2 minutes 30 seconds
+Set a timer for a minute and a half = Timer for 1 minute 30 seconds
+Set a timer for 2.5 hours = Timer for 2 hours 30 minutes
+Set a timer for half an hour = Timer for 30 minutes
+Set a half hour timer = Timer for 30 minutes
+Set a timer for a quarter of an hour = Timer for 15 minutes
+Set a timer for twenty-five minutes = Timer for 25 minutes
+Set a timer for 30 seconds = Timer for 30 seconds
+Set a timer for 20min = Timer for 20 minutes
+Set an alarm in 10 minutes = Timer for 10 minutes
+I need a 5 minute timer = Timer for 5 minutes
+Give me a 5 minute timer = Timer for 5 minutes
+Put on a timer for 12 minutes = Timer for 12 minutes
+Set another timer for 4 minutes = Timer for 4 minutes
+10 minute timer = Timer for 10 minutes
+10-minute timer, please = Timer for 10 minutes
+Um, timer for 10 minutes = Timer for 10 minutes
+Timer 10 minutes = Timer for 10 minutes
+A 10 minute timer = Timer for 10 minutes
+Pasta timer 9 minutes = Pasta timer for 9 minutes
+Set a pasta timer for 9 minutes = Pasta timer for 9 minutes
+Set a 9 minute pasta timer = Pasta timer for 9 minutes
+Set a timer for the pasta for 9 minutes = Pasta timer for 9 minutes
+Set a timer for 9 minutes for the pasta = Pasta timer for 9 minutes
+Set a 9 minute timer for the pasta = Pasta timer for 9 minutes
+Set a timer for 9 minutes called pasta = Pasta timer for 9 minutes
+Set a timer for 20 minutes to check the oven = Check the oven for 20 minutes
+Wake me in half an hour = Wake up for 30 minutes
+Wake me up in 20 minutes = Wake up for 20 minutes
+Can you wake me up in an hour please? = Wake up for 1 hour
+Get me up in 25 minutes = Wake up for 25 minutes
+Countdown 5 minutes = Timer for 5 minutes
+Start a countdown for 5 minutes = Timer for 5 minutes
+Count down from 10 seconds = Timer for 10 seconds
+Set a timer for 3 days = Timer for 72 hours
+Set a timer = Timer for how long
+Can you set a timer? = Timer for how long
+Start a timer = Timer for how long
+Timer = Timer for how long
+Set a timer for the pasta = Pasta timer for how long
+
+== left
+How long is left on my timer?
+How long is left on the timer?
+How much time is left on my timer?
+How much time do I have left on the timer?
+How many minutes are left on my timer?
+How long does the timer still have to go?
+How much longer on the timer?
+How's my timer going?
+What's left on my timer?
+When does my timer end?
+When is the timer done?
+When will the timer go off?
+Is my timer still running?
+Is the timer done yet?
+Is there a timer running?
+Do I have a timer running?
+What timers do I have?
+Which timers are running?
+Are any timers running?
+Show me my timers
+Check the timer
+Timer status
+Tell me how long is left on my timer
+How long is left on the pasta timer? = left pasta
+How long is the egg timer? = left egg
+
+== stop
+Cancel the timer
+Cancel my timer
+Cancel timer
+Stop the timer
+Stop the timer, please
+Can you stop the timer?
+End the timer
+Turn off the timer
+Turn the timer off
+Delete that timer
+Kill the timer
+Cancel the pasta timer = stop pasta
+Stop my egg timer = stop egg
+Cancel all timers = stop all
+Cancel all my timers = stop all
+Stop the timers = stop all
+
+== event
+Put lunch with Ada on my calendar tomorrow at 1 = Lunch with Ada @ tomorrow 13:00 to 14:00
+Put lunch with Ada on my calendar tomorrow at 1. = Lunch with Ada @ tomorrow 13:00 to 14:00
+Hey Onset, can you put lunch with Ada on my calendar tomorrow at 1? = Lunch with Ada @ tomorrow 13:00 to 14:00
+Put lunch with Ada tomorrow at 1 on my calendar, please = Lunch with Ada @ tomorrow 13:00 to 14:00
+Tomorrow at 1, put lunch with Ada on my calendar = Lunch with Ada @ tomorrow 13:00 to 14:00
+Put on my calendar lunch with Ada tomorrow at 1 = Lunch with Ada @ tomorrow 13:00 to 14:00
+Add to my calendar: dentist Friday at 3 = Dentist @ Friday 15:00 to 16:00
+Add dentist to my calendar on Friday at 3pm = Dentist @ Friday 15:00 to 16:00
+Add a dentist appointment on Friday at 3 for an hour = Dentist appointment @ Friday 15:00 to 16:00
+Add a dentist appointment on Friday at 3 for half an hour = Dentist appointment @ Friday 15:00 to 15:30
+Add a dentist appointment to my calendar on Friday at 3 for 90 minutes = Dentist appointment @ Friday 15:00 to 16:30
+Schedule a meeting with Kim tomorrow at 10 = Meeting with Kim @ tomorrow 10:00 to 11:00
+Schedule a 30 minute call with Kim tomorrow at 10 = Call with Kim @ tomorrow 10:00 to 10:30
+Schedule a 30-minute call with Kim tomorrow at 10 = Call with Kim @ tomorrow 10:00 to 10:30
+Schedule a meeting tomorrow from 3 to 4 = Meeting @ tomorrow 15:00 to 16:00
+Schedule a meeting tomorrow from 9 to 5 = Meeting @ tomorrow 9:00 to 17:00
+Schedule a meeting tomorrow from 11 to 1 = Meeting @ tomorrow 11:00 to 13:00
+Schedule a meeting tomorrow 3 to 4 pm = Meeting @ tomorrow 15:00 to 16:00
+Schedule a meeting tomorrow between 2 and 3:30 = Meeting @ tomorrow 14:00 to 15:30
+Schedule a meeting today from 3 to 4 = Meeting @ today 15:00 to 16:00
+Schedule a meeting tomorrow at 3 until 5 = Meeting @ tomorrow 15:00 to 17:00
+Schedule a meeting tomorrow at 10 to 6 = Meeting @ tomorrow 17:50 to 18:50
+Schedule a call with the bank for Monday at 9:30 = Call with the bank @ Monday 9:30 to 10:30
+Create an event called Movie night tomorrow at 8 pm = Movie night @ tomorrow 20:00 to 21:00
+Create a calendar event for lunch tomorrow at noon = Lunch @ tomorrow 12:00 to 13:00
+Create an event tomorrow at 8 pm = Event @ tomorrow 20:00 to 21:00
+Set up a meeting with Kim on January 5 at 2 = Meeting with Kim @ January 5 14:00 to 15:00
+Put the gym in my diary tonight at 7 = Gym @ today 19:00 to 20:00
+Put gym on my schedule in an hour = Gym @ today 11:00 to 12:00
+Block two hours for deep work on my calendar tomorrow at 9 = Deep work @ tomorrow 9:00 to 11:00
+Block off tomorrow from 2 to 4 on my calendar for writing = Writing @ tomorrow 14:00 to 16:00
+Put Ada's birthday on my calendar on Friday, all day = Ada's birthday @ Friday, all day
+Add a day off to my calendar on Friday all day = Day off @ Friday, all day
+Put lunch with Ada on my calendar = Lunch with Ada, when
+Put lunch with Ada on my calendar tomorrow = Lunch with Ada, what time
+Put lunch with Ada on my calendar tomorrow afternoon = Lunch with Ada, what time
+Put lunch with Ada on my calendar at 1 = Lunch with Ada, which day
+Add a dentist appointment on Friday = Dentist appointment, what time
+Add a dentist appointment at 3 = Dentist appointment, which day
+Put the flight on my calendar all day = Flight, which day
+Put lunch with Ada on my calendar today at 9 am = Lunch with Ada, over
+Add a new event to my calendar = Event, when
+Put something on my calendar tomorrow at 1 = Event @ tomorrow 13:00 to 14:00
+
+== event again and again
+Put yoga on my calendar every Monday at 6
+Schedule a meeting with Kim every day at 10
+
+== open
+Open Spotify = app Spotify
+Open Spotify. = app Spotify
+open spotify = app Spotify
+Please open Spotify = app Spotify
+Hey Onset, can you open Spotify? = app Spotify
+Could you open Spotify for me? = app Spotify
+Launch Spotify = app Spotify
+Start Spotify = app Spotify
+Start up Spotify = app Spotify
+Switch to Spotify = app Spotify
+Bring up Spotify = app Spotify
+Open the Spotify app = app Spotify
+Open the app Spotify = app Spotify
+Open the app called Spotify = app Spotify
+Open Chrome = app Google Chrome
+Open Google Chrome = app Google Chrome
+Open Word = app Microsoft Word
+Open Visual Studio Code = app Visual Studio Code
+Open VS Code = app Visual Studio Code
+Open One Password = app 1Password
+Open 1Password = app 1Password
+Open Face Time = app FaceTime
+Open facetime = app FaceTime
+Open the Finder = app Finder
+Open Safari = app Safari
+Open my calendar = app Calendar
+Open my calendar, please = app Calendar
+Can you open my calendar? = app Calendar
+Open the calendar app = app Calendar
+Open my mail = app Mail
+Open my email = app Mail
+Open my notes = app Notes
+Open my photos = app Photos
+Open my messages = app Messages
+Open my reminders = app Reminders
+Open the terminal = app Terminal
+Open System Settings = app System Settings
+Open Settings = app System Settings
+Open System Preferences = app System Settings
+Open T3 Code = app T3 Code (Nightly)
+Open Google = several
+Open github.com = page https://github.com
+Open github.com. = page https://github.com
+Open GitHub.com = page https://github.com
+Can you open github.com? = page https://github.com
+Go to github.com = page https://github.com
+Visit news.ycombinator.com, please = page https://news.ycombinator.com
+Take me to github.com = page https://github.com
+Open the website github.com = page https://github.com
+Open github.com in my browser = page https://github.com
+Open GitHub dot com = page https://github.com
+Open docs dot github dot com = page https://docs.github.com
+Open https://github.com/Features = page https://github.com/Features
+Open http://example.org/a-b_c = page https://example.org/a-b_c
+Open bbc.co.uk = page https://bbc.co.uk
+
+== question
+Can you set reminders?
+Can you create reminders for me?
+Do you do reminders?
+How do I set a reminder on my iPhone?
+How do I remember to drink more water?
+How can I remember to take my pills?
+What do I need to remember to pack for a hike?
+What should I remember to bring to a wedding?
+Do I need to remember to cancel it?
+Why do I forget to call people back?
+Do I have to remember to declare this?
+I need to remember more names
+I need to remember what she said
+I can't forget her
+I can't forget the time we met at 5
+Don't let me forget it
+Don't let me forget what she said
+Don't let me forget how this works
+Don't forget the milk
+Don't forget to breathe
+Remember the milk
+Remember to breathe
+Remember the Titans
+Remember that I like tea
+Remember when we met at 5
+Can you remember my name?
+Can you help me remember the planets?
+Help me remember the order of the planets
+Make a note
+Can you make a note?
+Make a note that the code changed
+Take notes in the meeting at 5
+Write a note to Anna
+Write me a note for my teacher
+What is a note to self?
+Ping me
+Can you ping me?
+Can you ping google.com?
+Ping me when the build is done
+Ping me if it rains tomorrow
+Ping me on Slack at 5
+Ping Tom at 5 about the call
+Ping the server in 5 minutes
+How do I ping a server?
+Alert me when the price drops
+Alert me 10 minutes before my meeting
+Alert the team at 5
+Notify me once the parcel is here
+Give me a nudge
+Give me a reminder of what the plan was
+Tell me at what time the shop opens
+Tell me tomorrow's weather
+Tell me about the meeting at 5
+Tell me to relax
+Tell me what happened at 5
+Tell Anna at 5 to call me
+Text me at 5
+Text me the address
+Message Tom at 5 to call the bank
+Add a task
+Create a task force to look at costs
+Create a to-do app in Swift
+Make sure I look good in this photo
+Make sure the door is locked at 5
+Is there a reminder app for Linux?
+What is the best reminder app?
+I set a reminder yesterday
+My reminder went off at 5
+Did you set a reminder for Friday?
+What reminders did I set for Friday?
+Can you transfer United points to Chase?
+Can you open a savings account online?
+How far is the moon?
+Can you set timers?
+Do you have timers?
+How do I set a timer in Swift?
+How do I set a timer on my iPhone?
+How do I stop a timer?
+How do I stop the timer?
+How long is a timer in basketball?
+How long should I set a timer for eggs?
+How long can a timer run?
+How long do timers last?
+How long is the egg timer in the museum?
+What is a timer?
+What is a 10 minute timer?
+What is the timer for?
+What is a pomodoro timer?
+Why did the timer stop?
+What's the best timer app?
+When did the timer go off?
+Set a timer in Swift for 10 seconds
+Set a timer in JavaScript
+Set a timer on my phone for 10 minutes
+Can you set a timer in Excel?
+Can you stop a timer?
+Can you make a React timer for 10 minutes?
+Create a timer in Python
+Create a timer app
+Create a timer for my website
+Make a timer component that counts to 10 seconds
+Write a timer
+The 10 minute timer is broken
+My timer went off at 5
+A 10 minute timer app
+I set a timer for 10 minutes
+Did you set a timer for 10 minutes?
+Should I set a timer for 10 minutes?
+Stop the timer in my game
+Cancel the timer after 10 seconds
+Remove the timer from the page
+Cancel my subscription
+Wake me up before you go
+Wake me up at 7
+Wake Anna in half an hour
+Wake me up when September ends
+Set an alarm
+Set an alarm for 7
+Cancel my meeting in 10 minutes
+How long is left until Christmas?
+How much time is left in the game?
+Countdown to Christmas
+10 minutes
+Ten minutes
+In half an hour
+Boil the eggs for 10 minutes
+How long do I boil an egg?
+Can you put events on my calendar?
+Can you add things to my calendar?
+Can you add an event to my calendar?
+Can you create meetings?
+Did I put lunch on my calendar?
+Did you add lunch to my calendar?
+How do I add an event to my calendar?
+How do I put lunch on my calendar tomorrow at 1?
+Why is lunch on my calendar tomorrow at 1?
+What is on my calendar for lunch?
+Put lunch with Ada on my calendar tomorrow at 1, how?
+I put lunch on my calendar tomorrow at 1
+I have a dentist appointment on Friday at 3
+Lunch with Ada tomorrow at 1
+Put lunch on the table at 1
+Add a calendar to my website
+Add a calendar to my website tomorrow at 3
+Add my Google account to my calendar
+Add the holidays to my calendar
+Add a button to the calendar page
+Add a color to my calendar
+Put my calendar on the wall
+Create a calendar for my kids
+Create a meeting agenda
+Create a meeting agenda for tomorrow at 3
+Create an event handler in React
+Create an event listener for tomorrow
+Create a call to action
+Create an appointment app
+Write an event invitation for Friday at 3
+Schedule a post for tomorrow at 9
+Schedule an email for tomorrow at 9
+Schedule a flight for tomorrow
+Schedule a meeting
+Can you schedule a meeting?
+Schedule a meeting in Zoom tomorrow at 3
+Book a table for tomorrow at 7
+Book a flight on Friday at 3
+Book an appointment with the dentist on Friday at 3
+Make an appointment with the dentist on Friday at 3
+Arrange a meeting with Kim tomorrow at 3
+Move my meeting to 3
+Move lunch to tomorrow at 1 on my calendar
+Cancel my meeting
+Cancel lunch on my calendar tomorrow
+Remove lunch from my calendar tomorrow
+Put lunch on my calendar tomorrow at 1 and invite Ada
+Put lunch on my calendar tomorrow at 1 and remind me an hour before
+Schedule a meeting tomorrow at 3 and send it to Kim
+Put vacation on my calendar from Monday to Friday
+Put vacation on my calendar until Friday
+Block two weeks for vacation on my calendar on Monday
+Add a meeting room to the list for tomorrow at 3
+Add an appointment slot tomorrow at 3 to the page
+What is a calendar event?
+Is there a meeting tomorrow at 3?
+When is my dentist appointment on Friday?
+The meeting on Friday at 3 is off
+Open
+Open it
+Open up
+Open the app
+Open an app
+Open a new tab
+Open a file
+Open a Google Doc
+Open a savings account
+Open a Spotify playlist
+Can you open a Word file?
+Can you open Spotify playlists on a watch?
+Can you open Photoshop files in Word?
+Can you open Photoshop?
+How do I open Spotify?
+How do I open github.com?
+Why does Spotify open by itself?
+Did you open Spotify?
+Is Spotify open?
+Open Spotify and play some jazz
+Open Spotify when I get home
+Open Spotify tomorrow at 9
+Open source
+Open Source
+Open source software
+Open AI
+Open office
+Open Sesame
+Open the door
+Open the window
+Open this window
+Open the folder
+Open the last file
+Open the thread about the login page
+Open my bank account
+Open my calendar settings
+Open my note
+Open the notes from yesterday
+Open doors for the team
+Launch a website
+Launch the new product
+Launch party
+Launch party ideas
+Start over
+Start recording
+Start the meeting
+Start the dishwasher
+Start a new thread
+Switch to dark mode
+Switch to the other window
+Run Spotify
+Run the tests
+Run rm -rf
+Execute Terminal
+Quit Spotify
+Close Spotify
+Install Spotify
+Delete Spotify
+Go to sleep
+Go to Spotify
+Visit Paris
+Take me to the airport
+What is github.com?
+Is github.com down?
+Search github.com for Blood
+Go to github.com and star it
+Open github.com and gitlab.com
+Open main.rs
+Open notes.md
+Open setup.sh
+Open report.pdf
+Open 192.168.0.1
+Open localhost
+Open kim@example.com
+Open example.com:8080
+Open github.com/../etc
+Open file:///etc/hosts
+Open javascript:alert(1)
+Open -bad.com
+Open bad..com
+Open /Applications/Spotify.app
+Open ~/Documents

@@ -128,6 +128,8 @@ pub enum HelperMark {
     List,
     /// Onset needs something before it can do that.
     Hint,
+    /// A timer that runs or is over. Only the desk in Blood has any.
+    Timer,
 }
 
 /// What the main button of a card does.
@@ -156,6 +158,14 @@ pub enum HelperStep {
     /// Takes out the reminder that Onset just added.
     Unmake {
         id: String,
+    },
+    /// Takes out the event that Onset just added. Only the desk in Blood adds any.
+    UnmakeEvent {
+        id: String,
+    },
+    /// Ends this timer. Only the desk in Blood has any.
+    StopTimer {
+        id: u64,
     },
     Copy {
         text: String,

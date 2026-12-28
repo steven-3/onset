@@ -232,7 +232,7 @@ pub struct NonUserFacingSetting {
     pub reason: str
 }
 
-pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 11] = [
+pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 12] = [
     NonUserFacingSetting {
         id: "modes"
         reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`."
@@ -276,6 +276,10 @@ pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 11] = [
     NonUserFacingSetting {
         id: "helper.told"
         reason: "What was told from the calendar and the reminders, kept so that a new start does not tell it again."
+    },
+    NonUserFacingSetting {
+        id: "helper.timers"
+        reason: "The timers that Buddy keeps, set and stopped by talking to him."
     },
 ]
 

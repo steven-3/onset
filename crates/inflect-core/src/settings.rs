@@ -580,6 +580,8 @@ pub struct HelperSettings {
     pub web_search: Option<String>,
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold>,
+    /// The timers that run, so that they outlive a new start. Only Buddy on the Mac sets any.
+    pub timers: Vec<HelperTimer>,
 }
 
 impl Default for HelperSettings {
@@ -604,6 +606,7 @@ impl Default for HelperSettings {
             read_window: false,
             web_search: None,
             told: Vec::new(),
+            timers: Vec::new(),
         }
     }
 }
@@ -631,6 +634,17 @@ pub struct HelperTold {
     pub again: Option<u64>,
     /// It was Onset's own idea, of which there are only a few a day.
     pub own: bool,
+}
+
+/// A timer that the user asked for. It is gone from here when it is over and the user has seen it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperTimer {
+    pub id: u64,
+    /// In the words of the user, or empty.
+    pub name: String,
+    /// In milliseconds since 1970.
+    pub ends: u64,
+    pub length_ms: u64,
 }
 
 pub const DEFAULT_LLM_TIMEOUT_MS: u32 = 2_500;

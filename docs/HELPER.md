@@ -186,25 +186,30 @@ xAI calls the way that Onset uses, chat completions, the older one, and goes on 
 
 The third part answers. With **Buddy > Talk to Blood Buddy** on, the user holds a second shortcut and speaks to Blood Buddy. It uses the microphone, the speech model and the panel of a dictation. Its resting menu icon sleeps between occasional glances.
 
-- `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. The field and the window in front are not read.
+- `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. Only the name of a timer is kept, see Timers. The field and the window in front are not read.
 - `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes. The Blood engine has the same in `blood/engine/runtime/talk.blood` and `blood/engine/helper/ask`.
-- `HelperAgent.swift` carries it out. `Screenshot.swift` starts the `screencapture` of macOS, and `Agenda.swift` writes the reminder.
+- `HelperAgent.swift` carries it out. `Apps.swift` lists and opens apps, `Screenshot.swift` starts the `screencapture` of macOS, and `Agenda.swift` writes the reminder and the event.
 
 The shortcut is Right Command at first. It is beside Right Option, every Mac keyboard has it, and macOS does nothing when it is held alone. Right Control is missing on a MacBook. A modifier alone has to be down for 0.2 seconds before the microphone opens, and another key ends it, so Right Command and C still copies. Keys of hold to talk or of Paste last dictation are refused.
 
 | What | For example | What happens |
 |---|---|---|
 | Screenshot | "Screenshot this", "a part of the screen", "the whole screen", "to the clipboard" | The picture goes where the screenshots of macOS go. The card has Show |
-| Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
+| Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning", "don't let me forget the laundry in 20 minutes", "make a note to buy milk", "ping me at 5 about the call" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
+| Timer | "Set a timer for 10 minutes", "10 minute timer for the pasta", "wake me in half an hour", "how long is left on my timer", "cancel the timer" | See Timers |
+| Event | "Put lunch with Ada on my calendar tomorrow at 1", "add a dentist appointment on Friday at 3 for an hour", "schedule a call with Kim tomorrow from 3 to 4" | A new event in Calendar, with its day, its time and Undo. See Events by voice |
+| App or page | "Open Spotify", "launch Word", "open my calendar", "open github.com", "go to github dot com" | It opens. See Apps and pages |
 | Thread | "Open the thread that waits" | It opens |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads, and eight for a week, a weekend or a day ahead. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
 | Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
+| Duet, a Dot | "Ask Duet to plan my trip", "ask my Dot what's new" | The question is copied and claude.ai/duet or chatgpt.com/dots opens. The user pastes and sends it there. Neither takes a question from another app or gives an answer back (December 2026) |
 | End | "Never mind", Escape unless something is written on the card or a message waits | Nothing |
 
 - A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
+- What those rules take for a question is read once more, in the other words that people use (`blood/engine/helper/ask/remind.blood`, with a `wordings.txt` of its own beside it). Only the Blood engine does that, so the comparison with the Rust engine goes on to hold for the first reading. The sentence has to begin as an order. "Can you set reminders?", "ping me when the build is done" and a statement with a question mark stay questions.
 - "At 5" is the next 5 o'clock at which people are awake. "9 in the morning", "17:00", noon and midnight are what they say. A time that has passed today, said with "today", makes a reminder without a time.
-- Onset never deletes or buys anything, and sends nothing by itself. The only thing it takes out is the reminder it has just added. A message to a thread goes out when the user presses Send.
+- Onset never deletes or buys anything, and sends nothing by itself. The only things it takes out are the reminder and the event it has just added. A message to a thread goes out when the user presses Send.
 - While the user talks and a service may answer, Onset opens the connection to it (`LlmProvider::warm`), so a question does not wait for one. That request has no key, no model and no words. Only a ChatGPT plan is asked with its sign-in, as at the start of a dictation that uses it. Without a question nothing follows.
 - The card shows an answer while it is written, at most 20 changes a second. Copy comes with the last word, and only then does the time to read it begin. An answer that breaks off becomes a failure, and not half an answer. In a test with a made-up service that needs 300 ms for the first word and 30 ms for each of the seven pieces after it, the first words are on the card 308 ms after the key goes up, instead of 566 when the card waited for the last word. Onset's own part of that is about 2 ms without the recognizer, which is made up there too (`from_the_key_to_the_words_on_the_card` in `engine_runtime.rs`). With the Blood engine they are there after 315 ms, against 308 for the Rust in the same runs (release builds, the middle of 9 questions, three runs each). 5 of the 7 ms between them are a pause that the test itself puts after every key.
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
@@ -271,6 +276,40 @@ Escape, the close button, a new question and whatever else takes the place of th
 - The key is in the Keychain as `search.parallel`. `helper.web_search` in the settings only says that there is one. `Engine.connect_search`, `test_search` and `disconnect_search` are all there is, and none gives the key back. An answer of Parallel that repeats the key is shown without it. A test is a real search for one word, which Parallel counts.
 
 Not proven: a dictation with a real voice into a field of the card, with the Command-V that macOS delivers, and that the keyboard is back in the other app when the card closes. No check can see either while the Mac is locked. A real screenshot and the question of macOS before it, a real reminder, a real service, a real search with either service or with Parallel, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
+
+## Events by voice
+
+`blood/engine/helper/ask/event.blood` understands them. Only the Blood engine does.
+
+- An event is added only while Calendar is on on the Buddy page and macOS allows full access. Else the card says so and leads there. Nothing asks macOS for a permission here.
+- The sentence has to name the calendar, or a new appointment, meeting, call or event together with a day or a time. "Book a table for tomorrow at 7" and "make an appointment with the dentist" ask for more than an entry and stay questions, and so does a sentence with a second order in it, such as "and invite Ada".
+- A day or a time that is missing is never guessed. The card asks for it, and the next words within a minute may be the answer. "In the afternoon" is no time. A time that has passed today asks for another day.
+- What Onset fills in stands on the card: "at 1" is 13:00 by the rule for reminders, and an event without a length takes an hour, as in Calendar. "From 3 to 4", "until 5", "for half an hour" and "all day" say it. Events over several days, and those that repeat, are left to Calendar.
+- It goes into the calendar that Calendar uses for new events, without a place, an alert or a guest. Nobody is invited. Undo, or "undo that", takes out that one event.
+
+## Apps and pages
+
+`blood/engine/helper/ask/launch.blood` understands them. Only the Blood engine does. It needs no permission and no switch beside Talk to Blood Buddy.
+
+- An app has to be installed, in the folders for apps of macOS and of the user. `Apps.swift` lists them at the moment of the order, and the desk picks one from that list. Nothing outside it can be opened, and no words, files or options go along.
+- The whole name goes first, then a part of it, such as "Chrome" or "Word", then a few other names, such as "VS Code". Two that fit are named on the card and none opens. After "my" and "the" only the whole name counts. An uninstaller is never meant.
+- When no app fits, the card says so only for a clear order: "open" or "launch" and a name with a capital letter. "Open the door", "can you open Photoshop?" and "start over" are questions then.
+- A page needs its domain, with a known ending. It opens in the browser of the user, always with https. "main.rs", addresses of numbers, other schemes, ports, sign-ins and anything after "?" are refused and stay questions.
+
+## Timers
+
+`blood/engine/helper/ask/timer.blood` understands them, and `blood/engine/helper/timers.blood` keeps them. Only the Blood engine has them. They need no permission and no switch beside Talk to Blood Buddy.
+
+- A timer runs for one second up to 24 hours, and there are ten at most. It may have a name. "Stop the timer" with several asks which one. "Set a timer" without a time asks for how long, and the next words within a minute may be the answer.
+- When it is over the card says so and Glass, a sound of macOS, plays every five seconds, twelve times at most. Closing the card, Done, or any words to Buddy end it. Escape only makes it quiet, because that key may be for the app in front. The sound follows **Play sounds**. While that is off, the card of a new timer says that only the card will tell.
+- It goes before every other card, which comes back after it. A card that the user holds stays: with its pin, with words in its field, as a draft with changes, or under the pointer. The timer then rings once and its card comes after it.
+- A dictation is never disturbed. A timer that ends during one rings after it, and one that rang before it comes back without a sound.
+- While the Mac is locked it rings, and the card waits. The card also comes while the screen is shared, because the user asked for it. It leaves by itself after 10 minutes with somebody there.
+- Running timers are in `helper.timers` of the settings: name, length and end, until the user has seen them. This is the one place where words said to Buddy are kept. After a new start they go on. One that ended meanwhile, or while the Mac slept, rings once and says how long ago that was. After a day it is dropped.
+- While a timer of up to 3 hours runs, the Mac does not go to sleep by itself, or it would never ring. The display does. A closed lid still means sleep.
+- `Desk.timers_view` tells the shell to play the sound, to stay awake and to save. The shell calls it after every `view`.
+
+Not proven: a real sleep of the Mac, and the sound as somebody hears it.
 
 ## Threads by voice
 

@@ -393,6 +393,19 @@ public final class FfiHelperDesk: Sendable {
     /// How the user holds the card: with its pin, or with words that they typed into its field.
     public func held(pinned: Bool, words: Bool) { try? order("held", ["pinned": pinned, "words": words]) }
 
+    /// Call it after `view`. `sounds` is the setting of the user.
+    public func timers(sounds: Bool, now: UInt64) -> FfiTimersView {
+        (try? ask("timers", ["sounds": sounds, "now": now] as Fields)) ?? FfiTimersView(rings: false, isRunning: false, keepsAwake: false, save: nil)
+    }
+
+    /// Those of the settings, at the start.
+    public func restoreTimers(timers: [FfiHelperTimer]) { try? order("restore_timers", timers) }
+
+    /// The installed apps, after `FfiTalkOrder.findApp`.
+    public func pickApp(apps: [FfiApp], now: UInt64) -> FfiTalkOrder { (try? ask("pick_app", ["apps": apps, "now": now] as Fields)) ?? .nothing }
+
+    public func stopTimer(id: UInt64, now: UInt64) { try? order("stop_timer", ["id": id, "now": now] as Fields) }
+
     public func receive(bytes: Data, now: UInt64) -> FfiHelperOrders {
         let orders: FfiHelperOrders? = try? result("receive") { reply in
             lend(bytes) { onset_mac_desk_receive(number, $0, $1, now, reply) }

@@ -13,10 +13,27 @@ priv const ASKING: [str; 3] = [
 ]
 
 /// The question for Grok Bot, "" when there is none. None when this is not for Grok Bot.
-fn for_grok_bot(text: str) -> Option<str> {
+fn for_grok_bot(text: str) -> Option<str> { asked_of(text, ASKING) }
+
+/// An assistant that takes no question from another app. Its page opens, and the question is on the clipboard.
+struct Other { name: str, page: str, asking: [str; 2] }
+
+/// The pages are those that the help of Anthropic and of OpenAI name. "Tell Dot" may be about a person, "my Dot" is not.
+priv const OTHERS: [Other; 2] = [
+    Other { name: "Claude Duet", page: "https://claude.ai/duet", asking: ["ask|tell|message my|the? duet|claude_duet|claud_duet|cloud_duet|duette that|to|about?", "send|give|hand|pass this|it? to my? duet|claude_duet"] }
+    Other { name: "ChatGPT Dot", page: "https://chatgpt.com/dots", asking: ["ask|tell|message|text my dot|dots|chatgpt_dot|chat_gpt_dot|gpt_dot that|to|about?", "ask|tell|message|text the? chatgpt|chat_gpt|gpt dot|dots that|to|about?"] }
+]
+
+/// Which of them the user means, and the question, "" when there is none.
+fn for_another(text: str) -> Option<(Other, str)> {
+    for other in OTHERS { if asked_of(text, other.asking) is .Some(question) { return .Some((other.clone(), question)) } }
+    .None
+}
+
+priv fn asked_of(text: str, asking: [str]) -> Option<str> {
     let words = onset.engine.helper.ask.words.words_of(text)
     let from = onset.engine.helper.ask.wish.core(words).from
-    let .Some(start) = onset.engine.helper.ask.words.furthest(words, from, ASKING) else { return .None }
+    let .Some(start) = onset.engine.helper.ask.words.furthest(words, from, asking) else { return .None }
     // "Ask Grok Bot to order milk" and "about the news" keep the word.
     let first = if start > 0 && start <= words.len() && words[start - 1].low == "about" { start - 1 } else { start }
     if first >= words.len() { return .Some("") }

@@ -104,6 +104,8 @@ pub enum Mark {
     List
     /// Onset needs something before it can do that.
     Hint
+    /// A timer that runs or is over.
+    Timer
 }
 
 /// What the main button of a card does.
@@ -123,6 +125,10 @@ pub enum Step {
     Undo
     /// Takes out the reminder that Onset just added.
     Unmake { id: str }
+    /// Takes out the event that Onset just added.
+    UnmakeEvent { id: str }
+    /// Ends this timer, or takes away the card of one that is over.
+    StopTimer { id: u64 }
     Copy { text: str }
     /// Shows this file in the Finder.
     Reveal { path: str }
@@ -320,6 +326,7 @@ pub struct Desk {
     priv left: Vec<u8> = []
     agenda: onset.engine.helper.agenda.Agenda = onset.engine.helper.agenda.Agenda.new([])
     ask: onset.engine.helper.ask.Ask = onset.engine.helper.ask.Ask.new()
+    timers: onset.engine.helper.timers.Timers = onset.engine.helper.timers.Timers.new()
     /// Claude Code and Codex, see `agents`.
     agents: Vec<onset.engine.agents.Agent> = []
     hooks_at: str = ""
@@ -614,10 +621,17 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     d.waiting.retain { there => there.confirm_by is .None || now < (there.confirm_by ?? now) }
     d.news.retain { news => now < news.since + STALE_MS && if news.item.state is .Failed { choice.failed } else { choice.finished } }
     if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }
-    d.ask.end_shown(screen, d.is_pointed_at, now)
-    if d.bring_back(now) { d.ask.end_shown(screen, false, now) }
+    // A timer that is over goes before everything that the user does not hold.
+    let is_read = d.is_pointed_at && d.ask.alert() is .Some(_)
+    let has_timer = d.timers.tick(screen, !d.ask.is_held() && !is_read, now)
+    if has_timer {
+        d.ask.cover(now)
+    } else {
+        d.ask.end_shown(screen, d.is_pointed_at, now)
+        if d.bring_back(now) { d.ask.end_shown(screen, false, now) }
+    }
     // An answer goes before all news, which then waits as it does for a dictation.
-    let around = Screen { free: screen.free && !d.ask.holds_alerts(), ..screen }
+    let around = Screen { free: screen.free && !has_timer && !d.ask.holds_alerts(), ..screen }
     let is_free = around.shows()
     d.end_shown(is_free, screen.menu_open, now)
     d.agenda.end_shown(around, d.is_pointed_at, now)
@@ -628,6 +642,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
         if turn == 1 { d.show_next(now) } else { d.agenda.show_next(around, turn == 0, now) }
     }
     let wake_at = d.agenda.wake_at(around, d.is_pointed_at, now)
+    if d.timers.wake_at(now) is .Some(time) { wake_at = sooner(wake_at, time) }
     let is_due = false
     for there in d.waiting {
         if there.due is .Some(due) { if due > now { wake_at = sooner(wake_at, due) } else { is_due = true } }
@@ -645,7 +660,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
         not_revoked: d.not_revoked
         waiting: d.waiting_items()
         coming: d.agenda.coming(now)
-        alert: if d.ask.alert() is .Some(answer) { .Some(answer) } else if d.shown is .Some(shown) { .Some(alert(shown)) } else { d.agenda.alert(now) }
+        alert: if d.timers.alert(now) is .Some(over) { .Some(over) } else if d.ask.alert() is .Some(answer) { .Some(answer) } else if d.shown is .Some(shown) { .Some(alert(shown)) } else { d.agenda.alert(now) }
         held_back: !is_free && (are_threads_held_back || is_agenda_held_back)
         wake_at
         wants_somebody
@@ -720,7 +735,7 @@ priv fn Desk.show_next(mut d: Desk, now: u64) {
 
 /// The pointer came onto the alert or left it. It stays while the pointer does.
 pub fn Desk.pointed(mut d: Desk, over: bool, now: u64) {
-    d.is_pointed_at = over && (d.shown is .Some(_) || d.agenda.is_shown() || d.ask.is_shown())
+    d.is_pointed_at = over && (d.timers.is_on() || d.shown is .Some(_) || d.agenda.is_shown() || d.ask.is_shown())
     if over { return }
     if d.shown.take() is .Some(shown) {
         shown.until = std.num.max(shown.until, now + READ_MS)

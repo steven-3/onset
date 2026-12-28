@@ -26,7 +26,8 @@ pub fn files() -> Vec<String> {
         "calendar": true, "flights": false, "reminders": true, "today": false,
         "talk": true, "talk_shortcut": {"modifiers": ["RightControl"], "key": null}, "answers": "groq",
         "told": [{"key": 9_007_199_254_740_991u64, "at": 1_798_360_920_000u64, "again": 1_798_361_820_000u64, "own": true},
-            {"key": 1, "at": 2, "again": null, "own": false}]});
+            {"key": 1, "at": 2, "again": null, "own": false}],
+        "timers": [{"id": 3, "name": "Pasta timer", "ends": 1_798_360_920_000u64, "length_ms": 600_000}]});
     // What the first version wrote, with the switch that did nothing.
     let mut first = new.clone();
     for later in [

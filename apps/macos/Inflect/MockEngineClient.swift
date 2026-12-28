@@ -98,6 +98,8 @@ final class MockEngineClient: EngineClient {
     private(set) var cancelled = 0
     func chatGoesOn() { signsOfLife += 1 }
     func saveHelperTold(_ told: [HelperTold]) { helperTold = told }
+    var helperTimers: [HelperTimer] = []
+    func saveHelperTimers(_ timers: [HelperTimer]) { helperTimers = timers }
     /// What a made-up service answers, and what it was asked.
     var answer: @MainActor (UInt64) async -> FfiTalkDone = { .notAnswered(id: $0, why: .off) }
     private(set) var questions: [String] = []

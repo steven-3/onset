@@ -10,7 +10,7 @@ extension Behavior {
         func settle(_ ms: Int = 700) async throws { try await Task.sleep(for: .milliseconds(ms)) }
         let engine = MockEngineClient(), sample = AgendaSample(), shots = ScreenshotSample()
         let pill = RecordingPill(engine: engine, chooseModel: {})
-        let agent = HelperAgent(engine: engine, pill: pill, agenda: sample, shots: shots)
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: sample, shots: shots, apps: AppSample())
         defer { agent.stop() }
         agent.start()
         var card: HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
@@ -114,6 +114,9 @@ extension Behavior {
         try await checkBuddyControls()
         try await checkWritingOnTheCard()
         try await checkChat()
+        try await checkTimers()
+        try await checkEvents()
+        try await checkOpening()
 
         // The reminder as EventKit gets it, on no list.
         let store = EKEventStore(), due = Date(ms: AgendaSample.time(0, "15:30"))
@@ -121,6 +124,13 @@ extension Behavior {
         precondition(EventKitAgenda.record(timed).map { $0.title == "Call" && $0.due == due.ms && !$0.wholeDay } == true && timed.alarms?.first?.absoluteDate == due)
         let day = EventKitAgenda.made("Call", due: due, wholeDay: true, in: store)
         precondition(EventKitAgenda.record(day)?.wholeDay == true && day.alarms?.isEmpty != false)
+
+        // The event as EventKit gets it, in no calendar.
+        let hour = EventKitAgenda.madeEvent("Lunch", start: due, end: due.addingTimeInterval(3600), wholeDay: false, in: store)
+        precondition(hour.title == "Lunch" && hour.startDate == due && hour.endDate == due.addingTimeInterval(3600) && !hour.isAllDay)
+        let midnight = Calendar.current.startOfDay(for: due)
+        let whole = EventKitAgenda.madeEvent("Fair", start: midnight, end: midnight.addingTimeInterval(86_400), wholeDay: true, in: store)
+        precondition(whole.isAllDay && Calendar.current.isDate(whole.startDate, inSameDayAs: midnight) && Calendar.current.isDate(whole.endDate, inSameDayAs: midnight))
 
         // Files are named and placed as macOS does it, and none is written over.
         let folder = FileManager.default.temporaryDirectory.appending(path: "onset-shots-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -146,6 +156,162 @@ extension Behavior {
         let windows = [window(1, 7, layer: 25), window(2, 8), window(3, 7, side: 1), window(4, 7), window(5, 7)]
         precondition(SystemScreenshots.window(of: 7, in: windows) == 4 && SystemScreenshots.window(of: 9, in: windows) == nil)
         print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, answers that grow, Escape")
+    }
+
+    /// Says where, also in the optimized build that runs the checks.
+    private static func expect(_ value: Bool, _ found: String = "", line: Int = #line) throws {
+        guard value else { throw EngineFailure(message: "TalkCheck.swift:\(line) \(found)") }
+    }
+
+    /// The rules of the timers are tested in the engine. This is the sound, the settings, a new start and the buttons.
+    private static func checkTimers() async throws {
+        func settle(_ ms: Int = 500) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+        let engine = MockEngineClient()
+        engine.settings.helper.talk = true
+        var rung = 0, locked = false
+        func start() -> (HelperAgent, RecordingPill) {
+            let pill = RecordingPill(engine: engine, chooseModel: {})
+            let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample(), apps: AppSample())
+            agent.ring = { rung += 1 }
+            agent.isAway = { locked }
+            agent.start()
+            return (agent, pill)
+        }
+        func card(_ pill: RecordingPill) -> HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
+
+        var (agent, pill) = start()
+        agent.receive(.talk("Set a tea timer for 3 seconds"))
+        try await settle()
+        try expect(card(pill)?.mark == .timer && card(pill)?.title == "Tea timer" && card(pill)?.what == "for 3 seconds", "\(String(describing: card(pill)))")
+        try expect(engine.helperTimers.map(\.name) == ["Tea timer"] && rung == 0)
+        // Onset starts again before it is over.
+        agent.receive(.escape)
+        agent.stop()
+        for _ in 0..<75 where !pill.isGone { try await settle(20) }
+        try expect(pill.isGone)
+        (agent, pill) = start()
+        try await settle()
+        try expect(card(pill) == nil && rung == 0)
+        try await settle(2200)
+        try expect(card(pill)?.title == "Tea timer" && card(pill)?.what == "time is up" && rung == 1, "\(String(describing: card(pill))) \(rung)")
+        try press(CoreCopy.agendaDone)
+        try await settle()
+        try expect(card(pill) == nil && engine.helperTimers.isEmpty)
+
+        // While the Mac is locked it rings, and the card comes when somebody is back.
+        locked = true
+        agent.receive(.talk("Set a timer for 1 second"))
+        try await settle(1500)
+        try expect(card(pill)?.what != "time is up" && rung == 2, "\(String(describing: card(pill))) \(rung)")
+        locked = false
+        agent.refresh()
+        try await settle()
+        try expect(card(pill)?.what == "time is up", "\(String(describing: card(pill)))")
+        try press(CoreCopy.agendaDone)
+
+        // Without sounds only the card tells, and Undo takes a new one back.
+        engine.settings.sounds = false
+        agent.settingsChanged()
+        agent.receive(.talk("Set a timer for 1 second"))
+        try await settle(1500)
+        try expect(card(pill)?.what == "time is up" && rung == 2, "\(String(describing: card(pill))) \(rung)")
+        try press(CoreCopy.agendaDone)
+        agent.receive(.talk("Set a timer for 10 minutes"))
+        try await settle()
+        try expect(engine.helperTimers.count == 1 && card(pill)?.button == CoreCopy.undo)
+        try press(CoreCopy.undo)
+        try await settle()
+        try expect(engine.helperTimers.isEmpty && card(pill)?.mark == .finished)
+        agent.receive(.escape)
+        agent.stop()
+        try await settle()
+        print("PASS timers: set by voice, there after a new start, one sound, also while locked, silent without sounds, Done and Undo")
+    }
+
+    /// The words are tested in the engine. This is the calendar it goes into, and that macOS is asked for nothing.
+    private static func checkEvents() async throws {
+        func settle(_ ms: Int = 500) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+        let engine = MockEngineClient(), sample = AgendaSample()
+        engine.settings.helper.talk = true
+        sample.items.events = [AgendaSample.event(0, "10:30", "Made-up event")]
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: sample, shots: ScreenshotSample(), apps: AppSample())
+        defer { agent.stop() }
+        agent.start()
+        var card: HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
+        let words = "Put lunch with Ada on my calendar tomorrow at 1"
+        agent.receive(.talk(words))
+        try await settle()
+        try expect(card?.mark == .hint && card?.step == .settings && sample.items.events.count == 1, "\(String(describing: card))")
+        engine.settings.helper.calendar = true
+        agent.settingsChanged()
+        agent.receive(.talk(words))
+        try await settle()
+        try expect(card?.mark == .failed && card?.step == .settings && sample.asked.isEmpty && sample.items.events.count == 1, "\(String(describing: card))")
+        sample.answers[.calendar] = .granted
+        agent.receive(.talk(words))
+        try await settle()
+        try expect(sample.items.events.map(\.title) == ["Made-up event", "Lunch with Ada"], "\(sample.items.events)")
+        let added = sample.items.events[1]
+        try expect(added.end - added.start == 3_600_000 && Calendar.current.component(.hour, from: Date(ms: added.start)) == 13
+                     && Calendar.current.isDateInTomorrow(Date(ms: added.start)))
+        try expect(card?.mark == .event && card?.title == "Lunch with Ada", "\(String(describing: card))")
+        try press(CoreCopy.undo)
+        try await settle()
+        try expect(sample.items.events.map(\.title) == ["Made-up event"] && card?.mark == .finished)
+        agent.receive(.escape)
+        try await settle()
+        print("PASS events: only with the calendar on and allowed, added with one hour, taken back alone")
+    }
+
+    /// The words are tested in the engine. No app and no page of this Mac opens here.
+    private static func checkOpening() async throws {
+        func settle(_ ms: Int = 500) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+        let engine = MockEngineClient(), apps = AppSample()
+        engine.settings.helper.talk = true
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample(), apps: apps)
+        defer { agent.stop() }
+        var pages: [String] = []
+        agent.openPage = { pages.append($0.absoluteString) }
+        agent.start()
+        var card: HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
+        agent.receive(.talk("Open Spotify"))
+        try await settle()
+        try expect(apps.opened == ["/made-up/Spotify.app"] && card == nil, "\(apps.opened) \(String(describing: card))")
+        agent.receive(.talk("Open github.com"))
+        try await settle()
+        try expect(pages == ["https://github.com"] && card == nil, "\(pages)")
+        agent.receive(.talk("Ask Duet to plan my trip"))
+        try await settle()
+        try expect(pages.last == "https://claude.ai/duet" && deliveryBoard.string(forType: .string) == "Plan my trip" && card?.title == "Paste it into Claude Duet", "\(pages) \(String(describing: card))")
+        agent.receive(.escape)
+        try await settle()
+        agent.receive(.talk("Open Google"))
+        try await settle()
+        try expect(card?.rows.map(\.title) == ["Google Chrome", "Google Drive"], "\(String(describing: card))")
+        agent.receive(.talk("Open Photoshop"))
+        try await settle()
+        try expect(card?.title == "No app is called “Photoshop”" && apps.opened.count == 1, "\(String(describing: card))")
+        // It may still be a question.
+        engine.settings.providers = [ProviderConfig(id: "made-up", name: "Made-up", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
+        engine.settings.helper.answers = "made-up"
+        engine.answer = { .answered(id: $0, answer: "Turn the handle.") }
+        agent.receive(.talk("Can you open a jammed door?"))
+        try await settle()
+        agent.receive(.talk("Can you open Photoshop?"))
+        try await settle()
+        try expect(engine.questions.count == 2 && card?.line == "Turn the handle.", "\(engine.questions) \(String(describing: card))")
+        apps.opens = false
+        agent.receive(.talk("Open Spotify"))
+        try await settle()
+        try expect(card?.mark == .failed, "\(String(describing: card))")
+        agent.receive(.escape)
+        try await settle()
+        // The real list has the apps of macOS and nothing but apps.
+        let real = await InstalledApps().installed()
+        try expect(real.contains { $0.file == "Calculator" } && real.contains { $0.file == "Finder" } && real.allSatisfy { $0.path.hasSuffix(".app") && !$0.name.hasSuffix(".app") }, "\(real.count)")
+        print("PASS opening: one app by its name, a page with https, two that fit, none that fits, and the question behind it")
     }
 
     /// Five minutes on a real status item. A locked build Mac can exercise the animation too.
@@ -216,7 +382,7 @@ extension Behavior {
         engine.settings.helper.answers = "test"
         engine.answer = { .answered(id: $0, answer: "About 384,400 km.") }
         let pill = RecordingPill(engine: engine, chooseModel: {})
-        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample())
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample(), apps: AppSample())
         defer { agent.stop() }
         let question = "How far is the Moon?"
         agent.receive(.talk(question))

@@ -56,7 +56,7 @@ const AFTER: [str; 7] = [
 ]
 
 /// The end of a reminder may be a part of it.
-priv const AFTER_TITLE: [str; 1] = [
+const AFTER_TITLE: [str; 1] = [
     "please|thanks|thank_you|onset"
 ]
 
@@ -212,6 +212,15 @@ struct Range { from: u64, to: u64 }
 /// What is meant, without the polite words around it.
 fn core(words: [onset.engine.helper.ask.words.Word]) -> Range { trimmed(words, 0, words.len(), AFTER) }
 
+/// Whether the polite words before `from` ask if it is possible, as in "can you".
+fn is_polite_question(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool {
+    for i in 0..std.num.min(from, words.len()) { if words[i].low is "can" | "could" | "would" | "will" { return true } }
+    false
+}
+
+/// "I have to remember to call?" With its question mark, and without "can you" before it, this is no order.
+fn is_only_asked(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool { words.len() > 0 && onset.core.strings.ends_with_any(words[words.len() - 1].written, "?") && !is_polite_question(words, from) }
+
 /// Without the polite words around what is meant.
 fn trimmed(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, after: [str]) -> Range {
     let from = start
@@ -234,7 +243,7 @@ fn trimmed(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, af
     Range { from, to }
 }
 
-priv fn ends_at(words: [onset.engine.helper.ask.words.Word], from: u64, patterns: [str], end: u64) -> bool {
+fn ends_at(words: [onset.engine.helper.ask.words.Word], from: u64, patterns: [str], end: u64) -> bool {
     for pattern in patterns { if onset.engine.helper.ask.words.follows(words, from, pattern) is .Some(last) && last == end { return true } }
     false
 }
@@ -353,7 +362,7 @@ priv fn remind(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
     .Some(of_title(words, start, end, when))
 }
 
-priv fn is_asking(word: str) -> bool {
+fn is_asking(word: str) -> bool {
     match word {
         "what" | "whats" | "who" | "whos" | "whose" | "how" | "hows" | "why" | "where" | "wheres" | "which" | "whether" | "if" | "of" | "when" | "whens" => true
         _ => false
@@ -380,7 +389,7 @@ priv fn starts_a_reminder(words: [onset.engine.helper.ask.words.Word], from: u64
     onset.engine.helper.ask.when.read(words, from) is .Some(_)
 }
 
-priv fn repeats(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool {
+fn repeats(words: [onset.engine.helper.ask.words.Word], from: u64) -> bool {
     let next = onset.engine.helper.ask.words.at(words, from + 1)
     let is_last = from + 1 == words.len()
     match words[from].low {
@@ -407,7 +416,7 @@ priv const LEADS: [str; 7] = [
 ]
 
 /// Takes the time out of the words from `start` to before `stop`, and makes a title of the rest.
-priv fn of_title(words: [onset.engine.helper.ask.words.Word], start: u64, stop: u64, known: Option<onset.engine.helper.ask.when.When>) -> Wish {
+fn of_title(words: [onset.engine.helper.ask.words.Word], start: u64, stop: u64, known: Option<onset.engine.helper.ask.when.When>) -> Wish {
     let from = start
     let end = stop
     let when = known ?? onset.engine.helper.ask.when.When.none()

@@ -310,6 +310,10 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
         id: "helper.told",
         reason: "What was told from the calendar and the reminders, kept so that a new start does not tell it again.",
     },
+    NonUserFacingSetting {
+        id: "helper.timers",
+        reason: "The timers that Buddy keeps, set and stopped by talking to him.",
+    },
 ];
 
 const ACTIVATION_CHOICES: &[SettingChoice] = &[

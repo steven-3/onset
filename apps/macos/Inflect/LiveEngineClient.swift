@@ -248,6 +248,8 @@ final class LiveEngineClient: EngineClient {
     func saveHelperServers(_ servers: [HelperServer]) { keep { $0.servers = servers } }
     var helperTold: [HelperTold] { handle.settings().helper.told }
     func saveHelperTold(_ told: [HelperTold]) { keep { $0.told = told } }
+    var helperTimers: [HelperTimer] { handle.settings().helper.timers }
+    func saveHelperTimers(_ timers: [HelperTimer]) { keep { $0.timers = timers } }
     private func keep(_ edit: (inout FfiHelperSettings) -> Void) {
         var record = handle.settings()
         edit(&record.helper)

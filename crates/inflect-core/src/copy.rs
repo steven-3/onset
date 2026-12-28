@@ -1087,6 +1087,8 @@ pub const SEARCH_DISCONNECT_ABOUT: &str = "Your key is deleted from the Keychain
 // After the name of an agent, for “is Codex done?”.
 pub const ASK_AGENT_NONE: &str = "has no open session";
 pub const ASK_NO_AGENTS: &str = "No agent is connected";
+/// For an assistant that takes no question from another app.
+pub const HAND_OVER_COPIED: &str = "Your question is copied.";
 pub const ASK_GROK_BOT_EMPTY: &str = "What should Onset ask Grok Bot?";
 pub const ASK_GROK_BOT_EMPTY_ABOUT: &str = "Say “ask Grok Bot what is new today”.";
 
@@ -1307,6 +1309,8 @@ pub fn answers_consent(service: &str, search: Option<&str>) -> String {
 }
 
 /// Before the first question about the screen.
+pub const ASK_REMINDER_PLACE: &str = "I can’t tell where you are";
+pub const ASK_REMINDER_PLACE_ABOUT: &str = "Say a time instead, such as “at 6”.";
 pub const ASK_WINDOW: &str = "Can I look at this window?";
 pub const ASK_WINDOW_ALLOW: &str = "Let Buddy look";
 pub const ASK_THINKING: &str = "Thinking…";
@@ -1352,6 +1356,32 @@ pub const ASK_REMINDER_REFUSED_ABOUT: &str = "Allow it in System Settings, then 
 pub const ASK_REMINDER_FAILED: &str = "The reminder could not be added";
 pub const ASK_REMINDER_REMOVED: &str = "Reminder removed";
 pub const ASK_REMINDER_NOT_REMOVED: &str = "The reminder could not be removed";
+
+/// Events that Buddy adds.
+pub const ASK_EVENT_ADDED: &str = "Added to Calendar.";
+pub const ASK_EVENT_ADDED_ALL_DAY: &str = "Added to Calendar, all day.";
+pub const ASK_EVENT_WHEN: &str = "When is it?";
+pub const ASK_EVENT_CLOCK: &str = "What time does it start?";
+pub const ASK_EVENT_DAY: &str = "On which day?";
+pub const ASK_EVENT_OVER: &str = "That time is over today";
+pub const ASK_EVENT_SAY_WHEN: &str = "tomorrow at 1";
+pub const ASK_EVENT_SAY_CLOCK: &str = "at 1";
+pub const ASK_EVENT_SAY_DAY: &str = "tomorrow";
+pub const ASK_EVENT_EMPTY: &str = "What should Buddy put on your calendar?";
+pub const ASK_EVENT_EMPTY_ABOUT: &str = "Say “put lunch with Ada on my calendar tomorrow at 1”.";
+pub const ASK_EVENT_REPEATS: &str = "Buddy can add a one-time event";
+pub const ASK_EVENT_REPEATS_ABOUT: &str = "Add one that repeats in Calendar.";
+pub const ASK_EVENT_OFF: &str = "Buddy can’t use your calendar yet";
+pub const ASK_EVENT_OFF_ABOUT: &str = "Turn on your calendar on the Buddy page, then say it again.";
+pub const ASK_EVENT_REFUSED: &str = "macOS does not let Onset use your calendar";
+pub const ASK_EVENT_REFUSED_ABOUT: &str = "The Buddy page shows how to allow it.";
+pub const ASK_EVENT_FAILED: &str = "The event could not be added";
+pub const ASK_EVENT_REMOVED: &str = "Event removed";
+pub const ASK_EVENT_NOT_REMOVED: &str = "The event could not be removed";
+
+/// Apps that Buddy opens.
+pub const ASK_APP_NONE_ABOUT: &str = "For a website, say its address, such as “open github.com”.";
+pub const ASK_APP_FAILED: &str = "The app did not open";
 pub const ASK_NOTHING_TO_UNDO: &str = "Nothing to undo";
 
 pub const ASK_SHOT_SAVED: &str = "Screenshot saved";
@@ -1389,6 +1419,11 @@ pub fn ask_window_about(service: &str) -> String {
     )
 }
 
+/// The name of another assistant, such as "Claude Duet".
+pub fn hand_over_paste(name: &str) -> String {
+    format!("Paste it into {name}")
+}
+
 pub fn ask_too_slow(_service: &str) -> String {
     "Buddy took too long".to_owned()
 }
@@ -1400,6 +1435,103 @@ pub fn ask_offline_about(_service: &str) -> String {
     "Buddy is offline. Reminders, screenshots and lists still work.".to_owned()
 }
 pub const ASK_TRY_AGAIN: &str = "Try again in a moment.";
+
+/// Timers that Buddy keeps.
+pub const ASK_TIMER: &str = "Timer";
+pub const ASK_TIMER_WAKE: &str = "Wake up";
+pub const ASK_TIMER_UP: &str = "time is up";
+pub const ASK_TIMER_STOP: &str = "Stop timer";
+pub const ASK_TIMER_STOPPED: &str = "Timer stopped";
+pub const ASK_TIMERS_STOPPED: &str = "All timers stopped";
+pub const ASK_TIMER_NONE: &str = "No timer is running";
+pub const ASK_TIMER_WHICH: &str = "Which timer?";
+pub const ASK_TIMER_EMPTY: &str = "For how long?";
+pub const ASK_TIMER_EMPTY_ABOUT: &str = "Say “10 minutes” or “set a timer for 10 minutes”.";
+pub const ASK_TIMER_TOO_LONG: &str = "A timer runs for 24 hours at most";
+pub const ASK_TIMER_TOO_LONG_ABOUT: &str =
+    "For later, say “remind me tomorrow at 9 to call the bank”.";
+pub const ASK_TIMER_TOO_MANY: &str = "Too many timers are running";
+pub const ASK_TIMER_TOO_MANY_ABOUT: &str = "Stop one first, or say “stop all timers”.";
+pub const ASK_TIMER_SILENT: &str = "Sounds are off in Settings, so only the card will tell you.";
+
+fn timer_some(count: u64, unit: &str) -> String {
+    if count == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{count} {unit}s")
+    }
+}
+
+/// "10 minutes", "1 hour 30 minutes" or "1 minute 30 seconds".
+pub fn timer_span(seconds: u64) -> String {
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut parts = Vec::new();
+    if hours > 0 {
+        parts.push(timer_some(hours, "hour"));
+    }
+    if minutes > 0 {
+        parts.push(timer_some(minutes, "minute"));
+    }
+    if rest > 0 || seconds == 0 {
+        parts.push(timer_some(rest, "second"));
+    }
+    parts.join(" ")
+}
+
+/// What stands behind the name of a new timer: "Pasta timer for 10 minutes".
+pub fn timer_for(seconds: u64) -> String {
+    format!("for {}", timer_span(seconds))
+}
+
+/// A timer without a name, when it is over.
+pub fn timer_of(seconds: u64) -> String {
+    format!("{ASK_TIMER} for {}", timer_span(seconds))
+}
+
+pub fn timer_left(seconds: u64) -> String {
+    format!("{} left", timer_span(seconds))
+}
+
+/// The same in a row.
+pub fn timer_left_short(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!("{} h {} min", seconds / 3600, seconds / 60 % 60)
+    } else if seconds >= 60 {
+        format!("{} min", seconds / 60)
+    } else {
+        format!("{seconds} s")
+    }
+}
+
+pub fn timer_ends(clock: &str) -> String {
+    format!("Ends at {clock}.")
+}
+
+pub fn timer_ended(minutes: u64) -> String {
+    format!("It ended {} ago.", timer_span(minutes * 60))
+}
+
+pub fn timers_running(count: u64) -> String {
+    format!("{count} timers are running")
+}
+
+/// Under a new event, whose card says when it starts.
+pub fn event_until(clock: &str) -> String {
+    format!("Added to Calendar, until {clock}.")
+}
+
+/// What an event still needs, with words that would do.
+pub fn event_say(words: &str, title: &str) -> String {
+    format!("Say “{words}” to add “{title}”.")
+}
+
+pub fn app_none(name: &str) -> String {
+    format!("No app is called “{name}”")
+}
+
+pub fn apps_several(name: &str) -> String {
+    format!("Several apps fit “{name}”")
+}
 
 /// What stands behind the title of a new reminder: "Call the bank at 17:00 tomorrow".
 pub fn ask_reminder_when(day: &AskDay, clock: Option<&str>) -> String {

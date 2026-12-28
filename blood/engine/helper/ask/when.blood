@@ -61,6 +61,18 @@ fn When.has_clock(w: When) -> bool { w.clock is .Some(_) || w.after is .Some(_) 
 
 fn When.is_clear(w: When) -> bool { w.has_clock() || w.day is .Some(_) }
 
+/// Also "in an hour", which is of one day.
+fn When.has_day(w: When) -> bool { w.day is .Some(_) || w.after is .Some(_) }
+
+/// "At 3" and "in an hour", and not "in the afternoon".
+fn When.has_exact_clock(w: When) -> bool { w.clock is .Some(_) || w.after is .Some(_) }
+
+/// The minutes of a day that its clock can mean, both for "at 3".
+fn When.minutes(w: When) -> Vec<i64> { if w.clock is .Some(clock) { [minute % (24 * HOURS) for minute in clock.minutes(w.part, true)] } else { [] } }
+
+/// Without its day, where that one is over.
+fn When.of_another_day(w: When) -> When { When { clock: w.clock, part: w.part } }
+
 priv fn either<T: Copy>(a: Option<T>, b: Option<T>) -> Option<T> { if a is .Some(_) { a } else { b } }
 
 /// Both together, unless they say two different things.
@@ -227,9 +239,16 @@ fn read(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> 
     .Some(all)
 }
 
+/// The time of day at `from`, where nothing else can stand: the "4" of "from 3 to 4".
+fn clock_of(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Said> {
+    let start = if word(words, from) == "at" { from + 1 } else { from }
+    let .Some(read) = clock(words, start, true) else { return .None }
+    .Some(Said { when: When { clock: .Some(read.clock), is_strong: read.is_strong }, end: read.end })
+}
+
 priv fn word(words: [onset.engine.helper.ask.words.Word], i: u64) -> view str from { words } { onset.engine.helper.ask.words.at(words, i) }
 
-priv fn reads_any(words: [onset.engine.helper.ask.words.Word], from: u64, some: [str]) -> Option<u64> {
+fn reads_any(words: [onset.engine.helper.ask.words.Word], from: u64, some: [str]) -> Option<u64> {
     for one in some { if onset.engine.helper.ask.words.reads(words, from, one) is .Some(end) { return .Some(end) } }
     .None
 }
@@ -332,10 +351,10 @@ priv fn of_unit(halves: u64, unit: str, end: u64) -> Option<Duration> {
 }
 
 @derive(Copy)
-priv struct Count { halves: u64, end: u64 }
+struct Count { halves: u64, end: u64 }
 
 /// How many of something, in halves, for "2.5 hours".
-priv fn counted(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Count> {
+fn counted(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Count> {
     if reads_any(words, from, ["a couple of", "a couple", "couple of"]) is .Some(end) { return .Some(Count { halves: 4, end }) }
     // Of minutes it is five, of anything else three.
     if onset.engine.helper.ask.words.reads(words, from, "a few") is .Some(end) { return .Some(Count { halves: if word(words, end).starts_with("min") { 10 } else { 6 }, end }) }

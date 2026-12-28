@@ -93,12 +93,18 @@ enum Buddy: CaseIterable {
                 case .open, .show: return Badge(pose: .failed, symbol: "xmark.circle.fill", ink: Ink.buddyFailure)
                 default: return .failed
                 }
-            case .event: return Badge(pose: .reminder, symbol: "calendar", ink: Ink.buddyEvent)
+            case .event:
+                if case .unmakeEvent = alert.step { return Badge(pose: .done, symbol: "calendar.badge.plus", ink: Ink.buddyAdded) }
+                return Badge(pose: .reminder, symbol: "calendar", ink: Ink.buddyEvent)
             case .flight: return Badge(pose: .reminder, symbol: "airplane", ink: Ink.buddyFlight)
             case .evening: return Badge(pose: .sleeping, symbol: "moon.stars.fill", ink: Ink.buddyEvening)
             case .reminder:
                 if case .unmake = alert.step { return Badge(pose: .done, symbol: "checklist", ink: Ink.buddyAdded) }
                 return Badge(pose: .reminder, symbol: "bell.fill", ink: Ink.buddyDue)
+            case .timer:
+                // The one that is over has its mark, and one that runs is only told.
+                let isOver = alert.button == CoreCopy.agendaDone
+                return Badge(pose: isOver ? .reminder : .done, symbol: "timer", ink: Ink.buddyDue)
             case .off: return Badge(pose: .done, symbol: "bell.slash.fill", ink: Ink.barMuted)
             case .shot: return Badge(pose: .done, symbol: "camera.fill", ink: Ink.buddyShot)
             case .list: return Badge(pose: .done, symbol: "calendar.badge.clock", ink: Ink.buddySchedule)

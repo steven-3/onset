@@ -1091,6 +1091,11 @@ pub fn onset.engine.helper.Desk.cancel_draft(mut d: onset.engine.helper.Desk) {
 /// The close button. Nobody said what is to become of the words on the card, so the next card says that they did not go
 /// out, and has them to copy.
 pub fn onset.engine.helper.Desk.dismissed(mut d: onset.engine.helper.Desk, now: u64) {
+    if d.timers.is_on() {
+        d.is_pointed_at = false
+        let _ = d.timers.leave()
+        return
+    }
     let is_kept = d.ask.is_seen(d.ask.threads.number) && d.ask.threads.errand is .Some(shown) && shown.has_field() && shown.is_kept()
     if !is_kept {
         d.opened()

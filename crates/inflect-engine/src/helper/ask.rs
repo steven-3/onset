@@ -44,6 +44,24 @@ pub enum TalkOrder {
     Unmake {
         id: String,
     },
+    /// For the calendar. Only the desk in Blood gives this one and the next.
+    AddEvent {
+        title: String,
+        start: u64,
+        end: u64,
+        whole_day: bool,
+    },
+    RemoveEvent {
+        id: String,
+    },
+    /// Lists the installed apps for `pick_app`. Only the desk in Blood opens any, or a page.
+    FindApp,
+    OpenApp {
+        path: String,
+    },
+    OpenPage {
+        address: String,
+    },
     Open {
         id: String,
     },
@@ -66,6 +84,16 @@ pub enum TalkDone {
     Unmade {
         removed: bool,
     },
+    /// Of an event. The desk here never asks for one.
+    EventAdded {
+        id: String,
+    },
+    EventRefused,
+    EventFailed,
+    EventRemoved {
+        removed: bool,
+    },
+    AppFailed,
     ShotSaved {
         path: String,
     },
@@ -341,7 +369,12 @@ impl HelperDesk {
             TalkDone::ShotSaved { path } => card(HelperMark::Shot, copy::ASK_SHOT_SAVED)
                 .button(copy::HELPER_SHOW, HelperStep::Reveal { path }),
             TalkDone::ShotCopied => card(HelperMark::Finished, copy::ASK_SHOT_COPIED),
-            TalkDone::ShotCancelled => return,
+            TalkDone::ShotCancelled
+            | TalkDone::EventAdded { .. }
+            | TalkDone::EventRefused
+            | TalkDone::EventFailed
+            | TalkDone::EventRemoved { .. }
+            | TalkDone::AppFailed => return,
             TalkDone::ShotRefused => failed(copy::ASK_SHOT_REFUSED)
                 .line(copy::ASK_SHOT_REFUSED_ABOUT)
                 .button(copy::AGENDA_SYSTEM_SETTINGS, HelperStep::AllowScreen),

@@ -30,6 +30,7 @@ typealias HelperAlert = FfiHelperAlert
 typealias HelperItem = FfiHelperItem
 typealias HelperMachine = FfiHelperMachine
 typealias HelperTold = FfiHelperTold
+typealias HelperTimer = FfiHelperTimer
 typealias AgendaItem = FfiAgendaItem
 typealias HelperMark = FfiHelperMark
 
@@ -157,7 +158,7 @@ nonisolated struct HistoryPolicy: Codable {
     var retentionDays: UInt32?
 }
 
-/// What the helper tells. The connected machines and what was told are not here: only the resident
+/// What the helper tells. The connected machines, what was told and the timers are not here: only the resident
 /// process writes them, so that no older copy of the settings can bring one back.
 nonisolated struct HelperChoice: Codable, Equatable {
     var waiting = true
@@ -183,7 +184,7 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var record: FfiHelperSettings {
         FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
                           calendar: calendar, events: events, flights: flights, evening: evening,
-                          reminders: reminders, due: due, today: today, told: [],
+                          reminders: reminders, due: due, today: today, told: [], timers: [],
                           talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
                           readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, webSearch: webSearch)
     }
@@ -421,6 +422,9 @@ nonisolated enum EngineEvent: Codable {
     /// What was told from the calendar and the reminders, for the resident process.
     var helperTold: [HelperTold] { get }
     func saveHelperTold(_ told: [HelperTold])
+    /// The timers that run, for the resident process.
+    var helperTimers: [HelperTimer] { get }
+    func saveHelperTimers(_ timers: [HelperTimer])
     /// Asks the service that may answer questions. Its `id` comes back with the answer. `part` gets the text so far
     /// while it comes.
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
@@ -458,6 +462,8 @@ extension EngineClient {
     func saveHelperServers(_ servers: [HelperServer]) {}
     var helperTold: [HelperTold] { [] }
     func saveHelperTold(_ told: [HelperTold]) {}
+    var helperTimers: [HelperTimer] { [] }
+    func saveHelperTimers(_ timers: [HelperTimer]) {}
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: question.id, why: .off) }
     func turn(_ setting: String, on: Bool) {}
 }

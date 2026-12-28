@@ -22,7 +22,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private var quitting = false
     private var failures: [Date] = []
     private lazy var pill = RecordingPill(engine: engine) { [weak self] in self?.show(.chooseModel) }
-    private lazy var helper = HelperAgent(engine: engine, pill: pill, agenda: agenda, shots: engine.isDemo ? ScreenshotSample() : SystemScreenshots())
+    private lazy var helper = HelperAgent(engine: engine, pill: pill, agenda: agenda, shots: engine.isDemo ? ScreenshotSample() : SystemScreenshots(),
+                                          apps: engine.isDemo ? AppSample() : InstalledApps())
     /// The demo, and a trial with `--made-up-agenda`, leave the calendars of this Mac alone.
     private var agenda: any AgendaSource {
         #if WALKTHROUGH

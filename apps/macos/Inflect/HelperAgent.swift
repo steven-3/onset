@@ -43,6 +43,7 @@ final class HelperAgent {
     let desk: FfiHelperDesk
     private let agenda: any AgendaSource
     private let shots: any ScreenshotTaker
+    private let apps: any AppSource
     /// Nothing of Onset may be in the picture.
     private var shooting = false
     private var hasGrokBot = false
@@ -55,6 +56,13 @@ final class HelperAgent {
     /// Which of the two are read now.
     private var read: Set<AgendaKind> = []
     private var asking: Set<AgendaKind> = []
+    /// The sound of a timer that is over. A check hears it here.
+    var ring: () -> Void = { NSSound(named: "Glass")?.play() }
+    /// Nobody can read a card now. A check decides it here, as the Mac that runs it may be locked.
+    var isAway: () -> Bool = { HelperAgent.isAway }
+    private var timing = false
+    /// While a short timer runs, the Mac does not go to sleep by itself, or it would never ring.
+    private var awake: NSObjectProtocol?
     /// Only while something waits for somebody to be there.
     private var somebody: Any?
     private let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/onset-helper")
@@ -65,6 +73,9 @@ final class HelperAgent {
     var menuOpen = false { didSet { if menuOpen != oldValue { refresh() } } }
 
     private var searchKey = FfiSearchKey.fine
+    /// A check hears here of the page that would open.
+    var openPage: @MainActor (URL) -> Void = { HelperAgent.go(to: $0) }
+
     private var process: Process?
     private var input: FileHandle?
     private var ends: UInt32 = 0
@@ -76,12 +87,14 @@ final class HelperAgent {
     /// Nobody says when a recording of the screen ends, so this asks, only while something is held back.
     private static let watchedAgain: UInt64 = 10_000
 
-    init(engine: any EngineClient, pill: RecordingPill, agenda: any AgendaSource, shots: any ScreenshotTaker) {
+    init(engine: any EngineClient, pill: RecordingPill, agenda: any AgendaSource, shots: any ScreenshotTaker, apps: any AppSource) {
         self.engine = engine
         self.pill = pill
         self.agenda = agenda
         self.shots = shots
+        self.apps = apps
         desk = FfiHelperDesk(servers: engine.helperServers, told: engine.helperTold)
+        desk.restoreTimers(timers: engine.helperTimers)
         state.support = if !ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 14, minorVersion: 4, patchVersion: 0)) {
             .oldSystem
         } else if !engine.isDemo && !FileManager.default.isExecutableFile(atPath: program.path) {
@@ -116,7 +129,7 @@ final class HelperAgent {
         lookAtAgents()
         if desk.isNeeded() { run() }
         look()
-        if !read.isEmpty || desk.isNeeded() { refresh() }
+        if !read.isEmpty || desk.isNeeded() || !engine.helperTimers.isEmpty { refresh() }
     }
 
     func stop() {
@@ -126,6 +139,8 @@ final class HelperAgent {
         listenForSomebody(false)
         agenda.rest()
         read = []
+        timing = false
+        stayAwake(false)
         end()
         unwatch()
     }
@@ -377,13 +392,13 @@ final class HelperAgent {
         for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, NSLocale.currentLocaleDidChangeNotification] {
             add(.default, name) { agent in
                 TimeZone.ReferenceType.resetSystemTimeZone()
-                if !agent.read.isEmpty { agent.look() }
+                if !agent.read.isEmpty { agent.look() } else if agent.timing { agent.refresh() }
             }
         }
     }
 
     private func unwatch() {
-        guard read.isEmpty else { return }
+        guard read.isEmpty, !timing else { return }
         for (center, observer) in observers { center.removeObserver(observer) }
         observers = []
     }
@@ -391,7 +406,7 @@ final class HelperAgent {
     /// Asks the engine what is on the screen from now on, and shows it.
     func refresh(question: String = "") {
         let now = Self.now
-        let away = Self.isAway
+        let away = isAway()
         let watched = !away && Self.isWatched
         let choice = engine.settings.helper, barFree = !pill.busy && !shooting
         let screen = FfiHelperScreen(free: barFree && !away && !watched, barFree: barFree, away: away, menuOpen: menuOpen, idleMs: Self.idle)
@@ -404,6 +419,7 @@ final class HelperAgent {
         // What was only said has no field to go back to.
         if !typed.contains(threads.again) { threads.again = "" }
         pill.tell(view.alert, question: question, threads: ThreadExtras(threads, beside: view.alert))
+        keepTime(desk.timers(sounds: engine.settings.sounds, now: now))
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
         wake = [view.wakeAt, again].compactMap(\.self).min().map { time in
@@ -425,6 +441,22 @@ final class HelperAgent {
         }
         if readsAgain { look() }
         if let words = desk.nextWords(now: now) { carryOut(words) }
+    }
+
+    private func keepTime(_ timers: FfiTimersView) {
+        if let save = timers.save { engine.saveHelperTimers(save) }
+        if timers.rings { ring() }
+        stayAwake(timers.keepsAwake)
+        guard timing != timers.isRunning else { return }
+        timing = timers.isRunning
+        // Also hears of the end of sleep and of a clock that is set.
+        if timing { watch() } else { rest() }
+    }
+
+    private func stayAwake(_ on: Bool) {
+        guard on != (awake != nil) else { return }
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = on ? ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "A timer runs") : nil
     }
 
     private var around: FfiConnectionsAround {
@@ -524,11 +556,26 @@ final class HelperAgent {
         let settings = engine.settings
         let service = settings.providers.first { $0.id == settings.helper.answers && $0.isAService }?.name
         // A reminder can be for a day of next year.
-        let order = desk.talked(words: words, choice: settings.helper.record, service: service, zone: FfiAgendaZone(days: 400), now: Self.now)
+        carry(out: desk.talked(words: words, choice: settings.helper.record, service: service, zone: FfiAgendaZone(days: 400), now: Self.now), words: words)
+    }
+
+    private func carry(out order: FfiTalkOrder, words: String) {
         switch order {
         case .nothing: break
         case .open(let id): open(id)
         case .unmake(let id): unmake(id)
+        case .addEvent(let title, let start, let end, let wholeDay): addEvent(title, start: start, end: end, wholeDay: wholeDay)
+        case .removeEvent(let id): removeEvent(id)
+        case .findApp: findApp(words)
+        case .handOver(let address, let question):
+            guard let page = URL(string: address), page.scheme == "https" else { break }
+            if !question.isEmpty { _ = copyText(question) }
+            openPage(page)
+        case .openPage(let address):
+            guard let page = URL(string: address), page.scheme == "https", page.host() != nil else { break }
+            openPage(page)
+        // Only after `findApp`, which knows the list that it has to be from.
+        case .openApp: break
         case .shot(let of, let copies): shoot(of, copies: copies)
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
         case .ask(let id, let system, let user, let search, let window):
@@ -598,6 +645,37 @@ final class HelperAgent {
         }
     }
 
+    private func findApp(_ words: String) {
+        Task { [weak self, apps] in
+            let all = await apps.installed()
+            guard let self else { return }
+            let order = desk.pickApp(apps: all, now: Self.now)
+            guard case .openApp(let path) = order else { return carry(out: order, words: words) }
+            guard all.contains(where: { $0.path == path }) else { return }
+            if await !apps.open(path) { did(.appFailed) }
+        }
+    }
+
+    /// Asks macOS for nothing: the calendar is on, or the desk would not have asked, and its row on the Buddy page has Allow.
+    private func addEvent(_ title: String, start: UInt64, end: UInt64, wholeDay: Bool) {
+        Task { [weak self, agenda] in
+            guard agenda.access(.calendar) == .granted else {
+                self?.did(.eventRefused)
+                return
+            }
+            let id = await agenda.addEvent(title, start: start, end: end, wholeDay: wholeDay)
+            self?.did(id.map { .eventAdded(id: $0) } ?? .eventFailed)
+            self?.look()
+        }
+    }
+
+    private func removeEvent(_ id: String) {
+        Task { [weak self, agenda] in
+            self?.did(.eventRemoved(removed: await agenda.removeEvent(id)))
+            self?.look()
+        }
+    }
+
     private func allow(in pane: String) {
         desk.opened()
         if let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane) { Self.go(to: page) }
@@ -618,6 +696,8 @@ final class HelperAgent {
                 desk.opened()
                 openMenu?()
             case .unmake(let id): return unmake(id)
+            case .unmakeEvent(let id): return removeEvent(id)
+            case .stopTimer(let id): desk.stopTimer(id: id, now: Self.now)
             case .copy(let text):
                 // The card of a chat stays.
                 if chat != nil {

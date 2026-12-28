@@ -1,0 +1,260 @@
+/// The timers that the user asked Buddy for: what runs, what is over, and when it rings. No clock of its own: see
+/// `helper`. A timer stays until the user has seen that it is over, whatever else was on the screen, and the settings
+/// keep it for a new start.
+namespace onset.engine.helper.timers
+
+const SECOND: u64 = 1000
+const MINUTE: u64 = 60 * SECOND
+const HOUR: u64 = 60 * MINUTE
+const LONGEST: u64 = 24 * HOUR
+const MOST: u64 = 10
+/// It rings again this often, and this many times in all.
+const PAUSE: u64 = 5 * SECOND
+const RINGS: u64 = 12
+/// This late, it rings once: the Mac slept, or Onset did not run.
+const LATE: u64 = 2 * MINUTE
+/// After this long nobody wants to know of it.
+const FORGOTTEN: u64 = 24 * HOUR
+/// How long the card stays while somebody is there.
+const STAYS: u64 = 10 * MINUTE
+/// Nobody touched the computer for this long: they may not be there.
+const AWAY: u64 = 2 * MINUTE
+/// Up to this length the Mac does not go to sleep by itself while a timer runs, or it would never ring.
+const KEEPS_AWAKE: u64 = 3 * HOUR
+
+/// The one that is over, on its card or waiting for it.
+@derive(Copy)
+struct Over {
+    id: u64
+    is_on: bool = false
+    /// The user had it before their eyes.
+    was_on: bool = false
+    rings: u64 = 0
+    next: u64
+    until: u64 = 0
+}
+
+struct Timers {
+    all: Vec<onset.core.settings.HelperTimer> = []
+    is_unsaved: bool = false
+    over: Option<Over> = .None
+    is_ringing: bool = false
+    /// Onset plays no sounds.
+    is_silent: bool = false
+}
+
+fn Timers.new() -> Timers { Timers {} }
+
+/// What the shell does for them, beside the card.
+@derive(std.Json, Eq)
+pub struct View {
+    /// Play the sound once now.
+    pub rings: bool
+    /// One runs, so the shell has to go on asking.
+    pub is_running: bool
+    pub keeps_awake: bool
+    /// Keep these in the settings.
+    pub save: Option<Vec<onset.core.settings.HelperTimer>>
+}
+
+fn Timers.find(t: Timers, id: u64) -> Option<onset.core.settings.HelperTimer> {
+    for one in t.all { if one.id == id { return .Some(one.clone()) } }
+    .None
+}
+
+/// None when there are too many.
+fn Timers.start(mut t: Timers, name: str, length_ms: u64, now: u64) -> Option<onset.core.settings.HelperTimer> {
+    if t.all.len() >= MOST { return .None }
+    let id: u64 = 1
+    for one in t.all { id = std.num.max(id, one.id.saturating_add(1)) }
+    let made = onset.core.settings.HelperTimer { id, name: name.clone(), ends: now + length_ms, length_ms }
+    t.all.push(made.clone())
+    t.is_unsaved = true
+    .Some(made)
+}
+
+fn Timers.stop(mut t: Timers, id: u64) {
+    t.all.retain { one => one.id != id }
+    t.is_unsaved = true
+    if t.over is .Some(over) && over.id == id { t.over = .None }
+}
+
+/// Those that still run, the next one first.
+fn Timers.running(t: Timers, now: u64) -> Vec<onset.core.settings.HelperTimer> {
+    let some = [one.clone() for one in t.all if one.ends > now]
+    some.sort_by { a, b => if a.ends == b.ends { a.id.cmp(b.id) } else { a.ends.cmp(b.ends) } }
+    some
+}
+
+/// Those a name can mean: "egg", "the egg timer".
+fn Timers.named(t: Timers, name: str, now: u64) -> Vec<onset.core.settings.HelperTimer> {
+    let wanted = onset.engine.helper.ask.words.words_of(name)
+    let some = t.running(now)
+    some.retain { one =>
+        let words = onset.engine.helper.ask.words.words_of(one.name)
+        !wanted.any({ it => !onset.engine.helper.ask.words.has(words, it.low) })
+    }
+    some
+}
+
+/// Rings, and says whether the card of a timer has the place from now on. `is_free`: nothing there that the user holds.
+fn Timers.tick(mut t: Timers, screen: onset.engine.helper.Screen, is_free: bool, now: u64) -> bool {
+    let before = t.all.len()
+    t.all.retain { one => now < one.ends.saturating_add(FORGOTTEN) }
+    // The clock was set back, so that it would run for longer than it was set for.
+    for one in mut t.all {
+        if one.ends > now + one.length_ms {
+            one.ends = now + one.length_ms
+            t.is_unsaved = true
+        }
+    }
+    if t.all.len() != before { t.is_unsaved = true }
+    let is_there = screen.idle_ms < AWAY
+    if t.over is .Some(over) && (t.find(over.id) is .None) { t.over = .None }
+    if t.over is .Some(over) && over.is_on && now >= over.until && is_there { t.stop(over.id) }
+    if t.over is .None {
+        let next: Option<onset.core.settings.HelperTimer> = .None
+        for one in t.all { if one.ends <= now && one.ends < (if next is .Some(best) { best.ends } else { std.u64.MAX }) { next = .Some(one.clone()) } }
+        let .Some(first) = next else { return false }
+        t.over = .Some(Over { id: first.id, rings: if now > first.ends + LATE { RINGS - 1 } else { 0 }, next: now })
+    }
+    let .Some(over) = t.over else { return false }
+    if !screen.bar_free {
+        // Whoever dictates now has heard it. It comes back without a sound.
+        if over.is_on { over.rings = RINGS }
+        over.is_on = false
+        t.over = .Some(over)
+        return false
+    }
+    let is_on = is_free && !screen.away
+    if is_on && (!over.is_on || now >= over.until) { over.until = now + STAYS }
+    over.is_on = is_on
+    over.was_on = over.was_on || is_on
+    if over.rings < RINGS && now >= over.next && (is_on || screen.away || over.rings == 0) {
+        over.rings += 1
+        over.next = now + PAUSE
+        t.is_ringing = true
+    }
+    t.over = .Some(over)
+    is_on
+}
+
+fn Timers.is_on(t: Timers) -> bool { t.over is .Some(over) && over.is_on }
+
+/// The user has seen it, and goes on to something else. `true` when there was one.
+fn Timers.leave(mut t: Timers) -> bool {
+    let .Some(over) = t.over else { return false }
+    if over.was_on { t.stop(over.id) }
+    over.was_on
+}
+
+/// `true` when it rang.
+fn Timers.hush(mut t: Timers) -> bool {
+    let .Some(over) = t.over else { return false }
+    if !over.is_on || over.rings >= RINGS { return false }
+    over.rings = RINGS
+    t.over = .Some(over)
+    true
+}
+
+/// The card of the one that is over.
+fn Timers.alert(t: Timers, now: u64) -> Option<onset.engine.helper.Alert> {
+    let .Some(over) = t.over else { return .None }
+    if !over.is_on { return .None }
+    let .Some(timer) = t.find(over.id) else { return .None }
+    let late = now.saturating_sub(timer.ends) / MINUTE
+    let title = if timer.name.is_empty() { onset.core.copy.timer_of(timer.length_ms / SECOND) } else { timer.name.clone() }
+    let card = onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Timer, title, if late > 0 { onset.core.copy.timer_ended(late) } else { "" }), onset.core.copy.AGENDA_DONE, .StopTimer { id: timer.id })
+    .Some(onset.engine.helper.Alert { what: onset.core.copy.ASK_TIMER_UP, ..card })
+}
+
+fn Timers.wake_at(t: Timers, now: u64) -> Option<u64> {
+    let next: Option<u64> = .None
+    let times: Vec<u64> = [one.ends for one in t.all if one.ends > now]
+    if t.over is .Some(over) {
+        if over.rings < RINGS && over.next > now { times.push(over.next) }
+        if over.is_on {
+            if over.until > now { times.push(over.until) }
+            // The card says how long ago it was.
+            if t.find(over.id) is .Some(timer) { times.push(timer.ends + (now.saturating_sub(timer.ends) / MINUTE + 1) * MINUTE) }
+        }
+    }
+    for time in times { next = .Some(std.num.min(next ?? time, time)) }
+    next
+}
+
+/// Rounded up, so that a new timer says what was asked for. In seconds for the last ten minutes.
+fn left(timer: onset.core.settings.HelperTimer, now: u64) -> u64 {
+    let seconds = (timer.ends.saturating_sub(now) + SECOND - 1) / SECOND
+    if seconds >= 600 { (seconds + 59) / 60 * 60 } else { seconds }
+}
+
+/// What the settings had.
+pub fn onset.engine.helper.Desk.restore_timers(mut d: onset.engine.helper.Desk, timers: Vec<onset.core.settings.HelperTimer>) { d.timers.all = timers.clone() }
+
+/// Call it after `view`. `plays_sounds` is the setting of the user.
+pub fn onset.engine.helper.Desk.timers_view(mut d: onset.engine.helper.Desk, plays_sounds: bool, now: u64) -> View {
+    d.timers.is_silent = !plays_sounds
+    let rings = d.timers.is_ringing && plays_sounds
+    d.timers.is_ringing = false
+    let save: Option<Vec<onset.core.settings.HelperTimer>> = if d.timers.is_unsaved { .Some(d.timers.all.clone()) } else { .None }
+    d.timers.is_unsaved = false
+    let running = d.timers.running(now)
+    View { rings, is_running: !d.timers.all.is_empty(), keeps_awake: running.any({ one => one.length_ms <= KEEPS_AWAKE }), save }
+}
+
+/// The button on the card of a timer: Undo, Stop or Done.
+pub fn onset.engine.helper.Desk.stop_timer(mut d: onset.engine.helper.Desk, id: u64, now: u64) {
+    d.is_pointed_at = false
+    let is_over = d.timers.is_on()
+    d.timers.stop(id)
+    if !is_over { d.ask.show(onset.engine.helper.ask.card(.Finished, onset.core.copy.ASK_TIMER_STOPPED, ""), now) }
+}
+
+/// What the user said about timers. None when it was nothing about theirs.
+fn onset.engine.helper.Desk.timer_card(mut d: onset.engine.helper.Desk, wish: onset.engine.helper.ask.timer.Wish, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<onset.engine.helper.Alert> {
+    match wish {
+        .SetWithout { name } => {
+            d.ask.wait_for_words(.Timer { name: name.clone() }, now)
+            .Some(onset.engine.helper.ask.card(.Hint, onset.core.copy.ASK_TIMER_EMPTY, onset.core.copy.ASK_TIMER_EMPTY_ABOUT))
+        }
+        .Set { name, length_ms } => .Some(d.start_timer(name, length_ms, zone, now))
+        .Left { name } => {
+            let some = d.timers.named(name, now)
+            if some.is_empty() && !name.is_empty() { return .None }
+            if some.len() != 1 { return .Some(listed(some, now)) }
+            let one = some[0]
+            let card = onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Timer, title(one), onset.core.copy.timer_ends(zone.clock(one.ends))), onset.core.copy.ASK_TIMER_STOP, .StopTimer { id: one.id })
+            .Some(onset.engine.helper.Alert { what: onset.core.copy.timer_left(left(one, now)), ..card })
+        }
+        .Stop { name, all } => {
+            // It ended while they said so.
+            let has_ended = d.timers.over is .Some(over) && d.timers.find(over.id) is .Some(_)
+            if d.timers.over is .Some(over) { d.timers.stop(over.id) }
+            let running = d.timers.running(now)
+            if running.is_empty() && has_ended { return .Some(onset.engine.helper.ask.card(.Finished, onset.core.copy.ASK_TIMER_STOPPED, "")) }
+            if running.is_empty() { return .Some(onset.engine.helper.ask.card(.Hint, onset.core.copy.ASK_TIMER_NONE, "")) }
+            let some = d.timers.named(name, now)
+            if some.is_empty() || (some.len() > 1 && !all) { return .Some(onset.engine.helper.Alert { title: onset.core.copy.ASK_TIMER_WHICH, ..listed(running, now) }) }
+            for one in some { d.timers.stop(one.id) }
+            .Some(onset.engine.helper.ask.card(.Finished, if some.len() == 1 { onset.core.copy.ASK_TIMER_STOPPED } else { onset.core.copy.ASK_TIMERS_STOPPED }, ""))
+        }
+    }
+}
+
+fn onset.engine.helper.Desk.start_timer(mut d: onset.engine.helper.Desk, name: str, length_ms: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
+    if length_ms > LONGEST { return onset.engine.helper.ask.card(.Hint, onset.core.copy.ASK_TIMER_TOO_LONG, onset.core.copy.ASK_TIMER_TOO_LONG_ABOUT) }
+    let .Some(timer) = d.timers.start(name, length_ms, now) else { return onset.engine.helper.ask.card(.Hint, onset.core.copy.ASK_TIMER_TOO_MANY, onset.core.copy.ASK_TIMER_TOO_MANY_ABOUT) }
+    d.ask.made = .Some(.Timer { id: timer.id })
+    let ends = onset.core.copy.timer_ends(zone.clock(timer.ends))
+    let card = onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Timer, title(timer), if d.timers.is_silent { "$ends ${onset.core.copy.ASK_TIMER_SILENT}" } else { ends }), onset.core.copy.UNDO, .StopTimer { id: timer.id })
+    onset.engine.helper.Alert { what: onset.core.copy.timer_for(length_ms / SECOND), ..card }
+}
+
+priv fn title(timer: onset.core.settings.HelperTimer) -> str { if timer.name.is_empty() { onset.core.copy.ASK_TIMER } else { timer.name.clone() } }
+
+priv fn listed(some: Vec<onset.core.settings.HelperTimer>, now: u64) -> onset.engine.helper.Alert {
+    if some.is_empty() { return onset.engine.helper.ask.card(.Hint, onset.core.copy.ASK_TIMER_NONE, "") }
+    let rows: Vec<onset.engine.helper.Row> = [onset.engine.helper.Row { when: onset.core.copy.timer_left_short(left(one, now)), title: if one.name.is_empty() { onset.core.copy.timer_of(one.length_ms / SECOND) } else { one.name.clone() } } for one in some]
+    onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most(rows, onset.engine.helper.ask.ROWS), ..onset.engine.helper.ask.card(.Timer, onset.core.copy.timers_running(some.len()), "") }
+}

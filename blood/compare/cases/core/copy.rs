@@ -314,6 +314,7 @@ const WORDS: &[(&str, &str)] = words![
     SEARCH_DISCONNECT_ABOUT
     ASK_AGENT_NONE
     ASK_NO_AGENTS
+    HAND_OVER_COPIED
     ASK_GROK_BOT_EMPTY
     ASK_GROK_BOT_EMPTY_ABOUT
     AGENDA_JOIN
@@ -362,6 +363,8 @@ const WORDS: &[(&str, &str)] = words![
     ANSWERS_CONNECT
     ANSWERS_OTHER
     ANSWERS_ON
+    ASK_REMINDER_PLACE
+    ASK_REMINDER_PLACE_ABOUT
     ASK_WINDOW
     ASK_WINDOW_ALLOW
     ASK_THINKING
@@ -401,6 +404,28 @@ const WORDS: &[(&str, &str)] = words![
     ASK_REMINDER_FAILED
     ASK_REMINDER_REMOVED
     ASK_REMINDER_NOT_REMOVED
+    ASK_EVENT_ADDED
+    ASK_EVENT_ADDED_ALL_DAY
+    ASK_EVENT_WHEN
+    ASK_EVENT_CLOCK
+    ASK_EVENT_DAY
+    ASK_EVENT_OVER
+    ASK_EVENT_SAY_WHEN
+    ASK_EVENT_SAY_CLOCK
+    ASK_EVENT_SAY_DAY
+    ASK_EVENT_EMPTY
+    ASK_EVENT_EMPTY_ABOUT
+    ASK_EVENT_REPEATS
+    ASK_EVENT_REPEATS_ABOUT
+    ASK_EVENT_OFF
+    ASK_EVENT_OFF_ABOUT
+    ASK_EVENT_REFUSED
+    ASK_EVENT_REFUSED_ABOUT
+    ASK_EVENT_FAILED
+    ASK_EVENT_REMOVED
+    ASK_EVENT_NOT_REMOVED
+    ASK_APP_NONE_ABOUT
+    ASK_APP_FAILED
     ASK_NOTHING_TO_UNDO
     ASK_SHOT_SAVED
     ASK_SHOT_COPIED
@@ -411,6 +436,21 @@ const WORDS: &[(&str, &str)] = words![
     ASK_NO_SERVICE_ABOUT
     ASK_OFFLINE
     ASK_TRY_AGAIN
+    ASK_TIMER
+    ASK_TIMER_WAKE
+    ASK_TIMER_UP
+    ASK_TIMER_STOP
+    ASK_TIMER_STOPPED
+    ASK_TIMERS_STOPPED
+    ASK_TIMER_NONE
+    ASK_TIMER_WHICH
+    ASK_TIMER_EMPTY
+    ASK_TIMER_EMPTY_ABOUT
+    ASK_TIMER_TOO_LONG
+    ASK_TIMER_TOO_LONG_ABOUT
+    ASK_TIMER_TOO_MANY
+    ASK_TIMER_TOO_MANY_ABOUT
+    ASK_TIMER_SILENT
     THREADS_LOOKING
     THREADS_NOT_CONNECTED
     THREADS_NOT_CONNECTED_ABOUT
@@ -622,9 +662,22 @@ fn say(s: &Say) -> Option<String> {
         "ask_nothing_on" => copy::ask_nothing_on(text),
         "ask_open_source" => copy::ask_open_source(text),
         "ask_window_about" => copy::ask_window_about(text),
+        "hand_over_paste" => copy::hand_over_paste(text),
         "ask_too_slow" => copy::ask_too_slow(text),
         "ask_failed" => copy::ask_failed(text),
         "ask_offline_about" => copy::ask_offline_about(text),
+        "timer_span" => copy::timer_span(s.number % 100_000),
+        "timer_for" => copy::timer_for(s.number % 100_000),
+        "timer_of" => copy::timer_of(s.number % 100_000),
+        "timer_left" => copy::timer_left(s.number % 100_000),
+        "timer_left_short" => copy::timer_left_short(s.number % 100_000),
+        "timer_ends" => copy::timer_ends(&s.text),
+        "timer_ended" => copy::timer_ended(s.number % 1500),
+        "timers_running" => copy::timers_running(s.number % 9),
+        "event_until" => copy::event_until(&s.text),
+        "event_say" => copy::event_say("at 1", &s.text),
+        "app_none" => copy::app_none(&s.text),
+        "apps_several" => copy::apps_several(&s.text),
         "ask_reminder_when" => {
             let day = match s.number % 3 {
                 0 => copy::AskDay::Today,

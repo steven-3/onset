@@ -62,7 +62,7 @@ extension Settings {
         value.updates = updates
         let kept = value.helper
         value.helper = helper.record
-        (value.helper.servers, value.helper.told, value.helper.webSearch) = (kept.servers, kept.told, kept.webSearch)
+        (value.helper.servers, value.helper.told, value.helper.webSearch, value.helper.timers) = (kept.servers, kept.told, kept.webSearch, kept.timers)
     }
 
     private static let start = defaultSettings()

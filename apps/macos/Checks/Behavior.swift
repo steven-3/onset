@@ -7,7 +7,10 @@ struct Behavior {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
               !window.canBecomeKey, !window.canBecomeMain,
               let button = window.contentView?.subviews.first(where: { $0.accessibilityRole() == .button && $0.accessibilityLabel() == name })
-        else { throw EngineFailure(message: "No non-activating pill with " + name) }
+        else {
+            let there = NSApp.windows.filter { $0.isVisible && $0.contentView is PillView }.map { $0.contentView!.subviews.compactMap { $0.accessibilityLabel() } }
+            throw EngineFailure(message: "No non-activating pill with \(name), but \(there)")
+        }
         if name == "Stop" {
             precondition(button.accessibilityPerformPress())
             return

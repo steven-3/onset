@@ -1,0 +1,236 @@
+/// Failure modes: a timer that rings never, twice or for ever, that is lost behind another card, a dictation, sleep or
+/// a new start, that takes away what the user writes, and a card that nobody can get rid of.
+namespace onset.engine.helper.timers
+
+/// Tuesday, December 23, 2025, 10:00 in Greenwich.
+const TEN: u64 = 20_445 * 24 * HOUR + 10 * HOUR
+const FREE: onset.engine.helper.Screen = onset.engine.helper.Screen { free: true, bar_free: true }
+const BUSY: onset.engine.helper.Screen = onset.engine.helper.Screen {}
+const LOCKED: onset.engine.helper.Screen = onset.engine.helper.Screen { bar_free: true, away: true, idle_ms: HOUR }
+
+priv struct Bench {
+    desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], [])
+    choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { reminders: true, talk: true }
+    saved: Vec<onset.core.settings.HelperTimer> = []
+    rung: u64 = 0
+    wake_at: Option<u64> = .None
+}
+
+priv fn london() -> onset.engine.helper.agenda.Zone { onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] } }
+
+/// As the shell looks: the card, then what the timers want.
+priv fn Bench.look(mut b: Bench, screen: onset.engine.helper.Screen, now: u64) -> str {
+    let view = b.desk.view(b.choice, screen, now)
+    b.wake_at = view.wake_at
+    let more = b.desk.timers_view(true, now)
+    if more.rings { b.rung += 1 }
+    if more.save is .Some(some) { b.saved = some.clone() }
+    if view.alert is .Some(alert) { onset.core.chars.trimmed("${alert.title} ${alert.what}. ${alert.line}") } else { "" }
+}
+
+priv fn Bench.say(mut b: Bench, words: str, now: u64) -> onset.engine.helper.ask.Order { b.desk.talked(words, b.choice, .Some("Made-up"), london(), now) }
+
+priv fn Bench.hears(mut b: Bench, words: str, now: u64) -> str {
+    let order = b.say(words, now)
+    if order == onset.engine.helper.ask.Order.Nothing { b.look(FREE, now) } else { "an order" }
+}
+
+/// From one wake to the next until `end`, with every card on the way, each once.
+priv fn Bench.pass(mut b: Bench, screen: onset.engine.helper.Screen, from: u64, end: u64) -> Vec<str> {
+    let cards: Vec<str> = []
+    let now = from
+    let steps: u64 = 0
+    while now <= end && steps < 500 {
+        let card = b.look(screen, now)
+        if cards.is_empty() || cards[cards.len() - 1] != card { cards.push(card) }
+        let .Some(next) = b.wake_at else { break }
+        assert next > now
+        now = next
+        steps += 1
+    }
+    assert steps < 500
+    cards
+}
+
+test "a timer is set, counts and rings until its card is closed" {
+    let b = Bench {}
+    assert b.hears("Set a pasta timer for 9 minutes", TEN) == "Pasta timer for 9 minutes. Ends at 10:09."
+    assert b.saved.len() == 1 && b.saved[0].ends == TEN + 9 * MINUTE
+    assert b.hears("How long is left on my timer?", TEN + 100 * SECOND) == "Pasta timer 7 minutes 20 seconds left. Ends at 10:09."
+    assert b.rung == 0
+    let cards = b.pass(FREE, TEN + 100 * SECOND, TEN + 11 * MINUTE)
+    std.test.assert_eq("cards", cards, ["Pasta timer 7 minutes 20 seconds left. Ends at 10:09.", "", "Pasta timer time is up.", "Pasta timer time is up. It ended 1 minute ago.", "Pasta timer time is up. It ended 2 minutes ago."])
+    assert b.rung == RINGS
+    b.desk.dismissed(TEN + 11 * MINUTE)
+    assert b.look(FREE, TEN + 11 * MINUTE) == "" && b.saved.is_empty() && b.wake_at is .None
+}
+
+test "closing it, a word or Escape ends the ringing" {
+    for how in ["close", "button", "stop", "okay", "stop the timer", "got it", "escape"] {
+        let b = Bench {}
+        let _ = b.hears("Set a timer for 1 minute", TEN).len()
+        let now = TEN + MINUTE
+        assert b.look(FREE, now) == "Timer for 1 minute time is up." && b.rung == 1
+        match how {
+            "close" => b.desk.dismissed(now)
+            "button" => b.desk.stop_timer(b.saved[0].id, now)
+            "escape" => assert b.desk.escape() && !b.desk.escape()
+            _ => std.test.assert_eq(how, b.say(how, now) == onset.engine.helper.ask.Order.Nothing, true)
+        }
+        // Escape was for the app in front too, so the card stays.
+        std.test.assert_eq(how, b.look(FREE, now + PAUSE), if how == "escape" { "Timer for 1 minute time is up." } else { "" })
+        assert b.rung == 1
+    }
+}
+
+test "a question after it rang is a question, and the card is gone" {
+    let b = Bench {}
+    let _ = b.hears("Set a timer for 1 minute", TEN).len()
+    let _ = b.look(FREE, TEN + MINUTE).len()
+    assert b.say("How far is the moon?", TEN + MINUTE + SECOND) is .Ask { .. }
+    assert b.look(FREE, TEN + MINUTE + SECOND).starts_with(onset.core.copy.ASK_THINKING) && b.saved.is_empty()
+}
+
+test "a dictation holds it back, and it is there after it" {
+    let b = Bench {}
+    let _ = b.hears("Set a timer for 1 minute", TEN).len()
+    let _ = b.look(FREE, TEN + 30 * SECOND).len()
+    // It ends while somebody speaks, and no sound gets into the recording.
+    assert b.look(BUSY, TEN + MINUTE) == "" && b.rung == 0
+    assert b.look(FREE, TEN + MINUTE + 20 * SECOND) == "Timer for 1 minute time is up." && b.rung == 1
+    // A dictation while it rings: it comes back and is quiet.
+    assert b.look(BUSY, TEN + MINUTE + 30 * SECOND) == ""
+    assert b.look(FREE, TEN + 3 * MINUTE) == "Timer for 1 minute time is up. It ended 2 minutes ago." && b.rung == 1
+}
+
+test "another card waits behind it, and nothing that the user holds goes" {
+    let b = Bench {}
+    let _ = b.hears("Set a timer for 1 minute", TEN).len()
+    let .Ask { id, .. } = b.say("How far is the moon?", TEN + 55 * SECOND) else { assert false }
+    b.desk.talk_done(.Answered { id, answer: "Far." }, TEN + 55 * SECOND)
+    assert b.look(FREE, TEN + 55 * SECOND).contains("Far.")
+    assert b.look(FREE, TEN + MINUTE) == "Timer for 1 minute time is up."
+    b.desk.dismissed(TEN + MINUTE + SECOND)
+    assert b.look(FREE, TEN + MINUTE + SECOND).contains("Far.")
+    // With words in its field, a pin or the pointer on it the answer stays, and it rings once.
+    for held in ["words", "pin", "pointer"] {
+        let c = Bench {}
+        let _ = c.hears("Set a timer for 1 minute", TEN).len()
+        let .Ask { id: next, .. } = c.say("How far is the moon?", TEN + 55 * SECOND) else { assert false }
+        c.desk.talk_done(.Answered { id: next, answer: "Far." }, TEN + 55 * SECOND)
+        let _ = c.look(FREE, TEN + 55 * SECOND).len()
+        if held == "pointer" { c.desk.pointed(true, TEN + 56 * SECOND) } else { c.desk.held(held == "pin", held == "words") }
+        assert c.look(FREE, TEN + MINUTE).contains("Far.") && c.look(FREE, TEN + 2 * MINUTE).contains("Far.") && c.rung == 1
+        c.desk.opened()
+        assert c.look(FREE, TEN + 2 * MINUTE + SECOND) == "Timer for 1 minute time is up. It ended 1 minute ago."
+    }
+}
+
+test "it survives a new start and sleep" {
+    let b = Bench {}
+    let _ = b.hears("Set a tea timer for 5 minutes", TEN).len()
+    let next = Bench {}
+    next.desk.restore_timers(b.saved)
+    assert next.look(FREE, TEN + MINUTE) == "" && next.wake_at == .Some(TEN + 5 * MINUTE)
+    // The Mac slept over it. Whoever wakes it up hears it once.
+    assert next.look(FREE, TEN + 2 * HOUR) == "Tea timer time is up. It ended 1 hour 55 minutes ago."
+    let _ = next.pass(FREE, TEN + 2 * HOUR, TEN + 2 * HOUR + 2 * MINUTE).len()
+    assert next.rung == 1
+    // A day later nobody wants to know.
+    let late = Bench {}
+    late.desk.restore_timers(b.saved)
+    assert late.look(FREE, TEN + 30 * HOUR) == "" && late.saved.is_empty() && late.rung == 0
+}
+
+test "it rings while the Mac is locked, and its card waits for somebody" {
+    let b = Bench {}
+    let _ = b.hears("Wake me in half an hour", TEN).len()
+    let more = b.desk.timers_view(true, TEN)
+    assert more.is_running && more.keeps_awake
+    let cards = b.pass(LOCKED, TEN + MINUTE, TEN + 40 * MINUTE)
+    assert cards == [""] && b.rung == RINGS
+    assert b.look(FREE, TEN + 45 * MINUTE) == "Wake up time is up. It ended 15 minutes ago." && b.rung == RINGS
+    // It leaves by itself only while somebody is there.
+    let gone = onset.engine.helper.Screen { idle_ms: HOUR, ..FREE }
+    assert b.look(gone, TEN + 70 * MINUTE) != ""
+    assert b.look(FREE, TEN + 75 * MINUTE) != "" && b.look(FREE, TEN + 81 * MINUTE) == ""
+}
+
+test "without sounds it is quiet and says so, and a long one lets the Mac sleep" {
+    let b = Bench {}
+    let _ = b.desk.timers_view(false, TEN).rings
+    assert b.hears("Set a timer for 1 minute", TEN).contains("Sounds are off")
+    let _ = b.desk.view(b.choice, FREE, TEN + MINUTE).held_back
+    assert !b.desk.timers_view(false, TEN + MINUTE).rings
+    let long = Bench {}
+    let _ = long.hears("Set a timer for 5 hours", TEN).len()
+    assert !long.desk.timers_view(true, TEN).keeps_awake
+}
+
+test "several timers are told apart" {
+    let b = Bench {}
+    let _ = b.hears("Set a timer for 10 minutes", TEN).len()
+    let _ = b.hears("Set a pasta timer for 9 minutes", TEN).len()
+    let _ = b.hears("Set an egg timer for 6 minutes", TEN).len()
+    let _ = b.say("How long is left?", TEN) is .Ask { .. }
+    let _ = b.hears("What timers are running?", TEN).len()
+    let .Some(list) = b.desk.view(b.choice, FREE, TEN).alert else { assert false }
+    assert list.title == "3 timers are running" && [row.title.clone() for row in list.rows] == ["Egg timer", "Pasta timer", "Timer for 10 minutes"] && list.rows[0].when == "6 min"
+    assert b.hears("How long is left on the pasta timer?", TEN) == "Pasta timer 9 minutes left. Ends at 10:09."
+    // A name that no timer has is about something else.
+    assert b.say("How long is the parking timer?", TEN) is .Ask { .. }
+    assert b.hears("Stop the timer", TEN).starts_with("Which timer?") && b.saved.len() == 3
+    assert b.hears("Stop the egg timer", TEN) == "Timer stopped ." && b.saved.len() == 2
+    assert b.hears("Cancel all my timers", TEN) == "All timers stopped ." && b.saved.is_empty()
+    for words in ["Stop the timer", "How long is left on my timer?"] { std.test.assert_eq(words, b.hears(words, TEN), "No timer is running .") }
+    // Two that end together come one after the other.
+    let _ = b.hears("Set a tea timer for 1 minute", TEN).len()
+    let _ = b.hears("Set a toast timer for 1 minute", TEN).len()
+    assert b.look(FREE, TEN + MINUTE) == "Tea timer time is up."
+    b.desk.dismissed(TEN + MINUTE)
+    assert b.look(FREE, TEN + MINUTE + SECOND) == "Toast timer time is up."
+}
+
+test "undo takes back what was added last" {
+    let b = Bench {}
+    let _ = b.hears("Set a timer for 10 minutes", TEN).len()
+    assert b.hears("Undo that", TEN) == "Timer stopped ." && b.saved.is_empty()
+    assert b.hears("Undo that", TEN) == "Nothing to undo ."
+    // The button on its card does the same.
+    let _ = b.hears("Set a timer for 10 minutes", TEN).len()
+    let .Some(card) = b.desk.view(b.choice, FREE, TEN).alert else { assert false }
+    assert card.button == onset.core.copy.UNDO && card.step == onset.engine.helper.Step.StopTimer { id: b.saved[0].id }
+    b.desk.stop_timer(b.saved[0].id, TEN)
+    assert b.look(FREE, TEN) == "Timer stopped ." && b.saved.is_empty()
+}
+
+test "for how long is asked, and the next words may be the answer" {
+    let b = Bench {}
+    assert b.hears("Set a timer for the pasta", TEN).starts_with("For how long?")
+    // The recording takes the place of the card.
+    assert b.look(BUSY, TEN + 5 * SECOND) == ""
+    assert b.hears("10 minutes", TEN + 10 * SECOND) == "Pasta timer for 10 minutes. Ends at 10:10."
+    // Later, and after anything else, the same words are a question.
+    assert b.say("10 minutes", TEN + 20 * SECOND) is .Ask { .. }
+    let _ = b.hears("Set a timer", TEN + 30 * SECOND).len()
+    assert b.say("10 minutes", TEN + 2 * MINUTE) is .Ask { .. }
+    assert b.hears("Set a timer for 2 days", TEN).starts_with("A timer runs for 24 hours at most")
+    for _ in 0..12 { let _ = b.hears("Set a timer for 10 minutes", TEN).len() }
+    assert b.hears("Set a timer for 10 minutes", TEN).starts_with("Too many timers") && b.saved.len() == MOST
+}
+
+test "an alert waits for the card of a timer" {
+    let b = Bench {}
+    b.desk.set_agenda([], [onset.engine.helper.agenda.Reminder { id: "r", title: "Call the bank", due: TEN + MINUTE }], london(), TEN)
+    let _ = b.hears("Set a timer for 1 minute", TEN).len()
+    assert b.look(FREE, TEN + MINUTE).starts_with("Timer for 1 minute") && b.look(FREE, TEN + 2 * MINUTE).starts_with("Timer for 1 minute")
+    b.desk.dismissed(TEN + 2 * MINUTE)
+    assert b.look(FREE, TEN + 2 * MINUTE).starts_with("Call the bank")
+}
+
+test "a clock that is set back makes no timer longer" {
+    let b = Bench {}
+    let _ = b.hears("Set a timer for 10 minutes", TEN).len()
+    let _ = b.look(FREE, TEN - 5 * HOUR).len()
+    assert b.saved[0].ends == TEN - 5 * HOUR + 10 * MINUTE
+}

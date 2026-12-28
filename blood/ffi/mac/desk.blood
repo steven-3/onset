@@ -14,6 +14,9 @@ namespace onset.ffi.mac.desk
 @derive(std.Json) priv struct OfThread { id: str, now: u64 }
 @derive(std.Json) priv struct Send { number: u64, text: str, now: u64 }
 @derive(std.Json) priv struct Written { number: u64, text: str }
+@derive(std.Json, Copy) priv struct Timers { sounds: bool, now: u64 }
+@derive(std.Json, Copy) priv struct Timer { id: u64, now: u64 }
+@derive(std.Json) priv struct Apps { apps: Vec<onset.engine.helper.ask.launch.App>, now: u64 }
 @derive(std.Json, Copy) priv struct Done {}
 /// `id` is the agent that the user connects or disconnects.
 @derive(std.Json) priv struct Agents { id: Option<str>, program: str }
@@ -56,6 +59,10 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         }
         "chat_waits" => to.say(d.chat_waits(onset.ffi.mac.calls.read<str>(input)?))
         "next_words" => to.say(d.next_words(onset.ffi.mac.calls.read<u64>(input)?))
+        "pick_app" => {
+            let it: Apps = onset.ffi.mac.calls.read(input)?
+            to.say(d.pick_app(it.apps, it.now))
+        }
         "talk_part" => {
             let it: TalkPart = onset.ffi.mac.calls.read(input)?
             to.say(d.talk_part(it.id, it.text))
@@ -85,6 +92,10 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         }
         "outgoing" => to.bytes(d.outgoing())
         "threads" => to.say(d.threads_view(onset.ffi.mac.calls.read<u64>(input)?))
+        "timers" => {
+            let it: Timers = onset.ffi.mac.calls.read(input)?
+            to.say(d.timers_view(it.sounds, it.now))
+        }
         "pick_thread" => {
             let it: OfThread = onset.ffi.mac.calls.read(input)?
             to.say(d.pick_thread(it.id, it.now))
@@ -134,6 +145,11 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
         "set_agenda" => {
             let it: Agenda = onset.ffi.mac.calls.read(input)?
             d.set_agenda(it.events, it.reminders, it.zone, it.now)
+        }
+        "restore_timers" => d.restore_timers(onset.ffi.mac.calls.read<Vec<onset.core.settings.HelperTimer>>(input)?)
+        "stop_timer" => {
+            let it: Timer = onset.ffi.mac.calls.read(input)?
+            d.stop_timer(it.id, it.now)
         }
         "cancel_draft" => d.cancel_draft()
         "allow_writing" => d.allow_writing(onset.ffi.mac.calls.read<str>(input)?)

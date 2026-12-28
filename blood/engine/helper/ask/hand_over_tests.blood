@@ -21,3 +21,13 @@ test "its link has the question once, and nothing that could leave the text" {
     for _ in 0..1200 { long.push("ü") }
     assert encoded(long).len() == 6000
 }
+
+test "a question for Duet or a Dot is copied and its page opens" {
+    let d = onset.engine.helper.Desk.new([], [])
+    let zone = onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] }
+    let choice = onset.core.settings.HelperSettings { talk: true }
+    for (words, page, question) in [("Ask Duet to plan my trip", "https://claude.ai/duet", "Plan my trip"), ("hey, ask Claude Duet what's new", "https://claude.ai/duet", "What's new"), ("Tell my Dot to book a table", "https://chatgpt.com/dots", "Book a table"), ("ask ChatGPT Dot about the news", "https://chatgpt.com/dots", "About the news"), ("Ask Duet", "https://claude.ai/duet", "")] {
+        assert d.talked(words, choice, .None, zone, 1000) == .HandOver { page: page.clone(), words: question.clone() }
+    }
+    for words in ["Tell Dot I'm late", "What is Claude Duet?", "Ask Claude what's new", "Who sang that duet?", "Remind me to ask my dot"] { assert for_another(words) is .None }
+}
