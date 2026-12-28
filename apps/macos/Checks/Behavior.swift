@@ -878,6 +878,7 @@ struct Behavior {
                     let sample = HelperSample()
                     sample.news(state, thread)
                     let face = PillView.Face(state: .alert(sample.view().alert!), notch: notch)
+                    precondition(face.source?.name == SettingMeta.groupLabel("helper.waiting"))
                     let bar = CGRect(x: 0, y: 0, width: face.width, height: face.height)
                     precondition(face.width <= LayoutSize.strip.width && face.message.count <= 2
                                  && face.controls(in: bar).allSatisfy { bar.contains($0.frame) }, "\(state) \(thread) does not fit")

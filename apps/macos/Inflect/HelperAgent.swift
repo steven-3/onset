@@ -387,6 +387,11 @@ final class HelperAgent {
             CGDisplayIsAsleep(CGMainDisplayID()) != 0
     }
 
+    static var canGlance: Bool {
+        Buddy.Menu.permitsGlance(away: isAway, idle: idle, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                  reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
     /// Somebody records or shares the screen. macOS has no documented question for that. This one is
     /// as old as screen sharing, and without it alerts simply come.
     private static let isWatchedNow: (@convention(c) () -> Bool)? = {
