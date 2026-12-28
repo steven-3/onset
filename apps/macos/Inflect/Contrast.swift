@@ -8,6 +8,23 @@ enum Contrast {
         let main = ["action": Ink.action, "actionHover": Ink.actionHover, "actionPressed": Ink.actionPressed]
         let key = Type.key
         print("Shortcut face", key.fontName, key.familyName ?? "")
+        // Draw the tint over an opaque sRGB pixel. NSColor.blended interpolates
+        // in calibrated RGB and returns a different value than source-over.
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let sample = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                     bytesPerRow: 4, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixel = sample.data?.assumingMemoryBound(to: UInt8.self) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        @MainActor func over(_ pair: DesignTokens.ColorPair, _ base: NSColor) -> NSColor {
+            for paint in [base, Ink.color(pair)] {
+                sample.setFillColor(paint.cgColor)
+                sample.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return NSColor(srgbRed: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255,
+                           blue: CGFloat(pixel[2]) / 255, alpha: 1)
+        }
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             guard let mode = NSAppearance(named: appearance) else { throw CocoaError(.featureUnsupported) }
             var failures: [String] = []
@@ -30,10 +47,6 @@ enum Contrast {
                 }
                 // The brightest and darkest possible desktops bound the contrast of each tint.
                 let desktop: NSColor = appearance == .darkAqua ? .white : .black
-                @MainActor func over(_ pair: DesignTokens.ColorPair, _ base: NSColor) -> NSColor {
-                    let color = Ink.color(pair).usingColorSpace(.sRGB)!
-                    return base.usingColorSpace(.sRGB)!.blended(withFraction: color.alphaComponent, of: color.withAlphaComponent(1))!
-                }
                 let rail = over(GlassToken.sidebar, desktop)
                 let selection = over(GlassToken.highlight, rail)
                 check("navigation/glass", Ink.color(GlassToken.navigation), rail, 4.5)
