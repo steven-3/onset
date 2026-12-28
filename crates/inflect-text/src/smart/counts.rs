@@ -266,6 +266,8 @@ const NO_PLURALS: &[&str] = &[
     "yes",
 ];
 
+const SCALES: &[&str] = &["hundred", "thousand", "million", "billion"];
+
 /// Shares of a whole: "two thirds" is no count.
 const SHARES: &[&str] = &[
     "thirds", "quarters", "fourths", "fifths", "sixths", "sevenths", "eighths", "ninths", "tenths",
@@ -404,6 +406,10 @@ pub(super) fn is_figure(
         || i > 0 && words[i - 1].is("number") && (value == 1 || figures == Figures::Formal)
         // "A 2- or three-day trip" would write one of them as a word.
         || words[i].trail.starts_with('-')
+        // "Two or three hundred" would write one of them as a word.
+        || next.is_some_and(|n| n.is_any(&["or", "to"]) && n.trail.is_empty())
+            && words.get(i + 2).is_some_and(|w| is_number(w) && w.trail.is_empty())
+            && words.get(i + 3).is_some_and(|w| w.is_any(SCALES))
         // "Three oh two" is read digit by digit.
         || next.is_some_and(|n| n.is("oh") && n.trail.is_empty())
         || i > 1 && words[i - 1].is("oh") && words[i - 1].trail.is_empty() && is_number(&words[i - 2])
@@ -767,7 +773,7 @@ fn range_from(words: &[Word<'_>], from: usize) -> Option<Range> {
     };
     let next = words.get(end).filter(|_| words[end - 1].trail.is_empty());
     // "Two or three hundred" is two hundred or three hundred.
-    if next.is_some_and(|w| w.is_any(&["hundred", "thousand", "million", "billion"])) {
+    if next.is_some_and(|w| w.is_any(SCALES)) {
         return None;
     }
     let measured = matches!(what_it_counts_after(words, end), Some(Counts::Unit));

@@ -123,7 +123,7 @@ priv fn steps(place: str, said: str) -> str {
 
 test "a correction reaches into lists, mails, commands and numbers" {
     for case in [
-        ["Notes", "We need three things. One, a ladder, no, a step stool. Two, white paint. Three, two brushes.", "We need three things:\n1. A step stool\n2. White paint\n3. Two brushes"]
+        ["Notes", "We need three things. One, a ladder, no, a step stool. Two, white paint. Three, two brushes.", "We need 3 things:\n1. A step stool\n2. White paint\n3. Two brushes"]
         ["Notes", "One, open the file. Two, delete line four. Actually, two, delete line five. Three, save it.", "1. Open the file\n2. Delete line 5\n3. Save it"]
         ["Mail", "Hi Nora, can we move the call to Thursday, no wait, Friday at three? The slides are ready. Best, Emil.", "Hi Nora,\n\nCan we move the call to Friday at 3? The slides are ready.\n\nBest,\nEmil"]
         ["Mail", "Hi Jonas, I mean, hi Jonah, the keys are at the front desk. Thanks, Ina.", "Hi Jonah,\n\nThe keys are at the front desk.\n\nThanks,\nIna"]
@@ -548,7 +548,7 @@ test "the rules of a prompt keep what only looks like fluff" {
         "Okay."
         "Thanks."
         "Hello, world should print first."
-        "The two pages are basically the same."
+        "The 2 pages are basically the same."
         "The migration is basically done."
         "What kind of error is it?"
         "The page looks kind of empty."

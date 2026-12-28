@@ -181,6 +181,9 @@ pub fn is_figure(words: [onset.text.smart.words.Word], i: u64, value: u64, figur
     if i > 0 && words[i - 1].is("number") && (value == 1 || figures == .Formal) { return false }
     // "A 2- or three-day trip" would write one of them as a word.
     if words[i].trail.starts_with("-") { return false }
+    // "Two or three hundred" would write one of them as a word.
+    if has_next && i + 3 < words.len() && words[i + 1].lower() is "or" | "to" && words[i + 1].trail.len() == 0 && words[i + 2].trail.len() == 0
+        && onset.text.smart.numbers.is_number(words[i + 2]) && words[i + 3].lower() is "hundred" | "thousand" | "million" | "billion" { return false }
     // "Three oh two" is read digit by digit.
     if has_next && words[i + 1].is("oh") && words[i + 1].trail.len() == 0 { return false }
     if i > 1 && words[i - 1].is("oh") && words[i - 1].trail.len() == 0 && onset.text.smart.numbers.is_number(words[i - 2]) { return false }
