@@ -53,6 +53,8 @@ To isolate secrets across steps (used by GitHub Actions), run the four stages se
 
 `build` needs only `CODESIGN_IDENTITY` (and optional `CODESIGN_KEYCHAIN`) and compiles `onset-release-sign`; `notarize` needs only notarization credentials; `sign` executes the prebuilt `onset-release-sign` binary with only `ONSET_RELEASE_SIGNING_KEY`; `publish` verifies the signed manifest and non-ad-hoc Mac signature before uploading with only `GH_TOKEN`.
 
+The model helpers in Blood need Apple's compiler for Metal, once per Xcode: `xcodebuild -downloadComponent MetalToolchain`. Their build stops and says so without it.
+
 ### Reading a crash report
 
 The app ships without the names of its functions. The build puts the program that has them beside the release as `Onset-<version>-mac-symbols.zip`, which is not uploaded. A release made in one go keeps the newest 30 in `~/.local/share/onset-release/symbols`. With the load address and an address from the report:

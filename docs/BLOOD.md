@@ -268,6 +268,10 @@ After some long recordings, most of what the speech helper held was memory that 
 
 The variable is in no documentation of Apple's, but malloc has had it for many versions. A macOS that drops it does as before.
 
+With both helpers changed and the same engine in Blood, 288 recordings of people: every text the same, and the most that all three processes took went from 543 to 347 MB (app 64 and 63, speech 254 and 120, rewriting 225 and 164). 18 of them at speaking pace: 68 and 62 ms from release to text in the middle, 416 and 276 MB.
+
+**What is left of the engine's own memory.** At rest it takes 1.7 to 1.8 MB, the Rust 0.8 to 0.9. The heap has nine pieces of 1 MB in it, one for each thread: Blood's runtime gives every thread a region of its own, of which a few pages are used. With the stacks of five more threads than in Rust that is the difference, and fewer threads would be another engine. After 80 dictations it was 8 to 9 MB against 5.5 to 6, and 5 against 4.3 with `MallocLargeCache=0`, with the same time to the paste. The app would get that from `LSEnvironment` in its `Info.plist`. It is not done, because nobody has tried it with the real app.
+
 Texts compared: Cohere Nano, Parakeet and Whisper Turbo on the recordings in `fixtures`, whole and with a preview, and Cohere with the speaker model on two voices of the Mac. Qwen3 1.7B, Qwen3.5 0.8B, Qwen2.5 0.5B, Granite 4.0 350M and Granite 4.0 H 1B with 12 requests each.
 
 ### Rust and Blood together
