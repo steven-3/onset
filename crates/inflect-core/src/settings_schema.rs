@@ -374,7 +374,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "smart_formatting",
             group: SettingGroup::Dictation,
             label: "Smart formatting",
-            help: "Writes spoken lists line by line and numbers as figures, and quotes and spelled-out words the way you meant them.",
+            help: "Writes lists line by line, numbers as figures, and quotes the way you meant them.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.smart_formatting),
             platforms: SettingPlatform::ALL,
@@ -406,7 +406,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "read_screen",
             group: SettingGroup::Dictation,
             label: "Use names from your screen",
-            help: "Spells names, files and versions the way the window you dictate into shows them. What Onset reads stays on this Mac and is forgotten after each dictation.",
+            help: "Spells names the way your window shows them. What Onset reads never leaves this Mac.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.read_screen),
             // The others follow once they read windows.
@@ -416,7 +416,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "live_words",
             group: SettingGroup::Dictation,
             label: "Show words as you talk",
-            help: "The bar shows each word right away. Turned off, words appear when you pause, and pasting can be a moment faster.",
+            help: "Shows each word right away. Turned off, pasting can be a moment faster.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.live_words),
             // The Windows bar shows no words yet, so there the switch would do nothing.
@@ -710,7 +710,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.talk_shortcut",
             group: SettingGroup::Talk,
-            label: "Shortcut to talk to Onset",
+            label: "Shortcut to talk to Buddy",
             help: "Hold it, say what you need, and let go.",
             kind: SettingKind::Shortcut,
             default: SettingValue::Shortcut(defaults.helper.talk_shortcut),

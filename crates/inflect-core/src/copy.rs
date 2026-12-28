@@ -105,7 +105,8 @@ pub fn learned_word(term: &str) -> String {
 }
 pub const UNDO: &str = "Undo";
 /// Under "Write only my voice".
-pub const OWN_VOICE_ABOUT: &str = "Leaves out the TV and people softer than you. After each start Onset learns your voice first, while nobody else talks, and never saves it.";
+pub const OWN_VOICE_ABOUT: &str =
+    "Leaves out the TV and quieter people. Learns your voice after each start and never saves it.";
 
 /// Before its download. The speaker model has no row on the page Models, so this names it.
 pub const OWN_VOICE_MODEL: &str = "Downloads Nemotron 3 Diarization (108 MB, OpenMDW 1.1 license).";
@@ -879,8 +880,7 @@ pub fn helper_waiting_count(count: u64) -> String {
     helper_count(count, 0, 0, 0)
 }
 
-pub const HELPER_ABOUT: &str = "Onset tells you when a thread waits for you, has finished or has \
-     failed. It only reads, and never answers for you.";
+pub const HELPER_ABOUT: &str = "Tells you when a thread waits for you, has finished or has failed.";
 pub const HELPER_CONNECT: &str = "Connect…";
 pub const HELPER_CONNECT_TITLE: &str = "Connect T3 Code";
 pub const HELPER_CONNECT_ANOTHER: &str = "Another machine";
@@ -1038,9 +1038,8 @@ pub fn agenda_several(events: u64, reminders: u64) -> String {
 }
 
 // The switches for both, in Settings.
-pub const AGENDA_ABOUT: &str = "Tells you at the right moment, beside the apps you use. Google \
-     calendars count too, once they are added to this Mac. Nothing leaves this Mac, unless you let \
-     a service answer your questions.";
+pub const AGENDA_ABOUT: &str =
+    "Tells you at the right moment. Stays on this Mac unless a service answers your questions.";
 pub const AGENDA_ALLOW: &str = "Allow…";
 pub const AGENDA_SYSTEM_SETTINGS: &str = "System Settings…";
 pub const AGENDA_ASKING: &str = "macOS asks you now whether Onset may read it.";
@@ -1063,16 +1062,16 @@ pub const BUDDY_FOLLOW_UP: &str = "Follow up…";
 pub const BUDDY_SEND: &str = "Send";
 pub const BUDDY_ANSWERING: &str = "Answering";
 pub const TALK_TO_ONSET: &str = "Talk to Blood Buddy";
-pub const TALK_ABOUT: &str = "Say “remind me at 5 to call the bank”, “what’s next” or “screenshot this window”. \
-     It is never typed and never kept.";
+pub const TALK_ABOUT: &str =
+    "Try “what’s next” or “remind me at 5 to call the bank”. Never typed and never kept.";
 pub const TALK_RECORD: &str = "Press the keys you want to hold while you talk to Buddy.";
 pub const TALK_SAME_AS_HOLD: &str =
     "Hold to talk and Talk to Blood Buddy would share keys. Choose other ones.";
 pub const TALK_SAME_AS_PASTE_LAST: &str =
     "Paste last dictation and Talk to Blood Buddy would share keys. Choose other ones.";
 /// Under "Answer questions" while no service is chosen.
-pub const ANSWERS_ABOUT: &str = "A connected service answers what is not one of these. Without it, \
-     nothing you say to Buddy leaves this Mac.";
+pub const ANSWERS_ABOUT: &str =
+    "A connected service answers other questions. Without it, your words stay on this Mac.";
 pub const ANSWERS_CONNECT: &str = "Connect a service…";
 
 pub fn answers_with(service: &str) -> String {
