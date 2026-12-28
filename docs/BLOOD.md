@@ -255,6 +255,19 @@ Not done:
 - Speech models that the catalog does not offer: transcribe.cpp knows 25 families, and people can add any of them from Hugging Face.
 - `strip -x` finds nothing in the helper: Blood has already left the names out.
 
+### Memory that is given back
+
+After some long recordings, most of what the speech helper held was memory that it had freed: macOS keeps large pieces for the next use, about 100 MB of them (`Malloc Large (empty)` in `vmmap`), in Rust too. `malloc_zone_pressure_relief` does nothing about it on macOS 27, and only the variable `MallocLargeCache=0` does, which malloc reads when a program starts. `onset_worker.c.give_back_memory` sets it and has the helper start once more in its place, the same process with the same pipes, which takes 3 ms.
+
+| M4, both changes together | Before | Now |
+|---|---|---|
+| Speech, Cohere Nano Q4, after 54 recordings, and the most | 285, 328 MB | 82, 158 MB |
+| Language, Qwen2.5 1.5B Q4, after 16 answers | 214 MB | 161 MB |
+| Time of a recording, of an answer, asked in turn | 1 | 1.009, 1.001 |
+| Release to text with the speaker model | 1 | 0.997 |
+
+The variable is in no documentation of Apple's, but malloc has had it for many versions. A macOS that drops it does as before.
+
 Texts compared: Cohere Nano, Parakeet and Whisper Turbo on the recordings in `fixtures`, whole and with a preview, and Cohere with the speaker model on two voices of the Mac. Qwen3 1.7B, Qwen3.5 0.8B, Qwen2.5 0.5B, Granite 4.0 350M and Granite 4.0 H 1B with 12 requests each.
 
 ### Rust and Blood together

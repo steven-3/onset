@@ -9,7 +9,7 @@ Package {
     entry: "onset_worker.main"
     deps: [Dep { name: "onset", allow_ffi: true }]
     ffi: Ffi {
-        symbols: ["onset_worker_*", "transcribe_*", "llama_*", "memcpy", "memmove", "strlen", "_exit"]
+        symbols: ["onset_worker_*", "transcribe_*", "llama_*", "memcpy", "memmove", "strlen", "_exit", "setenv", "execv"]
         macos: Link {
             libs: ["transcribe", "llama", "ggml", "ggml-metal", "ggml-cpu", "ggml-base", "c++", "compression"]
             frameworks: ["Foundation", "Metal", "MetalKit", "Accelerate"]

@@ -17,6 +17,35 @@ pub shareable extern service Memory {
 /// still use, and what they would free is given back anyway.
 pub shareable extern service Process {
     fn leave(code: i32) = "_exit"
+    fn set_variable(name: std.ffi.CStr, value: std.ffi.CStr, replaces: i32) -> i32 = "setenv"
+    fn become(program: std.ffi.CStr, args: u64) -> i32 = "execv"
+}
+
+const LARGE_CACHE: str = "MallocLargeCache"
+
+/// Has macOS take back what this program frees. Its malloc otherwise keeps large pieces for the next
+/// use, more than 100 MB after some long recordings. It listens to its environment only, and only
+/// at the start, so the program starts once more in its place: the same process, with the same pipes,
+/// 5 ms later. A system that does not know the name does as before.
+pub fn give_back_memory() needs { Memory, Process, std.sys.Host } {
+    if std.sys.Env.var(LARGE_CACHE) is .Some(_) { return }
+    let .Some(name) = std.os.argv0_bytes() else { return }
+    let program = (try std.sys.Process.self_path()).ok() ?? return
+    provide { std.mem.Arena } {
+        let texts: Vec<str> = [name.into_str_lossy()]
+        for it in std.os.args() { texts.push(it.clone()) }
+        let args: Vec<u64> = []
+        for it in texts { args.push(((try std.ffi.CStr.from_str(it)).ok() ?? return).as_ptr()) }
+        args.push(0)
+        let file = (try std.ffi.CStr.from_str(program)).ok() ?? return
+        let off = (try std.ffi.CStr.from_str("0")).ok() ?? return
+        let variable = (try std.ffi.CStr.from_str(LARGE_CACHE)).ok() ?? return
+        // Without the variable it would start itself again and again.
+        if Process.set_variable(variable, off, 1) != 0 { return }
+        // It comes back only when it failed, and then all goes on as it is.
+        let _ = Process.become(file, Memory.at_u64(args, args, std.ffi.CSize.from_u64(0)))
+        keep(args)
+    }
 }
 
 /// A list stays where it is only while it is used, and C does not count: `defer keep(list)`.

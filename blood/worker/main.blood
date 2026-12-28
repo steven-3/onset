@@ -8,6 +8,7 @@ fn is_language_helper(program: str) -> bool {
 
 pub fn main() {
     provide { std.sys.Host, std.sys.Threads.Live, onset_worker.c.Memory, onset_worker.c.Process, onset_worker.speech.Transcribe, onset_worker.language.Llama } {
+        onset_worker.c.give_back_memory()
         // Without this the process would be killed for an answer that nobody waits for any more.
         std.sys.Process.ignore_sigpipe()
         let code = if is_language_helper(if std.os.argv0_bytes() is .Some(name) { name.into_str_lossy() } else { "" }) { language() } else { speech() }
