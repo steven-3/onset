@@ -44,7 +44,7 @@ One graphics chip does all speech and language model work, and one run can keep 
 
 `--render-scenarios`, `--render-snapshots`, `--render-motion`, the Mac behaviour check and every start of the app use WindowServer. When it ends, macOS logs the user out and closes all their apps. That happened on 2026-12-27 during a picture run beside a speech model run.
 
-- Run one at a time on the whole Mac, and never beside a model run: `heavy sim <command>`, after `pgrep -f 'score.py|inflect-(stt|llm)-worker'` finds nothing.
+- Run one at a time on the whole Mac, and never beside a model run: `heavy sim <command>`, after `pgrep -f '[s]core.py|[i]nflect-(stt|llm)-worker'` finds nothing.
 - Commit or save your work before it.
 - Do not leave windows open: use one again instead of making one for each picture.
 
