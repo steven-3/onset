@@ -7,7 +7,7 @@ enum Contrast {
                       "danger": Ink.danger, "warning": Ink.warning, "success": Ink.success]
         let main = ["action": Ink.color(GlassToken.action), "actionHover": Ink.color(GlassToken.actionHover),
                     "actionPressed": Ink.color(GlassToken.actionPressed)]
-        let bar = ["action": Ink.action, "actionHover": Ink.actionHover, "actionPressed": Ink.actionPressed]
+        let bar = ["surface": Ink.barSurface, "control": Ink.barControl, "controlHover": Ink.barControlHover]
         let key = Type.key
         print("Shortcut face", key.fontName, key.familyName ?? "")
         // Draw the tint over an opaque sRGB pixel. NSColor.blended interpolates
@@ -62,7 +62,7 @@ enum Contrast {
                     check("\(role)/menuCard", fg, over(GlassToken.card, popup), 4.5)
                 }
                 for (name, fill) in main.sorted(by: { $0.key < $1.key }) { check("onAction/\(name)", Ink.color(GlassToken.onAction), fill, 4.5) }
-                for (name, fill) in bar.sorted(by: { $0.key < $1.key }) { check("bar/\(name)", Ink.onAction, fill, 4.5) }
+                for (name, fill) in bar.sorted(by: { $0.key < $1.key }) { check("bar/\(name)", Ink.barText, fill, 4.5) }
                 check("row/selection", Ink.text, Ink.selection, 4.5)
                 check("chosen/segment", Ink.text, Ink.segment, 4.5)
                 check("other/track", Ink.secondary, Ink.track, 4.5)

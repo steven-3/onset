@@ -1122,11 +1122,13 @@ final class PillView: NSView, NSTextFieldDelegate {
             let shape = NSBezierPath(roundedRect: edge, xRadius: radius, yRadius: radius)
             shape.lineWidth = Space.hairline
             shape.fill()
-            shape.stroke()
-            if displayed.layers.contains(where: { $0.face.scene == .buddy }) { shape.addClip() }
+            context.saveGState()
+            shape.addClip()
             for (face, weight) in displayed.layers {
                 faded(weight, context) { draw(face, in: rect, context: context) }
             }
+            context.restoreGState()
+            shape.stroke()
         }
     }
 
@@ -1170,6 +1172,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         if let symbol = face.symbol {
             Glyphs.draw(symbol, color: Glyphs.ink(symbol), at: ear)
         } else {
+            // It comes from the side, so that it fades out above the words.
+            BloodPool.draw(levels, voice: displayed.voice, at: CGPoint(x: rect.minX, y: ear.y), from: .side(notch.height), in: context)
             Waveform.draw(levels, count: Waveform.wordsCount, voice: displayed.voice,
                           at: CGPoint(x: ear.x - Waveform.width(Waveform.wordsCount) / 2, y: ear.y),
                           color: ink, most: NotchLayout.wave, in: context)
@@ -1384,6 +1388,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         let quiet = 1 - displayed.controls
         let ink = dimmed(Ink.barText)
         func wave(_ count: Int, _ x: CGFloat) {
+            BloodPool.draw(levels, voice: displayed.voice, at: CGPoint(x: x + Waveform.width(count) / 2, y: rect.minY), in: context)
             Waveform.draw(levels, count: count, voice: displayed.voice, at: CGPoint(x: x, y: rect.midY), color: ink, in: context)
         }
 
@@ -1599,12 +1604,12 @@ private final class PillButton: NSView {
         if !enabled { context.setAlpha(DesignTokens.Motion.disabledOpacity) }
         let stop = control.action == .stop
         let main = stop || control.main
-        if control.selected { Ink.blood.setFill() } else { (main ? (pressed ? Ink.actionPressed : hovered ? Ink.actionHover : Ink.action)
+        if control.selected { Ink.blood.setFill() } else { (main ? Ink.color(pressed ? GlassToken.actionPressed : hovered ? GlassToken.actionHover : GlassToken.action)
             : (hovered || pressed ? Ink.barControlHover : Ink.barControl)).setFill() }
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         switch control.action {
         case .stop:
-            Ink.barSurface.setFill()
+            Ink.barText.setFill()
             let glyph = bounds.height == NotchLayout.stop ? NotchLayout.stopGlyph : StripLayout.stopGlyph
             NSBezierPath(roundedRect: CGRect(x: bounds.midX - glyph / 2, y: bounds.midY - glyph / 2, width: glyph, height: glyph),
                          xRadius: StripLayout.stopGlyphRadius, yRadius: StripLayout.stopGlyphRadius).fill()
@@ -1615,7 +1620,7 @@ private final class PillButton: NSView {
         case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send, .thread, .option, .sendDraft:
             let style = NSMutableParagraphStyle()
             (style.lineBreakMode, style.alignment) = (.byTruncatingTail, .center)
-            let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: main ? Ink.barSurface : Ink.barText,
+            let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: Ink.barText,
                                                                              .paragraphStyle: style])
             let height = text.size().height
             // An answer to pick can be longer than the card. The field has all of it.

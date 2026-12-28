@@ -349,6 +349,12 @@ enum DesignTokens {
         static let actionPressed = ColorPair(light: 0x971024, dark: 0x9E1226)
         static let onAction = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF)
         static let chosen = ColorPair(light: 0xDC1F3A, dark: 0xDC1F3A, lightAlpha: 0.13, darkAlpha: 0.24)
+        static let bar = ColorPair(light: 0x0D0A0B, dark: 0x0D0A0B)
+        static let barEdge = ColorPair(light: 0x4A2329, dark: 0x4A2329)
+        static let barControl = ColorPair(light: 0x2E2426, dark: 0x2E2426)
+        static let barControlHover = ColorPair(light: 0x443538, dark: 0x443538)
+        static let poolWidth: CGFloat = 76
+        static let poolHeight: CGFloat = 64
         static let sidebarSymbol = ColorPair(light: 0xA40F21, dark: 0xFFB0B4)
         static let fullSettings: CGFloat = 1660
         static let fullBuddy: CGFloat = 1080

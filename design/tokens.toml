@@ -424,6 +424,13 @@ action_hover = { light = 0xB4152C, dark = 0xBE182F }
 action_pressed = { light = 0x971024, dark = 0x9E1226 }
 on_action = { light = 0xFFFFFF, dark = 0xFFFFFF }
 chosen = { light = 0xDC1F3A, dark = 0xDC1F3A, light_alpha = 0.13, dark_alpha = 0.24 }
+# The recording bar of the Mac, the same in light and dark. The pool of dots rises with the voice.
+bar = { light = 0x0D0A0B, dark = 0x0D0A0B }
+bar_edge = { light = 0x4A2329, dark = 0x4A2329 }
+bar_control = { light = 0x2E2426, dark = 0x2E2426 }
+bar_control_hover = { light = 0x443538, dark = 0x443538 }
+pool_width = 76.0
+pool_height = 64.0
 sidebar_symbol = { light = 0xA40F21, dark = 0xFFB0B4 }
 full_settings = 1660.0
 full_buddy = 1080.0

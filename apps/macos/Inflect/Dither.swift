@@ -177,3 +177,52 @@ struct BloodDots: View {
         }
     }
 }
+
+/// Blood behind the waveform that rises with the voice. At rest it is a thin layer at the bottom.
+@MainActor enum BloodPool {
+    private static let steps = 24
+    /// One picture for each height, made when it is first needed.
+    private static var pictures: [Edge: [Int: CGImage]] = [:]
+
+    enum Edge: Hashable {
+        case bottom
+        /// The left side, no higher than this.
+        case side(CGFloat)
+    }
+
+    /// `at` is the middle of the edge it comes from. At `voice` 0 it has run dry.
+    static func draw(_ levels: [Float], voice: CGFloat, at start: CGPoint, from edge: Edge = .bottom, in context: CGContext) {
+        guard voice > 0, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast else { return }
+        // Slower than the bars, which show each sound.
+        let heard = levels.suffix(12)
+        let loud = heard.isEmpty ? 0 : heard.reduce(0) { $0 + Waveform.strength($1) } / CGFloat(heard.count)
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard let picture = picture(Int(((still ? 0.4 : loud) * CGFloat(steps)).rounded()), edge) else { return }
+        context.saveGState()
+        context.interpolationQuality = .none
+        context.setAlpha(voice)
+        let size = CGSize(width: CGFloat(picture.width) * Dither.cell, height: CGFloat(picture.height) * Dither.cell)
+        let corner = edge == .bottom ? CGPoint(x: start.x - size.width / 2, y: start.y) : CGPoint(x: start.x, y: start.y - size.height / 2)
+        context.draw(picture, in: CGRect(origin: CGPoint(x: corner.x.rounded(), y: corner.y.rounded()), size: size))
+        context.restoreGState()
+    }
+
+    private static func picture(_ step: Int, _ edge: Edge) -> CGImage? {
+        if let made = pictures[edge]?[step] { return made }
+        let long = Int(GlassToken.poolHeight / Dither.cell)
+        let columns, rows: Int
+        switch edge {
+        case .bottom: (columns, rows) = (Int(GlassToken.poolWidth / Dither.cell), long)
+        case .side(let height): (columns, rows) = (long, Int(height / Dither.cell))
+        }
+        let surface = 11 + 17 * Double(step) / Double(steps)
+        let made = Dither.image(columns: columns, rows: rows, inks: [Ink.bloodDeep.cgColor, Ink.blood.cgColor]) { x, y in
+            let side = edge != .bottom
+            let across = side ? 2 * (Double(y) + 0.5) / Double(rows) - 1 : 2 * (Double(x) + 0.5) / Double(columns) - 1
+            let depth = surface * (1 - 0.55 * across * across) - (side ? Double(x) + 0.5 : Double(rows - y) - 0.5)
+            return min(max(depth / 17, 0), 0.92) * (1 - pow(abs(across), 3))
+        }
+        pictures[edge, default: [:]][step] = made
+        return made
+    }
+}
