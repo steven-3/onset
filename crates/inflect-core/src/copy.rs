@@ -929,6 +929,9 @@ pub fn helper_connected(name: &str) -> String {
 }
 
 // What Onset is connected to, one row each (docs/HELPER.md).
+pub const HELPER_ALERTS: &str = "Alerts";
+pub const HELPER_ALERTS_ABOUT: &str =
+    "Buddy only reads threads and sessions, and never answers for you.";
 pub const CONNECTION_T3_CODE: &str = "T3 Code";
 pub const CONNECTION_T3_CODE_ABOUT: &str =
     "Tells you when a thread waits for you, has finished or has failed.";

@@ -273,6 +273,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "HELPER_TOO_MANY", text: onset.core.copy.HELPER_TOO_MANY.clone() },
         Word { name: "HELPER_KEYCHAIN", text: onset.core.copy.HELPER_KEYCHAIN.clone() },
         Word { name: "HELPER_BAD_COMMAND", text: onset.core.copy.HELPER_BAD_COMMAND.clone() },
+        Word { name: "HELPER_ALERTS", text: onset.core.copy.HELPER_ALERTS.clone() },
+        Word { name: "HELPER_ALERTS_ABOUT", text: onset.core.copy.HELPER_ALERTS_ABOUT.clone() },
         Word { name: "CONNECTION_T3_CODE", text: onset.core.copy.CONNECTION_T3_CODE.clone() },
         Word { name: "CONNECTION_T3_CODE_ABOUT", text: onset.core.copy.CONNECTION_T3_CODE_ABOUT.clone() },
         Word { name: "CONNECTION_CALENDAR", text: onset.core.copy.CONNECTION_CALENDAR.clone() },

@@ -568,8 +568,10 @@ final class HelperAgent {
         #if WALKTHROUGH
         if CommandLine.arguments.contains("--print-pages") { return print("OPEN", place.app, place.folder) }
         #endif
-        let app = place.app.isEmpty ? nil : NSRunningApplication.runningApplications(withBundleIdentifier: place.app).first
-        if let app, app.activate() { return }
+        if !place.app.isEmpty, let app = NSRunningApplication.runningApplications(withBundleIdentifier: place.app).first?.bundleURL {
+            // `activate` of the app itself does nothing while Onset is not in front.
+            return NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        }
         NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: place.folder)])
     }
 

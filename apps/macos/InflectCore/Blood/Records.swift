@@ -1336,6 +1336,8 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var helperInBrowser = ""
     public var helperInBrowserAbout = ""
     public var helperSignInAgain = ""
+    public var helperAlerts = ""
+    public var helperAlertsAbout = ""
     public var connectionClaudeCode = ""
     public var connectionCodex = ""
     public var helperDisconnectAbout = ""

@@ -166,7 +166,7 @@ struct BuddyPage: View {
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda
                     }
-                    if !store.helper.view.machines.isEmpty { HelperGroup() }
+                    if !store.helper.view.machines.isEmpty || hasAgent { HelperGroup() }
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()
         }
@@ -180,6 +180,10 @@ struct BuddyPage: View {
         .onChange(of: sheet) { _, stage in if case .service(let preset) = stage { hadService = store.service(preset) != nil } }
         .onAppear(perform: look)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
+    }
+
+    private var hasAgent: Bool {
+        store.helper.connections.contains { ["claude_code", "codex"].contains($0.id) && $0.action?.step == .disconnect }
     }
 
     /// Whoever connects Grok here wants to ask it. A service that was chosen before stays.
@@ -370,12 +374,12 @@ struct TalkGroup: View {
     }
 }
 
-/// Alerts are available once a machine is connected.
+/// Alerts are available once a machine or an agent is connected. The switches are for all of them.
 struct HelperGroup: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        CardGroup(SettingMeta.groupLabel("helper.waiting"), about: CoreCopy.helperAbout) {
+        CardGroup(CoreCopy.helperAlerts, about: CoreCopy.helperAlertsAbout) {
             SettingToggle("helper.waiting", store.binding(\.helper.waiting))
             Rule()
             SettingToggle("helper.finished", plain: true, store.binding(\.helper.finished))
