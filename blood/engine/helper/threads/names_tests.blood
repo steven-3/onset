@@ -1,0 +1,73 @@
+namespace onset.engine.helper.threads.names
+
+const TITLES: [str; 14] = [
+    "Login page"
+    "Fix the worktree cleanup"
+    "Release 2.4 notes"
+    "Payments webhook retries"
+    "Onboarding emails"
+    "Dark mode for settings"
+    "authRefactor"
+    "Search index speed"
+    "Garden map: zoom"
+    "Invoice PDF export"
+    "Kubernetes upgrade"
+    "Flaky checkout tests"
+    "Round 3 of the icons"
+    "Round 4 of the icons"
+]
+
+priv fn found(said: str) -> str {
+    let names = [Name { title: title.clone(), place: if title == "Dark mode for settings" { "Orchard" } else { "Meadow" } } for title in TITLES]
+    match find(said, names) {
+        .Nothing => "nothing"
+        .One(i) => TITLES[i].clone()
+        .Several(all) => std.text.join([TITLES[i].clone() for i in all], " or ")
+    }
+}
+
+test "a name is found as a recognizer writes it" {
+    let pairs = [
+        ("login", "Login page")
+        ("log in page", "Login page")
+        ("Log-in", "Login page")
+        ("logging page", "Login page")
+        ("work tree clean up", "Fix the worktree cleanup")
+        ("worktrees", "Fix the worktree cleanup")
+        ("release notes", "Release 2.4 notes")
+        ("payment web hook", "Payments webhook retries")
+        ("web hooks", "Payments webhook retries")
+        ("on boarding", "Onboarding emails")
+        ("onboarding e-mail", "Onboarding emails")
+        ("dark mode", "Dark mode for settings")
+        ("auth re factor", "authRefactor")
+        ("refactor", "authRefactor")
+        ("serch index", "Search index speed")
+        ("garden map", "Garden map: zoom")
+        ("invoice pdf", "Invoice PDF export")
+        ("cubernetes", "Kubernetes upgrade")
+        ("kubernetes", "Kubernetes upgrade")
+        ("flakey check out test", "Flaky checkout tests")
+        ("round three", "Round 3 of the icons")
+        ("the round 4 icons", "Round 4 of the icons")
+        ("dark mode orchard", "Dark mode for settings")
+        ("the orchard project", "Dark mode for settings")
+    ]
+    let wrong = ""
+    for (said, wanted) in pairs { if found(said) != wanted { wrong.push("$said: ${found(said)}\n") } }
+    std.test.assert_eq(wrong, wrong, "")
+}
+
+test "another name is no name, and two that fit are both told" {
+    let wrong = ""
+    for said in ["", "banana", "logistics", "the thread", "round 5", "page turner novel", "日本", "🎙"] { if found(said) != "nothing" { wrong.push("$said: ${found(said)}\n") } }
+    std.test.assert_eq(wrong, wrong, "")
+    std.test.assert_eq("icons", found("icons"), "Round 3 of the icons or Round 4 of the icons")
+    let names = [Name { title: "Login", place: "" }, Name { title: "Login page", place: "" }, Name { title: "Login page tests", place: "" }]
+    // The whole name goes before a longer one.
+    assert find("login", names) == .One(0)
+    assert find("log in page", names) == .One(1)
+    assert find("page", names) == .Several([1, 2])
+    let twins = [Name { title: "Login", place: "Meadow" }, Name { title: "Login", place: "Orchard" }]
+    assert find("login", twins) == .Several([0, 1])
+}

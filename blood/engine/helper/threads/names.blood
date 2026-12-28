@@ -1,0 +1,154 @@
+/// Finds the thread that somebody means, from its name as a recognizer wrote it: "log in page" is "Login
+/// page", "work tree" is "worktree" and "tea three" may be anything. More than one that fits is for the user
+/// to choose from, never for this to guess.
+namespace onset.engine.helper.threads.names
+
+/// Of 100. Less is another name.
+const FITS: u64 = 72
+/// Names this close to the best one could be meant too.
+const CLOSE: u64 = 12
+const WHOLE: u64 = 97
+
+@derive(Eq, Show)
+enum Found {
+    Nothing
+    One(u64)
+    /// The best first.
+    Several(Vec<u64>)
+}
+
+struct Name { title: str, place: str }
+
+/// Says nothing about which thread it is. "In" still makes "login" of "log in".
+priv fn is_filler(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "my" | "to" | "of" | "for" | "in" | "on" | "at" | "and" | "with" | "about" | "that" | "this" | "is" | "it" | "from" | "project" | "thread" | "threads" | "chat" |
+            "agent" | "session" | "conversation" | "one" | "called" | "named" => true
+        _ => false
+    }
+}
+
+priv fn digits(word: str) -> str {
+    match word {
+        "one" => "1"
+        "two" => "2"
+        "three" => "3"
+        "four" => "4"
+        "five" => "5"
+        "six" => "6"
+        "seven" => "7"
+        "eight" => "8"
+        "nine" => "9"
+        "ten" => "10"
+        _ => word.clone()
+    }
+}
+
+/// In lower case. "fixLogin-page" is three words.
+priv fn words_of(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let word = ""
+    let was_lower = false
+    for c in text.chars() {
+        if c == '\'' || c == '’' { continue }
+        let is_upper = onset.core.chars.is_uppercase(c)
+        if !std.text.is_alphanumeric(c) || (is_upper && was_lower) {
+            if !word.is_empty() { all.push(digits(std.mem.replace(mut word, ""))) }
+        }
+        if std.text.is_alphanumeric(c) { onset.core.chars.push_lowercase(mut word, c) }
+        was_lower = onset.core.chars.is_lowercase(c)
+    }
+    if !word.is_empty() { all.push(digits(word)) }
+    all
+}
+
+/// Without the endings that people change when they say a name.
+priv fn stem(word: str) -> view str {
+    for ending in ["ing", "ed", "es", "s"] { if word.len() >= ending.len() + 4 && word.ends_with(ending) { return word[..word.len() - ending.len()] } }
+    word
+}
+
+/// Of 100.
+priv fn alike(a: str, b: str) -> u64 {
+    if a == b { return 100 }
+    if onset.engine.helper.ask.words.are_digits(a) || onset.engine.helper.ask.words.are_digits(b) { return 0 }
+    if stem(a) == stem(b) { return 94 }
+    let (short, long) = if a.len() < b.len() { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+    if short.len() < 3 { return 0 }
+    if short.len() >= 4 && long.starts_with(short) { return 88 }
+    let changed = onset.text.phonetic.distance(a, b)
+    let same = 100 - std.num.min(changed * 100 / long.len(), 100)
+    if short.len() >= 4 && same >= 50 && onset.text.phonetic.code(a, true) == onset.text.phonetic.code(b, true) { return 86 }
+    if same >= 70 { same } else { 0 }
+}
+
+/// "Round 5" is not "Round 3". "The login one" has no number.
+priv fn has_other_number(said: [str], there: [str]) -> bool {
+    for word in said { if word != "1" && onset.engine.helper.ask.words.are_digits(word) && !there.any({ it => it == word }) { return true } }
+    false
+}
+
+/// How much of `said` is in `there`, of 100. Two words of one side may be one of the other.
+priv fn part(said: [str], there: [str]) -> u64 {
+    let all: u64 = 0
+    let found: u64 = 0
+    let i: u64 = 0
+    while i < said.len() {
+        let best: u64 = 0
+        let taken: u64 = 1
+        for k in 0..there.len() {
+            best = std.num.max(best, alike(said[i], there[k]))
+            if k + 1 < there.len() { best = std.num.max(best, joined(said[i], "${there[k]}${there[k + 1]}")) }
+        }
+        let length = if is_filler(said[i]) { 0 } else { said[i].len() }
+        if best < 90 && i + 1 < said.len() {
+            let both = "${said[i]}${said[i + 1]}"
+            for word in there {
+                let whole = joined(both, word)
+                if whole > best {
+                    best = whole
+                    taken = 2
+                    length = both.len()
+                }
+            }
+        }
+        all += length
+        found += length * best
+        i += taken
+    }
+    if all == 0 { 0 } else { found / all }
+}
+
+/// Two words that make one have to fit well: any two words would be like something.
+priv fn joined(a: str, b: str) -> u64 {
+    let same = alike(a, b)
+    if same >= 80 && a.len() >= 4 && a.len() + 2 >= b.len() && b.len() + 2 >= a.len() { same } else { 0 }
+}
+
+fn find(said: str, names: [Name]) -> Found {
+    let spoken = words_of(said)
+    let fits: Vec<(u64, u64, u64)> = []
+    let whole: Vec<u64> = []
+    for i in 0..names.len() {
+        let title = words_of(names[i].title)
+        let fit = part(spoken, title)
+        let covered = part(title, spoken)
+        if fit >= WHOLE && covered >= WHOLE { whole.push(i) }
+        let all = title.clone()
+        for word in words_of(names[i].place) { all.push(word.clone()) }
+        if has_other_number(spoken, all) { continue }
+        // "The login thread in the garden project"
+        if fit < FITS && fit > 0 { fit = part(spoken, all) }
+        if fit >= FITS { fits.push((fit, covered, i)) }
+    }
+    if whole.len() == 1 { return .One(whole[0]) }
+    if fits.is_empty() {
+        // "The garden thread" may mean any of that project.
+        let there = [i for i in 0..names.len() if part(spoken, words_of(names[i].place)) >= 85]
+        return if there.is_empty() { .Nothing } else if there.len() == 1 { .One(there[0]) } else { .Several(there) }
+    }
+    fits.sort_by { a, b => if a.0 == b.0 { b.1.cmp(a.1) } else { b.0.cmp(a.0) } }
+    let best = fits[0].0
+    let close = [it.2 for it in fits if it.0 + CLOSE >= best]
+    if close.len() == 1 { .One(close[0]) } else { .Several(close) }
+}
