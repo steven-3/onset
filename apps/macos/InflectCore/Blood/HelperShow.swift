@@ -10,6 +10,7 @@ public enum FfiShow: Hashable, Sendable {
     case dictations(FfiShownDictations)
     case mac(FfiShownMac)
     case brief(FfiShownBrief)
+    case board(FfiShownBoard)
 }
 
 extension FfiShow: Decodable {
@@ -24,6 +25,7 @@ extension FfiShow: Decodable {
         case "Dictations": self = .dictations(try it.field("0"))
         case "Mac": self = .mac(try it.field("0"))
         case "Brief": self = .brief(try it.field("0"))
+        case "Board": self = .board(try it.field("0"))
         default: throw it.unknown
         }
     }
@@ -40,16 +42,20 @@ extension FfiShow: Encodable {
         case .dictations(let it): try encoder.variant("Dictations") { try $0.put("0", it) }
         case .mac(let it): try encoder.variant("Mac") { try $0.put("0", it) }
         case .brief(let it): try encoder.variant("Brief") { try $0.put("0", it) }
+        case .board(let it): try encoder.variant("Board") { try $0.put("0", it) }
         }
     }
 }
 
 public struct FfiShownAgenda: Hashable, Sendable, Codable {
+    public enum Layout: String, Sendable, Codable { case list = "List", columns = "Columns" }
     public var days: [FfiShownDay]
+    /// The days stand below each other, or beside each other.
+    public var layout: Layout
     /// A click picks one of them, and opens none: `FfiHelperDesk.pick`.
     public var picks: Bool
 
-    public init(days: [FfiShownDay], picks: Bool = false) { (self.days, self.picks) = (days, picks) }
+    public init(days: [FfiShownDay], layout: Layout = .list, picks: Bool = false) { (self.days, self.layout, self.picks) = (days, layout, picks) }
 }
 
 public struct FfiShownDay: Hashable, Sendable, Codable {
@@ -477,5 +483,102 @@ public struct FfiForecast: Hashable, Sendable, Codable {
 
     public init(place: String, country: String, offset: Int64, now: Now, hours: [Hour], days: [Day]) {
         (self.place, self.country, self.offset, self.now, self.hours, self.days) = (place, country, offset, now, hours, days)
+    }
+}
+
+/// A small picture that a model filled in, see blood/engine/helper/ask/board.blood. All of it was cut and tidied there.
+public struct FfiShownBoard: Hashable, Sendable, Codable {
+    public struct Block: Hashable, Sendable, Codable {
+        public var shape: Shape
+        /// A quiet line below it.
+        public var note: String
+    }
+    public enum Shape: Hashable, Sendable {
+        case numbers([Item]), rows([Item]), table(Table), bars([Bar]), line([Point]), steps([Step]), compare([Side]), checks([Check])
+    }
+    public struct Item: Hashable, Sendable, Codable {
+        public var label: String
+        public var value: String
+        public var note: String
+        public var isPicked: Bool
+    }
+    public struct Table: Hashable, Sendable, Codable {
+        public struct Head: Hashable, Sendable, Codable {
+            public var name: String
+            /// Its cells stand at the right.
+            public var isAmount: Bool
+        }
+        public struct Row: Hashable, Sendable, Codable {
+            /// As many as there are heads.
+            public var cells: [String]
+            public var isPicked: Bool
+        }
+        public var heads: [Head]
+        public var rows: [Row]
+    }
+    public struct Bar: Hashable, Sendable, Codable {
+        public var label: String
+        public var value: String
+        /// Of the longest one, from 0 to 1.
+        public var share: Double
+        public var isPicked: Bool
+    }
+    public struct Point: Hashable, Sendable, Codable {
+        public var label: String
+        public var value: String
+        /// 0 is the lowest and 1 the highest.
+        public var height: Double
+    }
+    public struct Step: Hashable, Sendable, Codable {
+        public enum State: String, Sendable, Codable { case done = "Done", now = "Now", next = "Next" }
+        public var label: String
+        public var when: String
+        public var note: String
+        public var state: State
+    }
+    public struct Side: Hashable, Sendable, Codable {
+        public var label: String
+        public var value: String
+        public var points: [String]
+        public var isPicked: Bool
+    }
+    public struct Check: Hashable, Sendable, Codable {
+        public var label: String
+        public var isDone: Bool
+    }
+    /// Empty when there is none.
+    public var title: String
+    public var blocks: [Block]
+    /// All of it in words.
+    public var label: String
+}
+
+extension FfiShownBoard.Shape: Codable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Numbers": self = .numbers(try it.field("0"))
+        case "Rows": self = .rows(try it.field("0"))
+        case "Table": self = .table(try it.field("0"))
+        case "Bars": self = .bars(try it.field("0"))
+        case "Line": self = .line(try it.field("0"))
+        case "Steps": self = .steps(try it.field("0"))
+        case "Compare": self = .compare(try it.field("0"))
+        case "Checks": self = .checks(try it.field("0"))
+        default: throw it.unknown
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .numbers(let it): try encoder.variant("Numbers") { try $0.put("0", it) }
+        case .rows(let it): try encoder.variant("Rows") { try $0.put("0", it) }
+        case .table(let it): try encoder.variant("Table") { try $0.put("0", it) }
+        case .bars(let it): try encoder.variant("Bars") { try $0.put("0", it) }
+        case .line(let it): try encoder.variant("Line") { try $0.put("0", it) }
+        case .steps(let it): try encoder.variant("Steps") { try $0.put("0", it) }
+        case .compare(let it): try encoder.variant("Compare") { try $0.put("0", it) }
+        case .checks(let it): try encoder.variant("Checks") { try $0.put("0", it) }
+        }
     }
 }

@@ -1,0 +1,230 @@
+/// The answers of the Responses API. OpenAI wrote it, for a key and for a ChatGPT plan, and xAI and OpenRouter answer
+/// the same way. It is the only one in which all of them search the web and say what they cite.
+namespace onset.llm.responses
+
+/// The pages shown when the service only says which ones it looked at, and not which it used.
+const MOST_UNCITED: u64 = 2
+
+/// Why there is no whole answer.
+pub enum Stop {
+    /// The connection, or the time.
+    Lost(onset.core.error.InflectError)
+    Cancelled
+    Unreadable
+    BrokenOff
+    CutOff
+    Incomplete
+    /// What the service says. It is not to be trusted.
+    Refused { code: Option<std.json.Value>, message: Option<str> }
+}
+
+@derive(std.Json)
+priv struct Event {
+    @std.Json(rename: "type")
+    kind: str
+    /// Text in the events that are read here.
+    delta: Option<std.json.Value>
+    annotation: Option<Annotation>
+    item: Option<Item>
+    response: Option<Response>
+    error: Option<Fault>
+    code: Option<std.json.Value>
+    message: Option<std.json.Value>
+}
+
+/// Of the kinds there are, only a citation of a web page has an address.
+@derive(std.Json)
+priv struct Annotation {
+    url: Option<str>
+    /// OpenRouter: the model looked at the page and does not say that it used it.
+    uncited: Option<bool>
+}
+
+@derive(std.Json)
+priv struct Item {
+    @std.Json(rename: "type")
+    kind: Option<str>
+}
+
+@derive(std.Json)
+priv struct Fault { code: Option<std.json.Value>, message: Option<str> }
+
+@derive(std.Json)
+priv struct Response { error: Option<Fault>, incomplete_details: Option<Incomplete>, usage: Option<Usage> }
+
+@derive(std.Json)
+priv struct Incomplete { reason: Option<str> }
+
+@derive(std.Json, Copy)
+priv struct Usage { input_tokens: Option<u32>, output_tokens: Option<u32> }
+
+/// The end of an answer once more, with all that was written.
+@derive(std.Json)
+priv struct End { response: Whole }
+
+@derive(std.Json)
+priv struct Whole { output: Vec<Message> = [] }
+
+@derive(std.Json)
+priv struct Message { content: Option<Vec<Part>> }
+
+@derive(std.Json)
+priv struct Part { annotations: Option<Vec<Annotation>> }
+
+/// The pages that came so far.
+priv struct Pages { cited: Vec<str> = [], uncited: Vec<str> = [] }
+
+priv fn Pages.add(mut p: Pages, it: Annotation) {
+    let .Some(url) = it.url else { return }
+    if it.uncited ?? false { p.uncited.push(url.clone()) } else { p.cited.push(url.clone()) }
+}
+
+/// Those that `end` names. xAI promises them only there.
+priv fn Pages.add_all(mut p: Pages, end: str) {
+    let .Ok(it) = try std.json.decode<End>(end) else { return }
+    for message in it.response.output { for part in message.content ?? [] { for one in part.annotations ?? [] { p.add(one) } } }
+}
+
+priv fn Pages.shown(p: Pages) -> Vec<str> {
+    if !p.cited.is_empty() { return p.cited.clone() }
+    p.uncited[..std.num.min(p.uncited.len(), MOST_UNCITED)].to_vec()
+}
+
+priv fn is_search(kind: str) -> bool {
+    match kind {
+        "web_search_call" | "openrouter:web_search" => true
+        _ => false
+    }
+}
+
+/// The whole answer, once the service said that it is whole. `on_token` gets each piece, and an empty one when the
+/// service begins to search. Ends early when that says false, and when `is_cancelled` says true.
+pub fn follow(mut events: onset.llm.http.Events, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { Stop } {
+    let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
+    let pages = Pages {}
+    // A search is told by up to two events.
+    let is_searching = false
+    loop {
+        let next = try { events.take(is_cancelled)? } catch { why => fail Stop.Lost(why) }
+        let .Some(came) = next else { fail .BrokenOff }
+        if is_cancelled() { fail .Cancelled }
+        let data = onset.core.chars.trim(came.data)
+        let event = try { std.json.decode<Event>(data)? } catch { _ => fail Stop.Unreadable }
+        let searches = match event.kind {
+            "response.web_search_call.in_progress" => true
+            "response.output_item.added" => event.item is .Some(item) && is_search(item.kind ?? "")
+            _ => false
+        }
+        if searches && !is_searching {
+            is_searching = true
+            // What stands before the first citation only said that it is going to look.
+            if pages.cited.is_empty() {
+                out.text = ""
+                if !on_token("") { fail .Cancelled }
+            }
+        }
+        match event.kind {
+            "response.output_text.delta" => {
+                let .Some(.Str(delta)) = event.delta else { continue }
+                if delta == "" { continue }
+                is_searching = false
+                out.text.push(delta)
+                if !on_token(delta) { fail .Cancelled }
+            }
+            "response.output_text.annotation.added" => if event.annotation is .Some(it) { pages.add(it) }
+            "response.completed" => {
+                if event.response is .Some(response) && response.usage is .Some(usage) {
+                    out.prompt_tokens = usage.input_tokens
+                    out.completion_tokens = usage.output_tokens
+                }
+                if pages.cited.is_empty() && pages.uncited.is_empty() && data.contains("url_citation") { pages.add_all(data) }
+                out.sources = pages.shown()
+                return out
+            }
+            "response.incomplete" => {
+                if event.response is .Some(response) && response.incomplete_details is .Some(details) && (details.reason ?? "") == "max_output_tokens" { fail .CutOff }
+                fail .Incomplete
+            }
+            "response.failed" | "error" => {
+                let fault = event.error.clone()
+                if event.response is .Some(response) && response.error is .Some(it) { fault = .Some(it.clone()) }
+                let code: Option<std.json.Value> = match fault { .Some(it) => it.code.clone(), .None => .None }
+                let message: Option<str> = match fault { .Some(it) => it.message.clone(), .None => .None }
+                if message is .None && event.message is .Some(.Str(text)) { message = .Some(text.clone()) }
+                fail Stop.Refused { code: if code is .Some(_) { code } else { event.code.clone() }, message }
+            }
+            _ => ()
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Reasoning { effort: str }
+
+@derive(std.Json, Copy)
+priv struct Limit { max_uses: u32 }
+
+@derive(std.Json)
+priv struct Tool {
+    @std.Json(rename: "type")
+    kind: str
+    @std.Json(omit_empty)
+    search_context_size: Option<str> = .None
+    @std.Json(omit_empty)
+    parameters: Option<Limit> = .None
+}
+
+@derive(std.Json)
+priv struct Payload {
+    model: str
+    instructions: str
+    input: str
+    @std.Json(omit_empty)
+    reasoning: Option<Reasoning>
+    @std.Json(omit_empty)
+    max_output_tokens: Option<u32>
+    tools: Vec<Tool>
+    @std.Json(omit_empty)
+    max_tool_calls: Option<u32>
+    @std.Json(omit_empty)
+    max_turns: Option<u32>
+    @std.Json(omit_empty)
+    parallel_tool_calls: Option<bool>
+    @std.Json(omit_empty)
+    provider: Option<onset.llm.openai.Hosts>
+    store: bool
+    stream: bool
+}
+
+/// How often a service may search, or open a page, for one answer. Each time takes seconds and costs the user.
+const MOST_SEARCHES: u32 = 3
+
+/// A question that may be looked up.
+struct Question { model: str, instructions: str, words: str, effort: Option<str>, most_tokens: Option<u32>, hosts: Option<onset.llm.openai.Hosts> }
+
+/// What the service at `host` gets for it, which is one of `onset.core.provider.searches_itself`. Each has a tool and a
+/// limit of its own.
+fn payload(host: str, q: Question) -> str {
+    let is_xais = host == "api.grok.com"
+    let tool = match host {
+        "openrouter.ai" => Tool { kind: "openrouter:web_search", parameters: .Some(Limit { max_uses: MOST_SEARCHES }) }
+        "api.openai.com" => Tool { kind: "web_search", search_context_size: .Some("low") }
+        _ => Tool { kind: "web_search" }
+    }
+    std.json.encode(Payload {
+        model: q.model.clone()
+        instructions: q.instructions.clone()
+        input: q.words.clone()
+        reasoning: match q.effort { .Some(effort) => .Some(Reasoning { effort: effort.clone() }), .None => .None }
+        max_output_tokens: q.most_tokens
+        tools: [tool]
+        // xAI counts turns, and could search several times in one of them.
+        max_tool_calls: if is_xais { .None } else { .Some(MOST_SEARCHES) }
+        max_turns: if is_xais { .Some(MOST_SEARCHES) } else { .None }
+        parallel_tool_calls: if is_xais { .Some(false) } else { .None }
+        provider: q.hosts.clone()
+        // xAI keeps an answer for 30 days unless asked not to.
+        store: false
+        stream: true
+    })
+}

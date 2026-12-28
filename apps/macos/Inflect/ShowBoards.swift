@@ -24,6 +24,26 @@ extension HelperSample {
     }
 }
 
+/// An answer with a board, made up. The engine made the boards in this file, and a test there says so.
+private struct BoardSample: Decodable {
+    let name: String
+    let question: String
+    let answer: String
+    let board: FfiShownBoard
+
+    /// From the folder of the repository.
+    static func all() throws -> [BoardSample] {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode([BoardSample].self, from: Data(contentsOf: URL(filePath: "blood/engine/helper/ask/boards.json")))
+    }
+
+    @MainActor func picture(sources: [FfiSource] = []) -> BarPicture {
+        BarPicture(.alert(HelperAlert(mark: .answer, title: question, what: "", line: answer, rows: [], button: CoreCopy.copy, step: .copy(text: answer), canWait: false, canStop: false)),
+                   threads: ThreadExtras(sources: sources, show: .board(board)))
+    }
+}
+
 extension FfiForecast {
     /// Made up, from the day of `now` on, in the time of Greenwich.
     static func sample(_ place: String = "Lisbon", _ country: String = "Portugal", now: UInt64 = AgendaSample.time(0, "9:00"), colder: Double = 0, codes: [UInt64] = [2, 1, 61, 80, 3, 0, 2]) -> FfiForecast {
@@ -127,7 +147,26 @@ extension SnapshotRenderer {
             sample.say(words) { _ in done }
             return sample.shownPicture()
         }
+        let samples = try BoardSample.all()
+        func board(_ name: String, sources: [FfiSource] = []) -> BarPicture? { samples.first { $0.name == name }?.picture(sources: sources) }
+        let pages = [FfiSource(host: "example.com", url: "https://example.com/a", label: "Open example.com"), FfiSource(host: "fares.example.org", url: "https://fares.example.org", label: "Open fares.example.org")]
+        var long = HelperSample.week()
+        long.events += [AgendaSample.event(2, "20:00", "Wednesday night: trash + bottles/cans/paper to the curb"), AgendaSample.event(1, "15:30", "Donaudampfschifffahrtsgesellschaft")]
+        /// The same days after "horizontal".
+        func turned(_ words: String, _ items: AgendaItems = HelperSample.week()) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.agenda("9:00", items)
+            sample.say(words)
+            sample.say("Can you put it in a horizontal format?")
+            return sample.shownPicture()
+        }
         let boards: [(String, [BarPicture?])] = [
+            ("board-compare", [board("flights"), board("fares", sources: pages), board("three"), board("rows")]),
+            ("board-amounts", [board("bars"), board("line"), board("spending"), board("numbers")]),
+            ("board-steps", [board("steps"), board("plan"), board("checklist"), board("long")]),
+            ("board-chat", [inChat(board("fares")), inChat(board("line")), inChat(board("steps")), inChat(board("flights"))]),
+            ("week-columns", [turned("What’s on this week?"), turned("What’s on this week?", full), turned("What’s on this week?", long), turned("What’s on this weekend?")]),
+            ("week-columns-chat", [inChat(turned("What’s on this week?", long)), inChat(asked("What’s on this week?", long)), inChat(asked("What’s next?", AgendaItems(events: [AgendaSample.event(0, "10:30", "Design review"), AgendaSample.event(0, "20:00", "Wednesday night: trash + bottles/cans/paper to the curb"), AgendaSample.event(1, "9:00", "Dentist")])))]),
             ("dictations", [recalled("What did I say about the landlord?", landlord, more: true), recalled("What did I just dictate?", [landlord[2]]),
                             recalled("What did I say about the landlord’s letter last week?", [landlord[2]]), recalled("Copy my last dictation", [landlord[1]], copied: true),
                             recalled("What did I say about the invoice yesterday?", []), looked("What did I just dictate?", .dictations(FfiMemory(isOn: false)))]),
@@ -254,13 +293,13 @@ extension SnapshotRenderer {
         for (name, cards) in boards {
             for screen in [display, book] {
                 let notch = screen.notch?.size
-                try write(to: directory, name: name + (notch == nil ? "" : "-notch"), size: CGSize(width: 1104, height: 960), scheme: .dark) {
+                try write(to: directory, name: name + (notch == nil ? "" : "-notch"), size: CGSize(width: 1160, height: 960), scheme: .dark) {
                     HStack(alignment: .top, spacing: Space.section) {
                         ForEach(0..<2, id: \.self) { column in
                             VStack(spacing: Space.section) {
                                 ForEach(cards.indices.filter { $0 % 2 == column }, id: \.self) { index in
                                     if let bar = cards[index] {
-                                        (notch.map { bar.around($0) } ?? bar).fixedSize().frame(width: 508, alignment: .top).padding(.bottom, Space.section)
+                                        (notch.map { bar.around($0) } ?? bar).fixedSize().frame(width: 544, alignment: .top).padding(.bottom, Space.section)
                                             .background(Onset.canvas.padding(.top, notch?.height ?? Space.section)).background(Onset.inset)
                                     }
                                 }

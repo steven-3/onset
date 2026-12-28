@@ -19,9 +19,13 @@ pub enum Trouble {
     Gone
 }
 
-pub fn start(program: str, args: Vec<str>, shows_errors: bool) -> Helper needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn start(program: str, args: Vec<str>, shows_errors: bool) -> Helper needs { std.sys.Process } fails { std.sys.IoError } { start_in(program, args, .None, shows_errors)? }
+
+/// `variables` are `NAME=value`, and all that it gets of the environment.
+pub fn start_in(program: str, args: Vec<str>, variables: Option<Vec<str>>, shows_errors: bool) -> Helper needs { std.sys.Process } fails { std.sys.IoError } {
     let command = std.sys.command(program)
     command.args = args.clone()
+    command.env = variables.clone()
     let options = std.sys.SpawnOptions.piped()
     options.stderr = if shows_errors { .Inherit } else { .Null }
     let child = std.sys.spawn_io(command, options)?

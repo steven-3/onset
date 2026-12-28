@@ -73,8 +73,8 @@ pub use ports::{
     TextInjector, UnknownMemory,
 };
 pub use provider::{
-    CHATGPT_ID, PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset, ProviderProtocol,
-    chatgpt_secret, find_provider_preset,
+    CHATGPT_ID, OwnSearch, PROVIDER_PRESETS, ProviderConfig, ProviderKind, ProviderPreset,
+    ProviderProtocol, chatgpt_secret, find_provider_preset,
 };
 pub use recording_sounds::{RecordingCue, RecordingSoundEvent, RecordingSounds};
 pub use secret_field::{InputHolder, SecretField, SecretWhy};
@@ -84,7 +84,7 @@ pub use session::{
     SessionState, transition,
 };
 pub use settings::{
-    Activation, HelperServer, HelperSettings, HelperTimer, HelperTold, HistoryPolicy,
+    Activation, HelperServer, HelperSettings, HelperTimer, HelperTold, HelperTool, HistoryPolicy,
     HotkeyBinding, HotkeyParseError, Modifier, PasteBehavior, PasteLast, Settings, UpdateSettings,
     WarmPolicy,
 };

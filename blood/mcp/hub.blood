@@ -1,0 +1,266 @@
+/// The servers with tools that the user connected, for every thread of the engine: their open connections, and what is
+/// known of their tools. One thread at a time asks one server.
+///
+/// A program starts when Buddy needs it and ends after `IDLE_NS` without a request, or when Onset quits.
+namespace onset.mcp.hub
+
+pub const IDLE_NS: u64 = 300_000_000_000
+/// How long a list of tools counts as new.
+const FRESH_NS: u64 = 3_600_000_000_000
+/// A server that did not answer is asked again no sooner than this.
+const ASK_AGAIN_NS: u64 = 30_000_000_000
+const LOOK_AGAIN_NS: i64 = 2_000_000
+
+pub bundle System = { onset.mcp.server.System, onset.core.ports.SecretStore, std.sys.Clock }
+
+pub struct Hub { places: onset.mcp.program.Places, lanes: Mutex<Lanes> }
+
+linear struct Lanes {
+    all: Vec<Shared<Lane>>
+    /// Taken out of the settings, and not ended yet.
+    left: Vec<Shared<Lane>>
+}
+
+struct Lane {
+    id: str
+    reach: str
+    key_name: Option<str>
+    slot: Mutex<Slot>
+    known: Mutex<Known>
+    /// Whoever still has the connection ends it.
+    is_over: Atomic<bool> = Atomic.new(false)
+}
+
+linear struct Slot {
+    connection: Option<onset.mcp.server.Connection> = .None
+    is_taken: bool = false
+    used: u64 = 0
+}
+
+struct Known { server: onset.core.settings.HelperTool, tools: Vec<onset.mcp.tool.Tool> = [], at: Option<u64> = .None, asked: Option<u64> = .None }
+
+/// Where the key of a server is.
+pub fn secret(id: str) -> onset.core.ids.SecretRef { onset.core.ids.SecretRef { text: "tool.$id" } }
+
+/// Only the first thread may call it: it reads the environment.
+pub fn Hub.new() -> Hub needs { std.sys.Env } { Hub { places: onset.mcp.program.Places.here(), lanes: Mutex.new(Lanes { all: Vec.new_linear(), left: Vec.new_linear() }) } }
+
+pub fn end(move h: Hub) needs { onset.mcp.server.System } {
+    let Hub { lanes, .. } = move h
+    let Lanes { all, left } = Mutex.into_inner(move lanes)
+    Vec.drain_with(move all, drop_lane)
+    Vec.drain_with(move left, drop_lane)
+}
+
+fn drop_lane(move lane: Shared<Lane>) needs { onset.mcp.server.System } { Shared.release_with(move lane, end_lane) }
+
+fn end_lane(move lane: Lane) needs { onset.mcp.server.System } {
+    let Lane { slot, known, .. } = move lane
+    let Slot { connection, .. } = Mutex.into_inner(move slot)
+    if move connection is .Some(it) { onset.mcp.server.end(move it, false) }
+    let _ = Mutex.into_inner(move known)
+}
+
+/// From now on these are the servers. Takes no time: `tidy` ends what is no longer wanted.
+pub fn Hub.set(h: Hub, servers: Vec<onset.core.settings.HelperTool>) {
+    h.lanes.with({ mut lanes =>
+        let before = std.mem.replace(mut lanes.all, Vec.new_linear())
+        for server in servers {
+            let at = before.find_index({ lane => lane.with({ l => l.id == server.id && l.reach == server.reach && l.key_name == server.key_name }) })
+            let found: Option<Shared<Lane>> = if at is .Some(i) { before.try_remove(i) } else { .None }
+            if move found is .Some(own) {
+                own.with({ l => l.known.with({ mut known => known.server = server.clone() }) })
+                lanes.all.push(move own)
+            } else {
+                lanes.all.push(move Shared.new(Lane {
+                    id: server.id.clone()
+                    reach: server.reach.clone()
+                    key_name: server.key_name.clone()
+                    slot: Mutex.new(Slot {})
+                    known: Mutex.new(Known { server: server.clone() })
+                }))
+            }
+        }
+        Vec.drain_with(move before, { move gone =>
+            gone.with({ l => l.is_over.store(true, .Release) })
+            lanes.left.push(move gone)
+        })
+    })
+}
+
+/// A share of the lane of a server. `drop_lane` it.
+fn Hub.lane(h: Hub, id: str) -> Option<Shared<Lane>> {
+    h.lanes.with({ mut lanes => if lanes.all.find_index({ lane => lane.with({ l => l.id == id }) }) is .Some(at) { .Some(lanes.all[at].share()) } else { .None } })
+}
+
+fn Known.is_on(k: Known) -> bool { k.server.is_on && !k.server.allowed.is_empty() }
+
+/// The tools that Buddy may use now, from what is known. Asks nobody.
+pub fn Hub.tools(h: Hub) -> Vec<onset.mcp.tool.Tool> {
+    let out: Vec<onset.mcp.tool.Tool> = []
+    h.lanes.with({ mut lanes =>
+        for at in 0..lanes.all.len() {
+            lanes.all[at].with({ l => l.known.with({ mut known => if known.is_on() {
+                for tool in known.tools { if may_use(known.server, tool) { out.push(onset.mcp.tool.Tool { server_name: known.server.name.clone(), ..tool.clone() }) } }
+            } }) })
+        }
+    })
+    out
+}
+
+/// The servers that are on and whose tools are not known, or were asked for too long ago. Whoever calls this asks them.
+pub fn Hub.stale(h: Hub) -> Vec<str> {
+    let now = std.perf.now_ns()
+    let out: Vec<str> = []
+    h.lanes.with({ mut lanes =>
+        for at in 0..lanes.all.len() {
+            lanes.all[at].with({ l => l.known.with({ mut known =>
+                let is_fresh = known.at is .Some(then) && now < then + FRESH_NS
+                let is_asked = known.asked is .Some(then) && now < then + ASK_AGAIN_NS
+                if known.is_on() && !is_fresh && !is_asked {
+                    known.asked = .Some(now)
+                    out.push(l.id.clone())
+                }
+            }) })
+        }
+    })
+    out
+}
+
+/// Asks a server for its tools and keeps them. Gives all of them, also those that Buddy may not use.
+pub fn Hub.refresh(h: Hub, id: str, deadline: u64, is_cancelled: () -> bool) -> Vec<onset.mcp.tool.Tool> needs { System } fails { onset.mcp.trouble.Trouble } {
+    let .Some(lane) = move h.lane(id) else { fail .NotAllowed }
+    let made: Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble> = lane.with({ l => try l.list(h.places, deadline, is_cancelled) })
+    drop_lane(move lane)
+    made?
+}
+
+fn Lane.list(l: Lane, places: onset.mcp.program.Places, deadline: u64, is_cancelled: () -> bool) -> Vec<onset.mcp.tool.Tool> needs { System } fails { onset.mcp.trouble.Trouble } {
+    let connection = l.take(places, deadline, is_cancelled)?
+    let name = l.known.with({ mut known => known.server.name.clone() })
+    let made = try connection.list(l.id, name, deadline, is_cancelled)
+    l.give_back(move connection)
+    let tools = made?
+    l.known.with({ mut known =>
+        known.tools = tools.clone()
+        known.at = .Some(std.perf.now_ns())
+    })
+    tools
+}
+
+/// Uses a tool and gives the text of its answer. `is_clicked`: the user clicked for just this call. Without that only a
+/// tool that looks things up does anything.
+pub fn Hub.call(h: Hub, server: str, tool: str, arguments: str, is_clicked: bool, deadline: u64, is_cancelled: () -> bool) -> str needs { System } fails { onset.mcp.trouble.Trouble } {
+    let input = onset.mcp.wire.read_json(arguments) ?? fail onset.mcp.trouble.Trouble.NotAllowed
+    if !input.is_object() { fail .NotAllowed }
+    let .Some(lane) = move h.lane(server) else { fail .NotAllowed }
+    let made: Result<str, onset.mcp.trouble.Trouble> = lane.with({ l => try l.call(h.places, tool, input, is_clicked, deadline, is_cancelled) })
+    drop_lane(move lane)
+    made?
+}
+
+fn Lane.call(l: Lane, places: onset.mcp.program.Places, name: str, input: std.json.Value, is_clicked: bool, deadline: u64, is_cancelled: () -> bool) -> str needs { System } fails { onset.mcp.trouble.Trouble } {
+    let found: Option<onset.mcp.tool.Tool> = l.known.with({ mut known =>
+        if known.is_on() && known.server.allowed.contains(name) && known.tools.find_index({ it => it.name == name }) is .Some(at) { .Some(known.tools[at].clone()) } else { .None }
+    })
+    let .Some(tool) = found else { fail .NotAllowed }
+    if !tool.only_reads && !is_clicked { fail .NeedsClick }
+    let connection = l.take(places, deadline, is_cancelled)?
+    let made = try connection.call(tool, input, deadline, is_cancelled)
+    l.give_back(move connection)
+    // The server may have other tools by now.
+    if made is .Err(.Refused(_)) { l.known.with({ mut known => known.at = .None }) }
+    made?
+}
+
+/// The connection for one use, as soon as nobody else has it. `give_back` has to follow.
+fn Lane.take(l: Lane, places: onset.mcp.program.Places, deadline: u64, is_cancelled: () -> bool) -> onset.mcp.server.Connection needs { System } fails { onset.mcp.trouble.Trouble } {
+    loop {
+        if l.is_over.load(.Acquire) || is_cancelled() { fail .Cancelled }
+        if std.perf.now_ns() >= deadline { fail .TooSlow }
+        let is_mine = false
+        let there: Option<onset.mcp.server.Connection> = l.slot.with({ mut slot =>
+            is_mine = !slot.is_taken
+            slot.is_taken = true
+            if is_mine { std.mem.replace(mut slot.connection, .None) } else { .None }
+        })
+        if move there is .Some(it) {
+            let own = move it
+            if own.is_good() { return own }
+            onset.mcp.server.end(move own, true)
+        }
+        if is_mine { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_AGAIN_NS })
+    }
+    let key: Option<str> = (try onset.core.ports.SecretStore.get(secret(l.id))).ok() ?? .None
+    match move (try onset.mcp.server.open(l.reach, l.key_name, key ?? "", places)) {
+        .Ok(made) => made
+        .Err(why) => {
+            l.slot.with({ mut slot => slot.is_taken = false })
+            fail why
+        }
+    }
+}
+
+fn Lane.give_back(l: Lane, move connection: onset.mcp.server.Connection) needs { System } {
+    let own: Option<onset.mcp.server.Connection> = .Some(connection)
+    if l.is_over.load(.Acquire) { if move std.mem.replace(mut own, .None) is .Some(it) { onset.mcp.server.end(move it, false) } }
+    let before = l.slot.with({ mut slot =>
+        slot.is_taken = false
+        slot.used = std.perf.now_ns()
+        std.mem.replace(mut slot.connection, move std.mem.replace(mut own, .None))
+    })
+    if move before is .Some(it) { onset.mcp.server.end(move it, true) }
+    if move own is .Some(it) { onset.mcp.server.end(move it, true) }
+}
+
+/// Asks a server that is not in the settings yet for its tools.
+pub fn Hub.look(h: Hub, reach: str, key_name: Option<str>, key: str, name: str, deadline: u64, is_cancelled: () -> bool) -> Vec<onset.mcp.tool.Tool> needs { System } fails { onset.mcp.trouble.Trouble } {
+    let connection = onset.mcp.server.open(reach, key_name, key, h.places)?
+    let made = try connection.list("", name, deadline, is_cancelled)
+    onset.mcp.server.end(move connection, false)
+    let tools = made?
+    if tools.is_empty() { fail .NoTools }
+    tools
+}
+
+/// Ends what is no longer in the settings or was turned off, and what nobody used for `idle` nanoseconds. Whether
+/// something still waits for that.
+pub fn Hub.tidy(h: Hub, idle: u64) -> bool needs { System } {
+    let left: Vec<Shared<Lane>> = h.lanes.with({ mut lanes => std.mem.replace(mut lanes.left, Vec.new_linear()) })
+    let waits = false
+    Vec.drain_with(move left, { move lane =>
+        lane.with({ l => l.rest(0) })
+        drop_lane(move lane)
+    })
+    let shares: Vec<Shared<Lane>> = Vec.new_linear()
+    h.lanes.with({ mut lanes => for at in 0..lanes.all.len() { shares.push(move lanes.all[at].share()) } })
+    Vec.drain_with(move shares, { move lane =>
+        if lane.with({ l => l.rest(if l.known.with({ mut known => known.server.is_on }) { idle } else { 0 }) }) { waits = true }
+        drop_lane(move lane)
+    })
+    waits
+}
+
+pub fn Hub.is_open(h: Hub) -> bool {
+    let found = false
+    h.lanes.with({ mut lanes =>
+        if lanes.left.len() > 0 { found = true }
+        for at in 0..lanes.all.len() { if lanes.all[at].with({ l => l.slot.with({ mut slot => slot.is_taken || slot.connection is .Some(_) }) }) { found = true } }
+    })
+    found
+}
+
+/// Whether it still has a connection, or somebody uses it.
+fn Lane.rest(l: Lane, idle: u64) -> bool needs { System } {
+    let is_left = false
+    let old: Option<onset.mcp.server.Connection> = l.slot.with({ mut slot =>
+        let is_idle = std.perf.now_ns() >= slot.used.saturating_add(idle)
+        is_left = slot.is_taken || (slot.connection is .Some(_) && !is_idle)
+        if is_left { .None } else { std.mem.replace(mut slot.connection, .None) }
+    })
+    if move old is .Some(it) { onset.mcp.server.end(move it, false) }
+    is_left
+}
+
+fn may_use(server: onset.core.settings.HelperTool, tool: onset.mcp.tool.Tool) -> bool { tool.can_use() && server.allowed.contains(tool.name) }

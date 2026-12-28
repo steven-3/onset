@@ -97,7 +97,7 @@ priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert) {
     if a.earlier.subject is .Some(.Dictations(_)) { return }
     let show: Option<onset.engine.helper.ask.show.Show> = if a.card is .Some(card) { card.show.clone() } else { .None }
     let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || alert.mark is .List
-    let answer = if a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { alert.line.clone() } else { onset.engine.helper.ask.past.said(alert) }
+    let answer = if a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { if show is .Some(.Board(it)) { "${alert.line} (${onset.engine.helper.ask.board.words(it)})" } else { alert.line.clone() } } else { onset.engine.helper.ask.past.said(alert) }
     a.past.add(onset.engine.helper.ask.past.Talk {
         exchange: onset.engine.helper.ask.question.Exchange { question: onset.engine.helper.ask.question.asked_words(talk.words), answer }
         at: talk.at

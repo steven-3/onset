@@ -1,0 +1,166 @@
+namespace onset.engine.helper.ask.board
+
+const FLIGHTS: str = "{\"title\":\"Lisbon to Oslo\",\"blocks\":[{\"type\":\"compare\",\"items\":[{\"label\":\"Direct\",\"value\":\"$240\",\"points\":[\"4 h\",\"Leaves at 9:10\"]},{\"label\":\"One stop\",\"value\":\"$165\",\"points\":[\"7 h 30 min\"]}],\"pick\":\"Direct\"}]}"
+
+priv fn first(text: str, end: u64) -> str { text[..end].clone() }
+
+/// The label of what is read, or "".
+priv fn seen(json: str) -> str { if read(json) is .Some(board) { board.label.clone() } else { "" } }
+
+priv fn shape(json: str) -> Shape {
+    let .Some(board) = read(json) else { return .Rows([]) }
+    board.blocks[0].shape.clone()
+}
+
+test "the example in the instructions is a board that says the same" {
+    assert ABOUT.contains("SHOW: $FLIGHTS")
+    let .Some(board) = read(FLIGHTS) else { assert false }
+    assert board.title == "Lisbon to Oslo" && board.blocks.len() == 1
+    let .Compare(sides) = board.blocks[0].shape else { assert false }
+    assert sides[0].is_picked && !sides[1].is_picked && sides[0].points.len() == 2
+    std.test.assert_eq("label", board.label, "Lisbon to Oslo. Direct, $240, 4 h, Leaves at 9:10, recommended. One stop, $165, 7 h 30 min")
+    std.test.assert_eq("words", words(board), "Shown with it as a comparison: ${board.label}")
+}
+
+test "every kind is read" {
+    for (json, meant) in [
+        ("{\"blocks\":[{\"type\":\"numbers\",\"items\":[{\"label\":\"Steps\",\"value\":8421,\"note\":\"+12% this week\"}]}]}", "Steps, 8421, +12% this week"),
+        ("{\"blocks\":[{\"type\":\"rows\",\"items\":[{\"label\":\"Rent\",\"value\":\"$900\"},{\"label\":\"Food\",\"value\":\"$310\",\"note\":\"a little less\"}]}]}", "Rent, $900. Food, $310, a little less"),
+        ("{\"blocks\":[{\"type\":\"table\",\"columns\":[\"Airline\",\"Price\",\"Stops\"],\"rows\":[[\"Made-up Air\",\"$240\",0],[\"Example Jet\",\"$165\",1]],\"pick\":\"Example Jet\"}]}", "Made-up Air, Price $240, Stops 0. Example Jet, Price $165, Stops 1, recommended"),
+        ("{\"blocks\":[{\"type\":\"bars\",\"unit\":\"$\",\"items\":[{\"label\":\"Rent\",\"value\":900},{\"label\":\"Food\",\"value\":300}]}]}", "Rent, $900. Food, $300"),
+        ("{\"blocks\":[{\"type\":\"line\",\"items\":[{\"label\":\"Jan\",\"value\":\"3%\"},{\"label\":\"Feb\",\"value\":\"4%\"},{\"label\":\"Mar\",\"value\":\"2%\"}]}]}", "Jan, 3%. Feb, 4%. Mar, 2%"),
+        ("{\"blocks\":[{\"type\":\"steps\",\"items\":[{\"label\":\"Book\",\"when\":\"Today\",\"state\":\"done\"},{\"label\":\"Pack\",\"state\":\"now\"},{\"label\":\"Fly\",\"when\":\"Friday\"}]}]}", "Today, Book, done. Pack, now. Friday, Fly"),
+        ("{\"blocks\":[{\"type\":\"checklist\",\"items\":[{\"label\":\"Passport\",\"done\":true},{\"label\":\"Charger\",\"done\":false}]}]}", "Passport, done. Charger"),
+    ] { std.test.assert_eq(json, seen(json), meant) }
+}
+
+test "small mistakes of a model are mended" {
+    let meant = "Rent, $900. Food, $310"
+    for json in [
+        "```json\n{\"blocks\":[{\"type\":\"rows\",\"items\":[{\"label\":\"Rent\",\"value\":\"$900\",},{\"label\":\"Food\",\"value\":\"$310\"},],},],}\n```"
+        "Here it is: {\"type\":\"list\",\"items\":[{\"name\":\"Rent\",\"price\":\"$900\"},{\"name\":\"Food\",\"amount\":\"$310\"}]} I hope it helps"
+        "[{\"type\":\"ROWS\",\"rows\":[{\"label\":\"Rent\",\"value\":\"$900\"},{\"label\":\"Food\",\"value\":\"$310\"}]}]"
+        "{\"blocks\":{\"items\":[{\"label\":\"**Rent**\",\"value\":\"$900\"},{\"label\":\"- Food\",\"value\":\"`$310`\"}]}}"
+        // Cut off in the middle of the third.
+        "{\"blocks\":[{\"type\":\"rows\",\"items\":[{\"label\":\"Rent\",\"value\":\"$900\"},{\"label\":\"Food\",\"value\":\"$310\"},{\"label\":\"Tra"
+    ] { std.test.assert_eq(json, seen(json), meant) }
+    std.test.assert_eq("line break", seen("{\"type\":\"rows\",\"items\":[{\"label\":\"Two\nlines\",\"value\":\"1\"}]}"), "Two lines, 1")
+    // The rows of a table as objects.
+    std.test.assert_eq("objects", seen("{\"type\":\"table\",\"columns\":[\"City\",\"High\"],\"rows\":[{\"City\":\"Oslo\",\"High\":\"2°\"}]}"), "Oslo, High 2°")
+}
+
+test "what does not fit its kind becomes rows, and nothing useful is no board" {
+    assert shape("{\"type\":\"bars\",\"items\":[{\"label\":\"A\",\"value\":\"much\"},{\"label\":\"B\",\"value\":\"3\"}]}") is .Rows(_)
+    assert shape("{\"type\":\"bars\",\"items\":[{\"label\":\"A\",\"value\":\"-2\"},{\"label\":\"B\",\"value\":\"3\"}]}") is .Rows(_)
+    assert shape("{\"type\":\"line\",\"items\":[{\"label\":\"A\",\"value\":\"2\"},{\"label\":\"B\",\"value\":\"3\"}]}") is .Rows(_)
+    assert shape("{\"type\":\"compare\",\"items\":[{\"label\":\"A\",\"value\":\"2\"}]}") is .Rows(_)
+    assert shape("{\"type\":\"numbers\",\"items\":[{\"label\":\"A\",\"value\":\"far too long for a figure\"}]}") is .Rows(_)
+    for json in ["", "{}", "[]", "null", "{\"title\":\"Only a title\"}", "{\"blocks\":[]}", "{\"blocks\":[{\"type\":\"rows\",\"items\":[]}]}", "{\"blocks\":[{\"type\":\"table\",\"columns\":[\"A\"],\"rows\":[[\"b\"]]}]}", "{\"blocks\":[{\"type\":\"rows\",\"items\":[{\"label\":\"https://example.com\"}]}]}", "no json at all", "}{", "{\"a\""] { assert read(json) is .None }
+}
+
+test "texts are one line without Markdown, addresses and hidden signs, and are cut" {
+    for (text, meant) in [
+        ("**Best** `price`", "Best price"), ("See https://example.com/a now", "See now"), ("[Made-up Air](https://example.com)", "Made-up Air"), ("www.example.com", ""),
+        ("example.com/deal?x=1 today", "today"), ("Booking.com", "Booking.com"), ("24/7 and km/h", "24/7 and km/h"), ("a\n\n  b", "a b"), ("\u{202e}abc", "abc"), ("## Plan", "Plan"),
+    ] { std.test.assert_eq(text, plain(text, 60), meant) }
+    let long = std.text.join(["word" for _ in 0..100], " ")
+    let board = read("{\"title\":\"$long\",\"type\":\"rows\",\"items\":[{\"label\":\"$long\",\"value\":\"$long\",\"note\":\"$long\"}]}")
+    let .Some(it) = board else { assert false }
+    let .Rows(items) = it.blocks[0].shape else { assert false }
+    assert it.title.len() <= TITLE_CHARS + 2 && items[0].label.len() <= LABEL_CHARS + 2 && items[0].value.len() <= VALUE_CHARS + 2 && items[0].note.len() <= NOTE_CHARS + 2
+}
+
+test "too many are cut, and the board says how many" {
+    let items = std.text.join(["{\"label\":\"Thing $i\",\"value\":\"$i km\",\"pick\":true}" for i in 1..40], ",")
+    for (kind, most) in [("rows", MOST_ROWS), ("bars", MOST_ROWS), ("steps", MOST_ROWS), ("checklist", MOST_CHECKS)] {
+        let .Some(board) = read("{\"type\":\"$kind\",\"note\":\"In 2025\",\"items\":[$items]}") else { assert false }
+        std.test.assert_eq(kind, board.blocks[0].note, "and ${39 - most} more. In 2025")
+    }
+    let .Rows(rows) = shape("{\"type\":\"rows\",\"items\":[$items]}") else { assert false }
+    // Everything is the best of nothing.
+    assert rows.len() == MOST_ROWS && rows[0].is_picked && !rows[1].is_picked
+    let .Line(points) = shape("{\"type\":\"line\",\"items\":[$items]}") else { assert false }
+    assert points.len() == MOST_POINTS && points[0].label == "Thing 1" && points[MOST_POINTS - 1].label == "Thing 39" && points[0].height == 0.0 && points[MOST_POINTS - 1].height == 1.0
+    let block = "{\"type\":\"rows\",\"items\":[{\"label\":\"A\"}]}"
+    let .Some(board) = read("{\"blocks\":[$block,$block,$block]}") else { assert false }
+    assert board.blocks.len() == MOST_BLOCKS
+    let .Table(table) = shape("{\"type\":\"table\",\"columns\":[\"a\",\"b\",\"c\",\"d\",\"e\"],\"rows\":[[1],[1,2,3,4,5,6]]}") else { assert false }
+    assert table.heads.len() == MOST_COLUMNS && table.rows.all({ row => row.cells.len() == MOST_COLUMNS })
+}
+
+test "amounts give a bar its length" {
+    for (text, meant) in [
+        ("$420", 420.0f64), ("1,234.50", 1234.5), ("1.234,50 €", 1234.5), ("1.234 €", 1234.0), ("€1,234", 1234.0), ("3.142", 3.142), ("12%", 12.0), ("12k", 12_000.0), ("1.5 M", 1_500_000.0), ("2 billion", 2_000_000_000.0),
+        ("80 kg", 80.0), ("300 m", 300.0), ("2 h 30 min", 150.0), ("1h45m", 105.0), ("45 min", 45.0), ("7:30", 450.0), ("-3 °C", -3.0), ("−$20", -20.0), ("about 5", 5.0),
+    ] {
+        let found = amount(text) ?? 0.5
+        std.test.assert_eq(text, "$found", "$meant")
+    }
+    for text in ["", "many", "–"] { assert amount(text) is .None }
+    let .Bars(bars) = shape("{\"type\":\"bars\",\"items\":[{\"label\":\"Train\",\"value\":\"1 h 30 min\"},{\"label\":\"Car\",\"value\":\"3 h\"}]}") else { assert false }
+    assert bars[0].share == 0.5 && bars[1].share == 1.0
+    let .Table(table) = shape("{\"type\":\"table\",\"columns\":[\"Airline\",\"Price\",\"Leaves\",\"Note\"],\"rows\":[[\"A\",\"$240\",\"9:10\",\"Gate 4 is far away\"],[\"B\",\"–\",\"18:00\",\"\"]]}") else { assert false }
+    assert !table.heads[0].is_amount && table.heads[1].is_amount && table.heads[2].is_amount && !table.heads[3].is_amount
+}
+
+test "the answer goes without the line that shows the board" {
+    let answer = "Take the direct one. It is $240."
+    for said in ["$answer\nSHOW: $FLIGHTS", "$answer\n\n**SHOW:** $FLIGHTS", "$answer SHOW: $FLIGHTS", "$answer\n```json\nSHOW: $FLIGHTS\n```", "$answer\nshow: ```json\n$FLIGHTS\n```"] {
+        let it = take(said)
+        std.test.assert_eq(said, it.text, answer)
+        assert it.board is .Some(board) && board.title == "Lisbon to Oslo"
+    }
+    // The line about the pages is for `lookup`.
+    std.test.assert_eq("sources", take("$answer\nSHOW: $FLIGHTS\nSOURCES: 1, 3").text, "$answer\nSOURCES: 1, 3")
+    // A bracket too many is no part of the answer.
+    std.test.assert_eq("bracket", take("$answer\nSHOW: $FLIGHTS}]").text, answer)
+    std.test.assert_eq("broken", take("$answer\nSHOW: {\"title\":").text, answer)
+    assert take("$answer\nSHOW: {\"title\":").board is .None
+    // A sentence of an answer is no board.
+    for plainly in ["The show: a story of two cities.", "He said SHOW: and left.", answer.clone()] {
+        assert take(plainly).text == plainly && take(plainly).board is .None
+    }
+    // While it comes, nobody sees any of it.
+    let whole = "$answer\nSHOW: $FLIGHTS"
+    for end in answer.len() + 2..whole.len() + 1 { assert so_far(first(whole, end)) == answer }
+}
+
+test "nothing that a model writes stops Onset" {
+    let example = "{\"title\":\"Größe ✈️\",\"blocks\":[{\"type\":\"table\",\"columns\":[\"a\",\"b\"],\"rows\":[[\"é\",1.5e3],[null,true]],\"pick\":\"é\"},{\"type\":\"line\",\"items\":[1,2,3e999,-0]}]}"
+    let bytes = std.bytes.of_str(example)
+    let signs = std.bytes.of_str("{}[]\",:\\0-e. a")
+    let seed: u64 = 7
+    for round in 0..3_000 {
+        let changed = bytes.clone()
+        for _ in 0..1 + round % 4 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+            let at = (seed >> 33) % changed.len()
+            changed[at] = signs[(seed >> 20) % signs.len()]
+        }
+        if round % 3 == 0 { changed.truncate((seed >> 40) % changed.len()) }
+        let text = std.text.from_utf8(changed) catch { std.Malformed { .. } => continue }
+        if read(text) is .Some(board) { assert !board.blocks.is_empty() && !words(board).is_empty() }
+        let _ = take("Yes.\nSHOW: $text").text
+        let _ = so_far("Yes.\nSHOW: $text")
+    }
+    let deep = std.text.join(["[" for _ in 0..5_000], "")
+    assert read(deep) is .None && read("{\"blocks\":$deep") is .None
+    assert read("{\"type\":\"bars\",\"items\":[{\"label\":\"a\",\"value\":\"${std.text.join(["9" for _ in 0..400], "")}\"},{\"label\":\"b\",\"value\":\"1\"}]}") is .Some(_)
+}
+
+/// An answer in `boards.json`, from which the Mac app draws its pictures: `json` is what a model writes, and `board` what
+/// becomes of it.
+@derive(std.Json)
+priv struct Sample { name: str, question: str, answer: str, json: str, board: Option<Board> = .None }
+
+test "the boards of the pictures are those that the engine makes" {
+    provide { std.sys.Host } {
+        let samples = std.json.decode<Vec<Sample>>(std.sys.Fs.read_text("engine/helper/ask/boards.json")?)?
+        for one in samples {
+            let taken = take("${one.answer}\nSHOW: ${one.json}")
+            std.test.assert_eq(one.name, taken.text, one.answer)
+            // What stands behind the arrow belongs into the file.
+            std.test.assert_eq(one.name, std.json.encode(one.board), std.json.encode(taken.board))
+        }
+    }
+}

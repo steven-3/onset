@@ -30,7 +30,7 @@ test "without a file there are the start settings, and saved ones come back" {
         mine.warm.preroll_ms = 250
         mine.history.max_entries = .Some(1_000)
         s.save(mine)?
-        assert s.load()? == mine && std.sys.Fs.read_text(s.path)?.starts_with("{\n  \"schema_version\": 10,\n  \"hotkey\"")
+        assert s.load()? == mine && std.sys.Fs.read_text(s.path)?.starts_with("{\n  \"schema_version\": 11,\n  \"hotkey\"")
         assert std.sys.Fs.list("${folder.path()}/sub")?.len() == 1 && std.sys.Fs.stat(s.path)?.mode % 512 == 384
     }
 }
@@ -93,7 +93,7 @@ test "versions seven to nine each change one value and lose nothing" {
 
 test "what the user chose comes through from every older version" {
     provide { std.sys.Host } {
-        for version in 0..11 {
+        for version in 0..12 {
             let number = if version == 0 { "" } else { "\"schema_version\": $version, " }
             let settings = loaded("{ $number\"mode\": \"professional\", \"sounds\": false, \"learn_from_edits\": false, \"read_screen\": false, \"live_words\": true, \"spoken_language\": \"de\", \"speech_model\": \"whisper-tiny\", \"app_styles\": { \"enabled\": false }, \"history\": { \"enabled\": false, \"retention_days\": 7, \"max_entries\": 40 }, \"warm\": { \"unload_after_idle_secs\": 60, \"preroll_ms\": 0 } }")?
             assert settings.mode == onset.core.ids.ModeId.professional() && !settings.sounds && !settings.learn_from_edits && !settings.read_screen && settings.live_words
@@ -112,6 +112,23 @@ test "an older file gets a prompt by word rules once" {
     provide { std.sys.Host } {
         assert prompt_of(9, "local")? is .Rules && prompt_of(10, "local")? == local()
         assert prompt_of(9, "openai")? == onset.core.mode.PolishBackend.Llm(onset.core.ids.ProviderId { text: "openai" })
+    }
+}
+
+/// The model of the only service in a file of `version`.
+priv fn model_of(version: u32, url: str, model: str) -> str needs { std.sys.Host } fails { std.sys.IoError, onset.core.error.InflectError } {
+    let settings = loaded("{ \"schema_version\": $version, \"providers\": [ { \"id\": \"openai\", \"name\": \"OpenAI\", \"kind\": { \"OpenAiCompatible\": { \"base_url\": \"$url\", \"model\": \"$model\", \"key\": \"provider.openai\" } } } ] }")?
+    assert settings.providers[0].kind.key() is .Some(key) && key.text == "provider.openai"
+    if settings.providers[0].kind is .OpenAiCompatible { model: now, .. } { now.clone() } else { "" }
+}
+
+test "OpenAI's model that is shut down is replaced once, and no other" {
+    provide { std.sys.Host } {
+        let openai = "https://api.openai.com/v1"
+        std.test.assert_eq("the old default", model_of(10, openai, "gpt-4.1-mini")?, "gpt-6-luna")
+        std.test.assert_eq("chosen since", model_of(11, openai, "gpt-4.1-mini")?, "gpt-4.1-mini")
+        std.test.assert_eq("typed", model_of(10, openai, "gpt-4.1")?, "gpt-4.1")
+        std.test.assert_eq("another service", model_of(10, "https://models.example.com/v1", "gpt-4.1-mini")?, "gpt-4.1-mini")
     }
 }
 

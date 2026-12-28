@@ -1,0 +1,169 @@
+namespace onset.mcp.server
+
+// Made-up servers on this Mac: pages that answer over HTTP, and `workers/fake_mcp.py`.
+
+priv const KEY: str = "made-up-key"
+
+priv fn soon(ms: u64) -> u64 { std.perf.now_ns() + ms * 1_000_000 }
+
+priv fn page(when: str, status: u64, body: str) -> onset.update.check.Page { onset.update.check.Page { path: "/mcp", when: when.clone(), status, body: body.clone() } }
+
+priv fn result(id: u64, members: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$members}}" }
+
+priv const TOOLS: str = "\"resultType\":\"complete\",\"ttlMs\":1,\"cacheScope\":\"public\",\"tools\":[{\"name\":\"search_flights\",\"description\":\"Finds flights.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"string\",\"x-mcp-header\":\"Airport\"}}},\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"book\",\"inputSchema\":{\"type\":\"object\"}}]"
+priv const FOUND: str = "\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Lisbon, 89 euros\\nPorto, 75 euros\"},{\"type\":\"image\",\"data\":\"aaaa\",\"mimeType\":\"image/png\"}],\"isError\":false"
+
+priv fn failed<T>(result: Result<T, onset.mcp.trouble.Trouble>) -> str { if result is .Err(why) { why.words() } else { "it worked" } }
+
+priv fn listed(address: str, key: str, ms: u64) -> Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble> needs { System } {
+    match move (try open(address, .None, key, onset.mcp.program.Places {})) {
+        .Ok(it) => {
+            let own = move it
+            let made = try own.list("flights", "Flights", soon(ms), { => false })
+            end(move own, true)
+            made
+        }
+        .Err(why) => .Err(why)
+    }
+}
+
+priv fn list_and_call(address: str) needs { System } fails { onset.mcp.trouble.Trouble } {
+    let server = open(address, .None, KEY, onset.mcp.program.Places {})?
+    errdefer end(move server, true)
+    let tools = server.list("flights", "Flights", soon(5_000), { => false })?
+    assert tools.len() == 2 && tools[0].name == "search_flights" && tools[0].only_reads && !tools[1].only_reads
+    let input = onset.mcp.wire.read_json("{\"from\":\"Zürich\"}") ?? std.json.Value.Null
+    assert server.call(tools[0], input, soon(5_000), { => false })? == "Lisbon, 89 euros\nPorto, 75 euros\n(a picture)"
+    end(move server, false)
+}
+
+test "a server of today gets its version and its tool beside every request, and no greeting" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let pages: Vec<onset.update.check.Page> = [
+            page("server/discover", 200, result(1, "\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\"],\"capabilities\":{\"tools\":{}}"))
+            page("tools/list", 200, result(2, TOOLS))
+            page("tools/call", 200, result(3, FOUND))
+        ]
+        let asked = onset.update.check.with_server(pages, { base =>
+            assert (try list_and_call("$base/mcp?apis=flights")) is .Ok(_)
+        })?
+        assert asked.len() == 3
+        for it in asked {
+            let low = onset.core.chars.ascii_lowercase(it)
+            assert it.starts_with("POST /mcp?apis=flights ") && low.contains("authorization: bearer $KEY\r\n") && low.contains("mcp-protocol-version: 2026-07-28\r\n")
+            assert low.contains("accept: application/json, text/event-stream\r\n") && it.contains("\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"") && !low.contains("mcp-session-id")
+        }
+        let call = onset.core.chars.ascii_lowercase(asked[2])
+        assert call.contains("mcp-method: tools/call\r\n") && call.contains("mcp-name: search_flights\r\n") && asked[2].contains("=?base64?WsO8cmljaA==?=")
+        assert asked[2].contains("\"name\":\"search_flights\",\"arguments\":{\"from\":\"Zürich\"}}}")
+    }
+}
+
+test "a server from before is greeted, keeps its session, and answers as events" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let events = "content-type: text/event-stream\r\n"
+        let news = ": hello\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}\n\nevent: message\ndata: "
+        let pages: Vec<onset.update.check.Page> = [
+            page("server/discover", 400, "Bad Request: Server not initialized")
+            onset.update.check.Page { path: "/mcp", when: "\"initialize\"", head: "${events}Mcp-Session-Id: made-up-session\r\n", body: "$news${result(2, "\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"a\",\"version\":\"1\"}")}\n\n" }
+            page("notifications/initialized", 202, "")
+            // It stays open after the answer, as a server may.
+            onset.update.check.Page { path: "/mcp", when: "tools/list", head: events, body: "$news${result(3, TOOLS)}\n\n", hold_ms: 300 }
+        ]
+        let asked = onset.update.check.with_server(pages, { base => assert listed("$base/mcp", "", 5_000) is .Ok(tools) && tools.len() == 2 })?
+        let last = ""
+        let pings: u64 = 0
+        for it in asked {
+            if it.contains("tools/list") { last = onset.core.chars.ascii_lowercase(it) }
+            if it.contains("\"id\":9,\"result\":{}") { pings += 1 }
+            assert !onset.core.chars.ascii_lowercase(it).contains("authorization")
+        }
+        assert last.contains("mcp-session-id: made-up-session\r\n") && last.contains("mcp-protocol-version: 2025-06-18\r\n") && !last.contains("_meta") && pings == 2
+    }
+}
+
+test "what a server refuses is a sentence, and never the key" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let sign_in = onset.update.check.Page { path: "/mcp", status: 401, head: "WWW-Authenticate: Bearer resource_metadata=\"https://a.example/x\"\r\n" }
+        let refusal = "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32000,\"message\":\"No credit for made-up-key\\u202e today\"}}"
+        let greeting = result(2, "\"protocolVersion\":\"2025-11-25\"")
+        let cases: Vec<(Vec<onset.update.check.Page>, str, onset.mcp.trouble.Trouble)> = [
+            ([sign_in], "", .NeedsSignIn)
+            ([page("", 401, "")], "", .NeedsKey)
+            ([page("", 401, "")], KEY, .BadKey)
+            ([page("", 429, "")], KEY, .Busy)
+            ([page("", 404, "<html>")], "", .NoServer)
+            ([page("", 200, "<html>")], "", .NoServer)
+            ([page("", 503, "")], "", .Refused("HTTP 503"))
+            ([page("discover", 400, "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32022,\"message\":\"no\",\"data\":{\"supported\":[\"2031-01-01\"]}}}")], "", .OtherVersion)
+            ([page("discover", 400, ""), page("\"initialize\"", 200, greeting), page("initialized", 202, ""), page("tools/list", 200, refusal)], KEY, .Refused("No credit for … today"))
+        ]
+        for (pages, key, why) in cases { let _ = onset.update.check.with_server(pages, { base => std.test.assert_eq("why", failed(listed("$base/mcp", key, 5_000)), why.words()) })? }
+        assert failed(listed("http://127.0.0.1:9/mcp", "", 2_000)) == offline()
+        for address in ["http://tools.example.com/mcp", "https://me:secret@tools.example.com/mcp", "https://tools.example.com/m cp"] { assert listed(address, KEY, 100) is .Err(.BadAddress) }
+        let slow = onset.update.check.Page { path: "/mcp", body: "{}", pause_ms: 1_000 }
+        let _ = onset.update.check.with_server([slow], { base => assert listed("$base/mcp", "", 200) is .Err(.TooSlow) })?
+    }
+}
+
+priv fn offline() -> str { onset.mcp.trouble.Trouble.Offline.words() }
+
+test "a redirect is followed on the same server only" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let there = onset.update.check.Page { path: "/mcp/", when: "server/discover", body: result(1, "\"supportedVersions\":[\"2026-07-28\"]") }
+        let pages: Vec<onset.update.check.Page> = [onset.update.check.Page { path: "/mcp", status: 307, location: "/mcp/" }, there, onset.update.check.Page { path: "/mcp/", when: "tools/list", body: result(2, TOOLS) }]
+        let asked = onset.update.check.with_server(pages, { base => assert listed("$base/mcp", KEY, 5_000) is .Ok(_) })?
+        assert asked.len() == 3
+        let away = onset.update.check.Page { path: "/mcp", status: 307, location: "http://127.0.0.1:9/mcp" }
+        let _ = onset.update.check.with_server([away], { base => assert listed("$base/mcp", KEY, 5_000) is .Err(.NoServer) })?
+    }
+}
+
+priv fn fake(how: str) -> str needs { std.sys.Fs } { "'${std.sys.Fs.resolve("workers/fake_mcp.py") ?? ""}' $how" }
+
+test "a program answers, whichever version it speaks, and gets its key and little else" {
+    provide { std.sys.Host, onset.os.mac.http.System } {
+        for how in ["new", "old", "silent"] {
+            let server = open(fake(how), .Some("MADE_UP_KEY"), KEY, onset.mcp.program.Places { home: "/Users/nobody", path: "/usr/bin" })?
+            errdefer end(move server, true)
+            let tools = server.list("flights", "Flights", soon(20_000), { => false })?
+            assert tools.len() == 4
+            let input = onset.mcp.wire.read_json("{\"to\": \"Lis\\nbon\"}") ?? std.json.Value.Null
+            assert server.call(tools[0], input, soon(5_000), { => false })? == "search_flights {\"to\": \"Lis\\nbon\"}"
+            let told = server.call(tools[2], input, soon(5_000), { => false })?
+            // The key itself is taken out of whatever comes back.
+            assert told.contains("HOME LANG") && told.contains("MADE_UP_KEY PATH") && told.ends_with("key=…") && !told.contains("INFLECT")
+            // An answer that comes too late belongs to no other request.
+            assert (try server.call(tools[3], input, soon(200), { => false })) is .Err(.TooSlow)
+            assert server.call(tools[0], input, soon(5_000), { => false })?.starts_with("search_flights")
+            end(move server, false)
+        }
+    }
+}
+
+test "a program that is not there or ends says so" {
+    provide { std.sys.Host, onset.os.mac.http.System } {
+        assert listed("no-such-program-here --flag", "", 1_000) is .Err(.NoProgram(name)) && name == "no-such-program-here"
+        assert listed(fake("ends"), "", 5_000) is .Err(.Ended)
+        assert listed("npx 'half", "", 1_000) is .Err(.BadCommand)
+        assert listed("  ", "", 1_000) is .Err(.Empty)
+        // Where the key goes has to be known, and may not be what a program needs.
+        assert (try check("npx a", .None, KEY)) is .Err(.BadKeyText) && (try check("npx a", .Some("PATH"), KEY)) is .Err(.BadKeyText)
+        assert (try check("npx a", .Some("API_KEY"), KEY)) is .Ok(_)
+        assert (try check("https://a.example/mcp", .Some("X-Api-Key"), KEY)) is .Ok(_)
+        for bad in ["Host", "a b", "Mcp-Method", ""] { assert (try check("https://a.example/mcp", .Some(bad.clone()), KEY)) is .Err(.BadKeyText) }
+        assert (try check("https://a.example/mcp", .None, "two\r\nlines: x")) is .Err(.BadKeyText)
+    }
+}
+
+test "the words of a command are split as in Terminal, and nothing in them runs" {
+    assert onset.mcp.program.words("uvx some-server  --name \"a b\" 'c d' e\\ f ''")? == ["uvx", "some-server", "--name", "a b", "c d", "e f", ""]
+    assert onset.mcp.program.words("npx x; rm -rf $$HOME && `y`")? == ["npx", "x;", "rm", "-rf", "$$HOME", "&&", "`y`"]
+}
+
+test "an answer is cut, and keeps its lines" {
+    let long = onset.mcp.wire.read_json("{\"content\":[{\"type\":\"text\",\"text\":\"${"word ".repeat(5_000)}\"}]}") ?? std.json.Value.Null
+    assert std.text.char_count(words_of(long)) <= ANSWER_CHARS
+    let only_data = onset.mcp.wire.read_json("{\"content\":[],\"structuredContent\":{\"price\":89}}") ?? std.json.Value.Null
+    assert words_of(only_data) == "{\"price\":89}"
+}

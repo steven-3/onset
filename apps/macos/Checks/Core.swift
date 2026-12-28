@@ -81,7 +81,9 @@ let choice = defaultSettings().helper
 
 func words() {
     say("appBundleId", appBundleId())
-    for search in [nil, "parallel"] { say("answersConsent", answersConsent(service: "Claude", search: search)) }
+    for kind in [FfiProviderKind.anthropic(model: "m", keyRef: "k"), .chatGpt(model: "m", keyRef: "k"), .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", keyRef: nil)] {
+        for search in [nil, "parallel"] { say("answersConsent", answersConsent(service: FfiProviderConfig(id: "a", name: "Claude", kind: kind), search: search)) }
+    }
     say("answersWith", answersWith(service: "Claude"))
     say("answersUse", answersUse(service: "Claude"))
     say("askHint", askHint(shortcut: "Right ⌘"))

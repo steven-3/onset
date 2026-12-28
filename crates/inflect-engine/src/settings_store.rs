@@ -26,8 +26,11 @@ use std::path::{Path, PathBuf};
 /// Version 10 made word rules the start value of what writes Prompt. Every older file names the
 /// built-in model there, chosen or not, so it changes once. A connected service stays, and so
 /// does the built-in model chosen after it.
+/// Version 11 made `gpt-6-luna` the default model of OpenAI, which shuts the old one down on
+/// January 14, 2027. A service at OpenAI's own address that still has the old one gets the new one
+/// once. Any other model stays.
 /// `spoken_language` and `read_screen` needed no version: a file without them gets their defaults.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 10;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 11;
 const OLD_HISTORY_CAP: u32 = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +90,11 @@ impl SettingsStore {
                 if mode.kind == ModeKind::Prompt && mode.polish == built_in {
                     mode.polish = PolishBackend::Rules;
                 }
+            }
+        }
+        if doc.schema_version < 11 {
+            for provider in &mut settings.providers {
+                provider.kind.replace_shut_down_model();
             }
         }
         Ok(settings)

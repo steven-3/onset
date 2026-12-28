@@ -549,7 +549,7 @@ pub fn run(errand: u64, step: u32) -> i32 {
                 onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
                 onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
                 onset.os.homes.Environment, SecretsOfTheProcess, onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
-                onset.engine.adapters.WebSearch.Nowhere, onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+                onset.engine.adapters.WebSearch.Nowhere, onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real, onset.engine.runtime.Tools.Real
             } {
                 onset.engine.runtime.run_errand(errand, step)
             } }
@@ -560,7 +560,7 @@ pub fn run(errand: u64, step: u32) -> i32 {
             onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
             onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
             onset.core.ports.SecretStore.Remote(r), onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
-            onset.engine.adapters.WebSearch.Nowhere, onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
+            onset.engine.adapters.WebSearch.Nowhere, onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r), onset.engine.runtime.Tools.Nowhere
         } {
             onset.engine.runtime.run_errand(errand, step)
         } }
@@ -694,13 +694,13 @@ pub fn call(engine: u64, ask: u64, take: u64, world: u64, what: [u8], input: [u8
         let .Some(own) = move onset.os.context.share_of<Held>(engine) else { return 0 }
         let r = Rust { ask, take, world }
         if shelf_of(own.with({ h => h.world })) is .Some(_) {
-            provide { std.Unsafe } { provide { Host, Mac, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.os.homes.Environment, SecretsOfTheProcess, onset.engine.runtime.Plan.Real } {
+            provide { std.Unsafe } { provide { Host, Mac, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.os.homes.Environment, SecretsOfTheProcess, onset.engine.runtime.Plan.Real, onset.engine.runtime.Tools.Real } {
                 own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
             } }
             Shared.release_with(move own, drop_held)
             return 1
         }
-        provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.engine.runtime.Plan.Remote(r) } {
+        provide { std.Unsafe } { provide { Host, System, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.engine.runtime.Plan.Remote(r), onset.engine.runtime.Tools.Nowhere } {
             own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
         } }
         Shared.release_with(move own, drop_held)
@@ -708,7 +708,7 @@ pub fn call(engine: u64, ask: u64, take: u64, world: u64, what: [u8], input: [u8
     } }
 }
 
-fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) needs { Host, onset.engine.runtime.Hands, onset.engine.adapters.Models, onset.engine.runtime.Plan } {
+fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) needs { Host, onset.engine.runtime.Hands, onset.engine.adapters.Models, onset.engine.runtime.Plan, onset.engine.runtime.Tools } {
     match what {
         "start" => call_start(e, r)
         "stop" => call_stop(e, r)
@@ -766,6 +766,12 @@ fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) need
         "has_provider_api_key" => call_has_provider_api_key(e, r, input)
         "connect_search" => call_connect_search(e, r, input)
         "disconnect_search" => call_disconnect_search(e, r)
+        "tools" => r.answer<Vec<onset.engine.runtime.ToolServer>>(.Ok(e.tools()))
+        "look_at_tool" => r.answer<onset.engine.runtime.ToolLook>(.Ok(e.look_at_tool(decoded(r, "look_at_tool", input))))
+        "add_tool" => call_add_tool(e, r, input)
+        "change_tool" => call_change_tool(e, r, input)
+        "remove_tool" => call_remove_tool(e, r, input)
+        "test_tool" => r.answer<onset.engine.runtime.ToolLook>(.Ok(e.test_tool(decoded<str>(r, "test_tool", input))))
         "test_search" => r.answer<onset.llm.http.Verdict>(try { e.test_search()? })
         "check_permission" => call_check_permission(e, r, input)
         "access" => call_access(e, r)
@@ -1103,6 +1109,30 @@ fn call_delete_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: 
 fn call_has_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
     let i: onset.core.ids.SecretRef = decoded(r, "has_provider_api_key", input)
     r.answer<bool>(try { e.has_provider_api_key(i)? })
+}
+
+@derive(std.Json) priv struct AddTool { new: onset.engine.runtime.NewTool, allowed: Vec<str> }
+@derive(std.Json) priv struct ChangeTool { id: str, is_on: bool, allowed: Vec<str> }
+
+fn call_add_tool(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: AddTool = decoded(r, "add_tool", input)
+    r.answer<str>(try { e.add_tool(i.new, i.allowed)? })
+}
+
+fn call_change_tool(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: ChangeTool = decoded(r, "change_tool", input)
+    r.answer<Nothing>(try {
+        e.change_tool(i.id, i.is_on, i.allowed)?
+        Nothing {}
+    })
+}
+
+fn call_remove_tool(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: str = decoded(r, "remove_tool", input)
+    r.answer<Nothing>(try {
+        e.remove_tool(i)?
+        Nothing {}
+    })
 }
 
 fn call_connect_search(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {

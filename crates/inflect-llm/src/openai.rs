@@ -168,12 +168,14 @@ impl OpenAiCompatibleProvider {
         self.base_url.host() == "openrouter.ai" && self.model == "deepseek/deepseek-v4.1-flash-1214"
     }
 
-    /// Cerebras and xAI run their default models with reasoning unless asked not to. That takes the
-    /// time and the token limit of a dictation, and none of it reaches the text.
+    /// Cerebras, xAI and OpenAI run their default models with reasoning unless asked not to. That
+    /// takes the time and the token limit of a dictation, and none of it reaches the text.
     fn reasoning_effort(&self) -> Option<&'static str> {
         matches!(
             (self.base_url.host(), self.model.as_str()),
-            ("api.cerebras.ai", "qwen-3.8-27b") | ("api.grok.com", "grok-4.3")
+            ("api.cerebras.ai", "qwen-3.8-27b")
+                | ("api.grok.com", "grok-4.3")
+                | ("api.openai.com", "gpt-6-luna")
         )
         .then_some("none")
     }
@@ -183,7 +185,9 @@ impl OpenAiCompatibleProvider {
             return false;
         }
         let m = self.model.as_str();
-        m.starts_with("gpt-5") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4")
+        ["gpt-5", "gpt-6", "o1", "o3", "o4"]
+            .iter()
+            .any(|family| m.starts_with(family))
     }
 }
 
@@ -406,6 +410,17 @@ mod tests {
             let body = request(host, model);
             assert_eq!(body["reasoning_effort"], "none");
             assert_eq!(body["max_tokens"], 1_024);
+        }
+    }
+
+    #[test]
+    fn openais_default_is_asked_not_to_reason_and_gets_the_new_limit() {
+        let preset = inflect_core::find_provider_preset("openai").expect("preset");
+        let body = request("api.openai.com", preset.default_model);
+        assert_eq!(body["reasoning_effort"], "none");
+        assert_eq!(body["max_completion_tokens"], 1_024);
+        for old in ["max_tokens", "temperature"] {
+            assert!(body.get(old).is_none(), "{old}");
         }
     }
 

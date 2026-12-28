@@ -558,6 +558,82 @@ public struct FfiHelperServer: Hashable, Sendable, Codable {
     }
 }
 
+/// A server with tools that Buddy may use. Its key is in the Keychain and not here.
+public struct FfiHelperTool: Hashable, Sendable, Codable {
+    public var id: String
+    public var name: String
+    public var reach: String
+    public var keyName: String?
+    public var isOn: Bool
+    public var allowed: [String]
+}
+
+/// What the user typed to connect a server with tools.
+public struct FfiNewTool: Hashable, Sendable, Codable {
+    public var name: String
+    /// An https address, or a command.
+    public var reach: String
+    /// Empty for a bearer token.
+    public var keyName: String
+    public var key: String
+
+    public init(name: String, reach: String, keyName: String, key: String) {
+        self.name = name
+        self.reach = reach
+        self.keyName = keyName
+        self.key = key
+    }
+}
+
+/// A connected server with tools, for the Buddy page.
+public struct FfiToolServer: Hashable, Sendable, Codable, Identifiable {
+    public var id: String
+    public var name: String
+    /// Its host, or its command.
+    public var place: String
+    public var isOn: Bool
+    /// What Buddy can do with it.
+    public var line: String
+    public var allowed: [String]
+
+    public init(id: String, name: String, place: String, isOn: Bool, line: String, allowed: [String]) {
+        self.id = id
+        self.name = name
+        self.place = place
+        self.isOn = isOn
+        self.line = line
+        self.allowed = allowed
+    }
+}
+
+/// One tool of a server.
+public struct FfiToolRow: Hashable, Sendable, Codable, Identifiable {
+    public var name: String
+    public var title: String
+    public var about: String
+    /// Whether Buddy can use it at all. He only uses those that say that they change nothing.
+    public var canUse: Bool
+    public var id: String { name }
+
+    public init(name: String, title: String, about: String, canUse: Bool) {
+        self.name = name
+        self.title = title
+        self.about = about
+        self.canUse = canUse
+    }
+}
+
+/// What a server answered when it was asked for its tools, or in a sentence why it did not.
+public struct FfiToolLook: Hashable, Sendable, Codable {
+    public var trouble: String?
+    public var tools: [FfiToolRow]
+
+    public init(trouble: String?, tools: [FfiToolRow]) {
+        self.trouble = trouble
+        self.tools = tools
+    }
+}
+
 public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var waiting: Bool
     public var finished: Bool
@@ -583,10 +659,12 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var keepTalks: Bool
     /// The connected web search. Only the engine changes it, with its key.
     public var webSearch: String?
+    /// The connected servers with tools. Only the engine changes them, with their keys.
+    public var tools: [FfiHelperTool]
     /// The last place the weather was shown for. Only the resident process writes it.
     public var weatherPlace: String?
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, keepTalks: Bool = false, webSearch: String?, weatherPlace: String? = nil) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, keepTalks: Bool = false, webSearch: String?, tools: [FfiHelperTool] = [], weatherPlace: String? = nil) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -609,6 +687,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.readWindow = readWindow
         self.keepTalks = keepTalks
         self.webSearch = webSearch
+        self.tools = tools
         self.weatherPlace = weatherPlace
     }
 }
@@ -2327,6 +2406,8 @@ public enum FfiSearched: String, Hashable, Sendable, Codable {
     case badKey = "BadKey"
     case noCredit = "NoCredit"
     case failed = "Failed"
+    /// A tool of the user was asked.
+    case tool = "Tool"
 }
 
 public enum FfiTalkDone: Hashable, Sendable {

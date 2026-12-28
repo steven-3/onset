@@ -63,6 +63,9 @@ enum Order {
     /// With its key.
     ConnectSearch(str)
     DisconnectSearch
+    AddTool { server: onset.core.settings.HelperTool, key: str }
+    ChangeTool { id: str, is_on: bool, allowed: Vec<str> }
+    RemoveTool(str)
     OpenPermissionSettings(onset.core.error.PermissionKind)
     BeginDictation(onset.core.session.RecordingTrigger)
     EndDictation
@@ -208,6 +211,9 @@ fn Actor.carry_out(mut a: Actor, order: Order) needs { Ports } fails { onset.cor
         .DeleteKey(key) => onset.core.ports.SecretStore.delete(key)?
         .ConnectSearch(key) => a.connect_search(key)?
         .DisconnectSearch => a.disconnect_search()?
+        .AddTool { server, key } => a.add_tool(server, key)?
+        .ChangeTool { id, is_on, allowed } => a.change_tool(id, is_on, allowed)?
+        .RemoveTool(id) => a.remove_tool(id)?
         .OpenPermissionSettings(kind) => onset.core.ports.Permissions.open_settings(kind)?
         .BeginDictation(trigger) => a.begin_dictation(trigger)?
         .EndDictation => a.end_dictation_at(epoch_ms())

@@ -75,9 +75,15 @@ extension Behavior {
             guard let event = agenda.days.flatMap(\.events).first else { throw EngineFailure(message: "Days without the event") }
             precondition(event.title == "Dentist" && buddy.spoken.contains("Dentist"))
             try buddy.click(.step(.event(id: event.id)))
+            // The same days beside each other, without a service, and a click still opens the event.
+            try await buddy.say("Can you put it in a horizontal format?")
+            guard case .agenda(let turned)? = buddy.threads.show else { throw EngineFailure(message: "No days after turning them") }
+            precondition(turned.layout == (agenda.days.count > 1 ? .columns : .list) && turned.days.count == agenda.days.count && buddy.engine.questions.isEmpty)
+            precondition(buddy.spoken.contains("Dentist"), buddy.spoken)
+            try buddy.click(.step(.event(id: event.id)))
             try await buddy.escape()
             precondition(buddy.card == nil)
-            print("PASS the week is shown as days, and a click opens the event")
+            print("PASS the week is shown as days, below or beside each other, and a click opens the event")
             return
         }
         throw EngineFailure(message: "The event is in neither week")
@@ -250,6 +256,13 @@ extension Behavior {
         engine.answer = { .answered(id: $0, answer: "Far.") }
         try await buddy.say("How far is the moon?")
         precondition(engine.questions.count == 1 && !engine.questions[0].contains("landlord") && !engine.questions[0].contains("key back"), "\(engine.questions)")
+        try await buddy.escape()
+
+        // A visual that comes with an answer stands below it, and its line is seen by nobody.
+        engine.answer = { .answered(id: $0, answer: "Take the direct one.\nSHOW: {\"title\":\"Lisbon to Oslo\",\"blocks\":[{\"type\":\"compare\",\"items\":[{\"label\":\"Direct\",\"value\":\"$240\"},{\"label\":\"One stop\",\"value\":\"$165\"}]}]}") }
+        try await buddy.say("Which of the two should I take?")
+        guard case .board(let board)? = buddy.threads.show else { throw EngineFailure(message: "No visual: \(String(describing: buddy.card))") }
+        precondition(board.title == "Lisbon to Oslo" && buddy.card?.line == "Take the direct one." && buddy.spoken.contains("$165"), buddy.spoken)
         try await buddy.escape()
 
         // In a chat the card stays after a click.

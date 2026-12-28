@@ -37,7 +37,61 @@ impl ProviderKind {
             }
         }
     }
+
+    /// An account or a model may still not be allowed to.
+    pub fn own_search(&self) -> OwnSearch {
+        match self {
+            Self::ChatGpt { .. } => OwnSearch::Included,
+            Self::Anthropic { .. } => OwnSearch::Paid,
+            // Google wants its Search Suggestions shown beside such an answer, and the card has none yet.
+            Self::Gemini { .. } => OwnSearch::No,
+            Self::OpenAiCompatible { base_url, .. } if searches_itself(base_url) => OwnSearch::Paid,
+            Self::OpenAiCompatible { .. } | Self::LocalLlama { .. } => OwnSearch::No,
+        }
+    }
+
+    /// Puts today's default where a service still has the old one of OpenAI.
+    pub fn replace_shut_down_model(&mut self) {
+        if let Self::OpenAiCompatible {
+            base_url, model, ..
+        } = self
+            && model == OLD_OPENAI_MODEL
+            && host_of(base_url) == "api.openai.com"
+        {
+            *model = "gpt-6-luna".to_owned();
+        }
+    }
 }
+
+/// How a service looks something up by itself, with the account the user has there. Only the Blood
+/// engine lets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OwnSearch {
+    No,
+    /// The plan includes it.
+    Included,
+    /// Each search costs.
+    Paid,
+}
+
+fn searches_itself(base_url: &str) -> bool {
+    matches!(
+        host_of(base_url).as_str(),
+        "api.openai.com" | "api.grok.com" | "openrouter.ai"
+    )
+}
+
+/// The host of an https address, and "" for any other.
+fn host_of(base_url: &str) -> String {
+    let url = base_url.trim().to_ascii_lowercase();
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// OpenAI's default until settings version 11. OpenAI shuts it down on January 14, 2027.
+const OLD_OPENAI_MODEL: &str = "gpt-4.1-mini";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderConfig {
@@ -79,7 +133,7 @@ pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
         id: "openai",
         name: "OpenAI",
         base_url: "https://api.openai.com/v1",
-        default_model: "gpt-4.1-mini",
+        default_model: "gpt-6-luna",
         requires_api_key: true,
     },
     ProviderPreset {

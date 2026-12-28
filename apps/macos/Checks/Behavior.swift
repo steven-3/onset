@@ -481,7 +481,7 @@ struct Behavior {
         try await clickControl("Turn on Buddy")
         precondition(store.settings.helper.talk, "Turn on Buddy left it off")
         try expect(visibleWords(), shows: ["choose who answers", CoreCopy.answersOther], hides: ["Turn on Buddy"], "Buddy without a service")
-        try expect(await words(ChatGptSheet(answers: true)), shows: [answersConsent(service: "ChatGPT", search: nil), CoreCopy.chatgptContinue],
+        try expect(await words(ChatGptSheet(answers: true)), shows: [answersConsent(service: plan.record, search: nil), CoreCopy.chatgptContinue],
                    hides: ["Fix my slips"], "ChatGPT, asked to answer")
         precondition(store.settings.helper.answers == nil, "ChatGPT answers before anybody signed in")
         engine.chatgpt.state = .waitingForBrowser
@@ -493,11 +493,12 @@ struct Behavior {
         try expect(visibleWords(), shows: [CoreCopy.answersOn], hides: ["Fix my slips"], "ChatGPT, connected to answer")
         precondition(store.settings.helper.answers == .chatgpt && store.settings.fixSlips == nil, "Connecting ChatGPT to answer did something else")
         store.update { $0.helper.answers = nil }
-        engine.createProvider(ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil)))
-        try expect(await words(TalkGroup(picked: "test"), of: Store(engine)), shows: [answersUse(service: "Test"), answersConsent(service: "Test", search: nil)],
-                   hides: [answersConsent(service: "ChatGPT", search: nil)], "Buddy with another service picked")
+        let test = ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))
+        engine.createProvider(test)
+        try expect(await words(TalkGroup(picked: "test"), of: Store(engine)), shows: [answersUse(service: "Test"), answersConsent(service: test.record, search: nil), "It cannot search the web."],
+                   hides: [answersConsent(service: plan.record, search: nil)], "Buddy with another service picked")
         engine.deleteProvider("test")
-        try expect(await words(BuddyPage()), shows: [answersUse(service: "ChatGPT"), answersConsent(service: "ChatGPT", search: nil)], "Buddy beside a connected service")
+        try expect(await words(BuddyPage()), shows: [answersUse(service: "ChatGPT"), answersConsent(service: plan.record, search: nil)], "Buddy beside a connected service")
         try await clickControl("helper.answers")
         precondition(store.settings.helper.answers == .chatgpt, "One click did not choose the connected service")
         engine.helper.connections = HelperSample(nil).desk.connections(around: FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false))
@@ -517,9 +518,29 @@ struct Behavior {
         try expect(visibleWords(), shows: [CoreCopy.serviceBadKey, "No such key."], "The test of a wrong key")
         precondition(engine.helperRequests.contains { if case .searchKey(.refused) = $0 { true } else { false } }, "The row did not hear of a wrong key")
         store.reload()
-        try expect(await words(BuddyPage(), of: Store(engine)), shows: [answersConsent(service: "ChatGPT", search: "parallel")],
-                   hides: [answersConsent(service: "ChatGPT", search: nil)], "Buddy with a web search")
+        try expect(await words(BuddyPage(), of: Store(engine)), shows: [answersConsent(service: plan.record, search: "parallel")],
+                   hides: [answersConsent(service: plan.record, search: nil)], "Buddy with a web search")
         engine.disconnectSearch()
+        // A server with tools: only one that answers is connected, and only with what Buddy can use.
+        let look = engine.toolLook
+        engine.toolLook = FfiToolLook(trouble: "It wants a key. Enter the one that its maker gave you.", tools: [])
+        let toolStore = Store(engine)
+        try expect(await words(ToolsGroup { _ in }, of: toolStore), shows: ["No tools yet", "Add a tool…"], "Buddy without tools")
+        try expect(await words(ToolSheet(id: nil, reach: "npx flights"), of: toolStore), shows: ["with your rights"], "A tool that is a program")
+        try expect(await words(ToolSheet(id: nil, reach: "https://flights.example.com/mcp"), of: toolStore), shows: ["API key", "Connect"], hides: ["with your rights"], "A new tool")
+        try await clickControl("Connect")
+        try expect(visibleWords(), shows: ["It wants a key."], "A tool without its key")
+        precondition(engine.tools.isEmpty, "A tool that did not answer was connected")
+        engine.toolLook = look
+        try await clickControl("Connect")
+        try expect(visibleWords(), shows: ["Search flights", "Book flight", "so they stay off", "Remove…", "Done"], hides: ["API key"], "A connected tool")
+        precondition(engine.tools.first?.allowed == ["search_flights", "compare_days"], "A new tool may do \(engine.tools)")
+        try await clickControl("helper.tools.compare_days")
+        precondition(engine.tools.first?.allowed == ["search_flights"], "The switch of one tool did nothing")
+        try expect(await words(ToolsGroup { _ in }, of: toolStore), shows: ["flights.example.com", "Search flights", "Another one"], "Buddy with a tool")
+        try await clickControl("helper.tools.flights.example.com")
+        precondition(engine.tools.first?.isOn == false, "The switch of a server did nothing")
+        engine.tools = []
         // The place he remembers for the weather is on the page, and one click forgets it.
         (engine.settings.helper.talk, engine.settings.helper.weatherPlace) = (true, "Lisbon")
         try expect(await words(BuddyPage(), of: Store(engine)), shows: ["What Buddy can show", "Weather in Lisbon", "Forget"], "Buddy with a place for the weather")

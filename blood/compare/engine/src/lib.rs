@@ -417,6 +417,11 @@ impl Engine {
         self.run("disconnect_search", &())
     }
 
+    /// Any of the calls about the servers with tools, as `blood/ffi/mac/calls.blood` has them. Only Blood has any.
+    pub fn about_tools(&self, call: &str, input: &Value) -> Result<Value> {
+        self.call(call, input)
+    }
+
     pub fn test_search(&self) -> Result<ConnectionVerdict> {
         self.call::<world::Verdict>("test_search", &()).map(Into::into)
     }

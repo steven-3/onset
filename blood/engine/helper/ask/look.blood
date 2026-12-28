@@ -43,6 +43,8 @@ enum Subject {
     Shot { path: str }
     Dictations(onset.engine.helper.ask.recall.Wanted)
     Mac(onset.engine.helper.ask.mac.Part)
+    /// Of the calendar and the reminders. Nothing is fetched for them, see `turn`.
+    Days(onset.engine.helper.ask.ahead.Days)
 }
 
 struct Card {
@@ -87,6 +89,7 @@ fn Subject.fetch(s: Subject) -> Option<Fetch> {
         .Shot { path } => if path.is_empty() { .None } else { .Some(.Shot { path: path.clone() }) }
         .Dictations(it) => .Some(.Dictations(it.clone()))
         .Mac(part) => .Some(.Mac(part))
+        .Days(_) => .None
     }
 }
 
@@ -138,7 +141,7 @@ fn Subject.card(s: Subject, found: Found, zone: onset.engine.helper.agenda.Zone,
             let it = onset.engine.helper.ask.mac.told(part, state)
             Card { alert: it.alert.clone(), show: if it.show is .Some(mac) { .Some(.Mac(mac.clone())) } else { .None } }
         }
-        (.Dictations(_), _) | (.Mac(_), _) => Card { alert: failed(.Failed) }
+        (.Dictations(_), _) | (.Mac(_), _) | (.Days(_), _) => Card { alert: failed(.Failed) }
         (.Weather(wanted), _) => Card { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.weather_unknown(wanted.place), ""), can_ask_again: true }
     }
 }

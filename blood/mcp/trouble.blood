@@ -1,0 +1,67 @@
+/// Why a server with tools, or one of its tools, did not do what Buddy wanted. No sentence here says a key.
+namespace onset.mcp.trouble
+
+@derive(Eq)
+pub enum Trouble {
+    /// Neither an address nor a command.
+    Empty
+    /// Not https and not this Mac, or with a name and password in it.
+    BadAddress
+    /// A quote without its end.
+    BadCommand
+    /// The key, or the place where it goes, holds what neither a request nor a program takes.
+    BadKeyText
+    /// The program of a command is in none of the usual places.
+    NoProgram(str)
+    /// It ended before it answered.
+    Ended
+    Offline
+    TooSlow
+    /// Whoever asked wants no answer any more.
+    Cancelled
+    /// Something else answers there.
+    NoServer
+    /// It speaks only versions that Onset does not know.
+    OtherVersion
+    /// It takes nobody without a key.
+    NeedsKey
+    /// It wants a sign-in in the browser.
+    NeedsSignIn
+    BadKey
+    Busy
+    NoTools
+    /// No such tool, or one that the user did not allow.
+    NotAllowed
+    /// It may change something, and the user did not click.
+    NeedsClick
+    /// It wants to know more before it goes on.
+    AsksBack
+    /// What the server said instead of a result. Written by a stranger.
+    Refused(str)
+}
+
+/// One sentence or two for the user.
+pub fn Trouble.words(why: Trouble) -> str {
+    match why {
+        .Empty => "Enter the address of the tool, or the command that starts it."
+        .BadAddress => "The address has to start with https:// and must not hold a name or a password."
+        .BadCommand => "A quotation mark in the command has no partner."
+        .BadKeyText => "This key, or the name of its field, holds characters that cannot be sent."
+        .NoProgram(name) => "“$name” is not on this Mac. Install it first, or give its whole path."
+        .Ended => "The program ended before it answered. Run the command in Terminal to see why."
+        .Offline => "The server cannot be reached. Check the address and your connection."
+        .TooSlow => "It did not answer in time. Try again in a moment."
+        .Cancelled => "Cancelled."
+        .NoServer => "No tool server answers there. Such an address often ends in /mcp."
+        .OtherVersion => "It speaks a version of MCP that Onset does not know yet."
+        .NeedsKey => "It wants a key. Enter the one that its maker gave you."
+        .NeedsSignIn => "It wants a sign-in in the browser, which Buddy cannot do yet. If its maker gives out keys, enter one."
+        .BadKey => "It did not take the key."
+        .Busy => "It takes no more requests right now. Your account there may be used up."
+        .NoTools => "It has no tools that Buddy can use."
+        .NotAllowed => "Buddy may not use this tool."
+        .NeedsClick => "This tool may change something, and Buddy only uses tools that look things up."
+        .AsksBack => "It wants to ask something first, which Buddy cannot answer yet."
+        .Refused(said) => if said.is_empty() { "It answered with an error." } else { "It said: $said" }
+    }
+}

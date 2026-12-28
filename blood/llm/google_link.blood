@@ -1,0 +1,30 @@
+/// The address of a page that Gemini cites. It is not the page's own: it leads to Google, which sends the browser on.
+/// The site is only in the title beside it. Sources are plain addresses everywhere, so the site travels behind the "#",
+/// which belongs to nobody in these addresses, and is taken off before one is opened.
+namespace onset.llm.google_link
+
+const START: str = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+
+@derive(Eq)
+pub struct Link { pub url: str, pub site: str }
+
+/// `site` is what Google says. Any other address stays as it is.
+fn join(url: str, site: str) -> str { if url.starts_with(START) && !url.contains("#") && is_a_site(site) { "$url#$site" } else { url.clone() } }
+
+/// `None` for any other address, and for one whose site is not known.
+pub fn split(address: str) -> Option<Link> {
+    if !address.starts_with(START) { return .None }
+    let at = onset.core.strings.find(address, { c => c == '#' })?
+    let site: str = address[at + 1..].clone()
+    if !is_a_site(site) { return .None }
+    .Some(Link { url: address[..at].clone(), site })
+}
+
+/// "example.com" and not the headline of a page, which could be made to look like any site.
+priv fn is_a_site(name: str) -> bool {
+    let bytes: [u8] = name
+    if bytes.len() == 0 || bytes.len() > 253 { return false }
+    for b in bytes { if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '-') { return false } }
+    let last = onset.core.strings.rfind(name, { c => c == '.' }) ?? 0
+    last > 0 && last + 1 < bytes.len() && bytes[last + 1] >= 'a' && bytes[last + 1] <= 'z' && !name.contains("..")
+}

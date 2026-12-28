@@ -1,0 +1,175 @@
+/// A server with tools that is a program on this computer. The user typed the command that starts it. No shell reads
+/// that command, so nothing in it but the program and its words has a meaning. One line on a pipe is one message.
+namespace onset.mcp.program
+
+/// A program that never ends its line.
+const MOST_LINE: u64 = 4 * 1024 * 1024
+/// It ends when its input does. Then it is killed, with what it started.
+const GRACE_NS: u64 = 300_000_000
+
+pub bundle System = { onset.workers.process.System }
+
+/// What a program is told of this computer. Only the first thread may read the environment.
+pub struct Places {
+    pub home: str = ""
+    /// The folders with programs that Onset itself was given.
+    pub path: str = ""
+    pub temporary: str = ""
+    pub user: str = ""
+}
+
+pub fn Places.here() -> Places needs { std.sys.Env } { Places { home: std.sys.Env.var("HOME") ?? "", path: std.sys.Env.var("PATH") ?? "", temporary: std.sys.Env.var("TMPDIR") ?? "", user: std.sys.Env.var("USER") ?? "" } }
+
+pub linear struct Program { helper: onset.workers.process.Helper, said: std.bytes.Bytes }
+
+/// The words of a command: split at spaces, with quotation marks around what holds some.
+pub fn words(command: str) -> Vec<str> fails { onset.mcp.trouble.Trouble } {
+    let out: Vec<str> = []
+    let word = ""
+    let has_word = false
+    // The one that is open.
+    let quote: Option<u32> = .None
+    let is_escaped = false
+    for c in command.chars() {
+        let code: u32 = c
+        if onset.core.chars.is_control(c) && c != '\t' && c != '\n' && c != '\r' { fail .BadCommand }
+        if is_escaped {
+            word.push_char(c)
+            is_escaped = false
+        } else if c == '\\' && quote != .Some('\'') {
+            is_escaped = true
+            has_word = true
+        } else if quote is .Some(_) {
+            if quote == .Some(code) { quote = .None } else { word.push_char(c) }
+        } else if c == '"' || c == '\'' {
+            quote = .Some(code)
+            has_word = true
+        } else if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            if has_word { out.push(std.mem.replace(mut word, "")) }
+            has_word = false
+        } else {
+            word.push_char(c)
+            has_word = true
+        }
+    }
+    if quote is .Some(_) || is_escaped { fail .BadCommand }
+    if has_word { out.push(word) }
+    if out.is_empty() || out[0].is_empty() { fail .Empty }
+    out
+}
+
+/// Where programs are. An app gets no `PATH` of a terminal.
+priv fn folders(p: Places) -> Vec<str> needs { std.sys.Fs } {
+    let all: Vec<str> = []
+    if p.home.starts_with("/") {
+        for own in [".local/bin", ".cargo/bin", ".bun/bin", ".volta/bin", ".npm-global/bin", ".deno/bin"] { all.push("${p.home}/$own") }
+        let node = "${p.home}/.nvm/versions/node"
+        let versions: Vec<str> = []
+        for one in std.sys.Fs.list(node) ?? [] { versions.push(one.name.clone()) }
+        // The newest first, as far as the names tell.
+        versions.sort_by { a, b => b.len().cmp(a.len()).then(b.cmp(a)) }
+        for version in versions { all.push("$node/$version/bin") }
+    }
+    for one in ["/opt/homebrew/bin", "/usr/local/bin"] { all.push(one.clone()) }
+    for one in p.path.split(":") { if one.starts_with("/") { all.push(one.clone()) } }
+    for one in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] { all.push(one.clone()) }
+    let out: Vec<str> = []
+    for one in all { if !out.contains(one) { out.push(one.clone()) } }
+    out
+}
+
+priv fn find(name: str, p: Places, folders: Vec<str>) -> str needs { System } fails { onset.mcp.trouble.Trouble } {
+    if name.contains("/") {
+        let path = if name.starts_with("~/") { "${p.home}${name[1..]}" } else { name.clone() }
+        if path.starts_with("/") && onset.workers.process.is_file(path) { return path }
+        fail .NoProgram(name.clone())
+    }
+    onset.workers.process.first_file([onset.core.paths.join(it, name) for it in folders]) ?? fail onset.mcp.trouble.Trouble.NoProgram(name.clone())
+}
+
+/// `NAME=value` for the key.
+pub fn key_variable(name: Option<str>, key: str) -> str fails { onset.mcp.trouble.Trouble } {
+    let .Some(own) = name else { fail .BadKeyText }
+    let is_first = true
+    for c in own.chars() {
+        let is_letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        if !is_letter && (is_first || !(c >= '0' && c <= '9')) { fail .BadKeyText }
+        is_first = false
+    }
+    match own { "" | "PATH" | "HOME" | "USER" | "TMPDIR" => fail .BadKeyText, _ => () }
+    if onset.core.strings.any(key, onset.core.chars.is_control) { fail .BadKeyText }
+    "$own=$key"
+}
+
+/// The program gets its key and what every program needs, and nothing else of the environment.
+pub fn open(command: str, key: Option<str>, p: Places) -> Program needs { System } fails { onset.mcp.trouble.Trouble } {
+    let all = words(command)?
+    let folders = folders(p)
+    let program = find(all[0], p, folders)?
+    // A script asks for `node` or `python3`, which is most often beside it.
+    let variables: Vec<str> = ["PATH=${onset.workers.process.folder_of(program)}:${std.text.join(folders, ":")}", "LANG=en_US.UTF-8"]
+    for (name, value) in [("HOME", p.home.clone()), ("TMPDIR", p.temporary.clone()), ("USER", p.user.clone())] { if !value.is_empty() { variables.push("$name=$value") } }
+    if key is .Some(it) { variables.push(it.clone()) }
+    match move (try onset.workers.process.start_in(program, all[1..].to_vec(), .Some(variables), false)) {
+        .Ok(helper) => Program { helper, said: std.bytes.Bytes.new() }
+        .Err(_) => fail onset.mcp.trouble.Trouble.NoProgram(all[0].clone())
+    }
+}
+
+/// `at_once` when it does not matter how it ends.
+pub fn end(move p: Program, at_once: bool) needs { System } {
+    let Program { helper, said } = move p
+    if at_once { onset.workers.process.kill(move helper) } else { onset.workers.process.end(move helper, mut said, GRACE_NS) }
+}
+
+pub fn Program.has_ended(mut p: Program) -> bool { p.helper.has_ended() }
+
+pub fn Program.pid(p: Program) -> u32 { p.helper.pid() }
+
+/// One message. `line` holds no line break.
+pub fn Program.tell(mut p: Program, line: str, deadline: u64, is_cancelled: () -> bool) fails { onset.mcp.trouble.Trouble } {
+    match try p.helper.write(std.bytes.of_str("$line\n"), deadline, is_cancelled) {
+        .Ok(_) => ()
+        // Half a message, and nothing after it means anything.
+        .Err(.Gone) | .Err(.TimedOut { written: true }) | .Err(.Stopped { written: true }) => fail .Ended
+        .Err(.TimedOut { .. }) => fail .TooSlow
+        .Err(.Stopped { .. }) => fail .Cancelled
+    }
+}
+
+/// The answer to one of the requests `ids`, and to which. What else comes is no answer, or one that came too late.
+pub fn Program.hear(mut p: Program, ids: [u64], deadline: u64, is_cancelled: () -> bool) -> (u64, onset.mcp.wire.Reply) fails { onset.mcp.trouble.Trouble } {
+    loop {
+        let line = p.line(deadline, is_cancelled)?
+        for id in ids {
+            match onset.mcp.wire.read(line, id, false) {
+                .Reply(it) => return (id, it.clone())
+                .Question(answer) => {
+                    p.tell(answer, deadline, is_cancelled)?
+                    break
+                }
+                .Other => ()
+            }
+        }
+    }
+}
+
+priv fn Program.line(mut p: Program, deadline: u64, is_cancelled: () -> bool) -> str fails { onset.mcp.trouble.Trouble } {
+    let looked: u64 = 0
+    loop {
+        let all = p.said.view_of()
+        while looked < all.len() && all[looked] != '\n' { looked += 1 }
+        if looked < all.len() {
+            let line = std.text.from_utf8_lossy(all[..looked])
+            p.said.consume(looked + 1)
+            return line
+        }
+        if looked > MOST_LINE { fail .Ended }
+        match try p.helper.read_more(mut p.said, deadline, is_cancelled) {
+            .Ok(_) => ()
+            .Err(.Gone) => fail .Ended
+            .Err(.TimedOut { .. }) => fail .TooSlow
+            .Err(.Stopped { .. }) => fail .Cancelled
+        }
+    }
+}

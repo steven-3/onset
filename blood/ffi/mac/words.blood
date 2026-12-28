@@ -23,7 +23,7 @@ namespace onset.ffi.mac.words
 @derive(std.Json) priv struct Installed { installed: Vec<onset.core.model.InstalledModel>, chosen: Option<onset.core.ids.ModelId> }
 @derive(std.Json) priv struct LanguageModels { in_use: Option<onset.core.ids.ModelId>, about: str, needed: Option<str> }
 @derive(std.Json) priv struct Rewriting { id: str, size: str }
-@derive(std.Json) priv struct Asked { service: str, search: Option<str> }
+@derive(std.Json) priv struct Asked { service: onset.core.provider.ProviderConfig, search: Option<str> }
 @derive(std.Json) priv struct Consent { name: str, replaces: Option<str> }
 @derive(std.Json) priv struct Usage { modes: Vec<str>, fixes_slips: bool }
 @derive(std.Json) priv struct Delivered { pasted: bool, app_name: Option<str>, style: Option<onset.core.style.Style> }
@@ -190,7 +190,7 @@ fn call_about_words(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 nee
             let it: Asked = onset.ffi.mac.calls.read(input)?
             // There is one search so far, whatever its id.
             let search: Option<str> = if it.search is .Some(_) { .Some(onset.search.parallel.NAME.clone()) } else { .None }
-            to.say(onset.core.copy.answers_consent(it.service, search))
+            to.say(onset.core.copy.answers_consent(it.service.name, it.service.kind.own_search(), search))
         }
         "connections_missing" => {
             let names: Vec<str> = onset.ffi.mac.calls.read(input)?

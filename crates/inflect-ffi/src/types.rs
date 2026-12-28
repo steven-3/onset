@@ -1,14 +1,14 @@
 use inflect_core::{
     Activation, AppContext, AppStyles, AppliedStyle, AudioDevice, AudioLevel, BuildChannel,
     BuildInfo, DownloadPhase, DownloadProgress, EngineStatus, HelperServer, HelperSettings,
-    HelperTimer, HelperTold, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus, HotkeyBinding,
-    InflectError, InstalledModel, LanguageMenu, LearnedWord, Mode, ModeId, ModeKind, ModePick,
-    ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec, Modifier,
-    NotPastedReason, PasteBehavior, PasteLast, PermissionKind, PermissionState, PolishBackend,
-    ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol, RecordingTrigger,
-    SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind, SettingListSource,
-    SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule, Timings, UpdateChannel,
-    UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
+    HelperTimer, HelperTold, HelperTool, HistoryEntry, HistoryId, HistoryPolicy, HistoryStatus,
+    HotkeyBinding, InflectError, InstalledModel, LanguageMenu, LearnedWord, Mode, ModeId, ModeKind,
+    ModePick, ModelBenchmarks, ModelCapabilities, ModelId, ModelKind, ModelSource, ModelSpec,
+    Modifier, NotPastedReason, PasteBehavior, PasteLast, PermissionKind, PermissionState,
+    PolishBackend, ProviderConfig, ProviderId, ProviderKind, ProviderPreset, ProviderProtocol,
+    RecordingTrigger, SecretRef, SettingChoice, SettingDescriptor, SettingGroup, SettingKind,
+    SettingListSource, SettingPlatform, SettingValue, Settings, Style, StyleChoice, StyleRule,
+    Timings, UpdateChannel, UpdateSettings, VocabEntry, VocabId, VocabSource, WarmPolicy, copy,
 };
 use inflect_engine::{
     ChatGptState, ChatGptStatus, ConnectionVerdict, DiskUsage, HistoryQuery, HuggingFaceCandidate,
@@ -814,6 +814,18 @@ mirror! { both HelperServer:
     }
 }
 
+mirror! { both HelperTool:
+    #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+    pub struct FfiHelperTool {
+        pub id: String,
+        pub name: String,
+        pub reach: String,
+        pub key_name: Option<String>,
+        pub is_on: bool,
+        pub allowed: Vec<String>,
+    }
+}
+
 mirror! { both HelperTold:
     #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
     pub struct FfiHelperTold {
@@ -860,6 +872,8 @@ pub struct FfiHelperSettings {
     pub keep_talks: bool,
     /// The connected search. Only the engine changes it, with its key.
     pub web_search: Option<String>,
+    /// The connected servers with tools. Only the engine changes them, with their keys.
+    pub tools: Vec<FfiHelperTool>,
     pub weather_place: Option<String>,
 }
 
@@ -888,6 +902,7 @@ impl From<HelperSettings> for FfiHelperSettings {
             read_window: value.read_window,
             keep_talks: value.keep_talks,
             web_search: value.web_search,
+            tools: value.tools.into_iter().map(Into::into).collect(),
             weather_place: value.weather_place,
         }
     }
@@ -918,6 +933,7 @@ impl From<FfiHelperSettings> for HelperSettings {
             read_window: value.read_window,
             keep_talks: value.keep_talks,
             web_search: value.web_search,
+            tools: value.tools.into_iter().map(Into::into).collect(),
             weather_place: value.weather_place,
         }
     }

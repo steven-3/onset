@@ -72,30 +72,6 @@ struct ErrorBody { error: Option<Fault> }
 @derive(std.Json)
 struct Fault { code: Option<std.json.Value>, param: Option<std.json.Value> }
 
-@derive(std.Json)
-struct Event {
-    @std.Json(rename: "type")
-    kind: str
-    delta: Option<str>
-    annotation: Option<Annotation>
-    response: Option<Response>
-    error: Option<Fault>
-    code: Option<std.json.Value>
-}
-
-/// Of the kinds there are, only a citation of a web page has an address.
-@derive(std.Json)
-struct Annotation { url: Option<str> }
-
-@derive(std.Json)
-struct Response { error: Option<Fault>, incomplete_details: Option<Incomplete>, usage: Option<Usage> }
-
-@derive(std.Json)
-struct Incomplete { reason: Option<str> }
-
-@derive(std.Json, Copy)
-struct Usage { input_tokens: Option<u32>, output_tokens: Option<u32> }
-
 struct Refusal { status: i64, request: Option<str> = .None, code: Option<str>, param: Option<str> = .None }
 
 pub fn ChatGpt.new(id: onset.core.ids.ProviderId, model: str) -> ChatGpt needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
@@ -166,6 +142,8 @@ fn ChatGpt.ask(
         let answer = p.send(account, req, token, is_cancelled)?
         if onset.llm.http.is_good(answer.status) {
             let response = p.read(account, move answer, req.deadline_ns, is_cancelled, on_token)?
+            // With thoughts in them they are no measure of the text.
+            if req.thinks { response.completion_tokens = .None }
             response.infer_ms = onset.llm.http.ms_since(started)
             return response
         }
@@ -251,46 +229,15 @@ fn ChatGpt.read(
 }
 
 fn ChatGpt.follow(p: ChatGpt, mut events: onset.llm.http.Events, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.llm.chatgpt.failure.Failure } {
-    let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
-    loop {
-        let next = try { events.take(is_cancelled)? } catch { why => fail onset.llm.chatgpt.failure.of(why) }
-        let .Some(came) = next else { fail .Unreachable { detail: "the answer stopped before it was complete" } }
-        if is_cancelled() { fail .Cancelled }
-        let event = try { std.json.decode<Event>(onset.core.chars.trim(came.data))? } catch { _ => fail onset.llm.chatgpt.failure.of(.Llm("ChatGPT sent an unreadable piece of an answer")) }
-        match event.kind {
-            "response.output_text.delta" => {
-                let delta = event.delta ?? ""
-                if delta == "" { continue }
-                out.text.push(delta)
-                if !on_token(delta) { fail .Cancelled }
-            }
-            "response.output_text.annotation.added" => if event.annotation is .Some(it) && it.url is .Some(url) { out.sources.push(url.clone()) }
-            "response.web_search_call.in_progress" => {
-                // What stands before the first citation only said that it is going to look.
-                if out.sources.is_empty() {
-                    out.text = ""
-                    if !on_token("") { fail .Cancelled }
-                }
-            }
-            "response.completed" => {
-                if event.response is .Some(response) && response.usage is .Some(usage) {
-                    out.prompt_tokens = usage.input_tokens
-                    out.completion_tokens = usage.output_tokens
-                }
-                return out
-            }
-            "response.incomplete" => {
-                if event.response is .Some(response) && response.incomplete_details is .Some(details) && (details.reason ?? "") == "max_output_tokens" { fail .CutOff }
-                fail .Refused { detail: "ChatGPT did not complete the answer" }
-            }
-            "response.failed" | "error" => {
-                let fault = event.error.clone()
-                if event.response is .Some(response) && response.error is .Some(it) { fault = .Some(it.clone()) }
-                let code: Option<str> = match fault { .Some(it) => code_of(it.code), .None => .None }
-                let refusal = Refusal { status: 200, code: if code is .Some(_) { code } else { code_of(event.code) } }
-                fail refusal.failure(p.model)
-            }
-            _ => ()
+    try { onset.llm.responses.follow(mut events, is_cancelled, on_token)? } catch { why =>
+        fail match why {
+            .Lost(error) => onset.llm.chatgpt.failure.of(error)
+            .Cancelled => onset.llm.chatgpt.failure.Failure.Cancelled
+            .Unreadable => onset.llm.chatgpt.failure.of(.Llm("ChatGPT sent an unreadable piece of an answer"))
+            .BrokenOff => onset.llm.chatgpt.failure.Failure.Unreachable { detail: "the answer stopped before it was complete" }
+            .CutOff => onset.llm.chatgpt.failure.Failure.CutOff
+            .Incomplete => onset.llm.chatgpt.failure.Failure.Refused { detail: "ChatGPT did not complete the answer" }
+            .Refused { code, .. } => (Refusal { status: 200, code: code_of(code) }).failure(p.model)
         }
     }
 }

@@ -10,7 +10,7 @@ namespace onset.engine.runtime
 /// What the engine asks of the system. The C function of `Runner` provides all of it.
 pub bundle Ports = {
     onset.core.ports.AudioSource, onset.core.ports.SttEngine, onset.core.ports.SttInterrupt, onset.core.ports.HotkeyListener, onset.core.ports.TextInjector, onset.core.ports.Permissions, onset.core.ports.FrontApp,
-    onset.core.ports.SecretStore, onset.core.ports.ComputerMemory, onset.core.ports.EngineObserver, onset.engine.adapters.Models, onset.engine.adapters.WebSearch, Writers, Plan, Files, Hands
+    onset.core.ports.SecretStore, onset.core.ports.ComputerMemory, onset.core.ports.EngineObserver, onset.engine.adapters.Models, onset.engine.adapters.WebSearch, Writers, Plan, Tools, Files, Hands
 }
 
 pub bundle Files = { onset.engine.storage.Files, std.sys.Clock }

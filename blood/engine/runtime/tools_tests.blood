@@ -1,0 +1,24 @@
+namespace onset.engine.runtime
+
+priv fn kept(id: str, reach: str, allowed: Vec<str>) -> onset.core.settings.HelperTool { onset.core.settings.HelperTool { id: id.clone(), name: "Flights", reach: reach.clone(), key_name: .None, is_on: true, allowed: allowed.clone() } }
+
+test "a server gets a name and an id that a model can write" {
+    let typed = NewTool { name: "", reach: "", key_name: "", key: "" }
+    for (name, reach, want) in [
+        (" Google  Flights ", "https://a.example/mcp", "Google Flights")
+        ("", "https://mcp.example.com/mcp?key=made-up", "mcp.example.com")
+        ("", "npx -y @someone/flight-server", "flight-server")
+        ("", "/opt/tools/rail --quiet", "rail")
+    ] { std.test.assert_eq(reach, name_of_tool(NewTool { name: name.clone(), reach: reach.clone(), ..typed.clone() }), want) }
+    let others = [kept("google-flights", "a", []), kept("google-flights-2", "b", [])]
+    for (name, want) in [("Google Flights", "google-flights-3"), ("Flüge!", "fl-ge"), ("航班", "tool"), ("--A--", "a")] { std.test.assert_eq(name, id_of_tool(name, others), want) }
+}
+
+test "a row says what Buddy can do, and never a key in an address" {
+    let row = shown_server(kept("a", "https://mcp.example.com/mcp?key=made-up", ["search_flights", "compare_days"]))
+    assert row.place == "mcp.example.com" && row.line == "Search flights and compare days"
+    assert line_of_tools(kept("a", "", ["a", "b", "c", "d"])) == "A, b, c and d"
+    assert line_of_tools(kept("a", "", ["a", "b", "c", "d", "e"])) == "A, b, c and 2 more"
+    assert line_of_tools(kept("a", "", [])) == "Buddy may use none of its tools."
+    assert shown_server(kept("a", "uvx flights --quiet", ["a"])).place == "uvx flights --quiet"
+}

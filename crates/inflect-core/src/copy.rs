@@ -5,6 +5,7 @@
 use crate::history::{HistoryStatus, NotPastedReason, Rewrite, RewriteOutcome};
 use crate::mode::ModeKind;
 use crate::model::{LanguageModels, ModelCapabilities};
+use crate::provider::OwnSearch;
 use crate::settings::Activation;
 use crate::style::Style;
 
@@ -1282,9 +1283,9 @@ pub fn answers_with(service: &str) -> String {
     format!("Answer questions with {service}")
 }
 
-/// All that a question sends, before and after the switch is on. `search` is the name of the
-/// connected web search.
-pub fn answers_consent(service: &str, search: Option<&str>) -> String {
+/// All that a question sends, before and after the switch is on. `own` is how the service searches
+/// by itself, and `search` the name of the connected web search, which takes its place.
+pub fn answers_consent(service: &str, own: OwnSearch, search: Option<&str>) -> String {
     if let Some(name) = search {
         return format!(
             "{service} gets the words of your question and the time. \
@@ -1297,13 +1298,33 @@ pub fn answers_consent(service: &str, search: Option<&str>) -> String {
              a question about your screen also sends the text of that window, and then nothing is searched."
         );
     }
+    let gets = match own {
+        OwnSearch::No => format!(
+            "{service} gets the words of your question and the time. It cannot search the web."
+        ),
+        OwnSearch::Included => format!(
+            "{service} gets the words of your question and the time, and may search the web for the answer."
+        ),
+        OwnSearch::Paid => format!(
+            "{service} gets the words of your question and the time, and may search the web for the answer. \
+             The searches are paid with your own {service} account."
+        ),
+    };
+    let (not_then, not_searched) = if own == OwnSearch::No {
+        ("", "")
+    } else {
+        (
+            ", and then it may not search",
+            ", and then nothing is searched",
+        )
+    };
     format!(
-        "{service} gets the words of your question and the time, and may search the web for the answer. \
+        "{gets} \
          Only when the question is about your day, it also gets the titles and times of your events \
-         and reminders for the next two weeks and the titles of waiting threads, and then it may not search. \
+         and reminders for the next two weeks and the titles of waiting threads{not_then}. \
          A follow-up also sends the earlier questions and answers of its card, and once one of them was \
          about your day, those titles and times again. When you let Buddy see the window in front, \
-             a question about your screen also sends the text of that window, and then nothing is searched."
+         a question about your screen also sends the text of that window{not_searched}."
     )
 }
 
@@ -1335,6 +1356,12 @@ pub const ASK_ALL_DAY: &str = "All day";
 /// On a day without events, and on one without reminders when only those are known.
 pub const ASK_FREE: &str = "Free";
 pub const ASK_NO_REMINDERS: &str = "No reminders";
+/// In a small visual of an answer. The last three are for VoiceOver.
+pub const BOARD_YES: &str = "Yes";
+pub const BOARD_NO: &str = "No";
+pub const BOARD_PICK: &str = "recommended";
+pub const BOARD_DONE: &str = "done";
+pub const BOARD_NOW: &str = "now";
 pub const ASK_OPEN: &str = "Still open";
 pub const ASK_FORGOTTEN: &str = "Don’t forget";
 /// In place of a time, before a thread and before a reminder of an earlier day.
@@ -1653,6 +1680,12 @@ pub fn ask_nothing_on(days: &str) -> String {
 pub fn ask_open_source(host: &str) -> String {
     format!("Open {host} in your browser")
 }
+
+/// The same for a page that Gemini cites. Its address leads to Google, which sends the browser on.
+pub fn ask_open_through_google(host: &str) -> String {
+    format!("Open {host} in your browser, through Google")
+}
+
 pub fn ask_window_about(service: &str) -> String {
     format!(
         "When you ask about your screen, its text goes to {service} with the question. Never \

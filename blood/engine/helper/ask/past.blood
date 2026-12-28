@@ -10,6 +10,9 @@ const TWO_HOURS: u64 = 2 * 60 * 60 * 1000
 /// Words that lean on a talk about the day get the day again for this long.
 const STILL_ABOUT_IT: u64 = 10 * 60 * 1000
 
+/// "Make it a table" is about the last answer for this long after it, and about the selected text later on.
+const JUST_ANSWERED: u64 = 3 * 60 * 1000
+
 /// In place of what stays on this Mac, such as the state of the Mac.
 const ONLY_HERE: str = "(You showed this on the card. What it says stays on the Mac, and you cannot see it.)"
 
@@ -29,6 +32,10 @@ fn Past.add(mut p: Past, talk: Talk) {
     if talk.exchange.question.is_empty() || talk.exchange.answer.is_empty() { return }
     p.talks.push(talk.clone())
     p.talks.drop_front(p.talks.len().saturating_sub(MOST))
+}
+
+fn Past.has_just_answered(p: Past, now: u64) -> bool {
+    !p.talks.is_empty() && !p.talks[p.talks.len() - 1].service.is_empty() && now.saturating_sub(p.talks[p.talks.len() - 1].at) < JUST_ANSWERED
 }
 
 /// What goes with the next question.

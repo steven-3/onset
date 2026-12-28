@@ -16,6 +16,7 @@ priv fn table(name: str, mut c: compare.Call) {
     match name {
         "saved" => c.saved<onset.core.provider.ProviderConfig>()
         "key" => c.run<onset.core.provider.ProviderConfig, Option<onset.core.ids.SecretRef>> { p => p.kind.key() }
+        "own_search" => c.run<onset.core.provider.ProviderConfig, onset.core.provider.OwnSearch> { p => p.kind.own_search() }
         "presets" => c.run<bool, Vec<onset.core.provider.ProviderPreset>> { _ => onset.core.provider.PROVIDER_PRESETS.to_vec() }
         "protocol" => c.run<str, Option<onset.core.provider.ProviderProtocol>> { id => if onset.core.provider.find_provider_preset(id) is .Some(p) { .Some(p.protocol()) } else { .None } }
         "config" => c.run(config)

@@ -1,0 +1,14 @@
+namespace onset.llm.google_link
+
+priv const PAGE: str = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC"
+
+test "a page keeps its site only behind an address of Google's, and only when it is one" {
+    std.test.assert_eq("site", join(PAGE, "example.com"), "$PAGE#example.com")
+    assert split(join(PAGE, "example.com")) == .Some(Link { url: PAGE.clone(), site: "example.com" })
+    for title in ["", "Bank of Example", "Example.com", "example", "example.", ".com", "a..com", "127.0.0.1", "example.com/login", "b\u{fc}cher.example", "a".repeat(300)] {
+        std.test.assert_eq(title, join(PAGE, title), PAGE)
+        assert split("$PAGE#$title") is .None
+    }
+    for other in ["https://a.example/", "https://vertexaisearch.cloud.google.com.a.example/grounding-api-redirect/AbC", "$PAGE#top"] { std.test.assert_eq(other, join(other, "example.com"), other) }
+    assert split("https://a.example/#example.com") is .None && split(PAGE) is .None
+}

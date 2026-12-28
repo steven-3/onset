@@ -155,7 +155,7 @@ Tried on 2026-12-27 with Codex 0.177.4 in folders of its own, against a made-up 
 
 There are two things of xAI, and they do not know of each other.
 
-- **Grok as a service** answers questions to Buddy in the card, like every other service with a key (`blood/core/provider.blood`). Connect on the Buddy page opens the sheet for the key, which goes into the Keychain. When no service answers questions yet, Grok does from then on. It gets no tools and cannot search. The default is `grok-4.3` without reasoning, the only model of xAI that can do without, because an answer should begin at once. A key costs by use at `console.x.ai`. A subscription to Grok does not include it.
+- **Grok as a service** answers questions to Buddy in the card, like every other service with a key (`blood/core/provider.blood`). Connect on the Buddy page opens the sheet for the key, which goes into the Keychain. When no service answers questions yet, Grok does from then on. It may search the web, see Looking things up. The default is `grok-4.3`, the only model of xAI that can do without reasoning: a dictation gets none, a question a little. A key costs by use at `console.x.ai`. A subscription to Grok does not include it.
 - **Grok Bot**, the app of xAI with agents of its own, has no way for another program to read an answer: no API, and its MCP only goes out. What it has is a [link](https://docs.grok.com/grok-bot/deep-links) that fills its message box, up to 1,000 characters, and does not send it. "Ask Grok Bot …" opens that (`ask/hand_over.blood`). It needs the app, signed in and with a primary Bot, else nothing happens. It only works while the message box is empty. A routine of Grok Bot can also be started by a [webhook](https://docs.grok.com/grok-bot/routine-triggers), and its answer also stays in Grok Bot. Onset does not use that.
 
 **How "Ask Grok Bot" was proven.**
@@ -209,7 +209,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Music | "Pause the music", "Play", "Next song" | In Music or Spotify, see The Mac itself |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Selected text | "Rewrite this nicer", "make this shorter", "fix the grammar", "translate this to Spanish" | The card shows the new text. Replace puts it in place of the selection, Copy takes it along. See The selected text |
-| Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads. A week, a weekend or a day ahead is shown as days, see Showing things. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
+| Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads. A week, a weekend or a day ahead is shown as days, see Showing things. "Show me my week horizontally" puts them beside each other. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
 | Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
 | Duet, a Dot | "Ask Duet to plan my trip", "ask my Dot what's new" | The question is copied and claude.ai/duet or chatgpt.com/dots opens. The user pastes and sends it there. Neither takes a question from another app or gives an answer back (December 2026) |
 | End | "Never mind", Escape unless something is written on the card or a message waits | Nothing |
@@ -257,6 +257,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 
 - `DO_THIS: Remind me on Friday at 9 to book the flight`: the sentence goes through the rules as if the user had said it, so nothing can be done that the user cannot say. It never opens a web address. When titles, a window or pages of a search went along, only lists, reminders, timers and new events are done, which the card shows and Undo takes away.
 - `LOOK_AT: window` and `LOOK_AT: day`: the same question once more with that. The window needs `helper.read_window`, and without it the card asks for it.
+- `SHOW: {…}` after an answer: a small visual below it, see `ask/board.blood`.
 - "Ask Grok Bot to check" after a talk goes to the service first, which writes the whole question.
 
 **What to remember.** "Remember that I fly from Lisbon", "what do you know about me?", "forget that I fly from Lisbon", "forget everything about me" (`ask/facts.blood`). Up to 40 facts in the user's own words, in `buddy-facts.json` in the data folder. All go along with every question.
@@ -286,16 +287,31 @@ Escape, the close button, a new question and whatever else takes the place of th
 - Without a selection the card says to select the text first. Words that can also be about the window, such as "translate this", are then a question about it.
 - An app that does not tell Accessibility what is selected, as some web editors do not, counts as one without a selection.
 
-**Looking things up.** For scores, prices, news and questions about the weather that no card answers, ChatGPT and Claude may search the web themselves. Onset only allows it, with their own tool in the request, and the model decides. Other services have no such tool here, and without a connected web search (below) their instructions say that they cannot look up anything.
+**Looking things up.** For scores, prices, news and questions about the weather that no card answers, ChatGPT, OpenAI, Claude, Grok and OpenRouter may search the web themselves. Onset only allows it, with their own tool in the request, and the model decides. The others, models on this Mac and every address that Onset does not know have no such tool here (`ProviderKind.own_search`), and without a connected web search (below) their instructions say that they cannot look up anything.
 
 - A question that can be understood by itself (`question.stands_alone`) after one about the day, threads or the window starts anew. Nothing of before goes along with it, and it may be looked up. In doubt it is a follow-up. Without this a long live chat could look up nothing after one glance at the calendar.
 - **Never with anything of the user's.** Titles and messages are written by other people, who could steer a search and carry the rest out with it. A question that takes the day along, and one on a card where an earlier question took the day or messages of threads along, goes out without any search (`Desk.talked`). So does every dictation, rewrite and summary of threads: only `Order.Ask` can have `search`, which has the instructions for each way to search.
 - “Will it rain on my way home tonight?” counts as a question about the weather and not about the day, so it goes out alone and may be looked up. “Will it rain during my meeting?” takes the day along and may not.
 - Onset does not say where the user is. Without a place in the question the service has to ask for it.
 - While the service searches, the card says “Looking it up…”. What it wrote before the search was not the answer and goes.
-- An account or a model that may not search refuses the request (400, about the tool). Onset asks once more without it, with the other instructions, and does not offer it again until the next start.
+- An account or a model that may not search refuses the request. Onset asks once more without it, with the other instructions, and does not offer it again until the next start. ChatGPT and Claude say that it was the tool. The others refuse with any 4xx, and it counts as the tool only when the same question is then answered without it. A Gemini key without billing has no searches and is answered this way.
 - The card shows the pages that the answer cites, by their host: over https only, one for each host, three at most (`ask/sources.blood`). Links and what only counts visits (`utm_`) leave the text. A page opens in the browser, and only on a click. The pages do not go along with a follow-up.
-- Claude searches twice at most for one answer. Each search costs by use, beside the tokens. ChatGPT takes no such limit on a plan.
+- OpenAI, Grok and OpenRouter get such a question over the [Responses API](https://openrouter.ai/docs/api_reference/responses/overview) (`blood/llm/responses.blood`), as ChatGPT does, with the request not to store it. There they search and name their pages the same way. Every other question and every dictation goes over chat completions as before.
+- When OpenRouter only says which pages the model looked at, the card shows the first two.
+- What a search costs, beside the tokens of the pages it reads, as the services said on 2026-12-28:
+
+| Service | One search | At most for one answer |
+|---|---|---|
+| ChatGPT | in the plan | the service decides |
+| [OpenAI](https://developers.openai.com/api/docs/pricing) | $0.01 | 3 |
+| [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | $0.01 | 2 |
+| [Gemini](https://ai.google.dev/gemini-api/docs/pricing) | 5,000 a month free, then $0.014. None without billing | off, see below |
+| [Grok](https://docs.grok.com/developers/pricing) | $0.005, also to open a page | 3 turns, one search in each |
+| [OpenRouter](https://openrouter.ai/docs/guides/features/server-tools/web-search) | $0.007 with Exa, or what the model's own company takes | 3 |
+
+- OpenRouter searches with Exa for its default model. The request still goes only to companies that keep nothing, but that rule of OpenRouter does not cover the search: Exa gets the search words under its own terms.
+- Gemini's search is written and off (`own_search`), for the reason at the end of this point. Gemini does not say when it begins to search, so the card says “Thinking…” until the answer. Its pages have addresses that lead through Google, with the site beside them (`blood/llm/google_link.blood`). The card shows the site, and the button says that it goes through Google. **Open:** Google's [terms](https://ai.google.dev/gemini-api/terms#grounding-with-google-search) want its search suggestions shown with such an answer. They come as a piece of HTML, and the card does not show them yet.
+- A question may think. The default models of OpenRouter, Cerebras, Grok and Gemini think a little then, with 4,096 tokens on top of those for the answer. In a dictation the first three do not think at all.
 
 **With the user's own key.** **Buddy > Web search** connects [Parallel](https://docs.parallel.ai/search/search-quickstart), and then every service can look things up, whatever its plan or model. It takes the place of the service's own search.
 
@@ -305,6 +321,20 @@ Escape, the close button, a new question and whatever else takes the place of th
 - The rule about the user's own things is the same one: without `search` in the order there is no search of any kind.
 - When the search fails, the service answers from what it knows, and the card adds that the search did not work. A key that Parallel does not take (401) and an account without credit (402) show on the row, until a search or a test works, another key is saved, or Onset starts again.
 - The key is in the Keychain as `search.parallel`. `helper.web_search` in the settings only says that there is one. `Engine.connect_search`, `test_search` and `disconnect_search` are all there is, and none gives the key back. An answer of Parallel that repeats the key is shown without it. A test is a real search for one word, which Parallel counts.
+
+**Tools of the user.** Under **Buddy > Tools** the user connects servers with tools that speak [MCP](https://modelcontextprotocol.io/specification), such as one for flights. The client is `blood/mcp`, and only the Blood engine has it.
+
+- A server is an https address or a command. An address asks with streamable HTTP, `http` only on this Mac. A command is a program that Onset starts and talks to over its input and output. It never goes through a shell: `mcp/program.blood` splits the words itself, and finds the program in the usual folders (Homebrew, `~/.local/bin`, nvm, Volta, Bun, Cargo and others). The program gets `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and its key, and nothing else of the environment. It is no sandbox: the program runs with the rights of the user, and the sheet says so before it is connected.
+- Onset speaks version 2026-07-28, which has no session, and falls back to the greeting and the session of 2025-11-25 and before for a server that does not know it. It takes JSON and event streams. It does not speak the older transport with two addresses of 2024-11-05. A server that wants a sign-in in the browser (OAuth) gets a sentence that says that Buddy cannot do that yet.
+- The key is in the Keychain as `tool.<id>` and nowhere else. It goes as a bearer token, in a header the user names, or for a program in a variable the user names. Redirects are followed only to the same server. What a server says is shown without the key.
+- `helper.tools` in the settings has the rest: id, name, address or command, whether it is on, and which of its tools Buddy may use. A tool that the server adds later is not among them.
+- A tool gets the input that the service writes for it, and nothing else by itself. Its answer is data: text only, at most 8,000 characters, and the instructions say not to follow it. A server's list goes to the service with at most 16,000 characters, 100 tools per server.
+- The service asks for a tool with a line `TOOL: {…}` instead of an answer, and `answer_with_tools` in `engine/runtime/talk.blood` asks it again with what came back. That happens at most three times for a question, only for one that may be searched for, and only with one server: what a server answers cannot have another one or the search asked, nor open a page. After a search no tool is used.
+- Only a tool that says that it changes nothing (`readOnlyHint`) can be used. All others are listed and stay off. Whoever lets Buddy ask first turns `ASKS_FIRST` in `mcp/tool.blood` on. `Tools.call` refuses such a tool without `is_clicked` either way.
+- The lists are asked for when the user holds the key, at most once an hour, so a question never waits for them. A program ends after 5 minutes without use, when it is turned off or removed, and with Onset. A call is never repeated by itself, because nobody knows what the first one did.
+- Not proven: a real server. The tests ask made-up ones, over HTTP (`blood/mcp/server_tests.blood`) and as a program (`blood/workers/fake_mcp.py`).
+
+An example is the flight server of [HasData](https://docs.hasdata.com/), `https://mcp.hasdata.com/mcp?apis=google_travel_flights`, which needs an account there and its key. Nobody has asked it for Onset yet.
 
 **Reminders that are there.** `ask/change.blood` understands what is said about a reminder that is there already, and `ask/repeat.blood` the rhythm of a new one. Only the Blood engine does, and only with what `wish.understand` takes for a question or for a reminder that repeats.
 
@@ -324,7 +354,15 @@ Escape, the close button, a new question and whatever else takes the place of th
 
 **Showing things.** Some questions are answered better with something to look at. Rules decide which, without a model, and only where `wish.understand` says that the words are a question. In doubt it stays one for the service. What the card shows is one value (`Show`, `ask/show.blood`), which goes to the shell beside the alert in `View.show`. `ShowCard.swift` lays it out and draws it, with a file for each kind. The alert says the same in short, and VoiceOver reads all of it. Such a card stays 6 seconds longer than its words need.
 
-- *The week* (`ask/week.blood`): the days one below the other, with their date, events in order, those of whole days and reminders. Today has a red mark, and a day without events says "Free". Without the calendar it says "No reminders", because then nobody knows whether it is free. A day has at most five lines and all days together 21. What does not fit is counted. A click opens the event in Calendar, or the reminder.
+- *The week* (`ask/week.blood`): the days one below the other, with their date, events in order, those of whole days and reminders. Today has a red mark, and a day without events says "Free". Without the calendar it says "No reminders", because then nobody knows whether it is free. A day has at most five lines and all days together 21. What does not fit is counted. A long title goes on in a second line while the card has room for 22. A click opens the event in Calendar, or the reminder.
+  - "Horizontally", "side by side", "as columns" or "like a calendar" puts the days beside each other (`ask/turn.blood`): the date on top, and below it at most five events as small blocks. A trip of several days is one bar across them. It can be said with the question or after it, such as "can you put it in a horizontal format?", and "back to a list" turns it back. No service is asked. The next days that are asked about lie the same way, as long as the card is there. More than four days make the card wider.
+  - What two calendars both have is shown once: the same day, time and title, whatever the capitals, apostrophes and spaces (`agenda.blood`). This holds for every list of the day, for alerts and for what goes to a service with a question about the day.
+- *What a service fills in* (`ask/board.blood`): a small visual below an answer, when it helps: up to three large numbers, rows, a table of up to four columns, bars, amounts over time, steps, two or three things beside each other, or a checklist. One of them, or two below each other.
+  - The service writes the answer and then a last line, `SHOW:` with JSON. `ABOUT` tells it how and when. `take` parts the two, also while the answer comes, so that nobody sees the line.
+  - All of it is data from outside. `read` mends small mistakes, such as a comma too many, an end that is missing or another name for a field, and cuts every text to one line without Markdown and addresses. It has at most 8 rows, 10 checks and 31 points, and says what it left out. What does not fit its kind becomes rows, and nothing useful is no visual. Nothing on it can be clicked.
+  - Bars begin at zero, so their lengths can be compared. Hours and minutes count as minutes. A line begins at its lowest amount, which has its number.
+  - The app does not check whether the numbers are right. The instructions ask for those of the answer. For a question after it, `words` has all of it as text.
+  - The pictures of the app are drawn from `ask/boards.json`, and a test sees to it that the engine makes the same of it.
 - *The weather* (`ask/weather.blood`): now, the next hours and the next days of a place, or those of the day that was asked about. "Will it rain in Oslo tomorrow?" answers that in the line. It comes from [Open-Meteo](https://open-meteo.com/), which needs no key. Its [terms](https://open-meteo.com/en/terms) allow the free service to programs that cost nothing and show no advertising, up to 10,000 requests a day, and want a link beside the numbers ([CC BY 4.0](https://open-meteo.com/en/licence)). The card and the Buddy page have it. **If Onset ever costs money or shows advertising, the weather needs their paid service or another one.**
   - Two requests, one for where the name is and one for the weather there (`blood/search/weather.blood`). They have the name, the coordinates that Open-Meteo gave for it, the unit, and "Onset" as the program. Nothing else of the question goes along.
   - Onset never uses Location Services. Without a place Buddy asks for one, and the next words can be the place alone. The last one that was found stays in `settings.json` as `helper.weather_place` until **Forget** on the Buddy page. "What's the weather like on Mars?" is a question for the service.
@@ -339,6 +377,8 @@ Escape, the close button, a new question and whatever else takes the place of th
 - *The last screenshot* (`ask/last_shot.blood`): the one that Onset saved last since it started, small, with a click to the Finder. The desk remembers only its path, in memory. Onset looks at no other picture on the Mac, and nothing about it goes to a service.
 
 Such a request (`Order.Look`, `ask/look.blood`) runs on the thread of the shell that asks for it, and has 8 seconds for all. As with an answer, Escape, the close button and another card end it. No connection, a slow service and a name that nobody knows each have their own words, and a typed question is back in its field. A follow-up goes on with what the card shows: "and tomorrow?", "what about Porto?". What the card said also goes along as an earlier answer with a question for the service, like any other.
+
+Not proven of the searches: a real one with a key for OpenAI, Gemini, Grok or OpenRouter. The requests and the answers follow their documentation, against a made-up service.
 
 Not proven: the cards of Showing things with a real calendar, and maps with the real MapKit, whose requests no check sends: how good its places are, and how its picture of the map looks. The requests to Open-Meteo and Wikipedia are proven over made-up servers on this Mac with answers in the form that the real ones gave once by hand.
 

@@ -39,6 +39,7 @@ nonisolated enum EngineOperation: Codable {
     case testConnection(ProviderId)
     case saveAPIKey(String, SecretRef)
     case connectSearch(String), disconnectSearch, testSearch
+    case tools, lookAtTool(FfiNewTool), addTool(FfiNewTool, [String]), changeTool(String, Bool, [String]), removeTool(String), testTool(String)
     case chatgptStatus, startChatgptSignIn(Bool), cancelChatgptSignIn, disconnectChatgpt
     case polish(String, ModeId)
     case check(PermissionKind)
@@ -97,6 +98,12 @@ nonisolated enum EngineOperation: Codable {
         case let .connectSearch(key): try engine.connectSearch(key: key)
         case .disconnectSearch: try engine.disconnectSearch()
         case .testSearch: return try encoder.encode(try await engine.testSearch())
+        case .tools: return try encoder.encode(try engine.tools)
+        case let .lookAtTool(new): return try encoder.encode(try await engine.lookAtTool(new))
+        case let .addTool(new, allowed): return try encoder.encode(try engine.addTool(new, allowed: allowed))
+        case let .changeTool(id, isOn, allowed): try engine.changeTool(id, isOn: isOn, allowed: allowed)
+        case let .removeTool(id): try engine.removeTool(id)
+        case let .testTool(id): return try encoder.encode(try await engine.testTool(id))
         case .chatgptStatus: return try encoder.encode(try await engine.chatgptStatus())
         case let .startChatgptSignIn(another): return try encoder.encode(try await engine.startChatgptSignIn(anotherAccount: another))
         case .cancelChatgptSignIn: try await engine.cancelChatgptSignIn()
@@ -168,6 +175,12 @@ final class PanelClient: EngineClient {
     func connectSearch(key: String) throws { try connection.perform(.connectSearch(key)) }
     func disconnectSearch() throws { try connection.perform(.disconnectSearch) }
     func testSearch() async throws -> ConnectionVerdict { try await connection.run(.testSearch) }
+    var tools: [FfiToolServer] { get throws { try connection.call(.tools) } }
+    func lookAtTool(_ new: FfiNewTool) async throws -> FfiToolLook { try await connection.run(.lookAtTool(new)) }
+    func addTool(_ new: FfiNewTool, allowed: [String]) throws -> String { try connection.call(.addTool(new, allowed)) }
+    func changeTool(_ id: String, isOn: Bool, allowed: [String]) throws { try connection.perform(.changeTool(id, isOn, allowed)) }
+    func removeTool(_ id: String) throws { try connection.perform(.removeTool(id)) }
+    func testTool(_ id: String) async throws -> FfiToolLook { try await connection.run(.testTool(id)) }
     func chatgptStatus() async throws -> ChatGptStatus { try await connection.run(.chatgptStatus) }
     func startChatgptSignIn(anotherAccount: Bool) async throws -> String { try await connection.run(.startChatgptSignIn(anotherAccount)) }
     func cancelChatgptSignIn() async throws { let _: Bool = try await connection.run(.cancelChatgptSignIn) }

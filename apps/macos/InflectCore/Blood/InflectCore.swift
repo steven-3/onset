@@ -294,6 +294,23 @@ public final class InflectHandle: Sendable {
 
     public func testSearch() throws -> FfiConnectionVerdict { try ask("test_search") }
 
+    /// The connected servers with tools.
+    public func tools() throws -> [FfiToolServer] { try ask("tools") }
+
+    /// Asks a server for its tools and keeps nothing. Can take a minute, because a command may load its program first.
+    public func lookAtTool(new: FfiNewTool) throws -> FfiToolLook { try ask("look_at_tool", new) }
+
+    /// Connects it with those of its tools that Buddy may use. The key goes to the Keychain. Gives its id.
+    public func addTool(new: FfiNewTool, allowed: [String]) throws -> String { try ask("add_tool", ["new": new, "allowed": allowed] as Fields) }
+
+    public func changeTool(id: String, isOn: Bool, allowed: [String]) throws { try order("change_tool", ["id": id, "is_on": isOn, "allowed": allowed] as Fields) }
+
+    /// Its key goes too.
+    public func removeTool(id: String) throws { try order("remove_tool", id) }
+
+    /// Asks a connected server for its tools.
+    public func testTool(id: String) throws -> FfiToolLook { try ask("test_tool", id) }
+
     public func testProvider(id: String) throws -> FfiConnectionVerdict { try ask("test_provider", id) }
 
     /// Takes back exactly what `onWordLearned` told. Returns whether it was still there.
@@ -509,7 +526,7 @@ public final class FfiHelperDesk: Sendable {
 }
 
 /// `search` is `webSearch` of the settings.
-public func answersConsent(service: String, search: String?) -> String {
+public func answersConsent(service: FfiProviderConfig, search: String?) -> String {
     (try? words("answers_consent", ["service": service, "search": search] as Fields)) ?? ""
 }
 

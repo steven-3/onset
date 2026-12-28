@@ -1,0 +1,108 @@
+/// The messages of the Model Context Protocol, https://modelcontextprotocol.io/specification/2026-07-28.
+///
+/// Since 2026-07-28 there is neither a greeting nor a session: each request says its version. Servers of the versions
+/// before want `initialize` first. Onset speaks both.
+namespace onset.mcp.wire
+
+pub const VERSION: str = "2026-07-28"
+/// The newest one with a greeting.
+pub const OLD_VERSION: str = "2025-11-25"
+
+/// Deeper than any answer that means something.
+const DEPTH: u64 = 64
+
+/// Whether Onset knows this version with a greeting. They differ in nothing that it uses.
+pub fn is_old_version(version: str) -> bool {
+    match version {
+        "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05" => true
+        _ => false
+    }
+}
+
+/// One request. `members` is what its `params` hold, as JSON without the braces around it.
+pub struct Ask {
+    pub method: str
+    pub members: str = ""
+    /// The tool, which HTTP wants beside the message too.
+    pub name: str = ""
+    /// What the tool wants as fields of the request, `Mcp-Param-…`.
+    pub fields: Vec<(str, str)> = []
+}
+
+/// The line of a request, which holds no line break.
+pub fn request(id: u64, ask: Ask, is_modern: bool) -> str {
+    let meta = if is_modern {
+        "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"$VERSION\",\"io.modelcontextprotocol/clientInfo\":${client()},\"io.modelcontextprotocol/clientCapabilities\":{}}"
+    } else {
+        ""
+    }
+    let between = if meta.is_empty() || ask.members.is_empty() { "" } else { "," }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode<str>(ask.method)},\"params\":{$meta$between${ask.members}}}"
+}
+
+priv fn client() -> str { "{\"name\":\"Onset\",\"version\":${std.json.encode<str>(onset.core.build_values.VERSION)}}" }
+
+pub fn greeting() -> Ask { Ask { method: "initialize", members: "\"protocolVersion\":\"$OLD_VERSION\",\"capabilities\":{},\"clientInfo\":${client()}" } }
+
+pub fn greeted() -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" }
+
+pub fn cancelled(id: u64) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":$id,\"reason\":\"No longer needed\"}}" }
+
+/// What came for a request.
+pub enum Reply {
+    Result(std.json.Value)
+    /// `is_modern`: only a server without a greeting says this. `versions` are those it knows.
+    Error { is_modern: bool, versions: Vec<str>, message: str }
+}
+
+/// What a message is for whoever waits for the answer to `id`.
+pub enum Message {
+    Reply(Reply)
+    /// The server asks something. This line answers it.
+    Question(str)
+    /// News, the answer to an older request, or no message at all.
+    Other
+}
+
+/// Any JSON of a stranger. `None` when it is none, or nested too deep.
+pub fn read_json(text: str) -> Option<std.json.Value> { (try std.json.decode_value_bytes(text, DEPTH)).ok() }
+
+pub fn text_of(value: std.json.Value, name: str) -> str { if value.get_view(name) is .Some(it) { it.as_str() ?? "" } else { "" } }
+
+/// `is_alone`: nothing else waits for an answer there, so an error without an id is one to this request.
+pub fn read(text: str, id: u64, is_alone: bool) -> Message {
+    let value = read_json(text) ?? return .Other
+    if !value.is_object() { return .Other }
+    let method = text_of(value, "method")
+    let its_id: Option<view std.json.Value> = value.get_view("id")
+    if !method.is_empty() {
+        let .Some(own) = its_id else { return .Other }
+        if own.is_null() { return .Other }
+        // Onset offers nothing that a server may ask for, and only a ping has an answer all the same.
+        let answer = if method == "ping" { "\"result\":{}" } else { "\"error\":{\"code\":-32601,\"message\":\"Not supported\"}" }
+        return .Question("{\"jsonrpc\":\"2.0\",\"id\":${own.encode()},$answer}")
+    }
+    let is_ours = its_id is .Some(own) && (own.as_u64() == .Some(id) || own.as_str() == .Some("$id"))
+    if value.get_view("error") is .Some(error) {
+        // A server that could not read the id leaves it out.
+        let has_none = its_id is .None || (its_id is .Some(own) && own.is_null())
+        if !is_ours && !(is_alone && has_none) { return .Other }
+        let versions: Vec<str> = []
+        if error.get_view("data") is .Some(data) && data.get_view("supported") is .Some(all) {
+            for at in 0..std.num.min(all.len(), 20) { if all.at_view(at) is .Some(one) && one.as_str() is .Some(version) { versions.push(version) } }
+        }
+        let code = if error.get_view("code") is .Some(it) { it.as_i64() ?? 0 } else { 0 }
+        return .Reply(.Error { is_modern: code <= -32020 && code >= -32022, versions, message: text_of(error, "message") })
+    }
+    if !is_ours { return .Other }
+    if value.get_view("result") is .Some(result) { .Reply(.Result(result.to_owned())) } else { .Other }
+}
+
+/// `value` as a field of an HTTP request. What no field can hold goes as base64.
+pub fn field(value: str) -> str {
+    let bytes: [u8] = value
+    let is_plain = !value.is_empty() && bytes[0] > ' ' && bytes[bytes.len() - 1] > ' '
+    for b in bytes { if b < ' ' || b > '~' { is_plain = false } }
+    if is_plain && !(value.starts_with("=?base64?") && value.ends_with("?=")) { return value.clone() }
+    "=?base64?${std.enc.base64_str(value, .Standard)}?="
+}

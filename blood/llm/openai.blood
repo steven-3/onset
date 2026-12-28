@@ -7,6 +7,8 @@ pub struct OpenAi {
     model: str
     key: Option<str>
     client: onset.os.mac.http.Client
+    /// The account or the model may not search the web.
+    refuses_search: bool = false
 }
 
 @derive(std.Json)
@@ -66,17 +68,18 @@ pub fn OpenAi.new(id: onset.core.ids.ProviderId, base_url: str, model: str, key:
 }
 
 pub fn OpenAi.end(move p: OpenAi) needs { onset.os.mac.http.System } {
-    let OpenAi { id: _, base: _, model: _, key: _, client } = move p
+    let OpenAi { id: _, base: _, model: _, key: _, client, refuses_search: _ } = move p
     client.end()
 }
 
-fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperature: f32, stream: bool) -> str {
+fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperature: f32, stream: bool, thinks: bool = false) -> str {
     let messages: Vec<Message> = []
     if system != "" { messages.push(Message { role: "system", content: system.clone() }) }
     messages.push(Message { role: "user", content: user.clone() })
-    let limit: Option<u32> = if max_tokens > 0 { .Some(max_tokens) } else { .None }
+    let limit = p.limit(max_tokens, thinks)
     let is_reasoner = p.takes_completion_tokens()
     let is_openrouters = p.is_openrouters_default()
+    let effort: Option<str> = if p.may_not_think() { .Some(if thinks { "low" } else { "none" }) } else { .None }
     std.json.encode(Payload {
         model: p.model.clone()
         messages
@@ -84,11 +87,9 @@ fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperatur
         temperature: if is_reasoner { .None } else { .Some(temperature) }
         max_tokens: if is_reasoner { .None } else { limit }
         max_completion_tokens: if is_reasoner { limit } else { .None }
-        // Cerebras and xAI run their default models with reasoning unless asked not to. That takes the time
-        // and the token limit of a dictation, and none of it reaches the text.
-        reasoning_effort: if (p.base.host == "api.cerebras.ai" && p.model == "qwen-3.8-27b") || (p.base.host == "api.grok.com" && p.model == "grok-4.3") { .Some("none") } else { .None }
-        reasoning: if is_openrouters { .Some(Reasoning { effort: "none" }) } else { .None }
-        provider: if is_openrouters { .Some(Hosts { order: ["primeintellect"], zdr: true }) } else { .None }
+        reasoning_effort: if is_openrouters { .None } else { effort.clone() }
+        reasoning: if is_openrouters && effort is .Some(it) { .Some(Reasoning { effort: it.clone() }) } else { .None }
+        provider: p.hosts()
     })
 }
 
@@ -97,8 +98,22 @@ fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperatur
 /// over only while that one is down, and only one that keeps no text.
 fn OpenAi.is_openrouters_default(p: OpenAi) -> bool { p.base.host == "openrouter.ai" && p.model == "deepseek/deepseek-v4.1-flash-1214" }
 
+fn OpenAi.hosts(p: OpenAi) -> Option<Hosts> { if p.is_openrouters_default() { .Some(Hosts { order: ["primeintellect"], zdr: true }) } else { .None } }
+
+/// The default models that think unless asked not to, and take both. That takes the time and the token limit of a
+/// dictation, and none of it reaches the text. A question gets a little of it.
+fn OpenAi.may_not_think(p: OpenAi) -> bool {
+    p.is_openrouters_default() || (p.base.host == "api.cerebras.ai" && p.model == "qwen-3.8-27b") || (p.base.host == "api.grok.com" && p.model == "grok-4.3") || (p.base.host == "api.openai.com" && p.model == "gpt-6-luna")
+}
+
+/// How much the model may write. What it thinks counts too.
+fn OpenAi.limit(p: OpenAi, max_tokens: u32, thinks: bool) -> Option<u32> {
+    if max_tokens == 0 { return .None }
+    .Some(if thinks && p.may_not_think() { max_tokens.saturating_add(onset.llm.http.ROOM_TO_THINK) } else { max_tokens })
+}
+
 fn OpenAi.takes_completion_tokens(p: OpenAi) -> bool {
-    p.base.host == "api.openai.com" && (p.model.starts_with("gpt-5") || p.model.starts_with("o1") || p.model.starts_with("o3") || p.model.starts_with("o4"))
+    p.base.host == "api.openai.com" && (p.model.starts_with("gpt-5") || p.model.starts_with("gpt-6") || p.model.starts_with("o1") || p.model.starts_with("o3") || p.model.starts_with("o4"))
 }
 
 fn OpenAi.headers(p: OpenAi, streams: bool) -> Vec<(str, str)> {
@@ -114,15 +129,61 @@ pub fn OpenAi.check(p: OpenAi, timeout_ns: u64) -> onset.llm.http.Verdict needs 
 
 pub fn OpenAi.warm(p: OpenAi, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { onset.llm.http.open_connection(p.client, p.base, deadline)? }
 
-pub fn OpenAi.complete(p: OpenAi, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+/// The answer of a service that may search, or `None` when it does not take such a question.
+fn OpenAi.looked_up(p: OpenAi, req: onset.core.ports.LlmRequest, system: str, is_cancelled: () -> bool, on_token: str -> bool) -> Option<onset.core.ports.LlmResponse> needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let question = onset.llm.responses.Question {
+        model: p.model.clone()
+        instructions: system.clone()
+        words: req.user_prompt.clone()
+        effort: if p.may_not_think() { .Some("low") } else { .None }
+        // Many models think about what they found, whichever the user chose.
+        most_tokens: if req.max_tokens > 0 { .Some(req.max_tokens.saturating_add(onset.llm.http.ROOM_TO_THINK)) } else { .None }
+        hosts: p.hosts()
+    }
+    let answer = onset.llm.http.send(p.client, p.base.endpoint("responses"), .Some(onset.llm.responses.payload(p.base.host, question)), p.headers(true), req.deadline_ns, is_cancelled)?
+    if !onset.llm.http.is_good(answer.status) {
+        defer onset.os.mac.http.close(move answer)
+        if onset.llm.http.is_refused(answer.status) { return .None }
+        fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
+    }
+    let events = onset.llm.http.events(move answer, req.deadline_ns)
+    defer onset.llm.http.end_events(move events)
+    let made = try { onset.llm.responses.follow(mut events, is_cancelled, on_token)? } catch { why =>
+        fail match why {
+            .Lost(error) => error.clone()
+            .Cancelled => onset.llm.http.cancelled()
+            .Unreadable => onset.core.error.InflectError.Llm("malformed event of the Responses API")
+            .BrokenOff => onset.llm.http.broken_off()
+            .CutOff => onset.llm.http.cut_off()
+            .Incomplete => onset.core.error.InflectError.Llm("the service did not complete the answer")
+            .Refused { message, .. } => onset.core.error.InflectError.Llm(message ?? "provider stream returned error")
+        }
+    }
+    // They count what it thought too, and are no measure of the text.
+    made.completion_tokens = .None
+    .Some(made)
+}
+
+pub fn OpenAi.complete(mut p: OpenAi, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let started = std.perf.now_ns()
     if started >= req.deadline_ns { fail onset.llm.http.expired() }
-    let body = p.payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature, true)
+    let was_refused = false
+    if req.search_prompt is .Some(system) && !p.refuses_search && onset.core.provider.searches_itself(p.base.host) {
+        if p.looked_up(req, system, is_cancelled, on_token)? is .Some(made) {
+            let found = made.clone()
+            found.infer_ms = onset.llm.http.ms_since(started)
+            return found
+        }
+        was_refused = true
+    }
+    let body = p.payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature, true, req.thinks)
     let answer = onset.llm.http.send(p.client, p.base.endpoint("chat/completions"), .Some(body), p.headers(true), req.deadline_ns, is_cancelled)?
     if !onset.llm.http.is_good(answer.status) {
         defer onset.os.mac.http.close(move answer)
         fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
     }
+    // Without the search it answers, so that was what it refused.
+    if was_refused { p.refuses_search = true }
     let events = onset.llm.http.events(move answer, req.deadline_ns)
     defer onset.llm.http.end_events(move events)
 
@@ -142,7 +203,8 @@ pub fn OpenAi.complete(p: OpenAi, req: onset.core.ports.LlmRequest, is_cancelled
         has_any = true
         if chunk.usage is .Some(usage) {
             if usage.prompt_tokens is .Some(_) { out.prompt_tokens = usage.prompt_tokens }
-            if usage.completion_tokens is .Some(_) { out.completion_tokens = usage.completion_tokens }
+            // With thoughts in them they are no measure of the text.
+            if usage.completion_tokens is .Some(_) && !(req.thinks && p.may_not_think()) { out.completion_tokens = usage.completion_tokens }
         }
         for choice in chunk.choices {
             if choice.delta is .Some(delta) && delta.content is .Some(text) && text != "" {

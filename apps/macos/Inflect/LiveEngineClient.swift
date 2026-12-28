@@ -205,6 +205,12 @@ final class LiveEngineClient: EngineClient {
     func connectSearch(key: String) throws { try handle.connectSearch(key: key) }
     func disconnectSearch() throws { try handle.disconnectSearch() }
     func testSearch() async throws -> ConnectionVerdict { try await run { try $0.testSearch() } }
+    var tools: [FfiToolServer] { get throws { try handle.tools() } }
+    func lookAtTool(_ new: FfiNewTool) async throws -> FfiToolLook { try await run { try $0.lookAtTool(new: new) } }
+    func addTool(_ new: FfiNewTool, allowed: [String]) throws -> String { try handle.addTool(new: new, allowed: allowed) }
+    func changeTool(_ id: String, isOn: Bool, allowed: [String]) throws { try handle.changeTool(id: id, isOn: isOn, allowed: allowed) }
+    func removeTool(_ id: String) throws { try handle.removeTool(id: id) }
+    func testTool(_ id: String) async throws -> FfiToolLook { try await run { try $0.testTool(id: id) } }
     func check(_ permission: PermissionKind) -> PermissionState { handle.checkPermission(kind: permission.record) }
     func request(_ permission: PermissionKind) async throws -> PermissionState {
         let kind = permission.record

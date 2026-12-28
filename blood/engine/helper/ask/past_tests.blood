@@ -160,3 +160,40 @@ test "an answer that only sounds like a line is an answer" {
     assert onset.engine.helper.ask.act.shown("Far.\nDO_THIS: Open Spotify\nMore", false) == "Far." && onset.engine.helper.ask.act.shown("Far.\nDO_", true) == "Far."
     assert onset.engine.helper.ask.act.shown("Do", true) == "Do" && onset.engine.helper.ask.act.shown("", true) == ""
 }
+
+test "a timer that a service sets rings like any other, also after a question about the window" {
+    let c = InTheApp.new()
+    c.answer(c.hear("What does this mean?"), "It is a word.", [])
+    let _ = c.desk.escape()
+    let asked = c.hear("The pasta needs to come out in ten")
+    std.test.assert_eq("asked", asked is .Ask { .. }, true)
+    c.answer(asked, "DO_THIS: Set a timer for 10 minutes called pasta", [])
+    let words = c.desk.next_words(c.now) ?? ""
+    std.test.assert_eq("words", words, "Set a timer for 10 minutes called pasta")
+    let order = c.hear(words)
+    assert order is .Nothing && c.alert().mark is .Timer
+}
+
+test "an answer brings its own visual, and what it showed is known afterwards" {
+    let c = InTheApp.new()
+    let asked = c.hear("Which flight to Oslo should I take?")
+    let .Ask { id, system, .. } = asked else { assert false }
+    assert system.contains("SHOW:")
+    let line = "SHOW: {\"title\":\"Lisbon to Oslo\",\"blocks\":[{\"type\":\"compare\",\"items\":[{\"label\":\"Direct\",\"value\":\"$240\"},{\"label\":\"One stop\",\"value\":\"$165\"}],\"pick\":\"Direct\"}]}"
+    assert c.desk.talk_part(id, "Take the direct one.\nSHOW: {\"ti") && c.alert().line == "Take the direct one."
+    c.answer(asked, "Take the direct one.\n$line", [])
+    assert c.alert().line == "Take the direct one." && c.desk.threads_view(c.now).show is .Some(.Board(_))
+    c.wait(MINUTE)
+    let .Ask { user, .. } = c.hear("Can you make it a table?") else { assert false }
+    assert user.contains("$165") && user.contains("One stop")
+}
+
+test "words that lean on an answer mean it also after its card is gone, and a selected text later on" {
+    let c = InTheApp.new()
+    c.answer(c.hear("Which flight to Oslo should I take?"), "Take the direct one.", [])
+    c.wait(MINUTE)
+    let .Ask { user, .. } = c.hear("Can you make it a table?") else { assert false }
+    assert user.contains("Take the direct one.")
+    c.wait(10 * MINUTE)
+    assert !(c.hear("Can you make it a table?") is .Ask { .. })
+}

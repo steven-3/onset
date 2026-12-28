@@ -15,7 +15,8 @@ test "models that would think first are asked not to" {
         std.test.assert_eq("Cerebras", body("api.cerebras.ai", "qwen-3.8-27b", 1_024)?, "{\"model\":\"qwen-3.8-27b\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
         std.test.assert_eq("xAI", body("api.grok.com", "grok-4.3", 1_024)?, "{\"model\":\"grok-4.3\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
         std.test.assert_eq("OpenRouter", body("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", 1_024)?, "{\"model\":\"deepseek/deepseek-v4.1-flash-1214\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning\":{\"effort\":\"none\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}")
-        for model in ["gpt-5-mini", "o1", "o3-mini", "o4-mini"] {
+        std.test.assert_eq("OpenAI's default", body("api.openai.com", "gpt-6-luna", 1_024)?, "{\"model\":\"gpt-6-luna\",$START,\"max_completion_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        for model in ["gpt-6.3-astra", "gpt-5-mini", "o1", "o3-mini", "o4-mini"] {
             std.test.assert_eq("OpenAI", body("api.openai.com", model, 1_024)?, "{\"model\":\"$model\",$START,\"max_completion_tokens\":1024}")
         }
     }
@@ -26,6 +27,145 @@ test "no other model or service gets the setting" {
     provide { onset.os.mac.http.System } {
         for (host, model) in [("api.cerebras.ai", "gpt-oss-120b"), ("api.grok.com", "grok-4.7"), ("api.groq.com", "qwen-3.8-27b"), ("api.openai.com", "gpt-4.1-mini"), ("openrouter.ai", "openai/gpt-6-luna"), ("api.together.ai", "deepseek/deepseek-v4.1-flash-1214"), ("example.com", "gpt-5-mini")] {
             std.test.assert_eq(host, body(host, model, 0)?, "{\"model\":\"$model\",$START,\"temperature\":0.0}")
+        }
+    }
+}
+
+test "a question lets the same models think a little, with room for it" {
+    provide { onset.os.mac.http.System } {
+        for (host, model, want) in [
+            ("api.cerebras.ai", "qwen-3.8-27b", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}"), ("api.grok.com", "grok-4.3", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}"),
+            ("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning\":{\"effort\":\"low\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}"),
+            ("openrouter.ai", "openai/gpt-6-luna", "\"temperature\":0.2,\"max_tokens\":1024}"), ("api.openai.com", "gpt-4.1-mini", "\"temperature\":0.2,\"max_tokens\":1024}"),
+            ("api.openai.com", "gpt-6-luna", "\"max_completion_tokens\":5120,\"reasoning_effort\":\"low\"}"),
+        ] {
+            let p = OpenAi.new(onset.core.ids.ProviderId { text: "service" }, "https://$host/v1", model, .Some("key"))?
+            defer p.end()
+            std.test.assert_eq("$host $model", p.payload("Edit.", "so um hello", 1_024, 0.2, true, true), "{\"model\":\"$model\",$START,$want")
+        }
+    }
+}
+
+priv const CHAT: str = "/v1/chat/completions"
+priv const RESPONSES: str = "/v1/responses"
+
+priv fn question(may_search: bool) -> onset.core.ports.LlmRequest {
+    onset.core.ports.LlmRequest { system_prompt: "You cannot search.", user_prompt: "Who won?", max_tokens: 99, temperature: 0.2, deadline_ns: std.perf.now_ns() + 5_000_000_000, thinks: true, search_prompt: if may_search { .Some("You can search.") } else { .None } }
+}
+
+/// The answer of the server at `base` to each of `questions`, as if it were `host`: its pieces, "?" where it starts to
+/// search, and its pages.
+priv fn answers(base: str, host: str, model: str, questions: [bool]) -> Vec<str> needs { onset.os.mac.http.System } {
+    let all: Vec<str> = []
+    let made = try OpenAi.new(onset.core.ids.ProviderId { text: "service" }, "$base/v1", model, .Some("key"))
+    let .Ok(it) = move made else { return ["no service"] }
+    let p = move it
+    defer p.end()
+    p.base.host = host.clone()
+    for may_search in questions {
+        let heard = ""
+        let said = try p.complete(question(may_search), { => false }, { piece =>
+            heard.push(if piece.is_empty() { "?" } else { piece })
+            true
+        })
+        all.push(match said { .Ok(answer) => "$heard = ${answer.text} ${std.json.encode(answer.sources)} ${std.json.encode(answer.completion_tokens)}", .Err(why) => "$why" })
+    }
+    all
+}
+
+priv fn events(all: [str]) -> str {
+    let out = ": OPENROUTER PROCESSING\n\n"
+    for one in all { out.push("event: message\ndata: $one\n\n") }
+    out
+}
+
+priv fn words(text: str) -> str { "{\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"$text\",\"logprobs\":[]}" }
+
+priv fn page(url: str, more: str) -> str { "{\"type\":\"url_citation\",\"start_index\":0,\"end_index\":9,\"title\":\"Scores\",\"url\":\"$url\"$more}" }
+
+priv fn cites(url: str, more: str) -> str { "{\"type\":\"response.output_text.annotation.added\",\"annotation_index\":0,\"annotation\":${page(url, more)}}" }
+
+priv fn done(pages: str) -> str {
+    "{\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",\"error\":null,\"incomplete_details\":null,\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[],\"content\":null},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"x\",\"annotations\":[$pages]}]}],\"usage\":{\"input_tokens\":70,\"output_tokens\":9000}}}"
+}
+
+priv const SEARCH: str = "{\"type\":\"response.web_search_call.in_progress\",\"item_id\":\"ws_1\",\"output_index\":0}"
+
+priv fn begins(kind: str) -> str { "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"$kind\",\"id\":\"ws_1\",\"status\":\"in_progress\",\"action\":{\"type\":\"search\",\"query\":\"foxes score\"}}}" }
+
+priv const PLAIN: str = "data: {\"choices\":[{\"delta\":{\"content\":\"I do not know.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+
+test "a question may search with OpenAI, xAI and OpenRouter, each with its own tool and limit" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let one = "https://scores.example.com/1"
+        let two = "https://news.example.com/2"
+        let cases: Vec<(str, str, str, str, str)> = [
+            // Cited as it goes. What came before the first citation was not the answer, and after it nothing is lost.
+            ("api.openai.com", "gpt-6-luna", events([begins("web_search_call"), SEARCH, words("I will look."), begins("web_search_call"), SEARCH, words("The Foxes, "), cites(one, ""), SEARCH, words("3 to 1."), done(page(two, ""))]), "?I will look.?The Foxes, 3 to 1. = The Foxes, 3 to 1. [\"$one\"] null",
+                "\"reasoning\":{\"effort\":\"low\"},\"max_output_tokens\":4195,\"tools\":[{\"type\":\"web_search\",\"search_context_size\":\"low\"}],\"max_tool_calls\":3,\"store\":false,\"stream\":true}"),
+            // Cited only at the end.
+            ("api.grok.com", "grok-4.3", events([begins("reasoning"), begins("web_search_call"), words("The Foxes.[[1]]($one)"), done("${page(one, "")},{\"type\":\"file_citation\",\"file_id\":\"f\"},${page(two, "")}")]), "?The Foxes.[[1]]($one) = The Foxes.[[1]]($one) [\"$one\",\"$two\"] null",
+                "\"reasoning\":{\"effort\":\"low\"},\"max_output_tokens\":4195,\"tools\":[{\"type\":\"web_search\"}],\"max_turns\":3,\"parallel_tool_calls\":false,\"store\":false,\"stream\":true}"),
+            // Not cited at all: the first pages it looked at.
+            ("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", events([begins("openrouter:web_search"), words("The Foxes."), cites(one, ",\"uncited\":true"), cites(two, ",\"uncited\":true"), cites("https://third.example.com", ",\"uncited\":true"), done("")]), "?The Foxes. = The Foxes. [\"$one\",\"$two\"] null",
+                "\"reasoning\":{\"effort\":\"low\"},\"max_output_tokens\":4195,\"tools\":[{\"type\":\"openrouter:web_search\",\"parameters\":{\"max_uses\":3}}],\"max_tool_calls\":3,\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true},\"store\":false,\"stream\":true}"),
+            // Another model of OpenRouter is sent to any company, as for a dictation, and thinks as it likes.
+            ("openrouter.ai", "a/b", events([words("Yes."), cites(one, ",\"uncited\":true"), cites(two, ""), done("")]), "Yes. = Yes. [\"$two\"] null",
+                "\"max_output_tokens\":4195,\"tools\":[{\"type\":\"openrouter:web_search\",\"parameters\":{\"max_uses\":3}}],\"max_tool_calls\":3,\"store\":false,\"stream\":true}"),
+        ]
+        for (host, model, body, want, sent) in cases {
+            let asked = onset.update.check.with_server([onset.update.check.Page { path: RESPONSES, body: body.clone() }, onset.update.check.Page { path: CHAT, body: PLAIN }], { base =>
+                let all = answers(base, host, model, [true, false])
+                std.test.assert_eq(host, all[0], want)
+                std.test.assert_eq("none", all[1], "I do not know. = I do not know. [] null")
+            })?
+            std.test.assert_eq("$host requests", "${asked.len()}", "2")
+            assert asked[0].ends_with("{\"model\":\"$model\",\"instructions\":\"You can search.\",\"input\":\"Who won?\",$sent")
+            assert asked[1].starts_with("POST $CHAT ") && asked[1].contains("You cannot search.") && !asked[1].contains("tools")
+        }
+    }
+}
+
+test "a service that takes no search is asked once without it, and never again with it" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let plain = onset.update.check.Page { path: CHAT, body: PLAIN }
+        // An account without credit, a key without the right, a model without the tool, a company without the address.
+        for status in [400u64, 401, 402, 403, 404, 422, 429] {
+            let refused = onset.update.check.Page { path: RESPONSES, status, body: "{\"error\":{\"code\":$status,\"message\":\"No.\"}}" }
+            let asked = onset.update.check.with_server([refused, plain.clone()], { base =>
+                for said in answers(base, "openrouter.ai", "m", [true, true]) { std.test.assert_eq("$status", said, "I do not know. = I do not know. [] null") }
+            })?
+            assert asked.len() == 3 && asked[0].contains("web_search") && asked[1].starts_with("POST $CHAT ") && asked[2].starts_with("POST $CHAT ")
+        }
+        // A key that is wrong for everything says so, and is asked again next time.
+        let wrong = "{\"error\":{\"message\":\"No such key.\"}}"
+        let asked = onset.update.check.with_server([onset.update.check.Page { path: RESPONSES, status: 401, body: wrong.clone() }, onset.update.check.Page { path: CHAT, status: 401, body: wrong }], { base =>
+            for said in answers(base, "api.openai.com", "m", [true, true]) { assert said.contains("No such key.") }
+        })?
+        assert asked.len() == 4 && asked[2].starts_with("POST $RESPONSES ")
+        // A service that is down did not refuse anything.
+        let down = onset.update.check.with_server([onset.update.check.Page { path: RESPONSES, status: 503, body: "" }, plain.clone()], { base => assert answers(base, "api.openai.com", "m", [true])[0].contains("HTTP 503") })?
+        assert down.len() == 1
+        // One of the user's own, whatever the question carries.
+        let own = onset.update.check.with_server([plain], { base => assert answers(base, "models.example.com", "m", [true])[0].starts_with("I do not know.") })?
+        assert own.len() == 1 && own[0].starts_with("POST $CHAT ") && own[0].contains("You cannot search.")
+    }
+}
+
+test "half an answer with a search is none" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for (last, why) in [
+            ("{\"type\":\"response.created\"}", "before it was complete"),
+            ("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}", "cut off"),
+            ("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":null}}", "did not complete"),
+            ("{\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"Too busy.\"}}}", "Too busy."),
+            ("{\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Slow down.\",\"param\":null}", "Slow down."),
+            ("not json", "malformed"),
+        ] {
+            let _ = onset.update.check.with_server([onset.update.check.Page { path: RESPONSES, body: events([SEARCH, words("The"), last.clone()]) }], { base =>
+                let said = answers(base, "api.openai.com", "m", [true])[0].clone()
+                if !said.contains(why) { std.test.assert_eq("why", said, why) }
+            })?.len()
         }
     }
 }

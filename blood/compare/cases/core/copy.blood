@@ -382,6 +382,11 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_ALL_DAY", text: onset.core.copy.ASK_ALL_DAY.clone() },
         Word { name: "ASK_FREE", text: onset.core.copy.ASK_FREE.clone() },
         Word { name: "ASK_NO_REMINDERS", text: onset.core.copy.ASK_NO_REMINDERS.clone() },
+        Word { name: "BOARD_YES", text: onset.core.copy.BOARD_YES.clone() },
+        Word { name: "BOARD_NO", text: onset.core.copy.BOARD_NO.clone() },
+        Word { name: "BOARD_PICK", text: onset.core.copy.BOARD_PICK.clone() },
+        Word { name: "BOARD_DONE", text: onset.core.copy.BOARD_DONE.clone() },
+        Word { name: "BOARD_NOW", text: onset.core.copy.BOARD_NOW.clone() },
         Word { name: "ASK_OPEN", text: onset.core.copy.ASK_OPEN.clone() },
         Word { name: "ASK_FORGOTTEN", text: onset.core.copy.ASK_FORGOTTEN.clone() },
         Word { name: "ASK_WAITS", text: onset.core.copy.ASK_WAITS.clone() },
@@ -707,7 +712,11 @@ priv fn say(s: Say) -> Option<str> {
         "agenda_due_today" => .Some(onset.core.copy.agenda_due_today(s.number))
         "agenda_several" => .Some(onset.core.copy.agenda_several(s.number % 4, (s.number >> 2) % 4))
         "answers_with" => .Some(onset.core.copy.answers_with(s.text))
-        "answers_consent" => .Some(onset.core.copy.answers_consent(s.text, s.other))
+        "answers_consent" => .Some(onset.core.copy.answers_consent(s.text, match s.number % 3 {
+            0 => .No
+            1 => .Included
+            _ => .Paid
+        }, s.other))
         "answers_use" => .Some(onset.core.copy.answers_use(s.text))
         "ask_hint" => .Some(onset.core.copy.ask_hint(s.text))
         "chat_hint" => .Some(onset.core.copy.chat_hint(s.text))
@@ -715,6 +724,7 @@ priv fn say(s: Say) -> Option<str> {
         "ask_service" => .Some(onset.core.copy.ask_service(s.text))
         "ask_nothing_on" => .Some(onset.core.copy.ask_nothing_on(s.text))
         "ask_open_source" => .Some(onset.core.copy.ask_open_source(s.text))
+        "ask_open_through_google" => .Some(onset.core.copy.ask_open_through_google(s.text))
         "ask_window_about" => .Some(onset.core.copy.ask_window_about(s.text))
         "hand_over_paste" => .Some(onset.core.copy.hand_over_paste(s.text))
         "ask_too_slow" => .Some(onset.core.copy.ask_too_slow(s.text))

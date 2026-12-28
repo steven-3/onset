@@ -300,6 +300,33 @@ final class MockEngineClient: EngineClient {
     func connectSearch(key: String) { settings.helper.webSearch = "parallel" }
     func disconnectSearch() { settings.helper.webSearch = nil }
     func testSearch() async -> ConnectionVerdict { searchVerdict }
+    var tools: [FfiToolServer] = []
+    /// What a made-up server answers.
+    var toolLook = FfiToolLook(trouble: nil, tools: [
+        FfiToolRow(name: "search_flights", title: "Search flights", about: "Flights between two airports on a day, with prices.", canUse: true),
+        FfiToolRow(name: "compare_days", title: "Compare days", about: "The lowest price for each day of a month.", canUse: true),
+        FfiToolRow(name: "book_flight", title: "Book flight", about: "Books a seat.", canUse: false)
+    ])
+    /// What was typed for the last one that was added.
+    private(set) var newTool: FfiNewTool?
+    func lookAtTool(_ new: FfiNewTool) async -> FfiToolLook { toolLook }
+    func addTool(_ new: FfiNewTool, allowed: [String]) -> String {
+        newTool = new
+        let place = URL(string: new.reach)?.host ?? new.reach
+        let name = new.name.isEmpty ? place : new.name
+        tools.append(FfiToolServer(id: name, name: name, place: place, isOn: true, line: toolLine(allowed), allowed: allowed))
+        return name
+    }
+    func changeTool(_ id: String, isOn: Bool, allowed: [String]) {
+        guard let at = tools.firstIndex(where: { $0.id == id }) else { return }
+        (tools[at].isOn, tools[at].allowed, tools[at].line) = (isOn, allowed, toolLine(allowed))
+    }
+    func removeTool(_ id: String) { tools.removeAll { $0.id == id } }
+    func testTool(_ id: String) async -> FfiToolLook { toolLook }
+    private func toolLine(_ allowed: [String]) -> String {
+        let titles = toolLook.tools.filter { allowed.contains($0.name) }.map(\.title)
+        return (titles.prefix(1) + titles.dropFirst().map { $0.lowercased() }).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+    }
     var chatgpt = ChatGptStatus(state: .signedOut, email: nil, knowsAccount: false, limitReached: false, problem: nil)
     func chatgptStatus() async -> ChatGptStatus { chatgpt }
     /// Opens no browser. A check sets how it goes on.

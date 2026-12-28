@@ -65,6 +65,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         /// The notch the bar wraps around. Then a message stands on lines below it.
         let notch: CGSize?
         let message: [String]
+        /// The titles of a list, each on one line or two.
+        private(set) var titles: [[String]] = []
         private(set) var card: HelperAlert?
         private(set) var threads: ThreadExtras?
         private(set) var draft: DraftLayout?
@@ -148,7 +150,8 @@ final class PillView: NSView, NSTextFieldDelegate {
                                        button: CoreCopy.helperOpen, step: .nothing, canWait: false, canStop: false)
                 }
                 let metrics = DesignTokens.Bar.self
-                width = min(limit, max(AlertLayout.width, (notch?.width ?? 0) + 2 * metrics.buddyWing))
+                let least = if case .agenda(let agenda)? = threads?.show, WeekParts.isWide(agenda) { metrics.alertWide } else { AlertLayout.width }
+                width = min(limit, max(least, (notch?.width ?? 0) + 2 * metrics.buddyWing))
                 conversation = card == nil || card?.mark == .asking || card?.mark == .answer
                 let inset = metrics.buddyInset
                 // Reserve the answer symbol's column from the first spoken word.
@@ -163,20 +166,24 @@ final class PillView: NSView, NSTextFieldDelegate {
                     self.words = ""
                     visibleLines = []
                     if let draft = threads?.card?.draft {
-                        message = draft.about.flatMap { Self.lines($0, most: 3, room: room, font: Self.lineFont) }
+                        message = draft.about.flatMap { ShowType.lines($0, width: room, font: Self.lineFont, most: 3) }
                         let layout = DraftLayout(draft, text: text ?? draft.text, top: top, left: leading, room: room, about: message)
                         self.draft = layout
                         height = layout.height
                         return
                     }
-                    message = Self.lines(card.line, most: 2, room: room, font: Self.lineFont)
+                    message = ShowType.lines(card.line, width: room, font: Self.lineFont, most: 2)
                     if let show = threads?.show {
-                        let layout = ShowLayout(show, images: threads?.images ?? [:], lines: message.count, top: top, left: leading, width: width)
+                        let layout = ShowLayout(show, images: threads?.images ?? [:], below: top + AlertLayout.content(message.count, buttons: false) + Space.inset, top: top, left: leading, width: width)
                         self.show = layout
                         height = layout.height + (hasField || threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                         return
                     }
-                    let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
+                    // A thread has its place in one line, and is cut by itself.
+                    let whens = card.rows.map { ceil(PillView.measure($0.when, Self.lineFont)) }.max() ?? 0
+                    let beside = room - (whens > 0 ? whens + AlertLayout.whenGap : 0), most = threads?.card == nil ? 2 : 1
+                    titles = card.rows.map { $0.title.isEmpty ? [""] : ShowType.lines($0.title, width: beside, font: Self.lineFont, most: most) }
+                    let content = AlertLayout.content(message.count + titles.reduce(0) { $0 + $1.count }, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
                     height = top + max(content, metrics.buddySymbol) + AlertLayout.pad
                         + (hasField || threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                     return
@@ -195,10 +202,16 @@ final class PillView: NSView, NSTextFieldDelegate {
                 let footer = hasField ? AlertLayout.pad + metrics.buddyField + Space.gap : buddy == .answering ? metrics.buddyGlow
                     : AlertLayout.pad + (card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                 let text = max(rows, metrics.buddySymbol)
-                sourcesTop = top + text + Space.gap
+                var end = top + text
+                if card?.mark == .answer, card?.button.isEmpty == false, let show = threads?.show {
+                    let layout = ShowLayout(show, images: threads?.images ?? [:], below: end + Space.row, top: top, left: leading, width: width)
+                    self.show = layout
+                    end = layout.height - AlertLayout.pad
+                }
+                sourcesTop = end + Space.gap
                 let pages = Self.replaces(card) ? Space.gap + AlertLayout.button
                     : card?.mark == .answer && card?.button.isEmpty == false && threads?.sources.isEmpty == false ? Space.gap + NotchLayout.stop : 0
-                height = compact ? header : top + text + pages + footer
+                height = compact ? header : end + pages + footer
                 return
             }
             let shown = Self.shown(state)
@@ -338,19 +351,6 @@ final class PillView: NSView, NSTextFieldDelegate {
         private static func sentence(_ state: PillState, _ shown: [Part]) -> String {
             if case let .hint(key, _, activation) = state { return shortcutHint(shortcut: key, activation: activation) }
             return shown.lazy.compactMap { if case .text(let words) = $0 { words } else { nil } }.first ?? ""
-        }
-
-        /// `text` on as many lines at most. The last ends in an ellipsis when it is drawn too long.
-        private static func lines(_ text: String, most: Int, room: CGFloat, font: NSFont) -> [String] {
-            let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
-            let whole = text as NSString
-            var lines: [String] = [], start = 0
-            while start < whole.length {
-                let count = lines.count + 1 < most ? max(1, CTTypesetterSuggestLineBreak(typesetter, start, room)) : whole.length - start
-                lines.append(whole.substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespaces))
-                start += count
-            }
-            return lines
         }
 
         /// A message on one line or two, in the narrowest bar that has room for it.
@@ -519,9 +519,10 @@ final class PillView: NSView, NSTextFieldDelegate {
                         x += width + Space.small
                     }
                 }
+                if conversation, let show { controls += show.controls(in: rect) }
                 guard let card, !conversation else { return controls }
                 var x = rect.minX + leading
-                var y = rect.maxY - top - AlertLayout.content(message.count + card.rows.count)
+                var y = rect.maxY - top - AlertLayout.content(message.count + titles.reduce(0) { $0 + $1.count })
                 func button(_ name: String, _ action: Action, main: Bool = true) {
                     let width = ceil(measure(name, buttonFont)) + 2 * StripLayout.gap
                     defer { x += width + Space.small }
@@ -1509,6 +1510,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                 context.textPosition = CGPoint(x: left, y: round(middle - (Face.answerFont.ascender + Face.answerFont.descender) / 2))
                 CTLineDraw(line, context)
             }
+            drawShown(face)
         } else if let card = face.card {
             drawAlert(card, face: face, left: left, end: end, title: top - AlertLayout.title / 2)
         }
@@ -1557,6 +1559,11 @@ final class PillView: NSView, NSTextFieldDelegate {
         Glyphs.draw(source.symbol, color: Ink.barMuted, at: CGPoint(x: box.midX, y: box.midY), fit: box.height * 0.8)
     }
 
+    private func drawShown(_ face: Face) {
+        let shown = displayed
+        face.show?.draw(in: rect(width: face.width, height: face.height), lit: face.hover ?? face.press, copied: face.copied) { shown.reveal(through: $0) }
+    }
+
     private func drawAlert(_ card: HelperAlert, face: Face, left: CGFloat, end: CGFloat, title: CGFloat) {
         let headline = Face.headline(card, room: end - left)
         if !card.what.isEmpty, headline.hasSuffix(card.what), let ink = PillState.alert(card).badge?.ink {
@@ -1576,13 +1583,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
         // A draft has its own parts below the title, and so has what is shown.
         if face.draft != nil { return }
-        if let show = face.show {
-            let shown = displayed
-            show.draw(in: rect(width: face.width, height: face.height), lit: face.hover ?? face.press, copied: face.copied) { shown.reveal(through: $0) }
-            return
-        }
+        if face.show != nil { return drawShown(face) }
+        var above = face.message.count
         for (index, row) in card.rows.enumerated() {
-            let start = left + logo + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
+            let start = left + logo + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(above)
+            let lines = face.titles.indices.contains(index) ? face.titles[index] : [row.title]
+            above += lines.count
             let thread = threads.indices.contains(index) ? threads[index] : nil
             if let thread {
                 let size = DesignTokens.Bar.buddyRowSource
@@ -1593,6 +1599,10 @@ final class PillView: NSView, NSTextFieldDelegate {
                 label(thread.span, x: left + logo + word, width: whens - word, font: Face.lineFont, color: Ink.barMuted, middle: middle)
             } else {
                 label(row.when, x: left + logo, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
+            }
+            if lines.count > 1 {
+                for (index, line) in lines.enumerated() { label(line, x: start, width: end - start, font: Face.lineFont, middle: middle - CGFloat(index) * AlertLayout.row) }
+                continue
             }
             // The project goes before a part of the title does.
             let bare = thread?.title

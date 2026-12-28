@@ -1,0 +1,354 @@
+/// One server with tools, however it is reached: what version it speaks, which tools it has, and a call of one.
+namespace onset.mcp.server
+
+/// A server from before 2026-07-28 may keep silent when it is asked for its versions.
+const PROBE_NS: u64 = 3_000_000_000
+const CANCEL_NS: u64 = 1_000_000_000
+const MOST_PAGES: u64 = 10
+/// Of an answer. A model reads all of it before it says a word.
+pub const ANSWER_CHARS: u64 = 8_000
+const SAID_CHARS: u64 = 200
+/// A key as short as this could be a part of any word.
+const SHORT_KEY: u64 = 6
+
+pub bundle System = { onset.mcp.web.System, onset.mcp.program.System }
+
+linear enum Line { Web(onset.mcp.web.Web), Program(onset.mcp.program.Program), Taken }
+
+@derive(Copy, Eq)
+enum Era {
+    Unknown
+    /// Each request says its version.
+    Modern
+    /// There was a greeting.
+    Old
+}
+
+pub linear struct Connection {
+    line: Line
+    key: str
+    era: Era
+    next_id: u64
+    /// Nothing that it still says can be trusted to be an answer.
+    is_broken: bool
+}
+
+/// Where a key goes that the user typed, or why it can go nowhere.
+pub fn check(reach: str, key_name: Option<str>, key: str) fails { onset.mcp.trouble.Trouble } {
+    let own = onset.core.chars.trim(reach)
+    if own.is_empty() { fail .Empty }
+    if onset.mcp.web.is_address(own) {
+        onset.mcp.web.check_address(own)?
+        if !key.is_empty() { let _ = onset.mcp.web.key_field(key_name, key)? }
+    } else {
+        let _ = onset.mcp.program.words(own)?
+        if !key.is_empty() { let _ = onset.mcp.program.key_variable(key_name, key)? }
+    }
+}
+
+/// Starts the program of a command, and asks nothing yet. `end` it.
+pub fn open(reach: str, key_name: Option<str>, key: str, places: onset.mcp.program.Places) -> Connection needs { System } fails { onset.mcp.trouble.Trouble } {
+    check(reach, key_name, key)?
+    let own = onset.core.chars.trimmed(reach)
+    let line: Line = if onset.mcp.web.is_address(own) {
+        let field: Option<(str, str)> = if key.is_empty() { .None } else { .Some(onset.mcp.web.key_field(key_name, key)?) }
+        .Web(onset.mcp.web.open(own, field)?)
+    } else {
+        let variable: Option<str> = if key.is_empty() { .None } else { .Some(onset.mcp.program.key_variable(key_name, key)?) }
+        .Program(onset.mcp.program.open(own, variable, places)?)
+    }
+    Connection { line, key: key.clone(), era: .Unknown, next_id: 1, is_broken: false }
+}
+
+pub fn end(move c: Connection, at_once: bool) needs { System } {
+    let Connection { line, .. } = move c
+    end_line(move line, at_once)
+}
+
+/// Whether another request may use it.
+pub fn Connection.is_good(mut c: Connection) -> bool needs { System } {
+    if c.is_broken { return false }
+    match move c.take() {
+        .Program(it) => {
+            let own = move it
+            let is_there = !own.has_ended()
+            c.put(move Line.Program(own))
+            is_there
+        }
+        other => {
+            c.put(move other)
+            true
+        }
+    }
+}
+
+/// A pattern cannot change what it looks at, so what a line needs for that is taken out. `put` has to follow.
+fn Connection.take(mut c: Connection) -> Line { std.mem.replace(mut c.line, .Taken) }
+
+fn Connection.put(mut c: Connection, move line: Line) needs { System } { end_line(move std.mem.replace(mut c.line, move line), true) }
+
+fn end_line(move line: Line, at_once: bool) needs { System } {
+    match move line {
+        .Web(it) => onset.mcp.web.end(move it)
+        .Program(it) => onset.mcp.program.end(move it, at_once)
+        .Taken => ()
+    }
+}
+
+/// Whether a program runs for it.
+pub fn Connection.is_program(c: Connection) -> bool { c.line is .Program(_) }
+
+pub fn Connection.pid(c: Connection) -> Option<u32> { if c.line is .Program(it) { .Some(it.pid()) } else { .None } }
+
+fn Connection.id(mut c: Connection) -> u64 {
+    c.next_id += 1
+    c.next_id - 1
+}
+
+/// What the answer to "which versions do you know?" means.
+enum Meeting { IsModern, WantsGreeting, Fails(onset.mcp.trouble.Trouble) }
+
+fn meeting(reply: onset.mcp.wire.Reply) -> Meeting {
+    let versions: Vec<str> = []
+    match reply {
+        .Result(value) => {
+            let .Some(all) = value.get_view("supportedVersions") else { return .WantsGreeting }
+            for at in 0..std.num.min(all.len(), 50) { if all.at_view(at) is .Some(one) && one.as_str() is .Some(version) { versions.push(version) } }
+        }
+        .Error { is_modern: false, .. } => return .WantsGreeting
+        .Error { versions: named, .. } => { versions = named.clone() }
+    }
+    if versions.contains(onset.mcp.wire.VERSION) { return .IsModern }
+    if versions.any(onset.mcp.wire.is_old_version) { .WantsGreeting } else { .Fails(.OtherVersion) }
+}
+
+/// What a server says may repeat the key that it got.
+fn Connection.refused(c: Connection, message: str) -> onset.mcp.trouble.Trouble { .Refused(onset.engine.helper.tidy(c.without_key(message), SAID_CHARS)) }
+
+fn Connection.without_key(c: Connection, text: str) -> str { if c.key.len() > SHORT_KEY { text.replace(c.key, "…") } else { text.clone() } }
+
+/// Sends the request `id` and waits for its answer. A program may still answer one of `others` first.
+fn Connection.send(mut c: Connection, id: u64, others: Vec<u64>, ask: onset.mcp.wire.Ask, is_modern: bool, deadline: u64, is_cancelled: () -> bool) -> (u64, onset.mcp.web.Heard) needs { System } fails { onset.mcp.trouble.Trouble } {
+    if is_cancelled() { fail .Cancelled }
+    match move c.take() {
+        .Web(it) => {
+            let web = move it
+            let heard = try web.send(id, ask, is_modern, deadline, is_cancelled)
+            c.put(move Line.Web(web))
+            (id, heard?)
+        }
+        .Program(it) => {
+            let program = move it
+            let told = try program.tell(onset.mcp.wire.request(id, ask, is_modern), deadline, is_cancelled)
+            c.put(move Line.Program(program))
+            if told is .Err(why) { fail c.broken_by(why) }
+            c.hear(id, others, deadline, is_cancelled)?
+        }
+        .Taken => fail .Ended
+    }
+}
+
+fn Connection.hear(mut c: Connection, id: u64, others: Vec<u64>, deadline: u64, is_cancelled: () -> bool) -> (u64, onset.mcp.web.Heard) needs { System } fails { onset.mcp.trouble.Trouble } {
+    match move c.take() {
+        .Program(it) => {
+            let program = move it
+            let all = others.clone()
+            all.push(id)
+            let heard = try program.hear(all, deadline, is_cancelled)
+            c.put(move Line.Program(program))
+            match heard {
+                .Ok(it) => (it.0, onset.mcp.web.Heard { reply: it.1.clone() })
+                .Err(why) => fail c.broken_by(why)
+            }
+        }
+        other => {
+            c.put(move other)
+            fail .NoServer
+        }
+    }
+}
+
+fn Connection.broken_by(mut c: Connection, why: onset.mcp.trouble.Trouble) -> onset.mcp.trouble.Trouble {
+    if why is .Ended { c.is_broken = true }
+    why.clone()
+}
+
+/// Says what has no answer.
+fn Connection.tell(mut c: Connection, line: str) needs { System } {
+    match move c.take() {
+        .Web(it) => {
+            let web = move it
+            web.tell(line)
+            c.put(move Line.Web(web))
+        }
+        .Program(it) => {
+            let program = move it
+            let told = try program.tell(line, std.perf.now_ns() + CANCEL_NS, { => false })
+            c.put(move Line.Program(program))
+            if told is .Err(why) { let _ = c.broken_by(why) }
+        }
+        .Taken => ()
+    }
+}
+
+/// Finds out once how to talk to it.
+fn Connection.meet(mut c: Connection, deadline: u64, is_cancelled: () -> bool) needs { System } fails { onset.mcp.trouble.Trouble } {
+    if c.era != .Unknown { return }
+    let first = c.id()
+    match try c.send(first, [], onset.mcp.wire.Ask { method: "server/discover" }, true, std.num.min(deadline, std.perf.now_ns() + PROBE_NS), is_cancelled) {
+        .Ok((_, heard)) => match meeting(heard.reply) {
+            .IsModern => {
+                c.era = .Modern
+                return
+            }
+            .WantsGreeting => ()
+            .Fails(why) => fail why.clone()
+        }
+        // It keeps silent, or it is not up yet: `npx` first has to load it.
+        .Err(.TooSlow) => if std.perf.now_ns() >= deadline { fail .TooSlow }
+        // One from before may refuse it with any status.
+        .Err(.NoServer) | .Err(.Refused(_)) => ()
+        .Err(why) => fail why.clone()
+    }
+    c.greet(first, deadline, is_cancelled)?
+}
+
+/// `probe` is the request that may still get its answer.
+fn Connection.greet(mut c: Connection, probe: u64, deadline: u64, is_cancelled: () -> bool) needs { System } fails { onset.mcp.trouble.Trouble } {
+    let id = c.id()
+    let (which, heard) = c.send(id, [probe], onset.mcp.wire.greeting(), false, deadline, is_cancelled)?
+    while which != id {
+        if meeting(heard.reply) is .IsModern {
+            c.era = .Modern
+            return
+        }
+        let next = c.hear(id, [], deadline, is_cancelled)?
+        which = next.0
+        heard = next.1.clone()
+    }
+    let version = match heard.reply {
+        .Result(value) => onset.mcp.wire.text_of(value, "protocolVersion")
+        .Error { is_modern: true, .. } => ""
+        .Error { message, .. } => fail c.refused(message)
+    }
+    if !onset.mcp.wire.is_old_version(version) { fail .OtherVersion }
+    c.era = .Old
+    match move c.take() {
+        .Web(it) => {
+            let web = move it
+            web.greeted(version, heard.session)
+            c.put(move Line.Web(web))
+        }
+        other => c.put(move other)
+    }
+    c.tell(onset.mcp.wire.greeted())
+}
+
+/// Forgets a session. False when there was none.
+fn Connection.forget_session(mut c: Connection) -> bool needs { System } {
+    match move c.take() {
+        .Web(it) => {
+            let web = move it
+            let had_one = web.has_session()
+            web.forget_session()
+            c.put(move Line.Web(web))
+            had_one
+        }
+        other => {
+            c.put(move other)
+            false
+        }
+    }
+}
+
+/// The result of one request.
+fn Connection.ask(mut c: Connection, ask: onset.mcp.wire.Ask, deadline: u64, is_cancelled: () -> bool) -> std.json.Value needs { System } fails { onset.mcp.trouble.Trouble } {
+    c.meet(deadline, is_cancelled)?
+    let id = c.id()
+    let made = try c.send(id, [], ask, c.era is .Modern, deadline, is_cancelled)
+    // The server has ended the session, and did nothing with the request.
+    if made is .Err(.NoServer) && c.era is .Old && c.forget_session() {
+        c.greet(id, deadline, is_cancelled)?
+        id = c.id()
+        made = try c.send(id, [], ask, false, deadline, is_cancelled)
+    }
+    match made {
+        .Ok((_, heard)) => match heard.reply {
+            .Result(value) => {
+                if onset.mcp.wire.text_of(value, "resultType") == "input_required" { fail .AsksBack }
+                value.clone()
+            }
+            .Error { message, .. } => fail c.refused(message)
+        }
+        .Err(why) => {
+            // An address of the newer versions knows it from the end of the connection.
+            if (why is .TooSlow | .Cancelled) && !c.is_broken && (c.era is .Old || c.is_program()) { c.tell(onset.mcp.wire.cancelled(id)) }
+            fail why.clone()
+        }
+    }
+}
+
+/// All its tools, also those that Buddy may not use.
+pub fn Connection.list(mut c: Connection, server: str, name: str, deadline: u64, is_cancelled: () -> bool) -> Vec<onset.mcp.tool.Tool> needs { System } fails { onset.mcp.trouble.Trouble } {
+    let out: Vec<onset.mcp.tool.Tool> = []
+    let members = ""
+    for _ in 0..MOST_PAGES {
+        let page = c.ask(onset.mcp.wire.Ask { method: "tools/list", members }, deadline, is_cancelled)?
+        onset.mcp.tool.read_tools(page, server, name, !c.is_program(), mut out)
+        let next: Option<str> = if page.get_view("nextCursor") is .Some(it) { it.as_str() } else { .None }
+        let .Some(cursor) = next else { break }
+        members = "\"cursor\":${std.json.encode<str>(cursor)}"
+    }
+    out
+}
+
+/// Uses a tool once. It is not asked again when the answer is lost, because it may have done its work.
+pub fn Connection.call(mut c: Connection, tool: onset.mcp.tool.Tool, input: std.json.Value, deadline: u64, is_cancelled: () -> bool) -> str needs { System } fails { onset.mcp.trouble.Trouble } {
+    let ask = onset.mcp.wire.Ask {
+        method: "tools/call"
+        members: "\"name\":${std.json.encode<str>(tool.name)},\"arguments\":${input.encode()}"
+        name: tool.name.clone()
+        fields: tool.fields_for(input)
+    }
+    let result = c.ask(ask, deadline, is_cancelled)?
+    let text = c.without_key(words_of(result))
+    let is_error = result.get_view("isError") is .Some(it) && it.as_bool() == .Some(true)
+    if is_error { "This did not work. The tool says: $text" } else { text }
+}
+
+/// The text of a result, cut to `ANSWER_CHARS`. Pictures and sounds are only named.
+fn words_of(result: std.json.Value) -> str {
+    let all = ""
+    if result.get_view("content") is .Some(content) {
+        for at in 0..content.len() {
+            let .Some(one) = content.at_view(at) else { continue }
+            let text = match onset.mcp.wire.text_of(one, "type") {
+                "text" => onset.mcp.wire.text_of(one, "text")
+                "resource" => if one.get_view("resource") is .Some(it) { onset.mcp.wire.text_of(it, "text") } else { "" }
+                "resource_link" => "${onset.mcp.wire.text_of(one, "name")}: ${onset.mcp.wire.text_of(one, "uri")}"
+                "image" => "(a picture)"
+                "audio" => "(a sound)"
+                _ => ""
+            }
+            if !text.is_empty() { all.push("$text\n") }
+        }
+    }
+    if onset.core.chars.trim(all).is_empty() && result.get_view("structuredContent") is .Some(it) { all = it.encode() }
+    lines(all, ANSWER_CHARS)
+}
+
+/// Without what hides, and with its lines, so that a table stays one.
+fn lines(text: str, most: u64) -> str {
+    let out = ""
+    let left = most
+    for line in onset.core.strings.whole_lines(text) {
+        let tidy = onset.engine.helper.tidy(line, left)
+        if tidy.is_empty() { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(tidy)
+        let count = std.text.char_count(tidy) + 1
+        if count >= left { break }
+        left -= count
+    }
+    out
+}

@@ -223,6 +223,7 @@ pub mod bar {
     pub const BUDDY_GLOW: f32 = 36.0;
     pub const BUDDY_GRID: f32 = 48.0;
     pub const ALERT_WIDTH: f32 = 472.0;
+    pub const ALERT_WIDE: f32 = 528.0;
     pub const ALERT_ROW: f32 = 18.0;
     pub const ALERT_BUTTON: f32 = 28.0;
     pub const ALERT_WHEN_GAP: f32 = 12.0;
@@ -239,6 +240,9 @@ pub mod bar {
     pub const SHOW_PICTURE_MIN: f32 = 96.0;
     pub const SHOW_MAP: f32 = 184.0;
     pub const SHOW_DROP: f32 = 30.0;
+    pub const SHOW_ROW: f32 = 28.0;
+    pub const SHOW_RULE: f32 = 2.0;
+    pub const SHOW_EVENT: f32 = 6.0;
     pub const SHADOW_DROP: f32 = 6.0;
     pub const SHADOW_BLUR: f32 = 18.0;
     pub const SHADOW_ALPHA: f32 = 0.32;

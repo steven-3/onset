@@ -379,6 +379,13 @@ nonisolated enum EngineEvent: Codable {
     func connectSearch(key: String) throws
     func disconnectSearch() throws
     func testSearch() async throws -> ConnectionVerdict
+    /// The servers with tools for Buddy. A key goes to the Keychain and never comes back.
+    var tools: [FfiToolServer] { get throws }
+    func lookAtTool(_ new: FfiNewTool) async throws -> FfiToolLook
+    func addTool(_ new: FfiNewTool, allowed: [String]) throws -> String
+    func changeTool(_ id: String, isOn: Bool, allowed: [String]) throws
+    func removeTool(_ id: String) throws
+    func testTool(_ id: String) async throws -> FfiToolLook
     func chatgptStatus() async throws -> ChatGptStatus
     /// The page to open in the browser. It can hold a token: never show or log it.
     func startChatgptSignIn(anotherAccount: Bool) async throws -> String

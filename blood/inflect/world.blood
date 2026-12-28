@@ -135,7 +135,7 @@ fn work_with(w: World, errand: u64, step: u32) needs { Mac, onset.core.ports.Fro
             // No command listens for the shortcut. The settings are only checked with it.
             onset.core.ports.HotkeyListener.Mac(shortcut), onset.core.ports.Permissions.Mac, onset.core.ports.ComputerMemory.Mac
             onset.core.ports.EngineObserver.Watching(w.watch), onset.engine.adapters.Models.Real
-            onset.engine.adapters.WebSearch.Real, onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+            onset.engine.adapters.WebSearch.Real, onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real, onset.engine.runtime.Tools.Real
         } {
             onset.engine.runtime.run_errand(errand, step)
         }

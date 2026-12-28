@@ -1,0 +1,83 @@
+namespace onset.mcp.hub
+
+layer onset.core.ports.SecretStore.MadeUp: onset.core.ports.SecretStore {
+    fn get(key: onset.core.ids.SecretRef) -> Option<str> fails { onset.core.error.InflectError } { if key.text == "tool.fake" { .Some("made-up-key") } else { .None } }
+    fn set(_key: onset.core.ids.SecretRef, _secret: str) fails { onset.core.error.InflectError } {}
+    fn delete(_key: onset.core.ids.SecretRef) fails { onset.core.error.InflectError } {}
+}
+
+priv fn soon(ms: u64) -> u64 { std.perf.now_ns() + ms * 1_000_000 }
+
+priv fn server(log: str, allowed: Vec<str>) -> onset.core.settings.HelperTool needs { std.sys.Fs } {
+    onset.core.settings.HelperTool { id: "fake", name: "Fake", reach: "'${std.sys.Fs.resolve("workers/fake_mcp.py") ?? ""}' new '$log'", key_name: .Some("MADE_UP_KEY"), is_on: true, allowed: allowed.clone() }
+}
+
+/// How many programs were started, and how many ended by themselves.
+priv fn noted(log: str) -> (u64, u64) needs { std.sys.Fs } {
+    let (starts, ends): (u64, u64) = (0, 0)
+    for line in ((try std.sys.Fs.read_text(log)).ok() ?? "").lines() {
+        if line.starts_with("pid ") { starts += 1 }
+        if line == "end" { ends += 1 }
+    }
+    (starts, ends)
+}
+
+test "the hub knows the tools without asking again, uses only what is allowed, and ends the program" {
+    provide { std.sys.Host, onset.os.mac.http.System, onset.core.ports.SecretStore.MadeUp } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let log = dir.join("log")?
+        let hub = Hub.new()
+        errdefer end(move hub)
+        let mine = server(log, ["search_flights", "book"])
+        hub.set([mine.clone()])
+        assert hub.tools().is_empty() && hub.stale() == ["fake"]
+        assert (try hub.call("fake", "search_flights", "{}", false, soon(1_000), { => false })) is .Err(.NotAllowed)
+        assert hub.refresh("fake", soon(20_000), { => false })?.len() == 4
+        // One was not allowed, and one may change something.
+        let tools = hub.tools()
+        assert tools.len() == 1 && tools[0].name == "search_flights" && tools[0].server == "fake" && tools[0].server_name == "Fake" && hub.stale().is_empty()
+        // As a model asks for it.
+        let wish = onset.mcp.line.wanted("TOOL: {\"server\":\"fake\",\"tool\":\"search_flights\",\"input\":{\"to\":\"Rome\"}}", tools) ?? onset.mcp.line.Call { server: "", tool: "", input: "", needs_click: true }
+        assert hub.call(wish.server, wish.tool, wish.input, wish.needs_click, soon(5_000), { => false })? == "search_flights {\"to\": \"Rome\"}"
+        assert (try hub.call("fake", "book", "{}", false, soon(5_000), { => false })) is .Err(.NeedsClick)
+        assert hub.call("fake", "book", "{}", true, soon(5_000), { => false })? == "book {}"
+        assert (try hub.call("fake", "env", "{}", false, soon(5_000), { => false })) is .Err(.NotAllowed)
+        assert (try hub.call("fake", "search_flights", "[]", false, soon(5_000), { => false })) is .Err(.NotAllowed)
+        assert (try hub.call("other", "search_flights", "{}", false, soon(5_000), { => false })) is .Err(.NotAllowed)
+        assert (try hub.call("fake", "search_flights", "{}", false, soon(5_000), { => true })) is .Err(.Cancelled)
+        assert noted(log) == (1, 0)
+
+        // It stays while it was used lately, and starts again when it is needed.
+        assert hub.tidy(60_000_000_000) && noted(log) == (1, 0)
+        assert !hub.tidy(0) && noted(log) == (1, 1)
+        assert hub.call("fake", "search_flights", "{}", false, soon(20_000), { => false })? == "search_flights {}" && noted(log) == (2, 1)
+
+        // Turned off, it is asked nothing, and then it is gone.
+        hub.set([onset.core.settings.HelperTool { is_on: false, ..mine.clone() }])
+        assert hub.tools().is_empty() && hub.stale().is_empty()
+        assert (try hub.call("fake", "search_flights", "{}", false, soon(5_000), { => false })) is .Err(.NotAllowed)
+        assert !hub.tidy(60_000_000_000) && noted(log) == (2, 2)
+        hub.set([mine.clone()])
+        assert hub.tools().len() == 1
+        assert hub.call("fake", "search_flights", "{}", false, soon(20_000), { => false })? == "search_flights {}"
+        hub.set([])
+        assert hub.tools().is_empty()
+        end(move hub)
+        assert noted(log) == (3, 3)
+    }
+}
+
+test "a look at a new server leaves nothing behind" {
+    provide { std.sys.Host, onset.os.mac.http.System, onset.core.ports.SecretStore.MadeUp } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let log = dir.join("log")?
+        let hub = Hub.new()
+        errdefer end(move hub)
+        let it = server(log, [])
+        assert hub.look(it.reach, it.key_name, "a-key", "Fake", soon(20_000), { => false })?.len() == 4
+        assert noted(log) == (1, 1) && hub.tools().is_empty()
+        end(move hub)
+    }
+}

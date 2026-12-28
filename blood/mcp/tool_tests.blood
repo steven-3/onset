@@ -1,0 +1,52 @@
+namespace onset.mcp.tool
+
+priv fn read(json: str, over_http: bool) -> Vec<Tool> {
+    let out: Vec<Tool> = []
+    read_tools(onset.mcp.wire.read_json(json) ?? std.json.Value.Null, "s", "S", over_http, mut out)
+    out
+}
+
+test "a tool only looks things up when its server says so" {
+    let all = read("{\"tools\":[{\"name\":\"a\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"b\",\"annotations\":{\"readOnlyHint\":\"true\"}},{\"name\":\"c\"},{\"name\":\"d\",\"annotations\":{\"destructiveHint\":false}},{\"name\":\"a\"},{\"name\":\"no name\"},{\"name\":\"\"},7]}", true)
+    assert all.len() == 4 && all[0].only_reads && !all[1].only_reads && !all[2].only_reads && !all[3].only_reads
+    assert all[2].input == "{\"type\":\"object\"}"
+}
+
+test "names become titles" {
+    for (name, title) in [("search_flights", "Search flights"), ("searchFlights", "Search flights"), ("get-price.v2", "Get price v2"), ("GetURL", "Get uRL")] { std.test.assert_eq(name, title_of(name), title) }
+}
+
+test "a schema keeps what helps to fill it in" {
+    let all = read("{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"$$schema\":\"x\",\"title\":\"T\",\"type\":\"object\",\"$$defs\":{\"Class\":{\"enum\":[\"economy\",\"business\"]}},\"properties\":{\"class\":{\"$$ref\":\"#/$$defs/Class\"},\"days\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"description\":\"A\\n  day\"}}},\"required\":[\"class\"],\"additionalProperties\":false}}]}", true)
+    assert all[0].input == "{\"type\":\"object\",\"required\":[\"class\"],\"properties\":{\"class\":{\"enum\":[\"economy\",\"business\"]},\"days\":{\"type\":\"array\",\"items\":{\"description\":\"A day\",\"type\":\"string\"}}}}"
+}
+
+test "a schema that is long, wide or goes in circles comes out short" {
+    let wide = std.text.join(["\"p$i\":{\"type\":\"string\",\"description\":\"${"long words ".repeat(30)}\"}" for i in 0u64..20], ",")
+    let short_one = read("{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"type\":\"object\",\"properties\":{$wide}}}]}", true)
+    assert short_one[0].input.len() <= INPUT_CHARS && short_one[0].input.contains("\"p19\"")
+    let circle = std.text.join(["\"p$i\":{\"$$ref\":\"#/$$defs/A\"}" for i in 0u64..30], ",")
+    let round = "{\"type\":\"object\",\"properties\":{$circle}}"
+    assert read("{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"$$defs\":{\"A\":$round},${round[1..]}}]}", true)[0].input == "{\"type\":\"object\"}"
+    let itself = read("{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"$$defs\":{\"A\":{\"$$ref\":\"#/$$defs/A\"}},\"$$ref\":\"#/$$defs/A\"}}]}", true)
+    assert itself[0].input == "{}"
+}
+
+priv fn with_field(at: str) -> str { "{\"tools\":[{\"name\":\"a\",\"inputSchema\":{\"type\":\"object\",$at}}]}" }
+
+test "a tool whose fields cannot be sent is left out over HTTP" {
+    let good = "\"properties\":{\"q\":{\"type\":\"object\",\"properties\":{\"r\":{\"type\":\"integer\",\"x-mcp-header\":\"Region\"}}}}"
+    let tools = read(with_field(good), true)
+    let sent = tools[0].fields_for(onset.mcp.wire.read_json("{\"q\":{\"r\":7}}") ?? std.json.Value.Null)
+    assert sent.len() == 1 && sent[0].0 == "Mcp-Param-Region" && sent[0].1 == "7"
+    assert tools[0].fields_for(onset.mcp.wire.read_json("{}") ?? std.json.Value.Null).is_empty()
+    for bad in [
+        "\"properties\":{\"q\":{\"type\":\"string\",\"x-mcp-header\":\"a: b\\r\\n\"}}"
+        "\"properties\":{\"q\":{\"type\":\"number\",\"x-mcp-header\":\"A\"}}"
+        "\"properties\":{\"q\":{\"type\":\"string\",\"x-mcp-header\":\"A\"},\"r\":{\"type\":\"string\",\"x-mcp-header\":\"a\"}}"
+        "\"properties\":{\"q\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"x-mcp-header\":\"A\"}}}"
+    ] {
+        assert read(with_field(bad), true).is_empty()
+        assert read(with_field(bad), false).len() == 1
+    }
+}

@@ -1,0 +1,235 @@
+/// The tools that the user connected to Buddy (`onset.mcp`), for the loop, for a question and for the Buddy page.
+///
+/// A tool gets the input that the model wrote for it, and its key. Nothing of the user goes there by itself.
+namespace onset.engine.runtime
+
+/// `npx` and `uvx` load a program before they start it for the first time.
+const TOOL_LOOK_LIMIT: u64 = 90 * SECOND
+const TIDY_EVERY: u64 = 60 * SECOND
+const TOOL_NAME_CHARS: u64 = 40
+/// How many tools a row names.
+const NAMED_TOOLS: u64 = 3
+
+/// Every thread may ask. Goes with a `ShelfAt`, as `Writers` do: `Writer.shelf` has the one of a question.
+pub shareable service Tools {
+    /// From now on these are the servers of the settings. Takes no time.
+    fn set(_shelf: ShelfAt, _servers: Vec<onset.core.settings.HelperTool>) {}
+    /// Those that Buddy may use now, from what is known. Asks nobody, so a question does not wait for it.
+    fn list(_shelf: ShelfAt) -> Vec<onset.mcp.tool.Tool> { [] }
+    /// The servers to ask for their tools now. Names each only once in a while.
+    fn stale(_shelf: ShelfAt) -> Vec<str> { [] }
+    /// Asks a server for its tools and keeps them.
+    fn refresh(_shelf: ShelfAt, _id: str, _deadline_ns: u64) -> Vec<onset.mcp.tool.Tool> fails { onset.mcp.trouble.Trouble } { fail .NotAllowed }
+    /// Asks a server that is not in the settings.
+    fn look(_shelf: ShelfAt, _new: NewTool, _deadline_ns: u64) -> Vec<onset.mcp.tool.Tool> fails { onset.mcp.trouble.Trouble } { fail .NoTools }
+    /// The text of the answer, at most `onset.mcp.server.ANSWER_CHARS` long. A stranger wrote it. `is_clicked`: the user
+    /// clicked for this one call. Without that a call with `needs_click` fails.
+    fn call(shelf: ShelfAt, wish: onset.mcp.line.Call, is_clicked: bool, deadline_ns: u64, is_cancelled: () -> bool) -> str fails { onset.mcp.trouble.Trouble }
+    /// Whether a program runs or a connection is open.
+    fn is_open(_shelf: ShelfAt) -> bool { false }
+    /// Ends what nobody used for a while or wants any more.
+    fn tidy(_shelf: ShelfAt) {}
+}
+
+/// For an engine without any.
+pub layer Tools.Nowhere: Tools {
+    fn call(_shelf: ShelfAt, _wish: onset.mcp.line.Call, _is_clicked: bool, _deadline_ns: u64, _is_cancelled: () -> bool) -> str fails { onset.mcp.trouble.Trouble } { fail .NotAllowed }
+}
+
+pub layer Tools.Real: Tools needs { Outside } {
+    fn set(shelf: ShelfAt, servers: Vec<onset.core.settings.HelperTool>) { let _ = shelf.ask({ s => s.tools.set(servers) }) }
+    fn list(shelf: ShelfAt) -> Vec<onset.mcp.tool.Tool> { shelf.ask({ s => s.tools.tools() }) ?? [] }
+    fn stale(shelf: ShelfAt) -> Vec<str> { shelf.ask({ s => s.tools.stale() }) ?? [] }
+    fn refresh(shelf: ShelfAt, id: str, deadline_ns: u64) -> Vec<onset.mcp.tool.Tool> fails { onset.mcp.trouble.Trouble } { (shelf.ask<Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble>>({ s => try s.tools.refresh(id, deadline_ns, { => false }) }) ?? .Err(.Cancelled))? }
+    fn look(shelf: ShelfAt, new: NewTool, deadline_ns: u64) -> Vec<onset.mcp.tool.Tool> fails { onset.mcp.trouble.Trouble } { (shelf.ask<Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble>>({ s => try s.tools.look(new.reach, new.key_field(), new.own_key(), new.name, deadline_ns, { => false }) }) ?? .Err(.Cancelled))? }
+    fn call(shelf: ShelfAt, wish: onset.mcp.line.Call, is_clicked: bool, deadline_ns: u64, is_cancelled: () -> bool) -> str fails { onset.mcp.trouble.Trouble } { shelf.use_tool(wish, is_clicked, deadline_ns, is_cancelled)? }
+    fn is_open(shelf: ShelfAt) -> bool { shelf.ask({ s => s.tools.is_open() }) ?? false }
+    fn tidy(shelf: ShelfAt) { let _ = shelf.ask({ s => s.tools.tidy(onset.mcp.hub.IDLE_NS) }) }
+}
+
+fn ShelfAt.use_tool(at: ShelfAt, wish: onset.mcp.line.Call, is_clicked: bool, deadline: u64, is_cancelled: () -> bool) -> str needs { Outside } fails { onset.mcp.trouble.Trouble } {
+    let made: Option<Result<str, onset.mcp.trouble.Trouble>> = at.ask({ s => try s.tools.call(wish.server, wish.tool, wish.input, is_clicked, deadline, is_cancelled) })
+    (made ?? .Err(.Cancelled))?
+}
+
+/// What the user typed to connect a server.
+@derive(std.Json, Eq)
+pub struct NewTool {
+    pub name: str
+    /// An https address, or a command.
+    pub reach: str
+    /// Empty for a bearer token.
+    pub key_name: str
+    pub key: str
+}
+
+fn NewTool.key_field(t: NewTool) -> Option<str> {
+    let own = onset.core.chars.trimmed(t.key_name)
+    if own.is_empty() { .None } else { .Some(own) }
+}
+
+fn NewTool.own_key(t: NewTool) -> str { onset.core.chars.trimmed(t.key) }
+
+/// A connected server as the Buddy page shows it.
+@derive(std.Json, Eq)
+pub struct ToolServer {
+    pub id: str
+    pub name: str
+    /// Its host, or the command. An address may hold a key behind its question mark.
+    pub place: str
+    pub is_on: bool
+    /// What Buddy can do with it.
+    pub line: str
+    pub allowed: Vec<str>
+}
+
+/// One tool of a server, for the list in its sheet.
+@derive(std.Json, Eq)
+pub struct ToolRow {
+    pub name: str
+    pub title: str
+    pub about: str
+    pub can_use: bool
+}
+
+/// What a look at a server found, or in one sentence why there is nothing.
+@derive(std.Json, Eq)
+pub struct ToolLook { pub trouble: Option<str>, pub tools: Vec<ToolRow> }
+
+fn look_of(found: Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble>) -> ToolLook {
+    match found {
+        .Ok(tools) => ToolLook { trouble: .None, tools: [ToolRow { name: it.name.clone(), title: it.title.clone(), about: it.about.clone(), can_use: it.can_use() } for it in tools] }
+        .Err(why) => ToolLook { trouble: .Some(why.words()), tools: [] }
+    }
+}
+
+fn place_of(reach: str) -> str {
+    if !onset.mcp.web.is_address(reach) { return onset.engine.helper.tidy(reach, 200) }
+    if (try std.url.parse(onset.core.chars.trim(reach))) is .Ok(url) { url.host.clone() } else { "" }
+}
+
+/// "Search flights, compare days, find airports and 2 more".
+fn line_of_tools(server: onset.core.settings.HelperTool) -> str {
+    let all = server.allowed.len()
+    if all == 0 { return "Buddy may use none of its tools." }
+    let out = ""
+    let shown = if all == NAMED_TOOLS + 1 { all } else { std.num.min(all, NAMED_TOOLS) }
+    for at in 0..shown {
+        if at > 0 { out.push(if at + 1 == all { " and " } else { ", " }) }
+        let title = onset.mcp.tool.title_of(server.allowed[at])
+        // Made from the name, so its first letter is one of ASCII or stays.
+        if at == 0 { out.push(title) } else { out.push(onset.core.chars.ascii_lowercase(title)) }
+    }
+    if all > shown { out.push(" and ${all - shown} more") }
+    out
+}
+
+fn shown_server(it: onset.core.settings.HelperTool) -> ToolServer { ToolServer { id: it.id.clone(), name: it.name.clone(), place: place_of(it.reach), is_on: it.is_on, line: line_of_tools(it), allowed: it.allowed.clone() } }
+
+/// What the user calls it, or else its host or program.
+fn name_of_tool(new: NewTool) -> str {
+    let own = onset.engine.helper.tidy(new.name, TOOL_NAME_CHARS)
+    if !own.is_empty() { return own }
+    if onset.mcp.web.is_address(new.reach) { return onset.engine.helper.tidy(place_of(new.reach), TOOL_NAME_CHARS) }
+    // Of "npx -y @someone/flight-server" the last says the most.
+    let words = (try onset.mcp.program.words(new.reach)).ok() ?? []
+    let best = ""
+    for word in words { if !word.starts_with("-") { best = word.clone() } }
+    let from = if onset.core.strings.rfind(best, { c => c == '/' }) is .Some(at) { at + 1 } else { 0 }
+    onset.engine.helper.tidy(best[from..], TOOL_NAME_CHARS)
+}
+
+/// "Google Flights" is `google-flights`, and `google-flights-2` when there is one already. The model writes it.
+fn id_of_tool(name: str, others: [onset.core.settings.HelperTool]) -> str {
+    let out = ""
+    for c in onset.core.chars.ascii_lowercase(name).chars() {
+        let is_plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if is_plain { out.push_char(c) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    let base = onset.core.strings.trim_end_set(out, "-").to_owned()
+    if base.is_empty() { base = "tool" }
+    let id = base.clone()
+    let number: u64 = 2
+    while others.any({ it => it.id == id }) {
+        id = "$base-$number"
+        number += 1
+    }
+    id
+}
+
+fn gone_tool() -> onset.core.error.InflectError { .Llm("this tool is not connected any more") }
+
+// The callers.
+
+/// The connected servers, in the order in which they came.
+pub fn Engine.tools(e: Engine) -> Vec<ToolServer> { [shown_server(it) for it in e.settings().helper.tools] }
+
+/// Asks a server for its tools, before it is connected. Keeps nothing. Takes a while.
+pub fn Engine.look_at_tool(e: Engine, new: NewTool) -> ToolLook needs { Tools } { look_of(try Tools.look(e.shelf(), new, std.perf.now_ns() + TOOL_LOOK_LIMIT)) }
+
+/// Connects it, and Buddy may use `allowed`. Gives its id.
+pub fn Engine.add_tool(e: Engine, new: NewTool, allowed: Vec<str>) -> str fails { onset.core.error.InflectError } {
+    if (try onset.mcp.server.check(new.reach, new.key_field(), new.own_key())) is .Err(why) { fail .Llm(why.words()) }
+    let name = name_of_tool(new)
+    let id = id_of_tool(name, e.settings().helper.tools)
+    let server = onset.core.settings.HelperTool { id: id.clone(), name, reach: onset.core.chars.trimmed(new.reach), key_name: new.key_field(), is_on: true, allowed: allowed.clone() }
+    e.order(.AddTool { server, key: new.own_key() })?
+    id
+}
+
+/// Turns it on or off, and says which of its tools Buddy may use.
+pub fn Engine.change_tool(e: Engine, id: str, is_on: bool, allowed: Vec<str>) fails { onset.core.error.InflectError } { e.order(.ChangeTool { id: id.clone(), is_on, allowed: allowed.clone() })? }
+
+/// Its key goes too.
+pub fn Engine.remove_tool(e: Engine, id: str) fails { onset.core.error.InflectError } { e.order(.RemoveTool(id.clone()))? }
+
+/// Asks a connected server for its tools again. Takes a while.
+pub fn Engine.test_tool(e: Engine, id: str) -> ToolLook needs { Tools } { look_of(try Tools.refresh(e.shelf(), id, std.perf.now_ns() + TOOL_LOOK_LIMIT)) }
+
+// The loop.
+
+fn Actor.add_tool(mut a: Actor, server: onset.core.settings.HelperTool, key: str) needs { Ports } fails { onset.core.error.InflectError } {
+    let secret = onset.mcp.hub.secret(server.id)
+    if key.is_empty() { onset.core.ports.SecretStore.delete(secret)? } else { onset.core.ports.SecretStore.set(secret, key)? }
+    let next = a.settings.clone()
+    next.helper.tools.push(server.clone())
+    if (try a.apply_settings(next, true)) is .Err(why) {
+        // A key that stays behind belongs to nothing anybody can see.
+        let _ = (try onset.core.ports.SecretStore.delete(secret)).is_ok()
+        fail why.clone()
+    }
+}
+
+fn Actor.change_tool(mut a: Actor, id: str, is_on: bool, allowed: Vec<str>) needs { Ports } fails { onset.core.error.InflectError } {
+    let next = a.settings.clone()
+    let at = next.helper.tools.find_index({ it => it.id == id }) ?? fail gone_tool()
+    next.helper.tools[at].is_on = is_on
+    next.helper.tools[at].allowed = allowed.clone()
+    a.apply_settings(next, true)?
+}
+
+fn Actor.remove_tool(mut a: Actor, id: str) needs { Ports } fails { onset.core.error.InflectError } {
+    onset.core.ports.SecretStore.delete(onset.mcp.hub.secret(id))?
+    let next = a.settings.clone()
+    next.helper.tools.retain({ it => it.id != id })
+    a.apply_settings(next, true)?
+}
+
+/// After other settings. What was taken out ends beside the loop.
+fn Actor.tools_changed(mut a: Actor) needs { Ports } {
+    Tools.set(a.shelf(), a.settings.helper.tools)
+    let _ = start(a.house, Hire { name: "tools-tidy" }, move Work.TidyTools)
+}
+
+/// While the user talks: asks each server whose tools are not known, or not lately, so that the question finds them.
+fn Actor.warm_tools(mut a: Actor) needs { Ports } {
+    if !a.settings.helper.tools.any({ it => it.is_on }) { return }
+    a.tidy_tools_at = .Some(std.perf.now_ns() + onset.mcp.hub.IDLE_NS)
+    for id in Tools.stale(a.shelf()) { let _ = start(a.house, Hire { name: "tools" }, move Work.AskForTools(id.clone())) }
+}
+
+/// A program that Buddy no longer needs ends.
+fn Actor.tidy_tools(mut a: Actor) needs { Ports } {
+    a.tidy_tools_at = if Tools.is_open(a.shelf()) { .Some(std.perf.now_ns() + TIDY_EVERY) } else { .None }
+    if a.tidy_tools_at is .Some(_) { let _ = start(a.house, Hire { name: "tools-tidy" }, move Work.TidyTools) }
+}

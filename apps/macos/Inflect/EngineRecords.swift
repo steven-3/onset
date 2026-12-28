@@ -64,7 +64,7 @@ extension Settings {
         value.helper = helper.record
         (value.helper.servers, value.helper.told) = (kept.servers, kept.told)
         (value.helper.webSearch, value.helper.weatherPlace) = (kept.webSearch, kept.weatherPlace)
-        value.helper.timers = kept.timers
+        (value.helper.timers, value.helper.tools) = (kept.timers, kept.tools)
     }
 
     private static let start = defaultSettings()

@@ -54,7 +54,7 @@ pub fn Provider.warm(p: Provider, deadline: u64) needs { onset.os.mac.http.Syste
 
 /// Ends early when `on_token` says false, and a service also whenever `is_cancelled` says true.
 pub fn Provider.complete(mut p: Provider, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } fails { onset.core.error.InflectError } {
-    // Claude learns whether it may search, and a pattern does not let what it finds change.
+    // A service learns whether it may search, and a pattern does not let what it finds change.
     match move std.mem.replace(mut p, .Local("")) {
         .Anthropic(it) => {
             let own = move it
@@ -63,13 +63,15 @@ pub fn Provider.complete(mut p: Provider, req: onset.core.ports.LlmRequest, is_c
             made?
         }
         .OpenAi(it) => {
-            let made = try it.complete(req, is_cancelled, on_token)
-            p.put_back(move Provider.OpenAi(it))
+            let own = move it
+            let made = try own.complete(req, is_cancelled, on_token)
+            p.put_back(move Provider.OpenAi(own))
             made?
         }
         .Gemini(it) => {
-            let made = try it.complete(req, is_cancelled, on_token)
-            p.put_back(move Provider.Gemini(it))
+            let own = move it
+            let made = try own.complete(req, is_cancelled, on_token)
+            p.put_back(move Provider.Gemini(own))
             made?
         }
         .Local(path) => {

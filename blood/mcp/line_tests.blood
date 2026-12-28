@@ -1,0 +1,61 @@
+namespace onset.mcp.line
+
+priv fn tool(server: str, name: str, only_reads: bool) -> onset.mcp.tool.Tool { onset.mcp.tool.Tool { server: server.clone(), server_name: "My $server", name: name.clone(), title: onset.mcp.tool.title_of(name), about: "Does it.", input: "{\"type\":\"object\"}", only_reads } }
+
+priv fn tools() -> Vec<onset.mcp.tool.Tool> { [tool("flights", "search_flights", true), tool("flights", "book", false), tool("rail", "book", false)] }
+
+test "a line for a tool is understood however it is dressed up" {
+    let clean = "TOOL: {\"server\":\"flights\",\"tool\":\"search_flights\",\"input\":{\"to\":\"Lisbon {x} \\\"}\"}}"
+    let want = Call { server: "flights", tool: "search_flights", input: "{\"to\":\"Lisbon {x} \\\"}\"}", needs_click: false }
+    let dressed: Vec<str> = [
+        clean.clone()
+        "Let me look.\n\n**TOOL:** ${clean[6..]}"
+        "```json\n$clean\n```"
+        "TOOL: ```json\n${clean[6..]}\n``` and then more {words}"
+        "tool: ${clean[6..]}"
+        "Sure. $clean"
+        "TOOL: {\n  \"server\": \"My Flights\",\n  \"tool\": \"search_flights\",\n  \"input\": \"{\\\"to\\\":\\\"Lisbon {x} \\\\\\\"}\\\"}\"\n}"
+        "TOOL: {\"tool\":\"search_flights\",\"input\":{\"to\":\"Lisbon {x} \\\"}\"}}"
+    ]
+    for it in dressed { assert wanted(it, tools()) == .Some(want.clone()) }
+    assert wanted("TOOL: {\"server\":\"flights\",\"tool\":\"book\"}", tools()) is .Some(it) && it.needs_click && it.input == "{}"
+}
+
+test "only a tool that is there, with an object, is used" {
+    for it in [
+        "Lisbon costs 89 euros."
+        "The best tool: a hammer {really}"
+        "TOOL: search_flights"
+        "TOOL: {\"server\":\"flights\",\"tool\":\"search_flights\",\"input\":[1]}"
+        "TOOL: {\"server\":\"flights\",\"tool\":\"search_flights\",\"input\":\"Lisbon\"}"
+        "TOOL: {\"server\":\"flights\",\"tool\":\"delete_all\",\"input\":{}}"
+        "TOOL: {\"server\":\"other\",\"tool\":\"search_flights\",\"input\":{}}"
+        // Two servers have one.
+        "TOOL: {\"tool\":\"book\",\"input\":{}}"
+        "TOOL: {\"server\":\"flights\",\"tool\":\"search_flights\",\"input\":{"
+        "TOOL: ${"[".repeat(9_000)}"
+        "TOOL: {\"a\":${"[".repeat(9_000)}${"]".repeat(9_000)}}"
+    ] { assert wanted(it, tools()) is .None }
+    assert asks("TOOL: {") && !asks("The best tool: a hammer")
+}
+
+test "nobody sees the line, also not while it comes" {
+    let whole = "I will look.\n**TOOL:** {\"server\":\"flights\"}"
+    let bytes: [u8] = whole
+    for end in 1..bytes.len() + 1 {
+        let so_far = shown(whole[..end], true)
+        assert "I will look.".starts_with(so_far)
+    }
+    assert shown(whole, false) == "I will look."
+    assert shown("Take a tool", true) == "Take a tool" && shown("A price in EURO", true) == "A price in EURO"
+}
+
+test "the model gets the tools as JSON, and hears how to connect some when there are none" {
+    let text = about(tools())
+    let start = (std.text.find_sub_in(text, 0, text.len(), "tools: [") ?? 0) + 7
+    let list = onset.mcp.wire.read_json(text[start..]) ?? std.json.Value.Null
+    assert list.len() == 3
+    assert about([]).contains("Add a tool")
+    let many: Vec<onset.mcp.tool.Tool> = [onset.mcp.tool.Tool { about: "x".repeat(400), ..tool("s", "t$i", true) } for i in 0u64..100]
+    assert about(many).len() < 20_000
+}

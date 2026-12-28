@@ -16,6 +16,8 @@ enum ConnectionSheet: Hashable, Identifiable {
     case service(ProviderPreset, answers: Bool)
     /// The key of the web search.
     case search
+    /// A server with tools, by its id, or a new one.
+    case tool(String?)
 
     var id: Self { self }
 }

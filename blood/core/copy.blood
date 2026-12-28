@@ -1016,6 +1016,12 @@ pub const ASK_ALL_DAY: str = "All day"
 /// On a day without events, and on one without reminders when only those are known.
 pub const ASK_FREE: str = "Free"
 pub const ASK_NO_REMINDERS: str = "No reminders"
+/// In a small visual of an answer. The last three are for VoiceOver.
+pub const BOARD_YES: str = "Yes"
+pub const BOARD_NO: str = "No"
+pub const BOARD_PICK: str = "recommended"
+pub const BOARD_DONE: str = "done"
+pub const BOARD_NOW: str = "now"
 pub const ASK_OPEN: str = "Still open"
 pub const ASK_FORGOTTEN: str = "Don’t forget"
 pub const ASK_WAITS: str = "Waits"
@@ -1261,12 +1267,20 @@ pub fn chat_hint(shortcut: str) -> str { "Press $shortcut twice for a live chat.
 
 pub fn chat_open_about(shortcut: str) -> str { "Talk, or type below. Press $shortcut to end." }
 
-/// All that a question sends, before and after the switch is on. `search` is the name of the connected web search.
-pub fn answers_consent(service: str, search: Option<str>) -> str {
+/// All that a question sends, before and after the switch is on. `own` is how the service searches by itself, and `search`
+/// the name of the connected web search, which takes its place.
+pub fn answers_consent(service: str, own: onset.core.provider.OwnSearch, search: Option<str>) -> str {
     if search is .Some(name) {
         return "$service gets the words of your question and the time. When something has to be looked up, $name gets a few search words for it, and $service the pages that it finds. Only when the question is about your day, $service also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads, and then nothing is searched. A follow-up also sends the earlier questions and answers of its card, and once one of them was about your day, those titles and times again. When you let Buddy see the window in front, a question about your screen also sends the text of that window, and then nothing is searched."
     }
-    "$service gets the words of your question and the time, and may search the web for the answer. Only when the question is about your day, it also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads, and then it may not search. A follow-up also sends the earlier questions and answers of its card, and once one of them was about your day, those titles and times again. When you let Buddy see the window in front, a question about your screen also sends the text of that window, and then nothing is searched."
+    let gets = match own {
+        .No => "$service gets the words of your question and the time. It cannot search the web."
+        .Included => "$service gets the words of your question and the time, and may search the web for the answer."
+        .Paid => "$service gets the words of your question and the time, and may search the web for the answer. The searches are paid with your own $service account."
+    }
+    let not_then = if own == .No { "" } else { ", and then it may not search" }
+    let not_searched = if own == .No { "" } else { ", and then nothing is searched" }
+    "$gets Only when the question is about your day, it also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads$not_then. A follow-up also sends the earlier questions and answers of its card, and once one of them was about your day, those titles and times again. When you let Buddy see the window in front, a question about your screen also sends the text of that window$not_searched."
 }
 
 pub fn ask_service(_service: str) -> str { ASK_THINKING.clone() }
@@ -1281,6 +1295,9 @@ pub fn ask_nothing_on(days: str) -> str {
 
 /// The button of a page that an answer cites, such as "example.com".
 pub fn ask_open_source(host: str) -> str { "Open $host in your browser" }
+
+/// The same for a page that Gemini cites. Its address leads to Google, which sends the browser on.
+pub fn ask_open_through_google(host: str) -> str { "Open $host in your browser, through Google" }
 
 pub fn ask_window_about(service: str) -> str { "When you ask about your screen, its text goes to $service with the question. Never passwords, codes or private windows." }
 

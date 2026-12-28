@@ -5,6 +5,8 @@ namespace onset.llm.http
 pub const MAX_ERROR: u64 = 64 * 1024
 /// The name and version that the crate sends.
 const AGENT: str = "inflect-llm/0.1.0"
+/// Tokens on top of those of the answer, for a model that thinks about a question first.
+const ROOM_TO_THINK: u32 = 4_096
 
 /// What a test of a service showed.
 @derive(std.Json, Eq, Show)
@@ -174,6 +176,10 @@ pub fn probe(client: onset.os.mac.http.Client, url: str, move body: str, move he
 }
 
 pub fn is_good(status: i64) -> bool { status >= 200 && status < 300 }
+
+/// The service does not take the request as it is. A question that may search is then asked once more without that. Its
+/// status does not tell: a key without a right, an account without credit and a quota of no searches each have another.
+fn is_refused(status: i64) -> bool { status >= 400 && status < 500 }
 
 /// An answer that comes as events. `end_events` it.
 pub linear struct Events {

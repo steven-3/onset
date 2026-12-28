@@ -29,6 +29,10 @@ fn of(cited: [str]) -> Vec<Source> {
 
 priv fn page(address: str) -> Option<Source> {
     if address.len() > ADDRESS_BYTES { return .None }
+    if onset.llm.google_link.split(address) is .Some(link) {
+        let site = link.site.strip_prefix("www.") ?? link.site
+        return .Some(Source { url: link.url.clone(), label: onset.core.copy.ask_open_through_google(site), host: site })
+    }
     let url = (try std.url.parse(untracked(address))).ok()?
     if url.scheme != "https" || !url.userinfo.is_empty() || !is_a_name(url.host) { return .None }
     let host = if url.host.starts_with("www.") { url.host[4..].clone() } else { url.host.clone() }
@@ -72,6 +76,7 @@ priv enum Bracket {
 
 priv fn bracket(text: str, at: u64) -> Bracket {
     let bytes: [u8] = text
+    if at + 1 < bytes.len() && bytes[at + 1] == '[' { return numbered(text, at) }
     let to = at + 1
     while to < bytes.len() && bytes[to] != ']' {
         if bytes[to] == '[' || bytes[to] == '\n' { return .Words }
@@ -79,15 +84,32 @@ priv fn bracket(text: str, at: u64) -> Bracket {
     }
     if to + 1 >= bytes.len() { return .Open }
     if bytes[to + 1] != '(' { return .Words }
+    link(text, at + 1, to, to + 2)
+}
+
+/// Grok's references: "[[1]](https://example.com)". Nobody misses such a number, so it is a link without words.
+priv fn numbered(text: str, at: u64) -> Bracket {
+    let bytes: [u8] = text
+    let next = at + 2
+    while next < bytes.len() && bytes[next] >= '0' && bytes[next] <= '9' { next += 1 }
+    if next == at + 2 && next < bytes.len() { return .Words }
+    let rest: view str = text[next..]
+    if !rest.starts_with("]](") { return if "]](".starts_with(rest) { .Open } else { .Words } }
+    link(text, next, next, next + 3)
+}
+
+/// The link with these words whose address starts at `address`.
+priv fn link(text: str, from: u64, to: u64, address: u64) -> Bracket {
+    let bytes: [u8] = text
     // An address may have brackets of its own.
     let depth: u64 = 1
-    let end = to + 2
+    let end = address
     while end < bytes.len() {
         if bytes[end] == '\n' { return .Words }
         if bytes[end] == '(' { depth += 1 }
         if bytes[end] == ')' { depth -= 1 }
         end += 1
-        if depth == 0 { return .Link(Link { from: at + 1, to, end }) }
+        if depth == 0 { return .Link(Link { from, to, end }) }
     }
     .Open
 }
@@ -163,6 +185,7 @@ fn without_links(text: str, grows: bool) -> str {
                 continue
             }
             out.push(text[from..at])
+            if link.from == link.to { out = onset.core.strings.trim_end_set(out, " ").to_owned() }
             out.push(text[link.from..link.to])
             at = link.end
         }

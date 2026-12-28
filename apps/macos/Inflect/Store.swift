@@ -26,6 +26,8 @@ import ServiceManagement
     private(set) var installed: [InstalledModel] = []
     private(set) var catalog: [ModelSpec] = []
     private(set) var diskBytes: UInt64 = 0
+    /// The servers with tools that Buddy may use.
+    private(set) var tools: [FfiToolServer] = []
     /// Nil until it was asked for.
     var chatgpt: ChatGptStatus?
     private(set) var microphones: [AudioDevice] = []
@@ -208,6 +210,7 @@ import ServiceManagement
             vocabulary = try engine.vocabulary
             try loadHistory()
             try reloadModels()
+            tools = try engine.tools
         } catch { self.error = error.userMessage }
     }
     func showOlderHistory() {

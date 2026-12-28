@@ -14,6 +14,12 @@ test "only pages over https get on the card, one for each host and three at most
     assert of([]).is_empty()
 }
 
+test "a page of Gemini has the name of its site, and its button says that it leads through Google" {
+    let through = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+    let all = of([onset.llm.google_link.join("${through}AbC-1_=", "scores.example.com"), onset.llm.google_link.join("${through}AbC-2", "www.example.org"), "${through}AbC-3", onset.llm.google_link.join("https://a.example/", "bank.example.com")])
+    std.test.assert_eq("pages", std.json.encode(all), "[{\"host\":\"scores.example.com\",\"url\":\"${through}AbC-1_=\",\"label\":\"Open scores.example.com in your browser, through Google\"},{\"host\":\"example.org\",\"url\":\"${through}AbC-2\",\"label\":\"Open example.org in your browser, through Google\"},{\"host\":\"vertexaisearch.cloud.google.com\",\"url\":\"${through}AbC-3\",\"label\":\"Open vertexaisearch.cloud.google.com in your browser\"}]")
+}
+
 test "an address loses only what counts visits" {
     for (from, to) in [("https://a.example/?utm_source=openai", "https://a.example/"), ("https://a.example/x?a=1&utm_medium=m&b=2", "https://a.example/x?a=1&b=2"), ("https://a.example/?utm_source=openai#:~:text=a?utm_b", "https://a.example/#:~:text=a?utm_b"), ("https://a.example/x", "https://a.example/x")] { std.test.assert_eq(from, untracked(from), to) }
 }
@@ -23,6 +29,8 @@ test "links leave the text and their words stay" {
         ("Rain from 5 ([weather.example](https://weather.example/a_(b)?utm_source=openai)).", "Rain from 5."),
         ("Up 2% ([a.example](https://a.example), [b.example](https://b.example)) today.", "Up 2% today."),
         ("See [the forecast](https://a.example) first.", "See the forecast first."),
+        ("Up 2% today.[[1]](https://a.example/)[[12]](https://b.example/x_(y)) Down [[1]](https://a.example/).", "Up 2% today. Down."),
+        ("Not [[a]](b), [[1] or [[]]", "Not [[a]](b), [[1] or [[]]"),
         ("At https://a.example/x?utm_source=openai now", "At https://a.example/x now"),
         ("A list [1] (or so) and f(x[0]) stay ()", "A list [1] (or so) and f(x[0]) stay ()"), ("Cut ([a.example](https://a.ex", "Cut ([a.example](https://a.ex"), ("[", "["), ("", ""), ("\u{65e5}\u{672c} ([a](https://a.example))\u{3002}", "\u{65e5}\u{672c}\u{3002}"),
     ]
@@ -30,7 +38,7 @@ test "links leave the text and their words stay" {
 }
 
 test "a link never shows while it comes" {
-    let whole = "Rain (light) from 5 ([a.example](https://a.example/x), [b.example](https://b.example)). See [the map](https://c.example) too."
+    let whole = "Rain (light) from 5 ([a.example](https://a.example/x), [b.example](https://b.example)). See [the map](https://c.example) too.[[1]](https://d.example)"
     let end: u64 = 0
     while end <= whole.len() {
         let shown = without_links(whole[..end], true)

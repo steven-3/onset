@@ -582,6 +582,8 @@ pub struct HelperSettings {
     /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain
     /// and not here.
     pub web_search: Option<String>,
+    /// The servers with tools that the user connected. Only Buddy on the Mac uses any.
+    pub tools: Vec<HelperTool>,
     /// The place that the user named last when they asked for the weather, for a question without one.
     pub weather_place: Option<String>,
     /// What was told in the last days, so that a new start does not tell it again.
@@ -613,6 +615,7 @@ impl Default for HelperSettings {
             read_window: false,
             keep_talks: false,
             web_search: None,
+            tools: Vec::new(),
             weather_place: None,
             told: Vec::new(),
             timers: Vec::new(),
@@ -631,6 +634,22 @@ pub struct HelperServer {
     /// Its address without a path.
     pub server: String,
     pub name: String,
+}
+
+/// A server with tools that Buddy may use. Its key is in the Keychain and not here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperTool {
+    /// Made from the name, such as `google-flights`.
+    pub id: String,
+    pub name: String,
+    /// An https address, or the command that starts a program on this computer.
+    pub reach: String,
+    /// The field of a request that holds the key, or the variable for a program. `None`: a bearer
+    /// token.
+    pub key_name: Option<String>,
+    pub is_on: bool,
+    /// The names of those that Buddy may use. What the server adds later is not among them.
+    pub allowed: Vec<String>,
 }
 
 /// Something from the calendar or the reminders that was told, without saying what: `key` is only a

@@ -14,6 +14,8 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
     }
 }
 
+@derive(std.Json) priv struct AddTool { new: onset.engine.runtime.NewTool, allowed: Vec<str> }
+@derive(std.Json) priv struct ChangeTool { id: str, is_on: bool, allowed: Vec<str> }
 @derive(std.Json) priv struct Learn { id: onset.core.ids.HistoryId, edited: str }
 @derive(std.Json) priv struct Value { id: str, value: onset.core.settings_schema.SettingValue }
 @derive(std.Json) priv struct Question { id: u64, desk: u64, system: str, user: str, search: Option<onset.engine.helper.ask.question.Search> = .None, window: bool = false }
@@ -32,7 +34,7 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 @derive(std.Json)
 priv struct Access { permissions: onset.core.ports.PermissionStates, status: onset.core.session.EngineStatus }
 
-bundle Needs = { std.Unsafe, onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.adapters.Sights, onset.engine.runtime.Plan, onset.engine.runtime.Hands, onset.core.ports.FrontApp, onset.core.ports.TextInjector, std.sys.Clock }
+bundle Needs = { std.Unsafe, onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.adapters.Sights, onset.engine.runtime.Plan, onset.engine.runtime.Tools, onset.engine.runtime.Hands, onset.core.ports.FrontApp, onset.core.ports.TextInjector, std.sys.Clock }
 
 fn done(to: onset.ffi.host.Reply, it: Result<(), onset.core.error.InflectError>) -> i32 needs { onset.ffi.host.Host } {
     match it {
@@ -180,6 +182,18 @@ fn call_about_services(e: onset.engine.runtime.Engine, what: str, input: [u8], t
         "connect_search" => done(to, try { e.connect_search(read<str>(input)?)? })
         "disconnect_search" => done(to, try { e.disconnect_search()? })
         "test_search" => to.give<onset.llm.http.Verdict, onset.core.error.InflectError>(try { e.test_search()? })
+        "tools" => to.say(e.tools())
+        "look_at_tool" => to.give<onset.engine.runtime.ToolLook, onset.core.error.InflectError>(try { e.look_at_tool(read(input)?) })
+        "add_tool" => to.give<str, onset.core.error.InflectError>(try {
+            let it: AddTool = read(input)?
+            e.add_tool(it.new, it.allowed)?
+        })
+        "change_tool" => done(to, try {
+            let it: ChangeTool = read(input)?
+            e.change_tool(it.id, it.is_on, it.allowed)?
+        })
+        "remove_tool" => done(to, try { e.remove_tool(read<str>(input)?)? })
+        "test_tool" => to.give<onset.engine.runtime.ToolLook, onset.core.error.InflectError>(try { e.test_tool(read<str>(input)?) })
         "check_permission" => to.give<onset.core.ports.PermissionState, onset.core.error.InflectError>(try { e.check_permission(read(input)?) })
         "access" => to.say<Option<Access>>(if e.access() is .Some(it) { .Some(Access { permissions: it.permissions, status: it.status.clone() }) } else { .None })
         "request_permission" => to.give<onset.core.ports.PermissionState, onset.core.error.InflectError>(try { e.request_permission(read(input)?)? })

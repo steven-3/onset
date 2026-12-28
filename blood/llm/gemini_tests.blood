@@ -1,0 +1,72 @@
+namespace onset.llm.gemini
+
+priv const FLASH: str = "gemini-3.5-flash-lite"
+priv const ASKED: str = "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent"
+priv const PAGE: str = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/"
+
+priv fn question(may_search: bool, thinks: bool) -> onset.core.ports.LlmRequest {
+    onset.core.ports.LlmRequest { system_prompt: "You cannot search.", user_prompt: "Who won?", max_tokens: 99, temperature: 0.25, deadline_ns: std.perf.now_ns() + 5_000_000_000, thinks, search_prompt: if may_search { .Some("You can search.") } else { .None } }
+}
+
+priv fn answers(base: str, model: str, questions: [(bool, bool)]) -> Vec<str> needs { onset.os.mac.http.System } {
+    let all: Vec<str> = []
+    let made = try Gemini.new(onset.core.ids.ProviderId { text: "gemini" }, base, model, "key")
+    let .Ok(it) = move made else { return ["no service"] }
+    let p = move it
+    defer p.end()
+    for (may_search, thinks) in questions {
+        let said = try p.complete(question(may_search, thinks), { => false }, { _ => true })
+        all.push(match said { .Ok(answer) => "${answer.text} ${std.json.encode(answer.sources)}", .Err(why) => "$why" })
+    }
+    all
+}
+
+priv fn piece(text: str, more: str) -> str { "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"$text\"}],\"role\":\"model\"}$more}]}\n\n" }
+
+/// The start of what is sent with these instructions.
+priv fn start(system: str) -> str { "{\"systemInstruction\":{\"parts\":[{\"text\":\"$system\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Who won?\"}]}],\"generationConfig\":{" }
+
+priv fn plain() -> str { piece("I do not know.", ",\"finishReason\":\"STOP\"") }
+
+test "a question may search and thinks a little, and a dictation goes out as before" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        // Each piece names only the pages that are new.
+        let first = ",\"groundingMetadata\":{\"webSearchQueries\":[\"foxes score\"],\"groundingChunks\":[{\"web\":{\"uri\":\"${PAGE}1\",\"title\":\"scores.example.com\"}},{\"maps\":{\"uri\":\"https://maps.example.com\"}}]}"
+        let last = ",\"finishReason\":\"STOP\",\"groundingMetadata\":{\"searchEntryPoint\":{\"renderedContent\":\"<div>\"},\"groundingChunks\":[{\"web\":{\"uri\":\"${PAGE}2\",\"title\":\"Foxes win!\"}}],\"groundingSupports\":[{\"segment\":{\"endIndex\":9},\"groundingChunkIndices\":[0]}]}"
+        let pages: Vec<onset.update.check.Page> = [onset.update.check.Page { path: ASKED, when: "googleSearch", body: "${piece("The Foxes, ", first)}${piece("3 to 1.", last)}" }, onset.update.check.Page { path: ASKED, body: plain() }]
+        let asked = onset.update.check.with_server(pages, { base =>
+            let all = answers(base, FLASH, [(true, true), (false, true), (false, false)])
+            std.test.assert_eq("search", all[0], "The Foxes, 3 to 1. [\"${PAGE}1#scores.example.com\",\"${PAGE}2\"]")
+            for at in 1..3 { std.test.assert_eq("none", all[at], "I do not know. []") }
+        })?
+        assert asked[0].ends_with("${start("You can search.\\n\\nSearch with two queries at most.")}\"maxOutputTokens\":4195,\"temperature\":0.25,\"thinkingConfig\":{\"thinkingLevel\":\"low\"}},\"tools\":[{\"googleSearch\":{}}]}")
+        assert asked[1].ends_with("${start("You cannot search.")}\"maxOutputTokens\":4195,\"temperature\":0.25,\"thinkingConfig\":{\"thinkingLevel\":\"low\"}}}")
+        assert asked[2].ends_with("${start("You cannot search.")}\"maxOutputTokens\":99,\"temperature\":0.25}}")
+    }
+}
+
+test "a key without searches is asked once without one, and never again with one" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        // What a key without billing gets.
+        let refused = onset.update.check.Page { path: ASKED, when: "googleSearch", status: 429, body: "{\"error\":{\"code\":429,\"message\":\"You exceeded your current quota.\",\"status\":\"RESOURCE_EXHAUSTED\"}}" }
+        let asked = onset.update.check.with_server([refused, onset.update.check.Page { path: ASKED, body: plain() }], { base =>
+            for said in answers(base, FLASH, [(true, true), (true, true)]) { std.test.assert_eq("without", said, "I do not know. []") }
+        })?
+        assert asked.len() == 3 && asked[0].contains("googleSearch")
+        for at in 1..3 { assert asked[at].contains("You cannot search.") && !asked[at].contains("googleSearch") }
+        // Its limit for everything is one, and nothing to remember.
+        let busy = onset.update.check.Page { path: ASKED, status: 429, body: "{\"error\":{\"message\":\"Slow down.\"}}" }
+        assert onset.update.check.with_server([busy], { base => for said in answers(base, FLASH, [(true, true), (true, true)]) { assert said.contains("Slow down.") } })?.len() == 4
+        let down = onset.update.check.Page { path: ASKED, status: 503, body: "" }
+        assert onset.update.check.with_server([down], { base => assert answers(base, FLASH, [(true, true)])[0].contains("HTTP 503") })?.len() == 1
+    }
+}
+
+test "a model that may not know the setting is not told to think" {
+    provide { onset.os.mac.http.System } {
+        let p = Gemini.new(onset.core.ids.ProviderId { text: "gemini" }, BASE_URL, "gemini-2.0-flash", "key")?
+        defer p.end()
+        let body = p.payload("", "Who won?", 99, 0.25, true, true)
+        assert !body.contains("thinkingConfig") && body.contains("\"maxOutputTokens\":99") && body.contains("googleSearch")
+    }
+}

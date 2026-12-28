@@ -1,0 +1,115 @@
+/// "Can you put it in a horizontal format?" about the days on a card: they stand beside each other or below each other,
+/// and no service is asked.
+namespace onset.engine.helper.ask.turn
+
+/// A sentence with more words is about more than this.
+const MOST_WORDS: u64 = 18
+
+priv const COLUMNS: [str; 4] = [
+    "horizontal|horizontally|horizontal_one|sideways|landscape|side_by_side|next_to_each_other|beside_each_other|from_left_to_right|left_to_right|on_its_side|lying_down"
+    "columns|column|grid|table|timetable"
+    "calendar|week view|format|layout|style|form|mode|grid|columns"
+    "like|as a|the|my? calendar"
+]
+
+priv const LIST: [str; 2] = [
+    "vertical|vertically|upright|below_each_other|under_each_other|on_top_of_each_other|one_below_the_other|from_top_to_bottom|top_to_bottom"
+    "list|rows|the_way_it_was|how_it_was|like_it_was|like_before|as_before"
+]
+
+/// What stands before a form that is not wanted: "not as a list", "instead of columns", "from a list to columns".
+priv const NOT: str = "not|instead_of|rather_than|than|from"
+
+/// Words that say nothing else about the days.
+priv fn is_around(word: str) -> bool {
+    match word {
+        "can" | "could" | "would" | "will" | "you" | "we" | "i" | "id" | "want" | "like" | "love" | "prefer" | "need" | "please" | "just" | "maybe" |
+            "put" | "show" | "lay" | "make" | "turn" | "flip" | "rotate" | "display" | "arrange" | "format" | "give" | "do" | "have" | "see" | "get" | "switch" | "change" | "go" | "let" | "lets" | "try" | "look" |
+            "it" | "its" | "that" | "this" | "them" | "these" | "those" | "me" | "us" | "my" | "all" | "everything" |
+            "a" | "an" | "the" | "in" | "into" | "as" | "on" | "to" | "with" | "of" | "for" | "be" | "is" | "so" | "and" | "but" | "or" | "out" | "over" | "up" | "around" |
+            "instead" | "rather" | "now" | "again" | "back" | "more" | "bit" | "better" | "nicer" | "same" | "thing" | "other" | "way" | "one" |
+            "week" | "weekend" | "day" | "days" | "calendar" | "agenda" | "schedule" | "events" | "card" | "view" | "layout" | "style" | "form" | "mode" | "orientation" |
+            "ok" | "okay" | "yes" | "no" | "hey" | "buddy" | "blood" | "onset" | "thanks" | "actually" | "possible" | "about" | "how" | "what" => true
+        _ => false
+    }
+}
+
+@derive(Copy)
+priv struct Form { layout: onset.engine.helper.ask.week.Layout, end: u64 }
+
+priv fn form_at(words: [onset.engine.helper.ask.words.Word], at: u64) -> Option<Form> {
+    if onset.engine.helper.ask.words.furthest(words, at, COLUMNS) is .Some(end) { return .Some(Form { layout: .Columns, end }) }
+    if onset.engine.helper.ask.words.furthest(words, at, LIST) is .Some(end) { return .Some(Form { layout: .List, end }) }
+    .None
+}
+
+/// How the days should lie, when that is all these words are about.
+fn turn(text: str) -> Option<onset.engine.helper.ask.week.Layout> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    if words.len() > MOST_WORDS { return .None }
+    let wanted: Option<onset.engine.helper.ask.week.Layout> = .None
+    let is_refused = false
+    let at: u64 = 0
+    while at < words.len() {
+        if form_at(words, at) is .Some(form) {
+            if !is_refused {
+                // Both at once: whoever said that has to say it again.
+                if wanted is .Some(before) && before != form.layout { return .None }
+                wanted = .Some(form.layout)
+            }
+            is_refused = false
+            at = form.end
+            continue
+        }
+        if onset.engine.helper.ask.words.follows(words, at, NOT) is .Some(end) {
+            is_refused = true
+            at = end
+            continue
+        }
+        if !is_around(words[at].low) { return .None }
+        at += 1
+    }
+    if wanted is .None && onset.engine.helper.ask.words.has(words, "back") { return .Some(.List) }
+    wanted
+}
+
+/// The same within a wish for the days: "show me my week horizontally", "give me a list of this week".
+priv const WITHIN_COLUMNS: [str; 3] = [
+    "horizontally|sideways|side_by_side|next_to_each_other|beside_each_other|from_left_to_right|left_to_right|on_its_side"
+    "in|as|into|like|with? a|an|the? horizontal|landscape|sideways|calendar|week|column|columns|grid view|format|layout|style|form|mode|calendar|grid|list of?"
+    "in|as|into|like|with a? columns|grid|calendar|table|timetable"
+]
+priv const WITHIN_LIST: [str; 3] = [
+    "vertically|below_each_other|under_each_other|from_top_to_bottom"
+    "in|as|into|like|with? a? vertical|list view|format|layout|style|form|mode|list of?"
+    "in|as|into|like a? list|rows"
+]
+
+struct Split { rest: str, layout: onset.engine.helper.ask.week.Layout }
+
+/// The words without what they say of the layout. None when they say nothing of it.
+fn split(text: str) -> Option<Split> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    for from in 0..words.len() {
+        if onset.engine.helper.ask.words.furthest(words, from, WITHIN_COLUMNS) is .Some(end) { return .Some(Split { rest: onset.engine.helper.ask.words.without(words, from, end), layout: .Columns }) }
+        if onset.engine.helper.ask.words.furthest(words, from, WITHIN_LIST) is .Some(end) { return .Some(Split { rest: onset.engine.helper.ask.words.without(words, from, end), layout: .List }) }
+    }
+    .None
+}
+
+/// Lays the days of the card before these words the other way. `false` when they are about something else.
+fn onset.engine.helper.Desk.turned(mut d: onset.engine.helper.Desk, shown: Option<onset.engine.helper.ask.look.Subject>, words: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> bool {
+    let .Some(.Days(days)) = shown else { return false }
+    let .Some(layout) = turn(words) else { return false }
+    d.show_days(onset.engine.helper.ask.ahead.Days { layout: .Some(layout), ..days }, .None, zone, now)
+    true
+}
+
+/// The card with these days. They lie as the user said, or else as those on the card before, and are there for `turned`.
+fn onset.engine.helper.Desk.show_days(mut d: onset.engine.helper.Desk, days: onset.engine.helper.ask.ahead.Days, shown: Option<onset.engine.helper.ask.look.Subject>, zone: onset.engine.helper.agenda.Zone, now: u64) {
+    let before: Option<onset.engine.helper.ask.week.Layout> = if shown is .Some(.Days(last)) { last.layout } else { .None }
+    let wanted = onset.engine.helper.ask.ahead.Days { layout: if days.layout is .None { before } else { days.layout }, ..days }
+    let picture = onset.engine.helper.ask.week.picture(wanted, d.agenda.listed(now, false), d.agenda.choice.calendar, zone, now)
+    d.ask.show_picture(onset.engine.helper.ask.listed_ahead(wanted, d.agenda, zone, now), if picture is .Some(it) { .Some(.Agenda(it.clone())) } else { .None }, now)
+    d.ask.earlier.subject = .Some(.Days(wanted))
+}

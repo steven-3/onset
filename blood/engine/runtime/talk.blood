@@ -14,6 +14,10 @@ const ANSWER_LIMIT: u64 = 20 * SECOND
 const SEARCH_LIMIT: u64 = 40 * SECOND
 /// Of one search with the user's key. Most take less than a second.
 const FIND_LIMIT: u64 = 8 * SECOND
+/// Of one question with all the tools it uses, and of one use.
+const TOOLS_LIMIT: u64 = 75 * SECOND
+const TOOL_LIMIT: u64 = 25 * SECOND
+const MOST_USES: u64 = 3
 /// Between two parts of an answer. Nobody sees more of them than 20 in a second.
 const PART_PAUSE: u64 = 50 * MS
 /// Some models think in tokens before they write.
@@ -40,6 +44,8 @@ pub enum Searched {
     BadKey
     NoCredit
     Failed
+    /// A tool of the user was asked. What it gave back was written by strangers.
+    Tool
 }
 
 pub struct Answered {
@@ -155,12 +161,13 @@ fn Actor.escape_in_idle(a: Actor) { if a.settings.helper.talk { a.tell(.Escape) 
 /// service hears nothing of it.
 fn Actor.connect_for_a_question(mut a: Actor) needs { Ports } {
     let .Some(writer) = a.answering_service() else { return }
+    a.warm_tools()
     Writers.hold(writer)
     if !start(a.house, Hire { name: "answer-connect", writer: .Some(writer) }, move Work.OpenConnection(writer)) { Writers.let_go(writer) }
 }
 
 /// A question on its way to `writer`, which the errand holds.
-struct Asking { writer: Writer, request: onset.core.ports.LlmRequest, lookup: Option<Lookup>, reads_window: bool, reply: Reply<Said> }
+struct Asking { writer: Writer, request: onset.core.ports.LlmRequest, lookup: Option<Lookup>, may_use_tools: bool, reads_window: bool, reply: Reply<Said> }
 
 /// The search with the user's key, for a question that may be looked up.
 struct Lookup { key: str, search: onset.engine.helper.ask.question.Search }
@@ -194,7 +201,7 @@ fn Actor.answer_question(mut a: Actor, system: str, user: str, search: Option<on
     Writers.hold(writer)
     // Quitting does not wait for it: nothing is lost with an answer.
     let hire = Hire { name: "answer", writer: .Some(writer), ask: .Some(reply.ask) }
-    if !start(a.house, hire, move Work.AnswerQuestion(Asking { writer, request, lookup, reads_window: window && a.settings.helper.read_window, reply })) { Writers.let_go(writer) }
+    if !start(a.house, hire, move Work.AnswerQuestion(Asking { writer, request, lookup, may_use_tools: search is .Some(_), reads_window: window && a.settings.helper.read_window, reply })) { Writers.let_go(writer) }
 }
 
 fn Actor.answering_service(mut a: Actor) -> Option<Writer> needs { Ports } {
@@ -263,11 +270,13 @@ fn check_the_search(move c: CheckingSearch) needs { onset.engine.adapters.WebSea
     answer(move reply, .Ok(onset.engine.adapters.WebSearch.check(key, FIND_LIMIT)))
 }
 
-fn answer_a_question(move it: Asking) needs { Writers, onset.engine.adapters.WebSearch, onset.core.ports.FrontApp } {
-    let Asking { writer, request, lookup, reads_window, reply } = move it
+fn answer_a_question(move it: Asking) needs { Writers, Tools, onset.engine.adapters.WebSearch, onset.core.ports.FrontApp } {
+    let Asking { writer, request, lookup, may_use_tools, reads_window, reply } = move it
     // Here, on a thread of its own, and into this request only. No log and no shell gets it.
     if reads_window { request.user_prompt = onset.engine.helper.ask.question.with_window(request.user_prompt, onset.core.ports.FrontApp.screen_text(onset.engine.helper.ask.window.BUDGET_MS)) }
-    let made = if lookup is .Some(own) {
+    let made = if may_use_tools {
+        answer_with_tools(writer, request, lookup, reply.to)
+    } else if lookup is .Some(own) {
         look_up(writer, request, own, reply.to)
     } else {
         ask_service(writer, request, reply.to, { words => send_words(reply.to, words) })
@@ -276,6 +285,54 @@ fn answer_a_question(move it: Asking) needs { Writers, onset.engine.adapters.Web
 }
 
 fn send_words(to: std.sync.Sink<Said>, words: str) { let _ = to.try_send(if words.is_empty() { .Searching } else { .More(words.clone()) }).is_ok() }
+
+/// Lets the service use the tools that the user connected, and then answer. What a tool gives back was written by
+/// strangers: after it the service gets only the tools of the same server, and no search.
+fn answer_with_tools(writer: Writer, request: onset.core.ports.LlmRequest, lookup: Option<Lookup>, to: std.sync.Sink<Said>) -> Result<Answered, NoAnswer> needs { Writers, Tools, onset.engine.adapters.WebSearch } {
+    let tools = Tools.list(writer.shelf)
+    let first = onset.core.ports.LlmRequest {
+        system_prompt: onset.engine.helper.ask.question.system_with_tools(request.system_prompt, tools, false)
+        search_prompt: if request.search_prompt is .Some(own) { .Some(onset.engine.helper.ask.question.system_with_tools(own, tools, false)) } else { .None }
+        ..request.clone()
+    }
+    let made = if lookup is .Some(own) {
+        look_up(writer, first, Lookup { key: own.key.clone(), search: onset.engine.helper.ask.question.Search { asks: onset.engine.helper.ask.question.system_with_tools(own.search.asks, tools, false), ..own.search.clone() } }, to)
+    } else {
+        ask_for_lines(writer, first, to)
+    }
+    let deadline = std.perf.now_ns() + TOOLS_LIMIT
+    let used: Vec<onset.mcp.line.Used> = []
+    loop {
+        let .Ok(answer) = made else { return made }
+        let has_searched = !(answer.searched is .No) || !answer.sources.is_empty()
+        if tools.is_empty() || has_searched || used.len() == MOST_USES || !onset.mcp.line.asks(answer.text) { break }
+        let _ = to.try_send(.Searching).is_ok()
+        if onset.mcp.line.wanted(answer.text, tools) is .Some(call) {
+            let until = std.num.min(std.perf.now_ns() + TOOL_LIMIT, deadline)
+            let result = match try Tools.call(writer.shelf, call, false, until, { => is_unheard(to) }) {
+                .Ok(text) => text.clone()
+                .Err(why) => "It did not work: ${why.words()}"
+            }
+            used.push(onset.mcp.line.Used { server: call.server.clone(), tool: call.tool.clone(), input: call.input.clone(), result })
+            tools = [it.clone() for it in tools if it.server == call.server]
+        } else {
+            used.push(onset.mcp.line.Used { server: "", tool: "", input: "", result: "Nothing was used: the line named no tool that is there, or its input was not a JSON object." })
+        }
+        if is_unheard(to) { return .Err(.Failed) }
+        let left: Vec<onset.mcp.tool.Tool> = if used.len() == MOST_USES { [] } else { tools.clone() }
+        made = ask_for_lines(writer, onset.core.ports.LlmRequest {
+            system_prompt: onset.engine.helper.ask.question.system_with_tools(request.system_prompt, left, true)
+            user_prompt: onset.engine.helper.ask.question.with_tools(request.user_prompt, used)
+            search_prompt: .None
+            deadline_ns: std.num.min(std.perf.now_ns() + SEARCH_LIMIT, deadline)
+            ..request.clone()
+        }, to)
+    }
+    let .Ok(answer) = made else { return made }
+    let text = onset.mcp.line.shown(onset.engine.helper.ask.lookup.shown(answer.text, false), false)
+    if is_blank(text) { return .Err(.Failed) }
+    .Ok(Answered { text, sources: answer.sources.clone(), searched: if used.is_empty() { answer.searched } else { .Tool } })
+}
 
 /// Lets the service answer, or ask for one search and then answer. A line that is for Onset is told to nobody.
 fn look_up(writer: Writer, request: onset.core.ports.LlmRequest, own: Lookup, to: std.sync.Sink<Said>) -> Result<Answered, NoAnswer> needs { Writers, onset.engine.adapters.WebSearch } {
@@ -323,7 +380,7 @@ fn ask_for_lines(writer: Writer, request: onset.core.ports.LlmRequest, to: std.s
     let told: u64 = 0
     ask_service(writer, request, to, { words =>
         whole.push(words)
-        let safe = onset.engine.helper.ask.lookup.shown(whole, true)
+        let safe = onset.mcp.line.shown(onset.engine.helper.ask.lookup.shown(whole, true), true)
         if safe.len() > told {
             send_words(to, safe[told..].clone())
             told = safe.len()

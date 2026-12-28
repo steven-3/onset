@@ -718,7 +718,23 @@ fn Agenda.listed(a: Agenda, now: u64, has_running: bool) -> Vec<Listed> {
         let (x_day, y_day) = (a.zone.day(x.at), a.zone.day(y.at))
         if x_day != y_day { x_day.cmp(y_day) } else if x.is_whole_day != y.is_whole_day { x.is_whole_day.cmp(y.is_whole_day) } else { x.at.cmp(y.at) }
     }
-    all
+    without_twins(all)
+}
+
+/// The same thing at the same time stands in a list once, as the first of them. Two calendars may have the same trip,
+/// which begins on another day in one of them.
+priv fn without_twins(all: [Listed]) -> Vec<Listed> {
+    let kept: Vec<Listed> = []
+    for one in all {
+        let is_known = false
+        let at = kept.len()
+        while at > 0 && !is_known && kept[at - 1].at == one.at && kept[at - 1].is_whole_day == one.is_whole_day {
+            at -= 1
+            is_known = kept[at].is_reminder == one.is_reminder && is_same_title(kept[at].title, one.title)
+        }
+        if !is_known { kept.push(one.clone()) }
+    }
+    kept
 }
 
 /// What the user has to go to.
@@ -832,7 +848,14 @@ priv fn titled(title: str, without: str) -> str {
     if line.len() == 0 { without.clone() } else { line }
 }
 
-priv fn is_same_title(a: str, b: str) -> bool { onset.core.chars.lowercase(a) == onset.core.chars.lowercase(b) }
+/// "New Year's Eve" of one calendar is "New Year’s Eve" of another.
+priv fn is_same_title(a: str, b: str) -> bool { letters_of(a) == letters_of(b) }
+
+priv fn letters_of(title: str) -> str {
+    let letters = ""
+    for c in title.chars() { if !std.text.is_whitespace(c) && !onset.core.strings.in_set("'’‘ʼ`´", c) { onset.core.chars.push_lowercase(mut letters, c) } }
+    letters
+}
 
 /// What was said is remembered by this number (FNV-1a), so that no title and no id is written down. It
 /// keeps to 53 bits, which every reader of JSON takes.

@@ -37,6 +37,10 @@ name = "web_search"
 path = "tests/web_search.rs"
 
 [[test]]
+name = "tools"
+path = "tests/tools.rs"
+
+[[test]]
 name = "chat"
 path = "tests/chat.rs"
 

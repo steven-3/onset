@@ -71,7 +71,7 @@ extension Behavior {
         agent.settingsChanged()
         say("How far is the moon?")
         try await settle()
-        precondition(engine.questions == ["How far is the moon?"] && card?.line == "About 384,000 km.", "\(String(describing: card))")
+        precondition(engine.questions.count == 1 && engine.questions[0].contains("How far is the moon?") && card?.line == "About 384,000 km.", "\(String(describing: card))")
         try press(CoreCopy.copy)
         try await settle(100)
         precondition(deliveryBoard.string(forType: .string) == "About 384,000 km." && pill.state?.completed == true)
@@ -80,7 +80,7 @@ extension Behavior {
         // A question about the window asks once. One click allows it, and the same question goes out.
         say("What does this mean?")
         try await settle()
-        precondition(engine.questions == ["How far is the moon?"] && card?.step == .seeWindow(words: "What does this mean?"), "\(engine.questions) \(String(describing: card))")
+        precondition(engine.questions.count == 1 && card?.step == .seeWindow(words: "What does this mean?"), "\(engine.questions) \(String(describing: card))")
         try press(card!.button)
         try await settle()
         precondition(engine.settings.helper.readWindow && engine.questions.count == 2 && engine.questions[1].contains("What does this mean?") && card?.mark == .answer, "\(engine.questions)")

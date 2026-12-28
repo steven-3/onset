@@ -9,7 +9,12 @@ pub struct Gemini {
     model: str
     key: str
     client: onset.os.mac.http.Client
+    /// The account or the model may not search the web. Google gives no searches to a key without billing.
+    refuses_search: bool = false
 }
+
+/// Google takes no limit, and bills each query.
+const FEW_SEARCHES: str = "\n\nSearch with two queries at most."
 
 @derive(std.Json)
 struct Part { text: str }
@@ -21,13 +26,26 @@ struct Content {
     parts: Vec<Part>
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Thinking { thinking_level: str }
+
+@derive(std.Json)
 @std.Json(rename_all: "camelCase")
 struct Limits {
     @std.Json(omit_empty)
     max_output_tokens: Option<u32>
     temperature: f32
+    @std.Json(omit_empty)
+    thinking_config: Option<Thinking>
 }
+
+@derive(std.Json, Copy)
+struct Nothing {}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "camelCase")
+struct Tool { google_search: Nothing }
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
@@ -36,6 +54,8 @@ struct Payload {
     system_instruction: Option<Content>
     contents: Vec<Content>
     generation_config: Limits
+    @std.Json(omit_empty)
+    tools: Vec<Tool>
 }
 
 @derive(std.Json)
@@ -44,7 +64,18 @@ struct Chunk { candidates: Vec<Candidate> = [], usage_metadata: Option<Usage>, e
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
-struct Candidate { content: Option<Said>, finish_reason: Option<str> }
+struct Candidate { content: Option<Said>, finish_reason: Option<str>, grounding_metadata: Option<Grounding> }
+
+/// What an answer rests on. Each piece of it has only the pages that are new.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Grounding { grounding_chunks: Option<Vec<Ground>> }
+
+@derive(std.Json)
+struct Ground { web: Option<Web> }
+
+@derive(std.Json)
+struct Web { uri: Option<str>, title: Option<str> }
 
 @derive(std.Json)
 struct Said { parts: Vec<SaidPart> = [] }
@@ -71,15 +102,23 @@ pub fn Gemini.new(id: onset.core.ids.ProviderId, base_url: str, model: str, key:
 }
 
 pub fn Gemini.end(move p: Gemini) needs { onset.os.mac.http.System } {
-    let Gemini { id: _, base: _, model: _, key: _, client } = move p
+    let Gemini { id: _, base: _, model: _, key: _, client, refuses_search: _ } = move p
     client.end()
 }
 
-fn payload(system: str, user: str, max_tokens: u32, temperature: f32) -> str {
+fn Gemini.payload(p: Gemini, system: str, user: str, max_tokens: u32, temperature: f32, thinks: bool = false, searches: bool = false) -> str {
+    // The default model thinks next to nothing unless asked to, and older ones answer the setting with an error.
+    let is_asked_to = thinks && p.model == "gemini-3.5-flash-lite"
+    let most = if is_asked_to { max_tokens.saturating_add(onset.llm.http.ROOM_TO_THINK) } else { max_tokens }
     std.json.encode(Payload {
         system_instruction: if system == "" { .None } else { .Some(Content { role: .None, parts: [Part { text: system.clone() }] }) }
         contents: [Content { role: .Some("user"), parts: [Part { text: user.clone() }] }]
-        generation_config: Limits { max_output_tokens: if max_tokens > 0 { .Some(max_tokens) } else { .None }, temperature }
+        generation_config: Limits {
+            max_output_tokens: if max_tokens > 0 { .Some(most) } else { .None }
+            temperature
+            thinking_config: if is_asked_to { .Some(Thinking { thinking_level: "low" }) } else { .None }
+        }
+        tools: if searches { [Tool { google_search: Nothing {} }] } else { [] }
     })
 }
 
@@ -90,20 +129,38 @@ fn Gemini.headers(p: Gemini, streams: bool) -> Vec<(str, str)> {
 }
 
 pub fn Gemini.check(p: Gemini, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System } {
-    onset.llm.http.probe(p.client, p.base.endpoint("v1beta/models/${p.model}:generateContent"), payload("", "ping", 1, 0.0), p.headers(false), true, timeout_ns)
+    onset.llm.http.probe(p.client, p.base.endpoint("v1beta/models/${p.model}:generateContent"), p.payload("", "ping", 1, 0.0), p.headers(false), true, timeout_ns)
 }
 
 pub fn Gemini.warm(p: Gemini, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { onset.llm.http.open_connection(p.client, p.base, deadline)? }
 
-pub fn Gemini.complete(p: Gemini, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+/// Sends the request, and gives the head of a good answer. When the service refuses the search, it asks without it.
+fn Gemini.ask(mut p: Gemini, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let url = p.base.endpoint("v1beta/models/${p.model}:streamGenerateContent?alt=sse")
+    let was_refused = false
+    loop {
+        let searches = req.search_prompt is .Some(_) && !p.refuses_search && !was_refused
+        let body = if searches && req.search_prompt is .Some(system) {
+            p.payload("$system$FEW_SEARCHES", req.user_prompt, req.max_tokens, req.temperature, req.thinks, true)
+        } else {
+            p.payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature, req.thinks)
+        }
+        let answer = onset.llm.http.send(p.client, url, .Some(body), p.headers(true), req.deadline_ns, is_cancelled)?
+        if onset.llm.http.is_good(answer.status) {
+            // Without the search it answers, so that was what it refused.
+            if was_refused { p.refuses_search = true }
+            return answer
+        }
+        defer onset.os.mac.http.close(move answer)
+        if !searches || !onset.llm.http.is_refused(answer.status) { fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns) }
+        was_refused = true
+    }
+}
+
+pub fn Gemini.complete(mut p: Gemini, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let started = std.perf.now_ns()
     if started >= req.deadline_ns { fail onset.llm.http.expired() }
-    let url = p.base.endpoint("v1beta/models/${p.model}:streamGenerateContent?alt=sse")
-    let answer = onset.llm.http.send(p.client, url, .Some(payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature)), p.headers(true), req.deadline_ns, is_cancelled)?
-    if !onset.llm.http.is_good(answer.status) {
-        defer onset.os.mac.http.close(move answer)
-        fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
-    }
+    let answer = p.ask(req, is_cancelled)?
     let events = onset.llm.http.events(move answer, req.deadline_ns)
     defer onset.llm.http.end_events(move events)
 
@@ -130,6 +187,7 @@ pub fn Gemini.complete(p: Gemini, req: onset.core.ports.LlmRequest, is_cancelled
                     }
                 }
             }
+            if candidate.grounding_metadata is .Some(it) { for one in it.grounding_chunks ?? [] { if one.web is .Some(web) && web.uri is .Some(uri) { out.sources.push(onset.llm.google_link.join(uri, web.title ?? "")) } } }
             if candidate.finish_reason is .Some(why) {
                 if why == "MAX_TOKENS" { fail onset.llm.http.cut_off() }
                 is_whole = true

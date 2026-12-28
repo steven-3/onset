@@ -23,8 +23,59 @@ pub enum ProviderKind {
     }
 }
 
-/// Whether the service can search the web by itself. An account or a model may still not be allowed to.
-pub fn ProviderKind.can_search(k: ProviderKind) -> bool { k is .ChatGpt { .. } | .Anthropic { .. } }
+/// How a service looks something up by itself, with the account the user has there.
+@derive(std.Json, Copy, Eq)
+pub enum OwnSearch {
+    /// Not at all.
+    No
+    /// The plan includes it.
+    Included
+    /// Each search costs.
+    Paid
+}
+
+/// An account or a model may still not be allowed to.
+pub fn ProviderKind.own_search(k: ProviderKind) -> OwnSearch {
+    match k {
+        .ChatGpt { .. } => .Included
+        .Anthropic { .. } => .Paid
+        // Google wants its Search Suggestions shown beside such an answer, and the card has none yet.
+        .Gemini { .. } => .No
+        .OpenAiCompatible { base_url, .. } => if searches_itself(host_of(base_url)) { .Paid } else { .No }
+        .LocalLlama { .. } => .No
+    }
+}
+
+/// Whether the service can search the web by itself.
+pub fn ProviderKind.can_search(k: ProviderKind) -> bool { k.own_search() != .No }
+
+/// Whether the service at `host`, one that answers like OpenAI, has a search. Nobody knows what an address of the user's
+/// own does with one.
+pub fn searches_itself(host: str) -> bool {
+    match host {
+        "api.openai.com" | "api.grok.com" | "openrouter.ai" => true
+        _ => false
+    }
+}
+
+/// OpenAI's default until settings version 11. OpenAI shuts it down on January 14, 2027.
+const OLD_OPENAI_MODEL: str = "gpt-4.1-mini"
+
+/// The same service, with today's default where it still has the old one of OpenAI.
+pub fn ProviderKind.with_running_model(k: ProviderKind) -> ProviderKind {
+    if k is .OpenAiCompatible { base_url, model, key } && model == OLD_OPENAI_MODEL && host_of(base_url) == "api.openai.com" {
+        return .OpenAiCompatible { base_url: base_url.clone(), model: "gpt-6-luna", key: key.clone() }
+    }
+    k.clone()
+}
+
+/// The host of an https address, and "" for any other.
+priv fn host_of(url: str) -> str {
+    let low = onset.core.chars.ascii_lowercase(onset.core.chars.trim(url))
+    let rest = low.strip_prefix("https://") ?? ""
+    let end = onset.core.strings.find(rest, { c => c == '/' }) ?? rest.len()
+    rest[..end].clone()
+}
 
 /// Where its API key, or its sign-in, is kept.
 pub fn ProviderKind.key(k: ProviderKind) -> Option<onset.core.ids.SecretRef> {
@@ -75,7 +126,7 @@ pub const PROVIDER_PRESETS: [ProviderPreset; 11] = [
         id: "openai"
         name: "OpenAI"
         base_url: "https://api.openai.com/v1"
-        default_model: "gpt-4.1-mini"
+        default_model: "gpt-6-luna"
         requires_api_key: true
     },
     ProviderPreset {
@@ -181,6 +232,18 @@ test "every service speaks its own protocol" {
         assert (kind is .ChatGpt { model, .. } && model == "gpt-6-luna") == (id == "chatgpt")
         assert !(kind is .LocalLlama { .. })
     }
+}
+
+priv fn search_of(id: str) -> OwnSearch { if find_provider_preset(id) is .Some(preset) { preset.to_config(.None, .None).kind.own_search() } else { .No } }
+
+priv fn search_at(url: str) -> OwnSearch { (ProviderKind.OpenAiCompatible { base_url: url.clone(), model: "m", key: .None }).own_search() }
+
+test "each service says how it searches" {
+    for id in ["openai", "anthropic", "grok", "openrouter"] { std.test.assert_eq(id, search_of(id) == .Paid, true) }
+    assert search_of("chatgpt") == .Included
+    for id in ["gemini", "groq", "cerebras", "together", "ollama", "lmstudio"] { std.test.assert_eq(id, search_of(id) == .No, true) }
+    for url in [" HTTPS://API.OpenAI.com/v1 ", "https://openrouter.ai", "https://api.grok.com/v1/"] { std.test.assert_eq(url, search_at(url) == .Paid, true) }
+    for url in ["http://api.openai.com/v1", "https://api.openai.com.example.com/v1", "https://example.com/api.openai.com/", "https://openrouter.ai:8443/v1", "", "https://"] { std.test.assert_eq(url, search_at(url) == .No, true) }
 }
 
 test "a service saved before ChatGPT still loads" {

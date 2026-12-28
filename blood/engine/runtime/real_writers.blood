@@ -15,6 +15,8 @@ pub struct Shelf {
     nobody: Shared<onset.llm.local.Local>
     plan: Mutex<Subscription>
     writers: Mutex<Writing>
+    /// The servers with tools for Buddy.
+    tools: onset.mcp.hub.Hub
 }
 
 /// The account, and the clients nobody uses. These stay when the provider in the settings changes.
@@ -52,11 +54,13 @@ pub fn Shelf.new(paths: onset.core.paths.DataPaths, endpoints: onset.llm.chatgpt
         nobody: Shared.new(onset.llm.local.Local.new(onset.llm.local.Options { programs: [] }))
         plan: Mutex.new(Subscription { account: plan, idle: Vec.new_linear() })
         writers: Mutex.new(Writing { made: Vec.new_linear() })
+        tools: onset.mcp.hub.Hub.new()
     }
 }
 
 fn end_shelf(move s: Shelf) needs { Outside } {
-    let Shelf { nobody, plan, writers, .. } = move s
+    let Shelf { nobody, plan, writers, tools, .. } = move s
+    onset.mcp.hub.end(move tools)
     let Writing { made, .. } = Mutex.into_inner(move writers)
     Vec.drain_with(move made, { move it =>
         let Made { source, .. } = move it

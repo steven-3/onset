@@ -124,6 +124,8 @@ struct Actor {
     learning: Learning = Learning {}
     paste_last: PasteLast = PasteLast {}
     talk_pressed: Option<Pressed> = .None
+    /// When to look for a program of a tool that nobody uses any more.
+    tidy_tools_at: Option<u64> = .None
     chat: Chat = Chat {}
     settings_store: onset.engine.settings_store.Store
     vocab_store: onset.engine.vocab_store.Store
@@ -147,6 +149,7 @@ fn Actor.new(house: Shared<House>) -> Actor needs { Ports } {
     let observed: Vec<Observed> = []
     if found is .Some(capabilities) && settings.speech_model is .Some(id) { observed.push(Observed { id: id.clone(), capabilities }) }
     let plays_a_file = house.with({ h => h.plays_a_file() })
+    Tools.set(house.with({ h => h.shelf }), settings.helper.tools)
     Actor {
         house: house.share()
         door: house.with({ h => h.door.share() })
@@ -270,7 +273,7 @@ fn Actor.run(mut a: Actor) needs { Ports } {
     a.teardown()
 }
 
-fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, sooner(a.next_lost_download(), sooner(a.talk_deadline(), a.chat_deadline())))) }
+fn Actor.next_deadline(a: Actor) -> Option<u64> { sooner(sooner(a.rewrite_deadline(), a.slip_deadline()), sooner(a.idle_unload_at, sooner(a.next_lost_download(), sooner(a.talk_deadline(), sooner(a.tidy_tools_at, a.chat_deadline()))))) }
 
 fn Actor.process_deadlines(mut a: Actor) needs { Ports } {
     let now = std.perf.now_ns()
@@ -278,6 +281,7 @@ fn Actor.process_deadlines(mut a: Actor) needs { Ports } {
     if a.slip_deadline() is .Some(at) && now >= at { a.slip_time_is_up() }
     if a.idle_unload_at is .Some(at) && now >= at { a.idle_time_is_up() }
     if a.talk_deadline() is .Some(at) && now >= at { a.talk_is_held() }
+    if a.tidy_tools_at is .Some(at) && now >= at { a.tidy_tools() }
     a.look_after_the_chat(now)
     a.take_up_lost_downloads(now)
 }

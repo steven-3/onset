@@ -641,7 +641,7 @@ final class HelperAgent {
             case .found: searchKey = .fine
             case .badKey: searchKey = .refused
             case .noCredit: searchKey = .noCredit
-            case .no, .failed: break
+            case .no, .failed, .tool: break
             }
         }
         desk.talkDone(done: done, now: Self.now)

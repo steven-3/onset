@@ -13,7 +13,7 @@ use inflect_core::{
     APP_BUNDLE_ID, AppContext, AppStyles, AudioLevel, BuildInfo, DataPaths, DownloadProgress,
     EngineObserver, EngineStatus, HistoryEntry, HistoryId, HotkeyBinding, InflectError,
     InstalledModel, LanguageModels, LearnedWord, ModeId, ModeKind, ModelId, PROVIDER_PRESETS,
-    ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId, copy,
+    ProviderConfig, ProviderId, SecretRef, Settings, StyleChoice, UpdateSettings, VocabId, copy,
     get_setting as core_get_setting, language_model, set_setting as core_set_setting,
     setting_descriptors as core_setting_descriptors,
 };
@@ -941,9 +941,14 @@ pub fn answers_with(service: String) -> String {
 }
 
 #[uniffi::export]
-pub fn answers_consent(service: String, search: Option<String>) -> String {
+pub fn answers_consent(service: FfiProviderConfig, search: Option<String>) -> String {
+    let service = ProviderConfig::from(service);
     // There is one search so far, whatever its id.
-    copy::answers_consent(&service, search.map(|_| "Parallel"))
+    copy::answers_consent(
+        &service.name,
+        service.kind.own_search(),
+        search.map(|_| "Parallel"),
+    )
 }
 
 #[uniffi::export]

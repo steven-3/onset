@@ -2,7 +2,7 @@ use crate::table::Module;
 use inflect_core::copy;
 use inflect_core::{
     Activation, HistoryStatus, LanguageModels, ModeKind, ModelCapabilities, NotPastedReason,
-    Rewrite, Style,
+    OwnSearch, Rewrite, Style,
 };
 use serde::{Deserialize, Serialize};
 
@@ -387,6 +387,11 @@ const WORDS: &[(&str, &str)] = words![
     ASK_ALL_DAY
     ASK_FREE
     ASK_NO_REMINDERS
+    BOARD_YES
+    BOARD_NO
+    BOARD_PICK
+    BOARD_DONE
+    BOARD_NOW
     ASK_OPEN
     ASK_FORGOTTEN
     ASK_WAITS
@@ -733,7 +738,10 @@ fn say(s: &Say) -> Option<String> {
         "agenda_due_today" => copy::agenda_due_today(s.number),
         "agenda_several" => copy::agenda_several(s.number % 4, (s.number >> 2) % 4),
         "answers_with" => copy::answers_with(text),
-        "answers_consent" => copy::answers_consent(text, s.other.as_deref()),
+        "answers_consent" => {
+            let own = [OwnSearch::No, OwnSearch::Included, OwnSearch::Paid][s.number as usize % 3];
+            copy::answers_consent(text, own, s.other.as_deref())
+        }
         "answers_use" => copy::answers_use(text),
         "ask_hint" => copy::ask_hint(text),
         "chat_hint" => copy::chat_hint(text),
@@ -741,6 +749,7 @@ fn say(s: &Say) -> Option<String> {
         "ask_service" => copy::ask_service(text),
         "ask_nothing_on" => copy::ask_nothing_on(text),
         "ask_open_source" => copy::ask_open_source(text),
+        "ask_open_through_google" => copy::ask_open_through_google(text),
         "ask_window_about" => copy::ask_window_about(text),
         "hand_over_paste" => copy::hand_over_paste(text),
         "ask_too_slow" => copy::ask_too_slow(text),

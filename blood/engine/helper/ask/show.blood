@@ -15,4 +15,6 @@ pub enum Show {
     Mac(onset.engine.helper.ask.mac.Mac)
     /// The day in the morning.
     Brief(onset.engine.helper.ask.brief.Brief)
+    /// What a model filled in by itself.
+    Board(onset.engine.helper.ask.board.Board)
 }

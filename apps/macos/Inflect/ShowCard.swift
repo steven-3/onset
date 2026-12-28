@@ -20,14 +20,18 @@ struct ShowLayout {
     let spoken: String
     private let parts: any ShownParts
 
-    /// `lines` stand between the title and this. `left` is where the words of the card begin.
-    init(_ show: FfiShow, images: [String: CGImage], lines: Int, top: CGFloat, left: CGFloat, width: CGFloat) {
+    /// The words of the card end at `below`. `left` is where they begin, and `top` where Buddy does.
+    init(_ show: FfiShow, images: [String: CGImage], below: CGFloat, top: CGFloat, left: CGFloat, width: CGFloat) {
         self.show = show
-        let below = top + AlertLayout.content(lines, buttons: false) + Space.inset
         let right = width - DesignTokens.Bar.buddyInset
         switch show {
+        case .agenda(let agenda) where agenda.layout == .columns:
+            parts = WeekParts(agenda, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width))
         case .agenda(let agenda):
             parts = AgendaParts(agenda, box: CGRect(x: left, y: below, width: right - left, height: 0))
+        case .board(let board):
+            parts = BoardParts(board, column: CGRect(x: left, y: below, width: right - left, height: 0),
+                               wide: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width))
         case .weather(let weather):
             parts = WeatherParts(weather, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width), left: left)
         case .pictures(let pictures):
@@ -117,6 +121,27 @@ struct ShowLayout {
             context.restoreGState()
         }
 
+        func ring(_ frame: CGRect, color: NSColor) {
+            color.withAlphaComponent(color.alphaComponent * reveal(frame.maxY)).setStroke()
+            let ring = NSBezierPath(ovalIn: place(frame).insetBy(dx: Space.hairline / 2, dy: Space.hairline / 2))
+            ring.lineWidth = Space.hairline
+            ring.stroke()
+        }
+
+        /// A line from one point to the next.
+        func path(_ points: [CGPoint], color: NSColor) {
+            guard let first = points.first else { return }
+            color.withAlphaComponent(reveal(points.map(\.y).max() ?? first.y)).setStroke()
+            let path = NSBezierPath()
+            for (index, point) in points.enumerated() {
+                let point = CGPoint(x: card.minX + point.x, y: card.maxY - point.y)
+                if index == 0 { path.move(to: point) } else { path.line(to: point) }
+            }
+            path.lineWidth = Space.optical
+            path.lineJoinStyle = .round
+            path.stroke()
+        }
+
         /// A picture of whole cells, see `Dither`.
         func dots(_ image: CGImage, in frame: CGRect) {
             context.saveGState()
@@ -155,7 +180,35 @@ enum ShowType {
     static let strong = NSFont.monospacedDigitSystemFont(ofSize: TypeSize.control, weight: .semibold)
     static let small = NSFont.monospacedDigitSystemFont(ofSize: TypeSize.small, weight: .regular)
     static let mark = NSFont.monospacedDigitSystemFont(ofSize: TypeSize.small, weight: .bold)
+    static let figure = NSFont.monospacedDigitSystemFont(ofSize: TypeSize.section, weight: .semibold)
     static let large = NSFont.monospacedDigitSystemFont(ofSize: TypeSize.page, weight: .semibold)
+
+    /// `text` on as many lines at most. The last ends in an ellipsis when it is drawn too long. A word that is longer than a
+    /// line is parted between two of its syllables.
+    static func lines(_ text: String, width: CGFloat, font: NSFont, most: Int) -> [String] {
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let whole = text as NSString
+        var lines: [String] = [], start = 0
+        while start < whole.length {
+            var count = lines.count + 1 < most ? max(1, CTTypesetterSuggestLineBreak(typesetter, start, width)) : whole.length - start
+            var hyphen = ""
+            if start + count < whole.length, let end = syllable(whole, from: start, to: start + count) { (count, hyphen) = (end - start, "-") }
+            lines.append(whole.substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespaces) + hyphen)
+            start += count
+        }
+        return lines
+    }
+
+    /// Where the word on the line from `start` may be parted, if the line ends at `end` in the middle of its letters.
+    private static func syllable(_ text: NSString, from start: Int, to end: Int) -> Int? {
+        let around = text.substring(with: NSRange(location: end - 1, length: 2))
+        guard around.unicodeScalars.allSatisfy(CharacterSet.letters.contains) else { return nil }
+        for locale in [Locale.current, Locale(identifier: "en_US")] where CFStringIsHyphenationAvailableForLocale(locale as CFLocale) {
+            let found = CFStringGetHyphenationLocationBeforeIndex(text, end, CFRange(location: start, length: text.length - start), 0, locale as CFLocale, nil)
+            if found != kCFNotFound, found > start + 1 { return found }
+        }
+        return nil
+    }
 }
 
 /// One kind of picture on a card.
@@ -179,6 +232,7 @@ extension FfiShow {
         case .dictations: "text.quote"
         case .mac(let mac): mac.symbol
         case .brief: "sun.horizon.fill"
+        case .board: "square.grid.2x2.fill"
         }
     }
 }

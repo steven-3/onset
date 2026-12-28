@@ -1,0 +1,70 @@
+namespace onset.engine.helper.ask
+
+priv fn drawn(mut t: Talk, now: u64) -> str {
+    let _ = t.desk.view(t.choice, FREE, now)
+    let .Some(.Agenda(it)) = t.desk.threads_view(now).show else { return "" }
+    let layout = match it.layout {
+        .List => "list"
+        .Columns => "columns"
+    }
+    "$layout of ${it.days.len()}"
+}
+
+test "what is said of the layout" {
+    for (words, meant) in [
+        ("Can you put it in a horizontal format?", "columns"), ("horizontal", "columns"), ("Horizontally please", "columns"), ("Turn it sideways", "columns"), ("Show the days side by side", "columns"),
+        ("Could you show that as columns instead?", "columns"), ("make it look like a calendar", "columns"), ("Make it like a calendar view", "columns"), ("Show it in a calendar format", "columns"), ("not as a list, horizontally", "columns"),
+        ("I'd like columns instead of a list", "columns"), ("From left to right, please", "columns"), ("put the days next to each other", "columns"), ("Can I see it as a grid?", "columns"),
+        ("back to a list", "list"), ("vertical", "list"), ("Put it back", "list"), ("Show it as a list again", "list"), ("Make it vertical again please", "list"), ("a list instead of columns", "list"), ("one below the other", "list"),
+        // Something else, or both at once.
+        ("Is a horizontal monitor better?", ""), ("What is on the list for the shop?", ""), ("horizontal or vertical", ""), ("don't make it horizontal", ""), ("What about Friday?", ""), ("Put lunch in my calendar", ""), ("", ""),
+    ] {
+        let said = match onset.engine.helper.ask.turn.turn(words) {
+            .Some(.Columns) => "columns"
+            .Some(.List) => "list"
+            .None => ""
+        }
+        std.test.assert_eq(words, said, meant)
+    }
+}
+
+test "the week is laid on its side by the words after it, and back" {
+    let talk = Talk {}
+    talk.has([event("Design review", TEN + HOUR), event("Dentist", TEN + 24 * HOUR)], [])
+    assert talk.say("What's on this week?", TEN) == Order.Nothing
+    std.test.assert_eq("first", drawn(mut talk, TEN), "list of 6")
+    talk.desk.talk_started(TEN)
+    // The bar takes the place of the card while the user speaks.
+    let _ = talk.desk.view(talk.choice, BUSY, TEN + 1_000)
+    assert talk.say("Can you put it in a horizontal format?", TEN + 2_000) == Order.Nothing
+    std.test.assert_eq("turned", drawn(mut talk, TEN + 2_000), "columns of 6")
+    // The next days lie as these do, until somebody says otherwise.
+    assert talk.say("What about next week?", TEN + 3_000) == Order.Nothing
+    std.test.assert_eq("next", drawn(mut talk, TEN + 3_000), "")
+    assert talk.say("What's on this week?", TEN + 4_000) == Order.Nothing
+    assert talk.say("back to a list", TEN + 5_000) == Order.Nothing
+    std.test.assert_eq("back", drawn(mut talk, TEN + 5_000), "list of 6")
+    // Any other question goes to the service, and without the days.
+    let .Ask { user, .. } = talk.say("Is a horizontal monitor better?", TEN + 6_000) else { assert false }
+    assert user == "Is a horizontal monitor better?"
+}
+
+test "without days on the card the same words are a question" {
+    let talk = Talk {}
+    assert talk.say("Can you put it in a horizontal format?", TEN) is .Ask { .. }
+}
+
+test "the layout can be said with the days" {
+    let events = [event("Design review", TEN + HOUR), event("Dentist", TEN + 24 * HOUR), event("Concert", TEN + 4 * 24 * HOUR)]
+    for (words, meant) in [
+        ("Show me my week horizontally", "columns of 6"), ("What's on this week side by side?", "columns of 6"), ("Show me this week as columns", "columns of 6"), ("Show me my week in a calendar view", "columns of 6"), ("Give me a horizontal view of my week", "columns of 6"),
+        ("Show me this week like a calendar", "columns of 6"), ("What's on this weekend, horizontally?", "columns of 2"), ("Show me my week as a list", "list of 6"), ("Show me my week", "list of 6"), ("Show me my calendar for this week", "list of 6"),
+        // One day has nothing beside it.
+        ("Show me tomorrow horizontally", "list of 1"),
+    ] {
+        let talk = Talk {}
+        talk.has(events.to_vec(), [])
+        assert talk.say(words, TEN) == Order.Nothing
+        std.test.assert_eq(words, drawn(mut talk, TEN), meant)
+    }
+}

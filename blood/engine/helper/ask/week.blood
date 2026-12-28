@@ -7,9 +7,18 @@ const MOST_OF_A_DAY: u64 = 5
 /// Two events, or one and how many more there are.
 const LEAST_OF_A_DAY: u64 = 2
 
+@derive(std.Json, Copy, Eq)
+pub enum Layout {
+    /// The days below each other.
+    List
+    /// The days beside each other, as in a calendar.
+    Columns
+}
+
 @derive(std.Json, Eq)
 pub struct Agenda {
     pub days: Vec<Day>
+    pub layout: Layout = .List
     /// Which of these is meant: a click picks it, and does not open it.
     pub picks: bool = false
 }
@@ -58,6 +67,8 @@ fn picture(days: onset.engine.helper.ask.ahead.Days, all: [onset.engine.helper.a
     let is_empty = true
     for day in today + days.from..today + days.to + 1 {
         let events = [event(one, zone) for one in all if zone.day(one.at) == day]
+        // A trip stands above everything else in a calendar, and on each of its days.
+        if days.layout is .Some(.Columns) { events.sort_by { x, y => y.is_whole_day.cmp(x.is_whole_day) } }
         if !events.is_empty() { is_empty = false }
         // A single day has nothing to be told apart from.
         let is_alone = days.from == days.to
@@ -71,17 +82,20 @@ fn picture(days: onset.engine.helper.ask.ahead.Days, all: [onset.engine.helper.a
         })
     }
     if is_empty { return .None }
-    cut(mut shown)
-    .Some(Agenda { days: shown })
+    // One day alone has nothing beside it.
+    let layout: Layout = if shown.len() == 1 { .List } else { days.layout ?? .List }
+    cut(mut shown, layout)
+    .Some(Agenda { days: shown, layout })
 }
 
 priv fn event(one: onset.engine.helper.agenda.Listed, zone: onset.engine.helper.agenda.Zone) -> Event { Event { when: if one.is_whole_day { onset.core.copy.ASK_ALL_DAY } else { zone.clock(one.at) }, title: one.title.clone(), id: one.id.clone(), is_reminder: one.is_reminder, is_whole_day: one.is_whole_day } }
 
 /// Leaves out of the fullest days what makes the card too long, and says how much.
-priv fn cut(mut days: Vec<Day>) {
+priv fn cut(mut days: Vec<Day>, layout: Layout) {
     // A single day has the card for itself.
     let most: u64 = if days.len() == 1 { MOST_LINES / 2 } else { MOST_OF_A_DAY }
-    while most > LEAST_OF_A_DAY {
+    // Beside each other only the fullest day makes the card longer.
+    while layout is .List && most > LEAST_OF_A_DAY {
         let all: u64 = 0
         for day in days { all += std.num.clamp(day.events.len(), 1, most) }
         if all <= MOST_LINES { break }

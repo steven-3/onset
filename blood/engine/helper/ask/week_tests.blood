@@ -68,3 +68,25 @@ test "a full week stays a card, and says what it leaves out" {
     let one = shown("What's on this week?", [busy("Call $i", 2, 9 + i) for i in 0u64..9], [], true)
     assert one.days[2].events.len() == 4 && one.days[2].note == "and 5 more" && one.days[1].note == "Free"
 }
+
+test "what two calendars both have stands on a day once" {
+    let eve = onset.engine.helper.agenda.Event { id: "a", title: "New Year's Eve", start: TUESDAY + 3 * DAY, end: TUESDAY + 4 * DAY - 1, all_day: true }
+    let same = onset.engine.helper.agenda.Event { id: "b", title: "New  year’s eve ", start: TUESDAY + 3 * DAY, end: TUESDAY + 4 * DAY - 1, all_day: true }
+    // In one calendar the trip begins a day earlier.
+    let trip = onset.engine.helper.agenda.Event { id: "c", title: "Trip", start: TUESDAY + 3 * DAY, end: TUESDAY + 5 * DAY - 1, all_day: true }
+    let later = onset.engine.helper.agenda.Event { id: "d", title: "trip", start: TUESDAY + 4 * DAY, end: TUESDAY + 5 * DAY - 1, all_day: true }
+    let rent = onset.engine.helper.agenda.Reminder { id: "rent", title: "Trip", due: TUESDAY + 4 * DAY, whole_day: true }
+    let week = shown("What's on this week?", [eve, same, trip, later, busy("Kim's party", 3, 20), onset.engine.helper.agenda.Event { id: "e", title: "Kim’s Party", ..busy("", 3, 20) }, busy("Kim's party", 3, 21)], [rent.clone(), onset.engine.helper.agenda.Reminder { id: "again", ..rent.clone() }], true)
+    // A reminder is not the event it is about.
+    std.test.assert_eq("Friday", drawn(week.days[3..5]), "Fri 26: 20:00 Kim's party, 21:00 Kim's party, All day New Year's Eve, All day Trip,  | Sat 27: All day Trip, All day Trip, ")
+}
+
+test "beside each other the days keep more of what is on them" {
+    let all: Vec<onset.engine.helper.agenda.Event> = []
+    for day in 0u64..6 { for i in 0u64..6 { all.push(busy("Call $day$i", day, 10 + i)) } }
+    let week = shown("Show me my week horizontally", all, [], true)
+    assert week.title == "This week" && week.days.len() == 6 && week.days.all({ day => day.events.len() == 4 && day.note == "and 2 more" })
+    // A trip stays on all of its days, and the rest keeps its order.
+    all.push(onset.engine.helper.agenda.Event { id: "trip", title: "Trip", start: TUESDAY + 3 * DAY, end: TUESDAY + 5 * DAY - 1, all_day: true })
+    std.test.assert_eq("Friday", drawn(shown("Show me my week horizontally", all, [], true).days[3..4]), "Fri 26: All day Trip, 10:00 Call 30, 11:00 Call 31, 12:00 Call 32, and 3 more")
+}

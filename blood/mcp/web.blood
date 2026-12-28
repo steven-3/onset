@@ -1,0 +1,196 @@
+/// A server with tools behind an address: one POST for each message, and the answer as JSON or as events.
+///
+/// The address is https or on this Mac. No redirect is followed to another server, because the key goes along. Whoever
+/// closes an answer that is not whole ends the request.
+namespace onset.mcp.web
+
+/// A list of a hundred tools has some hundred kilobytes.
+const MOST_ANSWER: u64 = 4 * 1024 * 1024
+/// To answer a question of the server or to say that a request is not needed any more.
+const ASIDE_NS: u64 = 2_000_000_000
+
+pub linear struct Web {
+    client: onset.os.mac.http.Client
+    address: str
+    /// The field with the key.
+    key: Option<(str, str)>
+    /// What a server of the versions with a greeting gave to go with every request.
+    session: Option<str>
+    version: str
+}
+
+/// The answer to a request, and the session that came with it.
+pub struct Heard { pub reply: onset.mcp.wire.Reply, pub session: Option<str> = .None }
+
+struct Came {
+    status: i64
+    reply: Option<onset.mcp.wire.Reply>
+    session: Option<str>
+    /// Its answer names a page for signing in.
+    has_sign_in: bool
+    moved_to: Option<str>
+}
+
+pub bundle System = { onset.os.mac.http.System }
+
+pub fn is_address(reach: str) -> bool {
+    let low = onset.core.chars.ascii_lowercase(onset.core.chars.trim(reach))
+    low.starts_with("https://") || low.starts_with("http://")
+}
+
+/// A space in it means that somebody typed something else too.
+pub fn check_address(address: str) fails { onset.mcp.trouble.Trouble } {
+    if !onset.core.strings.all(address, { c => c > ' ' && c != 127 }) || (try onset.llm.http.BaseUrl.parse(address)) is .Err(_) { fail .BadAddress }
+}
+
+/// `name` is the field for the key, and without one it goes as a bearer token.
+pub fn key_field(name: Option<str>, key: str) -> (str, str) fails { onset.mcp.trouble.Trouble } {
+    if !onset.core.strings.all(key, { c => c >= ' ' && c < 127 }) { fail .BadKeyText }
+    let .Some(own) = name else { return ("Authorization", "Bearer $key") }
+    if !onset.mcp.tool.is_token(own) || is_ours(onset.core.chars.ascii_lowercase(own)) { fail .BadKeyText }
+    (own.clone(), key.clone())
+}
+
+priv fn is_ours(low: str) -> bool { low == "accept" || low == "host" || low == "connection" || low.starts_with("content-") || low.starts_with("mcp-") || low.starts_with("transfer-") }
+
+pub fn open(address: str, key: Option<(str, str)>) -> Web needs { System } fails { onset.mcp.trouble.Trouble } {
+    check_address(address)?
+    Web { client: onset.os.mac.http.Client.new(), address: address.clone(), key: key.clone(), session: .None, version: "" }
+}
+
+pub fn end(move w: Web) needs { System } {
+    let Web { client, .. } = move w
+    client.end()
+}
+
+/// The server answered the greeting with this version, and perhaps with a session.
+pub fn Web.greeted(mut w: Web, version: str, session: Option<str>) {
+    w.version = version.clone()
+    // It becomes a field of every request.
+    w.session = if session is .Some(own) && onset.core.strings.all(own, { c => c > ' ' && c < 127 }) { .Some(own.clone()) } else { .None }
+}
+
+pub fn Web.has_session(w: Web) -> bool { w.session is .Some(_) }
+
+/// Before a new greeting.
+pub fn Web.forget_session(mut w: Web) {
+    w.session = .None
+    w.version = ""
+}
+
+priv fn Web.headers(w: Web, ask: onset.mcp.wire.Ask, is_modern: bool) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream"), ("User-Agent", "Onset/${onset.core.build_values.VERSION}")]
+    if w.key is .Some(it) { all.push(it.clone()) }
+    if is_modern {
+        all.push(("MCP-Protocol-Version", onset.mcp.wire.VERSION.clone()))
+        all.push(("Mcp-Method", ask.method.clone()))
+        if !ask.name.is_empty() { all.push(("Mcp-Name", onset.mcp.wire.field(ask.name))) }
+        for it in ask.fields { all.push(it.clone()) }
+        return all
+    }
+    if !w.version.is_empty() { all.push(("MCP-Protocol-Version", w.version.clone())) }
+    if w.session is .Some(own) { all.push(("Mcp-Session-Id", own.clone())) }
+    all
+}
+
+/// Sends one request and waits for what answers it.
+pub fn Web.send(mut w: Web, id: u64, ask: onset.mcp.wire.Ask, is_modern: bool, deadline: u64, is_cancelled: () -> bool) -> Heard needs { System } fails { onset.mcp.trouble.Trouble } {
+    let line = onset.mcp.wire.request(id, ask, is_modern)
+    let came = w.post(id, line, w.headers(ask, is_modern), deadline, is_cancelled)?
+    if came.moved_to is .Some(place) && (came.status == 307 || came.status == 308) && w.place_here(place) is .Some(address) {
+        w.address = address
+        came = w.post(id, line, w.headers(ask, is_modern), deadline, is_cancelled)?
+    }
+    let .Some(reply) = came.reply else { fail w.why(came) }
+    Heard { reply: reply.clone(), session: came.session.clone() }
+}
+
+/// The address of a redirect that stays on this server, such as from "/mcp" to "/mcp/".
+priv fn Web.place_here(w: Web, place: str) -> Option<str> {
+    let after = (std.text.find_sub_in(w.address, 0, w.address.len(), "://") ?? return .None) + 3
+    let end = std.text.find_sub_in(w.address, after, w.address.len(), "/") ?? w.address.len()
+    let server: str = w.address[..end].clone()
+    if place.starts_with("$server/") { return .Some(place.clone()) }
+    if place.starts_with("/") && !place.starts_with("//") { .Some("$server$place") } else { .None }
+}
+
+/// Sends what nobody waits for an answer to. It matters to nobody here whether it arrives.
+pub fn Web.tell(w: Web, line: str) needs { System } {
+    let deadline = std.perf.now_ns() + ASIDE_NS
+    let request = onset.os.mac.http.Request { url: w.address.clone(), body: .Some(std.bytes.of_str(line)), headers: w.headers(onset.mcp.wire.Ask { method: "" }, false) }
+    if move (try w.client.send_until(request, deadline, { => false })) is .Ok(answer) { onset.os.mac.http.close(move answer) }
+}
+
+priv fn why_not(failure: onset.os.mac.http.Failure) -> onset.mcp.trouble.Trouble {
+    match failure {
+        .TimedOut => .TooSlow
+        .GivenUp => .Cancelled
+        .BadAddress => .BadAddress
+        .Network { .. } => .Offline
+    }
+}
+
+priv fn Web.post(w: Web, id: u64, line: str, headers: Vec<(str, str)>, deadline: u64, is_cancelled: () -> bool) -> Came needs { System } fails { onset.mcp.trouble.Trouble } {
+    let request = onset.os.mac.http.Request { url: w.address.clone(), body: .Some(std.bytes.of_str(line)), headers: headers.clone() }
+    match move (try w.client.send_until(request, deadline, is_cancelled)) {
+        .Ok(answer) => {
+            let answer = move answer
+            defer onset.os.mac.http.close(move answer)
+            let sign_in = onset.core.chars.ascii_lowercase(answer.header("WWW-Authenticate") ?? "")
+            Came {
+                status: answer.status
+                session: answer.header("Mcp-Session-Id")
+                has_sign_in: sign_in.contains("resource_metadata") || sign_in.contains("scope")
+                moved_to: answer.header("Location")
+                reply: w.reply(mut answer, id, deadline, is_cancelled)?
+            }
+        }
+        .Err(why) => fail why_not(why)
+    }
+}
+
+/// `None` when the answer has none for `id`.
+priv fn Web.reply(w: Web, mut answer: onset.os.mac.http.Answer, id: u64, deadline: u64, is_cancelled: () -> bool) -> Option<onset.mcp.wire.Reply> needs { System } fails { onset.mcp.trouble.Trouble } {
+    let is_stream = onset.core.chars.ascii_lowercase(answer.header("Content-Type") ?? "").contains("text/event-stream")
+    let reader = onset.net.sse.Reader.new()
+    let bytes: Vec<u8> = []
+    let size: u64 = 0
+    loop {
+        let had = bytes.len()
+        let more = match try answer.read_until(mut bytes, deadline, is_cancelled) {
+            .Ok(it) => it
+            .Err(why) => fail why_not(why)
+        }
+        size += bytes.len() - had
+        if size > MOST_ANSWER { return .None }
+        if is_stream {
+            let events: Vec<onset.net.sse.Event> = []
+            // Those before a line that is none still count.
+            let read = if more { try reader.feed(bytes, mut events) } else { try reader.end(mut events) }
+            bytes.clear()
+            for event in events {
+                match onset.mcp.wire.read(event.data, id, true) {
+                    .Reply(it) => return .Some(it.clone())
+                    .Question(line) => w.tell(line)
+                    .Other => ()
+                }
+            }
+            if read is .Err(_) { return .None }
+        }
+        if !more { break }
+    }
+    if is_stream { return .None }
+    match onset.mcp.wire.read(std.text.from_utf8_lossy(bytes), id, true) {
+        .Reply(it) => .Some(it.clone())
+        .Question(_) | .Other => .None
+    }
+}
+
+/// What an answer without a reply means.
+priv fn Web.why(w: Web, came: Came) -> onset.mcp.trouble.Trouble {
+    match came.status {
+        401 | 403 => if w.key is .Some(_) { .BadKey } else if came.has_sign_in { .NeedsSignIn } else { .NeedsKey }
+        402 | 429 => .Busy
+        _ => if came.status >= 500 { .Refused("HTTP ${came.status}") } else { .NoServer }
+    }
+}

@@ -150,6 +150,7 @@ extension SnapshotRenderer {
         try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
         try threadScenes(to: directory.appending(path: "threads", directoryHint: .isDirectory), fixtures.store(.typical))
         try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
+        try toolScenes(to: directory.appending(path: "tools", directoryHint: .isDirectory), fixtures.store(.typical))
         try agendaScenes(to: directory.appending(path: "agenda", directoryHint: .isDirectory), fixtures.store(.typical))
 
         if CommandLine.arguments.contains("--helpers-only") { return }
@@ -757,6 +758,40 @@ extension SnapshotRenderer {
         client.disconnectSearch()
         store.update { $0 = before }
         client.helper = HelperState()
+    }
+
+    /// The tools of Buddy, from none to a connected one.
+    private static func toolScenes(to folder: URL, _ store: Store) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let client = store.engine as? MockEngineClient else { return }
+        store.section = .buddy
+        store.update {
+            $0.providers = [ProviderConfig(id: "a", name: "OpenRouter", kind: .openAiCompatible(baseUrl: "https://openrouter.ai/api/v1", model: "m", key: nil))]
+            ($0.helper.talk, $0.helper.answers) = (true, "a")
+        }
+        func page(_ name: String) throws {
+            let size = CGSize(width: LayoutSize.window.width, height: GlassToken.fullBuddy + LayoutSize.header)
+            try writePair(to: folder, name: name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        func sheet(_ name: String, _ sheet: ToolSheet) throws {
+            try writePair(to: folder, name: name) {
+                ZStack { if wallpaper == nil { Onset.desktop }; sheet.windowSurface() }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        try page("page-none")
+        try sheet("add", ToolSheet(id: nil))
+        try sheet("add-command", ToolSheet(id: nil, reach: "npx -y @example/flights"))
+        try sheet("add-refused", ToolSheet(id: nil, reach: "https://flights.example.com/mcp", found: FfiToolLook(trouble: "It wants a key. Enter the one that its maker gave you.", tools: [])))
+        let id = client.addTool(FfiNewTool(name: "Google Flights", reach: "https://flights.example.com/mcp", keyName: "", key: ""), allowed: ["search_flights", "compare_days"])
+        _ = client.addTool(FfiNewTool(name: "Recipes", reach: "npx -y @example/recipes", keyName: "", key: ""), allowed: ["search_flights"])
+        client.tools[1].line = "Find recipes"
+        client.tools[1].isOn = false
+        store.reload()
+        try page("page")
+        try sheet("connected", ToolSheet(id: id, found: client.toolLook))
+        try sheet("connected-trouble", ToolSheet(id: id, found: FfiToolLook(trouble: "The server cannot be reached. Check the address and your connection.", tools: [])))
     }
 
     /// Everything the app shows about the calendar and the reminders.

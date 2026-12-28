@@ -1,0 +1,717 @@
+/// A small picture that a model fills in by itself: a table, bars, steps and so on, below the answer it belongs to.
+///
+/// The model writes its answer and then one last line, `SHOW: {json}`. `take` parts the two and `read` makes a board of the
+/// JSON. A model makes mistakes and may repeat what a page told it, so all of this is data: small mistakes are mended, every
+/// text is cut to one line without Markdown and addresses, and what is left is drawn. Nothing on a board can be clicked.
+namespace onset.engine.helper.ask.board
+
+/// For the instructions of a service that may answer with a board.
+const ABOUT: str = "You can put one small visual below your answer. Do it when it helps to see it: a comparison, prices, several options, a plan or steps, amounts beside each other or over time, or when the user asks for a table, a chart, a list or another form of what you showed before. Do not do it for a single fact, an opinion or small talk. Write the answer first, in plain sentences as always, and do not mention the visual in it. Then write one last line: SHOW: and the JSON on the same line, as in 'SHOW: {\"title\":\"Lisbon to Oslo\",\"blocks\":[{\"type\":\"compare\",\"items\":[{\"label\":\"Direct\",\"value\":\"$240\",\"points\":[\"4 h\",\"Leaves at 9:10\"]},{\"label\":\"One stop\",\"value\":\"$165\",\"points\":[\"7 h 30 min\"]}],\"pick\":\"Direct\"}]}'. `title` has two to five words. `blocks` has one block, or two that show different things. `type` is numbers (1 to 3 large figures: label, value, note), rows (up to 8: label, value, note), table (`columns` with 2 to 4 names and `rows` with a list of cells each, up to 8), bars (2 to 8 amounts in one unit: label, value), line (3 to 31 amounts in one unit, in the order of time: label, value), steps (up to 8: label, when, note, and state as done, now or next), compare (2 or 3 things: label, value, and up to 4 points of a few words) or checklist (up to 10: label, done). All but the table have them in `items`. A block may have `pick`, the label of the one you recommend, and `note`, one short line such as the date of the prices. Keep every text to a few words, and write amounts as people read them, with their unit. The numbers must be those of your answer or of what you were given for it. Never invent one to fill the visual: leave out what you do not know."
+
+const MARK: str = "SHOW:"
+
+const MOST_BYTES: u64 = 16_000
+const MOST_DEPTH: u64 = 12
+const MOST_BLOCKS: u64 = 2
+/// Of the rows of any kind.
+const MOST_ROWS: u64 = 8
+const MOST_CHECKS: u64 = 10
+const MOST_NUMBERS: u64 = 3
+const MOST_SIDES: u64 = 3
+const MOST_COLUMNS: u64 = 4
+const MOST_POINTS: u64 = 31
+/// What stands below one of the things that are compared.
+const MOST_REASONS: u64 = 4
+
+const TITLE_CHARS: u64 = 60
+const LABEL_CHARS: u64 = 80
+const VALUE_CHARS: u64 = 28
+const NOTE_CHARS: u64 = 90
+const CELL_CHARS: u64 = 40
+/// Of all of it, for a question after it.
+const WORDS_CHARS: u64 = 2_000
+
+@derive(std.Json, Eq)
+pub struct Board {
+    /// Empty when there is none.
+    pub title: str
+    /// One, or two below each other.
+    pub blocks: Vec<Block>
+    /// All of it in words, for VoiceOver.
+    pub label: str
+}
+
+@derive(std.Json, Eq)
+pub struct Block {
+    pub shape: Shape
+    /// One quiet line below it: what the model says of all of it, or how much was left out.
+    pub note: str
+}
+
+@derive(std.Json, Eq)
+pub enum Shape {
+    /// Up to three large figures beside each other.
+    Numbers(Vec<Item>)
+    Rows(Vec<Item>)
+    Table(Table)
+    Bars(Vec<Bar>)
+    /// Amounts over time.
+    Line(Vec<Point>)
+    Steps(Vec<Step>)
+    /// Two or three things beside each other.
+    Compare(Vec<Side>)
+    Checks(Vec<Check>)
+}
+
+@derive(std.Json, Eq)
+pub struct Item {
+    pub label: str
+    pub value: str
+    pub note: str
+    pub is_picked: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Table {
+    pub heads: Vec<Head>
+    /// Each with as many cells as there are heads.
+    pub rows: Vec<Row>
+}
+
+@derive(std.Json, Eq)
+pub struct Head {
+    pub name: str
+    /// All its cells are amounts, which stand at the right.
+    pub is_amount: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Row {
+    pub cells: Vec<str>
+    pub is_picked: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Bar {
+    pub label: str
+    pub value: str
+    /// Of the longest one, from 0 to 1.
+    pub share: f64
+    pub is_picked: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Point {
+    pub label: str
+    pub value: str
+    /// From the lowest, 0, to the highest, 1.
+    pub height: f64
+}
+
+@derive(std.Json, Eq)
+pub struct Step {
+    pub label: str
+    pub when: str
+    pub note: str
+    pub state: State
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum State { Done, Now, Next }
+
+@derive(std.Json, Eq)
+pub struct Side {
+    pub label: str
+    pub value: str
+    pub points: Vec<str>
+    pub is_picked: bool
+}
+
+@derive(std.Json, Eq)
+pub struct Check {
+    pub label: str
+    pub is_done: bool
+}
+
+// The answer and its board
+
+/// An answer without the line that nobody should see, and what that line shows.
+struct Taken { text: str, board: Option<Board> }
+
+fn take(answer: str) -> Taken {
+    let .Some(at) = mark_at(answer) else { return Taken { text: answer.clone(), board: .None } }
+    let json = after_mark(answer[at..])
+    let mended = mend(json)
+    // Another line of the service may stand behind it, such as the pages that it used.
+    let rest = if mended is .Some(it) { onset.core.strings.trim_start_set(json[it.end..], "`*_}] \t\r\n").to_owned() } else { "" }
+    let text = before_mark(answer, at)
+    if !rest.is_empty() { text.push("\n$rest") }
+    Taken { text, board: if mended is .Some(it) { made(it.json) } else { .None } }
+}
+
+/// The answer as far as it has come, without the line and without what may become it.
+fn so_far(text: str) -> str {
+    if mark_at(text) is .Some(at) { return before_mark(text, at) }
+    let line = line_start(text)
+    let start = onset.core.strings.trim_start_set(text[line..], "`*_#> \t").to_owned()
+    if line < text.len() && MARK.starts_with(onset.core.chars.ascii_uppercase(start)) { return before_mark(text, line) }
+    text.clone()
+}
+
+priv fn line_start(text: str) -> u64 { if onset.core.strings.rfind(text, { c => c == '\n' }) is .Some(end) { end + 1 } else { 0 } }
+
+/// Where the line with the mark starts. In capitals and with a bracket behind it, it also counts within a line.
+priv fn mark_at(text: str) -> Option<u64> {
+    let start: u64 = 0
+    for line in text.split("\n") {
+        let bare = onset.core.strings.trim_start_set(line, "`*_#> \t").to_owned()
+        if onset.core.chars.ascii_uppercase(bare).starts_with(MARK) { return .Some(start) }
+        if std.text.find_sub_in(line, 0, line.len(), MARK) is .Some(at) && after_mark(line[at..]).starts_with("{") { return .Some(start + at) }
+        start += line.len() + 1
+    }
+    .None
+}
+
+/// What stands behind the mark that `line` starts with.
+priv fn after_mark(line: str) -> str {
+    let colon = onset.core.strings.find(line, { c => c == ':' }) ?? 0
+    onset.core.strings.trim_start_set(line[std.num.min(colon + 1, line.len())..], "`*_ \t\r\n").to_owned()
+}
+
+/// Without the fence of a code block that a model may open for it.
+priv fn before_mark(text: str, at: u64) -> str {
+    let kept = onset.core.strings.trim_end_set(text[..at], " \t\r\n").to_owned()
+    for fence in ["```json", "```"] { if kept.ends_with(fence) { return onset.core.strings.trim_end_set(kept[..kept.len() - fence.len()], " \t\r\n").to_owned() } }
+    kept
+}
+
+/// None when nothing useful is left of it.
+fn read(json: str) -> Option<Board> {
+    let mended = mend(json)?
+    made(mended.json)
+}
+
+/// The board in words, for a question after it: "make it a table", "which is the cheapest?".
+fn words(b: Board) -> str {
+    let shapes: Vec<str> = []
+    for block in b.blocks { shapes.push(block.shape.name()) }
+    "Shown with it as ${std.text.join(shapes, " and ")}: ${b.label}"
+}
+
+priv fn Shape.name(s: Shape) -> str {
+    match s {
+        .Numbers(_) => "large numbers"
+        .Rows(_) => "rows"
+        .Table(_) => "a table"
+        .Bars(_) => "bars"
+        .Line(_) => "a line"
+        .Steps(_) => "steps"
+        .Compare(_) => "a comparison"
+        .Checks(_) => "a checklist"
+    }
+}
+
+// The JSON
+
+/// JSON that can be read, and where it ends in the text it was taken from.
+priv struct Mended { json: str, end: u64 }
+
+/// Takes the first object or list out of `text`, whatever stands around it. Commas before a closing bracket go, a line
+/// break in a text becomes a space, and what was cut off ends after the last thing that was whole.
+priv fn mend(text: str) -> Option<Mended> {
+    let start = onset.core.strings.find(text, { c => c == '{' || c == '[' })?
+    let end = if text.len() - start > MOST_BYTES { text.floor_char_boundary(start + MOST_BYTES) } else { text.len() }
+    let bytes: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    // The brackets that have to close, the innermost last.
+    let open: Vec<u8> = []
+    let whole: u64 = 0
+    let open_then: Vec<u8> = []
+    let has_comma = false
+    let is_text = false
+    let at = start
+    while at < end {
+        let b = bytes[at]
+        at += 1
+        if is_text {
+            if b == '\\' && at < end {
+                out.push_byte(b)
+                out.push_byte(bytes[at])
+                at += 1
+                continue
+            }
+            if b == '"' { is_text = false }
+            out.push_byte(if b < 32 { 32 } else { b })
+            continue
+        }
+        if b <= 32 { continue }
+        if b == ',' {
+            has_comma = true
+            continue
+        }
+        let is_end = b == '}' || b == ']'
+        if has_comma && !is_end { out.push_byte(',') }
+        has_comma = false
+        if b == '"' { is_text = true }
+        if b == '{' || b == '[' {
+            if open.len() == MOST_DEPTH { return .None }
+            open.push(if b == '{' { '}' } else { ']' })
+        }
+        if is_end {
+            if open.is_empty() || open[open.len() - 1] != b { break }
+            open.truncate(open.len() - 1)
+        }
+        out.push_byte(b)
+        if is_end {
+            if open.is_empty() { return .Some(Mended { json: (try out.to_str()).ok()?, end: at }) }
+            whole = out.len()
+            open_then = open.clone()
+        }
+    }
+    if whole == 0 { return .None }
+    let cut = std.bytes.Bytes.with_capacity(whole + open_then.len())
+    cut.push_bytes(out.view_of()[..whole])
+    for i in 0..open_then.len() { cut.push_byte(open_then[open_then.len() - 1 - i]) }
+    .Some(Mended { json: (try cut.to_str()).ok()?, end })
+}
+
+priv fn made(json: str) -> Option<Board> {
+    let doc = (try std.json.Doc.parse_with(json, std.json.ParseOptions { max_depth: MOST_DEPTH + 1 })).ok()?
+    let root = doc.root()
+    let blocks: Vec<Block> = []
+    let title = ""
+    if root.is_object() {
+        title = text_of(root, "title|heading|name", TITLE_CHARS)
+        if root.get("blocks") is .Some(list) { add_blocks(mut blocks, list) }
+        // A single block without the frame around it.
+        if blocks.is_empty() && block(root) is .Some(one) { blocks.push(one.clone()) }
+    } else {
+        add_blocks(mut blocks, root)
+    }
+    if blocks.is_empty() { return .None }
+    let label = said(title, blocks)
+    .Some(Board { title, blocks, label })
+}
+
+priv fn add_blocks(mut blocks: Vec<Block>, list: std.json.DocNode) {
+    if list.is_object() {
+        if block(list) is .Some(one) { blocks.push(one.clone()) }
+        return
+    }
+    for i in 0..list.len() {
+        if blocks.len() == MOST_BLOCKS { return }
+        if list.at(i) is .Some(node) && block(node) is .Some(one) { blocks.push(one.clone()) }
+    }
+}
+
+/// Calls it by one name, whatever the model called it.
+priv fn shape_name(word: str) -> str {
+    match onset.core.chars.ascii_lowercase(word) {
+        "numbers" | "number" | "figures" | "stats" | "stat" | "metrics" | "kpi" | "big_numbers" => "numbers"
+        "table" | "grid" => "table"
+        "bars" | "bar" | "chart" | "bar_chart" | "barchart" => "bars"
+        "line" | "line_chart" | "linechart" | "trend" | "graph" | "sparkline" => "line"
+        "steps" | "step" | "timeline" | "plan" | "schedule" => "steps"
+        "compare" | "comparison" | "options" | "versus" | "vs" => "compare"
+        "checklist" | "checks" | "check" | "todo" | "todos" => "checklist"
+        "rows" | "row" | "list" => "rows"
+        _ => ""
+    }
+}
+
+/// One block. One that does not fit its kind becomes rows, or nothing.
+priv fn block(node: std.json.DocNode) -> Option<Block> {
+    if !node.is_object() { return .None }
+    let kind = shape_name(text_of(node, "type|kind|shape", VALUE_CHARS))
+    let note = text_of(node, "note|caption|footnote", NOTE_CHARS)
+    let pick = onset.core.chars.lowercase(text_of(node, "pick|picked|recommended|best", LABEL_CHARS))
+    let given: Vec<Given> = []
+    let left: u64 = 0
+    if kind != "table" {
+        if first_of(node, "items|rows|points|steps|bars|data|values|options|sides") is .Some(items) && items.is_array() {
+            for i in 0..items.len() {
+                if i == MOST_BYTES { break }
+                if items.at(i) is .Some(item) && read_item(item, pick) is .Some(it) { given.push(it.clone()) }
+            }
+        }
+    }
+    // The first one that is recommended is the only one.
+    let has_pick = false
+    for it in mut given {
+        if has_pick { it.is_picked = false }
+        if it.is_picked { has_pick = true }
+    }
+    let unit = text_of(node, "unit", 8)
+    for it in mut given { if it.is_bare { it.value = with_unit(it.value, unit) } }
+    let shape: Option<Shape> = match kind {
+        "table" => table(node, pick, mut left)
+        "numbers" => numbers(given)
+        "bars" => bars(given, mut left)
+        "line" => line(given)
+        "steps" => steps(given, mut left)
+        "compare" => compare(given)
+        "checklist" => checks(given, mut left)
+        // Without a type, or with one that nobody knows.
+        _ => if table(node, pick, mut left) is .Some(it) { .Some(it.clone()) } else { .None }
+    }
+    if shape is .None && kind != "table" { shape = rows(given, mut left) }
+    let found = shape?
+    if left > 0 { note = if note.is_empty() { onset.core.copy.helper_more(left) } else { "${onset.core.copy.helper_more(left)}. $note" } }
+    .Some(Block { shape: found, note })
+}
+
+/// Whatever stood in an item, tidied.
+priv struct Given {
+    label: str
+    value: str
+    /// The value was a number without a unit.
+    is_bare: bool
+    note: str
+    when: str
+    state: str
+    points: Vec<str>
+    is_picked: bool
+    is_done: bool
+}
+
+/// None without a label and a value.
+priv fn read_item(item: std.json.DocNode, pick: str) -> Option<Given> {
+    if !item.is_object() {
+        // "Milk", or a number of a line.
+        let text = cell(item, LABEL_CHARS)
+        if text.is_empty() { return .None }
+        let is_number = item.is_number()
+        return .Some(Given { label: if is_number { "" } else { text.clone() }, value: if is_number { text.clone() } else { "" }, is_bare: is_number, note: "", when: "", state: "", points: [], is_picked: !pick.is_empty() && onset.core.chars.lowercase(text) == pick, is_done: false })
+    }
+    let label = text_of(item, "label|name|title|text|item", LABEL_CHARS)
+    let value = text_of(item, "value|price|amount|total|number", VALUE_CHARS)
+    if label.is_empty() && value.is_empty() { return .None }
+    let is_bare = first_of(item, "value|price|amount|total|number") is .Some(node) && node.is_number()
+    let points: Vec<str> = []
+    if first_of(item, "points|details|features|pros") is .Some(list) {
+        for i in 0..list.len() {
+            if points.len() == MOST_REASONS { break }
+            if list.at(i) is .Some(point) {
+                let words = cell(point, CELL_CHARS)
+                if !words.is_empty() { points.push(words) }
+            }
+        }
+    }
+    let state = onset.core.chars.lowercase(text_of(item, "state|status", VALUE_CHARS))
+    .Some(Given {
+        is_picked: is_true(item, "pick|picked|recommended|best") || (!pick.is_empty() && onset.core.chars.lowercase(label) == pick)
+        is_done: is_true(item, "done|checked|complete|completed") || state is "done" | "checked" | "complete" | "completed"
+        note: text_of(item, "note|detail|description|change|caption", NOTE_CHARS)
+        when: text_of(item, "when|time|date|at", VALUE_CHARS)
+        label
+        value
+        is_bare
+        state
+        points
+    })
+}
+
+/// The first of these keys that is there and holds something.
+priv fn first_of(node: std.json.DocNode, keys: str) -> Option<std.json.DocNode> from { node } {
+    let from: u64 = 0
+    for i in 0..=keys.len() {
+        if i == keys.len() || keys.byte(i) == '|' {
+            if node.get(keys[from..i]) is .Some(found) && !found.is_null() { return .Some(found) }
+            from = i + 1
+        }
+    }
+    .None
+}
+
+priv fn text_of(node: std.json.DocNode, keys: str, most: u64) -> str { if first_of(node, keys) is .Some(found) { cell(found, most) } else { "" } }
+
+priv fn is_true(node: std.json.DocNode, keys: str) -> bool {
+    let .Some(found) = first_of(node, keys) else { return false }
+    (found.as_bool() ?? false) || (found.as_str() ?? "") is "true" | "yes"
+}
+
+/// A text or a number as one line. "" for anything else.
+priv fn cell(node: std.json.DocNode, most: u64) -> str {
+    if node.as_str() is .Some(text) { return plain(text, most) }
+    if node.is_number() { return plain((try std.text.from_utf8_slice(node.raw_bytes())).ok() ?? "", most) }
+    if node.as_bool() is .Some(yes) { return if yes { onset.core.copy.BOARD_YES } else { onset.core.copy.BOARD_NO } }
+    ""
+}
+
+/// One line without Markdown and addresses.
+priv fn plain(text: str, most: u64) -> str {
+    let bare = onset.engine.helper.ask.sources.without_links(text, false).replace("**", "").replace("__", "").replace("`", "").replace("<br>", " ")
+    let line = onset.engine.helper.tidy(bare, std.u64.MAX)
+    for mark in ["- ", "* ", "• ", "# ", "## ", "### "] { if line.starts_with(mark) { line = line[mark.len()..].clone() } }
+    let kept = ""
+    for word in line.split(" ") {
+        if is_address(word) { continue }
+        if !kept.is_empty() { kept.push(" ") }
+        kept.push(word)
+    }
+    onset.engine.helper.tidy(kept, most)
+}
+
+/// "https://example.com", "www.example.com" or "example.com/a", and not "Booking.com", "24/7" or "km/h".
+priv fn is_address(word: str) -> bool {
+    let low = onset.core.chars.ascii_lowercase(word)
+    if low.contains("://") || low.contains("www.") || low.contains("mailto:") { return true }
+    let slash = onset.core.strings.find(low, { c => c == '/' }) ?? 0
+    let dot = onset.core.strings.rfind(low[..slash], { c => c == '.' }) ?? 0
+    if dot == 0 || slash - dot < 3 { return false }
+    onset.core.strings.all(low[dot + 1..slash], { c => c >= 'a' && c <= 'z' })
+}
+
+/// "$" stands before a number, "%" right behind it, and a word after a space.
+priv fn with_unit(value: str, unit: str) -> str {
+    if unit.is_empty() || value.is_empty() { return value.clone() }
+    match unit {
+        "$" | "€" | "£" | "¥" => "$unit$value"
+        "%" | "°" | "°C" | "°F" => "$value$unit"
+        _ => "$value $unit"
+    }
+}
+
+// The kinds
+
+/// How many of them are shown. `left` says how many are not.
+priv fn cut(count: u64, most: u64, mut left: u64) -> u64 {
+    if count > most { left = count - most }
+    std.num.min(count, most)
+}
+
+priv fn item(it: Given) -> Item { Item { label: it.label.clone(), value: it.value.clone(), note: if !it.note.is_empty() { it.note.clone() } else if !it.when.is_empty() { it.when.clone() } else { std.text.join(it.points, ", ") }, is_picked: it.is_picked } }
+
+priv fn rows(given: Vec<Given>, mut left: u64) -> Option<Shape> {
+    if given.is_empty() { return .None }
+    .Some(.Rows([item(it) for it in given[..cut(given.len(), MOST_ROWS, mut left)]]))
+}
+
+/// More than three of them, or one that is no number, are easier to read below each other.
+priv fn numbers(given: Vec<Given>) -> Option<Shape> {
+    if given.is_empty() || given.len() > MOST_NUMBERS || given.any({ it => it.value.is_empty() || it.value.len() > 14 }) { return .None }
+    .Some(.Numbers([item(it) for it in given]))
+}
+
+priv fn bars(given: Vec<Given>, mut left: u64) -> Option<Shape> {
+    let amounts: Vec<f64> = []
+    for it in given { amounts.push(amount(it.value) ?? -1.0) }
+    // From zero on, so that a bar twice as long is twice as much.
+    if amounts.len() < 2 || amounts.any({ it => it < 0.0 }) { return .None }
+    let count = cut(given.len(), MOST_ROWS, mut left)
+    let highest: f64 = 0.0
+    for one in amounts[..count] { if one > highest { highest = one } }
+    if highest <= 0.0 { return .None }
+    .Some(.Bars([Bar { label: given[i].label.clone(), value: given[i].value.clone(), share: amounts[i] / highest, is_picked: given[i].is_picked } for i in 0..count]))
+}
+
+priv fn line(given: Vec<Given>) -> Option<Shape> {
+    let known: Vec<Given> = []
+    let amounts: Vec<f64> = []
+    for it in given {
+        if amount(it.value) is .Some(one) {
+            known.push(it.clone())
+            amounts.push(one)
+        }
+    }
+    if known.len() < 3 { return .None }
+    let (lowest, highest) = (amounts[0], amounts[0])
+    for one in amounts {
+        if one < lowest { lowest = one }
+        if one > highest { highest = one }
+    }
+    let spread = highest - lowest
+    let count = std.num.min(known.len(), MOST_POINTS)
+    let points: Vec<Point> = []
+    for i in 0..count {
+        // Of too many, those at even distances, the first and the last among them.
+        let at = if known.len() > MOST_POINTS { i * (known.len() - 1) / (count - 1) } else { i }
+        let label = if known[at].label.is_empty() { known[at].when.clone() } else { known[at].label.clone() }
+        points.push(Point { label, value: known[at].value.clone(), height: if spread > 0.0 { (amounts[at] - lowest) / spread } else { 0.5 } })
+    }
+    .Some(.Line(points))
+}
+
+priv fn steps(given: Vec<Given>, mut left: u64) -> Option<Shape> {
+    if given.is_empty() || given.any({ it => it.label.is_empty() }) { return .None }
+    let all: Vec<Step> = []
+    for it in given[..cut(given.len(), MOST_ROWS, mut left)] {
+        all.push(Step {
+            label: it.label.clone()
+            when: if it.when.is_empty() { it.value.clone() } else { it.when.clone() }
+            note: it.note.clone()
+            state: if it.is_done { .Done } else if it.state is "now" | "current" | "active" | "in progress" { .Now } else { .Next }
+        })
+    }
+    .Some(.Steps(all))
+}
+
+priv fn compare(given: Vec<Given>) -> Option<Shape> {
+    if given.len() < 2 || given.len() > MOST_SIDES || given.any({ it => it.label.is_empty() }) { return .None }
+    let sides: Vec<Side> = []
+    for it in given {
+        let points = it.points.clone()
+        if !it.note.is_empty() && points.len() < MOST_REASONS { points.push(it.note.clone()) }
+        sides.push(Side { label: it.label.clone(), value: it.value.clone(), points, is_picked: it.is_picked })
+    }
+    if sides.all({ it => it.value.is_empty() && it.points.is_empty() }) { return .None }
+    .Some(.Compare(sides))
+}
+
+priv fn checks(given: Vec<Given>, mut left: u64) -> Option<Shape> {
+    if given.is_empty() || given.any({ it => it.label.is_empty() }) { return .None }
+    .Some(.Checks([Check { label: it.label.clone(), is_done: it.is_done } for it in given[..cut(given.len(), MOST_CHECKS, mut left)]]))
+}
+
+priv fn table(node: std.json.DocNode, pick: str, mut left: u64) -> Option<Shape> {
+    let given = first_of(node, "rows|items|data")?
+    if !given.is_array() { return .None }
+    let names: Vec<str> = []
+    if first_of(node, "columns|heads|headers|header") is .Some(columns) {
+        for i in 0..std.num.min(columns.len(), MOST_COLUMNS) { if columns.at(i) is .Some(name) { names.push(if name.is_object() { text_of(name, "label|name|title", CELL_CHARS) } else { cell(name, CELL_CHARS) }) } }
+    }
+    if names.len() < 2 { return .None }
+    let all: Vec<Row> = []
+    let has_pick = false
+    for i in 0..given.len() {
+        let .Some(one) = given.at(i) else { break }
+        let cells: Vec<str> = []
+        // A row is a list, an object with a list, or an object with the names of the columns.
+        let list: Option<std.json.DocNode> = if one.is_array() { .Some(one) } else { first_of(one, "cells|values") }
+        for column in 0..names.len() {
+            let found = if list is .Some(cells_of) { cells_of.at(column) } else { one.get(names[column]) }
+            cells.push(if found is .Some(it) { cell(it, CELL_CHARS) } else { "" })
+        }
+        if cells.all({ it => it.is_empty() }) { continue }
+        if all.len() == MOST_ROWS {
+            left += 1
+            continue
+        }
+        let is_picked = !has_pick && ((!pick.is_empty() && onset.core.chars.lowercase(cells[0]) == pick) || is_true(one, "pick|picked|recommended|best"))
+        if is_picked { has_pick = true }
+        all.push(Row { cells, is_picked })
+    }
+    if all.is_empty() { return .None }
+    let heads: Vec<Head> = []
+    for column in 0..names.len() {
+        let has_amount = false
+        let is_amount = column > 0
+        for row in all {
+            let text: str = row.cells[column]
+            if text.is_empty() || text == "–" || text == "-" { continue }
+            if is_short_amount(text) { has_amount = true } else { is_amount = false }
+        }
+        heads.push(Head { name: names[column].clone(), is_amount: is_amount && has_amount })
+    }
+    .Some(.Table(Table { heads, rows: all }))
+}
+
+// Amounts
+
+/// "$420", "12 %", "7 h 10 min", and not "Gate 4 at the end".
+priv fn is_short_amount(text: str) -> bool {
+    if amount(text) is .None { return false }
+    let first = onset.core.strings.find(text, { c => c >= '0' && c <= '9' }) ?? 0
+    first <= 4 && text.len() <= 16 && !onset.core.strings.any(text[..first], { c => std.text.is_alphanumeric(c) && c < 128 && first > 3 })
+}
+
+/// The first amount in a text, for the length of a bar. Hours and minutes are minutes. None where there is no number.
+fn amount(text: str) -> Option<f64> {
+    let bytes: [u8] = text
+    let start: u64 = 0
+    while start < bytes.len() && !is_digit(bytes[start]) { start += 1 }
+    if start == bytes.len() { return .None }
+    let number = number_at(text, start)?
+    let value = number.value
+    let next = onset.core.chars.skip_spaces(text, number.end)
+    let word = word_at(text, next)
+    match word {
+        "k" | "thousand" => value *= 1_000.0
+        "mn" | "mio" | "million" => value *= 1_000_000.0
+        "b" | "bn" | "billion" => value *= 1_000_000_000.0
+        "h" | "hr" | "hrs" | "hour" | "hours" => {
+            value *= 60.0
+            let minutes = onset.core.chars.skip_spaces(text, next + word.len())
+            if minutes < bytes.len() && is_digit(bytes[minutes]) && number_at(text, minutes) is .Some(rest) { value += rest.value }
+        }
+        // A capital, because "m" is for meters.
+        "m" => if text.byte(next) == 'M' { value *= 1_000_000.0 }
+        _ => if number.end + 2 < bytes.len() && bytes[number.end] == ':' && is_digit(bytes[number.end + 1]) && is_digit(bytes[number.end + 2]) { value = value * 60.0 + (bytes[number.end + 1] - '0').to_f64() * 10.0 + (bytes[number.end + 2] - '0').to_f64() }
+    }
+    let before: view str = text[..start]
+    .Some(if before.ends_with("-") || before.ends_with("−") || before.starts_with("-") || before.starts_with("−") { -value } else { value })
+}
+
+@derive(Copy)
+priv struct Number { value: f64, end: u64 }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// "1,234.50", and also "1.234,50 €" as it is written elsewhere.
+priv fn number_at(text: str, start: u64) -> Option<Number> {
+    let bytes: [u8] = text
+    let end = start
+    // Where the last sign within the number is, and how many digits follow it.
+    let sign: u64 = 0
+    let signs: u64 = 0
+    while end < bytes.len() {
+        if is_digit(bytes[end]) {
+            end += 1
+        } else if (bytes[end] == ',' || bytes[end] == '.') && end + 1 < bytes.len() && is_digit(bytes[end + 1]) {
+            sign = end
+            signs += 1
+            end += 1
+        } else {
+            break
+        }
+    }
+    let groups = signs > 0 && end - sign == 4 && (bytes[sign] == ',' || text.contains("€")) && bytes[start] != '0'
+    let digits = ""
+    for i in start..end { if is_digit(bytes[i]) { digits.push(text[i..i + 1]) } else if i == sign && !groups { digits.push(".") } }
+    if digits.len() > 24 { return .None }
+    .Some(Number { value: (try std.num.parse_f64(digits)).ok()?, end })
+}
+
+/// The letters from `at` on, in lower case.
+priv fn word_at(text: str, at: u64) -> str {
+    let bytes: [u8] = text
+    let end = at
+    while end < bytes.len() && ((bytes[end] >= 'a' && bytes[end] <= 'z') || (bytes[end] >= 'A' && bytes[end] <= 'Z')) { end += 1 }
+    onset.core.chars.ascii_lowercase(text[at..end])
+}
+
+// In words
+
+priv fn said(title: str, blocks: [Block]) -> str {
+    let all: Vec<str> = []
+    if !title.is_empty() { all.push(title.clone()) }
+    for block in blocks {
+        match block.shape {
+            .Numbers(items) | .Rows(items) => for it in items { all.push(listed([it.label.clone(), it.value.clone(), it.note.clone(), picked(it.is_picked)])) }
+            .Table(table) => for row in table.rows {
+                let cells: Vec<str> = [row.cells[0].clone()]
+                for i in 1..row.cells.len() { if !row.cells[i].is_empty() { cells.push(if table.heads[i].name.is_empty() { row.cells[i].clone() } else { "${table.heads[i].name} ${row.cells[i]}" }) } }
+                cells.push(picked(row.is_picked))
+                all.push(listed(cells))
+            }
+            .Bars(bars) => for it in bars { all.push(listed([it.label.clone(), it.value.clone(), picked(it.is_picked)])) }
+            .Line(points) => for it in points { all.push(listed([it.label.clone(), it.value.clone()])) }
+            .Steps(steps) => for it in steps {
+                let state = match it.state {
+                    .Done => onset.core.copy.BOARD_DONE
+                    .Now => onset.core.copy.BOARD_NOW
+                    .Next => ""
+                }
+                all.push(listed([it.when.clone(), it.label.clone(), it.note.clone(), state]))
+            }
+            .Compare(sides) => for it in sides { all.push(listed([it.label.clone(), it.value.clone(), std.text.join(it.points, ", "), picked(it.is_picked)])) }
+            .Checks(checks) => for it in checks { all.push(listed([it.label.clone(), if it.is_done { onset.core.copy.BOARD_DONE } else { "" }])) }
+        }
+        if !block.note.is_empty() { all.push(block.note.clone()) }
+    }
+    onset.engine.helper.tidy(std.text.join(all, ". "), WORDS_CHARS)
+}
+
+priv fn picked(is_picked: bool) -> str { if is_picked { onset.core.copy.BOARD_PICK } else { "" } }
+
+priv fn listed(parts: Vec<str>) -> str { std.text.join([part.clone() for part in parts if !part.is_empty()], ", ") }

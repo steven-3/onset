@@ -2,9 +2,9 @@
 /// in Rust does. They are lists, and need no service.
 namespace onset.engine.helper.ask.ahead
 
-/// Which days, counted from today on. Both are in it.
+/// Which days, counted from today on. Both are in it. `layout` is there when the user said how they should lie.
 @derive(Copy, Eq)
-struct Days { of: Of, from: i64, to: i64 }
+struct Days { of: Of, from: i64, to: i64, layout: Option<onset.engine.helper.ask.week.Layout> = .None }
 
 @derive(Copy, Eq)
 enum Of { ThisWeek, NextWeek, ThisWeekend, NextWeekend, OneDay }
@@ -56,6 +56,14 @@ fn wanted(text: str, today: i64) -> Option<Days> { of(text, LISTS, today) }
 fn also(text: str, today: i64) -> Option<Days> { of(text, ALSO, today) }
 
 priv fn of(text: str, patterns: [str], today: i64) -> Option<Days> {
+    if plainly(text, patterns, today) is .Some(days) { return .Some(days) }
+    // "Show me my week horizontally."
+    let said = onset.engine.helper.ask.turn.split(text)?
+    let days = plainly(said.rest, patterns, today)?
+    .Some(Days { layout: .Some(said.layout), ..days })
+}
+
+priv fn plainly(text: str, patterns: [str], today: i64) -> Option<Days> {
     let all = onset.engine.helper.ask.words.words_of(text)
     let range = onset.engine.helper.ask.wish.core(all)
     if range.from >= range.to { return .None }

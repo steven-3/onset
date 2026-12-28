@@ -1,0 +1,240 @@
+/// The tools of a server, as a language model gets to know them. Names, descriptions and schemas are written by
+/// strangers: they are cut, and nothing here follows them.
+namespace onset.mcp.tool
+
+/// Of one server. More than that no model can choose from.
+pub const MOST_TOOLS: u64 = 100
+const ABOUT_CHARS: u64 = 400
+const TITLE_CHARS: u64 = 60
+const NAME_CHARS: u64 = 128
+const INPUT_CHARS: u64 = 1_500
+/// How long a description in a schema may be. When all of them together are too long, the next one counts.
+const WORDS: [u64; 3] = [160, 60, 0]
+const DEPTH: u64 = 7
+const HEADER: str = "x-mcp-header"
+
+/// While Buddy cannot ask on his card before he uses a tool, one that may change something stays off. `call` runs such
+/// a tool only with a click of the user in any case.
+pub const ASKS_FIRST: bool = false
+
+pub struct Tool {
+    /// The id of its server in the settings.
+    pub server: str
+    /// What the user calls that server.
+    pub server_name: str
+    pub name: str
+    /// For people.
+    pub title: str
+    pub about: str
+    /// The JSON schema of its input, shortened.
+    pub input: str
+    /// The server says that it only looks things up.
+    pub only_reads: bool
+    /// Which inputs also go as fields of the request.
+    pub fields: Vec<Field> = []
+}
+
+/// `path` leads through objects to the input.
+@derive(Eq)
+pub struct Field { pub name: str, pub path: Vec<str> }
+
+/// Whether Buddy may be allowed to use it at all.
+pub fn Tool.can_use(t: Tool) -> bool { t.only_reads || ASKS_FIRST }
+
+/// "search_flights" and "searchFlights" are "Search flights".
+pub fn title_of(name: str) -> str {
+    let out = ""
+    let was_small = false
+    for c in name.chars() {
+        let is_big = c >= 'A' && c <= 'Z'
+        if c == '_' || c == '-' || c == '.' || c == '/' || (is_big && was_small) { out.push(" ") }
+        if c != '_' && c != '-' && c != '.' && c != '/' { if is_big && was_small { out.push(onset.core.chars.ascii_lowercase(one_letter(c))) } else { out.push_char(c) } }
+        was_small = c >= 'a' && c <= 'z'
+    }
+    let tidy = onset.engine.helper.tidy(out, TITLE_CHARS)
+    if tidy.is_empty() { return tidy }
+    let first = tidy.byte(0)
+    if first >= 'a' && first <= 'z' { "${onset.core.chars.uppercase(tidy[..1])}${tidy[1..]}" } else { tidy }
+}
+
+priv fn one_letter(c: std.text.Char) -> str {
+    let out = ""
+    out.push_char(c)
+    out
+}
+
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len() > NAME_CHARS { return false }
+    onset.core.strings.all(name, { c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/' })
+}
+
+/// Adds the tools of one page of `tools/list` to `out`. `over_http`: a tool whose fields nobody could send is left out.
+pub fn read_tools(result: std.json.Value, server: str, server_name: str, over_http: bool, mut out: Vec<Tool>) {
+    let .Some(all) = result.get_view("tools") else { return }
+    for at in 0..all.len() {
+        if out.len() >= MOST_TOOLS { return }
+        let .Some(one) = all.at_view(at) else { continue }
+        let name = onset.mcp.wire.text_of(one, "name")
+        if !is_name(name) || out.any({ it => it.name == name }) { continue }
+        let fields: Vec<Field> = []
+        let input = "{\"type\":\"object\"}"
+        if one.get_view("inputSchema") is .Some(schema) {
+            if over_http {
+                if !fields_of(schema, mut fields) { continue }
+            }
+            input = short(schema)
+        }
+        let title = onset.engine.helper.tidy(onset.mcp.wire.text_of(one, "title"), TITLE_CHARS)
+        let only_reads = false
+        if one.get_view("annotations") is .Some(notes) {
+            only_reads = notes.get_view("readOnlyHint") is .Some(hint) && hint.as_bool() == .Some(true)
+            if title.is_empty() { title = onset.engine.helper.tidy(onset.mcp.wire.text_of(notes, "title"), TITLE_CHARS) }
+        }
+        out.push(Tool {
+            server: server.clone()
+            server_name: server_name.clone()
+            title: if title.is_empty() { title_of(name) } else { title }
+            about: onset.engine.helper.tidy(onset.mcp.wire.text_of(one, "description"), ABOUT_CHARS)
+            name
+            input
+            only_reads
+            fields
+        })
+    }
+}
+
+/// What of a schema helps to fill it in.
+priv fn short(schema: std.json.Value) -> str {
+    for words in WORDS {
+        let out = ""
+        write_schema(schema, schema, words, 0, mut out)
+        if out.len() <= INPUT_CHARS { return out }
+    }
+    "{\"type\":\"object\"}"
+}
+
+/// Follows "#/$defs/Airport" from `root`, and stops writing once it is too long anyway.
+priv fn write_schema(root: std.json.Value, schema: std.json.Value, words: u64, depth: u64, mut out: str) {
+    if depth > DEPTH || out.len() > INPUT_CHARS || !schema.is_object() {
+        out.push("{}")
+        return
+    }
+    let link = onset.mcp.wire.text_of(schema, "$$ref")
+    if linked(root, link) is .Some(there) {
+        write_schema(root, there, words, depth + 1, mut out)
+        return
+    }
+    out.push("{")
+    let has_one = false
+    if words > 0 {
+        let about = onset.engine.helper.tidy(onset.mcp.wire.text_of(schema, "description"), words)
+        if !about.is_empty() { write_member("description", std.json.encode<str>(about), mut has_one, mut out) }
+    }
+    for name in ["type", "format", "enum", "const", "default", "minimum", "maximum", "pattern", "required"] {
+        if schema.get_view(name) is .Some(it) && !it.is_null() { write_member(name, it.encode(), mut has_one, mut out) }
+    }
+    if schema.get_view("properties") is .Some(all) && all is .Object { keys, values } {
+        write_member("properties", "{", mut has_one, mut out)
+        for at in 0..keys.len() {
+            if at > 0 { out.push(",") }
+            out.push("${std.json.encode<str>(keys[at])}:")
+            write_schema(root, values[at], words, depth + 1, mut out)
+        }
+        out.push("}")
+    }
+    if schema.get_view("items") is .Some(items) {
+        write_member("items", "", mut has_one, mut out)
+        write_schema(root, items, words, depth + 1, mut out)
+    }
+    for name in ["anyOf", "oneOf", "allOf"] {
+        if schema.get_view(name) is .Some(all) && all.is_array() {
+            write_member(name, "[", mut has_one, mut out)
+            for at in 0..all.len() {
+                if at > 0 { out.push(",") }
+                if all.at_view(at) is .Some(one) { write_schema(root, one, words, depth + 1, mut out) }
+            }
+            out.push("]")
+        }
+    }
+    out.push("}")
+}
+
+priv fn write_member(name: str, value: str, mut has_one: bool, mut out: str) {
+    if has_one { out.push(",") }
+    has_one = true
+    out.push("\"$name\":$value")
+}
+
+priv fn linked(root: std.json.Value, link: str) -> Option<std.json.Value> {
+    if !link.starts_with("#/") { return .None }
+    let path: str = link[2..].clone()
+    follow(root, path.split("/"))
+}
+
+priv fn follow(root: std.json.Value, path: [str]) -> Option<std.json.Value> {
+    if path.len() == 0 { return .Some(root.clone()) }
+    let .Some(next) = root.get_view(path[0]) else { return .None }
+    follow(next, path[1..])
+}
+
+/// Finds the inputs that go as fields too. False when one is where none may be, and then nobody can use the tool over
+/// HTTP.
+priv fn fields_of(schema: std.json.Value, mut out: Vec<Field>) -> bool {
+    collect(schema, [], mut out)
+    for at in 0..out.len() {
+        let name = onset.core.chars.ascii_lowercase(out[at].name)
+        if !is_token(name) { return false }
+        for before in 0..at { if onset.core.chars.ascii_lowercase(out[before].name) == name { return false } }
+    }
+    count(schema) == out.len()
+}
+
+/// What the name of a field of a request may hold.
+pub fn is_token(name: str) -> bool {
+    let marks: str = "()<>@,;:\\\"/[]?={}"
+    !name.is_empty() && name.len() <= NAME_CHARS && onset.core.strings.all(name, { c => c > ' ' && c < 127 && !onset.core.strings.any(marks, { mark => mark == c }) })
+}
+
+priv fn collect(schema: std.json.Value, path: Vec<str>, mut out: Vec<Field>) {
+    let .Some(all) = schema.get_view("properties") else { return }
+    if all is .Object { keys, values } {
+        for at in 0..keys.len() {
+            let here = path.clone()
+            here.push(keys[at].clone())
+            if values[at].get_view(HEADER) is .Some(name) {
+                match onset.mcp.wire.text_of(values[at], "type") {
+                    "string" | "integer" | "boolean" => out.push(Field { name: name.as_str() ?? "", path: here.clone() })
+                    _ => ()
+                }
+            }
+            collect(values[at], here, mut out)
+        }
+    }
+}
+
+/// How often it is anywhere in `value`.
+priv fn count(value: std.json.Value) -> u64 {
+    let all: u64 = 0
+    match value {
+        .Object { keys, values } => {
+            for at in 0..keys.len() {
+                if keys[at] == HEADER { all += 1 }
+                all += count(values[at])
+            }
+        }
+        .List { items } => { for at in 0..items.len() { all += count(items[at]) } }
+        _ => ()
+    }
+    all
+}
+
+/// The fields for a call with `input`. One that `input` leaves out is left out here too.
+pub fn Tool.fields_for(t: Tool, input: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for field in t.fields {
+        let .Some(value) = follow(input, field.path) else { continue }
+        let text: Option<str> = if value.as_str() is .Some(words) { .Some(words) } else if value.is_bool() || value.is_number() { .Some(value.encode()) } else { .None }
+        if text is .Some(it) { out.push(("Mcp-Param-${field.name}", onset.mcp.wire.field(it))) }
+    }
+    out
+}

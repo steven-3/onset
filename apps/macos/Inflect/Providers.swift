@@ -267,7 +267,7 @@ struct ServiceSheet: View {
             if let saved, !managing {
                 SheetPage(preset.rawValue) {
                     ConnectedAccount()
-                    if answers { AnswersIntro(service: saved.name, connected: true) } else { ServiceSlips(service: saved) }
+                    if answers { AnswersIntro(service: saved, connected: true) } else { ServiceSlips(service: saved) }
                 } buttons: {
                     Button(CoreCopy.serviceSettings) { managing = true }.buttonStyle(.quiet).padding(.leading, -Space.gap)
                     Spacer()
@@ -292,7 +292,7 @@ struct ServiceSheet: View {
 
     private var editor: some View {
         SheetPage(preset.rawValue) {
-            if answers { AnswersIntro(service: preset.rawValue) }
+            if answers { AnswersIntro(service: config) }
             if preset.local || preset == .custom {
                 LineField(CoreCopy.serviceUrl, text: $endpoint).labeled(CoreCopy.serviceUrl)
             } else if saved == nil {

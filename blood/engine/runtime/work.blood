@@ -38,6 +38,9 @@ enum Work {
     EndPlan
     /// The model it is asked for.
     PreparePlan(str)
+    /// The id of a server.
+    AskForTools(str)
+    TidyTools
 }
 
 fn drop_work(move w: Work) {
@@ -63,7 +66,7 @@ fn drop_work(move w: Work) {
         .AnswerQuestion(it) => drop_asking(move it)
         .TestWriter(it) => drop_checking(move it)
         .TestSearch(it) => drop_checking_search(move it)
-        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) | .OpenConnection(_) => ()
+        .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) | .OpenConnection(_) | .AskForTools(_) | .TidyTools => ()
     }
 }
 
@@ -124,6 +127,8 @@ fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
         .TestSearch(it) => check_the_search(move it)
         .EndPlan => { let _ = (try Plan.disconnect(h.shelf)).is_ok() }
         .PreparePlan(model) => { let _ = (try Plan.prepare(h.shelf, model, std.perf.now_ns() + PREPARE_LIMIT)).is_ok() }
+        .AskForTools(id) => { let _ = (try Tools.refresh(h.shelf, id, std.perf.now_ns() + TOOL_LOOK_LIMIT)).is_ok() }
+        .TidyTools => Tools.tidy(h.shelf)
         other => drop_work(move other)
     }
 }

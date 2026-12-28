@@ -587,6 +587,7 @@ priv fn onset.engine.helper.Desk.acts(d: onset.engine.helper.Desk, is_private: b
     if !is_private && d.has_grok_bot { all.push(" ${onset.engine.helper.ask.act.ABOUT_GROK_BOT}") }
     if !has_window { all.push(" ${onset.engine.helper.ask.act.ABOUT_WINDOW}") }
     if !has_day { all.push(" ${onset.engine.helper.ask.act.ABOUT_DAY}") }
+    all.push(" ${onset.engine.helper.ask.board.ABOUT} That line is the only one that is not plain text.")
     if !d.ask.facts.all.is_empty() { all.push("\n\n${onset.engine.helper.ask.facts.about(d.ask.facts.all)}") }
     all
 }
@@ -656,7 +657,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
         if !question.is_empty() { d.ask.show(card(.Hint, onset.core.copy.hand_over_paste(other.name), onset.core.copy.HAND_OVER_COPIED), now) }
         return .HandOver { page: other.page.clone(), words: question }
     }
-    if d.heard(words, service, zone, now) { return .Nothing }
+    if d.heard(words, service, zone, now) || d.turned(earlier.subject, words, zone, now) { return .Nothing }
     let wish = wish_of(words)
     if earlier.rewrite is .Some(shown) && (wish is .Nothing || (wish is .Question && onset.engine.helper.ask.rewrite.agrees(words))) {
         // Words are no click, and they do not take the text away either.
@@ -688,7 +689,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
         return .Nothing
     }
     if wish is .Question && onset.engine.helper.ask.event.understand(words) is .Some(of_calendar) { return d.add_event(of_calendar, zone, now) }
-    if wish is .Question && onset.engine.helper.ask.rewrite.understand(words, !earlier.exchanges.is_empty()) is .Some(wanted) { return d.rewrite(words, wanted.is_sure, service, earlier, zone, now) }
+    if wish is .Question && onset.engine.helper.ask.rewrite.understand(words, !earlier.exchanges.is_empty() || d.ask.past.has_just_answered(now)) is .Some(wanted) { return d.rewrite(words, wanted.is_sure, service, earlier, zone, now) }
     if wish is .Question && earlier.rewrite is .Some(before) && service is .Some(name) && earlier.service == name && d.agenda.choice.read_window && onset.engine.helper.ask.rewrite.goes_on(words) { return d.ask_to_rewrite(before, words, name) }
     if wish is .Question && onset.engine.helper.ask.change.understand(words) is .Some(of_reminder) { return d.find_reminder(of_reminder, words, service, earlier, zone, now) }
     if wish is .Question && !onset.engine.helper.ask.last_shot.is_meant(words) && onset.engine.helper.ask.launch.understand(words) is .Some(opens) {
@@ -774,8 +775,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
                     d.ask.show(no_sources(), now)
                     return .Nothing
                 }
-                let days = onset.engine.helper.ask.week.picture(ahead, d.agenda.listed(now, false), d.agenda.choice.calendar, zone, now)
-                d.ask.show_picture(listed_ahead(ahead, d.agenda, zone, now), if days is .Some(it) { .Some(.Agenda(it.clone())) } else { .None }, now)
+                d.show_days(ahead, earlier.subject, zone, now)
                 return .Nothing
             }
             return d.ask_service(words, service, earlier, zone, now)
@@ -799,7 +799,7 @@ pub fn onset.engine.helper.Desk.waits_for(d: onset.engine.helper.Desk, id: u64) 
 pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u64, text: str) -> bool {
     let .Some(asking) = d.ask.asking else { return false }
     if asking.id != id { return false }
-    let line = if asking.rewrite is .Some(it) { onset.engine.helper.ask.rewrite.shown(it.written(text) ?? "", false) } else { onset.engine.helper.ask.question.so_far(onset.engine.helper.ask.sources.without_links(if asking.can_act { onset.engine.helper.ask.act.shown(text, true) } else { text.clone() }, true)) }
+    let line = if asking.rewrite is .Some(it) { onset.engine.helper.ask.rewrite.shown(it.written(text) ?? "", false) } else { onset.engine.helper.ask.question.so_far(onset.engine.helper.ask.sources.without_links(if asking.can_act { onset.engine.helper.ask.act.shown(onset.engine.helper.ask.board.so_far(text), true) } else { text.clone() }, true)) }
     if line.is_empty() && !text.is_empty() { return false }
     let alert = if text.is_empty() { card(.Asking, onset.core.copy.ASK_SEARCHING, "") } else { card(.Answer, asking.question, line) }
     let is_seen = false
@@ -893,12 +893,14 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         .Answered { id, answer, sources, searched } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             if d.goes_on(asked, answer, !(searched is .No) || !sources.is_empty()) { return }
-            let text = onset.engine.helper.ask.question.shown(onset.engine.helper.ask.sources.without_links(if asked.can_act { onset.engine.helper.ask.act.shown(answer, false) } else { answer.clone() }, false))
+            let taken = if asked.can_act { onset.engine.helper.ask.board.take(answer) } else { onset.engine.helper.ask.board.Taken { text: answer.clone(), board: .None } }
+            let text = onset.engine.helper.ask.question.shown(onset.engine.helper.ask.sources.without_links(if asked.can_act { onset.engine.helper.ask.act.shown(taken.text, false) } else { taken.text.clone() }, false))
             if text.is_empty() {
                 again = asked.words.clone()
                 card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
             } else {
-                d.ask.earlier.exchanges.push(onset.engine.helper.ask.question.Exchange { question: asked.whole.clone(), answer: text.clone() })
+                d.ask.earlier.exchanges.push(onset.engine.helper.ask.question.Exchange { question: asked.whole.clone(), answer: if taken.board is .Some(it) { "$text (${onset.engine.helper.ask.board.words(it)})" } else { text.clone() } })
+                if taken.board is .Some(it) { show = .Some(.Board(it.clone())) }
                 d.ask.earlier.service = asked.service.clone()
                 // The card shows an answer now, and "what about Mars?" is not about what it showed before.
                 d.ask.earlier.subject = .None
@@ -1024,7 +1026,7 @@ priv fn listed(list: onset.engine.helper.ask.wish.List, agenda: onset.engine.hel
 }
 
 /// What is on these days, each with its weekday where there are several.
-priv fn listed_ahead(days: onset.engine.helper.ask.ahead.Days, agenda: onset.engine.helper.agenda.Agenda, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
+fn listed_ahead(days: onset.engine.helper.ask.ahead.Days, agenda: onset.engine.helper.agenda.Agenda, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
     let today = zone.day(now)
     let rows: Vec<onset.engine.helper.Row> = []
     for one in agenda.listed(now, false) {

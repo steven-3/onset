@@ -100,7 +100,7 @@ extension FfiSky {
 }
 
 /// The red dots under the temperatures. They are brightest along the upper edge and thin out below it.
-@MainActor private enum Hill {
+@MainActor enum Hill {
     private struct Key: Equatable { let heights: [Double], width: CGFloat, height: CGFloat }
     /// A card is drawn many times and shows one.
     private static var made: (key: Key, image: CGImage)?

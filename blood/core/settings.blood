@@ -397,6 +397,8 @@ pub struct HelperSettings {
     pub keep_talks: bool = false
     /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain and not here.
     pub web_search: Option<str> = .None
+    /// The servers with tools that the user connected.
+    pub tools: Vec<HelperTool> = []
     /// The place that the user named last when they asked for the weather, for a question without one.
     pub weather_place: Option<str> = .None
     /// What was told in the last days, so that a new start does not tell it again.
@@ -410,6 +412,21 @@ pub struct HelperServer {
     /// Its address without a path.
     pub server: str
     pub name: str
+}
+
+/// A server with tools that Buddy may use. Its key is in the Keychain and not here.
+@derive(std.Json, Eq)
+pub struct HelperTool {
+    /// Made from the name, such as `google-flights`.
+    pub id: str
+    pub name: str
+    /// An https address, or the command that starts a program on this computer.
+    pub reach: str
+    /// The field of a request that holds the key, or the variable for a program. `None`: a bearer token.
+    pub key_name: Option<str> = .None
+    pub is_on: bool
+    /// The names of those that Buddy may use. What the server adds later is not among them.
+    pub allowed: Vec<str>
 }
 
 /// Something from the calendar or the reminders that was told, without saying what: `key` is only a

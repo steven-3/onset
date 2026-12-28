@@ -74,6 +74,8 @@ struct ChatGptSheet: View {
 
     private var status: ChatGptStatus? { store.chatgpt }
     private var saved: ProviderConfig? { store.settings.providers.first { $0.id == .chatgpt } }
+    /// Before anybody signed in too, for what it says about the service.
+    private var plan: ProviderConfig { saved ?? ProviderConfig(id: .chatgpt, name: "ChatGPT", kind: .chatGpt(model: "", key: SecretRef("provider.chatgpt"))) }
     private var savedModel: String? {
         if case let .chatGpt(model, _) = saved?.kind { model } else { nil }
     }
@@ -111,7 +113,7 @@ struct ChatGptSheet: View {
             switch status.state {
             case .signedOut:
                 if answers {
-                    AnswersIntro(service: "ChatGPT")
+                    AnswersIntro(service: plan)
                     Text(CoreCopy.chatgptPlanLimits).muted()
                 } else {
                     Text(CoreCopy.chatgptAbout).font(Type.label)
@@ -131,7 +133,7 @@ struct ChatGptSheet: View {
                     ConnectedAccount(email: status.email)
                 }
                 if answers {
-                    AnswersIntro(service: "ChatGPT", connected: true)
+                    AnswersIntro(service: plan, connected: true)
                 } else if let saved {
                     ServiceSlips(service: saved, paused: status.limitReached)
                 }
