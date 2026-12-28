@@ -9,7 +9,7 @@ namespace onset.engine.runtime
 /// microphone.
 const HELD: u64 = 200 * MS
 /// Nobody looks at the bar for longer than this.
-const ANSWER_LIMIT: u64 = 8 * SECOND
+const ANSWER_LIMIT: u64 = 20 * SECOND
 /// Between two parts of an answer. Nobody sees more of them than 20 in a second.
 const PART_PAUSE: u64 = 50 * MS
 /// Some models think in tokens before they write.
@@ -143,6 +143,7 @@ fn Actor.answer_question(mut a: Actor, system: str, user: str, move reply: Reply
         max_tokens: MOST_ANSWER_TOKENS
         temperature: 0.2
         deadline_ns: std.perf.now_ns() + ANSWER_LIMIT
+        thinks: true
     }
     Writers.hold(writer)
     // Quitting does not wait for it: nothing is lost with an answer.

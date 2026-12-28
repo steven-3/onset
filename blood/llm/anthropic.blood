@@ -75,15 +75,15 @@ pub fn Anthropic.end(move p: Anthropic) needs { onset.os.mac.http.System } {
     client.end()
 }
 
-fn Anthropic.payload(p: Anthropic, system: str, user: str, max_tokens: u32, stream: bool) -> str {
+fn Anthropic.payload(p: Anthropic, system: str, user: str, max_tokens: u32, stream: bool, thinks: bool = false) -> str {
     // Claude Haiku 5.5 thinks before it answers unless asked not to. That takes the time and the
     // token limit of a dictation, and none of it reaches the text.
-    let thinks = p.base.host == "api.anthropic.com" && p.model == "claude-haiku-5-5"
+    let is_asked_not_to = !thinks && p.base.host == "api.anthropic.com" && p.model == "claude-haiku-5-5"
     std.json.encode(Payload {
         model: p.model.clone()
         max_tokens
         stream
-        thinking: if thinks { .Some(Thinking { kind: "disabled" }) } else { .None }
+        thinking: if is_asked_not_to { .Some(Thinking { kind: "disabled" }) } else { .None }
         system: if system == "" { .None } else { .Some(system.clone()) }
         messages: [Message { role: "user", content: user.clone() }]
     })
@@ -104,7 +104,7 @@ pub fn Anthropic.warm(p: Anthropic, deadline: u64) needs { onset.os.mac.http.Sys
 pub fn Anthropic.complete(p: Anthropic, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let started = std.perf.now_ns()
     if started >= req.deadline_ns { fail onset.llm.http.expired() }
-    let body = p.payload(req.system_prompt, req.user_prompt, std.num.max(req.max_tokens, 1), true)
+    let body = p.payload(req.system_prompt, req.user_prompt, std.num.max(req.max_tokens, 1), true, req.thinks)
     let answer = onset.llm.http.send(p.client, p.base.endpoint("v1/messages"), .Some(body), p.headers(true), req.deadline_ns, is_cancelled)?
     if !onset.llm.http.is_good(answer.status) {
         defer onset.os.mac.http.close(move answer)

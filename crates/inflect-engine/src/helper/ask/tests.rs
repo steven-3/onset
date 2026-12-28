@@ -583,7 +583,7 @@ fn a_long_answer_ends_with_a_sentence() {
     let long = "The moon is about 384,000 kilometres away. ".repeat(20);
     let shown = question::shown(&long);
     assert!(
-        shown.ends_with("away.") && shown.chars().count() <= 260,
+        shown.ends_with("away.") && shown.chars().count() <= 520,
         "{shown}"
     );
     assert!(question::shown(&"word ".repeat(200)).ends_with('…'));

@@ -628,6 +628,14 @@ test "a usage limit pauses requests until a test passes, and half an answer is n
         let sent = openai.count(RESPONSES)
         assert (try luna.complete(account, request(5_000), { => true }, { _ => true })).is_err() && openai.count(RESPONSES) == sent
 
+        // A question may take a moment of thought, and leaves dictations without it.
+        let asks = onset.core.ports.LlmRequest { thinks: true, ..request(5_000) }
+        assert (try luna.complete(account, asks, { => false }, { _ => true })).is_ok()
+        std.test.assert_eq("dictation", rewrite(mut luna, account, 5_000), "Ship it.")
+        let both = openai.asked(RESPONSES)
+        assert both[sent].body.contains("\"effort\":\"low\"") && both[sent + 1].body.contains("\"effort\":\"none\"")
+        sent += 2
+
         // A model that must think is asked to think little, and only told once.
         openai.answer(refusal(400, "{\"error\":{\"code\":\"unsupported_value\",\"param\":\"reasoning.effort\"}}"))
         for _ in 0..2 { std.test.assert_eq("little", rewrite(mut luna, account, 5_000), "Ship it.") }

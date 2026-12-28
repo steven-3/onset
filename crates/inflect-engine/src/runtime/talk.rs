@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 /// then, so it opens no microphone.
 const HELD: Duration = Duration::from_millis(200);
 /// Nobody looks at the bar for longer than this.
-const ANSWER_LIMIT: Duration = Duration::from_secs(8);
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// Between two parts of an answer. Nobody sees more of them than 20 in a second.
 const PART_PAUSE: Duration = Duration::from_millis(50);
 /// Some models think in tokens before they write.

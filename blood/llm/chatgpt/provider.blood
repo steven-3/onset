@@ -30,6 +30,8 @@ pub linear struct ChatGpt {
     model: str
     client: onset.os.mac.http.Client
     effort: Effort = .None
+    /// For a request that may think.
+    thought: Effort = .Low
     rest: Option<Rest>
     /// When the connection was last known to be open.
     last_used: Option<u64> = .None
@@ -87,7 +89,7 @@ pub fn ChatGpt.new(id: onset.core.ids.ProviderId, model: str) -> ChatGpt needs {
 }
 
 pub fn end(move p: ChatGpt) needs { onset.os.mac.http.System } {
-    let ChatGpt { id: _, model: _, client, effort: _, rest, last_used: _ } = move p
+    let ChatGpt { id: _, model: _, client, effort: _, thought: _, rest, last_used: _ } = move p
     if move rest is .Some(it) { let_go(move it) }
     client.end()
 }
@@ -157,8 +159,8 @@ fn ChatGpt.ask(
             token = account.access_token(req.deadline_ns, .Some(token.clone()))?
             continue
         }
-        if refusal.status == 400 && refusal.is_about("reasoning") && p.effort.next() is .Some(next) {
-            p.effort = next
+        if refusal.status == 400 && refusal.is_about("reasoning") && (if req.thinks { p.thought } else { p.effort }).next() is .Some(next) {
+            if req.thinks { p.thought = next } else { p.effort = next }
             continue
         }
         let why = refusal.failure(p.model)
@@ -172,7 +174,7 @@ fn ChatGpt.send(mut p: ChatGpt, account: onset.llm.chatgpt.account.Account, req:
         model: p.model.clone()
         instructions: if req.system_prompt == "" { .None } else { .Some(req.system_prompt.clone()) }
         input: [Message { role: "user", content: req.user_prompt.clone() }]
-        reasoning: match p.effort.name() { .Some(name) => .Some(Reasoning { effort: name.clone() }), .None => .None }
+        reasoning: match (if req.thinks { p.thought } else { p.effort }).name() { .Some(name) => .Some(Reasoning { effort: name.clone() }), .None => .None }
         store: false
         stream: true
     })

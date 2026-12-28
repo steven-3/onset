@@ -82,6 +82,8 @@ pub struct LlmRequest {
     pub temperature: f32
     /// On the clock of `std.time.Clock`.
     pub deadline_ns: u64
+    /// A question may take a moment of thought. A dictation may not.
+    pub thinks: bool = false
 }
 
 pub fn LlmRequest.remaining_ns(r: LlmRequest, now_ns: u64) -> u64 { r.deadline_ns.saturating_sub(now_ns) }
