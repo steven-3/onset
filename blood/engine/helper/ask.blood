@@ -91,6 +91,9 @@ struct Ask {
     adding: Option<Adding> = .None
     /// The last reminder that was added, for "undo that".
     made: Option<str> = .None
+    /// The user keeps the card with its pin, or has typed into its field.
+    is_pinned: bool = false
+    has_words: bool = false
     threads: onset.engine.helper.threads.Threads = onset.engine.helper.threads.Threads.new()
 }
 
@@ -173,6 +176,8 @@ priv fn Ask.hear(mut a: Ask, bar_free: bool, now: u64) {
 
 fn Ask.alert(a: Ask) -> Option<onset.engine.helper.Alert> { if a.card is .Some(card) && card.is_seen { .Some(card.alert.clone()) } else { .None } }
 
+fn Ask.is_held(a: Ask) -> bool { a.is_pinned || a.has_words }
+
 /// What was asked and answered goes with the card.
 fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
     a.hear(screen.bar_free, now)
@@ -180,23 +185,23 @@ fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: 
     if !a.holds_alerts() && a.asking is .None { a.earlier = Earlier {} }
 }
 
-/// It waits for the end of a dictation to be shown, and is gone when one took its place.
+/// It waits for the end of a dictation to be shown. One that took its place ends it, unless the user holds it.
 priv fn Ask.end_card(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
     let .Some(card) = a.card.take() else { return }
     if !screen.bar_free {
-        if card.is_seen && card.until is .Some(_) && card.number == 0 { return }
+        if card.is_seen && card.until is .Some(_) && card.number == 0 && !a.is_held() { return }
         card.is_seen = false
     } else if !card.is_seen {
         card.is_seen = true
         if card.until is .Some(_) && card.number == 0 { card.until = .Some(now + reading_ms(card.alert)) }
-    } else if !is_pointed_at && card.until is .Some(until) && now >= until {
+    } else if !is_pointed_at && !a.is_held() && card.until is .Some(until) && now >= until {
         return
     }
     a.card = .Some(card)
 }
 
 fn Ask.wake_at(a: Ask, is_pointed_at: bool) -> Option<u64> {
-    let card_until: Option<u64> = if a.card is .Some(card) && card.is_seen && !is_pointed_at { card.until } else { .None }
+    let card_until: Option<u64> = if a.card is .Some(card) && card.is_seen && !is_pointed_at && !a.is_held() { card.until } else { .None }
     match a.listening {
         .Starting(until) | .Heard(until) => .Some(std.num.min(card_until ?? until, until))
         .No | .Speaking => card_until
@@ -213,6 +218,8 @@ fn Ask.stay(mut a: Ask, now: u64) {
 fn Ask.close(mut a: Ask) {
     a.card = .None
     a.asking = .None
+    a.is_pinned = false
+    a.has_words = false
     a.earlier = Earlier {}
     a.listening = .No
     a.threads.close()
@@ -361,11 +368,20 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
 }
 
 /// Escape takes away what Onset said, and gives up a question. Alerts that came by themselves stay: the
-/// key was for the app in front, and so does a message that did not go out. `true` when something changed.
+/// key was for the app in front, and so does what the user writes: a draft, a message that did not go out, or words in
+/// the field of an answer. `true` when something changed.
 pub fn onset.engine.helper.Desk.escape(mut d: onset.engine.helper.Desk) -> bool {
-    let was = d.ask.is_shown() && !d.shows_unsent()
+    if d.ask.has_words || d.ask.threads.is_drafting() || d.shows_unsent() { return false }
+    let was = d.ask.is_shown()
     if was { d.ask.close() }
     was
+}
+
+/// How the user holds the card on the screen: with its pin, or with words that they typed into its field.
+pub fn onset.engine.helper.Desk.held(mut d: onset.engine.helper.Desk, is_pinned: bool, has_words: bool) {
+    let is_there = d.ask.is_shown()
+    d.ask.is_pinned = is_there && is_pinned
+    d.ask.has_words = is_there && has_words
 }
 
 priv fn is_wanted(list: onset.engine.helper.ask.wish.List, one: onset.engine.helper.agenda.Listed, day: i64, now: u64) -> bool {

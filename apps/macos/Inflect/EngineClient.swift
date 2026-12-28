@@ -388,6 +388,8 @@ nonisolated enum EngineEvent: Codable {
     func ensureHotkeyActive() async throws
     /// Another app came to the front. The engine gets ready for its style.
     func appInFront(_ bundleId: String?, name: String)
+    /// A field of Buddy's card has the keyboard, with this before the cursor, or nil when it is elsewhere.
+    func ownField(_ beforeCursor: String?)
     func fetchStatus() async -> EngineStatus
     func beginDictation(_ trigger: RecordingTrigger) throws
     func endDictation() throws
@@ -429,6 +431,7 @@ extension EngineClient {
     func stopIfNothingWaits() async throws -> Bool { true }
     func ensureHotkeyActive() async throws {}
     func appInFront(_ bundleId: String?, name: String) {}
+    func ownField(_ beforeCursor: String?) {}
     func fetchStatus() async -> EngineStatus { status }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String? = nil) {}
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?) {}

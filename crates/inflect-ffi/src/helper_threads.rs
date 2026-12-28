@@ -137,5 +137,7 @@ impl FfiHelperDesk {
 
     pub fn cancel_draft(&self) {}
 
+    pub fn held(&self, _pinned: bool, _words: bool) {}
+
     pub fn allow_writing(&self, _server: String) {}
 }

@@ -39,16 +39,24 @@ pub fn no_browsers() -> Shared<Mutex<onset.os.mac.page.Browsers>> { Shared.new_m
 
 pub fn forget_browsers(move known: Shared<Mutex<onset.os.mac.page.Browsers>>) { Shared.release_mutex(move known) }
 
-/// `browsers` is one for the whole program.
-pub layer onset.core.ports.FrontApp.Mac(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>): onset.core.ports.FrontApp needs { System } {
-    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { look(false, { id => is_browser(browsers, id) }).app.clone() }
+/// `browsers` and `own` are one each for the whole program.
+pub layer onset.core.ports.FrontApp.Mac(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>, own: Shared<onset.os.mac.own_field.Field>): onset.core.ports.FrontApp needs { System } {
+    fn is_in_own_field() -> bool { own.with({ f => f.is_there() }) }
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } {
+        if own.with({ f => f.look() }) is .Some(now) { return now.app.clone() }
+        look(false, { id => is_browser(browsers, id) }).app.clone()
+    }
     fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } {
+        if own.with({ f => f.is_there() }) { return .None }
         let .Some(front) = onset.os.mac.apps.front() else { return onset.platform.macos.secure_input.without_an_app_in_front(onset.os.mac.secure_input.is_on()) }
         let field = onset.os.mac.secure_input.focused_field(front, false)
         defer onset.os.mac.secure_input.close(move field)
         field.secret.clone()
     }
-    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { look(true, { id => is_browser(browsers, id) }) }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } {
+        if own.with({ f => f.look() }) is .Some(now) { return now }
+        look(true, { id => is_browser(browsers, id) })
+    }
     fn web_page(app: onset.core.history.AppContext) -> Option<onset.core.page.WebPage> { onset.os.mac.page.read_later(app, { id => is_browser(browsers, id) }) }
     fn account_name() -> Option<str> { onset.os.mac.account.full_name() }
     fn app_names() -> Vec<str> { onset.os.mac.apps.names() }

@@ -200,7 +200,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow" | At most five rows from the calendar, the reminders and the threads |
 | Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
-| End | "Never mind", Escape | Nothing |
+| End | "Never mind", Escape unless something is written on the card | Nothing |
 
 - A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
 - "At 5" is the next 5 o'clock at which people are awake. "9 in the morning", "17:00", noon and midnight are what they say. A time that has passed today, said with "today", makes a reminder without a time.
@@ -211,9 +211,18 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 
 **Follow up.** A completed answer has a text field. Click it to type. Return and Send pass the words through the same `Desk.talked` path as speech. A pin holds an answer or list open. An alert never takes keyboard focus on its own.
 
+**Writing on the card.** Buddy has two fields: the one after an answer, and the draft to a thread.
+
+- Buddy's panel takes the keyboard for a field without bringing Onset to the front, so macOS goes on naming the app behind as the one in front. The panel therefore tells the engine when a field has the keyboard, and what stands before its cursor (`InflectHandle.ownField`, `blood/os/mac/own_field.blood`). Every look at the app in front then answers "Blood Buddy", and a password field in the app behind does not matter.
+- A dictation meanwhile leaves the card, the field and the keyboard as they are. The header shows the level bars and Stop, and the words are pasted at the cursor, as in any other app. The keys of the dictation, such as Escape, do nothing to the card. The shortcut of Buddy is a dictation there too (`Actor.start_talk`): the words go into the field and to no service.
+- The process of the panel has no menu bar, so the panel itself does what an Edit menu does: Command with V, C, X, A and Z.
+- The panel tells the desk when a card is pinned or has typed words in its field (`Desk.held`). Such a card gives way to a dictation in another app and comes back after it, with the words, and it does not go away by itself. A draft always does.
+- Escape in another app is not for what the user writes: it leaves a draft, a message that did not go out and typed words alone. Escape inside the field and Cancel close the card.
+- Onset does not learn from a correction that is made in one of these fields.
+
 While the card is open, a question that is typed or spoken takes the earlier questions and answers of that card along, as `earlier` in the JSON of the message: the last four, and no more than 4,000 characters, the oldest left out first. An answer goes along as the card showed it. A question that got no answer does not. The instructions call them data, as they do the titles. Once a question of the card was about the day, today's titles go along with every follow-up, read again each time, because "and after that?" needs them as much as the question before it. A command said as a follow-up stays a command, and its card is a new one.
 
-The exchange is only in memory, in the desk: not in a file, the log or History. It is forgotten when the card closes, by Escape, its close button, Copy or its time, when another card or a dictation takes its place, and when another service answers. The recording of a spoken follow-up takes the place of the card too, so `Desk.talk_started` keeps the exchange for its words. Alerts wait for them. Without words it is forgotten 2 seconds after the recording. Only the Blood engine does this. In the Rust twin each question stands alone.
+The exchange is only in memory, in the desk: not in a file, the log or History. It is forgotten when the card closes, by Escape, its close button, Copy or its time, when another card or a dictation takes its place, and when another service answers. A card that the user holds, with its pin or with words in its field, keeps its exchange through a dictation. The recording of a spoken follow-up takes the place of the card too, so `Desk.talk_started` keeps the exchange for its words. Alerts wait for them. Without words it is forgotten 2 seconds after the recording. Only the Blood engine does this. In the Rust twin each question stands alone.
 
 A summary of threads is an answer too. A follow-up to it takes along what the card showed, and none of the messages behind it. A draft on the screen stays while the user talks, and what was asked before it is gone.
 
@@ -221,7 +230,7 @@ Escape, the close button, a new question and whatever else takes the place of th
 
 **Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time, and with a follow-up the earlier exchange. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” beside Buddy, then the answer with Copy. After 8 seconds the card says “Buddy took too long”. Only Settings names the service.
 
-Not proven: a real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
+Not proven: a dictation with a real voice into a field of the card, with the Command-V that macOS delivers, and that the keyboard is back in the other app when the card closes. No check can see either while the Mac is locked. A real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
 
 ## Threads by voice
 

@@ -4,6 +4,88 @@ final class FloatingPanel: NSPanel {
     private let interactive: Bool
     override var canBecomeKey: Bool { interactive || (contentView as? PillView)?.editing == true }
     override var canBecomeMain: Bool { false }
+    private var bar: PillView? { contentView as? PillView }
+
+    override func resignKey() {
+        super.resignKey()
+        #if BEHAVIOR
+        asked = false
+        #endif
+        bar?.keyboardLeft()
+    }
+
+    /// Gives the keyboard back to the app in front. macOS takes it from a key window only when that leaves the
+    /// screen, so it does, and is back before anything is drawn.
+    func letGoOfKeyboard() {
+        guard isKeyWindow else { return }
+        orderOut(nil)
+        orderFrontRegardless()
+    }
+
+    #if BEHAVIOR
+    /// A Mac that is locked, as a build Mac is, gives no window the keyboard. The check goes by who asked for it.
+    private var asked = false
+    override var isKeyWindow: Bool { super.isKeyWindow || asked }
+    override func makeKey() {
+        asked = canBecomeKey
+        super.makeKey()
+    }
+    override func orderOut(_ sender: Any?) {
+        let hadIt = asked
+        super.orderOut(sender)
+        if hadIt, asked { resignKey() }
+    }
+    #endif
+
+    // MARK: The keys of an Edit menu
+
+    /// What Cut, Copy and Paste use. Only a check has another one.
+    static var clipboard = NSPasteboard.general
+
+    /// This process has no menu bar, which would do this for a field. A paste of a dictation is Command-V too.
+    private lazy var keys: NSMenu = {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (key, modifiers, action) in [
+            ("v", .command, #selector(pasteText)), ("c", .command, #selector(copyText)), ("x", .command, #selector(cutText)),
+            ("a", .command, #selector(selectText)), ("z", .command, #selector(undoText)), ("Z", [.command, .shift], #selector(redoText)),
+        ] as [(String, NSEvent.ModifierFlags, Selector)] {
+            let item = NSMenuItem(title: key, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }()
+
+    private var text: NSTextView? { bar?.editing == true ? firstResponder as? NSTextView : nil }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        super.performKeyEquivalent(with: event) || (text != nil && keys.performKeyEquivalent(with: event))
+    }
+
+    private func put(_ words: String) {
+        guard let text, text.isEditable else { return }
+        // One step for Undo, apart from what was typed around it.
+        text.breakUndoCoalescing()
+        text.insertText(text.isFieldEditor ? RecordingPill.preview(words) : words, replacementRange: text.selectedRange())
+        text.breakUndoCoalescing()
+    }
+
+    @objc private func pasteText() { if let words = Self.clipboard.string(forType: .string) { put(words) } }
+    @objc private func copyText() {
+        guard let text, text.selectedRange().length > 0 else { return }
+        Self.clipboard.clearContents()
+        Self.clipboard.setString((text.string as NSString).substring(with: text.selectedRange()), forType: .string)
+    }
+    @objc private func cutText() {
+        guard let text, text.selectedRange().length > 0 else { return }
+        copyText()
+        put("")
+    }
+    @objc private func selectText() { text?.selectAll(nil) }
+    @objc private func undoText() { text?.undoManager?.undo() }
+    @objc private func redoText() { text?.undoManager?.redo() }
 
     var menuFrame: CGRect? {
         didSet {

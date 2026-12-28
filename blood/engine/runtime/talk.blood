@@ -80,10 +80,13 @@ fn Actor.talk_is_held(mut a: Actor) needs { Ports } { if std.mem.replace(mut a.t
 
 fn Actor.start_talk(mut a: Actor, at_ms: u64) needs { Ports } {
     if !(a.session is .Idle) || !a.settings.helper.talk || !a.is_ready_for_the_key() { return }
-    a.meta.is_talk = true
-    a.meta.is_auto = false
-    a.meta.is_looking = false
-    a.tell(.TalkStarted)
+    // Somebody who writes on Buddy's card wants the words there. That is a dictation like any other.
+    if !onset.core.ports.FrontApp.is_in_own_field() {
+        a.meta.is_talk = true
+        a.meta.is_auto = false
+        a.meta.is_looking = false
+        a.tell(.TalkStarted)
+    }
     a.apply(.HotkeyDown { session: a.meta.session, at_ms, activation: .Hold })
 }
 

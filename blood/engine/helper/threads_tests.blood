@@ -206,21 +206,35 @@ test "a message goes out only for a click, as it stands on the card" {
     assert b.card().ends_with("The agent reads it while it works. | [Open]")
 }
 
-test "Cancel, Escape, other words and time take a draft away" {
-    for way in 0..4 {
+test "Cancel, other words and time take a draft away" {
+    for way in 0..3 {
         let b = bench()
         b.asks("tell the login thread to also run the tests", some())
         let .Some(card) = b.view().card else { assert false }
         let .Some(draft) = card.draft else { assert false }
         match way {
             0 => b.desk.cancel_draft()
-            1 => { let _ = b.desk.escape() }
-            2 => { let _ = b.say("what's running") }
+            1 => { let _ = b.say("what's running") }
             _ => { b.now += PATIENCE_MS }
         }
         let _ = b.view()
         assert !b.desk.send_draft(draft.number, draft.text, b.now) && !b.sends().contains("\"send\"")
     }
+}
+
+test "Escape in another app and time leave alone what the user writes" {
+    let b = bench()
+    b.asks("tell the login thread to also run the tests", some())
+    let .Some(card) = b.view().card else { assert false }
+    let .Some(draft) = card.draft else { assert false }
+    assert !b.desk.escape() && b.view().card is .Some(still) && still.draft is .Some(same) && same.number == draft.number
+    // Also while a dictation is in its place.
+    let _ = b.desk.view(b.choice, BUSY, b.now)
+    assert !b.desk.escape()
+    b.desk.held(false, true)
+    b.now += 2 * PATIENCE_MS
+    assert b.view().card is .Some(late) && late.draft is .Some(same) && same.number == draft.number
+    assert b.desk.send_draft(draft.number, "Run all of them", b.now) && b.sends().contains("Run all of them")
 }
 
 test "several threads are a choice" {

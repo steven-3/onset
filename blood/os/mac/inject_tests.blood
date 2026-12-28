@@ -30,11 +30,17 @@ priv fn user_copies(board: Board, text: str) needs { Boards } fails { onset.core
     let _ = put(open.at, text, true)?
 }
 
+priv fn injector(board: Board) -> Injector {
+    let field = Shared.new(onset.os.mac.own_field.Field.new())
+    defer Shared.release_with(move field, onset.os.mac.own_field.Field.release)
+    Injector.new(DELAY_MS, board, field)
+}
+
 test "what was copied comes back, also what is no text and after several dictations" {
     provide { Boards, std.sys.Threads.Live, onset.os.mac.clock.Clocks } {
         let board = own()
         defer forget(board)
-        let injector = Injector.new(DELAY_MS, board)
+        let injector = injector(board)
         errdefer Injector.release(move injector)
         let _ = injector.write(board, "copied before 🎙", .None)?
         assert !is_marked(board)
@@ -56,7 +62,7 @@ test "what the user copies meanwhile stays" {
     provide { Boards, std.sys.Threads.Live, onset.os.mac.clock.Clocks } {
         let board = own()
         defer forget(board)
-        let injector = Injector.new(DELAY_MS, board)
+        let injector = injector(board)
         errdefer Injector.release(move injector)
         let _ = injector.write(board, "before", .None)?
         let _ = injector.write(board, "dictated", .Some(DELAY_MS * 1_000_000))?
@@ -101,7 +107,7 @@ test "words to copy go to the private board, and empty ones nowhere" {
     provide { System, std.sys.Threads.Live } {
         let board = own()
         defer forget(board)
-        let own = Shared.new(Injector.new(DELAY_MS, board))
+        let own = Shared.new(injector(board))
         defer Shared.release_with(move own, Injector.release)
         provide { onset.core.ports.TextInjector.Mac(own) } {
             let copying = onset.core.settings.PasteBehavior { paste_at_cursor: false }

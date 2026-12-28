@@ -185,6 +185,28 @@ test "a card stays to be read and shares the queue" {
     assert talk.title(onset.engine.helper.Screen { free: false, ..FREE }, until + 2 * MINUTE) == "Coming up"
 }
 
+test "a card with a pin or with words in its field comes back after a dictation" {
+    for (is_pinned, has_words) in [(true, false), (false, true)] {
+        let talk = Talk {}
+        let id = talk.asks("How far is the moon?")
+        talk.desk.talk_done(.Answered { id, answer: "About 384,000 km." }, TEN)
+        assert talk.title(FREE, TEN) == "How far is the moon?"
+        talk.desk.held(is_pinned, has_words)
+        assert talk.title(BUSY, TEN + 1_000) == ""
+        assert talk.title(FREE, TEN + 3_000) == "How far is the moon?"
+        // It stays as long as the user holds it.
+        let held = talk.desk.view(talk.choice, FREE, TEN + HOUR)
+        assert held.alert is .Some(_) && held.wake_at is .None
+        // Escape was for the app in front. It takes a pinned answer away, and nothing that the user has typed.
+        assert talk.desk.escape() == is_pinned
+        assert (talk.title(FREE, TEN + HOUR) == "") == is_pinned
+        // The next card is not held.
+        talk.desk.held(false, false)
+        let _ = talk.say("what's next", TEN + HOUR) == Order.Nothing
+        assert talk.title(FREE, TEN + HOUR) != "" && talk.title(FREE, TEN + 2 * HOUR) == ""
+    }
+}
+
 priv fn Talk.asks(mut t: Talk, words: str) -> u64 { if t.say(words, TEN) is .Ask { id, .. } { id } else { 0 } }
 
 priv fn Talk.line(mut t: Talk, now: u64) -> str { if t.desk.view(t.choice, FREE, now).alert is .Some(alert) { alert.line.clone() } else { "" } }
@@ -328,6 +350,32 @@ test "a follow-up is spoken while the recording has the place of the card" {
     assert talk.title(FREE, TEN + MINUTE) == ""
     let .Ask { user, .. } = talk.say("And Mars?", TEN + MINUTE) else { assert false }
     assert user.contains("How far is the moon?")
+}
+
+test "a follow-up from the field still has the earlier exchange after a dictation" {
+    // Into the field the bar stays free, as the card listens itself. Into another app it has the place of the card.
+    for (screen, is_pinned) in [(FREE, false), (BUSY, false), (BUSY, true)] {
+        let talk = Talk {}
+        let _ = talk.hears("How far is the moon?", "Far.").len()
+        talk.desk.held(is_pinned, true)
+        assert (talk.title(screen, TEN + 1_000) == "") == !screen.bar_free
+        assert talk.title(FREE, TEN + HOUR) == "How far is the moon?"
+        // Nor does Escape in another app take it away.
+        assert !talk.desk.escape()
+        let .Ask { user, .. } = talk.say("And how far is Mars?", TEN + HOUR) else { assert false }
+        assert user == "{\"question\":\"And how far is Mars?\",\"earlier\":[{\"question\":\"How far is the moon?\",\"answer\":\"Far.\"}]}"
+        assert !talk.desk.ask.is_pinned && !talk.desk.ask.has_words
+    }
+}
+
+test "a card that the user holds wakes the desk only for the words of a follow-up" {
+    let talk = Talk {}
+    let _ = talk.hears("How far is the moon?", "Far.").len()
+    talk.desk.held(true, false)
+    talk.desk.talk_started(TEN)
+    assert talk.desk.view(talk.choice, FREE, TEN + 100).wake_at == .Some(TEN + HEARD_MS)
+    let view = talk.desk.view(talk.choice, FREE, TEN + HEARD_MS)
+    assert view.alert is .Some(_) && view.wake_at is .None && !talk.is_new(TEN + HEARD_MS)
 }
 
 test "a recording without words ends the card and what was asked on it" {

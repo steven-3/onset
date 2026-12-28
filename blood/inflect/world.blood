@@ -25,6 +25,7 @@ struct World {
     microphone: Shared<Mutex<onset.audio.mic.MicSource>>
     clipboard: Shared<onset.os.mac.inject.Injector>
     browsers: Shared<Mutex<onset.os.mac.page.Browsers>>
+    own_field: Shared<onset.os.mac.own_field.Field>
     terminal_only: bool
     app: Mutex<App>
     watch: onset_cli.watch.Watch
@@ -53,12 +54,14 @@ pub fn open(paths: onset.core.paths.DataPaths, move choices: Choices) -> Here ne
     let warm = (try onset.engine.settings_store.Store { path: paths.settings_path() }.load()).ok() ?? onset.core.settings.Settings {}
     let shelf = onset.engine.runtime.lend(move onset.engine.runtime.Shelf.new(paths, onset.llm.chatgpt.account.Endpoints {})?)
     let turns = Shared.new(onset.stt.proxy.Turns.new())
+    let own_field = Shared.new(onset.os.mac.own_field.Field.new())
     let world = Shared.new(World {
         speech: onset.stt.proxy.shared(onset.stt.proxy.Config.here(), turns)
         turns
         microphone: onset.audio.mic.shared_source(warm.warm)
-        clipboard: Shared.new(onset.os.mac.inject.Injector.new(onset.os.mac.inject.RESTORE_DELAY_MS, onset.os.mac.inject.board_of_environment()))
+        clipboard: Shared.new(onset.os.mac.inject.Injector.new(onset.os.mac.inject.RESTORE_DELAY_MS, onset.os.mac.inject.board_of_environment(), own_field))
         browsers: onset.os.mac.front_app.no_browsers()
+        own_field
         terminal_only: choices.terminal_only
         app: Mutex.new(move choices.app)
         watch: onset_cli.watch.Watch.new()
@@ -87,13 +90,14 @@ pub fn end(move h: Here) needs { Mac, onset.core.ports.SecretStore } {
 }
 
 fn drop_world(move w: World) needs { Mac } {
-    let World { turns, speech, microphone, clipboard, browsers, app, watch, .. } = move w
+    let World { turns, speech, microphone, clipboard, browsers, own_field, app, watch, .. } = move w
     let _ = Mutex.into_inner(move app)
     onset.stt.proxy.end_shared(move speech)
     Shared.release(move turns)
     provide { onset.audio.mic.Microphones.Mac } { onset.audio.mic.end_shared(move microphone) }
     Shared.release_with(move clipboard, onset.os.mac.inject.Injector.release)
     onset.os.mac.front_app.forget_browsers(move browsers)
+    Shared.release_with(move own_field, onset.os.mac.own_field.Field.release)
     onset_cli.watch.end(move watch)
 }
 
@@ -110,8 +114,8 @@ fn run(errand: u64, step: u32) -> i32 {
             own.with({ w =>
                 let app = w.app.with({ mut app => app.clone() })
                 match app {
-                    .Real => provide { onset.core.ports.FrontApp.Mac(w.browsers) } { deliver_with(w, errand, step) }
-                    .Fixed { app: fixed, is_plain } => provide { onset.core.ports.FrontApp.Fixed(w.browsers, fixed, is_plain) } { deliver_with(w, errand, step) }
+                    .Real => provide { onset.core.ports.FrontApp.Mac(w.browsers, w.own_field) } { deliver_with(w, errand, step) }
+                    .Fixed { app: fixed, is_plain } => provide { onset.core.ports.FrontApp.Fixed(w.browsers, w.own_field, fixed, is_plain) } { deliver_with(w, errand, step) }
                     .Given(given) => provide { onset.core.ports.FrontApp.Given(given) } { deliver_with(w, errand, step) }
                 }
             })
@@ -144,14 +148,14 @@ layer onset.core.ports.TextInjector.Nowhere: onset.core.ports.TextInjector {
     fn paste_and_put_back(_text: str) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } { fail .Deliver("nothing is pasted here") }
 }
 
-layer onset.core.ports.FrontApp.Fixed(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>, app: onset.core.history.AppContext, is_plain: bool): onset.core.ports.FrontApp needs { onset.os.mac.front_app.System } {
-    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { .Some(seen_as(app, is_plain, real(browsers)?)) }
-    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { seen_as(app, is_plain, real(browsers)?).secret_field() }
-    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { onset.core.ports.FrontNow { app: .Some(seen_as(app, is_plain, real(browsers)?)), before_cursor: .None } }
+layer onset.core.ports.FrontApp.Fixed(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>, own_field: Shared<onset.os.mac.own_field.Field>, app: onset.core.history.AppContext, is_plain: bool): onset.core.ports.FrontApp needs { onset.os.mac.front_app.System } {
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { .Some(seen_as(app, is_plain, real(browsers, own_field)?)) }
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { seen_as(app, is_plain, real(browsers, own_field)?).secret_field() }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { onset.core.ports.FrontNow { app: .Some(seen_as(app, is_plain, real(browsers, own_field)?)), before_cursor: .None } }
     fn account_name() -> Option<str> { onset.os.mac.account.full_name() }
 }
 
-fn real(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>) -> Option<onset.core.history.AppContext> needs { onset.os.mac.front_app.System } fails { onset.core.error.InflectError } { provide { onset.core.ports.FrontApp.Mac(browsers) } { onset.core.ports.FrontApp.current()? } }
+fn real(browsers: Shared<Mutex<onset.os.mac.page.Browsers>>, own_field: Shared<onset.os.mac.own_field.Field>) -> Option<onset.core.history.AppContext> needs { onset.os.mac.front_app.System } fails { onset.core.error.InflectError } { provide { onset.core.ports.FrontApp.Mac(browsers, own_field) } { onset.core.ports.FrontApp.current()? } }
 
 /// `app`, with the password field that is really there.
 fn seen_as(app: onset.core.history.AppContext, is_plain: bool, there: Option<onset.core.history.AppContext>) -> onset.core.history.AppContext {

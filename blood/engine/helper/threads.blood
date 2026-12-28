@@ -440,9 +440,11 @@ priv fn onset.engine.helper.Desk.offer(mut d: onset.engine.helper.Desk, move err
     d.show_threads(alert, threads, .Until(now + patience), now)
 }
 
+fn Threads.is_drafting(t: Threads) -> bool { t.errand is .Some(errand) && errand.stage is .Drafting }
+
 /// A yes to a draft, which only a click can give. The draft stays.
 fn onset.engine.helper.Desk.keeps_draft(d: onset.engine.helper.Desk, words: str) -> bool {
-    if !(d.ask.threads.errand is .Some(errand) && errand.stage is .Drafting) { return false }
+    if !d.ask.threads.is_drafting() { return false }
     let said = onset.engine.helper.ask.words.words_of(words)
     for i in 0..said.len() { if !onset.engine.helper.ask.words.are(said[i..i + 1], ["yes|yeah|yep|ok|okay|sure|please|and|now|send|go|ahead|do|submit|confirm|it|that|this|the|message|hey|onset"]) { return false } }
     true

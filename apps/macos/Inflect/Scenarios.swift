@@ -451,8 +451,8 @@ final class HelperSample {
     var now: UInt64 = 1_798_360_920_000
 
     /// Nothing is connected without `name`.
-    init(_ name: String? = "Studio Mac") {
-        desk = FfiHelperDesk(servers: [], told: [])
+    init(_ name: String? = "Studio Mac", desk: FfiHelperDesk = FfiHelperDesk(servers: [], told: [])) {
+        self.desk = desk
         if let name { send(["event": "connected", "server": Self.server, "name": name]) }
     }
 

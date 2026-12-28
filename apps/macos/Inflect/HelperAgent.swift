@@ -85,6 +85,7 @@ final class HelperAgent {
             self?.desk.pointed(over: over, now: Self.now)
             self?.refresh()
         }
+        pill.onHeld = { [desk] in desk.held(pinned: $0, words: $1) }
         pill.onFollowUp = { [weak self] in self?.talked($0) }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
         // One change of a calendar comes as several.

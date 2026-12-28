@@ -195,15 +195,18 @@ pub struct Injector {
     priv waiter: Mutex<Option<std.sys.Thread<()>>>
     priv delay_ns: u64
     priv copy_board: Board
+    /// Where the words go without a look at the app in front.
+    priv own_field: Shared<onset.os.mac.own_field.Field>
 }
 
 /// `copy_board` is where words go that are only copied. Pasting always uses the system clipboard,
 /// because that is what Cmd-V reads.
-pub fn Injector.new(delay_ms: u64, copy_board: Board) -> Injector { Injector { restores: Shared.new_mutex<Restores>(Restores {}), waiter: Mutex.new<Option<std.sys.Thread<()>>>(.None), delay_ns: delay_ms * 1_000_000, copy_board: copy_board.clone() } }
+pub fn Injector.new(delay_ms: u64, copy_board: Board, own_field: Shared<onset.os.mac.own_field.Field>) -> Injector { Injector { own_field: own_field.share(), restores: Shared.new_mutex<Restores>(Restores {}), waiter: Mutex.new<Option<std.sys.Thread<()>>>(.None), delay_ns: delay_ms * 1_000_000, copy_board: copy_board.clone() } }
 
 /// Waits until the clipboard has come back.
 pub fn Injector.release(move i: Injector) {
-    let Injector { restores, waiter, .. } = move i
+    let Injector { restores, waiter, own_field, .. } = move i
+    Shared.release_with(move own_field, onset.os.mac.own_field.Field.release)
     if move Mutex.into_inner(move waiter) is .Some(thread) { std.sys.Thread.join(move thread) }
     Shared.release_mutex(move restores)
 }
@@ -259,7 +262,7 @@ pub fn Injector.deliver(i: Injector, text: str, behavior: onset.core.settings.Pa
     // Secure input alone is no reason to refuse. It hides typing from apps that listen, and keys that
     // are posted still arrive: password managers type into password fields so. The engine has just
     // looked too.
-    if onset.os.mac.secure_input.refuses(onset.os.mac.apps.front()) { return .RefusedSecureInput }
+    if !i.own_field.with({ f => f.is_there() }) && onset.os.mac.secure_input.refuses(onset.os.mac.apps.front()) { return .RefusedSecureInput }
     if !onset.os.mac.ax.trusted() && !Pasteboard.may_post() { fail .Permission(.Accessibility) }
     let turn = i.write(.General, text, if behavior.restore_clipboard { .Some(i.delay_ns) } else { .None })?
     if (try press(onset.os.mac.layout.paste_key())) is .Err(why) {

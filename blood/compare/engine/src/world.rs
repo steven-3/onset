@@ -28,6 +28,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+/// Whether a text field of Onset itself has the keyboard. The Rust engine has no such question.
+pub static IN_OWN_FIELD: AtomicBool = AtomicBool::new(false);
+
 pub type Progress<'a> = &'a mut dyn FnMut(DownloadProgress);
 pub type Parts<'a> = &'a mut dyn FnMut(&str);
 
@@ -935,6 +938,7 @@ impl World {
             FIELDS.with_borrow_mut(|all| f(all.get_mut(&id).unwrap().as_mut()))
         }
         match what {
+            "front.own_field" => write(&IN_OWN_FIELD.load(Ordering::SeqCst)),
             "front.current" => tried(self.front_app.current().map(|app| Seen::of(app, None))),
             "front.secret_field" => {
                 let found = self.front_app.secret_field();

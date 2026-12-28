@@ -118,6 +118,7 @@ final class RecordingPill {
     var onAlertHover: ((Bool) -> Void)?
     var openUpdate: (() -> Void)?
     var onFollowUp: ((String) -> Void)?
+    var onHeld: ((_ pinned: Bool, _ words: Bool) -> Void)?
     var onAlertAction: ((PillView.Action) -> Void)?
     var announce: (String) -> Void = { message in
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -146,6 +147,8 @@ final class RecordingPill {
         view.action = { [weak self] action in self?.perform(action) }
         view.onHover = { [weak self] over in self?.onAlertHover?(over) }
         view.onFollowUp = { [weak self] in self?.onFollowUp?($0) }
+        view.onHeld = { [weak self] in self?.onHeld?($0, $1) }
+        view.onKeyboard = { [engine] in engine.ownField($0) }
         view.onCardSettled = { [weak self] in
             guard let self, panel.isVisible, panel.frame.height > self.view.intrinsicContentSize.height else { return }
             place(on: panel.currentScreen())
@@ -228,7 +231,48 @@ final class RecordingPill {
         }
     }
 
+    /// A dictation into a field of the card. The card, the field and the keyboard stay, and the words come as a paste.
+    private func receiveInField(_ event: EngineEvent) -> Bool {
+        if case .dictationFinished(let entry) = event, entry.destinationName == CoreCopy.buddyName,
+           engine.settings.paste.pasteAtCursor, delivery != .fallback {
+            view.take = nil
+            delivery = .pending
+            return true
+        }
+        if case .statusChanged(.recording) = event, view.take == nil {
+            guard case .alert = state, view.editing, !talking else { return false }
+            waveform = Waveform()
+            view.update(waveform.levels)
+            delivery = .pending
+            view.take = .listening
+            return true
+        }
+        guard view.take != nil else { return false }
+        switch event {
+        case .statusChanged(.recording): view.take = .listening
+        case .statusChanged(.transcribing): view.take = .working(CoreCopy.statusTranscribing)
+        case .statusChanged(.polishing): view.take = .working(CoreCopy.statusRewriting)
+        case .statusChanged(.delivering):
+            delivery = .delivering
+            view.take = .working(CoreCopy.statusInserting)
+        case .statusChanged(.loadingModel), .partialText, .styleChosen: break
+        case .audioLevel(let level):
+            waveform.append(level.rms)
+            view.update(waveform.levels)
+        case .statusChanged(.ready):
+            view.take = nil
+            delivery = .pending
+        case .statusChanged, .error, .dictationFinished, .dictationSaved, .dictationUnsaved:
+            // Trouble, or words that went elsewhere because the user did. The bar says it in the place of the card.
+            view.take = nil
+            return false
+        default: return false
+        }
+        return true
+    }
+
     func receive(_ event: EngineEvent) {
+        if receiveInField(event) { return }
         switch event {
         case .statusChanged(let status):
             switch status {

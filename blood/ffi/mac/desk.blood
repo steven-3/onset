@@ -7,6 +7,7 @@ namespace onset.ffi.mac.desk
 @derive(std.Json) priv struct TalkDone { done: onset.engine.helper.ask.Done, now: u64 }
 @derive(std.Json) priv struct TalkPart { id: u64, text: str }
 @derive(std.Json, Copy) priv struct Pointed { over: bool, now: u64 }
+@derive(std.Json, Copy) priv struct Held { pinned: bool, words: bool }
 @derive(std.Json) priv struct Agenda { events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64 }
 @derive(std.Json) priv struct Linked { id: str, joins: bool }
 @derive(std.Json) priv struct OfThread { id: str, now: u64 }
@@ -106,6 +107,10 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
         "pointed" => {
             let it: Pointed = onset.ffi.mac.calls.read(input)?
             d.pointed(it.over, it.now)
+        }
+        "held" => {
+            let it: Held = onset.ffi.mac.calls.read(input)?
+            d.held(it.pinned, it.words)
         }
         "talk_started" => d.talk_started(onset.ffi.mac.calls.read<u64>(input)?)
         "later" => d.later(onset.ffi.mac.calls.read<u64>(input)?)

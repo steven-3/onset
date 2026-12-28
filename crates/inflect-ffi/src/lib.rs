@@ -177,6 +177,9 @@ impl InflectHandle {
         self.engine.app_in_front(bundle_id, name);
     }
 
+    /// Only the engine in Blood knows of the fields on Buddy's card.
+    pub fn own_field(&self, _before_cursor: Option<String>) {}
+
     pub fn log_hotkey_arm_state(&self, state: FfiHotkeyArmState, reason: Option<String>) {
         self.engine.log_hotkey_arm_state(state.into(), reason);
     }

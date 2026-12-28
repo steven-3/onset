@@ -47,6 +47,7 @@ struct World {
     shortcut: Shared<Mutex<onset.os.mac.hotkey.Listener>>
     clipboard: Shared<onset.os.mac.inject.Injector>
     browsers: Shared<Mutex<onset.os.mac.page.Browsers>>
+    own_field: Shared<onset.os.mac.own_field.Field>
 }
 
 /// The engine, and all it needs.
@@ -82,14 +83,16 @@ pub fn open(paths: onset.core.paths.DataPaths, shell: Shell) -> Running needs { 
     let warm = (try store.load()).ok() ?? onset.core.settings.Settings {}
     let shelf = onset.engine.runtime.lend(move onset.engine.runtime.Shelf.new(paths, onset.llm.chatgpt.account.Endpoints {})?)
     let turns = Shared.new(onset.stt.proxy.Turns.new())
+    let own_field = Shared.new(onset.os.mac.own_field.Field.new())
     let world = Shared.new(World {
         shell
         speech: onset.stt.proxy.shared(onset.stt.proxy.Config.here(), turns)
         turns
         microphone: onset.audio.mic.shared_source(warm.warm)
         shortcut: onset.os.mac.hotkey.shared_listener()
-        clipboard: Shared.new(onset.os.mac.inject.Injector.new(onset.os.mac.inject.RESTORE_DELAY_MS, onset.os.mac.inject.board_of_environment()))
+        clipboard: Shared.new(onset.os.mac.inject.Injector.new(onset.os.mac.inject.RESTORE_DELAY_MS, onset.os.mac.inject.board_of_environment(), own_field))
         browsers: onset.os.mac.front_app.no_browsers()
+        own_field
     })
     let number = onset.os.context.lend<World>(move world.share())
     let caller = onset.engine.runtime.Caller { call: Entry.address().raw(), world: number, shelf }
@@ -123,14 +126,18 @@ pub fn drop_running(move r: Running) needs { Mac, onset.core.ports.SecretStore }
     Shared.release_with(move world, drop_world)
 }
 
+/// The panel tells where the keyboard is: the text before the cursor in its field, or `None` when it is elsewhere.
+pub fn Running.tell_own_field(r: Running, before_cursor: Option<str>) { r.world.with({ w => w.own_field.with({ f => f.tell(before_cursor) }) }) }
+
 fn drop_world(move w: World) needs { Mac } {
-    let World { turns, speech, microphone, shortcut, clipboard, browsers, .. } = move w
+    let World { turns, speech, microphone, shortcut, clipboard, browsers, own_field, .. } = move w
     onset.os.mac.hotkey.end_shared(move shortcut)
     onset.stt.proxy.end_shared(move speech)
     Shared.release(move turns)
     provide { onset.audio.mic.Microphones.Mac } { onset.audio.mic.end_shared(move microphone) }
     Shared.release_with(move clipboard, onset.os.mac.inject.Injector.release)
     onset.os.mac.front_app.forget_browsers(move browsers)
+    Shared.release_with(move own_field, onset.os.mac.own_field.Field.release)
 }
 
 /// Every thread of the engine does its work in here, where C calls in: a trap ends this one call.
@@ -150,7 +157,7 @@ fn work(w: World, errand: u64, step: u32) needs { Mac } {
         provide {
             onset.core.ports.AudioSource.Mic(w.microphone), onset.core.ports.SttEngine.Helper(w.speech), onset.core.ports.SttInterrupt.Helper(w.turns)
             onset.core.ports.HotkeyListener.Mac(w.shortcut), onset.core.ports.Permissions.Mac, onset.core.ports.ComputerMemory.Mac
-            onset.core.ports.FrontApp.Mac(w.browsers), onset.core.ports.TextInjector.Mac(w.clipboard)
+            onset.core.ports.FrontApp.Mac(w.browsers, w.own_field), onset.core.ports.TextInjector.Mac(w.clipboard)
             onset.core.ports.EngineObserver.InSwift(w.shell), onset.engine.adapters.Models.Real
             onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
         } {

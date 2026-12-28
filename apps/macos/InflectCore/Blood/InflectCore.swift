@@ -102,6 +102,10 @@ public final class InflectHandle: Sendable {
         try? order("app_in_front", ["bundle_id": bundleId, "name": name] as Fields)
     }
 
+    /// A text field of Onset's own panel has the keyboard, with this before the cursor, or nil when it is elsewhere. The
+    /// panel takes it without coming to the front, so nobody else can tell the engine.
+    public func ownField(beforeCursor: String?) { let _: Bool? = try? ask("own_field", beforeCursor) }
+
     /// The mode Auto uses, or would use, in the app in front. Can take half a second in a browser.
     public func autoHere() throws -> FfiStyleChoice { try ask("auto_here") }
 
@@ -365,6 +369,9 @@ public final class FfiHelperDesk: Sendable {
     public func allowWriting(server: String) { try? order("allow_writing", server) }
 
     public func pointed(over: Bool, now: UInt64) { try? order("pointed", ["over": over, "now": now] as Fields) }
+
+    /// How the user holds the card: with its pin, or with words that they typed into its field.
+    public func held(pinned: Bool, words: Bool) { try? order("held", ["pinned": pinned, "words": words]) }
 
     public func receive(bytes: Data, now: UInt64) -> FfiHelperOrders {
         let orders: FfiHelperOrders? = try? result("receive") { reply in

@@ -41,6 +41,9 @@ final class PillView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// A dictation into the field of the card, which stays and shows it in its header.
+    enum Take: Equatable { case listening, working(String) }
+
     /// Faces of one scene change in place. Between two scenes the bar fades.
     enum Scene: Equatable { case take, buddy, message(PillState) }
 
@@ -64,6 +67,15 @@ final class PillView: NSView, NSTextFieldDelegate {
         private(set) var header: CGFloat = 0
         private(set) var answer: [NSAttributedString] = []
         var pinned = false
+        var take: Take?
+        /// The character listens and works for a dictation as it does for a question.
+        fileprivate var pose: Buddy? {
+            switch take {
+            case nil: state.buddy
+            case .listening: .listening
+            case .working: .thinking
+            }
+        }
         var complete: Bool { card?.mark == .answer && card?.button.isEmpty == false }
         var compact: Bool { scene == .buddy && height == header }
         var top: CGFloat { header + Space.small }
@@ -392,7 +404,13 @@ final class PillView: NSView, NSTextFieldDelegate {
             return Array(lines.suffix(2))
         }
 
-        var label: String { state.message }
+        var label: String {
+            switch take {
+            case nil: state.message
+            case .listening: CoreCopy.statusListening
+            case .working(let stage): stage
+            }
+        }
 
         private static func recovery(_ state: PillState) -> (name: String, action: Action) {
             switch state {
@@ -422,12 +440,16 @@ final class PillView: NSView, NSTextFieldDelegate {
                     right -= side + Space.tight
                 }
                 if case .heard = state { return [] }
-                round(CoreCopy.updateClose, state == .talking ? .cancel : .dismiss, "xmark")
-                if complete || card?.mark == .list {
+                if take == .listening {
+                    let stop = NotchLayout.stop
+                    controls.append(Control(name: "Stop", action: .stop, frame: CGRect(x: right - stop, y: rect.maxY - (header + stop) / 2, width: stop, height: stop)))
+                }
+                if take == nil { round(CoreCopy.updateClose, state == .talking ? .cancel : .dismiss, "xmark") }
+                if take == nil, complete || card?.mark == .list {
                     round(pinned ? CoreCopy.buddyUnpin : CoreCopy.buddyKeepOpen, .pin, pinned ? "pin.fill" : "pin", selected: pinned)
                 }
                 if complete {
-                    round(CoreCopy.copy, .copyAnswer, "doc.on.doc")
+                    if take == nil { round(CoreCopy.copy, .copyAnswer, "doc.on.doc") }
                     let target = field.offsetBy(dx: rect.minX, dy: rect.minY).insetBy(dx: Space.tight, dy: Space.tight)
                     controls.append(Control(name: CoreCopy.buddySend, action: .send,
                                             frame: CGRect(x: target.maxX - target.height, y: target.minY, width: target.height, height: target.height),
@@ -470,7 +492,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                 else { button(card.button, .step(card.step), main: allow == nil) }
                 if let answer = threads?.answer, case .open(let id) = card.step { button(answer, .thread(.answer(id)), main: false) }
                 if card.canWait { button(CoreCopy.helperLater, .later, main: false) }
-                if card.canStop { round(CoreCopy.agendaMore, .more, "ellipsis") }
+                if card.canStop, take == nil { round(CoreCopy.agendaMore, .more, "ellipsis") }
                 return controls
             }
             if let notch {
@@ -610,6 +632,29 @@ final class PillView: NSView, NSTextFieldDelegate {
     private var draftField: DraftField?
     /// What stands in the field of a draft now, by its number. It outlives a dictation.
     private var draftText: (number: UInt64, text: String)?
+    /// What was typed after an answer. It outlives a dictation, and the next answer.
+    private var followText = ""
+    /// The card that the user pinned.
+    private var pinned: HelperAlert?
+    /// How the user holds the card: with its pin, or with words that they typed.
+    var onHeld: ((_ pinned: Bool, _ words: Bool) -> Void)?
+    /// The text before the cursor while a field has the keyboard. Nil when it is elsewhere.
+    var onKeyboard: ((String?) -> Void)?
+    private var toldKeyboard: String?
+    /// When the last dictation into the field was over. A key that was pressed before then was meant for it.
+    private var takeEnded: TimeInterval = 0
+    var take: Take? {
+        didSet {
+            guard take != oldValue else { return }
+            if take == nil { takeEnded = ProcessInfo.processInfo.systemUptime }
+            face.take = take
+            changePose(face.pose, appearing: false)
+            configure()
+            displayed = .settled(face)
+            animation?.target = displayed
+            needsDisplay = true
+        }
+    }
     /// Set it before `show`.
     var threads: ThreadExtras? {
         didSet {
@@ -620,11 +665,11 @@ final class PillView: NSView, NSTextFieldDelegate {
     /// The card needs another height while it is there.
     var onResize: (() -> Void)?
     var onFollowUp: ((String) -> Void)?
-    var editing: Bool { followUp?.currentEditor() != nil || draftField?.editing == true || requestingFocus }
+    var editing: Bool { (followUp?.currentEditor() != nil && window?.isKeyWindow == true) || draftField?.editing == true || requestingFocus }
     private var requestingFocus = false
     private var overCard = false
     private var holdsCard: Bool { face.pinned || editing || overCard }
-    private var canSend: Bool { followUp?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+    private var canSend: Bool { take == nil && followUp?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
     private var voice: CGFloat { Waveform.strength(levels.last ?? 0) }
     private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var pictureTime: Double?
@@ -719,9 +764,16 @@ final class PillView: NSView, NSTextFieldDelegate {
         CGRect(x: bounds.midX - width / 2, y: bounds.maxY - height, width: width, height: height)
     }
 
+    private func laidOut(_ state: PillState, words: String, limit: CGFloat = PillView.size.width, notch: CGSize?) -> Face {
+        var next = Face(state: state, words: words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, previous: face)
+        next.take = take
+        next.pinned = pinned != nil && next.card == pinned
+        return next
+    }
+
     /// Lays the bar out again for the same state, with other words, a longer time or another width.
     private func change(words: String? = nil) {
-        face = Face(state: face.state, words: words ?? face.words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, previous: face)
+        face = laidOut(face.state, words: words ?? face.words, limit: limit, notch: notch)
         configure()
         if animation == nil, displayed.width == face.width, displayed.height == face.height {
             displayed = .settled(face)
@@ -754,11 +806,9 @@ final class PillView: NSView, NSTextFieldDelegate {
             field.frame = CGRect(x: bounds.midX - face.width / 2 + layout.text.minX, y: bounds.maxY - layout.text.maxY,
                                  width: layout.text.width, height: layout.text.height)
             field.alphaValue = displayed.alpha * displayed.reveal(through: layout.box.maxY)
-            button(for: .sendDraft)?.setAccessibilityEnabled(layout.ready)
-        } else if let field = draftField {
-            draftField = nil
-            field.removeFromSuperview()
-            if window?.isKeyWindow == true { window?.resignKey() }
+            button(for: .sendDraft)?.setAccessibilityEnabled(layout.ready && take == nil)
+        } else {
+            endDraft()
         }
         if face.complete {
             let field = followUp ?? makeField()
@@ -773,15 +823,58 @@ final class PillView: NSView, NSTextFieldDelegate {
         }
     }
 
+    private func endDraft() {
+        guard let field = draftField else { return }
+        draftField = nil
+        field.removeFromSuperview()
+        (window as? FloatingPanel)?.letGoOfKeyboard()
+        tellKeyboard()
+    }
+
+    /// Takes the keyboard for a field, for a click into it.
+    private func focus(_ take: () -> Void) {
+        requestingFocus = true
+        window?.makeKey()
+        take()
+        requestingFocus = false
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSTextView.didChangeSelectionNotification, object: nil)
+        center.addObserver(self, selector: #selector(tellKeyboard), name: NSTextView.didChangeSelectionNotification, object: window?.firstResponder)
+        tellKeyboard()
+        onHover?(true)
+        needsDisplay = true
+    }
+
+    /// The user clicked into another app. What is typed stays, without a cursor.
+    func keyboardLeft() {
+        if window?.firstResponder is NSTextView { window?.makeFirstResponder(nil) }
+        tellKeyboard()
+        guard followUp != nil || draftField != nil else { return }
+        onHover?(holdsCard)
+        needsDisplay = true
+    }
+
+    @objc private func tellKeyboard() {
+        var before: String?
+        if editing, !requestingFocus, let text = window?.firstResponder as? NSTextView {
+            let at = text.selectedRange(), whole = text.string as NSString
+            before = at.length > 0 || at.location == 0 ? "" : whole.substring(with: whole.rangeOfComposedCharacterSequence(at: at.location - 1))
+        }
+        guard before != toldKeyboard else { return }
+        toldKeyboard = before
+        onKeyboard?(before)
+    }
+
+    private func tellHeld() {
+        let words = face.complete ? followText : face.draft.map { draftText?.text == $0.draft.text ? "" : draftText?.text ?? "" } ?? ""
+        onHeld?(face.pinned, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
     private func makeField() -> NSTextField {
         let field = FollowUpField()
         field.focus = { [weak self] in
             guard let self else { return }
-            requestingFocus = true
-            window?.makeKey()
-            window?.makeFirstResponder(followUp)
-            requestingFocus = false
-            onHover?(true)
+            focus { self.window?.makeFirstResponder(self.followUp) }
         }
         field.font = Self.wordsFont
         field.isBordered = false
@@ -793,6 +886,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         field.cell?.isScrollable = true
         field.placeholderAttributedString = NSAttributedString(string: CoreCopy.buddyFollowUp, attributes: [.foregroundColor: Ink.barMuted])
         field.setAccessibilityLabel(CoreCopy.buddyFollowUp)
+        field.stringValue = followText
         field.delegate = self
         addSubview(field)
         followUp = field
@@ -801,18 +895,10 @@ final class PillView: NSView, NSTextFieldDelegate {
 
     private func makeDraftField(_ thread: String) -> DraftField {
         let field = DraftField(label: thread)
-        field.focus = { [weak self, weak field] in
-            guard let self else { return }
-            requestingFocus = true
-            window?.makeKey()
-            field?.edit()
-            requestingFocus = false
-            onHover?(true)
-            needsDisplay = true
-        }
+        field.focus = { [weak self, weak field] in self?.focus { field?.edit() } }
         field.changed = { [weak self] in self?.write($0) }
         field.send = { [weak self] in self?.press(.sendDraft) }
-        field.cancel = { [weak self] in self?.press(.thread(.cancel)) }
+        field.cancel = { [weak self] in self?.escape(.thread(.cancel)) }
         field.ended = { [weak self] in
             guard let self else { return }
             onHover?(holdsCard)
@@ -827,6 +913,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     private func write(_ text: String) {
         guard let number = draftText?.number else { return }
         draftText = (number, text)
+        defer { tellHeld() }
         let height = intrinsicContentSize.height
         change()
         if intrinsicContentSize.height > height { onResize?() }
@@ -838,10 +925,13 @@ final class PillView: NSView, NSTextFieldDelegate {
         field.abortEditing()
         field.removeFromSuperview()
         followUp = nil
-        if window?.isKeyWindow == true { window?.resignKey() }
+        (window as? FloatingPanel)?.letGoOfKeyboard()
+        tellKeyboard()
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        followText = followUp?.stringValue ?? ""
+        tellHeld()
         button(for: .send)?.setAccessibilityEnabled(canSend)
         needsDisplay = true
     }
@@ -854,16 +944,26 @@ final class PillView: NSView, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)): press(.send)
-        case #selector(NSResponder.cancelOperation(_:)): press(.dismiss)
+        case #selector(NSResponder.cancelOperation(_:)): escape(.dismiss)
         default: return false
         }
         return true
     }
 
+    /// Escape closes the card from inside its field, unless it was for the dictation into that field.
+    private func escape(_ close: Action) {
+        guard take == nil, NSApp.currentEvent.map({ $0.type != .keyDown || $0.timestamp > takeEnded }) ?? true else { return }
+        press(close)
+    }
+
     private func press(_ request: Action) {
+        // The words that are being said belong into this field first.
+        guard take == nil || request == .stop else { return }
         switch request {
         case .pin:
+            pinned = face.pinned ? nil : face.card
             face.pinned.toggle()
+            tellHeld()
             configure()
             displayed = .settled(face)
             animation?.target = displayed
@@ -872,7 +972,11 @@ final class PillView: NSView, NSTextFieldDelegate {
         case .send:
             guard let field = followUp, canSend else { return }
             let words = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            followText = ""
             onFollowUp?(words)
+        case .dismiss:
+            followText = ""
+            action?(.dismiss)
         case .option(let index):
             if let options = face.draft?.draft.options, options.indices.contains(index) { write(options[index]) }
         case .sendDraft:
@@ -902,17 +1006,19 @@ final class PillView: NSView, NSTextFieldDelegate {
         guard notch != face.notch else { return }
         animation?.task.cancel()
         animation = nil
-        face = Face(state: face.state, words: face.words, notch: notch, threads: threads, draft: draftText?.text, previous: face)
+        face = laidOut(face.state, words: face.words, notch: notch)
         displayed = .settled(face)
         configure()
         reshape()
     }
 
     func show(_ state: PillState, words: String, levels: [Float], appearing: Bool) {
-        changePose(state.buddy, appearing: appearing)
         self.levels = levels
-        face = Face(state: state, words: words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, previous: face)
+        if case .alert(let card) = state, card != pinned { pinned = nil }
+        face = laidOut(state, words: words, limit: limit, notch: notch)
+        changePose(face.pose, appearing: appearing)
         configure()
+        if case .alert = state { tellHeld() }
         if !appearing, face.scene == .buddy, displayed.layers.last?.face.scene == .buddy,
            displayed.width == face.width, displayed.height == face.height, animation == nil {
             displayed = .settled(face)
@@ -939,8 +1045,11 @@ final class PillView: NSView, NSTextFieldDelegate {
     func disappear(_ completion: @escaping () -> Void) {
         movement?.cancel()
         overCard = false
+        take = nil
+        // A bar that goes makes room for the card that waited for it, with its pin.
+        if case .alert = face.state { pinned = nil }
         endEditing()
-        draftField = nil
+        endDraft()
         subviews = []
         face = Face(state: face.state, notch: notch)
         setAccessibilityValue(nil)
@@ -1111,21 +1220,22 @@ final class PillView: NSView, NSTextFieldDelegate {
                                          width: LayoutSize.strip.width, height: height - Space.small + lift))
             context.restoreGState()
         }
-        if let turn, turn.to == buddy {
+        let pose = face.pose ?? buddy
+        if let turn, turn.to == pose {
             if still {
                 let f = min(1, max(0, age / Self.morph))
                 faded(1 - f, context) { turn.from.draw(at: center, width: side, in: context) }
-                faded(f, context) { buddy.shape().draw(at: center, width: side, in: context) }
+                faded(f, context) { pose.shape().draw(at: center, width: side, in: context) }
             } else {
                 turn.sample(at: time, voice: voice).draw(at: center, width: side, in: context)
             }
         } else {
-            buddy.shape(voice: still ? 0 : voice).draw(at: center, width: side, in: context)
+            pose.shape(voice: still ? 0 : voice).draw(at: center, width: side, in: context)
         }
         let controls = face.controls(in: rect)
         let start = center.x + side / 2 + Space.small
         let room = rect.midX - (face.notch?.width ?? 0) / 2 - start - Space.unit
-        if let source = face.source {
+        if face.take == nil, let source = face.source {
             let size = DesignTokens.Bar.buddySource
             let box = CGRect(x: start, y: middle - size / 2, width: size, height: size)
             draw(source, in: box)
@@ -1133,14 +1243,15 @@ final class PillView: NSView, NSTextFieldDelegate {
             // Beside a camera there is room for "Claude", and the logo says the rest.
             let name = Self.measure(source.name, font) > left ? source.name.components(separatedBy: " ")[0] : source.name
             label(name, x: box.maxX + Space.unit, width: left, font: font, middle: middle)
-        } else if buddy == .done, face.threads?.card == nil {
+        } else if pose == .done, face.threads?.card == nil {
             let title = CoreCopy.agendaDone
             let chip = CGRect(x: start, y: middle - NotchLayout.stop / 2, width: Self.measure(title, Self.buttonFont) + Space.menu,
                               height: NotchLayout.stop)
             glass(chip, ink: Ink.bloodBright)
             label(title, x: start + Space.inset, width: room, font: Self.buttonFont, color: Ink.bloodBright, middle: middle)
         } else {
-            let title = switch buddy {
+            let title = switch pose {
+            case _ where face.take != nil: face.label
             case .listening: CoreCopy.statusListening
             // "Sending…" to a thread is no thought.
             case .thinking: face.card?.title ?? CoreCopy.askThinking
@@ -1151,13 +1262,14 @@ final class PillView: NSView, NSTextFieldDelegate {
             let fit = Self.measure(title, font) <= room ? font : NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold)
             label(title, x: start, width: room, font: fit, middle: middle)
         }
-        if buddy.working {
-            let end = (controls.first?.frame.minX ?? rect.maxX) - Space.gap
-            if !controls.isEmpty {
+        if pose.working {
+            let beside = controls.first { $0.frame.minY < middle && $0.frame.maxY > middle }
+            let end = (beside?.frame.minX ?? rect.maxX) - Space.gap
+            if beside != nil {
                 Ink.barControl.setFill()
                 NSRect(x: end, y: middle - Space.small, width: Space.hairline, height: Space.row).fill()
             }
-            if buddy == .listening {
+            if pose == .listening {
                 let x = end - Space.gap - Waveform.width(Waveform.wordsCount)
                 Waveform.draw(levels, count: Waveform.wordsCount, voice: still ? 0 : 1,
                               at: CGPoint(x: x, y: middle), color: Ink.bloodBright, most: NotchLayout.wave, in: context)
@@ -1217,7 +1329,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         for control in controls {
             faded(control.action == .send ? displayed.fieldOpacity(face) : 1, context) {
                 PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action,
-                                 enabled: control.action == .send ? canSend : control.action != .sendDraft || face.draft?.ready == true, context: context)
+                                 enabled: control.action == .stop || (take == nil && (control.action == .send ? canSend : control.action != .sendDraft || face.draft?.ready == true)), context: context)
             }
         }
     }

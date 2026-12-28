@@ -38,7 +38,12 @@ extension HelperSample {
 
     func ask(_ words: String, silent: Bool = false) {
         say(words)
-        send(["event": "threads", "id": asked(), "silent": silent ? [Self.laptop] : [], "threads": Self.working.map {
+        lists(asked(), silent: silent)
+    }
+
+    /// The threads, as the answer to the frame with this number.
+    func lists(_ id: Int, silent: Bool = false) {
+        send(["event": "threads", "id": id, "silent": silent ? [Self.laptop] : [], "threads": Self.working.map {
             ["id": Self.name($0.thread), "source": "t3_code", "server": Self.server, "thread": $0.thread, "place": "Website", "title": $0.title,
              "state": $0.state, "waits_for": $0.waits, "since": now - $0.minutes * 60_000, "settled": false,
              "link": "https://app.t3.codes/threads/studio/\($0.thread)"] as [String: Any]

@@ -90,6 +90,9 @@ final class MockEngineClient: EngineClient {
     var helperRequests: [HelperRequest] = []
     func askHelper(_ request: HelperRequest) { helperRequests.append(request) }
     var helperTold: [HelperTold] = []
+    /// What was before the cursor in Buddy's field, each time it changed.
+    private(set) var ownFields: [String?] = []
+    func ownField(_ beforeCursor: String?) { ownFields.append(beforeCursor) }
     func saveHelperTold(_ told: [HelperTold]) { helperTold = told }
     /// What a made-up service answers, and what it was asked.
     var answer: @MainActor (UInt64) async -> FfiTalkDone = { .notAnswered(id: $0, why: .off) }

@@ -347,6 +347,9 @@ pub struct FrontNow {
 
 /// Shareable: several looks at the app in front run at once, each on a thread of its own.
 pub shareable service FrontApp {
+    /// Whether a text field of Onset itself has the keyboard, such as the one on Buddy's card. Then that is the app all
+    /// of this is about, although another one is in front.
+    fn is_in_own_field() -> bool { false }
     fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError }
     /// Why the focused field counts as one for secret text, or `None` for an ordinary one. Cheaper than `current`
     /// where the platform can skip what it does not need.

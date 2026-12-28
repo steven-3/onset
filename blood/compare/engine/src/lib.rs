@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+pub use world::IN_OWN_FIELD;
 use world::{Blood, Nothing, Progress, World};
 
 /// How many errands of the Blood engines trapped so far.

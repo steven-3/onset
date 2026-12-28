@@ -350,6 +350,7 @@ fn first_char(text: str) -> Option<std.text.Char> {
 }
 
 layer onset.core.ports.FrontApp.Remote(r: Rust): onset.core.ports.FrontApp needs { Host } {
+    fn is_in_own_field() -> bool { r.get("front.own_field", NOTHING) }
     fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { r.ask<u64, Seen>("front.current", NOTHING)?.app_of() }
     fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { last_of(r.ask<u64, Vec<onset.core.secret_field.SecretField>>("front.secret_field", NOTHING)?) }
     fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } {

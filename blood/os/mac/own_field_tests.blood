@@ -1,0 +1,24 @@
+namespace onset.os.mac.own_field
+
+test "while Buddy's field has the keyboard, the words go there and not to the app in front" {
+    provide { std.Unsafe } { provide { std.sys.Host, onset.os.mac.front_app.System } {
+        let own = Shared.new(Field.new())
+        defer Shared.release_with(move own, Field.release)
+        let browsers = onset.os.mac.front_app.no_browsers()
+        defer onset.os.mac.front_app.forget_browsers(move browsers)
+        provide { onset.core.ports.FrontApp.Mac(browsers, own) } {
+            assert !onset.core.ports.FrontApp.is_in_own_field()
+            own.with({ f => f.tell(.Some("Run the tests")) })
+            assert onset.core.ports.FrontApp.is_in_own_field()
+            let now = onset.core.ports.FrontApp.current_and_char_before_cursor()?
+            assert now.app is .Some(app) && app.app_name == onset.core.copy.BUDDY_NAME && !app.is_secure_field && now.before_cursor is .Some(last) && last == 's'
+            assert onset.core.ports.FrontApp.current()? is .Some(same) && same.app_name == onset.core.copy.BUDDY_NAME
+            // Whatever has the focus in the app behind.
+            assert onset.core.ports.FrontApp.secret_field()? is .None
+            own.with({ f => f.tell(.Some("")) })
+            assert onset.core.ports.FrontApp.current_and_char_before_cursor()?.before_cursor is .None
+            own.with({ f => f.tell(.None) })
+            assert !onset.core.ports.FrontApp.is_in_own_field()
+        }
+    } }
+}

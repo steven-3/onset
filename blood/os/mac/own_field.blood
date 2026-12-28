@@ -1,0 +1,38 @@
+/// The text field of Onset itself that has the keyboard, such as the one on Buddy's card.
+///
+/// Its panel takes the keyboard without bringing Onset to the front, so macOS goes on naming the app behind as the one
+/// in front. The panel tells here instead, and the words go where they are typed.
+namespace onset.os.mac.own_field
+
+@derive(Copy)
+struct State {
+    is_there: bool = false
+    /// Right before the cursor. It is the user's: never log it.
+    before_cursor: Option<std.text.Char> = .None
+}
+
+/// One for the whole program.
+pub struct Field { priv state: Mutex<State> }
+
+pub fn Field.new() -> Field { Field { state: Mutex.new(State {}) } }
+
+pub fn Field.release(move f: Field) {
+    let Field { state } = move f
+    let _ = Mutex.into_inner(move state)
+}
+
+/// `before`: the text before the cursor, of which the last character is kept. `None` when the keyboard is elsewhere.
+pub fn Field.tell(f: Field, before: Option<str>) {
+    let next = State { is_there: before is .Some(_), before_cursor: if before is .Some(text) { onset.core.chars.last(text) } else { .None } }
+    f.state.with({ mut state => state = next })
+}
+
+pub fn Field.is_there(f: Field) -> bool { f.state.with({ mut state => state.is_there }) }
+
+/// What a look finds there. `None` when the keyboard is elsewhere. It takes no passwords, whatever the app behind has.
+pub fn Field.look(f: Field) -> Option<onset.core.ports.FrontNow> {
+    let state = f.state.with({ mut state => state })
+    if !state.is_there { return .None }
+    let app = onset.core.history.AppContext { bundle_id: .Some(onset.core.build_values.APP_ID.clone()), app_name: onset.core.copy.BUDDY_NAME.clone() }
+    .Some(onset.core.ports.FrontNow { app: .Some(app), before_cursor: state.before_cursor })
+}

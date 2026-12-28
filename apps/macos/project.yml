@@ -55,6 +55,7 @@ targets:
       - Checks/Behavior.swift
       - Checks/AgendaCheck.swift
       - Checks/TalkCheck.swift
+      - Checks/OwnFieldCheck.swift
       - Checks/Permissions.swift
       - Checks/Live.swift
       - Checks/HelperTrial.swift
