@@ -842,6 +842,8 @@ pub struct FfiHelperSettings {
     pub talk_shortcut: FfiHotkeyBinding,
     /// The service that may answer questions.
     pub answers: Option<String>,
+    pub read_threads: bool,
+    pub write_threads: bool,
 }
 
 impl From<HelperSettings> for FfiHelperSettings {
@@ -862,6 +864,8 @@ impl From<HelperSettings> for FfiHelperSettings {
             talk: value.talk,
             talk_shortcut: value.talk_shortcut.into(),
             answers: value.answers.map(|id| id.as_str().to_owned()),
+            read_threads: value.read_threads,
+            write_threads: value.write_threads,
         }
     }
 }
@@ -884,6 +888,8 @@ impl From<FfiHelperSettings> for HelperSettings {
             talk: value.talk,
             talk_shortcut: value.talk_shortcut.into(),
             answers: value.answers.map(ProviderId::new),
+            read_threads: value.read_threads,
+            write_threads: value.write_threads,
         }
     }
 }

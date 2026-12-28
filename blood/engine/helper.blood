@@ -260,7 +260,7 @@ priv struct Summary { items: Vec<Item>, more: u64 }
 @derive(std.Json)
 priv struct Answered { ids: Vec<str> }
 
-priv fn framed(text: str) -> Vec<u8> {
+fn framed(text: str) -> Vec<u8> {
     let bytes: Vec<u8> = Vec.with_capacity(4 + text.len())
     bytes.push_u32_le(text.len().to_u32())
     let own: [u8] = text
@@ -268,7 +268,7 @@ priv fn framed(text: str) -> Vec<u8> {
     bytes
 }
 
-priv fn command(what: str, server: str) -> Vec<u8> { framed(std.json.encode(Command { what: what.clone(), server: server.clone() })) }
+fn command(what: str, server: str) -> Vec<u8> { framed(std.json.encode(Command { what: what.clone(), server: server.clone() })) }
 
 // What the desk knows.
 
@@ -407,6 +407,7 @@ pub fn Desk.receive(mut d: Desk, bytes: [u8], now: u64) -> Orders {
 /// Reads all of a frame before anything changes.
 priv fn Desk.take(mut d: Desk, frame: [u8], now: u64, mut orders: Orders) fails { std.json.Bad } {
     let kind: Kind = std.json.decode_bytes(frame)?
+    d.take_threads(kind.event, frame, now, mut orders)?
     match kind.event {
         "state" => {
             let state: State = std.json.decode_bytes(frame)?
@@ -505,7 +506,7 @@ priv fn Desk.take_refusal(mut d: Desk, server: str, why: Refusal, mut orders: Or
 }
 
 /// Any word a newer helper may say is a refusal too.
-priv fn refusal_of(word: str) -> Refusal {
+fn refusal_of(word: str) -> Refusal {
     match word {
         "bad_address" => .BadAddress
         "not_found" => .NotFound
@@ -544,7 +545,7 @@ priv fn Desk.add(mut d: Desk, given: Item, now: u64) {
     d.waiting.push(Waiting { item, due })
 }
 
-priv fn Desk.find(d: Desk, server: str) -> Option<u64> {
+fn Desk.find(d: Desk, server: str) -> Option<u64> {
     for at in 0..d.servers.len() { if d.servers[at].server == server { return .Some(at) } }
     .None
 }
@@ -576,6 +577,7 @@ priv fn Desk.close(mut d: Desk) {
 /// What is on the screen from now on. An open menu shows what waits by itself.
 pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen: Screen, now: u64) -> View {
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    d.tick_threads(now)
     d.waiting.retain { there => there.confirm_by is .None || now < (there.confirm_by ?? now) }
     d.news.retain { news => now < news.since + STALE_MS && if news.item.state is .Failed { choice.failed } else { choice.finished } }
     if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }
@@ -599,6 +601,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     }
     if !d.is_pointed_at && d.shown is .Some(shown) { wake_at = sooner(wake_at, shown.until) }
     if d.ask.wake_at(d.is_pointed_at) is .Some(time) { wake_at = sooner(wake_at, time) }
+    if d.ask.threads.wake_at() is .Some(time) { wake_at = sooner(wake_at, time) }
     let (is_agenda_held_back, wants_somebody) = d.agenda.waits(around, now)
     let are_threads_held_back = d.shown is .None && (d.news.len() > 0 || is_due)
     View {
@@ -674,6 +677,7 @@ priv fn Desk.show_next(mut d: Desk, now: u64) {
     if items.len() == 0 { return }
     let time = if has_waiting { onset.core.tokens.duration_ms.HELPER_WAITING } else { onset.core.tokens.duration_ms.HELPER_NEWS }
     d.is_pointed_at = false
+    d.ask.threads.told(items)
     d.shown = .Some(Shown { items: newest_first(items), more, since: now, until: now + time })
 }
 
@@ -734,6 +738,7 @@ pub fn Desk.agenda_link(d: Desk, id: str, joins: bool) -> Option<onset.engine.he
 pub fn Desk.link(d: Desk, id: str) -> Option<Link> {
     for there in d.waiting { if there.item.id == id { return thread_link(there.item) } }
     if d.shown is .Some(shown) { for item in shown.items { if item.id == id { return thread_link(item) } } }
+    if d.ask.threads.find(id) is .Some(item) { return thread_link(item) }
     .None
 }
 
@@ -833,7 +838,7 @@ pub fn tidy(text: str, most: u64) -> str {
 }
 
 /// Without width, or a switch of the writing direction. The joiners inside emoji and some scripts stay.
-priv fn is_hidden(c: std.text.Char) -> bool {
+fn is_hidden(c: std.text.Char) -> bool {
     c == 0xad || c == 0x61c || c == 0x200b || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e) ||
         (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || (c >= 0xfff0 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe0fff)
 }
@@ -842,7 +847,7 @@ priv fn is_hidden(c: std.text.Char) -> bool {
 priv fn host(server: str) -> str { if (try std.text.split_once(server, "://")) is .Ok(pair) { pair.after.clone() } else { server.clone() } }
 
 /// A page of a sign-in: over https, or on this computer.
-priv fn is_web_page(url: str) -> bool {
+fn is_web_page(url: str) -> bool {
     for c in url.chars() { if onset.core.chars.is_control(c) || std.text.is_whitespace(c) { return false } }
     if url.starts_with("https://") { return page_host(url["https://".len()..]).len() > 0 }
     if !url.starts_with("http://") { return false }

@@ -7,9 +7,16 @@ pub enum Order {
     SignIn
     SignOut
     Retry
-    /// Gets a second sign-in, which may write, and ends it.
+    /// Gets a second sign-in, which may write. A thread of its own does only this, because the page can stay open
+    /// for minutes, in which the news and the questions of the user go on.
     Allow
+    /// Ends the wait for that page.
+    StopAllowing
+    /// The sign-in from it, for the thread that follows the server.
+    Write { writer: str }
     Forbid
+    /// Ends a sign-in that nobody wants any more.
+    Drop { writer: str }
     /// What the user asks. `id` comes back with the answer.
     Threads { id: u64 }
     Read { id: u64, threads: Vec<str>, since: i64 }
@@ -181,17 +188,13 @@ fn Follower.obey(
             f.writer = writer.clone()
         }
         .Allow => {
-            let old = f.writer.clone()
             let signed_in = try onset_helper.sign_in.run(client, f.server, true, f.limits,
                 { url => f.tell(office, .AllowPage { url: url.clone() }) },
                 { => is_wanted_elsewhere(orders) })
             match signed_in {
-                .Ok(token) => {
-                    if old is .Some(before) { let _ = onset_helper.sign_in.revoke(client, f.server, before, f.limits) }
-                    f.writer = .Some(token.clone())
-                    f.tell(office, .Allowed { writer: token.clone() })
-                }
-                .Err(why) => f.tell(office, .NotAllowed { why })
+                .Ok(token) => f.tell(office, .Allowed { writer: token.clone() })
+                // Nobody asks about a page that another one took the place of.
+                .Err(why) => if !is_wanted_elsewhere(orders) { f.tell(office, .NotAllowed { why }) }
             }
         }
         .SignIn => {
@@ -228,12 +231,14 @@ fn Follower.obey(
 
 /// Another order makes the page in the browser useless.
 fn is_wanted_elsewhere(orders: Shared<std.sync.Mutex<Vec<Order>>>) -> bool {
-    Shared.with_mutex(orders, { mut waiting => waiting.any({ next => next is .SignIn | .SignOut | .Allow | .Forbid }) })
+    Shared.with_mutex(orders, { mut waiting => waiting.any({ next => next is .SignIn | .SignOut | .Allow | .StopAllowing }) })
 }
 
 /// What needs no new streams.
 fn Follower.serve(mut f: Follower, order: Order, client: onset.os.mac.http.Client, office: std.sync.Sink<onset_helper.Word>) needs { System } {
     match order {
+        .Write { writer } => if std.mem.replace(mut f.writer, .Some(writer.clone())) is .Some(before) { let _ = onset_helper.sign_in.revoke(client, f.server, before, f.limits) }
+        .Drop { writer } => { let _ = onset_helper.sign_in.revoke(client, f.server, writer, f.limits) }
         .Forbid => {
             let writer = std.mem.replace(mut f.writer, .None)
             f.tell(office, .Forbidden { revoked: writer is .Some(token) && onset_helper.sign_in.revoke(client, f.server, token, f.limits) })

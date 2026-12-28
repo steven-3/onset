@@ -2,9 +2,11 @@ pub mod diagnostics;
 #[macro_use]
 pub mod types;
 pub mod helper;
+pub mod helper_threads;
 
 pub use diagnostics::*;
 pub use helper::*;
+pub use helper_threads::*;
 pub use types::*;
 
 use inflect_core::{

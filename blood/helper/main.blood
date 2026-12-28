@@ -81,7 +81,7 @@ struct Keeping { servers: Vec<Kept> }
 const KEYCHAIN: str = "${onset.core.paths.APP_BUNDLE_ID}.helper"
 const ACCOUNT: str = "t3code"
 
-struct Known { server: str, name: str, token: str, writer: str = "", state: Standing }
+struct Known { server: str, name: str, token: str, writer: str = "", state: Standing, is_allowing: bool = false }
 
 /// A question to several servers. Their answers go out as one.
 struct Round {
@@ -169,7 +169,7 @@ fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
         let wait = due.saturating_sub(std.perf.now_ns())
         match inbox.recv_timeout(wait) {
             .Ok(.Command { bytes }) => o.command(bytes, mut ways, door)
-            .Ok(.Report { server, report }) => o.report(server, report)
+            .Ok(.Report { server, report }) => o.report(server, report, mut ways, door)
             .Err(why) => if why is .Closed { break }
         }
         o.close_rounds(std.perf.now_ns())
@@ -205,7 +205,10 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
         .Retry => for s in o.servers.clone() { if s.token != "" { o.order(mut ways, door, s.server, .Retry) } }
         .Allow { server } => {
             let origin = onset_helper.sign_in.origin(server) ?? ""
-            if o.place_of(origin) is .Some(at) && o.servers[at].token != "" { o.order(mut ways, door, origin, .Allow) } else { o.send(.NotAllowed { server: server.clone(), why: .NotFound }) }
+            if o.place_of(origin) is .Some(at) && o.servers[at].token != "" {
+                o.servers[at].is_allowing = true
+                o.order_to(mut ways, door, allowing(origin), origin, .Allow)
+            } else { o.send(.NotAllowed { server: server.clone(), why: .NotFound }) }
         }
         .Forbid { server } => {
             let origin = onset_helper.sign_in.origin(server) ?? ""
@@ -213,6 +216,7 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
             // Gone from this Mac at once, as with Disconnect.
             o.servers[at].writer = ""
             let _ = o.keep()
+            o.stop_allowing(mut ways, door, origin)
             o.order(mut ways, door, origin, .Forbid)
         }
         .Threads { id } => {
@@ -256,6 +260,7 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
                 o.send(.Disconnected { server: server.clone(), revoked: false })
                 return
             }
+            o.stop_allowing(mut ways, door, origin)
             // Gone from this Mac at once, whether or not the server can be reached.
             let known = (try o.servers.remove(at)).ok()
             o.keep()
@@ -320,9 +325,20 @@ fn Office.forget(mut o: Office, server: str) needs { std.sys.Stdio } {
     if ids.len() > 0 { o.send(.NoLongerWaiting { ids }) }
 }
 
-/// Hands `order` to the thread of `server`, and starts it if there is none.
-fn Office.order(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, server: str, move order: onset_helper.server.Order) needs { onset_helper.server.System, std.sys.Threads } {
-    let at = match o.ways_to.find_index({ to => to == server }) {
+/// The way to the thread that waits for the page of this server. No address has a space.
+fn allowing(server: str) -> str { "to allow $server" }
+
+fn Office.stop_allowing(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, server: str) needs { onset_helper.server.System, std.sys.Threads } {
+    let .Some(at) = o.place_of(server) else { return }
+    if o.servers[at].is_allowing { o.order_to(mut ways, door, allowing(server), server, .StopAllowing) }
+    o.servers[at].is_allowing = false
+}
+
+fn Office.order(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, server: str, move order: onset_helper.server.Order) needs { onset_helper.server.System, std.sys.Threads } { o.order_to(mut ways, door, server, server, move order) }
+
+/// Hands `order` to the thread of the way `name` to `server`, and starts it if there is none.
+fn Office.order_to(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, name: str, server: str, move order: onset_helper.server.Order) needs { onset_helper.server.System, std.sys.Threads } {
+    let at = match o.ways_to.find_index({ to => to == name }) {
         .Some(there) => there
         .None => {
             let inbox: std.sync.Channel<onset.os.mac.http.Arrival> = std.sync.Channel.unbounded()
@@ -341,7 +357,7 @@ fn Office.order(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, se
                     return
                 }
             }
-            o.ways_to.push(server.clone())
+            o.ways_to.push(name.clone())
             o.ways_to.len() - 1
         }
     }
@@ -349,7 +365,15 @@ fn Office.order(mut o: Office, mut ways: Vec<Way>, door: std.sync.Sink<Word>, se
     let _ = ways[at].door.try_send(onset.os.mac.http.Arrival { request: 0, step: .Called })
 }
 
-fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report) needs { System } {
+fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report, mut ways: Vec<Way>, door: std.sync.Sink<Word>) needs { System } {
+    if report is .Allowed { writer } {
+        // Turned off or disconnected while the answer was on its way.
+        if !(o.place_of(server) is .Some(there) && o.servers[there].is_allowing) {
+            o.order(mut ways, door, server, .Drop { writer: writer.clone() })
+            return
+        }
+        o.order(mut ways, door, server, .Write { writer: writer.clone() })
+    }
     if report is .SignedOut { revoked } {
         o.send(.Disconnected { server: server.clone(), revoked })
         return
@@ -392,10 +416,14 @@ fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report)
         .AllowPage { url } => o.send(.AllowPage { server: server.clone(), url: url.clone() })
         .Allowed { writer } => {
             o.servers[at].writer = writer.clone()
+            o.servers[at].is_allowing = false
             if !o.keep() { o.send(.Refused { server: server.clone(), why: .Keychain }) }
             o.send(.Allowed { server: server.clone() })
         }
-        .NotAllowed { why } => o.send(.NotAllowed { server: server.clone(), why })
+        .NotAllowed { why } => if o.servers[at].is_allowing {
+            o.servers[at].is_allowing = false
+            o.send(.NotAllowed { server: server.clone(), why })
+        }
         .Forbidden { revoked } => o.send(.Forbidden { server: server.clone(), revoked })
         .Threads { id, threads } => o.came(id, server, threads, .None)
         .Read { id, told } => o.came(id, server, .None, told)

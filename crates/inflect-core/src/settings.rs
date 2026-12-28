@@ -569,6 +569,10 @@ pub struct HelperSettings {
     /// The connected service that answers what is no command. `None` until the user picks one,
     /// which is their consent that the words of a question go there.
     pub answers: Option<ProviderId>,
+    /// The last messages of the threads the user asks about may go to the service in `answers`.
+    pub read_threads: bool,
+    /// The user may write to a thread, with a sign-in of its own that T3 Code gives for it.
+    pub write_threads: bool,
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold>,
 }
@@ -590,6 +594,8 @@ impl Default for HelperSettings {
             talk: false,
             talk_shortcut: talk_shortcut(),
             answers: None,
+            read_threads: false,
+            write_threads: false,
             told: Vec::new(),
         }
     }

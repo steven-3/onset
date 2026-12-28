@@ -273,6 +273,8 @@ struct HelperGroup: View {
                     SettingToggle("helper.finished", plain: true, store.binding(\.helper.finished))
                     Rule()
                     SettingToggle("helper.failed", plain: true, store.binding(\.helper.failed))
+                    Rule()
+                    ThreadSettings()
                 }
             }
         }

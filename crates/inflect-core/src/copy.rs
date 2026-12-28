@@ -880,7 +880,7 @@ pub fn helper_waiting_count(count: u64) -> String {
 }
 
 pub const HELPER_ABOUT: &str = "Onset tells you when a thread waits for you, has finished or has \
-     failed. It only reads, and never answers for you.";
+     failed. It only reads, unless you let Buddy answer threads.";
 pub const HELPER_CONNECT: &str = "Connect…";
 pub const HELPER_CONNECT_TITLE: &str = "Connect T3 Code";
 pub const HELPER_CONNECT_ANOTHER: &str = "Another machine";
@@ -926,6 +926,100 @@ pub const HELPER_BAD_COMMAND: &str = "Something went wrong in Onset. Try again."
 
 pub fn helper_connected(name: &str) -> String {
     format!("Connected to {name}")
+}
+
+// What the user asks about their threads and says to one (docs/HELPER.md).
+pub const THREADS_LOOKING: &str = "Looking in T3 Code…";
+pub const THREADS_NOT_CONNECTED: &str = "No T3 Code is connected";
+pub const THREADS_NOT_CONNECTED_ABOUT: &str = "Connect it in Settings, under Helper.";
+pub const THREADS_NO_REPLY: &str = "T3 Code did not answer";
+pub const THREADS_NO_REPLY_ABOUT: &str =
+    "Check that the machine is awake and that T3 Code runs on it.";
+pub const THREADS_ALL: &str = "Your threads";
+pub const THREADS_NONE: &str = "No thread is running or waiting";
+pub const THREADS_WORKING: &str = "Running now";
+pub const THREADS_NONE_WORKING: &str = "No thread is running";
+pub const THREADS_FINISHED: &str = "Finished today";
+pub const THREADS_NONE_FINISHED: &str = "No thread has finished today";
+pub const THREADS_FAILED: &str = "Failed today";
+pub const THREADS_NONE_FAILED: &str = "No thread has failed today";
+pub const THREADS_TODAY: &str = "Today in T3 Code";
+pub const THREADS_NONE_TODAY: &str = "Nothing happened in T3 Code today";
+pub const THREADS_IS_WORKING: &str = "Runs";
+pub const THREADS_IS_APPROVAL: &str = "Needs approval";
+pub const THREADS_IS_FINISHED: &str = "Finished";
+pub const THREADS_IS_FAILED: &str = "Failed";
+pub const THREADS_IS_STOPPED: &str = "Stopped";
+pub const THREADS_IS_IDLE: &str = "Not started";
+pub const THREADS_STILL_WORKS: &str = "still runs";
+pub const THREADS_NEEDS_APPROVAL: &str = "needs your approval";
+pub const THREADS_WAS_STOPPED: &str = "was stopped";
+pub const THREADS_NOT_STARTED: &str = "has not started";
+pub const THREADS_WHICH: &str = "Which thread?";
+pub const THREADS_NO_WORDS: &str = "Nothing is written in this thread yet.";
+pub const THREADS_WRITING_OFF: &str = "Buddy may only read your threads";
+pub const THREADS_WRITING_OFF_ABOUT: &str =
+    "Turn on “Let Buddy answer threads” in Settings, under Helper. Nothing was sent.";
+pub const THREADS_NOT_ALLOWED: &str = "T3 Code has not allowed Buddy to write";
+pub const THREADS_NOT_ALLOWED_ABOUT: &str = "Allow it in your browser and pick Full access there. With less, Buddy can only write to threads that ask before they act.";
+pub const THREADS_ALLOW: &str = "Allow in browser";
+pub const THREADS_MAY_WRITE: &str = "Buddy may write to its threads.";
+pub const THREADS_MAY_READ: &str =
+    "Buddy may only read its threads until you allow more in your browser.";
+pub const THREADS_READ_ONLY: &str =
+    "T3 Code only allowed reading. Allow it again and pick Full access.";
+pub const THREADS_ASKS_SEVERAL: &str = "asks several questions";
+pub const THREADS_ASKS_SEVERAL_ABOUT: &str = "Answer them in T3 Code.";
+pub const THREADS_SEND: &str = "Send";
+pub const THREADS_CANCEL: &str = "Cancel";
+pub const THREADS_ANSWER: &str = "Answer";
+pub const THREADS_PICK_ONE: &str = "Pick one of its answers.";
+pub const THREADS_EMPTY: &str = "Write something first.";
+pub const THREADS_TOO_LONG: &str = "This is too long for one message.";
+pub const THREADS_SENDING: &str = "Sending…";
+pub const THREADS_STARTED: &str = "The thread runs now.";
+pub const THREADS_STEERED: &str = "The agent reads it while it works.";
+pub const THREADS_QUEUED: &str = "The agent reads it when its turn ends.";
+pub const THREADS_ANSWERED: &str = "The agent goes on with your answer.";
+pub const THREADS_NOT_SENT: &str = "Your message was not sent";
+pub const THREADS_SIGN_IN_ENDED: &str =
+    "The permission to write has ended. Allow it again in your browser.";
+pub const THREADS_TOO_LITTLE: &str =
+    "This thread may do more than T3 Code lets Buddy do. Allow it again and pick Full access.";
+pub const THREADS_GONE: &str = "The thread is gone.";
+pub const THREADS_ANSWERED_ALREADY: &str = "Its question was already answered.";
+pub const THREADS_REFUSED: &str = "T3 Code did not take it. Write it there.";
+pub const THREADS_UNSURE: &str = "Your message may not have arrived";
+pub const THREADS_UNSURE_ABOUT: &str =
+    "T3 Code did not answer. Look there before you send it again.";
+/// How long something takes or is ago, for a narrow column.
+pub fn threads_span(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match minutes {
+        0 => "now".to_owned(),
+        1..60 => format!("{minutes} min"),
+        60..1440 => format!("{} h", minutes / 60),
+        _ => format!("{} d", minutes / 1440),
+    }
+}
+/// A machine that is missing in a list.
+pub fn threads_silent(name: &str) -> String {
+    format!("{name} did not answer")
+}
+/// Above the threads to choose from.
+pub fn threads_no_name(name: &str) -> String {
+    format!("No thread is called “{name}”")
+}
+/// Above the text of a message that waits for Send.
+pub fn threads_send_to(title: &str) -> String {
+    format!("Send to “{title}”?")
+}
+/// The same for the answer to a question.
+pub fn threads_answer_to(title: &str) -> String {
+    format!("Answer “{title}”?")
+}
+pub fn threads_sent_to(title: &str) -> String {
+    format!("Sent to “{title}”")
 }
 
 // What is coming up in the calendar and the reminders (docs/HELPER.md). The words after a title go on

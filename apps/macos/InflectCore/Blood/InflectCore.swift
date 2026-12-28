@@ -317,6 +317,28 @@ public final class FfiHelperDesk: Sendable {
 
     public func opened() { try? order("opened") }
 
+    /// Bytes for the helper since the last call.
+    public func outgoing() -> Data { (try? frame("outgoing")) ?? Data() }
+
+    /// Call it after `view`.
+    public func threads(now: UInt64) -> FfiThreadsView {
+        (try? ask("threads", now)) ?? FfiThreadsView(card: nil, writing: [], answerable: [], answer: "", ask: nil)
+    }
+
+    public func pickThread(id: String, now: UInt64) -> Bool { (try? ask("pick_thread", ["id": id, "now": now] as Fields)) ?? false }
+
+    /// The user wants to type an answer to a thread that waits.
+    public func answerThread(id: String, now: UInt64) -> Bool { (try? ask("answer_thread", ["id": id, "now": now] as Fields)) ?? false }
+
+    /// Only for a click on Send, with the text that stands on the card.
+    public func sendDraft(number: UInt64, text: String, now: UInt64) -> Bool {
+        (try? ask("send_draft", ["number": number, "text": text, "now": now] as Fields)) ?? false
+    }
+
+    public func cancelDraft() { try? order("cancel_draft") }
+
+    public func allowWriting(server: String) { try? order("allow_writing", server) }
+
     public func pointed(over: Bool, now: UInt64) { try? order("pointed", ["over": over, "now": now] as Fields) }
 
     public func receive(bytes: Data, now: UInt64) -> FfiHelperOrders {
@@ -596,7 +618,8 @@ private let noSettings = FfiSettings(
     helper: FfiHelperSettings(
         waiting: true, finished: true, failed: true, servers: [], calendar: false, events: true, flights: true, evening: true,
         reminders: false, due: true, today: true, told: [], talk: false,
-        talkShortcut: FfiHotkeyBinding(modifiers: [.rightCommand], key: nil), answers: nil))
+        talkShortcut: FfiHotkeyBinding(modifiers: [.rightCommand], key: nil), answers: nil,
+        readThreads: false, writeThreads: false))
 
 /// Several values for one call.
 private struct Fields: Encodable, ExpressibleByDictionaryLiteral {

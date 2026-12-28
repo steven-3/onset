@@ -25,7 +25,8 @@ scripts/blood-data.py --check
     blood build onset --emit staticlib --target macos-arm64 -o "$out/libonset.a"
     blood build onset.mobile --emit staticlib --target ios-arm64 --rt-prefix onset --opt z -o "$out/libonset-ios.a"
     blood build onset_helper.main --release -o "$out/onset-helper"
-    python3 helper/check.py "$out/onset-helper"
+    blood build onset_helper.desk_trial.main -o "$out/desk-trial"
+    python3 helper/check.py "$out/onset-helper" --desk "$out/desk-trial"
     blood build onset_cli.main --release -o "$out/inflect"
     # The comparison is not part of what ships.
     if nm "$out/libonset.a" "$out/libonset-ios.a" 2>/dev/null | grep -q '_compare[_.]'; then

@@ -12,6 +12,8 @@ nonisolated struct HelperState: Codable, Equatable {
     var reminders: AgendaAccess?
     /// The switches as they are now. Nil where nobody knows them.
     var choice: HelperChoice?
+    /// Whether Buddy may write to the threads of each machine, and the threads it can answer. The card is not for the windows.
+    var threads: FfiThreadsView?
 }
 
 nonisolated enum HelperRequest: Codable {
@@ -22,15 +24,17 @@ nonisolated enum HelperRequest: Codable {
     case look
     /// Opens an event or a reminder in its app, or joins the call.
     case openItem(String, joins: Bool)
+    /// A click in the settings, the menu or on a card about threads.
+    case thread(ThreadRequest)
 }
 
 /// Runs `onset-helper` (docs/HELPER.md) in the resident process, only while a T3 Code is connected or
 /// being connected, and reads the calendar and the reminders while they are on. What to show, and when,
 /// the engine decides. This gives it the frames, the items, the time and how the screen is.
 final class HelperAgent {
-    private let engine: any EngineClient
+    let engine: any EngineClient
     private let pill: RecordingPill
-    private let desk: FfiHelperDesk
+    let desk: FfiHelperDesk
     private let agenda: any AgendaSource
     private let shots: any ScreenshotTaker
     /// Nothing of Onset may be in the picture.
@@ -44,6 +48,8 @@ final class HelperAgent {
     private var somebody: Any?
     private let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/onset-helper")
     private(set) var state = HelperState()
+    /// Beside the alert that the pill shows. Nil when that is not about threads.
+    private(set) var threadCard: FfiThreadCard?
     var onChange: ((HelperState) -> Void)?
     var openMenu: (() -> Void)?
     var openSettings: (() -> Void)?
@@ -103,11 +109,12 @@ final class HelperAgent {
         case .allow(let kind): return allow(kind)
         case .look: return look()
         case .openItem(let id, let joins): return openItem(id, joins: joins)
+        case .thread(let request): return thread(request)
         default: break
         }
         guard state.support == .ready, !engine.isDemo else { return }
         switch request {
-        case .allow, .look, .openItem: break
+        case .allow, .look, .openItem, .thread: break
         case .connect(let address):
             // It reads the state of all machines first.
             let bytes = desk.connect(address: address)
@@ -126,7 +133,7 @@ final class HelperAgent {
         rest()
     }
 
-    private static var now: UInt64 { Date.now.ms }
+    static var now: UInt64 { Date.now.ms }
 
     // MARK: The calendar and the reminders
 
@@ -345,6 +352,10 @@ final class HelperAgent {
         var view = desk.view(choice: choice.record, screen: screen, now: now)
         if let told = view.told { engine.saveHelperTold(told) }
         listenForSomebody(view.wantsSomebody)
+        send(desk.outgoing())
+        var threads = desk.threads(now: now)
+        if let ask = threads.ask { answer(ask) }
+        threadCard = threads.card
         pill.tell(view.alert, question: question)
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
@@ -359,8 +370,9 @@ final class HelperAgent {
         // The rest is not for the windows, and would only wake them.
         let readsAgain = view.readAgain
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
-        if view != state.view || choice != state.choice {
-            (state.view, state.choice) = (view, choice)
+        (threads.card, threads.ask) = (nil, nil)
+        if view != state.view || choice != state.choice || threads != state.threads {
+            (state.view, state.choice, state.threads) = (view, choice, threads)
             onChange?(state)
         }
         if readsAgain { look() }
@@ -418,14 +430,18 @@ final class HelperAgent {
         case .shot(let of, let copies): shoot(of, copies: copies)
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
         case .ask(let id, let system, let user):
-            Task { [weak self, engine] in
-                let done = await engine.answer(id, system: system, user: user) { text in
-                    if let self, self.desk.talkPart(id: id, text: text) { self.refresh() }
-                }
-                self?.did(done)
-            }
+            answer(FfiThreadQuestion(id: id, system: system, user: user))
         }
         refresh(question: words)
+    }
+
+    private func answer(_ ask: FfiThreadQuestion) {
+        Task { [weak self, engine] in
+            let done = await engine.answer(ask.id, system: ask.system, user: ask.user) { text in
+                if let self, self.desk.talkPart(id: ask.id, text: text) { self.refresh() }
+            }
+            self?.did(done)
+        }
     }
 
     private func did(_ done: FfiTalkDone) {

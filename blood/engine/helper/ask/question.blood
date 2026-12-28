@@ -66,12 +66,17 @@ fn is_about_the_day(text: str) -> bool {
 @derive(std.Json, Eq)
 struct Asked { system: str, user: str }
 
-fn ask(text: str, today: Option<Today>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Asked {
+/// "It is Tuesday, December 23, 2025, 10:00."
+fn today_is(zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
     let day = zone.day(now)
     let date = onset.engine.helper.ask.when.civil(day)
     let weekday: str = onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()]
     let month: str = onset.engine.helper.ask.when.MONTHS[(date.month - 1).to_u64()]
-    let system = "$INSTRUCTIONS\n\nIt is $weekday, $month ${date.day}, ${date.year}, ${zone.clock(now)}."
+    "It is $weekday, $month ${date.day}, ${date.year}, ${zone.clock(now)}."
+}
+
+fn ask(text: str, today: Option<Today>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Asked {
+    let system = "$INSTRUCTIONS\n\n${today_is(zone, now)}"
     let question = onset.engine.helper.tidy(text, QUESTION_CHARS)
     let .Some(given) = today else { return Asked { system, user: question } }
     let all = given.clone()

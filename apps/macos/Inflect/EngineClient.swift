@@ -174,12 +174,15 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var talkShortcut = HotkeyBinding(modifiers: [.rightCommand], key: nil)
     /// The connected service that may answer questions.
     var answers: ProviderId?
+    var readThreads = false
+    var writeThreads = false
 
     var record: FfiHelperSettings {
         FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
                           calendar: calendar, events: events, flights: flights, evening: evening,
                           reminders: reminders, due: due, today: today, told: [],
-                          talk: talk, talkShortcut: talkShortcut, answers: answers?.value)
+                          talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
+                          readThreads: readThreads, writeThreads: writeThreads)
     }
 }
 
