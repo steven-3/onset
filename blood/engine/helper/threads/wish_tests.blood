@@ -42,6 +42,17 @@ test "what is going on" {
     means("finished", ["What's finished", "Did anything finish", "Which agents are done", "Are my agents done", "What has finished today", "Are my agents done yet", "Have all my agents finished"])
 }
 
+test "a question in words that no pattern has" {
+    means("finished", [
+        "What T3 sessions do I finish?", "What T3 sessions did I finish?", "Which T3 Code threads have I finished today", "What T three code sessions are finished", "What sessions did I finish today", "Which of my threads are done", "How many T3 threads did I complete"
+        "What have I finished in T3 Code", "Show me the finished T3 threads", "Which Claude sessions are done", "List my completed threads", "Do I have any finished sessions in T3 Code", "Are there any T3 sessions done"
+    ])
+    means("failed", ["Which of my T3 sessions failed", "Do I have any T3 threads with errors", "Which Codex sessions crashed"])
+    means("waiting", ["Which T3 sessions need me", "Do any of my T3 sessions need my attention", "Which of my threads are stuck right now"])
+    means("working", ["Which T3 sessions are running", "How many of my sessions are active", "Which T3 chats are in progress"])
+    means("all", ["Which T3 sessions have I not finished", "What T3 sessions do I still have", "What are all the T3 sessions I have", "How many T3 threads do I have", "What was my last T3 session", "Which T3 sessions haven't finished"])
+}
+
 test "an agent in a terminal by its name" {
     means("claude_code", [
         "What is Claude doing?", "what's Claude Code up to", "What is Claude working on right now?", "Is Claude done?", "is claude code finished yet", "Has Claude finished?", "Did Claude ask something?", "How's Claude doing?", "Claude status"
@@ -99,7 +110,8 @@ test "what is about something else goes on" {
         "Answer this question", "Answer me", "Take a screenshot", "Never mind", "What's on today", "What's still open", "How do I start a thread", "Summarise it", "What is a login page", "Why is the sky blue", "Why did Rome fall", "Did it rain today"
         "Is my flight on time", "Tell the login thread", "What are agents", "Send an email to Kim", "Ask my doctor about it"
         "What is Claude?", "Who made Codex?", "Is Claude better than Codex?", "What is Claude Code good for?", "Tell Claude to go on", "How do I install Codex?", "Is the cloud safe?", "What is Tom doing?", "Remind me to ask Claude", "Claude"
-        "Is Claude done with the login page that I asked for?"
+        "Is Claude done with the login page that I asked for?", "Which Slack threads need me", "What training sessions do I have tomorrow", "How do I finish a T3 session", "Should I use T3 Code sessions", "Which agents are better", "Do I need a real estate agent"
+        "What does a T3 session cost", "Is T3 Code free", "Did my flight finish boarding", "Have I finished my homework", "Which tasks did Hercules complete", "What sessions does the conference have", "Do travel agents need a licence", "Can I run T3 Code on Linux"
     ] {
         if understood(said) != "other" { wrong.push("$said: ${understood(said)}\n") }
     }

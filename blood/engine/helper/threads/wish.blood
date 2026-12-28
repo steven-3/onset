@@ -216,10 +216,78 @@ fn understand(text: str) -> Wish {
         if are(words, ALL) { return .Status(.All) }
         // "Tell me what Claude is doing."
         if are(words[follows(words, 0, "tell|show|give|let me|us know?") ?? 0..], AGENT) { return .Of { agent: agent_in(words) } }
-        if framed(words, ABOUT) is .Some(found) { return .About { name: found.name, why: found.why } }
+        // "The finished T3 threads" names no thread.
+        if framed(words, ABOUT) is .Some(found) && !is_only_a_state(found.name) { return .About { name: found.name, why: found.why } }
         if framed(words, WHETHER) is .Some(found) { return .Whether { name: found.name } }
     }
+    if loosely(all[range.from..range.to]) is .Some(which) { return .Status(which) }
     .Other
+}
+
+// The loose reading, for the many ways to ask that no pattern above has: "What T3 sessions do I finish?"
+
+priv const ASKS: str = "what|whats|which|who|whos|did|do|does|have|has|is|are|am|was|were|any|anything|how_many|how_much|show|list|give|tell|check|see|where|wheres"
+/// A question of how something is done, or one that wants more than a list.
+priv const ELSEWHERE: str = "how_do|how_to|how_can|how_should|how_would|should_i|can_i|could_i|do_i_need|what_is_a|what_is_an|whats_a|whats_an|what_does|tell_my|tell_the|tell_a"
+priv const MOST_LOOSE: u64 = 14
+
+priv fn is_many(word: str) -> bool { word is "threads" | "agents" | "sessions" | "chats" | "conversations" | "tasks" | "runs" }
+
+priv fn is_one(word: str) -> bool { word is "thread" | "agent" | "session" | "chat" | "conversation" | "task" | "run" }
+
+/// These are of another app, of the calendar, or of what agents are in general.
+priv fn is_foreign(word: str) -> bool {
+    match word {
+        "slack" | "twitter" | "reddit" | "discord" | "email" | "emails" | "mail" | "gmail" | "whatsapp" | "messages" | "calendar" | "tomorrow" | "training" | "therapy" | "gym" | "java" | "python" | "cpu" |
+            "travel" | "estate" | "insurance" | "start" | "create" | "make" | "install" | "delete" | "use" | "cost" | "costs" | "better" | "best" | "difference" | "mean" | "means" | "summarise" | "summarize" | "about" | "why" |
+            "reminder" | "reminders" | "remind" => true
+        _ => false
+    }
+}
+
+priv fn state_of(word: str) -> Option<Which> {
+    match word {
+        "finish" | "finished" | "finishes" | "done" | "complete" | "completed" | "ready" | "ended" => .Some(.Finished)
+        "fail" | "fails" | "failed" | "failing" | "crash" | "crashed" | "broke" | "broken" | "error" | "errors" | "errored" | "wrong" => .Some(.Failed)
+        "wait" | "waits" | "waiting" | "stuck" | "blocked" | "need" | "needs" | "attention" => .Some(.Waiting)
+        "running" | "working" | "active" | "busy" | "progress" | "unfinished" => .Some(.Working)
+        _ => .None
+    }
+}
+
+priv fn is_only_a_state(name: str) -> bool {
+    let words = onset.engine.helper.ask.words.words_of(name)
+    words.any({ it => state_of(it.low) is .Some(_) }) && !words.any({ it => state_of(it.low) is .None && !(it.low is "t3" | "claude" | "codex" | "all" | "my") })
+}
+
+/// Which threads a question is about by its words alone. It has to ask, and to be about the user's own: with
+/// T3 Code or an agent by its name, or as "my threads". What a thread did, or one thread by its name, it leaves.
+priv fn loosely(words: [onset.engine.helper.ask.words.Word]) -> Option<Which> {
+    if words.len() > MOST_LOOSE || follows(words, 0, ASKS) is .None || follows(words, 0, ELSEWHERE) is .Some(_) { return .None }
+    let is_many_said = false
+    let is_one_said = false
+    let is_named = false
+    let is_of_t3 = false
+    let is_own = false
+    let is_open = false
+    let state: Option<Which> = .None
+    for i in 0..words.len() {
+        let word = words[i].low
+        if is_foreign(word) { return .None }
+        if is_many(word) { is_many_said = true }
+        if is_one(word) { is_one_said = true }
+        if word is "t3" | "claude" | "codex" { is_named = true }
+        if word == "t3" { is_of_t3 = true }
+        if word is "i" | "ive" | "im" | "my" | "me" | "we" | "our" { is_own = true }
+        if word is "not" | "havent" | "hasnt" | "didnt" | "isnt" | "arent" | "still" | "left" { is_open = true }
+        if state is .None { state = state_of(word) }
+    }
+    // Claude and Codex alone are what people talk about too, and T3 Code is an app with bugs of its own.
+    let is_theirs = (is_many_said && (is_named || (is_own && state is .Some(_)))) || (is_named && is_own && is_one_said) || (is_of_t3 && is_own && state is .Some(_))
+    if !is_theirs { return .None }
+    // "Which ones have I not finished" is about the others.
+    if is_open && state is .None | .Some(.Finished) { return .Some(.All) }
+    .Some(state ?? .All)
 }
 
 priv struct Framed { name: str, why: bool }

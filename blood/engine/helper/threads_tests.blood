@@ -107,6 +107,8 @@ test "status comes as rows from the machines, without a service" {
     assert b.card() == "Nothing is waiting for you"
     b.asks("did anything fail", some())
     assert b.card().starts_with("Failed today | Failed 1 h")
+    b.asks("What T3 sessions do I finish?", some())
+    assert b.card() == "Finished today | Finished 1 h: Dark mode for settings · Garden | [Open]"
 }
 
 test "one thread is told in one sentence" {
