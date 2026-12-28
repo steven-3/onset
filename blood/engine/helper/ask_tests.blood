@@ -151,7 +151,7 @@ test "an answer is only for the question that waits, and Escape gives it up" {
     let _ = talk.say("How far is the moon?", TEN) == Order.Nothing
     let .Ask { id, .. } = talk.say("And the sun?", TEN) else { assert false }
     talk.desk.talk_done(.Answered { id: id - 1, answer: "Old" }, TEN)
-    assert talk.title(FREE, TEN) == "Asking Made-up…"
+    assert talk.title(FREE, TEN) == onset.core.copy.ASK_THINKING
     talk.desk.talk_done(.Answered { id, answer: "# Far\n**About** `150 million` km." }, TEN)
     let .Some(card) = talk.desk.view(talk.choice, FREE, TEN).alert else { assert false }
     assert card.title == "And the sun?" && card.line == "Far About 150 million km."

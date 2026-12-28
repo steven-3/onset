@@ -378,7 +378,7 @@ fn a_list_is_short_and_in_order() {
     for (words, line) in [
         ("what's next", "Nothing is coming up"),
         ("what's still open", "Nothing is open"),
-        ("did I forget anything", "Nothing that Onset knows of"),
+        ("did I forget anything", "Nothing that Buddy knows of"),
         ("what's on tomorrow", "Nothing tomorrow"),
         ("open the thread that waits", "No thread waits for you"),
     ] {
@@ -546,8 +546,8 @@ fn an_answer_is_plain_text_and_only_for_the_question_that_waits() {
 
     for (why, title) in [
         (NoAnswer::Offline, "No connection"),
-        (NoAnswer::TooSlow, "Onset took too long"),
-        (NoAnswer::Failed, "Onset couldn’t answer"),
+        (NoAnswer::TooSlow, "Buddy took too long"),
+        (NoAnswer::Failed, "Buddy couldn’t answer"),
         (NoAnswer::Off, copy::ASK_NO_SERVICE),
     ] {
         let id = ask(&mut talk, "How far is the moon?");
@@ -558,7 +558,7 @@ fn an_answer_is_plain_text_and_only_for_the_question_that_waits() {
     let id = ask(&mut talk, "How far is the moon?");
     let answer = "\u{200b} ** ".to_owned();
     talk.desk.talk_done(TalkDone::Answered { id, answer }, TEN);
-    assert_eq!(talk.card(TEN).title, "Onset couldn’t answer");
+    assert_eq!(talk.card(TEN).title, "Buddy couldn’t answer");
 
     // Escape while it is asked: nothing comes any more.
     let id = ask(&mut talk, "How far is the moon?");
@@ -719,7 +719,7 @@ fn a_part_changes_only_the_question_that_waits() {
         (card.mark, &*card.title, &*card.line),
         (
             HelperMark::Failed,
-            "Onset couldn’t answer",
+            "Buddy couldn’t answer",
             copy::ASK_TRY_AGAIN
         )
     );
