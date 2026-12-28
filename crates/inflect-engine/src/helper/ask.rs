@@ -12,6 +12,8 @@ mod words;
 
 pub use wish::ShotOf;
 
+use std::collections::VecDeque;
+
 use super::agenda::{Agenda, AgendaZone, Known};
 use super::{HelperAlert, HelperDesk, HelperItem, HelperMark, HelperRow, HelperStep, tidy};
 use crate::runtime::NoAnswer;
@@ -126,10 +128,12 @@ pub(super) struct Ask {
     /// The question a service is asked now, and its name.
     asking: Option<(u64, String, String)>,
     asked: u64,
-    /// The reminder being added: its title and what stands behind it.
-    adding: Option<(String, String, bool)>,
-    /// The last reminder that was added, for "undo that".
-    made: Option<String>,
+    /// The reminders being added, in the order in which they were said: the title and what stands behind it.
+    adding: VecDeque<(String, String, bool)>,
+    /// The id and title of the last reminder that was added, for "undo that".
+    made: Option<(String, String)>,
+    /// The title of the one that "undo that" is taking out.
+    undoing: Option<String>,
 }
 
 fn card(mark: HelperMark, title: impl Into<String>) -> HelperAlert {
@@ -245,7 +249,10 @@ impl HelperDesk {
         let alert = match understand(words) {
             Wish::Nothing | Wish::NeverMind => return TalkOrder::Nothing,
             Wish::Undo => match self.ask.made.take() {
-                Some(id) => return TalkOrder::Unmake { id },
+                Some((id, title)) => {
+                    self.ask.undoing = Some(title);
+                    return TalkOrder::Unmake { id };
+                }
                 None => card(HelperMark::Hint, copy::ASK_NOTHING_TO_UNDO),
             },
             Wish::Shot { of, copies } => return TalkOrder::Shot { of, copies },
@@ -263,7 +270,7 @@ impl HelperDesk {
                 let clock = (!due.whole_day).then(|| zone.clock(due.at));
                 let what = copy::ask_reminder_when(&day, clock.as_deref());
                 let clear = when.is_clear();
-                self.ask.adding = Some((title.clone(), what, clear));
+                self.ask.adding.push_back((title.clone(), what, clear));
                 return TalkOrder::Remind {
                     title,
                     due: due.at,
@@ -341,12 +348,24 @@ impl HelperDesk {
             card.seen && card.until.is_none() && card.alert.mark == HelperMark::Answer
         });
         let failed = |title: &str| card(HelperMark::Failed, title);
+        let made = self.ask.made.as_ref().map(|(_, title)| title.clone());
+        let undone = self.ask.undoing.take().or(made).unwrap_or_default();
+        // "Undo that" is about the last thing that was done, also when it cannot be undone or did not work.
+        if !matches!(
+            done,
+            TalkDone::Answered { .. } | TalkDone::NotAnswered { .. } | TalkDone::ShotCancelled
+        ) {
+            self.ask.made = None;
+        }
+        if matches!(done, TalkDone::RemindersRefused | TalkDone::ReminderFailed) {
+            self.ask.adding.pop_front();
+        }
         let alert = match done {
             TalkDone::Reminded { id } => {
-                let Some((title, what, clear)) = self.ask.adding.take() else {
+                let Some((title, what, clear)) = self.ask.adding.pop_front() else {
                     return;
                 };
-                self.ask.made = Some(id.clone());
+                self.ask.made = Some((id.clone(), title.clone()));
                 let mut alert = card(HelperMark::Reminder, title)
                     .line(if clear {
                         copy::ASK_REMINDER_ADDED
@@ -362,8 +381,7 @@ impl HelperDesk {
                 .button(copy::AGENDA_SYSTEM_SETTINGS, HelperStep::AllowReminders),
             TalkDone::ReminderFailed => failed(copy::ASK_REMINDER_FAILED),
             TalkDone::Unmade { removed: true } => {
-                self.ask.made = None;
-                card(HelperMark::Finished, copy::ASK_REMINDER_REMOVED)
+                card(HelperMark::Finished, copy::ASK_REMINDER_REMOVED).line(undone)
             }
             TalkDone::Unmade { removed: false } => failed(copy::ASK_REMINDER_NOT_REMOVED),
             TalkDone::ShotSaved { path } => card(HelperMark::Shot, copy::ASK_SHOT_SAVED)

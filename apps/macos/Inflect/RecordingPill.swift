@@ -109,12 +109,18 @@ final class RecordingPill {
     /// The bar shows a dictation or a message about one.
     var busy: Bool {
         // Whatever the bar shows gives way to the card that says that Buddy listens.
-        if chatting { return false }
+        if chatting {
+            // Trouble during it is read first. Its card says too that the microphone is on.
+            if isTroubled, case .missed = state { return true }
+            return false
+        }
         return switch state {
         case nil, .alert, .heard(ready: true): false
         default: true
         }
     }
+    /// Something went wrong while the chat was open.
+    private var isTroubled = false
     /// The live chat is open. Its card is an alert of the desk, and says all the time that Buddy listens.
     var chatting = false {
         didSet {
@@ -122,6 +128,7 @@ final class RecordingPill {
             if chatting {
                 waveform = Waveform()
                 talking = false
+                isTroubled = false
             }
             view.update(waveform.levels)
             view.chat = chatting
@@ -311,8 +318,9 @@ final class RecordingPill {
             view.update(waveform.levels)
         case .partialText(let text): view.heard = Self.preview(text)
         case .error(let message):
-            // It is over with this, and the engine says so next.
-            chatting = false
+            // Also trouble that has nothing to do with the chat comes here, and then the microphone stays on. Only
+            // `chatEnded` takes the sign away.
+            isTroubled = true
             trouble(.missed(message))
         default: return false
         }

@@ -33,8 +33,10 @@ pub enum To {
 enum Where {
     /// "To Friday at 3"
     When(onset.engine.helper.ask.when.When)
-    /// "By an hour"
-    Later(u64)
+    /// "By an hour" and "by two days". Days are days of the calendar, also when the clocks change in between.
+    Later { days: i64, ms: i64 }
+    /// "Bring it forward by an hour"
+    Earlier { days: i64, ms: i64 }
     /// It was not said.
     Unsaid
 }
@@ -174,7 +176,13 @@ priv fn moved(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
     for i in from + 1..words.len() {
         // "Push the call back by an hour"
         let at = if word(words, i) is "back" | "forward" | "off" { i + 1 } else { i }
-        let .Some(to) = where_to(words, at, verb == "snooze") else { continue }
+        let .Some(said) = where_to(words, at, verb == "snooze") else { continue }
+        let is_forward = word(words, 1) == "forward" || word(words, i) == "forward" || word(words, i - 1) == "forward"
+        let to: Where = match said {
+            // To bring something forward makes it earlier. With "move" and "push" people mean both.
+            .Later { days, ms } if is_forward => if verb == "bring" { Where.Earlier { days, ms } } else { Where.Unsaid }
+            _ => said.clone()
+        }
         let name = words[from..i]
         if has_noun(name) || leans(name) || is_strong || verb is "move" | "push" | "shift" { return .Some(Wish { what: .Move(to), name: name_of(name), is_sure: has_noun(name) }) }
         return .None
@@ -192,7 +200,10 @@ priv fn where_to(words: [onset.engine.helper.ask.words.Word], from: u64, is_from
     let rest = onset.engine.helper.ask.words.written(words[if has_to { from + 1 } else { from }..])
     if rest.is_empty() { return .None }
     // "By an hour", "an hour"
-    if !(first is "to" | "until" | "till" | "on" | "at") && all_of("in $rest") is .Some(when) && when.length_ms() is .Some(length) { return .Some(if is_from_now || first == "in" { .When(when) } else { .Later(length) }) }
+    if !(first is "to" | "until" | "till" | "on" | "at") && all_of("in $rest") is .Some(when) && when.length_ms() is .Some(length) {
+        if is_from_now || first == "in" { return .Some(.When(when)) }
+        return .Some(if when.in_days() is .Some(days) { .Later { days, ms: 0 } } else { .Later { days: 0, ms: length.to_i64() } })
+    }
     if !has_to && !(first is "today" | "tomorrow" | "tonight" | "next") { return .None }
     for lead in ["", "on ", "at ", "in ", "on the "] { if all_of("$lead$rest") is .Some(when) { return .Some(.When(when)) } }
     .None
@@ -213,16 +224,23 @@ fn time_of(text: str) -> Option<Where> {
     .None
 }
 
+priv fn shifted(from: u64, whole_day: bool, days: i64, ms: i64, zone: onset.engine.helper.agenda.Zone) -> onset.engine.helper.ask.when.Due {
+    let (day, minute) = zone.local(from)
+    if whole_day {
+        let all = days + ms / (24 * 60 * MINUTE).to_i64()
+        return onset.engine.helper.ask.when.Due { at: zone.at(day + if all == 0 { if ms < 0 { -1 } else { 1 } } else { all }, 0), whole_day: true }
+    }
+    if days != 0 { return onset.engine.helper.ask.when.Due { at: zone.at(day + days, minute), whole_day: false } }
+    onset.engine.helper.ask.when.Due { at: std.num.max(from.to_i64() + ms, 0).to_u64(), whole_day: false }
+}
+
 /// When it is due after that. "To Friday" leaves the time as it was, and "to 4" the day.
 fn Where.due(w: Where, old: Open, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.when.Due {
     let was: Option<u64> = if old.whole_day { .None } else { old.due }
     let when = match w {
-        .Later(length) => {
-            // Of something that is overdue "an hour later" is an hour from now.
-            let from = std.num.max(old.due ?? now, now)
-            if old.whole_day { return onset.engine.helper.ask.when.Due { at: zone.at(zone.day(from) + (std.num.max(length / (24 * 60 * MINUTE), 1)).to_i64(), 0), whole_day: true } }
-            return onset.engine.helper.ask.when.Due { at: from + length, whole_day: false }
-        }
+        // Of something that is overdue "an hour later" is an hour from now.
+        .Later { days, ms } => return shifted(std.num.max(old.due ?? now, now), old.whole_day, days, ms, zone)
+        .Earlier { days, ms } => return shifted(old.due ?? now, old.whole_day, 0 - days, 0 - ms, zone)
         .Unsaid => return onset.engine.helper.ask.when.Due { at: old.due ?? now, whole_day: old.whole_day }
         .When(it) => it.clone()
     }
@@ -314,13 +332,14 @@ fn onset.engine.helper.Desk.find_reminder(mut d: onset.engine.helper.Desk, wish:
 pub fn onset.engine.helper.Desk.pick_reminder(mut d: onset.engine.helper.Desk, all: [Open], now: u64) -> onset.engine.helper.ask.Order {
     d.ask.chat.is_order_out = false
     let .Some(p) = d.ask.picking.take() else { return .Nothing }
-    let last: str = match d.ask.made { .Some(.Reminder { id }) | .Some(.Changed { id }) => id, _ => "" }
+    let last: str = match d.ask.made { .Some(.Reminder { id, .. }) | .Some(.Changed { id }) => id, _ => "" }
     let found = if p.wish.name.is_empty() { [one.clone() for one in all if one.id == last] } else { fitting(p.wish.name, p.wish.is_sure, all) }
     let is_statement = !p.wish.is_sure && p.wish.what is .Finish
     // Buddy cannot move an event, and what the user says of one is a question.
     let is_event = !p.wish.is_sure && !found.is_empty() && d.has_event(p.wish.name, now)
     if !p.wish.is_sure && (found.is_empty() || is_event || (is_statement && found.len() > 1)) { return d.ask_service(p.words, p.service, p.earlier, p.zone, now) }
     if found.len() == 1 { return d.change(found[0], p.wish.what, p.zone, now) }
+    d.ask.made = .None
     if found.is_empty() {
         d.ask.show(onset.engine.helper.ask.card(.Hint, onset.core.copy.change_none(onset.engine.helper.tidy(p.wish.name, onset.engine.helper.ask.NAME_CHARS)), onset.core.copy.CHANGE_NONE_ABOUT), now)
         return .Nothing

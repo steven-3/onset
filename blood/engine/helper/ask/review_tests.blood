@@ -1,0 +1,102 @@
+/// What parts of Buddy do to each other: undo after other orders, Escape before a card, two orders at once.
+namespace onset.engine.helper.ask
+
+priv fn after_a_reminder() -> Talk {
+    let talk = Talk {}
+    let _ = talk.say("Remind me at 5 to call the bank", TEN) == Order.Nothing
+    talk.desk.talk_done(.Reminded { id: "made" }, TEN)
+    let _ = talk.title(FREE, TEN).len()
+    talk
+}
+
+test "undo that after a skipped song leaves the reminder from hours ago" {
+    let talk = after_a_reminder()
+    let later = TEN + 4 * HOUR
+    assert talk.say("Next song", later) == Order.Play(.Next)
+    talk.desk.talk_done(.Played(.Done { play: .Next, title: "Blue", by: "Ada" }), later)
+    assert !(talk.say("Undo that", later) is .Unmake { .. })
+}
+
+test "undo that after a volume that was at its end already leaves the event" {
+    let talk = Talk {}
+    talk.has([], [])
+    assert talk.say("Put lunch with Ada on my calendar tomorrow at 1", TEN) is .AddEvent { .. }
+    talk.desk.talk_done(.EventAdded { id: "lunch" }, TEN)
+    let later = TEN + 4 * HOUR
+    assert talk.say("Turn it up", later) is .Turn(_)
+    let full = onset.engine.helper.ask.mac.Volume { percent: 100, is_muted: false }
+    talk.desk.talk_done(.Turned { before: .Some(full), now: .Some(full) }, later)
+    assert !(talk.say("Undo that", later) is .RemoveEvent { .. })
+}
+
+test "undo that after a change that failed leaves the reminder before it" {
+    let talk = after_a_reminder()
+    assert talk.say("Check off the milk", TEN + HOUR) is .FindReminders { .. }
+    assert talk.desk.pick_reminder(list(), TEN + HOUR) is .ChangeReminder { .. }
+    talk.desk.talk_done(.ReminderChanged { changed: false }, TEN + HOUR)
+    assert !(talk.say("Undo that", TEN + HOUR) is .Unmake { .. })
+}
+
+test "a reminder that is brought forward by an hour is due earlier" {
+    let talk = Talk {}
+    assert talk.say("Bring the dentist reminder forward by an hour", TEN) is .FindReminders { .. }
+    let .ChangeReminder { to: .Due { at, .. }, .. } = talk.desk.pick_reminder([open_one("Dentist", .Some(FRIDAY + 15 * HOUR), false)], TEN) else { assert false }
+    assert at < FRIDAY + 15 * HOUR
+}
+
+test "two days later is the same time of day also over the change to summer time" {
+    // The clocks of London go forward on March 29, 2026, at 1:00.
+    let change = (onset.engine.helper.ask.when.days(2026, 3, 29).to_u64() * 24 + 1) * HOUR
+    let zone = onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }, onset.engine.helper.agenda.Offset { since: change, seconds: 3600 }] }
+    let day = onset.engine.helper.ask.when.days(2026, 3, 28)
+    let dentist = open_one("Dentist", .Some(zone.at(day, 15 * 60)), false)
+    let .Some(wish) = onset.engine.helper.ask.change.understand("Postpone the dentist by two days") else { assert false }
+    let .Move(to) = wish.what else { assert false }
+    assert zone.clock(to.due(dentist, zone, zone.at(day, 9 * 60)).at) == "15:00"
+}
+
+test "a selection that is read when Escape comes goes to no service" {
+    let talk = Talk { choice: onset.core.settings.HelperSettings { talk: true, read_window: true, calendar: true, reminders: true } }
+    assert talk.say("Fix the grammar", TEN) is .ReadSelection
+    let _ = talk.desk.escape()
+    assert talk.desk.take_selection(marked(DRAFT), TEN) is .Nothing
+}
+
+test "a reminder that is added late is shown with its own title" {
+    // macOS asks for the permission at the first one, and meanwhile the user says the second.
+    let talk = Talk {}
+    assert talk.say("Remind me at 5 to call the bank", TEN) is .Remind { .. }
+    assert talk.say("Remind me at 6 to buy bread", TEN) is .Remind { .. }
+    talk.desk.talk_done(.Reminded { id: "bank" }, TEN)
+    assert talk.title(FREE, TEN) == "Call the bank"
+}
+
+test "undo that says what it took out, by voice and with the button" {
+    for by_voice in [true, false] {
+        let talk = after_a_reminder()
+        if by_voice { assert talk.say("Undo that", TEN) == Order.Unmake { id: "made" } }
+        talk.desk.talk_done(.Unmade { removed: true }, TEN)
+        assert talk.title(FREE, TEN) == onset.core.copy.ASK_REMINDER_REMOVED && (talk.desk.view(talk.choice, FREE, TEN).alert is .Some(alert) && alert.line == "Call the bank")
+        assert talk.say("Undo that", TEN) is .Nothing
+    }
+}
+
+test "a reminder that was refused leaves no title for the next one" {
+    let talk = Talk {}
+    assert talk.say("Remind me at 5 to call the bank", TEN) is .Remind { .. }
+    talk.desk.talk_done(.ReminderFailed, TEN)
+    assert talk.say("Remind me at 6 to buy bread", TEN) is .Remind { .. }
+    talk.desk.talk_done(.Reminded { id: "bread" }, TEN)
+    assert talk.title(FREE, TEN) == "Buy bread"
+}
+
+test "forward with another word than bring asks for the time, and a day of forward is a day" {
+    let .Some(wish) = onset.engine.helper.ask.change.understand("Move the dentist reminder forward by an hour") else { assert false }
+    assert wish.what is .Move(.Unsaid)
+    let .Some(wish) = onset.engine.helper.ask.change.understand("Bring forward the dentist reminder by a day") else { assert false }
+    let .Move(to) = wish.what else { assert false }
+    assert to.due(open_one("Dentist", .Some(FRIDAY + 15 * HOUR), false), onset.engine.helper.agenda.Zone {}, TEN).at == FRIDAY - 9 * HOUR
+    let .Some(wish) = onset.engine.helper.ask.change.understand("Push the dentist reminder back by an hour") else { assert false }
+    let .Move(to) = wish.what else { assert false }
+    assert to.due(open_one("Dentist", .Some(FRIDAY + 15 * HOUR), false), onset.engine.helper.agenda.Zone {}, TEN).at == FRIDAY + 16 * HOUR
+}

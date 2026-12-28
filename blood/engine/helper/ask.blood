@@ -147,9 +147,9 @@ priv enum Listening {
 
 /// What Buddy added or changed last, for "undo that".
 enum Made {
-    Reminder { id: str }
+    Reminder { id: str, title: str }
     Timer { id: u64 }
-    Event { id: str }
+    Event { id: str, title: str }
     /// How the volume was.
     Volume(onset.engine.helper.ask.mac.Volume)
     /// Text in another app, which only that can take back.
@@ -173,7 +173,7 @@ enum Lacking {
 struct Unfinished { wish: Lacking, until: u64 }
 
 /// The reminder or the event being added, as its card will show it.
-priv struct Adding { title: str, what: str, line: str }
+priv struct Adding { title: str, what: str, line: str, is_event: bool = false }
 
 /// The app that somebody wants to open. Where none has that name, the words may still be a question.
 struct Looking { name: str, is_sure: bool, is_whole: bool, words: str, service: Option<str>, earlier: Earlier, zone: onset.engine.helper.agenda.Zone }
@@ -188,7 +188,10 @@ struct Ask {
     asked: u64 = 0
     /// Of the card about threads that was shown last.
     last_number: u64 = 0
-    adding: Option<Adding> = .None
+    /// In the order in which they were said: macOS may ask for a permission while the next one comes.
+    adding: Vec<Adding> = []
+    /// What "undo that" is taking back, for the card that says so.
+    undoing: Option<Made> = .None
     made: Option<Made> = .None
     /// It outlives its card, whose place the next words take.
     unfinished: Option<Unfinished> = .None
@@ -400,6 +403,14 @@ fn Ask.cover(mut a: Ask, now: u64) {
 fn Ask.wait_for_words(mut a: Ask, wish: Lacking, now: u64) { a.unfinished = .Some(Unfinished { wish: wish.clone(), until: now + UNFINISHED_MS }) }
 
 /// Also ends the wait for an answer, and forgets what was asked before.
+priv fn Ask.is_looking(a: Ask) -> bool { a.looking is .Some(_) || a.selecting is .Some(_) || a.picking is .Some(_) }
+
+/// The first of those that are being written, which has its outcome now.
+priv fn Ask.added(mut a: Ask, is_event: bool) -> Option<Adding> {
+    for i in 0..a.adding.len() { if a.adding[i].is_event == is_event { return try { .Some(a.adding.remove(i)?) } catch { std.NotFound { .. } => .None } } }
+    .None
+}
+
 fn Ask.close(mut a: Ask) {
     a.card = .None
     a.asking = .None
@@ -464,7 +475,7 @@ priv fn onset.engine.helper.Desk.add_event(mut d: onset.engine.helper.Desk, wish
                         .At { start, end, whole_day } => {
                             let clock: Option<str> = if whole_day { .None } else { .Some(zone.clock(start)) }
                             let what = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(zone.day(start), zone.day(now)), clock)
-                            d.ask.adding = .Some(Adding { title: title.clone(), what, line: if whole_day { onset.core.copy.ASK_EVENT_ADDED_ALL_DAY } else { onset.core.copy.event_until(zone.clock(end)) } })
+                            d.ask.adding.push(Adding { title: title.clone(), what, line: if whole_day { onset.core.copy.ASK_EVENT_ADDED_ALL_DAY } else { onset.core.copy.event_until(zone.clock(end)) }, is_event: true })
                             return .AddEvent { title, start, end, whole_day }
                         }
                         .Neither => (onset.core.copy.ASK_EVENT_WHEN, onset.core.copy.ASK_EVENT_SAY_WHEN)
@@ -540,7 +551,10 @@ fn onset.engine.helper.Desk.ask_service(mut d: onset.engine.helper.Desk, words: 
 pub fn onset.engine.helper.Desk.pick_app(mut d: onset.engine.helper.Desk, apps: [onset.engine.helper.ask.launch.App], now: u64) -> Order {
     let .Some(looking) = d.ask.looking.take() else { return .Nothing }
     let found = onset.engine.helper.ask.launch.fitting(looking.name, apps, looking.is_whole)
-    if found.len() == 1 { return .OpenApp { path: found[0].path.clone() } }
+    if found.len() == 1 {
+        d.ask.made = .None
+        return .OpenApp { path: found[0].path.clone() }
+    }
     if found.is_empty() && !looking.is_sure { return d.ask_service(looking.words, looking.service, looking.earlier, looking.zone, now) }
     let name = onset.engine.helper.tidy(looking.name, NAME_CHARS)
     let alert = if found.is_empty() {
@@ -608,7 +622,10 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     if wish is .Question && onset.engine.helper.ask.change.understand(words) is .Some(of_reminder) { return d.find_reminder(of_reminder, words, service, earlier, zone, now) }
     if wish is .Question && !onset.engine.helper.ask.last_shot.is_meant(words) && onset.engine.helper.ask.launch.understand(words) is .Some(opens) {
         match opens {
-            .Page { address } => return .OpenPage { address }
+            .Page { address } => {
+                d.ask.made = .None
+                return .OpenPage { address }
+            }
             .App { name, is_sure, is_whole } => {
                 d.ask.looking = .Some(Looking { name, is_sure, is_whole, words: words.clone(), service: service.clone(), earlier: earlier.clone(), zone: zone.clone() })
                 return .FindApp
@@ -623,7 +640,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
                 let first = it.first(zone, now)
                 let what = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(zone.day(first.due.at), zone.day(now)), if first.due.whole_day { .None } else { .Some(zone.clock(first.due.at)) })
                 let title = onset.engine.helper.tidy(it.title, TITLE_CHARS)
-                d.ask.adding = .Some(Adding { title: title.clone(), what, line: onset.core.copy.ask_repeat_added(first.repeat.said(first.due.at, zone)) })
+                d.ask.adding.push(Adding { title: title.clone(), what, line: onset.core.copy.ask_repeat_added(first.repeat.said(first.due.at, zone)) })
                 return .Remind { title, due: first.due.at, whole_day: first.due.whole_day, repeats: .Some(first.repeat.clone()) }
             }
         }
@@ -632,9 +649,11 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     let alert = match wish {
         .Nothing | .NeverMind => return .Nothing
         .Undo => {
-            match d.ask.made.take() {
-                .Some(.Reminder { id }) => return .Unmake { id }
-                .Some(.Event { id }) => return .RemoveEvent { id }
+            let made = d.ask.made.take()
+            d.ask.undoing = made.clone()
+            match made {
+                .Some(.Reminder { id, .. }) => return .Unmake { id }
+                .Some(.Event { id, .. }) => return .RemoveEvent { id }
                 .Some(.Volume(it)) => return .Turn(onset.engine.helper.ask.mac.Turn { to: .Some(it.percent), is_muted: .Some(it.is_muted) })
                 .Some(.Timer { id }) => if d.timers.find(id) is .Some(_) {
                     d.timers.stop(id)
@@ -657,7 +676,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
             let due = when.due(zone, now)
             let clock: Option<str> = if due.whole_day { .None } else { .Some(zone.clock(due.at)) }
             let what = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(zone.day(due.at), zone.day(now)), clock)
-            d.ask.adding = .Some(Adding { title: title.clone(), what, line: if when.is_clear() { onset.core.copy.ASK_REMINDER_ADDED } else { onset.core.copy.ASK_REMINDER_NO_TIME } })
+            d.ask.adding.push(Adding { title: title.clone(), what, line: if when.is_clear() { onset.core.copy.ASK_REMINDER_ADDED } else { onset.core.copy.ASK_REMINDER_NO_TIME } })
             return .Remind { title, due: due.at, whole_day: due.whole_day }
         }
         .OpenThread => {
@@ -734,31 +753,45 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
     let again = ""
     let pages: Vec<onset.engine.helper.ask.sources.Source> = []
     let show: Option<onset.engine.helper.ask.show.Show> = .None
+    let last: Option<Made> = if d.ask.undoing.take() is .Some(it) { .Some(it) } else { d.ask.made.clone() }
+    let undone: str = match last { .Some(.Reminder { title, .. }) | .Some(.Event { title, .. }) => title, _ => "" }
+    // "Undo that" is about the last thing that was done, also when it cannot be undone or did not work.
+    if !(done is .Answered { .. } | .NotAnswered { .. } | .Looked { .. } | .ShotCancelled) { d.ask.made = .None }
     let alert = match done {
         .Reminded { id } => {
-            let .Some(added) = d.ask.adding.take() else { return }
-            d.ask.made = .Some(.Reminder { id: id.clone() })
+            let .Some(added) = d.ask.added(false) else { return }
+            d.ask.made = .Some(.Reminder { id: id.clone(), title: added.title.clone() })
             let made = card(.Reminder, added.title, added.line)
             onset.engine.helper.Alert { what: added.what.clone(), ..with_button(made, onset.core.copy.UNDO, .Unmake { id: id.clone() }) }
         }
-        .RemindersRefused => with_button(card(.Failed, onset.core.copy.ASK_REMINDER_REFUSED, onset.core.copy.ASK_REMINDER_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowReminders)
-        .ReminderFailed => card(.Failed, onset.core.copy.ASK_REMINDER_FAILED, "")
+        .RemindersRefused => {
+            let _ = d.ask.added(false)
+            with_button(card(.Failed, onset.core.copy.ASK_REMINDER_REFUSED, onset.core.copy.ASK_REMINDER_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowReminders)
+        }
+        .ReminderFailed => {
+            let _ = d.ask.added(false)
+            card(.Failed, onset.core.copy.ASK_REMINDER_FAILED, "")
+        }
         .Unmade { removed } => if removed {
-            d.ask.made = .None
-            card(.Finished, onset.core.copy.ASK_REMINDER_REMOVED, "")
+            card(.Finished, onset.core.copy.ASK_REMINDER_REMOVED, undone)
         } else {
             card(.Failed, onset.core.copy.ASK_REMINDER_NOT_REMOVED, "")
         }
         .EventAdded { id } => {
-            let .Some(added) = d.ask.adding.take() else { return }
-            d.ask.made = .Some(.Event { id: id.clone() })
+            let .Some(added) = d.ask.added(true) else { return }
+            d.ask.made = .Some(.Event { id: id.clone(), title: added.title.clone() })
             onset.engine.helper.Alert { what: added.what.clone(), ..with_button(card(.Event, added.title, added.line), onset.core.copy.UNDO, .UnmakeEvent { id: id.clone() }) }
         }
-        .EventRefused => with_button(card(.Failed, onset.core.copy.ASK_EVENT_REFUSED, onset.core.copy.ASK_EVENT_REFUSED_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings)
-        .EventFailed => card(.Failed, onset.core.copy.ASK_EVENT_FAILED, "")
+        .EventRefused => {
+            let _ = d.ask.added(true)
+            with_button(card(.Failed, onset.core.copy.ASK_EVENT_REFUSED, onset.core.copy.ASK_EVENT_REFUSED_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings)
+        }
+        .EventFailed => {
+            let _ = d.ask.added(true)
+            card(.Failed, onset.core.copy.ASK_EVENT_FAILED, "")
+        }
         .EventRemoved { removed } => if removed {
-            d.ask.made = .None
-            card(.Finished, onset.core.copy.ASK_EVENT_REMOVED, "")
+            card(.Finished, onset.core.copy.ASK_EVENT_REMOVED, undone)
         } else {
             card(.Failed, onset.core.copy.ASK_EVENT_NOT_REMOVED, "")
         }
@@ -869,7 +902,8 @@ pub fn onset.engine.helper.Desk.escape(mut d: onset.engine.helper.Desk) -> bool 
     if d.timers.is_on() { return d.timers.hush() }
     if d.ask.has_words || d.ask.threads.has_message() { return false }
     let was = d.ask.is_shown()
-    if was { d.ask.close() }
+    // Also what has no card yet: a selection that is read, a reminder or an app that is looked for.
+    if was || d.ask.is_looking() { d.ask.close() }
     was
 }
 

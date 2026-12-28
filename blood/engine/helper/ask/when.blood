@@ -82,6 +82,9 @@ fn When.on(w: When, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<i
 /// "In an hour" and "in 2 days", as a length.
 fn When.length_ms(w: When) -> Option<u64> { if w.after is .Some(after) { .Some(after) } else if w.day is .Some(.In(days)) && days > 0 { .Some(days.to_u64() * (24 * HOURS).to_u64() * MINUTE) } else { .None } }
 
+/// "In 2 days", which are days of the calendar.
+fn When.in_days(w: When) -> Option<i64> { if w.day is .Some(.In(days)) && days > 0 { .Some(days) } else { .None } }
+
 fn When.has_part(w: When) -> bool { w.part is .Some(_) }
 
 fn When.is_length(w: When) -> bool { w.after is .Some(_) }

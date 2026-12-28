@@ -90,10 +90,10 @@ test "a question without an answer lets the next one go on, and so do orders and
     c.say("Take a screenshot")
     c.talk.desk.talk_done(.NotAnswered { id: c.ids[0], why: .Offline }, c.now)
     c.look()
-    assert c.card().title == onset.core.copy.ASK_OFFLINE && c.talk.desk.ask.adding is .None
+    assert c.card().title == onset.core.copy.ASK_OFFLINE && c.talk.desk.ask.adding.is_empty()
     c.now += MOST_READING_MS
     c.look()
-    assert c.talk.desk.ask.adding is .Some(_)
+    assert !c.talk.desk.ask.adding.is_empty()
     c.now += MINUTE
     c.look()
     // The screenshot waits until the reminder is there.

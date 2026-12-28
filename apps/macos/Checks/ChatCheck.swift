@@ -125,7 +125,14 @@ extension Behavior {
         try expect(field(view).stringValue == "Half a question", "Typed words went with the chat")
         try expect(view.button(for: .dismiss)?.accessibilityPerformPress() == true, "The card has no close button")
         try await settle()
-        _ = try await begin()
+        view = try await begin()
+        // Trouble of something else, such as a download, ends no chat, and the microphone stays on.
+        tell(.error("Made-up download"))
+        try await settle()
+        try expect(pill.state?.message.contains("Made-up download") == true, "\(String(describing: pill.state))")
+        try listens(view, "With trouble of something else")
+        for _ in 0..<150 where card == nil { try await settle(100) }
+        try listens(view, "After trouble of something else")
         tell(.error("Made-up trouble"))
         tell(.chatEnded(answersTheRest: false))
         tell(.statusChanged(.ready))
