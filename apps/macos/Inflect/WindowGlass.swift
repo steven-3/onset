@@ -54,7 +54,9 @@ struct WindowGlass: View {
                     DesktopMaterial()
                 }
                 if let rail {
-                    PageTint(rail: rail, inset: GlassToken.inset, radius: GlassToken.sidebarRadius)
+                    // Overlap the rim by one point so fractional window positions never
+                    // expose an untinted seam between the two surfaces.
+                    PageTint(rail: rail, inset: GlassToken.inset + Space.hairline, radius: GlassToken.sidebarRadius)
                         .fill(Onset.pageTint, style: FillStyle(eoFill: true))
                 } else {
                     Onset.pageTint
@@ -96,7 +98,7 @@ private struct GlassBackground<S: InsettableShape>: View {
                 shape.fill(part.opaque)
             } else {
                 if #available(macOS 26, *) {
-                    Color.clear.glassEffect(part == .search ? .regular : .clear, in: shape)
+                    Color.clear.glassEffect(part == .search ? .regular : .clear, in: shape).clipShape(shape)
                 } else if part == .sheet || part == .popover {
                     DesktopMaterial().clipShape(shape)
                 }

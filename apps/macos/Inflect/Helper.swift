@@ -146,7 +146,7 @@ struct BuddyPage: View {
                         .accessibilityAddTraits(.isHeader)
                     let shortcut = store.settings.helper.talkShortcut.display
                     Text(store.settings.helper.talk ? "Hold \(shortcut) to ask about your day or set a reminder." :
-                            "Turn on voice control below, then hold \(shortcut) to ask about your day.")
+                            "Turn on \(CoreCopy.talkToOnset) below, then hold \(shortcut) to ask.")
                         .font(Type.body).muted()
                 }
             }.padding(.top, Space.row).frame(height: LayoutSize.header)
@@ -159,12 +159,8 @@ struct BuddyPage: View {
                             ConnectionRow(item: item) { sheet = store.act(on: item) }
                         }
                     }
-                    HStack(spacing: Space.small) {
-                        ForEach(["What’s next?", "What’s on tomorrow?", "What’s still open?"], id: \.self) { example in
-                            Text(example).pill()
-                        }
-                    }.padding(.leading, Space.unit).accessibilityElement(children: .combine)
-                        .accessibilityLabel("Try asking Buddy")
+                    Text("Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”")
+                        .font(Type.body).muted().padding(.leading, Space.unit)
                     TalkGroup()
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda

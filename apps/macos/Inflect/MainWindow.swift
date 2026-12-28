@@ -46,15 +46,8 @@ private struct Sidebar: View {
                 BloodRise().frame(height: GlassToken.sidebarRise)
                     .opacity(GlassToken.sidebarRiseOpacity)
                     .mask(alignment: .bottom) {
-                        // Let the dots climb the outside edge, leaving clear space under the status.
-                        VStack(spacing: 0) {
-                            HStack(spacing: 0) {
-                                Spacer()
-                                LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: compact ? Space.inset : Space.block)
-                            }
-                            Rectangle().frame(height: GlassToken.sidebarRise / 2 - Space.small)
-                        }
+                        LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                            .frame(height: GlassToken.sidebarRise / 2 - Space.small)
                     }
             }.clipShape(.rect(cornerRadius: GlassToken.sidebarRadius))
     }
