@@ -38,4 +38,20 @@ pub struct Limits {
     pub place_chars: u64 = 40
     pub line_chars: u64 = 200
     pub servers: u64 = 16
+
+    /// What the user asks for by voice. One question to a server, and all of them together.
+    pub look_answer_ms: u64 = 5_000
+    pub look_ms: u64 = 7_000
+    /// How many threads at work a server names, and how many that ended.
+    pub look_threads: u64 = 100
+    /// Of how many of them it says since when they work, or what they wait for. Each is a question of its own.
+    pub look_details: u64 = 12
+    /// What is read of threads for one answer: at most so many of them, the last messages of each, each
+    /// cut to so many characters, and so many characters of all together.
+    pub read_threads: u64 = 5
+    pub read_messages: u64 = 10
+    pub read_message_chars: u64 = 1_500
+    pub read_chars: u64 = 12_000
+    /// The longest message to a thread.
+    pub send_bytes: u64 = 16_000
 }

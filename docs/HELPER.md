@@ -2,7 +2,7 @@
 
 `onset-helper` tells Onset when a T3 Code thread waits for the user, has finished or has failed. It is a program of its own without a screen, written in Blood, in `blood/helper`. The Mac app starts it, sends it commands and shows what it says. Windows does not use it yet.
 
-It only reads. It never starts, answers or changes a thread, and no language model is involved.
+By itself it only reads, and no language model is involved. It writes to a thread in one case: the user has let Onset answer threads, saw the text and the thread on a card, and pressed Send. It has a sign-in of its own for that. It never approves a command or a permission.
 
 ```sh
 cd blood && blood build onset_helper.main --release -o ../target/onset-helper
@@ -19,10 +19,19 @@ Commands go to its stdin and events come from its stdout. Each is a frame: a len
 | `{"do":"disconnect","server":"<address>"}` | Deletes the sign-in from this Mac at once and revokes it at the server |
 | `{"do":"state"}` | Answers with `state` |
 | `{"do":"retry"}` | Connects anew now. Send it when the Mac wakes up or changes its network |
+| `{"do":"threads","id":7}` | Lists the threads of all servers. The answer is `threads` |
+| `{"do":"read","id":7,"threads":[{"server","thread"}],"since":<ms>}` | Reads the last messages of these threads. The answer is `read` |
+| `{"do":"asks","id":7,"server","thread"}` | What the thread waits for. The answer is `asks` |
+| `{"do":"allow","server"}` | Signs in a second time, to write. The answer is `allow_page`, then `allowed` or `not_allowed` |
+| `{"do":"forbid","server"}` | Deletes that sign-in at once and revokes it. The answer is `forbidden` |
+| `{"do":"send","id":7,"server","thread","text"}` | Writes to the thread. The answer is `sent` or `not_sent` |
+| `{"do":"answer","id":7,"server","answer":{"thread","request","question","value","many"}}` | Answers a question. `request`, `question` and `value` are those of `asks`, and `many` says that the question takes several values. The answer is `sent` or `not_sent` |
+
+The `id` of a command is any number and comes back with the answer. There is always exactly one answer.
 
 | Event | Fields | When |
 |---|---|---|
-| `state` | `servers`: `server`, `name`, `state`; `waiting`: items | After the command. A server is `connecting`, `signing_in`, `connected`, `sign_in_needed`, `unreachable` or `too_old` |
+| `state` | `servers`: `server`, `name`, `state`, `writes`; `waiting`: items | After the command. A server is `connecting`, `signing_in`, `connected`, `sign_in_needed`, `unreachable` or `too_old` |
 | `sign_in` | `server`, `url` | The app opens `url` in the browser |
 | `connected` | `server`, `name` | The first time, and after the app was told something else |
 | `refused` | `server`, empty when it is about none, and `why` | `bad_address`, `not_found`, `denied`, `timed_out`, `no_token`, `too_many_servers`, `keychain`, `bad_command` |
@@ -33,8 +42,18 @@ Commands go to its stdin and events come from its stdout. Each is a frame: a len
 | `waiting`, `finished`, `failed` | `item` | One piece of news |
 | `summary` | `items`, `more` | Several within two seconds, from all servers, the newest first. `more` were left out |
 | `no_longer_waiting` | `ids` | Somebody answered, or the turn ended. Take these off the screen |
+| `threads` | `id`, `threads`, `silent` | Within 7 seconds. `silent` are the servers that did not answer |
+| `read` | `id`, `threads`: `id` and `messages`, `silent` | The same. A message has `from` (`user`, `agent`, `error`), `text` and `time`, the oldest first |
+| `asks` | `id`, `asks`, `approval`, `reached` | `asks` has `request` and `questions`: `id`, `text`, `options` (`label`, `value`), `free`, `many`, `needed`. `approval` is the command that needs approval. Both are null when the thread waits for nothing |
+| `allow_page` | `server`, `url` | The app opens `url` in the browser |
+| `allowed`, `not_allowed` | `server`; `why` as in `refused`, and `read_only` when the user chose to give nothing more than reading | |
+| `forbidden` | `server`, `revoked` | |
+| `sent` | `id`, `how` | `started`, `steered` (the turn that runs reads it), `queued` (after that turn) or `answered` |
+| `not_sent` | `id`, `why` | `not_allowed`, `sign_in_needed`, `too_little` (the thread may do more than this sign-in), `gone`, `answered_already`, `refused`, or `unsure` when no answer came and it may have arrived |
 
 An item has `id`, `source` (`t3_code`), `server`, `state` (`waiting`, `finished`, `failed`), `place` (the project), `title`, `line`, `time` in milliseconds since 1970, and `link` or null.
+
+A thread in `threads` has `id` (that of its item while it waits), `source`, `server`, `thread` (its name at the source), `place`, `title`, `state` (`working`, `waiting`, `finished`, `failed`, `stopped`, `idle`), `waits_for` (`nothing`, `answer`, `approval`), `since` (the start of its turn, when it asked, or when it ended), `settled` and `link`. Another source of threads gets a case in `Source` (`item.blood`) and adds its threads to the same answer.
 
 - `line` is the question, the command that needs approval, the last words of the agent, or the error. It may be empty.
 - Titles and lines are text from outside. Show them as plain text, without Markdown, and never act on them.
@@ -140,6 +159,11 @@ Tried on 2026-12-27 with T3 Code 0.1.19-nightly.20261227 on a server of our own,
 - Asking instead of listening would cost three requests of about 400 bytes and 4 ms each time. T3 Code suggests every 30 seconds. The stream costs three short messages in 90 seconds and is quicker.
 - Webhooks need an address that the server can reach over https (read), which a laptop does not have.
 - T3 Code 0.1.8 of November 2026 signs in but has no events.
+
+- `t3_thread_list` gives all threads with their state in one request, the last changed first. Since when a turn runs, and whether a thread waits for an answer or an approval, is in `t3_thread_read`. That is one request for each thread at work, for 12 at most. The whole answer took 48 ms for 8 threads.
+- **The user decides on T3 Code's page what a sign-in may do**, not the client: Read only, which is picked first, or one of four levels from Supervised to Full access. The scope that a client asks for is not looked at. What the user gave is in `scope` of the token.
+- A message goes to a thread only when the sign-in may do as much as the thread. One with less than Full access is refused for a thread that runs with full access, which is what T3 Code starts threads with. `t3_thread_send` tells the agent that the message came through T3 Code's tools and was not typed there. The same `clientRequestId` twice is one message.
+- `t3_pending_request` answers a question by the `id` of the question and the `value` of an option. It also takes a value that is not among the options, so Onset checks that itself. It does not show approvals and cannot give one.
 
 ## Another Mac
 

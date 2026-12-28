@@ -1,7 +1,25 @@
 /// Follows one T3 Code server, on a thread of its own that sleeps until something arrives or is due.
 namespace onset_helper.server
 
-pub enum Order { Follow { token: str }, SignIn, SignOut, Retry }
+pub enum Order {
+    /// `writer` is the sign-in that may write, if there is one.
+    Follow { token: str, writer: Option<str> }
+    SignIn
+    SignOut
+    Retry
+    /// Gets a second sign-in, which may write, and ends it.
+    Allow
+    Forbid
+    /// What the user asks. `id` comes back with the answer.
+    Threads { id: u64 }
+    Read { id: u64, threads: Vec<str>, since: i64 }
+    Asks { id: u64, thread: str }
+    Send { id: u64, thread: str, text: str }
+    Answer { id: u64, answer: onset_helper.look.Answer }
+}
+
+/// Whether the streams end for it. What the user asks is answered beside them.
+fn Order.cuts(o: Order) -> bool { o is .Follow { .. } | .SignIn | .SignOut | .Retry | .Allow }
 
 /// What the office hears. `server` stands beside it.
 pub enum Report {
@@ -16,6 +34,16 @@ pub enum Report {
     TooOld
     News { item: onset_helper.item.Item }
     NoLongerWaiting { ids: Vec<str> }
+    /// The page to open for the sign-in that may write, and how it ended.
+    AllowPage { url: str }
+    Allowed { writer: str }
+    NotAllowed { why: onset_helper.sign_in.Refusal }
+    Forbidden { revoked: bool }
+    /// None when the server did not answer.
+    Threads { id: u64, threads: Option<Vec<onset_helper.look.Thread>> }
+    Read { id: u64, told: Option<Vec<onset_helper.look.Told>> }
+    Asks { id: u64, asks: Option<onset_helper.look.Asks>, approval: Option<str>, reached: bool }
+    Written { id: u64, result: Result<onset_helper.look.Delivery, onset_helper.look.Unsent> }
 }
 
 /// What the thread is started with.
@@ -64,6 +92,8 @@ struct Follower {
     server: str
     limits: onset_helper.limits.Limits
     token: Option<str> = .None
+    /// Used for a message or an answer of the user, and for nothing else.
+    writer: Option<str> = .None
     lines: Vec<Line> = []
     /// How far each stream was read, so that the next one goes on there.
     cursors: Vec<Option<str>>
@@ -94,6 +124,10 @@ pub fn run(move job: Job) needs { System } {
     loop {
         let taken = Shared.with_mutex(orders, { mut waiting => std.mem.replace(mut waiting, []) })
         for order in taken {
+            if !order.cuts() {
+                f.serve(order, client, office)
+                continue
+            }
             drop_tasks(mut tasks)
             f.lines = []
             f.up = false
@@ -142,12 +176,29 @@ fn Follower.obey(
     f.pause_ms = f.limits.first_pause_ms
     match order {
         .Retry => {}
-        .Follow { token } => { f.token = .Some(token.clone()) }
+        .Follow { token, writer } => {
+            f.token = .Some(token.clone())
+            f.writer = writer.clone()
+        }
+        .Allow => {
+            let old = f.writer.clone()
+            let signed_in = try onset_helper.sign_in.run(client, f.server, true, f.limits,
+                { url => f.tell(office, .AllowPage { url: url.clone() }) },
+                { => is_wanted_elsewhere(orders) })
+            match signed_in {
+                .Ok(token) => {
+                    if old is .Some(before) { let _ = onset_helper.sign_in.revoke(client, f.server, before, f.limits) }
+                    f.writer = .Some(token.clone())
+                    f.tell(office, .Allowed { writer: token.clone() })
+                }
+                .Err(why) => f.tell(office, .NotAllowed { why })
+            }
+        }
         .SignIn => {
             let old = f.token.clone()
-            let signed_in = try onset_helper.sign_in.run(client, f.server, f.limits,
+            let signed_in = try onset_helper.sign_in.run(client, f.server, false, f.limits,
                 { url => f.tell(office, .Page { url: url.clone() }) },
-                { => Shared.with_mutex(orders, { mut waiting => waiting.any({ next => next is .SignIn | .SignOut }) }) })
+                { => is_wanted_elsewhere(orders) })
             match signed_in {
                 .Ok(token) => {
                     // One sign-in for each server, or the old one stays in T3 Code's list.
@@ -166,10 +217,43 @@ fn Follower.obey(
         .SignOut => {
             let token = std.mem.replace(mut f.token, .None)
             let revoked = token is .Some(there) && onset_helper.sign_in.revoke(client, f.server, there, f.limits)
+            if std.mem.replace(mut f.writer, .None) is .Some(writer) { let _ = onset_helper.sign_in.revoke(client, f.server, writer, f.limits) }
             let _ = f.watch.end()
             f.start_over()
             f.tell(office, .SignedOut { revoked })
         }
+        _ => ()
+    }
+}
+
+/// Another order makes the page in the browser useless.
+fn is_wanted_elsewhere(orders: Shared<std.sync.Mutex<Vec<Order>>>) -> bool {
+    Shared.with_mutex(orders, { mut waiting => waiting.any({ next => next is .SignIn | .SignOut | .Allow | .Forbid }) })
+}
+
+/// What needs no new streams.
+fn Follower.serve(mut f: Follower, order: Order, client: onset.os.mac.http.Client, office: std.sync.Sink<onset_helper.Word>) needs { System } {
+    match order {
+        .Forbid => {
+            let writer = std.mem.replace(mut f.writer, .None)
+            f.tell(office, .Forbidden { revoked: writer is .Some(token) && onset_helper.sign_in.revoke(client, f.server, token, f.limits) })
+        }
+        .Threads { id } => {
+            let threads: Option<Vec<onset_helper.look.Thread>> = try f.threads(client)
+            f.tell(office, .Threads { id, threads })
+        }
+        .Read { id, threads, since } => {
+            let told: Option<Vec<onset_helper.look.Told>> = try f.read(client, threads, since)
+            f.tell(office, .Read { id, told })
+        }
+        .Asks { id, thread } => {
+            let asks: Option<Option<onset_helper.look.Asks>> = try f.asks(client, thread)
+            let approval: Option<Option<str>> = if asks is .Some(.None) { try f.approval(client, thread) } else { .Some(.None) }
+            f.tell(office, .Asks { id, reached: asks is .Some(_) && approval is .Some(_), asks: asks ?? .None, approval: approval ?? .None })
+        }
+        .Send { id, thread, text } => f.tell(office, .Written { id, result: f.send(client, thread, text) })
+        .Answer { id, answer } => f.tell(office, .Written { id, result: f.answer(client, answer) })
+        _ => ()
     }
 }
 
