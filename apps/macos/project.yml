@@ -41,6 +41,11 @@ targets:
                   fi
               fi
           done
+          # Xcode takes the names out after this.
+          if test "$CONFIGURATION" = Release; then
+              mkdir -p "$SRCROOT/.build/Symbols"
+              strip -S "$TARGET_BUILD_DIR/$EXECUTABLE_PATH" -o "$SRCROOT/.build/Symbols/Onset"
+          fi
     sources:
       - Inflect
       - path: Resources
@@ -80,11 +85,12 @@ targets:
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: YES
       configs:
-        # Debug symbols record where each source file was compiled, home folder included.
+        # Debug symbols record where each source file was compiled, home folder included. The names of
+        # functions are 3 to 6 MB. .build/Symbols keeps the program with them, for crash reports.
         Release:
           DEPLOYMENT_POSTPROCESSING: YES
           STRIP_INSTALLED_PRODUCT: YES
-          STRIP_STYLE: debugging
+          STRIP_STYLE: non-global
 schemes:
   Inflect:
     build:

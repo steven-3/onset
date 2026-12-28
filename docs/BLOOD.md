@@ -194,7 +194,7 @@ Rust ended the app or the keyboard when it panicked. A trap in Blood ends the ca
 
 ### One ggml
 
-Both runtimes run on one `ggml`, the 1.1.0 that transcribe.cpp 0.6.0 brings, and neither is patched. llama.cpp comes from the same crate as in the Rust helper and leaves its own `ggml` out when a project around it has one, so `blood/runtimes/CMakeLists.txt` is all it takes. `scripts/build-runtimes.sh` builds it.
+Both runtimes run on one `ggml`, the 1.1.0 that transcribe.cpp 0.6.0 brings, and its Metal part has a change of ours (see "Metal, already compiled"). llama.cpp comes from the same crate as in the Rust helper and leaves its own `ggml` out when a project around it has one, so `blood/runtimes/CMakeLists.txt` is all it takes. `scripts/build-runtimes.sh` builds it.
 
 - **An update of either runtime can break this.** llama.cpp is written for the `ggml` it brings. If it asks for something newer, the build fails or an operation changes. After an update run `check.py speech` and `check.py language` (below) with a model of each family.
 - Speech uses the same `ggml` as before. For the language model it is another version, and its numbers differ in the last digits for Qwen3.5: by 0.011 at most, before a word is chosen. At the temperatures the app uses (0 and 0.2) all answers were the same. At 1.2, 2 of 12 were not.
@@ -218,7 +218,55 @@ Measured on an M4 with 16 GB, the same recordings and requests to both. Every te
 
 A range is the middle of a run, in both orders, on a Mac that other work kept busy. Differences of a few milliseconds or megabytes say nothing. One run of the Rust with Parakeet right after it was first started is left out of the times.
 
-The model decides nearly all of the memory and the time, so both languages are alike there. What gets smaller is the download. The first start of a new program takes about 5 s, because macOS then compiles the Metal programs in it. That is so for both, and once after every update.
+The model decides nearly all of the memory and the time, so both languages are alike there. What gets smaller is the download. The numbers above are from before "Metal, already compiled", which takes about 35 MB off each helper in Blood.
+
+### Metal, already compiled
+
+ggml brings its Metal programs as text, 5.7 MB of it, and macOS compiled all 37 at the first start. `scripts/metal-pack.py` now compiles them when the runtimes are built, and `ggml-metal-device.m` loads the result (`GGML_METAL_PACKED`, in `vendor/transcribe-cpp-sys.patch`). The Rust helpers still carry the text.
+
+| M4, Cohere Nano Q4, from the start of the helper to its first text | Text | Compiled |
+|---|---|---|
+| Metal programs this Mac has never seen | 5.1 and 5.3 s | 1.0, 1.2 and 1.8 s |
+| Another helper at the same place, as after an update | 0.27 to 0.35 s | 0.20 to 0.43 s |
+| A second start | 0.16 to 0.33 s | 0.15 to 0.48 s |
+| Memory after a text, Cohere Nano Q4 | 122 to 128 MB | 85 to 89 MB |
+| Memory after an answer, Qwen2.5 1.5B Q4 | 212 to 214 MB | 177 to 178 MB |
+
+- **The 5 s did not come after every update.** macOS keeps what it compiled by its text, also when the program around it is another. But it lost it at times: 5 of about 30 starts of a known program at a new place compiled everything again, and we did not find out why. Now there is no text to compile. What is left of a first start is macOS turning the kernels that a model asks for into code for this chip.
+- The memory was the 37 compiled libraries, which stayed in the process.
+- **331 of 958 kernels are in the program.** Left out is what no file in the catalog has: a compressed attention cache, mixtures of experts, bf16 weights, quantizations below q4_K and rare ones, and heads of another size than 64, 128 or 256. All variants that ggml chooses for other chips stay. How we know: the tensor types were read from the files of all models in the catalog, and a trace of twelve models here (Cohere, Parakeet with the speaker model, Whisper, Qwen2.5, Qwen3, Qwen3.5, Granite and its hybrid) asked for 101 kernels, none of them missing.
+- **Any other kernel still works.** The text of all kernels is in the program too, 97 KB compressed. When one is asked for that is not there, or the compiled library does not load, all are compiled as before: 5 s once, and 50 MB. Checked with a damaged library and with a kernel taken out, on the ordinary way and on that of an M5, which `GGML_METAL_TENSOR_ENABLE=1` turns on here: the same text each time.
+- To see whether a model uses the text, look at `idle_mb` and `used_mb` of `blood/worker/check.py`: it takes 50 MB more.
+- Building needs Apple's compiler for Metal: `xcodebuild -downloadComponent MetalToolchain`, 0.8 GB. With an SDK older than macOS 26 the kernels for an M5 are left out, and an M5 then compiles the text.
+
+Every text was the same, and so was the time: with both helpers loaded and asked in turn, the new one took 0.99 to 1.04 times as long, and the old one against itself 1.01. The compiled library is for macOS 14.0 and Metal 3.1. **It has not run on macOS 14 or 15, nor on another chip than this M4.**
+
+### Smaller helper
+
+transcribe.cpp and llama.cpp are built with `-Os`, and ggml, which does the counting, with `-O3`. That takes the helper from 11.00 to 10.36 MB, and from 4.2 to 3.9 MB compressed. Asked in turn with the helper before it, it took 0.998 (Cohere), 1.004 (Parakeet) and 1.000 times (Qwen2.5 1.5B) as long, with the same texts.
+
+Not done:
+
+- The Blood part with `--opt z`: 0.26 MB less, 0.1 MB compressed. From release to text it was 3 and 4 % slower in two runs, which is close to noise, but it is the wrong place to save.
+- Speech models that the catalog does not offer: transcribe.cpp knows 25 families, and people can add any of them from Hugging Face.
+- `strip -x` finds nothing in the helper: Blood has already left the names out.
+
+### Memory that is given back
+
+After some long recordings, most of what the speech helper held was memory that it had freed: macOS keeps large pieces for the next use, about 100 MB of them (`Malloc Large (empty)` in `vmmap`), in Rust too. `malloc_zone_pressure_relief` does nothing about it on macOS 27, and only the variable `MallocLargeCache=0` does, which malloc reads when a program starts. `onset_worker.c.give_back_memory` sets it and has the helper start once more in its place, the same process with the same pipes, which takes 3 ms.
+
+| M4, both changes together | Before | Now |
+|---|---|---|
+| Speech, Cohere Nano Q4, after 54 recordings, and the most | 285, 328 MB | 82, 158 MB |
+| Language, Qwen2.5 1.5B Q4, after 16 answers | 214 MB | 161 MB |
+| Time of a recording, of an answer, asked in turn | 1 | 1.009, 1.001 |
+| Release to text with the speaker model | 1 | 0.997 |
+
+The variable is in no documentation of Apple's, but malloc has had it for many versions. A macOS that drops it does as before.
+
+With both helpers changed and the same engine in Blood, 288 recordings of people: every text the same, and the most that all three processes took went from 543 to 347 MB (app 64 and 63, speech 254 and 120, rewriting 225 and 164). 18 of them at speaking pace: 68 and 62 ms from release to text in the middle, 416 and 276 MB.
+
+**What is left of the engine's own memory.** At rest it takes 1.7 to 1.8 MB, the Rust 0.8 to 0.9. The heap has nine pieces of 1 MB in it, one for each thread: Blood's runtime gives every thread a region of its own, of which a few pages are used. With the stacks of five more threads than in Rust that is the difference, and fewer threads would be another engine. After 80 dictations it was 8 to 9 MB against 5.5 to 6, and 5 against 4.3 with `MallocLargeCache=0`, with the same time to the paste. The app would get that from `LSEnvironment` in its `Info.plist`. It is not done, because nobody has tried it with the real app.
 
 Texts compared: Cohere Nano, Parakeet and Whisper Turbo on the recordings in `fixtures`, whole and with a preview, and Cohere with the speaker model on two voices of the Mac. Qwen3 1.7B, Qwen3.5 0.8B, Qwen2.5 0.5B, Granite 4.0 350M and Granite 4.0 H 1B with 12 requests each.
 

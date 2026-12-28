@@ -31,6 +31,10 @@ static const NSInteger MTLGPUFamilyMetal4_GGML = 5002;
 // MTLLanguageVersion4_0 is not present in older SDKs
 static const NSUInteger MTLLanguageVersion4_0_GGML = 4 << 16;
 
+#if GGML_METAL_PACKED
+#include <compression.h>
+#endif
+
 #if !GGML_METAL_EMBED_LIBRARY
 // Here to assist with NSBundle Path Hack
 @interface GGMLMetalClass : NSObject
@@ -177,6 +181,12 @@ struct ggml_metal_library {
 
     // kernels from a second metallib, resolved ahead of the combined library
     NSSet<NSString *> * override_fns;
+
+#if GGML_METAL_PACKED
+    // objs[0] has only some of the kernels. The others are compiled from source, when one is asked for.
+    bool packed;
+    ggml_metal_library_t from_source;
+#endif
 
     ggml_metal_device_t dev;
     ggml_metal_pipelines_t pipelines; // cache of compiled pipelines
@@ -446,14 +456,50 @@ static NSString * ggml_metal_find_metallib(NSBundle * bundle, NSString * name) {
     return path_lib;
 }
 
-ggml_metal_library_t ggml_metal_library_init(ggml_metal_device_t dev) {
-    id<MTLDevice> device = ggml_metal_device_get_obj(dev);
+#if GGML_METAL_PACKED
+// What Onset's scripts/metal-pack.py puts beside this library.
+extern const char ggml_metal_pack_library[], ggml_metal_pack_library_end[];
+extern const char ggml_metal_pack_tensor[],  ggml_metal_pack_tensor_end[];
+extern const char ggml_metal_pack_sources[], ggml_metal_pack_sources_end[];
+extern const uint64_t ggml_metal_pack_text_size;
 
-    ggml_metal_library_t res = calloc(1, sizeof(struct ggml_metal_library));
-    res->dev       = dev;
-    res->pipelines = ggml_metal_pipelines_init();
-    res->lock      = [NSLock new];
+static id<MTLLibrary> ggml_metal_pack_load(id<MTLDevice> device, const char * start, const char * end) {
+    if (start == end) {
+        return nil;
+    }
+    NSError * error = nil;
+    dispatch_data_t data = dispatch_data_create(start, end - start, NULL, ^{});
+    id<MTLLibrary> lib = [device newLibraryWithData:data error:&error];
+    dispatch_release(data);
+    if (!lib) {
+        GGML_LOG_WARN("%s: %s\n", __func__, [[error description] UTF8String]);
+    }
+    return lib;
+}
 
+// All kernels from their sources, as without the pack.
+static bool ggml_metal_pack_compile(ggml_metal_library_t res, id<MTLDevice> device, NSDictionary * prep) {
+    const size_t size = ggml_metal_pack_text_size;
+    char * text = malloc(size);
+    const char ** starts = calloc(GGML_METAL_LIB_COUNT, sizeof(char *));
+    bool ok = compression_decode_buffer((uint8_t *) text, size, (const uint8_t *) ggml_metal_pack_sources,
+            ggml_metal_pack_sources_end - ggml_metal_pack_sources, NULL, COMPRESSION_LZMA) == size;
+    for (size_t kind = 0, at = 0; ok && kind < GGML_METAL_LIB_COUNT; ++kind) {
+        starts[kind] = text + at;
+        at += strnlen(text + at, size - at) + 1;
+        ok = at <= size;
+    }
+    ok = ok && ggml_metal_library_compile_all(res, device, prep, ^NSString * (int kind, NSError ** err) {
+        (void) err;
+        return [[NSString alloc] initWithUTF8String:starts[kind]];
+    }, "packed sources");
+    free(starts);
+    free(text);
+    return ok;
+}
+#endif
+
+static NSDictionary * ggml_metal_library_macros(ggml_metal_device_t dev) {
     // shared MTLCompileOptions preprocessor macros (matches the build-time defines)
     NSMutableDictionary * prep = [NSMutableDictionary dictionary];
     if (ggml_metal_device_get_props(dev)->has_bfloat) {
@@ -465,8 +511,43 @@ ggml_metal_library_t ggml_metal_library_init(ggml_metal_device_t dev) {
 #if GGML_METAL_EMBED_LIBRARY
     [prep setObject:@"1" forKey:@"GGML_METAL_EMBED_LIBRARY"];
 #endif
+    return prep;
+}
 
-#if GGML_METAL_EMBED_LIBRARY
+ggml_metal_library_t ggml_metal_library_init(ggml_metal_device_t dev) {
+    id<MTLDevice> device = ggml_metal_device_get_obj(dev);
+
+    ggml_metal_library_t res = calloc(1, sizeof(struct ggml_metal_library));
+    res->dev       = dev;
+    res->pipelines = ggml_metal_pipelines_init();
+    res->lock      = [NSLock new];
+
+    NSDictionary * prep = ggml_metal_library_macros(dev);
+
+#if GGML_METAL_PACKED
+    res->objs[0]        = ggml_metal_pack_load(device, ggml_metal_pack_library, ggml_metal_pack_library_end);
+    res->single_library = true;
+    res->packed         = true;
+    if (res->objs[0] && ggml_metal_device_get_props(dev)->has_tensor) {
+        id<MTLLibrary> lib_mm = ggml_metal_pack_load(device, ggml_metal_pack_tensor, ggml_metal_pack_tensor_end);
+        if (lib_mm) {
+            res->objs[GGML_METAL_LIB_MUL_MM] = lib_mm;
+            res->override_fns                = [[NSSet setWithArray:[lib_mm functionNames]] retain];
+        } else {
+            [res->objs[0] release];
+            res->objs[0] = nil;
+        }
+    }
+    if (!res->objs[0]) {
+        res->single_library = false;
+        res->packed         = false;
+        if (!ggml_metal_pack_compile(res, device, prep)) {
+            ggml_metal_library_free(res);
+            return NULL;
+        }
+    }
+    return res;
+#elif GGML_METAL_EMBED_LIBRARY
     GGML_LOG_INFO("%s: using embedded metal library\n", __func__);
 
     // start/end symbols emitted by CMake (see CMakeLists.txt), one pair per kind
@@ -690,6 +771,10 @@ void ggml_metal_library_free(ggml_metal_library_t lib) {
         [lib->override_fns release];
     }
 
+#if GGML_METAL_PACKED
+    ggml_metal_library_free(lib->from_source);
+#endif
+
     ggml_metal_pipelines_free(lib->pipelines);
 
     [lib->lock release];
@@ -773,6 +858,29 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_compile_pipeline(ggml_
         } else {
             mtl_function = [mtl_lib newFunctionWithName:base_func constantValues:cv->obj error:&error];
         }
+#if GGML_METAL_PACKED
+        if (!mtl_function && lib->packed) {
+            if (!lib->from_source) {
+                GGML_LOG_WARN("%s: '%s' is not in the pack, compiling the sources\n", __func__, base);
+                ggml_metal_library_t all = calloc(1, sizeof(struct ggml_metal_library));
+                all->dev       = lib->dev;
+                all->pipelines = ggml_metal_pipelines_init();
+                all->lock      = [NSLock new];
+                if (ggml_metal_pack_compile(all, ggml_metal_device_get_obj(lib->dev), ggml_metal_library_macros(lib->dev))) {
+                    lib->from_source = all;
+                } else {
+                    ggml_metal_library_free(all);
+                }
+            }
+            NSNumber * idx = lib->from_source ? lib->from_source->fn_to_lib[base_func] : nil;
+            if (idx) {
+                error   = nil;
+                mtl_lib = lib->from_source->objs[[idx intValue]];
+                mtl_function = cv ? [mtl_lib newFunctionWithName:base_func constantValues:cv->obj error:&error]
+                                  : [mtl_lib newFunctionWithName:base_func];
+            }
+        }
+#endif
         if (!mtl_function) {
             [lib->lock unlock];
 
