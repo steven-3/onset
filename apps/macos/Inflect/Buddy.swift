@@ -5,6 +5,30 @@ import InflectCore
 enum Buddy: CaseIterable {
     case idle, listening, thinking, answering, waiting, reminder, done, failed, sleeping
 
+    struct Source {
+        let name: String
+        let icon: NSImage?
+
+        // Use the installed app's icon, also when a Nightly build handles its links.
+        private static let t3Code = Source(
+            name: SettingMeta.groupLabel("helper.waiting"),
+            icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.t3tools.t3code")
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        )
+
+        static func forAlert(_ alert: HelperAlert) -> Source? {
+            switch alert.mark {
+            case .waiting, .finished, .failed:
+                switch alert.step {
+                case .open(let id) where id.hasPrefix("t3_code:"): .t3Code
+                case .show: .t3Code // The engine currently groups T3 threads only.
+                default: nil
+                }
+            default: nil
+            }
+        }
+    }
+
     struct Badge {
         let pose: Buddy
         let symbol: String
@@ -230,26 +254,48 @@ enum Buddy: CaseIterable {
     final class Menu {
         private var glance: Task<Void, Never>?
         private var shown: Buddy?
+        private let canGlance: () -> Bool
+        #if BEHAVIOR
+        private(set) var glances = 0
+        #endif
+
+        init(canGlance: @escaping () -> Bool = { HelperAgent.canGlance }) {
+            self.canGlance = canGlance
+        }
+
+        static func permitsGlance(away: Bool, idle: UInt64, lowPower: Bool, reduced: Bool) -> Bool {
+            !away && idle < UInt64(DesignTokens.DurationMs.buddyIdleLimit) && !lowPower && !reduced
+        }
 
         func show(_ pose: Buddy?, on button: NSStatusBarButton?) {
             guard shown != pose, let button else { return }
             shown = pose
             glance?.cancel()
             guard let pose else { return }
-            button.image = pose.image
+            let still = pose.image
+            button.image = still
             guard pose == .idle else { return }
-            glance = Task { [weak button] in
+            glance = Task { [weak self, weak button] in
                 var left = true
+                let delay = DesignTokens.DurationMs.buddyRestMin...DesignTokens.DurationMs.buddyRestMax
+                // Seven frames keep each step within an eye stroke at 18 pt. Frame four is the blink.
+                let steps: [CGFloat] = [1 / 7, 2 / 7, 3 / 7, 0.59, 5 / 7, 6 / 7, 1]
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyRest))
-                    guard !Task.isCancelled, button != nil else { return }
-                    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { continue }
-                    let start = CACurrentMediaTime()
-                    while !Task.isCancelled {
-                        let t = min(1, (CACurrentMediaTime() - start) / DesignTokens.DurationSeconds.buddyGlance)
-                        button?.image = Buddy.glance(t, left: left).image
-                        if t == 1 { break }
-                        try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyFrame))
+                    try? await Task.sleep(for: .milliseconds(Int.random(in: delay)))
+                    guard !Task.isCancelled, let self, let button else { return }
+                    guard canGlance() else { continue }
+                    for t in steps {
+                        if t == 1 {
+                            button.image = still
+                            #if BEHAVIOR
+                            glances += 1
+                            #endif
+                            break
+                        }
+                        button.image = Buddy.glance(t, left: left).image
+                        try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyGlance / steps.count))
+                        guard !Task.isCancelled else { return }
+                        guard canGlance() else { button.image = still; break }
                     }
                     left.toggle()
                 }

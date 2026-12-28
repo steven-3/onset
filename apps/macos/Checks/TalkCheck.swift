@@ -134,37 +134,42 @@ extension Behavior {
         print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, answers that grow, Escape")
     }
 
+    /// Five minutes on a real status item. A locked build Mac can exercise the animation too.
+    /// Simulating activity still pays for every system query and never injects input.
     static func checkBuddyIdle() async throws {
         let item = NSStatusBar.system.statusItem(withLength: LayoutSize.statusItem)
         defer { NSStatusBar.system.removeStatusItem(item) }
         guard let button = item.button else { throw EngineFailure(message: "Missing status button") }
-        let menu = Buddy.Menu()
+        let active = CommandLine.arguments.contains("--simulate-active")
+        var simulated = 0
+        let menu = Buddy.Menu {
+            if HelperAgent.canGlance { return true }
+            if active { simulated += 1 }
+            return active
+        }
         menu.show(.idle, on: button)
         defer { menu.show(nil, on: button) }
         try await Task.sleep(for: .seconds(1))
-        for _ in 1...5 {
-            let first = button.image
-            let start = CACurrentMediaTime()
-            let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
-            let quiet = DesignTokens.DurationMs.buddyRest / 2
-            try await Task.sleep(for: .milliseconds(quiet))
-            let idle = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
-            if first === button.image {
-                print(String(format: "Between glances, %.3f%% of a core", 100 * idle / (CACurrentMediaTime() - start)))
-            }
-            let interval = DesignTokens.DurationMs.buddyRest + DesignTokens.DurationMs.buddyGlance + 100
-            try await Task.sleep(for: .milliseconds(interval - quiet))
+        let start = CACurrentMediaTime()
+        let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        for minute in 1...5 {
+            try await Task.sleep(for: .seconds(max(0, start + Double(minute * 60) - CACurrentMediaTime())))
             let seconds = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
             let elapsed = CACurrentMediaTime() - start
             precondition(button.image?.isTemplate == true)
-            let moved = first !== button.image
-            precondition(moved || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            print(String(format: "Buddy idle, %.4f CPU seconds in %.3f seconds, %.3f%% of a core, glance %@", seconds, elapsed,
-                         100 * seconds / elapsed, moved ? "yes" : "no"))
+            print(String(format: "Buddy %.4f CPU seconds in %.3f seconds, %.4f%% of a core, %d glances, %d simulated activity checks",
+                         seconds, elapsed, 100 * seconds / elapsed, menu.glances, simulated))
         }
+        if active { precondition((2...4).contains(menu.glances)) }
     }
 
     private static func checkBuddyControls() async throws {
+        let limit = UInt64(DesignTokens.DurationMs.buddyIdleLimit)
+        precondition(Buddy.Menu.permitsGlance(away: false, idle: limit - 1, lowPower: false, reduced: false))
+        precondition(!Buddy.Menu.permitsGlance(away: true, idle: 0, lowPower: false, reduced: false))
+        precondition(!Buddy.Menu.permitsGlance(away: false, idle: limit, lowPower: false, reduced: false))
+        precondition(!Buddy.Menu.permitsGlance(away: false, idle: 0, lowPower: true, reduced: false))
+        precondition(!Buddy.Menu.permitsGlance(away: false, idle: 0, lowPower: false, reduced: true))
         let engine = MockEngineClient()
         engine.settings.helper.talk = true
         engine.settings.providers = [ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
@@ -207,9 +212,10 @@ extension Behavior {
         var opened = false
         pill.openUpdate = { opened = true }
         pill.offerUpdate("1.2.3")
-        try await Task.sleep(for: .milliseconds(300))
+        await view.waitForCard()
+        precondition(view.state.buddy == .idle)
         try press(CoreCopy.helperOpen)
-        try await Task.sleep(for: .milliseconds(300))
+        await view.waitForCard()
         precondition(opened && pill.isGone)
         print("PASS pin, unpin, typed follow-up, close and opening a ready update")
     }
@@ -233,9 +239,9 @@ extension Behavior {
             pill.receive(.talkStarted)
             pill.receive(.statusChanged(.recording(.hold)))
             pill.receive(.partialText(question))
-            try await Task.sleep(for: .milliseconds(300))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
                   let view = window.contentView as? PillView else { throw EngineFailure(message: "Missing conversation") }
+            await view.waitForCard()
             let anchor = window.frame.maxY
             let width = view.displayed.width
             let leading = view.displayed.leading
@@ -259,11 +265,11 @@ extension Behavior {
                 precondition(frame.layers[0].face.message.joined(separator: " ") == next.line.trimmingCharacters(in: .whitespaces))
             }
             precondition(announcements.isEmpty && view.button(for: .copyAnswer) == nil)
-            try await Task.sleep(for: .milliseconds(250))
+            await view.waitForCard()
             let tall = view.displayed.height
             pill.tell(reply)
             precondition(view.displayed.height == tall && window.frame.maxY == anchor)
-            try await Task.sleep(for: .milliseconds(250))
+            await view.waitForCard()
             guard view.displayed.height < tall && view.bounds.height == view.intrinsicContentSize.height else {
                 throw EngineFailure(message: "Answer did not shrink from \(tall) to \(view.displayed.height). Panel \(view.bounds.height), expected \(view.intrinsicContentSize.height).")
             }
@@ -274,7 +280,7 @@ extension Behavior {
             try press(CoreCopy.copy)
             precondition(copied == .step(.copy(text: reply.line)))
             pill.tell(nil)
-            try await Task.sleep(for: .milliseconds(300))
+            await view.waitForCard()
             precondition(pill.isGone)
         }
         print("PASS speech, growing answers and a shorter final sentence share one card, with Copy and one announcement")

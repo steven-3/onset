@@ -158,8 +158,10 @@ enum DesignTokens {
         static let helperAnswer: Int = 6000
         static let helperAnswerWord: Int = 280
         static let buddyTurn: Int = 300
-        static let buddyGlance: Int = 840
-        static let buddyRest: Int = 8000
+        static let buddyGlance: Int = 480
+        static let buddyRestMin: Int = 60000
+        static let buddyRestMax: Int = 120000
+        static let buddyIdleLimit: Int = 120000
         static let buddyPulse: Int = 1500
         static let buddyFrame: Int = 33
     }
@@ -183,8 +185,10 @@ enum DesignTokens {
         static let helperAnswer: Double = 6
         static let helperAnswerWord: Double = 0.28
         static let buddyTurn: Double = 0.3
-        static let buddyGlance: Double = 0.84
-        static let buddyRest: Double = 8
+        static let buddyGlance: Double = 0.48
+        static let buddyRestMin: Double = 60
+        static let buddyRestMax: Double = 120
+        static let buddyIdleLimit: Double = 120
         static let buddyPulse: Double = 1.5
         static let buddyFrame: Double = 0.033
     }
@@ -248,7 +252,8 @@ enum DesignTokens {
         static let buddyWing: CGFloat = 136
         static let buddyInset: CGFloat = 16
         static let buddyRadius: CGFloat = 22
-        static let buddySymbol: CGFloat = 32
+        static let buddySymbol: CGFloat = 42
+        static let buddySource: CGFloat = 18
         static let buddyField: CGFloat = 40
         static let buddyGlyph: CGFloat = 15
         static let buddyDot: CGFloat = 3
