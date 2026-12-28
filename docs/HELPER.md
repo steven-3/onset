@@ -100,9 +100,9 @@ Not proven: the real question of macOS and a real calendar, because no check may
 
 `Store.act(on:)` in `apps/macos/Inflect/Connections.swift` does what the button says, and answers with the sheet that the page has to open, if there is one. Only the Blood engine makes these rows. The Rust one, which the Mac app no longer ships, gives an empty list.
 
-## Talking to Onset
+## Talking to Blood Buddy
 
-The third part answers. With **Settings > Helper > Talk to Onset** on, the user holds a second shortcut and says something to Onset itself. It uses the microphone, the speech model and the bar of a dictation, and no process or timer of its own.
+The third part answers. With **Settings > Helper > Talk to Blood Buddy** on, the user holds a second shortcut and speaks to Blood Buddy. It uses the microphone, the speech model and the panel of a dictation. Its resting menu icon sleeps between occasional glances.
 
 - `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. The field and the window in front are not read.
 - `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes.
@@ -125,7 +125,9 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - The card shows an answer while it is written, at most 20 changes a second. Copy comes with the last word, and only then does the time to read it begin. An answer that breaks off becomes a failure, and not half an answer. In a test with a made-up service that needs 300 ms for the first word and 30 ms for each of the seven pieces after it, the first words are on the card 308 ms after the key goes up, instead of 566 when the card waited for the last word. Onset's own part of that is about 2 ms without the recognizer, which is made up there too (`from_the_key_to_the_words_on_the_card` in `engine_runtime.rs`).
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
 
-**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” under the question, then the answer in plain text with Copy. After 8 seconds the card says “Onset took too long”. Only Settings names the service.
+**Follow up.** A completed answer has a text field. Click it to type. Return and Send pass the words through the same `HelperDesk::talked` path as speech. Each question stands alone. Buddy sends no earlier exchange. A pin holds an answer or list open. An alert never takes keyboard focus on its own.
+
+**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” beside Buddy, then the answer with Copy. After 8 seconds the card says “Buddy took too long”. Only Settings names the service.
 
 Not proven: a real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
 

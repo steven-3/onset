@@ -99,6 +99,7 @@ extension Behavior {
         precondition(card == nil, "\(String(describing: card))")
 
         try await checkConversation()
+        try await checkBuddyControls()
 
         // The reminder as EventKit gets it, on no list.
         let store = EKEventStore(), due = Date(ms: AgendaSample.time(0, "15:30"))
@@ -133,6 +134,79 @@ extension Behavior {
         print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, answers that grow, Escape")
     }
 
+    static func checkBuddyIdle() async throws {
+        let item = NSStatusBar.system.statusItem(withLength: LayoutSize.statusItem)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        guard let button = item.button else { throw EngineFailure(message: "Missing status button") }
+        let menu = Buddy.Menu()
+        menu.show(.idle, on: button)
+        defer { menu.show(nil, on: button) }
+        try await Task.sleep(for: .seconds(1))
+        for _ in 1...5 {
+            let first = button.image
+            let start = CACurrentMediaTime()
+            let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+            try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyRest + DesignTokens.DurationMs.buddyGlance + 100))
+            let seconds = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
+            let elapsed = CACurrentMediaTime() - start
+            precondition(button.image?.isTemplate == true)
+            let moved = first !== button.image
+            precondition(moved || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            print(String(format: "Buddy idle, %.4f CPU seconds in %.3f seconds, %.3f%% of a core, glance %@", seconds, elapsed,
+                         100 * seconds / elapsed, moved ? "yes" : "no"))
+        }
+    }
+
+    private static func checkBuddyControls() async throws {
+        let engine = MockEngineClient()
+        engine.settings.helper.talk = true
+        engine.settings.providers = [ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
+        engine.settings.helper.answers = "test"
+        engine.answer = { .answered(id: $0, answer: "About 384,400 km.") }
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample())
+        defer { agent.stop() }
+        let question = "How far is the Moon?"
+        agent.receive(.talk(question))
+        try await Task.sleep(for: .milliseconds(400))
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
+              let view = window.contentView as? PillView,
+              let field = view.subviews.compactMap({ $0 as? NSTextField }).first else {
+            throw EngineFailure(message: "Missing follow-up field")
+        }
+        precondition(!window.canBecomeKey && !window.isKeyWindow)
+        try press(CoreCopy.buddyKeepOpen)
+        precondition(view.button(for: .pin)?.accessibilityLabel() == CoreCopy.buddyUnpin)
+        try press(CoreCopy.buddyUnpin)
+        precondition(field.accessibilityPerformPress() && field.currentEditor() != nil)
+        precondition(view.button(for: .send)?.isAccessibilityEnabled() == false)
+        field.currentEditor()?.insertText("How far is the Sun?")
+        guard let send = view.button(for: .send), send.isAccessibilityEnabled(), send.accessibilityPerformPress() else {
+            throw EngineFailure(message: "Cannot send a question")
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(engine.questions == [question, "How far is the Sun?"] && !window.canBecomeKey)
+        guard let next = view.subviews.compactMap({ $0 as? NSTextField }).first, next.accessibilityPerformPress(),
+              let editor = next.currentEditor() as? NSTextView else {
+            throw EngineFailure(message: "Missing the next follow-up field")
+        }
+        editor.insertText("How fast does light travel?", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(engine.questions.last == "How fast does light travel?" && !window.canBecomeKey)
+        try press(CoreCopy.updateClose)
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(pill.isGone)
+        var opened = false
+        pill.openUpdate = { opened = true }
+        pill.offerUpdate("1.2.3")
+        try await Task.sleep(for: .milliseconds(300))
+        try press(CoreCopy.helperOpen)
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(opened && pill.isGone)
+        print("PASS pin, unpin, typed follow-up, close and opening a ready update")
+    }
+
     private static func checkConversation() async throws {
         defer { ScreenLayout.pretendNotch = nil }
         let question = "How far is the moon?"
@@ -157,6 +231,8 @@ extension Behavior {
                   let view = window.contentView as? PillView else { throw EngineFailure(message: "Missing conversation") }
             let anchor = window.frame.maxY
             let width = view.displayed.width
+            let leading = view.displayed.leading
+            precondition(window.screen?.frame.maxY == anchor, "Buddy should touch the top edge")
             precondition(view.accessibilityValue() as? String == question && width == AlertLayout.width)
             pill.receive(.statusChanged(.transcribing))
             precondition(view.accessibilityLabel() == thinking.title)
@@ -171,7 +247,7 @@ extension Behavior {
                 pill.tell(next)
                 try await Task.sleep(for: .milliseconds(50))
                 let frame = view.displayed
-                precondition(window.isVisible && window.frame.maxY == anchor && frame.width == width)
+                precondition(window.isVisible && window.frame.maxY == anchor && frame.width == width && frame.leading == leading)
                 precondition(frame.alpha == 1 && frame.layers.count == 1 && frame.layers[0].weight == 1)
                 precondition(frame.layers[0].face.message.joined(separator: " ") == next.line.trimmingCharacters(in: .whitespaces))
             }

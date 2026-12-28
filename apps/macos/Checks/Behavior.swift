@@ -2126,6 +2126,7 @@ struct Behavior {
             try await Task.sleep(for: .seconds(5))
             return
         }
+        if CommandLine.arguments.contains("--buddy-idle") { return try await checkBuddyIdle() }
         if CommandLine.arguments.contains("--bar") {
             checkTranscript()
             try await checkBarChanges()

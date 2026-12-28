@@ -33,10 +33,11 @@ enum PillState: Equatable {
     case notPasted(NotPastedReason, blockedBy: String? = nil, saved: Bool = true)
     case permission(PermissionKind), noModel, error(String)
     /// News of a T3 Code thread, the calendar or the reminders. It gives way to everything else.
-    case alert(HelperAlert)
+    case alert(HelperAlert), update(String)
 
     var badge: Buddy.Badge? {
         switch self {
+        case .update: Buddy.Badge(pose: .done, symbol: "arrow.down.circle.fill", ink: Ink.buddyAdded)
         case .heard: .thinking
         case .missed: .failed
         case .alert(let alert): .forAlert(alert)
@@ -64,6 +65,7 @@ enum PillState: Equatable {
         case let .listening(trigger, mode): (trigger == .handsFree ? "Listening hands-free, " : "Listening, ") + mode
         case .working(let stage): stage
         case .talking: CoreCopy.talkToOnset + ", " + CoreCopy.statusListening
+        case .update(let version): updateLine(line: .ready(version: version))
         case .heard: CoreCopy.askThinking
         case .missed(let reason): reason
         case .inserted(let destination, let style): destination.title(style: style)
@@ -114,6 +116,8 @@ final class RecordingPill {
     /// `busy` changed, or may have.
     var onBusyChange: (() -> Void)?
     var onAlertHover: ((Bool) -> Void)?
+    var openUpdate: (() -> Void)?
+    var onFollowUp: ((String) -> Void)?
     var onAlertAction: ((PillView.Action) -> Void)?
     var announce: (String) -> Void = { message in
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -141,6 +145,7 @@ final class RecordingPill {
         self.view = view
         view.action = { [weak self] action in self?.perform(action) }
         view.onHover = { [weak self] over in self?.onAlertHover?(over) }
+        view.onFollowUp = { [weak self] in self?.onFollowUp?($0) }
         view.onCardSettled = { [weak self] in
             guard let self, panel.isVisible, panel.frame.height > self.view.intrinsicContentSize.height else { return }
             place(on: panel.currentScreen())
@@ -183,6 +188,12 @@ final class RecordingPill {
     var isGone: Bool { !panel.isVisible }
 
     func copied() { show(.inserted(.clipboard), for: .milliseconds(DesignTokens.DurationMs.confirmation)) }
+
+    func offerUpdate(_ version: String) {
+        guard state == nil else { return }
+        show(.update(version), for: .milliseconds(DesignTokens.DurationMs.helperNews))
+        announce(PillState.update(version).message)
+    }
 
     func updated(to version: String) {
         guard state == nil else { return }
@@ -391,7 +402,13 @@ final class RecordingPill {
             switch action {
             case .step, .later, .stopKind: onAlertAction?(action)
             case .more: showMore()
-            case .dismiss: hide()
+            case .dismiss:
+                if case .alert = state { onAlertAction?(.dismiss) }
+                else { hide() }
+            case .openUpdate:
+                hide()
+                openUpdate?()
+            case .pin, .send: break
             case .undo:
                 if case .learned(let word) = state { try engine.undoLearned(word) }
                 hide()

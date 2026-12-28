@@ -78,6 +78,7 @@ final class HelperAgent {
             self?.desk.pointed(over: over, now: Self.now)
             self?.refresh()
         }
+        pill.onFollowUp = { [weak self] in self?.talked($0) }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
         // One change of a calendar comes as several.
         agenda.onChange = { [weak self] in self?.look(after: .milliseconds(500)) }
@@ -512,6 +513,7 @@ final class HelperAgent {
             case .allowScreen: allow(in: "ScreenCapture")
             case .nothing: break
             }
+        case .dismiss: desk.opened()
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return

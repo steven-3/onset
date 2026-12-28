@@ -4,7 +4,7 @@ One look for Mac, Windows and iPhone. Values live in `design/tokens.toml`. This 
 
 The look is calm, sleek and native. The words people said are the content, and everything else steps back.
 
-**Not allowed:** metaphors, decorative textures, gradients, glows, slanted or sharp shapes, the logo's shape anywhere but in the logo, purple, more than one main button in a view, decorative icons, animated decoration.
+**Not allowed** are themes or metaphors, textures, gradients, glows, slanted or sharp shapes, the logo's shape anywhere but in the logo, purple, more than one main button in a view, decorative icons and animated decoration. The Mac uses the shared blood dither in the places described below. Blood Buddy uses the motion described under Recording bar.
 
 ## Colour
 
@@ -81,7 +81,7 @@ The page title is 28 pt bold. Use 16 pt corners on translucent cards and inset h
 
 A glass panel 376 wide, 16 around, 14 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. Under it, only while there is an update, one card: "Update ready", the version in `muted`, and Update as the main button of the popover. The mode as a segmented control that starts with Auto, with all modes in a menu at its end. It has five parts here, because they fit and one click is worth it. Under it one line in `muted` says what a dictation started now becomes: "Prompt in Terminal" on Auto, "Casual in every app" with a mode chosen. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
 
-While threads of T3 Code wait, a card stands above the mode under "Waiting for you": at most three, 48 a row, the newest first, the title with the question in `muted` under it and the time at the right. A click opens the thread. "and 2 more" stands beside the group name. When Talk to Onset is on, the menu bar shows the helper at rest, with one eye raised while a thread waits. Otherwise the logo gets a dot of 5 at its top right, in the colour of the logo, unless another state has its mark there.
+While threads of T3 Code wait, a card stands above the mode under "Waiting for you": at most three, 48 a row, the newest first, the title with the question in `muted` under it and the time at the right. A click opens the thread. "and 2 more" stands beside the group name. When Talk to Blood Buddy is on, the menu bar shows the helper at rest, with one eye raised while a thread waits. Otherwise the logo gets a dot of 5 at its top right, in the colour of the logo, unless another state has its mark there.
 
 "Coming up" is a card under it, only while the calendar or the reminders are on and there is something today or tomorrow: at most three rows of 40 with a symbol, the title and the time at the right ("10:30", "Tomorrow 7:10", "Today"). A click opens it in Calendar or Reminders. For the last ten minutes before a call it joins the call, and the symbol under the pointer is a camera. While threads wait too, each of the two cards has at most two rows.
 
@@ -100,17 +100,14 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. On the Mac the five bars stand between them. While the shortcut is held, Cancel shows when the pointer comes to the right end.
 - **Live words (Mac):** the badge grows into a bar as the first words come, and its five bars glide to the right end. The words are 14/20 regular. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
 
-### Talking to Onset (Mac)
+### Talking to Blood Buddy (Mac)
 
-- **The helper.** One rounded head with a cutout visor. It is 20 wide as a menu bar template, 32 on the card. The eyes and earpieces rise with the voice. The eyes look up while thinking, turn toward the answer as it arrives, curve up when done and slope down on failure. One raised eye means something needs you. Each pose has words alongside it on the card. Nothing moves at rest.
-- **Topic symbols.** Set one 14 pt symbol in a 20 pt cutout at the lower right of the visor. Calendar, plane, moon and bell identify automatic alerts. A question bubble, check and cross distinguish waiting, finished and failed threads. A camera means a screenshot, a checklist a new reminder, a calendar with a clock a schedule. A text bubble marks an answer, a bulb a hint and a triangle a problem. Only the symbol and schedule times take their topic colour.
-- **The card.** Keep the same top edge and width of 420 throughout. Without a notch use `bar_surface`, corners of 18, the helper on the left and 12 before the words. The first line stays beside the face. Cancel and Copy share the top right corner. The band above and below the words is 14.
-- **Speech.** Listening has the red microphone dot. Show the last two lines of the question in `bar_muted`, 14/20, above Listening. Replace Listening with Thinking, then the answer in `bar_text`, 15/22. Grow down as each new line arrives. Keep the previous words opaque. Only Settings names the service. Escape closes the card. An answer stays for 6 s plus 0.28 s per word and while the pointer is over it.
-- **Lists and actions.** Up to five rows of 13. Show each time in `buddy_schedule`, then 12 before its title in `bar_text`. Align the titles. A new reminder has Undo, a saved screenshot Show.
-- **Waiting thread.** The title and “waits for you” on one line, the question on up to two lines of 13 in `bar_muted`, then Open and Later at the left, 28 high. Open is the white one. Cut a long title before “waits for you”. It stays for 12 s and while the pointer is on it. Several at once share a card with their number, their names and Show, which opens the menu. A finished or failed thread has Open for 5 s.
-- **Event, flight or reminder.** The white button is Join, Open or Done, then Later while there is still time. A round button of 28 at the right opens a menu with “Don’t tell me this kind”. The card then says for 5 s how to get the kind back, with Undo. Three or more at once share a card.
-- These cards never cover a dictation or a message about one. They wait until the bar is free, one after the other, and they never take the focus.
-- On a Mac without a notch it hangs 8 below the menu bar.
+- **Character.** A round red drop with two white eyes, lit from the upper left in the shared ordered dither. Keep the eyes high and slightly off centre. The 18 pt menu template cuts them out. The drop glances and blinks occasionally at rest. Pause closes the eyes. The menu icon sleeps between glances.
+- **Motion.** Pull the drop down from the edge on entry. Let its sides stretch into voice bars. While thinking, divide it into three small drops, then gather them around the eyes to answer. Raised eyes ask for attention, a pointed top signals a reminder, upward arcs mean done, downward strokes mean trouble. Interrupt a turn wherever it is. With Reduce Motion, fade between still poses.
+- **Card.** A black shape meets the top edge of every display with concave shoulders and large lower corners. Keep the centre and width fixed throughout a conversation. Reserve the middle of the header for the camera. Place the drop and state at left and the level, divider and close button at right. Use 18 pt for the compact drop and 30 pt on the open card. A low bank of red dots rises while Buddy works. Use no other decoration behind the words.
+- **Answers.** Keep the last two lines of the question above the answer. Leave existing words in place and open the bottom edge as lines arrive. Use 15/22 text and bold key figures. Only Settings names the service. Show Done, Copy, a pin and the Follow up field with a completed answer. Only a click in the field takes keyboard focus. Return or Send asks another question. Escape closes the card. Answers stay for 6 seconds plus 0.28 seconds per word, and while pinned, being edited or under the pointer.
+- **Alerts.** Leave room for the source in the header. A 32 pt symbol beside the title identifies the topic. Use the calendar, plane, moon and bell for events, travel, early starts and reminders. Use a question, check or cross for threads. The words also say what happened. Use a camera for a screenshot, checklist for a new reminder, and calendar with clock for up to five aligned rows. An arrow marks a ready update. A triangle and words explain an error.
+- **Actions.** Use small round buttons with a translucent face for Close, Copy, Pin and More. Join, Open or Done and optional Later stay together by the title. Keep the menu for turning off a kind of alert. Cut a long thread title before the status. A new reminder offers Undo, a saved screenshot offers Show. Never interrupt a dictation or take focus for an alert.
 
 ### Around the notch (Mac)
 
@@ -119,13 +116,13 @@ On a screen with a notch the bar is the notch, made wider and longer. It is `bar
 - **Listening:** the five bars at the left of the notch, up to 20 high, and Stop at the right, 22 wide, held or hands-free. Escape cancels, so there is no Cancel.
 - **Words:** it opens downward and gets no wider: 34 for one line, 56 for two. The newest two lines stay. When the microphone closes the words turn `bar_muted`, the bars lie still and Stop goes.
 - **Messages:** the symbol at the left of the notch, the words below it on one line or two, with the button beside them. Only a message that does not fit makes it wider.
-- **Talking and alerts.** The helper sits left of the notch and the words below it. Stop and Copy share the right side.
+- **Talking and alerts.** Keep Blood Buddy and the status left of the camera and the round controls right of it. Longer text starts below the camera.
 - **Coming and going:** it grows out of the notch and goes back into it. The black stays, what stands on it fades.
 - While the menu bar popover is open where it would be, the bar or card sits beside the popover.
 
 ## Motion
 
-180 ms with the shared curve for changes, 120 ms for hover and press, nothing longer than 300 ms. Move opacity, position and size only. Nothing moves by itself but the waveform and progress. With Reduce Motion on, changes fade and the helper holds each pose still.
+180 ms with the shared curve for changes, 120 ms for hover and press, nothing longer than 300 ms. Move opacity, position and size only. Only the waveform, progress and Blood Buddy move on their own. With Reduce Motion on, changes fade and the helper holds each pose still.
 
 ## Each platform stays itself
 

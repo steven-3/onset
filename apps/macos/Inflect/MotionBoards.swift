@@ -14,6 +14,9 @@ struct BarPicture: NSViewRepresentable {
     ]
     let frame: PillView.Frame
     var levels = voice
+    #if BEHAVIOR || WALKTHROUGH
+    var moment: (turn: Buddy.Turn, time: Double)?
+    #endif
 
     init(_ state: PillState, words: String = "", levels: [Float] = voice) {
         frame = .settled(.init(state: state, words: words))
@@ -31,7 +34,11 @@ struct BarPicture: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PillView {
         let face = frame.layers.last?.face
-        return PillView(face?.state ?? .noModel, words: face?.words ?? "", levels: levels, initial: frame)
+        let view = PillView(face?.state ?? .noModel, words: face?.words ?? "", levels: levels, initial: frame)
+        #if BEHAVIOR || WALKTHROUGH
+        if let moment { view.picture(moment.turn, at: moment.time) }
+        #endif
+        return view
     }
 
     func updateNSView(_ view: PillView, context: Context) {}
@@ -55,7 +62,7 @@ private struct ScreenTop: View {
             Onset.canvas.padding(.top, notch.height)
             Color.black.frame(width: notch.width, height: notch.height)
                 .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: Radius.card, bottomTrailingRadius: Radius.card))
-            if bar.frame.layers.last?.face.notch != nil {
+            if bar.frame.layers.last?.face.notch != nil || bar.frame.layers.last?.face.scene == .buddy {
                 bar.fixedSize()
             } else {
                 bar.floating.offset(x: place.midX - screen.usable.midX, y: notch.maxY - place.maxY)
@@ -92,6 +99,11 @@ extension SnapshotRenderer {
             partial.step = .nothing
             return BarPicture(.alert(partial))
         }
+        #if BEHAVIOR || WALKTHROUGH
+        if CommandLine.arguments.contains("--buddy") {
+            return try buddyMotion(to: directory, question: question, thinking: thinking, reply: reply)
+        }
+        #endif
         let stages: [(String, BarPicture)] = [
             ("01-listening", BarPicture(.talking, levels: [])),
             ("02-speaking", BarPicture(.talking, words: "How far", levels: [0.16])),
@@ -166,7 +178,8 @@ extension SnapshotRenderer {
             ("thread-failed", "T3 Code failed", try news("failed", 1)),
             ("screenshot", "Screenshot saved", try say("Take a screenshot", .shotSaved(path: "/made-up.png"))),
             ("hint", "Missing a detail", try say("Remind me")),
-            ("timeout", "Answer timed out", BarPicture(.alert(failed)))
+            ("timeout", "Answer timed out", BarPicture(.alert(failed))),
+            ("update", "Update ready", BarPicture(.update("1.2.3")))
         ]
         let cases = directory.appending(path: "use-cases", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: cases, withIntermediateDirectories: true)
@@ -179,6 +192,32 @@ extension SnapshotRenderer {
                 }
             }
         }
+        #if BEHAVIOR || WALKTHROUGH
+        if CommandLine.arguments.contains("--buddy") {
+            for screen in [book, display] {
+                let notch = screen.notch?.size
+                let name = notch == nil ? "use-cases-no-notch" : "use-cases"
+                try write(to: directory, name: name, size: CGSize(width: 2048, height: 1056), scheme: .dark) {
+                    VStack(spacing: Space.section) {
+                        ForEach(0..<4, id: \.self) { row in
+                            HStack(spacing: Space.section) {
+                                ForEach(0..<4, id: \.self) { column in
+                                    let example = examples[row * 4 + column]
+                                    let picture = notch.map { example.bar.around($0) } ?? example.bar
+                                    VStack(alignment: .leading, spacing: Space.gap) {
+                                        Text(example.label).font(Type.intro.weight(.medium))
+                                        picture.fixedSize().frame(width: 476, height: 200, alignment: .top)
+                                            .background(Onset.canvas)
+                                    }
+                                }
+                            }
+                        }
+                    }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.desktop)
+                }
+            }
+            return
+        }
+        #endif
         try writePair(to: directory, name: "overview", size: CGSize(width: 1404, height: 1032)) {
             ZStack {
                 Onset.desktop
@@ -227,41 +266,16 @@ extension SnapshotRenderer {
                 }
             }
         }
-        try write(to: directory, name: "alternatives-dark", size: CGSize(width: 864, height: 340), scheme: .dark) {
-            ZStack {
-                Onset.desktop
-                VStack(spacing: Space.group) {
-                    Text("Two faces for Onset").font(Type.page)
-                    HStack(spacing: Space.group) {
-                        ForEach(["Visor", "Eyes only"], id: \.self) { name in
-                            VStack(spacing: Space.row) {
-                                Text(name).font(Type.label.weight(.medium))
-                                HStack(spacing: Space.group) {
-                                    ForEach([Buddy.idle, .listening, .thinking, .done], id: \.self) { pose in
-                                        Canvas { context, size in
-                                            context.withCGContext { cg in
-                                                cg.translateBy(x: size.width / 2, y: size.height / 2)
-                                                cg.scaleBy(x: 1, y: -1)
-                                                if name == "Eyes only" {
-                                                    cg.clip(to: CGRect(x: -size.width * 0.22, y: -size.height * 0.16,
-                                                                       width: size.width * 0.44, height: size.height * 0.30))
-                                                }
-                                                pose.draw(at: .zero, width: size.width, ink: Ink.barText, voice: 0.8, in: cg)
-                                            }
-                                        }.frame(width: Buddy.width, height: Buddy.width)
-                                    }
-                                }.padding(Space.section).background(Onset.canvas, in: .rect(cornerRadius: Radius.card))
-                            }
-                        }
-                    }
-                    Text("The visor keeps Onset recognizable at menu bar size, even when the eyes change.").font(Type.entry)
-                }.foregroundStyle(Onset.text)
-            }
-        }
     }
 
     static func motion(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if BEHAVIOR || WALKTHROUGH
+        if CommandLine.arguments.contains("--buddy") {
+            return try conversation(to: directory, question: "How far is the Moon?",
+                                    answer: "About 384,400 km away on average. Light takes 1.3 seconds to travel that far.")
+        }
+        #endif
         typealias Frame = PillView.Frame
         let listening = PillState.listening(.hold, "Prompt"), locked = PillState.listening(.handsFree, "Prompt")
         let clause = "Could you send the revised proposal to the design team"
@@ -383,3 +397,118 @@ extension SnapshotRenderer {
         }
     }
 }
+
+#if BEHAVIOR || WALKTHROUGH
+extension SnapshotRenderer {
+    /// --render-motion <folder> --buddy writes the native views at 30 frames a second.
+    private static func buddyMotion(to directory: URL, question: String, thinking: HelperAlert, reply: HelperAlert) throws {
+        let poses = Buddy.allCases
+        let names = ["Resting", "Listening", "Thinking", "Answering", "Needs you", "Reminder", "Done", "Failed", "Sleeping"]
+        func portrait(_ shape: Buddy.Shape, size: CGFloat) -> some View {
+            Canvas { context, area in
+                context.withCGContext { cg in
+                    cg.translateBy(x: area.width / 2, y: area.height / 2)
+                    cg.scaleBy(x: 1, y: -1)
+                    shape.draw(at: .zero, width: size, in: cg)
+                }
+            }.frame(width: size, height: size)
+        }
+        try write(to: directory, name: "character", size: CGSize(width: 1024, height: 960), scheme: .dark) {
+            VStack(spacing: 48) {
+                ForEach(0..<3, id: \.self) { row in
+                    HStack(spacing: 60) {
+                        ForEach(0..<3, id: \.self) { column in
+                            let index = row * 3 + column
+                            let pose = poses[index]
+                            VStack(spacing: 28) {
+                                portrait(pose.shape(phase: 0.17, voice: 0.76), size: 164)
+                                HStack(spacing: 10) {
+                                    Image(nsImage: pose.image).renderingMode(.template)
+                                    Text(names[index]).font(Type.section)
+                                }
+                            }.frame(width: 236)
+                        }
+                    }
+                }
+            }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
+        }
+        let comparison = [BarPicture(.listening(.hold, "Clean")), BarPicture(.talking)]
+        try write(to: directory, name: "dictation-vs-talk", size: CGSize(width: 1248, height: 560), scheme: .dark) {
+            Grid(horizontalSpacing: 0, verticalSpacing: Space.row) {
+                GridRow {
+                    Text("Dictation")
+                    Text(CoreCopy.talkToOnset)
+                }.font(Type.section)
+                ForEach([true, false], id: \.self) { notched in
+                    GridRow {
+                        ForEach(0..<2, id: \.self) { i in
+                            let bar = notched ? comparison[i].around(book.notch!.size) : comparison[i]
+                            ScreenTop(bar: bar, screen: notched ? book : display).frame(height: 220, alignment: .top).clipped()
+                        }
+                    }
+                }
+            }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.desktop)
+        }
+        if CommandLine.arguments.contains("--stills") { return }
+        let frames = directory.appending(path: "frames", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+        var last = Buddy.idle.shape()
+        for (index, pose) in (poses + [.idle]).enumerated() {
+            let turn = Buddy.Turn(from: last, to: pose, start: 0)
+            for i in 0..<42 {
+                let t = Double(i) / 30
+                let volume = (sin(12 * t) + 1) / 2
+                last = index == 0 ? Buddy.glance(min(1, t), left: true) : turn.sample(at: t, voice: volume)
+                try write(to: frames, name: String(format: "character-%04d", index * 42 + i),
+                          size: CGSize(width: 720, height: 540), scheme: .dark) {
+                    VStack(spacing: 60) {
+                        portrait(last, size: 248)
+                        Text(names[index % names.count]).font(Type.page)
+                    }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
+                }
+            }
+        }
+        let notch = book.notch!.size
+        var previous: PillView.Frame?
+        var change: (from: PillView.Frame, start: Double, height: CGFloat)?
+        var turn = Buddy.Turn(from: Buddy.Shape(body: 0.36, tip: 1, lift: 0.58, eyes: 0), to: .listening, start: 0)
+        for i in 0..<234 {
+            let time = Double(i) / 30
+            let state: PillState
+            var words = ""
+            if i < 70 {
+                state = .talking
+                words = question.split(separator: " ").prefix(max(0, (i - 10) / 9)).joined(separator: " ")
+            } else if i < 116 {
+                state = .alert(thinking)
+                words = question
+            } else {
+                var part = reply
+                if i < 184 {
+                    part.line = reply.line.split(separator: " ").prefix(1 + (i - 116) / 4).joined(separator: " ")
+                    part.step = .nothing
+                    part.button = ""
+                }
+                state = .alert(part)
+            }
+            let voice = Array(BarPicture.voice[(i % 21)...].prefix(5))
+            if let next = state.buddy, next != turn.to {
+                turn = Buddy.Turn(from: turn.sample(at: time, voice: Waveform.strength(voice.last ?? 0)), to: next, start: time)
+            }
+            let face = PillView.Face(state: state, words: words, notch: notch)
+            let target = PillView.Frame.settled(face)
+            if change?.height != face.height {
+                change = (previous ?? .opening(face), time, face.height)
+            }
+            let frame = change.map { $0.from.toward(target, fraction: (time - $0.start) / PillView.morph) } ?? target
+            previous = frame
+            var bar = BarPicture(frame: frame)
+            bar.levels = voice
+            bar.moment = (turn, time)
+            try write(to: frames, name: String(format: "flow-%04d", i), size: CGSize(width: 624, height: 244), scheme: .dark) {
+                ScreenTop(bar: bar)
+            }
+        }
+    }
+}
+#endif
