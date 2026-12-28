@@ -64,6 +64,8 @@ priv fn run_all(all: Run) -> Vec<Said> {
     let said: Vec<Said> = []
     for step in all.steps {
         now = if step.wakes { wake_at ?? now } else { now + step.after }
+        // The Rust desk sends no earlier questions with a follow-up. `ask_tests.blood` tests them.
+        desk.ask.earlier = onset.engine.helper.ask.Earlier {}
         let text = step_said(mut desk, step, now)
         let order: Option<onset.engine.helper.ask.Order> = if step.what == "talked" { .Some(desk.talked(step.text, step.choice, step.service, step.zone, now)) } else { .None }
         let view = desk.view(step.choice, step.screen, now)

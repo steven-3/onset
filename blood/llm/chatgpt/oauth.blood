@@ -162,7 +162,7 @@ fn Server.get<T: std.Json>(s: Server, client: onset.os.mac.http.Client, path: st
 }
 
 fn ask(client: onset.os.mac.http.Client, url: str, body: Option<str>, move headers: Vec<(str, str)>, most: u64, deadline: u64) -> (i64, str) needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
-    match move (try onset.llm.http.send(client, url, body, move headers, deadline)) {
+    match move (try onset.llm.http.send(client, url, body, move headers, deadline, { => false })) {
         .Ok(got) => {
             let answer = move got
             defer onset.os.mac.http.close(move answer)

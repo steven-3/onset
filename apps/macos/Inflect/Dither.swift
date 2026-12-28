@@ -95,3 +95,85 @@ struct BloodRise: View {
         }
     }
 }
+
+extension Dither {
+    /// The craters of the moon: middle and radius, in parts of the moon's own radius.
+    private static let craters: [(x: Double, y: Double, radius: Double)] = [
+        (-0.38, -0.52, 0.17), (0.12, -0.70, 0.10), (-0.05, -0.30, 0.13), (0.42, -0.42, 0.20),
+        (-0.62, -0.12, 0.12), (0.02, 0.10, 0.22), (0.55, 0.05, 0.10), (-0.35, 0.28, 0.15),
+        (0.30, 0.45, 0.16), (-0.12, -0.86, 0.06), (0.66, -0.62, 0.07), (-0.70, -0.48, 0.07),
+    ]
+
+    /// How red a point of the moon is. The light comes from the upper left. Nil beside the moon.
+    static func moon(x: Double, y: Double) -> Double? {
+        let distance = x * x + y * y
+        guard distance <= 1 else { return nil }
+        let light = -0.42 * x - 0.62 * y + 0.66 * (1 - distance).squareRoot()
+        var tone = 0.12 + 0.86 * min(max(light, 0), 1)
+        for crater in craters {
+            let across = (x - crater.x) / crater.radius, down = (y - crater.y) / crater.radius
+            let reach = (across * across + down * down).squareRoot()
+            if reach < 1 {
+                // The wall on the side of the light lies in shade, the wall across from it is lit.
+                tone += 0.20 * (across + down) * reach - 0.24 * (1 - reach * reach)
+            }
+        }
+        return min(max(tone, 0), 1)
+    }
+}
+
+/// Red dots in the shape of a moon or of light at an edge. Drawn once and still.
+struct BloodDots: View {
+    enum Shape {
+        /// The whole moon.
+        case full
+        /// The upper part of a moon that is wider than the view, with a glow over it.
+        case horizon
+        /// From the top right corner towards the lower left.
+        case corner
+        /// From the right edge towards the middle.
+        case edge
+    }
+    let shape: Shape
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        if contrast == .standard {
+            Canvas { context, size in
+                let columns = Int((size.width / Dither.cell).rounded(.up))
+                let rows = Int((size.height / Dither.cell).rounded(.up))
+                let inks = [GlassToken.moonShade, GlassToken.moon].map { pair in
+                    let hex = scheme == .dark ? pair.dark : pair.light
+                    return CGColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                                   blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+                }
+                let width = Double(columns), height = Double(rows)
+                guard let image = Dither.image(columns: columns, rows: rows, inks: inks, tone: { column, row in
+                    tone(x: Double(column) + 0.5, y: Double(row) + 0.5, width: width, height: height)
+                }) else { return }
+                context.draw(Image(decorative: image, scale: 1).interpolation(.none),
+                             in: CGRect(x: 0, y: 0, width: CGFloat(columns) * Dither.cell, height: CGFloat(rows) * Dither.cell))
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    private func tone(x: Double, y: Double, width: Double, height: Double) -> Double {
+        switch shape {
+        case .full:
+            return Dither.moon(x: 2 * x / width - 1, y: 2 * y / height - 1) ?? 0
+        case .horizon:
+            // The narrow sidebar shows a slice of the same moon, not a smaller one.
+            let radius = max(0.6 * width, 0.85 * height)
+            let across = (x - width / 2) / radius
+            let down = (y - Double(GlassToken.moonGlow / Dither.cell)) / radius - 1
+            let away = (across * across + down * down).squareRoot() - 1
+            return Dither.moon(x: across, y: down) ?? 0.2 * exp(-9 * away)
+        case .corner:
+            let across = 1 - x / width, down = y / height
+            return 0.5 * pow(max(1 - (across * across + down * down).squareRoot(), 0), 1.6)
+        case .edge:
+            return 0.55 * pow(x / width, 5)
+        }
+    }
+}

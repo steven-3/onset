@@ -93,7 +93,7 @@ final class MockEngineClient: EngineClient {
     private(set) var questions: [String] = []
     /// What comes of the answer before all of it.
     var answerParts: [String] = []
-    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
+    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
         questions.append(user)
         answerParts.forEach(part)
         return await answer(id)

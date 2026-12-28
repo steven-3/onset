@@ -107,6 +107,7 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
             let it: Pointed = onset.ffi.mac.calls.read(input)?
             d.pointed(it.over, it.now)
         }
+        "talk_started" => d.talk_started(onset.ffi.mac.calls.read<u64>(input)?)
         "later" => d.later(onset.ffi.mac.calls.read<u64>(input)?)
         "opened" => d.opened()
         "set_agenda" => {

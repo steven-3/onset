@@ -49,17 +49,17 @@ priv fn is_this_mac(host: str) -> bool {
 }
 
 /// Sends `body` to `url`, or asks for it when there is none, and waits for the head of the answer,
-/// whatever its status. `deadline` is a time of `std.perf.now_ns`.
-pub fn send(client: onset.os.mac.http.Client, url: str, body: Option<str>, move headers: Vec<(str, str)>, deadline: u64) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+/// whatever its status. `deadline` is a time of `std.perf.now_ns`. Ends early when `is_cancelled` says true.
+pub fn send(client: onset.os.mac.http.Client, url: str, body: Option<str>, move headers: Vec<(str, str)>, deadline: u64, is_cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let bytes: Option<Vec<u8>> = match body { .Some(text) => .Some(std.bytes.of_str(text)), .None => .None }
-    send_as_onset(client, move onset.os.mac.http.Request { url: url.clone(), body: bytes, headers }, deadline)?
+    send_as_onset(client, move onset.os.mac.http.Request { url: url.clone(), body: bytes, headers }, deadline, is_cancelled)?
 }
 
-priv fn send_as_onset(client: onset.os.mac.http.Client, move request: onset.os.mac.http.Request, deadline: u64) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+priv fn send_as_onset(client: onset.os.mac.http.Client, move request: onset.os.mac.http.Request, deadline: u64, is_cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let all = move request
     all.headers.push(("User-Agent", AGENT))
     all.headers.push(("Accept-Language", "*"))
-    match move (try client.send(all, deadline)) {
+    match move (try client.send_until(all, deadline, is_cancelled)) {
         .Ok(answer) => answer
         .Err(why) => fail transport_failure("HTTP request failed", why, deadline)
     }
@@ -69,7 +69,7 @@ priv fn send_as_onset(client: onset.os.mac.http.Client, move request: onset.os.m
 /// nothing: no key, no model, no words.
 pub fn open_connection(client: onset.os.mac.http.Client, base: BaseUrl, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     if std.perf.now_ns() >= deadline { fail expired() }
-    let answer = send_as_onset(client, move onset.os.mac.http.Request { url: base.text.clone(), is_head: true }, deadline)?
+    let answer = send_as_onset(client, move onset.os.mac.http.Request { url: base.text.clone(), is_head: true }, deadline, { => false })?
     defer onset.os.mac.http.close(move answer)
     // Whatever it answers, there is a connection. It is free again only at the end of the answer.
     let _ = whole_text(mut answer, MAX_ERROR, deadline)
@@ -78,6 +78,7 @@ pub fn open_connection(client: onset.os.mac.http.Client, base: BaseUrl, deadline
 pub fn expired() -> onset.core.error.InflectError { .Network("request deadline expired") }
 
 pub fn transport_failure(what: str, why: onset.os.mac.http.Failure, deadline: u64) -> onset.core.error.InflectError {
+    if why is .GivenUp { return cancelled() }
     if why is .TimedOut || std.perf.now_ns() >= deadline { return expired() }
     .Network("$what: ${why.words()}")
 }
@@ -162,7 +163,7 @@ pub fn verdict(status: i64, body: str, knows_google_keys: bool) -> Verdict {
 pub fn probe(client: onset.os.mac.http.Client, url: str, move body: str, move headers: Vec<(str, str)>, knows_google_keys: bool, timeout_ns: u64) -> Verdict needs { onset.os.mac.http.System } {
     if timeout_ns == 0 { return .Unreachable { detail: "timeout expired" } }
     let deadline = std.perf.now_ns().saturating_add(timeout_ns)
-    match move (try send(client, url, .Some(move body), move headers, deadline)) {
+    match move (try send(client, url, .Some(move body), move headers, deadline, { => false })) {
         .Ok(answer) => {
             let answer = move answer
             defer onset.os.mac.http.close(move answer)
@@ -190,10 +191,11 @@ pub fn events(move answer: onset.os.mac.http.Answer, deadline: u64) -> Events {
     Events { answer, reader: onset.net.sse.Reader.new(), ready: [], next: 0, failure: .None, ended: false, deadline }
 }
 
-/// The next event, as soon as it is there. None at the end of the answer.
-pub fn Events.take(mut e: Events) -> Option<onset.net.sse.Event> fails { onset.core.error.InflectError } {
+/// The next event, as soon as it is there. None at the end of the answer. Ends early when `is_cancelled` says true.
+pub fn Events.take(mut e: Events, is_cancelled: () -> bool) -> Option<onset.net.sse.Event> fails { onset.core.error.InflectError } {
     let bytes: Vec<u8> = []
     loop {
+        if is_cancelled() { fail cancelled() }
         if std.perf.now_ns() >= e.deadline { fail expired() }
         if e.next < e.ready.len() {
             e.next += 1
@@ -204,7 +206,7 @@ pub fn Events.take(mut e: Events) -> Option<onset.net.sse.Event> fails { onset.c
         e.ready.clear()
         e.next = 0
         bytes.clear()
-        let more = try { e.answer.read(mut bytes, e.deadline)? } catch { why => fail transport_failure("failed reading response stream", why, e.deadline) }
+        let more = try { e.answer.read_until(mut bytes, e.deadline, is_cancelled)? } catch { why => fail transport_failure("failed reading response stream", why, e.deadline) }
         let read = if more { try e.reader.feed(bytes, mut e.ready) } else { try e.reader.end(mut e.ready) }
         e.ended = !more
         if read is .Err(why) {

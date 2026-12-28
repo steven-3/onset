@@ -53,7 +53,7 @@ priv fn items(titles: [str], at: str) -> Vec<onset.engine.helper.ask.question.It
 priv fn ask(asked: Asked) -> onset.engine.helper.ask.question.Asked {
     let today: Option<onset.engine.helper.ask.question.Today> = .None
     if asked.titles is .Some(titles) { today = .Some(onset.engine.helper.ask.question.Today { events: items(titles, "10:30"), reminders: items(titles, ""), waiting_threads: items(titles, "") }) }
-    onset.engine.helper.ask.question.ask(asked.text, today, asked.zone, asked.now)
+    onset.engine.helper.ask.question.ask(asked.text, [], today, asked.zone, asked.now)
 }
 
 priv fn table(name: str, mut c: compare.Call) {

@@ -37,7 +37,7 @@ nonisolated enum Tokens {
         static let onAccent = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF)
         static let link = ColorPair(light: 0x1F66D6, dark: 0x7DB0FF)
         static let toggleOff = ColorPair(light: 0xC6C9CF, dark: 0x43464D)
-        static let blood = ColorPair(light: 0xB4121F, dark: 0xE5303B)
+        static let blood = ColorPair(light: 0xB4121F, dark: 0xE22A42)
         static let bloodBright = ColorPair(light: 0xE5303B, dark: 0xFF5A5F)
         static let bloodDeep = ColorPair(light: 0x6E0A14, dark: 0x5A0A12)
         static let recording = ColorPair(light: 0xE5372E, dark: 0xFF5A52)

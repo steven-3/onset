@@ -5,7 +5,9 @@ enum Contrast {
         let surfaces = ["canvas": Ink.canvas, "rail": Ink.rail, "panel": Ink.panel, "inset": Ink.inset]
         let labels = ["text": Ink.text, "secondary": Ink.secondary, "muted": Ink.muted, "link": Ink.link,
                       "danger": Ink.danger, "warning": Ink.warning, "success": Ink.success]
-        let main = ["action": Ink.action, "actionHover": Ink.actionHover, "actionPressed": Ink.actionPressed]
+        let main = ["action": Ink.color(GlassToken.action), "actionHover": Ink.color(GlassToken.actionHover),
+                    "actionPressed": Ink.color(GlassToken.actionPressed)]
+        let bar = ["action": Ink.action, "actionHover": Ink.actionHover, "actionPressed": Ink.actionPressed]
         let key = Type.key
         print("Shortcut face", key.fontName, key.familyName ?? "")
         // Draw the tint over an opaque sRGB pixel. NSColor.blended interpolates
@@ -48,7 +50,7 @@ enum Contrast {
                 // The brightest and darkest possible desktops bound the contrast of each tint.
                 let desktop: NSColor = appearance == .darkAqua ? .white : .black
                 let rail = over(GlassToken.sidebar, desktop)
-                let selection = over(GlassToken.highlight, rail)
+                let selection = over(GlassToken.chosen, rail)
                 check("navigation/glass", Ink.color(GlassToken.navigation), rail, 4.5)
                 check("active/glass", Ink.text, selection, 4.5)
                 check("symbol/glass", Ink.color(GlassToken.sidebarSymbol), selection, 3)
@@ -59,7 +61,8 @@ enum Contrast {
                     check("\(role)/card", fg, over(GlassToken.card, page), 4.5)
                     check("\(role)/menuCard", fg, over(GlassToken.card, popup), 4.5)
                 }
-                for (name, fill) in main.sorted(by: { $0.key < $1.key }) { check("onAction/\(name)", Ink.onAction, fill, 4.5) }
+                for (name, fill) in main.sorted(by: { $0.key < $1.key }) { check("onAction/\(name)", Ink.color(GlassToken.onAction), fill, 4.5) }
+                for (name, fill) in bar.sorted(by: { $0.key < $1.key }) { check("bar/\(name)", Ink.onAction, fill, 4.5) }
                 check("row/selection", Ink.text, Ink.selection, 4.5)
                 check("chosen/segment", Ink.text, Ink.segment, 4.5)
                 check("other/track", Ink.secondary, Ink.track, 4.5)

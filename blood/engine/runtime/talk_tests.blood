@@ -48,3 +48,49 @@ test "an engine that is gone leaves nobody waiting" {
     assert listen(said, { => false }, { _ => () }) is .Err(.Failed)
     std.sync.Channel.release(move said)
 }
+
+test "an answer that nobody wants ends, and its request hears of it" {
+    let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+    let to = said.sink()
+    let _ = to.try_send(.More("Half an")).is_ok()
+    assert !is_unheard(to)
+    let parts: Vec<str> = []
+    // Also while words still come.
+    assert listen(said, { => true }, { text => parts.push(text.clone()) }) is .Err(.Failed)
+    assert parts.is_empty()
+    said.close()
+    assert is_unheard(to)
+    std.sync.Sink.release(move to)
+    std.sync.Channel.release(move said)
+}
+
+/// A request to a service that says nothing for two seconds, and looks whether somebody still listens. Gives the time.
+priv fn wait_in_vain(to: std.sync.Sink<Said>) -> u64 needs { std.sys.Clock } {
+    let began = std.perf.now_ns()
+    while std.perf.now_ns() < began + 2 * SECOND && !is_unheard(to) { pause(50 * MS) }
+    std.perf.now_ns() - began
+}
+
+test "a silent service is given up as soon as nobody waits, though its request asks all the time" {
+    provide { std.sys.Clock.Live, std.sys.Threads.Live } {
+        let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+        let request = std.sys.Thread.spawn(said.sink(), std.sys.Thread.Options {}, { move to =>
+            let took = wait_in_vain(to)
+            std.sync.Sink.release(move to)
+            took
+        })
+        let began = std.perf.now_ns()
+        assert listen(said, { => std.perf.now_ns() > began + 300 * MS }, { _ => () }) is .Err(.Failed)
+        assert std.perf.now_ns() - began < SECOND
+        said.close()
+        match move request {
+            .Ok(thread) => assert std.sys.Thread.join(move thread) < 1_500 * MS
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+                std.sync.Sink.release(move arg)
+                assert false
+            }
+        }
+        std.sync.Channel.release(move said)
+    }
+}

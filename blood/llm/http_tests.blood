@@ -11,39 +11,38 @@ priv fn piece(service: str) -> str {
     "data: $one\n\ndata: $one\n\n"
 }
 
-/// What is said when `on_token` ends the request at its first piece, and how many it got.
-priv fn stopped(service: str, base: str) -> str needs { onset.os.mac.http.System } {
-    let heard: u64 = 0
+/// The whole answer of the service at `base`, or why there is none.
+priv fn asked(service: str, base: str, is_over: () -> bool, on_token: str -> bool) -> str needs { onset.os.mac.http.System } {
     let id = onset.core.ids.ProviderId { text: service.clone() }
     let req = onset.core.ports.LlmRequest { system_prompt: "", user_prompt: "um", max_tokens: 9, temperature: 0.0, deadline_ns: std.perf.now_ns() + 5_000_000_000 }
-    let said = try {
+    try {
         match service {
             "anthropic" => {
                 let p = onset.llm.anthropic.Anthropic.new(id, base, "m", "sk-secret")?
                 defer p.end()
-                p.complete(req, { _ =>
-                    heard += 1
-                    false
-                })?.text
+                p.complete(req, is_over, on_token)?.text
             }
             "gemini" => {
                 let p = onset.llm.gemini.Gemini.new(id, base, "m", "sk-secret")?
                 defer p.end()
-                p.complete(req, { _ =>
-                    heard += 1
-                    false
-                })?.text
+                p.complete(req, is_over, on_token)?.text
             }
             _ => {
                 let p = onset.llm.openai.OpenAi.new(id, "$base/v1", "m", .Some("sk-secret"))?
                 defer p.end()
-                p.complete(req, { _ =>
-                    heard += 1
-                    false
-                })?.text
+                p.complete(req, is_over, on_token)?.text
             }
         }
     } catch { why => "$why" }
+}
+
+/// What is said when `on_token` ends the request at its first piece, and how many it got.
+priv fn stopped(service: str, base: str) -> str needs { onset.os.mac.http.System } {
+    let heard: u64 = 0
+    let said = asked(service, base, { => false }, { _ =>
+        heard += 1
+        false
+    })
     "$said after $heard"
 }
 
@@ -51,10 +50,43 @@ test "a request ends at the piece where it is told to" {
     provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
         for (service, path) in [("openai", "/v1/chat/completions"), ("anthropic", "/v1/messages"), ("gemini", "/v1beta/models/m:streamGenerateContent?alt=sse")] {
             let page = onset.update.check.Page { path: path.clone(), body: piece(service) }
-            let asked = onset.update.check.with_server([page], { base =>
+            let asked = onset.update.check.with_server([page.clone()], { base =>
                 std.test.assert_eq(service, stopped(service, base), "language model error: request cancelled after 1")
             })?
             assert asked.len() == 1
+        }
+    }
+}
+
+priv struct Ended { said: str, pieces: u64, ms: u64 }
+
+/// Gives up after `ms`, or at the first words when that is 0.
+priv fn given_up(service: str, base: str, ms: u64) -> Ended needs { onset.os.mac.http.System } {
+    let began = std.perf.now_ns()
+    let heard: Shared<Atomic<u64>> = Shared.new_atomic<u64>(0)
+    let said = asked(service, base, { => if ms == 0 { heard.with({ it => it.load(.SeqCst) > 0 }) } else { std.perf.now_ns() >= began + ms * 1_000_000 } }, { _ =>
+        let _ = heard.with({ it => it.fetch_add(1, .SeqCst) })
+        true
+    })
+    let pieces = heard.with({ it => it.load(.SeqCst) })
+    Shared.release_atomic(move heard)
+    Ended { said, pieces, ms: (std.perf.now_ns() - began) / 1_000_000 }
+}
+
+test "a request ends while the service is silent, before its first word and in the middle" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for (service, path) in [("openai", "/v1/chat/completions"), ("anthropic", "/v1/messages"), ("gemini", "/v1beta/models/m:streamGenerateContent?alt=sse")] {
+            // The second piece of the body comes 0.7 seconds after the first.
+            let page = onset.update.check.Page { path: path.clone(), body: piece(service), pieces: 2, pause_ms: 700 }
+            for ms in [150u64, 0] {
+                let asked = onset.update.check.with_server([page.clone()], { base =>
+                    let ended = given_up(service, base, ms)
+                    std.test.assert_eq(service, ended.said, "language model error: request cancelled")
+                    assert ended.pieces == if ms == 0 { 1 } else { 0 }
+                    assert ended.ms < 1_200
+                })?
+                assert asked.len() == 1
+            }
         }
     }
 }

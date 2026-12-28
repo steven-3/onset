@@ -445,6 +445,8 @@ final class HelperAgent {
     /// What the resident process hears of the talk shortcut.
     func receive(_ event: EngineEvent) {
         switch event {
+        // Comes before the bar shows the recording, which takes the place of the card.
+        case .talkStarted: desk.talkStarted(now: Self.now)
         case .talk(let words): talked(words)
         case .escape: if desk.escape() { refresh() }
         default: break
@@ -470,8 +472,9 @@ final class HelperAgent {
     }
 
     private func answer(_ ask: FfiThreadQuestion) {
-        Task { [weak self, engine] in
-            let done = await engine.answer(ask.id, system: ask.system, user: ask.user) { text in
+        Task { [weak self, engine, desk] in
+            // Ends when the desk does not wait for it any more: Escape, the close button, another card.
+            let done = await engine.answer(ask.id, system: ask.system, user: ask.user, desk: desk) { text in
                 if let self, self.desk.talkPart(id: ask.id, text: text) { self.refresh() }
             }
             self?.did(done)

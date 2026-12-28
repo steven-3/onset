@@ -16,7 +16,7 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 
 @derive(std.Json) priv struct Learn { id: onset.core.ids.HistoryId, edited: str }
 @derive(std.Json) priv struct Value { id: str, value: onset.core.settings_schema.SettingValue }
-@derive(std.Json) priv struct Question { id: u64, system: str, user: str }
+@derive(std.Json) priv struct Question { id: u64, desk: u64, system: str, user: str }
 @derive(std.Json) priv struct Import { path: str, kind: Option<onset.core.model.ModelKind> }
 @derive(std.Json) priv struct Search { query: str, limit: u64 }
 @derive(std.Json) priv struct Describe { candidate: onset.models.huggingface.Candidate, kind: onset.core.model.ModelKind }
@@ -29,7 +29,7 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 @derive(std.Json)
 priv struct Access { permissions: onset.core.ports.PermissionStates, status: onset.core.session.EngineStatus }
 
-bundle Needs = { onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.runtime.Plan, onset.engine.runtime.Hands }
+bundle Needs = { std.Unsafe, onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.runtime.Plan, onset.engine.runtime.Hands }
 
 fn done(to: onset.ffi.host.Reply, it: Result<(), onset.core.error.InflectError>) -> i32 needs { onset.ffi.host.Host } {
     match it {
@@ -79,7 +79,7 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset
         })
         "answer" => to.give<onset.engine.helper.ask.Done, onset.core.error.InflectError>(try {
             let it: Question = read(input)?
-            match e.answer(it.system, it.user, { text => { let _ = parts.bytes(text) } }) {
+            match e.answer(it.system, it.user, { => onset.ffi.mac.is_awaited(it.desk, it.id) }, { text => { let _ = parts.bytes(text) } }) {
                 .Ok(answer) => .Answered { id: it.id, answer }
                 .Err(why) => .NotAnswered { id: it.id, why }
             }

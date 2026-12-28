@@ -493,6 +493,10 @@ impl FfiHelperDesk {
             .into()
     }
 
+    /// For the Blood engine, whose follow-ups take the earlier questions of the card along. Here each
+    /// question stands alone.
+    pub fn talk_started(&self, _now: u64) {}
+
     /// See `HelperDesk::talk_part`.
     pub fn talk_part(&self, id: u64, text: String) -> bool {
         self.desk().talk_part(id, &text)

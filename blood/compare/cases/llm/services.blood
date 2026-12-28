@@ -36,7 +36,7 @@ priv fn asked(w: Work, mut tokens: Vec<str>) -> onset.core.ports.LlmResponse nee
         "anthropic" => {
             let p = onset.llm.anthropic.Anthropic.new(id, w.base, w.model, w.key)?
             defer p.end()
-            p.complete(req, { token =>
+            p.complete(req, { => false }, { token =>
                 tokens.push(token.clone())
                 true
             })?
@@ -44,7 +44,7 @@ priv fn asked(w: Work, mut tokens: Vec<str>) -> onset.core.ports.LlmResponse nee
         "gemini" => {
             let p = onset.llm.gemini.Gemini.new(id, w.base, w.model, w.key)?
             defer p.end()
-            p.complete(req, { token =>
+            p.complete(req, { => false }, { token =>
                 tokens.push(token.clone())
                 true
             })?
@@ -52,7 +52,7 @@ priv fn asked(w: Work, mut tokens: Vec<str>) -> onset.core.ports.LlmResponse nee
         _ => {
             let p = onset.llm.openai.OpenAi.new(id, "${w.base}/v1", w.model, .Some(w.key.clone()))?
             defer p.end()
-            p.complete(req, { token =>
+            p.complete(req, { => false }, { token =>
                 tokens.push(token.clone())
                 true
             })?

@@ -246,8 +246,8 @@ final class LiveEngineClient: EngineClient {
         edit(&record.helper)
         do { try handle.updateSettings(settings: record) } catch { observer?(.error(error.userMessage)) }
     }
-    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
-        (try? await run { $0.answer(id: id, system: system, user: user, parts: AnswerParts(part)) }) ?? .notAnswered(id: id, why: .failed)
+    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
+        (try? await run { $0.answer(id: id, system: system, user: user, desk: desk, parts: AnswerParts(part)) }) ?? .notAnswered(id: id, why: .failed)
     }
     func turn(_ setting: String, on: Bool) {
         do { try handle.setSetting(id: setting, value: .bool(value: on)) } catch { observer?(.error(error.userMessage)) }

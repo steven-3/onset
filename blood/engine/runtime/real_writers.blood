@@ -176,9 +176,9 @@ fn Shelf.prepare(s: Shelf, model: str, deadline: u64) needs { Outside } fails { 
 fn Shelf.ask_service(s: Shelf, source: Source, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
     if source.config.kind is .ChatGpt { model, .. } { return s.ask_plan(model, request, is_cancelled, on_words)? }
     let client = source.take_client()?
-    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = provide { onset.llm.local.LocalLlama.Helper(s.nobody) } { try client.complete(request, { words =>
+    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = provide { onset.llm.local.LocalLlama.Helper(s.nobody) } { try client.complete(request, is_cancelled, { words =>
         on_words(words)
-        !is_cancelled()
+        true
     }) }
     source.put_back(move client)
     made?

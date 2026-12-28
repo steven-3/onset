@@ -100,7 +100,7 @@ fn let_go(move rest: Rest) needs { onset.os.mac.http.System } {
 pub fn ChatGpt.name(p: ChatGpt) -> onset.core.ids.ProviderId { p.id.clone() }
 
 /// Gives every piece of the answer to `on_token` as it comes. Ends early when that says false, and when
-/// `is_cancelled` says true before a request or at a piece.
+/// `is_cancelled` says true.
 pub fn ChatGpt.complete(
     mut p: ChatGpt,
     account: onset.llm.chatgpt.account.Account,
@@ -145,7 +145,7 @@ fn ChatGpt.ask(
     let is_renewed = false
     loop {
         if is_cancelled() { fail .Cancelled }
-        let answer = p.send(account, req, token)?
+        let answer = p.send(account, req, token, is_cancelled)?
         if onset.llm.http.is_good(answer.status) {
             let response = p.read(account, move answer, req.deadline_ns, is_cancelled, on_token)?
             response.infer_ms = onset.llm.http.ms_since(started)
@@ -167,7 +167,7 @@ fn ChatGpt.ask(
     }
 }
 
-fn ChatGpt.send(mut p: ChatGpt, account: onset.llm.chatgpt.account.Account, req: onset.core.ports.LlmRequest, token: str) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+fn ChatGpt.send(mut p: ChatGpt, account: onset.llm.chatgpt.account.Account, req: onset.core.ports.LlmRequest, token: str, is_cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
     let body = std.json.encode(Payload {
         model: p.model.clone()
         instructions: if req.system_prompt == "" { .None } else { .Some(req.system_prompt.clone()) }
@@ -179,7 +179,7 @@ fn ChatGpt.send(mut p: ChatGpt, account: onset.llm.chatgpt.account.Account, req:
     if std.perf.now_ns() >= req.deadline_ns { fail .Deadline }
     p.settle()
     let headers: Vec<(str, str)> = [("content-type", "application/json"), ("accept", "text/event-stream"), ("authorization", "Bearer $token")]
-    match move (try onset.llm.http.send(p.client, account.api().endpoint("responses"), .Some(body), move headers, req.deadline_ns)) {
+    match move (try onset.llm.http.send(p.client, account.api().endpoint("responses"), .Some(body), move headers, req.deadline_ns, is_cancelled)) {
         .Ok(answer) => answer
         .Err(why) => fail onset.llm.chatgpt.failure.of(why)
     }
@@ -225,7 +225,7 @@ fn ChatGpt.read(
 fn ChatGpt.follow(p: ChatGpt, mut events: onset.llm.http.Events, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse fails { onset.llm.chatgpt.failure.Failure } {
     let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
     loop {
-        let next = try { events.take()? } catch { why => fail onset.llm.chatgpt.failure.of(why) }
+        let next = try { events.take(is_cancelled)? } catch { why => fail onset.llm.chatgpt.failure.of(why) }
         let .Some(came) = next else { fail .Unreachable { detail: "the answer stopped before it was complete" } }
         if is_cancelled() { fail .Cancelled }
         let event = try { std.json.decode<Event>(onset.core.chars.trim(came.data))? } catch { _ => fail onset.llm.chatgpt.failure.of(.Llm("ChatGPT sent an unreadable piece of an answer")) }
@@ -277,7 +277,7 @@ fn ChatGpt.connect(mut p: ChatGpt, account: onset.llm.chatgpt.account.Account, d
     let now = std.perf.now_ns()
     if p.last_used is .Some(at) && now.saturating_sub(at) < SURELY_OPEN { return }
     if now >= deadline { fail .Deadline }
-    let status = match move (try onset.llm.http.send(p.client, account.api().endpoint("models"), .None, [("authorization", "Bearer $token")], deadline)) {
+    let status = match move (try onset.llm.http.send(p.client, account.api().endpoint("models"), .None, [("authorization", "Bearer $token")], deadline, { => false })) {
         .Ok(got) => {
             let answer = move got
             defer onset.os.mac.http.close(move answer)

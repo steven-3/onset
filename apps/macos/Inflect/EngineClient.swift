@@ -409,7 +409,7 @@ nonisolated enum EngineEvent: Codable {
     func saveHelperTold(_ told: [HelperTold])
     /// Asks the service that may answer questions. `id` comes back with the answer. `part` gets the text so far
     /// while it comes.
-    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
+    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
     /// Turns the setting with this id on or off.
     func turn(_ setting: String, on: Bool)
 }
@@ -442,6 +442,6 @@ extension EngineClient {
     func saveHelperServers(_ servers: [HelperServer]) {}
     var helperTold: [HelperTold] { [] }
     func saveHelperTold(_ told: [HelperTold]) {}
-    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: id, why: .off) }
+    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: id, why: .off) }
     func turn(_ setting: String, on: Bool) {}
 }

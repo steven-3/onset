@@ -136,6 +136,7 @@ test "streams, keeps the connection, does not follow, and stops at the deadline"
         } catch {
             onset.os.mac.http.Failure.Network { code, text } => "network ${code}: ${text}"
             onset.os.mac.http.Failure.TimedOut => "too late"
+            onset.os.mac.http.Failure.GivenUp => "given up"
             onset.os.mac.http.Failure.BadAddress => "a bad address"
             onset.net.sse.Failure.LineTooLong | onset.net.sse.Failure.NotUtf8 => "no events"
         }

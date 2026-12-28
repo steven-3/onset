@@ -212,12 +212,13 @@ impl InflectHandle {
     }
 
     /// Asks the service that may answer questions, and answers for `FfiHelperDesk::talk_done`.
-    /// Takes seconds.
+    /// Takes seconds. Only the Blood engine ends it when `_desk` does not wait for it any more.
     pub fn answer(
         &self,
         id: u64,
         system: String,
         user: String,
+        _desk: Arc<helper::FfiHelperDesk>,
         parts: Box<dyn FfiAnswerParts>,
     ) -> FfiTalkDone {
         let mut on_part = |text: &str| parts.on_part(text.to_owned());

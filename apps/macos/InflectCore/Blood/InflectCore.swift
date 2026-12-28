@@ -90,9 +90,9 @@ public final class InflectHandle: Sendable {
     public func access() -> FfiAccess? { (try? ask("access") as FfiAccess?) ?? nil }
 
     /// Asks the service that may answer questions, and answers for `FfiHelperDesk.talkDone`.
-    /// Takes seconds. `parts` hears of it on this thread.
-    public func answer(id: UInt64, system: String, user: String, parts: FfiAnswerParts) -> FfiTalkDone {
-        let question: Fields = ["id": id, "system": system, "user": user]
+    /// Takes seconds, and ends as soon as `desk` does not wait for it any more. `parts` hears of it on this thread.
+    public func answer(id: UInt64, system: String, user: String, desk: FfiHelperDesk, parts: FfiAnswerParts) -> FfiTalkDone {
+        let question: Fields = ["id": id, "desk": desk.number, "system": system, "user": user]
         return (try? engine(number, "answer", question) { parts.onPart(text: $0) }) ?? .notAnswered(id: id, why: .failed)
     }
 
@@ -273,7 +273,7 @@ public final class InflectHandle: Sendable {
 /// See `Desk` in blood/engine/helper.blood. Every `now` is in milliseconds since 1970.
 public final class FfiHelperDesk: Sendable {
     /// 0 is none, and then every answer is the one of a desk without a machine.
-    private let number: UInt64
+    fileprivate let number: UInt64
 
     public init(servers: [FfiHelperServer], told: [FfiHelperTold]) {
         let start = (try? written(["servers": servers, "told": told] as Fields)) ?? Data()
@@ -392,6 +392,9 @@ public final class FfiHelperDesk: Sendable {
 
     /// See `Desk.talk_part` in blood/engine/helper.
     public func talkPart(id: UInt64, text: String) -> Bool { (try? ask("talk_part", ["id": id, "text": text] as Fields)) ?? false }
+
+    /// See `Desk.talk_started` in blood/engine/helper.
+    public func talkStarted(now: UInt64) { try? order("talk_started", now) }
 
     /// See `Desk.talked` in blood/engine/helper. `zone` covers the next 400 days here.
     public func talked(words: String, choice: FfiHelperSettings, service: String?, zone: FfiAgendaZone, now: UInt64) -> FfiTalkOrder {

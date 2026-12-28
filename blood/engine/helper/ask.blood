@@ -3,7 +3,7 @@
 /// `wish` finds out what is wanted, by rules and without a language model. Lists and hints are done here
 /// at once. For a screenshot, a reminder, a thread or a question the shell gets an order, and says how it
 /// went. Nothing here deletes, sends or buys anything, and nothing said is kept: the words are gone with the
-/// card.
+/// card. While it is open, a follow-up takes its questions and answers along.
 namespace onset.engine.helper.ask
 
 const TITLE_CHARS: u64 = 200
@@ -11,6 +11,8 @@ const TITLE_CHARS: u64 = 200
 const ROWS: u64 = 5
 /// This close, an event is something not to forget.
 const SOON: u64 = 60 * 60 * 1000
+/// The bar is free for a moment before a recording shows, and again before its words come.
+const HEARD_MS: u64 = 2_000
 
 /// What the shell has to do. It tells how it went with `Desk.talk_done`.
 @derive(std.Json, Eq)
@@ -54,7 +56,26 @@ priv struct Card {
 }
 
 /// The question a service is asked now.
-priv struct Asking { id: u64, question: str, service: str }
+priv struct Asking { id: u64, question: str, whole: str, service: str, is_about_the_day: bool }
+
+/// The questions of this card that were answered, all by one service, which has them already.
+struct Earlier {
+    exchanges: Vec<onset.engine.helper.ask.question.Exchange> = []
+    service: str = ""
+    /// One of them was about the day, so what follows may be too.
+    is_about_the_day: bool = false
+}
+
+/// A follow-up that is spoken takes the place of the card, whose questions wait for its words.
+@derive(Copy, Eq)
+priv enum Listening {
+    No
+    /// The key went down. The bar does not show it yet.
+    Starting(u64)
+    Speaking
+    /// The bar is free again. Without words until then, there are none.
+    Heard(u64)
+}
 
 /// The reminder being added, what stands behind its title, and whether a time was said.
 priv struct Adding { title: str, what: str, is_clear: bool }
@@ -62,6 +83,8 @@ priv struct Adding { title: str, what: str, is_clear: bool }
 struct Ask {
     card: Option<Card> = .None
     asking: Option<Asking> = .None
+    earlier: Earlier = Earlier {}
+    priv listening: Listening = .No
     asked: u64 = 0
     /// Of the card about threads that was shown last.
     last_number: u64 = 0
@@ -118,19 +141,47 @@ fn Ask.is_there(a: Ask, number: u64) -> bool { a.last_number == number && a.card
 /// Whether the card about threads with this number is on the screen.
 fn Ask.is_seen(a: Ask, number: u64) -> bool { number > 0 && a.last_number == number && a.card is .Some(card) && card.is_seen }
 
+priv fn asking(id: u64, words: str, service: str, is_about_the_day: bool) -> Asking { Asking { id, question: onset.engine.helper.tidy(words, TITLE_CHARS), whole: onset.engine.helper.ask.question.asked_words(words), service: service.clone(), is_about_the_day } }
+
+/// Whether the answer to question `id` is still wanted.
+fn Ask.waits_for(a: Ask, id: u64) -> bool { a.asking is .Some(asking) && asking.id == id }
+
 /// The service is asked something about threads. The number comes back with its answer.
 fn Ask.wait_for_answer(mut a: Ask, words: str, service: str) -> u64 {
     a.asked += 1
-    a.asking = .Some(Asking { id: a.asked, question: onset.engine.helper.tidy(words, TITLE_CHARS), service: service.clone() })
+    a.asking = .Some(asking(a.asked, words, service, false))
     a.asked
 }
 
 fn Ask.is_shown(a: Ask) -> bool { a.card is .Some(_) }
 
+/// Alerts wait for a card, and for the words of a follow-up.
+fn Ask.holds_alerts(a: Ask) -> bool { a.is_shown() || a.listening != .No }
+
+/// The talk key went down.
+fn Ask.listen(mut a: Ask, now: u64) { if !a.earlier.exchanges.is_empty() { a.listening = .Starting(now + HEARD_MS) } }
+
+priv fn Ask.hear(mut a: Ask, bar_free: bool, now: u64) {
+    a.listening = match a.listening {
+        .No => .No
+        .Starting(until) => if !bar_free { .Speaking } else if now >= until { .No } else { .Starting(until) }
+        .Speaking => if bar_free { .Heard(now + HEARD_MS) } else { .Speaking }
+        // A dictation came instead.
+        .Heard(until) => if !bar_free || now >= until { .No } else { .Heard(until) }
+    }
+}
+
 fn Ask.alert(a: Ask) -> Option<onset.engine.helper.Alert> { if a.card is .Some(card) && card.is_seen { .Some(card.alert.clone()) } else { .None } }
 
-/// It waits for the end of a dictation to be shown, and is gone when one took its place.
+/// What was asked and answered goes with the card.
 fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
+    a.hear(screen.bar_free, now)
+    a.end_card(screen, is_pointed_at, now)
+    if !a.holds_alerts() && a.asking is .None { a.earlier = Earlier {} }
+}
+
+/// It waits for the end of a dictation to be shown, and is gone when one took its place.
+priv fn Ask.end_card(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
     let .Some(card) = a.card.take() else { return }
     if !screen.bar_free {
         if card.is_seen && card.until is .Some(_) && card.number == 0 { return }
@@ -144,7 +195,13 @@ fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: 
     a.card = .Some(card)
 }
 
-fn Ask.wake_at(a: Ask, is_pointed_at: bool) -> Option<u64> { if a.card is .Some(card) && card.is_seen && !is_pointed_at { card.until } else { .None } }
+fn Ask.wake_at(a: Ask, is_pointed_at: bool) -> Option<u64> {
+    let card_until: Option<u64> = if a.card is .Some(card) && card.is_seen && !is_pointed_at { card.until } else { .None }
+    match a.listening {
+        .Starting(until) | .Heard(until) => .Some(std.num.min(card_until ?? until, until))
+        .No | .Speaking => card_until
+    }
+}
 
 fn Ask.stay(mut a: Ask, now: u64) {
     let .Some(card) = a.card.take() else { return }
@@ -152,10 +209,12 @@ fn Ask.stay(mut a: Ask, now: u64) {
     a.card = .Some(card)
 }
 
-/// Also ends the wait for an answer.
+/// Also ends the wait for an answer, and forgets what was asked before.
 fn Ask.close(mut a: Ask) {
     a.card = .None
     a.asking = .None
+    a.earlier = Earlier {}
+    a.listening = .No
     a.threads.close()
 }
 
@@ -170,6 +229,7 @@ priv fn no_service() -> onset.engine.helper.Alert { with_button(card(.Hint, onse
 pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
     if d.keeps_draft(words) { return .Nothing }
     d.is_pointed_at = false
+    let earlier = d.ask.earlier.clone()
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
     if onset.engine.helper.ask.hand_over.for_grok_bot(words) is .Some(question) {
@@ -208,10 +268,14 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
         }
         .Question => {
             if service is .Some(name) {
-                let today: Option<onset.engine.helper.ask.question.Today> = if onset.engine.helper.ask.question.is_about_the_day(words) { .Some(today(d.agenda, d.waiting_items(), zone, now)) } else { .None }
-                let asked = onset.engine.helper.ask.question.ask(words, today, zone, now)
+                // Another service has not heard the questions before this one, and does not get them.
+                if earlier.service == name { d.ask.earlier = Earlier { exchanges: onset.engine.helper.ask.question.latest(earlier.exchanges), ..earlier.clone() } }
+                // "And after that?" needs the day as much as the question before it.
+                let is_about_the_day = d.ask.earlier.is_about_the_day || onset.engine.helper.ask.question.is_about_the_day(words)
+                let today: Option<onset.engine.helper.ask.question.Today> = if is_about_the_day { .Some(today(d.agenda, d.waiting_items(), zone, now)) } else { .None }
+                let asked = onset.engine.helper.ask.question.ask(words, d.ask.earlier.exchanges, today, zone, now)
                 d.ask.asked += 1
-                d.ask.asking = .Some(Asking { id: d.ask.asked, question: onset.engine.helper.tidy(words, TITLE_CHARS), service: name.clone() })
+                d.ask.asking = .Some(asking(d.ask.asked, words, name, is_about_the_day))
                 d.ask.card = .Some(Card { alert: card(.Asking, onset.core.copy.ask_service(name), ""), until: .None })
                 return .Ask { id: d.ask.asked, system: asked.system.clone(), user: asked.user.clone() }
             }
@@ -221,6 +285,12 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     d.ask.show(alert, now)
     .Nothing
 }
+
+/// The user holds the talk key. The bar has not shown it yet.
+pub fn onset.engine.helper.Desk.talk_started(mut d: onset.engine.helper.Desk, now: u64) { d.ask.listen(now) }
+
+/// Whether the answer to question `id` is still wanted. Its request ends when it is not.
+pub fn onset.engine.helper.Desk.waits_for(d: onset.engine.helper.Desk, id: u64) -> bool { d.ask.waits_for(id) }
 
 /// The answer to question `id` as far as it has come. `true` when the card changed.
 pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u64, text: str) -> bool {
@@ -264,7 +334,14 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         .Answered { id, answer } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             let text = onset.engine.helper.ask.question.shown(answer)
-            if text.is_empty() { card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN) } else { with_button(card(.Answer, asked.question, text), onset.core.copy.COPY, .Copy { text: text.clone() }) }
+            if text.is_empty() {
+                card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
+            } else {
+                d.ask.earlier.exchanges.push(onset.engine.helper.ask.question.Exchange { question: asked.whole.clone(), answer: text.clone() })
+                d.ask.earlier.service = asked.service.clone()
+                d.ask.earlier.is_about_the_day = asked.is_about_the_day
+                with_button(card(.Answer, asked.question, text), onset.core.copy.COPY, .Copy { text: text.clone() })
+            }
         }
         .NotAnswered { id, why } => {
             let .Some(asked) = d.ask.answered(id) else { return }
@@ -277,6 +354,8 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         }
     }
     d.is_pointed_at = d.is_pointed_at && has_grown
+    // What an older wish says takes the place of an answer.
+    if !(done is .Answered { .. } | .NotAnswered { .. }) && d.ask.asking is .None { d.ask.earlier = Earlier {} }
     d.ask.show(alert, now)
 }
 

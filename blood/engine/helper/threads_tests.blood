@@ -329,6 +329,40 @@ test "without T3 Code the old rules go on" {
     assert b.say("take a screenshot") is .Shot { .. }
 }
 
+test "a follow-up to a summary takes the answer along and nothing of the thread" {
+    let b = bench()
+    // What was asked before is of another card.
+    let .Ask { id: moon, .. } = b.say("How far is the moon?") else { assert false }
+    b.desk.talk_done(.Answered { id: moon, answer: "Far." }, b.now)
+    b.asks("what did the login thread do", some())
+    b.hear(read(b.desk.ask.threads.last_id, "login", "{\"from\":\"agent\",\"text\":\"The key is hunter2.\"}"))
+    let .Some(ask) = b.view().ask else { assert false }
+    assert ask.user.contains("hunter2") && !ask.user.contains("moon")
+    b.desk.talk_done(.Answered { id: ask.id, answer: "It fixed the page." }, b.now)
+    assert b.card().contains("It fixed the page.")
+    let .Ask { id, system, user } = b.say("How long would that take a person?") else { assert false }
+    assert user == "{\"question\":\"How long would that take a person?\",\"earlier\":[{\"question\":\"what did the login thread do\",\"answer\":\"It fixed the page.\"}]}"
+    assert !system.contains("hunter2")
+    // Another service did not write it.
+    b.desk.talk_done(.Answered { id, answer: "A day." }, b.now)
+    b.service = .Some("Another")
+    assert b.say("And two people?") is .Ask { user: alone, .. } && alone == "And two people?"
+}
+
+test "a draft stays while the user talks, and what was asked before it does not come back" {
+    let b = bench()
+    let .Ask { id, .. } = b.say("How far is the moon?") else { assert false }
+    b.desk.talk_done(.Answered { id, answer: "Far." }, b.now)
+    b.asks("tell the login thread to also run the tests", some())
+    let .Some(card) = b.view().card else { assert false }
+    let .Some(draft) = card.draft else { assert false }
+    b.desk.talk_started(b.now)
+    let _ = b.desk.view(b.choice, BUSY, b.now + 100)
+    assert b.say("yes send it") is .Nothing
+    assert b.view().card is .Some(again) && again.draft == .Some(draft)
+    assert b.say("And Mars?") is .Ask { user, .. } && user == "And Mars?"
+}
+
 // Sessions of Claude Code and Codex in a terminal.
 
 priv fn Bench.agents(mut b: Bench, codex: onset.engine.agents.Standing, sessions: Vec<onset.engine.helper.agents.Session>) {
@@ -399,4 +433,29 @@ test "nothing is written to a session, and none goes to the service" {
     assert b.card().starts_with("Buddy cannot write to this one")
     b.asks("what did my agents do today", some())
     assert b.card().starts_with("Your agents today | Waits 1 min") && !b.sends().contains("\"read\"")
+}
+
+test "a card with sessions leaves nothing for a follow-up" {
+    let b = bench()
+    b.agents(.On, [session("claude_code", .Waiting, "Paint the shed", 1), session("codex", .Finished, "Mend the fence", 5)])
+    b.hear("{\"event\":\"waiting\",\"item\":{\"id\":\"claude_code:1\",\"source\":\"claude_code\",\"server\":\"claude_code\",\"state\":\"waiting\",\"place\":\"onset\",\"title\":\"Paint the shed\",\"line\":\"It stands.\",\"time\":5,\"link\":null}}")
+    for words in ["Is Claude done?", "What did the fence session do?", "What did my agents do today?", "what are my agents doing", "what's still open"] {
+        // An answer before it, about a day that has to be sent again.
+        let .Ask { id, .. } = b.say("Am I free at 3?") else { assert false }
+        b.desk.talk_done(.Answered { id, answer: "Yes." }, b.now)
+        assert b.say(words) is .Nothing
+        if words != "Is Claude done?" && words != "what's still open" { b.hear(listed(b.desk.ask.threads.last_id, some(), "")) }
+        let card = b.card()
+        assert card.contains("Paint the shed") || card.contains("Mend the fence")
+        assert b.view().ask is .None
+        let .Ask { user, .. } = b.say("How long does that take?") else { assert false }
+        std.test.assert_eq(words, user, "How long does that take?")
+        // Nor do they go along with the day, the first time or again.
+        for question in ["Am I free at 3?", "And after that?"] {
+            let .Ask { id: next, system, user: sent } = b.say(question) else { assert false }
+            assert sent.contains("\"today\"")
+            for secret in ["shed", "fence", "It stands"] { assert !sent.contains(secret) && !system.contains(secret) }
+            b.desk.talk_done(.Answered { id: next, answer: "Yes." }, b.now)
+        }
+    }
 }

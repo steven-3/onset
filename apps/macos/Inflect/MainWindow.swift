@@ -20,6 +20,8 @@ struct MainWindow<Content: View>: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .environment(\.pageMargin, margin)
                     .padding(.leading, margin - GlassToken.inset).padding(.trailing, margin)
+            }.background(alignment: .topTrailing) {
+                BloodDots(shape: .corner).frame(width: GlassToken.cornerWidth, height: GlassToken.cornerHeight)
             }.background { WindowGlass(rail: rail) }.motion(store.section)
         }
     }
@@ -41,14 +43,9 @@ private struct Sidebar: View {
             Spacer(minLength: Space.small)
             state.padding(.horizontal, Space.inset)
         }.padding(.horizontal, Space.gap)
-            .padding(.bottom, GlassToken.sidebarRise / 2)
+            .padding(.bottom, GlassToken.moonHeight)
             .background(alignment: .bottom) {
-                BloodRise().frame(height: GlassToken.sidebarRise)
-                    .opacity(GlassToken.sidebarRiseOpacity)
-                    .mask(alignment: .bottom) {
-                        LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-                            .frame(height: GlassToken.sidebarRise / 2 - Space.small)
-                    }
+                BloodDots(shape: .horizon).frame(height: GlassToken.moonHeight)
             }.clipShape(.rect(cornerRadius: GlassToken.sidebarRadius))
     }
 
@@ -71,7 +68,12 @@ private struct Sidebar: View {
                 }
             }.foregroundStyle(active ? Onset.text : Onset.navigation)
                 .padding(.horizontal, Space.inset).frame(maxWidth: .infinity, minHeight: LayoutSize.navRow)
-                .background(active ? Onset.highlight : .clear, in: .rect(cornerRadius: Radius.row))
+                .background {
+                    if active {
+                        Onset.chosen.overlay(alignment: .trailing) { BloodDots(shape: .edge) }
+                            .clipShape(.rect(cornerRadius: Radius.row))
+                    }
+                }
         }.buttonStyle(.row).accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityLabel(item.rawValue).help(compact ? item.rawValue : "")
     }

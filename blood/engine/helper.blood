@@ -609,7 +609,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }
     d.ask.end_shown(screen, d.is_pointed_at, now)
     // An answer goes before all news, which then waits as it does for a dictation.
-    let around = Screen { free: screen.free && !d.ask.is_shown(), ..screen }
+    let around = Screen { free: screen.free && !d.ask.holds_alerts(), ..screen }
     let is_free = around.shows()
     d.end_shown(is_free, screen.menu_open, now)
     d.agenda.end_shown(around, d.is_pointed_at, now)

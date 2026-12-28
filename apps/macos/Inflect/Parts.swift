@@ -168,16 +168,14 @@ struct EmptyPage<Footer: View>: View {
     @ViewBuilder let footer: () -> Footer
     var body: some View {
         VStack(spacing: Space.small) {
-            Image(systemName: symbol).font(Font.system(size: TypeSize.page)).muted().accessibilityHidden(true)
+            Image(systemName: symbol).font(Font.system(size: TypeSize.page)).foregroundStyle(Onset.onAction)
+                .frame(width: GlassToken.moonEmpty, height: GlassToken.moonEmpty)
+                .background { BloodDots(shape: .full) }.accessibilityHidden(true)
                 .padding(.bottom, Space.small)
             Text(title).font(Type.entry.weight(DesignTokens.TypeWeight.medium))
             Text(message).font(Type.body).muted().multilineTextAlignment(.center)
                 .frame(width: LayoutSize.empty)
             footer().padding(.top, Space.small)
-        }.overlay(alignment: .top) {
-            BloodRise().frame(width: LayoutSize.empty, height: GlassToken.ditherHeight)
-                .opacity(GlassToken.ditherOpacity).rotationEffect(.degrees(180))
-                .offset(y: -GlassToken.ditherHeight - Space.row)
         }.padding(.bottom, LayoutSize.header).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

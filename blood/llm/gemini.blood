@@ -95,11 +95,11 @@ pub fn Gemini.check(p: Gemini, timeout_ns: u64) -> onset.llm.http.Verdict needs 
 
 pub fn Gemini.warm(p: Gemini, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { onset.llm.http.open_connection(p.client, p.base, deadline)? }
 
-pub fn Gemini.complete(p: Gemini, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+pub fn Gemini.complete(p: Gemini, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let started = std.perf.now_ns()
     if started >= req.deadline_ns { fail onset.llm.http.expired() }
     let url = p.base.endpoint("v1beta/models/${p.model}:streamGenerateContent?alt=sse")
-    let answer = onset.llm.http.send(p.client, url, .Some(payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature)), p.headers(true), req.deadline_ns)?
+    let answer = onset.llm.http.send(p.client, url, .Some(payload(req.system_prompt, req.user_prompt, req.max_tokens, req.temperature)), p.headers(true), req.deadline_ns, is_cancelled)?
     if !onset.llm.http.is_good(answer.status) {
         defer onset.os.mac.http.close(move answer)
         fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
@@ -110,7 +110,7 @@ pub fn Gemini.complete(p: Gemini, req: onset.core.ports.LlmRequest, on_token: st
     let out = onset.core.ports.LlmResponse { text: "", infer_ms: 0, prompt_tokens: .None, completion_tokens: .None }
     let has_any = false
     let is_whole = false
-    while events.take()? is .Some(event) {
+    while events.take(is_cancelled)? is .Some(event) {
         let data = onset.core.chars.trimmed(event.data)
         if data == "" { continue }
         let chunk: Chunk = try { std.json.decode(data)? } catch { why => fail onset.core.error.InflectError.Llm("malformed Gemini SSE chunk: ${why.format()}") }

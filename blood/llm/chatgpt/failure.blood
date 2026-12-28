@@ -55,6 +55,6 @@ pub fn Failure.error(why: Failure) -> onset.core.error.InflectError {
 pub fn of(why: onset.core.error.InflectError) -> Failure {
     match why {
         .Network(message) => if message.contains("deadline expired") { .Deadline } else { .Unreachable { detail: message.clone() } }
-        _ => .Refused { detail: "$why" }
+        _ => if why == onset.llm.http.cancelled() { .Cancelled } else { .Refused { detail: "$why" } }
     }
 }

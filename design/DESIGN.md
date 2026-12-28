@@ -4,6 +4,8 @@ One look for Mac, Windows and iPhone. Values live in `design/tokens.toml`. This 
 
 The look is calm, sleek and native. The words people said are the content, and everything else steps back.
 
+The Mac app has one theme, blood, and only the parts under "Mac window" carry it. Everywhere else:
+
 **Not allowed** are themes or metaphors, textures, gradients, glows, slanted or sharp shapes, the logo's shape anywhere but in the logo, purple, more than one main button in a view, decorative icons and animated decoration. The Mac uses the shared blood dither in the places described below. Blood Buddy uses the motion described under Recording bar.
 
 ## Colour
@@ -12,7 +14,7 @@ The look is calm, sleek and native. The words people said are the content, and e
 |---|---|
 | `rail`, `canvas`, `panel`, `inset` | Sidebar, page, card, control. From back to front. That order is the only depth, plus `edge` around cards and controls |
 | `text`, `secondary`, `muted` | Words and titles. Group names and quiet buttons. Times, apps, help lines |
-| `action`, `on_action` | The one main button of a view: near-white in dark, near-black in light |
+| `action`, `on_action` | The one main button of a view: near-white in dark, near-black in light. In the Mac window and menu it is blood red (`mac_glass.action`) |
 | `accent` | A switch that is on, and progress. Nothing else |
 | `link`, `focus` | Text that goes somewhere, and the focus ring |
 | `recording`, `bar_recording` | The dot while the microphone is open. Nothing else is this red |
@@ -59,11 +61,11 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 ## Mac window
 
-The desktop shows through one system material. Keep the page nearly opaque. The sidebar floats 9 pt inside the window, with a 17 pt corner and more desktop colour. The status and shortcut sit at its foot. Keep the system window buttons. Use Liquid Glass for the sidebar, search, sheets and menu on macOS 26 and later. Older systems use behind-window material. Reduce Transparency gives each part a solid fill. Increase Contrast strengthens the outlines.
+The glass is near-black, or warm white in light mode, and lets through only a hint of the desktop: 2% on the page, 9% in the sidebar. The sidebar floats 9 pt inside the window, with a 17 pt corner. The status and shortcut sit at its foot. Keep the system window buttons. Use Liquid Glass for the sidebar, search, sheets and menu on macOS 26 and later. Older systems use behind-window material. Reduce Transparency gives each part a solid fill. Increase Contrast strengthens the outlines.
 
-On Mac, use the blood accent on switches, progress and the selected sidebar symbol. Links and focus rings use its higher contrast shade. Put a symbol beside destructive actions. A 168 pt band of red dots fades up from the foot of the sidebar, thinning to nothing below the status. Use a shorter band above Setup and empty states and inside progress fills. Keep dots still and clear of words. Hide them with Increase Contrast.
+On Mac, blood red says what is chosen and what to press: the main button, switches, progress and the selected sidebar row. At most one red button shows in a view. Links and focus rings use its higher contrast shade. Put a symbol beside destructive actions. A dithered moon rises at the foot of the sidebar under the status, 152 pt with its glow. Dots fall from the top right corner of a page and of the menu, and from the right edge of the selected sidebar row. An empty page has a whole moon of 88 pt with its symbol in white on it. Use a band of dots above Setup and inside progress fills. Dots are 2 pt squares in two reds, still, and clear of running text. Hide them with Increase Contrast.
 
-The page title is 28 pt bold. Use 16 pt corners on translucent cards and inset hairlines that start under the words. Buttons, search and segmented choices are capsules. A dark window has a white main button, a light window a black one. Keep system alerts and confirmation dialogs native.
+The page title is 28 pt bold. Use 16 pt corners on translucent cards and inset hairlines that start under the words. Buttons, search and segmented choices are capsules. The main button is red with white words. Keep system alerts and confirmation dialogs native.
 
 ## Pages
 

@@ -37,7 +37,7 @@ enum DesignTokens {
         static let onAccent = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF)
         static let link = ColorPair(light: 0x1F66D6, dark: 0x7DB0FF)
         static let toggleOff = ColorPair(light: 0xC6C9CF, dark: 0x43464D)
-        static let blood = ColorPair(light: 0xB4121F, dark: 0xE5303B)
+        static let blood = ColorPair(light: 0xB4121F, dark: 0xE22A42)
         static let bloodBright = ColorPair(light: 0xE5303B, dark: 0xFF5A5F)
         static let bloodDeep = ColorPair(light: 0x6E0A14, dark: 0x5A0A12)
         static let recording = ColorPair(light: 0xE5372E, dark: 0xFF5A52)
@@ -312,10 +312,10 @@ enum DesignTokens {
     }
 
     enum MacGlass {
-        static let page = ColorPair(light: 0xF7F8FA, dark: 0x121317, lightAlpha: 0.92, darkAlpha: 0.93)
-        static let sidebar = ColorPair(light: 0xF7F8FA, dark: 0x121317, lightAlpha: 0.75, darkAlpha: 0.705)
-        static let popover = ColorPair(light: 0xF7F8FA, dark: 0x121317, lightAlpha: 0.91, darkAlpha: 0.87)
-        static let card = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.55, darkAlpha: 0.065)
+        static let page = ColorPair(light: 0xFBF8F5, dark: 0x0C0A0B, lightAlpha: 0.98, darkAlpha: 0.98)
+        static let sidebar = ColorPair(light: 0xF6F1ED, dark: 0x130F10, lightAlpha: 0.92, darkAlpha: 0.91)
+        static let popover = ColorPair(light: 0xFBF8F5, dark: 0x0E0B0C, lightAlpha: 0.96, darkAlpha: 0.95)
+        static let card = ColorPair(light: 0xFFFFFF, dark: 0xFFF1EF, lightAlpha: 0.72, darkAlpha: 0.055)
         static let rim = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.84, darkAlpha: 0.13)
         static let rule = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.085, darkAlpha: 0.095)
         static let button = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.065, darkAlpha: 0.095)
@@ -334,12 +334,22 @@ enum DesignTokens {
         static let headerHeight: CGFloat = 84
         static let windowHeight: CGFloat = 720
         static let link = ColorPair(light: 0xA40F21, dark: 0xFF9BA0)
-        static let ditherHeight: CGFloat = 36
-        static let ditherOpacity: CGFloat = 0.62
+        static let ditherHeight: CGFloat = 48
+        static let ditherOpacity: CGFloat = 0.9
         static let historyIcon: CGFloat = 34
         static let proofMargin: CGFloat = 40
-        static let sidebarRise: CGFloat = 168
-        static let sidebarRiseOpacity: CGFloat = 0.55
+        static let moonHeight: CGFloat = 152
+        static let moonGlow: CGFloat = 34
+        static let moonEmpty: CGFloat = 88
+        static let cornerWidth: CGFloat = 340
+        static let cornerHeight: CGFloat = 84
+        static let moonShade = ColorPair(light: 0xF0A3A9, dark: 0x5A0A18)
+        static let moon = ColorPair(light: 0xDC1F3A, dark: 0xDC1F3A)
+        static let action = ColorPair(light: 0xC81A33, dark: 0xD21D37)
+        static let actionHover = ColorPair(light: 0xB4152C, dark: 0xBE182F)
+        static let actionPressed = ColorPair(light: 0x971024, dark: 0x9E1226)
+        static let onAction = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF)
+        static let chosen = ColorPair(light: 0xDC1F3A, dark: 0xDC1F3A, lightAlpha: 0.13, darkAlpha: 0.24)
         static let sidebarSymbol = ColorPair(light: 0xA40F21, dark: 0xFFB0B4)
         static let fullSettings: CGFloat = 1660
         static let fullBuddy: CGFloat = 1080

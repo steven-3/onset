@@ -94,6 +94,10 @@ struct MenuPopover: View {
             }
             footer
         }.padding(Space.row).frame(width: LayoutSize.popover)
+            .background(alignment: .topTrailing) {
+                BloodDots(shape: .corner).frame(width: GlassToken.cornerWidth / 3, height: GlassToken.cornerHeight / 2)
+                    .clipShape(.rect(topTrailingRadius: Radius.window, style: .continuous))
+            }
             .glass(.popover, in: .rect(cornerRadius: Radius.window))
             .motion(store.paused)
             .motion(missing)

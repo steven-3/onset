@@ -1216,7 +1216,9 @@ pub fn answers_with(service: &str) -> String {
 pub fn answers_consent(service: &str) -> String {
     format!(
         "{service} gets the words of your question and the time. Only when the question is about \
-         your day, it also gets the titles and times of today’s events, reminders and waiting threads."
+         your day, it also gets the titles and times of today’s events, reminders and waiting threads. \
+         A follow-up also sends the earlier questions and answers of its card, and once one of them was \
+         about your day, those titles and times again."
     )
 }
 

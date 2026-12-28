@@ -35,7 +35,7 @@ enum Said {
 }
 
 /// Hands on the text so far: the first words at once, and what follows after a pause each time. `is_lost`: nothing will
-/// come any more.
+/// come any more, or nobody wants it.
 fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ()) -> Result<str, NoAnswer> {
     let text = ""
     let told: u64 = 0
@@ -46,8 +46,10 @@ fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ())
             .Ok(.More(words)) => text.push(words)
             .Ok(.Done(answer)) => return answer.clone()
             .Err(.Closed) => return .Err(.Failed)
-            .Err(_) => if is_lost() { return last_said(said) }
+            .Err(_) => ()
         }
+        // Each time, because the empty pieces of `is_unheard` leave no silence.
+        if is_lost() { return last_said(said) }
         if text.len() > told && std.perf.now_ns() >= next {
             on_part(text)
             told = text.len()
@@ -148,9 +150,12 @@ fn answer_a_question(move it: Asking) needs { Writers } {
     answer(move reply, .Done(made))
 }
 
+/// Whoever asked is gone. An empty piece shows it.
+fn is_unheard(to: std.sync.Sink<Said>) -> bool { !to.try_send(.More("")).is_ok() }
+
 fn ask_service(writer: Writer, request: onset.core.ports.LlmRequest, to: std.sync.Sink<Said>) -> Result<str, NoAnswer> needs { Writers } {
     let has_begun = false
-    let made = try Writers.complete(writer, request, { => false }, { words =>
+    let made = try Writers.complete(writer, request, { => is_unheard(to) }, { words =>
         has_begun = true
         let _ = to.try_send(.More(words.clone())).is_ok()
     })

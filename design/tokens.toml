@@ -37,7 +37,7 @@ link = { light = 0x1F66D6, dark = 0x7DB0FF }
 toggle_off = { light = 0xC6C9CF, dark = 0x43464D }
 
 # Blood: the one accent of Onset and the body of Blood Buddy. The dither goes from deep to bright.
-blood = { light = 0xB4121F, dark = 0xE5303B }
+blood = { light = 0xB4121F, dark = 0xE22A42 }
 blood_bright = { light = 0xE5303B, dark = 0xFF5A5F }
 blood_deep = { light = 0x6E0A14, dark = 0x5A0A12 }
 
@@ -385,10 +385,10 @@ undo_spoken = 20000      # with VoiceOver, which needs its time
 
 # The Mac window. A stronger wash behind the page keeps small text legible on white and black desktops.
 [mac_glass]
-page = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.92, dark_alpha = 0.93 }
-sidebar = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.75, dark_alpha = 0.705 }
-popover = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.91, dark_alpha = 0.87 }
-card = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.55, dark_alpha = 0.065 }
+page = { light = 0xFBF8F5, dark = 0x0C0A0B, light_alpha = 0.98, dark_alpha = 0.98 }
+sidebar = { light = 0xF6F1ED, dark = 0x130F10, light_alpha = 0.92, dark_alpha = 0.91 }
+popover = { light = 0xFBF8F5, dark = 0x0E0B0C, light_alpha = 0.96, dark_alpha = 0.95 }
+card = { light = 0xFFFFFF, dark = 0xFFF1EF, light_alpha = 0.72, dark_alpha = 0.055 }
 rim = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.84, dark_alpha = 0.13 }
 rule = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.085, dark_alpha = 0.095 }
 button = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.065, dark_alpha = 0.095 }
@@ -407,12 +407,24 @@ heading = 28.0
 header_height = 84.0
 window_height = 720.0
 link = { light = 0xA40F21, dark = 0xFF9BA0 }
-dither_height = 36.0
-dither_opacity = 0.62
+dither_height = 48.0
+dither_opacity = 0.9
 history_icon = 34.0
 proof_margin = 40.0
-sidebar_rise = 168.0
-sidebar_rise_opacity = 0.55
+# The dithered moon at the foot of the sidebar, the dots in the top right corner of a page and the moon of an empty page.
+moon_height = 152.0
+moon_glow = 34.0
+moon_empty = 88.0
+corner_width = 340.0
+corner_height = 84.0
+moon_shade = { light = 0xF0A3A9, dark = 0x5A0A18 }
+moon = { light = 0xDC1F3A, dark = 0xDC1F3A }
+# The main button and the chosen page in the sidebar.
+action = { light = 0xC81A33, dark = 0xD21D37 }
+action_hover = { light = 0xB4152C, dark = 0xBE182F }
+action_pressed = { light = 0x971024, dark = 0x9E1226 }
+on_action = { light = 0xFFFFFF, dark = 0xFFFFFF }
+chosen = { light = 0xDC1F3A, dark = 0xDC1F3A, light_alpha = 0.13, dark_alpha = 0.24 }
 sidebar_symbol = { light = 0xA40F21, dark = 0xFFB0B4 }
 full_settings = 1660.0
 full_buddy = 1080.0

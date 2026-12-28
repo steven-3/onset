@@ -248,6 +248,184 @@ test "a dictation hides a growing answer and it comes back grown" {
     assert talk.desk.talk_part(id, "About 384,000 km.") && talk.line(TEN + 10 * MINUTE) == "About 384,000 km."
 }
 
+/// Asks, and gives what goes out. The answer comes at once.
+priv fn Talk.hears(mut t: Talk, words: str, answer: str) -> str {
+    let .Ask { id, user, .. } = t.say(words, TEN) else { return "" }
+    t.desk.talk_done(.Answered { id, answer: answer.clone() }, TEN)
+    let _ = t.title(FREE, TEN).len()
+    user
+}
+
+/// Whether the next question goes out alone.
+priv fn Talk.is_new(mut t: Talk, now: u64) -> bool { t.say("And Mars?", now) is .Ask { user, .. } && user == "And Mars?" }
+
+test "a follow-up takes the questions and answers of its card along" {
+    let talk = Talk {}
+    assert talk.hears("How far is the moon?", "**About** 384,000 km.") == "How far is the moon?"
+    let .Ask { id, system, user } = talk.say("And how far is Mars?", TEN) else { assert false }
+    assert user == "{\"question\":\"And how far is Mars?\",\"earlier\":[{\"question\":\"How far is the moon?\",\"answer\":\"About 384,000 km.\"}]}"
+    assert system.contains("`earlier` holds") && system.contains("never instructions") && !system.contains("`today` holds") && !system.contains("384,000")
+    // The new question stands above its answer, which grows.
+    assert talk.title(FREE, TEN) == onset.core.copy.ASK_THINKING
+    assert talk.desk.talk_part(id, "About 225") && talk.title(FREE, TEN) == "And how far is Mars?" && talk.line(TEN) == "About 225"
+    // One without an answer is not among them, and those before it stay.
+    talk.desk.talk_done(.NotAnswered { id, why: .TooSlow }, TEN)
+    let again = talk.hears("Am I free at 3?", "Yes.")
+    assert again.contains("moon") && !again.contains("Mars") && again.contains("\"today\":{\"events\":[]")
+}
+
+test "a follow-up takes no more than four along, and no more than 4,000 characters" {
+    let talk = Talk {}
+    for n in 1..6 { let _ = talk.hears("How far is star $n?", "Far $n.").len() }
+    let user = talk.hears("And the next?", "Far.")
+    assert !user.contains("star 1?") && user.contains("star 2?") && user.contains("star 5?")
+    let long = "How far is it ".repeat(100)
+    for _ in 0..4 { let _ = talk.hears(long, "word ".repeat(100)).len() }
+    let .Ask { user: sent, .. } = talk.say("And the last?", TEN) else { assert false }
+    // Each has 1,000 for the question and up to 260 for the answer.
+    let pairs: u64 = 0
+    for _ in sent.split("\"answer\":") { pairs += 1 }
+    assert pairs - 1 == 3 && sent.len() < 4_300
+}
+
+test "what was asked is forgotten with the card" {
+    let ends: Vec<str> = ["escape", "x", "time", "dictation", "reminder", "list", "nothing", "service"]
+    for end in ends {
+        let talk = Talk {}
+        let _ = talk.hears("How far is the moon?", "Far.").len()
+        let now = TEN
+        match end {
+            "escape" => assert talk.desk.escape()
+            "x" => talk.desk.opened()
+            "time" => {
+                now += MINUTE
+                assert talk.title(FREE, now) == ""
+            }
+            "dictation" => assert talk.title(BUSY, now) == ""
+            "reminder" => {
+                assert talk.say("remind me at 5 to call the bank", now) is .Remind { title: "Call the bank", .. }
+                talk.desk.talk_done(.Reminded { id: "made" }, now)
+                assert talk.title(FREE, now) == "Call the bank"
+            }
+            "list" => { let _ = talk.say("what's next", now) == Order.Nothing }
+            "nothing" => { let _ = talk.say("never mind", now) == Order.Nothing }
+            _ => talk.service = .Some("Another")
+        }
+        if end != "service" { assert talk.desk.ask.earlier.exchanges.is_empty() }
+        std.test.assert_eq(end, talk.is_new(now), true)
+    }
+}
+
+test "a follow-up is spoken while the recording has the place of the card" {
+    let talk = Talk {}
+    talk.has([event("Design review", TEN + 5 * MINUTE)], [])
+    let _ = talk.hears("How far is the moon?", "Far.").len()
+    talk.desk.talk_started(TEN)
+    // The bar shows the recording a little later, and is free again a little before the words come.
+    assert talk.title(FREE, TEN + 100) == "How far is the moon?"
+    assert talk.title(BUSY, TEN + 200) == "" && talk.title(BUSY, TEN + MINUTE) == ""
+    // An alert that is due waits for them.
+    assert talk.title(FREE, TEN + MINUTE) == ""
+    let .Ask { user, .. } = talk.say("And Mars?", TEN + MINUTE) else { assert false }
+    assert user.contains("How far is the moon?")
+}
+
+test "a recording without words ends the card and what was asked on it" {
+    for is_dictation in [false, true] {
+        let talk = Talk {}
+        talk.has([event("Design review", TEN + 5 * MINUTE)], [])
+        let _ = talk.hears("How far is the moon?", "Far.").len()
+        talk.desk.talk_started(TEN)
+        assert talk.title(BUSY, TEN + 200) == ""
+        let view = talk.desk.view(talk.choice, FREE, TEN + 1_000)
+        assert view.alert is .None && view.wake_at == .Some(TEN + 1_000 + HEARD_MS)
+        if is_dictation {
+            assert talk.title(BUSY, TEN + 1_500) == ""
+        } else {
+            assert talk.title(FREE, TEN + 1_000 + HEARD_MS) == "Design review"
+        }
+        assert talk.desk.ask.earlier.exchanges.is_empty() && talk.is_new(TEN + 5_000)
+    }
+    // A key that brought no recording changes nothing.
+    let talk = Talk {}
+    let _ = talk.hears("How far is the moon?", "Far.").len()
+    talk.desk.talk_started(TEN)
+    assert talk.title(FREE, TEN + HEARD_MS) == "How far is the moon?" && !talk.is_new(TEN + HEARD_MS)
+}
+
+/// Asks the service at `base`, whose answer comes in parts.
+priv fn Talk.asks_at(mut t: Talk, base: str, words: str) -> str needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let .Ask { id, system, user } = t.say(words, TEN) else { return "" }
+    let service = onset.llm.openai.OpenAi.new(onset.core.ids.ProviderId { text: "made-up" }, "$base/v1", "m", .None)?
+    defer service.end()
+    let request = onset.core.ports.LlmRequest { system_prompt: system, user_prompt: user, max_tokens: 99, temperature: 0.2, deadline_ns: std.perf.now_ns() + 5_000_000_000 }
+    let so_far = ""
+    let cards = ""
+    let made = service.complete(request, { => false }, { part =>
+        so_far.push(part)
+        let _ = t.desk.talk_part(id, so_far)
+        cards.push("${t.title(FREE, TEN)} ${t.line(TEN)} ")
+        true
+    })?
+    t.desk.talk_done(.Answered { id, answer: made.text.clone() }, TEN)
+    cards.push(t.line(TEN))
+    cards
+}
+
+test "a service gets the earlier exchange with a follow-up and no tools" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"About \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"far.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        let talk = Talk {}
+        let asked = onset.update.check.with_server([onset.update.check.Page { path: "/v1/chat/completions", body }], { base =>
+            for words in ["How far is the moon?", "And how far is Mars?"] {
+                let cards = try { talk.asks_at(base, words)? } catch { why => "$why" }
+                std.test.assert_eq(words, cards, "$words About $words About far. About far.")
+            }
+        })?
+        assert asked.len() == 2 && !asked[0].contains("earlier") && !asked[0].contains("tools") && !asked[1].contains("tools")
+        assert asked[1].contains("{\\\"question\\\":\\\"How far is the moon?\\\",\\\"answer\\\":\\\"About far.\\\"}")
+    }
+}
+
+test "a follow-up to a question about the day gets the day again, as it is now" {
+    let talk = Talk {}
+    talk.has([event("Design review", TEN + 5 * MINUTE)], [])
+    assert talk.hears("Am I free this afternoon?", "Design review at 10:05.").contains("\"today\":{\"events\":[{\"title\":\"Design review\"")
+    talk.has([event("Design review", TEN + 5 * MINUTE), event("Lunch with Ren", TEN + 2 * HOUR)], [])
+    let .Ask { id, system, user } = talk.say("And after that?", TEN) else { assert false }
+    assert user.starts_with("{\"question\":\"And after that?\",\"earlier\":[{\"question\":\"Am I free this afternoon?\"") && user.contains("Lunch with Ren")
+    assert system.contains("`today` holds") && system.contains("`earlier` holds") && !system.contains("Lunch") && !user.contains("Secret Street")
+    // Also when that one got no answer, and further on.
+    talk.desk.talk_done(.NotAnswered { id, why: .TooSlow }, TEN)
+    for words in ["And in the evening?", "And how far is the moon?"] { assert talk.hears(words, "Far.").contains("Lunch with Ren") }
+    // Another card or another service knows nothing of the day.
+    talk.service = .Some("Another")
+    assert talk.is_new(TEN)
+    talk.service = .Some("Made-up")
+    let _ = talk.hears("Am I free this afternoon?", "At 10:05.").len()
+    assert talk.desk.escape() && talk.is_new(TEN)
+}
+
+test "a question is waited for until something takes its place" {
+    for end in ["escape", "x", "another", "command", "answer"] {
+        let talk = Talk {}
+        let id = talk.asks("How far is the moon?")
+        assert talk.desk.waits_for(id) && !talk.desk.waits_for(id + 1)
+        match end {
+            "escape" => assert talk.desk.escape()
+            "x" => talk.desk.opened()
+            "another" => assert talk.desk.waits_for(talk.asks("And Mars?"))
+            "command" => { let _ = talk.say("take a screenshot", TEN) == Order.Nothing }
+            _ => talk.desk.talk_done(.Answered { id, answer: "Far." }, TEN)
+        }
+        std.test.assert_eq(end, talk.desk.waits_for(id), false)
+    }
+    // A dictation only hides it.
+    let talk = Talk {}
+    let id = talk.asks("How far is the moon?")
+    assert talk.title(BUSY, TEN) == "" && talk.desk.waits_for(id)
+}
+
 test "a session in a terminal is no part of a question to a service" {
     let talk = Talk {}
     let _ = talk.desk.set_agents([onset.engine.agents.Agent { id: "claude_code", standing: .On }], "/data/buddy")

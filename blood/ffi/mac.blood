@@ -69,6 +69,14 @@ pub fn desk_new(input: [u8]) -> u64 {
 @export("onset_mac_desk_end")
 pub fn desk_end(desk: u64) { onset.os.context.take_back_with<Mutex<onset.engine.helper.Desk>>(desk, drop_desk) }
 
+/// Whether the desk still waits for the answer to question `id`.
+fn is_awaited(desk: u64, id: u64) -> bool needs { std.Unsafe } {
+    let .Some(own) = move onset.os.context.share_of<Mutex<onset.engine.helper.Desk>>(desk) else { return false }
+    let is_it = own.with({ d => d.with({ mut it => it.waits_for(id) }) })
+    Shared.release_with(move own, drop_desk)
+    is_it
+}
+
 priv fn drop_desk(move desk: Mutex<onset.engine.helper.Desk>) { let _ = Mutex.into_inner(move desk) }
 
 @export("onset_mac_desk")

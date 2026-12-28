@@ -15,6 +15,8 @@ pub const MAX_ERROR: u64 = 64 * 1024
 /// How much of an answer is handed over at once, and how many such pieces wait for the reader.
 const PIECE: i64 = 64 * 1024
 const WAITING: u64 = 8
+/// How long somebody who may give up waits before the next look.
+const LOOK_NS: u64 = 50_000_000
 
 const ALLOW: i64 = 1
 
@@ -95,6 +97,8 @@ pub bundle System = { onset.os.mac.cf.Cf, Http }
 @derive(Eq, Show)
 pub enum Failure {
     TimedOut
+    /// Whoever asked wants no answer any more.
+    GivenUp
     /// Neither https nor this Mac, or a name and password in the address.
     BadAddress
     /// A number of `NSURLError` and what the system says about it.
@@ -108,6 +112,7 @@ pub fn Failure.words(why: Failure) -> str {
         .Network { code: -1201 | -1202 | -1203 | -1204, text } => "invalid peer certificate: $text"
         .Network { text, .. } => text.clone()
         .TimedOut => "timeout"
+        .GivenUp => "given up"
         .BadAddress => "invalid address"
     }
 }
@@ -301,7 +306,10 @@ pub fn drop_task(move task: Task) needs { System } {
 }
 
 /// Sends `request` and waits for the head of the answer. `deadline` is a time of `std.perf.now_ns`.
-pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer needs { System } fails { Failure } {
+pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer needs { System } fails { Failure } { client.send_until(request, deadline, { => false })? }
+
+/// The same, and also ends when `is_over` says so.
+pub fn Client.send_until(client: Client, request: Request, deadline: u64, is_over: () -> bool) -> Answer needs { System } fails { Failure } {
     let steps: std.sync.Channel<Arrival> = std.sync.Channel.new(WAITING)
     let door = steps.sink()
     let opened = try client.open(request, 0, door)
@@ -315,7 +323,7 @@ pub fn Client.send(client: Client, request: Request, deadline: u64) -> Answer ne
     }
     let answer = Answer { status: 0, task, steps, ended: false }
     errdefer close(move answer)
-    match answer.step(deadline)? {
+    match answer.step(deadline, is_over)? {
         .Head { status } => { answer.status = status }
         _ => fail .Network { code: 0, text: "no answer" }
     }
@@ -363,22 +371,28 @@ fn is_this_mac(named: str) -> bool {
     true
 }
 
-fn Answer.step(mut answer: Answer, deadline: u64) -> Step fails { Failure } {
-    let wait = deadline.saturating_sub(std.perf.now_ns())
-    match move answer.steps.recv_timeout(wait) {
-        .Ok(arrival) => {
-            let Arrival { request: _, step } = move arrival
-            if step is .Failed { code, text } { fail .Network { code, text: text.clone() } }
-            step
+fn Answer.step(mut answer: Answer, deadline: u64, is_over: () -> bool) -> Step fails { Failure } {
+    loop {
+        if is_over() { fail .GivenUp }
+        let left = deadline.saturating_sub(std.perf.now_ns())
+        match move answer.steps.recv_timeout(std.num.min(left, LOOK_NS)) {
+            .Ok(arrival) => {
+                let Arrival { request: _, step } = move arrival
+                if step is .Failed { code, text } { fail .Network { code, text: text.clone() } }
+                return step
+            }
+            .Err(_) => if left <= LOOK_NS { fail .TimedOut }
         }
-        .Err(_) => fail .TimedOut
     }
 }
 
 /// Adds the next piece to `out`. False when there is none any more.
-pub fn Answer.read(mut answer: Answer, mut out: Vec<u8>, deadline: u64) -> bool fails { Failure } {
+pub fn Answer.read(mut answer: Answer, mut out: Vec<u8>, deadline: u64) -> bool fails { Failure } { answer.read_until(mut out, deadline, { => false })? }
+
+/// The same, and also ends when `is_over` says so.
+pub fn Answer.read_until(mut answer: Answer, mut out: Vec<u8>, deadline: u64, is_over: () -> bool) -> bool fails { Failure } {
     if answer.ended { return false }
-    match move answer.step(deadline)? {
+    match move answer.step(deadline, is_over)? {
         .Data { bytes } => {
             out.append_move(move bytes)
             true

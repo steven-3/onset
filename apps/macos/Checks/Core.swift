@@ -241,6 +241,7 @@ func desk() {
     say("undoStop", desk.undoStop())
     desk.reminderDone(id: "r")
     for words in ["take a screenshot of this window", "copy a screenshot", "remind me to water the plants tomorrow at nine", "what is on my calendar", "why is the sky blue", "open the thread", ""] {
+        desk.talkStarted(now: now + 399_000)
         let order = desk.talked(words: words, choice: agenda, service: "Claude", zone: zone, now: now + 400_000)
         say("talked \(words)", order)
         if case let .ask(id, _, _) = order {
@@ -263,6 +264,13 @@ func desk() {
     frame("retry", desk.retry())
     frame("disconnect", desk.disconnect(server: "https://t3.example"))
     say("view", desk.view(choice: choice, screen: screen, now: now))
+}
+
+/// A desk that waits for the answer to its question 1.
+func asking() -> FfiHelperDesk {
+    let desk = FfiHelperDesk(servers: [], told: [])
+    _ = desk.talked(words: "why is the sky blue", choice: choice, service: "Claude", zone: zone, now: now)
+    return desk
 }
 
 func engine(_ engine: InflectHandle, _ listener: Listener) {
@@ -334,11 +342,11 @@ func engine(_ engine: InflectHandle, _ listener: Listener) {
         say("testProvider", try engine.testProvider(id: saved.id))
         saved.name = "Ours"
         say("updateProvider", try engine.updateProvider(config: saved))
-        say("answer", engine.answer(id: 9, system: "s", user: "u", parts: Parts()))
+        say("answer", engine.answer(id: 1, system: "s", user: "u", desk: asking(), parts: Parts()))
         var settings = engine.settings()
         (settings.helper.answers, settings.helper.talk) = (saved.id, true)
         say("updateSettings", try engine.updateSettings(settings: settings))
-        say("answer", engine.answer(id: 9, system: "s", user: "u", parts: Parts()))
+        say("answer", engine.answer(id: 1, system: "s", user: "u", desk: asking(), parts: Parts()))
         say("deleteProvider", try engine.deleteProvider(id: saved.id))
         say("deleteProvider", try engine.deleteProvider(id: saved.id))
     }
@@ -512,7 +520,7 @@ case "traps":
     say("status", engine.status())
     say("stop", try engine.stop())
     say("listVocab", try engine.listVocab())
-    say("answer", engine.answer(id: 1, system: "", user: "", parts: Parts()))
+    say("answer", engine.answer(id: 1, system: "", user: "", desk: asking(), parts: Parts()))
     say("coreVersion", coreVersion())
     let desk = FfiHelperDesk(servers: [], told: [])
     say("known", desk.known())

@@ -991,7 +991,7 @@ pub fn answers_with(service: str) -> str { "Answer questions with $service" }
 
 /// All that a question sends, before and after the switch is on.
 pub fn answers_consent(service: str) -> str {
-    "$service gets the words of your question and the time. Only when the question is about your day, it also gets the titles and times of today’s events, reminders and waiting threads."
+    "$service gets the words of your question and the time. Only when the question is about your day, it also gets the titles and times of today’s events, reminders and waiting threads. A follow-up also sends the earlier questions and answers of its card, and once one of them was about your day, those titles and times again."
 }
 
 pub fn ask_service(_service: str) -> str { ASK_THINKING.clone() }
