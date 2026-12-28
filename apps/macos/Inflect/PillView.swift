@@ -629,6 +629,8 @@ final class PillView: NSView, NSTextFieldDelegate {
     var onCardSettled: (() -> Void)?
     private var levels: [Float]
     private var turn: Buddy.Turn?
+    private var life = Buddy.Life()
+    private var touch: BuddyTouch?
     private var movement: Task<Void, Never>?
     private var followUp: NSTextField?
     private var draftField: DraftField?
@@ -693,18 +695,75 @@ final class PillView: NSView, NSTextFieldDelegate {
             let from = turn?.sample(at: time, voice: voice) ?? Buddy.idle.shape()
             turn = Buddy.Turn(from: from, to: pose, start: time)
         }
+        stir()
+    }
+
+    /// Keeps Buddy moving, and slowly once nothing happens any more.
+    private func stir() {
+        movement?.cancel()
         movement = Task { [weak self] in
             while !Task.isCancelled {
-                self?.needsDisplay = true
-                guard let end = self?.turn?.start, (self?.reduced == false && pose.working)
-                        || CACurrentMediaTime() - end < DesignTokens.DurationSeconds.buddyTurn else { break }
-                try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyFrame))
+                guard let pause = self?.live() else { break }
+                try? await Task.sleep(for: .seconds(pause))
             }
         }
     }
 
+    /// Draws the next picture, and says how long it stands. Nil when nothing moves any more.
+    private func live() -> Double? {
+        guard let turn else { return nil }
+        needsDisplay = true
+        let time = CACurrentMediaTime()
+        if reduced {
+            return time - turn.start < DesignTokens.DurationSeconds.buddyTurn ? Double(DesignTokens.DurationMs.buddyFrame) / 1000 : nil
+        }
+        if let window {
+            let place = buddyPlace(face, in: rect(width: displayed.width, height: displayed.height))
+            life.watch(NSEvent.mouseLocation, from: window.convertPoint(toScreen: convert(place.center, to: nil)), at: time)
+        }
+        return life.wait(turn.to, age: max(0, time - turn.start), at: time)
+    }
+
+    /// He is small in the header until the card opens, and then comes down beside the words and grows.
+    private func buddyPlace(_ face: Face, in rect: CGRect) -> (center: CGPoint, side: CGFloat, down: CGFloat) {
+        let metrics = DesignTokens.Bar.self
+        let small = metrics.buddyCompact, large = metrics.buddySymbol
+        let t = min(1, max(0, (displayed.height - face.header) / (large + Space.small)))
+        let down = t * t * (3 - 2 * t)
+        let from = CGPoint(x: rect.minX + Space.gap + small / 2, y: rect.maxY - face.header / 2)
+        let to = CGPoint(x: rect.minX + metrics.buddyInset + large / 2, y: rect.maxY - face.top - large / 2)
+        return (CGPoint(x: from.x + down * (to.x - from.x), y: from.y + down * (to.y - from.y)), small + down * (large - small), down)
+    }
+
+    /// He can be poked and pulled on the open card. That does nothing else.
+    private func placeTouch() {
+        guard face.scene == .buddy, !face.compact, !face.controls(in: .zero).isEmpty else {
+            touch?.removeFromSuperview()
+            touch = nil
+            return
+        }
+        let view = touch ?? BuddyTouch()
+        if touch == nil {
+            touch = view
+            addSubview(view)
+        }
+        let side = DesignTokens.Bar.buddySymbol, card = rect(width: face.width, height: face.height)
+        view.frame = CGRect(x: card.minX + DesignTokens.Bar.buddyInset, y: card.maxY - face.top - side, width: side, height: side)
+        view.moved = { [weak self] distance in
+            guard let self, !reduced else { return }
+            let time = CACurrentMediaTime()
+            if let distance {
+                if !life.held { life.poke(at: time) }
+                life.drag(by: CGVector(dx: distance.dx / side, dy: distance.dy / side))
+            } else { life.release(at: time) }
+            stir()
+        }
+        view.over = { [weak self] in self?.stir() }
+    }
+
     #if BEHAVIOR || WALKTHROUGH
-    func picture(_ transition: Buddy.Turn, at time: Double) {
+    func picture(_ transition: Buddy.Turn, at time: Double, life: Buddy.Life = .init()) {
+        self.life = life
         turn = transition
         pictureTime = time
     }
@@ -796,6 +855,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         toolTip = face.label
         let controls = face.controls(in: rect(width: face.width, height: face.height))
         followPointer()
+        placeTouch()
         // Keep the views that own the current mouse press and tracking areas.
         // Their hit targets follow the animated shape in reshape().
         let current = subviews.compactMap { ($0 as? PillButton)?.control }
@@ -1057,6 +1117,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         endEditing()
         endDraft()
         subviews = []
+        touch = nil
+        life = Buddy.Life()
         face = Face(state: face.state, notch: notch)
         setAccessibilityValue(nil)
         animate(to: displayed.closed(), duration: Self.leave, completion: completion)
@@ -1217,8 +1279,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         let age = max(0, time - (turn?.start ?? time))
         let phase = still ? 0 : age / DesignTokens.DurationSeconds.buddyPulse
         let middle = rect.maxY - face.header / 2
-        let side = face.compact ? DesignTokens.Bar.buddyCompact : Buddy.width
-        let center = CGPoint(x: rect.minX + Space.gap + side / 2, y: middle)
+        let (center, side, down) = buddyPlace(face, in: rect)
         if buddy.working, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, let rise = Self.rise {
             context.saveGState()
             context.interpolationQuality = .none
@@ -1237,13 +1298,23 @@ final class PillView: NSView, NSTextFieldDelegate {
                 faded(1 - f, context) { turn.from.draw(at: center, width: side, in: context) }
                 faded(f, context) { pose.shape().draw(at: center, width: side, in: context) }
             } else {
-                turn.sample(at: time, voice: voice).draw(at: center, width: side, in: context)
+                let act = life.act(pose, age: age, at: time, voice: voice)
+                turn.sample(at: time, voice: voice).draw(act, at: center, width: side, in: context)
             }
         } else {
             pose.shape(voice: still ? 0 : voice).draw(at: center, width: side, in: context)
         }
         let controls = face.controls(in: rect)
-        let start = center.x + side / 2 + Space.small
+        // The title moves to the edge once Buddy has left the header.
+        var start = rect.minX + Space.gap + (1 - down) * (DesignTokens.Bar.buddyCompact + Space.small)
+        if face.take == nil, face.source == nil, !face.conversation, let badge = face.state.badge {
+            // What it is about, where no app says so.
+            let size = DesignTokens.Bar.buddySource
+            let symbol = face.card.flatMap { face.threads?.symbol($0) }
+            Glyphs.draw(symbol ?? badge.symbol, color: symbol == nil ? badge.ink : Ink.buddyAnswer,
+                        at: CGPoint(x: start + size / 2, y: middle), fit: size)
+            start += size + Space.small
+        }
         let room = rect.midX - (face.notch?.width ?? 0) / 2 - start - Space.unit
         if face.take == nil, let source = face.source {
             let size = DesignTokens.Bar.buddySource
@@ -1253,7 +1324,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             // Beside a camera there is room for "Claude", and the logo says the rest.
             let name = Self.measure(source.name, font) > left ? source.name.components(separatedBy: " ")[0] : source.name
             label(name, x: box.maxX + Space.unit, width: left, font: font, middle: middle)
-        } else if pose == .done, face.threads?.card == nil {
+        } else if pose == .done, face.conversation {
             let title = CoreCopy.agendaDone
             let chip = CGRect(x: start, y: middle - NotchLayout.stop / 2, width: Self.measure(title, Self.buttonFont) + Space.menu,
                               height: NotchLayout.stop)
@@ -1296,12 +1367,6 @@ final class PillView: NSView, NSTextFieldDelegate {
         let left = rect.minX + face.leading
         let end = rect.maxX - face.trailing
         let top = rect.maxY - face.top
-        if let badge = face.state.badge, buddy != .thinking {
-            let size = DesignTokens.Bar.buddySymbol
-            let symbol = face.card.flatMap { face.threads?.symbol($0) }
-            Glyphs.draw(symbol ?? badge.symbol, color: symbol == nil ? badge.ink : Ink.buddyAnswer,
-                        at: CGPoint(x: rect.minX + DesignTokens.Bar.buddyInset + size / 2, y: top - size / 2), fit: size)
-        }
         if face.conversation {
             let title = top - AlertLayout.title / 2
             for (index, line) in face.visibleLines.enumerated() {
@@ -1360,7 +1425,15 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
 
     private func drawAlert(_ card: HelperAlert, face: Face, left: CGFloat, end: CGFloat, title: CGFloat) {
-        label(Face.headline(card, room: end - left), x: left, width: end - left, middle: title)
+        let headline = Face.headline(card, room: end - left)
+        if !card.what.isEmpty, headline.hasSuffix(card.what), let ink = PillState.alert(card).badge?.ink {
+            // What happened has the color of what it means.
+            let name = String(headline.dropLast(card.what.count)), width = Self.measure(name)
+            label(name, x: left, width: end - left, middle: title)
+            label(card.what, x: left + width, width: end - left - width, color: ink, middle: title)
+        } else {
+            label(headline, x: left, width: end - left, middle: title)
+        }
         func middle(_ index: Int) -> CGFloat { title - AlertLayout.title / 2 - Space.optical - (CGFloat(index) + 0.5) * AlertLayout.row }
         for (index, line) in face.message.enumerated() {
             label(line, x: left, width: end - left, font: Face.lineFont, color: Ink.barMuted, middle: middle(index))
@@ -1528,6 +1601,29 @@ private final class FollowUpField: NSTextField {
         super.mouseDown(with: event)
     }
     override func accessibilityPerformPress() -> Bool { focus?(); return true }
+}
+
+/// Where Buddy stands on the card. The distance is nil once he is let go.
+private final class BuddyTouch: NSView {
+    var moved: ((CGVector?) -> Void)?
+    var over: (() -> Void)?
+    private var start = CGPoint.zero
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        start = event.locationInWindow
+        moved?(.zero)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        moved?(CGVector(dx: event.locationInWindow.x - start.x, dy: event.locationInWindow.y - start.y))
+    }
+    override func mouseUp(with event: NSEvent) { moved?(nil) }
+    override func mouseEntered(with event: NSEvent) { over?() }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
 }
 
 private final class PillButton: NSView {

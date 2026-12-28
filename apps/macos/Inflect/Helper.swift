@@ -126,21 +126,6 @@ struct ComingUp: View {
     }
 }
 
-/// The same still, textured pose as the menu bar companion.
-struct BuddyPortrait: View {
-    var size: CGFloat = Space.block
-    var body: some View {
-        let face = Buddy.idle.shape()
-        Canvas { drawing, size in
-            drawing.withCGContext { context in
-                context.translateBy(x: 0, y: size.height)
-                context.scaleBy(x: 1, y: -1)
-                face.draw(at: CGPoint(x: size.width / 2, y: size.height / 2), width: size.width, in: context)
-            }
-        }.frame(width: size, height: size).accessibilityHidden(true)
-    }
-}
-
 struct BuddyPage: View {
     @Environment(Store.self) private var store
     @State private var sheet: ConnectionSheet?

@@ -99,6 +99,7 @@ extension Behavior {
         precondition(card == nil, "\(String(describing: card))")
 
         try await checkConversation()
+        checkBuddyLife()
         try await checkBuddyControls()
         try await checkWritingOnTheCard()
 
@@ -162,6 +163,32 @@ extension Behavior {
                          seconds, elapsed, 100 * seconds / elapsed, menu.glances, simulated))
         }
         if active { precondition((2...4).contains(menu.glances)) }
+    }
+
+    /// He moves while something happens, rests on a card that stays, and comes back to the same place after a poke or a pull.
+    private static func checkBuddyLife() {
+        var life = Buddy.Life()
+        precondition(life.wait(.done, age: 0.2, at: 0.2) < 0.02, "The hop is not smooth")
+        precondition(life.wait(.done, age: 20, at: 20) > 2, "A card that stays keeps drawing")
+        let calm = life.act(.waiting, age: 20, at: 20)
+        life.poke(at: 20)
+        let squashed = life.act(.waiting, age: 20, at: 20)
+        precondition(squashed.stretch < calm.stretch - 0.2 && squashed.splash != nil && squashed.mouth > 0.9)
+        precondition(life.wait(.waiting, age: 20, at: 20.1) < 0.02)
+        life.drag(by: CGVector(dx: 0.4, dy: 0.8))
+        precondition(life.act(.waiting, age: 22, at: 22).stretch > 1.15)
+        life.release(at: 22)
+        let after = life.act(.waiting, age: 23.5, at: 23.5)
+        precondition(after.stretch == 1 && after.roll == 0 && after.shift == .zero && after.splash == nil, "\(after)")
+        for time in [30, 30.2, 30.4] { life.poke(at: time) }
+        precondition(abs(life.act(.waiting, age: 26.7, at: 30.7).roll) > 1, "Three pokes do not turn him over")
+        for pose in Buddy.allCases {
+            for step in 0..<360 {
+                let time = Double(step) / 30, act = Buddy.Life().act(pose, age: time, at: time, voice: 1)
+                precondition(act.shift.y >= 0 && act.shift.y < 0.3 && (0.6...1.45).contains(act.stretch), "\(pose) leaves its place at \(time)")
+            }
+        }
+        print("PASS Buddy acts out his pose, answers a poke and a pull, and rests on a card that stays")
     }
 
     private static func checkBuddyControls() async throws {

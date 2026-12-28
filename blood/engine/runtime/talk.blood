@@ -1,5 +1,5 @@
 /// The shortcut that talks to Onset itself. It records and recognizes like a dictation, and then the words go to the
-/// shell (`EngineObserver.on_talk`) and nowhere else: they are not rewritten, not pasted, not in History and not in the
+/// shell (`EngineObserver.on_talk`) and nowhere else: no model rewrites them, and they are not pasted, not in History and not in the
 /// log, also when it fails, is cancelled or traps. The app in front is not looked at.
 ///
 /// A question goes to a service only here, and only to the one the user picked for it.
@@ -96,10 +96,20 @@ fn Actor.is_talk(a: Actor) -> bool { a.meta.is_on && a.meta.is_talk }
 /// Whether History may have what is recorded now.
 fn Actor.keeps_dictation(a: Actor) -> bool { a.settings.history.enabled && !a.is_talk() }
 
+/// What Clean writes by its rules: with the words of the vocabulary and without filler. No model is asked, so an
+/// answer waits for nothing. Words that are all filler stay.
+fn Actor.talk_text(a: Actor, transcript: onset.core.transcript.Transcript) -> str {
+    let about = About { place: onset.core.style.CodePlace.of(.None, .Clean), own_name: a.house.with({ h => h.own_name() }) }
+    let formatting = a.text_formatting(transcript.language)
+    let text = a.vocab_matcher.with({ m => a.bare_names.with({ bare => written_by_rules(transcript.text, .Heard, .Clean, m, formatting, about, bare).text }) })
+    if onset.core.chars.trim(text).len() > 0 { text } else { transcript.text.clone() }
+}
+
 /// Ends it as a cancel that keeps nothing does, and hands over the words.
 fn Actor.talk_heard(mut a: Actor, transcript: onset.core.transcript.Transcript) needs { Ports } {
+    let text = a.talk_text(transcript)
     a.apply(.Cancel { keep: false })
-    let words = onset.core.chars.trim(transcript.text)
+    let words = onset.core.chars.trim(text)
     if words.len() > 0 { a.tell(.Talk(words.to_owned())) }
 }
 

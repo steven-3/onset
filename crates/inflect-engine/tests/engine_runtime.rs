@@ -9725,7 +9725,7 @@ fn what_is_said_to_onset_goes_to_the_helper_and_nowhere_else() {
             ObservedEvent::Talk(words) => Some(words.clone()),
             _ => None,
         });
-    assert_eq!(heard.as_deref(), Some("um when does the harbour open"));
+    assert_eq!(heard.as_deref(), Some("When does the harbour open"));
     wait_idle(&rig);
     assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
     talk_left_nothing(&rig);
@@ -9738,6 +9738,45 @@ fn what_is_said_to_onset_goes_to_the_helper_and_nowhere_else() {
         ObservedEvent::Finished(_)
     )));
     assert_eq!(count(&rig, is_talk), 1);
+}
+
+#[test]
+fn what_is_said_to_onset_has_the_words_of_the_vocabulary() {
+    let rig = Rig::new("talk-words", "ask the note secret thread if it is done");
+    rig.engine
+        .create_vocab(VocabEntry {
+            id: VocabId::new(""),
+            term: "NoteSector".to_owned(),
+            heard_as: vec!["note secret".to_owned()],
+            source: VocabSource::Manual,
+            enabled: true,
+            hits: 0,
+            in_names: Vec::new(),
+        })
+        .unwrap();
+    turn_talk_on(&rig);
+    // All filler stays, so that the card can say that it did not understand.
+    for (said, written) in [
+        (
+            "ask the note secret thread if it is done",
+            "Ask the NoteSector thread if it is done",
+        ),
+        ("um", "Um"),
+    ] {
+        *rig.stt.transcript_text.lock().unwrap() = said.to_owned();
+        let before = count(&rig, is_talk);
+        talk(&rig, speech_samples(4_800));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, before + 1, is_talk));
+        wait_idle(&rig);
+        let events = rig.observer.events.lock().unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ObservedEvent::Talk(words) if words == written)),
+            "{said}"
+        );
+    }
 }
 
 #[test]

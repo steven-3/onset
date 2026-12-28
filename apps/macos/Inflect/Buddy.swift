@@ -129,6 +129,8 @@ enum Buddy: CaseIterable {
         var eyes: CGFloat = 1
         /// A smile with two small teeth. Only a large face shows it.
         var fangs: CGFloat = 0
+        /// How far the mouth is open. Only what he does at the moment opens it.
+        var mouth: CGFloat = 0
         var beat: CGFloat = 0
 
         func toward(_ end: Shape, by t: CGFloat) -> Shape {
@@ -210,6 +212,11 @@ enum Buddy: CaseIterable {
             guard fangs > 0, !template, width >= DesignTokens.Bar.buddyWidth else { return }
             // A smile with a tooth at each end of its middle.
             let mouth = CGPoint(x: gaze.x, y: gaze.y - 0.135)
+            if self.mouth > 0.05 {
+                let open = 0.17 * min(1, self.mouth)
+                context.setFillColor(Ink.barNotch.cgColor)
+                context.fillEllipse(in: CGRect(x: mouth.x - 0.105, y: mouth.y - open - 0.005, width: 0.21, height: open + 0.02))
+            }
             context.setLineWidth(0.034 * fangs)
             context.move(to: CGPoint(x: mouth.x - 0.12, y: mouth.y + 0.012))
             context.addQuadCurve(to: CGPoint(x: mouth.x + 0.12, y: mouth.y + 0.012),
@@ -265,7 +272,7 @@ enum Buddy: CaseIterable {
         case .answering:
             return Shape(lean: 0.34 + 0.16 * pulse, gaze: CGPoint(x: 0.05 * pulse, y: -0.11), fangs: 1)
         case .waiting:
-            return Shape(lean: -0.2, gaze: CGPoint(x: -0.03, y: -0.05), eye: CGPoint(x: 0, y: 0.055), wink: 0.045, fangs: 1)
+            return Shape(lean: -0.2, gaze: CGPoint(x: -0.03, y: -0.05), eye: CGPoint(x: 0, y: 0.055), wink: 0.018, fangs: 1)
         case .reminder:
             return Shape(body: 0.76, lean: 0, gaze: CGPoint(x: -0.03, y: -0.17), eyes: 0.95)
         case .done:

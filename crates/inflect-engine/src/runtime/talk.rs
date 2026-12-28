@@ -1,16 +1,18 @@
 //! The shortcut that talks to Onset itself. It records and recognizes like a dictation, and then
-//! the words go to the shell (`EngineObserver::on_talk`) and nowhere else: they are not rewritten,
-//! not pasted, not in History and not in the log, also when it fails or is cancelled. The app in
+//! the words go to the shell (`EngineObserver::on_talk`) and nowhere else: no model rewrites them, and
+//! they are not pasted, not in History and not in the log, also when it fails or is cancelled. The app in
 //! front is not looked at. What the words mean is decided in `helper::ask`.
 //!
 //! A question goes to a service only here, and only to the one the user picked for it.
 
-use super::rewrite::{Miss, answer_of};
+use super::rewrite::{About, Miss, answer_of, written_by_rules};
 use super::{EngineActor, EngineMsg, ObserverEvent, Reply, StyleState};
 use crate::engine::Engine;
 use inflect_core::{
-    Activation, InflectError, LlmProvider, LlmRequest, SessionEvent, SessionState, Transcript,
+    Activation, CodePlace, InflectError, LlmProvider, LlmRequest, Mode, SessionEvent, SessionState,
+    Transcript,
 };
+use inflect_text::Spoken;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
@@ -156,10 +158,34 @@ impl EngineActor {
         self.active_meta.as_ref().is_some_and(|meta| meta.talk)
     }
 
+    /// What Clean writes by its rules: with the words of the vocabulary and without filler. No model
+    /// is asked, so an answer waits for nothing. Words that are all filler stay.
+    fn talk_text(&self, transcript: &Transcript) -> String {
+        let mode = Mode::clean();
+        let about = About {
+            to_mail: false,
+            place: CodePlace::of(None, &mode.kind),
+            own_name: self.own_name.get().and_then(Option::as_ref),
+            nearby: None,
+        };
+        written_by_rules(
+            Spoken::Heard(&transcript.text),
+            &mode,
+            &self.vocab_matcher,
+            self.text_formatting(transcript.language.as_deref()),
+            about,
+        )
+        .ok()
+        .map(|(written, _)| written.text)
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or_else(|| transcript.text.clone())
+    }
+
     /// Ends it as a cancel that keeps nothing does, and hands over the words.
     pub(super) fn talk_heard(&mut self, transcript: Transcript) {
+        let text = self.talk_text(&transcript);
         self.apply_session_event(SessionEvent::Cancel { keep: false });
-        let words = transcript.text.trim();
+        let words = text.trim();
         if !words.is_empty() {
             self.tell(ObserverEvent::Talk(words.to_owned()));
         }

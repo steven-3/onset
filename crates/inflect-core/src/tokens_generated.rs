@@ -213,7 +213,7 @@ pub mod bar {
     pub const BUDDY_WING: f32 = 136.0;
     pub const BUDDY_INSET: f32 = 16.0;
     pub const BUDDY_RADIUS: f32 = 22.0;
-    pub const BUDDY_SYMBOL: f32 = 42.0;
+    pub const BUDDY_SYMBOL: f32 = 56.0;
     pub const BUDDY_SOURCE: f32 = 18.0;
     pub const BUDDY_ROW_SOURCE: f32 = 14.0;
     pub const BUDDY_FIELD: f32 = 40.0;

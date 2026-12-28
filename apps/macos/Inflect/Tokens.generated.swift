@@ -254,7 +254,7 @@ enum DesignTokens {
         static let buddyWing: CGFloat = 136
         static let buddyInset: CGFloat = 16
         static let buddyRadius: CGFloat = 22
-        static let buddySymbol: CGFloat = 42
+        static let buddySymbol: CGFloat = 56
         static let buddySource: CGFloat = 18
         static let buddyRowSource: CGFloat = 14
         static let buddyField: CGFloat = 40

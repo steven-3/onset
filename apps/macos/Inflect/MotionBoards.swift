@@ -16,6 +16,7 @@ struct BarPicture: NSViewRepresentable {
     var levels = voice
     #if BEHAVIOR || WALKTHROUGH
     var moment: (turn: Buddy.Turn, time: Double)?
+    var life = Buddy.Life()
     #endif
 
     init(_ state: PillState, words: String = "", levels: [Float] = voice, threads: ThreadExtras? = nil) {
@@ -36,7 +37,7 @@ struct BarPicture: NSViewRepresentable {
         let face = frame.layers.last?.face
         let view = PillView(face?.state ?? .noModel, words: face?.words ?? "", levels: levels, initial: frame)
         #if BEHAVIOR || WALKTHROUGH
-        if let moment { view.picture(moment.turn, at: moment.time) }
+        if let moment { view.picture(moment.turn, at: moment.time, life: life) }
         #endif
         return view
     }
@@ -452,6 +453,32 @@ extension SnapshotRenderer {
                 }
             }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.desktop)
         }
+        let sample = HelperSample()
+        sample.news("finished", 2)
+        let failure = HelperSample(), question2 = HelperSample()
+        failure.news("failed", 1)
+        question2.news("waiting", 0)
+        var poked = Buddy.Life()
+        poked.poke(at: 7.5)
+        let acts: [(name: String, alert: HelperAlert, from: Double, life: Buddy.Life)] = [
+            ("Finished", sample.view().alert!, 0, Buddy.Life()), ("Needs you", question2.view().alert!, 0, Buddy.Life()),
+            ("Failed", failure.view().alert!, 0, Buddy.Life()), ("Poked", sample.view().alert!, 7.5, poked)
+        ]
+        try write(to: directory, name: "acts", size: CGSize(width: 2080, height: 900), scheme: .dark) {
+            VStack(spacing: Space.section) {
+                ForEach(0..<4, id: \.self) { row in
+                    HStack(spacing: Space.gap) {
+                        ForEach(0..<4, id: \.self) { column in
+                            let act = acts[row], age = act.from + [0.06, 0.24, 0.5, 0.85][column]
+                            var bar = BarPicture(.alert(act.alert))
+                            let _ = bar.moment = (Buddy.Turn(from: Buddy.idle.shape(), to: PillState.alert(act.alert).buddy!, start: 0), age)
+                            let _ = bar.life = act.life
+                            bar.fixedSize().frame(width: 500, height: 190, alignment: .top)
+                        }
+                    }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.canvas)
+        }
         if CommandLine.arguments.contains("--stills") { return }
         let frames = directory.appending(path: "frames", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
@@ -462,10 +489,17 @@ extension SnapshotRenderer {
                 let t = Double(i) / 30
                 let volume = (sin(12 * t) + 1) / 2
                 last = index == 0 ? Buddy.glance(min(1, t), left: true) : turn.sample(at: t, voice: volume)
+                let shape = last, act = Buddy.Life().act(pose, age: t, at: t, voice: volume)
                 try write(to: frames, name: String(format: "character-%04d", index * 42 + i),
                           size: CGSize(width: 720, height: 540), scheme: .dark) {
                     VStack(spacing: 60) {
-                        portrait(last, size: 248)
+                        Canvas { context, area in
+                            context.withCGContext { cg in
+                                cg.translateBy(x: area.width / 2, y: area.height / 2)
+                                cg.scaleBy(x: 1, y: -1)
+                                shape.draw(act, at: .zero, width: 220, in: cg)
+                            }
+                        }.frame(width: 440, height: 380)
                         Text(names[index % names.count]).font(Type.page)
                     }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
                 }
