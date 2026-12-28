@@ -278,12 +278,32 @@ const WORDS: &[(&str, &str)] = words![
     HELPER_TOO_MANY
     HELPER_KEYCHAIN
     HELPER_BAD_COMMAND
+    HELPER_ALERTS
+    HELPER_ALERTS_ABOUT
     CONNECTION_T3_CODE
     CONNECTION_T3_CODE_ABOUT
     CONNECTION_CALENDAR
     CONNECTION_CALENDAR_ABOUT
     CONNECTION_REMINDERS
     CONNECTION_REMINDERS_ABOUT
+    CONNECTION_CLAUDE_CODE
+    CONNECTION_CODEX
+    CONNECTION_AGENT_ABOUT
+    CONNECTION_AGENT_NOT_ALLOWED
+    CONNECTION_AGENT_PARTLY
+    CONNECTION_AGENT_HOOKS_OFF
+    CONNECTION_AGENT_UNREADABLE
+    CONNECTION_AGENT_NOT_WRITTEN
+    CONNECTION_GROK
+    CONNECTION_GROK_ABOUT
+    CONNECTION_GROK_ANSWERS
+    CONNECTION_GROK_NOT_ASKED
+    CONNECTION_GROK_BOT
+    CONNECTION_GROK_BOT_ABOUT
+    ASK_AGENT_NONE
+    ASK_NO_AGENTS
+    ASK_GROK_BOT_EMPTY
+    ASK_GROK_BOT_EMPTY_ABOUT
     AGENDA_JOIN
     AGENDA_DONE
     AGENDA_STOP
@@ -393,6 +413,8 @@ const WORDS: &[(&str, &str)] = words![
     THREADS_NOT_STARTED
     THREADS_WHICH
     THREADS_NO_WORDS
+    THREADS_NO_WRITING
+    THREADS_NO_WRITING_ABOUT
     THREADS_WRITING_OFF
     THREADS_WRITING_OFF_ABOUT
     THREADS_NOT_ALLOWED
@@ -547,6 +569,8 @@ fn say(s: &Say) -> Option<String> {
         "threads_answer_to" => copy::threads_answer_to(&s.text),
         "threads_sent_to" => copy::threads_sent_to(&s.text),
         "connection_machines" => copy::connection_machines(s.number % 4, (s.number >> 2) % 4),
+        "connection_missing" => copy::connection_missing(&s.text),
+        "ask_not_connected" => copy::ask_not_connected(&s.text),
         "agenda_off_about" => copy::agenda_off_about(&s.text),
         "clock_time" => copy::clock_time((s.number % 1440) as u32, s.number % 7 < 3),
         "agenda_in" => copy::agenda_in(s.number % 1500),

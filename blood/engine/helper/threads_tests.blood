@@ -93,7 +93,7 @@ test "status comes as rows from the machines, without a service" {
     assert b.card() == "Looking…"
     b.hear(listed(1, some(), "\"$STUDIO\""))
     let rows = "Waits 3 min: Send mail in the evening · Garden | Approval 5 min: Deploy script · Orchard | Runs 12 min: Fix the login page · Garden | Finished 1 h: Dark mode for settings · Garden | Failed 1 h: Rewrite the parser · Garden"
-    assert b.card().starts_with("Your threads | $rows | (")
+    assert b.card().starts_with("Your agents | $rows | (")
     let .Some(card) = b.view().card else { assert false }
     assert card.rows.len() == 5 && !card.picks && card.notes.len() == 1 && card.rows[2].span == "12 min" && card.rows[2].what == "Runs"
     // Each of them opens.
@@ -156,7 +156,7 @@ test "the service gets the messages as data, and only with the switch" {
     assert b.view().ask is .None
     assert b.card() == "Fix the login page | still runs | The page works. | [Open]"
     b.asks("summarise what happened today in T3 Code", some())
-    assert b.card().starts_with("Today in T3 Code | Waits 3 min") && !b.card().contains("Old import")
+    assert b.card().starts_with("Your agents today | Waits 3 min") && !b.card().contains("Old import")
 }
 
 test "much text is cut, whatever the helper sends" {
@@ -172,7 +172,7 @@ test "why it failed means the last that failed" {
     b.asks("why did it fail", some())
     assert b.sends().contains("\"thread\":\"parser\"")
     b.asks("why did it fail", [some()[0].clone()])
-    assert b.card() == "No thread has failed today"
+    assert b.card() == "Nothing has failed today"
 }
 
 test "it is the thread of the alert before" {
@@ -227,7 +227,7 @@ test "several threads are a choice" {
     let b = bench()
     let two = [Made { thread: "one", title: "Login page", state: "working", minutes: 1 }, Made { thread: "two", title: "Login tests", state: "working", minutes: 2 }]
     b.asks("tell the login thread to also run the tests", two)
-    assert b.card() == "Which thread? | Runs 1 min: Login page · Garden | Runs 2 min: Login tests · Garden"
+    assert b.card() == "Which one? | Runs 1 min: Login page · Garden | Runs 2 min: Login tests · Garden"
     let .Some(card) = b.view().card else { assert false }
     assert card.picks && card.draft is .None && !b.desk.pick_thread("other", b.now)
     assert b.desk.pick_thread(card.rows[1].id, b.now)
@@ -323,6 +323,80 @@ test "without T3 Code the old rules go on" {
     b.desk = onset.engine.helper.Desk.new([], [])
     assert b.say("why did it fail") is .Ask { .. }
     assert b.say("what are my agents doing") is .Nothing
+    assert b.card().starts_with("No agent is connected") && b.desk.view(b.choice, FREE, b.now).alert is .Some(hint) && hint.step is .Settings
+    assert b.say("what's going on in T3 Code") is .Nothing
     assert b.card().starts_with("No T3 Code is connected")
     assert b.say("take a screenshot") is .Shot { .. }
+}
+
+// Sessions of Claude Code and Codex in a terminal.
+
+priv fn Bench.agents(mut b: Bench, codex: onset.engine.agents.Standing, sessions: Vec<onset.engine.helper.agents.Session>) {
+    let _ = b.desk.set_agents([onset.engine.agents.Agent { id: "claude_code", standing: .On }, onset.engine.agents.Agent { id: "codex", standing: codex }], "/data/buddy")
+    b.desk.take_sessions(sessions)
+}
+
+priv fn session(agent: str, state: onset.engine.helper.agents.Stage, title: str, minutes: u64) -> onset.engine.helper.agents.Session {
+    onset.engine.helper.agents.Session { id: "$agent:$minutes", server: agent.clone(), state, place: "onset", title: title.clone(), line: if state is .Running { "" } else { "It stands." }, time: NOW - minutes * MINUTE, folder: "/w/onset", app: "" }
+}
+
+test "one card has threads and sessions, and says whose they are" {
+    let b = bench()
+    b.agents(.On, [session("claude_code", .Waiting, "Paint the shed", 1), session("codex", .Running, "Mow the lawn", 7), session("claude_code", .Finished, "Mend the fence", 20)])
+    b.asks("what are my agents doing", some()[..2])
+    let .Some(card) = b.view().card else { assert false }
+    let told = ""
+    for row in card.rows { told.push("${row.source}: ${row.what} ${row.span}, ${row.title}\n") }
+    std.test.assert_eq(told, told, "claude_code: Waits 1 min, Paint the shed\nt3_code: Waits 3 min, Send mail in the evening\ncodex: Runs 7 min, Mow the lawn\nt3_code: Runs 12 min, Fix the login page\nclaude_code: Finished 20 min, Mend the fence\n")
+    // T3 Code by its name is T3 Code alone.
+    b.asks("what's going on in T3 Code", some())
+    assert b.view().card is .Some(only) && only.rows.all({ row => row.source == T3_CODE })
+    // Without an answer the sessions are there all the same.
+    let _ = b.say("what are my agents doing")
+    b.now += LOOK_MS
+    assert b.card().starts_with("Your agents | Waits 1 min: Paint the shed · onset") && b.card().contains("did not answer")
+}
+
+test "an agent by its name" {
+    let b = bench()
+    b.desk = onset.engine.helper.Desk.new([], [])
+    b.agents(.Off, [])
+    assert b.say("Is Claude done?") is .Nothing && b.card() == "Claude Code has no open session"
+    b.agents(.Off, [session("claude_code", .Finished, "Mend the fence", 5)])
+    let _ = b.say("Is Claude done?")
+    assert b.card() == "Mend the fence | has finished | It stands. | [Open]"
+    assert b.view().card is .Some(one) && one.rows.len() == 1 && one.rows[0].source == "claude_code"
+    b.agents(.Off, [session("claude_code", .Finished, "Mend the fence", 5), session("claude_code", .Running, "Mow the lawn", 7)])
+    let _ = b.say("What is Claude doing?")
+    assert b.card() == "Claude Code still runs | Runs 7 min: Mow the lawn · onset | Finished 5 min: Mend the fence · onset"
+    let _ = b.say("Is Codex done?")
+    assert b.card().starts_with("Codex is not connected")
+    // The general questions need no T3 Code.
+    let _ = b.say("What's running?")
+    assert b.card() == "Running now | Runs 7 min: Mow the lawn · onset | [Open]" && b.sends().is_empty()
+    let _ = b.say("What did the fence session do?")
+    assert b.card() == "Mend the fence | has finished | It stands. | [Open]"
+}
+
+test "to tell a session something without T3 Code" {
+    let b = bench()
+    b.desk = onset.engine.helper.Desk.new([], [])
+    b.choice.write_threads = false
+    b.agents(.Off, [session("claude_code", .Waiting, "Paint the shed", 1)])
+    let _ = b.say("tell the shed session to go on")
+    assert b.card() == "Buddy cannot write to this one | Only threads in T3 Code take messages from Buddy. | [Open]"
+    let _ = b.say("tell the login thread to go on")
+    assert b.card().starts_with("No T3 Code is connected")
+}
+
+test "nothing is written to a session, and none goes to the service" {
+    let b = bench()
+    b.agents(.On, [session("claude_code", .Waiting, "Paint the shed", 1)])
+    b.asks("tell the shed thread to go on", some())
+    assert b.card().starts_with("Buddy cannot write to this one") && b.view().card is .Some(card) && card.draft is .None
+    let _ = b.say("tell it to go on")
+    b.hear(listed(2, some(), ""))
+    assert b.card().starts_with("Buddy cannot write to this one")
+    b.asks("what did my agents do today", some())
+    assert b.card().starts_with("Your agents today | Waits 1 min") && !b.sends().contains("\"read\"")
 }

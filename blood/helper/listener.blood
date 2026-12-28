@@ -1,0 +1,75 @@
+/// The socket at which the hooks of Claude Code and Codex say what happens. It is in Onset's own folder, and only this
+/// user can open it.
+namespace onset_helper.listener
+
+const LONGEST_NOTE: u64 = 16 * 1024
+/// A hook says everything at once and goes.
+const PATIENCE_MS: u64 = 500
+
+pub fn socket(folder: str) -> str { onset.core.paths.join(folder, "socket") }
+
+bundle System = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Threads, std.sys.Clock }
+
+/// Listens on a thread of its own until the helper ends. False when it cannot.
+pub fn start(folder: str, move door: std.sync.Sink<onset_helper.Word>) -> bool needs { System } {
+    // Left by a helper that was killed. No other one runs: Onset starts one.
+    let _: Option<()> = (try std.sys.Fs.remove(socket(folder))).ok()
+    let bound: Option<std.os.Fd> = try std.sys.Unix.listen_with_mode(socket(folder), 64, onset.os.rights.PRIVATE_FILE)
+    let .Some(listener) = move bound else {
+        std.sync.Sink.release(move door)
+        return false
+    }
+    let job = Job { listener, door }
+    match move std.sys.Thread.spawn(job, std.sys.Thread.Options { name: .Some("hooks"), stack_bytes: .Some(262_144) }, { move job => listen(move job) }) {
+        .Ok(thread) => {
+            let _ = onset.os.threads.leave(move thread)
+            true
+        }
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+            drop(move arg)
+            false
+        }
+    }
+}
+
+/// Hooks find nobody from now on.
+pub fn stop(folder: str) needs { std.sys.Fs } { let _: Option<()> = (try std.sys.Fs.remove(socket(folder))).ok() }
+
+priv linear struct Job { listener: std.os.Fd, door: std.sync.Sink<onset_helper.Word> }
+
+priv fn drop(move job: Job) needs { std.sys.Net } {
+    let Job { listener, door } = move job
+    std.sys.Net.close_quiet(move listener)
+    std.sync.Sink.release(move door)
+}
+
+priv fn listen(move job: Job) needs { std.sys.Net, std.sys.Clock } {
+    loop {
+        let came: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(job.listener)
+        let .Some(line) = move came else {
+            // Out of files for the moment.
+            std.sys.Clock.sleep(std.time.millis(200))
+            continue
+        }
+        let is_open = if heard(line) is .Some(bytes) { job.door.try_send(.Note { bytes: bytes.clone() }) is .Ok(_) } else { true }
+        std.sys.Net.close_quiet(move line)
+        if !is_open { break }
+    }
+    drop(move job)
+}
+
+/// All that one hook says, or nothing when it says too much or takes too long.
+priv fn heard(line: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Clock } {
+    let bytes = std.bytes.Bytes.new()
+    let deadline = std.perf.now_ns() + PATIENCE_MS * 1_000_000
+    while bytes.len() <= LONGEST_NOTE && std.perf.now_ns() < deadline {
+        let read = try { std.sys.Net.recv(line, mut bytes)? } catch { std.sys.IoError { kind, .. } => {
+            if !(kind is .WouldBlock) { return .None }
+            std.sys.Clock.sleep(std.time.millis(2))
+            continue
+        } }
+        if read == 0 { return .Some(bytes.into_vec()) }
+    }
+    .None
+}

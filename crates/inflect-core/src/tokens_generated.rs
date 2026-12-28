@@ -55,6 +55,8 @@ pub mod colors {
     pub const BUDDY_ADDED: ColorPair = ColorPair::new(0x7ADABA, 0x7ADABA);
     pub const BUDDY_WAITING: ColorPair = ColorPair::new(0xFFB084, 0xFFB084);
     pub const BUDDY_FAILURE: ColorPair = ColorPair::new(0xFF909E, 0xFF909E);
+    pub const BUDDY_WAITING_WORD: ColorPair = ColorPair::new(0xFFA04D, 0xFFA04D);
+    pub const BUDDY_FAILURE_WORD: ColorPair = ColorPair::new(0xFF6B60, 0xFF6B60);
     pub const BUDDY_SHOT: ColorPair = ColorPair::new(0x8CDADA, 0x8CDADA);
     pub const BUDDY_SCHEDULE: ColorPair = ColorPair::new(0xFFB7A5, 0xFFB7A5);
     pub const BUDDY_ANSWER: ColorPair = ColorPair::new(0x90B6FF, 0x90B6FF);
@@ -213,6 +215,7 @@ pub mod bar {
     pub const BUDDY_RADIUS: f32 = 22.0;
     pub const BUDDY_SYMBOL: f32 = 42.0;
     pub const BUDDY_SOURCE: f32 = 18.0;
+    pub const BUDDY_ROW_SOURCE: f32 = 14.0;
     pub const BUDDY_FIELD: f32 = 40.0;
     pub const BUDDY_GLYPH: f32 = 15.0;
     pub const BUDDY_DOT: f32 = 3.0;

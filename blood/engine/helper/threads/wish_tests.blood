@@ -13,6 +13,7 @@ priv fn understood(said: str) -> str {
         .Whether { name } => "whether $name"
         .About { name, why } => if why { "why $name" } else { "about $name" }
         .Today => "today"
+        .Of { agent } => agent.clone()
         .Tell { name, text } => "$name > $text"
     }
 }
@@ -39,6 +40,16 @@ test "what is going on" {
     means("waiting", ["Anything waiting for me", "Is anything waiting for me", "What's waiting for me", "Is any thread waiting", "Which threads are waiting for me", "Are any agents stuck", "Does anything need my attention", "Does any agent need me", "Who needs me", "Is there a thread that waits for me", "Which agent is waiting for an answer", "Do any agents have questions"])
     means("failed", ["Did anything fail", "What failed today", "Has any thread failed", "Which threads failed", "Did any agent crash", "What went wrong today"])
     means("finished", ["What's finished", "Did anything finish", "Which agents are done", "Are my agents done", "What has finished today", "Are my agents done yet", "Have all my agents finished"])
+}
+
+test "an agent in a terminal by its name" {
+    means("claude_code", [
+        "What is Claude doing?", "what's Claude Code up to", "What is Claude working on right now?", "Is Claude done?", "is claude code finished yet", "Has Claude finished?", "Did Claude ask something?", "How's Claude doing?", "Claude status"
+        "Is Claude waiting for me?", "What did Claude say?", "tell me what Claude is doing", "Can you tell me if Claude is done?", "Does Claude need anything?", "Any news from Claude?", "Is Claude still working?", "What did Claude do today?", "Why did Claude stop?"
+        "What are my Claude sessions doing?"
+    ])
+    means("codex", ["Is Codex done?", "What's Codex doing?", "is codecs still running", "has Codex failed", "status of Codex", "How far is Codex?"])
+    means("all", ["What are Claude and Codex doing?", "What are my sessions doing"])
 }
 
 test "one thread" {
@@ -87,6 +98,8 @@ test "what is about something else goes on" {
         "", "What's next", "How far is the moon?", "Tell me a joke", "Tell my wife I am late", "What happened today", "Remind me to check the login thread", "Open the thread that waits", "What does a thread do in Java"
         "Answer this question", "Answer me", "Take a screenshot", "Never mind", "What's on today", "What's still open", "How do I start a thread", "Summarise it", "What is a login page", "Why is the sky blue", "Why did Rome fall", "Did it rain today"
         "Is my flight on time", "Tell the login thread", "What are agents", "Send an email to Kim", "Ask my doctor about it"
+        "What is Claude?", "Who made Codex?", "Is Claude better than Codex?", "What is Claude Code good for?", "Tell Claude to go on", "How do I install Codex?", "Is the cloud safe?", "What is Tom doing?", "Remind me to ask Claude", "Claude"
+        "Is Claude done with the login page that I asked for?"
     ] {
         if understood(said) != "other" { wrong.push("$said: ${understood(said)}\n") }
     }

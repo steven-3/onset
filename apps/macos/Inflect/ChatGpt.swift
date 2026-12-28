@@ -2,7 +2,10 @@ import AppKit
 import SwiftUI
 import InflectCore
 
-extension ProviderId { static let chatgpt: Self = "chatgpt" }
+extension ProviderId {
+    static let chatgpt: Self = "chatgpt"
+    static let grok: Self = "grok"
+}
 
 extension ChatGptStatus {
     var title: String {

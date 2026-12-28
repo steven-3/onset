@@ -1,0 +1,84 @@
+namespace onset.engine.helper.agents
+
+const FREE: onset.engine.helper.Screen = onset.engine.helper.Screen { free: true, bar_free: true }
+
+priv fn standing(claude: onset.engine.agents.Standing, codex: onset.engine.agents.Standing) -> Vec<onset.engine.agents.Agent> { [onset.engine.agents.Agent { id: "claude_code", standing: claude }, onset.engine.agents.Agent { id: "codex", standing: codex }] }
+
+priv fn desk() -> onset.engine.helper.Desk {
+    let d = onset.engine.helper.Desk.new([], [])
+    let bytes = d.set_agents(standing(.On, .Off), "/data/buddy")
+    assert std.text.from_utf8_lossy(bytes[4..]) == "{\"do\":\"listen\",\"agents\":[\"claude_code\"],\"at\":\"/data/buddy\"}"
+    d
+}
+
+priv fn session(state: str) -> str { "{\"id\":\"claude_code:s\",\"server\":\"claude_code\",\"state\":\"$state\",\"place\":\"onset\",\"title\":\"Mend the fence\",\"line\":\"\",\"time\":5,\"folder\":\"/w/onset\",\"app\":\"com.apple.Terminal\"}" }
+
+priv fn onset.engine.helper.Desk.hears(mut d: onset.engine.helper.Desk, frame: str) { let _ = d.receive(onset.engine.helper.framed(frame), 1000) }
+
+priv fn onset.engine.helper.Desk.news(mut d: onset.engine.helper.Desk, state: str, line: str) {
+    d.hears("{\"event\":\"sessions\",\"sessions\":[${session(state)}]}")
+    d.hears("{\"event\":\"$state\",\"item\":{\"id\":\"claude_code:s\",\"source\":\"claude_code\",\"server\":\"claude_code\",\"state\":\"$state\",\"place\":\"onset\",\"title\":\"Mend the fence\",\"line\":\"$line\",\"time\":5,\"link\":null}}")
+}
+
+test "the helper runs for an agent alone, and rests without one" {
+    let d = desk()
+    assert d.is_needed()
+    // A new helper is told whom to hear.
+    assert std.text.from_utf8_lossy(d.started()).contains("\"listen\"")
+    // The same again is no word to the helper.
+    assert d.set_agents(standing(.HooksOff, .Off), "/data/buddy") == []
+    let _ = d.set_agents(standing(.Off, .Off), "/data/buddy")
+    assert !d.is_needed() && d.known() == []
+}
+
+test "a card says whose session it is, and Open goes to its terminal" {
+    let d = desk()
+    d.news("finished", "It stands.")
+    let alert = d.view(onset.core.settings.HelperSettings {}, FREE, 1000).alert
+    assert alert is .Some(card) && card.title == "Mend the fence" && card.line == "onset · It stands." && card.step == .Open { id: "claude_code:s" }
+    assert d.place("claude_code:s") == .Some(Place { app: "com.apple.Terminal", folder: "/w/onset" })
+    assert d.link("claude_code:s") is .None
+    assert d.source() == .Some("claude_code")
+    d.opened()
+    assert d.source() is .None
+}
+
+test "what waits is gone with its session, its agent and its helper" {
+    for ending in 0..3 {
+        let d = desk()
+        d.news("waiting", "rm fence")
+        assert d.view(onset.core.settings.HelperSettings {}, FREE, 1000).waiting.len() == 1
+        match ending {
+            0 => d.hears("{\"event\":\"sessions\",\"sessions\":[]}")
+            1 => { let _ = d.set_agents(standing(.Off, .Off), "/data/buddy") }
+            _ => d.ended()
+        }
+        let view = d.view(onset.core.settings.HelperSettings {}, FREE, 1001)
+        assert view.waiting.is_empty() && view.alert is .None && d.sessions.is_empty()
+    }
+}
+
+test "a row for every way it can stand" {
+    let d = desk()
+    for (standing_now, state, button) in [
+        (onset.engine.agents.Standing.NotInstalled, onset.engine.helper.connections.State.NotInstalled, "")
+        (.Off, .Off, "Connect")
+        (.On, .On, "Disconnect")
+        (.NotAllowed, .NeedsYou, "Disconnect")
+        (.Partly, .NeedsYou, "Connect")
+        (.Unreadable, .NeedsYou, "Connect")
+        (.HooksOff, .NeedsYou, "Disconnect")
+        (.NotWritten, .NeedsYou, "Connect")
+    ] {
+        let _ = d.set_agents(standing(.Off, standing_now), "/data/buddy")
+        let row = d.agent_row("codex", .Ready)
+        assert row.state == state && row.name == "Codex" && !row.line.is_empty()
+        assert (if row.action is .Some(action) { action.label.clone() } else { "" }) == button
+    }
+    assert d.agent_row("codex", .OldSystem).action is .None
+    // A session that speaks says that its hooks were allowed.
+    let _ = d.set_agents(standing(.NotAllowed, .Off), "/data/buddy")
+    assert d.agent_row("claude_code", .Ready).state == .NeedsYou
+    d.hears("{\"event\":\"sessions\",\"sessions\":[${session("running")}]}")
+    assert d.agent_row("claude_code", .Ready).state == .On
+}

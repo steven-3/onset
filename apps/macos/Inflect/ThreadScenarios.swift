@@ -45,6 +45,41 @@ extension HelperSample {
         }])
     }
 
+    /// Claude Code and Codex in a terminal, connected in a folder of its own that is made up and goes again. The settings
+    /// of whoever works on this Mac are never touched, and without that folder there is no picture.
+    static func agents(_ sample: HelperSample, _ sessions: [(agent: String, title: String, state: String, minutes: UInt64, line: String)]) -> HelperSample? {
+        let home = FileManager.default.temporaryDirectory.appending(path: "onset-agents-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let names = ["INFLECT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]
+        let before = names.map { ProcessInfo.processInfo.environment[$0] }
+        defer {
+            for (name, value) in zip(names, before) { if let value { setenv(name, value, 1) } else { unsetenv(name) } }
+            try? FileManager.default.removeItem(at: home)
+        }
+        setenv(names[0], home.path, 1)
+        names.dropFirst().forEach { unsetenv($0) }
+        let around = FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false)
+        func states() -> [FfiConnectionState] { sample.desk.connections(around: around).filter { ["claude_code", "codex"].contains($0.id) }.map(\.state) }
+        do {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            _ = sample.desk.lookAtAgents(program: "/usr/bin/true")
+            // In an empty folder there is no agent. Anything else is somebody's own.
+            guard states() == [.notInstalled, .notInstalled] else { return nil }
+            for agent in [".claude", ".codex"] { try FileManager.default.createDirectory(at: home.appending(path: agent), withIntermediateDirectories: false) }
+        } catch { return nil }
+        for agent in ["claude_code", "codex"] { _ = sample.desk.connectAgent(id: agent, program: "/usr/bin/true") }
+        sample.send(["event": "sessions", "sessions": sessions.enumerated().map { index, it in
+            ["id": "\(it.agent):\(index)", "server": it.agent, "state": it.state, "place": "website", "title": it.title, "line": it.line,
+             "time": sample.now - it.minutes * 60_000, "folder": "/Users/sample/website", "app": "com.apple.Terminal"] as [String: Any]
+        }])
+        return sample
+    }
+
+    /// News of a session, as its hook tells it.
+    func session(_ agent: String, _ state: String, _ title: String, _ line: String) {
+        send(["event": state, "item": ["id": "\(agent):0", "source": agent, "server": agent, "state": state, "place": "website", "title": title,
+                                       "line": line, "time": now, "link": NSNull()]])
+    }
+
     func reads(_ thread: String, _ text: String) {
         send(["event": "read", "id": asked(), "silent": [], "threads": [["id": Self.name(thread), "messages": [["from": "agent", "text": text, "time": now]]]]])
     }
@@ -99,11 +134,38 @@ extension SnapshotRenderer {
             then(sample)
             return sample.threadPicture()
         }
+        let three: [(agent: String, title: String, state: String, minutes: UInt64, line: String)] = [
+            ("claude_code", "Clean up the old test data", "waiting", 1, "rm -rf fixtures/old"),
+            ("codex", "Translate the help page", "running", 8, ""),
+            ("claude_code", "Speed up the image import", "finished", 20, "The import now takes 4 seconds instead of 31."),
+        ]
+        /// Beside the threads of T3 Code, or alone. `keeps` are those of the sessions that are there.
+        func agents(_ words: String, alone: Bool = true, keeps: [Int] = [0, 1, 2]) -> BarPicture? {
+            guard let sample = HelperSample.agents(alone ? HelperSample(nil) : .threads(), keeps.map { three[$0] }) else { return nil }
+            (sample.choice.talk, sample.choice.writeThreads) = (true, true)
+            if alone { sample.say(words) } else { sample.ask(words) }
+            return sample.threadPicture()
+        }
+        func told(_ agent: String, _ state: String, _ title: String, _ line: String) -> BarPicture? {
+            guard let sample = HelperSample.agents(HelperSample(nil), [(agent, title, state, 0, line)]) else { return nil }
+            sample.session(agent, state, title, line)
+            return sample.threadPicture()
+        }
         let news = HelperSample.threads()
         news.send(["event": "waiting", "item": ["id": "t3code \(HelperSample.server) colors", "source": "t3_code", "server": HelperSample.server, "state": "waiting",
                                                 "place": "Website", "title": "Pick the colors of the new charts", "line": "Which of these should the lines have?",
                                                 "time": news.now, "link": "https://app.t3.codes/threads/studio/colors"]])
         let boards: [(String, [BarPicture?])] = [
+            ("agents", [
+                agents("What are my agents doing?", alone: false), agents("What are my agents doing?"), agents("What is Claude doing?"),
+                agents("Is Codex done?"), agents("Is Claude done?", keeps: [2]), agents("Tell the image import session to also log the time"),
+            ]),
+            ("agent-news", [
+                told("claude_code", "waiting", "Clean up the old test data", "rm -rf fixtures/old"),
+                told("codex", "waiting", "Translate the help page", "Should the names of the menus stay in English?"),
+                told("claude_code", "finished", "Speed up the image import", "The import now takes 4 seconds instead of 31."),
+                told("codex", "failed", "Translate the help page", "You have reached your usage limit."),
+            ]),
             ("status", [
                 card("What are my agents doing?", silent: true), card("What’s running?"), card("Did the login page thread finish?"),
                 card("What did the login page thread do?") { $0.reads("login", "The reset link works again. I am running the tests now, 84 of 120 have passed.") },
@@ -150,6 +212,21 @@ extension SnapshotRenderer {
             let size = CGSize(width: LayoutSize.window.width, height: 1200)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
                 ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        // Agents alone, without T3 Code.
+        store.update { ($0.helper.readThreads, $0.helper.writeThreads) = (false, false) }
+        if let sample = HelperSample.agents(HelperSample(nil), three) {
+            sample.session("claude_code", "waiting", three[0].title, three[0].line)
+            var state = sample.state()
+            state.connections = sample.desk.connections(around: FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: true))
+            client.helper = state
+            let size = CGSize(width: LayoutSize.window.width, height: 1200)
+            try writePair(to: folder, name: "settings-agents", size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+            try writePair(to: folder, name: "menu-agents") {
+                ZStack { if wallpaper == nil { Onset.desktop }; MenuPopover(open: { _ in }, setup: {}, demo: {}).windowSurface() }.onset(store).environment(\.appearsActive, true)
             }
         }
         store.update { $0 = before }

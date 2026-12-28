@@ -18,6 +18,8 @@ pub enum FfiThreadState {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiThreadRow {
     pub id: String,
+    /// Whose thread it is, by the id of its connection.
+    pub source: String,
     pub title: String,
     pub place: String,
     pub state: FfiThreadState,

@@ -4,7 +4,17 @@ namespace onset_helper.item
 /// Every other place that has threads gets its case here.
 @derive(std.Json, Copy, Eq, Show)
 @std.Json(rename_all: "snake_case")
-pub enum Source { T3Code }
+pub enum Source { T3Code, ClaudeCode, Codex }
+
+/// Of an agent in a terminal, by the name that `onset.engine.agents` puts into its settings. That name is also the
+/// `server` of its items.
+pub fn agent(name: str) -> Option<Source> {
+    match name {
+        "claude_code" => .Some(.ClaudeCode)
+        "codex" => .Some(.Codex)
+        _ => .None
+    }
+}
 
 @derive(std.Json, Copy, Eq, Show)
 @std.Json(rename_all: "snake_case")

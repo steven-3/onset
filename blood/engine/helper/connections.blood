@@ -68,16 +68,23 @@ pub struct Around {
     pub reminders: Option<Access> = .None
     /// Grok is among the services.
     pub grok: bool = false
+    /// It is the one that answers questions.
+    pub grok_answers: bool = false
     /// There is an app for `grokbot://`.
     pub grok_bot: bool = false
 }
 
-priv fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
+fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
 
 /// In the order in which the app shows them.
-pub fn onset.engine.helper.Desk.connections(d: onset.engine.helper.Desk, around: Around) -> Vec<Connection> {
+pub fn onset.engine.helper.Desk.connections(mut d: onset.engine.helper.Desk, around: Around) -> Vec<Connection> {
+    d.has_grok_bot = around.grok_bot
     [
         t3_code(d, around.support)
+        d.agent_row(onset.engine.agents.CLAUDE_CODE, around.support)
+        d.agent_row(onset.engine.agents.CODEX, around.support)
+        grok(around)
+        grok_bot(around.grok_bot)
         agenda("calendar", onset.core.copy.CONNECTION_CALENDAR, onset.core.copy.CONNECTION_CALENDAR_ABOUT, around.calendar)
         agenda("reminders", onset.core.copy.CONNECTION_REMINDERS, onset.core.copy.CONNECTION_REMINDERS_ABOUT, around.reminders)
     ]
@@ -111,6 +118,19 @@ priv fn t3_code(d: onset.engine.helper.Desk, support: Support) -> Connection {
 priv fn of_machine(d: onset.engine.helper.Desk, one: onset.engine.helper.ServerView) -> str {
     let line = onset.engine.helper.standing_line(one.standing, one.server)
     if d.servers.len() == 1 { line } else { "${one.name}: $line" }
+}
+
+/// Grok as a service with a key, like the others under Models.
+priv fn grok(around: Around) -> Connection {
+    let row = Connection { id: "grok", name: onset.core.copy.CONNECTION_GROK, state: .Off, line: onset.core.copy.CONNECTION_GROK_ABOUT, action: does(.Connect, onset.core.copy.HELPER_CONNECT) }
+    if !around.grok { return row }
+    Connection { state: .On, line: if around.grok_answers { onset.core.copy.CONNECTION_GROK_ANSWERS } else { onset.core.copy.CONNECTION_GROK_NOT_ASKED }, action: does(.Manage, onset.core.copy.SERVICE_MANAGE), ..row }
+}
+
+/// The app of xAI. It takes a question through a link and gives no answer back, so there is nothing to connect.
+priv fn grok_bot(is_there: bool) -> Connection {
+    let name = onset.core.copy.CONNECTION_GROK_BOT
+    Connection { id: "grok_bot", state: if is_there { .On } else { .NotInstalled }, line: if is_there { onset.core.copy.CONNECTION_GROK_BOT_ABOUT } else { onset.core.copy.connection_missing(name) }, action: .None, name }
 }
 
 priv fn agenda(id: str, name: str, about: str, access: Option<Access>) -> Connection {

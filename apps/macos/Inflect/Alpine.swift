@@ -47,6 +47,8 @@ enum Ink {
     static let buddyAdded = color(DesignTokens.Colors.buddyAdded)
     static let buddyWaiting = color(DesignTokens.Colors.buddyWaiting)
     static let buddyFailure = color(DesignTokens.Colors.buddyFailure)
+    static let buddyWaitingWord = color(DesignTokens.Colors.buddyWaitingWord)
+    static let buddyFailureWord = color(DesignTokens.Colors.buddyFailureWord)
     static let buddyShot = color(DesignTokens.Colors.buddyShot)
     static let buddySchedule = color(DesignTokens.Colors.buddySchedule)
     static let buddyAnswer = color(DesignTokens.Colors.buddyAnswer)

@@ -11,6 +11,8 @@ enum ConnectionSheet: Hashable, Identifiable {
     case t3Code(address: String)
     /// The machines of T3 Code.
     case machines
+    /// The key of a service, or its settings.
+    case service(ProviderPreset)
 
     var id: Self { self }
 }
@@ -23,6 +25,9 @@ extension Store {
         case ("t3_code", .connect): return .t3Code(address: "")
         case ("t3_code", .signIn(let server)): return .t3Code(address: server)
         case ("t3_code", _): return .machines
+        case ("claude_code", .disconnect), ("codex", .disconnect): askHelper(.disconnectAgent(row.id))
+        case ("claude_code", _), ("codex", _): askHelper(.connectAgent(row.id))
+        case ("grok", _): return ProviderPreset.presets.first { $0.id == .grok }.map { .service($0) }
         case ("calendar", _): act(.calendar, \.calendar, step)
         case ("reminders", _): act(.reminders, \.reminders, step)
         default: break

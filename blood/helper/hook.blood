@@ -1,0 +1,191 @@
+/// What Claude Code and Codex run when something happens in a session (docs/HELPER.md): reads what they say about it,
+/// and tells the running helper in a few words. Without a helper it does nothing.
+///
+/// It has to be quick and silent, whatever it gets: a session of the user goes on behind it. What it reads holds the
+/// user's words. They go into no file and no log, and only through the socket in Onset's own folder.
+namespace onset_helper.hook
+
+/// What an agent tells may be the whole text of a file.
+const LONGEST: u64 = 32 * 1024 * 1024
+/// Fits into the socket at once, so nobody waits for the reader.
+const LONGEST_NOTE: u64 = 6 * 1024
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Kind {
+    /// The user said something, and it begins to work.
+    Began
+    Asks
+    /// It goes on: a tool ended, or a request was answered.
+    Works
+    Ended
+    /// `is_final`: it said so itself. Without that it may try again.
+    Failed
+    /// The user stopped it.
+    Stopped
+    /// The session is over.
+    Left
+}
+
+/// What the helper gets.
+@derive(std.Json, Eq, Show)
+pub struct Note {
+    pub agent: str
+    pub session: str
+    pub kind: Kind
+    /// Which turn of the session. Empty in an old version.
+    pub turn: str = ""
+    /// What asks, so that the answer to it can be told from the end of another tool.
+    pub key: str = ""
+    pub title: str = ""
+    pub line: str = ""
+    pub folder: str = ""
+    /// The terminal it runs in, as macOS names apps.
+    pub app: str = ""
+    /// Of Claude Code. Zero where nobody knows it.
+    pub pid: u32 = 0
+    /// Agents still work for it, and it goes on by itself after them.
+    pub goes_on: bool = false
+    pub is_final: bool = false
+    /// It says so again when nobody answers.
+    pub speaks_again: bool = false
+}
+
+/// What the surroundings of the hook say about the session.
+@derive(Eq, Show)
+pub struct Around {
+    /// The names of the variables that matter here and are set.
+    pub names: Vec<str> = []
+    pub entry: str = ""
+    pub app: str = ""
+    pub pid: u32 = 0
+}
+
+/// T3 Code tells about its own sessions, and so do Cursor and Grok, which also run the hooks of Claude Code. Neither
+/// is a session that another agent started one for the user.
+const TELLING: [str; 8] = [
+    "T3CODE_THREAD_ID", "T3CODE_CLI_PATH", "T3CODE_CLAUDE_CLI", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "GROK_SESSION_ID", "GROK_HOOK_EVENT", "CURSOR_VERSION", "CURSOR_TRACE_ID"
+]
+
+pub fn around() -> Around needs { std.sys.Env } {
+    let found = Around { entry: std.sys.Env.var("CLAUDE_CODE_ENTRYPOINT") ?? "", app: std.sys.Env.var("__CFBundleIdentifier") ?? "" }
+    let pid: Option<u32> = try { std.num.parse_u32(std.sys.Env.var("CLAUDE_PID") ?? "")? }.ok()
+    found.pid = pid ?? 0
+    for name in TELLING { if std.sys.Env.var(name) is .Some(_) { found.names.push(name.clone()) } }
+    if std.sys.Env.var("CLAUDECODE") is .Some(_) { found.names.push("CLAUDECODE") }
+    found
+}
+
+/// Whether the user started this session in a terminal, so that nobody else tells about it.
+pub fn is_ours(agent: str, around: Around) -> bool {
+    let is_claude = around.names.contains("CLAUDECODE")
+    if around.names.any({ name => name != "CLAUDECODE" && !(name.starts_with("CURSOR") && is_claude) }) { return false }
+    // Codex as a tool of Claude Code is part of that session. `claude -p`, the desktop app and the editors have another entry.
+    if agent == onset.engine.agents.CODEX { !is_claude } else { is_claude && (around.entry == "" || around.entry == "cli") }
+}
+
+/// The note about one event, if it says something.
+pub fn note(agent: str, payload: [u8], around: Around) -> Option<Note> {
+    let read: Option<Option<Note>> = try { understand(agent, std.json.Cursor.new(payload), around)? }.ok()
+    read ?? .None
+}
+
+priv fn understand(agent: str, it: std.json.Cursor, around: Around) -> Option<Note> fails { std.json.Bad } {
+    let session = it.str_or("session_id", "")?
+    if session == "" { return .None }
+    // A subagent works for a session. Only its questions are for the user.
+    let is_sub = it.str_or("agent_id", "")? != ""
+    let limits = onset_helper.limits.Limits {}
+    let turn = it.str_or("turn_id", it.str_or("prompt_id", "")?)?
+    let said = Note { agent: agent.clone(), session, kind: .Works, turn, folder: it.str_or("cwd", "")?, app: around.app.clone(), pid: around.pid }
+    let last = onset_helper.item.tidy(it.opt_str("last_assistant_message")? ?? "", limits.line_chars)
+    match it.str_or("hook_event_name", "")? {
+        "UserPromptSubmit" => {
+            let title = it.opt_str("session_title")? ?? ""
+            .Some(Note { kind: .Began, title: onset_helper.item.tidy(if title == "" { it.str_or("prompt", "")? } else { title }, limits.title_chars), ..said })
+        }
+        "PermissionRequest" => .Some(Note { kind: .Asks, key: key(it)?, line: onset_helper.item.tidy(question(it)?, limits.line_chars), speaks_again: agent == onset.engine.agents.CLAUDE_CODE, ..said })
+        "PostToolUse" | "PostToolUseFailure" => .Some(Note { key: key(it)?, ..said })
+        "Notification" => match it.str_or("notification_type", "")? {
+            // After six seconds without a key. What it asks came with `PermissionRequest`.
+            "permission_prompt" => .Some(Note { kind: .Asks, ..said })
+            "elicitation_dialog" | "elicitation_url_dialog" => .Some(Note { kind: .Asks, key: "elicitation", line: onset_helper.item.tidy(it.str_or("message", "")?, limits.line_chars), ..said })
+            "elicitation_response" | "elicitation_complete" => .Some(Note { key: "elicitation", ..said })
+            // Nothing happened for a minute, so nothing waits. An old version does not say when the user stops it.
+            "idle_prompt" => .Some(Note { kind: .Stopped, ..said })
+            _ => .None
+        }
+        "PostModelRequest" => {
+            if is_sub { return .None }
+            if it.str_or("status", "")? == "failed" { .Some(Note { kind: .Failed, line: onset_helper.item.tidy(reason(it.opt_str("error")? ?? ""), limits.line_chars), ..said }) } else { .Some(said) }
+        }
+        "Stop" => if is_sub { .None } else { .Some(Note { kind: .Ended, line: last, goes_on: goes_on(it)?, ..said }) }
+        "StopFailure" => if is_sub { .None } else { .Some(Note { kind: .Failed, is_final: true, line: if last == "" { onset_helper.item.tidy(it.opt_str("error")? ?? "", limits.line_chars) } else { last }, ..said }) }
+        "Interrupt" => if is_sub { .None } else { .Some(Note { kind: .Stopped, ..said }) }
+        "SessionEnd" => .Some(Note { kind: .Left, ..said })
+        _ => .None
+    }
+}
+
+/// The same when a tool asks and when it has run. The answers of the user are added to what a question asked.
+priv fn key(it: std.json.Cursor) -> str fails { std.json.Bad } {
+    let tool = it.str_or("tool_name", "")?
+    if tool == "AskUserQuestion" || tool == "ExitPlanMode" { return tool }
+    let input: [u8] = if it.opt_field("tool_input")? is .Some(given) { given.raw()? } else { b"" }
+    "$tool ${std.crypto.siphash13(0, 0, input)}"
+}
+
+/// What the user has to decide.
+priv fn question(it: std.json.Cursor) -> str fails { std.json.Bad } {
+    let tool = it.str_or("tool_name", "")?
+    let .Some(input) = it.opt_field("tool_input")? else { return tool }
+    if tool == "AskUserQuestion" {
+        let first: Option<str> = try { input.field("questions")?.index(0)?.str_or("question", "")? }.ok()
+        return first ?? ""
+    }
+    for name in ["command", "file_path", "url", "plan", "description"] {
+        let text: Option<str> = try { input.str_or(name, "")? }.ok()
+        if text is .Some(found) && found != "" { return found.clone() }
+    }
+    tool
+}
+
+/// Codex hands on what the service answered, which may be JSON with the words in it.
+priv fn reason(error: str) -> str {
+    let inner: Option<str> = try { std.json.Cursor.new(error).field("error")?.str_or("message", "")? }.ok()
+    if inner is .Some(found) && found != "" { found.clone() } else { error.clone() }
+}
+
+/// Commands and watchers may run for days. After agents it speaks again by itself.
+priv fn goes_on(it: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(tasks) = it.opt_field("background_tasks")? else { return false }
+    if !(tasks.kind()? is .Array) { return false }
+    loop {
+        let .Some(task) = tasks.next_elem()? else { return false }
+        match task.str_or("type", "")? {
+            "subagent" | "workflow" | "teammate" => return true
+            _ => {}
+        }
+    }
+}
+
+/// `hook <agent> <folder>`: always ends without a word.
+pub fn run(args: [str]) needs { std.sys.Stdio, std.sys.Env, std.sys.Unix, std.sys.Net } {
+    // Reads to the end in any case, so that whoever writes is not cut off.
+    let read: Option<std.bytes.Bytes> = try std.sys.Stdio.read_all_bytes(LONGEST)
+    if args.len() < 2 { return }
+    let surroundings = around()
+    if onset_helper.item.agent(args[0]) is .None || !is_ours(args[0], surroundings) { return }
+    if read is .Some(payload) && note(args[0], payload, surroundings) is .Some(found) {
+        let text = std.json.encode(found)
+        if text.len() <= LONGEST_NOTE { let _ = (try tell(args[1], text)).is_ok() }
+    }
+}
+
+/// Fails at once when no helper listens, or when it has fallen behind.
+priv fn tell(folder: str, text: str) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let line = std.sys.Unix.connect(onset_helper.listener.socket(folder))?
+    defer std.sys.Net.close_quiet(move line)
+    std.sys.Net.set_nonblocking(line, true)?
+    std.sys.Net.send(line, text)?
+}

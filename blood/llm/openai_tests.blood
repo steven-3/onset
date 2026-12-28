@@ -13,6 +13,7 @@ priv const START: str = "\"messages\":[{\"role\":\"system\",\"content\":\"Edit.\
 test "models that would think first are asked not to" {
     provide { onset.os.mac.http.System } {
         std.test.assert_eq("Cerebras", body("api.cerebras.ai", "qwen-3.8-27b", 1_024)?, "{\"model\":\"qwen-3.8-27b\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        std.test.assert_eq("xAI", body("api.grok.com", "grok-4.3", 1_024)?, "{\"model\":\"grok-4.3\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
         std.test.assert_eq("OpenRouter", body("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", 1_024)?, "{\"model\":\"deepseek/deepseek-v4.1-flash-1214\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning\":{\"effort\":\"none\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}")
         for model in ["gpt-5-mini", "o1", "o3-mini", "o4-mini"] {
             std.test.assert_eq("OpenAI", body("api.openai.com", model, 1_024)?, "{\"model\":\"$model\",$START,\"max_completion_tokens\":1024}")
@@ -23,7 +24,7 @@ test "models that would think first are asked not to" {
 // Some models answer a setting they do not know with an error.
 test "no other model or service gets the setting" {
     provide { onset.os.mac.http.System } {
-        for (host, model) in [("api.cerebras.ai", "gpt-oss-120b"), ("api.groq.com", "qwen-3.8-27b"), ("api.openai.com", "gpt-4.1-mini"), ("openrouter.ai", "openai/gpt-6-luna"), ("api.together.ai", "deepseek/deepseek-v4.1-flash-1214"), ("example.com", "gpt-5-mini")] {
+        for (host, model) in [("api.cerebras.ai", "gpt-oss-120b"), ("api.grok.com", "grok-4.7"), ("api.groq.com", "qwen-3.8-27b"), ("api.openai.com", "gpt-4.1-mini"), ("openrouter.ai", "openai/gpt-6-luna"), ("api.together.ai", "deepseek/deepseek-v4.1-flash-1214"), ("example.com", "gpt-5-mini")] {
             std.test.assert_eq(host, body(host, model, 0)?, "{\"model\":\"$model\",$START,\"temperature\":0.0}")
         }
     }

@@ -456,7 +456,8 @@ final class PillView: NSView, NSTextFieldDelegate {
                 for index in card.rows.indices {
                     guard let action = threads?.opens(index) else { break }
                     let bottom = rect.maxY - top - AlertLayout.title - Space.optical - CGFloat(message.count + index + 1) * AlertLayout.row
-                    controls.append(Control(name: "\(card.rows[index].title), \(card.rows[index].when)", action: action,
+                    let source = threads?.card.flatMap { Buddy.Source.named($0.rows[index].source)?.name } ?? ""
+                    controls.append(Control(name: "\(card.rows[index].title), \(card.rows[index].when), \(source)", action: action,
                                             frame: CGRect(x: rect.minX + leading - Space.small, y: bottom,
                                                           width: width - leading - trailing + 2 * Space.small, height: AlertLayout.row), row: true))
                 }
@@ -1125,14 +1126,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         if let source = face.source {
             let size = DesignTokens.Bar.buddySource
             let box = CGRect(x: start, y: middle - size / 2, width: size, height: size)
-            if let icon = source.icon {
-                icon.draw(in: box)
-            } else {
-                Glyphs.draw("terminal.fill", color: Ink.barMuted, at: CGPoint(x: box.midX, y: middle), fit: size)
-            }
-            label(source.name, x: box.maxX + Space.unit, width: room - size - Space.unit,
-                  font: NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold), middle: middle)
-        } else if buddy == .done {
+            draw(source, in: box)
+            let font = NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold), left = room - size - Space.unit
+            // Beside a camera there is room for "Claude", and the logo says the rest.
+            let name = Self.measure(source.name, font) > left ? source.name.components(separatedBy: " ")[0] : source.name
+            label(name, x: box.maxX + Space.unit, width: left, font: font, middle: middle)
+        } else if buddy == .done, face.threads?.card == nil {
             let title = CoreCopy.agendaDone
             let chip = CGRect(x: start, y: middle - NotchLayout.stop / 2, width: Self.measure(title, Self.buttonFont) + Space.menu,
                               height: NotchLayout.stop)
@@ -1231,20 +1230,37 @@ final class PillView: NSView, NSTextFieldDelegate {
         shape.stroke()
     }
 
+    private func draw(_ source: Buddy.Source, in box: CGRect) {
+        if let icon = source.icon { return icon.draw(in: box) }
+        Glyphs.draw(source.symbol, color: Ink.barMuted, at: CGPoint(x: box.midX, y: box.midY), fit: box.height * 0.8)
+    }
+
     private func drawAlert(_ card: HelperAlert, face: Face, left: CGFloat, end: CGFloat, title: CGFloat) {
         label(Face.headline(card, room: end - left), x: left, width: end - left, middle: title)
         func middle(_ index: Int) -> CGFloat { title - AlertLayout.title / 2 - Space.optical - (CGFloat(index) + 0.5) * AlertLayout.row }
         for (index, line) in face.message.enumerated() {
             label(line, x: left, width: end - left, font: Face.lineFont, color: Ink.barMuted, middle: middle(index))
         }
+        let threads = face.threads?.card?.rows ?? []
+        let logo = threads.isEmpty ? 0 : DesignTokens.Bar.buddyRowSource + Space.small
         let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
         // A draft has its own parts below the title.
         if face.draft != nil { return }
         for (index, row) in card.rows.enumerated() {
-            let start = left + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
-            label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
+            let start = left + logo + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
+            let thread = threads.indices.contains(index) ? threads[index] : nil
+            if let thread {
+                let size = DesignTokens.Bar.buddyRowSource
+                if let source = Buddy.Source.named(thread.source) { draw(source, in: CGRect(x: left, y: middle - size / 2, width: size, height: size)) }
+                // The color says what the word says, and the time is beside it.
+                label(thread.what, x: left + logo, width: whens, font: Face.lineFont, color: thread.state.ink, middle: middle)
+                let word = Self.measure(thread.what + " ", Face.lineFont)
+                label(thread.span, x: left + logo + word, width: whens - word, font: Face.lineFont, color: Ink.barMuted, middle: middle)
+            } else {
+                label(row.when, x: left + logo, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
+            }
             // The project goes before a part of the title does.
-            let bare = face.threads?.card.flatMap { $0.rows.indices.contains(index) ? $0.rows[index].title : nil }
+            let bare = thread?.title
             label(Self.measure(row.title, Face.lineFont) > end - start ? bare ?? row.title : row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
         }
     }

@@ -96,6 +96,14 @@ pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
         default_model: "gemini-3.5-flash-lite",
         requires_api_key: true,
     },
+    // Reached as other services are. xAI calls this way in an older one and goes on serving it.
+    ProviderPreset {
+        id: "grok",
+        name: "Grok",
+        base_url: "https://api.grok.com/v1",
+        default_model: "grok-4.3",
+        requires_api_key: true,
+    },
     ProviderPreset {
         id: "groq",
         name: "Groq",
@@ -199,6 +207,7 @@ mod tests {
             "openai",
             "anthropic",
             "gemini",
+            "grok",
             "groq",
             "openrouter",
             "cerebras",

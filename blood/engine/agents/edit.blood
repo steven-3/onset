@@ -1,0 +1,233 @@
+/// Puts hooks into a settings file and takes exactly those out again. It works on the text and not on the values, so
+/// everything else in the file stays as the user wrote it: the order, the spaces, and numbers of any length.
+///
+/// Claude Code and Codex use the same shape: `hooks` has a list for each event, each entry of a list has `hooks`, and
+/// each of those a `command`. An entry is ours when its command has our mark in it.
+namespace onset.engine.agents.edit
+
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// It is no JSON object, or `hooks` is not what the program itself would take. Nothing is written then.
+    Unreadable
+}
+
+/// What to put into the list of `event`: one entry as compact JSON.
+@derive(Eq, Show)
+pub struct Hook { pub event: str, pub entry: str }
+
+priv struct Member { key: str, start: u64, value: u64, end: u64 }
+
+priv struct Container { items: Vec<Member>, open: u64, close: u64 }
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+priv fn after_space(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && is_space(text[at]) { at += 1 }
+    at
+}
+
+/// The place after the value that starts at `from`. The text was read as JSON before.
+priv fn after_value(text: [u8], from: u64) -> u64 {
+    let at = from
+    let depth: u64 = 0
+    while at < text.len() {
+        let b = text[at]
+        if b == '"' {
+            at = after_string(text, at)
+            if depth == 0 { return at }
+            continue
+        }
+        if b == '{' || b == '[' {
+            depth += 1
+        } else if b == '}' || b == ']' {
+            // The end of what a bare number or word stands in.
+            if depth == 0 { return at }
+            depth -= 1
+            if depth == 0 { return at + 1 }
+        } else if depth == 0 && (b == ',' || is_space(b)) {
+            return at
+        }
+        at += 1
+    }
+    at
+}
+
+priv fn after_string(text: [u8], from: u64) -> u64 {
+    let at = from + 1
+    while at < text.len() && text[at] != '"' { at += if text[at] == '\\' { 2 } else { 1 } }
+    std.num.min(at + 1, text.len())
+}
+
+/// The members of an object or the values of a list.
+priv fn container(text: str, from: u64, is_object: bool) -> Container fails { Trouble } {
+    let bytes: [u8] = text
+    if from >= bytes.len() || bytes[from] != (if is_object { '{' } else { '[' }) { fail .Unreadable }
+    let items: Vec<Member> = []
+    let at = after_space(bytes, from + 1)
+    while at < bytes.len() && bytes[at] != '}' && bytes[at] != ']' {
+        let start = at
+        let key = ""
+        if is_object {
+            let read = start
+            key = try { std.json.get_str(bytes, mut read)? } catch { std.json.Bad { .. } => fail Trouble.Unreadable }
+            at = after_space(bytes, after_string(bytes, start))
+            // Past the colon.
+            at = after_space(bytes, at + 1)
+        }
+        let value = at
+        at = after_value(bytes, at)
+        items.push(Member { key, start, value, end: at })
+        at = after_space(bytes, at)
+        if at < bytes.len() && bytes[at] == ',' { at = after_space(bytes, at + 1) }
+    }
+    if at >= bytes.len() { fail .Unreadable }
+    Container { items, open: from, close: at }
+}
+
+priv fn root(text: str) -> Container fails { Trouble } {
+    // Whoever reads the file is as strict as this.
+    let _ = try { std.json.format_pretty(text)? } catch { std.json.Bad { .. } => fail Trouble.Unreadable }
+    let all = container(text, after_space(text, 0), true)?
+    // Which of two members counts is a guess.
+    for one in all.items { if one.key == "hooks" && all.items.filter({ other => other.key == "hooks" }).len() > 1 { fail .Unreadable } }
+    all
+}
+
+priv fn member(all: Container, key: str) -> Option<u64> { all.items.find_index({ one => one.key == key }) }
+
+/// How the file goes to the next line, and by how much it indents.
+priv struct Style { line: str, unit: str }
+
+priv fn style(text: str, all: Container) -> Style {
+    if all.items.len() == 0 { return Style { line: "\n", unit: "  " } }
+    let bytes: [u8] = text
+    let from = all.items[0].start
+    let start = from
+    while start > 0 && (bytes[start - 1] == ' ' || bytes[start - 1] == '\t') { start -= 1 }
+    // Everything on one line.
+    if start == 0 || bytes[start - 1] != '\n' { return Style { line: "", unit: "" } }
+    Style { line: if start > 1 && bytes[start - 2] == '\r' { "\r\n" } else { "\n" }, unit: text[start..from].clone() }
+}
+
+priv fn Style.at(s: Style, depth: u64) -> str {
+    let out = s.line.clone()
+    for _ in 0..depth { out.push(s.unit) }
+    out
+}
+
+/// Puts `piece` behind the last thing in `all`, which is `depth` deep.
+priv fn behind(text: str, all: Container, piece: str, look: Style, depth: u64) -> str {
+    let last = all.items.len()
+    if last == 0 { return "${text[..all.open + 1]}${look.at(depth)}$piece${look.at(depth - 1)}${text[all.close..]}" }
+    let end = all.items[last - 1].end
+    "${text[..end]},${look.at(depth)}$piece${text[end..]}"
+}
+
+/// Takes the thing at `at` out, with the comma that goes with it.
+priv fn without(text: str, all: Container, at: u64) -> str {
+    let count = all.items.len()
+    if count == 1 { return "${text[..all.open + 1]}${text[all.close..]}" }
+    if at > 0 { return "${text[..all.items[at - 1].end]}${text[all.items[at].end..]}" }
+    "${text[..all.items[0].start]}${text[all.items[1].start..]}"
+}
+
+/// `text` with `hooks` behind those that are there. An empty text is an empty file.
+pub fn add(text: str, hooks: [Hook]) -> str fails { Trouble } {
+    let out: str = if onset.core.chars.trim(text).len() == 0 { "{}\n" } else { text.clone() }
+    for hook in hooks {
+        let all = root(out)?
+        let look = style(out, all)
+        let .Some(at) = member(all, "hooks") else {
+            let list = "\"hooks\": {${look.at(2)}\"${hook.event}\": [${look.at(3)}${hook.entry}${look.at(2)}]${look.at(1)}}"
+            out = behind(out, all, list, look, 1)
+            continue
+        }
+        let events = container(out, all.items[at].value, true)?
+        if member(events, hook.event) is .Some(there) {
+            let list = container(out, events.items[there].value, false)?
+            out = behind(out, list, hook.entry, look, 3)
+        } else {
+            out = behind(out, events, "\"${hook.event}\": [${look.at(3)}${hook.entry}${look.at(2)}]", look, 2)
+        }
+    }
+    let _ = root(out)?
+    out
+}
+
+/// `text` without every command that has `mark` in it, and without the lists that this empties.
+pub fn remove(text: str, mark: str) -> str fails { Trouble } {
+    let out = text.clone()
+    if onset.core.chars.trim(text).len() == 0 { return out }
+    loop {
+        let .Some(next) = without_one(out, mark)? else { return out }
+        out = next
+    }
+}
+
+/// None when there is no such command left.
+priv fn without_one(text: str, mark: str) -> Option<str> fails { Trouble } {
+    let all = root(text)?
+    let .Some(at) = member(all, "hooks") else { return .None }
+    let events = container(text, all.items[at].value, true)?
+    for e in 0..events.items.len() {
+        let list = container(text, events.items[e].value, false)?
+        for g in 0..list.items.len() {
+            let group = container(text, list.items[g].value, true)?
+            let .Some(inner) = member(group, "hooks") else { continue }
+            let commands = container(text, group.items[inner].value, false)?
+            for c in 0..commands.items.len() {
+                if !is_marked(text, commands.items[c], mark)? { continue }
+                if commands.items.len() > 1 { return .Some(without(text, commands, c)) }
+                if list.items.len() > 1 { return .Some(without(text, list, g)) }
+                if events.items.len() > 1 { return .Some(without(text, events, e)) }
+                return .Some(without(text, all, at))
+            }
+        }
+    }
+    .None
+}
+
+priv fn is_marked(text: str, one: Member, mark: str) -> bool fails { Trouble } {
+    try {
+        let command = std.json.Cursor.new(text[one.value..one.end]).opt_str("command")?
+        (command ?? "").contains(mark)
+    } catch { std.json.Bad { .. } => fail Trouble.Unreadable }
+}
+
+/// The events with a command that has `mark` in it.
+pub fn marked(text: str, mark: str) -> Vec<str> fails { Trouble } {
+    let found: Vec<str> = []
+    if onset.core.chars.trim(text).len() == 0 { return found }
+    let all = root(text)?
+    let .Some(at) = member(all, "hooks") else { return found }
+    let events = container(text, all.items[at].value, true)?
+    for event in events.items {
+        for entry in container(text, event.value, false)?.items {
+            let group = container(text, entry.value, true)?
+            let .Some(inner) = member(group, "hooks") else { continue }
+            for one in container(text, group.items[inner].value, false)?.items {
+                if !found.contains(event.key) && is_marked(text, one, mark)? { found.push(event.key.clone()) }
+            }
+        }
+    }
+    found
+}
+
+/// Which entry in the list of `event` has the command with `mark` in it.
+pub fn place(text: str, event: str, mark: str) -> Option<u64> fails { Trouble } {
+    let all = root(text)?
+    let .Some(at) = member(all, "hooks") else { return .None }
+    let events = container(text, all.items[at].value, true)?
+    let .Some(there) = member(events, event) else { return .None }
+    let list = container(text, events.items[there].value, false)?
+    for g in 0..list.items.len() {
+        let group = container(text, list.items[g].value, true)?
+        let .Some(inner) = member(group, "hooks") else { continue }
+        for one in container(text, group.items[inner].value, false)?.items { if is_marked(text, one, mark)? { return .Some(g) } }
+    }
+    .None
+}
+
+/// Whether the file turns `key` on.
+pub fn is_on(text: str, key: str) -> bool { std.json.Cursor.new(text).bool_or(key, false) ?? false }

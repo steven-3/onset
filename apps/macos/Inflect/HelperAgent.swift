@@ -24,6 +24,8 @@ nonisolated enum HelperRequest: Codable {
     case allow(AgendaKind)
     /// macOS may allow something else by now.
     case look
+    /// Claude Code or Codex, by the id of its row.
+    case connectAgent(String), disconnectAgent(String)
     /// Opens an event or a reminder in its app, or joins the call.
     case openItem(String, joins: Bool)
     /// A click in the settings, the menu or on a card about threads.
@@ -41,6 +43,7 @@ final class HelperAgent {
     private let shots: any ScreenshotTaker
     /// Nothing of Onset may be in the picture.
     private var shooting = false
+    private var hasGrokBot = false
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -89,6 +92,7 @@ final class HelperAgent {
     }
 
     func start() {
+        lookAtAgents()
         if desk.isNeeded() { run() }
         look()
         if !read.isEmpty || desk.isNeeded() { refresh() }
@@ -108,7 +112,10 @@ final class HelperAgent {
     func request(_ request: HelperRequest) {
         switch request {
         case .allow(let kind): return allow(kind)
-        case .look: return look()
+        case .look:
+            lookAtAgents()
+            refresh()
+            return look()
         case .openItem(let id, let joins): return openItem(id, joins: joins)
         case .thread(let request): return thread(request)
         default: break
@@ -116,6 +123,8 @@ final class HelperAgent {
         guard state.support == .ready, !engine.isDemo else { return }
         switch request {
         case .allow, .look, .openItem, .thread: break
+        case .connectAgent(let id): tell(desk.connectAgent(id: id, program: program.path))
+        case .disconnectAgent(let id): tell(desk.disconnectAgent(id: id, program: program.path))
         case .connect(let address):
             // It reads the state of all machines first.
             let bytes = desk.connect(address: address)
@@ -135,6 +144,18 @@ final class HelperAgent {
     }
 
     static var now: UInt64 { Date.now.ms }
+
+    /// How Claude Code and Codex stand may change without Onset: somebody installs one, or edits its settings.
+    private func lookAtAgents() {
+        hasGrokBot = URL(string: "grokbot://app").flatMap(NSWorkspace.shared.urlForApplication(toOpen:)) != nil
+        guard state.support == .ready, !engine.isDemo else { return }
+        tell(desk.lookAtAgents(program: program.path))
+    }
+
+    /// Bytes for the helper about the agents. One that starts is told by itself.
+    private func tell(_ bytes: Data) {
+        if process != nil { send(bytes) } else if desk.isNeeded(), restart == nil { run() }
+    }
 
     // MARK: The calendar and the reminders
 
@@ -380,8 +401,10 @@ final class HelperAgent {
     }
 
     private var around: FfiConnectionsAround {
-        FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
-                             grok: false, grokBot: false)
+        let settings = engine.settings
+        return FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
+                                    grok: settings.providers.contains { $0.id == .grok }, grokAnswers: settings.helper.answers == .grok,
+                                    grokBot: hasGrokBot)
     }
 
     /// Since somebody last used the keyboard or the mouse.
@@ -542,7 +565,9 @@ final class HelperAgent {
 
     private func open(_ id: String) {
         let link = desk.link(id: id)
+        let place = desk.place(id: id)
         if pill.shows(id) { desk.opened() }
+        if let place { return Self.go(to: place) }
         guard let link, let web = URL(string: link.web) else { return }
         // The app of T3 Code where there is one, else the browser.
         if let app = URL(string: link.app), NSWorkspace.shared.urlForApplication(toOpen: app) != nil {
@@ -550,6 +575,18 @@ final class HelperAgent {
         } else {
             Self.go(to: web)
         }
+    }
+
+    /// Brings the terminal of a session to the front, or shows its folder in the Finder. The folder is never opened.
+    private static func go(to place: FfiAgentPlace) {
+        #if WALKTHROUGH
+        if CommandLine.arguments.contains("--print-pages") { return print("OPEN", place.app, place.folder) }
+        #endif
+        if !place.app.isEmpty, let app = NSRunningApplication.runningApplications(withBundleIdentifier: place.app).first?.bundleURL {
+            // `activate` of the app itself does nothing while Onset is not in front.
+            return NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: place.folder)])
     }
 
     private static func go(to page: URL) {

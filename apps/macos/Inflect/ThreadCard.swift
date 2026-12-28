@@ -1,7 +1,7 @@
 import AppKit
 import InflectCore
 
-/// What the Buddy card shows of T3 Code beside its alert: threads to open or to choose from, a message before it is
+/// What the Buddy card shows of T3 Code, and of Claude Code and Codex in a terminal, beside its alert: threads to open or to choose from, a message before it is
 /// sent, and the button that asks for permission to write. blood/engine/helper/threads.blood decides all of it.
 struct ThreadExtras: Equatable {
     var card: FfiThreadCard?
@@ -25,6 +25,18 @@ struct ThreadExtras: Equatable {
         guard let card, card.rows.indices.contains(index) else { return nil }
         let id = card.rows[index].id
         return card.picks ? .thread(.pick(id)) : .step(.open(id: id))
+    }
+}
+
+extension FfiThreadState {
+    /// Of its word: what waits is orange, what has ended green or red, and all others are quiet.
+    var ink: NSColor {
+        switch self {
+        case .waiting: Ink.buddyWaitingWord
+        case .finished: Ink.barSuccess
+        case .failed: Ink.buddyFailureWord
+        case .working, .stopped, .idle: Ink.barMuted
+        }
     }
 }
 

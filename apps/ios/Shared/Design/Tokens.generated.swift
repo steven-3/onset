@@ -62,6 +62,8 @@ nonisolated enum Tokens {
         static let buddyAdded = ColorPair(light: 0x7ADABA, dark: 0x7ADABA)
         static let buddyWaiting = ColorPair(light: 0xFFB084, dark: 0xFFB084)
         static let buddyFailure = ColorPair(light: 0xFF909E, dark: 0xFF909E)
+        static let buddyWaitingWord = ColorPair(light: 0xFFA04D, dark: 0xFFA04D)
+        static let buddyFailureWord = ColorPair(light: 0xFF6B60, dark: 0xFF6B60)
         static let buddyShot = ColorPair(light: 0x8CDADA, dark: 0x8CDADA)
         static let buddySchedule = ColorPair(light: 0xFFB7A5, dark: 0xFFB7A5)
         static let buddyAnswer = ColorPair(light: 0x90B6FF, dark: 0x90B6FF)

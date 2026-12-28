@@ -62,6 +62,8 @@ enum DesignTokens {
         static let buddyAdded = ColorPair(light: 0x7ADABA, dark: 0x7ADABA)
         static let buddyWaiting = ColorPair(light: 0xFFB084, dark: 0xFFB084)
         static let buddyFailure = ColorPair(light: 0xFF909E, dark: 0xFF909E)
+        static let buddyWaitingWord = ColorPair(light: 0xFFA04D, dark: 0xFFA04D)
+        static let buddyFailureWord = ColorPair(light: 0xFF6B60, dark: 0xFF6B60)
         static let buddyShot = ColorPair(light: 0x8CDADA, dark: 0x8CDADA)
         static let buddySchedule = ColorPair(light: 0xFFB7A5, dark: 0xFFB7A5)
         static let buddyAnswer = ColorPair(light: 0x90B6FF, dark: 0x90B6FF)
@@ -254,6 +256,7 @@ enum DesignTokens {
         static let buddyRadius: CGFloat = 22
         static let buddySymbol: CGFloat = 42
         static let buddySource: CGFloat = 18
+        static let buddyRowSource: CGFloat = 14
         static let buddyField: CGFloat = 40
         static let buddyGlyph: CGFloat = 15
         static let buddyDot: CGFloat = 3

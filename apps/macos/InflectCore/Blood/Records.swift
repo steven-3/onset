@@ -382,8 +382,11 @@ public struct FfiHelperAlert: Hashable, Sendable, Codable {
     public var step: FfiHelperStep
     public var canWait: Bool
     public var canStop: Bool
+    /// Whose news it is, by the id of its connection. Nil for more than one, and for what is no news.
+    public var source: String?
 
-    public init(mark: FfiHelperMark, title: String, what: String, line: String, rows: [FfiHelperRow], button: String, step: FfiHelperStep, canWait: Bool, canStop: Bool) {
+    public init(mark: FfiHelperMark, title: String, what: String, line: String, rows: [FfiHelperRow], button: String, step: FfiHelperStep, canWait: Bool, canStop: Bool, source: String? = nil) {
+        self.source = source
         self.mark = mark
         self.title = title
         self.what = what
@@ -479,6 +482,17 @@ public struct FfiConnection: Hashable, Sendable, Codable {
     }
 }
 
+/// Where a session of Claude Code or Codex is open: the app, by its bundle id, and the folder it works in.
+public struct FfiAgentPlace: Hashable, Sendable, Codable {
+    public var app: String
+    public var folder: String
+
+    public init(app: String, folder: String) {
+        self.app = app
+        self.folder = folder
+    }
+}
+
 public struct FfiConnectionAction: Hashable, Sendable, Codable {
     public var step: FfiConnectionStep
     public var label: String
@@ -494,13 +508,15 @@ public struct FfiConnectionsAround: Hashable, Sendable, Codable {
     public var calendar: FfiAgendaAccess?
     public var reminders: FfiAgendaAccess?
     public var grok: Bool
+    public var grokAnswers: Bool
     public var grokBot: Bool
 
-    public init(support: FfiHelperSupport, calendar: FfiAgendaAccess?, reminders: FfiAgendaAccess?, grok: Bool, grokBot: Bool) {
+    public init(support: FfiHelperSupport, calendar: FfiAgendaAccess?, reminders: FfiAgendaAccess?, grok: Bool, grokAnswers: Bool, grokBot: Bool) {
         self.support = support
         self.calendar = calendar
         self.reminders = reminders
         self.grok = grok
+        self.grokAnswers = grokAnswers
         self.grokBot = grokBot
     }
 }
@@ -1324,6 +1340,10 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var helperInBrowser = ""
     public var helperInBrowserAbout = ""
     public var helperSignInAgain = ""
+    public var helperAlerts = ""
+    public var helperAlertsAbout = ""
+    public var connectionClaudeCode = ""
+    public var connectionCodex = ""
     public var helperDisconnectAbout = ""
     public var helperNotRevoked = ""
     public var helperOldSystem = ""

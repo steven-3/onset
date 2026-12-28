@@ -8,24 +8,65 @@ enum Buddy: CaseIterable {
     struct Source {
         let name: String
         let icon: NSImage?
+        let symbol: String
 
-        // Use the installed app's icon, also when a Nightly build handles its links.
-        private static let t3Code = Source(
-            name: SettingMeta.groupLabel("helper.waiting"),
-            icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.t3tools.t3code")
-                .map { NSWorkspace.shared.icon(forFile: $0.path) }
-        )
+        /// The app of a connection, for its icon. An agent in a terminal borrows that of its maker's app.
+        static func bundleId(_ id: String) -> String? {
+            switch id {
+            case "t3_code": "com.t3tools.t3code"
+            case "claude_code": "com.anthropic.claudefordesktop"
+            case "codex": "com.openai.codex"
+            case "grok", "grok_bot": "ai.x.grok"
+            case "calendar": "com.apple.iCal"
+            case "reminders": "com.apple.reminders"
+            default: nil
+            }
+        }
 
+        /// While that app is not on this Mac. Plain symbols, and no mark of somebody else.
+        static func symbol(_ id: String) -> String {
+            switch id {
+            case "t3_code": "terminal.fill"
+            case "claude_code": "asterisk"
+            case "codex": "chevron.left.forwardslash.chevron.right"
+            case "grok": "sparkles"
+            case "grok_bot": "bubble.left.fill"
+            case "calendar": "calendar"
+            case "reminders": "checklist"
+            default: "link"
+            }
+        }
+
+        private static func of(_ id: String, name: String) -> Source {
+            // Use the installed app's icon, also when a Nightly build handles its links.
+            let app = bundleId(id).flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            return Source(name: name, icon: app.map { NSWorkspace.shared.icon(forFile: $0.path) },
+                          symbol: symbol(id))
+        }
+
+        private static let t3Code = of("t3_code", name: SettingMeta.groupLabel("helper.waiting"))
+        private static let claudeCode = of("claude_code", name: CoreCopy.connectionClaudeCode)
+        private static let codex = of("codex", name: CoreCopy.connectionCodex)
+
+        /// The connection that a thread or a session is of, by the id of its news.
+        static func connection(of item: String) -> String {
+            ["claude_code", "codex"].first { item.hasPrefix($0 + ":") } ?? "t3_code"
+        }
+
+        /// Whose card it is. None when it lists several.
         static func forAlert(_ alert: HelperAlert, threads: ThreadExtras? = nil) -> Source? {
             // An answer from the service is about threads too, and still its own words.
-            if threads?.card != nil, alert.mark != .answer, alert.mark != .asking { return .t3Code }
-            return switch alert.mark {
-            case .waiting, .finished, .failed:
-                switch alert.step {
-                case .open(let id) where id.hasPrefix("t3code ") || id.hasPrefix("t3_code:"): .t3Code
-                case .show: .t3Code // The engine currently groups T3 threads only.
-                default: nil
-                }
+            if let rows = threads?.card?.rows, let first = rows.first, alert.mark != .answer, alert.mark != .asking {
+                return rows.allSatisfy { $0.source == first.source } ? named(first.source) : nil
+            }
+            return alert.source.flatMap(named)
+        }
+
+        static func named(_ id: String) -> Source? {
+            switch id {
+            case "t3_code": .t3Code
+            case "claude_code": .claudeCode
+            case "codex": .codex
             default: nil
             }
         }

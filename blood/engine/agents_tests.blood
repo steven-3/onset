@@ -1,0 +1,123 @@
+namespace onset.engine.agents
+
+/// A home folder of its own for each test, with a program where the app has its helper.
+priv fn home(name: str) -> Places needs { std.sys.Fs, std.sys.Env, onset.os.rights.Rights } fails { std.sys.IoError } {
+    let root = "${std.sys.Fs.resolve(std.sys.Env.var("TMPDIR") ?? "/tmp") ?? "/tmp"}/onset-agents-$name"
+    let _: Option<()> = (try std.sys.Fs.remove_tree(root)).ok()
+    std.sys.Fs.make_dir_all("$root/home")?
+    save("$root/helper", "#!/bin/sh\n")?
+    onset.os.rights.set("$root/helper", 448)?
+    Places { home: "$root/home", data: "$root/data of ${name}'s", program: "$root/helper" }
+}
+
+/// Texts as they are.
+priv fn save(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: [u8] = text
+    std.sys.Fs.write(path, bytes.to_vec())?
+}
+
+priv fn standing(p: Places, id: str) -> Standing needs { Needs } {
+    for one in look(p) { if one.id == id { return one.standing } }
+    .NotInstalled
+}
+
+test "nothing is installed, then Claude Code is, and it connects and disconnects without a trace" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("claude")?
+        assert standing(p, CLAUDE_CODE) == .NotInstalled
+        assert standing(p, CODEX) == .NotInstalled
+        let folder = "${p.home}/.claude"
+        std.sys.Fs.make_dir_all(folder)?
+        let before = "{\n\t\"model\": \"opus\",\n\t\"big\": 12345678901234567890,\n\t\"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"say done\"}]}]}\n}\n"
+        save("$folder/settings.json", before)?
+        onset.os.rights.set("$folder/settings.json", onset.os.rights.PRIVATE_FILE)?
+        assert standing(p, CLAUDE_CODE) == .Off
+        assert connect(p, CLAUDE_CODE) is .None
+        assert standing(p, CLAUDE_CODE) == .On
+        let after = std.sys.Fs.read_text("$folder/settings.json")?
+        assert after.contains("say done") && after.contains("12345678901234567890") && after.contains("UserPromptSubmit")
+        // Nobody knows the version, so nothing that an old one would warn about.
+        assert !after.contains("Interrupt")
+        assert std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$folder/settings.json"))?.mode.to_u32() & 511 == onset.os.rights.PRIVATE_FILE
+        assert std.sys.Fs.read_link("${p.data}/buddy/hook")? == p.program
+        // A second time changes nothing.
+        assert connect(p, CLAUDE_CODE) is .None
+        assert std.sys.Fs.read_text("$folder/settings.json")? == after
+        assert disconnect(p, CLAUDE_CODE) is .None
+        assert std.sys.Fs.read_text("$folder/settings.json")? == before
+        assert standing(p, CLAUDE_CODE) == .Off
+        assert !is_there("${p.data}/buddy")
+    }
+}
+
+test "a file that was not there goes again" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("fresh")?
+        std.sys.Fs.make_dir_all("${p.home}/.codex")?
+        assert connect(p, CODEX) is .None
+        assert standing(p, CODEX) == .NotAllowed
+        let path = "${p.home}/.codex/hooks.json"
+        save("${p.home}/.codex/config.toml", "[hooks.state.\"$path:stop:0:0\"]\ntrusted_hash = \"sha256:0\"\n")?
+        assert standing(p, CODEX) == .On
+        assert disconnect(p, CODEX) is .None
+        assert !is_there(path)
+    }
+}
+
+test "a broken file is left alone" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("broken")?
+        let path = "${p.home}/.claude/settings.json"
+        std.sys.Fs.make_dir_all("${p.home}/.claude")?
+        save(path, "{ \"model\": ")?
+        assert connect(p, CLAUDE_CODE) == .Some(.Unreadable)
+        assert standing(p, CLAUDE_CODE) == .Unreadable
+        assert std.sys.Fs.read_text(path)? == "{ \"model\": "
+    }
+}
+
+test "every folder with settings, a link to a file among them, and one that came later" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("folders")?
+        for name in [".claude", ".claude-work/projects", ".claude-new", ".claude.bak/projects"] { std.sys.Fs.make_dir_all("${p.home}/$name")? }
+        std.sys.Fs.make_dir_all("${p.home}/own")?
+        save("${p.home}/dotfiles.json", "{}\n")?
+        std.sys.Fs.symlink("${p.home}/dotfiles.json", "${p.home}/.claude/settings.json")?
+        let with = Places { claude_folder: .Some("${p.home}/own"), ..p.clone() }
+        assert folders(with, CLAUDE_CODE) == ["${p.home}/own", "${p.home}/.claude", "${p.home}/.claude-work"]
+        assert connect(with, CLAUDE_CODE) is .None
+        assert std.sys.Fs.read_link("${p.home}/.claude/settings.json")? == "${p.home}/dotfiles.json"
+        assert std.sys.Fs.read_text("${p.home}/dotfiles.json")?.contains("UserPromptSubmit")
+        std.sys.Fs.make_dir_all("${p.home}/.claude-new/projects")?
+        assert standing(with, CLAUDE_CODE) == .Partly
+        assert connect(with, CLAUDE_CODE) is .None
+        assert standing(with, CLAUDE_CODE) == .On
+        save("${p.home}/own/settings.json", std.sys.Fs.read_text("${p.home}/own/settings.json")?.replace("{\n  \"hooks\"", "{\n  \"disableAllHooks\": true,\n  \"hooks\""))?
+        assert standing(with, CLAUDE_CODE) == .HooksOff
+        assert disconnect(with, CLAUDE_CODE) is .None
+        assert std.sys.Fs.read_text("${p.home}/dotfiles.json")? == "{}\n"
+    }
+}
+
+test "a new event only for a program that knows it" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("versions")?
+        std.sys.Fs.make_dir_all("${p.home}/.local/share/claude/versions")?
+        std.sys.Fs.make_dir_all("${p.home}/.local/bin")?
+        for number in ["2.1.334", "2.1.335"] {
+            save("${p.home}/.local/share/claude/versions/$number", "")?
+            let _: Option<()> = (try std.sys.Fs.remove("${p.home}/.local/bin/claude")).ok()
+            std.sys.Fs.symlink("${p.home}/.local/share/claude/versions/$number", "${p.home}/.local/bin/claude")?
+            assert is_new(p, CLAUDE_CODE) == (number == "2.1.335")
+        }
+        // Installed and never started.
+        assert standing(p, CLAUDE_CODE) == .Off
+        assert numbers("0.177.4-aarch64-apple-darwin") == .Some((0, 177, 4))
+        std.sys.Fs.make_dir_all("${p.home}/.nvm/versions/node/v24.0.0/lib/node_modules/@openai/codex/bin")?
+        std.sys.Fs.make_dir_all("${p.home}/.nvm/versions/node/v24.0.0/bin")?
+        save("${p.home}/.nvm/versions/node/v24.0.0/lib/node_modules/@openai/codex/package.json", "{\"version\": \"0.177.4\"}")?
+        save("${p.home}/.nvm/versions/node/v24.0.0/lib/node_modules/@openai/codex/bin/codex.js", "")?
+        std.sys.Fs.symlink("../lib/node_modules/@openai/codex/bin/codex.js", "${p.home}/.nvm/versions/node/v24.0.0/bin/codex")?
+        assert is_new(p, CODEX)
+    }
+}

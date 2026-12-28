@@ -60,8 +60,9 @@ class Sandbox(unittest.TestCase):
                               env={**self.env, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.repo,
-                       check=True, stdout=subprocess.DEVNULL)
+        # After a commit git tidies up in the background, and would still write while the folder is deleted.
+        subprocess.run(["git", "-c", "maintenance.auto=false", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        *args], cwd=self.repo, check=True, stdout=subprocess.DEVNULL)
 
 
 class Gate(Sandbox):

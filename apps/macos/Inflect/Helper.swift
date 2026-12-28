@@ -30,9 +30,11 @@ struct WaitingThreads: View {
 
     private func row(_ item: HelperItem) -> some View {
         let points = hover == item.id
+        let source = Buddy.Source.connection(of: item.id)
         let time = Date(timeIntervalSince1970: Double(item.time) / 1000).formatted(date: .omitted, time: .shortened)
         return Button { store.askHelper(.open(item.id)) } label: {
             HStack(spacing: Space.inset) {
+                AppIcon(bundleId: Buddy.Source.bundleId(source), symbol: Buddy.Source.symbol(source), size: DesignTokens.Bar.buddySource)
                 VStack(alignment: .leading, spacing: Space.optical) {
                     Text(verbatim: item.title).lineLimit(1)
                     if !item.line.isEmpty { Text(verbatim: item.line).lineLimit(1).muted() }
@@ -50,7 +52,7 @@ struct WaitingThreads: View {
             .motion(points, curve: Motion.pointer)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(Text(verbatim: "\(item.title) \(CoreCopy.helperWaits). \(item.line)"))
+            .accessibilityLabel(Text(verbatim: "\(item.title) \(CoreCopy.helperWaits). \(item.line) \(Buddy.Source.named(source)?.name ?? "")"))
             .accessibilityHint(CoreCopy.helperOpen)
             .contextMenu {
                 if let threads = store.helper.threads, threads.answerable.contains(item.id) {
@@ -141,6 +143,7 @@ struct BuddyPortrait: View {
 struct BuddyPage: View {
     @Environment(Store.self) private var store
     @State private var sheet: ConnectionSheet?
+    @State private var hadService = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -164,29 +167,44 @@ struct BuddyPage: View {
                             ConnectionRow(item: item) { sheet = store.act(on: item) }
                         }
                     }
-                    Text(store.helper.view.machines.isEmpty ? "Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”"
+                    Text(store.helper.view.machines.isEmpty && !hasAgent ? "Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”"
+                         : hasAgent ? "Try asking “What’s next?”, “What are my agents doing?” or “Is Claude done?”"
                          : "Try asking “What’s next?”, “What are my agents doing?” or “What did the login thread do?”")
                         .font(Type.body).muted().padding(.leading, Space.unit)
                     TalkGroup()
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda
                     }
-                    if !store.helper.view.machines.isEmpty { HelperGroup() }
+                    if !store.helper.view.machines.isEmpty || hasAgent { HelperGroup() }
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()
         }
-        .sheet(item: $sheet) { stage in
+        .sheet(item: $sheet, onDismiss: letGrokAnswer) { stage in
             switch stage {
+            case .service(let preset): ServiceSheet(preset: preset, saved: store.service(preset))
             case .t3Code(let address): HelperSheet(address: address)
             case .machines: MachineSheet()
             }
         }
+        .onChange(of: sheet) { _, stage in if case .service(let preset) = stage { hadService = store.service(preset) != nil } }
         .onAppear(perform: look)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
     }
 
+    private var hasAgent: Bool {
+        store.helper.connections.contains { ["claude_code", "codex"].contains($0.id) && $0.action?.step == .disconnect }
+    }
+
+    /// Whoever connects Grok here wants to ask it. A service that was chosen before stays.
+    private func letGrokAnswer() {
+        guard !hadService, store.settings.helper.answers == nil, store.settings.providers.contains(where: { $0.id == .grok }) else { return }
+        hadService = true
+        store.update { $0.helper.answers = .grok }
+    }
+
     private func look() {
-        if store.settings.helper.calendar || store.settings.helper.reminders { store.askHelper(.look) }
+        // Claude Code may have come to this Mac since.
+        store.askHelper(.look)
     }
 
     /// Blood owns the copy, order, and actions. The Rust engine and the demo still
@@ -264,17 +282,7 @@ struct BuddyPage: View {
 }
 
 private extension FfiConnection {
-    var bundleId: String? {
-        switch id {
-        case "t3_code": "com.t3tools.t3code"
-        case "claude_code": "com.anthropic.claudefordesktop"
-        case "codex": "com.openai.codex"
-        case "grok", "grok_bot": "ai.x.grok"
-        case "calendar": "com.apple.iCal"
-        case "reminders": "com.apple.reminders"
-        default: nil
-        }
-    }
+    var bundleId: String? { Buddy.Source.bundleId(id) }
 
     var settingId: String { id == "t3_code" ? "helper.servers" : "helper." + id }
 }
@@ -285,7 +293,7 @@ private struct ConnectionRow: View {
 
     var body: some View {
         HStack(spacing: Space.gap) {
-            AppIcon(bundleId: item.bundleId)
+            AppIcon(bundleId: item.bundleId, symbol: Buddy.Source.symbol(item.id))
             VStack(alignment: .leading, spacing: Space.unit) {
                 Text(item.name).font(Type.label.weight(DesignTokens.TypeWeight.medium))
                 HStack(alignment: .firstTextBaseline, spacing: Space.tight) {
@@ -375,19 +383,22 @@ struct TalkGroup: View {
     }
 }
 
-/// Alerts are available once a machine is connected.
+/// Alerts are available once a machine or an agent is connected. The switches are for all of them.
 struct HelperGroup: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        CardGroup(SettingMeta.groupLabel("helper.waiting"), about: CoreCopy.helperAbout) {
+        CardGroup(CoreCopy.helperAlerts, about: CoreCopy.helperAlertsAbout) {
             SettingToggle("helper.waiting", store.binding(\.helper.waiting))
             Rule()
             SettingToggle("helper.finished", plain: true, store.binding(\.helper.finished))
             Rule()
             SettingToggle("helper.failed", plain: true, store.binding(\.helper.failed))
-            Rule()
-            ThreadSettings()
+            // Only threads of T3 Code are read and written to.
+            if !store.helper.view.machines.isEmpty {
+                Rule()
+                ThreadSettings()
+            }
         }
     }
 }

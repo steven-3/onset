@@ -1,4 +1,5 @@
-/// What the user asks about their threads, and what they say to one.
+/// What the user asks about their threads, and what they say to one. A thread is one of T3 Code, or a session of
+/// Claude Code or Codex in a terminal: those the desk knows already (`agents`), and nothing is written to them.
 ///
 /// `wish` understands the sentence, `names` finds the thread. The helper lists and reads the threads, so an
 /// answer takes one or two frames to it and back, and this keeps what the user wanted in between. Status is
@@ -26,6 +27,8 @@ const QUESTION_CHARS: u64 = 1_000
 const TITLE_CHARS: u64 = 80
 const NAME_CHARS: u64 = 40
 const LINE_CHARS: u64 = 200
+/// The id of its connection.
+const T3_CODE: str = "t3_code"
 
 @derive(std.Json, Copy, Eq)
 @std.Json(rename_all: "snake_case")
@@ -35,7 +38,7 @@ pub enum State { Working, Waiting, Finished, Failed, Stopped, Idle }
 @std.Json(rename_all: "snake_case")
 pub enum WaitsFor { Nothing, Answer, Approval }
 
-/// One thread, as the helper names it. `source` is any word, so that another one needs nothing here.
+/// One thread, as the helper names it. `source` is the id of its connection.
 @derive(std.Json, Eq)
 struct Thread {
     id: str
@@ -129,6 +132,8 @@ priv struct Answering { @std.Json(rename: "do") what: str, id: u64, server: str,
 @derive(std.Json, Eq)
 pub struct Row {
     pub id: str
+    /// Whose thread it is, by the id of the connection.
+    pub source: str
     pub title: str
     pub place: str
     pub state: State
@@ -274,21 +279,39 @@ priv fn Threads.writer(mut t: Threads, server: str) -> u64 {
 /// A single thread was told, so "it" is that one.
 fn Threads.told(mut t: Threads, items: [onset.engine.helper.Item]) { if items.len() == 1 { t.focus = of_item(items[0]) } }
 
+priv fn is_session(thread: Thread) -> bool { onset.engine.helper.agents.is_agent(thread.server) }
+
+/// The sessions in a terminal, as threads.
+priv fn onset.engine.helper.Desk.sessions_as_threads(d: onset.engine.helper.Desk) -> Vec<Thread> {
+    [Thread {
+        id: one.id.clone(), source: one.server.clone(), server: one.server.clone(), thread: one.id.clone(), place: if one.place == one.title { "" } else { one.place.clone() }, title: one.title.clone(), since: one.time
+        state: match one.state {
+            .Running => .Working
+            .Waiting => .Waiting
+            .Finished => .Finished
+            .Failed => .Failed
+        }
+        waits_for: if one.state is .Waiting { .Answer } else { .Nothing }
+    } for one in d.sessions]
+}
+
 /// The names in the id are those that the helper gave it.
 priv fn of_item(item: onset.engine.helper.Item) -> Option<Thread> {
-    let .Some(thread) = onset.core.strings.after(item.id, "t3code ${item.server} ") else { return .None }
+    let is_agent = onset.engine.helper.agents.is_agent(item.server)
+    let thread = if is_agent { item.id.clone() } else { (onset.core.strings.after(item.id, "t3code ${item.server} ") ?? "").to_owned() }
+    if thread.is_empty() { return .None }
     let state: State = match item.state {
         .Waiting => .Waiting
         .Finished => .Finished
         .Failed => .Failed
     }
-    .Some(Thread { id: item.id.clone(), server: item.server.clone(), thread: thread.to_owned(), place: item.place.clone(), title: item.title.clone(), state, waits_for: if state is .Waiting { .Answer } else { .Nothing }, since: item.time, link: item.link.clone() })
+    .Some(Thread { id: item.id.clone(), source: if is_agent { item.server.clone() } else { T3_CODE }, server: item.server.clone(), thread, place: item.place.clone(), title: item.title.clone(), state, waits_for: if state is .Waiting { .Answer } else { .Nothing }, since: item.time, link: item.link.clone() })
 }
 
 /// Text from outside once more on one line, because nothing here depends on the helper.
 priv fn cleaned(thread: Thread) -> Thread {
     let title = onset.engine.helper.tidy(thread.title, TITLE_CHARS)
-    Thread { title: if title.is_empty() { onset.core.copy.HELPER_UNTITLED } else { title }, place: onset.engine.helper.tidy(thread.place, NAME_CHARS), ..thread.clone() }
+    Thread { source: T3_CODE, title: if title.is_empty() { onset.core.copy.HELPER_UNTITLED } else { title }, place: onset.engine.helper.tidy(thread.place, NAME_CHARS), ..thread.clone() }
 }
 
 priv fn state_word(thread: Thread) -> str {
@@ -303,7 +326,7 @@ priv fn state_word(thread: Thread) -> str {
 }
 
 priv fn row(thread: Thread, now: u64) -> Row {
-    Row { id: thread.id.clone(), title: thread.title.clone(), place: thread.place.clone(), state: thread.state, what: state_word(thread), span: if thread.since == 0 { "" } else { onset.core.copy.threads_span(now.saturating_sub(thread.since)) } }
+    Row { id: thread.id.clone(), source: thread.source.clone(), title: thread.title.clone(), place: thread.place.clone(), state: thread.state, what: state_word(thread), span: if thread.since == 0 { "" } else { onset.core.copy.threads_span(now.saturating_sub(thread.since)) } }
 }
 
 /// The rows of a plain card: "Runs 12 min", "Login page · Garden".
@@ -321,7 +344,7 @@ priv fn plain_rows(threads: [Thread], silent: str, now: u64) -> Vec<onset.engine
 
 priv fn plain(mark: onset.engine.helper.Mark, title: str, line: str) -> onset.engine.helper.Alert { onset.engine.helper.ask.card(mark, title, line) }
 
-priv fn opening(alert: onset.engine.helper.Alert, thread: Thread) -> onset.engine.helper.Alert { if thread.link is .Some(_) { onset.engine.helper.ask.with_button(alert, onset.core.copy.HELPER_OPEN, .Open { id: thread.id.clone() }) } else { alert.clone() } }
+priv fn opening(alert: onset.engine.helper.Alert, thread: Thread) -> onset.engine.helper.Alert { if thread.link is .Some(_) || is_session(thread) { onset.engine.helper.ask.with_button(alert, onset.core.copy.HELPER_OPEN, .Open { id: thread.id.clone() }) } else { alert.clone() } }
 
 priv fn settings_hint(title: str, about: str) -> onset.engine.helper.Alert { onset.engine.helper.ask.with_button(plain(.Hint, title, about), onset.core.copy.ASK_SETTINGS, .Settings) }
 
@@ -392,17 +415,28 @@ fn onset.engine.helper.Desk.heard(mut d: onset.engine.helper.Desk, words: str, s
     }
     // "It" can be anything while there was no thread before.
     if is_of_it && d.ask.threads.focus is .None { return false }
-    if d.servers.is_empty() {
+    let sessions = d.sessions_as_threads()
+    let is_of_t3 = onset.engine.helper.threads.wish.names_t3(words)
+    if wish is .Of { agent } {
+        if !d.listening().contains(agent) {
+            d.conclude(settings_hint(onset.core.copy.ask_not_connected(onset.engine.helper.agents.name(agent)), onset.core.copy.THREADS_NOT_CONNECTED_ABOUT), [], now)
+            return true
+        }
+        d.tell_of_agent(agent, [it.clone() for it in sessions if it.server == agent], now)
+        return true
+    }
+    let is_about_sessions = d.listening().len() > 0 && !is_of_t3
+    if d.servers.is_empty() && !is_about_sessions {
         // Without T3 Code the words may mean the reminders, or nothing that Onset knows of.
         let is_unnamed = match wish {
             .About { name, .. } => name.is_empty()
             _ => false
         }
         if is_unnamed || !(onset.engine.helper.ask.wish.understand(words) is .Question) { return false }
-        d.conclude(settings_hint(onset.core.copy.THREADS_NOT_CONNECTED, onset.core.copy.THREADS_NOT_CONNECTED_ABOUT), [], now)
+        d.conclude(settings_hint(if is_of_t3 { onset.core.copy.THREADS_NOT_CONNECTED } else { onset.core.copy.ASK_NO_AGENTS }, onset.core.copy.THREADS_NOT_CONNECTED_ABOUT), [], now)
         return true
     }
-    if wish is .Tell { .. } && !d.agenda.choice.write_threads {
+    if wish is .Tell { .. } && !d.agenda.choice.write_threads && !d.servers.is_empty() {
         d.conclude(settings_hint(onset.core.copy.THREADS_WRITING_OFF, onset.core.copy.THREADS_WRITING_OFF_ABOUT), [], now)
         return true
     }
@@ -410,7 +444,11 @@ fn onset.engine.helper.Desk.heard(mut d: onset.engine.helper.Desk, words: str, s
         .Tell { text, .. } => text.clone()
         _ => ""
     }
-    let errand = Errand { id: d.ask.threads.next_id(), stage: .Listing, until: 0, wish, words: words.clone(), service: if d.agenda.choice.read_threads { service.clone() } else { .None }, zone: zone.clone(), text }
+    let errand = Errand { id: d.ask.threads.next_id(), stage: .Listing, until: 0, wish, words: words.clone(), service: if d.agenda.choice.read_threads { service.clone() } else { .None }, zone: zone.clone(), text, threads: if is_of_t3 { [] } else { sessions } }
+    if d.servers.is_empty() {
+        d.found(errand, [], now)
+        return true
+    }
     d.ask.threads.tell(List { what: "threads", id: errand.id })
     d.await_threads(errand, .Listing, onset.core.copy.THREADS_LOOKING, now)
     true
@@ -443,7 +481,7 @@ fn onset.engine.helper.Desk.take_threads(mut d: onset.engine.helper.Desk, event:
         "threads" => {
             let it: Listed = std.json.decode_bytes(frame)?
             if move d.ask.threads.waited(it.id, .Listing) is .Some(errand) {
-                errand.threads = [cleaned(thread) for thread in it.threads]
+                for thread in it.threads { errand.threads.push(cleaned(thread)) }
                 d.found(errand, it.silent, now)
             }
         }
@@ -541,11 +579,16 @@ priv fn onset.engine.helper.Desk.found(mut d: onset.engine.helper.Desk, move err
                 d.list_threads(rows, if rows.is_empty() { onset.core.copy.THREADS_NONE_TODAY } else { onset.core.copy.THREADS_TODAY }, missing, now)
                 return
             }
+            // What a session said stays on this Mac, and a summary without it would be half of the day.
+            if rows.any(is_session) {
+                d.list_threads(rows, onset.core.copy.THREADS_TODAY, missing, now)
+                return
+            }
             rows.truncate(READ_THREADS)
             errand.targets = rows
             d.read_threads(errand, since, now)
         }
-        .Other => ()
+        .Other | .Of { .. } => ()
         .Whether { name } => d.resolve(errand, name, false, now)
         .About { name, why } => d.resolve(errand, name, why, now)
         .Tell { name, .. } => d.resolve(errand, name, false, now)
@@ -562,11 +605,53 @@ priv fn onset.engine.helper.Desk.list_threads(mut d: onset.engine.helper.Desk, r
     d.conclude(if rows.len() == 1 { opening(alert, rows[0]) } else { alert }, rows, now)
 }
 
+/// "What is Claude doing?" The hooks told already.
+priv fn onset.engine.helper.Desk.tell_of_agent(mut d: onset.engine.helper.Desk, agent: str, sessions: Vec<Thread>, now: u64) {
+    let name = onset.engine.helper.agents.name(agent)
+    if sessions.len() == 1 {
+        d.tell_session(sessions[0], now)
+        return
+    }
+    let rows = of_states(sessions, [.Waiting, .Working], 0)
+    let ended = [it.clone() for it in sessions if it.state is .Finished | .Failed]
+    ended.sort_by { a, b => is_newer(a, b) }
+    for it in ended { rows.push(it.clone()) }
+    let what = if rows.is_empty() { onset.core.copy.ASK_AGENT_NONE } else {
+        match rows[0].state {
+            .Waiting => onset.core.copy.HELPER_WAITS
+            .Finished => onset.core.copy.HELPER_FINISHED
+            .Failed => onset.core.copy.HELPER_FAILED
+            _ => onset.core.copy.THREADS_STILL_WORKS
+        }
+    }
+    d.list_threads(rows, "$name $what", "", now)
+}
+
+/// A session with its last words, or its question.
+priv fn onset.engine.helper.Desk.tell_session(mut d: onset.engine.helper.Desk, thread: Thread, now: u64) {
+    let line = ""
+    for one in d.sessions { if one.id == thread.id { line = one.line.clone() } }
+    let alert = standing(thread, now)
+    if !line.is_empty() { alert.line = line }
+    d.conclude(alert, [thread.clone()], now)
+}
+
+/// The user wants to write to a session in a terminal.
+priv fn onset.engine.helper.Desk.cannot_write(mut d: onset.engine.helper.Desk, thread: Thread, now: u64) { d.conclude(opening(plain(.Hint, onset.core.copy.THREADS_NO_WRITING, onset.core.copy.THREADS_NO_WRITING_ABOUT), thread), [thread.clone()], now) }
+
 /// Finds the thread of `name`, or shows those that it could be.
 priv fn onset.engine.helper.Desk.resolve(mut d: onset.engine.helper.Desk, move errand: Errand, name: str, why: bool, now: u64) {
     let all = errand.threads.clone()
     let title = onset.core.copy.THREADS_WHICH.clone()
     let could: Vec<Thread> = []
+    if errand.wish is .Tell { .. } {
+        let before = d.ask.threads.focus.clone()
+        if name.is_empty() && before is .Some(it) && is_session(it) {
+            d.cannot_write(it, now)
+            return
+        }
+        all.retain { it => !name.is_empty() || !is_session(it) }
+    }
     if name.is_empty() {
         let waiting = of_states(all, [.Waiting], 0)
         let failed = of_states(all, [.Failed], 0)
@@ -594,6 +679,19 @@ priv fn onset.engine.helper.Desk.resolve(mut d: onset.engine.helper.Desk, move e
                 let failed = of_states(could, [.Failed], 0)
                 if why && failed.len() > 0 { could = failed }
             }
+        }
+    }
+    if errand.wish is .Tell { .. } {
+        if could.len() == 1 && is_session(could[0]) {
+            d.cannot_write(could[0], now)
+            return
+        }
+        could.retain { it => !is_session(it) }
+        all.retain { it => !is_session(it) }
+        // To write is for T3 Code alone.
+        if d.servers.is_empty() {
+            d.conclude(settings_hint(onset.core.copy.THREADS_NOT_CONNECTED, onset.core.copy.THREADS_NOT_CONNECTED_ABOUT), [], now)
+            return
         }
     }
     if could.len() == 1 {
@@ -647,7 +745,7 @@ priv fn onset.engine.helper.Desk.go_on(mut d: onset.engine.helper.Desk, move err
                 d.draft(errand, now)
             }
         }
-        _ => d.read_threads(errand, 0, now)
+        _ => if is_session(thread) { d.tell_session(thread, now) } else { d.read_threads(errand, 0, now) }
     }
 }
 
@@ -808,7 +906,7 @@ priv fn onset.engine.helper.Desk.draft(mut d: onset.engine.helper.Desk, move err
 pub fn onset.engine.helper.Desk.answer_thread(mut d: onset.engine.helper.Desk, id: str, now: u64) -> bool {
     if !d.agenda.choice.write_threads { return false }
     let thread: Option<Thread> = .None
-    for item in d.waiting_items() { if item.id == id { thread = of_item(item) } }
+    for item in d.waiting_items() { if item.id == id && !onset.engine.helper.agents.is_agent(item.server) { thread = of_item(item) } }
     let .Some(target) = thread else { return false }
     d.ask.close()
     let errand = Errand { id: 0, stage: .Asking, until: 0, wish: .Tell { name: "", text: "" }, words: "", service: .None, zone: onset.engine.helper.agenda.Zone {}, targets: [cleaned(target)] }
@@ -926,6 +1024,8 @@ fn onset.engine.helper.Desk.tick_threads(mut d: onset.engine.helper.Desk, now: u
     let .Some(errand) = move d.ask.threads.errand.take() else { return }
     match errand.stage {
         .Sending => d.was_not_sent(errand.targets[0], "unsure", now)
+        // The sessions of this Mac are known without T3 Code.
+        .Listing if errand.threads.len() > 0 => d.found(errand, [known.server.clone() for known in d.servers], now)
         _ => d.conclude(plain(.Failed, onset.core.copy.THREADS_NO_REPLY, onset.core.copy.THREADS_NO_REPLY_ABOUT), [], now)
     }
 }
@@ -956,7 +1056,7 @@ pub fn onset.engine.helper.Desk.threads_view(mut d: onset.engine.helper.Desk, no
     View {
         card: d.threads_card(now)
         writing
-        answerable: if is_on { [item.id.clone() for item in d.waiting_items() if of_item(item) is .Some(_)] } else { [] }
+        answerable: if is_on { [item.id.clone() for item in d.waiting_items() if !onset.engine.helper.agents.is_agent(item.server) && of_item(item) is .Some(_)] } else { [] }
         answer: onset.core.copy.THREADS_ANSWER
         ask: d.ask.threads.ask.take()
     }

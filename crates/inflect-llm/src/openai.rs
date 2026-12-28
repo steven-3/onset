@@ -168,11 +168,14 @@ impl OpenAiCompatibleProvider {
         self.base_url.host() == "openrouter.ai" && self.model == "deepseek/deepseek-v4.1-flash-1214"
     }
 
-    /// Cerebras runs its default model with high reasoning unless asked not to. That takes the
+    /// Cerebras and xAI run their default models with reasoning unless asked not to. That takes the
     /// time and the token limit of a dictation, and none of it reaches the text.
     fn reasoning_effort(&self) -> Option<&'static str> {
-        (self.base_url.host() == "api.cerebras.ai" && self.model == "qwen-3.8-27b")
-            .then_some("none")
+        matches!(
+            (self.base_url.host(), self.model.as_str()),
+            ("api.cerebras.ai", "qwen-3.8-27b") | ("api.grok.com", "grok-4.3")
+        )
+        .then_some("none")
     }
 
     fn uses_max_completion_tokens(&self) -> bool {
@@ -395,10 +398,15 @@ mod tests {
     }
 
     #[test]
-    fn the_default_cerebras_model_is_asked_not_to_reason() {
-        let body = request("api.cerebras.ai", "qwen-3.8-27b");
-        assert_eq!(body["reasoning_effort"], "none");
-        assert_eq!(body["max_tokens"], 1_024);
+    fn the_default_models_of_cerebras_and_xai_are_asked_not_to_reason() {
+        for (host, model) in [
+            ("api.cerebras.ai", "qwen-3.8-27b"),
+            ("api.grok.com", "grok-4.3"),
+        ] {
+            let body = request(host, model);
+            assert_eq!(body["reasoning_effort"], "none");
+            assert_eq!(body["max_tokens"], 1_024);
+        }
     }
 
     #[test]
@@ -415,6 +423,8 @@ mod tests {
     fn no_other_model_or_service_gets_the_setting() {
         for (host, model) in [
             ("api.cerebras.ai", "gpt-oss-120b"),
+            // These cannot do without, and answer the wish with an error.
+            ("api.grok.com", "grok-4.7"),
             ("api.together.ai", "Qwen/Qwen3.5-9B"),
             ("api.groq.com", "qwen-3.8-27b"),
             ("api.openai.com", "gpt-4.1-mini"),

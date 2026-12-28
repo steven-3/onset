@@ -12,6 +12,18 @@ namespace onset.ffi.mac.desk
 @derive(std.Json) priv struct OfThread { id: str, now: u64 }
 @derive(std.Json) priv struct Send { number: u64, text: str, now: u64 }
 @derive(std.Json, Copy) priv struct Done {}
+/// `id` is the agent that the user connects or disconnects.
+@derive(std.Json) priv struct Agents { id: Option<str>, program: str }
+
+pub bundle Needs = { onset.ffi.host.Host, onset.engine.agents.Needs, std.sys.Env }
+
+/// Where the agents are. A copy of Onset with a home of its own, as in every test, stays away from the settings of the
+/// person at this Mac, unless the two variables of the agents name other folders.
+fn places(program: str) -> onset.engine.agents.Places needs { std.sys.Env } fails { onset.core.error.InflectError } {
+    let data = onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?.root
+    let has_own = onset.core.chars.trimmed(std.sys.Env.var(onset.core.paths.INFLECT_HOME_ENV) ?? "") != ""
+    onset.engine.agents.Places { home: if has_own { data.clone() } else { std.sys.Env.var("HOME") ?? "/" }, claude_folder: std.sys.Env.var("CLAUDE_CONFIG_DIR"), codex_folder: std.sys.Env.var("CODEX_HOME"), data, program: program.clone() }
+}
 
 pub fn new(input: [u8]) -> onset.engine.helper.Desk fails { onset.core.error.InflectError } {
     let start: Start = onset.ffi.mac.calls.read(input)?
@@ -19,7 +31,7 @@ pub fn new(input: [u8]) -> onset.engine.helper.Desk fails { onset.core.error.Inf
 }
 
 /// A frame for the helper is an answer in bytes, everything else JSON.
-pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { onset.ffi.host.Host } fails { onset.core.error.InflectError } {
+pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } fails { onset.core.error.InflectError } {
     match what {
         "is_needed" => to.say(d.is_needed())
         "started" => to.bytes(d.started())
@@ -30,7 +42,8 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         "known" => to.say(d.known())
         "view" => {
             let it: Look = onset.ffi.mac.calls.read(input)?
-            to.say(onset.ffi.mac.records.view(d.view(it.choice, it.screen, it.now)))
+            let view = d.view(it.choice, it.screen, it.now)
+            to.say(onset.ffi.mac.records.view(view, d.source()))
         }
         "talked" => {
             let it: Talk = onset.ffi.mac.calls.read(input)?
@@ -43,6 +56,21 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         "escape" => to.say(d.escape())
         "stop_kind" => to.say(d.stop_kind(onset.ffi.mac.calls.read<u64>(input)?))
         "undo_stop" => to.say(d.undo_stop())
+        "look_at_agents" => {
+            let at = places(onset.ffi.mac.calls.read<Agents>(input)?.program)?
+            to.bytes(d.set_agents(onset.engine.agents.look(at), onset.engine.agents.folder(at.data)))
+        }
+        "connect_agent" | "disconnect_agent" => {
+            let it: Agents = onset.ffi.mac.calls.read(input)?
+            let at = places(it.program)?
+            let id = it.id ?? ""
+            let trouble = if what == "connect_agent" { onset.engine.agents.connect(at, id) } else { onset.engine.agents.disconnect(at, id) }
+            let now = onset.engine.agents.look(at)
+            // Only `look` cannot see this one.
+            if trouble is .Some(.NotWritten) { for one in mut now { if one.id == id { one.standing = .NotWritten } } }
+            to.bytes(d.set_agents(now, onset.engine.agents.folder(at.data)))
+        }
+        "place" => to.say(d.place(onset.ffi.mac.calls.read<str>(input)?))
         "connections" => to.say(d.connections(onset.ffi.mac.calls.read<onset.engine.helper.connections.Around>(input)?))
         "agenda_link" => {
             let it: Linked = onset.ffi.mac.calls.read(input)?

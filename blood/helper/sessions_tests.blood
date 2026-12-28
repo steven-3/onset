@@ -1,0 +1,111 @@
+namespace onset_helper.sessions
+
+const SECOND: u64 = 1_000_000_000
+
+priv fn said(kind: onset_helper.hook.Kind, turn: str) -> onset_helper.hook.Note { onset_helper.hook.Note { agent: "claude_code", session: "s", kind, turn: turn.clone(), folder: "/Users/x/onset/" } }
+
+/// Seconds after the start, in place of a clock.
+priv fn Sessions.hear(mut s: Sessions, note: onset_helper.hook.Note, second: u64) -> Effect { s.note(note, second * SECOND, second.to_i64() * 1000, onset_helper.limits.Limits {}) }
+
+priv fn Sessions.news(mut s: Sessions, second: u64) -> Vec<str> { ["${if it.state is .Waiting { "Waiting" } else if it.state is .Failed { "Failed" } else { "Finished" }} ${it.title}: ${it.line}" for it in s.due(second * SECOND)] }
+
+priv fn begun(title: str) -> Sessions {
+    let s = Sessions.new()
+    let _ = s.hear(onset_helper.hook.Note { title: title.clone(), ..said(.Began, "1") }, 0)
+    s
+}
+
+test "a long turn is news when it stays ended, a short one is not" {
+    let s = begun("Mend the fence")
+    assert s.list()[0].state == .Running && s.list()[0].place == "onset"
+    let _ = s.hear(onset_helper.hook.Note { line: "Done.", ..said(.Ended, "1") }, 60)
+    assert s.news(67) == []
+    assert s.news(68) == ["Finished Mend the fence: Done."]
+    assert s.news(100) == []
+    // "Yes" is no title.
+    let _ = s.hear(onset_helper.hook.Note { title: "yes", ..said(.Began, "2") }, 110)
+    let _ = s.hear(said(.Ended, "2"), 115)
+    assert s.news(200) == []
+    assert s.list()[0].title == "Mend the fence"
+}
+
+test "whoever goes on within the time hears nothing" {
+    let s = begun("Mend the fence")
+    let _ = s.hear(said(.Ended, "1"), 60)
+    assert s.hear(onset_helper.hook.Note { title: "And paint it green", ..said(.Began, "2") }, 65).gone == ["claude_code:s"]
+    assert s.news(80) == []
+}
+
+test "a question is news until it is answered, also beside other tools" {
+    let s = begun("Mend the fence")
+    let ask = onset_helper.hook.Note { key: "Bash 1", line: "rm fence", speaks_again: true, ..said(.Asks, "1") }
+    let _ = s.hear(ask, 2)
+    let _ = s.hear(onset_helper.hook.Note { key: "Bash 2", ..said(.Works, "1") }, 3)
+    assert s.news(7) == []
+    let _ = s.hear(said(.Asks, "1"), 8)
+    assert s.news(8) == ["Waiting Mend the fence: rm fence"]
+    assert s.hear(onset_helper.hook.Note { key: "Bash 1", ..said(.Works, "1") }, 20) == Effect { is_new: true, gone: ["claude_code:s"] }
+    assert s.list()[0].state == .Running
+    // Allowed at once, and then it runs for long.
+    let _ = s.hear(ask, 30)
+    let _ = s.hear(onset_helper.hook.Note { key: "Bash 1", ..said(.Works, "1") }, 300)
+    assert s.news(400) == []
+    // Codex says nothing in between.
+    let codex = onset_helper.hook.Note { agent: "codex", key: "Bash 1", line: "rm lawn", ..said(.Asks, "1") }
+    let _ = s.hear(codex, 500)
+    assert s.news(514) == []
+    assert s.news(515) == ["Waiting onset: rm lawn"]
+}
+
+test "words that come late change nothing" {
+    let s = begun("Mend the fence")
+    let _ = s.hear(said(.Ended, "1"), 60)
+    let _ = s.hear(onset_helper.hook.Note { key: "Bash 1", ..said(.Works, "1") }, 61)
+    assert s.news(68).len() == 1
+    // The end of a turn before its beginning.
+    let _ = s.hear(said(.Ended, "2"), 100)
+    let _ = s.hear(onset_helper.hook.Note { title: "Now a short one", ..said(.Began, "2") }, 100)
+    assert s.news(120) == [] && s.list()[0].state == .Finished
+    // The end of the turn before.
+    let _ = s.hear(onset_helper.hook.Note { title: "A new one for you", ..said(.Began, "3") }, 130)
+    let _ = s.hear(said(.Ended, "2"), 131)
+    assert s.list()[0].state == .Running
+}
+
+test "it is not over while agents work, or while it may try again" {
+    let s = begun("Mend the fence")
+    let _ = s.hear(onset_helper.hook.Note { goes_on: true, ..said(.Ended, "1") }, 60)
+    assert s.news(100) == [] && s.list()[0].state == .Running
+    let _ = s.hear(onset_helper.hook.Note { line: "busy", ..said(.Failed, "1") }, 110)
+    assert s.news(125) == []
+    let _ = s.hear(said(.Works, "1"), 126)
+    assert s.news(200) == []
+    let _ = s.hear(onset_helper.hook.Note { line: "busy", ..said(.Failed, "1") }, 210)
+    assert s.news(230) == ["Failed Mend the fence: busy"]
+}
+
+test "what the user stopped or closed is no news" {
+    let s = begun("Mend the fence")
+    let _ = s.hear(said(.Asks, "1"), 10)
+    assert s.news(16).len() == 1
+    assert s.hear(said(.Stopped, "1"), 20).gone.len() == 1
+    assert s.news(60) == [] && s.list() == []
+    let _ = s.hear(onset_helper.hook.Note { title: "Mend the other fence", pid: 7, ..said(.Began, "2") }, 100)
+    let _ = s.hear(said(.Ended, "2"), 160)
+    let _ = s.hear(said(.Left, "2"), 162)
+    assert s.news(200) == [] && s.list() == []
+}
+
+test "a session whose window was closed is forgotten" {
+    let s = begun("Mend the fence")
+    let limits = onset_helper.limits.Limits { sessions: 2 }
+    let _ = s.hear(onset_helper.hook.Note { pid: 7, ..said(.Asks, "1") }, 10)
+    assert s.news(16).len() == 1
+    assert s.sweep(40 * SECOND, limits, { pid => pid == 7 }) == Effect {}
+    assert s.sweep(50 * SECOND, limits, { _ => false }) == Effect {}
+    assert s.next_due(limits) == .Some(70 * SECOND)
+    assert s.sweep(70 * SECOND, limits, { _ => false }) == Effect { is_new: true, gone: ["claude_code:s"] }
+    assert s.next_due(limits) is .None
+    for n in 0u64..4 { let _ = s.note(onset_helper.hook.Note { session: "$n", ..said(.Began, "1") }, n, 0, limits) }
+    assert s.list().len() == 2
+}

@@ -68,6 +68,8 @@ buddy_due = { light = 0xFFCB72, dark = 0xFFCB72 }
 buddy_added = { light = 0x7ADABA, dark = 0x7ADABA }
 buddy_waiting = { light = 0xFFB084, dark = 0xFFB084 }
 buddy_failure = { light = 0xFF909E, dark = 0xFF909E }
+buddy_waiting_word = { light = 0xFFA04D, dark = 0xFFA04D } # small words need more color than a large symbol
+buddy_failure_word = { light = 0xFF6B60, dark = 0xFF6B60 }
 buddy_shot = { light = 0x8CDADA, dark = 0x8CDADA }
 buddy_schedule = { light = 0xFFB7A5, dark = 0xFFB7A5 }
 buddy_answer = { light = 0x90B6FF, dark = 0x90B6FF }
@@ -226,6 +228,7 @@ buddy_inset = 16.0
 buddy_radius = 22.0
 buddy_symbol = 42.0
 buddy_source = 18.0
+buddy_row_source = 14.0
 buddy_field = 40.0
 buddy_glyph = 15.0
 buddy_dot = 3.0

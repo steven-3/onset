@@ -23,6 +23,8 @@ enum Wish {
     About { name: str, why: bool }
     /// What all of them did today.
     Today
+    /// What an agent in a terminal is doing, by the id of its connection.
+    Of { agent: str }
     /// A message to a thread, or the answer to its question.
     Tell { name: str, text: str }
 }
@@ -30,7 +32,7 @@ enum Wish {
 // The words of a pattern are those of `ask.words`. T3 stands for every way a recognizer writes "T3 Code".
 
 priv const NOW: str = "now|right_now|at_the_moment|currently|today|in_t3|on_t3|in_t3_now|in_t3_today|in_t3_right_now|at_the_moment_in_t3|right_now_in_t3|today_in_t3|here|yet|already|this_morning|this_afternoon|tonight|so_far|so_far_today"
-priv const THEM: str = "agents|agent|threads|coding_agents|t3_threads|t3_agents|t3|chats|sessions|coding_threads"
+priv const THEM: str = "agents|agent|threads|coding_agents|t3_threads|t3_agents|t3|chats|sessions|coding_threads|claude_and_codex|codex_and_claude|claude_code_and_codex|codex_and_claude_code"
 priv const ANY: str = "anything|something|anyone|anybody|any_thread|any_threads|any_agent|any_agents|any_of_them|any_of_my_agents|any_of_my_threads|a_thread|an_agent|my_agents|my_threads|the_agents|the_threads|one_of_my_agents|one_of_my_threads|one_of_them|they|all_agents|all_my_agents|all_threads"
 priv const WHAT: str = "what|whats|what_is|whos|who_is|who|which|which_one|which_ones|which_thread|which_threads|which_agent|which_agents|what_threads|what_agents|which_thread_is|which_threads_are|which_agent_is|which_agents_are|what_threads_are|what_agents_are|how_many_threads_are|how_many_agents_are|which_one_is|which_ones_are"
 
@@ -84,6 +86,29 @@ priv const TODAY: [str; 6] = [
 priv const RECAP: str = "summarise|summarize|sum_up|recap|summary_of|a_summary_of|give_me_a_summary_of|give_me_a_recap_of|make_a_summary_of|catch_me_up_on|update_me_on|tell_me_about|brief_me_on|go_over|run_me_through|walk_me_through"
 priv const SUM: str = "tell_me|show_me|explain|give_me|$RECAP"
 
+/// How a recognizer writes the agents in a terminal.
+priv const CLAUDE_CODE: str = "claude|claude_code|claud|claud_code|clod|clod_code|cloud_code|cloud|claude_sessions|claude_session|claude_code_sessions|claude_code_session|claude_agent|my_claude_sessions|my_claude"
+priv const CODEX: str = "codex|kodex|codecs|code_x|code_ex|codex_sessions|codex_session|codex_agent|my_codex_sessions|my_codex"
+priv const YET: str = "yet|today|already|now|with_it|with_that|with_the_task|for_me|working|or_not"
+/// "What is Claude doing?"
+priv const AGENT: [str; 15] = [
+    "whats|what_is|what_are|what_s AGENT doing|up_to|working_on|busy_with|on NOW?"
+    "what does|do AGENT do|work_on NOW?"
+    "what did|has|have AGENT say|said|do|done|finish|finished|want|ask|asked YET?"
+    "what does|do AGENT want|need|say|ask from_me? NOW?"
+    "hows|how_is|how_are AGENT doing|going|coming_along|getting_on|getting_along|looking NOW?"
+    "how far is|are|along_is|along_are AGENT NOW?"
+    "is|are|has|have AGENT still? done|finished|ready|working|running|waiting|waiting_for_me|stuck|busy|idle|failed|through|there|all_done|all_finished YET?"
+    "did|does|do AGENT still? finish|fail|stop|work|run|wait|need_me|need_anything|need_something|want_anything|want_something|get_done|make_it|ask_something|ask_anything YET?"
+    "is|are AGENT NOW? doing_anything|doing_something|at_work NOW?"
+    "any|whats_the|what_is_the? news|update|updates|status|state|word from|of|on|with? AGENT NOW?"
+    "AGENT status|state|news|update|updates"
+    "status|check on|of? AGENT NOW?"
+    "what|how AGENT is|are doing|up_to|working_on|getting_on NOW?"
+    "if|whether|when AGENT is|are|has|have still? done|finished|ready|working|running|waiting|waiting_for_me|stuck|busy YET?"
+    "why did|has|is AGENT fail|failed|stop|stopped|waiting|stuck|not_finished YET?"
+]
+
 /// Before a name, behind it, and whether the question is why.
 priv struct Frame { before: str, after: str, why: bool = false }
 
@@ -121,6 +146,8 @@ priv fn meant(part: str) -> str {
         "SUM" => SUM
         "RECAP" => RECAP
         "NOUN" => NOUN
+        "AGENT" => "$CLAUDE_CODE|$CODEX"
+        "YET" => YET
         _ => ""
     }
 }
@@ -162,6 +189,14 @@ priv fn with_t3(text: str) -> str {
     out
 }
 
+/// Whether the user speaks of T3 Code alone.
+fn names_t3(text: str) -> bool { onset.engine.helper.ask.words.words_of(with_t3(text)).any({ word => word.written == "T3" }) }
+
+priv fn agent_in(words: [onset.engine.helper.ask.words.Word]) -> str {
+    for i in 0..words.len() { if follows(words, i, CODEX) is .Some(_) { return onset.engine.agents.CODEX } }
+    onset.engine.agents.CLAUDE_CODE
+}
+
 fn understand(text: str) -> Wish {
     let plain = with_t3(text)
     let all = onset.engine.helper.ask.words.words_of(plain)
@@ -179,6 +214,8 @@ fn understand(text: str) -> Wish {
         if are(words, FINISHED) { return .Status(.Finished) }
         if are(words, WORKING) { return .Status(.Working) }
         if are(words, ALL) { return .Status(.All) }
+        // "Tell me what Claude is doing."
+        if are(words[follows(words, 0, "tell|show|give|let me|us know?") ?? 0..], AGENT) { return .Of { agent: agent_in(words) } }
         if framed(words, ABOUT) is .Some(found) { return .About { name: found.name, why: found.why } }
         if framed(words, WHETHER) is .Some(found) { return .Whether { name: found.name } }
     }

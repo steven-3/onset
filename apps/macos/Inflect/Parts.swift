@@ -209,6 +209,8 @@ struct SheetPage<Content: View, Buttons: View>: View {
 /// The icon of an app from the system, or a plain one when the app is unknown or gone.
 struct AppIcon: View {
     let bundleId: String?
+    /// Drawn while the app is not on this Mac, on a tile like that of an app.
+    var symbol: String?
     var size = LayoutSize.appIcon
 
     private static var icons: [String: NSImage] = [:]
@@ -224,6 +226,11 @@ struct AppIcon: View {
         Group {
             if let bundleId, let icon = Self.icon(bundleId) {
                 Image(nsImage: icon).resizable()
+            } else if let symbol {
+                RoundedRectangle(cornerRadius: size * 0.22).fill(Onset.secondary)
+                    .overlay(Image(systemName: symbol).resizable().scaledToFit().fontWeight(.semibold).foregroundStyle(Onset.panel).padding(size * 0.2))
+                    // An icon of macOS has this much air around it.
+                    .padding(size * 0.1)
             } else {
                 RoundedRectangle(cornerRadius: Radius.control).fill(Onset.hover)
                     .overlay(Image(systemName: "macwindow").font(Type.label).muted())

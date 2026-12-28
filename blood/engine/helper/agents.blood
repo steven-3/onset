@@ -1,0 +1,122 @@
+/// Claude Code and Codex in a terminal, as the desk knows them: whether they are connected, their sessions, and where a
+/// session opens. `onset.engine.agents` writes their settings, and `onset-helper` hears their hooks.
+namespace onset.engine.helper.agents
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+enum Stage { Running, Waiting, Finished, Failed }
+
+/// A session that is open now. Every text in it came from outside.
+@derive(std.Json, Eq)
+struct Session {
+    id: str
+    /// The agent, by its id in `onset.engine.agents`.
+    server: str
+    state: Stage
+    place: str
+    title: str
+    line: str
+    time: u64
+    folder: str
+    app: str
+}
+
+/// Where a session is. macOS has no way to one window of a terminal from outside, so this is the app.
+@derive(std.Json, Eq)
+pub struct Place {
+    /// The terminal, by its bundle id. May be empty.
+    pub app: str
+    /// For when that app is not there. It is shown and never opened: a folder may be a program.
+    pub folder: str
+}
+
+@derive(std.Json)
+priv struct Listen {
+    @std.Json(rename: "do")
+    what: str
+    agents: Vec<str>
+    at: str
+}
+
+fn is_agent(server: str) -> bool { server == onset.engine.agents.CLAUDE_CODE || server == onset.engine.agents.CODEX }
+
+pub fn name(id: str) -> str { if id == onset.engine.agents.CLAUDE_CODE { onset.core.copy.CONNECTION_CLAUDE_CODE } else { onset.core.copy.CONNECTION_CODEX } }
+
+/// Those that may send news.
+fn onset.engine.helper.Desk.listening(d: onset.engine.helper.Desk) -> Vec<str> { [one.id.clone() for one in d.agents if one.standing.is_connected()] }
+
+/// How the agents stand now. `at` is the folder of the hooks. The bytes are for the helper, when it runs.
+pub fn onset.engine.helper.Desk.set_agents(mut d: onset.engine.helper.Desk, agents: Vec<onset.engine.agents.Agent>, at: str) -> Vec<u8> {
+    let before = d.listening()
+    d.agents = agents.clone()
+    d.hooks_at = at.clone()
+    let now = d.listening()
+    if before == now { return [] }
+    for id in before { if !now.contains(id) { d.forget_sessions({ one => one.server == id }) } }
+    d.listen()
+}
+
+fn onset.engine.helper.Desk.listen(d: onset.engine.helper.Desk) -> Vec<u8> { onset.engine.helper.framed(std.json.encode(Listen { what: "listen", agents: d.listening(), at: d.hooks_at.clone() })) }
+
+/// The sessions as the helper has them now. What was still to be told about one that is gone is no news any more: the
+/// user closed it.
+fn onset.engine.helper.Desk.take_sessions(mut d: onset.engine.helper.Desk, sessions: Vec<Session>) {
+    let listening = d.listening()
+    d.sessions = []
+    for one in sessions { if listening.contains(one.server) { d.sessions.push(tidied(one)) } }
+    let there = [one.id.clone() for one in d.sessions]
+    d.drop_items({ item => is_agent(item.server) && !there.contains(item.id) })
+}
+
+fn onset.engine.helper.Desk.forget_sessions(mut d: onset.engine.helper.Desk, is_gone: Session -> bool) {
+    let ids = [one.id.clone() for one in d.sessions if is_gone(one)]
+    d.sessions.retain { one => !ids.contains(one.id) }
+    d.drop_items({ item => ids.contains(item.id) })
+}
+
+priv fn tidied(one: Session) -> Session {
+    let title = onset.engine.helper.tidy(one.title, 80)
+    let place = onset.engine.helper.tidy(one.place, 40)
+    Session { title: if title.is_empty() { place.clone() } else { title }, place, line: onset.engine.helper.tidy(one.line, 200), ..one.clone() }
+}
+
+/// Whose news is on the screen, by the id of its connection. None when it is of several.
+pub fn onset.engine.helper.Desk.source(d: onset.engine.helper.Desk) -> Option<str> {
+    let found: Option<str> = .None
+    for item in d.shown_items() {
+        let one = if is_agent(item.server) { item.server.clone() } else { "t3_code" }
+        if (found ?? one) != one { return .None }
+        found = .Some(one)
+    }
+    found
+}
+
+/// Where Open leads for a session.
+pub fn onset.engine.helper.Desk.place(d: onset.engine.helper.Desk, id: str) -> Option<Place> {
+    for one in d.sessions { if one.id == id { return .Some(Place { app: one.app.clone(), folder: one.folder.clone() }) } }
+    .None
+}
+
+/// The card names the agent. With the folder and the last words the user may not have to go there at all.
+fn line(item: onset.engine.helper.Item) -> str { if item.line.is_empty() || item.place.is_empty() { "${item.place}${item.line}" } else { "${item.place} · ${item.line}" } }
+
+/// The row of an agent on the Buddy page.
+fn onset.engine.helper.Desk.agent_row(d: onset.engine.helper.Desk, id: str, support: onset.engine.helper.connections.Support) -> onset.engine.helper.connections.Connection {
+    let standing: onset.engine.agents.Standing = .NotInstalled
+    for one in d.agents { if one.id == id { standing = one.standing } }
+    // It is said to be not allowed until Codex saves the answer. A session that speaks is proof too.
+    if standing is .NotAllowed && d.sessions.any({ one => one.server == id }) { standing = .On }
+    let row = onset.engine.helper.connections.Connection { id: id.clone(), name: name(id), state: .NeedsYou, line: "", action: onset.engine.helper.connections.does(.Connect, onset.core.copy.SERVICE_CONNECT) }
+    let disconnect = onset.engine.helper.connections.does(.Disconnect, onset.core.copy.SERVICE_DISCONNECT)
+    if !(support is .Ready) { return onset.engine.helper.connections.Connection { state: .NotInstalled, line: if support is .OldSystem { onset.core.copy.HELPER_OLD_SYSTEM } else { onset.core.copy.HELPER_NOT_BUILT }, action: .None, ..row } }
+    match standing {
+        .NotInstalled => onset.engine.helper.connections.Connection { state: .NotInstalled, line: onset.core.copy.connection_missing(row.name), action: .None, ..row }
+        .Off => onset.engine.helper.connections.Connection { state: .Off, line: onset.core.copy.CONNECTION_AGENT_ABOUT, ..row }
+        .On => onset.engine.helper.connections.Connection { state: .On, line: onset.core.copy.CONNECTION_AGENT_ABOUT, action: disconnect, ..row }
+        .NotAllowed => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_NOT_ALLOWED, action: disconnect, ..row }
+        .HooksOff => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_HOOKS_OFF, action: disconnect, ..row }
+        .Partly => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_PARTLY, ..row }
+        .Unreadable => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_UNREADABLE, ..row }
+        .NotWritten => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_NOT_WRITTEN, ..row }
+    }
+}

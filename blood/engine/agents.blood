@@ -1,0 +1,344 @@
+/// Connects Claude Code and Codex in a terminal: puts a hook of Onset's own into their settings and takes exactly that
+/// out again. A hook is a command that they run when something happens (docs/HELPER.md).
+///
+/// The settings belong to the user. Everything else in them stays byte for byte (`edit`), a copy of what was there is
+/// kept while Onset is connected, and a file that is no JSON is never written.
+namespace onset.engine.agents
+
+pub const CLAUDE_CODE: str = "claude_code"
+pub const CODEX: str = "codex"
+const LONGEST_FILE: u64 = 8 * 1024 * 1024
+/// Since when Claude Code has `Interrupt`. An older one shows a warning at each start for an event that it does not know.
+const CLAUDE_CODE_INTERRUPT: (u64, u64, u64) = (2, 1, 335)
+/// The first Codex this was tried with. An older one gets only the events that Codex always had.
+const CODEX_TRIED: (u64, u64, u64) = (0, 177, 0)
+
+/// How an agent stands.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Standing {
+    NotInstalled
+    Off
+    On
+    /// Codex runs no hook that the user has not allowed in Codex.
+    NotAllowed
+    /// Another folder with settings came since.
+    Partly
+    /// Its settings cannot be read, so nothing was written.
+    Unreadable
+    /// Its settings turn all hooks off.
+    HooksOff
+    /// macOS did not let Onset write the settings.
+    NotWritten
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Agent { pub id: str, pub standing: Standing }
+
+/// Where everything is on this Mac.
+@derive(Eq, Show)
+pub struct Places {
+    pub home: str
+    /// `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, where they are set.
+    pub claude_folder: Option<str> = .None
+    pub codex_folder: Option<str> = .None
+    /// The folder of Onset's own files.
+    pub data: str
+    /// `onset-helper` in the app.
+    pub program: str
+}
+
+pub bundle Needs = { std.sys.Fs, onset.os.rights.Rights }
+
+/// Onset's own folder for this: the link to the program, the socket, and the copies of the settings.
+pub fn folder(data: str) -> str { onset.core.paths.join(data, "buddy") }
+
+/// The hooks call the program through this link. The app renews it when it moves. With the app deleted it leads nowhere,
+/// and the hooks do nothing.
+priv fn link(data: str) -> str { onset.core.paths.join(folder(data), "hook") }
+
+/// For `sh`.
+priv fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// In every command of ours and in no other.
+priv fn mark(data: str) -> str { quoted(link(data)) }
+
+/// Always ends with 0 and without a word, whether or not Onset is there.
+priv fn command(data: str, id: str) -> str { "[ ! -x ${mark(data)} ] || ${mark(data)} hook $id ${quoted(folder(data))} >/dev/null 2>&1 || :" }
+
+priv fn hook(command: str, event: str, matcher: str) -> onset.engine.agents.edit.Hook {
+    let filter = if matcher.len() == 0 { "" } else { "\"matcher\": ${std.json.encode<str>(matcher)}, " }
+    // At the end of a session both wait for the hook, for a second and a half at most.
+    let how = if event == "SessionEnd" || event == "Interrupt" { "" } else { ", \"async\": true, \"timeout\": 5" }
+    onset.engine.agents.edit.Hook { event: event.clone(), entry: "{ $filter\"hooks\": [{ \"type\": \"command\", \"command\": ${std.json.encode<str>(command)}$how }] }" }
+}
+
+/// What asks the user, so that the end of such a tool says that they answered. Not the tools that only read, which are
+/// most.
+const CLAUDE_CODE_ASKING: str = "^(Bash|PowerShell|Edit|Write|NotebookEdit|WebFetch|AskUserQuestion|ExitPlanMode|mcp__.*)$"
+
+priv fn hooks(data: str, id: str, is_new: bool) -> Vec<onset.engine.agents.edit.Hook> {
+    let run = command(data, id)
+    if id == CLAUDE_CODE {
+        let all: Vec<onset.engine.agents.edit.Hook> = [
+            hook(run, "UserPromptSubmit", "")
+            hook(run, "PermissionRequest", "")
+            hook(run, "PostToolUse", CLAUDE_CODE_ASKING)
+            hook(run, "PostToolUseFailure", CLAUDE_CODE_ASKING)
+            hook(run, "Notification", "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|elicitation_complete|elicitation_response")
+            hook(run, "Stop", "")
+            hook(run, "StopFailure", "")
+            hook(run, "SessionEnd", "")
+        ]
+        if is_new { all.push(hook(run, "Interrupt", "")) }
+        return all
+    }
+    let all: Vec<onset.engine.agents.edit.Hook> = [
+        hook(run, "UserPromptSubmit", "")
+        hook(run, "PermissionRequest", "")
+        hook(run, "PostToolUse", "")
+        hook(run, "Stop", "")
+    ]
+    if is_new { for event in ["PostModelRequest", "Interrupt", "SessionEnd"] { all.push(hook(run, event, "")) } }
+    all
+}
+
+// Where they are.
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let there: Option<std.sys.Stat> = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+    there is .Some(it) && it.kind == .Dir
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }
+
+/// Every folder with settings: the one that is set, the usual one, and others beside it in the home folder, as somebody
+/// with two accounts has them. Those have to have been used, and copies that somebody put aside do not count.
+priv fn folders(p: Places, id: str) -> Vec<str> needs { std.sys.Fs } {
+    let is_claude = id == CLAUDE_CODE
+    let usual = if is_claude { ".claude" } else { ".codex" }
+    let used = if is_claude { "projects" } else { "sessions" }
+    let found: Vec<str> = []
+    if (if is_claude { p.claude_folder.clone() } else { p.codex_folder.clone() }) is .Some(set) && is_folder(set) { found.push(set) }
+    let names: Vec<str> = []
+    for one in std.sys.Fs.list(p.home) ?? [] { if one.name.starts_with(usual) { names.push(one.name.clone()) } }
+    names.sort()
+    for name in names {
+        let path = onset.core.paths.join(p.home, name)
+        let is_put_aside = ["bak", "backup", "copy", "old"].any({ word => onset.core.chars.ascii_lowercase(name).contains(word) })
+        if is_folder(path) && (name == usual || (!is_put_aside && is_folder(onset.core.paths.join(path, used)))) && !found.contains(path) { found.push(path) }
+    }
+    // Installed and never started.
+    if found.is_empty() && programs(p, id).len() > 0 { found.push(onset.core.paths.join(p.home, usual)) }
+    found
+}
+
+/// The programs in the usual places. An app gets no `PATH` of a terminal.
+priv fn programs(p: Places, id: str) -> Vec<str> needs { std.sys.Fs } {
+    let name = if id == CLAUDE_CODE { "claude" } else { "codex" }
+    // Those of the Mac are not those of a home folder that a test made.
+    let places: Vec<str> = if p.home.starts_with("/Users/") { ["/opt/homebrew/bin", "/usr/local/bin"] } else { [] }
+    for own in [".local/bin", ".claude/local", ".bun/bin", ".volta/bin", ".npm-global/bin"] { places.push(onset.core.paths.join(p.home, own)) }
+    let node = onset.core.paths.join(p.home, ".nvm/versions/node")
+    for one in std.sys.Fs.list(node) ?? [] { places.push("$node/${one.name}/bin") }
+    let found: Vec<str> = []
+    for place in places { if is_there("$place/$name") { found.push("$place/$name") } }
+    found
+}
+
+/// Whether every installed program is at least this new. One whose version nobody can tell counts as old.
+priv fn is_new(p: Places, id: str) -> bool needs { std.sys.Fs } {
+    let least = if id == CLAUDE_CODE { CLAUDE_CODE_INTERRUPT } else { CODEX_TRIED }
+    let all = programs(p, id)
+    for program in all { if !is_least(version(std.sys.Fs.resolve(program) ?? "") ?? (0, 0, 0), least) { return false } }
+    all.len() > 0
+}
+
+priv fn is_least(have: (u64, u64, u64), least: (u64, u64, u64)) -> bool {
+    let (a, b, c) = have
+    let (x, y, z) = least
+    a > x || (a == x && (b > y || (b == y && c >= z)))
+}
+
+/// The version in the path of a program, or in the package beside it. No program is started for this.
+priv fn version(path: str) -> Option<(u64, u64, u64)> needs { std.sys.Fs } {
+    for part in path.split("/") { if numbers(part) is .Some(it) { return .Some(it) } }
+    let at = path.clone()
+    for _ in 0..4 {
+        let up: Option<str> = (try std.path.parent(at)).ok()
+        at = up ?? "/"
+        let package: Option<str> = try { std.sys.Fs.read_text(onset.core.paths.join(at, "package.json"))? }.ok()
+        if package is .Some(text) { return numbers(std.json.Cursor.new(text).str_or("version", "") ?? "") }
+    }
+    .None
+}
+
+/// `2.1.358` and `0.177.4-aarch64-apple-darwin`.
+priv fn numbers(text: str) -> Option<(u64, u64, u64)> {
+    let found: Vec<u64> = []
+    for part in text.split(".") {
+        let digits = part.split("-")
+        let one: Option<u64> = try { std.num.parse_u64(digits[0])? }.ok()
+        found.push(one ?? return .None)
+        if found.len() == 3 { return .Some((found[0], found[1], found[2])) }
+    }
+    .None
+}
+
+// Their settings.
+
+priv fn settings(folder: str, id: str) -> str { onset.core.paths.join(folder, if id == CLAUDE_CODE { "settings.json" } else { "hooks.json" }) }
+
+/// "" for a file that is not there. None when it cannot be read.
+priv fn read(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read_regular_bounded(path, LONGEST_FILE)? } catch { std.sys.IoError { kind, .. } => return if kind is .NotFound { .Some("") } else { .None } }
+    (try bytes.to_str()).ok()
+}
+
+/// The file itself where `path` is a link to it, as with settings in a repository.
+priv fn real(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) ?? path.clone() }
+
+/// Puts `text` in the place of a file at once, with the rights that it had. Fails when somebody changed it since `before`.
+priv fn write(path: str, before: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let there: Option<std.sys.Stat> = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+    let mode: u32 = if there is .Some(it) { it.mode.to_u32() & 511 } else { onset.os.rights.PRIVATE_FILE }
+    let beside = "$path.onset"
+    let _: Option<()> = (try std.sys.Fs.remove(beside)).ok()
+    errdefer { let _: Option<()> = (try std.sys.Fs.remove(beside)).ok() }
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(beside), .CreateNew, mode)?
+    let wrote: Option<()> = try {
+        std.sys.Fs.write_all(file, text)?
+        std.sys.Fs.sync(file, .Ordered)?
+    }.ok()
+    std.sys.Fs.close_quiet(move file)
+    if wrote is .None || read(path) != .Some(before.clone()) { fail std.sys.IoError { kind: .WouldBlock, path: path.clone() } }
+    std.sys.Fs.rename(beside, path)?
+}
+
+/// Where the copy of a settings file is, as it was before Onset wrote to it. It is empty for a file that was not there.
+priv fn copy_of(data: str, id: str, path: str) -> str {
+    let number: u64 = 14695981039346656037
+    let bytes: [u8] = path
+    for b in bytes { number = (number ^ b.to_u64()).wrapping_mul(1099511628211) }
+    "${folder(data)}/before/$id-$number.json"
+}
+
+/// Puts the hooks in. What stands in the way is said by the next `look`, but for a file that could not be written.
+pub fn connect(p: Places, id: str) -> Option<Standing> needs { Needs } {
+    if (try prepare(p)).is_err() { return .Some(.NotWritten) }
+    let wanted = hooks(p.data, id, is_new(p, id))
+    let trouble: Option<Standing> = .None
+    for place in folders(p, id) {
+        try { put(p, id, place, wanted)? } catch {
+            onset.engine.agents.edit.Trouble.Unreadable => trouble = .Some(.Unreadable)
+            std.sys.IoError { .. } => trouble = .Some(.NotWritten)
+        }
+    }
+    trouble
+}
+
+/// Takes them out again.
+pub fn disconnect(p: Places, id: str) -> Option<Standing> needs { Needs } {
+    let trouble: Option<Standing> = .None
+    for place in folders(p, id) {
+        try { take(p, id, place)? } catch {
+            onset.engine.agents.edit.Trouble.Unreadable => trouble = .Some(.Unreadable)
+            std.sys.IoError { .. } => trouble = .Some(.NotWritten)
+        }
+    }
+    if trouble is .None && !look(p).any({ one => one.standing.is_connected() }) { let _: Option<()> = (try std.sys.Fs.remove_tree(folder(p.data))).ok() }
+    trouble
+}
+
+priv fn put(p: Places, id: str, place: str, wanted: [onset.engine.agents.edit.Hook]) needs { Needs } fails { onset.engine.agents.edit.Trouble, std.sys.IoError } {
+    let path = real(settings(place, id))
+    let before = readable(path)?
+    let is_first = onset.engine.agents.edit.marked(before, mark(p.data))?.is_empty()
+    // Those of an older Onset go first.
+    let clean = onset.engine.agents.edit.remove(before, mark(p.data))?
+    let text = onset.engine.agents.edit.add(clean, wanted)?
+    if text == before { return }
+    if is_first {
+        std.sys.Fs.make_dir_all(place)?
+        keep(copy_of(p.data, id, path), before)?
+    }
+    write(path, before, text)?
+}
+
+priv fn take(p: Places, id: str, place: str) needs { Needs } fails { onset.engine.agents.edit.Trouble, std.sys.IoError } {
+    let path = real(settings(place, id))
+    let copy = copy_of(p.data, id, path)
+    let before = readable(path)?
+    if onset.engine.agents.edit.marked(before, mark(p.data))?.is_empty() { return }
+    let text = onset.engine.agents.edit.remove(before, mark(p.data))?
+    // There was no file before Onset, and nobody else put anything into it.
+    let was_none = is_there(copy) && read(copy) == .Some("")
+    if was_none && onset.core.chars.trimmed(text) == "{}" { std.sys.Fs.remove(path)? } else { write(path, before, text)? }
+    let _: Option<()> = (try std.sys.Fs.remove(copy)).ok()
+}
+
+priv fn readable(path: str) -> str needs { std.sys.Fs } fails { onset.engine.agents.edit.Trouble } {
+    let text = read(path)
+    if text is .Some(it) { return it.clone() }
+    fail onset.engine.agents.edit.Trouble.Unreadable
+}
+
+/// The folder with the link in it.
+priv fn prepare(p: Places) needs { Needs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${folder(p.data)}/before")?
+    onset.os.rights.set(folder(p.data), onset.os.rights.PRIVATE_FOLDER)?
+    if ((try std.sys.Fs.read_link(link(p.data))).ok() ?? "") == p.program { return }
+    let next = "${link(p.data)}.next"
+    let _: Option<()> = (try std.sys.Fs.remove(next)).ok()
+    std.sys.Fs.symlink(p.program, next)?
+    std.sys.Fs.rename(next, link(p.data))?
+}
+
+/// Settings may have keys in them, so nobody else reads the copy.
+priv fn keep(path: str, text: str) needs { Needs } fails { std.sys.IoError } {
+    let _: Option<()> = (try std.sys.Fs.remove(path)).ok()
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, onset.os.rights.PRIVATE_FILE)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, text)?
+}
+
+/// Hooks of ours are in its settings, so its news may come.
+pub fn Standing.is_connected(s: Standing) -> bool { s is .On | .NotAllowed | .Partly | .HooksOff }
+
+/// How both stand. While one is connected this also renews the link to the program, should the app have moved.
+pub fn look(p: Places) -> Vec<Agent> needs { Needs } {
+    let all: Vec<Agent> = [Agent { id: CLAUDE_CODE, standing: stands(p, CLAUDE_CODE) }, Agent { id: CODEX, standing: stands(p, CODEX) }]
+    if all.any({ one => one.standing.is_connected() }) { let _: Option<()> = (try prepare(p)).ok() }
+    all
+}
+
+priv fn stands(p: Places, id: str) -> Standing needs { std.sys.Fs } {
+    let places = folders(p, id)
+    if places.is_empty() { return .NotInstalled }
+    let with: u64 = 0
+    let is_unreadable = false
+    let are_hooks_off = false
+    let is_allowed = true
+    for place in places {
+        let path = real(settings(place, id))
+        let text = read(path)
+        let own: Option<Vec<str>> = if text is .Some(it) { (try onset.engine.agents.edit.marked(it, mark(p.data))).ok() } else { .None }
+        let .Some(events) = own else {
+            is_unreadable = true
+            continue
+        }
+        if events.is_empty() { continue }
+        with += 1
+        if id == CLAUDE_CODE { are_hooks_off = are_hooks_off || onset.engine.agents.edit.is_on(text ?? "", "disableAllHooks") } else { is_allowed = is_allowed && allows(place, text ?? "", mark(p.data)) }
+    }
+    if with == 0 { return if is_unreadable { .Unreadable } else { .Off } }
+    if are_hooks_off { .HooksOff } else if !is_allowed { .NotAllowed } else if is_unreadable { .Unreadable } else if with < places.len() { .Partly } else { .On }
+}
+
+/// Codex notes in `config.toml` which hooks the user allowed: the file, the event, and the place in its list.
+priv fn allows(place: str, text: str, mark: str) -> bool needs { std.sys.Fs } {
+    let path = real(settings(place, CODEX))
+    let at: Option<u64> = (try onset.engine.agents.edit.place(text, "Stop", mark)).ok() ?? .None
+    let .Some(index) = at else { return false }
+    let config = read(onset.core.paths.join(place, "config.toml")) ?? ""
+    config.contains("[hooks.state.\"$path:stop:$index:")
+}

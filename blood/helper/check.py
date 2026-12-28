@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 import queue
+import socket
 import struct
 import subprocess
 import sys
@@ -31,6 +32,7 @@ PROGRAM = DESK = ""
 LIMITS = {"shortest_turn_ms": 1000, "ended_for_ms": 300, "waits_for_ms": 300, "gather_ms": 200, "summary_items": 3,
           "heartbeat_ms": 1000, "heartbeat_late_ms": 1500, "answer_ms": 4000, "first_pause_ms": 100,
           "longest_pause_ms": 400, "steady_ms": 1000, "gone_for_ms": 1200, "too_old_pause_ms": 500, "sign_in_ms": 15000,
+          "allowed_within_ms": 300, "failed_for_ms": 600, "late_ms": 100, "alive_ms": 800,
           "look_answer_ms": 1500, "look_ms": 2500, "read_threads": 3, "read_messages": 3, "read_message_chars": 60, "read_chars": 300}
 STREAMS = ("thread.run_settled", "thread.needs_input", "thread.input_resolved")
 NOW = "2026-12-27T12:00:10.000Z"
@@ -828,17 +830,17 @@ class Check(unittest.TestCase):
         self.expect("connected")
 
 
-def main():
+def main(tests=Check):
     global PROGRAM, DESK
     PROGRAM, wanted = sys.argv[1], sys.argv[2:]
     if wanted[:1] == ["--desk"]:
         DESK, wanted = wanted[1], wanted[2:]
-    names = [n for n in unittest.TestLoader().getTestCaseNames(Check)
+    names = [n for n in unittest.TestLoader().getTestCaseNames(tests)
              if (not wanted or any(a in n for a in wanted)) and (DESK or not n.startswith("test_desk"))]
 
     def one(name):
         result = unittest.TestResult()
-        Check(name).run(result)
+        tests(name).run(result)
         return name, result.failures + result.errors
 
     failed = 0

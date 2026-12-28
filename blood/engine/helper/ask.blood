@@ -172,6 +172,11 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     d.is_pointed_at = false
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    if onset.engine.helper.ask.hand_over.for_grok_bot(words) is .Some(question) {
+        if d.hand_over(question) { return .Open { id: onset.engine.helper.ask.hand_over.GROK_BOT } }
+        d.ask.show(onset.engine.helper.ask.hand_over.refused(d.has_grok_bot), now)
+        return .Nothing
+    }
     if d.heard(words, service, zone, now) { return .Nothing }
     let alert = match onset.engine.helper.ask.wish.understand(words) {
         .Nothing | .NeverMind => return .Nothing
@@ -196,7 +201,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
             if waiting.len() > 0 { return .Open { id: waiting[0].id.clone() } }
             card(.List, onset.core.copy.ASK_NOTHING_WAITS, "")
         }
-        .List(list) => if d.agenda.is_read() || d.servers.len() > 0 {
+        .List(list) => if d.agenda.is_read() || d.servers.len() > 0 || d.listening().len() > 0 {
             listed(list, d.agenda, d.waiting_items(), zone, now)
         } else {
             with_button(card(.Hint, onset.core.copy.ASK_NO_SOURCES, onset.core.copy.ASK_NO_SOURCES_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings)
@@ -308,11 +313,6 @@ priv fn listed(list: onset.engine.helper.ask.wish.List, agenda: onset.engine.hel
         }
     }
     if list is .Next | .Today { for row in threads { rows.push(row.clone()) } }
-    if rows.len() > ROWS {
-        let more = rows.len() - ROWS + 1
-        rows.truncate(ROWS - 1)
-        rows.push(onset.engine.helper.Row { when: "", title: onset.core.copy.helper_more(more) })
-    }
     let is_empty = rows.is_empty()
     let title = match list {
         .Next => if is_empty { onset.core.copy.ASK_NOTHING_NEXT } else { onset.core.copy.ASK_NEXT }
@@ -321,7 +321,17 @@ priv fn listed(list: onset.engine.helper.ask.wish.List, agenda: onset.engine.hel
         .Open => if is_empty { onset.core.copy.ASK_NOTHING_OPEN } else { onset.core.copy.ASK_OPEN }
         .Forgotten => if is_empty { onset.core.copy.ASK_NOTHING_FORGOTTEN } else { onset.core.copy.ASK_FORGOTTEN }
     }
-    onset.engine.helper.Alert { rows, ..card(.List, title, "") }
+    onset.engine.helper.Alert { rows: at_most(rows), ..card(.List, title, "") }
+}
+
+fn at_most(all: Vec<onset.engine.helper.Row>) -> Vec<onset.engine.helper.Row> {
+    let rows = all.clone()
+    if rows.len() > ROWS {
+        let more = rows.len() - ROWS + 1
+        rows.truncate(ROWS - 1)
+        rows.push(onset.engine.helper.Row { when: "", title: onset.core.copy.helper_more(more) })
+    }
+    rows
 }
 
 /// What a question about the day may send: titles and times, no places, notes or addresses.

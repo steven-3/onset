@@ -8,14 +8,17 @@ public enum FfiThreadState: String, Sendable, Codable {
 /// "Runs", "12 min", "Login page", "Garden".
 public struct FfiThreadRow: Hashable, Sendable, Codable {
     public var id: String
+    /// Whose thread it is, by the id of its connection.
+    public var source: String
     public var title: String
     public var place: String
     public var state: FfiThreadState
     public var what: String
     public var span: String
 
-    public init(id: String, title: String, place: String, state: FfiThreadState, what: String, span: String) {
+    public init(id: String, source: String, title: String, place: String, state: FfiThreadState, what: String, span: String) {
         self.id = id
+        self.source = source
         self.title = title
         self.place = place
         self.state = state

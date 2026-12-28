@@ -209,6 +209,9 @@ priv fn listed(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
 @derive(Copy)
 struct Range { from: u64, to: u64 }
 
+/// What is meant, without the polite words around it.
+fn core(words: [onset.engine.helper.ask.words.Word]) -> Range { trimmed(words, 0, words.len(), AFTER) }
+
 /// Without the polite words around what is meant.
 fn trimmed(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, after: [str]) -> Range {
     let from = start

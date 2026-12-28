@@ -11,6 +11,8 @@ pub enum Command {
     State
     /// The Mac woke up or is on another network: try now and do not wait for the next pause.
     Retry
+    /// Hear what these agents in a terminal say, at the socket in the folder `at`. None: no longer.
+    Listen { agents: Vec<str>, at: str }
     /// Signs in a second time, to write. Only when the user lets Onset answer threads.
     Allow { server: str }
     /// Ends that sign-in.
@@ -54,6 +56,8 @@ pub enum Frame {
     Failed { item: onset_helper.item.Item }
     Summary { items: Vec<onset_helper.item.Item>, more: u64 }
     NoLongerWaiting { ids: Vec<str> }
+    /// All sessions of the agents in a terminal, whenever one of them changes.
+    Sessions { sessions: Vec<onset_helper.sessions.Told> }
     AllowPage { server: str, url: str }
     Allowed { server: str }
     NotAllowed { server: str, why: onset_helper.sign_in.Refusal }
@@ -68,7 +72,12 @@ pub enum Frame {
 }
 
 /// What reaches the office.
-pub enum Word { Command { bytes: Vec<u8> }, Report { server: str, report: onset_helper.server.Report } }
+pub enum Word {
+    Command { bytes: Vec<u8> }
+    Report { server: str, report: onset_helper.server.Report }
+    /// From a hook of Claude Code or Codex.
+    Note { bytes: Vec<u8> }
+}
 
 /// One sign-in, as the Keychain keeps it. Without a token the server asks for a new one. `writer` is the one
 /// that may write, or empty.
@@ -108,17 +117,26 @@ struct Office {
     ways_to: Vec<str> = []
     gather: onset_helper.gather.Gather
     waiting: Vec<onset_helper.item.Item> = []
+    /// The agents in a terminal that are connected.
+    agents: Vec<str> = []
+    /// Where a thread listens to them.
+    ear: Option<str> = .None
+    sessions: onset_helper.sessions.Sessions
     rounds: Vec<Round> = []
 }
 
-bundle System = { onset_helper.server.System, onset.os.mac.keychain.Items, std.Unsafe, std.sys.Stdio, std.sys.Threads }
+bundle System = { onset_helper.server.System, onset.os.processes.Processes, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Clock, onset.os.mac.keychain.Items, std.Unsafe, std.sys.Stdio, std.sys.Threads }
 
-/// `--limits JSON` and `--keychain NAME` are for the tests.
+/// `hook` is what Claude Code and Codex run. `--limits JSON` and `--keychain NAME` are for the tests.
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, onset.os.mac.cf.Cf, onset.os.mac.http.Http, onset.os.mac.keychain.Items } {
+    provide { std.Unsafe } { provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Unix.Live, onset.os.processes.Processes, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, onset.os.mac.cf.Cf, onset.os.mac.http.Http, onset.os.mac.keychain.Items } {
         assert mac_frameworks.linked()
-        let office = Office { limits: onset_helper.limits.Limits {}, keychain: KEYCHAIN.clone(), gather: onset_helper.gather.Gather.new() }
         let args = std.os.args()
+        if args.len() > 0 && args[0] == "hook" {
+            onset_helper.hook.run(args[1..])
+            return 0
+        }
+        let office = Office { limits: onset_helper.limits.Limits {}, keychain: KEYCHAIN.clone(), gather: onset_helper.gather.Gather.new(), sessions: onset_helper.sessions.Sessions.new() }
         for i in 1..args.len() {
             if args[i - 1] == "--keychain" { office.keychain = args[i].clone() }
             if args[i - 1] == "--limits" { office.limits = std.json.decode<onset_helper.limits.Limits>(args[i]) ?? onset_helper.limits.Limits {} }
@@ -164,15 +182,18 @@ fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
         if kept.token != "" { o.order(mut ways, door, kept.server, .Follow { token: kept.token.clone(), writer: if kept.writer == "" { .None } else { .Some(kept.writer.clone()) } }) }
     }
     loop {
-        let due = o.gather.next_due() ?? std.u64.MAX
+        let due = std.num.min(o.gather.next_due() ?? std.u64.MAX, o.sessions.next_due(o.limits) ?? std.u64.MAX)
         for round in o.rounds { due = std.num.min(due, round.until) }
         let wait = due.saturating_sub(std.perf.now_ns())
         match inbox.recv_timeout(wait) {
             .Ok(.Command { bytes }) => o.command(bytes, mut ways, door)
             .Ok(.Report { server, report }) => o.report(server, report, mut ways, door)
+            .Ok(.Note { bytes }) => o.note(bytes)
             .Err(why) => if why is .Closed { break }
         }
         o.close_rounds(std.perf.now_ns())
+        for item in o.sessions.due(std.perf.now_ns()) { o.gather.add(item, std.perf.now_ns(), o.limits) }
+        o.follow(o.sessions.sweep(std.perf.now_ns(), o.limits, { pid => onset.os.processes.is_running(pid) }))
         if o.gather.take(std.perf.now_ns(), o.limits) is .Some(news) { o.publish(news) }
     }
     std.sync.Sink.release(move door)
@@ -203,6 +224,22 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
             o.send(.State { servers, waiting: o.waiting.clone() })
         }
         .Retry => for s in o.servers.clone() { if s.token != "" { o.order(mut ways, door, s.server, .Retry) } }
+        .Listen { agents, at } => {
+            for name in o.agents.clone() {
+                if !agents.contains(name) {
+                    o.sessions.forget(name)
+                    o.forget(name)
+                }
+            }
+            o.agents = agents.clone()
+            if o.agents.is_empty() {
+                if o.ear is .Some(folder) { onset_helper.listener.stop(folder) }
+                o.ear = .None
+            } else if o.ear != .Some(at.clone()) && onset_helper.listener.start(at, move door.share()) {
+                o.ear = .Some(at.clone())
+            }
+            o.send(.Sessions { sessions: o.sessions.list() })
+        }
         .Allow { server } => {
             let origin = onset_helper.sign_in.origin(server) ?? ""
             if o.place_of(origin) is .Some(at) && o.servers[at].token != "" {
@@ -447,17 +484,30 @@ fn Office.report(mut o: Office, server: str, report: onset_helper.server.Report,
             o.send(.TooOld { server: server.clone() })
         }
         .News { item } => o.gather.add(item, std.perf.now_ns(), o.limits)
-        .NoLongerWaiting { ids } => {
-            let known: Vec<str> = []
-            for id in ids {
-                // Nobody was told yet, so there is nothing to take back.
-                let _ = o.gather.take_back(id)
-                if o.waiting.any({ item => item.id == id }) { known.push(id.clone()) }
-            }
-            o.waiting.retain({ item => !known.contains(item.id) })
-            if known.len() > 0 { o.send(.NoLongerWaiting { ids: known }) }
-        }
+        .NoLongerWaiting { ids } => o.answered(ids)
     }
+}
+
+fn Office.answered(mut o: Office, ids: [str]) needs { std.sys.Stdio } {
+    let known: Vec<str> = []
+    for id in ids {
+        // Nobody was told yet, so there is nothing to take back.
+        let _ = o.gather.take_back(id)
+        if o.waiting.any({ item => item.id == id }) { known.push(id.clone()) }
+    }
+    o.waiting.retain({ item => !known.contains(item.id) })
+    if known.len() > 0 { o.send(.NoLongerWaiting { ids: known }) }
+}
+
+/// A hook of Claude Code or Codex spoke. Whatever nobody can read is of another version.
+fn Office.note(mut o: Office, bytes: Vec<u8>) needs { std.sys.Stdio, std.sys.Clock } {
+    let read: Option<onset_helper.hook.Note> = try { std.json.Cursor.new(bytes).decode<onset_helper.hook.Note>()? }.ok()
+    if read is .Some(note) && o.agents.contains(note.agent) { o.follow(o.sessions.note(note, std.perf.now_ns(), std.sys.Clock.wall().ns / 1_000_000, o.limits)) }
+}
+
+fn Office.follow(mut o: Office, effect: onset_helper.sessions.Effect) needs { std.sys.Stdio } {
+    o.answered(effect.gone)
+    if effect.is_new { o.send(.Sessions { sessions: o.sessions.list() }) }
 }
 
 fn Office.publish(mut o: Office, news: onset_helper.gather.News) needs { std.sys.Stdio } {
