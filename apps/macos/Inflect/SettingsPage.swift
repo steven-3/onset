@@ -248,10 +248,6 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: Space.section) {
                     switch store.tab {
                     case .general: general
-                    case .helper:
-                        TalkGroup()
-                        AgendaGroup()
-                        HelperGroup()
                     case .privacy: privacy
                     case .about: about
                     }
@@ -286,15 +282,16 @@ struct SettingsPage: View {
             Rule()
             LanguageRow()
             Rule()
+            SettingToggle("live_words", store.binding(\.liveWords))
+            Rule()
+            OwnVoiceRow()
+        }
+        CardGroup("Formatting and corrections") {
             SettingToggle("smart_formatting", store.binding(\.smartFormatting))
             Rule()
             FixSlipsRow()
             Rule()
             SettingToggle("read_screen", store.binding(\.readScreen))
-            Rule()
-            SettingToggle("live_words", store.binding(\.liveWords))
-            Rule()
-            OwnVoiceRow()
             Rule()
             SettingToggle("learn_from_edits", help: store.settings.history.enabled ? nil : CoreCopy.learnNeedsHistory,
                           store.binding(\.learnFromEdits))
@@ -358,8 +355,8 @@ struct SettingsPage: View {
         CardGroup("Permissions") {
             ForEach(store.engine.isDemo ? [.microphone, .accessibility] : PermissionKind.allCases, id: \.self) { kind in
                 if kind != .microphone { Rule() }
-                SettingRow(kind.rawValue, help: kind == .microphone ? "Lets Onset hear you while you dictate." :
-                        kind == .accessibility ? "Lets Onset insert text into the active app, and see there how you spell a name." : "Allows shortcuts without Accessibility.") {
+                SettingRow(kind.rawValue, help: kind == .microphone ? "Records while you dictate." :
+                        kind == .accessibility ? "Inserts text and learns how you spell names." : "Allows shortcuts without Accessibility.") {
                     if store.permissions[kind] == .granted {
                         let open = "Open \(kind.rawValue) in System Settings"
                         Button(open, systemImage: "arrow.up.forward.square") { store.perform { try $0.openSettings(kind) } }
@@ -421,7 +418,8 @@ struct SettingsPage: View {
                 Brand(size: Space.block)
                 VStack(alignment: .leading, spacing: Space.unit) {
                     Text("Onset").font(Type.section)
-                    Text("Free, open-source dictation for Mac. No account or subscription required.").muted()
+                    Text(store.buildInfo.summary).muted()
+                    Text("Open-source dictation for Mac. No account required.").muted()
                 }
             }.cardRow()
         }

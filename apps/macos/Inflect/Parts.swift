@@ -5,15 +5,16 @@ extension View {
     func card() -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card)
         return frame(maxWidth: .infinity, alignment: .leading)
-            .background(Onset.panel).clipShape(shape)
-            .overlay(shape.strokeBorder(Onset.edge).allowsHitTesting(false))
+            .background { CardFill() }.clipShape(shape)
+            .overlay { SurfaceEdge(shape: shape, color: Onset.rim) }
     }
     /// The space around the content of a row in a card.
     func cardRow() -> some View {
         padding(.horizontal, Space.row).padding(.vertical, Space.card).frame(maxWidth: .infinity, alignment: .leading)
     }
     func groupName() -> some View {
-        font(Type.control).foregroundStyle(Onset.secondary).padding(.vertical, Space.hairline)
+        font(Type.body.weight(DesignTokens.TypeWeight.semibold)).foregroundStyle(Onset.secondary)
+            .padding(.vertical, Space.hairline)
             .accessibilityAddTraits(.isHeader)
     }
     /// A pill beside the name of a row, which keeps the height of the name.
@@ -22,8 +23,13 @@ extension View {
     func pill() -> some View {
         font(Type.control).foregroundStyle(Onset.secondary).lineLimit(1).fixedSize()
             .padding(.horizontal, Space.small).frame(height: LayoutSize.badge)
-            .background(Onset.hover, in: .rect(cornerRadius: Radius.badge))
+            .background(Onset.button, in: Capsule())
     }
+}
+
+private struct CardFill: View {
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    var body: some View { solid ? Onset.panel : Onset.card }
 }
 
 /// Rows of one kind. Put `Rule()` between them. Never a card in a card.
@@ -46,18 +52,24 @@ struct CardGroup<Rows: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.inset) {
+        VStack(alignment: .leading, spacing: Space.small) {
             VStack(alignment: .leading, spacing: Space.unit) {
                 Text(name).groupName()
                 if let about { Text(about).font(Type.body).muted().fixedSize(horizontal: false, vertical: true) }
-            }
+            }.padding(.leading, Space.unit)
             Card(rows: rows)
         }
     }
 }
 
 struct Rule: View {
-    var body: some View { Onset.divider.frame(height: Space.hairline).accessibilityHidden(true) }
+    @Environment(\.colorSchemeContrast) private var contrast
+    var inset = Space.row
+    var body: some View {
+        let strong = contrast == .increased
+        (strong ? Onset.secondary : Onset.rule).frame(height: strong ? Space.hairline : GlassToken.line)
+            .padding(.leading, inset).accessibilityHidden(true)
+    }
 }
 
 /// A label, a help line only when the label alone is not enough, and one control. Give the control the
@@ -162,6 +174,10 @@ struct EmptyPage<Footer: View>: View {
             Text(message).font(Type.body).muted().multilineTextAlignment(.center)
                 .frame(width: LayoutSize.empty)
             footer().padding(.top, Space.small)
+        }.overlay(alignment: .top) {
+            BloodRise().frame(width: LayoutSize.empty, height: GlassToken.ditherHeight)
+                .opacity(GlassToken.ditherOpacity).rotationEffect(.degrees(180))
+                .offset(y: -GlassToken.ditherHeight - Space.row)
         }.padding(.bottom, LayoutSize.header).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -184,7 +200,9 @@ struct SheetPage<Content: View, Buttons: View>: View {
             Text(title).font(Type.section).lineLimit(2).help(title).accessibilityAddTraits(.isHeader)
             content()
             HStack(spacing: Space.small, content: buttons).padding(.top, Space.small)
-        }.padding(Space.section).frame(width: LayoutSize.sheet, alignment: .leading).background(Onset.canvas)
+        }.padding(Space.section).frame(width: LayoutSize.sheet, alignment: .leading)
+            .glass(.sheet, in: .rect(cornerRadius: Radius.window))
+            .presentationBackground(.clear)
     }
 }
 
@@ -236,7 +254,7 @@ struct Keycap: View {
     var body: some View {
         Text(text).font(Font(Type.key)).fixedSize().padding(.horizontal, Space.small)
             .frame(minWidth: LayoutSize.control, minHeight: LayoutSize.keyHeight)
-            .background(Onset.inset, in: .rect(cornerRadius: Radius.badge))
-            .overlay(RoundedRectangle(cornerRadius: Radius.badge).strokeBorder(Onset.edge))
+            .background(Onset.button, in: .rect(cornerRadius: Radius.control))
+            .overlay { SurfaceEdge(shape: RoundedRectangle(cornerRadius: Radius.control), color: Onset.rule) }
     }
 }

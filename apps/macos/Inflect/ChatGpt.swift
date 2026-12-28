@@ -93,7 +93,7 @@ struct ChatGptSheet: View {
         .task(id: waiting) { await wait() }
         .onChange(of: savedModel, initial: true) { model = savedModel ?? "" }
         .confirmationDialog(serviceDisconnectQuestion(name: "ChatGPT"), isPresented: $disconnecting) {
-            Button(CoreCopy.serviceDisconnect, role: .destructive) { Task { await disconnect() } }
+            Button(CoreCopy.serviceDisconnect, systemImage: "minus.circle", role: .destructive) { Task { await disconnect() } }
         } message: { Text(CoreCopy.serviceDisconnectAbout) }
     }
 
@@ -190,7 +190,7 @@ struct ChatGptSheet: View {
             problem
         } buttons: {
             if status.state != .signedOut {
-                Button(CoreCopy.serviceDisconnect + "…", role: .destructive) { disconnecting = true }
+                Button(CoreCopy.serviceDisconnect + "…", systemImage: "minus.circle", role: .destructive) { disconnecting = true }
                     .buttonStyle(.quiet).padding(.leading, -Space.gap).disabled(working)
             }
             Spacer()

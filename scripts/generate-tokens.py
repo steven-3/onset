@@ -79,6 +79,8 @@ def render_swift(data: dict) -> str:
         "    struct ColorPair {",
         "        let light: Int",
         "        let dark: Int",
+        "        var lightAlpha = 1.0",
+        "        var darkAlpha = 1.0",
         "    }",
         "",
         "    enum Colors {",
@@ -132,6 +134,20 @@ def render_swift(data: dict) -> str:
     lines.extend(["    }", "", "    enum Layout {"])
     for name, value in data["layout"].items():
         lines.append(f"        static let {camel(name)}: CGFloat = {fmt_float_swift(value)}")
+
+    lines.extend(["    }", "", "    enum MacGlass {"])
+    for name, value in data["mac_glass"].items():
+        if isinstance(value, dict):
+            alpha = "".join(
+                f", {side}Alpha: {value[side + '_alpha']:g}"
+                for side in ("light", "dark")
+                if side + "_alpha" in value
+            )
+            lines.append(
+                f"        static let {camel(name)} = ColorPair(light: 0x{value['light']:06X}, dark: 0x{value['dark']:06X}{alpha})"
+            )
+        else:
+            lines.append(f"        static let {camel(name)}: CGFloat = {fmt_float_swift(value)}")
 
     lines.extend(["    }", "}", ""])
     return "\n".join(lines)

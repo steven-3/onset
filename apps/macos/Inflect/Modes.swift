@@ -68,9 +68,9 @@ struct ModesPage: View {
                     }
                 }.buttonStyle(.icon).revealed(over)
             }
-            Image(systemName: "checkmark").font(Type.control)
+            Image(systemName: "checkmark").font(Type.control).foregroundStyle(Onset.link)
                 .opacity(active ? 1 : 0).accessibilityHidden(true)
-        }.cardRow().contentShape(Rectangle())
+        }.cardRow().background(over ? Onset.button : .clear).contentShape(Rectangle())
             .onTapGesture(perform: use)
             .onHover { inside in
                 if inside { hover = pick } else if hover == pick { hover = nil }
@@ -125,7 +125,7 @@ struct ModeEditor: View {
             }
         } buttons: {
             if existing && mode.custom {
-                Button("Delete mode", role: .destructive) {
+                Button("Delete mode", systemImage: "trash", role: .destructive) {
                     if store.perform({ try $0.deleteMode(mode.id) }) { dismiss() }
                 }.buttonStyle(.quiet).padding(.leading, -Space.gap)
             }
@@ -201,7 +201,7 @@ struct ModePreview: View {
                 }.scrollerInMargin(Space.gap).frame(maxHeight: LayoutSize.textArea).padding(Space.gap).card()
                 if let fallback = result.fallback { Text("Used rules only. \(fallback)").muted() }
             }
-            if let message { Text(message).foregroundStyle(Onset.danger) }
+            if let message { Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(Onset.danger) }
         } buttons: {
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)

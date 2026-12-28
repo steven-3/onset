@@ -65,7 +65,6 @@ extension Application {
             try await press("Get started")
             try await press("Allow microphone")
             try await press("Open Accessibility in System Settings")
-            try await press("Continue")
             try await press("Download 528 MB")
             try await Task.sleep(for: .seconds(5))
             if store.installed.isEmpty {
@@ -84,6 +83,7 @@ extension Application {
             try send(.keyUp, key: "r", code: 15, flags: [])
             try await Task.sleep(for: .milliseconds(950))
             try check(store.lastEntry?.finalText == "See you this afternoon.", "setup trial finished")
+            try await press("Continue")
             try await press("Finish setup")
         }
         if CommandLine.arguments.contains("--cold-menu") {
