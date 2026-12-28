@@ -143,6 +143,11 @@ pub mod duration_ms {
     pub const HELPER_NEWS: u64 = 5000;
     pub const HELPER_ANSWER: u64 = 6000;
     pub const HELPER_ANSWER_WORD: u64 = 280;
+    pub const BUDDY_TURN: u64 = 300;
+    pub const BUDDY_GLANCE: u64 = 840;
+    pub const BUDDY_REST: u64 = 8000;
+    pub const BUDDY_PULSE: u64 = 1500;
+    pub const BUDDY_FRAME: u64 = 33;
 }
 
 pub mod motion {
@@ -196,12 +201,21 @@ pub mod bar {
     pub const NOTCH_STOP_GLYPH: f32 = 8.0;
     pub const NOTCH_WAVE: f32 = 20.0;
     pub const NOTCH_WIDE: f32 = 420.0;
-    pub const BUDDY_WIDTH: f32 = 32.0;
-    pub const BUDDY_MENU_WIDTH: f32 = 20.0;
-    pub const BUDDY_RADIUS: f32 = 18.0;
-    pub const BUDDY_BADGE: f32 = 20.0;
-    pub const BUDDY_SYMBOL: f32 = 14.0;
-    pub const ALERT_WIDTH: f32 = 420.0;
+    pub const BUDDY_WIDTH: f32 = 30.0;
+    pub const BUDDY_MENU_WIDTH: f32 = 18.0;
+    pub const BUDDY_COMPACT: f32 = 18.0;
+    pub const BUDDY_HEADER: f32 = 44.0;
+    pub const BUDDY_COMPACT_HEADER: f32 = 34.0;
+    pub const BUDDY_WING: f32 = 119.0;
+    pub const BUDDY_INSET: f32 = 16.0;
+    pub const BUDDY_RADIUS: f32 = 22.0;
+    pub const BUDDY_SYMBOL: f32 = 32.0;
+    pub const BUDDY_FIELD: f32 = 40.0;
+    pub const BUDDY_GLYPH: f32 = 13.0;
+    pub const BUDDY_DOT: f32 = 3.0;
+    pub const BUDDY_GLOW: f32 = 36.0;
+    pub const BUDDY_GRID: f32 = 48.0;
+    pub const ALERT_WIDTH: f32 = 448.0;
     pub const ALERT_ROW: f32 = 18.0;
     pub const ALERT_BUTTON: f32 = 28.0;
     pub const ALERT_WHEN_GAP: f32 = 12.0;

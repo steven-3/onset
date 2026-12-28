@@ -2,7 +2,7 @@ import AppKit
 
 final class FloatingPanel: NSPanel {
     private let interactive: Bool
-    override var canBecomeKey: Bool { interactive }
+    override var canBecomeKey: Bool { interactive || (contentView as? PillView)?.editing == true }
     override var canBecomeMain: Bool { false }
 
     var menuFrame: CGRect? {
@@ -41,11 +41,16 @@ final class FloatingPanel: NSPanel {
         }
         let target: CGRect
         if let bar = view as? PillView {
-            target = ScreenLayout(display).barFrame(avoiding: menuFrame, width: bar.notch == nil ? 0 : size.width - 2 * NotchLayout.flare,
-                                                    height: size.height)
+            var frame = ScreenLayout(display).barFrame(avoiding: menuFrame, width: bar.notch == nil ? 0 : size.width - 2 * NotchLayout.flare,
+                                                       height: size.height)
+            let attached = bar.notch != nil || bar.state.buddy != nil
+            if bar.state.buddy != nil, bar.notch == nil {
+                frame.origin.y = display.frame.maxY - frame.height
+            }
+            target = frame
             // Around the notch it is a part of the edge of the screen: over the menu bar, without a shadow.
-            level = bar.notch == nil ? .floating : NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-            hasShadow = bar.notch == nil
+            level = attached ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) : .floating
+            hasShadow = !attached
         } else {
             target = NSRect(x: round(frame.midX - size.width / 2), y: frame.minY + Space.large,
                             width: size.width, height: size.height)

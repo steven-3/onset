@@ -155,6 +155,11 @@ enum DesignTokens {
         static let helperNews: Int = 5000
         static let helperAnswer: Int = 6000
         static let helperAnswerWord: Int = 280
+        static let buddyTurn: Int = 300
+        static let buddyGlance: Int = 840
+        static let buddyRest: Int = 8000
+        static let buddyPulse: Int = 1500
+        static let buddyFrame: Int = 33
     }
 
     enum DurationSeconds {
@@ -175,6 +180,11 @@ enum DesignTokens {
         static let helperNews: Double = 5
         static let helperAnswer: Double = 6
         static let helperAnswerWord: Double = 0.28
+        static let buddyTurn: Double = 0.3
+        static let buddyGlance: Double = 0.84
+        static let buddyRest: Double = 8
+        static let buddyPulse: Double = 1.5
+        static let buddyFrame: Double = 0.033
     }
 
     enum Motion {
@@ -228,12 +238,21 @@ enum DesignTokens {
         static let notchStopGlyph: CGFloat = 8
         static let notchWave: CGFloat = 20
         static let notchWide: CGFloat = 420
-        static let buddyWidth: CGFloat = 32
-        static let buddyMenuWidth: CGFloat = 20
-        static let buddyRadius: CGFloat = 18
-        static let buddyBadge: CGFloat = 20
-        static let buddySymbol: CGFloat = 14
-        static let alertWidth: CGFloat = 420
+        static let buddyWidth: CGFloat = 30
+        static let buddyMenuWidth: CGFloat = 18
+        static let buddyCompact: CGFloat = 18
+        static let buddyHeader: CGFloat = 44
+        static let buddyCompactHeader: CGFloat = 34
+        static let buddyWing: CGFloat = 119
+        static let buddyInset: CGFloat = 16
+        static let buddyRadius: CGFloat = 22
+        static let buddySymbol: CGFloat = 32
+        static let buddyField: CGFloat = 40
+        static let buddyGlyph: CGFloat = 13
+        static let buddyDot: CGFloat = 3
+        static let buddyGlow: CGFloat = 36
+        static let buddyGrid: CGFloat = 48
+        static let alertWidth: CGFloat = 448
         static let alertRow: CGFloat = 18
         static let alertButton: CGFloat = 28
         static let alertWhenGap: CGFloat = 12
