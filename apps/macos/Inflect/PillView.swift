@@ -166,7 +166,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                     if let show = threads?.show {
                         let layout = ShowLayout(show, images: threads?.images ?? [:], lines: message.count, top: top, left: leading, width: width)
                         self.show = layout
-                        height = layout.height + (asks ? metrics.buddyField + Space.gap : 0)
+                        height = layout.height + (hasField || threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                         return
                     }
                     let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
