@@ -30,11 +30,13 @@ enum Buddy: CaseIterable {
 
         private static let t3Code = of("t3_code", name: SettingMeta.groupLabel("helper.waiting"))
         private static let claudeCode = of("claude_code", name: CoreCopy.connectionClaudeCode)
+        private static let codex = of("codex", name: CoreCopy.connectionCodex)
 
         static func forAlert(_ alert: HelperAlert) -> Source? {
             switch alert.source {
             case "t3_code": .t3Code
             case "claude_code": .claudeCode
+            case "codex": .codex
             default: nil
             }
         }

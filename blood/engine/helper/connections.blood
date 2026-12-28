@@ -79,6 +79,7 @@ pub fn onset.engine.helper.Desk.connections(d: onset.engine.helper.Desk, around:
     [
         t3_code(d, around.support)
         d.agent_row(onset.engine.agents.CLAUDE_CODE, around.support)
+        d.agent_row(onset.engine.agents.CODEX, around.support)
         agenda("calendar", onset.core.copy.CONNECTION_CALENDAR, onset.core.copy.CONNECTION_CALENDAR_ABOUT, around.calendar)
         agenda("reminders", onset.core.copy.CONNECTION_REMINDERS, onset.core.copy.CONNECTION_REMINDERS_ABOUT, around.reminders)
     ]

@@ -462,6 +462,15 @@ windows = { status = "not-started", note = "the rules are only in the engine in 
 ios = { status = "not-applicable", note = "an iPhone has no terminal", checked = "" }
 
 [[features]]
+id = "codex-alerts"
+group = "ui"
+title = "Alerts when a Codex session in a terminal waits, has finished or has failed"
+settings = []
+mac = { status = "partial", note = ", off until Codex is connected on the Buddy page, with one click. As with Claude Code, by hooks in `hooks.json` of the Codex folder. Codex asks the user about them at its next start, and the row says so. A question is told after 15 seconds. A command that the user allowed and that runs for longer than that is told as one that waits. Says nothing about sessions of T3 Code and other apps. Not tried yet with a real account", checked = "The same tests as for Claude Code. Codex 0.177.4 itself against a made-up service, once by hand, but for a permission" }
+windows = { status = "not-started", note = "the rules are only in the engine in Blood. The helper is only built for the Mac", checked = "" }
+ios = { status = "not-applicable", note = "an iPhone has no terminal", checked = "" }
+
+[[features]]
 id = "calendar-and-reminders"
 group = "ui"
 title = "Tells what is coming up in the calendar and the reminders"
