@@ -171,3 +171,22 @@ fn restarts_go_and_the_list_the_figures_and_the_names_stay() {
         }
     }
 }
+
+#[test]
+fn a_hundred_percent_is_a_figure_without_its_a() {
+    for (said, want) in [
+        ("I am hundred percent sure.", "I am 100% sure."),
+        ("Hundred percent.", "100%."),
+        ("Yeah, hundred percent!", "Yeah, 100%!"),
+        ("Hundred and ten percent.", "110%."),
+        ("It costs hundred dollars.", "It costs $100."),
+        ("I agree a hundred per cent.", "I agree 100%."),
+        ("It grew 5 per cent.", "It grew 5%."),
+        ("A few hundred percent.", "A few hundred percent."),
+        ("Several hundred dollars.", "Several hundred dollars."),
+        ("Hundred people came.", "Hundred people came."),
+    ] {
+        let got = polish_with_rules(said, &Mode::clean(), &[], Formatting::Smart).unwrap();
+        assert_eq!(got, want);
+    }
+}

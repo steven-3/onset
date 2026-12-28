@@ -923,6 +923,9 @@ fn amount_at(words: &[Word<'_>], i: usize, figures: Figures) -> Option<(String, 
 /// "A hundred and twenty", "a hundred percent", "about a hundred tickets". "A hundred times" and
 /// "a hundred and one reasons" are figures of speech.
 fn a_hundred(words: &[Word<'_>], i: usize) -> Option<Phrase> {
+    if words[i].is("hundred") {
+        return bare_hundred(words, i);
+    }
     if !words[i].is("a") || !words[i].trail.is_empty() {
         return None;
     }
@@ -936,11 +939,41 @@ fn a_hundred(words: &[Word<'_>], i: usize) -> Option<Phrase> {
         .get(phrase.end)
         .filter(|_| words[phrase.end - 1].trail.is_empty());
     let of_speech = next.is_some_and(|w| w.is_any(OF_SPEECH));
-    let counted = next.is_some_and(|w| w.is_any(UNITS)) || counts_something(words, phrase.end);
+    let counted = next.is_some_and(|w| w.is_any(UNITS))
+        || is_per_cent(words, phrase.end)
+        || counts_something(words, phrase.end);
     (!of_speech && (exact || next.is_some() && counted)).then_some(Phrase {
         words: phrase.words + 1,
         ..phrase
     })
+}
+
+/// "Hundred percent" and "hundred dollars", as people say it and recognizers write it without the
+/// "a". "A few hundred percent" is no number.
+fn bare_hundred(words: &[Word<'_>], i: usize) -> Option<Phrase> {
+    if i > 0 && words[i - 1].trail.is_empty() && words[i - 1].is_any(NOT_ONE_HUNDRED) {
+        return None;
+    }
+    let phrase = phrase_from(words, i, Some((1, Class::Unit)))?;
+    let has_unit = !phrase.ordinal
+        && words[phrase.end - 1].trail.is_empty()
+        && (is_per_cent(words, phrase.end)
+            || words
+                .get(phrase.end)
+                .is_some_and(|w| w.is_any(&["percent", "dollars"])));
+    has_unit.then_some(phrase)
+}
+
+const NOT_ONE_HUNDRED: &[&str] = &["few", "several", "couple", "many", "of", "half", "some"];
+
+/// "Per cent", as some write it.
+fn is_per_cent(words: &[Word<'_>], at: usize) -> bool {
+    words
+        .get(at)
+        .is_some_and(|w| w.is("per") && w.trail.is_empty())
+        && words
+            .get(at + 1)
+            .is_some_and(|w| w.is("cent") && w.lead.is_empty())
 }
 
 const OF_SPEECH: &[&str] = &[
@@ -1000,6 +1033,9 @@ fn with_unit(words: &[Word<'_>], at: usize, digits: &str) -> Option<(String, usi
     let unit = words.get(at)?;
     if !unit.lead.is_empty() {
         return None;
+    }
+    if is_per_cent(words, at) {
+        return Some((format!("{digits}%{}", words[at + 1].trail), at + 2));
     }
     if unit.is("percent") {
         return Some((format!("{digits}%{}", unit.trail), at + 1));

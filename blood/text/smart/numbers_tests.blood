@@ -27,6 +27,21 @@ test "money, shares, dates and versions" {
     assert_written("Set the opacity to point five.", "Set the opacity to 0.5.")
 }
 
+test "a hundred percent without its a" {
+    assert_written("I am hundred percent sure.", "I am 100% sure.")
+    assert_written("Hundred percent.", "100%.")
+    assert_written("Yeah, hundred percent!", "Yeah, 100%!")
+    assert_written("Hundred and ten percent", "110%")
+    assert_written("It costs hundred dollars.", "It costs $100.")
+    assert_written("I agree a hundred per cent.", "I agree 100%.")
+    assert_written("About fifty per cent of them", "About 50% of them")
+    assert_written("It grew 5 per cent", "It grew 5%")
+    assert_written("A few hundred percent", "A few hundred percent")
+    assert_written("Several hundred dollars", "Several hundred dollars")
+    assert_written("two or three hundred percent", "two or three hundred percent")
+    assert_written("Hundred people came", "Hundred people came")
+}
+
 test "figures of speech and two numbers side by side stay" {
     assert_written("I told you a hundred times", "I told you a hundred times")
     assert_written("the eleventh hour", "the eleventh hour")

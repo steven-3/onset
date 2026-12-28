@@ -772,6 +772,7 @@ priv fn digits_at(words: [onset.text.smart.words.Word], i: u64) -> Option<Writte
 /// "A hundred and twenty", "a hundred percent", "about a hundred tickets". "A hundred times" and "a
 /// hundred and one reasons" are figures of speech.
 priv fn a_hundred(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> {
+    if words[i].is("hundred") { return bare_hundred(words, i) }
     if words[i].trail.len() > 0 || !words[i].is("a") || i + 1 >= words.len() || !(words[i + 1].lower() is "hundred" | "thousand") { return .None }
     if i > 0 && words[i - 1].lower() is "half" | "many" { return .None }
     let .Some(phrase) = phrase_from(words, i + 1, true) else { return .None }
@@ -780,9 +781,23 @@ priv fn a_hundred(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase
     } else {
         let next = words[phrase.end].lower()
         if is_figure_of_speech(next) { return .None }
-        if phrase.end == i + 2 && !is_unit(next) && !onset.text.smart.counts.counts_something(words, phrase.end) { return .None }
+        if phrase.end == i + 2 && !is_unit(next) && !is_per_cent(words, phrase.end) && !onset.text.smart.counts.counts_something(words, phrase.end) { return .None }
     }
     .Some(Phrase { words: phrase.words + 1, ..phrase })
+}
+
+/// "Hundred percent" and "hundred dollars", as people say it and recognizers write it without the "a". "A few
+/// hundred percent" is no number.
+priv fn bare_hundred(words: [onset.text.smart.words.Word], i: u64) -> Option<Phrase> {
+    if i > 0 && words[i - 1].trail.len() == 0 && words[i - 1].lower() is "few" | "several" | "couple" | "many" | "of" | "half" | "some" { return .None }
+    let .Some(phrase) = phrase_from(words, i, true) else { return .None }
+    if phrase.ordinal || words[phrase.end - 1].trail.len() > 0 || phrase.end >= words.len() { return .None }
+    if is_per_cent(words, phrase.end) || words[phrase.end].lower() is "percent" | "dollars" { .Some(phrase) } else { .None }
+}
+
+/// "Per cent", as some write it.
+priv fn is_per_cent(words: [onset.text.smart.words.Word], at: u64) -> bool {
+    at + 1 < words.len() && words[at].is("per") && words[at].trail.len() == 0 && words[at + 1].is("cent") && words[at + 1].lead.len() == 0
 }
 
 priv fn is_figure_of_speech(word: str) -> bool {
@@ -823,6 +838,7 @@ priv fn is_plural_number(word: str) -> bool {
 priv fn with_unit(words: [onset.text.smart.words.Word], at: u64, digits: str) -> Option<Written> {
     if at >= words.len() || words[at].lead.len() > 0 { return .None }
     let text = ""
+    if is_per_cent(words, at) { return with_trail(words, "$digits%", at + 2) }
     match words[at].lower() {
         "percent" => {
             text.push(digits)
