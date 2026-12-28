@@ -394,6 +394,11 @@ impl FfiHelperDesk {
             .into()
     }
 
+    /// See `HelperDesk::talk_part`.
+    pub fn talk_part(&self, id: u64, text: String) -> bool {
+        self.desk().talk_part(id, &text)
+    }
+
     pub fn talk_done(&self, done: FfiTalkDone, now: u64) {
         self.desk().talk_done(done.into(), now);
     }

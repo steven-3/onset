@@ -115,6 +115,11 @@ final class RecordingPill {
     var onBusyChange: (() -> Void)?
     var onAlertHover: ((Bool) -> Void)?
     var onAlertAction: ((PillView.Action) -> Void)?
+    var announce: (String) -> Void = { message in
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
+    }
     /// The small menu of a card, while it is open.
     private var more: NSMenu?
     /// Opens that menu below its button. A check picks from it by itself.
@@ -136,6 +141,10 @@ final class RecordingPill {
         self.view = view
         view.action = { [weak self] action in self?.perform(action) }
         view.onHover = { [weak self] over in self?.onAlertHover?(over) }
+        view.onCardSettled = { [weak self] in
+            guard let self, panel.isVisible, panel.frame.height > self.view.intrinsicContentSize.height else { return }
+            place(on: panel.currentScreen())
+        }
         view.wantsLayer = true
         panel.setContentSize(view.intrinsicContentSize)
         panel.contentView = view
@@ -161,11 +170,9 @@ final class RecordingPill {
         }
         guard !busy, state != .alert(alert) else { return }
         show(.alert(alert), question: alert.mark == .asking ? question : "")
-        // The full answer, including its Copy button, is announced once.
-        if alert.mark == .answer && alert.button.isEmpty { return }
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-            .announcement: PillState.alert(alert).message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
-        ])
+        // Wait for the finished answer. Reading each fragment would interrupt the previous one.
+        if alert.mark == .asking || (alert.mark == .answer && alert.button.isEmpty) { return }
+        announce(PillState.alert(alert).message)
     }
 
     func shows(_ thread: String) -> Bool {
@@ -313,7 +320,10 @@ final class RecordingPill {
         let size = view.intrinsicContentSize
         view.show(value, words: question.isEmpty ? words : Self.preview(question), levels: waveform.levels, appearing: !panel.isVisible)
         panel.ignoresMouseEvents = !view.hasActions
-        if !panel.isVisible || previous?.buddy == nil || value.buddy == nil || view.intrinsicContentSize != size {
+        // A final answer can lose an unfinished sentence. Give the ink time to contract before
+        // cutting the window down to size, so the bottom edge never jumps.
+        let sameCard = panel.isVisible && previous?.buddy != nil && value.buddy != nil
+        if !sameCard || (view.intrinsicContentSize != size && view.intrinsicContentSize.height >= view.displayed.height) {
             place(on: display)
         }
         if (previous?.completed == true) != value.completed || previous?.buddy != value.buddy { onIndicatorChange?() }

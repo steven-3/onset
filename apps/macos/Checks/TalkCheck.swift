@@ -89,6 +89,15 @@ extension Behavior {
         try await settle(1200)
         precondition(card == nil, "\(String(describing: card))")
 
+        // The words that are there show before the rest, without Copy.
+        engine.answerParts = ["About **384", "About **384,000**"]
+        say("How far is the moon?")
+        try await settle()
+        precondition(card?.mark == .answer && card?.line == "About 384,000" && card?.button == "", "\(String(describing: card))")
+        agent.receive(.escape)
+        try await settle(1200)
+        precondition(card == nil, "\(String(describing: card))")
+
         try await checkConversation()
 
         // The reminder as EventKit gets it, on no list.
@@ -121,7 +130,7 @@ extension Behavior {
         }
         let windows = [window(1, 7, layer: 25), window(2, 8), window(3, 7, side: 1), window(4, 7), window(5, 7)]
         precondition(SystemScreenshots.window(of: 7, in: windows) == 4 && SystemScreenshots.window(of: 9, in: windows) == nil)
-        print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, Escape")
+        print("PASS talking to Onset: off by default, screenshots, reminders with Undo, questions only with a service, answers that grow, Escape")
     }
 
     private static func checkConversation() async throws {
@@ -130,11 +139,16 @@ extension Behavior {
         let sample = HelperSample()
         sample.say(question)
         let thinking = sample.view().alert!
-        sample.say(question, { .answered(id: $0, answer: "About 384,000 kilometres away. Light takes a little over a second to get there.") })
+        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth."
+        let long = first + " The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again."
+        sample.say(question, { .answered(id: $0, answer: long) })
         let reply = sample.view().alert!
+        precondition(reply.line == first)
         for notch in [nil, CGSize(width: 200, height: 38)] as [CGSize?] {
             ScreenLayout.pretendNotch = notch
             let pill = RecordingPill(engine: MockEngineClient(), chooseModel: {})
+            var announcements: [String] = []
+            pill.announce = { announcements.append($0) }
             pill.receive(.talkStarted)
             pill.receive(.statusChanged(.recording(.hold)))
             pill.receive(.partialText(question))
@@ -149,22 +163,27 @@ extension Behavior {
             pill.receive(.statusChanged(.ready))
             pill.tell(thinking, question: question)
             precondition(view.accessibilityLabel() == "Thinking…" && view.accessibilityValue() as? String == question)
-            for count in [5, 14, 42, 58, reply.line.count] {
+            for count in [5, 14, 42, 58, reply.line.count, 240, 243, 246, 249, 252, 255] {
                 var next = reply
-                if count < reply.line.count {
-                    next.line = String(reply.line.prefix(count))
-                    next.step = .nothing
-                    next.button = ""
-                }
+                next.line = String(long.prefix(count))
+                next.step = .nothing
+                next.button = ""
                 pill.tell(next)
-                try await Task.sleep(for: .milliseconds(60))
+                try await Task.sleep(for: .milliseconds(50))
                 let frame = view.displayed
                 precondition(window.isVisible && window.frame.maxY == anchor && frame.width == width)
                 precondition(frame.alpha == 1 && frame.layers.count == 1 && frame.layers[0].weight == 1)
                 precondition(frame.layers[0].face.message.joined(separator: " ") == next.line.trimmingCharacters(in: .whitespaces))
             }
+            precondition(announcements.isEmpty && view.button(for: .copyAnswer) == nil)
             try await Task.sleep(for: .milliseconds(250))
-            precondition(view.bounds.height >= view.displayed.height && view.button(for: .copyAnswer) != nil)
+            let tall = view.displayed.height
+            pill.tell(reply)
+            precondition(view.displayed.height == tall && window.frame.maxY == anchor)
+            try await Task.sleep(for: .milliseconds(250))
+            precondition(view.displayed.height < tall && view.bounds.height == view.intrinsicContentSize.height)
+            precondition(window.frame.maxY == anchor && view.button(for: .copyAnswer) != nil)
+            precondition(announcements == [PillState.alert(reply).message])
             var copied: PillView.Action?
             pill.onAlertAction = { copied = $0 }
             try press(CoreCopy.copy)
@@ -173,7 +192,7 @@ extension Behavior {
             try await Task.sleep(for: .milliseconds(300))
             precondition(pill.isGone)
         }
-        print("PASS speech and growing answers share a stationary card, with Copy and no intervening fade")
+        print("PASS speech, growing answers and a shorter final sentence share one card, with Copy and one announcement")
     }
 }
 #endif

@@ -257,8 +257,7 @@ fn polish_traced(
 fn figures_for(kind: &ModeKind) -> Figures {
     match kind {
         ModeKind::Professional => Figures::Formal,
-        ModeKind::Raw | ModeKind::Clean | ModeKind::Custom { .. } => Figures::Plain,
-        ModeKind::Prompt | ModeKind::Casual => Figures::Terse,
+        _ => Figures::Plain,
     }
 }
 

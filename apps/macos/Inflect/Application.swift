@@ -321,9 +321,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 window.toolbarStyle = .unified
                 window.titlebarSeparatorStyle = .none
             }
-            let root = content().onset(store).ignoresSafeArea().alert("Onset", isPresented: Binding(
-                get: { [store] in store.error != nil }, set: { [store] in if !$0 { store.error = nil } }
-            )) { Button("OK") { [store] in store.error = nil } } message: { [store] in Text(store.error ?? "") }
+            let root = content().modifier(ErrorAlert()).onset(store).ignoresSafeArea()
             let host = NSHostingView(rootView: root)
             host.sizingOptions = []
             window.contentView = host
@@ -400,5 +398,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard store.engine.isDemo else { return }
         popover?.performClose(nil)
         store.engine.playDemo()
+    }
+}
+
+/// Says in a window what went wrong. A view of its own, because only one that reads `error` in its
+/// body notices a new one.
+struct ErrorAlert: ViewModifier {
+    @Environment(Store.self) private var store
+
+    func body(content: Content) -> some View {
+        content.alert("Onset", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } }),
+                      presenting: store.error) { _ in Button("OK") {} } message: { Text($0) }
     }
 }

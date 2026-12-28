@@ -908,7 +908,10 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.due", SettingValue::Bool(v)) => settings.helper.due = v,
         ("helper.today", SettingValue::Bool(v)) => settings.helper.today = v,
         ("helper.talk", SettingValue::Bool(v)) => {
-            change_shortcuts(settings, |settings| settings.helper.talk = v)?;
+            change_shortcuts(settings, |settings| {
+                settings.helper.talk = v;
+                settings.free_talk_shortcut();
+            })?;
         }
         ("helper.talk_shortcut", SettingValue::Shortcut(binding)) => {
             change_shortcuts(settings, |settings| settings.helper.talk_shortcut = binding)?;
@@ -1193,8 +1196,7 @@ mod tests {
         // The same goes for the one that talks to Onset.
         let on = SettingValue::Bool(true);
         set_setting(&mut settings, "helper.talk_shortcut", keys("F9")).unwrap();
-        assert!(set_setting(&mut settings, "helper.talk", on.clone()).is_err());
-        set_setting(&mut settings, "helper.talk_shortcut", keys("Right Command")).unwrap();
+        // Turning it on takes other keys than those of another shortcut.
         set_setting(&mut settings, "helper.talk", on).unwrap();
         assert!(set_setting(&mut settings, "helper.talk_shortcut", keys("F10")).is_err());
         assert!(set_setting(&mut settings, "hotkey", keys("Right Command+D")).is_err());

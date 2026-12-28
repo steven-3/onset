@@ -497,7 +497,8 @@ final class PillView: NSView {
 
     private var face: Face
     private(set) var displayed: Frame
-    private var animation: Task<Void, Never>?
+    private var animation: (task: Task<Void, Never>, target: Frame)?
+    var onCardSettled: (() -> Void)?
     private var levels: [Float]
     var state: PillState { face.state }
     var action: ((Action) -> Void)?
@@ -538,7 +539,12 @@ final class PillView: NSView {
               oldSize != bounds.size, bounds.width > 0 else { return }
         displayed.height = min(displayed.height, bounds.height)
         displayed.width = min(displayed.width, bounds.width - (notch == nil ? 0 : 2 * NotchLayout.flare))
-        change()
+        if face.scene == .buddy, oldSize.width == bounds.width {
+            // The text was already laid out. Only the buttons and tracking area moved.
+            configure()
+        } else {
+            change()
+        }
         reshape()
     }
 
@@ -593,7 +599,7 @@ final class PillView: NSView {
     /// Moves the bar between the notch and its place below the menu bar.
     func wrap(around notch: CGSize?) {
         guard notch != face.notch else { return }
-        animation?.cancel()
+        animation?.task.cancel()
         animation = nil
         face = Face(state: face.state, words: face.words, notch: notch)
         displayed = .settled(face)
@@ -643,21 +649,30 @@ final class PillView: NSView {
     }
 
     private func animate(to target: Frame, duration: Double, completion: (() -> Void)? = nil) {
-        animation?.cancel()
+        // A new word can arrive every 50 ms. Keep the current clock until the next line break.
+        if let going = animation?.target, target.alpha == 1, going.alpha == 1,
+           going.layers.last?.face.scene == .buddy, target.layers.last?.face.scene == .buddy,
+           going.width == target.width, going.height == target.height {
+            animation?.target = target
+            return
+        }
+        animation?.task.cancel()
         var start = displayed
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             // Nothing moves. What the bar shows still fades.
             (start.width, start.height, start.leading, start.trailing) = (target.width, target.height, target.leading, target.trailing)
         }
-        animation = Motion.play(for: duration) { [weak self] fraction in
-            guard let self else { return }
+        let task = Motion.play(for: duration) { [weak self] fraction in
+            guard let self, let target = animation?.target else { return }
             displayed = start.toward(target, fraction: fraction)
             reshape()
             if fraction == 1 {
                 animation = nil
+                if target.alpha == 1, face.scene == .buddy { onCardSettled?() }
                 completion?()
             }
         }
+        animation = (task, target)
     }
 
     private func reshape() {

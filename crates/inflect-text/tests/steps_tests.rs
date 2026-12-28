@@ -39,7 +39,7 @@ fn a_correction_reaches_into_lists_mails_commands_and_numbers() {
             Notes,
             "We need three things. One, a ladder, no, a step stool. Two, white paint. Three, two \
              brushes.",
-            "We need three things:\n1. A step stool\n2. White paint\n3. Two brushes",
+            "We need 3 things:\n1. A step stool\n2. White paint\n3. Two brushes",
         ),
         // The number of an item belongs to the list, and is no number to correct.
         (

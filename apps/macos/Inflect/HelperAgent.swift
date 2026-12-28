@@ -418,7 +418,12 @@ final class HelperAgent {
         case .shot(let of, let copies): shoot(of, copies: copies)
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
         case .ask(let id, let system, let user):
-            Task { [weak self, engine] in self?.did(await engine.answer(id, system: system, user: user)) }
+            Task { [weak self, engine] in
+                let done = await engine.answer(id, system: system, user: user) { text in
+                    if let self, self.desk.talkPart(id: id, text: text) { self.refresh() }
+                }
+                self?.did(done)
+            }
         }
         refresh(question: words)
     }

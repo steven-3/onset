@@ -13,6 +13,7 @@ use inflect_core::{
     VocabEntry, VocabId, VocabSource, WarmPolicy, WebPage, copy,
 };
 use inflect_core::{InputHolder, SecretField, SecretWhy};
+use inflect_engine::{AgendaOffset, AgendaZone, HelperDesk, HelperScreen, TalkDone, TalkOrder};
 use inflect_engine::{
     ClassificationKind, ConnectionVerdict, DiskUsage, DownloadCancel, Engine, EngineAdapters,
     GgufInspection, HelperPids, HistoryQuery, HistoryStore, HuggingFaceCandidate, HuggingFaceRepo,
@@ -20,6 +21,8 @@ use inflect_engine::{
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -1239,6 +1242,8 @@ struct FakeLlmBehavior {
     warm_error: Arc<Mutex<Option<String>>>,
     /// Apple's on-device model, on a Mac whose app has the helper for it.
     apple: Arc<Mutex<Option<FakeLlmBehavior>>>,
+    /// Services are asked over HTTP, as the app does it. The address is a [`Service`].
+    over_http: Arc<AtomicBool>,
 }
 
 impl FakeLlmBehavior {
@@ -1264,6 +1269,7 @@ impl FakeLlmBehavior {
             alive: Arc::new(AtomicBool::new(false)),
             warm_error: Arc::default(),
             apple: Arc::default(),
+            over_http: Arc::default(),
         }
     }
 }
@@ -1367,11 +1373,14 @@ impl LlmProviderFactory for FakeLlmBehavior {
     fn build(
         &self,
         config: &ProviderConfig,
-        _secrets: &dyn SecretStore,
+        secrets: &dyn SecretStore,
         _warm: WarmPolicy,
     ) -> Result<Arc<dyn LlmProvider>> {
         self.build_count.fetch_add(1, Ordering::SeqCst);
         self.built.lock().unwrap().push(config.clone());
+        if self.over_http.load(Ordering::SeqCst) {
+            return Ok(Arc::from(inflect_llm::build_provider(config, secrets)?));
+        }
         Ok(Arc::new(FakeLlmProvider {
             id: config.id.clone(),
             made_for_dictation: matches!(&config.kind, ProviderKind::LocalLlama { model }
@@ -7416,7 +7425,7 @@ fn words_for_a_password_field_in_a_terminal_reach_no_language_model() {
     assert_eq!(style_choices(&rig)[0].style, None);
     assert_eq!(style_choices(&rig)[0].mode, ModeId::clean());
     let history = rig.engine.history().unwrap();
-    assert!(history[0].final_text.contains("hunter two"));
+    assert!(history[0].final_text.contains("hunter 2"));
     assert!(history[0].sensitive);
     assert_eq!(history[0].style, None);
 }
@@ -9676,6 +9685,22 @@ fn talk_left_nothing(rig: &Rig) {
 }
 
 #[test]
+fn talking_to_onset_turns_on_beside_a_dictation_with_the_same_keys() {
+    let rig = Rig::logged("talk-keys", "hello");
+    let mut settings = rig.engine.settings();
+    settings.hotkey = settings.helper.talk_shortcut.clone();
+    rig.engine.update_settings(settings.clone()).unwrap();
+    settings.helper.talk = true;
+    rig.engine.update_settings(settings.clone()).unwrap();
+    let kept = rig.engine.settings();
+    assert!(kept.helper.talk);
+    assert_eq!(kept.hotkey, settings.hotkey);
+    assert_ne!(kept.helper.talk_shortcut, settings.hotkey);
+    let bound = rig.hotkey.talk.lock().unwrap().clone();
+    assert_eq!(bound, Some(kept.helper.talk_shortcut));
+}
+
+#[test]
 fn what_is_said_to_onset_goes_to_the_helper_and_nowhere_else() {
     let rig = Rig::logged("talk", "um when does the harbour open");
     use_remote_rewrite(&rig);
@@ -9756,7 +9781,10 @@ fn a_question_goes_only_to_the_service_that_may_answer() {
     let rig = Rig::logged("talk-answer", "hello");
     use_remote_rewrite(&rig);
     turn_talk_on(&rig);
-    let ask = || rig.engine.answer("Be short.", "How deep is the harbour?");
+    let ask = || {
+        rig.engine
+            .answer("Be short.", "How deep is the harbour?", &mut |_| {})
+    };
     assert_eq!(ask().unwrap_err(), NoAnswer::Off);
     assert!(rig.llm.seen_user_prompts.lock().unwrap().is_empty());
 
@@ -9812,7 +9840,7 @@ fn a_dictation_can_start_while_an_answer_is_awaited() {
     let gate = Gate::closed();
     *rig.llm.gate.lock().unwrap() = Some(gate.clone());
     std::thread::scope(|scope| {
-        let asked = scope.spawn(|| rig.engine.answer("", "Why?"));
+        let asked = scope.spawn(|| rig.engine.answer("", "Why?", &mut |_| {}));
         while rig.llm.seen_user_prompts.lock().unwrap().is_empty() {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -9832,4 +9860,315 @@ fn escape_closes_a_card_only_while_talking_is_on() {
     turn_talk_on(&rig);
     rig.hotkey.emit(HotkeyEventKind::Cancel, now_ms());
     assert!(wait_count(&rig, 1, |e| matches!(e, ObservedEvent::Escape)));
+}
+
+/// A request as it arrived at a [`Service`], and on which of its connections.
+#[derive(Clone)]
+struct Got {
+    at: Instant,
+    connection: usize,
+    request: String,
+}
+
+/// A made-up service on this computer that writes `pieces`.
+struct Service {
+    address: String,
+    seen: Arc<Mutex<Vec<Got>>>,
+}
+
+impl Service {
+    /// `to_connect`: what a new connection costs. Each piece comes after its wait.
+    fn start(to_connect: Duration, pieces: Vec<(Duration, &'static str)>, breaks: bool) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let service = Self {
+            address,
+            seen: Arc::clone(&seen),
+        };
+        std::thread::spawn(move || {
+            for (connection, stream) in listener.incoming().flatten().enumerate() {
+                let (seen, pieces) = (Arc::clone(&seen), pieces.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(to_connect);
+                    Self::serve(stream, connection, &seen, &pieces, breaks)
+                });
+            }
+        });
+        service
+    }
+
+    fn serve(
+        mut stream: TcpStream,
+        connection: usize,
+        seen: &Mutex<Vec<Got>>,
+        pieces: &[(Duration, &str)],
+        breaks: bool,
+    ) -> Option<()> {
+        stream.set_nodelay(true).ok()?;
+        let mut reader = BufReader::new(stream.try_clone().ok()?);
+        loop {
+            let (mut request, mut length) = (String::new(), 0);
+            while !request.ends_with("\r\n\r\n") {
+                let from = request.len();
+                if reader.read_line(&mut request).ok()? == 0 {
+                    return None;
+                }
+                let line = request[from..].to_lowercase();
+                if let Some(value) = line.strip_prefix("content-length:") {
+                    length = value.trim().parse().ok()?;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).ok()?;
+            request.push_str(&String::from_utf8_lossy(&body));
+            let asks = request.starts_with("POST ");
+            let at = Instant::now();
+            seen.lock().unwrap().push(Got {
+                at,
+                connection,
+                request,
+            });
+            if !asks {
+                let none = "HTTP/1.1 401 No\r\nContent-Length: 40\r\n\r\n";
+                stream.write_all(none.as_bytes()).ok()?;
+                continue;
+            }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                        Transfer-Encoding: chunked\r\n\r\n";
+            stream.write_all(head.as_bytes()).ok()?;
+            let mut send = |event: &str| {
+                let event = format!("data: {event}\n\n");
+                write!(stream, "{:x}\r\n{event}\r\n", event.len()).ok()
+            };
+            for (wait, piece) in pieces {
+                std::thread::sleep(*wait);
+                send(&serde_json::json!({"choices": [{"delta": {"content": piece}}]}).to_string())?;
+            }
+            if breaks {
+                return None;
+            }
+            send("[DONE]")?;
+            stream.write_all(b"0\r\n\r\n").ok()?;
+            // By the next question a real one has closed it long ago.
+            return None;
+        }
+    }
+}
+
+/// An engine whose questions go to `service`.
+fn rig_that_asks(label: &str, words: &str, service: &Service) -> Rig {
+    let rig = Rig::new(label, words);
+    rig.llm.over_http.store(true, Ordering::SeqCst);
+    rig.engine
+        .create_provider(ProviderConfig {
+            id: ProviderId::new("made-up"),
+            name: "Made-up".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: service.address.clone(),
+                model: "test".to_owned(),
+                key: None,
+            },
+        })
+        .unwrap();
+    change_settings(&rig, |settings| {
+        settings.helper.talk = true;
+        settings.helper.answers = Some(ProviderId::new("made-up"));
+    });
+    rig
+}
+
+const PIECES: [&str; 8] = [
+    "The moon ",
+    "is about ",
+    "384,000 km ",
+    "away. ",
+    "Light needs ",
+    "a little ",
+    "over ",
+    "a second.",
+];
+
+/// The steps from letting go of the key to the words on the card, for services that differ. The
+/// recognizer is made up and takes no time. `TALK_ROUNDS=9 cargo test -p inflect-engine --test
+/// engine_runtime from_the_key -- --nocapture` prints their medians.
+#[test]
+fn from_the_key_to_the_words_on_the_card() {
+    let ms = Duration::from_millis;
+    let zone = || AgendaZone {
+        offsets: vec![AgendaOffset {
+            since: 0,
+            seconds: 0,
+        }],
+        twelve_hours: false,
+    };
+    let screen = HelperScreen {
+        free: true,
+        bar_free: true,
+        away: false,
+        menu_open: false,
+        idle_ms: 0,
+    };
+    println!(
+        "| service | key up to words | to order | to service | to first words shown | to whole answer | all to first words | connections |"
+    );
+    for (name, to_connect, first, then) in [
+        ("answers at once", 0, 0, 0),
+        ("needs 300 ms, then 30 ms a piece", 0, 300, 30),
+        ("the same, and 100 ms for a new connection", 100, 300, 30),
+    ] {
+        let pieces = PIECES.iter().enumerate();
+        let pieces = pieces.map(|(at, piece)| (ms(if at == 0 { first } else { then }), *piece));
+        let service = Service::start(ms(to_connect), pieces.collect(), false);
+        let rig = rig_that_asks("talk-speed", "how far is the moon", &service);
+        let mut steps: Vec<[f64; 6]> = Vec::new();
+        let rounds = std::env::var("TALK_ROUNDS").map_or(1, |it| it.parse().unwrap());
+        for round in 1..=rounds {
+            talk(&rig, speech_samples(4_800));
+            rig.audio.push_chunk(silence_samples(8_000));
+            while service.seen.lock().unwrap().len() < 2 * round - 1 {
+                assert_ne!(rig.engine.status(), EngineStatus::Ready, "nobody talks");
+                std::thread::sleep(ms(5));
+            }
+            std::thread::sleep(ms(300));
+            let up = Instant::now();
+            rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+            assert!(wait_count(&rig, round, is_talk));
+            let heard = Instant::now();
+            let settings = rig.engine.settings();
+            let mut desk = HelperDesk::default();
+            let order = desk.talked(
+                "how far is the moon",
+                &settings.helper,
+                Some("Made-up"),
+                &zone(),
+                now_ms(),
+            );
+            let TalkOrder::Ask { id, system, user } = order else {
+                panic!("{order:?}");
+            };
+            let ordered = Instant::now();
+            let mut words = None;
+            let mut on_part = |text: &str| {
+                assert!(desk.talk_part(id, text), "{text}");
+                let shown = desk
+                    .view(&settings.helper, &screen, now_ms())
+                    .alert
+                    .unwrap();
+                assert!(PIECES.concat().starts_with(&shown.line), "{}", shown.line);
+                words.get_or_insert_with(Instant::now);
+            };
+            let answer = rig.engine.answer(&system, &user, &mut on_part);
+            let answer = answer.expect("an answer");
+            desk.talk_done(TalkDone::Answered { id, answer }, now_ms());
+            let shown = desk
+                .view(&settings.helper, &screen, now_ms())
+                .alert
+                .unwrap();
+            assert_eq!(shown.line, PIECES.concat());
+            let whole = Instant::now();
+            let words = words.unwrap_or(whole);
+            let seen = service.seen.lock().unwrap().clone();
+            let [.., opened, question] = &seen[..] else {
+                panic!("nothing opened the connection");
+            };
+            assert!(opened.at < up, "it was opened too late");
+            assert_eq!(opened.connection, question.connection);
+            let asked = question.at;
+            if then > 0 {
+                assert!(
+                    whole - words > ms(100),
+                    "the first words waited for the last"
+                );
+            }
+            let between = |from: Instant, to: Instant| (to - from).as_secs_f64() * 1e3;
+            steps.push([
+                between(up, heard),
+                between(heard, ordered),
+                between(ordered, asked),
+                between(asked, words),
+                between(asked, whole),
+                between(up, words),
+            ]);
+        }
+        let median = |step: usize| {
+            let mut all: Vec<f64> = steps.iter().map(|it| it[step]).collect();
+            all.sort_by(f64::total_cmp);
+            format!("{:.1}", all[all.len() / 2])
+        };
+        let connections = service
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|it| it.connection)
+            .max()
+            .unwrap()
+            + 1;
+        println!(
+            "| {name} | {} | {connections} for {rounds} |",
+            (0..6).map(median).collect::<Vec<_>>().join(" | ")
+        );
+    }
+}
+
+#[test]
+fn the_connection_for_a_question_opens_with_the_talk_key_alone_and_says_nothing() {
+    let service = Service::start(Duration::ZERO, vec![(Duration::ZERO, "Far.")], false);
+    let rig = rig_that_asks("talk-connect", "how far is the moon", &service);
+    rig.secrets
+        .set(&SecretRef::new("made-up-key"), "sk-secret")
+        .unwrap();
+    rig.engine
+        .update_provider(ProviderConfig {
+            id: ProviderId::new("made-up"),
+            name: "Made-up".to_owned(),
+            kind: ProviderKind::OpenAiCompatible {
+                base_url: service.address.clone(),
+                model: "secret-model".to_owned(),
+                key: Some(SecretRef::new("made-up-key")),
+            },
+        })
+        .unwrap();
+    let round = |turn: usize| {
+        talk(&rig, speech_samples(4_800));
+        rig.hotkey.emit(HotkeyEventKind::Up, now_ms());
+        assert!(wait_count(&rig, turn, is_talk));
+        wait_idle(&rig);
+        std::thread::sleep(Duration::from_millis(100));
+        service.seen.lock().unwrap().clone()
+    };
+    dictate(&rig, speech_samples(4_800), "How far is the moon");
+    assert!(service.seen.lock().unwrap().is_empty(), "for a dictation");
+
+    let seen = round(1);
+    assert_eq!(seen.len(), 1);
+    let said = seen[0].request.to_lowercase();
+    assert!(said.starts_with("head /v1 http/1.1\r\n"), "{said}");
+    for private in [
+        "moon",
+        "secret",
+        "authorization",
+        "cookie",
+        "content-length",
+    ] {
+        assert!(!said.contains(private), "{private} went out: {said}");
+    }
+
+    change_settings(&rig, |settings| settings.helper.answers = None);
+    assert_eq!(round(2).len(), 1, "no service may answer");
+}
+
+#[test]
+fn an_answer_that_breaks_off_is_a_failure_after_its_words_were_told() {
+    let wait = Duration::from_millis(80);
+    let pieces = vec![(wait, "About "), (wait, "384,000")];
+    let service = Service::start(Duration::ZERO, pieces, true);
+    let rig = rig_that_asks("talk-breaks", "how far is the moon", &service);
+    let mut parts = Vec::new();
+    let answer = rig
+        .engine
+        .answer("", "How far?", &mut |text| parts.push(text.to_owned()));
+    assert_eq!(answer, Err(NoAnswer::Failed));
+    assert!(parts[0].starts_with("About "), "{parts:?}");
 }

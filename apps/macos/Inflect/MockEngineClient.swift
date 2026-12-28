@@ -91,8 +91,11 @@ final class MockEngineClient: EngineClient {
     /// What a made-up service answers, and what it was asked.
     var answer: @MainActor (UInt64) async -> FfiTalkDone = { .notAnswered(id: $0, why: .off) }
     private(set) var questions: [String] = []
-    func answer(_ id: UInt64, system: String, user: String) async -> FfiTalkDone {
+    /// What comes of the answer before all of it.
+    var answerParts: [String] = []
+    func answer(_ id: UInt64, system: String, user: String, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
         questions.append(user)
+        answerParts.forEach(part)
         return await answer(id)
     }
     func turn(_ setting: String, on: Bool) {

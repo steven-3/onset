@@ -645,3 +645,99 @@ fn a_card_stays_to_be_read_and_shares_the_queue() {
     let shown = talk.view(shared, after + 40_000).alert;
     assert_eq!(shown.map(|it| it.mark), Some(HelperMark::List));
 }
+
+fn asked(talk: &mut Talk, words: &str, now: u64) -> u64 {
+    match talk.say(words, now) {
+        TalkOrder::Ask { id, .. } => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_answer_grows_on_its_card_and_stays_until_it_was_read() {
+    let mut talk = Talk::new();
+    let id = asked(&mut talk, "How far is the moon?", TEN);
+    assert_eq!(talk.card(TEN).mark, HelperMark::Asking);
+    assert!(!talk.desk.talk_part(id, " **"), "no words yet");
+    assert_eq!(talk.card(TEN).mark, HelperMark::Asking);
+    for (text, line) in [
+        ("**Ab", "Ab"),
+        ("**About*", "About"),
+        ("**About** 384,000 km.\n\n- ", "About 384,000 km."),
+        ("**About** 384,000 km.\n\n- Far", "About 384,000 km. Far"),
+    ] {
+        assert!(talk.desk.talk_part(id, text), "{text}");
+        let card = talk.card(TEN);
+        assert_eq!(
+            (card.mark, &*card.title, &*card.line),
+            (HelperMark::Answer, "How far is the moon?", line)
+        );
+        assert_eq!((card.button.as_str(), card.step), ("", HelperStep::Nothing));
+        assert!(!talk.desk.talk_part(id, text), "nothing new");
+    }
+    // It waits for the rest as long as that takes.
+    let late = TEN + 10 * MINUTE;
+    let view = talk.view(FREE, late);
+    assert_eq!(view.alert.map(|it| it.mark), Some(HelperMark::Answer));
+    // Read under the pointer, it does not go when the last word comes.
+    talk.desk.pointed(true, late);
+    let answer = "About 384,000 km. Far away.".to_owned();
+    talk.desk.talk_done(TalkDone::Answered { id, answer }, late);
+    let copy = HelperStep::Copy {
+        text: "About 384,000 km. Far away.".to_owned(),
+    };
+    assert_eq!(talk.card(late + MINUTE).step, copy);
+    talk.desk.pointed(false, late + MINUTE);
+    assert_eq!(talk.view(FREE, late + 2 * MINUTE).alert, None);
+}
+
+#[test]
+fn a_part_changes_only_the_question_that_waits() {
+    let mut talk = Talk::new();
+    let first = asked(&mut talk, "How far is the moon?", TEN);
+    let second = asked(&mut talk, "And the sun?", TEN);
+    assert!(!talk.desk.talk_part(first, "Old"));
+    assert_eq!(talk.card(TEN).mark, HelperMark::Asking);
+
+    // Escape gives it up, also in the middle.
+    assert!(talk.desk.talk_part(second, "About"));
+    assert!(talk.desk.escape());
+    assert!(!talk.desk.talk_part(second, "About 150"));
+    let answer = "About 150 million km.".to_owned();
+    talk.desk
+        .talk_done(TalkDone::Answered { id: second, answer }, TEN);
+    assert_eq!(talk.view(FREE, TEN).alert, None);
+
+    // Half an answer is none, and a part that comes after the end changes nothing.
+    let id = asked(&mut talk, "And the sun?", TEN);
+    assert!(talk.desk.talk_part(id, "About 150"));
+    let why = NoAnswer::Failed;
+    talk.desk.talk_done(TalkDone::NotAnswered { id, why }, TEN);
+    assert!(!talk.desk.talk_part(id, "About 150 million"));
+    let card = talk.card(TEN);
+    assert_eq!(
+        (card.mark, &*card.title, &*card.line),
+        (
+            HelperMark::Failed,
+            "Onset couldn’t answer",
+            copy::ASK_TRY_AGAIN
+        )
+    );
+}
+
+#[test]
+fn a_dictation_hides_a_growing_answer_and_it_comes_back_grown() {
+    let mut talk = Talk::new();
+    let id = asked(&mut talk, "How far is the moon?", TEN);
+    assert!(talk.desk.talk_part(id, "About"));
+    assert_eq!(talk.card(TEN).line, "About");
+    assert_eq!(talk.view(BUSY, TEN + 100).alert, None);
+    assert!(talk.desk.talk_part(id, "About 384,000"));
+    assert_eq!(talk.view(BUSY, TEN + 200).alert, None);
+    assert_eq!(talk.card(TEN + 300).line, "About 384,000");
+
+    // What an older wish of the user says meanwhile gives way to the next words.
+    talk.desk.talk_done(TalkDone::ShotCopied, TEN + 300);
+    assert!(talk.desk.talk_part(id, "About 384,000 km."));
+    assert_eq!(talk.card(TEN + 10 * MINUTE).line, "About 384,000 km.");
+}

@@ -1,7 +1,7 @@
-//! When a number under ten is a figure. People type "5 minutes", "step 3", "3 or 4 tests" and
-//! "2 bugs and 3 typos", and leave "one of them", "the two of us" and "my two cents" as words. In
-//! between the mode decides ([`Figures`]). Numbers from ten on are always figures and are written
-//! in `numbers.rs`.
+//! When a number under ten is a figure. From two on it nearly always is one: "3 or 4 tests", "the 2
+//! designs", "I think it is 3". "The two of us", "my two cents" and "high five" stay words, and so
+//! does "one" where it is no count: "the middle one", "one of them". Professional writes fewer
+//! figures ([`Figures`]). Numbers from ten on are always figures and are written in `numbers.rs`.
 
 use super::numbers::{Phrase, is_number, parse_phrase, small_cardinal};
 use super::words::Word;
@@ -12,10 +12,8 @@ pub(crate) enum Figures {
     /// Professional: a lone count of something stays a word ("I wrote five tests"), and so does
     /// a number that starts a sentence.
     Formal,
-    /// Clean: counts are figures, but for people and for words such as "things" and "reasons".
+    /// Every other mode: figures but for what is always said in words.
     Plain,
-    /// Prompt and Casual: every count is a figure.
-    Terse,
 }
 
 /// What a number counts.
@@ -302,6 +300,8 @@ const IDIOMS: &[(&str, &str)] = &[
     ("two", "heads"),
     ("two", "peas"),
     ("two", "sides"),
+    ("two", "factor"),
+    ("two", "way"),
     ("two", "ways"),
     ("two", "wrongs"),
     ("three", "cheers"),
@@ -400,8 +400,15 @@ pub(super) fn is_figure(
             .any(|(number, noun)| words[i].is(number) && n.is(noun))
             && range_around(words, i).is_none()
             || n.is_any(SHARES)
-    }) || i > 0 && words[i - 1].is_any(&["square", "cloud", "number", "high"])
-        // "One or two" is a few.
+    }) || i > 0 && words[i - 1].is_any(&["square", "cloud", "high"])
+        || i > 0 && words[i - 1].is("number") && (value == 1 || figures == Figures::Formal)
+        // "A 2- or three-day trip" would write one of them as a word.
+        || words[i].trail.starts_with('-')
+        // "Three oh two" is read digit by digit.
+        || next.is_some_and(|n| n.is("oh") && n.trail.is_empty())
+        || i > 1 && words[i - 1].is("oh") && words[i - 1].trail.is_empty() && is_number(&words[i - 2])
+        // "A day or two" is a few, and so is "one or two".
+        || i > 2 && words[i - 1].is("or") && words[i].is("two") && words[i - 3].is_any(&["a", "an"])
         || i > 1 && words[i - 1].is("or") && words[i - 2].is("one") && range_around(words, i).is_none()
     {
         return false;
@@ -412,51 +419,67 @@ pub(super) fn is_figure(
     if is_label(words, i, value) || goes_on_a_label(words, i) {
         return true;
     }
+    if starts_item(words, i) {
+        return false;
+    }
+    let before = i.checked_sub(1).map(|at| &words[at]);
+    if figures == Figures::Plain && value == 1 && beside_a_figure(words, i) {
+        return true;
+    }
+    if figures == Figures::Plain && value > 1 {
+        // "The two of us", "you two" and "between the two" are both, "in two" is apart, and "two
+        // and two" is a saying.
+        let counted = next.is_some() && what_it_counts(words, i + 1).is_some();
+        let same = |at: Option<usize>| {
+            at.and_then(|at| words.get(at))
+                .is_some_and(|w| w.is(words[i].core))
+        };
+        let paired = i > 0 && same(i.checked_sub(2)) && words[i - 1].is_any(&["and", "by"])
+            || next.is_some_and(|n| n.is_any(&["and", "by"])) && same(Some(i + 2));
+        let both = value < 4
+            && before.is_some_and(|w| {
+                w.trail.is_empty() && (w.is_any(DETERMINERS) || w.is_any(PRONOUNS))
+            });
+        let apart = value == 2 && next.is_none() && before.is_some_and(|w| w.is("in"));
+        return counted || !(both || apart || paired);
+    }
     let starts = starts_sentence(words, i);
-    if starts_item(words, i)
-        || leads_a_list && !words[i..].iter().rev().skip(1).any(Word::ends_sentence)
+    if leads_a_list && !words[i..].iter().rev().skip(1).any(Word::ends_sentence)
         || starts && figures == Figures::Formal
     {
         return false;
     }
-    let together = counted_together(words, i, value);
-    if together {
+    if counted_together(words, i, value) {
         return true;
     }
-    if starts && figures != Figures::Terse {
+    let Some(next) = next.filter(|_| !starts) else {
         return false;
-    }
-    let Some(next) = next else {
-        // "It retries 5 times, it should only retry three."
-        let last = words[i].ends_sentence() || i + 1 == words.len();
-        return figures == Figures::Terse && value > 1 && last && figures_before(words, i);
     };
-    let before = i.checked_sub(1).map(|at| &words[at]);
     if value == 1 {
         return singular_unit(next).is_some_and(|unit| EXACT_UNITS.contains(&unit));
     }
     match what_it_counts(words, i + 1) {
         Some((_, Counts::Unit)) => value > 0 || next.core.ends_with('s'),
-        // "The two designs" are both.
-        Some((_, counts)) => {
-            let known = before.is_some_and(|w| {
-                w.is_any(DETERMINERS) || counts == Counts::Vague && w.is_any(PRONOUNS)
-            });
-            let least = match figures {
-                Figures::Formal => false,
-                Figures::Plain => value > 0 && counts == Counts::Noun,
-                Figures::Terse => true,
-            };
-            least && !known || value > 0 && beside_a_large_count(words, i)
-        }
-        // "2 of them were late", but "the two of us".
-        None => {
-            figures == Figures::Terse
-                && value > 0
-                && next.is("of")
-                && !before.is_some_and(|w| w.is_any(DETERMINERS) || w.is_any(PRONOUNS))
-        }
+        // "Zero errors" is "0 errors", but "zero reasons" stays.
+        Some((_, Counts::Noun)) if figures == Figures::Plain => true,
+        Some(_) => value > 0 && beside_a_large_count(words, i),
+        None => false,
     }
+}
+
+/// "One, not two" and "one, two, three": the "one" is a number like those after it.
+fn beside_a_figure(words: &[Word<'_>], i: usize) -> bool {
+    let at = i
+        + 1
+        + usize::from(
+            words
+                .get(i + 1)
+                .is_some_and(|w| w.is_any(&["not", "maybe"])),
+        );
+    words[i].trail == ","
+        && words
+            .get(at)
+            .is_some_and(|w| small_cardinal(w).is_some_and(|value| value > 1))
 }
 
 /// The word starts the dictation, a line or a sentence.
@@ -703,26 +726,6 @@ fn goes_on_a_label(words: &[Word<'_>], i: usize) -> bool {
         && follows_label(words, first)
         && words[first].trail.is_empty()
         && next.is_none_or(|next| next.is_any(AFTER_LABEL) && !counts_something(words, i + 1))
-}
-
-/// The numbers before word `i` in its sentence are all figures, and one of them counts something.
-/// "Two kids, five and eight" and "two in three" have one that stays a word, and numbers that
-/// belong together are written alike.
-fn figures_before(words: &[Word<'_>], i: usize) -> bool {
-    let numbers = || {
-        (0..i)
-            .rev()
-            .take_while(|&k| !words[k].ends_sentence())
-            .filter(|&k| is_number(&words[k]))
-    };
-    let written = |k: usize| {
-        // The "five" of "twenty five".
-        let inside = k > 0 && words[k - 1].trail.is_empty() && is_number(&words[k - 1]);
-        small_cardinal(&words[k])
-            .filter(|_| !inside)
-            .is_none_or(|value| is_figure(words, k, value, Figures::Terse, false))
-    };
-    numbers().any(|k| noun_of_count(words, k, 2).is_some()) && numbers().all(written)
 }
 
 pub(super) fn follows_label(words: &[Word<'_>], i: usize) -> bool {
