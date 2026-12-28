@@ -22,3 +22,7 @@ add_custom_target(runtimes ALL DEPENDS transcribe llama)
 
 # The Metal programs come compiled, from scripts/metal-pack.py, and not as text that every Mac compiles.
 target_compile_definitions(ggml-metal PRIVATE GGML_METAL_PACKED=1)
+# These two build graphs and leave the counting to ggml, so small costs no time (docs/BLOOD.md). ggml stays
+# at -O3.
+target_compile_options(transcribe PRIVATE -Os)
+target_compile_options(llama PRIVATE -Os)

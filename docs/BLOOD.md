@@ -245,6 +245,16 @@ ggml brings its Metal programs as text, 5.7 MB of it, and macOS compiled all 37 
 
 Every text was the same, and so was the time: with both helpers loaded and asked in turn, the new one took 0.99 to 1.04 times as long, and the old one against itself 1.01. The compiled library is for macOS 14.0 and Metal 3.1. **It has not run on macOS 14 or 15, nor on another chip than this M4.**
 
+### Smaller helper
+
+transcribe.cpp and llama.cpp are built with `-Os`, and ggml, which does the counting, with `-O3`. That takes the helper from 11.00 to 10.36 MB, and from 4.2 to 3.9 MB compressed. Asked in turn with the helper before it, it took 0.998 (Cohere), 1.004 (Parakeet) and 1.000 times (Qwen2.5 1.5B) as long, with the same texts.
+
+Not done:
+
+- The Blood part with `--opt z`: 0.26 MB less, 0.1 MB compressed. From release to text it was 3 and 4 % slower in two runs, which is close to noise, but it is the wrong place to save.
+- Speech models that the catalog does not offer: transcribe.cpp knows 25 families, and people can add any of them from Hugging Face.
+- `strip -x` finds nothing in the helper: Blood has already left the names out.
+
 Texts compared: Cohere Nano, Parakeet and Whisper Turbo on the recordings in `fixtures`, whole and with a preview, and Cohere with the speaker model on two voices of the Mac. Qwen3 1.7B, Qwen3.5 0.8B, Qwen2.5 0.5B, Granite 4.0 350M and Granite 4.0 H 1B with 12 requests each.
 
 ### Rust and Blood together
