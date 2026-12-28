@@ -298,6 +298,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_AGENT_WORKS", text: onset.core.copy.ASK_AGENT_WORKS.clone() },
         Word { name: "ASK_AGENT_DONE", text: onset.core.copy.ASK_AGENT_DONE.clone() },
         Word { name: "ASK_AGENT_NONE", text: onset.core.copy.ASK_AGENT_NONE.clone() },
+        Word { name: "ASK_NO_AGENTS", text: onset.core.copy.ASK_NO_AGENTS.clone() },
+        Word { name: "ASK_NO_SESSIONS", text: onset.core.copy.ASK_NO_SESSIONS.clone() },
         Word { name: "ASK_NOT_CONNECTED_ABOUT", text: onset.core.copy.ASK_NOT_CONNECTED_ABOUT.clone() },
         Word { name: "ASK_GROK_BOT_EMPTY", text: onset.core.copy.ASK_GROK_BOT_EMPTY.clone() },
         Word { name: "ASK_GROK_BOT_EMPTY_ABOUT", text: onset.core.copy.ASK_GROK_BOT_EMPTY_ABOUT.clone() },

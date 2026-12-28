@@ -1,0 +1,66 @@
+namespace onset.engine.helper.ask.agents
+
+const FREE: onset.engine.helper.Screen = onset.engine.helper.Screen { free: true, bar_free: true }
+
+priv fn whose(words: str) -> str {
+    match asked(words) {
+        .None => ""
+        .Some(.All) => "all"
+        .Some(.Of { id }) => id.clone()
+    }
+}
+
+test "what is about the agents, and what is not" {
+    for words in [
+        "What is Claude doing?", "what's Claude Code up to", "Hey, what is Claude working on right now?", "Is Claude done?", "is claude code finished yet", "Has Claude finished?", "Did Claude ask something?", "How's Claude doing?", "Claude status"
+        "Is Claude waiting for me?", "What did Claude say?", "Please tell me what Claude is doing", "Can you tell me if Claude is done?", "Does Claude need anything?", "Any news from Claude?", "Is Claude still working?"
+    ] { std.test.assert_eq(words, whose(words), "claude_code") }
+    for words in ["Is Codex done?", "What's Codex doing?", "is codecs still running", "has Codex failed", "status of Codex", "How far is Codex?"] { std.test.assert_eq(words, whose(words), "codex") }
+    for words in ["What are my agents doing?", "Are my agents done?", "How are the agents doing", "What's everyone working on?", "Are all my agents finished yet?", "What are my sessions doing"] { std.test.assert_eq(words, whose(words), "all") }
+    for words in [
+        "What is Claude?", "Who made Codex?", "Is Claude better than Codex?", "What is Claude Code good for?", "Tell Claude to go on", "How do I install Codex?", "Is the cloud safe?", "What's next?", "What is Tom doing?", "Remind me to ask Claude"
+        "", "Claude", "Is Claude done with the login page that I asked for?"
+    ] { std.test.assert_eq(words, whose(words), "") }
+}
+
+priv fn session(id: str, state: onset.engine.helper.agents.Stage, title: str, time: u64) -> onset.engine.helper.agents.Session {
+    onset.engine.helper.agents.Session { id: "$id:$time", server: id.clone(), state, place: "onset", title: title.clone(), line: if state is .Running { "" } else { "It stands." }, time, folder: "/w/onset", app: "" }
+}
+
+priv fn desk(claude: onset.engine.agents.Standing) -> onset.engine.helper.Desk {
+    let d = onset.engine.helper.Desk.new([], [])
+    let _ = d.set_agents([onset.engine.agents.Agent { id: "claude_code", standing: claude }, onset.engine.agents.Agent { id: "codex", standing: .Off }], "/data/buddy")
+    d
+}
+
+priv fn says(mut d: onset.engine.helper.Desk, words: str) -> onset.engine.helper.Alert {
+    let zone = onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] }
+    let _ = d.talked(words, onset.core.settings.HelperSettings { talk: true }, .None, zone, 1000)
+    d.view(onset.core.settings.HelperSettings { talk: true }, FREE, 1000).alert ?? onset.engine.helper.ask.card(.Failed, "", "")
+}
+
+test "one session with its last words, several as rows, and what waits first" {
+    let d = desk(.On)
+    assert says(mut d, "Is Claude done?").title == "Claude Code has no open session"
+    d.sessions = [session("claude_code", .Finished, "Mend the fence", 5)]
+    let one = says(mut d, "Is Claude done?")
+    assert one.title == "Claude Code is done" && one.line == "Mend the fence · onset · It stands." && one.rows.is_empty() && one.step == .Open { id: "claude_code:5" }
+    d.sessions.push(session("claude_code", .Running, "Mow the lawn", 7))
+    let two = says(mut d, "What is Claude doing?")
+    assert two.title == "Claude Code is still working" && two.step is .Nothing
+    assert ["${row.when}: ${row.title}" for row in two.rows] == ["Works: Mow the lawn · onset", "Done: Mend the fence · onset"]
+    d.sessions.push(session("claude_code", .Waiting, "Paint the shed", 1))
+    let three = says(mut d, "What are my agents doing?")
+    assert three.title == "Your agents" && three.rows[0].when == "Waits" && three.rows[0].title == "Paint the shed · Claude Code" && three.step == .Open { id: "claude_code:1" }
+    for n in 10u64..20 { d.sessions.push(session("claude_code", .Finished, "$n", n)) }
+    assert says(mut d, "What are my agents doing?").rows.len() == 5
+}
+
+test "an agent that is not connected" {
+    let d = desk(.On)
+    let codex = says(mut d, "Is Codex done?")
+    assert codex.title == "Codex is not connected" && codex.step is .Settings
+    assert says(mut d, "What are my agents doing?").title == "No agent has an open session"
+    let nobody = desk(.Off)
+    assert says(mut nobody, "What are my agents doing?").title == "No agent is connected"
+}

@@ -161,6 +161,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
 | Thread | "Open the thread that waits" | It opens |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow" | At most five rows from the calendar, the reminders and the threads |
+| Agents | "What is Claude doing", "is Codex done", "what are my agents doing" | How it stands, with the last words of a single session, or a row for each: Waits, Works, Done or Failed. Open leads to the one that waits |
 | End | "Never mind", Escape | Nothing |
 
 - A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
@@ -171,6 +172,8 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
 
 **Follow up.** A completed answer has a text field. Click it to type. Return and Send pass the words through the same `HelperDesk::talked` path as speech. Each question stands alone. Buddy sends no earlier exchange. A pin holds an answer or list open. An alert never takes keyboard focus on its own.
+
+**Agents.** `blood/engine/helper/ask/agents.blood` answers from the sessions that the helper has told of, without a language model and without looking anything up. It knows a session from its first hook after Onset started. Of T3 Code it lists the threads that wait. For an agent that is not connected the card offers Settings. Only the engine in Blood knows these sentences. For the one in Rust they are questions.
 
 **Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” beside Buddy, then the answer with Copy. After 8 seconds the card says “Buddy took too long”. Only Settings names the service.
 

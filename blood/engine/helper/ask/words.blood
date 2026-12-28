@@ -126,6 +126,9 @@ priv fn named(part: str) -> str {
         "WAITS" => WAITS
         "FOR" => FOR
         "DAY" => DAYS
+        "AGENT" => onset.engine.helper.ask.agents.NAMES
+        "NOW" => onset.engine.helper.ask.agents.NOW
+        "YET" => onset.engine.helper.ask.agents.YET
         _ => ""
     }
 }

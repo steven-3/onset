@@ -1,0 +1,100 @@
+/// "What is Claude doing?" and "is Codex done?": from the sessions that the hooks told of, by rules and without a
+/// language model. As with every command, one word too many makes it a question.
+namespace onset.engine.helper.ask.agents
+
+const CLAUDE_CODE: str = "claude|claude_code|claud|claud_code|clod|clod_code|cloud_code|cloud"
+const CODEX: str = "codex|kodex|codecs|code_x|code_ex"
+const ALL: str = "my_agents|the_agents|agents|all_agents|all_my_agents|my_coding_agents|my_sessions|the_sessions|my_agent|the_agent|everybody|everyone"
+
+// What stands for a word in capitals in the patterns.
+const NAMES: str = "$CLAUDE_CODE|$CODEX|$ALL"
+const NOW: str = "now|right_now|just_now|at_the_moment|currently|today|for_me|over_there"
+const YET: str = "yet|already|now|with_it|with_that|with_the_task|for_me|working|or_not"
+
+priv const ASKING: [str; 14] = [
+    "whats|what_is|what_are|what_s AGENT doing|up_to|working_on|busy_with|on NOW?"
+    "what does|do AGENT do|work_on NOW?"
+    "what did|has|have AGENT say|said|do|done|finish|finished|want|ask|asked YET?"
+    "what does|do AGENT want|need|say|ask from_me? NOW?"
+    "hows|how_is|how_are AGENT doing|going|coming_along|getting_on|getting_along|looking NOW?"
+    "how far is|are|along_is|along_are AGENT NOW?"
+    "is|are|has|have AGENT still? done|finished|ready|working|running|waiting|waiting_for_me|stuck|busy|idle|failed|through|there|all_done|all_finished YET?"
+    "did|does|do AGENT still? finish|fail|stop|work|run|wait|need_me|need_anything|need_something|want_anything|want_something|get_done|make_it|ask_something|ask_anything YET?"
+    "is|are AGENT NOW? doing_anything|doing_something|at_work NOW?"
+    "any|whats_the|what_is_the? news|update|updates|status|state|word from|of|on|with? AGENT NOW?"
+    "AGENT status|state|news|update|updates"
+    "status|check on|of? AGENT NOW?"
+    "what|how AGENT is|are doing|up_to|working_on|getting_on NOW?"
+    "if|whether|when AGENT is|are|has|have still? done|finished|ready|working|running|waiting|waiting_for_me|stuck|busy YET?"
+]
+
+enum Whose { Of { id: str }, All }
+
+/// Whose sessions the user wants to hear about, if that is what they said.
+fn asked(text: str) -> Option<Whose> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let meant = onset.engine.helper.ask.wish.core(words)
+    // "Tell me what Claude is doing."
+    let from = onset.engine.helper.ask.words.follows(words, meant.from, "tell|show|give|let me|us know?") ?? meant.from
+    if !onset.engine.helper.ask.words.are(words[from..std.num.max(from, meant.to)], ASKING) && !onset.engine.helper.ask.words.are(words[from..], ASKING) { return .None }
+    for i in meant.from..words.len() {
+        if onset.engine.helper.ask.words.follows(words, i, CLAUDE_CODE) is .Some(_) { return .Some(.Of { id: onset.engine.agents.CLAUDE_CODE }) }
+        if onset.engine.helper.ask.words.follows(words, i, CODEX) is .Some(_) { return .Some(.Of { id: onset.engine.agents.CODEX }) }
+    }
+    .Some(.All)
+}
+
+priv fn rank(state: onset.engine.helper.agents.Stage) -> u64 {
+    match state {
+        .Waiting => 0
+        .Running => 1
+        .Finished | .Failed => 2
+    }
+}
+
+priv fn word(state: onset.engine.helper.agents.Stage) -> str {
+    match state {
+        .Waiting => onset.core.copy.ASK_WAITS
+        .Running => onset.core.copy.ASK_WORKS
+        .Finished => onset.core.copy.ASK_DONE
+        .Failed => onset.core.copy.ASK_FAILED
+    }
+}
+
+/// "is done" behind the name of an agent.
+priv fn words_after(state: onset.engine.helper.agents.Stage) -> str {
+    match state {
+        .Waiting => onset.core.copy.HELPER_WAITS
+        .Running => onset.core.copy.ASK_AGENT_WORKS
+        .Finished => onset.core.copy.ASK_AGENT_DONE
+        .Failed => onset.core.copy.HELPER_FAILED
+    }
+}
+
+priv fn not_connected(title: str) -> onset.engine.helper.Alert { onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Hint, title, onset.core.copy.ASK_NOT_CONNECTED_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings) }
+
+/// What waits comes first, then what works, then what has ended, each the newest first.
+fn onset.engine.helper.Desk.sessions_card(d: onset.engine.helper.Desk, whose: Whose) -> onset.engine.helper.Alert {
+    let listening = d.listening()
+    if whose is .Of { id } && !listening.contains(id) { return not_connected(onset.core.copy.ask_not_connected(onset.engine.helper.agents.name(id))) }
+    if listening.is_empty() && d.servers.is_empty() { return not_connected(onset.core.copy.ASK_NO_AGENTS) }
+    let sessions: Vec<onset.engine.helper.agents.Session> = [one.clone() for one in d.sessions if (if whose is .Of { id } { one.server == id } else { true })]
+    sessions.sort_by { a, b => rank(a.state).cmp(rank(b.state)).then(b.time.cmp(a.time)) }
+    let rows: Vec<onset.engine.helper.Row> = []
+    // Of T3 Code only the threads that wait are known.
+    if whose is .All { for item in d.waiting_items() { if !onset.engine.helper.agents.is_agent(item.server) { rows.push(onset.engine.helper.Row { when: onset.core.copy.ASK_WAITS, title: "${item.title} · ${onset.core.copy.CONNECTION_T3_CODE}" }) } } }
+    let title = if whose is .Of { id } { "${onset.engine.helper.agents.name(id)} ${if sessions.is_empty() { onset.core.copy.ASK_AGENT_NONE } else { words_after(sessions[0].state) }}" } else if sessions.is_empty() && rows.is_empty() { onset.core.copy.ASK_NO_SESSIONS } else { onset.core.copy.ASK_AGENTS }
+    let card = onset.engine.helper.ask.card(.List, title, "")
+    if sessions.is_empty() && rows.is_empty() { return card }
+    // Of a single one there is room for what it said.
+    if whose is .Of { .. } && sessions.len() == 1 {
+        let one = sessions[0]
+        let said = onset.core.copy.agent_place(one.title, one.place)
+        card.line = if one.line.is_empty() { said } else { "$said · ${one.line}" }
+    } else {
+        for one in sessions { rows.push(onset.engine.helper.Row { when: word(one.state), title: onset.core.copy.agent_place(one.title, if whose is .All { onset.engine.helper.agents.name(one.server) } else { one.place }) }) }
+        card.rows = onset.engine.helper.ask.at_most(rows)
+    }
+    if sessions.len() == 1 || (sessions.len() > 0 && sessions[0].state is .Waiting) { return onset.engine.helper.ask.with_button(card, onset.core.copy.HELPER_OPEN, .Open { id: sessions[0].id.clone() }) }
+    card
+}

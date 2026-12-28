@@ -68,9 +68,9 @@ struct Ask {
 
 fn Ask.new() -> Ask { Ask {} }
 
-priv fn card(mark: onset.engine.helper.Mark, title: str, line: str) -> onset.engine.helper.Alert { onset.engine.helper.Alert { mark, title: title.clone(), what: "", line: line.clone(), rows: [], button: "", step: .Nothing, can_wait: false, can_stop: false } }
+fn card(mark: onset.engine.helper.Mark, title: str, line: str) -> onset.engine.helper.Alert { onset.engine.helper.Alert { mark, title: title.clone(), what: "", line: line.clone(), rows: [], button: "", step: .Nothing, can_wait: false, can_stop: false } }
 
-priv fn with_button(alert: onset.engine.helper.Alert, button: str, step: onset.engine.helper.Step) -> onset.engine.helper.Alert { onset.engine.helper.Alert { button: button.clone(), step: step.clone(), ..alert.clone() } }
+fn with_button(alert: onset.engine.helper.Alert, button: str, step: onset.engine.helper.Step) -> onset.engine.helper.Alert { onset.engine.helper.Alert { button: button.clone(), step: step.clone(), ..alert.clone() } }
 
 priv fn words_in(text: str) -> u64 { onset.core.strings.words(text).len() }
 
@@ -128,6 +128,10 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     d.is_pointed_at = false
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    if onset.engine.helper.ask.agents.asked(words) is .Some(whose) {
+        d.ask.show(d.sessions_card(whose), now)
+        return .Nothing
+    }
     let alert = match onset.engine.helper.ask.wish.understand(words) {
         .Nothing | .NeverMind => return .Nothing
         .Undo => {
@@ -151,7 +155,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
             if waiting.len() > 0 { return .Open { id: waiting[0].id.clone() } }
             card(.List, onset.core.copy.ASK_NOTHING_WAITS, "")
         }
-        .List(list) => if d.agenda.is_read() || d.servers.len() > 0 {
+        .List(list) => if d.agenda.is_read() || d.servers.len() > 0 || d.listening().len() > 0 {
             listed(list, d.agenda, d.waiting_items(), zone, now)
         } else {
             with_button(card(.Hint, onset.core.copy.ASK_NO_SOURCES, onset.core.copy.ASK_NO_SOURCES_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings)
@@ -263,11 +267,6 @@ priv fn listed(list: onset.engine.helper.ask.wish.List, agenda: onset.engine.hel
         }
     }
     if list is .Next | .Today { for row in threads { rows.push(row.clone()) } }
-    if rows.len() > ROWS {
-        let more = rows.len() - ROWS + 1
-        rows.truncate(ROWS - 1)
-        rows.push(onset.engine.helper.Row { when: "", title: onset.core.copy.helper_more(more) })
-    }
     let is_empty = rows.is_empty()
     let title = match list {
         .Next => if is_empty { onset.core.copy.ASK_NOTHING_NEXT } else { onset.core.copy.ASK_NEXT }
@@ -276,7 +275,17 @@ priv fn listed(list: onset.engine.helper.ask.wish.List, agenda: onset.engine.hel
         .Open => if is_empty { onset.core.copy.ASK_NOTHING_OPEN } else { onset.core.copy.ASK_OPEN }
         .Forgotten => if is_empty { onset.core.copy.ASK_NOTHING_FORGOTTEN } else { onset.core.copy.ASK_FORGOTTEN }
     }
-    onset.engine.helper.Alert { rows, ..card(.List, title, "") }
+    onset.engine.helper.Alert { rows: at_most(rows), ..card(.List, title, "") }
+}
+
+fn at_most(all: Vec<onset.engine.helper.Row>) -> Vec<onset.engine.helper.Row> {
+    let rows = all.clone()
+    if rows.len() > ROWS {
+        let more = rows.len() - ROWS + 1
+        rows.truncate(ROWS - 1)
+        rows.push(onset.engine.helper.Row { when: "", title: onset.core.copy.helper_more(more) })
+    }
+    rows
 }
 
 /// What a question about the day may send: titles and times, no places, notes or addresses.
