@@ -79,7 +79,7 @@ fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperatur
     let limit = p.limit(max_tokens, thinks)
     let is_reasoner = p.takes_completion_tokens()
     let is_openrouters = p.is_openrouters_default()
-    let effort: Option<str> = if p.may_not_think() { .Some(if thinks { "low" } else { "none" }) } else { .None }
+    let effort: Option<str> = if p.may_not_think() { .Some(if thinks { "low" } else { "none" }) } else if p.always_thinks() { .Some("low") } else { .None }
     std.json.encode(Payload {
         model: p.model.clone()
         messages
@@ -106,10 +106,13 @@ fn OpenAi.may_not_think(p: OpenAi) -> bool {
     p.is_openrouters_default() || (p.base.host == "api.cerebras.ai" && p.model == "qwen-3.8-27b") || (p.base.host == "api.grok.com" && p.model == "grok-4.3") || (p.base.host == "api.openai.com" && p.model == "gpt-6-luna")
 }
 
+/// Groq's default model cannot do without. It thinks as little as it can, and says it beside the answer and not in it.
+fn OpenAi.always_thinks(p: OpenAi) -> bool { p.base.host == "api.groq.com" && p.model == "openai/gpt-oss-120b" }
+
 /// How much the model may write. What it thinks counts too.
 fn OpenAi.limit(p: OpenAi, max_tokens: u32, thinks: bool) -> Option<u32> {
     if max_tokens == 0 { return .None }
-    .Some(if thinks && p.may_not_think() { max_tokens.saturating_add(onset.llm.http.ROOM_TO_THINK) } else { max_tokens })
+    .Some(if (thinks && p.may_not_think()) || p.always_thinks() { max_tokens.saturating_add(onset.llm.http.ROOM_TO_THINK) } else { max_tokens })
 }
 
 fn OpenAi.takes_completion_tokens(p: OpenAi) -> bool {

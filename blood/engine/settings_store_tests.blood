@@ -122,10 +122,11 @@ priv fn model_of(version: u32, url: str, model: str) -> str needs { std.sys.Host
     if settings.providers[0].kind is .OpenAiCompatible { model: now, .. } { now.clone() } else { "" }
 }
 
-test "OpenAI's model that is shut down is replaced once, and no other" {
+test "a default model that is shut down is replaced once, and no other" {
     provide { std.sys.Host } {
         let openai = "https://api.openai.com/v1"
         std.test.assert_eq("the old default", model_of(10, openai, "gpt-4.1-mini")?, "gpt-6-luna")
+        std.test.assert_eq("Groq's", model_of(10, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile")?, "openai/gpt-oss-120b")
         std.test.assert_eq("chosen since", model_of(11, openai, "gpt-4.1-mini")?, "gpt-4.1-mini")
         std.test.assert_eq("typed", model_of(10, openai, "gpt-4.1")?, "gpt-4.1")
         std.test.assert_eq("another service", model_of(10, "https://models.example.com/v1", "gpt-4.1-mini")?, "gpt-4.1-mini")

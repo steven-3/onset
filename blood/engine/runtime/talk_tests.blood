@@ -275,7 +275,7 @@ test "after a tool only its own server can be used, no search, and it ends" {
 
 test "a tool that fails is told to the service, and pages of a search use none" {
     let line = Spoken { pieces: ["TOOL: {\"server\":\"flights\",\"tool\":\"find\",\"input\":{}}"] }
-    let failed = helped([made_up_tool("flights", "find")], [], [line.clone(), Spoken { pieces: ["It is not reachable."] }])
+    let failed = helped([made_up_tool("flights", "find")], [], [line, Spoken { pieces: ["It is not reachable."] }])
     assert failed.answer is .Ok(made) && made.text == "It is not reachable." && failed.requests[1].user_prompt.contains("It did not work")
     let searched = helped([made_up_tool("flights", "find")], ["a"], [Spoken { pieces: ["SEARCH: fares"] }, Spoken { pieces: ["About 200. ", "TOOL: {\"server\":\"flights\",\"tool\":\"find\",\"input\":{}}"] }], true)
     assert searched.calls.is_empty() && searched.answer is .Ok(made) && made.text == "About 200." && made.searched is .Found

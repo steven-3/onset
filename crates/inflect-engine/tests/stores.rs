@@ -501,7 +501,7 @@ fn an_older_file_gets_a_prompt_by_word_rules_once() {
 }
 
 #[test]
-fn openais_model_that_is_shut_down_is_replaced_once_and_no_other() {
+fn a_default_model_that_is_shut_down_is_replaced_once_and_no_other() {
     let dir = temp_dir("settings-openai-model");
     let path = dir.join("settings.json");
     let store = SettingsStore::new(&path);
@@ -509,6 +509,12 @@ fn openais_model_that_is_shut_down_is_replaced_once_and_no_other() {
     let own = "https://models.example.com/v1";
     for (version, url, model, want) in [
         (10, openai, "gpt-4.1-mini", "gpt-6-luna"),
+        (
+            10,
+            "https://api.groq.com/openai/v1",
+            "llama-3.3-70b-versatile",
+            "openai/gpt-oss-120b",
+        ),
         // Chosen since, typed, and another service.
         (11, openai, "gpt-4.1-mini", "gpt-4.1-mini"),
         (10, openai, "gpt-4.1", "gpt-4.1"),

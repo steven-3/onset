@@ -13,7 +13,7 @@ struct Chosen {
 pub const PROVIDERS: &[&str] = &[
     r#"{"id":"openai","name":"OpenAI","kind":{"OpenAiCompatible":{"base_url":"https://api.openai.com/v1","model":"gpt-4.1-mini","key":"provider.openai"}}}"#,
     r#"{"id":"local","name":"Here","kind":{"LocalLlama":{"model":"writer-1"}}}"#,
-    r#"{"id":"groq","name":"Groq","kind":{"OpenAiCompatible":{"base_url":"https://api.groq.com/openai/v1","model":"m","key":"provider.groq"}}}"#,
+    r#"{"id":"groq","name":"Groq","kind":{"OpenAiCompatible":{"base_url":"https://api.groq.com/openai/v1","model":"llama-3.3-70b-versatile","key":"provider.groq"}}}"#,
     r#"{"id":"mine","name":"Mine","kind":{"OpenAiCompatible":{"base_url":"http://127.0.0.1:1/v1","model":"m","key":null}}}"#,
     r#"{"id":"anthropic","name":"Anthropic","kind":{"Anthropic":{"model":"m","key":"provider.anthropic"}}}"#,
     r#"{"id":"gemini","name":"Google Gemini","kind":{"Gemini":{"model":"m","key":"provider.gemini"}}}"#,

@@ -11,6 +11,9 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 use ureq::Agent;
 
+/// For the tokens a model thinks in, which count too.
+const ROOM_TO_THINK: u32 = 4_096;
+
 #[derive(Clone)]
 pub struct OpenAiCompatibleProvider {
     id: ProviderId,
@@ -128,11 +131,12 @@ impl OpenAiCompatibleProvider {
         });
 
         let use_completion_tokens = self.uses_max_completion_tokens();
-        let token_limit = if max_tokens > 0 {
-            Some(max_tokens)
+        let room = if self.always_thinks() {
+            ROOM_TO_THINK
         } else {
-            None
+            0
         };
+        let token_limit = (max_tokens > 0).then(|| max_tokens.saturating_add(room));
         let (max_tokens_field, max_completion_tokens_field) = if use_completion_tokens {
             (None, token_limit)
         } else {
@@ -171,6 +175,9 @@ impl OpenAiCompatibleProvider {
     /// Cerebras, xAI and OpenAI run their default models with reasoning unless asked not to. That
     /// takes the time and the token limit of a dictation, and none of it reaches the text.
     fn reasoning_effort(&self) -> Option<&'static str> {
+        if self.always_thinks() {
+            return Some("low");
+        }
         matches!(
             (self.base_url.host(), self.model.as_str()),
             ("api.cerebras.ai", "qwen-3.8-27b")
@@ -178,6 +185,12 @@ impl OpenAiCompatibleProvider {
                 | ("api.openai.com", "gpt-6-luna")
         )
         .then_some("none")
+    }
+
+    /// Groq's default model cannot do without reasoning. It gets the least of it, and says it beside
+    /// the answer and not in it.
+    fn always_thinks(&self) -> bool {
+        self.base_url.host() == "api.groq.com" && self.model == "openai/gpt-oss-120b"
     }
 
     fn uses_max_completion_tokens(&self) -> bool {
@@ -411,6 +424,14 @@ mod tests {
             assert_eq!(body["reasoning_effort"], "none");
             assert_eq!(body["max_tokens"], 1_024);
         }
+    }
+
+    #[test]
+    fn groqs_default_thinks_as_little_as_it_can_with_room_for_it() {
+        let preset = inflect_core::find_provider_preset("groq").expect("preset");
+        let body = request("api.groq.com", preset.default_model);
+        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(body["max_tokens"], 1_024 + ROOM_TO_THINK);
     }
 
     #[test]

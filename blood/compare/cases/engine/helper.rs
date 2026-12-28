@@ -13,6 +13,15 @@ const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
+/// Of two for a whole day the second one goes, whichever day it is.
+fn is_new(known: &mut Vec<(String, Option<u64>)>, title: &str, whole_day: bool, at: u64) -> bool {
+    let letters = title.chars().filter(|c| !c.is_whitespace() && !"'’‘ʼ`´".contains(*c)).flat_map(char::to_lowercase).collect();
+    let one = (letters, (!whole_day).then_some(at));
+    let is_new = !known.contains(&one);
+    known.push(one);
+    is_new
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Event {
     id: String,
@@ -347,7 +356,7 @@ impl Making {
 
     fn agenda(&self, now: u64, random: &mut Random) -> (Vec<Event>, Vec<Reminder>) {
         let near = |random: &mut Random| if random.one_in(2) { self.time(random) } else { now + random.below(40) as u64 * MINUTE - 5 * MINUTE };
-        let events = (0..random.below(7))
+        let mut events: Vec<Event> = (0..random.below(7))
             .map(|_| {
                 let start = near(random);
                 Event {
@@ -364,9 +373,14 @@ impl Making {
             })
             .collect();
         let at_once = near(random);
-        let reminders = (0..random.below(6))
+        let mut reminders: Vec<Reminder> = (0..random.below(6))
             .map(|n| Reminder { id: format!("r{n}"), title: (*random.pick(TITLES)).to_owned(), due: if random.one_in(3) { at_once } else { near(random) }, whole_day: random.one_in(3) })
             .collect();
+        // Blood shows the same thing at the same time once, and Rust, which has no Buddy any more, twice.
+        let mut known = Vec::new();
+        events.retain(|it| is_new(&mut known, &it.title, it.all_day, it.start));
+        known.clear();
+        reminders.retain(|it| is_new(&mut known, &it.title, it.whole_day, it.due));
         (events, reminders)
     }
 

@@ -16,6 +16,7 @@ test "models that would think first are asked not to" {
         std.test.assert_eq("xAI", body("api.grok.com", "grok-4.3", 1_024)?, "{\"model\":\"grok-4.3\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
         std.test.assert_eq("OpenRouter", body("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", 1_024)?, "{\"model\":\"deepseek/deepseek-v4.1-flash-1214\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning\":{\"effort\":\"none\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}")
         std.test.assert_eq("OpenAI's default", body("api.openai.com", "gpt-6-luna", 1_024)?, "{\"model\":\"gpt-6-luna\",$START,\"max_completion_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        std.test.assert_eq("Groq cannot do without", body("api.groq.com", "openai/gpt-oss-120b", 1_024)?, "{\"model\":\"openai/gpt-oss-120b\",$START,\"temperature\":0.0,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}")
         for model in ["gpt-6.3-astra", "gpt-5-mini", "o1", "o3-mini", "o4-mini"] {
             std.test.assert_eq("OpenAI", body("api.openai.com", model, 1_024)?, "{\"model\":\"$model\",$START,\"max_completion_tokens\":1024}")
         }
@@ -36,6 +37,7 @@ test "a question lets the same models think a little, with room for it" {
         for (host, model, want) in [
             ("api.cerebras.ai", "qwen-3.8-27b", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}"), ("api.grok.com", "grok-4.3", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}"),
             ("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning\":{\"effort\":\"low\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}"),
+            ("api.groq.com", "openai/gpt-oss-120b", "\"temperature\":0.2,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}"),
             ("openrouter.ai", "openai/gpt-6-luna", "\"temperature\":0.2,\"max_tokens\":1024}"), ("api.openai.com", "gpt-4.1-mini", "\"temperature\":0.2,\"max_tokens\":1024}"),
             ("api.openai.com", "gpt-6-luna", "\"max_completion_tokens\":5120,\"reasoning_effort\":\"low\"}"),
         ] {

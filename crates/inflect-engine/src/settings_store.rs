@@ -28,7 +28,8 @@ use std::path::{Path, PathBuf};
 /// does the built-in model chosen after it.
 /// Version 11 made `gpt-6-luna` the default model of OpenAI, which shuts the old one down on
 /// January 14, 2027. A service at OpenAI's own address that still has the old one gets the new one
-/// once. Any other model stays.
+/// once. So does one of Groq, whose old default has been gone since August 2026. Any other model
+/// stays.
 /// `spoken_language` and `read_screen` needed no version: a file without them gets their defaults.
 pub const SETTINGS_SCHEMA_VERSION: u32 = 11;
 const OLD_HISTORY_CAP: u32 = 1_000;

@@ -50,15 +50,17 @@ impl ProviderKind {
         }
     }
 
-    /// Puts today's default where a service still has the old one of OpenAI.
+    /// Puts today's default where a service still has the old one of OpenAI or Groq.
     pub fn replace_shut_down_model(&mut self) {
         if let Self::OpenAiCompatible {
             base_url, model, ..
         } = self
-            && model == OLD_OPENAI_MODEL
-            && host_of(base_url) == "api.openai.com"
         {
-            *model = "gpt-6-luna".to_owned();
+            match (host_of(base_url).as_str(), model.as_str()) {
+                ("api.openai.com", OLD_OPENAI_MODEL) => "gpt-6-luna".clone_into(model),
+                ("api.groq.com", OLD_GROQ_MODEL) => "openai/gpt-oss-120b".clone_into(model),
+                _ => {}
+            }
         }
     }
 }
@@ -92,6 +94,8 @@ fn host_of(base_url: &str) -> String {
 
 /// OpenAI's default until settings version 11. OpenAI shuts it down on January 14, 2027.
 const OLD_OPENAI_MODEL: &str = "gpt-4.1-mini";
+/// Groq's until then. Groq shut it down on August 16, 2026 for all but large contracts.
+const OLD_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderConfig {
@@ -162,7 +166,7 @@ pub const PROVIDER_PRESETS: &[ProviderPreset] = &[
         id: "groq",
         name: "Groq",
         base_url: "https://api.groq.com/openai/v1",
-        default_model: "llama-3.3-70b-versatile",
+        default_model: "openai/gpt-oss-120b",
         requires_api_key: true,
     },
     ProviderPreset {
