@@ -490,6 +490,10 @@ struct Behavior {
         try expect(visibleWords(), shows: [CoreCopy.answersOn], hides: ["Fix my slips"], "ChatGPT, connected to answer")
         precondition(store.settings.helper.answers == .chatgpt && store.settings.fixSlips == nil, "Connecting ChatGPT to answer did something else")
         store.update { $0.helper.answers = nil }
+        engine.createProvider(ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil)))
+        try expect(await words(TalkGroup(picked: "test"), of: Store(engine)), shows: [answersUse(service: "Test"), answersConsent(service: "Test")],
+                   hides: [answersConsent(service: "ChatGPT")], "Buddy with another service picked")
+        engine.deleteProvider("test")
         try expect(await words(BuddyPage()), shows: [answersUse(service: "ChatGPT"), answersConsent(service: "ChatGPT")], "Buddy beside a connected service")
         try await clickControl("helper.answers")
         precondition(store.settings.helper.answers == .chatgpt, "One click did not choose the connected service")

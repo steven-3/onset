@@ -119,6 +119,7 @@ final class RecordingPill {
     var openUpdate: (() -> Void)?
     var onFollowUp: ((String) -> Void)?
     var onHeld: ((_ pinned: Bool, _ words: Bool) -> Void)?
+    var onWritten: ((_ draft: UInt64, _ text: String) -> Void)?
     var onAlertAction: ((PillView.Action) -> Void)?
     var announce: (String) -> Void = { message in
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -148,6 +149,7 @@ final class RecordingPill {
         view.onHover = { [weak self] over in self?.onAlertHover?(over) }
         view.onFollowUp = { [weak self] in self?.onFollowUp?($0) }
         view.onHeld = { [weak self] in self?.onHeld?($0, $1) }
+        view.onWritten = { [weak self] in self?.onWritten?($0, $1) }
         view.onKeyboard = { [engine] in engine.ownField($0) }
         view.onCardSettled = { [weak self] in
             guard let self, panel.isVisible, panel.frame.height > self.view.intrinsicContentSize.height else { return }

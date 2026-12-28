@@ -101,6 +101,8 @@ pub struct FfiThreadsView {
     pub answer: String,
     /// To be asked once.
     pub ask: Option<FfiThreadQuestion>,
+    /// The question that the card could not answer, for its field.
+    pub again: String,
 }
 
 #[uniffi::export]
@@ -118,6 +120,7 @@ impl FfiHelperDesk {
             answerable: Vec::new(),
             answer: String::new(),
             ask: None,
+            again: String::new(),
         }
     }
 
@@ -136,6 +139,14 @@ impl FfiHelperDesk {
     }
 
     pub fn cancel_draft(&self) {}
+
+    /// What stands in the field of the draft with this number now.
+    pub fn draft_written(&self, _number: u64, _text: String) {}
+
+    /// The close button of the card.
+    pub fn dismissed(&self, _now: u64) {
+        self.opened();
+    }
 
     pub fn held(&self, _pinned: bool, _words: bool) {}
 

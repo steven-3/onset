@@ -484,3 +484,26 @@ test "a session in a terminal is no part of a question to a service" {
     let .Ask { user, .. } = talk.say("Am I free at 3?", TEN) else { assert false }
     assert user.contains("Mend the fence") && !user.contains("Secret session")
 }
+
+test "a question without an answer is there to ask again" {
+    let ends: Vec<Done> = [.NotAnswered { id: 0, why: .TooSlow }, .NotAnswered { id: 0, why: .Failed }, .NotAnswered { id: 0, why: .Offline }, .NotAnswered { id: 0, why: .Off }, .Answered { id: 0, answer: " " }]
+    for end in ends {
+        let talk = Talk {}
+        let _ = talk.hears("How far is the moon?", "Far.").len()
+        let id = talk.asks("And how far is Mars, on a day when it is close to us?")
+        assert talk.desk.threads_view(TEN).again.is_empty()
+        talk.desk.talk_done(match end {
+            .NotAnswered { why, .. } => .NotAnswered { id, why }
+            _ => .Answered { id, answer: " " }
+        }, TEN)
+        let _ = talk.title(FREE, TEN)
+        assert talk.desk.threads_view(TEN).again == "And how far is Mars, on a day when it is close to us?"
+        // The words are in the field again, so the card stays, and what was asked before still goes along.
+        talk.desk.held(false, true)
+        assert talk.title(FREE, TEN + HOUR) != "" && !talk.desk.escape()
+        let .Ask { id: again, user, .. } = talk.say("And how far is Mars?", TEN + HOUR) else { assert false }
+        assert user.contains("How far is the moon?")
+        talk.desk.talk_done(.Answered { id: again, answer: "Farther." }, TEN + HOUR)
+        assert talk.title(FREE, TEN + HOUR) == "And how far is Mars?" && talk.desk.threads_view(TEN + HOUR).again.is_empty()
+    }
+}

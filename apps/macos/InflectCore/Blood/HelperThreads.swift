@@ -138,12 +138,15 @@ public struct FfiThreadsView: Hashable, Sendable, Codable {
     public var answer: String
     /// To be asked once.
     public var ask: FfiThreadQuestion?
+    /// The question that the card could not answer, for its field.
+    public var again: String
 
-    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?) {
+    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?, again: String) {
         self.card = card
         self.writing = writing
         self.answerable = answerable
         self.answer = answer
         self.ask = ask
+        self.again = again
     }
 }

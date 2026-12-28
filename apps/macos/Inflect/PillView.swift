@@ -77,6 +77,8 @@ final class PillView: NSView, NSTextFieldDelegate {
             }
         }
         var complete: Bool { card?.mark == .answer && card?.button.isEmpty == false }
+        /// It has the field for a question: after an answer, and to ask again what the user typed and nobody answered.
+        var asks: Bool { complete || threads?.again.isEmpty == false }
         var compact: Bool { scene == .buddy && height == header }
         var top: CGFloat { header + Space.small }
         var field: CGRect {
@@ -144,6 +146,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                     message = Self.lines(card.line, most: 2, room: room, font: Self.lineFont)
                     let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
                     height = top + max(content, metrics.buddySymbol) + AlertLayout.pad
+                        + (threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                     return
                 }
                 let reply = card.flatMap { $0.mark == .answer ? $0 : nil }
@@ -448,13 +451,12 @@ final class PillView: NSView, NSTextFieldDelegate {
                 if take == nil, complete || card?.mark == .list {
                     round(pinned ? CoreCopy.buddyUnpin : CoreCopy.buddyKeepOpen, .pin, pinned ? "pin.fill" : "pin", selected: pinned)
                 }
-                if complete {
-                    if take == nil { round(CoreCopy.copy, .copyAnswer, "doc.on.doc") }
+                if complete, take == nil { round(CoreCopy.copy, .copyAnswer, "doc.on.doc") }
+                if asks {
                     let target = field.offsetBy(dx: rect.minX, dy: rect.minY).insetBy(dx: Space.tight, dy: Space.tight)
                     controls.append(Control(name: CoreCopy.buddySend, action: .send,
                                             frame: CGRect(x: target.maxX - target.height, y: target.minY, width: target.height, height: target.height),
                                             symbol: "arrow.up"))
-                    return controls
                 }
                 guard let card, !conversation else { return controls }
                 var x = rect.minX + leading
@@ -636,8 +638,10 @@ final class PillView: NSView, NSTextFieldDelegate {
     private var followText = ""
     /// The card that the user pinned.
     private var pinned: HelperAlert?
-    /// How the user holds the card: with its pin, or with words that they typed.
+    /// How the user holds the card: with its pin, or with words that they typed after an answer.
     var onHeld: ((_ pinned: Bool, _ words: Bool) -> Void)?
+    /// The user changed the text of a draft.
+    var onWritten: ((_ draft: UInt64, _ text: String) -> Void)?
     /// The text before the cursor while a field has the keyboard. Nil when it is elsewhere.
     var onKeyboard: ((String?) -> Void)?
     private var toldKeyboard: String?
@@ -658,6 +662,8 @@ final class PillView: NSView, NSTextFieldDelegate {
     /// Set it before `show`.
     var threads: ThreadExtras? {
         didSet {
+            // The field was empty since the question went out, unless the user has typed another one.
+            if let again = threads?.again, again != oldValue?.again, followText.isEmpty { followText = again }
             guard let draft = threads?.card?.draft else { return }
             if draftText?.number != draft.number { draftText = (draft.number, draft.text) }
         }
@@ -810,7 +816,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         } else {
             endDraft()
         }
-        if face.complete {
+        if face.asks {
             let field = followUp ?? makeField()
             let box = face.field.offsetBy(dx: bounds.midX - face.width / 2, dy: bounds.maxY - face.height)
             let size = field.cell?.cellSize.height ?? AlertLayout.title
@@ -866,7 +872,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
 
     private func tellHeld() {
-        let words = face.complete ? followText : face.draft.map { draftText?.text == $0.draft.text ? "" : draftText?.text ?? "" } ?? ""
+        let words = face.asks ? followText : ""
         onHeld?(face.pinned, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
@@ -913,7 +919,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     private func write(_ text: String) {
         guard let number = draftText?.number else { return }
         draftText = (number, text)
-        defer { tellHeld() }
+        onWritten?(number, text)
         let height = intrinsicContentSize.height
         change()
         if intrinsicContentSize.height > height { onResize?() }
@@ -1311,14 +1317,14 @@ final class PillView: NSView, NSTextFieldDelegate {
                 context.textPosition = CGPoint(x: left, y: round(middle - (Face.answerFont.ascender + Face.answerFont.descender) / 2))
                 CTLineDraw(line, context)
             }
-            if face.complete {
-                let box = face.field.offsetBy(dx: rect.minX, dy: rect.minY)
-                faded(displayed.fieldOpacity(face), context) {
-                    glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing)
-                }
-            }
         } else if let card = face.card {
             drawAlert(card, face: face, left: left, end: end, title: top - AlertLayout.title / 2)
+        }
+        if face.asks {
+            let box = face.field.offsetBy(dx: rect.minX, dy: rect.minY)
+            faded(displayed.fieldOpacity(face), context) {
+                glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing)
+            }
         }
         if let layout = face.draft {
             faded(displayed.reveal(through: layout.box.maxY), context) {

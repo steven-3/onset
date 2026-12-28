@@ -7,11 +7,13 @@ struct ThreadExtras: Equatable {
     var card: FfiThreadCard?
     /// The word on the button that answers the thread of the alert, where that is possible.
     var answer: String?
+    /// A question that the user typed and that got no answer. It goes back into a field, on this card.
+    var again: String
 
-    init(card: FfiThreadCard? = nil, answer: String? = nil) { (self.card, self.answer) = (card, answer) }
+    init(card: FfiThreadCard? = nil, answer: String? = nil, again: String = "") { (self.card, self.answer, self.again) = (card, answer, again) }
 
     init(_ view: FfiThreadsView, beside alert: HelperAlert?) {
-        card = view.card
+        (card, again) = (view.card, view.again)
         if card == nil, alert?.mark == .waiting, case .open(let id)? = alert?.step, view.answerable.contains(id) { answer = view.answer }
     }
 

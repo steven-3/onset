@@ -663,3 +663,320 @@ test "a card with sessions leaves nothing for a follow-up" {
         }
     }
 }
+
+// Words that the user wrote or said.
+
+/// The user typed into the draft on the card.
+priv fn Bench.types(mut b: Bench, text: str) { if b.draft() is .Some(draft) { b.desk.written(draft.number, text) } }
+
+/// The words in the draft on the card, or empty without one.
+priv fn Bench.words(mut b: Bench) -> str { if b.draft() is .Some(draft) { draft.text.clone() } else { "" } }
+
+/// Whatever is on the card goes, and with it its time.
+priv fn Bench.passes(mut b: Bench) {
+    let _ = b.view()
+    b.now += 5 * MINUTE
+    let _ = b.view()
+}
+
+const ALLOWED: str = "{\"event\":\"allowed\",\"server\":\"$MINI\",\"limited\":false}"
+
+test "Escape in another app leaves a message alone that waits for its thread or the permission" {
+    for way in ["looking", "choosing", "allowing"] {
+        let b = bench()
+        if way == "allowing" { b.hear("{\"event\":\"state\",\"servers\":[{\"server\":\"$MINI\",\"name\":\"Mini\",\"state\":\"connected\",\"writes\":false}]}") }
+        let _ = b.say("tell the login thread to also run the tests")
+        if way == "looking" { assert !b.desk.escape() }
+        let two: Vec<Made> = [Made { thread: "one", title: "Login page", state: "working", minutes: 1 }, Made { thread: "two", title: "Login tests", state: "working", minutes: 2 }]
+        b.hear(listed(1, if way == "choosing" { two } else { some() }, ""))
+        assert !b.card().is_empty()
+        // Nor does a yes to nothing.
+        assert !b.desk.escape() && b.say("yes") is .Nothing
+        if way == "choosing" { assert b.desk.pick_thread("t3code $MINI one", b.now) }
+        if way == "allowing" {
+            b.desk.allow_writing(MINI)
+            assert b.view().card is .Some(card) && card.allow is .Some(_) && !b.desk.escape()
+            b.hear(ALLOWED)
+        }
+        std.test.assert_eq(way, b.words(), "Also run the tests")
+    }
+}
+
+test "a draft that the user has typed into comes back after something else" {
+    for way in ["question", "status", "event", "another", "answer", "screenshot"] {
+        let b = bench()
+        let id = "t3code $MINI mail"
+        b.hear("{\"event\":\"waiting\",\"item\":{\"id\":\"$id\",\"source\":\"t3code\",\"server\":\"$MINI\",\"state\":\"waiting\",\"place\":\"Garden\",\"title\":\"Send mail\",\"line\":\"Which color?\",\"time\":5,\"link\":null}}")
+        b.asks("tell the login thread to also run the tests", some())
+        b.types("Run the tests twice")
+        assert b.words() == "Run the tests twice"
+        match way {
+            "question" => {
+                let .Ask { id: asked, .. } = b.say("How far is the moon?") else { assert false }
+                b.desk.talk_done(.Answered { id: asked, answer: "Far." }, b.now)
+                assert b.card().contains("Far.")
+            }
+            "status" => { b.asks("what's running", some()) }
+            // A click on it in the menu.
+            "event" => b.desk.opened()
+            "another" => { b.asks("tell the parser thread to go on", some()) }
+            "answer" => assert b.desk.answer_thread(id, b.now)
+            _ => {
+                assert b.say("take a screenshot") is .Shot { .. }
+                b.desk.talk_done(.ShotCopied, b.now)
+            }
+        }
+        assert way == "event" || b.words() != "Run the tests twice"
+        b.passes()
+        b.passes()
+        std.test.assert_eq(way, b.words(), "Run the tests twice")
+        assert b.card().starts_with("Send to") && b.send("Run the tests twice").contains("\"thread\":\"login\"")
+    }
+}
+
+test "two drafts keep their own words" {
+    let b = bench()
+    b.asks("tell the login thread to also run the tests", some())
+    b.types("Run the tests twice")
+    b.asks("tell the parser thread to go on", some())
+    b.types("Go on with the comments")
+    let _ = b.say("take a screenshot")
+    b.desk.talk_done(.ShotCopied, b.now)
+    let seen: Vec<str> = []
+    for _ in 0..2 {
+        b.passes()
+        let .Some(draft) = b.draft() else { assert false }
+        seen.push("${draft.title}: ${draft.text}")
+        b.desk.cancel_draft()
+    }
+    b.passes()
+    assert seen == ["Fix the login page: Run the tests twice", "Rewrite the parser: Go on with the comments"] && b.draft() is .None
+}
+
+test "Cancel, never mind and the switch give up a draft that the user has typed into" {
+    for way in 0..3 {
+        let b = bench()
+        b.asks("tell the login thread to also run the tests", some())
+        b.types("Run the tests twice")
+        match way {
+            0 => b.desk.cancel_draft()
+            1 => { let _ = b.say("never mind") }
+            _ => {
+                b.choice.write_threads = false
+                let _ = b.view()
+                b.choice.write_threads = true
+                b.hear(ALLOWED)
+            }
+        }
+        assert b.draft() is .None
+        b.passes()
+        assert b.draft() is .None
+    }
+}
+
+test "a draft with typed words waits, and one without does not" {
+    let b = bench()
+    b.asks("tell the login thread to also run the tests", some())
+    b.types("Run the tests twice")
+    assert !b.desk.escape()
+    b.now += 2 * PATIENCE_MS
+    assert b.words() == "Run the tests twice" && b.desk.view(b.choice, FREE, b.now).wake_at is .None
+    // As it was offered, or empty, there is nothing to lose.
+    for text in ["Also run the tests", " \n"] {
+        b.types(text)
+        b.desk.opened()
+        assert b.draft() is .None
+        b.asks("tell the login thread to also run the tests", some())
+    }
+}
+
+test "a typed answer comes back with its question, also when the permission is gone meanwhile" {
+    let b = bench()
+    b.asks("tell the mail thread the second one", some())
+    b.hear("{\"event\":\"asks\",\"id\":2,\"asks\":$COLORS,\"approval\":null,\"reached\":true}")
+    b.types("Dark blue")
+    let _ = b.say("take a screenshot")
+    b.desk.talk_done(.ShotCopied, b.now)
+    b.hear("{\"event\":\"forbidden\",\"server\":\"$MINI\",\"revoked\":true}")
+    b.passes()
+    let .Some(draft) = b.draft() else { assert false }
+    assert draft.text == "Dark blue" && draft.options == ["Dark blue", "Red"] && b.view().card is .Some(card) && card.allow is .Some(_)
+    b.types("Red")
+    b.hear(ALLOWED)
+    assert b.draft() is .Some(next) && next.text == "Red" && next.number == draft.number && next.question == "Which color?"
+    assert b.send("Red").contains("\"value\":\"red\"")
+}
+
+test "what was typed into a message that did not go out is there after another draft" {
+    let b = sent(false)
+    b.fails("refused")
+    b.types("Run the tests twice, please")
+    b.asks("tell the parser thread to go on", some())
+    assert b.words() == "Go on"
+    b.passes()
+    assert b.words() == "Run the tests twice, please" && b.card().starts_with("Not sent to")
+}
+
+test "a message whose machine is gone can still be copied" {
+    let b = bench()
+    b.asks("tell the login thread to also run the tests", some())
+    b.types("Run the tests twice")
+    let _ = b.say("take a screenshot")
+    b.desk.talk_done(.ShotCopied, b.now)
+    let _ = b.desk.disconnect(MINI)
+    b.passes()
+    assert b.desk.view(b.choice, FREE, b.now).alert is .Some(alert) && alert.step == .Copy { text: "Run the tests twice" }
+}
+
+test "an answer that most likely arrived goes out no more" {
+    let answering = {
+        let b = bench()
+        b.asks("tell the mail thread the first one", some())
+        b.hear("{\"event\":\"asks\",\"id\":2,\"asks\":$COLORS,\"approval\":null,\"reached\":true}")
+        assert b.send("Dark blue").contains("\"do\":\"answer\"")
+        b.fails("unsure")
+        b
+    }
+    let b = answering
+    assert b.send("Dark blue").contains("\"do\":\"answer\"")
+    b.fails("answered_already")
+    let .Some(draft) = b.draft() else { assert false }
+    assert b.card() == "Did “Send mail in the evening” get it? | ${onset.core.copy.THREADS_ANSWERED_LIKELY}"
+    assert draft.text == "Dark blue" && draft.open == "Open"
+    assert b.send("Dark blue") == "not sent" && b.draft() is .Some(told) && told.problem == onset.core.copy.THREADS_ANSWERED_SAME
+    // Other words are a message, and the same one as often as it takes.
+    let first = b.send("Dark blue, but not too dark")
+    assert first.contains("\"do\":\"send\"")
+    b.fails("unsure")
+    assert key(b.send("Dark blue, but not too dark")) == key(first)
+}
+
+test "another answer than the one that arrived can go as a message" {
+    let b = bench()
+    b.asks("tell the mail thread the first one", some())
+    b.hear("{\"event\":\"asks\",\"id\":2,\"asks\":$COLORS,\"approval\":null,\"reached\":true}")
+    let _ = b.send("Dark blue")
+    b.fails("unsure")
+    let _ = b.send("Red")
+    b.fails("answered_already")
+    assert b.card() == "Not sent to “Send mail in the evening” | ${onset.core.copy.THREADS_ANSWERED_ALREADY}"
+    assert b.draft() is .Some(draft) && draft.send == "Send" && b.send("Red").contains("\"do\":\"send\"")
+}
+
+test "the close button gives up a message and offers its words" {
+    for is_sent in [false, true] {
+        let b = bench()
+        b.asks("tell the login thread to also run the tests", some())
+        if is_sent {
+            let _ = b.send("Run the tests twice")
+            b.fails("refused")
+        } else {
+            b.types("Run the tests twice")
+        }
+        b.desk.dismissed(b.now)
+        assert b.card() == "Not sent to “Fix the login page” | ${onset.core.copy.THREADS_CLOSED} | [Copy]" && b.draft() is .None
+        assert b.desk.view(b.choice, FREE, b.now).alert is .Some(alert) && alert.step == .Copy { text: "Run the tests twice" }
+        b.passes()
+        assert b.card().is_empty()
+    }
+    // Without words of the user there is nothing to say, and what is on its way comes back when it fails.
+    let b = bench()
+    b.asks("tell the login thread to also run the tests", some())
+    b.desk.dismissed(b.now)
+    assert b.card().is_empty()
+    let c = sent(false)
+    c.desk.dismissed(c.now)
+    assert c.card().is_empty()
+    c.fails("refused")
+    assert c.words() == "Run the tests twice"
+}
+
+test "a message is not lost when T3 Code does not say which threads there are" {
+    let b = bench()
+    let _ = b.say("tell the login thread to also run the tests")
+    b.now += LOOK_MS
+    assert b.card().starts_with("T3 Code did not answer") && b.card().ends_with("[Copy]") && b.view().again == "tell the login thread to also run the tests"
+}
+
+/// A message of the user, by the number of its draft.
+priv struct Kept { number: u64, text: str }
+
+test "whatever happens in between, every message comes back with its last words" {
+    let seed: u64 = 88172645463325252
+    let sends: u64 = 0
+    let backs: u64 = 0
+    for run in 0..1_000 {
+        let b = bench()
+        b.agents(.On, [session("claude_code", .Waiting, "Secret shed", 1), session("codex", .Running, "Secret fence", 5)])
+        let kept: Vec<Kept> = []
+        let trail = "run $run:"
+        for step in 0..25 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let what = (seed >> 33) % 25
+            let more = (seed >> 45) % 7
+            trail.push(" $what/$more")
+            let order: onset.engine.helper.ask.Order = .Nothing
+            match what {
+                0 | 1 | 2 => { b.asks(["tell the login thread to also run the tests", "tell the parser thread to go on"][more % 2], some()) }
+                3 | 4 | 5 | 6 | 7 | 8 => if b.draft() is .Some(draft) {
+                    let text = "Message $run $step"
+                    if what < 6 {
+                        b.desk.written(draft.number, text)
+                        kept.retain { it => it.number != draft.number }
+                        kept.push(Kept { number: draft.number, text })
+                    } else if b.desk.send_draft(draft.number, text, b.now) {
+                        kept.retain { it => it.number != draft.number }
+                        kept.push(Kept { number: b.desk.ask.threads.last_id, text })
+                        sends += 1
+                    }
+                }
+                9 | 10 => if kept.len() > 0 {
+                    let why = ["unsure", "refused", "too_late", "gone", "sign_in_needed", "answered_already", "too_little"][more]
+                    b.hear("{\"event\":\"not_sent\",\"id\":${kept[more % kept.len()].number},\"why\":\"$why\"}")
+                }
+                11 => b.now += [100u64, SEND_MS, MINUTE, 6 * MINUTE, HOUR, 5_000, LOOK_MS][more]
+                12 => { let _ = b.desk.escape() }
+                13 => b.desk.opened()
+                14 => { let _ = b.desk.view(b.choice, BUSY, b.now) }
+                15 => { order = b.say(["How far is the moon?", "Am I free today?", "And after that?", "what did my agents do today", "what is claude doing", "take a screenshot", "yes"][more]) }
+                16 => b.hear(ALLOWED)
+                17 => b.desk.held(more % 2 == 0, more > 3)
+                18 => b.desk.talk_done(.ShotCopied, b.now)
+                19 => b.desk.talk_done(.Answered { id: b.desk.ask.asked, answer: "Fine." }, b.now)
+                20 => b.desk.talk_started(b.now)
+                21 => b.desk.ended()
+                22 => b.hear(listed(b.desk.ask.threads.last_id, some(), ""))
+                23 => if b.draft() is .Some(draft) && kept.any({ it => it.number == draft.number }) {
+                    b.desk.dismissed(b.now)
+                    let copies = b.desk.view(b.choice, FREE, b.now).alert is .Some(alert) && kept.any({ it => it.number == draft.number && alert.step == .Copy { text: it.text.clone() } })
+                    std.test.assert_eq(trail, copies, true)
+                    kept.retain { it => it.number != draft.number }
+                }
+                _ => b.desk.pointed(more > 3, b.now)
+            }
+            // Nothing of a session goes to the service.
+            if order is .Ask { user, system, .. } { assert !user.contains("Secret") && !system.contains("Secret") }
+            if what != 14 { if b.view().ask is .Some(ask) { assert !ask.user.contains("Secret") } }
+        }
+        // Then nothing more happens, and each of them comes back once.
+        b.hear(ALLOWED)
+        b.now += HOUR
+        b.desk.pointed(false, b.now)
+        for _ in 0..20 {
+            b.desk.held(false, false)
+            let _ = b.view()
+            b.now += 6 * MINUTE
+            if b.draft() is .Some(draft) {
+                if kept.any({ it => it.number == draft.number && it.text == draft.text }) {
+                    kept.retain { it => it.number != draft.number }
+                    backs += 1
+                }
+                b.desk.cancel_draft()
+            } else if b.desk.ask.is_shown() {
+                b.desk.opened()
+            }
+        }
+        std.test.assert_eq(trail, std.text.join([it.text.clone() for it in kept], ", "), "")
+    }
+    assert sends > 300 && backs > 300
+}

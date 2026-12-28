@@ -358,6 +358,8 @@ extension AgendaKind {
 struct TalkGroup: View {
     @Environment(Store.self) private var store
     @State private var connecting: ProviderPreset?
+    /// Of the services that are connected, the one the user picked instead of the suggested one. It answers nothing yet.
+    @State var picked: ProviderId?
 
     var body: some View {
         Card {
@@ -380,7 +382,7 @@ struct TalkGroup: View {
         let services = store.settings.providers.filter(\.isAService)
         let chosen = store.settings.answersWith
         // The words say what a service gets before the click that chooses it.
-        let named = chosen ?? store.settings.suggestedAnswers
+        let named = chosen ?? services.first { $0.id == picked } ?? store.settings.suggestedAnswers
         let consent = named.map { answersConsent(service: $0.name) + ($0.id == .chatgpt ? " " + CoreCopy.chatgptPlanLimits : "") }
         SettingRow(named.map { answersWith(service: $0.name) } ?? SettingMeta.label(id),
                    help: consent ?? (services.isEmpty ? CoreCopy.answersAbout : SettingMeta.help(id))) {
@@ -406,11 +408,12 @@ struct TalkGroup: View {
         }
     }
 
-    /// Every other service: those that are connected answer at once, the rest are connected first.
+    /// Every other service. One that is connected takes the place of the suggested one, so that the words beside the button
+    /// are about it. The rest are connected first, in a sheet with the same words.
     private func others(than first: ProviderId, _ connected: [ProviderConfig]) -> some View {
         MenuButton(CoreCopy.answersOther, value: CoreCopy.answersOther) {
             ForEach(connected.filter { $0.id != first }) { service in
-                Button(answersUse(service: service.name)) { use(service.id) }
+                Button(service.name) { picked = service.id }
             }
             Divider()
             ForEach(ProviderPreset.answering.filter { preset in preset.id != first && !connected.contains { $0.id == preset.id } }) { preset in

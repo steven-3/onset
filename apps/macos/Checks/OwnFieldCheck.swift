@@ -150,10 +150,71 @@ extension Behavior {
             let sent = #"{"question":"And the Sun, please","earlier":[{"question":"How far is the Moon?","answer":"About 384,400 km."}]}"#
             try expect(engine.questions.last == sent && (try field().stringValue.isEmpty), "\(engine.questions)")
         }
+        // A question without an answer is in the field again, and goes out from there.
+        do {
+            func send() throws {
+                guard let send = view.button(for: .send), send.isAccessibilityEnabled(), send.accessibilityPerformPress() else { throw EngineFailure(message: "Cannot send") }
+            }
+            let answer = engine.answer
+            engine.answer = { .notAnswered(id: $0, why: .tooSlow) }
+            try expect(try field().accessibilityPerformPress(), "A click did not take the keyboard")
+            try field().currentEditor()?.insertText("And Mars?")
+            try send()
+            try await settle()
+            guard case .alert(let failed) = pill.state else { throw EngineFailure(message: "No card says that it failed") }
+            try expect(failed.mark == .failed && (try field().stringValue) == "And Mars?", "\(failed) \(try field().stringValue)")
+            await view.waitForCard()
+            try picture(view, "asked-again")
+            agent.receive(.escape)
+            try await settle(100)
+            try expect(pill.state == .alert(failed), "Escape in another app took the question")
+            engine.answer = answer
+            let asked = engine.questions.count
+            try send()
+            try await settle()
+            try expect(engine.questions.count == asked + 1 && engine.questions.last?.hasPrefix(#"{"question":"And Mars?","earlier":["#) == true, "\(engine.questions)")
+            try expect(try field().stringValue.isEmpty, "The question stayed in the field after its answer")
+        }
         agent.receive(.escape)
         try await settle()
         try expect(pill.isGone, "Escape left an answer without words in its field")
+        print("PASS a typed question without an answer is back in the field")
         print("PASS a dictation into the follow-up field, and a pinned answer that comes back after one elsewhere")
+
+        // Two drafts with typed words, a question between them, and the close button.
+        func typed() throws -> NSTextView {
+            guard let text = view.subviews.compactMap({ $0 as? DraftField }).first?.documentView as? NSTextView else { throw EngineFailure(message: "Missing draft") }
+            return text
+        }
+        for (words, list) in [("one", 3), ("two", 5)] {
+            agent.receive(.talk("Tell the login page thread to also run the tests"))
+            sample.now = HelperAgent.now
+            sample.lists(list)
+            agent.refresh()
+            try await settle()
+            let text = try typed()
+            try expect(text.string == draft && text.accessibilityPerformPress(), "The draft \(words) has other words: \(text.string)")
+            text.insertText(" " + words, replacementRange: NSRange(location: (text.string as NSString).length, length: 0))
+            window.resignKey()
+        }
+        agent.receive(.talk("How far is the Moon?"))
+        try await settle()
+        guard case .alert(let answer) = pill.state, answer.mark == .answer else { throw EngineFailure(message: "The question got no card") }
+        for words in ["one", "two"] {
+            guard let close = view.button(for: .dismiss), close.accessibilityPerformPress() else { throw EngineFailure(message: "Missing close button") }
+            try await settle()
+            try expect(try typed().string == draft + " " + words, "The draft \(words) came back as \(try typed().string)")
+            guard let close = view.button(for: .dismiss), close.accessibilityPerformPress() else { throw EngineFailure(message: "Missing close button") }
+            try await settle()
+            guard case .alert(let closed) = pill.state else { throw EngineFailure(message: "The close button says nothing") }
+            try expect(closed.step == .copy(text: draft + " " + words), "\(closed)")
+        }
+        await view.waitForCard()
+        try picture(view, "closed-draft")
+        guard let close = view.button(for: .dismiss), close.accessibilityPerformPress() else { throw EngineFailure(message: "Missing close button") }
+        try await settle()
+        try expect(pill.isGone, "The card of a closed draft does not close")
+        print("PASS two drafts come back with their own words, and the close button offers them to copy")
 
         try await checkOwnFieldInTheEngine()
     }

@@ -996,6 +996,10 @@ pub const THREADS_TOO_LITTLE: &str =
 pub const THREADS_GONE: &str = "The thread is gone. Copy your message before you cancel.";
 pub const THREADS_ANSWERED_ALREADY: &str =
     "Its question was already answered. You can send this as a message.";
+pub const THREADS_ANSWERED_LIKELY: &str =
+    "Its question is answered, most likely with this. Look there first.";
+pub const THREADS_ANSWERED_SAME: &str = "This most likely arrived. Change it to send it.";
+pub const THREADS_CLOSED: &str = "You closed your message. Copy it if you still need it.";
 pub const THREADS_REFUSED: &str = "T3 Code did not take it. You can write it there.";
 pub const THREADS_TOO_LATE: &str = "T3 Code did not answer in time. Nothing was sent.";
 pub const THREADS_UNSURE_ABOUT: &str =

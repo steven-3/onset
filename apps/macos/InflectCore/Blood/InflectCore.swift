@@ -351,7 +351,7 @@ public final class FfiHelperDesk: Sendable {
 
     /// Call it after `view`.
     public func threads(now: UInt64) -> FfiThreadsView {
-        (try? ask("threads", now)) ?? FfiThreadsView(card: nil, writing: [], answerable: [], answer: "", ask: nil)
+        (try? ask("threads", now)) ?? FfiThreadsView(card: nil, writing: [], answerable: [], answer: "", ask: nil, again: "")
     }
 
     public func pickThread(id: String, now: UInt64) -> Bool { (try? ask("pick_thread", ["id": id, "now": now] as Fields)) ?? false }
@@ -365,6 +365,12 @@ public final class FfiHelperDesk: Sendable {
     }
 
     public func cancelDraft() { try? order("cancel_draft") }
+
+    /// What stands in the field of the draft with this number now.
+    public func draftWritten(number: UInt64, text: String) { try? order("draft_written", ["number": number, "text": text] as Fields) }
+
+    /// The close button of the card.
+    public func dismissed(now: UInt64) { try? order("dismissed", now) }
 
     public func allowWriting(server: String) { try? order("allow_writing", server) }
 

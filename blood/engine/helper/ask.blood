@@ -56,7 +56,7 @@ priv struct Card {
 }
 
 /// The question a service is asked now.
-priv struct Asking { id: u64, question: str, whole: str, service: str, is_about_the_day: bool }
+priv struct Asking { id: u64, words: str, question: str, whole: str, service: str, is_about_the_day: bool }
 
 /// The questions of this card that were answered, all by one service, which has them already.
 struct Earlier {
@@ -83,6 +83,8 @@ priv struct Adding { title: str, what: str, is_clear: bool }
 struct Ask {
     card: Option<Card> = .None
     asking: Option<Asking> = .None
+    /// The question that the card has no answer to.
+    again: str = ""
     earlier: Earlier = Earlier {}
     priv listening: Listening = .No
     asked: u64 = 0
@@ -114,6 +116,7 @@ priv fn reading_ms(alert: onset.engine.helper.Alert) -> u64 {
 
 priv fn Ask.show(mut a: Ask, alert: onset.engine.helper.Alert, now: u64) {
     a.last_number = 0
+    a.again = ""
     a.card = .Some(Card { alert: alert.clone(), until: .Some(now + reading_ms(alert)) })
 }
 
@@ -136,6 +139,7 @@ fn Ask.show_numbered(mut a: Ask, alert: onset.engine.helper.Alert, number: u64, 
     }
     a.card = .Some(Card { alert: alert.clone(), until, number: if stay is .Until(_) { number } else { 0 }, is_seen })
     a.last_number = number
+    a.again = ""
 }
 
 /// Whether the card about threads with this number is still there, on the screen or behind a dictation.
@@ -144,7 +148,7 @@ fn Ask.is_there(a: Ask, number: u64) -> bool { a.last_number == number && a.card
 /// Whether the card about threads with this number is on the screen.
 fn Ask.is_seen(a: Ask, number: u64) -> bool { number > 0 && a.last_number == number && a.card is .Some(card) && card.is_seen }
 
-priv fn asking(id: u64, words: str, service: str, is_about_the_day: bool) -> Asking { Asking { id, question: onset.engine.helper.tidy(words, TITLE_CHARS), whole: onset.engine.helper.ask.question.asked_words(words), service: service.clone(), is_about_the_day } }
+priv fn asking(id: u64, words: str, service: str, is_about_the_day: bool) -> Asking { Asking { id, words: words.clone(), question: onset.engine.helper.tidy(words, TITLE_CHARS), whole: onset.engine.helper.ask.question.asked_words(words), service: service.clone(), is_about_the_day } }
 
 /// Whether the answer to question `id` is still wanted.
 fn Ask.waits_for(a: Ask, id: u64) -> bool { a.asking is .Some(asking) && asking.id == id }
@@ -176,7 +180,7 @@ priv fn Ask.hear(mut a: Ask, bar_free: bool, now: u64) {
 
 fn Ask.alert(a: Ask) -> Option<onset.engine.helper.Alert> { if a.card is .Some(card) && card.is_seen { .Some(card.alert.clone()) } else { .None } }
 
-fn Ask.is_held(a: Ask) -> bool { a.is_pinned || a.has_words }
+fn Ask.is_held(a: Ask) -> bool { a.is_pinned || a.has_words || a.threads.is_written() }
 
 /// What was asked and answered goes with the card.
 fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
@@ -218,6 +222,7 @@ fn Ask.stay(mut a: Ask, now: u64) {
 fn Ask.close(mut a: Ask) {
     a.card = .None
     a.asking = .None
+    a.again = ""
     a.is_pinned = false
     a.has_words = false
     a.earlier = Earlier {}
@@ -319,6 +324,7 @@ pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u
 pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
     // The card of an answer that came in parts stays, and the pointer may be on it.
     let has_grown = d.ask.card is .Some(old) && old.is_seen && old.until is .None && old.alert.mark is .Answer
+    let again = ""
     let alert = match done {
         .Reminded { id } => {
             let .Some(added) = d.ask.adding.take() else { return }
@@ -343,6 +349,7 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
             let .Some(asked) = d.ask.answered(id) else { return }
             let text = onset.engine.helper.ask.question.shown(answer)
             if text.is_empty() {
+                again = asked.words.clone()
                 card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
             } else {
                 d.ask.earlier.exchanges.push(onset.engine.helper.ask.question.Exchange { question: asked.whole.clone(), answer: text.clone() })
@@ -353,6 +360,7 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         }
         .NotAnswered { id, why } => {
             let .Some(asked) = d.ask.answered(id) else { return }
+            again = asked.words.clone()
             match why {
                 .Off => no_service()
                 .TooSlow => card(.Failed, onset.core.copy.ask_too_slow(asked.service), onset.core.copy.ASK_TRY_AGAIN)
@@ -365,19 +373,22 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
     // What an older wish says takes the place of an answer.
     if !(done is .Answered { .. } | .NotAnswered { .. }) && d.ask.asking is .None { d.ask.earlier = Earlier {} }
     d.ask.show(alert, now)
+    d.ask.again = again
 }
 
 /// Escape takes away what Onset said, and gives up a question. Alerts that came by themselves stay: the
-/// key was for the app in front, and so does what the user writes: a draft, a message that did not go out, or words in
-/// the field of an answer. `true` when something changed.
+/// key was for the app in front, and so does what the user writes or wants to tell a thread, wherever that stands: a
+/// draft, a message that waits for the permission or did not go out, or words in the field of an answer. `true` when
+/// something changed.
 pub fn onset.engine.helper.Desk.escape(mut d: onset.engine.helper.Desk) -> bool {
-    if d.ask.has_words || d.ask.threads.is_drafting() || d.shows_unsent() { return false }
+    if d.ask.has_words || d.ask.threads.has_message() { return false }
     let was = d.ask.is_shown()
     if was { d.ask.close() }
     was
 }
 
-/// How the user holds the card on the screen: with its pin, or with words that they typed into its field.
+/// How the user holds the card on the screen: with its pin, or with words that they typed into its field. Of a draft
+/// `Desk.written` tells the words themselves.
 pub fn onset.engine.helper.Desk.held(mut d: onset.engine.helper.Desk, is_pinned: bool, has_words: bool) {
     let is_there = d.ask.is_shown()
     d.ask.is_pinned = is_there && is_pinned

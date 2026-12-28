@@ -44,6 +44,8 @@ final class HelperAgent {
     /// Nothing of Onset may be in the picture.
     private var shooting = false
     private var hasGrokBot = false
+    /// The last question that came from the field of a card.
+    private var typed = ""
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -86,7 +88,11 @@ final class HelperAgent {
             self?.refresh()
         }
         pill.onHeld = { [desk] in desk.held(pinned: $0, words: $1) }
-        pill.onFollowUp = { [weak self] in self?.talked($0) }
+        pill.onWritten = { [desk] in desk.draftWritten(number: $0, text: $1) }
+        pill.onFollowUp = { [weak self] in
+            self?.typed = $0
+            self?.talked($0)
+        }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
         // One change of a calendar comes as several.
         agenda.onChange = { [weak self] in self?.look(after: .milliseconds(500)) }
@@ -378,6 +384,8 @@ final class HelperAgent {
         send(desk.outgoing())
         var threads = desk.threads(now: now)
         if let ask = threads.ask { answer(ask) }
+        // What was only said has no field to go back to.
+        if threads.again != typed { threads.again = "" }
         pill.tell(view.alert, question: question, threads: ThreadExtras(threads, beside: view.alert))
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
@@ -392,7 +400,7 @@ final class HelperAgent {
         // The rest is not for the windows, and would only wake them.
         let readsAgain = view.readAgain
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
-        (threads.card, threads.ask) = (nil, nil)
+        (threads.card, threads.ask, threads.again) = (nil, nil, "")
         let connections = desk.connections(around: around)
         if view != state.view || choice != state.choice || connections != state.connections || threads != state.threads {
             (state.view, state.choice, state.connections, state.threads) = (view, choice, connections, threads)
@@ -558,7 +566,7 @@ final class HelperAgent {
             case .allowScreen: allow(in: "ScreenCapture")
             case .nothing: break
             }
-        case .dismiss: desk.opened()
+        case .dismiss: desk.dismissed(now: Self.now)
         case .thread(let request): return thread(request)
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }

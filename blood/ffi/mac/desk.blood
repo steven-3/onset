@@ -12,6 +12,7 @@ namespace onset.ffi.mac.desk
 @derive(std.Json) priv struct Linked { id: str, joins: bool }
 @derive(std.Json) priv struct OfThread { id: str, now: u64 }
 @derive(std.Json) priv struct Send { number: u64, text: str, now: u64 }
+@derive(std.Json) priv struct Written { number: u64, text: str }
 @derive(std.Json, Copy) priv struct Done {}
 /// `id` is the agent that the user connects or disconnects.
 @derive(std.Json) priv struct Agents { id: Option<str>, program: str }
@@ -115,6 +116,11 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
         "talk_started" => d.talk_started(onset.ffi.mac.calls.read<u64>(input)?)
         "later" => d.later(onset.ffi.mac.calls.read<u64>(input)?)
         "opened" => d.opened()
+        "dismissed" => d.dismissed(onset.ffi.mac.calls.read<u64>(input)?)
+        "draft_written" => {
+            let it: Written = onset.ffi.mac.calls.read(input)?
+            d.written(it.number, it.text)
+        }
         "set_agenda" => {
             let it: Agenda = onset.ffi.mac.calls.read(input)?
             d.set_agenda(it.events, it.reminders, it.zone, it.now)
