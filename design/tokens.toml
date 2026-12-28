@@ -36,6 +36,11 @@ on_accent = { light = 0xFFFFFF, dark = 0xFFFFFF }
 link = { light = 0x1F66D6, dark = 0x7DB0FF }
 toggle_off = { light = 0xC6C9CF, dark = 0x43464D }
 
+# Blood: the one accent of Onset and the body of Blood Buddy. The dither goes from deep to bright.
+blood = { light = 0xB4121F, dark = 0xE5303B }
+blood_bright = { light = 0xE5303B, dark = 0xFF5A5F }
+blood_deep = { light = 0x6E0A14, dark = 0x5A0A12 }
+
 # Red dot: the microphone is open. Nothing else uses it.
 recording = { light = 0xE5372E, dark = 0xFF5A52 }
 success = { light = 0x19713F, dark = 0x6CC892 }

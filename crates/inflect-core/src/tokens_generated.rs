@@ -30,6 +30,9 @@ pub mod colors {
     pub const ON_ACCENT: ColorPair = ColorPair::new(0xFFFFFF, 0xFFFFFF);
     pub const LINK: ColorPair = ColorPair::new(0x1F66D6, 0x7DB0FF);
     pub const TOGGLE_OFF: ColorPair = ColorPair::new(0xC6C9CF, 0x43464D);
+    pub const BLOOD: ColorPair = ColorPair::new(0xB4121F, 0xE5303B);
+    pub const BLOOD_BRIGHT: ColorPair = ColorPair::new(0xE5303B, 0xFF5A5F);
+    pub const BLOOD_DEEP: ColorPair = ColorPair::new(0x6E0A14, 0x5A0A12);
     pub const RECORDING: ColorPair = ColorPair::new(0xE5372E, 0xFF5A52);
     pub const SUCCESS: ColorPair = ColorPair::new(0x19713F, 0x6CC892);
     pub const WARNING: ColorPair = ColorPair::new(0x8A5A00, 0xF0B95A);
