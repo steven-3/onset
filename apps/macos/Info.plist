@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleIconFile</key>
     <string>Onset.icns</string>
+    <key>CFBundleIconName</key>
+    <string>Onset</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Onset tells you shortly before an event starts. What it reads stays on this Mac, unless you let a service answer your questions.</string>
     <key>NSDesktopFolderUsageDescription</key>

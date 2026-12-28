@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Regenerate the Dock icon with its blood moon, status templates and app mark from the two Paper SVGs.
 
-Requires librsvg (brew install librsvg) and macOS iconutil only at design time.
+Requires librsvg (brew install librsvg), macOS iconutil and Xcode's actool only at design time.
 """
+import json
 import math
 import subprocess
 import sys
@@ -62,14 +63,14 @@ def moon(x, y):
     return min(max(tone, 0), 1)
 
 
-def rising(cell=4, middle=(256, 502), radius=266):
+def rising(cell=4, middle=(256, 502), radius=266, size=512):
     """The moon in two reds as runs of square cells."""
     inks = ["", ""]
-    for row in range(512 // cell):
+    for row in range(size // cell):
         run = None
-        for column in range(512 // cell + 1):
+        for column in range(size // cell + 1):
             level = 0
-            if column < 512 // cell:
+            if column < size // cell:
                 tone = 2 * moon(((column + .5) * cell - middle[0]) / radius, ((row + .5) * cell - middle[1]) / radius)
                 level = min(int(tone) + (tone % 1 > threshold(column & 7, row & 7)), 2)
             if run and run[0] != level:
@@ -108,6 +109,38 @@ templates = {
 readme_icon = resources.parents[2] / "assets" / "icon-blood.svg"
 readme_icon.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">{plate}</svg>\n')
 resources.mkdir(exist_ok=True)
+
+# The icon since macOS 26: the system cuts the shape and lights the logo as glass. The moon fills the square,
+# in the same place behind the logo as on the tile above, which is 418 of 512 wide.
+zoom = 1024 / 418
+shade, blood = rising(8, ((256 - 47) * zoom, (502 - 47) * zoom), 266 * zoom, 1024)
+layered = art / "Onset.icon"
+(layered / "Assets").mkdir(parents=True, exist_ok=True)
+
+
+def layer(name, content):
+    (layered / "Assets" / f"{name}.svg").write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">{content}</svg>\n')
+    return {"image-name": f"{name}.svg", "name": name}
+
+
+logo = f'<path d="{path}" fill="#FBF6F3" transform="translate({73 * zoom:.1f} {75 * zoom:.1f}) scale({8.625 * zoom:.3f})"/>'
+moon_dots = f'<path d="{shade}" fill="#7A0E1E"/><path d="{blood}" fill="#DC1F3A"/>'
+(layered / "icon.json").write_text(json.dumps({
+    "fill": {"linear-gradient": ["srgb:0.17000,0.07000,0.08000,1.00000", "srgb:0.02700,0.01600,0.02000,1.00000"]},
+    "groups": [
+        {"layers": [layer("logo", logo) | {"glass": True}], "shadow": {"kind": "neutral", "opacity": 0.6},
+         "specular": True, "translucency": {"enabled": False, "value": 0.5}},
+        {"layers": [layer("moon", moon_dots) | {"glass": False}], "shadow": {"kind": "none", "opacity": 0},
+         "specular": False, "translucency": {"enabled": False, "value": 0.5}},
+    ],
+    "supported-platforms": {"squares": ["macOS"]},
+}, indent=2) + "\n")
+with tempfile.TemporaryDirectory() as temp:
+    subprocess.run(["xcrun", "actool", layered, "--compile", temp, "--app-icon", "Onset", "--platform", "macosx",
+                    "--minimum-deployment-target", "14.0", "--output-partial-info-plist", f"{temp}/icon.plist"],
+                   check=True, stdout=subprocess.DEVNULL)
+    (resources / "Assets.car").write_bytes((Path(temp) / "Assets.car").read_bytes())
 with tempfile.TemporaryDirectory() as temp:
     iconset = Path(temp) / "Onset.iconset"
     iconset.mkdir()

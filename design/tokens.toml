@@ -385,9 +385,9 @@ undo_spoken = 20000      # with VoiceOver, which needs its time
 
 # The Mac window. A stronger wash behind the page keeps small text legible on white and black desktops.
 [mac_glass]
-page = { light = 0xFBF8F5, dark = 0x0C0A0B, light_alpha = 0.98, dark_alpha = 0.98 }
-sidebar = { light = 0xF6F1ED, dark = 0x130F10, light_alpha = 0.92, dark_alpha = 0.91 }
-popover = { light = 0xFBF8F5, dark = 0x0E0B0C, light_alpha = 0.96, dark_alpha = 0.95 }
+page = { light = 0xFBF8F5, dark = 0x0C0A0B, light_alpha = 0.95, dark_alpha = 0.95 }
+sidebar = { light = 0xF6F1ED, dark = 0x130F10, light_alpha = 0.80, dark_alpha = 0.80 }
+popover = { light = 0xFBF8F5, dark = 0x0E0B0C, light_alpha = 0.90, dark_alpha = 0.88 }
 card = { light = 0xFFFFFF, dark = 0xFFF1EF, light_alpha = 0.72, dark_alpha = 0.055 }
 rim = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.84, dark_alpha = 0.13 }
 rule = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.085, dark_alpha = 0.095 }

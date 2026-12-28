@@ -312,9 +312,9 @@ enum DesignTokens {
     }
 
     enum MacGlass {
-        static let page = ColorPair(light: 0xFBF8F5, dark: 0x0C0A0B, lightAlpha: 0.98, darkAlpha: 0.98)
-        static let sidebar = ColorPair(light: 0xF6F1ED, dark: 0x130F10, lightAlpha: 0.92, darkAlpha: 0.91)
-        static let popover = ColorPair(light: 0xFBF8F5, dark: 0x0E0B0C, lightAlpha: 0.96, darkAlpha: 0.95)
+        static let page = ColorPair(light: 0xFBF8F5, dark: 0x0C0A0B, lightAlpha: 0.95, darkAlpha: 0.95)
+        static let sidebar = ColorPair(light: 0xF6F1ED, dark: 0x130F10, lightAlpha: 0.8, darkAlpha: 0.8)
+        static let popover = ColorPair(light: 0xFBF8F5, dark: 0x0E0B0C, lightAlpha: 0.9, darkAlpha: 0.88)
         static let card = ColorPair(light: 0xFFFFFF, dark: 0xFFF1EF, lightAlpha: 0.72, darkAlpha: 0.055)
         static let rim = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.84, darkAlpha: 0.13)
         static let rule = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.085, darkAlpha: 0.095)

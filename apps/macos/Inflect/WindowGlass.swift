@@ -46,13 +46,8 @@ struct WindowGlass: View {
             if solid {
                 Onset.canvas
             } else {
-                // Clear glass already samples the desktop. A second sidebar material
-                // beneath it would tint the picture twice and flatten every colour.
-                if #available(macOS 26, *) {
-                    Color.clear.glassEffect(.clear, in: .rect(cornerRadius: Radius.window))
-                } else {
-                    DesktopMaterial()
-                }
+                // Clear glass keeps the shapes of the desktop sharp. This material leaves only soft colour.
+                DesktopMaterial()
                 if let rail {
                     // Overlap the rim by one point so fractional window positions never
                     // expose an untinted seam between the two surfaces.
@@ -98,7 +93,7 @@ private struct GlassBackground<S: InsettableShape>: View {
                 shape.fill(part.opaque)
             } else {
                 if #available(macOS 26, *) {
-                    Color.clear.glassEffect(part == .search ? .regular : .clear, in: shape).clipShape(shape)
+                    Color.clear.glassEffect(.regular, in: shape).clipShape(shape)
                 } else if part == .sheet || part == .popover {
                     DesktopMaterial().clipShape(shape)
                 }
