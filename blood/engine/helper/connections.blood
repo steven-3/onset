@@ -1,0 +1,127 @@
+/// Everything Onset is connected to, as one list of rows for the app: T3 Code, the agents in a terminal, Grok, the
+/// calendar and the reminders. The rows have their words from here. The app draws them, carries out the one thing a row
+/// offers, and asks again when something changed.
+namespace onset.engine.helper.connections
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum State {
+    /// What it connects to is not on this Mac. The line says so, and there is no button.
+    NotInstalled
+    Off
+    Connecting
+    On
+    /// It is connected and does not work until the user does something. The line says what.
+    NeedsYou
+}
+
+/// What the button of a row does.
+@derive(std.Json, Eq, Show)
+pub enum Step {
+    /// Connects it. T3 Code first asks for an address and Grok for a key, all others need nothing more.
+    Connect
+    Disconnect
+    /// The sheet for this machine, with its address filled in.
+    SignIn { server: str }
+    /// The list of machines, or the sheet of the service.
+    Manage
+    /// macOS asks the user.
+    Allow
+    /// The page of System Settings where macOS allows it.
+    SystemSettings
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Action { pub step: Step, pub label: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Connection {
+    /// `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, `calendar` or `reminders`.
+    pub id: str
+    pub name: str
+    pub state: State
+    /// How it stands, or what it is for while it is off.
+    pub line: str
+    pub action: Option<Action>
+}
+
+/// Whether `onset-helper` can run.
+@derive(std.Json, Copy, Eq)
+pub enum Support { Ready, OldSystem, NotBuilt }
+
+/// Whether macOS lets Onset read the calendars or the reminders.
+@derive(std.Json, Copy, Eq)
+pub enum Access {
+    Unasked
+    Asking
+    Granted
+    /// It may add events and not read them.
+    Limited
+    Refused
+}
+
+/// What only the app knows.
+@derive(std.Json, Copy, Eq)
+pub struct Around {
+    pub support: Support = .Ready
+    /// None while its switch is off.
+    pub calendar: Option<Access> = .None
+    pub reminders: Option<Access> = .None
+    /// Grok is among the services.
+    pub grok: bool = false
+    /// There is an app for `grokbot://`.
+    pub grok_bot: bool = false
+}
+
+priv fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
+
+/// In the order in which the app shows them.
+pub fn onset.engine.helper.Desk.connections(d: onset.engine.helper.Desk, around: Around) -> Vec<Connection> {
+    [
+        t3_code(d, around.support)
+        agenda("calendar", onset.core.copy.CONNECTION_CALENDAR, onset.core.copy.CONNECTION_CALENDAR_ABOUT, around.calendar)
+        agenda("reminders", onset.core.copy.CONNECTION_REMINDERS, onset.core.copy.CONNECTION_REMINDERS_ABOUT, around.reminders)
+    ]
+}
+
+priv fn t3_code(d: onset.engine.helper.Desk, support: Support) -> Connection {
+    let row = Connection { id: "t3_code", name: onset.core.copy.CONNECTION_T3_CODE, state: .Off, line: onset.core.copy.CONNECTION_T3_CODE_ABOUT, action: does(.Connect, onset.core.copy.HELPER_CONNECT) }
+    if !(support is .Ready) { return Connection { state: .NotInstalled, line: if support is .OldSystem { onset.core.copy.HELPER_OLD_SYSTEM } else { onset.core.copy.HELPER_NOT_BUILT }, action: .None, ..row } }
+    // A machine that only the user can bring back comes before all others.
+    for there in d.servers {
+        if there.standing is .SignInNeeded { return Connection { state: .NeedsYou, line: of_machine(d, there), action: does(.SignIn { server: there.server.clone() }, onset.core.copy.HELPER_SIGN_IN_AGAIN), ..row } }
+    }
+    let manage = does(.Manage, onset.core.copy.SERVICE_MANAGE)
+    for there in d.servers { if there.standing is .TooOld | .Locked { return Connection { state: .NeedsYou, line: of_machine(d, there), action: manage, ..row } } }
+    let connected: u64 = 0
+    for there in d.servers { if there.standing is .Connected { connected += 1 } }
+    if connected > 0 {
+        let line = if d.servers.len() == 1 { onset.engine.helper.standing_line(.Connected, d.servers[0].server) } else { onset.core.copy.connection_machines(connected, d.servers.len()) }
+        return Connection { state: .On, line, action: manage, ..row }
+    }
+    for there in d.servers { if there.standing is .Connecting | .SigningIn { return Connection { state: .Connecting, line: onset.engine.helper.standing_line(there.standing, there.server), action: manage, ..row } } }
+    if d.servers.len() > 0 { return Connection { state: .NeedsYou, line: of_machine(d, d.servers[0]), action: manage, ..row } }
+    match d.trying() {
+        .Some(.Asking) => Connection { state: .Connecting, line: onset.core.copy.HELPER_ASKING, action: .None, ..row }
+        .Some(.InBrowser) => Connection { state: .Connecting, line: onset.core.copy.HELPER_IN_BROWSER, action: .None, ..row }
+        _ => row
+    }
+}
+
+/// With several machines the line says which one it means.
+priv fn of_machine(d: onset.engine.helper.Desk, one: onset.engine.helper.ServerView) -> str {
+    let line = onset.engine.helper.standing_line(one.standing, one.server)
+    if d.servers.len() == 1 { line } else { "${one.name}: $line" }
+}
+
+priv fn agenda(id: str, name: str, about: str, access: Option<Access>) -> Connection {
+    let row = Connection { id: id.clone(), name: name.clone(), state: .On, line: about.clone(), action: does(.Disconnect, onset.core.copy.SERVICE_DISCONNECT) }
+    let is_calendar = id == "calendar"
+    match access {
+        .None => Connection { state: .Off, action: does(.Connect, onset.core.copy.SERVICE_CONNECT), ..row }
+        .Some(.Granted) => row
+        .Some(.Asking) => Connection { state: .Connecting, line: onset.core.copy.AGENDA_ASKING, action: .None, ..row }
+        .Some(.Unasked) => Connection { state: .NeedsYou, line: if is_calendar { onset.core.copy.AGENDA_CALENDAR_UNASKED } else { onset.core.copy.AGENDA_REMINDERS_UNASKED }, action: does(.Allow, onset.core.copy.AGENDA_ALLOW), ..row }
+        .Some(.Limited) => Connection { state: .NeedsYou, line: onset.core.copy.AGENDA_CALENDAR_LIMITED, action: does(.SystemSettings, onset.core.copy.AGENDA_SYSTEM_SETTINGS), ..row }
+        .Some(.Refused) => Connection { state: .NeedsYou, line: if is_calendar { onset.core.copy.AGENDA_CALENDAR_REFUSED } else { onset.core.copy.AGENDA_REMINDERS_REFUSED }, action: does(.SystemSettings, onset.core.copy.AGENDA_SYSTEM_SETTINGS), ..row }
+    }
+}

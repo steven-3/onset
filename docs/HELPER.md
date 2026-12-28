@@ -86,6 +86,20 @@ macOS asks for permission at the click on the switch, and at no other time. Even
 
 Not proven: the real question of macOS and a real calendar, because no check may touch those of the person at the Mac. Whether the two addresses open the right item.
 
+## The list of connections
+
+`blood/engine/helper/connections.blood` makes one row for each thing Onset is or can be connected to. The Buddy page draws its rows from `HelperState.connections`, and has no words or rules of its own for them.
+
+| Field | What |
+|---|---|
+| `id` | `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, `calendar`, `reminders`, in this order |
+| `name` | For the user |
+| `state` | `NotInstalled`, `Off`, `Connecting`, `On`, `NeedsYou` |
+| `line` | How it stands, or what it is for while it is off |
+| `action` | At most one: a `step` and the `label` of its button. Without one there is no button |
+
+`Store.act(on:)` in `apps/macos/Inflect/Connections.swift` does what the button says, and answers with the sheet that the page has to open, if there is one. Only the Blood engine makes these rows. The Rust one, which the Mac app no longer ships, gives an empty list.
+
 ## Talking to Onset
 
 The third part answers. With **Settings > Helper > Talk to Onset** on, the user holds a second shortcut and says something to Onset itself. It uses the microphone, the speech model and the bar of a dictation, and no process or timer of its own.

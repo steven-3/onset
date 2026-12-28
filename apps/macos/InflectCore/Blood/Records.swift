@@ -462,6 +462,49 @@ public struct FfiHelperRow: Hashable, Sendable, Codable {
     }
 }
 
+/// See `Connection` in blood/engine/helper/connections.blood.
+public struct FfiConnection: Hashable, Sendable, Codable {
+    public var id: String
+    public var name: String
+    public var state: FfiConnectionState
+    public var line: String
+    public var action: FfiConnectionAction?
+
+    public init(id: String, name: String, state: FfiConnectionState, line: String, action: FfiConnectionAction?) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.line = line
+        self.action = action
+    }
+}
+
+public struct FfiConnectionAction: Hashable, Sendable, Codable {
+    public var step: FfiConnectionStep
+    public var label: String
+
+    public init(step: FfiConnectionStep, label: String) {
+        self.step = step
+        self.label = label
+    }
+}
+
+public struct FfiConnectionsAround: Hashable, Sendable, Codable {
+    public var support: FfiHelperSupport
+    public var calendar: FfiAgendaAccess?
+    public var reminders: FfiAgendaAccess?
+    public var grok: Bool
+    public var grokBot: Bool
+
+    public init(support: FfiHelperSupport, calendar: FfiAgendaAccess?, reminders: FfiAgendaAccess?, grok: Bool, grokBot: Bool) {
+        self.support = support
+        self.calendar = calendar
+        self.reminders = reminders
+        self.grok = grok
+        self.grokBot = grokBot
+    }
+}
+
 /// See `HelperScreen`.
 public struct FfiHelperScreen: Hashable, Sendable, Encodable {
     public var free: Bool
@@ -1440,6 +1483,14 @@ public enum FfiActivation: String, Sendable, Codable {
     case holdAndDoubleTap = "HoldAndDoubleTap"
 }
 
+public enum FfiAgendaAccess: String, Sendable, Codable {
+    case unasked = "Unasked"
+    case asking = "Asking"
+    case granted = "Granted"
+    case limited = "Limited"
+    case refused = "Refused"
+}
+
 public enum FfiAgendaLink: Hashable, Sendable {
     case call(web: String)
     case event(id: String, start: UInt64)
@@ -1624,6 +1675,57 @@ public enum FfiFailureKind: String, Sendable, Codable {
     case network
     case notImplemented = "not_implemented"
     case other
+}
+
+public enum FfiConnectionState: String, Sendable, Codable {
+    case notInstalled = "NotInstalled"
+    case off = "Off"
+    case connecting = "Connecting"
+    case on = "On"
+    case needsYou = "NeedsYou"
+}
+
+public enum FfiConnectionStep: Hashable, Sendable {
+    case connect
+    case disconnect
+    case signIn(server: String)
+    case manage
+    case allow
+    case systemSettings
+}
+
+extension FfiConnectionStep: Decodable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Connect": self = .connect
+        case "Disconnect": self = .disconnect
+        case "SignIn": self = .signIn(server: try it.field("server"))
+        case "Manage": self = .manage
+        case "Allow": self = .allow
+        case "SystemSettings": self = .systemSettings
+        default: throw it.unknown
+        }
+    }
+}
+
+extension FfiConnectionStep: Encodable {
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .connect: try encoder.plain("Connect")
+        case .disconnect: try encoder.plain("Disconnect")
+        case let .signIn(server): try encoder.variant("SignIn") { try $0.put("server", server) }
+        case .manage: try encoder.plain("Manage")
+        case .allow: try encoder.plain("Allow")
+        case .systemSettings: try encoder.plain("SystemSettings")
+        }
+    }
+}
+
+public enum FfiHelperSupport: String, Sendable, Codable {
+    case ready = "Ready"
+    case oldSystem = "OldSystem"
+    case notBuilt = "NotBuilt"
 }
 
 public enum FfiHelperAttempt: Hashable, Sendable {

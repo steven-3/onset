@@ -294,6 +294,68 @@ pub struct FfiHelperOrders {
     pub restart: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiConnectionState {
+    NotInstalled,
+    Off,
+    Connecting,
+    On,
+    NeedsYou,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiConnectionStep {
+    Connect,
+    Disconnect,
+    SignIn { server: String },
+    Manage,
+    Allow,
+    SystemSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiConnectionAction {
+    pub step: FfiConnectionStep,
+    pub label: String,
+}
+
+/// One row of what Onset is connected to. See `Connection` in
+/// `blood/engine/helper/connections.blood`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiConnection {
+    pub id: String,
+    pub name: String,
+    pub state: FfiConnectionState,
+    pub line: String,
+    pub action: Option<FfiConnectionAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiHelperSupport {
+    Ready,
+    OldSystem,
+    NotBuilt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiAgendaAccess {
+    Unasked,
+    Asking,
+    Granted,
+    Limited,
+    Refused,
+}
+
+/// What only the app knows. See `Around` in `blood/engine/helper/connections.blood`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiConnectionsAround {
+    pub support: FfiHelperSupport,
+    pub calendar: Option<FfiAgendaAccess>,
+    pub reminders: Option<FfiAgendaAccess>,
+    pub grok: bool,
+    pub grok_bot: bool,
+}
+
 /// See `HelperDesk`. Every `now` is in milliseconds since 1970.
 #[derive(uniffi::Object)]
 pub struct FfiHelperDesk(Mutex<HelperDesk>);
@@ -329,6 +391,11 @@ impl FfiHelperDesk {
 
     pub fn disconnect(&self, server: String) -> Vec<u8> {
         self.desk().disconnect(&server)
+    }
+
+    /// Only the engine in Blood, which the Mac app ships, has these rows.
+    pub fn connections(&self, _around: FfiConnectionsAround) -> Vec<FfiConnection> {
+        Vec::new()
     }
 
     pub fn known(&self) -> Vec<FfiHelperServer> {

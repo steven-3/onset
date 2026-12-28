@@ -1,0 +1,50 @@
+namespace onset.engine.helper.connections
+
+priv fn desk(standings: [onset.engine.helper.Standing]) -> onset.engine.helper.Desk {
+    let d = onset.engine.helper.Desk.new([], [])
+    for i in 0..standings.len() { d.servers.push(onset.engine.helper.ServerView { server: "https://mac$i.example", name: "Mac $i", standing: standings[i] }) }
+    d
+}
+
+priv fn row(d: onset.engine.helper.Desk, around: Around, id: str) -> Connection fails { std.NotFound } {
+    for one in d.connections(around) { if one.id == id { return one.clone() } }
+    fail std.NotFound {}
+}
+
+test "every row that is off or needs the user has one button, and what is missing has none" {
+    let none: Option<Access> = .None
+    for access in [none, .Some(.Unasked), .Some(.Asking), .Some(.Granted), .Some(.Limited), .Some(.Refused)] {
+        for support in [Support.Ready, Support.OldSystem, Support.NotBuilt] {
+            for one in desk([]).connections(Around { support, calendar: access, reminders: access }) {
+                assert one.name.len() > 0 && one.line.len() > 0
+                assert (one.state is .Off | .NeedsYou | .On) == (one.action is .Some(_))
+                if one.action is .Some(action) { assert action.label.len() > 0 }
+            }
+        }
+    }
+}
+
+test "T3 Code says what stands in the way of the machine that needs the user" {
+    assert row(desk([]), Around {}, "t3_code")?.state is .Off
+    let alone = row(desk([.Connected]), Around {}, "t3_code")?
+    assert alone.state is .On && alone.line == "Connected · mac0.example"
+    let two = row(desk([.Connected, .Unreachable]), Around {}, "t3_code")?
+    assert two.state is .On && two.line == "1 of 2 machines connected"
+    let again = row(desk([.Connected, .SignInNeeded]), Around {}, "t3_code")?
+    assert again.state is .NeedsYou && again.line.starts_with("Mac 1: Sign in again")
+    assert again.action is .Some(action) && action.step == .SignIn { server: "https://mac1.example" }
+    assert row(desk([.Unreachable]), Around {}, "t3_code")?.state is .NeedsYou
+    assert row(desk([.Connecting]), Around {}, "t3_code")?.state is .Connecting
+    assert row(desk([.Connected]), Around { support: .NotBuilt }, "t3_code")?.state is .NotInstalled
+    let trying = desk([])
+    let _ = trying.connect("https://mac.example")
+    assert row(trying, Around {}, "t3_code")?.state is .Connecting
+}
+
+test "the calendar offers what helps with what macOS says" {
+    let refused = row(desk([]), Around { calendar: .Some(.Refused) }, "calendar")?
+    assert refused.state is .NeedsYou && refused.action is .Some(action) && action.step is .SystemSettings
+    let unasked = row(desk([]), Around { reminders: .Some(.Unasked) }, "reminders")?
+    assert unasked.action is .Some(first) && first.step is .Allow
+    assert row(desk([]), Around { calendar: .Some(.Granted) }, "calendar")?.state is .On
+}

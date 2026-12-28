@@ -185,7 +185,7 @@ struct AgendaGroup: View {
     }
 }
 
-private extension AgendaKind {
+extension AgendaKind {
     func trouble(_ access: AgendaAccess?) -> String? {
         switch access {
         case .granted, nil: nil
