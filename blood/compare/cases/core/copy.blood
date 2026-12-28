@@ -279,6 +279,28 @@ priv fn words() -> Vec<Word> {
         Word { name: "CONNECTION_CALENDAR_ABOUT", text: onset.core.copy.CONNECTION_CALENDAR_ABOUT.clone() },
         Word { name: "CONNECTION_REMINDERS", text: onset.core.copy.CONNECTION_REMINDERS.clone() },
         Word { name: "CONNECTION_REMINDERS_ABOUT", text: onset.core.copy.CONNECTION_REMINDERS_ABOUT.clone() },
+        Word { name: "CONNECTION_CLAUDE_CODE", text: onset.core.copy.CONNECTION_CLAUDE_CODE.clone() },
+        Word { name: "CONNECTION_CODEX", text: onset.core.copy.CONNECTION_CODEX.clone() },
+        Word { name: "CONNECTION_AGENT_ABOUT", text: onset.core.copy.CONNECTION_AGENT_ABOUT.clone() },
+        Word { name: "CONNECTION_AGENT_NOT_ALLOWED", text: onset.core.copy.CONNECTION_AGENT_NOT_ALLOWED.clone() },
+        Word { name: "CONNECTION_AGENT_PARTLY", text: onset.core.copy.CONNECTION_AGENT_PARTLY.clone() },
+        Word { name: "CONNECTION_AGENT_HOOKS_OFF", text: onset.core.copy.CONNECTION_AGENT_HOOKS_OFF.clone() },
+        Word { name: "CONNECTION_AGENT_UNREADABLE", text: onset.core.copy.CONNECTION_AGENT_UNREADABLE.clone() },
+        Word { name: "CONNECTION_AGENT_NOT_WRITTEN", text: onset.core.copy.CONNECTION_AGENT_NOT_WRITTEN.clone() },
+        Word { name: "CONNECTION_GROK", text: onset.core.copy.CONNECTION_GROK.clone() },
+        Word { name: "CONNECTION_GROK_ABOUT", text: onset.core.copy.CONNECTION_GROK_ABOUT.clone() },
+        Word { name: "CONNECTION_GROK_BOT", text: onset.core.copy.CONNECTION_GROK_BOT.clone() },
+        Word { name: "CONNECTION_GROK_BOT_ABOUT", text: onset.core.copy.CONNECTION_GROK_BOT_ABOUT.clone() },
+        Word { name: "ASK_AGENTS", text: onset.core.copy.ASK_AGENTS.clone() },
+        Word { name: "ASK_WORKS", text: onset.core.copy.ASK_WORKS.clone() },
+        Word { name: "ASK_DONE", text: onset.core.copy.ASK_DONE.clone() },
+        Word { name: "ASK_FAILED", text: onset.core.copy.ASK_FAILED.clone() },
+        Word { name: "ASK_AGENT_WORKS", text: onset.core.copy.ASK_AGENT_WORKS.clone() },
+        Word { name: "ASK_AGENT_DONE", text: onset.core.copy.ASK_AGENT_DONE.clone() },
+        Word { name: "ASK_AGENT_NONE", text: onset.core.copy.ASK_AGENT_NONE.clone() },
+        Word { name: "ASK_NOT_CONNECTED_ABOUT", text: onset.core.copy.ASK_NOT_CONNECTED_ABOUT.clone() },
+        Word { name: "ASK_GROK_BOT_EMPTY", text: onset.core.copy.ASK_GROK_BOT_EMPTY.clone() },
+        Word { name: "ASK_GROK_BOT_EMPTY_ABOUT", text: onset.core.copy.ASK_GROK_BOT_EMPTY_ABOUT.clone() },
         Word { name: "AGENDA_JOIN", text: onset.core.copy.AGENDA_JOIN.clone() },
         Word { name: "AGENDA_DONE", text: onset.core.copy.AGENDA_DONE.clone() },
         Word { name: "AGENDA_STOP", text: onset.core.copy.AGENDA_STOP.clone() },
@@ -459,6 +481,9 @@ priv fn say(s: Say) -> Option<str> {
         "helper_waiting_count" => .Some(onset.core.copy.helper_waiting_count(s.number))
         "helper_connected" => .Some(onset.core.copy.helper_connected(s.text))
         "connection_machines" => .Some(onset.core.copy.connection_machines(s.number % 4, (s.number >> 2) % 4))
+        "connection_missing" => .Some(onset.core.copy.connection_missing(s.text))
+        "agent_place" => .Some(onset.core.copy.agent_place(s.text, if s.number % 2 == 0 { "" } else { "onset" }))
+        "ask_not_connected" => .Some(onset.core.copy.ask_not_connected(s.text))
         "agenda_off_about" => .Some(onset.core.copy.agenda_off_about(s.text))
         "clock_time" => .Some(onset.core.copy.clock_time((s.number % 1440).to_u32(), s.number % 7 < 3))
         "agenda_in" => .Some(onset.core.copy.agenda_in(s.number % 1500))

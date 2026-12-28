@@ -308,6 +308,21 @@ public final class FfiHelperDesk: Sendable {
 
     public func connect(address: String) -> Data { (try? frame("connect", address)) ?? Data() }
 
+    /// Reads how Claude Code and Codex stand, and gives bytes for the helper. `program` is `onset-helper` in the app.
+    public func lookAtAgents(program: String) -> Data { (try? frame("look_at_agents", ["program": program])) ?? Data() }
+
+    /// Puts Onset's hooks into the settings of an agent, or takes them out. Bytes for the helper.
+    public func connectAgent(id: String, program: String) -> Data {
+        (try? frame("connect_agent", ["id": id, "program": program])) ?? Data()
+    }
+
+    public func disconnectAgent(id: String, program: String) -> Data {
+        (try? frame("disconnect_agent", ["id": id, "program": program])) ?? Data()
+    }
+
+    /// Where a session of an agent is open.
+    public func place(id: String) -> FfiAgentPlace? { (try? ask("place", id) as FfiAgentPlace?) ?? nil }
+
     /// See `Desk.connections` in blood/engine/helper/connections.blood.
     public func connections(around: FfiConnectionsAround) -> [FfiConnection] { (try? ask("connections", around)) ?? [] }
 

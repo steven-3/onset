@@ -72,12 +72,13 @@ pub struct Around {
     pub grok_bot: bool = false
 }
 
-priv fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
+fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
 
 /// In the order in which the app shows them.
 pub fn onset.engine.helper.Desk.connections(d: onset.engine.helper.Desk, around: Around) -> Vec<Connection> {
     [
         t3_code(d, around.support)
+        d.agent_row(onset.engine.agents.CLAUDE_CODE, around.support)
         agenda("calendar", onset.core.copy.CONNECTION_CALENDAR, onset.core.copy.CONNECTION_CALENDAR_ABOUT, around.calendar)
         agenda("reminders", onset.core.copy.CONNECTION_REMINDERS, onset.core.copy.CONNECTION_REMINDERS_ABOUT, around.reminders)
     ]

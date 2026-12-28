@@ -874,6 +874,8 @@ pub fn shared_copy() -> FfiSharedCopy {
         helper_in_browser: copy::HELPER_IN_BROWSER.to_owned(),
         helper_in_browser_about: copy::HELPER_IN_BROWSER_ABOUT.to_owned(),
         helper_sign_in_again: copy::HELPER_SIGN_IN_AGAIN.to_owned(),
+        connection_claude_code: copy::CONNECTION_CLAUDE_CODE.to_owned(),
+        connection_codex: copy::CONNECTION_CODEX.to_owned(),
         helper_disconnect_about: copy::HELPER_DISCONNECT_ABOUT.to_owned(),
         helper_not_revoked: copy::HELPER_NOT_REVOKED.to_owned(),
         helper_old_system: copy::HELPER_OLD_SYSTEM.to_owned(),

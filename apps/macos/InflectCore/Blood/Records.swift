@@ -382,8 +382,11 @@ public struct FfiHelperAlert: Hashable, Sendable, Codable {
     public var step: FfiHelperStep
     public var canWait: Bool
     public var canStop: Bool
+    /// Whose news it is, by the id of its connection. Nil for more than one, and for what is no news.
+    public var source: String?
 
-    public init(mark: FfiHelperMark, title: String, what: String, line: String, rows: [FfiHelperRow], button: String, step: FfiHelperStep, canWait: Bool, canStop: Bool) {
+    public init(mark: FfiHelperMark, title: String, what: String, line: String, rows: [FfiHelperRow], button: String, step: FfiHelperStep, canWait: Bool, canStop: Bool, source: String? = nil) {
+        self.source = source
         self.mark = mark
         self.title = title
         self.what = what
@@ -476,6 +479,17 @@ public struct FfiConnection: Hashable, Sendable, Codable {
         self.state = state
         self.line = line
         self.action = action
+    }
+}
+
+/// Where a session of Claude Code or Codex is open: the app, by its bundle id, and the folder it works in.
+public struct FfiAgentPlace: Hashable, Sendable, Codable {
+    public var app: String
+    public var folder: String
+
+    public init(app: String, folder: String) {
+        self.app = app
+        self.folder = folder
     }
 }
 
@@ -1320,6 +1334,8 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var helperInBrowser = ""
     public var helperInBrowserAbout = ""
     public var helperSignInAgain = ""
+    public var connectionClaudeCode = ""
+    public var connectionCodex = ""
     public var helperDisconnectAbout = ""
     public var helperNotRevoked = ""
     public var helperOldSystem = ""

@@ -1,0 +1,231 @@
+/// What is news in the sessions of Claude Code and Codex. Their notes come without order and without an answer, so this
+/// also has to live with one that is late or missing. No clock and no system: whoever calls gives the time.
+namespace onset_helper.sessions
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Stage { Running, Waiting, Finished, Failed, Stopped }
+
+/// A session as the app gets it.
+@derive(std.Json, Eq, Show)
+pub struct Told {
+    /// The same as that of its items.
+    pub id: str
+    pub server: str
+    pub state: Stage
+    pub place: str
+    pub title: str
+    pub line: str
+    /// When that began, in milliseconds since 1970.
+    pub time: i64
+    pub folder: str
+    pub app: str
+}
+
+priv struct Session {
+    told: Told
+    source: onset_helper.item.Source
+    /// The turn now, and the one before, whose last words may still come.
+    turn: str = ""
+    previous: str = ""
+    key: str = ""
+    /// What it asked, while nobody knows whether the user answers at once.
+    question: str = ""
+    /// None when nobody saw it begin.
+    began: Option<u64> = .None
+    changed: u64 = 0
+    heard: u64 = 0
+    pid: u32 = 0
+    due: Option<u64> = .None
+    /// The app knows that it waits.
+    is_told: bool = false
+    /// It failed, and may try again.
+    may_go_on: bool = false
+}
+
+/// What the app has to hear at once.
+@derive(Eq, Show)
+pub struct Effect {
+    /// The list changed.
+    pub is_new: bool = false
+    /// These wait no longer, or are no news any more.
+    pub gone: Vec<str> = []
+}
+
+pub struct Sessions {
+    priv all: Vec<Session> = []
+    priv looked: u64 = 0
+}
+
+pub fn Sessions.new() -> Sessions { Sessions {} }
+
+priv fn is_over(stage: Stage) -> bool { stage is .Finished | .Failed | .Stopped }
+
+/// "Yes", "go on" and "2" say nothing about what the session is for.
+priv fn is_short(title: str) -> bool { onset.core.strings.words(title).len() < 3 }
+
+/// Takes in what a hook said. `time` is `now` in milliseconds since 1970.
+pub fn Sessions.note(mut s: Sessions, note: onset_helper.hook.Note, now: u64, time: i64, limits: onset_helper.limits.Limits) -> Effect {
+    let .Some(source) = onset_helper.item.agent(note.agent) else { return Effect {} }
+    let id = "${note.agent}:${onset_helper.item.tidy(note.session, 80)}"
+    let at = s.all.find_index({ one => one.told.id == id })
+    if at is .None {
+        if note.kind is .Left | .Stopped { return Effect {} }
+        let place = onset_helper.item.tidy(std.path.file_name(note.folder) ?? "", limits.place_chars)
+        s.make_room(limits)
+        s.all.push(Session { told: Told { id: id.clone(), server: note.agent.clone(), state: .Running, place, title: "", line: "", time, folder: note.folder.clone(), app: note.app.clone() }, source, changed: now, heard: now })
+    }
+    let index = at ?? s.all.len() - 1
+    if note.kind is .Left {
+        let left = (try s.all.remove(index)).ok()
+        return Effect { is_new: true, gone: if left is .Some(one) { [one.told.id.clone()] } else { [] } }
+    }
+    let before = s.all[index].told.clone()
+    let was_told = s.all[index].is_told
+    take(mut s.all[index], note, now, time, limits)
+    let is_gone = was_told && !(s.all[index].told.state is .Waiting) || (is_over(before.state) && !is_over(s.all[index].told.state))
+    if is_gone { s.all[index].is_told = false }
+    Effect { is_new: at is .None || s.all[index].told != before, gone: if is_gone { [id] } else { [] } }
+}
+
+priv fn take(mut it: Session, note: onset_helper.hook.Note, now: u64, time: i64, limits: onset_helper.limits.Limits) {
+    it.heard = now
+    if note.pid > 0 { it.pid = note.pid }
+    if note.app != "" { it.told.app = note.app.clone() }
+    let is_late = now < it.changed + limits.late_ms * 1_000_000
+    if note.kind is .Began {
+        if it.told.title == "" || !is_short(note.title) { it.told.title = note.title.clone() }
+        // Its end was quicker. So the turn was too short to be news.
+        if note.turn != "" && note.turn == it.turn && is_over(it.told.state) && is_late {
+            it.due = .None
+            return
+        }
+        it.begin(note.turn, .Some(now))
+        it.stand(.Running, "", now, time)
+        return
+    }
+    if note.turn != "" && note.turn != it.turn {
+        if note.turn == it.previous { return }
+        it.begin(note.turn, .None)
+    } else if is_over(it.told.state) && is_late && !it.may_go_on && note.kind is .Works | .Asks {
+        return
+    }
+    let is_long = if it.began is .Some(from) { now >= from + limits.shortest_turn_ms * 1_000_000 } else { true }
+    match note.kind {
+        .Began | .Left => {}
+        .Asks => {
+            if note.speaks_again {
+                it.key = note.key.clone()
+                it.question = note.line.clone()
+                if it.told.state is .Waiting { it.is_told = false }
+                if !(it.told.state is .Running) { it.stand(.Running, "", now, time) }
+                return
+            }
+            if it.told.state is .Waiting && (note.key == "" || (note.key == it.key && note.line == it.told.line)) { return }
+            let line = if note.key == "" { it.question.clone() } else { note.line.clone() }
+            if note.key != "" { it.key = note.key.clone() }
+            it.is_told = false
+            it.stand(.Waiting, line, now, time)
+            it.due = .Some(if it.source is .Codex { now + limits.allowed_within_ms * 1_000_000 } else { now })
+        }
+        .Works => {
+            // Another tool may run while this one asks.
+            if note.key == it.key { it.question = "" } else if it.told.state is .Waiting && it.key != "" { return }
+            if !(it.told.state is .Running) { it.stand(.Running, "", now, time) }
+        }
+        .Ended => if note.goes_on {
+            if !(it.told.state is .Running) { it.stand(.Running, "", now, time) }
+        } else {
+            it.stand(.Finished, note.line, now, time)
+            if is_long { it.due = .Some(now + limits.ended_for_ms * 1_000_000) }
+        }
+        .Failed => {
+            it.stand(.Failed, note.line, now, time)
+            it.may_go_on = !note.is_final
+            if is_long { it.due = .Some(now + (if note.is_final { limits.ended_for_ms } else { limits.failed_for_ms }) * 1_000_000) }
+        }
+        .Stopped => if !is_over(it.told.state) || it.may_go_on { it.stand(.Stopped, "", now, time) }
+    }
+}
+
+priv fn Session.begin(mut it: Session, turn: str, began: Option<u64>) {
+    if turn != it.turn { it.previous = it.turn.clone() }
+    it.turn = turn.clone()
+    it.key = ""
+    it.question = ""
+    it.began = began
+}
+
+priv fn Session.stand(mut it: Session, state: Stage, line: str, now: u64, time: i64) {
+    it.told.state = state
+    it.told.line = line.clone()
+    it.told.time = time
+    it.changed = now
+    it.due = .None
+    it.may_go_on = false
+}
+
+/// The sessions that spoke last stay.
+priv fn Sessions.make_room(mut s: Sessions, limits: onset_helper.limits.Limits) {
+    while s.all.len() > 0 && s.all.len() >= limits.sessions {
+        let oldest: u64 = 0
+        for i in 0..s.all.len() { if s.all[i].heard < s.all[oldest].heard { oldest = i } }
+        let _ = (try s.all.remove(oldest)).is_ok()
+    }
+}
+
+/// What nobody took back in time.
+pub fn Sessions.due(mut s: Sessions, now: u64) -> Vec<onset_helper.item.Item> {
+    let items: Vec<onset_helper.item.Item> = []
+    for it in mut s.all {
+        if (it.due ?? std.u64.MAX) > now { continue }
+        it.due = .None
+        let state: onset_helper.item.State = match it.told.state {
+            .Waiting => .Waiting
+            .Failed => .Failed
+            _ => .Finished
+        }
+        it.is_told = state is .Waiting
+        it.may_go_on = false
+        items.push(onset_helper.item.Item { id: it.told.id.clone(), source: it.source, server: it.told.server.clone(), state, place: it.told.place.clone(), title: if it.told.title == "" { it.told.place.clone() } else { it.told.title.clone() }, line: it.told.line.clone(), time: it.told.time, link: .None })
+    }
+    items
+}
+
+/// When to call `due` and `sweep` again.
+pub fn Sessions.next_due(s: Sessions, limits: onset_helper.limits.Limits) -> Option<u64> {
+    let next: Option<u64> = .None
+    for it in s.all {
+        if it.due is .Some(due) { next = .Some(std.num.min(next ?? due, due)) }
+        let look = if is_over(it.told.state) || it.pid == 0 { it.heard + limits.silent_ms * 1_000_000 } else { s.looked + limits.alive_ms * 1_000_000 }
+        next = .Some(std.num.min(next ?? look, look))
+    }
+    next
+}
+
+/// Forgets the sessions that are gone without a word: a closed window, a crash.
+pub fn Sessions.sweep(mut s: Sessions, now: u64, limits: onset_helper.limits.Limits, is_running: u32 -> bool) -> Effect {
+    let looks = now >= s.looked + limits.alive_ms * 1_000_000
+    if looks { s.looked = now }
+    let effect = Effect {}
+    let kept: Vec<Session> = []
+    for it in s.all {
+        let is_dead = now >= it.heard + limits.silent_ms * 1_000_000 || (looks && !is_over(it.told.state) && it.pid > 0 && !is_running(it.pid))
+        if is_dead { effect.gone.push(it.told.id.clone()) } else { kept.push(it.clone()) }
+    }
+    if effect.gone.len() > 0 {
+        s.all = kept
+        effect.is_new = true
+    }
+    effect
+}
+
+/// Those that the user may want to hear about, the newest first.
+pub fn Sessions.list(s: Sessions) -> Vec<Told> {
+    let all = [it.told.clone() for it in s.all if !(it.told.state is .Stopped)]
+    all.sort_by { a, b => b.time.cmp(a.time) }
+    all
+}
+
+/// Forgets the sessions of an agent that is no longer connected.
+pub fn Sessions.forget(mut s: Sessions, server: str) { s.all.retain({ it => it.told.server != server }) }

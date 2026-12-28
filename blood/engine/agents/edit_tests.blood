@@ -1,0 +1,47 @@
+namespace onset.engine.agents.edit
+
+const MARK: str = "/buddy/hook'"
+
+priv fn ours() -> Vec<Hook> {
+    let entry = "{ \"hooks\": [{ \"type\": \"command\", \"command\": \"'/Users/a b/buddy/hook' hook\", \"async\": true }] }"
+    [Hook { event: "Stop", entry: entry.clone() }, Hook { event: "UserPromptSubmit", entry }]
+}
+
+test "what was there comes back byte for byte" {
+    for text in [
+        "{}"
+        "{}\n"
+        "{\n  \"model\": \"opus\"\n}\n"
+        "{\n\t\"model\": \"opus\",\n\t\"n\": 12345678901234567890.10\n}"
+        "{\"a\":1,\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"say \\\"done\\\" } ]\"}]}]}}"
+        "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [ { \"type\": \"command\", \"command\": \"mine\" } ]\n      }\n    ],\n    \"PreToolUse\": []\n  },\n  \"z\": [1, {\"b\": null}],   \"é\": \"\\u00e9 🙂\"\n}\n"
+        "  {\r\n    \"env\": { \"A\": \"1\" }\r\n  }\r\n"
+    ] {
+        let with = add(text, ours())?
+        assert marked(with, MARK)?.len() == 2 && marked(text, MARK)?.len() == 0
+        // Whoever reads it finds our command as it was meant.
+        assert std.json.Cursor.new(with).field("hooks")?.field("Stop")?.kind()? is .Array
+        std.test.assert_eq("back", remove(with, MARK)?, text)
+    }
+}
+
+test "our lines look like the rest of the file" {
+    let with = add("{\n  \"model\": \"opus\"\n}\n", ours()[..1])?
+    std.test.assert_eq("new", with, "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      ${ours()[0].entry}\n    ]\n  }\n}\n")
+    assert add("", ours())?.starts_with("{\n  \"hooks\": {\n    \"Stop\": [\n")
+}
+
+test "the user's own changes after ours stay" {
+    let entry = ours()[0].entry
+    // Claude Code writes the file anew, and the user puts a command beside ours and one after it.
+    let text = "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"x\"},{\"type\":\"command\",\"command\":\"'/Users/a b/buddy/hook' hook\"}]},$entry,{\"hooks\":[]}]},\"b\":2}"
+    std.test.assert_eq("rest", remove(text, MARK)?, "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"x\"}]},{\"hooks\":[]}]},\"b\":2}")
+    std.test.assert_eq("first", remove("{\"hooks\":{\"Stop\":[$entry, {\"hooks\":[]}]}}", MARK)?, "{\"hooks\":{\"Stop\":[{\"hooks\":[]}]}}")
+}
+
+test "a file that nobody can read is left alone" {
+    for text in ["{", "[]", "{\"a\":1,}", "// note\n{}", "{\"hooks\":[]}", "{\"hooks\":{\"Stop\":{}}}", "{\"hooks\":{},\"hooks\":{}}", "{} x", "null"] {
+        assert (try add(text, ours())) is .Err(.Unreadable)
+    }
+    assert is_on("{\"disableAllHooks\": true}", "disableAllHooks") && !is_on("{}", "disableAllHooks")
+}

@@ -23,6 +23,8 @@ extension Store {
         case ("t3_code", .connect): return .t3Code(address: "")
         case ("t3_code", .signIn(let server)): return .t3Code(address: server)
         case ("t3_code", _): return .machines
+        case ("claude_code", .disconnect): askHelper(.disconnectAgent(row.id))
+        case ("claude_code", _): askHelper(.connectAgent(row.id))
         case ("calendar", _): act(.calendar, \.calendar, step)
         case ("reminders", _): act(.reminders, \.reminders, step)
         default: break

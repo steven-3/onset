@@ -1,0 +1,46 @@
+namespace onset_helper.hook
+
+const HERE: str = "\"session_id\":\"s\",\"cwd\":\"/w/onset\",\"prompt_id\":\"p\""
+
+priv fn from(agent: str, rest: str) -> Note { note(agent, "{$HERE,$rest}", Around { app: "com.apple.Terminal", pid: 9 }) ?? Note { agent: "", session: "", kind: .Left } }
+
+test "what Claude Code says" {
+    let began = from("claude_code", "\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Mend\\n the fence\"")
+    assert began == Note { agent: "claude_code", session: "s", kind: .Began, turn: "p", title: "Mend the fence", folder: "/w/onset", app: "com.apple.Terminal", pid: 9 }
+    let asks = from("claude_code", "\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm fence\",\"description\":\"Remove it\"}")
+    assert asks.kind == .Asks && asks.line == "rm fence"
+    assert from("claude_code", "\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm fence\",\"description\":\"Remove it\"}").key == asks.key
+    assert from("claude_code", "\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}").key != asks.key
+    let colour = from("claude_code", "\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"Which colour?\"}]}")
+    assert colour.line == "Which colour?"
+    assert from("claude_code", "\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[],\"answers\":{}}").key == colour.key
+    let ended = from("claude_code", "\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Done.\",\"background_tasks\":[{\"type\":\"shell\"}]")
+    assert ended.kind == .Ended && ended.line == "Done." && !ended.goes_on
+    assert from("claude_code", "\"hook_event_name\":\"Stop\",\"background_tasks\":[{\"type\":\"shell\"},{\"type\":\"subagent\"}]").goes_on
+    let failed = from("claude_code", "\"hook_event_name\":\"StopFailure\",\"error\":\"unknown\",\"last_assistant_message\":\"API Error: 400\"")
+    assert failed.kind == .Failed && failed.is_final && failed.line == "API Error: 400"
+}
+
+test "what Codex says" {
+    let failed = from("codex", "\"hook_event_name\":\"PostModelRequest\",\"turn_id\":\"t\",\"status\":\"failed\",\"error\":\"{\\\"error\\\": {\\\"message\\\": \\\"made-up failure\\\"}}\"")
+    assert failed.kind == .Failed && failed.line == "made-up failure" && failed.turn == "t" && !failed.is_final
+    assert from("codex", "\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null").kind == .Works
+}
+
+test "what says nothing" {
+    for rest in ["\"hook_event_name\":\"PreToolUse\"", "\"hook_event_name\":7", "\"hook_event_name\":\"Stop\",\"agent_id\":\"a\"", "\"hook_event_name\":\"Notification\",\"notification_type\":\"auth_success\""] {
+        assert note("claude_code", "{$HERE,$rest}", Around {}) is .None
+    }
+    for bytes in ["", "[]", "{", "{\"hook_event_name\":\"Stop\"}", "null"] { assert note("codex", bytes, Around {}) is .None }
+}
+
+test "only what the user started in a terminal" {
+    let claude = Around { names: ["CLAUDECODE"], entry: "cli" }
+    assert is_ours("claude_code", claude) && !is_ours("codex", claude)
+    assert is_ours("codex", Around {}) && !is_ours("claude_code", Around {})
+    for name in TELLING { assert !is_ours("codex", Around { names: [name.clone()] }) }
+    for name in ["T3CODE_THREAD_ID", "GROK_SESSION_ID"] { assert !is_ours("claude_code", Around { names: [name.clone(), "CLAUDECODE"], entry: "cli" }) }
+    // In the terminal of Cursor it is the real one.
+    assert is_ours("claude_code", Around { names: ["CURSOR_TRACE_ID", "CLAUDECODE"], entry: "cli" })
+    for entry in ["t3-code", "sdk-cli", "claude-vscode"] { assert !is_ours("claude_code", Around { names: ["CLAUDECODE"], entry: entry.clone() }) }
+}

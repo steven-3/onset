@@ -453,6 +453,15 @@ windows = { status = "not-started", note = "the rules are in the engine already.
 ios = { status = "not-started", note = "", checked = "" }
 
 [[features]]
+id = "claude-code-alerts"
+group = "ui"
+title = "Alerts when a Claude Code session in a terminal waits, has finished or has failed"
+settings = []
+mac = { status = "partial", note = ", off until Claude Code is connected on the Buddy page, with one click. Onset then adds hooks of its own to `settings.json` of every Claude Code folder, and Disconnect takes exactly those out again. The card names Claude Code and the project folder and shows the last words or the question. Open brings the terminal to the front, not the one window. Follows the same three switches as T3 Code. Says nothing about sessions of T3 Code, of `claude -p` and of editors. A command that was allowed after the card came stays under Waiting for you until it has run. Not tried yet with a real account", checked = "Tests of the settings file, the hook and the rules (`blood/engine/agents_tests.blood`, `blood/helper/sessions_tests.blood`). The built helper with made-up sessions (`blood/helper/check_agents.py`). Claude Code 2.1.358 itself against a made-up service, once by hand" }
+windows = { status = "not-started", note = "the rules are only in the engine in Blood. The helper is only built for the Mac", checked = "" }
+ios = { status = "not-applicable", note = "an iPhone has no terminal", checked = "" }
+
+[[features]]
 id = "calendar-and-reminders"
 group = "ui"
 title = "Tells what is coming up in the calendar and the reminders"

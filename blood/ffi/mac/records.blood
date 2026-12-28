@@ -60,6 +60,27 @@ pub fn attempt(it: onset.engine.helper.Attempt) -> Attempt {
     }
 }
 
+/// The card, and whose news it is.
+@derive(std.Json)
+struct Alert {
+    mark: onset.engine.helper.Mark
+    title: str
+    what: str
+    line: str
+    rows: Vec<onset.engine.helper.Row>
+    button: str
+    step: onset.engine.helper.Step
+    can_wait: bool
+    can_stop: bool
+    /// The id of its connection. None for more than one, and for what is no news.
+    source: Option<str>
+}
+
+fn alert(it: onset.engine.helper.Alert, source: Option<str>) -> Alert {
+    let is_news = it.step is .Open { .. } | .Show
+    Alert { mark: it.mark, title: it.title.clone(), what: it.what.clone(), line: it.line.clone(), rows: it.rows.clone(), button: it.button.clone(), step: it.step.clone(), can_wait: it.can_wait, can_stop: it.can_stop, source: if is_news { source.clone() } else { .None } }
+}
+
 @derive(std.Json)
 pub struct View {
     machines: Vec<Machine>
@@ -67,7 +88,7 @@ pub struct View {
     not_revoked: bool
     waiting: Vec<onset.engine.helper.Item>
     coming: Vec<onset.engine.helper.agenda.Item>
-    alert: Option<onset.engine.helper.Alert>
+    alert: Option<Alert>
     held_back: bool
     wake_at: Option<u64>
     wants_somebody: bool
@@ -75,14 +96,15 @@ pub struct View {
     told: Option<Vec<onset.core.settings.HelperTold>>
 }
 
-pub fn view(it: onset.engine.helper.View) -> View {
+/// `source` is that of what is on the screen.
+pub fn view(it: onset.engine.helper.View, source: Option<str>) -> View {
     View {
         machines: [machine(one) for one in it.servers]
         attempt: if it.attempt is .Some(trying) { .Some(attempt(trying)) } else { .None }
         not_revoked: it.not_revoked
         waiting: it.waiting.clone()
         coming: it.coming.clone()
-        alert: it.alert.clone()
+        alert: if it.alert is .Some(card) { .Some(alert(card, source)) } else { .None }
         held_back: it.held_back
         wake_at: it.wake_at
         wants_somebody: it.wants_somebody

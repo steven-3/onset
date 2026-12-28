@@ -180,7 +180,8 @@ struct BuddyPage: View {
     }
 
     private func look() {
-        if store.settings.helper.calendar || store.settings.helper.reminders { store.askHelper(.look) }
+        // Claude Code may have come to this Mac since.
+        store.askHelper(.look)
     }
 
     /// Blood owns the copy, order, and actions. The Rust engine and the demo still
@@ -258,17 +259,7 @@ struct BuddyPage: View {
 }
 
 private extension FfiConnection {
-    var bundleId: String? {
-        switch id {
-        case "t3_code": "com.t3tools.t3code"
-        case "claude_code": "com.anthropic.claudefordesktop"
-        case "codex": "com.openai.codex"
-        case "grok", "grok_bot": "ai.x.grok"
-        case "calendar": "com.apple.iCal"
-        case "reminders": "com.apple.reminders"
-        default: nil
-        }
-    }
+    var bundleId: String? { Buddy.Source.bundleId(id) }
 
     var settingId: String { id == "t3_code" ? "helper.servers" : "helper." + id }
 }

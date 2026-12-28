@@ -1,12 +1,13 @@
 # The helper
 
-`onset-helper` tells Onset when a T3 Code thread waits for the user, has finished or has failed. It is a program of its own without a screen, written in Blood, in `blood/helper`. The Mac app starts it, sends it commands and shows what it says. Windows does not use it yet.
+`onset-helper` tells Onset when a T3 Code thread, or a session of Claude Code in a terminal, waits for the user, has finished or has failed. It is a program of its own without a screen, written in Blood, in `blood/helper`. The Mac app starts it, sends it commands and shows what it says. Windows does not use it yet.
 
 It only reads. It never starts, answers or changes a thread, and no language model is involved.
 
 ```sh
 cd blood && blood build onset_helper.main --release -o ../target/onset-helper
 python3 blood/helper/check.py target/onset-helper   # against a made-up server; part of `make blood`
+python3 blood/helper/check_agents.py target/onset-helper   # with made-up sessions; part of `make blood`
 ```
 
 ## Frames
@@ -19,6 +20,7 @@ Commands go to its stdin and events come from its stdout. Each is a frame: a len
 | `{"do":"disconnect","server":"<address>"}` | Deletes the sign-in from this Mac at once and revokes it at the server |
 | `{"do":"state"}` | Answers with `state` |
 | `{"do":"retry"}` | Connects anew now. Send it when the Mac wakes up or changes its network |
+| `{"do":"listen","agents":["claude_code"],"at":"<folder>"}` | Hears the hooks of these agents, at the socket in that folder. Answers with `sessions`. An empty list: no longer |
 
 | Event | Fields | When |
 |---|---|---|
@@ -33,8 +35,9 @@ Commands go to its stdin and events come from its stdout. Each is a frame: a len
 | `waiting`, `finished`, `failed` | `item` | One piece of news |
 | `summary` | `items`, `more` | Several within two seconds, from all servers, the newest first. `more` were left out |
 | `no_longer_waiting` | `ids` | Somebody answered, or the turn ended. Take these off the screen |
+| `sessions` | `sessions`: `id`, `server` (the agent), `state` (`running`, `waiting`, `finished`, `failed`), `place`, `title`, `line`, `time`, `folder`, `app` (the bundle id of the terminal) | Whenever one of them changes. All of them, the newest first |
 
-An item has `id`, `source` (`t3_code`), `server`, `state` (`waiting`, `finished`, `failed`), `place` (the project), `title`, `line`, `time` in milliseconds since 1970, and `link` or null.
+An item has `id`, `source` (`t3_code`, `claude_code`), `server`, `state` (`waiting`, `finished`, `failed`), `place` (the project), `title`, `line`, `time` in milliseconds since 1970, and `link` or null.
 
 - `line` is the question, the command that needs approval, the last words of the agent, or the error. It may be empty.
 - Titles and lines are text from outside. Show them as plain text, without Markdown, and never act on them.
@@ -86,13 +89,42 @@ macOS asks for permission at the click on the switch, and at no other time. Even
 
 Not proven: the real question of macOS and a real calendar, because no check may touch those of the person at the Mac. Whether the two addresses open the right item.
 
+## Claude Code
+
+Buddy also tells about sessions of Claude Code in a terminal. Connect on the Buddy page is the whole setup. It works through [hooks](https://code.claude.com/docs/en/hooks), commands that Claude Code runs when something happens. `blood/engine/agents.blood` puts them into the settings, `onset-helper hook` is what they run, and `blood/helper/sessions.blood` decides what is news.
+
+**The settings.** They belong to the user.
+
+- Connect adds one entry to each of `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure` and `SessionEnd` in `settings.json`, behind what is there. `Interrupt` comes only when every installed Claude Code is 2.1.335 or newer, because an older one warns about an event that it does not know. Disconnect takes exactly these entries out. The rest of the file stays byte for byte (`agents/edit.blood` works on the text).
+- It writes a new file beside the old one, with the same rights, and then renames it. A link is followed, so settings in a repository stay there. When somebody else changed the file meanwhile, nothing is written.
+- The file as it was before is kept in `buddy/before` in Onset's folder while Claude Code is connected, readable for the user alone. It is a safety copy: Disconnect does not put it back, because the user may have changed other things since.
+- A file that is no JSON is left alone, and the row says so. So it is with `disableAllHooks`.
+- All folders with settings count: `CLAUDE_CONFIG_DIR`, `~/.claude`, and others beside it that were used, such as `~/.claude-work`. When one comes later, the row asks to connect again.
+- An Onset with an `INFLECT_HOME` of its own looks for them there and never in the home folder of the user.
+
+**The hook** never holds a session up. It is `async`, so Claude Code does not wait for it, but for the last event, where it waits a second and a half at most. The command calls the link `buddy/hook` in Onset's folder, which leads to `onset-helper` in the app and is renewed when the app moves. Without Onset the link leads nowhere, and `sh` ends at once and without a word. The hook reads what Claude Code says, sends at most 6 KB of it to the socket `buddy/socket`, which only the user can open, and ends. When nobody listens it ends too. It took 8 ms, 10 with a helper that hangs, and 4 without Onset. The words of the user are in no file and no log.
+
+**What is news.** The times are those of [When it speaks](#when-it-speaks).
+
+- A turn that took at least 8 seconds and stayed ended for 8 is told with its last words, and so is one that failed. Not while subagents or workflows still run in the background: Claude goes on by itself after them. Commands in the background do not count, as they may run for days.
+- A question or a permission is told when Claude Code itself says that nobody answered, after 6 seconds without a key. Nothing tells when the user has allowed a command, only when it has run. So a command that was allowed after the card came stays under "Waiting for you" until it ends.
+- Claude Code before 2.1.335 does not say when the user stops it. Then the question goes a minute later, or with the next prompt.
+- A session that was closed is no news. A window that was closed without a word is noticed within 30 seconds, by the number of its process.
+- Hooks may come late or in another order. Each names its turn, and that is enough to sort them.
+
+**Not told twice.** The hook ends without a word for a session that somebody else tells about: T3 Code (`T3CODE_THREAD_ID`, or an entry other than `cli`), Cursor and Grok, which run the hooks of Claude Code too (no `CLAUDECODE`, or `GROK_SESSION_ID`), and `claude -p`, the desktop app and the editors (another `CLAUDE_CODE_ENTRYPOINT`).
+
+**Open** brings the terminal to the front, by the bundle id that macOS gives every program in it. There is no way to one window or tab from outside. When that app is not there, the Finder shows the folder. It is never opened itself.
+
+Tried on 2026-12-27 with Claude Code 2.1.358 in folders of its own, against a made-up service: a prompt, a question, a permission, a failure, the end, and the same as a session of T3 Code, which said nothing. Not tried: a real account, versions before that, and Claude Code on another machine over SSH, which has no Onset to tell.
+
 ## The list of connections
 
 `blood/engine/helper/connections.blood` makes one row for each thing Onset is or can be connected to. The Buddy page draws its rows from `HelperState.connections`, and has no words or rules of its own for them.
 
 | Field | What |
 |---|---|
-| `id` | `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, `calendar`, `reminders`, in this order |
+| `id` | `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, `calendar`, `reminders`, in this order, those that this version has |
 | `name` | For the user |
 | `state` | `NotInstalled`, `Off`, `Connecting`, `On`, `NeedsYou` |
 | `line` | How it stands, or what it is for while it is off |
@@ -138,6 +170,7 @@ All times and sizes are in `blood/helper/limits.blood`. By default:
 - A turn is news when it took at least 8 seconds and nothing followed it for 8 seconds. A question is news when it is still open after 6.
 - A turn is no news while subagents, or commands it waits for, still run: T3 Code goes on by itself after them. Neither is one that the user stopped, or whose thread is settled, snoozed or archived.
 - Threads that agents started as subagents, threads of workflows and threads from linked machines never count.
+- For Claude Code see [there](#claude-code).
 - What happened while the Mac slept is told afterwards, up to 12 hours back.
 
 T3 Code does not tell other programs which thread is open on the screen. The 8 and 6 seconds stand in for that: whoever is looking goes on within them. Whoever reads for longer is told anyway.

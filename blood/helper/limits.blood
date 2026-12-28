@@ -9,6 +9,17 @@ pub struct Limits {
     /// the thread open goes on in this time, and then it is no news.
     pub ended_for_ms: u64 = 8_000
     pub waits_for_ms: u64 = 6_000
+    /// Codex does not say when the user allowed a command, only when it has run. So this is longer.
+    pub allowed_within_ms: u64 = 15_000
+    /// Codex tries a request again after a failure, and says only by its silence that it gave up.
+    pub failed_for_ms: u64 = 20_000
+    /// Claude Code and Codex do not wait for a hook, so a word about a turn may come after its end.
+    pub late_ms: u64 = 2_000
+    /// How often to see whether the program of a session that works or waits is still there.
+    pub alive_ms: u64 = 30_000
+    /// A session that said nothing for this long is forgotten, and of all only the newest are kept.
+    pub silent_ms: u64 = 43_200_000
+    pub sessions: u64 = 32
     /// What comes within this time of each other is one summary, of at most `summary_items`.
     pub gather_ms: u64 = 2_000
     pub summary_items: u64 = 8

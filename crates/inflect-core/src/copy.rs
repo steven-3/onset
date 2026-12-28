@@ -936,6 +936,53 @@ pub const CONNECTION_CALENDAR: &str = "Calendar";
 pub const CONNECTION_CALENDAR_ABOUT: &str = "Tells you before events, flights and early starts.";
 pub const CONNECTION_REMINDERS: &str = "Reminders";
 pub const CONNECTION_REMINDERS_ABOUT: &str = "Tells you when a reminder is due.";
+pub const CONNECTION_CLAUDE_CODE: &str = "Claude Code";
+pub const CONNECTION_CODEX: &str = "Codex";
+pub const CONNECTION_AGENT_ABOUT: &str =
+    "Tells you when a session in a terminal waits for you, has finished or has failed.";
+pub const CONNECTION_AGENT_NOT_ALLOWED: &str = "At its next start Codex asks about new hooks. Choose “Trust all and continue”, or review them first.";
+pub const CONNECTION_AGENT_PARTLY: &str =
+    "Another folder with settings was found. Connect again to add it.";
+pub const CONNECTION_AGENT_HOOKS_OFF: &str =
+    "Its settings turn all hooks off with “disableAllHooks”, so Onset hears nothing.";
+pub const CONNECTION_AGENT_UNREADABLE: &str = "Its settings file has a mistake in it, so Onset left it as it is. Repair it, then connect again.";
+pub const CONNECTION_AGENT_NOT_WRITTEN: &str =
+    "Onset could not write its settings file. Check that you may change it, then try again.";
+pub const CONNECTION_GROK: &str = "Grok";
+pub const CONNECTION_GROK_ABOUT: &str = "Answers your questions, with your own xAI key.";
+pub const CONNECTION_GROK_BOT: &str = "Grok Bot";
+pub const CONNECTION_GROK_BOT_ABOUT: &str =
+    "Say “ask Grok Bot” and your question. It opens there, ready to send.";
+pub const ASK_AGENTS: &str = "Your agents";
+pub const ASK_WORKS: &str = "Works";
+pub const ASK_DONE: &str = "Done";
+pub const ASK_FAILED: &str = "Failed";
+// After the name of an agent, for “is Codex done?”.
+pub const ASK_AGENT_WORKS: &str = "is still working";
+pub const ASK_AGENT_DONE: &str = "is done";
+pub const ASK_AGENT_NONE: &str = "has no open session";
+pub const ASK_NOT_CONNECTED_ABOUT: &str = "Connect it in Settings, under Buddy.";
+pub const ASK_GROK_BOT_EMPTY: &str = "What should Onset ask Grok Bot?";
+pub const ASK_GROK_BOT_EMPTY_ABOUT: &str = "Say “ask Grok Bot what is new today”.";
+
+/// A connection whose program is not installed.
+pub fn connection_missing(name: &str) -> String {
+    format!("{name} is not on this Mac.")
+}
+
+/// Which agent a session is of, and in which folder it works.
+pub fn agent_place(agent: &str, place: &str) -> String {
+    if place.is_empty() {
+        agent.to_owned()
+    } else {
+        format!("{agent} · {place}")
+    }
+}
+
+/// The user asked for an agent or an app that Onset does not know yet.
+pub fn ask_not_connected(name: &str) -> String {
+    format!("{name} is not connected")
+}
 
 /// With several machines, of which some may be asleep.
 pub fn connection_machines(connected: u64, all: u64) -> String {

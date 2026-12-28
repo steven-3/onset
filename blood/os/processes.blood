@@ -1,0 +1,10 @@
+/// Other programs of this user.
+namespace onset.os.processes
+
+@target(os: "macos")
+pub shareable extern service Processes {
+    fn signal(pid: i32, number: i32) -> i32 = "kill"
+}
+
+/// Whether the program still runs. Sends it nothing.
+pub fn is_running(pid: u32) -> bool needs { Processes } { pid > 0 && pid < 0x8000_0000 && Processes.signal(pid.to_i32(), 0) == 0 }

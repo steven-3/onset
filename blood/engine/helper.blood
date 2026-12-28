@@ -260,7 +260,10 @@ priv struct Summary { items: Vec<Item>, more: u64 }
 @derive(std.Json)
 priv struct Answered { ids: Vec<str> }
 
-priv fn framed(text: str) -> Vec<u8> {
+@derive(std.Json)
+priv struct Sessions { sessions: Vec<onset.engine.helper.agents.Session> }
+
+fn framed(text: str) -> Vec<u8> {
     let bytes: Vec<u8> = Vec.with_capacity(4 + text.len())
     bytes.push_u32_le(text.len().to_u32())
     let own: [u8] = text
@@ -313,6 +316,10 @@ pub struct Desk {
     priv left: Vec<u8> = []
     agenda: onset.engine.helper.agenda.Agenda = onset.engine.helper.agenda.Agenda.new([])
     ask: onset.engine.helper.ask.Ask = onset.engine.helper.ask.Ask.new()
+    /// Claude Code and Codex, see `agents`.
+    agents: Vec<onset.engine.agents.Agent> = []
+    hooks_at: str = ""
+    sessions: Vec<onset.engine.helper.agents.Session> = []
 }
 
 /// `servers` and `told` are those of the settings.
@@ -321,18 +328,21 @@ pub fn Desk.new(servers: [onset.core.settings.HelperServer], told: [onset.core.s
 }
 
 /// Whether the helper has anything to do. Without that it does not run.
-pub fn Desk.is_needed(d: Desk) -> bool { d.servers.len() > 0 || d.leaving.len() > 0 || (d.attempt is .Some(trying) && trying.is_open()) }
+pub fn Desk.is_needed(d: Desk) -> bool { d.servers.len() > 0 || d.listening().len() > 0 || d.leaving.len() > 0 || (d.attempt is .Some(trying) && trying.is_open()) }
 
 /// A helper was started. The bytes are for it.
 pub fn Desk.started(mut d: Desk) -> Vec<u8> {
     d.left = []
     let bytes = framed(std.json.encode(Plain { what: "state" }))
     for left in d.leaving { bytes.push_bytes(command("disconnect", left.server)) }
+    if d.listening().len() > 0 { bytes.push_bytes(d.listen()) }
     bytes
 }
 
 /// The helper ended by itself. Whatever it still knew, a new one has to say again.
 pub fn Desk.ended(mut d: Desk) {
+    // A new one learns of a session only when it says something.
+    d.forget_sessions({ _ => true })
     for there in mut d.waiting {
         there.is_unsure = true
         there.confirm_by = .None
@@ -366,10 +376,15 @@ pub fn Desk.disconnect(mut d: Desk, server: str) -> Vec<u8> {
         was_signed_in = !(d.servers[at].standing is .SignInNeeded)
         let _ = (try d.servers.remove(at)).is_ok()
     }
-    d.waiting.retain { there => there.item.server != server }
-    d.news.retain { news => news.item.server != server }
-    d.take_from_shown({ item => item.server == server })
+    d.drop_items({ item => item.server == server })
     d.leave(server, was_signed_in)
+}
+
+/// Forgets what waits, what is still to be told, and what is on the screen.
+fn Desk.drop_items(mut d: Desk, is_gone: Item -> bool) {
+    d.waiting.retain { there => !is_gone(there.item) }
+    d.news.retain { news => !is_gone(news.item) }
+    d.take_from_shown(is_gone)
 }
 
 priv fn Desk.leave(mut d: Desk, server: str, was_signed_in: bool) -> Vec<u8> {
@@ -472,6 +487,10 @@ priv fn Desk.take(mut d: Desk, frame: [u8], now: u64, mut orders: Orders) fails 
             d.waiting.retain { there => !it.ids.contains(there.item.id) }
             d.take_from_shown({ item => item.state is .Waiting && it.ids.contains(item.id) })
         }
+        "sessions" => {
+            let it: Sessions = std.json.decode_bytes(frame)?
+            d.take_sessions(it.sessions)
+        }
         // Of a newer helper.
         _ => ()
     }
@@ -499,7 +518,8 @@ priv fn Desk.take_state(mut d: Desk, servers: Vec<Machine>) {
 priv fn Desk.take_refusal(mut d: Desk, server: str, why: Refusal, mut orders: Orders) {
     if server.len() == 0 && why is .Keychain {
         for known in mut d.servers { known.standing = .Locked }
-        orders.restart = true
+        // For the agents alone the helper needs no Keychain.
+        orders.restart = d.servers.len() > 0 || d.listening().is_empty()
     }
     if d.attempt is .Some(trying) && (trying.state is .Asking || (trying.state is .InBrowser && trying.server == server)) { d.attempt = .Some(Trying { server: trying.server.clone(), state: .Refused(why) }) }
 }
@@ -618,6 +638,8 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
         told: d.agenda.take_unsaved()
     }
 }
+
+fn Desk.shown_items(d: Desk) -> Vec<Item> { if d.shown is .Some(shown) { shown.items.clone() } else { [] } }
 
 fn Desk.waiting_items(d: Desk) -> Vec<Item> { newest_first([there.item.clone() for there in d.waiting]) }
 
@@ -787,7 +809,8 @@ priv fn alert(shown: Shown) -> Alert {
             .Finished => onset.core.copy.HELPER_FINISHED
             .Failed => onset.core.copy.HELPER_FAILED
         }
-        return Alert { mark, title: first.title.clone(), what, line: if waiting > 0 { first.line.clone() } else { "" }, rows: [], button: onset.core.copy.HELPER_OPEN, step: .Open { id: first.id.clone() }, can_wait: waiting > 0, can_stop: false }
+        let line = if onset.engine.helper.agents.is_agent(first.server) { onset.engine.helper.agents.line(first) } else if waiting > 0 { first.line.clone() } else { "" }
+        return Alert { mark, title: first.title.clone(), what, line, rows: [], button: onset.core.copy.HELPER_OPEN, step: .Open { id: first.id.clone() }, can_wait: waiting > 0, can_stop: false }
     }
     Alert {
         mark

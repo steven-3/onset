@@ -203,11 +203,17 @@ pub struct FfiHelperAlert {
     pub step: FfiHelperStep,
     pub can_wait: bool,
     pub can_stop: bool,
+    /// Whose news it is, by the id of its connection. None for more than one, and for what is no news.
+    #[uniffi(default = None)]
+    pub source: Option<String>,
 }
 
 impl From<HelperAlert> for FfiHelperAlert {
     fn from(value: HelperAlert) -> Self {
+        // The engine in Rust hears of T3 Code alone.
+        let is_thread = matches!(value.step, HelperStep::Open { .. } | HelperStep::Show);
         Self {
+            source: is_thread.then(|| "t3_code".to_owned()),
             mark: value.mark.into(),
             title: value.title,
             what: value.what,
@@ -356,6 +362,13 @@ pub struct FfiConnectionsAround {
     pub grok_bot: bool,
 }
 
+/// See `Place` in `blood/engine/helper/agents.blood`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAgentPlace {
+    pub app: String,
+    pub folder: String,
+}
+
 /// See `HelperDesk`. Every `now` is in milliseconds since 1970.
 #[derive(uniffi::Object)]
 pub struct FfiHelperDesk(Mutex<HelperDesk>);
@@ -396,6 +409,24 @@ impl FfiHelperDesk {
     /// Only the engine in Blood, which the Mac app ships, has these rows.
     pub fn connections(&self, _around: FfiConnectionsAround) -> Vec<FfiConnection> {
         Vec::new()
+    }
+
+    // Claude Code and Codex are connected only by the engine in Blood too.
+
+    pub fn look_at_agents(&self, _program: String) -> Vec<u8> {
+        Vec::new()
+    }
+
+    pub fn connect_agent(&self, _id: String, _program: String) -> Vec<u8> {
+        Vec::new()
+    }
+
+    pub fn disconnect_agent(&self, _id: String, _program: String) -> Vec<u8> {
+        Vec::new()
+    }
+
+    pub fn place(&self, _id: String) -> Option<FfiAgentPlace> {
+        None
     }
 
     pub fn known(&self) -> Vec<FfiHelperServer> {

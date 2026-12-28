@@ -9,21 +9,32 @@ enum Buddy: CaseIterable {
         let name: String
         let icon: NSImage?
 
-        // Use the installed app's icon, also when a Nightly build handles its links.
-        private static let t3Code = Source(
-            name: SettingMeta.groupLabel("helper.waiting"),
-            icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.t3tools.t3code")
-                .map { NSWorkspace.shared.icon(forFile: $0.path) }
-        )
+        /// The app of a connection, for its icon. An agent in a terminal borrows that of its maker's app.
+        static func bundleId(_ id: String) -> String? {
+            switch id {
+            case "t3_code": "com.t3tools.t3code"
+            case "claude_code": "com.anthropic.claudefordesktop"
+            case "codex": "com.openai.codex"
+            case "grok", "grok_bot": "ai.x.grok"
+            case "calendar": "com.apple.iCal"
+            case "reminders": "com.apple.reminders"
+            default: nil
+            }
+        }
+
+        private static func of(_ id: String, name: String) -> Source {
+            // Use the installed app's icon, also when a Nightly build handles its links.
+            let app = bundleId(id).flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            return Source(name: name, icon: app.map { NSWorkspace.shared.icon(forFile: $0.path) })
+        }
+
+        private static let t3Code = of("t3_code", name: SettingMeta.groupLabel("helper.waiting"))
+        private static let claudeCode = of("claude_code", name: CoreCopy.connectionClaudeCode)
 
         static func forAlert(_ alert: HelperAlert) -> Source? {
-            switch alert.mark {
-            case .waiting, .finished, .failed:
-                switch alert.step {
-                case .open(let id) where id.hasPrefix("t3_code:"): .t3Code
-                case .show: .t3Code // The engine currently groups T3 threads only.
-                default: nil
-                }
+            switch alert.source {
+            case "t3_code": .t3Code
+            case "claude_code": .claudeCode
             default: nil
             }
         }

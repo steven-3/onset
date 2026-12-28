@@ -73,7 +73,7 @@ priv fn drop_desk(move desk: Mutex<onset.engine.helper.Desk>) { let _ = Mutex.in
 
 @export("onset_mac_desk")
 pub fn desk_call(desk: u64, what: [u8], input: [u8], reply: onset.ffi.host.Reply) -> i32 {
-    provide { std.Unsafe } { provide { onset.ffi.host.Host } {
+    provide { std.Unsafe } { provide { std.sys.Host, onset.ffi.host.Host, onset.os.rights.Rights } {
         let .Some(own) = move onset.os.context.share_of<Mutex<onset.engine.helper.Desk>>(desk) else { return 0 }
         let gave = own.with({ d => d.with({ mut it => try onset.ffi.mac.desk.call(mut it, text(what), input, reply) }) })
         Shared.release_with(move own, drop_desk)
