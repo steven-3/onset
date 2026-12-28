@@ -336,7 +336,7 @@ final class HelperAgent {
     }
 
     /// Asks the engine what is on the screen from now on, and shows it.
-    func refresh() {
+    func refresh(question: String = "") {
         let now = Self.now
         let away = Self.isAway
         let watched = !away && Self.isWatched
@@ -345,7 +345,7 @@ final class HelperAgent {
         var view = desk.view(choice: choice.record, screen: screen, now: now)
         if let told = view.told { engine.saveHelperTold(told) }
         listenForSomebody(view.wantsSomebody)
-        pill.tell(view.alert)
+        pill.tell(view.alert, question: question)
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
         wake = [view.wakeAt, again].compactMap(\.self).min().map { time in
@@ -418,9 +418,14 @@ final class HelperAgent {
         case .shot(let of, let copies): shoot(of, copies: copies)
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
         case .ask(let id, let system, let user):
-            Task { [weak self, engine] in self?.did(await engine.answer(id, system: system, user: user)) }
+            Task { [weak self, engine] in
+                let done = await engine.answer(id, system: system, user: user) { text in
+                    if let self, self.desk.talkPart(id: id, text: text) { self.refresh() }
+                }
+                self?.did(done)
+            }
         }
-        refresh()
+        refresh(question: words)
     }
 
     private func did(_ done: FfiTalkDone) {

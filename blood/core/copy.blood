@@ -812,6 +812,7 @@ pub const TALK_SAME_AS_HOLD: str = "Hold to talk and Talk to Onset would share k
 pub const TALK_SAME_AS_PASTE_LAST: str = "Paste last dictation and Talk to Onset would share keys. Choose other ones."
 pub const ANSWERS_ABOUT: str = "A connected service answers what is not one of these. Without it, nothing you say to Onset leaves this Mac."
 pub const ANSWERS_CONNECT: str = "Connect a service…"
+pub const ASK_THINKING: str = "Thinking…"
 pub const ASK_NOT_HEARD: str = "Onset did not get that. Please say it again."
 pub const ASK_NOTHING_WAITS: str = "No thread waits for you"
 pub const ASK_NOTHING_NEXT: str = "Nothing is coming up"
@@ -859,13 +860,13 @@ pub fn answers_consent(service: str) -> str {
     "$service gets the words of your question and the time. Only when the question is about your day, it also gets the titles and times of today’s events, reminders and waiting threads."
 }
 
-pub fn ask_service(service: str) -> str { "Asking $service…" }
+pub fn ask_service(_service: str) -> str { ASK_THINKING.clone() }
 
-pub fn ask_too_slow(service: str) -> str { "$service took too long" }
+pub fn ask_too_slow(_service: str) -> str { "Onset took too long" }
 
-pub fn ask_failed(service: str) -> str { "$service could not answer" }
+pub fn ask_failed(_service: str) -> str { "Onset couldn’t answer" }
 
-pub fn ask_offline_about(service: str) -> str { "$service could not be reached. Reminders, screenshots and lists work without it." }
+pub fn ask_offline_about(_service: str) -> str { "Onset is offline. Reminders, screenshots and lists still work." }
 
 /// The day of a new reminder. `Other` is "Monday" or "January 5".
 @derive(Eq)

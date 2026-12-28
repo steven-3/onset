@@ -1063,6 +1063,7 @@ pub fn answers_consent(service: &str) -> String {
     )
 }
 
+pub const ASK_THINKING: &str = "Thinking…";
 pub const ASK_NOT_HEARD: &str = "Onset did not get that. Please say it again.";
 pub const ASK_NOTHING_WAITS: &str = "No thread waits for you";
 pub const ASK_NOTHING_NEXT: &str = "Nothing is coming up";
@@ -1110,18 +1111,18 @@ pub const ASK_SHOT_REFUSED_ABOUT: &str =
 pub const ASK_NO_SERVICE: &str = "Onset cannot answer this yet";
 pub const ASK_NO_SERVICE_ABOUT: &str =
     "Turn on “Answer questions” in Settings, under Helper. Your question was not sent.";
-pub fn ask_service(service: &str) -> String {
-    format!("Asking {service}…")
+pub fn ask_service(_service: &str) -> String {
+    ASK_THINKING.to_owned()
 }
-pub fn ask_too_slow(service: &str) -> String {
-    format!("{service} took too long")
+pub fn ask_too_slow(_service: &str) -> String {
+    "Onset took too long".to_owned()
 }
-pub fn ask_failed(service: &str) -> String {
-    format!("{service} could not answer")
+pub fn ask_failed(_service: &str) -> String {
+    "Onset couldn’t answer".to_owned()
 }
 pub const ASK_OFFLINE: &str = "No connection";
-pub fn ask_offline_about(service: &str) -> String {
-    format!("{service} could not be reached. Reminders, screenshots and lists work without it.")
+pub fn ask_offline_about(_service: &str) -> String {
+    "Onset is offline. Reminders, screenshots and lists still work.".to_owned()
 }
 pub const ASK_TRY_AGAIN: &str = "Try again in a moment.";
 

@@ -118,6 +118,7 @@ impl EngineActor {
     /// when the app is still being read: the style decides which instructions to prime.
     pub(super) fn warm_for_dictation(&mut self) {
         if self.is_talk() {
+            self.connect_for_a_question();
             return;
         }
         self.warm_delivery();

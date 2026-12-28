@@ -35,7 +35,19 @@ enum Ink {
     static let barMuted = color(DesignTokens.Colors.barMuted)
     static let barControl = color(DesignTokens.Colors.barControl)
     static let barControlHover = color(DesignTokens.Colors.barControlHover)
+    static let barRecording = color(DesignTokens.Colors.barRecording)
     static let barSuccess = color(DesignTokens.Colors.barSuccess)
+    static let buddyEvent = color(DesignTokens.Colors.buddyEvent)
+    static let buddyFlight = color(DesignTokens.Colors.buddyFlight)
+    static let buddyEvening = color(DesignTokens.Colors.buddyEvening)
+    static let buddyDue = color(DesignTokens.Colors.buddyDue)
+    static let buddyAdded = color(DesignTokens.Colors.buddyAdded)
+    static let buddyWaiting = color(DesignTokens.Colors.buddyWaiting)
+    static let buddyFailure = color(DesignTokens.Colors.buddyFailure)
+    static let buddyShot = color(DesignTokens.Colors.buddyShot)
+    static let buddySchedule = color(DesignTokens.Colors.buddySchedule)
+    static let buddyAnswer = color(DesignTokens.Colors.buddyAnswer)
+    static let buddyHint = color(DesignTokens.Colors.buddyHint)
     static let barWarning = color(DesignTokens.Colors.barWarning)
     static let barNotch = color(DesignTokens.Colors.barNotch)
     static let barShadow = color(DesignTokens.Colors.barShadow)
@@ -303,7 +315,7 @@ enum StripLayout {
     static let symbol: CGFloat = DesignTokens.Bar.symbol
 }
 
-/// The bar while it says that a thread waits for the user.
+/// The card below the menu bar or around the notch.
 enum AlertLayout {
     static let width: CGFloat = DesignTokens.Bar.alertWidth
     static let row: CGFloat = DesignTokens.Bar.alertRow

@@ -21,6 +21,13 @@ use std::sync::Arc;
 
 uniffi::setup_scaffolding!();
 
+/// Gets the answer to a question while it comes, for `FfiHelperDesk::talk_part`.
+#[uniffi::export(callback_interface)]
+pub trait FfiAnswerParts: Send + Sync {
+    /// All of it so far, at most 20 times a second.
+    fn on_part(&self, text: String);
+}
+
 #[uniffi::export(callback_interface)]
 pub trait FfiEngineObserver: Send + Sync {
     fn on_status_changed(&self, status: FfiEngineStatus);
@@ -204,8 +211,15 @@ impl InflectHandle {
 
     /// Asks the service that may answer questions, and answers for `FfiHelperDesk::talk_done`.
     /// Takes seconds.
-    pub fn answer(&self, id: u64, system: String, user: String) -> FfiTalkDone {
-        match self.engine.answer(&system, &user) {
+    pub fn answer(
+        &self,
+        id: u64,
+        system: String,
+        user: String,
+        parts: Box<dyn FfiAnswerParts>,
+    ) -> FfiTalkDone {
+        let mut on_part = |text: &str| parts.on_part(text.to_owned());
+        match self.engine.answer(&system, &user, &mut on_part) {
             Ok(answer) => TalkDone::Answered { id, answer },
             Err(why) => TalkDone::NotAnswered { id, why },
         }
@@ -879,6 +893,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         agenda_reminders_unasked: copy::AGENDA_REMINDERS_UNASKED.to_owned(),
         agenda_reminders_refused: copy::AGENDA_REMINDERS_REFUSED.to_owned(),
         agenda_not_done: copy::AGENDA_NOT_DONE.to_owned(),
+        ask_thinking: copy::ASK_THINKING.to_owned(),
         talk_to_onset: copy::TALK_TO_ONSET.to_owned(),
         talk_record: copy::TALK_RECORD.to_owned(),
         answers_about: copy::ANSWERS_ABOUT.to_owned(),

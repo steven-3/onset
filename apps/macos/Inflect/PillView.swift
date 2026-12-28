@@ -4,7 +4,7 @@ import AppKit
 // The window stays prewarmed at the available size. Only the ink inside it moves.
 final class PillView: NSView {
     enum Action: Equatable {
-        case stop, cancel, settings(PermissionKind), models, undo, copy, dismiss
+        case stop, cancel, settings(PermissionKind), models, undo, copy, copyAnswer, dismiss
         /// Of an alert: its main button, bring it back later, its small menu, and no more of its kind.
         case step(FfiHelperStep), later, more, stopKind
     }
@@ -36,7 +36,7 @@ final class PillView: NSView {
     }
 
     /// Faces of one scene change in place. Between two scenes the bar fades.
-    enum Scene: Equatable { case take, message(PillState) }
+    enum Scene: Equatable { case take, buddy, message(PillState) }
 
     struct Face {
         let state: PillState
@@ -50,8 +50,8 @@ final class PillView: NSView {
         /// The notch the bar wraps around. Then a message stands on lines below it.
         let notch: CGSize?
         let message: [String]
-        /// An alert with more than one line: its question and two buttons stand below its title.
         private(set) var card: HelperAlert?
+        private(set) var conversation = false
         fileprivate let symbol: String?
         fileprivate let parts: [(part: Part, x: CGFloat, width: CGFloat)]
         private var wide = false
@@ -59,7 +59,10 @@ final class PillView: NSView {
         var hover: Action?
         var press: Action?
 
-        var scene: Scene { open || !visibleLines.isEmpty ? .take : .message(state) }
+        var scene: Scene {
+            if state.buddy != nil { return .buddy }
+            return open || !visibleLines.isEmpty ? .take : .message(state)
+        }
         fileprivate var open: Bool { if case .listening = state { true } else { false } }
         /// Cancel takes the place of what is at the right end while the pointer is there.
         fileprivate var covered: Bool { !locked && (hover ?? press) == .cancel }
@@ -72,17 +75,36 @@ final class PillView: NSView {
                 hover = previous?.hover
                 press = previous?.press
             }
-            if case .alert(let alert) = state, alert.canWait || alert.canStop || !alert.line.isEmpty || !alert.rows.isEmpty {
-                card = alert
-                (self.words, visibleLines, parts) = ("", [], [])
-                symbol = Self.symbol(alert)
+            if let buddy = state.buddy {
+                parts = []
+                symbol = nil
+                if case .alert(let alert) = state { card = alert }
                 width = min(limit, max(AlertLayout.width, notch.map(NotchLayout.width) ?? 0))
-                message = Self.lines(alert.line, most: alert.mark == .answer ? 4 : 2, room: width - 2 * NotchLayout.inset, font: Self.lineFont)
-                (leading, trailing) = (NotchLayout.inset, NotchLayout.inset)
-                height = AlertLayout.content(message.count + alert.rows.count, buttons: !alert.button.isEmpty) + AlertLayout.pad + (notch.map { $0.height + Space.unit } ?? AlertLayout.pad)
+                let top = notch.map { $0.height + Space.unit } ?? AlertLayout.pad
+                let inset = NotchLayout.inset
+                leading = inset + (notch == nil ? Buddy.width + Space.gap : 0)
+                conversation = card == nil || card?.mark == .asking || card?.mark == .answer
+                if let card, !conversation {
+                    self.words = ""
+                    visibleLines = []
+                    trailing = inset
+                    message = Self.lines(card.line, most: 2, room: width - leading - trailing, font: Self.lineFont)
+                    height = top + AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty) + AlertLayout.pad
+                    return
+                }
+                // Reserve Copy's place before the first word, so the question never rewraps when it arrives.
+                trailing = inset + (notch == nil ? Self.copyWidth + Space.small : 0)
+                if let card, card.mark == .answer { self.words = card.title }
+                else { self.words = words }
+                visibleLines = Self.wrap(self.words, width: width - leading - trailing, previous: previous, cuts: &cuts)
+                let body: String
+                if let card { body = card.mark == .answer ? card.line : card.headline }
+                else { body = buddy == .listening ? CoreCopy.statusListeningEllipsis : state.message }
+                message = Self.lines(body, most: Int.max, room: width - leading - inset, font: Self.answerFont)
+                height = top + Self.questionHeight(visibleLines.count) + CGFloat(max(1, message.count)) * DesignTokens.TypeSize.lineEntry + AlertLayout.pad
                 return
             }
-            let shown = Self.shown(state, room: limit - 2 * StripLayout.inset - StripLayout.symbol)
+            let shown = Self.shown(state)
             if let notch {
                 leading = NotchLayout.inset
                 trailing = NotchLayout.inset
@@ -110,9 +132,7 @@ final class PillView: NSView {
                 } else {
                     let button = Self.recovers(state) ? Self.buttonWidth(state) + StripLayout.gap : 0
                     let sentence = Self.sentence(state, shown), taken = button + 2 * NotchLayout.inset
-                    var widths = [base, max(base, NotchLayout.wide), max(base, limit)]
-                    // An alert is one line, as below the menu bar.
-                    if case .alert = state { widths = [min(max(base, limit), max(base, ceil(measure(sentence)) + taken))] }
+                    let widths = [base, max(base, NotchLayout.wide), max(base, limit)]
                     (message, width) = Self.lines(sentence, beside: taken, widths: widths)
                 }
                 height = notch.height + NotchLayout.drop(message.count)
@@ -161,8 +181,10 @@ final class PillView: NSView {
 
         fileprivate static let lineFont = NSFont.systemFont(ofSize: TypeSize.control)
 
-        private static func symbol(_ alert: HelperAlert) -> String {
-            alert.mark.symbol
+        fileprivate static let answerFont = NSFont.systemFont(ofSize: TypeSize.entry)
+        private static let copyWidth = ceil(measure(CoreCopy.copy, buttonFont)) + 2 * Space.inset
+        static func questionHeight(_ count: Int) -> CGFloat {
+            count == 0 ? 0 : CGFloat(count) * AlertLayout.title + Space.unit
         }
 
         /// What happened stays whole behind a name that is too long.
@@ -173,10 +195,9 @@ final class PillView: NSView {
             return name.trimmingCharacters(in: .whitespaces) + "… " + alert.what
         }
 
-        private static func shown(_ state: PillState, room: CGFloat) -> [Part] {
+        private static func shown(_ state: PillState) -> [Part] {
             switch state {
-            case .alert(let alert):
-                [.symbol(symbol(alert)), .text(headline(alert, room: room - 2 * StripLayout.gap - buttonWidth(state)))]
+            case .alert, .talking, .heard, .missed: []
             case let .hint(key, _, activation): hint(key, activation)
             case .listening: []
             case .working(let stage): [.wave(Waveform.wordsCount), .text(stage)]
@@ -192,7 +213,6 @@ final class PillView: NSView {
         private static func recovers(_ state: PillState) -> Bool {
             switch state {
             case .learned, .permission, .noModel, .error, .notPasted: true
-            case .alert(let alert): !alert.button.isEmpty
             default: false
             }
         }
@@ -329,9 +349,21 @@ final class PillView: NSView {
         }
 
         func controls(in rect: CGRect) -> [Control] {
+            if conversation {
+                let copy = card?.mark == .answer && card?.button.isEmpty == false
+                guard copy || state == .talking else { return [] }
+                let side = notch == nil ? AlertLayout.button : NotchLayout.stop
+                let width = copy ? Self.copyWidth : side
+                let inset = notch.map { min(AlertLayout.pad, ((rect.width - $0.width) / 2 - width) / 2) } ?? NotchLayout.inset
+                let x = rect.maxX - inset - width
+                let y = rect.maxY - (notch.map { $0.height / 2 } ?? top + AlertLayout.title / 2) - side / 2
+                let frame = CGRect(x: x, y: y, width: width, height: side)
+                if copy { return [Control(name: CoreCopy.copy, action: .copyAnswer, frame: frame)] }
+                return [Control(name: notch == nil ? "Cancel" : "Stop", action: notch == nil ? .cancel : .stop, frame: frame)]
+            }
             if let card {
                 guard !card.button.isEmpty else { return [] }
-                var x = rect.minX + NotchLayout.inset
+                var x = rect.minX + leading
                 let y = rect.maxY - top - AlertLayout.content(message.count + card.rows.count)
                 func button(_ name: String, _ action: Action) -> Control {
                     let width = ceil(measure(name, buttonFont)) + 2 * StripLayout.gap
@@ -370,7 +402,7 @@ final class PillView: NSView {
             case .listening:
                 let cancel = button("Cancel", .cancel, left: locked)
                 return locked ? [cancel, button("Stop", .stop)] : [cancel]
-            case .learned, .permission, .noModel, .error, .notPasted, .alert:
+            case .learned, .permission, .noModel, .error, .notPasted:
                 guard Self.recovers(state) else { return [] }
                 let (name, action) = Self.recovery(state)
                 return [button(name, action, width: Self.buttonWidth(state))]
@@ -465,7 +497,8 @@ final class PillView: NSView {
 
     private var face: Face
     private(set) var displayed: Frame
-    private var animation: Task<Void, Never>?
+    private var animation: (task: Task<Void, Never>, target: Frame)?
+    var onCardSettled: (() -> Void)?
     private var levels: [Float]
     var state: PillState { face.state }
     var action: ((Action) -> Void)?
@@ -506,7 +539,12 @@ final class PillView: NSView {
               oldSize != bounds.size, bounds.width > 0 else { return }
         displayed.height = min(displayed.height, bounds.height)
         displayed.width = min(displayed.width, bounds.width - (notch == nil ? 0 : 2 * NotchLayout.flare))
-        change()
+        if face.scene == .buddy, oldSize.width == bounds.width {
+            // The text was already laid out. Only the buttons and tracking area moved.
+            configure()
+        } else {
+            change()
+        }
         reshape()
     }
 
@@ -528,7 +566,7 @@ final class PillView: NSView {
 
     private func configure() {
         setAccessibilityLabel(face.label)
-        setAccessibilityValue(face.words.isEmpty ? nil : face.words)
+        setAccessibilityValue(face.words.isEmpty || face.card?.mark == .answer ? nil : face.words)
         toolTip = face.label
         let controls = face.controls(in: rect(width: face.width, height: face.height))
         followPointer()
@@ -544,10 +582,12 @@ final class PillView: NSView {
 
     /// Only an alert stays longer under the pointer.
     private func followPointer() {
+        let frame = rect(width: face.width, height: face.height)
+        if case .alert = face.state, hoverArea?.rect == frame { return }
         if let hoverArea { removeTrackingArea(hoverArea) }
         hoverArea = nil
         guard case .alert = face.state else { return }
-        let area = NSTrackingArea(rect: rect(width: face.width, height: face.height), options: [.mouseEnteredAndExited, .activeAlways],
+        let area = NSTrackingArea(rect: frame, options: [.mouseEnteredAndExited, .activeAlways],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverArea = area
@@ -559,7 +599,7 @@ final class PillView: NSView {
     /// Moves the bar between the notch and its place below the menu bar.
     func wrap(around notch: CGSize?) {
         guard notch != face.notch else { return }
-        animation?.cancel()
+        animation?.task.cancel()
         animation = nil
         face = Face(state: face.state, words: face.words, notch: notch)
         displayed = .settled(face)
@@ -571,6 +611,12 @@ final class PillView: NSView {
         self.levels = levels
         face = Face(state: state, words: words, limit: limit, notch: notch, previous: face)
         configure()
+        if !appearing, face.scene == .buddy, displayed.layers.last?.face.scene == .buddy,
+           displayed.width == face.width, displayed.height == face.height, animation == nil {
+            displayed = .settled(face)
+            needsDisplay = true
+            return
+        }
         if appearing {
             displayed = .opening(face)
             needsDisplay = true
@@ -603,21 +649,30 @@ final class PillView: NSView {
     }
 
     private func animate(to target: Frame, duration: Double, completion: (() -> Void)? = nil) {
-        animation?.cancel()
+        // A new word can arrive every 50 ms. Keep the current clock until the next line break.
+        if let going = animation?.target, target.alpha == 1, going.alpha == 1,
+           going.layers.last?.face.scene == .buddy, target.layers.last?.face.scene == .buddy,
+           going.width == target.width, going.height == target.height {
+            animation?.target = target
+            return
+        }
+        animation?.task.cancel()
         var start = displayed
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             // Nothing moves. What the bar shows still fades.
             (start.width, start.height, start.leading, start.trailing) = (target.width, target.height, target.leading, target.trailing)
         }
-        animation = Motion.play(for: duration) { [weak self] fraction in
-            guard let self else { return }
+        let task = Motion.play(for: duration) { [weak self] fraction in
+            guard let self, let target = animation?.target else { return }
             displayed = start.toward(target, fraction: fraction)
             reshape()
             if fraction == 1 {
                 animation = nil
+                if target.alpha == 1, face.scene == .buddy { onCardSettled?() }
                 completion?()
             }
         }
+        animation = (task, target)
     }
 
     private func reshape() {
@@ -646,12 +701,13 @@ final class PillView: NSView {
             let edge = rect.insetBy(dx: Space.hairline / 2, dy: Space.hairline / 2)
             Ink.barSurface.setFill()
             Ink.barEdge.setStroke()
-            let radius = min(edge.height, Self.size.height) / 2
+            let buddy = displayed.layers.last?.face.scene == .buddy
+            let radius = buddy ? DesignTokens.Bar.buddyRadius : min(edge.height, Self.size.height) / 2
             let shape = NSBezierPath(roundedRect: edge, xRadius: radius, yRadius: radius)
             shape.lineWidth = Space.hairline
             shape.fill()
             shape.stroke()
-            if displayed.layers.contains(where: { $0.face.card != nil }) { shape.addClip() }
+            if displayed.layers.contains(where: { $0.face.scene == .buddy }) { shape.addClip() }
             for (face, weight) in displayed.layers {
                 faded(weight, context) { draw(face, in: rect, context: context) }
             }
@@ -688,6 +744,7 @@ final class PillView: NSView {
     }
 
     private func draw(_ face: Face, around notch: CGSize, in rect: CGRect, context: CGContext) {
+        if face.scene == .buddy { return draw(card: face, context: context) }
         let ink = dimmed(Ink.barText)
         let ear = CGPoint(x: rect.minX + NotchLayout.ear / 2, y: rect.maxY - notch.height / 2)
         if let symbol = face.symbol {
@@ -697,7 +754,6 @@ final class PillView: NSView {
                           at: CGPoint(x: ear.x - Waveform.width(Waveform.wordsCount) / 2, y: ear.y),
                           color: ink, most: NotchLayout.wave, in: context)
         }
-        if face.card != nil { return draw(card: face, in: rect, context: context) }
         let controls = face.controls(in: rect)
         let take = face.scene == .take
         let right = !take && face.message.count > 0 ? controls.first.map { $0.frame.minX - StripLayout.gap } : nil
@@ -714,38 +770,69 @@ final class PillView: NSView {
         }
     }
 
-    /// The name and what it wants, the question, and the buttons. Around the notch the symbol stands beside it.
-    private func draw(card face: Face, in rect: CGRect, context: CGContext) {
-        guard let card = face.card else { return }
-        // It stays where it will be while the bar opens over it.
-        let rect = self.rect(width: face.width, height: face.height).offsetBy(dx: 0, dy: rect.maxY - bounds.maxY)
-        var x = rect.minX + NotchLayout.inset
-        let end = rect.maxX - NotchLayout.inset
-        let title = rect.maxY - face.top - AlertLayout.title / 2
-        if face.notch == nil, let symbol = face.symbol {
-            Glyphs.draw(symbol, color: Glyphs.ink(symbol), at: CGPoint(x: x + StripLayout.symbol / 2, y: title))
-            x += StripLayout.symbol + Space.small
+    private func draw(card face: Face, context: CGContext) {
+        guard let buddy = face.state.buddy else { return }
+        // The panel grows downwards around the final text, with the face and controls pinned.
+        let rect = self.rect(width: face.width, height: face.height)
+        let top = rect.maxY - face.top
+        let title = top - AlertLayout.title / 2
+        let center = face.notch.map { CGPoint(x: rect.minX + NotchLayout.ear / 2, y: rect.maxY - $0.height / 2) }
+            ?? CGPoint(x: rect.minX + NotchLayout.inset + Buddy.width / 2, y: title)
+        let voice = buddy == .listening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? Waveform.strength(levels.last ?? 0) : 0
+        let width = min(Buddy.width, face.notch?.height ?? Buddy.width)
+        buddy.draw(at: center, width: width, ink: Ink.barText, voice: voice, in: context)
+        if let badge = face.state.badge {
+            let size = DesignTokens.Bar.buddyBadge
+            let point = CGPoint(x: center.x + width / 2, y: center.y - width * 0.30)
+            (face.notch == nil ? Ink.barSurface : Ink.barNotch).setFill()
+            NSBezierPath(ovalIn: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)).fill()
+            Glyphs.draw(badge.symbol, color: badge.ink, at: point, fit: DesignTokens.Bar.buddySymbol)
         }
-        label(Face.headline(card, room: end - x), x: x, width: end - x, middle: title)
-        let left = rect.minX + NotchLayout.inset
+        let left = rect.minX + face.leading
+        let end = rect.maxX - NotchLayout.inset
+        if face.conversation {
+            for (index, line) in face.visibleLines.enumerated() {
+                label(line, x: left, width: rect.width - face.leading - face.trailing, font: Self.wordsFont,
+                      color: Ink.barMuted, middle: title - CGFloat(index) * AlertLayout.title, transcript: true)
+            }
+            let start = top - Face.questionHeight(face.visibleLines.count)
+            let row = DesignTokens.TypeSize.lineEntry
+            for (index, line) in face.message.enumerated() {
+                let y = start - (CGFloat(index) + 0.5) * row
+                var x = left
+                if buddy == .listening {
+                    let dot = DesignTokens.Bar.dot
+                    Ink.barRecording.setFill()
+                    NSBezierPath(ovalIn: CGRect(x: left, y: y - dot / 2, width: dot, height: dot)).fill()
+                    x += dot + Space.small
+                }
+                label(line, x: x, width: end - x, font: Face.answerFont, middle: y)
+            }
+        } else if let card = face.card {
+            drawAlert(card, face: face, left: left, end: end, title: title)
+        }
+        for control in face.controls(in: rect) {
+            PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action, context: context)
+        }
+    }
+
+    private func drawAlert(_ card: HelperAlert, face: Face, left: CGFloat, end: CGFloat, title: CGFloat) {
+        label(Face.headline(card, room: end - left), x: left, width: end - left, middle: title)
         func middle(_ index: Int) -> CGFloat { title - AlertLayout.title / 2 - Space.optical - (CGFloat(index) + 0.5) * AlertLayout.row }
         for (index, line) in face.message.enumerated() {
-            // An answer is what the card is for, and not only more about its title.
-            label(line, x: left, width: end - left, font: Face.lineFont, color: card.mark == .answer ? Ink.barText : Ink.barMuted, middle: middle(index))
+            label(line, x: left, width: end - left, font: Face.lineFont, color: Ink.barMuted, middle: middle(index))
         }
         let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
         for (index, row) in card.rows.enumerated() {
             let start = left + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
-            label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.barMuted, middle: middle)
+            label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
             label(row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
-        }
-        for control in face.controls(in: rect) {
-            PillButton.paint(control, hovered: self.face.hover == control.action, pressed: self.face.press == control.action, context: context)
         }
     }
 
     private func draw(_ face: Face, in rect: CGRect, context: CGContext) {
-        if face.card != nil { return draw(card: face, in: rect, context: context) }
+        if face.scene == .buddy { return draw(card: face, context: context) }
         let quiet = 1 - displayed.controls
         let ink = dimmed(Ink.barText)
         func wave(_ count: Int, _ x: CGFloat) {
@@ -837,22 +924,21 @@ final class PillView: NSView {
 /// Symbols of the bar. The bar draws up to twenty times a second, so each is made once.
 private enum Glyphs {
     private static var made: [String: NSImage] = [:]
-    private static let calm = Set([HelperMark.event, .flight, .evening, .reminder, .off, .asking, .answer, .shot, .list, .hint].map(\.symbol))
 
-    /// What is only coming up asks for no attention with a colour.
     static func ink(_ name: String) -> NSColor {
-        name == "checkmark" ? Ink.barSuccess : calm.contains(name) ? Ink.barText : Ink.barWarning
+        name == "checkmark" ? Ink.barSuccess : Ink.barWarning
     }
 
-    static func draw(_ name: String, color: NSColor, at center: CGPoint) {
+    static func draw(_ name: String, color: NSColor, at center: CGPoint, fit: CGFloat? = nil) {
         if made[name] == nil {
             let config = NSImage.SymbolConfiguration(pointSize: TypeSize.label, weight: .semibold)
                 .applying(.init(paletteColors: [color]))
             made[name] = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
         }
         guard let image = made[name] else { return }
-        image.draw(at: CGPoint(x: center.x - image.size.width / 2, y: center.y - image.size.height / 2),
-                   from: .zero, operation: .sourceOver, fraction: 1)
+        let scale = fit.map { $0 / max(image.size.width, image.size.height) } ?? 1
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(in: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
     }
 }
 
@@ -930,7 +1016,7 @@ private final class PillButton: NSView {
             Glyphs.draw("xmark", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
         case .more:
             Glyphs.draw("ellipsis", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
-        case .settings, .models, .undo, .copy, .step, .later, .stopKind:
+        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind:
             let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: main ? Ink.barSurface : Ink.barText])
             let size = text.size()
             text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))

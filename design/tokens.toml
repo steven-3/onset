@@ -55,6 +55,19 @@ bar_notch = { light = 0x000000, dark = 0x000000 }     # the bar around the notch
 bar_shadow = { light = 0x000000, dark = 0x000000 }
 bar_warning = { light = 0xF0B95A, dark = 0xF0B95A } # the symbol of trouble
 
+# One small identifying symbol on the helper. Its surface is dark in both appearances.
+buddy_event = { light = 0xFF9F91, dark = 0xFF9F91 }
+buddy_flight = { light = 0x83C7FA, dark = 0x83C7FA }
+buddy_evening = { light = 0xBBC9F7, dark = 0xBBC9F7 }
+buddy_due = { light = 0xFFCB72, dark = 0xFFCB72 }
+buddy_added = { light = 0x7ADABA, dark = 0x7ADABA }
+buddy_waiting = { light = 0xFFB084, dark = 0xFFB084 }
+buddy_failure = { light = 0xFF909E, dark = 0xFF909E }
+buddy_shot = { light = 0x8CDADA, dark = 0x8CDADA }
+buddy_schedule = { light = 0xFFB7A5, dark = 0xFFB7A5 }
+buddy_answer = { light = 0x90B6FF, dark = 0x90B6FF }
+buddy_hint = { light = 0xE9D788, dark = 0xE9D788 }
+
 # Window traffic-light controls (macOS proof chrome)
 close = { light = 0xFF5F57, dark = 0xFF5F57 }
 minimize = { light = 0xFEBC2E, dark = 0xFEBC2E }
@@ -188,7 +201,13 @@ notch_stop = 22.0
 notch_stop_glyph = 8.0
 notch_wave = 20.0          # the tallest bar of the waveform
 notch_wide = 420.0         # for a message that needs more room
-alert_width = 420.0        # a thread that waits: its name, the question, two buttons
+# Onset beside a question or alert, and in the menu bar
+buddy_width = 32.0
+buddy_menu_width = 20.0
+buddy_radius = 18.0
+buddy_badge = 20.0
+buddy_symbol = 14.0
+alert_width = 420.0        # one width throughout a conversation
 alert_row = 18.0           # a line of the question
 alert_button = 28.0
 alert_when_gap = 12.0      # between the times and the titles of a list

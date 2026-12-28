@@ -141,6 +141,7 @@ extension SnapshotRenderer {
         try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
         try agendaScenes(to: directory.appending(path: "agenda", directoryHint: .isDirectory), fixtures.store(.typical))
 
+        if CommandLine.arguments.contains("--helpers-only") { return }
         for scenario in Scenario.allCases {
             let folder = directory.appending(path: scenario.rawValue, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -569,7 +570,9 @@ extension SnapshotRenderer {
         let long = "Quarterly planning with everybody from design, sales and support, and the new office"
         let day = AgendaItems(events: [Sample.event(0, "10:30", "Design review", call: true), Sample.event(0, "15:30", long), Sample.event(1, "7:10", "Flight to Lisbon")],
                               reminders: [Sample.reminder("9:00", "Water the plants"), Sample.reminder("14:00", "Call the bank"), Sample.reminder(nil, "Pay rent")])
-        let answer = "The moon is about 384,000 km away. That is about thirty times the width of the Earth, and light needs a little more than a second to get there."
+        let question = "How far is the moon?"
+        let answer = "About 384,400 km on average. Light takes just over a second to travel from the moon to Earth."
+        try conversation(to: folder, question: question, answer: answer)
         let said: [(String, ((UInt64) -> FfiTalkDone)?, String?)] = [
             ("What’s next?", nil, nil),
             ("Did I forget something?", nil, nil),
@@ -581,12 +584,12 @@ extension SnapshotRenderer {
             ("Take a screenshot", { _ in .shotSaved(path: "/made-up.png") }, nil),
             ("Copy a screenshot of this window", { _ in .shotCopied }, nil),
             ("Take a screenshot", { _ in .shotRefused }, nil),
-            ("How far is the moon?", nil, "OpenRouter"),
-            ("How far is the moon?", { .answered(id: $0, answer: answer) }, "OpenRouter"),
+            (question, nil, "OpenRouter"),
+            (question, { .answered(id: $0, answer: answer) }, "OpenRouter"),
             ("What is seventeen times twenty-three, and is that a prime number or not?", { .answered(id: $0, answer: "391. It is 17 × 23, so it is no prime.") }, "OpenRouter"),
-            ("How far is the moon?", { .notAnswered(id: $0, why: .offline) }, "OpenRouter"),
-            ("How far is the moon?", { .notAnswered(id: $0, why: .tooSlow) }, "OpenRouter"),
-            ("How far is the moon?", nil, nil),
+            (question, { .notAnswered(id: $0, why: .offline) }, "OpenRouter"),
+            (question, { .notAnswered(id: $0, why: .tooSlow) }, "OpenRouter"),
+            (question, nil, nil),
         ]
         let alerts = said.compactMap { words, done, service in
             let sample = HelperSample()
@@ -597,14 +600,15 @@ extension SnapshotRenderer {
             return sample.view().alert
         }
         for (name, notch) in [("cards", nil), ("cards-notch", CGSize(width: 200, height: 38))] as [(String, CGSize?)] {
-            try writePair(to: folder, name: name, size: CGSize(width: notch == nil ? 1780 : 1400, height: 1000)) {
+            try writePair(to: folder, name: name, size: CGSize(width: notch == nil ? 1780 : 1400, height: 1100)) {
                 ZStack {
                     Onset.desktop
                     HStack(alignment: .top, spacing: Space.section) {
                         ForEach(0..<3, id: \.self) { column in
                             VStack(spacing: Space.section) {
                                 ForEach(alerts.indices.filter { $0 % 3 == column }, id: \.self) { index in
-                                    let bar = BarPicture(.alert(alerts[index]))
+                                    let alert = alerts[index]
+                                    let bar = BarPicture(.alert(alert), words: alert.mark == .asking ? question : "")
                                     if let notch { bar.around(notch).fixedSize() } else { bar.floating }
                                 }
                             }

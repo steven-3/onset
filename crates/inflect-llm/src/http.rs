@@ -136,6 +136,24 @@ fn agent_config(is_loopback: bool) -> ConfigBuilder<AgentScope> {
         .user_agent(concat!("inflect-llm/", env!("CARGO_PKG_VERSION")))
 }
 
+/// Leaves a connection to the service open, so that the next request of `agent` finds it. It asks
+/// for nothing and says nothing: no key, no model, no words.
+pub(crate) fn open_connection(
+    agent: &Agent,
+    base_url: &ValidatedBaseUrl,
+    deadline: Instant,
+) -> Result<()> {
+    // Whatever it answers, an answer to HEAD has no body, and the connection is free again.
+    agent
+        .head(base_url.as_str())
+        .config()
+        .timeout_global(Some(remaining_or_expired(deadline)?))
+        .build()
+        .call()
+        .map(drop)
+        .map_err(|err| map_transport_error(err, deadline))
+}
+
 pub(crate) fn remaining_or_expired(deadline: Instant) -> Result<Duration> {
     let now = Instant::now();
     if now >= deadline {

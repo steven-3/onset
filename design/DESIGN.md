@@ -72,7 +72,7 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 
 376 wide, 16 around, 16 between its parts. From the top: the state with its dot and the shortcut, Pause and a small menu at the right. Under it, only while there is an update, one card: "Update ready", the version in `muted`, and Update as the main button of the popover. The mode as a segmented control that starts with Auto, with all modes in a menu at its end. It has five parts here, because they fit and one click is worth it. Under it one line in `muted` says what a dictation started now becomes: "Prompt in Terminal" on Auto, "Casual in every app" with a mode chosen. The three newest dictations in a card, 40 a row: a small app icon (24), one line of words, the time. A click copies, and the copy symbol takes the place of the time under the pointer. Microphone and speech model in a card. Then Open Onset (main), Settings, and Quit at the right. When dictation cannot start, one card says why with the button that fixes it, which is then the main one.
 
-While threads of T3 Code wait, a card stands above the mode under "Waiting for you": at most three, 48 a row, the newest first, the title with the question in `muted` under it and the time at the right. A click opens the thread. "and 2 more" stands beside the group name. The logo in the menu bar gets a dot of 5 at its top right, in the colour of the logo, unless another state has its mark there. No number and no colour.
+While threads of T3 Code wait, a card stands above the mode under "Waiting for you": at most three, 48 a row, the newest first, the title with the question in `muted` under it and the time at the right. A click opens the thread. "and 2 more" stands beside the group name. When Talk to Onset is on, the menu bar shows the helper at rest, with one eye raised while a thread waits. Otherwise the logo gets a dot of 5 at its top right, in the colour of the logo, unless another state has its mark there.
 
 "Coming up" is a card under it, only while the calendar or the reminders are on and there is something today or tomorrow: at most three rows of 40 with a symbol, the title and the time at the right ("10:30", "Tomorrow 7:10", "Today"). A click opens it in Calendar or Reminders. For the last ten minutes before a call it joins the call, and the symbol under the pointer is a camera. While threads wait too, each of the two cards has at most two rows.
 
@@ -90,28 +90,33 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows.
 - **Not pasted:** a lock for a field that must stay private, a tray otherwise, one line that says why and where the words are ("1Password is blocking typing. Your words are in History."), and Copy as the button. It stays for 8 s, and "Copied to clipboard" takes its place after a click. The Windows bar shows it only for words that are not in History, with the sign for trouble.
 - **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one. On the Mac the five bars stand between them. While the shortcut is held, Cancel shows when the pointer comes to the right end.
 - **Live words (Mac):** the badge grows into a bar as the first words come, and its five bars glide to the right end. The words are 14/20 regular. One line in a bar of 352, then up to two lines in one of 544, 64 high. When the microphone closes the words turn `bar_muted` and the bars lie still.
-- **Waiting thread (Mac):** the only thing here with more than two lines. A card, 420 wide with 14 around: the symbol, the title and "waits for you" in one line, the question on up to two lines of 13 in `bar_muted`, then Open and Later at the left, 28 high. Open is the white one. A long title is cut before "waits for you". It stays for 12 s, and as long as the pointer is on it. Several at once are one card with their number, their names, and Show in place of Open, which opens the menu.
-- **Finished or failed thread (Mac):** one line like any message, with Open, for 5 s.
-- **Event, flight or reminder (Mac):** the same card as a waiting thread, also without a line under the title. Its symbol is in `bar_text`, because nothing is wrong. The white button is Join, Open or Done, then Later while there is still time for it. At the right end a round button of 28 with three dots opens a menu with "Don’t tell me this kind". After that the card says for 5 s how to get the kind back, with Undo. Three or more at the same moment are one card.
-- **Talking to Onset (Mac):** the badge and the live words of a dictation. The tooltip and VoiceOver say "Talk to Onset" in place of the mode.
-- **What Onset answers (Mac):** the same card, its symbol in `bar_text`. A list has at most five rows of 13: the time in `bar_muted`, 12 beside it the title in `bar_text`, all titles from the same edge. An answer has the question as its title, then up to four lines in `bar_text`, and Copy. A new reminder has Undo, a saved screenshot Show. What needs no line and no button is one line. It stays for 6 s and 0.28 s for each word. While a service is asked the card says so and has no button. Escape closes it.
+
+### Talking to Onset (Mac)
+
+- **The helper.** One rounded head with a cutout visor. It is 20 wide as a menu bar template, 32 on the card. The eyes and earpieces rise with the voice. The eyes look up while thinking, turn toward the answer as it arrives, curve up when done and slope down on failure. One raised eye means something needs you. Each pose has words alongside it on the card. Nothing moves at rest.
+- **Topic symbols.** Set one 14 pt symbol in a 20 pt cutout at the lower right of the visor. Calendar, plane, moon and bell identify automatic alerts. A question bubble, check and cross distinguish waiting, finished and failed threads. A camera means a screenshot, a checklist a new reminder, a calendar with a clock a schedule. A text bubble marks an answer, a bulb a hint and a triangle a problem. Only the symbol and schedule times take their topic colour.
+- **The card.** Keep the same top edge and width of 420 throughout. Without a notch use `bar_surface`, corners of 18, the helper on the left and 12 before the words. The first line stays beside the face. Cancel and Copy share the top right corner. The band above and below the words is 14.
+- **Speech.** Listening has the red microphone dot. Show the last two lines of the question in `bar_muted`, 14/20, above Listening. Replace Listening with Thinking, then the answer in `bar_text`, 15/22. Grow down as each new line arrives. Keep the previous words opaque. Only Settings names the service. Escape closes the card. An answer stays for 6 s plus 0.28 s per word and while the pointer is over it.
+- **Lists and actions.** Up to five rows of 13. Show each time in `buddy_schedule`, then 12 before its title in `bar_text`. Align the titles. A new reminder has Undo, a saved screenshot Show.
+- **Waiting thread.** The title and “waits for you” on one line, the question on up to two lines of 13 in `bar_muted`, then Open and Later at the left, 28 high. Open is the white one. Cut a long title before “waits for you”. It stays for 12 s and while the pointer is on it. Several at once share a card with their number, their names and Show, which opens the menu. A finished or failed thread has Open for 5 s.
+- **Event, flight or reminder.** The white button is Join, Open or Done, then Later while there is still time. A round button of 28 at the right opens a menu with “Don’t tell me this kind”. The card then says for 5 s how to get the kind back, with Undo. Three or more at once share a card.
 - These cards never cover a dictation or a message about one. They wait until the bar is free, one after the other, and they never take the focus.
 - On a Mac without a notch it hangs 8 below the menu bar.
 
 ### Around the notch (Mac)
 
-On a screen with a notch the bar is the notch, made wider and longer. It is `bar_notch`, as black as the notch, with no edge and no shadow, and round where it meets the edge of the screen. It covers 58 of the menu bar on each side while it shows.
+On a screen with a notch the bar is the notch, made wider and longer. It is `bar_notch`, as black as the notch, with no edge and no shadow, and round where it meets the edge of the screen. A dictation covers 58 of the menu bar on each side while it shows.
 
 - **Listening:** the five bars at the left of the notch, up to 20 high, and Stop at the right, 22 wide, held or hands-free. Escape cancels, so there is no Cancel.
 - **Words:** it opens downward and gets no wider: 34 for one line, 56 for two. The newest two lines stay. When the microphone closes the words turn `bar_muted`, the bars lie still and Stop goes.
 - **Messages:** the symbol at the left of the notch, the words below it on one line or two, with the button beside them. Only a message that does not fit makes it wider.
-- **Waiting thread, event, reminder or answer:** the symbol at the left of the notch, and the card below it.
+- **Talking and alerts.** The helper sits left of the notch and the words below it. Stop and Copy share the right side.
 - **Coming and going:** it grows out of the notch and goes back into it. The black stays, what stands on it fades.
-- While the menu bar popover is open where it would be, it is the capsule beside the popover instead.
+- While the menu bar popover is open where it would be, the bar or card sits beside the popover.
 
 ## Motion
 
-180 ms with the shared curve for changes, 120 ms for hover and press, nothing longer than 300 ms. Move opacity, position and size only. Nothing moves by itself but the waveform and progress. With Reduce Motion on, things fade.
+180 ms with the shared curve for changes, 120 ms for hover and press, nothing longer than 300 ms. Move opacity, position and size only. Nothing moves by itself but the waveform and progress. With Reduce Motion on, changes fade and the helper holds each pose still.
 
 ## Each platform stays itself
 

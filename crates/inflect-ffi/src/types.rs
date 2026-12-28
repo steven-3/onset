@@ -1755,6 +1755,7 @@ pub struct FfiSharedCopy {
     pub agenda_reminders_unasked: String,
     pub agenda_reminders_refused: String,
     pub agenda_not_done: String,
+    pub ask_thinking: String,
     pub talk_to_onset: String,
     pub talk_record: String,
     pub answers_about: String,
