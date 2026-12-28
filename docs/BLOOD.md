@@ -431,18 +431,18 @@ Not checked: the microphone, a paste into a real app, questions for permissions,
 ## Step 7, the Mac app
 
 ```sh
-ONSET_ENGINE=blood apps/macos/build.sh --release     # the app with the Blood engine, Rust without the variable
+apps/macos/build.sh --release                        # the app with the Blood engine
 apps/macos/build-test-app.sh --install               # "Onset Blood", beside the Onset that is installed
 apps/macos/Checks/core.sh                            # every function of both engines, compared
 ```
 
-Rust stays the default until people have used the other. `ONSET_ENGINE` is read by `scripts/build-apple.sh`, and so by `apps/macos/build.sh`, every check in `apps/macos/Checks` that builds the app, and `scripts/release.sh`. The Swift of the app is the same but for one `#if ONSET_BLOOD`: the records of the Blood engine are `Codable`, those of UniFFI are not.
+Blood is the engine of the Mac app since 2026-12-27. `ONSET_ENGINE=rust` takes the other one. The variable is read by `scripts/build-apple.sh`, and so by `apps/macos/build.sh`, every check in `apps/macos/Checks` that builds the app, and `scripts/release.sh`. The Swift of the app is the same but for one `#if ONSET_BLOOD`: the records of the Blood engine are `Codable`, those of UniFFI are not.
 
 `blood/ffi/mac.blood` has the exports, and `apps/macos/InflectCore/Blood` the Swift side with the functions and records that UniFFI makes for Rust. A call crosses as its name and JSON (`calls.blood` for the engine, `words.blood` for what needs none, `desk.blood` for the helper's desk). The sound level crosses as numbers, because it comes many times a second.
 
 ### What changes for a user
 
-- **macOS 14.4 at the lowest.** The version in the feed is the one of the app. No released Onset looks at it, so one that is installed on 14.0 to 14.3 would still take a Blood release and then not start. The updater now refuses such an update and says which macOS it needs. A Rust release with that has to be out for a while before the first Blood release.
+- **macOS 14.4 at the lowest.** The version in the feed is the one of the app. No released Onset looks at it, so one that is installed on 14.0 to 14.3 would still take a Blood release and then not start. The updater now refuses such an update and says which macOS it needs. The first Blood Nightly came out without such a Rust release before it.
 - Settings, History, words, models and sign-ins are read by both, so a user can go to the other engine and back. `core.sh` lets each engine write and the other read, and the settings file stays the same byte for byte. For the Keychain both were put into one process and read, changed and deleted each other's entries, under a service name made up for it.
 - **macOS may ask once whether Onset may use its saved keys.** For a program signed by a certificate without an Apple team, macOS ties a Keychain entry to the exact build. That is so after every update today, also from Rust to Rust.
 - The app asks the web through the system (`URLSession`), which obeys App Transport Security. This computer, addresses in numbers and names in `.local` work over plain `http://`. Any other name does not, and a model server of the user's own can have one, so `build.sh` sets `NSAllowsArbitraryLoads` for this engine. With `ureq` it was always allowed.

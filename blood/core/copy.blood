@@ -737,6 +737,94 @@ pub fn helper_waiting_count(count: u64) -> str { helper_count(count, 0, 0, 0) }
 
 pub fn helper_connected(name: str) -> str { "Connected to $name" }
 
+// What the user asks about their threads and says to one (docs/HELPER.md).
+pub const THREADS_LOOKING: str = "Looking…"
+pub const THREADS_NOT_CONNECTED: str = "No T3 Code is connected"
+pub const THREADS_NOT_CONNECTED_ABOUT: str = "Connect it on the Buddy page."
+pub const THREADS_NO_REPLY: str = "T3 Code did not answer"
+pub const THREADS_NO_REPLY_ABOUT: str = "Check that the machine is awake and that T3 Code runs on it."
+pub const THREADS_ALL: str = "Your threads"
+pub const THREADS_NONE: str = "No thread is running or waiting"
+pub const THREADS_WORKING: str = "Running now"
+pub const THREADS_NONE_WORKING: str = "No thread is running"
+pub const THREADS_FINISHED: str = "Finished today"
+pub const THREADS_NONE_FINISHED: str = "No thread has finished today"
+pub const THREADS_FAILED: str = "Failed today"
+pub const THREADS_NONE_FAILED: str = "No thread has failed today"
+pub const THREADS_TODAY: str = "Today in T3 Code"
+pub const THREADS_NONE_TODAY: str = "Nothing happened in T3 Code today"
+pub const THREADS_IS_WORKING: str = "Runs"
+pub const THREADS_IS_APPROVAL: str = "Approval"
+pub const THREADS_IS_FINISHED: str = "Finished"
+pub const THREADS_IS_FAILED: str = "Failed"
+pub const THREADS_IS_STOPPED: str = "Stopped"
+pub const THREADS_IS_IDLE: str = "Not started"
+pub const THREADS_STILL_WORKS: str = "still runs"
+pub const THREADS_NEEDS_APPROVAL: str = "needs your approval"
+pub const THREADS_WAS_STOPPED: str = "was stopped"
+pub const THREADS_NOT_STARTED: str = "has not started"
+pub const THREADS_WHICH: str = "Which thread?"
+pub const THREADS_NO_WORDS: str = "Nothing is written in this thread yet."
+pub const THREADS_WRITING_OFF: str = "Buddy may only read your threads"
+pub const THREADS_WRITING_OFF_ABOUT: str = "Turn on “Let Buddy answer threads” on the Buddy page. Nothing was sent."
+pub const THREADS_NOT_ALLOWED: str = "T3 Code has not allowed Buddy to write"
+pub const THREADS_NOT_ALLOWED_ABOUT: str = "Allow it in your browser and pick Full access there. With less, Buddy can only write to threads that ask before they act."
+pub const THREADS_ALLOW: str = "Allow in browser"
+pub const THREADS_MAY_WRITE: str = "Buddy may write to its threads."
+pub const THREADS_MAY_READ: str = "Buddy may only read its threads until you allow more in your browser."
+pub const THREADS_READ_ONLY: str = "T3 Code only allowed reading. Allow it again and pick Full access."
+pub const THREADS_ASKS_SEVERAL: str = "asks several questions"
+pub const THREADS_ASKS_SEVERAL_ABOUT: str = "Answer them in T3 Code."
+pub const THREADS_SEND: str = "Send"
+pub const THREADS_CANCEL: str = "Cancel"
+pub const THREADS_ANSWER: str = "Answer"
+pub const THREADS_PICK_ONE: str = "Pick one of its answers."
+pub const THREADS_EMPTY: str = "Write something first."
+pub const THREADS_TOO_LONG: str = "This is too long for one message."
+pub const THREADS_SENDING: str = "Sending…"
+pub const THREADS_STARTED: str = "The thread runs now."
+pub const THREADS_STEERED: str = "The agent reads it while it works."
+pub const THREADS_QUEUED: str = "The agent reads it when its turn ends."
+pub const THREADS_ANSWERED: str = "The agent goes on with your answer."
+pub const THREADS_NOT_SENT: str = "Your message was not sent"
+pub const THREADS_SIGN_IN_ENDED: str = "The permission to write has ended. Allow it again in your browser."
+pub const THREADS_TOO_LITTLE: str = "This thread may do more than T3 Code lets Buddy do. Allow it again and pick Full access."
+pub const THREADS_GONE: str = "The thread is gone."
+pub const THREADS_ANSWERED_ALREADY: str = "Its question was already answered."
+pub const THREADS_REFUSED: str = "T3 Code did not take it. Write it there."
+pub const THREADS_UNSURE: str = "Your message may not have arrived"
+pub const THREADS_UNSURE_ABOUT: str = "T3 Code did not answer. Look there before you send it again."
+
+/// How long something takes or is ago, for a narrow column.
+pub fn threads_span(ms: u64) -> str {
+    let minutes = ms / 60_000
+    if minutes == 0 { "now" } else if minutes < 60 { "$minutes min" } else if minutes < 1440 { "${minutes / 60} h" } else { "${minutes / 1440} d" }
+}
+
+/// A machine that is missing in a list.
+pub fn threads_silent(name: str) -> str {
+    "$name did not answer"
+}
+
+/// Above the threads to choose from.
+pub fn threads_no_name(name: str) -> str {
+    "No thread is called “$name”"
+}
+
+/// Above the text of a message that waits for Send.
+pub fn threads_send_to(title: str) -> str {
+    "Send to “$title”?"
+}
+
+/// The same for the answer to a question.
+pub fn threads_answer_to(title: str) -> str {
+    "Answer “$title”?"
+}
+
+pub fn threads_sent_to(title: str) -> str {
+    "Sent to “$title”"
+}
+
 // What Onset is connected to, one row each (docs/HELPER.md).
 pub const CONNECTION_T3_CODE: str = "T3 Code"
 pub const CONNECTION_T3_CODE_ABOUT: str = "Tells you when a thread waits for you, has finished or has failed."
@@ -845,8 +933,8 @@ pub const ASK_FORGOTTEN: str = "Don’t forget"
 pub const ASK_WAITS: str = "Waits"
 pub const ASK_YESTERDAY: str = "Yesterday"
 pub const ASK_NO_SOURCES: str = "Buddy can’t see your day yet"
-pub const ASK_NO_SOURCES_ABOUT: str = "Turn on your calendar or reminders in Settings, under Helper."
-pub const ASK_SETTINGS: str = "Open Settings"
+pub const ASK_NO_SOURCES_ABOUT: str = "Turn on your calendar or reminders on the Buddy page."
+pub const ASK_SETTINGS: str = "Open Buddy"
 pub const ASK_REMINDER_UNTITLED: str = "Reminder"
 pub const ASK_REMINDER_ADDED: str = "Added to Reminders."
 pub const ASK_REMINDER_NO_TIME: str = "Added to Reminders without a time. Say “at 5” or “in 20 minutes” to get one."
@@ -866,7 +954,7 @@ pub const ASK_SHOT_FAILED: str = "The screenshot did not work"
 pub const ASK_SHOT_REFUSED: str = "macOS does not let Onset take screenshots"
 pub const ASK_SHOT_REFUSED_ABOUT: str = "Allow Onset under Screen Recording in System Settings, then say it again."
 pub const ASK_NO_SERVICE: str = "Buddy can’t answer yet"
-pub const ASK_NO_SERVICE_ABOUT: str = "Turn on “Answer questions” in Settings, under Helper. Your question was not sent."
+pub const ASK_NO_SERVICE_ABOUT: str = "Turn on “Answer questions” on the Buddy page. Your question was not sent."
 pub const ASK_OFFLINE: str = "No connection"
 pub const ASK_TRY_AGAIN: str = "Try again in a moment."
 

@@ -1,8 +1,13 @@
-/// OAuth with T3 Code as a public client that only reads: the page to open, the wait for the
-/// browser to come back to this Mac, and the token.
+/// OAuth with T3 Code as a public client: the page to open, the wait for the browser to come back to
+/// this Mac, and the token. One sign-in only reads. The other, which may write, is asked for when the
+/// user lets Onset answer threads.
+///
+/// T3 Code asks the user on its page what the token may do, whatever scope the client names, and says in
+/// the answer what they chose.
 namespace onset_helper.sign_in
 
-const SCOPE: str = "orchestration:read"
+const READS: str = "orchestration:read"
+const WRITES: str = "orchestration:operate"
 const PATH: str = "/callback"
 /// The page that the browser shows at the end. It must not promise that the sign-in worked.
 const LAST_PAGE: str = "<!doctype html><meta charset=utf-8><title>Onset</title><body style='font:16px -apple-system;margin:20vh auto;max-width:24em;text-align:center'>You can close this page and go back to Onset."
@@ -23,6 +28,8 @@ pub enum Refusal {
     /// The Keychain cannot be read, or did not take the sign-in, which then works until the helper ends.
     Keychain
     BadCommand
+    /// The user gave a token that only reads where one that writes is needed.
+    ReadOnly
 }
 
 /// The scheme and host that a pasted address starts with, the way T3 Code writes them.
@@ -53,13 +60,14 @@ struct Metadata {
 struct Registered { client_id: str }
 
 @derive(std.Json)
-struct Token { access_token: str }
+struct Token { access_token: str, scope: str = "" }
 
-/// Signs in to `server`, an `origin`. `show` gets the address of the page to open, and `stop` says
+/// Signs in to `server`, an `origin`, to read or to write. `show` gets the address of the page to open, and `stop` says
 /// whether to give up.
 pub fn run(
     client: onset.os.mac.http.Client,
     server: str,
+    writes: bool,
     limits: onset_helper.limits.Limits,
     show: str -> () from { show },
     stop: () -> bool from { stop },
@@ -68,7 +76,10 @@ pub fn run(
     // The token goes nowhere but to the server that the user named.
     let ours = about.authorization_endpoint.starts_with("$server/") && about.token_endpoint.starts_with("$server/") && about.registration_endpoint.starts_with("$server/")
     if about.issuer != server || !ours { fail .NotFound }
-    let form: Vec<u8> = std.bytes.of_str("{\"client_name\":\"Onset\",\"redirect_uris\":[\"http://127.0.0.1$PATH\"],\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\",\"scope\":\"$SCOPE\"}")
+    let scope = if writes { "$READS $WRITES" } else { READS }
+    // T3 Code lists its clients by this name, where the user can end each.
+    let name = if writes { "Onset, to answer threads" } else { "Onset" }
+    let form: Vec<u8> = std.bytes.of_str("{\"client_name\":\"$name\",\"redirect_uris\":[\"http://127.0.0.1$PATH\"],\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\",\"scope\":\"$scope\"}")
     let us = read<Registered>(client, onset.os.mac.http.Request { url: about.registration_endpoint.clone(), body: .Some(form), headers: [("content-type", "application/json")] }, limits)?
 
     let verifier = secret()?
@@ -83,7 +94,7 @@ pub fn run(
         ("response_type", "code")
         ("client_id", us.client_id.clone())
         ("redirect_uri", back.clone())
-        ("scope", SCOPE.clone())
+        ("scope", scope.clone())
         ("state", state.clone())
         ("code_challenge", challenge)
         ("code_challenge_method", "S256")
@@ -105,6 +116,11 @@ pub fn run(
     } catch { _ => fail Refusal.NoToken }
     // It becomes part of a header.
     if token.access_token == "" || onset.core.strings.any(token.access_token, { c => c <= 32 || c >= 127 }) { fail .NoToken }
+    // A server that names no scope gave what was asked for.
+    if writes && token.scope != "" && !token.scope.split(" ").contains(WRITES) {
+        let _ = revoke(client, server, token.access_token, limits)
+        fail .ReadOnly
+    }
     token.access_token.clone()
 }
 

@@ -1,0 +1,458 @@
+/// What the user asks about their threads and says to them: a list, the last messages, the question that
+/// waits, and one message or answer. Requests, answers and the order of the calls. The rest of the helper
+/// only listens.
+///
+/// A request that writes goes out only for `Office.send` and `Office.answer`, with the sign-in that the user
+/// gave for it. Nothing here can approve a command or a permission: T3 Code has no tool for that.
+namespace onset_helper.look
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum State {
+    Working
+    Waiting
+    Finished
+    Failed
+    /// The user stopped it.
+    Stopped
+    /// Nothing was ever asked of it.
+    Idle
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum WaitsFor { Nothing, Answer, Approval }
+
+/// One thread of any source. Titles are text from outside, as in `onset_helper.item.Item`.
+@derive(std.Json, Eq, Show)
+pub struct Thread {
+    /// The same as that of the item which says that it waits.
+    pub id: str
+    pub source: onset_helper.item.Source
+    pub server: str
+    /// Its name at the server, for the commands about it.
+    pub thread: str
+    pub place: str
+    pub title: str
+    pub state: State
+    pub waits_for: WaitsFor
+    /// Milliseconds since 1970: when its turn began, when it asked, or when it ended.
+    pub since: i64
+    /// The user put it away.
+    pub settled: bool
+    pub link: Option<str>
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum From { User, Agent, Error }
+
+@derive(std.Json, Eq, Show)
+pub struct Message { pub from: From, pub text: str, pub time: i64 }
+
+/// The last messages of a thread, the oldest first.
+@derive(std.Json, Eq, Show)
+pub struct Told { pub id: str, pub messages: Vec<Message> }
+
+@derive(std.Json, Eq, Show)
+pub struct Choice {
+    pub label: str
+    /// What the server wants to get for it.
+    pub value: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Question {
+    pub id: str
+    pub text: str
+    pub options: Vec<Choice>
+    /// Something else than the options is an answer too.
+    pub free: bool
+    /// Several of them may be picked.
+    pub many: bool
+    pub needed: bool
+}
+
+/// What a thread waits for.
+@derive(std.Json, Eq, Show)
+pub struct Asks { pub request: str, pub questions: Vec<Question> }
+
+/// What became of a message.
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Delivery {
+    /// The thread was idle and begins now.
+    Started
+    /// It reads it in the turn that runs.
+    Steered
+    /// It reads it after that.
+    Queued
+    /// It was the answer to a question.
+    Answered
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Unsent {
+    /// There is no sign-in that may write.
+    NotAllowed
+    /// The sign-in that may write is over.
+    SignInNeeded
+    /// The thread may do more on its own than this sign-in may.
+    TooLittle
+    Gone
+    /// Somebody else was quicker.
+    AnsweredAlready
+    /// No answer came, so it may have arrived.
+    Unsure
+    Refused
+}
+
+// Requests
+
+/// `statuses` as a JSON list. Not the threads of agents, which T3 Code leaves out by itself.
+fn listing(to: onset_helper.t3.Access, statuses: str, most: u64) -> onset.os.mac.http.Request {
+    onset_helper.t3.tool(to, "t3_thread_list", "\"allProjects\":true,\"statuses\":$statuses,\"limit\":$most")
+}
+
+const AT_WORK: str = "[\"preparing\",\"queued\",\"starting\",\"running\",\"waiting\"]"
+const ENDED: str = "[\"completed\",\"failed\",\"interrupted\",\"cancelled\",\"idle\"]"
+
+fn details(to: onset_helper.t3.Access, thread: str) -> onset.os.mac.http.Request {
+    onset_helper.t3.tool(to, "t3_thread_read", "\"threadId\":${std.json.encode(thread)},\"limit\":1,\"runLimit\":3,\"maxCharsPerItem\":1")
+}
+
+fn last_messages(to: onset_helper.t3.Access, thread: str, limits: onset_helper.limits.Limits) -> onset.os.mac.http.Request {
+    onset_helper.t3.tool(to, "t3_thread_read", "\"threadId\":${std.json.encode(thread)},\"view\":\"messages\",\"limit\":${limits.read_messages},\"runLimit\":1,\"maxCharsPerItem\":${limits.read_message_chars}")
+}
+
+/// `id` makes a second try of the same message the same message.
+fn sending(to: onset_helper.t3.Access, thread: str, text: str, id: str) -> onset.os.mac.http.Request {
+    onset_helper.t3.tool(to, "t3_thread_send", "\"threadId\":${std.json.encode(thread)},\"message\":${std.json.encode(text)},\"mode\":\"auto\",\"clientRequestId\":${std.json.encode(id)}")
+}
+
+fn answering(to: onset_helper.t3.Access, answer: Answer) -> onset.os.mac.http.Request {
+    let value = std.json.encode(answer.value)
+    if answer.many { value = "[$value]" }
+    onset_helper.t3.tool(to, "t3_pending_request", "\"action\":\"respond\",\"threadId\":${std.json.encode(answer.thread)},\"requestId\":${std.json.encode(answer.request)},\"answers\":{${std.json.encode(answer.question)}:$value}")
+}
+
+/// An answer to one question.
+@derive(std.Json, Eq)
+pub struct Answer { pub thread: str, pub request: str, pub question: str, pub value: str, pub many: bool }
+
+// Answers
+
+@derive(std.Json)
+struct Background { kind: str = "", awaited: bool = false }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Row {
+    thread_id: str
+    project_id: str = ""
+    title: str = ""
+    link: Option<str> = .None
+    status: str = ""
+    waiting_for_input: bool = false
+    relationship_to_parent: Option<str> = .None
+    delegated_from: Option<std.json.Value> = .None
+    updated_at: str = ""
+    settled: bool = false
+    archived: bool = false
+    blocked_on_thread_wait: bool = false
+    pending_background_tasks: Vec<Background> = []
+}
+
+@derive(std.Json)
+struct Rows { threads: Vec<Row> }
+
+/// Also a turn that ended goes on while agents or commands that it waits for run.
+fn Row.state(r: Row) -> State {
+    if r.waiting_for_input { return .Waiting }
+    match r.status {
+        "preparing" | "queued" | "starting" | "running" | "waiting" => .Working
+        "failed" => .Failed
+        "completed" => if r.blocked_on_thread_wait || r.pending_background_tasks.any({ task => task.awaited || (task.kind != "command" && task.kind != "monitor") }) { .Working } else { .Finished }
+        "idle" => .Idle
+        _ => .Stopped
+    }
+}
+
+fn Row.is_the_users(r: Row) -> bool { (r.relationship_to_parent ?? "") != "subagent" && r.delegated_from is .None && !r.archived }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Detail { active_run_id: Option<str> = .None, pending_request_count: u64 = 0, pending_question_request_ids: Vec<str> = [] }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Run { run_id: str = "", started_at: Option<str> = .None }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Entry { r#type: str = "", text: Option<str> = .None, updated_at: str = "" }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Reading { thread: Detail, recent_runs: Vec<Run> = [], items: Vec<Entry> = [] }
+
+/// When the turn began that runs now.
+fn Reading.began(r: Reading) -> Option<i64> {
+    let .Some(active) = r.thread.active_run_id else { return .None }
+    for run in r.recent_runs { if run.run_id == active { return onset_helper.t3.millis(run.started_at ?? "") } }
+    .None
+}
+
+@derive(std.Json)
+struct Option_ { label: str = "", value: Option<str> = .None }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Asked { id: str, question: str = "", header: str = "", options: Vec<Option_> = [], multi_select: bool = false, allow_custom_answer: bool = true, required: bool = true }
+
+@derive(std.Json)
+struct Request { questions: Vec<Asked> }
+
+@derive(std.Json)
+struct Sent { delivery: str = "" }
+
+@derive(std.Json)
+struct Refusal { code: str = "" }
+
+@derive(std.Json)
+struct Said { text: str = "" }
+
+/// What came of a request that writes. The code of a refusal stands as JSON in the text of the answer.
+fn outcome(body: [u8], answers: bool) -> Result<Delivery, Unsent> {
+    let read: Option<Result<Delivery, Unsent>> = try {
+        let answer = std.json.Cursor.new(body).field("result")?
+        if answer.bool_or("isError", false)? {
+            let said: Vec<Said> = answer.field("content")?.decode()?
+            let text = if said.len() > 0 { said[0].text.clone() } else { "" }
+            let refusal: Option<Refusal> = try std.json.decode<Refusal>(text)
+            .Err(unsent(if refusal is .Some(it) { it.code.clone() } else { "" }, answers))
+        } else if answers {
+            .Ok(.Answered)
+        } else {
+            let sent: Sent = answer.field("structuredContent")?.decode()?
+            .Ok(match sent.delivery {
+                "started" => .Started
+                "steered" => .Steered
+                _ => .Queued
+            })
+        }
+    }.ok()
+    read ?? .Err(.Unsure)
+}
+
+fn unsent(code: str, answers: bool) -> Unsent {
+    match code {
+        "capability_denied" => .NotAllowed
+        "runtime_mode_escalation_denied" | "interaction_mode_escalation_denied" => .TooLittle
+        "thread_not_found" => .Gone
+        "invalid_request" => if answers { .AnsweredAlready } else { .Refused }
+        _ => .Refused
+    }
+}
+
+/// The newest messages that fit in `room` characters, the oldest first. Of the one that does not fit whole
+/// the start is left.
+fn fitting(entries: [Entry], since: i64, room: u64, most: u64) -> Vec<Message> {
+    let found: Vec<Message> = []
+    let left = room
+    for back in 1..=entries.len() {
+        let entry = entries[entries.len() - back]
+        let from: From = match entry.r#type {
+            "user_message" => .User
+            "assistant_message" => .Agent
+            "error" => .Error
+            _ => continue
+        }
+        let time = onset_helper.t3.millis(entry.updated_at) ?? 0
+        if time < since || left == 0 { break }
+        let text = onset_helper.item.tidy(entry.text ?? "", std.num.min(most, left))
+        if text == "" { continue }
+        for _ in text.chars() { left = left.saturating_sub(1) }
+        found.push(Message { from, text, time })
+    }
+    [found[found.len() - 1 - i].clone() for i in 0..found.len()]
+}
+
+// The calls
+
+fn quick(limits: onset_helper.limits.Limits) -> onset_helper.limits.Limits { onset_helper.limits.Limits { answer_ms: limits.look_answer_ms, ..limits.clone() } }
+
+fn onset_helper.server.Follower.ask_quickly<T: std.Json>(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, request: onset.os.mac.http.Request) -> Option<T> needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let answer = onset_helper.web.ask(client, request, quick(f.limits))?
+    onset_helper.t3.check_status(answer.status)?
+    onset_helper.t3.result<T>(answer.body)?
+}
+
+fn onset_helper.server.Follower.access(f: onset_helper.server.Follower) -> onset_helper.t3.Access fails { onset_helper.t3.Trouble } {
+    let .Some(token) = f.token else { fail .SignIn }
+    onset_helper.t3.Access { server: f.server.clone(), token: token.clone() }
+}
+
+/// Every thread at work, and those that ended last.
+fn onset_helper.server.Follower.threads(mut f: onset_helper.server.Follower, client: onset.os.mac.http.Client) -> Vec<Thread> needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let access = f.access()?
+    if f.environment is .None { f.environment = f.ask_quickly<onset_helper.t3.Environment>(client, onset_helper.t3.environment(access))? }
+    let environment = match f.environment { .Some(e) => e.environment_id.clone(), .None => "" }
+    let found: Vec<Thread> = []
+    let read: u64 = 0
+    for statuses in [AT_WORK, ENDED] {
+        let .Some(page) = f.ask_quickly<Rows>(client, listing(access, statuses, f.limits.look_threads))? else { continue }
+        for row in page.threads {
+            if !row.is_the_users() { continue }
+            let state = row.state()
+            let since = onset_helper.t3.millis(row.updated_at) ?? 0
+            let waits_for: WaitsFor = if state == .Waiting { .Answer } else { .Nothing }
+            if (state == .Waiting || state == .Working) && read < f.limits.look_details {
+                read += 1
+                if f.ask_quickly<Reading>(client, details(access, row.thread_id))? is .Some(there) {
+                    if state == .Working { since = there.began() ?? since }
+                    if state == .Waiting && there.thread.pending_question_request_ids.len() == 0 { waits_for = .Approval }
+                }
+            }
+            let place = f.project(client, access, row.project_id)?
+            found.push(Thread {
+                id: f.wait_id(row.thread_id)
+                source: .T3Code
+                server: f.server.clone()
+                thread: row.thread_id.clone()
+                place: onset_helper.item.tidy(place, f.limits.place_chars)
+                title: onset_helper.item.tidy(row.title, f.limits.title_chars)
+                state
+                waits_for
+                since
+                settled: row.settled
+                link: if row.link is .Some(link) { onset_helper.t3.checked_link(link, onset_helper.t3.Target { server: f.server.clone(), environment: environment.clone(), thread: row.thread_id.clone() }) } else { .None }
+            })
+        }
+    }
+    found
+}
+
+/// The last messages of `threads` since a time, and what went wrong last. All of them together have
+/// `read_chars` characters at most.
+fn onset_helper.server.Follower.read(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, threads: [str], since: i64) -> Vec<Told> needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let access = f.access()?
+    let found: Vec<Told> = []
+    let most = std.num.min(threads.len(), f.limits.read_threads)
+    for i in 0..most {
+        let .Some(reading) = f.ask_quickly<Reading>(client, last_messages(access, threads[i], f.limits))? else { continue }
+        let entries = reading.items
+        // An error is no message. It is the last thing that happened.
+        if f.ask_quickly<Reading>(client, onset_helper.t3.thread(access, threads[i]))? is .Some(recent) {
+            let last = ""
+            for entry in recent.items {
+                if entry.r#type == "error" { last = "error" }
+                if entry.r#type == "assistant_message" || entry.r#type == "user_message" { last = "" }
+            }
+            if last != "" { for entry in recent.items { if entry.r#type == "error" { entries.push(entry.clone()) } } }
+        }
+        found.push(Told { id: f.wait_id(threads[i]), messages: fitting(entries, since, f.limits.read_chars / most, f.limits.read_message_chars) })
+    }
+    found
+}
+
+/// None when the thread waits for no answer. It may still wait for an approval, which has no question.
+fn onset_helper.server.Follower.asks(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, thread: str) -> Option<Asks> needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let access = f.access()?
+    let .Some(open) = f.ask_quickly<onset_helper.t3.Requests>(client, onset_helper.t3.questions(access, thread))? else { return .None }
+    let .Some(id) = open.request_ids.get_cloned(0) else { return .None }
+    let .Some(it) = f.ask_quickly<Request>(client, onset_helper.t3.question(access, thread, id))? else { return .None }
+    let questions: Vec<Question> = []
+    for one in it.questions {
+        let options: Vec<Choice> = []
+        for option in one.options { options.push(Choice { label: onset_helper.item.tidy(option.label, f.limits.title_chars), value: (option.value ?? option.label).clone() }) }
+        questions.push(Question {
+            id: one.id.clone()
+            text: onset_helper.item.tidy(if one.question != "" { one.question } else { one.header }, f.limits.line_chars)
+            // Without options there is nothing but words.
+            free: one.allow_custom_answer || options.len() == 0
+            options
+            many: one.multi_select
+            needed: one.required
+        })
+    }
+    .Some(Asks { request: id, questions })
+}
+
+/// What needs approval, or nothing when the thread waits for something else.
+fn onset_helper.server.Follower.approval(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, thread: str) -> Option<str> needs { onset.os.mac.http.System } fails { onset_helper.t3.Trouble } {
+    let .Some(there) = f.ask_quickly<onset_helper.t3.Reading>(client, onset_helper.t3.thread(f.access()?, thread))? else { return .None }
+    let state = there.state("")
+    if state.waits { .Some(onset_helper.item.tidy(state.line, f.limits.line_chars)) } else { .None }
+}
+
+/// The one place where something is written. `request` is asked again once when nothing came back.
+fn onset_helper.server.Follower.write(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, request: onset.os.mac.http.Request, answers: bool) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System } {
+    for turn in 0..2 {
+        match try onset_helper.web.ask(client, request, quick(f.limits)) {
+            .Ok(answer) => {
+                if answer.status == 401 || answer.status == 403 { return .Err(.SignInNeeded) }
+                if answer.status == 200 {
+                    let came = outcome(answer.body, answers)
+                    // The first try did arrive.
+                    return if turn > 0 && came is .Err(.AnsweredAlready) { .Err(.Unsure) } else { came }
+                }
+            }
+            .Err(_) => ()
+        }
+    }
+    .Err(.Unsure)
+}
+
+fn onset_helper.server.Follower.writer_access(f: onset_helper.server.Follower) -> Option<onset_helper.t3.Access> {
+    if f.writer is .Some(token) { .Some(onset_helper.t3.Access { server: f.server.clone(), token: token.clone() }) } else { .None }
+}
+
+fn onset_helper.server.Follower.send(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, thread: str, text: str) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System, std.sys.Random } {
+    let .Some(access) = f.writer_access() else { return .Err(.NotAllowed) }
+    if onset.core.chars.trim(text).is_empty() || text.len() > f.limits.send_bytes { return .Err(.Refused) }
+    let bytes = try { std.sys.Random.bytes(16)? } catch { _ => return .Err(.Refused) }
+    f.write(client, sending(access, thread, text, "onset-${std.enc.base64_str(bytes, .UrlNoPad)}"), false)
+}
+
+fn onset_helper.server.Follower.answer(f: onset_helper.server.Follower, client: onset.os.mac.http.Client, answer: Answer) -> Result<Delivery, Unsent> needs { onset.os.mac.http.System } {
+    let .Some(access) = f.writer_access() else { return .Err(.NotAllowed) }
+    if onset.core.chars.trim(answer.value).is_empty() || answer.value.len() > f.limits.send_bytes { return .Err(.Refused) }
+    f.write(client, answering(access, answer), true)
+}
+
+priv fn row(fields: str) -> State {
+    let read: Option<Row> = try std.json.decode<Row>("{\"threadId\":\"t\",$fields}")
+    if read is .Some(it) { it.state() } else { .Idle }
+}
+
+test "a row is read as what it means" {
+    assert row("\"status\":\"running\"") == .Working
+    assert row("\"status\":\"running\",\"waitingForInput\":true") == .Waiting
+    assert row("\"status\":\"completed\"") == .Finished
+    assert row("\"status\":\"completed\",\"pendingBackgroundTasks\":[{\"taskId\":\"1\",\"kind\":\"subagent\"}]") == .Working
+    assert row("\"status\":\"completed\",\"pendingBackgroundTasks\":[{\"taskId\":\"1\",\"kind\":\"command\"}]") == .Finished
+    assert row("\"status\":\"failed\"") == .Failed
+    assert row("\"status\":\"interrupted\"") == .Stopped
+}
+
+priv fn refused(code: str) -> str { "{\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":${std.json.encode("{\"code\":\"$code\",\"message\":\"m\"}")}}]}}" }
+
+test "what became of a message" {
+    assert outcome(b"{\"result\":{\"isError\":false,\"structuredContent\":{\"delivery\":\"started\"}}}", false) == .Ok(.Started)
+    assert outcome(b"{\"result\":{\"structuredContent\":{\"sequence\":3}}}", true) == .Ok(.Answered)
+    assert outcome(refused("capability_denied"), false) == .Err(.NotAllowed)
+    assert outcome(refused("runtime_mode_escalation_denied"), true) == .Err(.TooLittle)
+    assert outcome(refused("invalid_request"), true) == .Err(.AnsweredAlready)
+    assert outcome(refused("invalid_request"), false) == .Err(.Refused)
+    assert outcome(refused("something_new"), false) == .Err(.Refused)
+    for bad in ["", "<html>", "{\"result\":{\"isError\":true}}"] { assert outcome(bad, false) == .Err(.Unsure) }
+}
+
+priv fn entry(kind: str, text: str) -> Entry { Entry { r#type: kind.clone(), text: .Some(text.clone()), updated_at: "2026-12-27T12:00:00.000Z" } }
+
+priv fn texts(found: Vec<Message>) -> str { std.text.join([it.text.clone() for it in found], "|") }
+
+test "the newest messages that fit, the oldest first" {
+    let all = [entry("user_message", "one"), entry("assistant_message", "two"), entry("checkpoint", "[]"), entry("error", "three  four")]
+    assert texts(fitting(all, 0, 100, 50)) == "one|two|three four"
+    assert texts(fitting(all, 0, 13, 50)) == "two|three four"
+    assert texts(fitting(all, 0, 100, 5)) == "one|two|thre…"
+    assert fitting(all, 1_900_000_000_000, 100, 50).len() == 0
+    assert fitting([], 0, 100, 50).len() == 0
+}

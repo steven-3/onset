@@ -10,7 +10,7 @@ open apps/macos/.build/Build/Products/Release/Onset.app
 
 The Release build requires both model workers. Copy Onset.app to Applications on the target Mac before granting permissions. The script verifies a local signature. It does not notarize the app or sign it with Developer ID. Run `apps/macos/build.sh` for the optimized Local build at `apps/macos/.build/Build/Products/Local/Onset.app`. Local can build with a missing worker, but recognition requires `inflect-stt-worker` and local language models require `inflect-llm-worker`. The script also compiles `inflect-apple-worker` from `AppleModel/main.swift`, which asks Apple's on-device model for the Prompt mode. macOS 14 and 15 do not have that model, and Onset then uses the installed one. `onset-helper`, which follows T3 Code, needs [Blood](../../scripts/install-blood.sh). Local builds without it, Release stops.
 
-`ONSET_ENGINE=blood` in front of any command here, also of a check, builds the app with the Blood engine. `build-test-app.sh` makes "Onset Blood", which can be installed beside Onset. [docs/BLOOD.md](../../docs/BLOOD.md) has both under "Step 7".
+The app has the engine in Blood, so every build needs [Blood](../../scripts/install-blood.sh). `ONSET_ENGINE=rust` in front of any command here, also of a check, takes the one in Rust, to compare the two. See "Step 7" in [docs/BLOOD.md](../../docs/BLOOD.md).
 
 ## Opening and quitting Onset
 
@@ -42,7 +42,7 @@ macOS takes about 10 ms to tell one permission. The resident process asks for ea
 
 macOS ignores a request for focus from a process that Launch Services did not start. The window process asks Launch Services to open the app. The resident process then becomes active and yields to the window process.
 
-Speech and language model workers start only when needed. `onset-helper` runs only while a T3 Code is connected under **Settings > Helper**. The resident process owns it ([docs/HELPER.md](../../docs/HELPER.md)). It also reads the calendar and the reminders while they are on. `Agenda.swift` is the only file that touches EventKit. `Screenshot.swift` starts the `screencapture` of macOS when the user asks Onset for one. The demo, the checks and the pictures use the made-up `AgendaSample` and `ScreenshotSample`.
+Speech and language model workers start only when needed. `onset-helper` runs only while a T3 Code is connected under **Buddy**. The resident process owns it ([docs/HELPER.md](../../docs/HELPER.md)). It also reads the calendar and the reminders while they are on. `Agenda.swift` is the only file that touches EventKit. `Screenshot.swift` starts the `screencapture` of macOS when the user asks Onset for one. The demo, the checks and the pictures use the made-up `AgendaSample` and `ScreenshotSample`.
 
 Onset uses the macOS system font. The Dock, menu, in-app and README artwork come from the two Pitch masters. To regenerate them on macOS with librsvg and iconutil, run
 

@@ -45,7 +45,7 @@ priv const BEFORE: [str; 10] = [
     "do me a favor|favour and?"
 ]
 
-priv const AFTER: [str; 7] = [
+const AFTER: [str; 7] = [
     "please|thanks|cheers"
     "thank_you|thank_you_very_much|thanks_a_lot"
     "for me"
@@ -207,10 +207,10 @@ priv fn listed(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
 }
 
 @derive(Copy)
-priv struct Range { from: u64, to: u64 }
+struct Range { from: u64, to: u64 }
 
 /// Without the polite words around what is meant.
-priv fn trimmed(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, after: [str]) -> Range {
+fn trimmed(words: [onset.engine.helper.ask.words.Word], start: u64, end: u64, after: [str]) -> Range {
     let from = start
     while onset.engine.helper.ask.words.furthest(words, from, BEFORE) is .Some(next) {
         if next > end { break }
@@ -449,7 +449,7 @@ priv fn of_title(words: [onset.engine.helper.ask.words.Word], start: u64, stop: 
     .Remind { title: capital(onset.core.chars.trim(title)), when }
 }
 
-priv fn capital(title: str) -> str {
+fn capital(title: str) -> str {
     let out = ""
     for c in title.chars() { if out.is_empty() { onset.core.chars.push_uppercase(mut out, c) } else { out.push_char(c) } }
     out

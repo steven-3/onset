@@ -4,7 +4,7 @@
 
 Onset is a free, open-source dictation app for the Mac menu bar. Hold a shortcut, speak, release, and the text is pasted where the cursor was. Speech recognition and cleanup run on your Mac.
 
-The core is Rust. The app is a thin SwiftUI and AppKit shell over it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [apps/macos/SHELL.md](apps/macos/SHELL.md) for the app.
+The core of the Mac app is written in [Blood](https://github.com/anomalyco/blood), the one of the Windows app in Rust. The Mac app is a thin SwiftUI and AppKit shell over it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [apps/macos/SHELL.md](apps/macos/SHELL.md) for the app.
 
 ## What works
 
@@ -20,7 +20,7 @@ The core is Rust. The app is a thin SwiftUI and AppKit shell over it. See [docs/
 
 ## Build and run
 
-You need an Apple silicon Mac, macOS 14 or newer, the Rust toolchain pinned in `rust-toolchain.toml`, Xcode, XcodeGen, CMake and Python 3.
+You need an Apple silicon Mac, macOS 14.4 or newer, [Blood](https://github.com/anomalyco/blood#get-started), the Rust toolchain pinned in `rust-toolchain.toml`, Xcode, XcodeGen, CMake and Python 3.
 
 ```sh
 make check                       # format, lint, tests

@@ -49,6 +49,8 @@ priv struct Card {
     until: Option<u64>
     /// It was on the screen.
     is_seen: bool = false
+    /// Of a card about threads, which waits for a click and outlives a dictation. 0 for all others.
+    number: u64 = 0
 }
 
 /// The question a service is asked now.
@@ -61,16 +63,19 @@ struct Ask {
     card: Option<Card> = .None
     asking: Option<Asking> = .None
     asked: u64 = 0
+    /// Of the card about threads that was shown last.
+    last_number: u64 = 0
     adding: Option<Adding> = .None
     /// The last reminder that was added, for "undo that".
     made: Option<str> = .None
+    threads: onset.engine.helper.threads.Threads = onset.engine.helper.threads.Threads.new()
 }
 
 fn Ask.new() -> Ask { Ask {} }
 
-priv fn card(mark: onset.engine.helper.Mark, title: str, line: str) -> onset.engine.helper.Alert { onset.engine.helper.Alert { mark, title: title.clone(), what: "", line: line.clone(), rows: [], button: "", step: .Nothing, can_wait: false, can_stop: false } }
+fn card(mark: onset.engine.helper.Mark, title: str, line: str) -> onset.engine.helper.Alert { onset.engine.helper.Alert { mark, title: title.clone(), what: "", line: line.clone(), rows: [], button: "", step: .Nothing, can_wait: false, can_stop: false } }
 
-priv fn with_button(alert: onset.engine.helper.Alert, button: str, step: onset.engine.helper.Step) -> onset.engine.helper.Alert { onset.engine.helper.Alert { button: button.clone(), step: step.clone(), ..alert.clone() } }
+fn with_button(alert: onset.engine.helper.Alert, button: str, step: onset.engine.helper.Step) -> onset.engine.helper.Alert { onset.engine.helper.Alert { button: button.clone(), step: step.clone(), ..alert.clone() } }
 
 priv fn words_in(text: str) -> u64 { onset.core.strings.words(text).len() }
 
@@ -81,7 +86,44 @@ priv fn reading_ms(alert: onset.engine.helper.Alert) -> u64 {
     onset.core.tokens.duration_ms.HELPER_ANSWER + all * onset.core.tokens.duration_ms.HELPER_ANSWER_WORD
 }
 
-priv fn Ask.show(mut a: Ask, alert: onset.engine.helper.Alert, now: u64) { a.card = .Some(Card { alert: alert.clone(), until: .Some(now + reading_ms(alert)) }) }
+priv fn Ask.show(mut a: Ask, alert: onset.engine.helper.Alert, now: u64) {
+    a.last_number = 0
+    a.card = .Some(Card { alert: alert.clone(), until: .Some(now + reading_ms(alert)) })
+}
+
+/// How long a card about threads stays.
+@derive(Copy)
+enum Stay {
+    ToRead
+    Until(u64)
+    /// Something else takes its place.
+    Open
+}
+
+/// Shows a card about threads.
+fn Ask.show_numbered(mut a: Ask, alert: onset.engine.helper.Alert, number: u64, stay: Stay, now: u64) {
+    let is_seen = a.card is .Some(before) && before.is_seen
+    let until: Option<u64> = match stay {
+        .ToRead => .Some(now + reading_ms(alert))
+        .Until(time) => .Some(time)
+        .Open => .None
+    }
+    a.card = .Some(Card { alert: alert.clone(), until, number: if stay is .Until(_) { number } else { 0 }, is_seen })
+    a.last_number = number
+}
+
+/// Whether the card about threads with this number is still there, on the screen or behind a dictation.
+fn Ask.is_there(a: Ask, number: u64) -> bool { a.last_number == number && a.card is .Some(_) }
+
+/// Whether the card about threads with this number is on the screen.
+fn Ask.is_seen(a: Ask, number: u64) -> bool { number > 0 && a.last_number == number && a.card is .Some(card) && card.is_seen }
+
+/// The service is asked something about threads. The number comes back with its answer.
+fn Ask.wait_for_answer(mut a: Ask, words: str, service: str) -> u64 {
+    a.asked += 1
+    a.asking = .Some(Asking { id: a.asked, question: onset.engine.helper.tidy(words, TITLE_CHARS), service: service.clone() })
+    a.asked
+}
 
 fn Ask.is_shown(a: Ask) -> bool { a.card is .Some(_) }
 
@@ -91,11 +133,11 @@ fn Ask.alert(a: Ask) -> Option<onset.engine.helper.Alert> { if a.card is .Some(c
 fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
     let .Some(card) = a.card.take() else { return }
     if !screen.bar_free {
-        if card.is_seen && card.until is .Some(_) { return }
+        if card.is_seen && card.until is .Some(_) && card.number == 0 { return }
         card.is_seen = false
     } else if !card.is_seen {
         card.is_seen = true
-        if card.until is .Some(_) { card.until = .Some(now + reading_ms(card.alert)) }
+        if card.until is .Some(_) && card.number == 0 { card.until = .Some(now + reading_ms(card.alert)) }
     } else if !is_pointed_at && card.until is .Some(until) && now >= until {
         return
     }
@@ -114,6 +156,7 @@ fn Ask.stay(mut a: Ask, now: u64) {
 fn Ask.close(mut a: Ask) {
     a.card = .None
     a.asking = .None
+    a.threads.close()
 }
 
 /// The question and the service, if it is still waited for.
@@ -125,9 +168,11 @@ priv fn no_service() -> onset.engine.helper.Alert { with_button(card(.Hint, onse
 
 /// The user said `words` to Onset. `service` is the name of the one that may answer questions.
 pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
+    if d.keeps_draft(words) { return .Nothing }
     d.is_pointed_at = false
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    if d.heard(words, service, zone, now) { return .Nothing }
     let alert = match onset.engine.helper.ask.wish.understand(words) {
         .Nothing | .NeverMind => return .Nothing
         .Undo => {

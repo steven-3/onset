@@ -52,6 +52,11 @@ struct WaitingThreads: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(Text(verbatim: "\(item.title) \(CoreCopy.helperWaits). \(item.line)"))
             .accessibilityHint(CoreCopy.helperOpen)
+            .contextMenu {
+                if let threads = store.helper.threads, threads.answerable.contains(item.id) {
+                    Button(threads.answer) { store.askHelper(.thread(.answer(item.id))) }
+                }
+            }
             .help(Text(verbatim: [item.place, item.title, item.line].filter { !$0.isEmpty }.joined(separator: "\n")))
     }
 }
@@ -159,7 +164,8 @@ struct BuddyPage: View {
                             ConnectionRow(item: item) { sheet = store.act(on: item) }
                         }
                     }
-                    Text("Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”")
+                    Text(store.helper.view.machines.isEmpty ? "Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”"
+                         : "Try asking “What’s next?”, “What are my agents doing?” or “What did the login thread do?”")
                         .font(Type.body).muted().padding(.leading, Space.unit)
                     TalkGroup()
                     if store.settings.helper.calendar || store.settings.helper.reminders {
@@ -380,6 +386,8 @@ struct HelperGroup: View {
             SettingToggle("helper.finished", plain: true, store.binding(\.helper.finished))
             Rule()
             SettingToggle("helper.failed", plain: true, store.binding(\.helper.failed))
+            Rule()
+            ThreadSettings()
         }
     }
 }

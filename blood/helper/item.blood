@@ -1,7 +1,7 @@
 /// One thing worth telling, whatever it came from.
 namespace onset_helper.item
 
-/// Reminders, a calendar and others get their case here.
+/// Every other place that has threads gets its case here.
 @derive(std.Json, Copy, Eq, Show)
 @std.Json(rename_all: "snake_case")
 pub enum Source { T3Code }

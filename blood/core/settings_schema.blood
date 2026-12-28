@@ -534,6 +534,24 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: [.MacOs]
         },
         SettingDescriptor {
+            id: "helper.read_threads"
+            group: .Helper
+            label: "Summarize threads"
+            help: "Sends the last messages of a thread you ask about to the service that answers your questions."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.read_threads)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.write_threads"
+            group: .Helper
+            label: "Let Buddy answer threads"
+            help: "You see every message first and press Send. T3 Code asks for permission in your browser."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.write_threads)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
             id: "helper.calendar"
             group: .Agenda
             label: "Calendar"
@@ -660,6 +678,8 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "helper.waiting" => .Bool(s.helper.waiting)
         "helper.finished" => .Bool(s.helper.finished)
         "helper.failed" => .Bool(s.helper.failed)
+        "helper.read_threads" => .Bool(s.helper.read_threads)
+        "helper.write_threads" => .Bool(s.helper.write_threads)
         "helper.calendar" => .Bool(s.helper.calendar)
         "helper.events" => .Bool(s.helper.events)
         "helper.flights" => .Bool(s.helper.flights)
@@ -789,6 +809,8 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "helper.waiting" => { s.helper.waiting = on }
                 "helper.finished" => { s.helper.finished = on }
                 "helper.failed" => { s.helper.failed = on }
+                "helper.read_threads" => { s.helper.read_threads = on }
+                "helper.write_threads" => { s.helper.write_threads = on }
                 "helper.calendar" => { s.helper.calendar = on }
                 "helper.events" => { s.helper.events = on }
                 "helper.flights" => { s.helper.flights = on }

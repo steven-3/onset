@@ -16,11 +16,13 @@ enum Buddy: CaseIterable {
                 .map { NSWorkspace.shared.icon(forFile: $0.path) }
         )
 
-        static func forAlert(_ alert: HelperAlert) -> Source? {
-            switch alert.mark {
+        static func forAlert(_ alert: HelperAlert, threads: ThreadExtras? = nil) -> Source? {
+            // An answer from the service is about threads too, and still its own words.
+            if threads?.card != nil, alert.mark != .answer, alert.mark != .asking { return .t3Code }
+            return switch alert.mark {
             case .waiting, .finished, .failed:
                 switch alert.step {
-                case .open(let id) where id.hasPrefix("t3_code:"): .t3Code
+                case .open(let id) where id.hasPrefix("t3code ") || id.hasPrefix("t3_code:"): .t3Code
                 case .show: .t3Code // The engine currently groups T3 threads only.
                 default: nil
                 }

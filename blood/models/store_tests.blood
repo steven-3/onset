@@ -86,6 +86,24 @@ test "a file that cannot be deleted stays on the list, and one that is gone need
     }
 }
 
+test "a model of the catalog that is only here as a file can be deleted" {
+    provide { std.sys.Host, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-store-")?
+        defer { let _: Option<()> = try folder.close() }
+        let store = store_in(folder.path())
+        let spec = onset.models.catalog.recommended(.Speech)?
+        let path = store.destination(spec)
+        std.sys.Fs.make_dir_all(store.models_dir())?
+        // As long as the model, and empty: it takes no room on the disk.
+        let command = std.sys.command("/usr/sbin/mkfile")
+        command.args = ["-n", "${spec.size_bytes}", path.clone()]
+        let _ = std.sys.Process.run(command)?
+        assert store.find(spec.id)? is .Some(_)
+        assert store.remove(spec.id)? && !std.sys.Fs.exists(path)? && !store.remove(spec.id)?
+        assert mac_frameworks.linked()
+    }
+}
+
 test "a model of the user stays where it is when it leaves the list" {
     provide { std.sys.Host, Mac } {
         let folder = std.r#test.TempDir.with_prefix("onset-store-")?

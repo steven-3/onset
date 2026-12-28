@@ -48,6 +48,8 @@ priv fn table(name: str, mut c: compare.Call) needs { onset.os.mac.signature.Sys
         "judge" => c.run<Feed, Told> { f => judge(f) }
         "sign" => c.run<Signed, str> { s => public_key(s) }
         "signature" => c.run<Signed, str> { s => signature(s) }
+        "release_key" => c.run<bool, str> { _ => onset.update.RELEASE_PUBLIC_KEY.clone() }
+        "feed_url" => c.run<onset.core.build_info.UpdateChannel, str> { channel => match try onset.update.check.Policy.with_feed(.None) { .Ok(policy) => policy.feed_url(channel), .Err(why) => "$why" } }
         "check_interval" => c.run(onset.update.check_interval)
         "retry_delay" => c.run(onset.update.retry_delay)
         _ => {}

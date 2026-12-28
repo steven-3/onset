@@ -549,8 +549,10 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var talkShortcut: FfiHotkeyBinding
     /// The service that may answer questions.
     public var answers: String?
+    public var readThreads: Bool
+    public var writeThreads: Bool
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -566,6 +568,8 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.talk = talk
         self.talkShortcut = talkShortcut
         self.answers = answers
+        self.readThreads = readThreads
+        self.writeThreads = writeThreads
     }
 }
 

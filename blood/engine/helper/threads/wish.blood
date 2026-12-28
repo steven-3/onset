@@ -1,0 +1,283 @@
+/// What somebody wants to know of their threads, or says to one, by rules alone as in `ask.wish`. A sentence
+/// has to be about threads or agents by its words. Whatever is not understood here goes on to the rest.
+namespace onset.engine.helper.threads.wish
+
+@derive(std.Json, Copy, Eq, Show)
+enum Which {
+    /// All that is going on.
+    All
+    Working
+    Waiting
+    Finished
+    Failed
+}
+
+@derive(std.Json, Eq, Show)
+enum Wish {
+    /// None of all this.
+    Other
+    Status(Which)
+    /// Whether one thread has finished, failed or still runs. A name is empty for "it".
+    Whether { name: str }
+    /// What one thread did, why it failed, or what it wants.
+    About { name: str, why: bool }
+    /// What all of them did today.
+    Today
+    /// A message to a thread, or the answer to its question.
+    Tell { name: str, text: str }
+}
+
+// The words of a pattern are those of `ask.words`. T3 stands for every way a recognizer writes "T3 Code".
+
+priv const NOW: str = "now|right_now|at_the_moment|currently|today|in_t3|on_t3|in_t3_now|in_t3_today|in_t3_right_now|at_the_moment_in_t3|right_now_in_t3|today_in_t3|here|yet|already|this_morning|this_afternoon|tonight|so_far|so_far_today"
+priv const THEM: str = "agents|agent|threads|coding_agents|t3_threads|t3_agents|t3|chats|sessions|coding_threads"
+priv const ANY: str = "anything|something|anyone|anybody|any_thread|any_threads|any_agent|any_agents|any_of_them|any_of_my_agents|any_of_my_threads|a_thread|an_agent|my_agents|my_threads|the_agents|the_threads|one_of_my_agents|one_of_my_threads|one_of_them|they|all_agents|all_my_agents|all_threads"
+priv const WHAT: str = "what|whats|what_is|whos|who_is|who|which|which_one|which_ones|which_thread|which_threads|which_agent|which_agents|what_threads|what_agents|which_thread_is|which_threads_are|which_agent_is|which_agents_are|what_threads_are|what_agents_are|how_many_threads_are|how_many_agents_are|which_one_is|which_ones_are"
+
+priv const ALL: [str; 9] = [
+    "what|whats are|is|do|does|have|has my|the|all|all_my|all_the? THEM doing|up_to|been_up_to|working_on|busy_with|been_doing NOW?"
+    "whats my|the|all_my? THEM doing|up_to|working_on|busy_with NOW?"
+    "hows|how_is|how_are|how_do my|the|all_my|things_with_my|things_in|it_going_in|it_going_with_my? THEM doing|going|coming_along|looking|look|getting_on? NOW?"
+    "whats|what_is going_on|happening|up|new|cooking in|with|on|at my|the|all_my? THEM NOW?"
+    "the|a|give_me_the|give_me_a|whats_the|what_is_the|tell_me_the|show_me_the? status|state|overview of|on|for|in my|the|all_my? THEM NOW?"
+    "agent|agents|thread|threads|t3 status|overview"
+    "show|list|give|see|read|open me? my|the|all|all_my|all_the? THEM NOW?"
+    "what|which|how_many threads|agents|chats|sessions do_i_have|are_there|have_i_got|are open|active|open_now|going? NOW?"
+    "are|is my|the|all_my THEM ok|okay|alright|fine|busy|doing_anything|doing_well NOW?"
+]
+priv const WORKING: [str; 4] = [
+    "WHAT|is ANY? are|is? still|currently|actually|all? running|working|busy|active|in_progress|going NOW?"
+    "are|is|do|does ANY still|currently|all? running|working|busy|active|in_progress|going|run|work NOW?"
+    "anything|anyone|any_agents|any_threads still|currently? running|working|busy|active|in_progress NOW?"
+    "whats|what_is still? running|working NOW?"
+]
+priv const WAITING: [str; 6] = [
+    "WHAT|are|is|do|does|has|have ANY? still|currently|all? waiting|blocked|stuck|waits|wait|wait_for_me|waits_for_me|waiting_for_me|waiting_on_me|blocked_on_me|stuck_on_me|waiting_for_my_answer|waiting_for_an_answer|waiting_for_input|waiting_for_my_input NOW?"
+    "anything|anyone|anybody|any_agents|any_threads|any_agent|any_thread|something|someone still|currently|there|else? waiting|blocked|stuck|waiting_for_me|waiting_on_me|blocked_on_me|stuck_on_me|waiting_for_my_answer|waiting_for_an_answer NOW?"
+    "do|does|is ANY need|needs|want|wants|needing me|something|anything|help|my_help|an_answer|my_answer|input|my_input|my_attention|something_from_me|anything_from_me NOW?"
+    "WHAT need|needs|want|wants me|help|my_help|an_answer|my_answer|input|my_input|my_attention NOW?"
+    "is_there|are_there anything|anyone|a_thread|an_agent|any_threads|any_agents|threads|agents|any_questions|questions waiting|waiting_for_me|waiting_on_me|blocked|stuck|that_waits|that_waits_for_me|that_needs_me|that_need_me|for_me NOW?"
+    "do|does ANY have a_question|questions|any_questions for_me? NOW?"
+]
+priv const FAILED: [str; 3] = [
+    "did|has|have|is|are ANY fail|failed|failing|broken|break|crash|crashed|go_wrong|gone_wrong|error|errored NOW?"
+    "WHAT|whats|what_has|which_threads_have|which_agents_have has|have|did|is|are? failed|fail|broken|broke|crashed|went_wrong|gone_wrong|wrong NOW?"
+    "any|anything failures|errors|failed|broken|failed_threads|failed_agents NOW?"
+]
+priv const FINISHED: [str; 3] = [
+    "did|has|have|is|are ANY all|just? finish|finished|done|complete|completed|ready|through NOW?"
+    "WHAT|whats|what_has|which_threads_have|which_agents_have has|have|did|is|are? just? finished|finish|done|completed|complete|ready NOW?"
+    "anything|any_threads|any_agents finished|done|ready|completed NOW?"
+]
+
+priv const IN: str = "in_t3|on_t3|with_t3|with_my_agents|with_the_agents|with_my_threads|in_my_threads|to_my_threads|across_my_threads|with_all_my_agents"
+priv const DAY: str = "today|this_morning|this_afternoon|tonight|so_far|so_far_today|overnight|last_night|since_this_morning|while_i_was_away|while_i_was_gone|while_i_was_out"
+priv const TODAY: [str; 6] = [
+    "SUM? what|whats|everything|everything_that|all_that|what_all happened|has_happened|went_on|was_done|got_done|has_been_done|new|changed|has_changed|been_happening IN DAYS?"
+    "SUM? what|whats|everything|everything_that|all_that|what_all happened|has_happened|went_on|was_done|got_done|has_been_done|new|changed|has_changed|been_happening DAYS IN"
+    "SUM? what|everything did|have|has my|the|all_my|all_the? THEM do|done|get_done|got_done|finish|finished|achieve|achieved|accomplish|accomplished|work_on|worked_on|change|changed|been_doing DAYS?"
+    "SUM? what|everything|everything_that|all_that my|the|all_my? THEM did|have_done|got_done|finished|have_finished|worked_on|changed DAYS?"
+    "RECAP my|the|todays|all|all_my? day|work|activity|news|results|THEM IN? DAYS?"
+    "RECAP my|the|todays|all|all_my? day|work|activity|news|results|THEM DAYS IN"
+]
+/// "Show me my threads" is no summary.
+priv const RECAP: str = "summarise|summarize|sum_up|recap|summary_of|a_summary_of|give_me_a_summary_of|give_me_a_recap_of|make_a_summary_of|catch_me_up_on|update_me_on|tell_me_about|brief_me_on|go_over|run_me_through|walk_me_through"
+priv const SUM: str = "tell_me|show_me|explain|give_me|$RECAP"
+
+/// Before a name, behind it, and whether the question is why.
+priv struct Frame { before: str, after: str, why: bool = false }
+
+priv const WHETHER: [Frame; 3] = [
+    Frame { before: "did|has|is|was|have|does|are", after: "still|already|just|actually? finish|finished|done|complete|completed|ready|running|working|busy|going|fail|failed|failing|broken|stuck|waiting|blocked|over|through|work|run|stop|stopped|waiting_for_me|wait|crash|crashed|need_me NOW?" }
+    Frame { before: "check_if|check_whether|tell_me_if|tell_me_whether|see_if|do_you_know_if|know_if", after: "is|has|did|was still|already? finish|finished|done|complete|completed|ready|running|working|fail|failed|stuck|waiting NOW?" }
+    Frame { before: "when did|will", after: "finish|end|stop|be_done|be_finished|be_ready|fail" }
+]
+priv const ABOUT: [Frame; 9] = [
+    Frame { before: "SUM? what did|has|is|was|does|have", after: "do|done|doing|up_to|been_up_to|been_doing|working_on|work_on|worked_on|say|said|saying|find|found|find_out|found_out|change|changed|write|written|build|built|fix|fixed|get_done|got_done|finish|finished|ask|asking|asked|ask_me|need|needs|want|want_from_me|need_from_me|wait_for|waiting_for|stuck_on|last_do|last_say|report|answer|answered|come_up_with|decide|decided|end_up_doing|conclude|tell_me NOW?" }
+    Frame { before: "SUM? what|everything|everything_that", after: "did|has_done|does|is_doing|said|says|found|changed|is_about|was_about|is_up_to|is_working_on|wants|needs|asks|is_asking|is_waiting_for|wants_from_me NOW?" }
+    Frame { before: "SUM|what_happened_in|what_happened_with|what_happened_to|whats_going_on_in|whats_going_on_with|what_is_going_on_in|what_is_going_on_with|whats_happening_in|whats_happening_with|whats_up_with|whats_new_in|whats_new_with|whats_the_status_of|what_is_the_status_of|whats_the_state_of|status_of|the_status_of|how_far_is|how_far_along_is|any_news_from|any_news_on|anything_new_in|look_into|look_at|check|check_on|describe|read|read_me|analyze|analyse", after: "NOW" }
+    Frame { before: "SUM", after: "did|has_done|does|is_doing|said|found|changed|is_about|was_about|is_up_to|is_working_on NOW?" }
+    Frame { before: "hows|how_is|how_are|how_did", after: "doing|going|coming_along|getting_on|getting_along|looking|go|it_going NOW?" }
+    Frame { before: "whats|what_is", after: "doing|up_to|working_on|about|saying|asking|waiting_for|stuck_on|busy_with|asking_me NOW?" }
+    Frame { before: "tell_me|explain|say|do_you_know|show_me|figure_out|find_out? why|how_come did|has|is|was|does", after: "fail|failed|failing|stop|stopped|break|broken|broke|crash|crashed|crashing|stuck|waiting|blocked|not_work|not_working|not_finish|not_finished|error|errored|go_wrong|take_so_long|taking_so_long|end|quit NOW?", why: true }
+    Frame { before: "tell_me|explain|say|do_you_know|show_me|figure_out|find_out? why|how_come", after: "failed|stopped|broke|crashed|is_stuck|is_waiting|is_blocked|did_not_finish|didnt_finish|has_failed|is_failing|went_wrong NOW?", why: true }
+    Frame { before: "tell_me|explain|show_me? what|whats went_wrong|is_wrong|failed|broke|the_problem|the_error|wrong|the_matter|is_the_problem in|with|on", after: "NOW", why: true }
+]
+
+priv const NOUN: str = "thread|agent|chat|session|conversation|threads|agents|run"
+priv const ARTICLE: str = "the|my|that|this|our|your"
+priv const IT: str = "it|that|this|that_one|this_one|the_last_one|the_one|he|she|they|them"
+priv const LONGEST_NAME: u64 = 10
+
+/// What a word in capitals stands for in the patterns here.
+priv fn meant(part: str) -> str {
+    match part {
+        "NOW" => NOW
+        "THEM" => THEM
+        "ANY" => ANY
+        "WHAT" => WHAT
+        "IN" => IN
+        "DAYS" => DAY
+        "SUM" => SUM
+        "RECAP" => RECAP
+        "NOUN" => NOUN
+        _ => ""
+    }
+}
+
+/// As `ask.words.follows`, with the capitals of this file. They may stand beside other words: "WHAT|is".
+priv fn follows(words: [onset.engine.helper.ask.words.Word], from: u64, pattern: str) -> Option<u64> {
+    let whole = ""
+    let start: u64 = 0
+    for i in 0..=pattern.len() {
+        if i < pattern.len() && pattern.byte(i) >= 'A' && pattern.byte(i) <= 'Z' { continue }
+        let part = pattern[start..i]
+        whole.push(if meant(part).is_empty() { part } else { meant(part) })
+        if i < pattern.len() { whole.push(pattern[i..i + 1]) }
+        start = i + 1
+    }
+    onset.engine.helper.ask.words.follows(words, from, whole)
+}
+
+priv fn are(words: [onset.engine.helper.ask.words.Word], patterns: [str]) -> bool {
+    for pattern in patterns { if follows(words, 0, pattern) is .Some(end) && end == words.len() { return true } }
+    false
+}
+
+/// With "T3" for every way a recognizer writes "T3 Code".
+priv fn with_t3(text: str) -> str {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let out = ""
+    let i: u64 = 0
+    while i < words.len() {
+        if !out.is_empty() { out.push(" ") }
+        if onset.engine.helper.ask.words.follows(words, i, "t3|t-3|t_3|t_three|t-three|tee_three|tea_three|t3code|t3-code|tee_3 code|codes|coat|chord?") is .Some(end) {
+            out.push("T3")
+            i = end
+        } else {
+            out.push(words[i].written)
+            i += 1
+        }
+    }
+    out
+}
+
+fn understand(text: str) -> Wish {
+    let plain = with_t3(text)
+    let all = onset.engine.helper.ask.words.words_of(plain)
+    if all.len() == 0 { return .Other }
+    // The words of a message stay as they were said, "thanks" at its end too.
+    if tell(onset.engine.helper.ask.words.words_of(text)) is .Some(wish) { return wish }
+    let range = onset.engine.helper.ask.wish.trimmed(all, 0, all.len(), onset.engine.helper.ask.wish.AFTER)
+    // "Now" and "for me" can be a part of what is meant.
+    for to in [range.to, all.len()] {
+        if range.from >= to { continue }
+        let words = all[range.from..to]
+        if are(words, TODAY) { return .Today }
+        if are(words, WAITING) { return .Status(.Waiting) }
+        if are(words, FAILED) { return .Status(.Failed) }
+        if are(words, FINISHED) { return .Status(.Finished) }
+        if are(words, WORKING) { return .Status(.Working) }
+        if are(words, ALL) { return .Status(.All) }
+        if framed(words, ABOUT) is .Some(found) { return .About { name: found.name, why: found.why } }
+        if framed(words, WHETHER) is .Some(found) { return .Whether { name: found.name } }
+    }
+    .Other
+}
+
+priv struct Framed { name: str, why: bool }
+
+priv fn framed(words: [onset.engine.helper.ask.words.Word], frames: [Frame]) -> Option<Framed> {
+    for frame in frames {
+        let .Some(from) = follows(words, 0, frame.before) else { continue }
+        for name in names_at(words, from) {
+            // "Summarise it" may be about anything.
+            if name.is_it && frame.after == "NOW" && !frame.why { continue }
+            let is_end = name.after == words.len() && frame.after == "NOW"
+            if is_end || (follows(words, name.after, frame.after) is .Some(end) && end == words.len()) { return .Some(Framed { name: name.text.clone(), why: frame.why }) }
+        }
+    }
+    .None
+}
+
+priv struct Name { text: str, after: u64, is_it: bool = false }
+
+/// Every way to read a thread at `from`: "the login thread", "the thread about login", "it".
+priv fn names_at(words: [onset.engine.helper.ask.words.Word], from: u64) -> Vec<Name> {
+    let found: Vec<Name> = []
+    if follows(words, from, IT) is .Some(after) { found.push(Name { text: "", after, is_it: true }) }
+    let start = follows(words, from, ARTICLE) ?? from
+    let to = std.num.min(words.len(), start + LONGEST_NAME)
+    for at in start..to {
+        if follows(words, at, NOUN) is .Some(after) {
+            if at == start {
+                // "The thread about the login page"
+                if follows(words, after, "about|on|for|named|called|with|in|of|that_does|that_is|thats") is .Some(name) {
+                    for end in name + 1..=std.num.min(words.len(), name + LONGEST_NAME) { found.push(Name { text: onset.engine.helper.ask.words.written(words[name..end]), after: end }) }
+                }
+                // "My agent", when there is only one that it can be.
+                if start > from { found.push(Name { text: "", after, is_it: true }) }
+            } else {
+                found.push(Name { text: onset.engine.helper.ask.words.written(words[start..at]), after })
+                // "The login thread in the garden project"
+                if follows(words, after, "in|from|of the|my?") is .Some(place) {
+                    for end in place + 1..=std.num.min(words.len(), place + 4) { found.push(Name { text: "${onset.engine.helper.ask.words.written(words[start..at])} ${onset.engine.helper.ask.words.written(words[place..end])}", after: end }) }
+                }
+            }
+        }
+    }
+    found
+}
+
+// Messages
+
+/// Between the name and what is said.
+priv const LEADS: str = "to|that|with|saying|to_say|and_say|say|know|know_that|i_said|and_tell_it_to|a_message|a_message_saying|this"
+priv const TELLS: str = "tell|ask|message|instruct|write|write_to|write_in|text|send|say_to|reply_to|reply_in|reply|answer|answer_in|answer_to|respond_to|respond_in|let|send_a_message_to|write_a_message_to|send_message_to|send_this_to|give"
+priv const SAYS: str = "tell|say|send|write|reply|answer|respond|post|answer_with|reply_with|respond_with"
+
+priv fn tell(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    let from = onset.engine.helper.ask.wish.trimmed(words, 0, words.len(), []).from
+    let end = words.len()
+    // "Tell me about the login thread" is for Onset.
+    if follows(words, from, TELLS) is .Some(name_from) && follows(words, name_from, "me|us") is .None {
+        let best: Option<Wish> = .None
+        for name in names_at(words, name_from) {
+            if name.after >= end { continue }
+            let lead = follows(words, name.after, LEADS)
+            // "Answer that question" is no message. After "it" there has to be a word that leads to one.
+            if name.is_it && lead is .None { continue }
+            // A name goes on to the word that leads to the message. "The thread pool thread to" has two nouns.
+            let is_name_open = lead is .None && !onset.engine.helper.ask.words.pauses_before(words, name.after)
+            let start = lead ?? name.after
+            if start >= end { continue }
+            let wish = Wish.Tell { name: name.text.clone(), text: message(words[start..end]) }
+            if !is_name_open { return .Some(wish) }
+            if best is .None && follows(words, name.after - 1, NOUN) is .Some(_) { best = .Some(wish) }
+        }
+        if best is .Some(wish) { return .Some(wish) }
+    }
+    if follows(words, from, SAYS) is .Some(start) {
+        // "Say go on to the login thread"
+        for at in start + 1..end {
+            if follows(words, at, "to|in|into|for") is .Some(name_from) {
+                for name in names_at(words, name_from) { if name.after == end && !name.is_it { return .Some(.Tell { name: name.text.clone(), text: message(words[start..at]) }) } }
+            }
+        }
+        // "Answer blue", and not "answer this question"
+        let first = onset.engine.helper.ask.words.at(words, start)
+        let is_answer = onset.engine.helper.ask.words.at(words, from) is "answer" | "reply" | "respond"
+        if is_answer && start < end && end - start <= 12 && !(first is "me" | "this" | "that" | "my" | "the" | "a" | "to" | "it" | "what" | "how" | "why" | "all" | "some" | "questions" | "question") { return .Some(.Tell { name: "", text: message(words[start..end]) }) }
+    }
+    .None
+}
+
+/// As it was said, with a capital.
+priv fn message(words: [onset.engine.helper.ask.words.Word]) -> str {
+    let all = ""
+    for word in words {
+        if !all.is_empty() { all.push(" ") }
+        all.push(word.written)
+    }
+    onset.engine.helper.ask.wish.capital(onset.core.strings.trim_where(all, { c => onset.core.strings.in_set(",;:-", c) || std.text.is_whitespace(c) }).to_owned())
+}

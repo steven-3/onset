@@ -385,6 +385,10 @@ pub struct HelperSettings {
     /// The connected service that answers what is no command. `None` until the user picks one, which is
     /// their consent that the words of a question go there.
     pub answers: Option<onset.core.ids.ProviderId> = .None
+    /// The last messages of the threads the user asks about may go to the service in `answers`.
+    pub read_threads: bool = false
+    /// The user may write to a thread, with a sign-in of its own that T3 Code gives for it.
+    pub write_threads: bool = false
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold> = []
 }

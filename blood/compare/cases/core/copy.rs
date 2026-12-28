@@ -366,6 +366,62 @@ const WORDS: &[(&str, &str)] = words![
     ASK_NO_SERVICE_ABOUT
     ASK_OFFLINE
     ASK_TRY_AGAIN
+    THREADS_LOOKING
+    THREADS_NOT_CONNECTED
+    THREADS_NOT_CONNECTED_ABOUT
+    THREADS_NO_REPLY
+    THREADS_NO_REPLY_ABOUT
+    THREADS_ALL
+    THREADS_NONE
+    THREADS_WORKING
+    THREADS_NONE_WORKING
+    THREADS_FINISHED
+    THREADS_NONE_FINISHED
+    THREADS_FAILED
+    THREADS_NONE_FAILED
+    THREADS_TODAY
+    THREADS_NONE_TODAY
+    THREADS_IS_WORKING
+    THREADS_IS_APPROVAL
+    THREADS_IS_FINISHED
+    THREADS_IS_FAILED
+    THREADS_IS_STOPPED
+    THREADS_IS_IDLE
+    THREADS_STILL_WORKS
+    THREADS_NEEDS_APPROVAL
+    THREADS_WAS_STOPPED
+    THREADS_NOT_STARTED
+    THREADS_WHICH
+    THREADS_NO_WORDS
+    THREADS_WRITING_OFF
+    THREADS_WRITING_OFF_ABOUT
+    THREADS_NOT_ALLOWED
+    THREADS_NOT_ALLOWED_ABOUT
+    THREADS_ALLOW
+    THREADS_MAY_WRITE
+    THREADS_MAY_READ
+    THREADS_READ_ONLY
+    THREADS_ASKS_SEVERAL
+    THREADS_ASKS_SEVERAL_ABOUT
+    THREADS_SEND
+    THREADS_CANCEL
+    THREADS_ANSWER
+    THREADS_PICK_ONE
+    THREADS_EMPTY
+    THREADS_TOO_LONG
+    THREADS_SENDING
+    THREADS_STARTED
+    THREADS_STEERED
+    THREADS_QUEUED
+    THREADS_ANSWERED
+    THREADS_NOT_SENT
+    THREADS_SIGN_IN_ENDED
+    THREADS_TOO_LITTLE
+    THREADS_GONE
+    THREADS_ANSWERED_ALREADY
+    THREADS_REFUSED
+    THREADS_UNSURE
+    THREADS_UNSURE_ABOUT
     UPDATE_REPLACE_BY_HAND
     UPDATE_REOPEN
     UPDATE_CHECK_WAITS
@@ -484,6 +540,12 @@ fn say(s: &Say) -> Option<String> {
         "helper_more" => copy::helper_more(s.number),
         "helper_waiting_count" => copy::helper_waiting_count(s.number),
         "helper_connected" => copy::helper_connected(&s.text),
+        "threads_span" => copy::threads_span(s.number % 200_000_000),
+        "threads_silent" => copy::threads_silent(&s.text),
+        "threads_no_name" => copy::threads_no_name(&s.text),
+        "threads_send_to" => copy::threads_send_to(&s.text),
+        "threads_answer_to" => copy::threads_answer_to(&s.text),
+        "threads_sent_to" => copy::threads_sent_to(&s.text),
         "connection_machines" => copy::connection_machines(s.number % 4, (s.number >> 2) % 4),
         "agenda_off_about" => copy::agenda_off_about(&s.text),
         "clock_time" => copy::clock_time((s.number % 1440) as u32, s.number % 7 < 3),

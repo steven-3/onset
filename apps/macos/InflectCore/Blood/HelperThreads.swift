@@ -1,0 +1,140 @@
+// What `FfiHelperDesk.threads` answers with. The same as crates/inflect-ffi/src/helper_threads.rs, and made by
+// blood/engine/helper/threads.blood.
+
+public enum FfiThreadState: String, Sendable, Codable {
+    case working, waiting, finished, failed, stopped, idle
+}
+
+/// "Runs", "12 min", "Login page", "Garden".
+public struct FfiThreadRow: Hashable, Sendable, Codable {
+    public var id: String
+    public var title: String
+    public var place: String
+    public var state: FfiThreadState
+    public var what: String
+    public var span: String
+
+    public init(id: String, title: String, place: String, state: FfiThreadState, what: String, span: String) {
+        self.id = id
+        self.title = title
+        self.place = place
+        self.state = state
+        self.what = what
+        self.span = span
+    }
+}
+
+/// A message before it is sent.
+public struct FfiThreadDraft: Hashable, Sendable, Codable {
+    /// For `sendDraft`. Another draft has another number.
+    public var number: UInt64
+    /// The thread it goes to, for a link.
+    public var id: String
+    public var title: String
+    public var place: String
+    /// What the thread asked, or empty for a message.
+    public var question: String
+    /// The answers to pick from. A click puts one into the text.
+    public var options: [String]
+    /// The user may write something else.
+    public var free: Bool
+    public var text: String
+    /// Why it cannot go out as it is, or empty.
+    public var problem: String
+    public var send: String
+    public var cancel: String
+
+    public init(number: UInt64, id: String, title: String, place: String, question: String, options: [String], free: Bool, text: String, problem: String, send: String, cancel: String) {
+        self.number = number
+        self.id = id
+        self.title = title
+        self.place = place
+        self.question = question
+        self.options = options
+        self.free = free
+        self.text = text
+        self.problem = problem
+        self.send = send
+        self.cancel = cancel
+    }
+}
+
+/// The sign-in that may write is missing. The button is for `allowWriting`.
+public struct FfiThreadAllow: Hashable, Sendable, Codable {
+    public var server: String
+    public var button: String
+
+    public init(server: String, button: String) {
+        self.server = server
+        self.button = button
+    }
+}
+
+/// What a card about threads has beside its `FfiHelperAlert`.
+public struct FfiThreadCard: Hashable, Sendable, Codable {
+    public var rows: [FfiThreadRow]
+    /// A click on a row is for `pickThread`. Otherwise it opens the thread.
+    public var picks: Bool
+    /// Lines under the rows.
+    public var notes: [String]
+    public var draft: FfiThreadDraft?
+    public var allow: FfiThreadAllow?
+
+    public init(rows: [FfiThreadRow], picks: Bool, notes: [String], draft: FfiThreadDraft?, allow: FfiThreadAllow?) {
+        self.rows = rows
+        self.picks = picks
+        self.notes = notes
+        self.draft = draft
+        self.allow = allow
+    }
+}
+
+/// Whether Onset may write to the threads of a machine, for the settings.
+public struct FfiThreadWriting: Hashable, Sendable, Codable {
+    public var server: String
+    public var name: String
+    public var line: String
+    public var allowed: Bool
+    /// The word on the button for `allowWriting`, or empty.
+    public var button: String
+
+    public init(server: String, name: String, line: String, allowed: Bool, button: String) {
+        self.server = server
+        self.name = name
+        self.line = line
+        self.allowed = allowed
+        self.button = button
+    }
+}
+
+/// For `Engine.answer`, as `FfiTalkOrder.ask`.
+public struct FfiThreadQuestion: Hashable, Sendable, Codable {
+    public var id: UInt64
+    public var system: String
+    public var user: String
+
+    public init(id: UInt64, system: String, user: String) {
+        self.id = id
+        self.system = system
+        self.user = user
+    }
+}
+
+public struct FfiThreadsView: Hashable, Sendable, Codable {
+    public var card: FfiThreadCard?
+    /// Empty while the switch is off.
+    public var writing: [FfiThreadWriting]
+    /// The waiting threads for `answerThread`, and the word on that button.
+    public var answerable: [String]
+    public var answer: String
+    /// To be asked once.
+    public var ask: FfiThreadQuestion?
+
+    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?) {
+        self.card = card
+        self.writing = writing
+        self.answerable = answerable
+        self.answer = answer
+        self.ask = ask
+    }
+}

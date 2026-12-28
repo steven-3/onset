@@ -263,7 +263,7 @@ priv fn Store.write_manifest(s: Store, manifest: Manifest) needs { std.sys.Fs } 
 }
 
 /// Where the file of `spec` goes.
-priv fn Store.destination(s: Store, spec: onset.core.model.ModelSpec) -> str {
+fn Store.destination(s: Store, spec: onset.core.model.ModelSpec) -> str {
     match spec.source {
         .HuggingFace { repo, filename, .. } => {
             let known: Option<Option<onset.core.model.ModelSpec>> = try onset.models.catalog.find(spec.id)

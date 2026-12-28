@@ -2,11 +2,11 @@
 
 `onset-helper` tells Onset when a T3 Code thread waits for the user, has finished or has failed. It is a program of its own without a screen, written in Blood, in `blood/helper`. The Mac app starts it, sends it commands and shows what it says. Windows does not use it yet.
 
-It only reads. It never starts, answers or changes a thread, and no language model is involved.
+By itself it only reads, and no language model is involved. It writes to a thread in one case: the user has let Onset answer threads, saw the text and the thread on a card, and pressed Send. It has a sign-in of its own for that. It never approves a command or a permission.
 
 ```sh
 cd blood && blood build onset_helper.main --release -o ../target/onset-helper
-python3 blood/helper/check.py target/onset-helper   # against a made-up server; part of `make blood`
+python3 blood/helper/check.py target/onset-helper   # `--desk` adds the half of the app. Against a made-up server; part of `make blood`
 ```
 
 ## Frames
@@ -19,10 +19,19 @@ Commands go to its stdin and events come from its stdout. Each is a frame: a len
 | `{"do":"disconnect","server":"<address>"}` | Deletes the sign-in from this Mac at once and revokes it at the server |
 | `{"do":"state"}` | Answers with `state` |
 | `{"do":"retry"}` | Connects anew now. Send it when the Mac wakes up or changes its network |
+| `{"do":"threads","id":7}` | Lists the threads of all servers. The answer is `threads` |
+| `{"do":"read","id":7,"threads":[{"server","thread"}],"since":<ms>}` | Reads the last messages of these threads. The answer is `read` |
+| `{"do":"asks","id":7,"server","thread"}` | What the thread waits for. The answer is `asks` |
+| `{"do":"allow","server"}` | Signs in a second time, to write. The answer is `allow_page`, then `allowed` or `not_allowed` |
+| `{"do":"forbid","server"}` | Deletes that sign-in at once and revokes it. The answer is `forbidden` |
+| `{"do":"send","id":7,"server","thread","text"}` | Writes to the thread. The answer is `sent` or `not_sent` |
+| `{"do":"answer","id":7,"server","answer":{"thread","request","question","value","many"}}` | Answers a question. `request`, `question` and `value` are those of `asks`, and `many` says that the question takes several values. The answer is `sent` or `not_sent` |
+
+The `id` of a command is any number and comes back with the answer. There is always exactly one answer.
 
 | Event | Fields | When |
 |---|---|---|
-| `state` | `servers`: `server`, `name`, `state`; `waiting`: items | After the command. A server is `connecting`, `signing_in`, `connected`, `sign_in_needed`, `unreachable` or `too_old` |
+| `state` | `servers`: `server`, `name`, `state`, `writes`; `waiting`: items | After the command. A server is `connecting`, `signing_in`, `connected`, `sign_in_needed`, `unreachable` or `too_old` |
 | `sign_in` | `server`, `url` | The app opens `url` in the browser |
 | `connected` | `server`, `name` | The first time, and after the app was told something else |
 | `refused` | `server`, empty when it is about none, and `why` | `bad_address`, `not_found`, `denied`, `timed_out`, `no_token`, `too_many_servers`, `keychain`, `bad_command` |
@@ -33,8 +42,18 @@ Commands go to its stdin and events come from its stdout. Each is a frame: a len
 | `waiting`, `finished`, `failed` | `item` | One piece of news |
 | `summary` | `items`, `more` | Several within two seconds, from all servers, the newest first. `more` were left out |
 | `no_longer_waiting` | `ids` | Somebody answered, or the turn ended. Take these off the screen |
+| `threads` | `id`, `threads`, `silent` | Within 7 seconds. `silent` are the servers that did not answer |
+| `read` | `id`, `threads`: `id` and `messages`, `silent` | The same. A message has `from` (`user`, `agent`, `error`), `text` and `time`, the oldest first |
+| `asks` | `id`, `asks`, `approval`, `reached` | `asks` has `request` and `questions`: `id`, `text`, `options` (`label`, `value`), `free`, `many`, `needed`. `approval` is the command that needs approval. Both are null when the thread waits for nothing |
+| `allow_page` | `server`, `url` | The app opens `url` in the browser |
+| `allowed`, `not_allowed` | `server`; `why` as in `refused`, and `read_only` when the user chose to give nothing more than reading | |
+| `forbidden` | `server`, `revoked` | |
+| `sent` | `id`, `how` | `started`, `steered` (the turn that runs reads it), `queued` (after that turn) or `answered` |
+| `not_sent` | `id`, `why` | `not_allowed`, `sign_in_needed`, `too_little` (the thread may do more than this sign-in), `gone`, `answered_already`, `refused`, or `unsure` when no answer came and it may have arrived |
 
 An item has `id`, `source` (`t3_code`), `server`, `state` (`waiting`, `finished`, `failed`), `place` (the project), `title`, `line`, `time` in milliseconds since 1970, and `link` or null.
+
+A thread in `threads` has `id` (that of its item while it waits), `source`, `server`, `thread` (its name at the source), `place`, `title`, `state` (`working`, `waiting`, `finished`, `failed`, `stopped`, `idle`), `waits_for` (`nothing`, `answer`, `approval`), `since` (the start of its turn, when it asked, or when it ended), `settled` and `link`. Another source of threads gets a case in `Source` (`item.blood`) and adds its threads to the same answer.
 
 - `line` is the question, the command that needs approval, the last words of the agent, or the error. It may be empty.
 - Titles and lines are text from outside. Show them as plain text, without Markdown, and never act on them.
@@ -102,7 +121,7 @@ Not proven: the real question of macOS and a real calendar, because no check may
 
 ## Talking to Blood Buddy
 
-The third part answers. With **Settings > Helper > Talk to Blood Buddy** on, the user holds a second shortcut and speaks to Blood Buddy. It uses the microphone, the speech model and the panel of a dictation. Its resting menu icon sleeps between occasional glances.
+The third part answers. With **Buddy > Talk to Blood Buddy** on, the user holds a second shortcut and speaks to Blood Buddy. It uses the microphone, the speech model and the panel of a dictation. Its resting menu icon sleeps between occasional glances.
 
 - `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. The field and the window in front are not read.
 - `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes. The Blood engine has the same in `blood/engine/runtime/talk.blood` and `blood/engine/helper/ask`.
@@ -115,12 +134,13 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Screenshot | "Screenshot this", "a part of the screen", "the whole screen", "to the clipboard" | The picture goes where the screenshots of macOS go. The card has Show |
 | Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
 | Thread | "Open the thread that waits" | It opens |
+| Threads | "What are my agents doing", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow" | At most five rows from the calendar, the reminders and the threads |
 | End | "Never mind", Escape | Nothing |
 
 - A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
 - "At 5" is the next 5 o'clock at which people are awake. "9 in the morning", "17:00", noon and midnight are what they say. A time that has passed today, said with "today", makes a reminder without a time.
-- Onset never deletes, sends, buys or answers anything. The only thing it takes out is the reminder it has just added.
+- Onset never deletes or buys anything, and sends nothing by itself. The only thing it takes out is the reminder it has just added. A message to a thread goes out when the user presses Send.
 - While the user talks and a service may answer, Onset opens the connection to it (`LlmProvider::warm`), so a question does not wait for one. That request has no key, no model and no words. Only a ChatGPT plan is asked with its sign-in, as at the start of a dictation that uses it. Without a question nothing follows.
 - The card shows an answer while it is written, at most 20 changes a second. Copy comes with the last word, and only then does the time to read it begin. An answer that breaks off becomes a failure, and not half an answer. In a test with a made-up service that needs 300 ms for the first word and 30 ms for each of the seven pieces after it, the first words are on the card 308 ms after the key goes up, instead of 566 when the card waited for the last word. Onset's own part of that is about 2 ms without the recognizer, which is made up there too (`from_the_key_to_the_words_on_the_card` in `engine_runtime.rs`).
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
@@ -130,6 +150,35 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 **Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” beside Buddy, then the answer with Copy. After 8 seconds the card says “Buddy took too long”. Only Settings names the service.
 
 Not proven: a real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
+
+## Threads by voice
+
+`blood/engine/helper/threads.blood` answers what the user asks about their threads. Only the engine in Blood has it. The one in Rust has the settings, the words and the records of the Swift side, and shows nothing.
+
+| What | For example | What happens |
+|---|---|---|
+| Status | "What are my agents doing", "what's running", "anything waiting for me", "did anything fail" | At most five rows with state, time, title and project, from a list that is asked for at that moment. No service |
+| One thread | "Did the login thread finish", "is it done yet" | One sentence, with Open |
+| What it did | "What did the login thread do", "why did it fail", "what happened today in T3 Code" | A summary by the connected service, or the last words of the thread |
+| Write | "Tell the login thread to also run the tests", "answer blue" | A draft with Send and Cancel |
+
+- `threads/wish.blood` understands the sentence, by rules and in English. It goes before the rules of `ask/`, and what it does not know goes on to them. Without a connected T3 Code a sentence that is clearly about threads gets a card that says so.
+- `threads/names.blood` finds the thread. "Log in page" is "Login page", "flakey check out test" is "Flaky checkout tests", and "round 5" is not "Round 3". A name that fits several threads shows them to choose from, and one that fits none shows the last five. "It" is the thread of the card before, else the one that failed last ("why did it fail") or the one that waits ("tell it…").
+- The desk has no clock and no process. `Desk.outgoing` gives the frames for the helper, and the shell takes them after every `view`. An answer that does not come in 9 seconds, or 14 for a message, becomes a card that says so.
+- `Desk.threads_view` has what the shell shows beside the alert: the rows, the draft, the button that allows writing, and a question for the service. The alert says the same in short, for a shell that knows no more.
+
+**Summaries.** `helper.read_threads` is off at first. While it is off, no text of a thread goes to a service, and the card shows the last words of the thread itself. With it, and with `helper.answers`, the service gets the question, and for at most five threads the title, the project, the state and the last ten messages, each cut to 1,500 characters. They are JSON in a message of their own, and the instructions say that they are data. The service has no tools, and Onset does nothing with its answer but show it.
+
+**Writing.** `helper.write_threads` is off at first. Turned on, it asks each connected T3 Code for a sign-in of its own, in the browser. Turned off, that sign-in ends at the server and leaves the Keychain.
+
+- `HelperThreads.swift` hands the clicks on, and `ThreadCard.swift` lays out the card. An alert about a thread that waits has Answer beside Open, which starts an empty draft.
+- The card shows the exact text, the thread and its project. The user can change the text there. `Desk.send_draft` is the only way out: it takes the number of the draft that is on the screen, and the shell calls it for a click on Send. "Yes" and "send it" do nothing.
+- A thread that asks a question gets an answer: one of its options, whose words are matched and whose value is sent, or other words when T3 Code takes them. Several questions at once are for T3 Code.
+- A command or a permission that waits for approval is shown, with Open. Onset never approves.
+- The page in the browser can stay open for ten minutes. A thread of the helper waits for it alone, so news and status go on, and another click on Allow opens a new page.
+- When no answer comes to a message, the card says that it may have arrived. The helper sends it again under the same `clientRequestId`, so T3 Code takes it once.
+
+Not proven: a hand on the cards of a real screen, a real recognizer with real titles, a real service, and T3 Code of somebody else than this repository's tests.
 
 ## When it speaks
 
@@ -156,6 +205,11 @@ Tried on 2026-12-27 with T3 Code 0.1.19-nightly.20261227 on a server of our own,
 - Asking instead of listening would cost three requests of about 400 bytes and 4 ms each time. T3 Code suggests every 30 seconds. The stream costs three short messages in 90 seconds and is quicker.
 - Webhooks need an address that the server can reach over https (read), which a laptop does not have.
 - T3 Code 0.1.8 of November 2026 signs in but has no events.
+
+- `t3_thread_list` gives all threads with their state in one request, the last changed first. Since when a turn runs, and whether a thread waits for an answer or an approval, is in `t3_thread_read`. That is one request for each thread at work, for 12 at most. The whole answer took 48 ms for 8 threads.
+- **The user decides on T3 Code's page what a sign-in may do**, not the client: Read only, which is picked first, or one of four levels from Supervised to Full access. The scope that a client asks for is not looked at. What the user gave is in `scope` of the token.
+- A message goes to a thread only when the sign-in may do as much as the thread. One with less than Full access is refused for a thread that runs with full access, which is what T3 Code starts threads with. `t3_thread_send` tells the agent that the message came through T3 Code's tools and was not typed there. The same `clientRequestId` twice is one message.
+- `t3_pending_request` answers a question by the `id` of the question and the `value` of an option. It also takes a value that is not among the options, so Onset checks that itself. It does not show approvals and cannot give one.
 
 ## Another Mac
 

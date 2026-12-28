@@ -5,8 +5,8 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE};
 use inflect_core::{BuildChannel, BuildInfo, UpdateChannel};
 use open_update::check::inside::policy;
 use open_update::{
-    CheckOutcome, UpdateError, check_for_update_with_policy, check_interval, decode_signing_key, decode_verifying_key,
-    encode_signature, encode_verifying_key, retry_delay, sign_bytes, verify_bytes,
+    CheckOutcome, RELEASE_PUBLIC_KEY_B64, UpdateError, check_for_update_with_policy, check_interval, decode_signing_key, decode_verifying_key,
+    encode_signature, encode_verifying_key, feed_url_for_channel, retry_delay, sign_bytes, verify_bytes,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -177,6 +177,9 @@ pub fn cases(module: &mut Module) {
         let key = decode_signing_key(&seed(n)).unwrap().verifying_key();
         verify_bytes(&key, texts[usize::from(n)].as_bytes(), &signature).expect("a signature by the system is good in Rust");
     }
+    // A key that is rotated in one of the two only would end the updates of the other.
+    module.case("release_key", [true], |_| RELEASE_PUBLIC_KEY_B64);
+    module.case("feed_url", [UpdateChannel::Stable, UpdateChannel::Nightly], |&channel| feed_url_for_channel(channel));
     module.case("check_interval", [UpdateChannel::Stable, UpdateChannel::Nightly], |&channel| check_interval(channel).as_secs());
     module.case("retry_delay", (0..100).chain([u32::MAX]), |&failures| retry_delay(failures).as_secs());
 }

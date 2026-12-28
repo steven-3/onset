@@ -9,6 +9,8 @@ namespace onset.ffi.mac.desk
 @derive(std.Json, Copy) priv struct Pointed { over: bool, now: u64 }
 @derive(std.Json) priv struct Agenda { events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64 }
 @derive(std.Json) priv struct Linked { id: str, joins: bool }
+@derive(std.Json) priv struct OfThread { id: str, now: u64 }
+@derive(std.Json) priv struct Send { number: u64, text: str, now: u64 }
 @derive(std.Json, Copy) priv struct Done {}
 
 pub fn new(input: [u8]) -> onset.engine.helper.Desk fails { onset.core.error.InflectError } {
@@ -46,6 +48,20 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
             let it: Linked = onset.ffi.mac.calls.read(input)?
             to.say(d.agenda_link(it.id, it.joins))
         }
+        "outgoing" => to.bytes(d.outgoing())
+        "threads" => to.say(d.threads_view(onset.ffi.mac.calls.read<u64>(input)?))
+        "pick_thread" => {
+            let it: OfThread = onset.ffi.mac.calls.read(input)?
+            to.say(d.pick_thread(it.id, it.now))
+        }
+        "answer_thread" => {
+            let it: OfThread = onset.ffi.mac.calls.read(input)?
+            to.say(d.answer_thread(it.id, it.now))
+        }
+        "send_draft" => {
+            let it: Send = onset.ffi.mac.calls.read(input)?
+            to.say(d.send_draft(it.number, it.text, it.now))
+        }
         "link" => to.say(d.link(onset.ffi.mac.calls.read<str>(input)?))
         _ => tell(mut d, what, input, to)?
     }
@@ -69,6 +85,8 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
             let it: Agenda = onset.ffi.mac.calls.read(input)?
             d.set_agenda(it.events, it.reminders, it.zone, it.now)
         }
+        "cancel_draft" => d.cancel_draft()
+        "allow_writing" => d.allow_writing(onset.ffi.mac.calls.read<str>(input)?)
         "clear_agenda" => d.clear_agenda()
         "reminder_done" => d.reminder_done(onset.ffi.mac.calls.read<str>(input)?)
         _ => return 0

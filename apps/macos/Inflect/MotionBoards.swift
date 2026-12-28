@@ -18,8 +18,8 @@ struct BarPicture: NSViewRepresentable {
     var moment: (turn: Buddy.Turn, time: Double)?
     #endif
 
-    init(_ state: PillState, words: String = "", levels: [Float] = voice) {
-        frame = .settled(.init(state: state, words: words))
+    init(_ state: PillState, words: String = "", levels: [Float] = voice, threads: ThreadExtras? = nil) {
+        frame = .settled(.init(state: state, words: words, threads: threads))
         self.levels = levels
     }
     init(frame: PillView.Frame) { self.frame = frame }
@@ -27,7 +27,7 @@ struct BarPicture: NSViewRepresentable {
     /// The same moment around a notch.
     func around(_ notch: CGSize) -> BarPicture {
         guard let face = frame.layers.last?.face else { return self }
-        var picture = BarPicture(frame: .settled(.init(state: face.state, words: face.words, notch: notch)))
+        var picture = BarPicture(frame: .settled(.init(state: face.state, words: face.words, notch: notch, threads: face.threads)))
         picture.levels = levels
         return picture
     }

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the engine for the Mac app, its Swift side and the two model helpers into apps/macos/InflectCore.
 #
-#   ONSET_ENGINE=blood scripts/build-apple.sh
+# The engine is the one in Blood (blood/ffi/mac.blood).
 #
-# takes the engine in Blood (blood/ffi/mac.blood) in place of the one in Rust (crates/inflect-ffi). The app is the same
+#   ONSET_ENGINE=rust scripts/build-apple.sh
+#
+# takes the one in Rust (crates/inflect-ffi) instead, to compare the two. The app is the same
 # for both, and so are its settings, History, words, models and sign-ins. Everything that builds the app reads the
 # variable: apps/macos/build.sh, its checks and scripts/release.sh.
 set -euo pipefail
@@ -92,7 +94,7 @@ with_blood() {
     LLM_WORKER_BIN=""
 }
 
-case "${ONSET_ENGINE:-rust}" in
+case "${ONSET_ENGINE:-blood}" in
 rust) with_rust ;;
 blood) with_blood ;;
 *)

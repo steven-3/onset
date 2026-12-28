@@ -40,7 +40,7 @@ Dry run a Stable build by passing the version or tagging `HEAD` with `v<version>
 ./scripts/release.sh stable 0.2.0 --dry-run /tmp/onset-stable-dry
 ```
 
-`ONSET_ENGINE=blood` in front of a command releases the Mac app with the Blood engine, which needs macOS 14.4. The default is Rust. See "Step 7" in [BLOOD.md](BLOOD.md) for what has to come first.
+The Mac app is released with the Blood engine, which needs macOS 14.4. Install Blood first (`scripts/install-blood.sh`).
 
 Omit `--dry-run` to upload assets, the signature, and the manifest through `gh release`. Publishing requires a non-ad-hoc `CODESIGN_IDENTITY`: `scripts/release.sh` refuses to publish an ad-hoc signed Mac app because it could never validate future updates (`--dry-run` still allows ad-hoc builds and prints a warning). For Stable, the script creates a draft release, uploads assets, uploads the signature and manifest, and publishes the release as `latest`. For Nightly, the script uploads new binary assets first, uploads `onset-nightly.json.sig` and `onset-nightly.json` last, moves the `nightly` tag to `HEAD`, and removes older dated nightly binaries.
 
@@ -109,7 +109,7 @@ The shared Rust core (`crates/inflect-update`) enforces these checks before any 
 
 ## Rotating the signing key
 
-Because existing installs trust the compiled-in public key in `crates/inflect-update/src/lib.rs` (`RELEASE_PUBLIC_KEY_B64`), rotate keys across a bridge release:
+Because existing installs trust the compiled-in public key, rotate keys across a bridge release:
 
 1. Generate a new keypair offline without printing the seed:
 	```sh
@@ -117,7 +117,7 @@ Because existing installs trust the compiled-in public key in `crates/inflect-up
 		--out-seed /secure/path/new-signing-seed.b64 \
 		--out-pub /secure/path/new-public-key.b64
 	```
-2. Note the old public key, then put the new one into `RELEASE_PUBLIC_KEY_B64` in `crates/inflect-update/src/lib.rs`.
+2. Note the old public key, then put the new one into `RELEASE_PUBLIC_KEY_B64` in `crates/inflect-update/src/lib.rs` and into `RELEASE_PUBLIC_KEY` in `blood/update/update.blood`, which the Mac app with the Blood engine trusts. `make blood MODULE=update.check` fails when they differ.
 3. Set `ONSET_RELEASE_OLD_PUBLIC_KEY` to the old public key: as a repository variable in GitHub (**Settings > Secrets and variables > Actions > Variables**), or in the shell of a local release. Leave the signing key as it is. The next Stable and the next Nightly are the bridge: they carry the new key and are signed with the **old** one, so existing installs accept them. While the variable is set, `scripts/release.sh` checks the signature against the old key.
 4. Once installs have moved to the bridge release, replace `ONSET_RELEASE_SIGNING_KEY` in GitHub Secrets and `~/.local/share/onset-release/signing-seed.b64` with the new seed, and delete `ONSET_RELEASE_OLD_PUBLIC_KEY`. All later releases are signed with the new key. Until the first of them is out, an app on the bridge release says that it could not check for updates, because it trusts only the new key.
-5. If a signing key is compromised, replace `RELEASE_PUBLIC_KEY_B64` and `ONSET_RELEASE_SIGNING_KEY` immediately, publish a fresh signed release, and direct users to download it manually from `https://github.com/steven-3/onset/releases`.
+5. If a signing key is compromised, replace both public keys of step 2 and `ONSET_RELEASE_SIGNING_KEY` immediately, publish a fresh signed release, and direct users to download it manually from `https://github.com/steven-3/onset/releases`.

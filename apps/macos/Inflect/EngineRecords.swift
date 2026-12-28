@@ -31,7 +31,8 @@ extension Settings {
             waiting: value.helper.waiting, finished: value.helper.finished, failed: value.helper.failed,
             calendar: value.helper.calendar, events: value.helper.events, flights: value.helper.flights, evening: value.helper.evening,
             reminders: value.helper.reminders, due: value.helper.due, today: value.helper.today,
-            talk: value.helper.talk, talkShortcut: value.helper.talkShortcut, answers: value.helper.answers.map { ProviderId($0) })
+            talk: value.helper.talk, talkShortcut: value.helper.talkShortcut, answers: value.helper.answers.map { ProviderId($0) },
+            readThreads: value.helper.readThreads, writeThreads: value.helper.writeThreads)
     }
 
     // The core also owns fields without a UI, including the LLM timeout.

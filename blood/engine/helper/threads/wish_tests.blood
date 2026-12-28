@@ -1,0 +1,94 @@
+namespace onset.engine.helper.threads.wish
+
+priv fn understood(said: str) -> str {
+    match understand(said) {
+        .Other => "other"
+        .Status(which) => match which {
+            .All => "all"
+            .Working => "working"
+            .Waiting => "waiting"
+            .Finished => "finished"
+            .Failed => "failed"
+        }
+        .Whether { name } => "whether $name"
+        .About { name, why } => if why { "why $name" } else { "about $name" }
+        .Today => "today"
+        .Tell { name, text } => "$name > $text"
+    }
+}
+
+priv fn means(wanted: str, all: [str]) needs { std.test.Asserts } {
+    let wrong = ""
+    for said in all {
+        for way in [said.clone(), onset.core.chars.lowercase(said), "Hey Onset, $said please."] {
+            if wanted.contains(">") && way != said { continue }
+            let is = onset.core.chars.lowercase(understood(way))
+            if is != onset.core.chars.lowercase(wanted) { wrong.push("$way: $is\n") }
+        }
+    }
+    std.test.assert_eq(wrong, wrong, "")
+}
+
+test "what is going on" {
+    means("all", [
+        "What are my agents doing", "What are my agents doing right now", "What's going on in T3 Code", "what is happening in T three code", "How are my agents doing", "How are my threads"
+        "status of my agents", "agent status", "Show me my threads", "What are the agents working on", "What threads do I have open", "What's up with my agents", "what are my agents up to"
+        "Give me the status of all my threads", "What's going on in tee three code right now"
+    ])
+    means("working", ["What's running", "What's still running", "Is anything running", "Which agents are running", "What threads are running right now", "Are any agents still working", "Who is working", "Are my agents still running", "anything still running", "how many agents are running"])
+    means("waiting", ["Anything waiting for me", "Is anything waiting for me", "What's waiting for me", "Is any thread waiting", "Which threads are waiting for me", "Are any agents stuck", "Does anything need my attention", "Does any agent need me", "Who needs me", "Is there a thread that waits for me", "Which agent is waiting for an answer", "Do any agents have questions"])
+    means("failed", ["Did anything fail", "What failed today", "Has any thread failed", "Which threads failed", "Did any agent crash", "What went wrong today"])
+    means("finished", ["What's finished", "Did anything finish", "Which agents are done", "Are my agents done", "What has finished today", "Are my agents done yet", "Have all my agents finished"])
+}
+
+test "one thread" {
+    means("whether login", ["Did the login thread finish", "Has the login thread finished yet", "Is the login thread done", "Is the login agent still running", "Is the thread about login stuck", "Did the login thread fail", "Is the login thread waiting for me"])
+    means("whether ", ["Is it done yet", "Did it finish", "Is my agent done"])
+    means("about login", ["What did the login thread do", "What has the login thread done", "What is the login agent working on", "What's the login thread doing", "Summarize the login thread", "Summarise the login thread for me", "Tell me about the login thread", "What happened in the login thread", "How is the login thread going", "Tell me what the login thread did", "What does the login thread want", "What is the login thread waiting for", "Catch me up on the login thread", "What did the thread about login do", "Give me a summary of what the login thread did today"])
+    means("about login page fix", ["What did the login page fix thread do", "Summarise the thread on login page fix"])
+    means("about login garden", ["What did the login thread in the garden do"])
+    means("why login", ["Why did the login thread fail", "Why is the login thread stuck", "What went wrong in the login thread", "Explain why the login thread failed", "Tell me why the login agent stopped"])
+    means("why ", ["Why did it fail", "Why did that fail", "why is it stuck"])
+    means("about ", ["What did it do", "What does it want"])
+}
+
+test "the whole day" {
+    means("today", ["What did my agent do", "Summarise what happened today in T3 Code", "What happened today in T3 Code", "What happened in T3 Code today", "What did my agents do today", "Summarize my threads", "Recap my day in T3 Code", "What did my agents get done this morning", "Tell me what my agents did today", "Summarize everything that happened in T3 code while I was away"])
+}
+
+test "a message has the words that were said" {
+    let pairs = [
+        ("Tell the login thread to also run the tests", "login > Also run the tests")
+        ("Can you tell the login thread to also run the tests, please", "login > Also run the tests, please")
+        ("Ask the login agent whether the tests pass", "login > Whether the tests pass")
+        ("Tell the thread about payments to use the new key", "payments > Use the new key")
+        ("Tell the thread pool thread to stop", "thread pool > Stop")
+        ("Message the login thread: looks good, ship it.", "login > Looks good, ship it.")
+        ("Reply to the login thread with yes", "login > Yes")
+        ("Answer the login thread with blue", "login > Blue")
+        ("Answer the login thread blue", "login > Blue")
+        ("Say go on to the login thread", "login > Go on")
+        ("Let the login thread know that I fixed the key", "login > I fixed the key")
+        ("Tell it to go on", " > Go on")
+        ("Tell my agent to go on", " > Go on")
+        ("Answer blue", " > Blue")
+        ("Reply yes, but keep the old one", " > Yes, but keep the old one")
+        ("Tell the login thread to open the thread list", "login > Open the thread list")
+        ("Tell the login thread to rename T3 code to T3 Code", "login > Rename T3 code to T3 Code")
+    ]
+    let wrong = ""
+    for (said, wanted) in pairs { if understood(said) != wanted { wrong.push("$said: ${understood(said)}\n") } }
+    std.test.assert_eq(wrong, wrong, "")
+}
+
+test "what is about something else goes on" {
+    let wrong = ""
+    for said in [
+        "", "What's next", "How far is the moon?", "Tell me a joke", "Tell my wife I am late", "What happened today", "Remind me to check the login thread", "Open the thread that waits", "What does a thread do in Java"
+        "Answer this question", "Answer me", "Take a screenshot", "Never mind", "What's on today", "What's still open", "How do I start a thread", "Summarise it", "What is a login page", "Why is the sky blue", "Why did Rome fall", "Did it rain today"
+        "Is my flight on time", "Tell the login thread", "What are agents", "Send an email to Kim", "Ask my doctor about it"
+    ] {
+        if understood(said) != "other" { wrong.push("$said: ${understood(said)}\n") }
+    }
+    std.test.assert_eq(wrong, wrong, "")
+}

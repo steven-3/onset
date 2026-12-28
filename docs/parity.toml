@@ -453,6 +453,15 @@ windows = { status = "not-started", note = "the rules are in the engine already.
 ios = { status = "not-started", note = "", checked = "" }
 
 [[features]]
+id = "t3-code-threads"
+group = "ui"
+title = "Ask about T3 Code threads, and answer them"
+settings = ["helper.read_threads", "helper.write_threads"]
+mac = { status = "partial", note = ", with the Blood engine only, by holding the shortcut of Talk to Blood Buddy. Status comes as rows straight from T3 Code. A summary goes through the connected service, only with Summarize threads on. Without it the card has the last words of the thread. With Let Buddy answer threads on, a message or an answer is shown with its thread first and goes out when Send is pressed. Commands and permissions are only opened in T3 Code. Both switches stand under T3 Code on the Buddy page. Not tried yet with a real service or by hand on a screen", checked = "Engine tests of the rules with made-up threads (`blood/engine/helper/threads_tests.blood`, `threads/`). The helper against a made-up server (`blood/helper/check.py`)" }
+windows = { status = "not-started", note = "the helper is only built for the Mac", checked = "" }
+ios = { status = "not-started", note = "", checked = "" }
+
+[[features]]
 id = "calendar-and-reminders"
 group = "ui"
 title = "Tells what is coming up in the calendar and the reminders"

@@ -150,6 +150,10 @@ final class RecordingPill {
             guard let self, panel.isVisible, panel.frame.height > self.view.intrinsicContentSize.height else { return }
             place(on: panel.currentScreen())
         }
+        view.onResize = { [weak self] in
+            guard let self, panel.isVisible else { return }
+            place(on: panel.currentScreen())
+        }
         view.wantsLayer = true
         panel.setContentSize(view.intrinsicContentSize)
         panel.contentView = view
@@ -168,15 +172,17 @@ final class RecordingPill {
     }
 
     /// Shows this alert, or none any more. While the bar is busy nothing happens: `onBusyChange` asks again.
-    func tell(_ alert: HelperAlert?, question: String = "") {
+    func tell(_ alert: HelperAlert?, question: String = "", threads: ThreadExtras? = nil) {
         guard let alert else {
             if !busy, state != nil { hide() }
             return
         }
-        guard !busy, state != .alert(alert) else { return }
+        guard !busy, state != .alert(alert) || view.threads != threads else { return }
+        let isNew = state != .alert(alert)
+        view.threads = threads
         show(.alert(alert), question: alert.mark == .asking ? question : "")
         // Wait for the finished answer. Reading each fragment would interrupt the previous one.
-        if alert.mark == .asking || (alert.mark == .answer && alert.button.isEmpty) { return }
+        if !isNew || alert.mark == .asking || (alert.mark == .answer && alert.button.isEmpty) { return }
         announce(PillState.alert(alert).message)
     }
 
@@ -313,7 +319,10 @@ final class RecordingPill {
     }
 
     private func show(_ value: PillState, for duration: Duration? = nil, question: String = "") {
-        if case .alert = value {} else { more?.cancelTracking() }
+        if case .alert = value {} else {
+            more?.cancelTracking()
+            view.threads = nil
+        }
         pending?.cancel()
         pending = nil
         dismissal?.cancel()
@@ -400,7 +409,7 @@ final class RecordingPill {
     private func perform(_ action: PillView.Action) {
         do {
             switch action {
-            case .step, .later, .stopKind: onAlertAction?(action)
+            case .step, .later, .stopKind, .thread: onAlertAction?(action)
             case .more: showMore()
             case .dismiss:
                 if case .alert = state { onAlertAction?(.dismiss) }
@@ -408,7 +417,7 @@ final class RecordingPill {
             case .openUpdate:
                 hide()
                 openUpdate?()
-            case .pin, .send: break
+            case .pin, .send, .option, .sendDraft: break
             case .undo:
                 if case .learned(let word) = state { try engine.undoLearned(word) }
                 hide()

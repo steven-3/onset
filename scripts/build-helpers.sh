@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the speech and the language helper in Blood, one program under two names, and checks that
 # broken input ends neither of them badly. The first time it also builds the runtimes in C++.
-# Prints the folder. apps/macos/build.sh puts them into the app when ONSET_ENGINE is blood.
+# Prints the folder. apps/macos/build.sh puts them into the app unless ONSET_ENGINE is rust.
 set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$PATH"

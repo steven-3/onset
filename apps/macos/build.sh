@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-# rust or blood, see scripts/build-apple.sh.
-engine="${ONSET_ENGINE:-rust}"
+# blood, or rust to compare the two. See scripts/build-apple.sh.
+engine="${ONSET_ENGINE:-blood}"
 if [[ "$engine" == blood ]]; then
     # The oldest macOS that Blood builds for.
     export MACOSX_DEPLOYMENT_TARGET=14.4

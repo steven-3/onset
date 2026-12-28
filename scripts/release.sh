@@ -12,7 +12,7 @@
 #            sign and publish take ONSET_RELEASE_OLD_PUBLIC_KEY while the key is being rotated.
 #   publish  Needs only GH_TOKEN (for gh release); refuses ad-hoc signed Mac builds.
 #
-# ONSET_ENGINE=blood takes the Mac engine in Blood (scripts/build-apple.sh), which needs macOS 14.4.
+# The Mac app has the engine in Blood (scripts/build-apple.sh), which needs macOS 14.4 and Blood.
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$PATH"

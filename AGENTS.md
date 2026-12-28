@@ -2,7 +2,9 @@
 
 ## Single sources of truth
 
-- **Behaviour, settings, and shared copy live in the Rust engine (`crates/inflect-core`, `crates/inflect-engine`).**
+- **The Mac app runs the engine in Blood (`blood/`). Windows runs the one in Rust (`crates/`).** Read `blood/AGENTS.md` before you write Blood.
+  - New behaviour of the Mac app goes into `blood/`. A fix of shared behaviour goes into both, and `make blood` compares them. Where only Blood has something, leave the case out of `blood/compare` and say why there.
+- **Settings and shared copy are declared in both, with the same words (`crates/inflect-core` and `blood/core`).**
   - Every user-facing setting is declared once in `crates/inflect-core/src/settings_schema.rs` with its label, help line, type, default, platforms, and by-id `get_setting`/`set_setting` accessors. Non-user-facing fields on `Settings` must be listed in `NON_USER_FACING_SETTINGS` with a reason; unit tests fail otherwise.
   - Shared user-facing words shown across platforms (mode descriptions, status labels, delivery confirmations, history labels) live in `crates/inflect-core/src/copy.rs`.
 - **Visual design tokens live in `design/tokens.toml`.**
