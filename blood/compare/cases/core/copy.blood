@@ -273,6 +273,12 @@ priv fn words() -> Vec<Word> {
         Word { name: "HELPER_TOO_MANY", text: onset.core.copy.HELPER_TOO_MANY.clone() },
         Word { name: "HELPER_KEYCHAIN", text: onset.core.copy.HELPER_KEYCHAIN.clone() },
         Word { name: "HELPER_BAD_COMMAND", text: onset.core.copy.HELPER_BAD_COMMAND.clone() },
+        Word { name: "CONNECTION_T3_CODE", text: onset.core.copy.CONNECTION_T3_CODE.clone() },
+        Word { name: "CONNECTION_T3_CODE_ABOUT", text: onset.core.copy.CONNECTION_T3_CODE_ABOUT.clone() },
+        Word { name: "CONNECTION_CALENDAR", text: onset.core.copy.CONNECTION_CALENDAR.clone() },
+        Word { name: "CONNECTION_CALENDAR_ABOUT", text: onset.core.copy.CONNECTION_CALENDAR_ABOUT.clone() },
+        Word { name: "CONNECTION_REMINDERS", text: onset.core.copy.CONNECTION_REMINDERS.clone() },
+        Word { name: "CONNECTION_REMINDERS_ABOUT", text: onset.core.copy.CONNECTION_REMINDERS_ABOUT.clone() },
         Word { name: "AGENDA_JOIN", text: onset.core.copy.AGENDA_JOIN.clone() },
         Word { name: "AGENDA_DONE", text: onset.core.copy.AGENDA_DONE.clone() },
         Word { name: "AGENDA_STOP", text: onset.core.copy.AGENDA_STOP.clone() },
@@ -452,6 +458,7 @@ priv fn say(s: Say) -> Option<str> {
         "helper_more" => .Some(onset.core.copy.helper_more(s.number))
         "helper_waiting_count" => .Some(onset.core.copy.helper_waiting_count(s.number))
         "helper_connected" => .Some(onset.core.copy.helper_connected(s.text))
+        "connection_machines" => .Some(onset.core.copy.connection_machines(s.number % 4, (s.number >> 2) % 4))
         "agenda_off_about" => .Some(onset.core.copy.agenda_off_about(s.text))
         "clock_time" => .Some(onset.core.copy.clock_time((s.number % 1440).to_u32(), s.number % 7 < 3))
         "agenda_in" => .Some(onset.core.copy.agenda_in(s.number % 1500))

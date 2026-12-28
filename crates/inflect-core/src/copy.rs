@@ -928,6 +928,24 @@ pub fn helper_connected(name: &str) -> String {
     format!("Connected to {name}")
 }
 
+// What Onset is connected to, one row each (docs/HELPER.md).
+pub const CONNECTION_T3_CODE: &str = "T3 Code";
+pub const CONNECTION_T3_CODE_ABOUT: &str =
+    "Tells you when a thread waits for you, has finished or has failed.";
+pub const CONNECTION_CALENDAR: &str = "Calendar";
+pub const CONNECTION_CALENDAR_ABOUT: &str = "Tells you before events, flights and early starts.";
+pub const CONNECTION_REMINDERS: &str = "Reminders";
+pub const CONNECTION_REMINDERS_ABOUT: &str = "Tells you when a reminder is due.";
+
+/// With several machines, of which some may be asleep.
+pub fn connection_machines(connected: u64, all: u64) -> String {
+    if connected == all {
+        format!("{all} machines connected")
+    } else {
+        format!("{connected} of {all} machines connected")
+    }
+}
+
 // What is coming up in the calendar and the reminders (docs/HELPER.md). The words after a title go on
 // from it: "Design review in 10 minutes".
 pub const AGENDA_JOIN: &str = "Join";

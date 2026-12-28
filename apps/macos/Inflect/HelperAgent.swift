@@ -10,6 +10,8 @@ nonisolated struct HelperState: Codable, Equatable {
     /// Nil while its switch is off.
     var calendar: AgendaAccess?
     var reminders: AgendaAccess?
+    /// The rows of the Buddy page: everything Onset is connected to, or can be.
+    var connections: [FfiConnection] = []
     /// The switches as they are now. Nil where nobody knows them.
     var choice: HelperChoice?
 }
@@ -360,11 +362,17 @@ final class HelperAgent {
         // The rest is not for the windows, and would only wake them.
         let readsAgain = view.readAgain
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
-        if view != state.view || choice != state.choice {
-            (state.view, state.choice) = (view, choice)
+        let connections = desk.connections(around: around)
+        if view != state.view || choice != state.choice || connections != state.connections {
+            (state.view, state.choice, state.connections) = (view, choice, connections)
             onChange?(state)
         }
         if readsAgain { look() }
+    }
+
+    private var around: FfiConnectionsAround {
+        FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
+                             grok: false, grokBot: false)
     }
 
     /// Since somebody last used the keyboard or the mouse.
