@@ -857,6 +857,7 @@ pub struct FfiHelperSettings {
     pub read_threads: bool,
     pub write_threads: bool,
     pub read_window: bool,
+    pub keep_talks: bool,
     /// The connected search. Only the engine changes it, with its key.
     pub web_search: Option<String>,
     pub weather_place: Option<String>,
@@ -885,6 +886,7 @@ impl From<HelperSettings> for FfiHelperSettings {
             read_threads: value.read_threads,
             write_threads: value.write_threads,
             read_window: value.read_window,
+            keep_talks: value.keep_talks,
             web_search: value.web_search,
             weather_place: value.weather_place,
         }
@@ -914,6 +916,7 @@ impl From<FfiHelperSettings> for HelperSettings {
             read_threads: value.read_threads,
             write_threads: value.write_threads,
             read_window: value.read_window,
+            keep_talks: value.keep_talks,
             web_search: value.web_search,
             weather_place: value.weather_place,
         }

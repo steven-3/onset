@@ -87,6 +87,24 @@ extension Behavior {
         agent.receive(.escape)
         try await settle(300)
 
+        // The rules take it for a question, and the service says what to do. Nobody sees its line.
+        engine.answer = { .answered(id: $0, answer: "DO_THIS: Set a timer for 10 minutes called pasta") }
+        say("The pasta needs to come out in ten")
+        try await settle()
+        precondition(card?.mark == .timer && !card!.title.contains("DO_THIS") && engine.questions.count == 3, "\(String(describing: card)) \(engine.questions)")
+        engine.answer = { .answered(id: $0, answer: "Yes, **ten** minutes.") }
+        agent.receive(.escape)
+        say("Stop the timer")
+        try await settle()
+        // What was said before goes along, also after its card is gone.
+        agent.receive(.escape)
+        try await settle(300)
+        say("Is that enough?")
+        try await settle()
+        precondition(engine.questions.last!.contains("The pasta needs to come out in ten"), "\(engine.questions)")
+        agent.receive(.escape)
+        try await settle(300)
+
         // An answer that comes after Escape is not shown.
         engine.answer = { id in
             try? await Task.sleep(for: .milliseconds(900))

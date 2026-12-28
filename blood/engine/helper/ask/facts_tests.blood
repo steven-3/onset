@@ -1,0 +1,37 @@
+namespace onset.engine.helper.ask.facts
+
+priv fn told(text: str) -> str {
+    match understand(text) {
+        .Some(.Keep(fact)) => "keep $fact"
+        .Some(.List) => "list"
+        .Some(.ForgetAll) => "forget all"
+        .Some(.Forget(words)) => "forget $words"
+        .None => "none"
+    }
+}
+
+test "what is to be remembered, told and forgotten" {
+    for (text, meant) in [
+        ("Remember that I fly from Lisbon.", "keep I fly from Lisbon"), ("Hey, please keep in mind my brother is Ren", "keep My brother is Ren"), ("Remember I'm vegetarian", "keep I'm vegetarian")
+        ("Don't forget that my car is a Volvo", "keep My car is a Volvo"), ("What do you know about me?", "list"), ("What have I told you to remember?", "list"), ("Forget everything about me", "forget all")
+        ("Forget everything you know about me", "forget all"), ("Forget that I'm vegetarian", "forget I'm vegetarian"), ("Forget what I said about Lisbon", "forget Lisbon")
+        ("Remember the Alamo?", "none"), ("Do you remember that movie?", "none"), ("Remember that", "none"), ("Forget it", "none"), ("Forget that", "none"), ("What do you know about Mars?", "none")
+        ("How do I remember names?", "none"), ("", "none")
+    ] { std.test.assert_eq(text, told(text), meant) }
+}
+
+test "a fact goes along with each question, and is gone when it is forgotten" {
+    let desk = onset.engine.helper.Desk.new([], [])
+    let choice = onset.core.settings.HelperSettings { talk: true }
+    let zone = onset.engine.helper.agenda.Zone {}
+    let now: u64 = 1_767_693_600_000
+    desk.know(["My brother is Ren"])
+    assert desk.talked("Remember that I fly from Ghent", choice, .Some("Made-up"), zone, now) is .Nothing
+    assert desk.new_facts() == .Some(["My brother is Ren", "I fly from Ghent"]) && desk.new_facts() is .None
+    let .Ask { system, search: .Some(way), .. } = desk.talked("What does a flight to Oslo cost?", choice, .Some("Made-up"), zone, now) else { assert false }
+    assert system.contains("I fly from Ghent") && way.itself.contains("I fly from Ghent") && way.reads.contains("I fly from Ghent")
+    let _ = desk.talked("Forget what I said about Ghent", choice, .Some("Made-up"), zone, now) is .Nothing
+    assert desk.new_facts() == .Some(["My brother is Ren"])
+    let .Ask { system, .. } = desk.talked("What does a flight to Oslo cost?", choice, .Some("Made-up"), zone, now) else { assert false }
+    assert !system.contains("Ghent")
+}

@@ -12,6 +12,8 @@ nonisolated struct HelperState: Codable, Equatable {
     var reminders: AgendaAccess?
     /// The rows of the Buddy page: everything Onset is connected to, or can be.
     var connections: [FfiConnection] = []
+    /// There is a file with what was said to Buddy.
+    var hasTalks = false
     /// The switches as they are now. Nil where nobody knows them.
     var choice: HelperChoice?
     /// Whether Buddy may write to the threads of each machine, and the threads it can answer. The card is not for the windows.
@@ -34,6 +36,8 @@ nonisolated enum HelperRequest: Codable {
     case searchKey(FfiSearchKey)
     /// The last place of the weather.
     case forgetPlace
+    /// The file with what was said to Buddy: in the Finder, or gone.
+    case showTalks, clearTalks
 }
 
 /// Runs `onset-helper` (docs/HELPER.md) in the resident process, only while a T3 Code is connected or
@@ -152,10 +156,16 @@ final class HelperAgent {
         unwatch()
     }
 
+    private func lookForTalks() {
+        let has = desk.keptTalks() != nil
+        if state.hasTalks != has { state.hasTalks = has }
+    }
+
     func request(_ request: HelperRequest) {
         switch request {
         case .allow(let kind): return allow(kind)
         case .look:
+            lookForTalks()
             lookAtAgents()
             refresh()
             return look()
@@ -167,11 +177,17 @@ final class HelperAgent {
         case .forgetPlace:
             engine.saveWeatherPlace(nil)
             return refresh()
+        case .showTalks:
+            if let path = desk.keptTalks() { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)]) }
+            return
+        case .clearTalks:
+            try? desk.clearTalks()
+            return lookForTalks()
         default: break
         }
         guard state.support == .ready, !engine.isDemo else { return }
         switch request {
-        case .allow, .look, .openItem, .thread, .searchKey, .forgetPlace: break
+        case .allow, .look, .openItem, .thread, .searchKey, .forgetPlace, .showTalks, .clearTalks: break
         case .connectAgent(let id): tell(desk.connectAgent(id: id, program: program.path))
         case .disconnectAgent(let id): tell(desk.disconnectAgent(id: id, program: program.path))
         case .connect(let address):

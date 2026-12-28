@@ -580,12 +580,13 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var readThreads: Bool
     public var writeThreads: Bool
     public var readWindow: Bool
+    public var keepTalks: Bool
     /// The connected web search. Only the engine changes it, with its key.
     public var webSearch: String?
     /// The last place the weather was shown for. Only the resident process writes it.
     public var weatherPlace: String?
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?, weatherPlace: String? = nil) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, keepTalks: Bool = false, webSearch: String?, weatherPlace: String? = nil) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -606,6 +607,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.readThreads = readThreads
         self.writeThreads = writeThreads
         self.readWindow = readWindow
+        self.keepTalks = keepTalks
         self.webSearch = webSearch
         self.weatherPlace = weatherPlace
     }

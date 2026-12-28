@@ -1,0 +1,55 @@
+/// What was said to Buddy lately and what his cards answered, so that "can you check?" and "for this week, though" mean
+/// something also after the card is gone. In memory only: a new start knows nothing of it.
+///
+/// A talk that holds something of the user's own, such as a calendar, goes along only with words that lean on it. What
+/// goes with a question decides whether it may search the web, and such a talk rules that out.
+namespace onset.engine.helper.ask.past
+
+const MOST: u64 = 12
+const TWO_HOURS: u64 = 2 * 60 * 60 * 1000
+/// Words that lean on a talk about the day get the day again for this long.
+const STILL_ABOUT_IT: u64 = 10 * 60 * 1000
+
+/// In place of what stays on this Mac, such as the state of the Mac.
+const ONLY_HERE: str = "(You showed this on the card. What it says stays on the Mac, and you cannot see it.)"
+
+struct Talk {
+    exchange: onset.engine.helper.ask.question.Exchange
+    at: u64
+    /// The one that answered, and "" for what Onset did itself. Another one does not get it.
+    service: str = ""
+    is_private: bool = false
+    is_of_the_day: bool = false
+    is_of_the_window: bool = false
+}
+
+struct Past { talks: Vec<Talk> = [] }
+
+fn Past.add(mut p: Past, talk: Talk) {
+    if talk.exchange.question.is_empty() || talk.exchange.answer.is_empty() { return }
+    p.talks.push(talk.clone())
+    p.talks.drop_front(p.talks.len().saturating_sub(MOST))
+}
+
+/// What goes with the next question.
+struct Along { exchanges: Vec<onset.engine.helper.ask.question.Exchange> = [], is_private: bool = false, is_of_the_day: bool = false, is_of_the_window: bool = false }
+
+/// `leans`: the words need the talk before them. A talk about something of the user's own goes along only when it is the
+/// last one, so that a question about the world stays one that may be looked up.
+fn Past.along(p: Past, service: str, leans: bool, now: u64) -> Along {
+    let known = [it.clone() for it in p.talks if now.saturating_sub(it.at) < TWO_HOURS && (it.service.is_empty() || it.service == service)]
+    if known.is_empty() { return Along {} }
+    let last = known[known.len() - 1].clone()
+    let takes_private = leans && last.is_private
+    let exchanges = onset.engine.helper.ask.question.latest([it.exchange.clone() for it in known if takes_private || !it.is_private])
+    let is_near = leans && now.saturating_sub(last.at) < STILL_ABOUT_IT
+    Along { exchanges, is_private: takes_private, is_of_the_day: is_near && last.is_of_the_day, is_of_the_window: is_near && last.is_of_the_window }
+}
+
+/// The words of a card.
+fn said(alert: onset.engine.helper.Alert) -> str {
+    let lines: Vec<str> = []
+    for line in [alert.title.clone(), alert.what.clone(), alert.line.clone()] { if !line.is_empty() { lines.push(line.clone()) } }
+    for row in alert.rows { lines.push(if row.when.is_empty() { row.title.clone() } else { "${row.when} ${row.title}" }) }
+    std.text.join(lines, "; ")
+}

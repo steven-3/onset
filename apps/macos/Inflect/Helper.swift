@@ -357,6 +357,7 @@ extension AgendaKind {
 struct TalkGroup: View {
     @Environment(Store.self) private var store
     @State private var connecting: ProviderPreset?
+    @State private var clearing = false
     /// Of the services that are connected, the one the user picked instead of the suggested one. It answers nothing yet.
     @State var picked: ProviderId?
 
@@ -370,6 +371,20 @@ struct TalkGroup: View {
             answers
             Rule()
             SettingToggle("helper.read_window", store.binding(\.helper.readWindow)).disabled(!store.settings.helper.talk || store.settings.helper.answers == nil)
+            Rule()
+            SettingToggle("helper.keep_talks", store.binding(\.helper.keepTalks)).disabled(!store.settings.helper.talk && !store.settings.helper.keepTalks)
+            if store.helper.hasTalks {
+                Rule()
+                SettingRow("Saved conversations", help: "Turning this off keeps what is saved already.") {
+                    HStack(spacing: Space.small) {
+                        Button("Show in Finder") { store.askHelper(.showTalks) }.buttonStyle(.other)
+                        Button("Delete…") { clearing = true }.buttonStyle(.quiet)
+                    }
+                }
+            }
+        }
+        .confirmationDialog("Delete all saved conversations with Buddy?", isPresented: $clearing) {
+            Button("Delete conversations", systemImage: "trash", role: .destructive) { store.askHelper(.clearTalks) }
         }
         .task { if store.settings.providers.contains(where: { $0.id == .chatgpt }) { await store.readChatgpt() } }
         .sheet(item: $connecting) { service in

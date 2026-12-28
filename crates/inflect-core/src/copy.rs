@@ -1243,8 +1243,7 @@ pub const CHAT_FIELD: &str = "Talk or type…";
 pub const BUDDY_SEND: &str = "Send";
 pub const BUDDY_ANSWERING: &str = "Answering";
 pub const TALK_TO_ONSET: &str = "Talk to Blood Buddy";
-pub const TALK_ABOUT: &str =
-    "Try “what’s next” or “remind me at 5 to call the bank”. Never typed and never kept.";
+pub const TALK_ABOUT: &str = "Try “what’s next” or “remind me at 5 to call the bank”. Never typed, and only kept with Save conversations on.";
 pub const TALK_RECORD: &str = "Press the keys you want to hold while you talk to Buddy.";
 pub const TALK_SAME_AS_HOLD: &str =
     "Hold to dictate and Talk to Blood Buddy would share keys. Choose other ones.";

@@ -1,0 +1,90 @@
+namespace onset.engine.talk_store
+
+const TEN: u64 = 1_767_693_600_000
+
+priv struct Said { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { talk: true, keep_talks: true }, kept: Vec<onset.engine.helper.ask.Kept> = [] }
+
+/// As `onset.ffi.mac.desk` does it.
+priv fn Said.say(mut s: Said, words: str) -> onset.engine.helper.ask.Order {
+    if s.desk.keep_words(words, s.choice, TEN) is .Some(it) { s.kept.push(it.clone()) }
+    let order = s.desk.talked(words, s.choice, .Some("Made-up"), onset.engine.helper.agenda.Zone {}, TEN)
+    s.desk.sent_out(order)
+    s.desk.keep_order(order, .Some("Made-up"))
+    s.look()
+    order
+}
+
+priv fn Said.look(mut s: Said) { if s.desk.kept() is .Some(it) { s.kept.push(it.clone()) } }
+
+priv fn Said.done(mut s: Said, done: onset.engine.helper.ask.Done) {
+    s.desk.talk_done(done, TEN)
+    s.look()
+}
+
+test "a question is kept once, with its whole answer" {
+    let s = Said {}
+    let .Ask { id, .. } = s.say("How far is the moon?") else { assert false }
+    assert s.kept.is_empty()
+    let _ = s.desk.talk_part(id, "About 384,000")
+    s.look()
+    assert s.kept.is_empty()
+    s.done(.Answered { id, answer: "About 384,000 km.", sources: ["https://example.com/moon"] })
+    s.look()
+    assert s.kept.len() == 1
+    let it = s.kept[0].clone()
+    let .Some(card) = it.card else { assert false }
+    assert it.words == "How far is the moon?" && it.did == "ask" && it.service == .Some("Made-up") && !it.live
+    assert card.mark is .Answer && card.line == "About 384,000 km." && card.sources == ["https://example.com/moon"]
+}
+
+test "orders, failures and questions that were given up are kept as what they were" {
+    let s = Said {}
+    assert s.say("Remind me at 5 to call the bank") is .Remind { .. }
+    assert s.kept.is_empty()
+    s.done(.ReminderFailed)
+    assert s.kept[0].did == "remind" && s.kept[0].card is .Some(card) && card.mark is .Failed
+    let _ = s.say("How far is the moon?")
+    let _ = s.desk.escape()
+    s.look()
+    assert s.kept.len() == 2 && s.kept[1].did == "ask" && s.kept[1].card is .None
+    // The next words come before the answer.
+    let _ = s.say("How far is the moon?")
+    let _ = s.say("How far is the sun?")
+    assert s.kept.len() == 3 && s.kept[2].words == "How far is the moon?"
+}
+
+test "a live chat is told apart, and that he listens is no answer" {
+    let s = Said {}
+    s.desk.chat_started("right ⌘")
+    assert s.say("Open Spotify") is .FindApp
+    let _ = s.desk.view(s.choice, onset.engine.helper.Screen { free: true, bar_free: true }, TEN)
+    let order = s.desk.pick_app([onset.engine.helper.ask.launch.App { name: "Spotify", file: "Spotify", path: "/Applications/Spotify.app" }], TEN)
+    s.desk.keep_order(order, .None)
+    s.look()
+    assert s.kept.len() == 1 && s.kept[0].live && s.kept[0].did == "open_app" && s.kept[0].card is .None
+}
+
+test "nothing is kept while the setting is off, as it is at first" {
+    let s = Said { choice: onset.core.settings.HelperSettings { talk: true } }
+    assert s.say("Undo that") is .Nothing
+    assert s.kept.is_empty() && s.desk.ask.keeping is .None
+}
+
+test "the file is private, has a talk on each line, and goes when it is cleared" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-talks-")?
+        defer { let _: Option<()> = try folder.close() }
+        let path = "${folder.path()}/new/buddy-history.jsonl"
+        clear(path)?
+        assert !is_there(path)
+        let one = onset.engine.helper.ask.Kept { at: TEN, words: "What’s \"next\"?\nAnd then?" }
+        append(path, one)?
+        append(path, onset.engine.helper.ask.Kept { words: "Two", ..one.clone() })?
+        let lines = std.text.lines(std.sys.Fs.read_text(path)?)
+        assert lines.len() == 2 && std.json.decode_bytes<onset.engine.helper.ask.Kept>(lines[0])? == one
+        assert lines[1].contains("\"Two\"")
+        assert std.sys.Fs.stat(path)?.mode & 63 == 0
+        clear(path)?
+        assert !is_there(path)
+    }
+}

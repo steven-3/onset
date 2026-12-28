@@ -1,0 +1,22 @@
+/// The talks with Buddy as an append-only file of JSON lines, `buddy-history.jsonl`, each an
+/// `onset.engine.helper.ask.Kept`, the newest last. Only the app writes it, and nothing sends it anywhere.
+namespace onset.engine.talk_store
+
+/// It is not worth a wait for the disk on the thread of the app, so a power cut may take the last ones.
+pub fn append(path: str, talk: onset.engine.helper.ask.Kept) needs { onset.engine.storage.Files } fails { onset.core.error.InflectError } {
+    let _ = onset.engine.storage.make_parent(path)?
+    try {
+        let file = onset.engine.storage.open_private(path, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move file)
+        let length = std.sys.Fs.size(file)?
+        // A line that was cut short stays alone on its line.
+        let is_cut = length > 0 && std.sys.Fs.read_exact_at(file, length - 1, 1)?[0] != '\n'
+        let _ = std.sys.Fs.write_at(file, length, "${if is_cut { "\n" } else { "" }}${std.json.encode(talk)}\n")?
+    } catch { why => fail onset.engine.storage.failure("append to", path, why) }
+}
+
+pub fn clear(path: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    if (try std.sys.Fs.remove(path)) is .Err(why) && !(why.kind is .NotFound) { fail onset.engine.storage.failure("remove", path, why) }
+}
+
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }

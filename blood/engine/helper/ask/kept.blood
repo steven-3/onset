@@ -1,0 +1,110 @@
+/// What was said to Buddy and what his card answered, for the file that `talk_store` writes while the user has
+/// `helper.keep_talks` on. Without it nothing here is ever filled.
+///
+/// Only what the card says is kept: not the text of a window, a selection or the days that went along with a question. An
+/// answer can still repeat some of it, and the help of the setting says so.
+namespace onset.engine.helper.ask
+
+@derive(std.Json, Eq)
+pub struct Kept {
+    /// When it was said, in milliseconds since 1970.
+    pub at: u64
+    pub words: str
+    /// In a live chat.
+    pub live: bool = false
+    /// What Buddy took the words for, such as `ask` or `remind`. `card` is an answer without an order.
+    pub did: str = "card"
+    /// The service that was asked.
+    @std.Json(omit_empty)
+    pub service: Option<str> = .None
+    /// The card. None when there was none, as for an app that opened or a question that was given up.
+    @std.Json(omit_empty)
+    pub card: Option<KeptCard> = .None
+}
+
+@derive(std.Json, Eq)
+pub struct KeptCard {
+    /// Such as `Answer`, `Hint` or `Failed`.
+    pub mark: onset.engine.helper.Mark
+    pub title: str
+    pub what: str = ""
+    pub line: str = ""
+    pub rows: Vec<onset.engine.helper.Row> = []
+    pub sources: Vec<str> = []
+}
+
+priv fn name_of(order: Order) -> Option<str> {
+    .Some(match order {
+        .Nothing => return .None
+        .Shot { .. } => "screenshot"
+        .Remind { .. } => "remind"
+        .Unmake { .. } | .RemoveEvent { .. } => "undo"
+        .AddEvent { .. } => "add_event"
+        .FindApp => "find_app"
+        .OpenApp { .. } => "open_app"
+        .OpenPage { .. } => "open_page"
+        .Open { .. } => "open_thread"
+        .HandOver { .. } => "hand_over"
+        .Ask { .. } => "ask"
+        .Turn(_) => "volume"
+        .Play(_) => "music"
+        .Look { .. } => "look_up"
+        .FindReminders { .. } => "find_reminder"
+        .ChangeReminder { .. } => "change_reminder"
+        .ReadSelection => "read_selection"
+        .Replace { .. } => "replace"
+    })
+}
+
+/// A talk under way. With `is_saved` it goes into the file, and otherwise only into `past`.
+struct Keeping { talk: Kept, is_saved: bool }
+
+/// Before `talked`. Answers with the talk before it, when that never came to an end.
+pub fn onset.engine.helper.Desk.keep_words(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, now: u64) -> Option<Kept> {
+    // These are words that Onset says to itself for the ones before.
+    if d.ask.is_due { return .None }
+    let before = d.ask.keeping.take()
+    if onset.core.chars.trim(words) != "" { d.ask.keeping = .Some(Keeping { talk: Kept { at: now, words: words.clone(), live: d.ask.chat.is_open }, is_saved: choice.keep_talks }) }
+    if before is .Some(it) && it.is_saved { .Some(it.talk.clone()) } else { .None }
+}
+
+/// After each order that the words led to.
+pub fn onset.engine.helper.Desk.keep_order(mut d: onset.engine.helper.Desk, order: Order, service: Option<str>) {
+    let .Some(it) = d.ask.keeping.take() else { return }
+    if name_of(order) is .Some(name) { it.talk.did = name }
+    if order is .Ask { .. } && service is .Some(name) { it.talk.service = .Some(name.clone()) }
+    d.ask.keeping = .Some(it)
+}
+
+/// The talk, once it is over and its card says how it went. To be asked after every call.
+pub fn onset.engine.helper.Desk.kept(mut d: onset.engine.helper.Desk) -> Option<Kept> {
+    if d.ask.keeping is .None || d.ask.next is .Some(_) || d.ask.is_due || d.ask.is_busy() || d.ask.is_looking() || d.ask.changing is .Some(_) { return .None }
+    let .Some(it) = d.ask.keeping.take() else { return .None }
+    // The first card of a live chat only says that he listens.
+    if d.ask.card is .Some(card) && !(card.until is .None && card.alert.title == onset.core.copy.CHAT_OPEN) {
+        let alert = card.alert.clone()
+        d.ask.remember(it.talk, alert)
+        it.talk.card = .Some(KeptCard { mark: alert.mark, title: alert.title, what: alert.what, line: alert.line, rows: alert.rows, sources: [page.url.clone() for page in card.sources] })
+    }
+    if it.is_saved { .Some(it.talk) } else { .None }
+}
+
+/// For the questions that follow.
+priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert) {
+    // The text of the user stays with its card, and a card about a thread has its own.
+    if a.earlier.rewrite is .Some(_) || a.last_number > 0 || alert.mark is .Hint | .Failed | .Off { return }
+    // Not even the question about what was dictated goes to a service.
+    if a.earlier.subject is .Some(.Dictations(_)) { return }
+    let show: Option<onset.engine.helper.ask.show.Show> = if a.card is .Some(card) { card.show.clone() } else { .None }
+    let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || alert.mark is .List
+    let answer = if a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { alert.line.clone() } else { onset.engine.helper.ask.past.said(alert) }
+    a.past.add(onset.engine.helper.ask.past.Talk {
+        exchange: onset.engine.helper.ask.question.Exchange { question: onset.engine.helper.ask.question.asked_words(talk.words), answer }
+        at: talk.at
+        service: if alert.mark is .Answer { (talk.service ?? "").clone() } else { "" }
+        // The name of a reminder that was there already may be of somebody else.
+        is_private: a.earlier.is_private || is_of_the_day || a.made is .Some(.Changed { .. })
+        is_of_the_day
+        is_of_the_window: a.earlier.is_about_the_window
+    })
+}

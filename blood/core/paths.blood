@@ -44,6 +44,12 @@ pub fn DataPaths.settings_path(p: DataPaths) -> str { join(p.root, "settings.jso
 
 pub fn DataPaths.history_path(p: DataPaths) -> str { join(p.local_root, "history.jsonl") }
 
+/// The talks with Buddy, while the user has them kept.
+pub fn DataPaths.talks_path(p: DataPaths) -> str { join(p.local_root, "buddy-history.jsonl") }
+
+/// What the user told Buddy to remember.
+pub fn DataPaths.facts_path(p: DataPaths) -> str { join(p.local_root, "buddy-facts.json") }
+
 /// Where builds up to settings schema 2 kept History, as one JSON document.
 pub fn DataPaths.legacy_history_path(p: DataPaths) -> str { join(p.local_root, "history.json") }
 

@@ -179,6 +179,7 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var readThreads = false
     var writeThreads = false
     var readWindow = false
+    var keepTalks = false
     /// The connected web search. Only the engine writes it, with its key.
     var webSearch: String?
     /// The last place the weather was shown for. Only the resident process writes it.
@@ -189,7 +190,7 @@ nonisolated struct HelperChoice: Codable, Equatable {
                           calendar: calendar, events: events, flights: flights, evening: evening,
                           reminders: reminders, due: due, today: today, brief: brief, told: [], timers: [],
                           talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
-                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, webSearch: webSearch,
+                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, keepTalks: keepTalks, webSearch: webSearch,
                           weatherPlace: weatherPlace)
     }
 }

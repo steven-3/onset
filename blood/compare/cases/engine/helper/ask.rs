@@ -171,6 +171,6 @@ pub fn cases(module: &mut Module) {
         let items = |titles: &Vec<String>, at: &str| titles.iter().map(|title| Item { title: title.clone(), at: at.to_owned(), until: if at.is_empty() { String::new() } else { "11:30".to_owned() } }).collect::<Vec<_>>();
         let today = asked.titles.as_ref().map(|titles| Today { events: items(titles, "10:30"), reminders: items(titles, ""), waiting_threads: items(titles, ""), not_connected: vec!["reminders"] });
         let (system, user) = ask(&asked.text, today, &asked.zone.real(), asked.now);
-        json!({"system": system, "user": user})
+        json!({"system": crate::engine_helper::after_the_instructions(&system), "user": user})
     });
 }

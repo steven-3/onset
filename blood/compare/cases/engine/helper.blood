@@ -58,9 +58,12 @@ priv fn step_said(mut desk: onset.engine.helper.Desk, step: Step, now: u64) -> s
 }
 
 /// Only Blood lets a service search the web. `ask_tests.blood` tests when.
+/// The Rust service can do nothing through Onset, so the instructions differ. What comes after them does not.
+pub fn after_the_instructions(system: str) -> str { if std.text.find_sub_in(system, 0, system.len(), "\n\nIt is ") is .Some(at) { system[at..].clone() } else { system.clone() } }
+
 priv fn as_rust_has_it(order: onset.engine.helper.ask.Order) -> onset.engine.helper.ask.Order {
     match order {
-        .Ask { id, system, user, .. } => .Ask { id, system: system.clone(), user: user.clone(), search: .None, window: false }
+        .Ask { id, system, user, .. } => .Ask { id, system: after_the_instructions(system), user: user.clone(), search: .None, window: false }
         _ => order.clone()
     }
 }

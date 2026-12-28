@@ -27,7 +27,7 @@ struct Chat {
 }
 
 /// What an order or a question did is not on the card yet.
-priv fn Ask.is_busy(a: Ask) -> bool { a.chat.is_order_out || (a.asking is .Some(asking) && !asking.is_for_the_brief) || (a.card is .Some(card) && card.until is .None && card.alert.mark is .Asking) }
+fn Ask.is_busy(a: Ask) -> bool { a.chat.is_order_out || (a.asking is .Some(asking) && !asking.is_for_the_brief) || (a.card is .Some(card) && card.until is .None && card.alert.mark is .Asking) }
 
 /// While the chat is open its card is there, so that everybody sees that Buddy listens.
 fn Ask.look_after_chat(mut a: Ask, now: u64) {
@@ -86,8 +86,13 @@ pub fn onset.engine.helper.Desk.chat_waits(mut d: onset.engine.helper.Desk, word
     true
 }
 
-/// The words whose turn it is, for `talked`. To be asked after every `view`.
+/// The words whose turn it is, for `talked`: also the ones that a service wants done. To be asked after every `view`.
 pub fn onset.engine.helper.Desk.next_words(mut d: onset.engine.helper.Desk, now: u64) -> Option<str> {
+    if d.ask.next.take() is .Some(it) {
+        d.ask.forced = .Some(it.how)
+        d.ask.is_due = true
+        return .Some(it.words.clone())
+    }
     if d.ask.is_busy() || now < (d.ask.chat.read_until ?? now) { return .None }
     let words = try { d.ask.chat.waiting.remove(0)? } catch { std.NotFound { .. } => return .None }
     d.ask.chat.read_until = .None

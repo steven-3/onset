@@ -98,6 +98,9 @@ impl Done {
     }
 }
 
+/// See `after_the_instructions` in helper.blood.
+pub fn after_the_instructions(system: &str) -> &str { system.find("\n\nIt is ").map_or(system, |at| &system[at..]) }
+
 fn order(it: TalkOrder) -> Value {
     match it {
         TalkOrder::Nothing => json!("Nothing"),
@@ -110,7 +113,7 @@ fn order(it: TalkOrder) -> Value {
         TalkOrder::OpenApp { path } => json!({"OpenApp": {"path": path}}),
         TalkOrder::OpenPage { address } => json!({"OpenPage": {"address": address}}),
         TalkOrder::Open { id } => json!({"Open": {"id": id}}),
-        TalkOrder::Ask { id, system, user } => json!({"Ask": {"id": id, "system": system, "user": user, "search": null, "window": false}}),
+        TalkOrder::Ask { id, system, user } => json!({"Ask": {"id": id, "system": after_the_instructions(&system), "user": user, "search": null, "window": false}}),
     }
 }
 

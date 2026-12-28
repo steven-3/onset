@@ -776,6 +776,15 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::Bool(defaults.helper.read_window),
             platforms: &[SettingPlatform::MacOs],
         },
+        SettingDescriptor {
+            id: "helper.keep_talks",
+            group: SettingGroup::Talk,
+            label: "Save conversations",
+            help: "Keeps what you say to Buddy and what he answers in a file on this Mac, until you delete it. An answer can repeat what he looked at, such as your calendar or a window.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.keep_talks),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -825,6 +834,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "helper.due" => SettingValue::Bool(settings.helper.due),
         "helper.today" => SettingValue::Bool(settings.helper.today),
         "helper.brief" => SettingValue::Bool(settings.helper.brief),
+        "helper.keep_talks" => SettingValue::Bool(settings.helper.keep_talks),
         "helper.talk" => SettingValue::Bool(settings.helper.talk),
         "helper.talk_shortcut" => SettingValue::Shortcut(settings.helper.talk_shortcut.clone()),
         "helper.answers" => {
@@ -963,6 +973,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.due", SettingValue::Bool(v)) => settings.helper.due = v,
         ("helper.today", SettingValue::Bool(v)) => settings.helper.today = v,
         ("helper.brief", SettingValue::Bool(v)) => settings.helper.brief = v,
+        ("helper.keep_talks", SettingValue::Bool(v)) => settings.helper.keep_talks = v,
         ("helper.talk", SettingValue::Bool(v)) => {
             change_shortcuts(settings, |settings| {
                 settings.helper.talk = v;

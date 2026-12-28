@@ -187,7 +187,7 @@ xAI calls the way that Onset uses, chat completions, the older one, and goes on 
 
 The third part answers. With **Buddy > Talk to Blood Buddy** on, the user holds a second shortcut and speaks to Blood Buddy. It uses the microphone, the speech model and the panel of a dictation. Its resting menu icon sleeps between occasional glances.
 
-- `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. Only the name of a timer is kept, see Timers. The field and the window in front are not read.
+- `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. Only the name of a timer is kept, see Timers. With `helper.keep_talks` on, off at first, the Blood engine appends each talk to `buddy-history.jsonl` in the data folder: the words, what Buddy took them for, and the card that answered (`blood/engine/helper/ask/kept.blood`, `blood/engine/talk_store.blood`). It is there so that somebody can look at what went wrong, and nothing sends it anywhere. The field and the window in front are not read.
 - `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes. The Blood engine has the same in `blood/engine/runtime/talk.blood` and `blood/engine/helper/ask`.
 - `HelperAgent.swift` carries it out. `Apps.swift` lists and opens apps, `Screenshot.swift` starts the `screencapture` of macOS, and `Agenda.swift` writes the reminder and the event.
 
@@ -245,9 +245,21 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - When a question that was typed gets no answer, its words are back in a field, on the card that says why (`View.again`). Such a card stays like any other with typed words. A question that was only said has no field to go back to.
 - Onset does not learn from a correction that is made in one of these fields.
 
-While the card is open, a question that is typed or spoken takes the earlier questions and answers of that card along, as `earlier` in the JSON of the message: the last four, and no more than 4,000 characters, the oldest left out first. An answer goes along as the card showed it. A question that got no answer does not. The instructions call them data, as they do the titles. Once a question of the card was about the day, those titles go along with every follow-up, read again each time, because "and after that?" needs them as much as the question before it. A command said as a follow-up stays a command, and its card is a new one.
+**What was said before.** A question takes the talks before it along, as `earlier` in the JSON of the message: up to eight, and no more than 8,000 characters, the oldest left out first. Each is what the user said and what the card showed, also a card that no service made, such as the week. While the card is open they are those of the card, and after it those of the last two hours (`ask/past.blood`). The instructions call them data.
 
-The exchange is only in memory, in the desk: not in a file, the log or History. It is forgotten when the card closes, by Escape, its close button, Copy or its time, when another card or a dictation takes its place, and when another service answers. A card that the user holds, with its pin or with words in its field, keeps its exchange through a dictation. The recording of a spoken follow-up takes the place of the card too, so `Desk.talk_started` keeps the exchange for its words. Alerts wait for them. Without words it is forgotten 2 seconds after the recording. Only the Blood engine does this. In the Rust twin each question stands alone.
+- They are only in memory. A new start knows nothing of them. An answer goes along only to the service that gave it.
+- A talk that holds something of the user's own, such as the calendar or a window, goes along only when it is the last one and the question leans on it, as "and after that?" does (`question.stands_alone`). A question about the world never takes it, and so may be searched for.
+- After a talk about the day, a question that leans on it gets the day again for ten minutes, read again each time.
+- A question about what was dictated goes along with nothing. A screenshot and the state of the Mac are only named: "stays on the Mac".
+- The recording of a spoken follow-up takes the place of the card, so `Desk.talk_started` keeps the exchange for its words. Alerts wait for them.
+
+**What a service may have done.** The rules know many sentences and not all. When they take one for a question, the service may write a line that nobody sees in place of an answer (`ask/act.blood`), and the desk hands the next step out with `next_words`:
+
+- `DO_THIS: Remind me on Friday at 9 to book the flight`: the sentence goes through the rules as if the user had said it, so nothing can be done that the user cannot say. It never opens a web address. When titles, a window or pages of a search went along, only lists, reminders, timers and new events are done, which the card shows and Undo takes away.
+- `LOOK_AT: window` and `LOOK_AT: day`: the same question once more with that. The window needs `helper.read_window`, and without it the card asks for it.
+- "Ask Grok Bot to check" after a talk goes to the service first, which writes the whole question.
+
+**What to remember.** "Remember that I fly from Lisbon", "what do you know about me?", "forget that I fly from Lisbon", "forget everything about me" (`ask/facts.blood`). Up to 40 facts in the user's own words, in `buddy-facts.json` in the data folder. All go along with every question.
 
 A summary of threads is an answer too. A follow-up to it takes along what the card showed, and none of the messages behind it. A draft on the screen stays while the user talks, and what was asked before it is gone.
 

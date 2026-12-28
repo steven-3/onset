@@ -1,0 +1,111 @@
+/// What the user told Buddy to remember: "remember that I fly from Lisbon", "what do you know about me?", "forget that I
+/// fly from Lisbon". Each fact is in the user's own words, in a file on this Mac (`onset.engine.talk_store`), and goes
+/// along with every question to the service that answers.
+namespace onset.engine.helper.ask.facts
+
+const MOST: u64 = 40
+const FACT_CHARS: u64 = 200
+
+enum Wish {
+    Keep(str)
+    List
+    ForgetAll
+    /// What fits these words.
+    Forget(str)
+}
+
+priv const KEEP: [str; 3] = ["remember|note|memorize that", "keep in mind that?", "dont|do_not|never forget that"]
+/// Without "that", only what the user says of themselves: "remember the milk" is no fact.
+priv const KEEP_OWN: [str; 1] = ["remember|note"]
+priv const OWN: str = "i|im|ive|id|my|we|our|were"
+
+priv const LISTS: [str; 3] = [
+    "what do_you|you|did_you know|remember|learn|have|saved about|on me|us|myself?"
+    "what have i|we told you to_remember|about_me|about_myself?"
+    "what did i|we tell|ask you to_remember|about_me|about_myself"
+]
+priv const FORGET_ALL: [str; 2] = ["forget|delete|erase|clear everything|all you|that_you? know|remember|have|saved about|on? me?", "forget|delete|erase|clear everything|all about me"]
+priv const FORGET: [str; 2] = ["forget that|what_i_said_about|what_i_told_you_about|about|the_fact_that", "stop|dont|do_not remembering|remember that?"]
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if onset.engine.helper.ask.words.are(all, LISTS) { return .Some(.List) }
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    if onset.engine.helper.ask.words.are(words, FORGET_ALL) { return .Some(.ForgetAll) }
+    if onset.engine.helper.ask.words.furthest(words, 0, FORGET) is .Some(from) && from < words.len() && !stems(words[from..]).is_empty() { return .Some(.Forget(onset.engine.helper.ask.words.written(words[from..]))) }
+    let start = onset.engine.helper.ask.words.furthest(words, 0, KEEP)
+    if start is .None && onset.engine.helper.ask.words.furthest(words, 0, KEEP_OWN) is .Some(from) && onset.engine.helper.ask.words.follows(words, from, OWN) is .Some(_) { start = .Some(from) }
+    let from = start?
+    // "Remember that?"
+    if from + 2 > words.len() { return .None }
+    let fact = onset.engine.helper.tidy(onset.engine.helper.ask.words.written(words[from..]), FACT_CHARS)
+    let first = std.text.decode_char(fact, 0).len
+    .Some(.Keep("${onset.core.chars.uppercase(fact[..first])}${fact[first..]}"))
+}
+
+/// The words of a sentence that say what it is about.
+priv fn stems(words: [onset.engine.helper.ask.words.Word]) -> Vec<str> {
+    [it.low.clone() for it in words if !(it.low is "i" | "im" | "ive" | "id" | "me" | "my" | "we" | "our" | "that" | "is" | "am" | "are" | "was" | "a" | "an" | "the" | "it" | "this" | "to" | "of" | "in" | "on" | "at" | "and" | "for" | "you" | "about" | "with" | "have" | "has" | "do" | "from")]
+}
+
+/// The facts without those that have all of these words.
+fn without(all: Vec<str>, words: str) -> Vec<str> {
+    let wanted = stems(onset.engine.helper.ask.words.words_of(words))
+    if wanted.is_empty() { return all.clone() }
+    let left: Vec<str> = []
+    for fact in all {
+        let has = stems(onset.engine.helper.ask.words.words_of(fact))
+        let fits = true
+        for one in wanted { if !has.contains(one) { fits = false } }
+        if !fits { left.push(fact.clone()) }
+    }
+    left
+}
+
+/// With what the service is told. "" without any.
+fn about(all: Vec<str>) -> str { if all.is_empty() { "" } else { "The user once asked you to remember this about them. Use it when it helps, and do not mention it otherwise: ${std.json.encode(all)}" } }
+
+struct Facts {
+    all: Vec<str> = []
+    is_read: bool = false
+    /// They changed and are not in the file yet.
+    is_new: bool = false
+}
+
+/// Before the first words, with what the file has.
+pub fn onset.engine.helper.Desk.know(mut d: onset.engine.helper.Desk, facts: Vec<str>) { d.ask.facts = Facts { all: facts.clone(), is_read: true } }
+
+pub fn onset.engine.helper.Desk.needs_facts(d: onset.engine.helper.Desk) -> bool { !d.ask.facts.is_read }
+
+/// All of them, when the file is to be written again.
+pub fn onset.engine.helper.Desk.new_facts(mut d: onset.engine.helper.Desk) -> Option<Vec<str>> { if std.mem.replace(mut d.ask.facts.is_new, false) { .Some(d.ask.facts.all.clone()) } else { .None } }
+
+pub fn onset.engine.helper.Desk.facts_not_written(mut d: onset.engine.helper.Desk) { d.ask.facts.is_new = true }
+
+fn onset.engine.helper.Desk.fact_card(mut d: onset.engine.helper.Desk, wish: Wish) -> onset.engine.helper.Alert {
+    let before = d.ask.facts.all.clone()
+    match wish {
+        .Keep(fact) => {
+            d.ask.facts.all = [it.clone() for it in before if it != fact]
+            d.ask.facts.all.push(fact.clone())
+            d.ask.facts.all.drop_front(d.ask.facts.all.len().saturating_sub(MOST))
+            d.ask.facts.is_new = true
+            onset.engine.helper.ask.card(.Finished, onset.core.copy.FACT_KEPT, fact)
+        }
+        .List => {
+            if before.is_empty() { return onset.engine.helper.ask.card(.Hint, onset.core.copy.FACT_NONE, onset.core.copy.FACT_NONE_ABOUT) }
+            let rows = [onset.engine.helper.Row { when: "", title: before[before.len() - 1 - i].clone() } for i in 0..before.len()]
+            onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most(rows, onset.engine.helper.ask.ROWS_AHEAD), ..onset.engine.helper.ask.card(.List, onset.core.copy.FACTS, "") }
+        }
+        .ForgetAll | .Forget(_) => {
+            let left: Vec<str> = if wish is .Forget(words) { without(before, words) } else { [] }
+            if left.len() == before.len() { return onset.engine.helper.ask.card(.Hint, onset.core.copy.FACT_NOT_KNOWN, "") }
+            let gone = [it.clone() for it in before if !left.contains(it)]
+            d.ask.facts.all = left
+            d.ask.facts.is_new = true
+            onset.engine.helper.ask.card(.Finished, onset.core.copy.FACT_FORGOTTEN, if gone.len() == 1 { gone[0] } else { "" })
+        }
+    }
+}

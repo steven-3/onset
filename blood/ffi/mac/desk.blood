@@ -39,8 +39,22 @@ pub fn new(input: [u8]) -> onset.engine.helper.Desk fails { onset.core.error.Inf
     onset.engine.helper.Desk.new(start.servers, start.told)
 }
 
+/// Where the talks are kept.
+fn talks() -> str needs { std.sys.Env } fails { onset.core.error.InflectError } { onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?.talks_path() }
+
+fn facts() -> str needs { std.sys.Env } fails { onset.core.error.InflectError } { onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?.facts_path() }
+
+/// The answer of Buddy matters more than its place in the file, so a disk that is full takes nothing from it.
+fn keep(talk: Option<onset.engine.helper.ask.Kept>) needs { onset.engine.agents.Needs, std.sys.Env } { if talk is .Some(it) { let _ = (try { onset.engine.talk_store.append(talks()?, it)? }).is_ok() } }
+
 /// A frame for the helper is an answer in bytes, everything else JSON.
 pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } fails { onset.core.error.InflectError } {
+    let answered = carry_out(mut d, what, input, to)?
+    keep(d.kept())
+    answered
+}
+
+fn carry_out(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 needs { Needs } fails { onset.core.error.InflectError } {
     match what {
         "is_needed" => to.say(d.is_needed())
         "started" => to.bytes(d.started())
@@ -56,24 +70,35 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         }
         "talked" => {
             let it: Talk = onset.ffi.mac.calls.read(input)?
+            if d.needs_facts() { d.know(if (try onset.engine.storage.read_json<Vec<str>>(facts()?)) is .Ok(.Some(all)) { all.clone() } else { [] }) }
+            keep(d.keep_words(it.words, it.choice, it.now))
             let order = d.talked(it.words, it.choice, it.service, it.zone, it.now)
             d.sent_out(order)
+            d.keep_order(order, it.service)
+            // What the disk did not take is tried again with the next words.
+            if d.new_facts() is .Some(all) && (try onset.engine.storage.write_text(facts()?, std.json.encode(all))) is .Err(_) { d.facts_not_written() }
             to.say(order)
         }
         "chat_waits" => to.say(d.chat_waits(onset.ffi.mac.calls.read<str>(input)?))
         "next_words" => to.say(d.next_words(onset.ffi.mac.calls.read<u64>(input)?))
         "pick_app" => {
             let it: Apps = onset.ffi.mac.calls.read(input)?
-            to.say(d.pick_app(it.apps, it.now))
+            let order = d.pick_app(it.apps, it.now)
+            d.keep_order(order, .None)
+            to.say(order)
         }
         "take_selection" => {
             let it: Selection = onset.ffi.mac.calls.read(input)?
-            to.say(d.take_selection(it.found, it.now))
+            let order = d.take_selection(it.found, it.now)
+            d.keep_order(order, .None)
+            to.say(order)
         }
         "replace" => to.say(d.replace())
         "pick_reminder" => {
             let it: Reminders = onset.ffi.mac.calls.read(input)?
-            to.say(d.pick_reminder(it.reminders, it.now))
+            let order = d.pick_reminder(it.reminders, it.now)
+            d.keep_order(order, .None)
+            to.say(order)
         }
         "pick" => {
             let it: OfThread = onset.ffi.mac.calls.read(input)?
@@ -107,6 +132,16 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         }
         "place" => to.say(d.place(onset.ffi.mac.calls.read<str>(input)?))
         "connections" => to.say(d.connections(onset.ffi.mac.calls.read<onset.engine.helper.connections.Around>(input)?))
+        // The file, when there is one.
+        "kept_talks" => {
+            let path = talks()?
+            let there: Option<str> = if onset.engine.talk_store.is_there(path) { .Some(path) } else { .None }
+            to.say(there)
+        }
+        "clear_talks" => {
+            onset.engine.talk_store.clear(talks()?)?
+            to.say(Done {})
+        }
         "agenda_link" => {
             let it: Linked = onset.ffi.mac.calls.read(input)?
             to.say(d.agenda_link(it.id, it.joins))

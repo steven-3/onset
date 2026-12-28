@@ -393,6 +393,8 @@ pub struct HelperSettings {
     pub write_threads: bool = false
     /// A question about what the user sees may take the text of the window in front to the service in `answers`.
     pub read_window: bool = false
+    /// What is said to Buddy and what he answers goes into a file on this Mac.
+    pub keep_talks: bool = false
     /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain and not here.
     pub web_search: Option<str> = .None
     /// The place that the user named last when they asked for the weather, for a question without one.

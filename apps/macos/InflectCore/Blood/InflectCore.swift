@@ -358,6 +358,11 @@ public final class FfiHelperDesk: Sendable {
         (try? frame("disconnect_agent", ["id": id, "program": program])) ?? Data()
     }
 
+    /// The file with the talks that were kept, when there is one.
+    public func keptTalks() -> String? { (try? ask("kept_talks") as String?) ?? nil }
+
+    public func clearTalks() throws { try order("clear_talks") }
+
     /// Where a session of an agent is open.
     public func place(id: String) -> FfiAgentPlace? { (try? ask("place", id) as FfiAgentPlace?) ?? nil }
 

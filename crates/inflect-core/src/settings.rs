@@ -577,6 +577,8 @@ pub struct HelperSettings {
     pub write_threads: bool,
     /// A question about what the user sees may take the text of the window in front to the service in `answers`.
     pub read_window: bool,
+    /// What is said to Buddy and what he answers goes into a file on this Mac.
+    pub keep_talks: bool,
     /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain
     /// and not here.
     pub web_search: Option<String>,
@@ -609,6 +611,7 @@ impl Default for HelperSettings {
             read_threads: false,
             write_threads: false,
             read_window: false,
+            keep_talks: false,
             web_search: None,
             weather_place: None,
             told: Vec::new(),
