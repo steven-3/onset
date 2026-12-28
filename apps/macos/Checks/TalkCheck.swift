@@ -257,8 +257,8 @@ extension Behavior {
         let sample = HelperSample()
         sample.say(question)
         let thinking = sample.view().alert!
-        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth."
-        let long = first + " The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again."
+        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth. At its closest the Moon is about 363,000 kilometres away, and at its farthest about 406,000. A passenger jet would need more than 16 days for the trip without a stop."
+        let long = first + " The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again, which is also why a full Moon near its closest point looks somewhat larger and brighter in the sky than one at the far end of the orbit, although few people would notice."
         sample.say(question, { .answered(id: $0, answer: long) })
         let reply = sample.view().alert!
         precondition(reply.line == first)
@@ -283,7 +283,7 @@ extension Behavior {
             pill.receive(.statusChanged(.ready))
             pill.tell(thinking, question: question)
             precondition(view.accessibilityLabel() == "Thinking…" && view.accessibilityValue() as? String == question)
-            for count in [5, 14, 42, 58, reply.line.count, 240, 243, 246, 249, 252, 255] {
+            for count in [5, 14, 42, 58, reply.line.count, 490, 495, 500, 505, 510, 515] {
                 var next = reply
                 next.line = String(long.prefix(count))
                 next.step = .nothing
