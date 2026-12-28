@@ -90,9 +90,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     app?.store.modelKind = .speech
                     app?.open(.models)
                 case .helperSettings:
-                    let app = NSApp.delegate as? Application
-                    app?.store.tab = .helper
-                    app?.open(.settings)
+                    (NSApp.delegate as? Application)?.open(.buddy)
                 case .openWindow: (NSApp.delegate as? Application)?.reopen()
                 case .result, .failure: break
                 }
@@ -270,12 +268,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func openSetup() {
         show(setup: true) {
-            Setup { [weak self] in
-                guard let self else { return }
-                if !store.engine.isDemo && !Self.isolated { UserDefaults.standard.set(true, forKey: "CompletedSetup") }
-                store.showHint()
-                window?.close()
-            }
+            Setup(meetBuddy: { [weak self] in self?.finishSetup(buddy: true) },
+                  finish: { [weak self] in self?.finishSetup(buddy: false) })
+        }
+    }
+
+    private func finishSetup(buddy: Bool) {
+        if !store.engine.isDemo && !Self.isolated { UserDefaults.standard.set(true, forKey: "CompletedSetup") }
+        if buddy { open(.buddy) }
+        else {
+            store.showHint()
+            window?.close()
         }
     }
 

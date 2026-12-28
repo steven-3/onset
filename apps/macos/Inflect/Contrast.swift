@@ -30,7 +30,7 @@ enum Contrast {
                 }
                 // The brightest and darkest possible desktops bound the contrast of each tint.
                 let desktop: NSColor = appearance == .darkAqua ? .white : .black
-                func over(_ pair: DesignTokens.ColorPair, _ base: NSColor) -> NSColor {
+                @MainActor func over(_ pair: DesignTokens.ColorPair, _ base: NSColor) -> NSColor {
                     let color = Ink.color(pair).usingColorSpace(.sRGB)!
                     return base.usingColorSpace(.sRGB)!.blended(withFraction: color.alphaComponent, of: color.withAlphaComponent(1))!
                 }

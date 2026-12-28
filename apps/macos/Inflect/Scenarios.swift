@@ -237,11 +237,12 @@ extension SnapshotRenderer {
                 client.deleteProvider(plan.id)
                 store.reload()
             }
+            try workspace("buddy", .buddy)
             for tab in SettingsTab.allCases {
                 store.tab = tab
                 try workspace(String(describing: tab), .settings, height: tab == .general ? Self.wholePage : LayoutSize.window.height)
             }
-            for step in [SetupStep.welcome, .access, .model, .test] {
+            for step in [SetupStep.welcome, .access, .model, .test, .buddy] {
                 try render("setup-\(step)") {
                     Setup(step: step, downloading: scenario.downloadingModel, finish: {})
                 }
@@ -327,7 +328,7 @@ extension SnapshotRenderer {
                     store.section = section
                     try window("compact-" + section.rawValue.lowercased(), size: LayoutSize.compactWindow) { Workspace() }
                 }
-                for tab in [SettingsTab.general, .helper, .privacy] {
+                for tab in [SettingsTab.general, .privacy] {
                     store.tab = tab
                     try window("compact-\(tab)", size: LayoutSize.compactWindow) { Workspace() }
                 }
@@ -629,8 +630,7 @@ extension SnapshotRenderer {
             }
         }
 
-        store.section = .settings
-        store.tab = .helper
+        store.section = .buddy
         let services = [ProviderConfig(id: "a", name: "OpenRouter", kind: .openAiCompatible(baseUrl: "https://openrouter.ai/api/v1", model: "m", key: nil)),
                         ProviderConfig(id: "b", name: "Groq", kind: .openAiCompatible(baseUrl: "https://api.groq.com/openai/v1", model: "m", key: nil))]
         let before = store.settings
@@ -705,8 +705,7 @@ extension SnapshotRenderer {
             }
         }
 
-        store.section = .settings
-        store.tab = .helper
+        store.section = .buddy
         for (name, calendar, reminders) in [
             ("off", nil, nil), ("on", .granted, .granted), ("refused", .limited, .refused), ("asking", .asking, .unasked),
         ] as [(String, AgendaAccess?, AgendaAccess?)] {
@@ -779,8 +778,7 @@ extension SnapshotRenderer {
         }
 
         // Settings, without a machine and with one or two in every standing.
-        store.section = .settings
-        store.tab = .helper
+        store.section = .buddy
         func settings(_ name: String) throws {
             let size = CGSize(width: LayoutSize.window.width, height: 1200)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {

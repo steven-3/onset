@@ -102,6 +102,7 @@ struct Workspace: View {
             case .modes: ModesPage()
             case .vocabulary: VocabularyPage()
             case .models: ModelsPage()
+            case .buddy: BuddyPage()
             case .settings: SettingsPage()
             }
         }

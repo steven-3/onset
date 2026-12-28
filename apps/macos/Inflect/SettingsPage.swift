@@ -248,10 +248,6 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: Space.section) {
                     switch store.tab {
                     case .general: general
-                    case .helper:
-                        TalkGroup()
-                        AgendaGroup()
-                        HelperGroup()
                     case .privacy: privacy
                     case .about: about
                     }
