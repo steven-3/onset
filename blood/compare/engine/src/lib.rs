@@ -397,13 +397,33 @@ impl Engine {
     }
 
     pub fn answer(&self, system: &str, user: &str, on_part: world::Parts) -> std::result::Result<String, NoAnswer> {
+        self.ask(&json!({ "system": system, "user": user }), on_part)
+    }
+
+    /// Only Blood lets a question be looked up.
+    pub fn answer_or_look_up(&self, question: &Value) -> std::result::Result<String, NoAnswer> {
+        self.ask(question, &mut |_| ())
+    }
+
+    pub fn connect_search(&self, key: &str) -> Result<()> {
+        self.run("connect_search", &key)
+    }
+
+    pub fn disconnect_search(&self) -> Result<()> {
+        self.run("disconnect_search", &())
+    }
+
+    pub fn test_search(&self) -> Result<ConnectionVerdict> {
+        self.call::<world::Verdict>("test_search", &()).map(Into::into)
+    }
+
+    fn ask(&self, asked: &Value, on_part: world::Parts) -> std::result::Result<String, NoAnswer> {
         #[derive(serde::Deserialize)]
         struct Answered {
             text: String,
             why: Option<String>,
         }
-        let asked = serde_json::json!({ "system": system, "user": user });
-        match world::with_parts(on_part, || self.call::<Answered>("answer", &asked)) {
+        match world::with_parts(on_part, || self.call::<Answered>("answer", asked)) {
             Ok(Answered { text, why: None }) => Ok(text),
             Ok(Answered { why, .. }) => Err(match why.as_deref() {
                 Some("Off") => NoAnswer::Off,

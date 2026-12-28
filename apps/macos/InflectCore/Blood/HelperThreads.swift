@@ -121,11 +121,39 @@ public struct FfiThreadQuestion: Hashable, Sendable, Codable {
     public var id: UInt64
     public var system: String
     public var user: String
+    /// See `FfiTalkOrder.ask`. A question about threads has none.
+    public var search: FfiQuestionSearch?
+    /// The engine puts the text of the window in front into the question. This side never sees it.
+    public var window = false
 
-    public init(id: UInt64, system: String, user: String) {
+    public init(id: UInt64, system: String, user: String, search: FfiQuestionSearch? = nil, window: Bool = false) {
         self.id = id
         self.system = system
         self.user = user
+        self.search = search
+        self.window = window
+    }
+}
+
+/// What a question needs that may be looked up. The engine made it and reads it again.
+public struct FfiQuestionSearch: Hashable, Sendable, Codable {
+    public var itself: String
+    public var asks: String
+    public var reads: String
+    public var message: String
+}
+
+/// A page that the answer on the card cites. The address is always https.
+public struct FfiSource: Hashable, Sendable, Codable {
+    public var host: String
+    public var url: String
+    /// What its button does.
+    public var label: String
+
+    public init(host: String, url: String, label: String) {
+        self.host = host
+        self.url = url
+        self.label = label
     }
 }
 
@@ -140,13 +168,15 @@ public struct FfiThreadsView: Hashable, Sendable, Codable {
     public var ask: FfiThreadQuestion?
     /// The question that the card could not answer, for its field.
     public var again: String
+    public var sources: [FfiSource]
 
-    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?, again: String) {
+    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?, again: String, sources: [FfiSource] = []) {
         self.card = card
         self.writing = writing
         self.answerable = answerable
         self.answer = answer
         self.ask = ask
         self.again = again
+        self.sources = sources
     }
 }

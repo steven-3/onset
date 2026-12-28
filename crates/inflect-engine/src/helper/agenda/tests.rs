@@ -707,7 +707,7 @@ fn the_items_are_read_again_every_day() {
     assert!(!bench.read().view().read_again);
     let (from, to) = agenda_span(&bench.zone, bench.now);
     assert_eq!(from, midnight - 24 * HOUR);
-    assert_eq!(to, midnight + 48 * HOUR);
+    assert_eq!(to, midnight + 15 * 24 * HOUR);
 }
 
 #[test]

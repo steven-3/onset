@@ -38,6 +38,7 @@ nonisolated enum EngineOperation: Codable {
     case deleteProvider(ProviderId)
     case testConnection(ProviderId)
     case saveAPIKey(String, SecretRef)
+    case connectSearch(String), disconnectSearch, testSearch
     case chatgptStatus, startChatgptSignIn(Bool), cancelChatgptSignIn, disconnectChatgpt
     case polish(String, ModeId)
     case check(PermissionKind)
@@ -93,6 +94,9 @@ nonisolated enum EngineOperation: Codable {
         case let .deleteProvider(id): try engine.deleteProvider(id)
         case let .testConnection(id): return try encoder.encode(try await engine.testConnection(id))
         case let .saveAPIKey(key, ref): try engine.saveAPIKey(key, for: ref)
+        case let .connectSearch(key): try engine.connectSearch(key: key)
+        case .disconnectSearch: try engine.disconnectSearch()
+        case .testSearch: return try encoder.encode(try await engine.testSearch())
         case .chatgptStatus: return try encoder.encode(try await engine.chatgptStatus())
         case let .startChatgptSignIn(another): return try encoder.encode(try await engine.startChatgptSignIn(anotherAccount: another))
         case .cancelChatgptSignIn: try await engine.cancelChatgptSignIn()
@@ -161,6 +165,9 @@ final class PanelClient: EngineClient {
     func deleteProvider(_ id: ProviderId) throws { try connection.perform(.deleteProvider(id)) }
     func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict { try await connection.run(.testConnection(id)) }
     func saveAPIKey(_ key: String, for ref: SecretRef) throws { try connection.perform(.saveAPIKey(key, ref)) }
+    func connectSearch(key: String) throws { try connection.perform(.connectSearch(key)) }
+    func disconnectSearch() throws { try connection.perform(.disconnectSearch) }
+    func testSearch() async throws -> ConnectionVerdict { try await connection.run(.testSearch) }
     func chatgptStatus() async throws -> ChatGptStatus { try await connection.run(.chatgptStatus) }
     func startChatgptSignIn(anotherAccount: Bool) async throws -> String { try await connection.run(.startChatgptSignIn(anotherAccount)) }
     func cancelChatgptSignIn() async throws { let _: Bool = try await connection.run(.cancelChatgptSignIn) }

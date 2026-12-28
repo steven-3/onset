@@ -84,6 +84,10 @@ pub struct LlmRequest {
     pub deadline_ns: u64
     /// A question may take a moment of thought. A dictation may not.
     pub thinks: bool = false
+    /// The instructions in place of `system_prompt` for a service that can search the web, which then may. Only a
+    /// question to Buddy has them, and only one that carries nothing of the user's. A service without a search does
+    /// not look at them.
+    pub search_prompt: Option<str> = .None
 }
 
 pub fn LlmRequest.remaining_ns(r: LlmRequest, now_ns: u64) -> u64 { r.deadline_ns.saturating_sub(now_ns) }
@@ -96,6 +100,8 @@ pub struct LlmResponse {
     pub infer_ms: u32
     pub prompt_tokens: Option<u32>
     pub completion_tokens: Option<u32>
+    /// The addresses that the answer cites, as the service gave them. They are not to be trusted.
+    pub sources: Vec<str> = []
 }
 
 @derive(std.Json, Copy, Eq)
@@ -135,17 +141,19 @@ pub struct ScreenText {
     /// The text of the focused field right before the cursor, and right after it.
     pub before_cursor: str = ""
     pub after_cursor: str = ""
+    /// What the user has selected in the focused field.
+    pub selected: str = ""
     /// The visible text in pieces, those nearest to the cursor first.
     pub pieces: Vec<str> = []
 }
 
 pub fn ScreenText.is_empty(t: ScreenText) -> bool {
-    t.window_title is .None && t.before_cursor.len() == 0 && t.after_cursor.len() == 0 && t.pieces.len() == 0
+    t.window_title is .None && t.before_cursor.len() == 0 && t.after_cursor.len() == 0 && t.selected.len() == 0 && t.pieces.len() == 0
 }
 
 impl Show for ScreenText {
     fn show(x: ScreenText, mut s: str) {
-        let bytes = x.before_cursor.len() + x.after_cursor.len()
+        let bytes = x.before_cursor.len() + x.after_cursor.len() + x.selected.len()
         for piece in x.pieces { bytes += piece.len() }
         s.push("ScreenText(${x.pieces.len()} pieces, $bytes bytes)")
     }
@@ -277,7 +285,8 @@ pub service LlmProvider {
     /// Reads the start of a request that is about to come, so that the request itself has less to read. `req`
     /// holds the instructions and no transcript.
     fn prime(_id: onset.core.ids.ProviderId, _req: LlmRequest) fails { onset.core.error.InflectError } {}
-    /// Gives every piece of the answer to `on_token` as it comes, and ends early when that says `false`.
+    /// Gives every piece of the answer to `on_token` as it comes, and ends early when that says `false`. An empty piece
+    /// says that the service searches the web, and that what it wrote before was not the answer yet.
     fn complete(id: onset.core.ids.ProviderId, req: LlmRequest, on_token: str -> bool) -> LlmResponse fails { onset.core.error.InflectError }
 }
 

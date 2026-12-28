@@ -23,6 +23,9 @@ pub enum ProviderKind {
     }
 }
 
+/// Whether the service can search the web by itself. An account or a model may still not be allowed to.
+pub fn ProviderKind.can_search(k: ProviderKind) -> bool { k is .ChatGpt { .. } | .Anthropic { .. } }
+
 /// Where its API key, or its sign-in, is kept.
 pub fn ProviderKind.key(k: ProviderKind) -> Option<onset.core.ids.SecretRef> {
     match k {

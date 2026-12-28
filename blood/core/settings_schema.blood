@@ -232,7 +232,7 @@ pub struct NonUserFacingSetting {
     pub reason: str
 }
 
-pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 10] = [
+pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 11] = [
     NonUserFacingSetting {
         id: "modes"
         reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`."
@@ -268,6 +268,10 @@ pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 10] = [
     NonUserFacingSetting {
         id: "helper.servers"
         reason: "The connected T3 Code machines, added and removed under T3 Code in Settings."
+    },
+    NonUserFacingSetting {
+        id: "helper.web_search"
+        reason: "The connected web search, set and removed with its key under Web search on the Buddy page."
     },
     NonUserFacingSetting {
         id: "helper.told"
@@ -641,6 +645,15 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default_value: .ListItem(.None)
             platforms: [.MacOs]
         },
+        SettingDescriptor {
+            id: "helper.read_window"
+            group: .Talk
+            label: "See the window in front"
+            help: "Ask about what is on your screen. Buddy then sends the text of that window along, without passwords and codes, and never from private windows."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.read_window)
+            platforms: [.MacOs]
+        },
     ]
 }
 
@@ -680,6 +693,7 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "helper.failed" => .Bool(s.helper.failed)
         "helper.read_threads" => .Bool(s.helper.read_threads)
         "helper.write_threads" => .Bool(s.helper.write_threads)
+        "helper.read_window" => .Bool(s.helper.read_window)
         "helper.calendar" => .Bool(s.helper.calendar)
         "helper.events" => .Bool(s.helper.events)
         "helper.flights" => .Bool(s.helper.flights)
@@ -811,6 +825,7 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "helper.failed" => { s.helper.failed = on }
                 "helper.read_threads" => { s.helper.read_threads = on }
                 "helper.write_threads" => { s.helper.write_threads = on }
+                "helper.read_window" => { s.helper.read_window = on }
                 "helper.calendar" => { s.helper.calendar = on }
                 "helper.events" => { s.helper.events = on }
                 "helper.flights" => { s.helper.flights = on }

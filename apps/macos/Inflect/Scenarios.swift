@@ -489,7 +489,7 @@ final class HelperSample {
         let order = desk.talked(words: words, choice: choice, service: service,
                                 zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: false), now: now)
         var asked: UInt64 = 0
-        if case .ask(let id, _, _) = order { asked = id }
+        if case .ask(let id, _, _, _, _) = order { asked = id }
         if let done { desk.talkDone(done: done(asked), now: now) }
     }
 }
@@ -662,6 +662,21 @@ extension SnapshotRenderer {
             }
         }
         store.chatgpt = nil
+        // The web search, from the key to a key that is not taken.
+        store.update { ($0.providers, $0.helper.talk, $0.helper.answers) = (Array(services.prefix(1)), true, "a") }
+        for (name, key, verdict) in [("off", nil, nil), ("on", .fine, nil), ("refused", .refused, .badKey(detail: "Invalid API key."))] as [(String, FfiSearchKey?, ConnectionVerdict?)] {
+            if key == nil { client.disconnectSearch() } else { client.connectSearch(key: "") }
+            client.helper.connections = sample.desk.connections(around: FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false, search: key))
+            store.reload()
+            let size = CGSize(width: LayoutSize.window.width, height: 900)
+            try writePair(to: folder, name: "search-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+            }
+            try writePair(to: folder, name: "search-sheet-" + name) {
+                ZStack { if wallpaper == nil { Onset.desktop }; SearchSheet(example: verdict).windowSurface() }.onset(store).environment(\.appearsActive, true)
+            }
+        }
+        client.disconnectSearch()
         store.update { $0 = before }
         client.helper = HelperState()
     }

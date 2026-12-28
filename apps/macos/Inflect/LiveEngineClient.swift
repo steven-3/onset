@@ -200,6 +200,9 @@ final class LiveEngineClient: EngineClient {
     func saveAPIKey(_ key: String, for ref: SecretRef) throws {
         try handle.setProviderApiKey(keyRef: ref.value, secret: key)
     }
+    func connectSearch(key: String) throws { try handle.connectSearch(key: key) }
+    func disconnectSearch() throws { try handle.disconnectSearch() }
+    func testSearch() async throws -> ConnectionVerdict { try await run { try $0.testSearch() } }
     func check(_ permission: PermissionKind) -> PermissionState { handle.checkPermission(kind: permission.record) }
     func request(_ permission: PermissionKind) async throws -> PermissionState {
         let kind = permission.record
@@ -247,8 +250,8 @@ final class LiveEngineClient: EngineClient {
         edit(&record.helper)
         do { try handle.updateSettings(settings: record) } catch { observer?(.error(error.userMessage)) }
     }
-    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
-        (try? await run { $0.answer(id: id, system: system, user: user, desk: desk, parts: AnswerParts(part)) }) ?? .notAnswered(id: id, why: .failed)
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
+        (try? await run { $0.answer(id: question.id, system: question.system, user: question.user, search: question.search, desk: desk, parts: AnswerParts(part)) }) ?? .notAnswered(id: question.id, why: .failed)
     }
     func turn(_ setting: String, on: Bool) {
         do { try handle.setSetting(id: setting, value: .bool(value: on)) } catch { observer?(.error(error.userMessage)) }

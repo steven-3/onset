@@ -7,7 +7,7 @@ priv fn write_slowly(to: std.sync.Sink<Said>) needs { std.sys.Clock } {
         pause(MS)
     }
     pause(500 * MS)
-    let _ = to.try_send(.Done(.Ok("whole"))).is_ok()
+    let _ = to.try_send(.Done(.Ok(Answered { text: "whole" }))).is_ok()
 }
 
 test "a fast answer is told in few parts and a slow one leaves no word behind" {
@@ -32,7 +32,7 @@ test "a fast answer is told in few parts and a slow one leaves no word behind" {
             }
         }
         std.sync.Channel.release(move said)
-        assert answer is .Ok("whole")
+        assert answer is .Ok(whole) && whole.text == "whole"
         assert parts[parts.len() - 1] == "word ".repeat(200)
         for at in 1..parts.len() { assert times[at] - times[at - 1] >= PART_PAUSE && parts[at].starts_with(parts[at - 1]) }
     }
@@ -93,4 +93,120 @@ test "a silent service is given up as soon as nobody waits, though its request a
         }
         std.sync.Channel.release(move said)
     }
+}
+
+test "a search takes back what was written before it" {
+    let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+    let to = said.sink()
+    for it in [Said.More("Let me look."), .Searching, .More("The Foxes."), .Done(.Ok(Answered { text: "The Foxes.", sources: ["https://scores.example.com"] }))] { let _ = to.try_send(it.clone()).is_ok() }
+    let parts: Vec<str> = []
+    assert listen(said, { => false }, { text => parts.push(text.clone()) }) is .Ok(made) && made.sources.len() == 1
+    assert parts.contains("") && !parts.contains("Let me look.The Foxes.")
+    std.sync.Sink.release(move to)
+    std.sync.Channel.release(move said)
+}
+
+/// What a made-up service answers to one request, in these pieces.
+priv struct Spoken { pieces: Vec<str>, fails: bool = false }
+
+/// The service and the search of the web, and what they were asked.
+priv struct Script { answers: Vec<Spoken>, found: Result<Vec<onset.search.parallel.Page>, onset.search.parallel.Trouble>, requests: Vec<onset.core.ports.LlmRequest> = [], searches: Vec<str> = [] }
+
+layer Writers.Scripted(script: Shared<Mutex<Script>>): Writers {
+    fn build(_shelf: ShelfAt, _config: onset.core.provider.ProviderConfig, _models_dir: str, _warm: onset.core.settings.WarmPolicy) -> Writer fails { onset.core.error.InflectError } { Writer { id: 1 } }
+    fn check(_shelf: ShelfAt, _config: onset.core.provider.ProviderConfig, _models_dir: str, _timeout_ns: u64) -> onset.llm.http.Verdict { .Works }
+    fn hold(_writer: Writer) {}
+    fn let_go(_writer: Writer) {}
+    fn complete(_writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } {
+        let now = script.with_mutex({ mut s =>
+            s.requests.push(request.clone())
+            s.answers[s.requests.len() - 1].clone()
+        })
+        if now.fails { fail .Network("no route") }
+        let text = ""
+        for piece in now.pieces {
+            if is_cancelled() { fail .Llm("request cancelled") }
+            on_words(piece)
+            text.push(piece)
+        }
+        onset.core.ports.LlmResponse { text, infer_ms: 1, prompt_tokens: .None, completion_tokens: .None }
+    }
+}
+
+layer onset.engine.adapters.WebSearch.Scripted(script: Shared<Mutex<Script>>): onset.engine.adapters.WebSearch {
+    fn find(key: str, queries: [str], deadline_ns: u64, _is_cancelled: () -> bool) -> Vec<onset.search.parallel.Page> fails { onset.search.parallel.Trouble } {
+        assert key == "made-up-key" && deadline_ns <= std.perf.now_ns() + FIND_LIMIT
+        let made = script.with_mutex({ mut s =>
+            s.searches.push(std.text.join(queries.to_vec(), "/"))
+            s.found.clone()
+        })
+        made?
+    }
+    fn check(_key: str, _timeout_ns: u64) -> onset.llm.http.Verdict { .Works }
+}
+
+priv fn pages() -> Vec<onset.search.parallel.Page> { [onset.search.parallel.Page { url: "$scheme://$name.example/1", title: .None, publish_date: .None, excerpts: ["About $name."] } for (scheme, name) in [("https", "one"), ("http", "open"), ("https", "two"), ("https", "three")]] }
+
+/// How a question went that may be looked up.
+priv struct Went { answer: Result<Answered, NoAnswer>, parts: Vec<str>, requests: Vec<onset.core.ports.LlmRequest>, searches: Vec<str> }
+
+priv fn looked_up(answers: Vec<Spoken>, found: Result<Vec<onset.search.parallel.Page>, onset.search.parallel.Trouble>, is_heard: bool = true) -> Went {
+    let script = Shared.new_mutex(Script { answers: answers.clone(), found: found.clone() })
+    let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+    let to = said.sink()
+    if !is_heard { said.close() }
+    let search = onset.engine.helper.ask.question.Search { itself: "itself", asks: "asks", reads: "reads", message: "{\"question\":\"Who won?\",\"earlier\":[]}" }
+    let request = onset.core.ports.LlmRequest { system_prompt: "plain", user_prompt: "Who won?", max_tokens: 99, temperature: 0.2, deadline_ns: std.perf.now_ns() + SECOND, thinks: true }
+    let answer = provide { Writers.Scripted(script), onset.engine.adapters.WebSearch.Scripted(script) } { look_up(Writer { id: 1 }, request, Lookup { key: "made-up-key", search }, to) }
+    let _ = to.try_send(.Done(answer.clone())).is_ok()
+    let parts: Vec<str> = []
+    if is_heard { let _ = listen(said, { => false }, { text => parts.push(text.clone()) }).is_ok() }
+    std.sync.Sink.release(move to)
+    std.sync.Channel.release(move said)
+    let went = script.with_mutex({ mut s => Went { answer: answer.clone(), parts: parts.clone(), requests: s.requests.clone(), searches: s.searches.clone() } })
+    Shared.release_mutex(move script)
+    went
+}
+
+test "a question that needs no search is answered at once, and nothing is searched" {
+    let went = looked_up([Spoken { pieces: ["Sea", "rching is ", "fun. S", "o it is."] }], .Err(.Failed))
+    assert went.answer is .Ok(made) && made.text == "Searching is fun. So it is." && made.sources.is_empty() && made.searched is .No
+    assert went.requests.len() == 1 && went.requests[0].system_prompt == "asks" && went.requests[0].search_prompt is .None && went.searches.is_empty()
+    assert !went.parts.contains("")
+}
+
+test "a service that asks for a search gets the pages once, and the card shows the ones it used" {
+    let went = looked_up([Spoken { pieces: ["I look. ", "SEA", "RCH: Foxes score | Foxes", " game"] }, Spoken { pieces: ["The Foxes [2].", "\nSOUR", "CES: 2, 3"] }], .Ok(pages()))
+    let .Ok(made) = went.answer else { assert false }
+    assert made.text == "The Foxes." && made.searched is .Found
+    // The one that is not https got no number.
+    assert made.sources == ["https://two.example/1", "https://three.example/1"]
+    assert went.searches == ["Foxes score/Foxes game"] && went.requests.len() == 2 && went.requests[1].system_prompt == "reads"
+    assert went.requests[1].user_prompt.contains("\"number\":2,\"title\":\"\",\"site\":\"two.example\"") && !went.requests[1].user_prompt.contains("open")
+    for part in went.parts { for hidden in ["SEA", "SOUR", "Foxes score", "[2"] { assert !part.contains(hidden) } }
+    assert went.parts.contains("") && went.requests[1].deadline_ns > went.requests[0].deadline_ns
+}
+
+test "a second wish to search is not followed and not shown" {
+    let went = looked_up([Spoken { pieces: ["SEARCH: Foxes"] }, Spoken { pieces: ["Not clear yet. SEARCH: Foxes again"] }], .Ok(pages()))
+    assert went.answer is .Ok(made) && made.text == "Not clear yet." && made.sources == ["https://one.example/1", "https://two.example/1"] && went.searches.len() == 1 && went.requests.len() == 2
+    let nothing = looked_up([Spoken { pieces: ["SEARCH: Foxes"] }, Spoken { pieces: ["SEARCH: Foxes again"] }], .Ok(pages()))
+    assert nothing.answer is .Err(.Failed) && nothing.searches.len() == 1
+}
+
+test "a search that fails leaves what the service knows, and says so" {
+    for (why, want) in [(onset.search.parallel.Trouble.BadKey, Searched.BadKey), (.NoCredit, .NoCredit), (.Failed, .Failed)] {
+        let went = looked_up([Spoken { pieces: ["SEARCH: Foxes"] }, Spoken { pieces: ["Perhaps the Foxes."] }], .Err(why))
+        assert went.answer is .Ok(made) && made.text == "Perhaps the Foxes." && made.searched == want && made.sources.is_empty()
+        assert went.requests.len() == 2 && went.requests[1].system_prompt == "plain" && went.requests[1].user_prompt == "Who won?"
+    }
+    // Without any words there is nothing to search.
+    let empty = looked_up([Spoken { pieces: ["SEARCH:"] }, Spoken { pieces: ["Perhaps."] }], .Ok(pages()))
+    assert empty.searches.is_empty() && empty.answer is .Ok(made) && made.searched is .Failed
+}
+
+test "a search ends with the wish for an answer, and a service that is not reached is offline" {
+    let went = looked_up([Spoken { pieces: ["SEARCH: Foxes"] }, Spoken { pieces: ["Late."] }], .Ok(pages()), false)
+    assert went.answer is .Err(_) && went.searches.is_empty()
+    assert looked_up([Spoken { pieces: [], fails: true }], .Ok(pages())).answer is .Err(.Offline)
 }

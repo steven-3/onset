@@ -1,0 +1,126 @@
+/// A search of the web at Parallel, with the user's own key (https://docs.parallel.ai/search/search-quickstart).
+///
+/// Parallel gets the words to search for and nothing else. No failure says the key or the words.
+namespace onset.search.parallel
+
+/// What `helper.web_search` in the settings holds for it.
+pub const ID: str = "parallel"
+pub const NAME: str = "Parallel"
+pub const ADDRESS: str = "https://api.parallel.ai"
+
+pub const MOST_RESULTS: u64 = 5
+/// Of all results together. They are read by a model that has to answer soon.
+pub const MOST_CHARS: u64 = 6_000
+
+const PATH: str = "v1/search"
+const MOST_ANSWER: u64 = 1024 * 1024
+
+/// Where its key is.
+pub fn secret() -> onset.core.ids.SecretRef { onset.core.ids.SecretRef { text: "search.$ID" } }
+
+/// A page that was found. All of it was written by others.
+@derive(std.Json, Eq)
+pub struct Page {
+    pub url: str
+    pub title: Option<str>
+    pub publish_date: Option<str>
+    pub excerpts: Vec<str> = []
+}
+
+/// Why nothing was found.
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// There is no key, or Parallel does not take it.
+    BadKey
+    /// The account has to be paid for.
+    NoCredit
+    /// Too many searches, no connection, or an answer that is none.
+    Failed
+}
+
+@derive(std.Json, Copy)
+priv struct Advanced { max_results: u64 }
+
+/// Any other name beside these is refused, and `max_results` too when it is not in `advanced_settings`.
+@derive(std.Json)
+priv struct Query {
+    mode: str
+    objective: str
+    search_queries: Vec<str>
+    max_chars_total: u64
+    advanced_settings: Advanced
+}
+
+@derive(std.Json)
+priv struct Found { results: Vec<Page> }
+
+/// `fast` takes about 0.7 s, and the better modes up to 3.
+priv fn query(queries: Vec<str>, most: u64) -> str {
+    std.json.encode(Query {
+        mode: "fast"
+        objective: "Find current and reliable facts about: ${std.text.join(queries, "; ")}"
+        search_queries: queries.clone()
+        max_chars_total: MOST_CHARS
+        advanced_settings: Advanced { max_results: most }
+    })
+}
+
+priv fn headers(key: str) -> Vec<(str, str)> { [("Content-Type", "application/json"), ("Accept", "application/json"), ("x-api-key", key.clone())] }
+
+priv fn url(base: str) -> str fails { onset.core.error.InflectError } { onset.llm.http.BaseUrl.parse(base)?.endpoint(PATH) }
+
+/// Searches once, with all of `queries`. `base` is `ADDRESS`, or a server of a test. `deadline` is a time of
+/// `std.perf.now_ns`.
+pub fn find(client: onset.os.mac.http.Client, base: str, key: str, queries: [str], deadline: u64, is_cancelled: () -> bool) -> Vec<Page> needs { onset.os.mac.http.System } fails { Trouble } {
+    if key.is_empty() { fail .BadKey }
+    let .Ok(address) = try url(base) else { fail .Failed }
+    let .Ok(came) = move (try onset.llm.http.send(client, address, .Some(query(queries.to_vec(), MOST_RESULTS)), headers(key), deadline, is_cancelled)) else { fail .Failed }
+    let answer = move came
+    defer onset.os.mac.http.close(move answer)
+    if !onset.llm.http.is_good(answer.status) {
+        fail match answer.status {
+            401 | 403 => Trouble.BadKey
+            402 => Trouble.NoCredit
+            _ => Trouble.Failed
+        }
+    }
+    let .Ok(found) = try std.json.decode<Found>(onset.llm.http.whole_text(mut answer, MOST_ANSWER, deadline)) else { fail .Failed }
+    let pages = found.results.clone()
+    pages.truncate(MOST_RESULTS)
+    pages
+}
+
+/// Searches for one word and says what came of it.
+pub fn check(client: onset.os.mac.http.Client, base: str, key: str, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System } {
+    let deadline = std.perf.now_ns().saturating_add(timeout_ns)
+    let .Ok(address) = try url(base) else { return .Unreachable { detail: "" } }
+    let sent = try onset.llm.http.send(client, address, .Some(query(["weather"], 1)), headers(key), deadline, { => false })
+    match move sent {
+        .Ok(came) => {
+            let answer = move came
+            defer onset.os.mac.http.close(move answer)
+            let body = onset.llm.http.whole_text(mut answer, onset.llm.http.MAX_ERROR, deadline)
+            without(key, verdict(answer.status, body))
+        }
+        .Err(why) => .Unreachable { detail: "$why" }
+    }
+}
+
+priv fn verdict(status: i64, body: str) -> onset.llm.http.Verdict {
+    match onset.llm.http.verdict(status, body, false) {
+        .Works => .Works
+        .BadKey { detail } => .BadKey { detail: detail.clone() }
+        // It has no model to choose.
+        .WrongModel { detail } | .Unreachable { detail } | .NotAvailable { detail } => if status == 402 || status == 429 { .NotAvailable { detail: detail.clone() } } else { .Unreachable { detail: detail.clone() } }
+    }
+}
+
+/// An answer may repeat the key it refuses, and the words of a verdict are shown.
+priv fn without(key: str, said: onset.llm.http.Verdict) -> onset.llm.http.Verdict {
+    match said {
+        .BadKey { detail } => .BadKey { detail: detail.replace(key, "…") }
+        .NotAvailable { detail } => .NotAvailable { detail: detail.replace(key, "…") }
+        .Unreachable { detail } => .Unreachable { detail: detail.replace(key, "…") }
+        .Works | .WrongModel { .. } => said.clone()
+    }
+}

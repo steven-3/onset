@@ -229,6 +229,8 @@ pub struct View {
     pub ask: Option<ForService>
     /// The question that this card could not answer. When the user typed it, it goes back into the field.
     pub again: str
+    /// The pages that the answer on the card cites.
+    pub sources: Vec<onset.engine.helper.ask.sources.Source>
 }
 
 // What is known in between.
@@ -1280,6 +1282,7 @@ pub fn onset.engine.helper.Desk.threads_view(mut d: onset.engine.helper.Desk, no
         answer: onset.core.copy.THREADS_ANSWER
         ask: d.ask.threads.ask.take()
         again: d.ask.again.clone()
+        sources: d.ask.sources()
     }
 }
 

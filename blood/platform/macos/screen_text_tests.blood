@@ -20,3 +20,10 @@ test "the nearest is read first, and nothing twice" {
     for text in [" one ", "one", "x", "two"] { pieces.take(text) }
     assert pieces.all == ["one", "two"] && pieces.chars == 6
 }
+
+test "the name of a text is taken when it says whose it is" {
+    assert labelled("Sounds good", .Some("Your iMessage, Sounds good, 3:55 AM")) == "Your iMessage, Sounds good, 3:55 AM"
+    let names: Vec<Option<str>> = [.None, .Some("message"), .Some("Sounds good"), .Some("")]
+    for name in names { assert labelled("Sounds good", name) == "Sounds good" }
+    assert labelled("a", .Some("a ${"long ".repeat(40)}")) == "a" && labelled("  ", .Some("Icon  of a cat")) == "  "
+}

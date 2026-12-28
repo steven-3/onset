@@ -159,11 +159,11 @@ struct ServiceSlips: View {
 /// Asks a service whether it answers, and says what came back. A row of a card.
 struct ConnectionTest: View {
     @Environment(Store.self) private var store
-    let service: ProviderId
     var title = CoreCopy.serviceTestName
     let idle: String
     var blocked = false
     @State var result: ConnectionVerdict?
+    let ask: (any EngineClient) async throws -> ConnectionVerdict
     @State private var testing = false
     @State private var message: String?
 
@@ -189,8 +189,28 @@ struct ConnectionTest: View {
         message = nil
         result = nil
         defer { testing = false }
-        do { result = try await store.engine.testConnection(service) }
+        do { result = try await ask(store.engine) }
         catch { message = error.userMessage }
+    }
+}
+
+/// The key of a service. An empty one `keeps` the key there is.
+struct KeyField: View {
+    @Binding var key: String
+    let keeps: Bool
+    @State private var reveal = false
+
+    var body: some View {
+        HStack {
+            let prompt = Text(keeps ? CoreCopy.serviceKeepKey : "").foregroundColor(Onset.muted)
+            if reveal { TextField(CoreCopy.serviceKey, text: $key, prompt: prompt).accessibilityLabel(CoreCopy.serviceKey) }
+            else { SecureField(CoreCopy.serviceKey, text: $key, prompt: prompt).accessibilityLabel(CoreCopy.serviceKey) }
+            Button(reveal ? "Hide key" : "Show key", systemImage: reveal ? "eye.slash" : "eye") {
+                reveal.toggle()
+            }.buttonStyle(.icon).fieldEnd().help(reveal ? "Hide key" : "Show key")
+        }.field().labeled(CoreCopy.serviceKey, group: true)
+            // The next key starts hidden.
+            .onChange(of: key.isEmpty) { if key.isEmpty { reveal = false } }
     }
 }
 
@@ -205,7 +225,6 @@ struct ServiceSheet: View {
     @State private var endpoint: String
     @State private var model: String
     @State private var key = ""
-    @State private var reveal = false
     @State private var problem: String?
     @State private var disconnecting = false
     @State private var managing = false
@@ -279,7 +298,7 @@ struct ServiceSheet: View {
             } else if saved == nil {
                 Text(CoreCopy.serviceKeyAbout).muted().fixedSize(horizontal: false, vertical: true)
             }
-            if !preset.local { keyField }
+            if !preset.local { KeyField(key: $key, keeps: saved?.keyRef != nil) }
             if saved != nil || preset.local || preset == .custom || preset.defaultModel.isEmpty {
                 modelField
             } else {
@@ -287,8 +306,8 @@ struct ServiceSheet: View {
             }
             if saved != nil {
                 Card {
-                    ConnectionTest(service: preset.id, idle: changed ? CoreCopy.serviceTestSaveFirst : CoreCopy.serviceTestAbout,
-                                   blocked: changed, result: edition == 0 ? example : nil).id(edition)
+                    ConnectionTest(idle: changed ? CoreCopy.serviceTestSaveFirst : CoreCopy.serviceTestAbout,
+                                   blocked: changed, result: edition == 0 ? example : nil) { try await $0.testConnection(preset.id) }.id(edition)
                 }
             }
             if let problem { Text(problem).foregroundStyle(Onset.danger) }
@@ -312,21 +331,9 @@ struct ServiceSheet: View {
         LineField(CoreCopy.serviceModel, text: $model).labeled(CoreCopy.serviceModel)
     }
 
-    private var keyField: some View {
-        HStack {
-            let prompt = Text(saved?.keyRef == nil ? "" : CoreCopy.serviceKeepKey).foregroundColor(Onset.muted)
-            if reveal { TextField(CoreCopy.serviceKey, text: $key, prompt: prompt).accessibilityLabel(CoreCopy.serviceKey) }
-            else { SecureField(CoreCopy.serviceKey, text: $key, prompt: prompt).accessibilityLabel(CoreCopy.serviceKey) }
-            Button(reveal ? "Hide key" : "Show key", systemImage: reveal ? "eye.slash" : "eye") {
-                reveal.toggle()
-            }.buttonStyle(.icon).fieldEnd().help(reveal ? "Hide key" : "Show key")
-        }.field().labeled(CoreCopy.serviceKey, group: true)
-    }
-
     private func cancel() {
         if saved == nil { dismiss() } else { managing = false }
         key = ""
-        reveal = false
         problem = nil
         (endpoint, model) = Self.fields(preset, saved)
     }
@@ -345,7 +352,6 @@ struct ServiceSheet: View {
         }) {
             if answers { store.update { $0.helper.answers = preset.id } }
             key = ""
-            reveal = false
             problem = nil
             managing = false
         }

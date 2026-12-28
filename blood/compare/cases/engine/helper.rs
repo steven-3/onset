@@ -105,7 +105,7 @@ fn order(it: TalkOrder) -> Value {
         TalkOrder::Remind { title, due, whole_day } => json!({"Remind": {"title": title, "due": due, "whole_day": whole_day}}),
         TalkOrder::Unmake { id } => json!({"Unmake": {"id": id}}),
         TalkOrder::Open { id } => json!({"Open": {"id": id}}),
-        TalkOrder::Ask { id, system, user } => json!({"Ask": {"id": id, "system": system, "user": user}}),
+        TalkOrder::Ask { id, system, user } => json!({"Ask": {"id": id, "system": system, "user": user, "search": null, "window": false}}),
     }
 }
 
@@ -375,7 +375,8 @@ impl Making {
             "reminder_done" => format!("r{}", random.below(4)),
             "connect" => (*random.pick(&[" https://mini.example.ts.net/mcp ", "https://mini.example.ts.net", "nonsense"])).to_owned(),
             "talked" => (*random.pick(SAID)).to_owned(),
-            "talk_part" => (*random.pick(&["", " **", "**Ab", "**About*", "**About** 384,000 km.\n\n- ", "# Far\n- **away", "\u{200b}", "The moon is about 384,000 kilometres away. It is"])).to_owned(),
+            // An empty one says in Blood that the service searches the web, which nothing here can.
+            "talk_part" => (*random.pick(&[" **", "**Ab", "**About*", "**About** 384,000 km.\n\n- ", "# Far\n- **away", "\u{200b}", "The moon is about 384,000 kilometres away. It is"])).to_owned(),
             _ => (*random.pick(SERVERS)).to_owned(),
         };
         if what == "talked" {

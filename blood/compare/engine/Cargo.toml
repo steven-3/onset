@@ -33,6 +33,10 @@ name = "own_field"
 path = "tests/own_field.rs"
 
 [[test]]
+name = "web_search"
+path = "tests/web_search.rs"
+
+[[test]]
 name = "traps"
 path = "tests/traps.rs"
 

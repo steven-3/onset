@@ -303,6 +303,10 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
         reason: "The connected T3 Code machines, added and removed under T3 Code in Settings.",
     },
     NonUserFacingSetting {
+        id: "helper.web_search",
+        reason: "The connected web search, set and removed with its key under Web search on the Buddy page.",
+    },
+    NonUserFacingSetting {
         id: "helper.told",
         reason: "What was told from the calendar and the reminders, kept so that a new start does not tell it again.",
     },
@@ -746,6 +750,15 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::ListItem(defaults.helper.answers.map(|id| id.0)),
             platforms: &[SettingPlatform::MacOs],
         },
+        SettingDescriptor {
+            id: "helper.read_window",
+            group: SettingGroup::Talk,
+            label: "See the window in front",
+            help: "Ask about what is on your screen. Buddy then sends the text of that window along, without passwords and codes, and never from private windows.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.read_window),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -786,6 +799,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "helper.failed" => SettingValue::Bool(settings.helper.failed),
         "helper.read_threads" => SettingValue::Bool(settings.helper.read_threads),
         "helper.write_threads" => SettingValue::Bool(settings.helper.write_threads),
+        "helper.read_window" => SettingValue::Bool(settings.helper.read_window),
         "helper.calendar" => SettingValue::Bool(settings.helper.calendar),
         "helper.events" => SettingValue::Bool(settings.helper.events),
         "helper.flights" => SettingValue::Bool(settings.helper.flights),
@@ -922,6 +936,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.failed", SettingValue::Bool(v)) => settings.helper.failed = v,
         ("helper.read_threads", SettingValue::Bool(v)) => settings.helper.read_threads = v,
         ("helper.write_threads", SettingValue::Bool(v)) => settings.helper.write_threads = v,
+        ("helper.read_window", SettingValue::Bool(v)) => settings.helper.read_window = v,
         ("helper.calendar", SettingValue::Bool(v)) => settings.helper.calendar = v,
         ("helper.events", SettingValue::Bool(v)) => settings.helper.events = v,
         ("helper.flights", SettingValue::Bool(v)) => settings.helper.flights = v,

@@ -877,6 +877,12 @@ pub fn shared_copy() -> FfiSharedCopy {
         helper_open_app: copy::HELPER_OPEN_APP.to_owned(),
         helper_address: copy::HELPER_ADDRESS.to_owned(),
         helper_address_example: copy::HELPER_ADDRESS_EXAMPLE.to_owned(),
+        search_key_about: copy::SEARCH_KEY_ABOUT.to_owned(),
+        search_get_key: copy::SEARCH_GET_KEY.to_owned(),
+        search_key_page: copy::SEARCH_KEY_PAGE.to_owned(),
+        search_test_about: copy::SEARCH_TEST_ABOUT.to_owned(),
+        search_disconnect_about: copy::SEARCH_DISCONNECT_ABOUT.to_owned(),
+        connection_search: copy::CONNECTION_SEARCH.to_owned(),
         helper_address_about: copy::HELPER_ADDRESS_ABOUT.to_owned(),
         helper_asking: copy::HELPER_ASKING.to_owned(),
         helper_in_browser: copy::HELPER_IN_BROWSER.to_owned(),
@@ -928,8 +934,9 @@ pub fn answers_with(service: String) -> String {
 }
 
 #[uniffi::export]
-pub fn answers_consent(service: String) -> String {
-    copy::answers_consent(&service)
+pub fn answers_consent(service: String, search: Option<String>) -> String {
+    // There is one search so far, whatever its id.
+    copy::answers_consent(&service, search.map(|_| "Parallel"))
 }
 
 #[uniffi::export]

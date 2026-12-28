@@ -33,9 +33,11 @@ enum Ask {
     ImportModel { path: str, kind: Option<onset.core.model.ModelKind>, reply: Reply<Result<onset.core.model.InstalledModel, onset.core.error.InflectError>> }
     SaveProvider { config: onset.core.provider.ProviderConfig, is_new: bool, reply: Reply<Result<onset.core.provider.ProviderConfig, onset.core.error.InflectError>> }
     TestProvider { id: onset.core.ids.ProviderId, reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>> }
+    /// Of the search that the user connected.
+    TestSearch(Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>>)
     Microphones(Reply<Result<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>>)
-    /// A question for the service the user picked for them.
-    Answer { system: str, user: str, reply: Reply<Said> }
+    /// A question for the service the user picked for them. `search` is there only when the web may be searched for it.
+    Answer { system: str, user: str, search: Option<onset.engine.helper.ask.question.Search>, window: bool, reply: Reply<Said> }
     TranscribeFile { path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>, reply: Reply<Result<TranscriptionRun, onset.core.error.InflectError>> }
     PolishText { text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>, reply: Reply<Result<PolishRun, onset.core.error.InflectError>> }
 }
@@ -58,6 +60,9 @@ enum Order {
     RemoveProvider(onset.core.ids.ProviderId)
     SetKey { key: onset.core.ids.SecretRef, secret: str }
     DeleteKey(onset.core.ids.SecretRef)
+    /// With its key.
+    ConnectSearch(str)
+    DisconnectSearch
     OpenPermissionSettings(onset.core.error.PermissionKind)
     BeginDictation(onset.core.session.RecordingTrigger)
     EndDictation
@@ -101,6 +106,7 @@ fn drop_ask(move ask: Ask) {
         .ImportModel { reply, .. } => drop_reply(move reply)
         .SaveProvider { reply, .. } => drop_reply(move reply)
         .TestProvider { reply, .. } => drop_reply(move reply)
+        .TestSearch(reply) => drop_reply(move reply)
         .Microphones(reply) => drop_reply(move reply)
         .Answer { reply, .. } => drop_reply(move reply)
         .TranscribeFile { reply, .. } => drop_reply(move reply)
@@ -162,9 +168,13 @@ fn Actor.answer_ask(mut a: Actor, move ask: Ask) needs { Ports } {
             a.has_in_hand(reply.ask)
             a.test_provider(id, move reply)
         }
-        .Answer { system, user, reply } => {
+        .TestSearch(reply) => {
             a.has_in_hand(reply.ask)
-            a.answer_question(system, user, move reply)
+            a.test_search(move reply)
+        }
+        .Answer { system, user, search, window, reply } => {
+            a.has_in_hand(reply.ask)
+            a.answer_question(system, user, search, window, move reply)
         }
         .Microphones(reply) => a.reply_with(move reply, { mut a => try a.list_microphones() })
         .TranscribeFile { path, model, mode, reply } => {
@@ -196,6 +206,8 @@ fn Actor.carry_out(mut a: Actor, order: Order) needs { Ports } fails { onset.cor
         .RemoveProvider(id) => a.remove_provider(id)?
         .SetKey { key, secret } => onset.core.ports.SecretStore.set(key, secret)?
         .DeleteKey(key) => onset.core.ports.SecretStore.delete(key)?
+        .ConnectSearch(key) => a.connect_search(key)?
+        .DisconnectSearch => a.disconnect_search()?
         .OpenPermissionSettings(kind) => onset.core.ports.Permissions.open_settings(kind)?
         .BeginDictation(trigger) => a.begin_dictation(trigger)?
         .EndDictation => a.end_dictation_at(epoch_ms())

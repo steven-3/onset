@@ -10,6 +10,10 @@ namespace onset.engine.runtime
 const HELD: u64 = 200 * MS
 /// Nobody looks at the bar for longer than this.
 const ANSWER_LIMIT: u64 = 20 * SECOND
+/// Up to two searches come before the answer, and the card says what takes so long.
+const SEARCH_LIMIT: u64 = 40 * SECOND
+/// Of one search with the user's key. Most take less than a second.
+const FIND_LIMIT: u64 = 8 * SECOND
 /// Between two parts of an answer. Nobody sees more of them than 20 in a second.
 const PART_PAUSE: u64 = 50 * MS
 /// Some models think in tokens before they write.
@@ -26,17 +30,39 @@ pub enum NoAnswer {
     Failed
 }
 
+/// What came of the search with the user's key.
+@derive(std.Json, Copy, Eq)
+pub enum Searched {
+    /// There was none, or the service searched by itself.
+    No
+    Found
+    /// There is no key, or it was not taken.
+    BadKey
+    NoCredit
+    Failed
+}
+
+pub struct Answered {
+    pub text: str
+    /// The addresses it cites, as the service gave them. They are not to be trusted.
+    pub sources: Vec<str> = []
+    pub searched: Searched = .No
+}
+
 /// What comes back of a question.
 enum Said {
     /// The next words.
     More(str)
+    /// The service searches the web. What came before was not the answer yet.
+    Searching
     /// The whole answer, or why there is none, also after some of its words.
-    Done(Result<str, NoAnswer>)
+    Done(Result<Answered, NoAnswer>)
 }
 
-/// Hands on the text so far: the first words at once, and what follows after a pause each time. `is_lost`: nothing will
+/// Hands on the text so far: the first words at once, and what follows after a pause each time. An empty text says that
+/// the service searches. `is_lost`: nothing will
 /// come any more, or nobody wants it.
-fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ()) -> Result<str, NoAnswer> {
+fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ()) -> Result<Answered, NoAnswer> {
     let text = ""
     let told: u64 = 0
     let next: u64 = 0
@@ -44,6 +70,11 @@ fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ())
         let wait = if text.len() > told { next.saturating_sub(std.perf.now_ns()) } else { 100 * MS }
         match said.recv_timeout(wait) {
             .Ok(.More(words)) => text.push(words)
+            .Ok(.Searching) => {
+                text = ""
+                told = 0
+                if !is_lost() { on_part("") }
+            }
             .Ok(.Done(answer)) => return answer.clone()
             .Err(.Closed) => return .Err(.Failed)
             .Err(_) => ()
@@ -59,7 +90,7 @@ fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ())
 }
 
 /// The end may have come just before the engine was gone.
-fn last_said(said: std.sync.Channel<Said>) -> Result<str, NoAnswer> {
+fn last_said(said: std.sync.Channel<Said>) -> Result<Answered, NoAnswer> {
     while said.try_recv().ok() is .Some(it) { if it is .Done(answer) { return answer.clone() } }
     .Err(.Failed)
 }
@@ -124,31 +155,41 @@ fn Actor.connect_for_a_question(mut a: Actor) needs { Ports } {
 }
 
 /// A question on its way to `writer`, which the errand holds.
-struct Asking { writer: Writer, request: onset.core.ports.LlmRequest, reply: Reply<Said> }
+struct Asking { writer: Writer, request: onset.core.ports.LlmRequest, lookup: Option<Lookup>, reads_window: bool, reply: Reply<Said> }
+
+/// The search with the user's key, for a question that may be looked up.
+struct Lookup { key: str, search: onset.engine.helper.ask.question.Search }
 
 fn drop_asking(move it: Asking) {
     let Asking { reply, .. } = move it
     drop_reply(move reply)
 }
 
-/// Asks the service that may answer questions. It gets these two texts and nothing else.
-fn Actor.answer_question(mut a: Actor, system: str, user: str, move reply: Reply<Said>) needs { Ports } {
+/// Asks the service that may answer questions. It gets the instructions and `user`, with `window` the text of the window in front, and nothing else. The search that the
+/// user connected comes before the service's own.
+fn Actor.answer_question(mut a: Actor, system: str, user: str, search: Option<onset.engine.helper.ask.question.Search>, window: bool, move reply: Reply<Said>) needs { Ports } {
     let .Some(writer) = a.answering_service() else {
         answer(move reply, .Done(.Err(.Off)))
         return
+    }
+    let search_prompt: Option<str> = .None
+    let lookup: Option<Lookup> = .None
+    if search is .Some(may) {
+        if a.search_key() is .Some(key) { lookup = .Some(Lookup { key, search: may.clone() }) } else if a.answers_can_search() { search_prompt = .Some(may.itself.clone()) }
     }
     let request = onset.core.ports.LlmRequest {
         system_prompt: system.clone()
         user_prompt: user.clone()
         max_tokens: MOST_ANSWER_TOKENS
         temperature: 0.2
-        deadline_ns: std.perf.now_ns() + ANSWER_LIMIT
+        deadline_ns: std.perf.now_ns() + if search_prompt is .Some(_) { SEARCH_LIMIT } else { ANSWER_LIMIT }
         thinks: true
+        search_prompt
     }
     Writers.hold(writer)
     // Quitting does not wait for it: nothing is lost with an answer.
     let hire = Hire { name: "answer", writer: .Some(writer), ask: .Some(reply.ask) }
-    if !start(a.house, hire, move Work.AnswerQuestion(Asking { writer, request, reply })) { Writers.let_go(writer) }
+    if !start(a.house, hire, move Work.AnswerQuestion(Asking { writer, request, lookup, reads_window: window && a.settings.helper.read_window, reply })) { Writers.let_go(writer) }
 }
 
 fn Actor.answering_service(mut a: Actor) -> Option<Writer> needs { Ports } {
@@ -158,24 +199,146 @@ fn Actor.answering_service(mut a: Actor) -> Option<Writer> needs { Ports } {
     (try a.get_or_build_writer(config)).ok()
 }
 
-fn answer_a_question(move it: Asking) needs { Writers } {
-    let Asking { writer, request, reply } = move it
-    let made = ask_service(writer, request, reply.to)
+/// Whether the service that may answer questions can search the web.
+fn Actor.answers_can_search(a: Actor) -> bool {
+    let .Some(id) = a.settings.helper.answers else { return false }
+    a.settings.providers.any({ it => it.id == id && it.kind.can_search() })
+}
+
+/// The key of the connected search, or `None` when there is no such search. An empty one is refused like a wrong one, so
+/// that the user hears of it.
+fn Actor.search_key(a: Actor) -> Option<str> needs { onset.core.ports.SecretStore } {
+    if a.settings.helper.web_search != .Some(onset.search.parallel.ID.clone()) { return .None }
+    let key: Option<str> = (try onset.core.ports.SecretStore.get(onset.search.parallel.secret())).ok() ?? .None
+    .Some(key ?? "")
+}
+
+fn Actor.connect_search(mut a: Actor, key: str) needs { Ports } fails { onset.core.error.InflectError } {
+    let given = onset.core.chars.trimmed(key)
+    // It becomes a line of the request.
+    if given.is_empty() || !onset.core.strings.all(given, { c => c > ' ' && c < '\u{7f}' }) { fail .Llm(onset.core.copy.SERVICE_NEEDS_KEY) }
+    onset.core.ports.SecretStore.set(onset.search.parallel.secret(), given)?
+    let is_new = a.settings.helper.web_search != .Some(onset.search.parallel.ID.clone())
+    if is_new && (try a.set_web_search(.Some(onset.search.parallel.ID.clone()))) is .Err(why) {
+        // A key that stays behind belongs to nothing anybody can see.
+        let _ = (try onset.core.ports.SecretStore.delete(onset.search.parallel.secret())).is_ok()
+        fail why.clone()
+    }
+}
+
+fn Actor.disconnect_search(mut a: Actor) needs { Ports } fails { onset.core.error.InflectError } {
+    onset.core.ports.SecretStore.delete(onset.search.parallel.secret())?
+    a.set_web_search(.None)?
+}
+
+fn Actor.set_web_search(mut a: Actor, id: Option<str>) needs { Ports } fails { onset.core.error.InflectError } {
+    let next = a.settings.clone()
+    next.helper.web_search = id.clone()
+    a.apply_settings(next, true)?
+}
+
+struct CheckingSearch { key: str, reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>> }
+
+fn drop_checking_search(move c: CheckingSearch) {
+    let CheckingSearch { reply, .. } = move c
+    drop_reply(move reply)
+}
+
+fn Actor.test_search(a: Actor, move reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>>) needs { onset.core.ports.SecretStore, Hands } {
+    let .Some(key) = a.search_key() else {
+        answer(move reply, .Err(.Llm("no web search is connected")))
+        return
+    }
+    let hire = Hire { name: "search-test", ask: .Some(reply.ask) }
+    let _ = start(a.house, hire, move Work.TestSearch(CheckingSearch { key, reply }))
+}
+
+fn check_the_search(move c: CheckingSearch) needs { onset.engine.adapters.WebSearch } {
+    let CheckingSearch { key, reply } = move c
+    answer(move reply, .Ok(onset.engine.adapters.WebSearch.check(key, FIND_LIMIT)))
+}
+
+fn answer_a_question(move it: Asking) needs { Writers, onset.engine.adapters.WebSearch, onset.core.ports.FrontApp } {
+    let Asking { writer, request, lookup, reads_window, reply } = move it
+    // Here, on a thread of its own, and into this request only. No log and no shell gets it.
+    if reads_window { request.user_prompt = onset.engine.helper.ask.question.with_window(request.user_prompt, onset.core.ports.FrontApp.screen_text(onset.engine.helper.ask.window.BUDGET_MS)) }
+    let made = if lookup is .Some(own) {
+        look_up(writer, request, own, reply.to)
+    } else {
+        ask_service(writer, request, reply.to, { words => send_words(reply.to, words) })
+    }
     answer(move reply, .Done(made))
+}
+
+fn send_words(to: std.sync.Sink<Said>, words: str) { let _ = to.try_send(if words.is_empty() { .Searching } else { .More(words.clone()) }).is_ok() }
+
+/// Lets the service answer, or ask for one search and then answer. A line that is for Onset is told to nobody.
+fn look_up(writer: Writer, request: onset.core.ports.LlmRequest, own: Lookup, to: std.sync.Sink<Said>) -> Result<Answered, NoAnswer> needs { Writers, onset.engine.adapters.WebSearch } {
+    let deadline = std.perf.now_ns() + SEARCH_LIMIT
+    let first = match ask_for_lines(writer, onset.core.ports.LlmRequest { system_prompt: own.search.asks.clone(), ..request.clone() }, to) {
+        .Ok(it) => it.text.clone()
+        .Err(why) => return .Err(why)
+    }
+    let .Some(queries) = onset.engine.helper.ask.lookup.wanted(first) else { return .Ok(Answered { text: onset.engine.helper.ask.lookup.shown(first, false) }) }
+    let _ = to.try_send(.Searching).is_ok()
+    let until = std.num.min(std.perf.now_ns() + FIND_LIMIT, deadline)
+    let found: Result<Vec<onset.search.parallel.Page>, onset.search.parallel.Trouble> = if queries.is_empty() { .Err(.Failed) } else { try onset.engine.adapters.WebSearch.find(own.key, queries, until, { => is_unheard(to) }) }
+    if found is .Ok(pages) {
+        // Only what may be shown is used, so that the numbers mean the same to both.
+        let safe: Vec<onset.search.parallel.Page> = []
+        for page in pages { if page.url.starts_with("https://") { safe.push(page.clone()) } }
+        let again = onset.core.ports.LlmRequest {
+            system_prompt: own.search.reads.clone()
+            user_prompt: onset.engine.helper.ask.question.with_results(own.search.message, safe)
+            deadline_ns: deadline
+            ..request.clone()
+        }
+        return with_search(ask_for_lines(writer, again, to), .Found, safe)
+    }
+    let why: Searched = match found { .Err(.BadKey) => .BadKey, .Err(.NoCredit) => .NoCredit, _ => .Failed }
+    // What the service knows is still worth something, and the card says that nothing was looked up.
+    with_search(ask_for_lines(writer, onset.core.ports.LlmRequest { deadline_ns: deadline, ..request.clone() }, to), why, [])
+}
+
+/// The answer after a search. It may not ask for another one.
+fn with_search(made: Result<Answered, NoAnswer>, searched: Searched, pages: Vec<onset.search.parallel.Page>) -> Result<Answered, NoAnswer> {
+    match made {
+        .Ok(it) => {
+            let text = onset.engine.helper.ask.lookup.shown(it.text, false)
+            if text.is_empty() { return .Err(.Failed) }
+            .Ok(Answered { text, sources: onset.engine.helper.ask.lookup.sources(it.text, pages), searched })
+        }
+        .Err(why) => .Err(why)
+    }
+}
+
+/// As `ask_service`, and tells only what may be shown. The answer has all lines.
+fn ask_for_lines(writer: Writer, request: onset.core.ports.LlmRequest, to: std.sync.Sink<Said>) -> Result<Answered, NoAnswer> needs { Writers } {
+    let whole = ""
+    let told: u64 = 0
+    ask_service(writer, request, to, { words =>
+        whole.push(words)
+        let safe = onset.engine.helper.ask.lookup.shown(whole, true)
+        if safe.len() > told {
+            send_words(to, safe[told..].clone())
+            told = safe.len()
+        }
+    })
 }
 
 /// Whoever asked is gone. An empty piece shows it.
 fn is_unheard(to: std.sync.Sink<Said>) -> bool { !to.try_send(.More("")).is_ok() }
 
-fn ask_service(writer: Writer, request: onset.core.ports.LlmRequest, to: std.sync.Sink<Said>) -> Result<str, NoAnswer> needs { Writers } {
+/// Asks once. `on_words` gets the next words, and empty ones when the service starts to search by itself.
+fn ask_service(writer: Writer, request: onset.core.ports.LlmRequest, to: std.sync.Sink<Said>, on_words: str -> ()) -> Result<Answered, NoAnswer> needs { Writers } {
     let has_begun = false
     let made = try Writers.complete(writer, request, { => is_unheard(to) }, { words =>
         has_begun = true
-        let _ = to.try_send(.More(words.clone())).is_ok()
+        on_words(words)
     })
     // The service was not reached, unlike one that answered with an error or stopped in the middle.
     let is_unreached = !has_begun && made is .Err(.Network(why)) && !why.contains("deadline expired") && !why.contains("(HTTP ")
     let answer = answer_of(made, request.max_tokens)
-    if answer is .Ok(text) && !is_blank(text) { return .Ok(text.clone()) }
+    if answer is .Ok(text) && !is_blank(text) { return .Ok(Answered { text: text.clone(), sources: if made is .Ok(it) { it.sources.clone() } else { [] } }) }
     .Err(if answer is .Err(.TooSlow) { .TooSlow } else if is_unreached { .Offline } else { .Failed })
 }

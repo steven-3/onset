@@ -1,0 +1,91 @@
+/// "What's on this week?", "what do I have on Friday?". `wish` takes these for questions, and has to, because the engine
+/// in Rust does. They are lists, and need no service.
+namespace onset.engine.helper.ask.ahead
+
+/// Which days, counted from today on. Both are in it.
+@derive(Copy, Eq)
+struct Days { of: Of, from: i64, to: i64 }
+
+@derive(Copy, Eq)
+enum Of { ThisWeek, NextWeek, ThisWeekend, NextWeekend, OneDay }
+
+/// What `WHEN` stands for in the patterns below: "for the rest of this week", "on Friday evening".
+priv const WHEN: str = "on|for|over|in|during|at|later|coming_up|the_rest_of|for_the_rest_of? this|the|next|coming|this_coming? week|weekend|few_days|next_few_days|coming_days|monday|tuesday|wednesday|thursday|friday|saturday|sunday morning|afternoon|evening|night?"
+
+priv const LISTS: [str; 22] = [
+    "whats|what_is on|planned|happening|scheduled|up|left|going_on|coming_up FOR? WHEN"
+    "whats|what_is WHEN look_like|looking_like|like"
+    "whats|what_is my week|weekend look_like|looking_like|like"
+    "whats|what_is on|in my|the calendar|agenda|schedule|plate WHEN"
+    "whats|what_is my|the plan|plans|agenda|schedule|calendar look_like|looking_like|like? WHEN"
+    "what do i have|have_going_on|have_planned|have_scheduled|have_on|have_coming_up|have_left|got|got_on|got_going_on|got_planned|need_to_do|have_to_do FOR? WHEN"
+    "what have i got|planned|got_on|got_planned|got_coming_up FOR? WHEN"
+    "what do i have on|in my calendar|agenda|schedule|plate WHEN"
+    "what does|do my calendar|schedule|agenda look_like WHEN"
+    "what does|will my week|weekend look_like"
+    "what does|will WHEN look_like"
+    "how does|is my week|weekend look|looking?"
+    "how does|is my|the? schedule|calendar look|looking? WHEN"
+    "hows my week|weekend look|looking|look_like|looking_like?"
+    "do i have anything|something|any_meetings|any_events|any_appointments|any_plans|any_calls|any_reminders|meetings|plans on|planned|scheduled|coming_up|left? WHEN"
+    "have i got anything|something|any_meetings|any_events|any_plans on|planned|scheduled|coming_up? WHEN"
+    "is there anything|something on|planned|scheduled|happening|going_on|coming_up|left? WHEN"
+    "anything|something|any_meetings|any_events|any_plans|any_calls|any_reminders on|planned|scheduled|happening|going_on|coming_up|left|else? WHEN"
+    "what meetings|events|appointments|reminders|calls|plans do_i_have|are_there|have_i_got WHEN"
+    "what are my meetings|events|appointments|plans|calls|reminders WHEN"
+    "what am i doing WHEN"
+    "my agenda|schedule|calendar|plan|plans|meetings|events|week|weekend WHEN?"
+]
+
+/// On a card without a question they mean the calendar. After one about something else they do not.
+priv const ALSO: [str; 2] = [
+    "what_about|how_about? WHEN"
+    "what_about|how_about? for? today|tomorrow"
+]
+
+priv fn are(words: [onset.engine.helper.ask.words.Word], patterns: [str]) -> bool {
+    // As a last word that may be missing, all of it may be.
+    for pattern in patterns { for one in [pattern.replace("WHEN?", ""), pattern.replace("WHEN?", "WHEN").replace("WHEN", WHEN)] { if onset.engine.helper.ask.words.are(words, [onset.core.chars.trim(one).to_owned()]) { return true } } }
+    false
+}
+
+/// The days that are asked about, if a list of them is all that is wanted.
+fn wanted(text: str, today: i64) -> Option<Days> { of(text, LISTS, today) }
+
+/// The same for "what about this week?".
+fn also(text: str, today: i64) -> Option<Days> { of(text, ALSO, today) }
+
+priv fn of(text: str, patterns: [str], today: i64) -> Option<Days> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    let from = onset.engine.helper.ask.words.follows(words, 0, "tell|show|give|read|list me|us?") ?? 0
+    // "Show me Friday" cannot go on with anything else.
+    if !are(words[from..], patterns) && !(from > 0 && are(words[from..], ALSO)) { return .None }
+    .Some(days(words[from..], onset.engine.helper.ask.when.weekday(today)))
+}
+
+/// `now` is the weekday, and Sunday is 0. Weeks begin on Monday. On a Sunday "this week" is the one that begins.
+priv fn days(words: [onset.engine.helper.ask.words.Word], now: i64) -> Days {
+    let is_next = onset.engine.helper.ask.words.has(words, "next")
+    let sunday = (7 - now) % 7
+    if onset.engine.helper.ask.words.has(words, "today") { return Days { of: .OneDay, from: 0, to: 0 } }
+    if onset.engine.helper.ask.words.has(words, "tomorrow") { return Days { of: .OneDay, from: 1, to: 1 } }
+    if onset.engine.helper.ask.words.has(words, "weekend") {
+        if is_next { return Days { of: .NextWeekend, from: sunday + 6, to: sunday + 7 } }
+        return Days { of: .ThisWeekend, from: std.num.max(sunday - 1, 0), to: sunday }
+    }
+    for i in 0i64..7 {
+        let name = onset.core.chars.lowercase(onset.engine.helper.ask.when.WEEKDAYS[i.to_u64()])
+        if onset.engine.helper.ask.words.has(words, name) || onset.engine.helper.ask.words.has(words, "${name}s") {
+            // The same day as for a reminder, but today is a day too.
+            let ahead = (i - now + 7) % 7
+            let day = if is_next && (now + 6) % 7 + ahead < 7 { ahead + 7 } else { ahead }
+            return Days { of: .OneDay, from: day, to: day }
+        }
+    }
+    if is_next && onset.engine.helper.ask.words.has(words, "week") { return Days { of: .NextWeek, from: sunday + 1, to: sunday + 7 } }
+    // Also for what is coming up without a word about when.
+    Days { of: .ThisWeek, from: 0, to: if now == 0 { 7 } else { sunday } }
+}

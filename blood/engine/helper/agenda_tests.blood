@@ -486,10 +486,10 @@ test "the items are read again every day, also on a computer that thinks it is 1
     b.now = midnight
     assert b.view().read_again
     b.read()
-    assert !b.view().read_again && span(b.zone, b.now) == (midnight - DAY, midnight + 2 * DAY)
+    assert !b.view().read_again && span(b.zone, b.now) == (midnight - DAY, midnight + 15 * DAY)
     b.now = 0
     b.read()
-    assert b.says() == "" && span(b.zone, 0) == (0, 2 * DAY - HOUR)
+    assert b.says() == "" && span(b.zone, 0) == (0, 15 * DAY - HOUR)
 }
 
 test "only a title written like a flight is one" {

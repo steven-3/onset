@@ -1,0 +1,61 @@
+namespace onset.search.parallel
+
+// A made-up Parallel on this Mac. Nothing goes to the real one.
+
+priv const ASKED: str = "/v1/search"
+priv const KEY: str = "made-up-key"
+
+priv const TWO: str = "{\"search_id\":\"search_1\",\"results\":[{\"url\":\"https://www.scores.example.com/1\",\"title\":\"Foxes win\",\"publish_date\":\"2026-12-27\",\"excerpts\":[\"The Foxes won 3 to 1.\",\"It rained.\"]},{\"url\":\"https://news.example.org/a\",\"title\":null,\"publish_date\":null,\"excerpts\":[]}],\"warnings\":null,\"usage\":[{\"name\":\"sku_search\",\"count\":1}],\"session_id\":\"session_1\"}"
+
+priv fn page(status: u64, body: str) -> onset.update.check.Page { onset.update.check.Page { path: ASKED, status, body: body.clone() } }
+
+priv fn refusal(words: str) -> str { "{\"type\":\"error\",\"error\":{\"ref_id\":\"1\",\"message\":\"$words\"}}" }
+
+priv fn found(base: str, key: str, ms: u64) -> Result<Vec<Page>, Trouble> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    try find(client, base, key, ["Foxes score last night", "Foxes game result"], std.perf.now_ns() + ms * 1_000_000, { => false })
+}
+
+test "a search sends the words and the key, with its limits where Parallel wants them" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let asked = onset.update.check.with_server([page(200, TWO)], { base =>
+            let .Ok(pages) = found(base, KEY, 5_000) else { assert false }
+            assert pages.len() == 2 && pages[0].url == "https://www.scores.example.com/1" && pages[0].excerpts.len() == 2 && pages[1].title is .None
+        })?
+        assert asked.len() == 1 && std.text.ascii_lower_str(asked[0]).contains("x-api-key: $KEY\r\n")
+        assert asked[0].ends_with("{\"mode\":\"fast\",\"objective\":\"Find current and reliable facts about: Foxes score last night; Foxes game result\",\"search_queries\":[\"Foxes score last night\",\"Foxes game result\"],\"max_chars_total\":6000,\"advanced_settings\":{\"max_results\":5}}")
+    }
+}
+
+test "a search that fails says why" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for (status, why) in [(401u64, Trouble.BadKey), (403, .BadKey), (402, .NoCredit), (429, .Failed), (422, .Failed), (500, .Failed)] {
+            let _ = onset.update.check.with_server([page(status, refusal("No"))], { base => assert found(base, KEY, 5_000) is .Err(it) && it == why })?
+        }
+        for body in ["", "<html>", "{\"results\":null}"] {
+            let _ = onset.update.check.with_server([page(200, body)], { base => assert found(base, KEY, 5_000) is .Err(.Failed) })?
+        }
+        let slow = onset.update.check.Page { path: ASKED, body: TWO, pause_ms: 1_000 }
+        let _ = onset.update.check.with_server([slow], { base => assert found(base, KEY, 200) is .Err(.Failed) })?
+        // Nobody listens there.
+        assert found("http://127.0.0.1:9", KEY, 2_000) is .Err(.Failed)
+        // The key would go out in the open.
+        assert found("http://parallel.example.com", KEY, 2_000) is .Err(.Failed)
+        let asked = onset.update.check.with_server([page(200, TWO)], { base => assert found(base, "", 5_000) is .Err(.BadKey) })?
+        assert asked.is_empty()
+    }
+}
+
+test "a test says what is wrong and never the key" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for (status, name) in [(200u64, "Works"), (401, "BadKey"), (402, "NotAvailable"), (429, "NotAvailable"), (422, "Unreachable"), (503, "Unreachable")] {
+            let _ = onset.update.check.with_server([page(status, refusal("Bad key $KEY for this model"))], { base =>
+                let client = onset.os.mac.http.Client.new()
+                defer client.end()
+                let said = std.json.encode(check(client, base, KEY, 5_000_000_000))
+                assert said.contains(name) && !said.contains(KEY)
+            })?
+        }
+    }
+}

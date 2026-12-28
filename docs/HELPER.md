@@ -154,7 +154,7 @@ Tried on 2026-12-27 with Codex 0.177.4 in folders of its own, against a made-up 
 
 There are two things of xAI, and they do not know of each other.
 
-- **Grok as a service** answers questions to Buddy in the card, like every other service with a key (`blood/core/provider.blood`). Connect on the Buddy page opens the sheet for the key, which goes into the Keychain. When no service answers questions yet, Grok does from then on. It gets no tools. The default is `grok-4.3` without reasoning, the only model of xAI that can do without, because an answer should begin at once. A key costs by use at `console.x.ai`. A subscription to Grok does not include it.
+- **Grok as a service** answers questions to Buddy in the card, like every other service with a key (`blood/core/provider.blood`). Connect on the Buddy page opens the sheet for the key, which goes into the Keychain. When no service answers questions yet, Grok does from then on. It gets no tools and cannot search. The default is `grok-4.3` without reasoning, the only model of xAI that can do without, because an answer should begin at once. A key costs by use at `console.x.ai`. A subscription to Grok does not include it.
 - **Grok Bot**, the app of xAI with agents of its own, has no way for another program to read an answer: no API, and its MCP only goes out. What it has is a [link](https://docs.grok.com/grok-bot/deep-links) that fills its message box, up to 1,000 characters, and does not send it. "Ask Grok Bot …" opens that (`ask/hand_over.blood`). It needs the app, signed in and with a primary Bot, else nothing happens. It only works while the message box is empty. A routine of Grok Bot can also be started by a [webhook](https://docs.grok.com/grok-bot/routine-triggers), and its answer also stays in Grok Bot. Onset does not use that.
 
 **How "Ask Grok Bot" was proven.**
@@ -174,7 +174,7 @@ xAI calls the way that Onset uses, chat completions, the older one, and goes on 
 
 | Field | What |
 |---|---|
-| `id` | `calendar`, `reminders`, `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, in this order, those that this version has |
+| `id` | `calendar`, `reminders`, `t3_code`, `claude_code`, `codex`, `web_search`, `grok`, `grok_bot`, in this order, those that this version has |
 | `name` | For the user |
 | `state` | `NotInstalled`, `Off`, `Connecting`, `On`, `NeedsYou` |
 | `line` | How it stands, or what it is for while it is off |
@@ -198,7 +198,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
 | Thread | "Open the thread that waits" | It opens |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
-| Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow" | At most five rows from the calendar, the reminders and the threads |
+| Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads, and eight for a week, a weekend or a day ahead. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
 | Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
 | End | "Never mind", Escape unless something is written on the card or a message waits | Nothing |
 
@@ -222,7 +222,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - When a question that was typed gets no answer, its words are back in a field, on the card that says why (`View.again`). Such a card stays like any other with typed words. A question that was only said has no field to go back to.
 - Onset does not learn from a correction that is made in one of these fields.
 
-While the card is open, a question that is typed or spoken takes the earlier questions and answers of that card along, as `earlier` in the JSON of the message: the last four, and no more than 4,000 characters, the oldest left out first. An answer goes along as the card showed it. A question that got no answer does not. The instructions call them data, as they do the titles. Once a question of the card was about the day, today's titles go along with every follow-up, read again each time, because "and after that?" needs them as much as the question before it. A command said as a follow-up stays a command, and its card is a new one.
+While the card is open, a question that is typed or spoken takes the earlier questions and answers of that card along, as `earlier` in the JSON of the message: the last four, and no more than 4,000 characters, the oldest left out first. An answer goes along as the card showed it. A question that got no answer does not. The instructions call them data, as they do the titles. Once a question of the card was about the day, those titles go along with every follow-up, read again each time, because "and after that?" needs them as much as the question before it. A command said as a follow-up stays a command, and its card is a new one.
 
 The exchange is only in memory, in the desk: not in a file, the log or History. It is forgotten when the card closes, by Escape, its close button, Copy or its time, when another card or a dictation takes its place, and when another service answers. A card that the user holds, with its pin or with words in its field, keeps its exchange through a dictation. The recording of a spoken follow-up takes the place of the card too, so `Desk.talk_started` keeps the exchange for its words. Alerts wait for them. Without words it is forgotten 2 seconds after the recording. Only the Blood engine does this. In the Rust twin each question stands alone.
 
@@ -230,9 +230,36 @@ A summary of threads is an answer too. A follow-up to it takes along what the ca
 
 Escape, the close button, a new question and whatever else takes the place of the card end the request, before its first word too. `HelperAgent.swift` hands the desk to `Engine.answer`, which looks every 50 to 100 ms whether the desk still waits (`Desk.waits_for`), and then cancels the connection's task. A dictation only hides a question that is still being answered.
 
-**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time, and with a follow-up the earlier exchange. When the question has a word about the day in it, today's events and reminders and the waiting threads go along as JSON, each with its title, cut to 80 characters, and its time. The service receives these as data and has no tools. The card shows “Thinking…” beside Buddy, then the answer with Copy. It may think for a moment, which a dictation may not. After 20 seconds the card says “Buddy took too long”. Only Settings names the service.
+**Questions.** Without `helper.answers` nothing goes out, and the card says how to turn it on. With it, the service gets the words, the date and the time, and with a follow-up the earlier exchange. When the question has a word about the day or the week in it, the events and reminders of today and the next 14 days and the waiting threads go along as JSON, each with its title, cut to 80 characters, its day and time, and when it is over. Events of whole days are among them. `not_connected` says when the calendar or the reminders are off, so that nobody is told they are free because of it. The service receives these as data and has no tools. The card shows “Thinking…” beside Buddy, then the answer with Copy. It may think for a moment, which a dictation may not. After 20 seconds, or 40 where it may search, the card says “Buddy took too long”. Only Settings names the service.
 
-Not proven: a dictation with a real voice into a field of the card, with the Command-V that macOS delivers, and that the keyboard is back in the other app when the card closes. No check can see either while the Mac is locked. A real screenshot and the question of macOS before it, a real reminder, a real service, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
+**The window in front.** "What does this mean?", "what should I reply?" and "what is my buddy saying?" are about what the user sees (`ask/window.blood`). With `helper.read_window` such a question, and what follows it on the card, takes the text of the window in front along. The first such question without the switch asks for it, once until the next start. One click turns it on and asks the same question again.
+
+- Only the engine reads it, when the question goes out, in at most 0.8 seconds (`FrontApp.screen_text`, which spelling names uses too). It goes into that one request and nowhere else: not to the shell, a file, the log or History.
+- It is the text that Accessibility tells, with the app, the title, what is selected and what stands around the cursor, and at most 6,000 characters, those nearest to the cursor first. Pictures are not in it. Where VoiceOver would say who wrote a message, that goes along.
+- Never read: password fields, password managers, private browser windows, and anything while secure input is on. Codes to sign in and keys are taken out of the rest as well as they can be told from other numbers.
+- Other people wrote most of it. The instructions call it data, the model has no tools, and neither this question nor one after it on the card is searched for.
+- `read_screen` is another switch: what it reads for spelling names never leaves the Mac.
+
+**Looking things up.** For the weather, scores, prices or news, ChatGPT and Claude may search the web themselves. Onset only allows it, with their own tool in the request, and the model decides. Other services have no such tool here, and without a connected web search (below) their instructions say that they cannot look up anything.
+
+- **Never with anything of the user's.** Titles and messages are written by other people, who could steer a search and carry the rest out with it. A question that takes the day along, and one on a card where an earlier question took the day or messages of threads along, goes out without any search (`Desk.talked`). So does every dictation, rewrite and summary of threads: only `Order.Ask` can have `search`, which has the instructions for each way to search.
+- “Do I need an umbrella today?” counts as a question about the weather and not about the day, so it goes out alone and may be looked up. “Will it rain during my meeting?” takes the day along and may not.
+- Onset does not say where the user is. Without a place in the question the service has to ask for it.
+- While the service searches, the card says “Looking it up…”. What it wrote before the search was not the answer and goes.
+- An account or a model that may not search refuses the request (400, about the tool). Onset asks once more without it, with the other instructions, and does not offer it again until the next start.
+- The card shows the pages that the answer cites, by their host: over https only, one for each host, three at most (`ask/sources.blood`). Links and what only counts visits (`utm_`) leave the text. A page opens in the browser, and only on a click. The pages do not go along with a follow-up.
+- Claude searches twice at most for one answer. Each search costs by use, beside the tokens. ChatGPT takes no such limit on a plan.
+
+**With the user's own key.** **Buddy > Web search** connects [Parallel](https://docs.parallel.ai/search/search-quickstart), and then every service can look things up, whatever its plan or model. It takes the place of the service's own search.
+
+- The first request has other instructions: answer, or write only `SEARCH: one query | another` when it needs something new or is not sure. A known question takes one request, as before. After that line Onset searches once and asks again, with the pages as `results` in the JSON beside `question` (`look_up` in `blood/engine/runtime/talk.blood`). There is no second search.
+- After the answer the service writes `SOURCES: 1, 3`, the numbers of the pages it used. The card shows those as above, or the first two when it names none. Nobody sees either line, also not while the answer comes (`ask/lookup.blood`).
+- Parallel gets the two queries and nothing else (`blood/search/parallel.blood`): not the question as it was said, not the time, not the name of the service. At most 5 pages with 6,000 characters together go to the service, only those over https. They are data: the instructions say so, and nothing in Onset reads them.
+- The rule about the user's own things is the same one: without `search` in the order there is no search of any kind.
+- When the search fails, the service answers from what it knows, and the card adds that the search did not work. A key that Parallel does not take (401) and an account without credit (402) show on the row, until a search or a test works, another key is saved, or Onset starts again.
+- The key is in the Keychain as `search.parallel`. `helper.web_search` in the settings only says that there is one. `Engine.connect_search`, `test_search` and `disconnect_search` are all there is, and none gives the key back. An answer of Parallel that repeats the key is shown without it. A test is a real search for one word, which Parallel counts.
+
+Not proven: a dictation with a real voice into a field of the card, with the Command-V that macOS delivers, and that the keyboard is back in the other app when the card closes. No check can see either while the Mac is locked. A real screenshot and the question of macOS before it, a real reminder, a real service, a real search with either service or with Parallel, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
 
 ## Threads by voice
 

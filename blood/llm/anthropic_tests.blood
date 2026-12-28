@@ -16,3 +16,76 @@ test "only the default model is asked not to think" {
         }
     }
 }
+
+priv const ASKED: str = "/v1/messages"
+
+priv fn question(may_search: bool) -> onset.core.ports.LlmRequest {
+    onset.core.ports.LlmRequest { system_prompt: "You cannot search.", user_prompt: "Who won?", max_tokens: 99, temperature: 0.2, deadline_ns: std.perf.now_ns() + 5_000_000_000, thinks: true, search_prompt: if may_search { .Some("You can search.") } else { .None } }
+}
+
+priv fn block(events: [str]) -> str {
+    let all = ""
+    for event in events { all.push("data: $event\n\n") }
+    all
+}
+
+priv fn words(text: str) -> str { "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"$text\"}}" }
+
+priv const SEARCH: str = "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\",\"input\":{}}}"
+priv const FOUND: str = "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\",\"content\":[{\"type\":\"web_search_result\",\"title\":\"Scores\",\"url\":\"https://not-cited.example.com\",\"encrypted_content\":\"x\",\"page_age\":null}]}}"
+priv const CITED: str = "{\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://scores.example.com/1\",\"title\":\"Scores\",\"encrypted_index\":\"x\",\"cited_text\":\"3 to 1\"}}}"
+priv const STOP: str = "{\"type\":\"message_stop\"}"
+
+/// The answer to each of `questions`, over one connection: its pieces, "?" where it starts to search, and its pages.
+priv fn answers(base: str, questions: [bool]) -> Vec<str> needs { onset.os.mac.http.System } {
+    let all: Vec<str> = []
+    let made = try Anthropic.new(onset.core.ids.ProviderId { text: "claude" }, base, "claude-haiku-5-5", "key")
+    let .Ok(it) = move made else { return ["no service"] }
+    let p = move it
+    defer p.end()
+    for may_search in questions {
+        let heard = ""
+        let said = try p.complete(question(may_search), { => false }, { piece =>
+            heard.push(if piece.is_empty() { "?" } else { piece })
+            true
+        })
+        all.push(match said { .Ok(answer) => "$heard = ${answer.text} ${std.json.encode(answer.sources)}", .Err(why) => "$why" })
+    }
+    all
+}
+
+test "a question may search and shows what it cites, and anything else has no tool" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let found = block([words("I will look."), SEARCH, FOUND, words("The Foxes, "), CITED, SEARCH, words("3 to 1."), STOP])
+        let pages: Vec<onset.update.check.Page> = [onset.update.check.Page { path: ASKED, when: "web_search_20250305", body: found }, onset.update.check.Page { path: ASKED, body: block([words("I do not know."), STOP]) }]
+        let asked = onset.update.check.with_server(pages, { base =>
+            let all = answers(base, [true, false])
+            // What came before the first citation was not the answer. After it nothing is lost.
+            std.test.assert_eq("search", all[0], "I will look.?The Foxes, 3 to 1. = The Foxes, 3 to 1. [\"https://scores.example.com/1\"]")
+            std.test.assert_eq("none", all[1], "I do not know. = I do not know. []")
+        })?
+        assert asked[0].contains("\"system\":\"You can search.\",\"tools\":[{\"type\":\"web_search_20250305\",\"name\":\"web_search\",\"max_uses\":2}],\"messages\"")
+        assert asked[1].contains("\"system\":\"You cannot search.\"") && !asked[1].contains("tools")
+    }
+}
+
+test "an account that may not search is asked once without it, and never again with it" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let refused = onset.update.check.Page { path: ASKED, when: "web_search_20250305", status: 400, body: "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Web search is not enabled for this organization.\"}}" }
+        let asked = onset.update.check.with_server([refused, onset.update.check.Page { path: ASKED, body: block([words("I do not know."), STOP]) }], { base =>
+            for said in answers(base, [true, true]) { std.test.assert_eq("without", said, "I do not know. = I do not know. []") }
+        })?
+        assert asked.len() == 3 && asked[0].contains("You can search.") && asked[0].contains("tools")
+        for at in 1..3 { assert asked[at].contains("You cannot search.") && !asked[at].contains("tools") }
+        // Any other refusal is one, and no reason to ask again.
+        let other = onset.update.check.Page { path: ASKED, status: 400, body: "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low.\"}}" }
+        assert onset.update.check.with_server([other], { base => assert answers(base, [true])[0].contains("credit balance") })?.len() == 1
+    }
+}
+
+test "a turn that wants to go on in another request is no whole answer" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let body = block([SEARCH, words("The Foxes"), "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"pause_turn\"}}", STOP])
+        let _ = onset.update.check.with_server([onset.update.check.Page { path: ASKED, body }], { base => assert answers(base, [true])[0].contains("before it was complete") })?.len()
+    }
+}

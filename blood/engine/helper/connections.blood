@@ -35,7 +35,7 @@ pub struct Action { pub step: Step, pub label: str }
 
 @derive(std.Json, Eq, Show)
 pub struct Connection {
-    /// `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, `calendar` or `reminders`.
+    /// `t3_code`, `claude_code`, `codex`, `grok`, `grok_bot`, `web_search`, `calendar` or `reminders`.
     pub id: str
     pub name: str
     pub state: State
@@ -59,6 +59,10 @@ pub enum Access {
     Refused
 }
 
+/// How the key of the connected web search did when it was last used.
+@derive(std.Json, Copy, Eq)
+pub enum SearchKey { Fine, Refused, NoCredit }
+
 /// What only the app knows.
 @derive(std.Json, Copy, Eq)
 pub struct Around {
@@ -72,6 +76,8 @@ pub struct Around {
     pub grok_answers: bool = false
     /// There is an app for `grokbot://`.
     pub grok_bot: bool = false
+    /// None while no web search is connected.
+    pub search: Option<SearchKey> = .None
 }
 
 fn does(step: Step, label: str) -> Option<Action> { .Some(Action { step: step.clone(), label: label.clone() }) }
@@ -85,6 +91,7 @@ pub fn onset.engine.helper.Desk.connections(mut d: onset.engine.helper.Desk, aro
         t3_code(d, around.support)
         d.agent_row(onset.engine.agents.CLAUDE_CODE, around.support)
         d.agent_row(onset.engine.agents.CODEX, around.support)
+        web_search(around.search)
         grok(around)
         grok_bot(around.grok_bot)
     ]
@@ -125,6 +132,18 @@ priv fn grok(around: Around) -> Connection {
     let row = Connection { id: "grok", name: onset.core.copy.CONNECTION_GROK, state: .Off, line: onset.core.copy.CONNECTION_GROK_ABOUT, action: does(.Connect, onset.core.copy.HELPER_CONNECT) }
     if !around.grok { return row }
     Connection { state: .On, line: if around.grok_answers { onset.core.copy.CONNECTION_GROK_ANSWERS } else { onset.core.copy.CONNECTION_GROK_NOT_ASKED }, action: does(.Manage, onset.core.copy.SERVICE_MANAGE), ..row }
+}
+
+/// The search of the web that any service can use. Its sheet has the key, a test and Disconnect.
+priv fn web_search(key: Option<SearchKey>) -> Connection {
+    let manage = does(.Manage, onset.core.copy.SERVICE_MANAGE)
+    let (state, line, action) = match key {
+        .None => (State.Off, onset.core.copy.CONNECTION_SEARCH_ABOUT, does(.Connect, onset.core.copy.HELPER_CONNECT))
+        .Some(.Fine) => (State.On, onset.core.copy.CONNECTION_SEARCH_ON, manage)
+        .Some(.Refused) => (State.NeedsYou, onset.core.copy.CONNECTION_SEARCH_REFUSED, manage)
+        .Some(.NoCredit) => (State.NeedsYou, onset.core.copy.CONNECTION_SEARCH_NO_CREDIT, manage)
+    }
+    Connection { id: "web_search", name: onset.core.copy.CONNECTION_SEARCH, state, line, action }
 }
 
 /// The app of xAI. It takes a question through a link and gives no answer back, so there is nothing to connect.

@@ -10,7 +10,12 @@ pub struct Anthropic {
     model: str
     key: str
     client: onset.os.mac.http.Client
+    /// The account or the model may not search the web.
+    refuses_search: bool = false
 }
+
+/// How often it may search for one answer. Each search takes seconds and costs the user.
+const MOST_SEARCHES: u32 = 2
 
 @derive(std.Json)
 struct Message { role: str, content: str }
@@ -22,6 +27,14 @@ struct Thinking {
 }
 
 @derive(std.Json)
+struct Tool {
+    @std.Json(rename: "type")
+    kind: str
+    name: str
+    max_uses: u32
+}
+
+@derive(std.Json)
 struct Payload {
     model: str
     max_tokens: u32
@@ -30,6 +43,8 @@ struct Payload {
     thinking: Option<Thinking>
     @std.Json(omit_empty)
     system: Option<str>
+    @std.Json(omit_empty)
+    tools: Vec<Tool>
     messages: Vec<Message>
 }
 
@@ -38,6 +53,7 @@ struct Event {
     @std.Json(rename: "type")
     kind: Option<str>
     message: Option<Start>
+    content_block: Option<Block>
     delta: Option<Delta>
     usage: Option<Usage>
     error: Option<Fault>
@@ -47,12 +63,23 @@ struct Event {
 struct Start { usage: Option<Usage> }
 
 @derive(std.Json)
+struct Block {
+    @std.Json(rename: "type")
+    kind: Option<str>
+}
+
+@derive(std.Json)
 struct Delta {
     @std.Json(rename: "type")
     kind: Option<str>
     text: Option<str>
+    citation: Option<Citation>
     stop_reason: Option<str>
 }
+
+/// Only one of a web page has an address.
+@derive(std.Json)
+struct Citation { url: Option<str> }
 
 @derive(std.Json, Copy)
 struct Usage { input_tokens: Option<u32>, output_tokens: Option<u32> }
@@ -71,11 +98,11 @@ pub fn Anthropic.new(id: onset.core.ids.ProviderId, base_url: str, model: str, k
 }
 
 pub fn Anthropic.end(move p: Anthropic) needs { onset.os.mac.http.System } {
-    let Anthropic { id: _, base: _, model: _, key: _, client } = move p
+    let Anthropic { id: _, base: _, model: _, key: _, client, refuses_search: _ } = move p
     client.end()
 }
 
-fn Anthropic.payload(p: Anthropic, system: str, user: str, max_tokens: u32, stream: bool, thinks: bool = false) -> str {
+fn Anthropic.payload(p: Anthropic, system: str, user: str, max_tokens: u32, stream: bool, thinks: bool = false, searches: bool = false) -> str {
     // Claude Haiku 5.5 thinks before it answers unless asked not to. That takes the time and the
     // token limit of a dictation, and none of it reaches the text.
     let is_asked_not_to = !thinks && p.base.host == "api.anthropic.com" && p.model == "claude-haiku-5-5"
@@ -85,6 +112,7 @@ fn Anthropic.payload(p: Anthropic, system: str, user: str, max_tokens: u32, stre
         stream
         thinking: if is_asked_not_to { .Some(Thinking { kind: "disabled" }) } else { .None }
         system: if system == "" { .None } else { .Some(system.clone()) }
+        tools: if searches { [Tool { kind: "web_search_20250305", name: "web_search", max_uses: MOST_SEARCHES }] } else { [] }
         messages: [Message { role: "user", content: user.clone() }]
     })
 }
@@ -101,15 +129,33 @@ pub fn Anthropic.check(p: Anthropic, timeout_ns: u64) -> onset.llm.http.Verdict 
 
 pub fn Anthropic.warm(p: Anthropic, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { onset.llm.http.open_connection(p.client, p.base, deadline)? }
 
-pub fn Anthropic.complete(p: Anthropic, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+/// Whether `why` says that the account or the model may not use the tool.
+fn is_about_search(why: onset.core.error.InflectError) -> bool {
+    let words = onset.core.chars.ascii_lowercase("$why")
+    words.contains("web search") || words.contains("web_search") || words.contains("tool")
+}
+
+/// Sends the request, and gives the head of a good answer. When the service refuses the search, it asks without it.
+fn Anthropic.ask(mut p: Anthropic, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let searches = req.search_prompt is .Some(_) && !p.refuses_search
+    loop {
+        let most = std.num.max(req.max_tokens, 1)
+        let body = if searches && req.search_prompt is .Some(system) { p.payload(system, req.user_prompt, most, true, req.thinks, true) } else { p.payload(req.system_prompt, req.user_prompt, most, true, req.thinks) }
+        let answer = onset.llm.http.send(p.client, p.base.endpoint("v1/messages"), .Some(body), p.headers(true), req.deadline_ns, is_cancelled)?
+        if onset.llm.http.is_good(answer.status) { return answer }
+        let status = answer.status
+        let why = onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
+        onset.os.mac.http.close(move answer)
+        if !searches || status != 400 || !is_about_search(why) { fail why }
+        p.refuses_search = true
+        searches = false
+    }
+}
+
+pub fn Anthropic.complete(mut p: Anthropic, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let started = std.perf.now_ns()
     if started >= req.deadline_ns { fail onset.llm.http.expired() }
-    let body = p.payload(req.system_prompt, req.user_prompt, std.num.max(req.max_tokens, 1), true, req.thinks)
-    let answer = onset.llm.http.send(p.client, p.base.endpoint("v1/messages"), .Some(body), p.headers(true), req.deadline_ns, is_cancelled)?
-    if !onset.llm.http.is_good(answer.status) {
-        defer onset.os.mac.http.close(move answer)
-        fail onset.llm.http.refusal(p.id.text, mut answer, req.deadline_ns)
-    }
+    let answer = p.ask(req, is_cancelled)?
     let events = onset.llm.http.events(move answer, req.deadline_ns)
     defer onset.llm.http.end_events(move events)
 
@@ -126,7 +172,15 @@ pub fn Anthropic.complete(p: Anthropic, req: onset.core.ports.LlmRequest, is_can
                     if usage.output_tokens is .Some(_) { out.completion_tokens = usage.output_tokens }
                 }
             }
+            "content_block_start" => {
+                // What stands before the first citation only said that it is going to look.
+                if event.content_block is .Some(block) && block.kind is .Some("server_tool_use") && out.sources.is_empty() {
+                    out.text = ""
+                    if !on_token("") { fail onset.llm.http.cancelled() }
+                }
+            }
             "content_block_delta" => {
+                if event.delta is .Some(delta) && delta.citation is .Some(cited) && cited.url is .Some(url) { out.sources.push(url.clone()) }
                 if event.delta is .Some(delta) && delta.kind is .Some("text_delta") && delta.text is .Some(text) && text != "" {
                     out.text.push(text)
                     if !on_token(text) { fail onset.llm.http.cancelled() }
@@ -134,6 +188,8 @@ pub fn Anthropic.complete(p: Anthropic, req: onset.core.ports.LlmRequest, is_can
             }
             "message_delta" => {
                 if event.delta is .Some(delta) && delta.stop_reason is .Some("max_tokens") { fail onset.llm.http.cut_off() }
+                // It would go on in another request.
+                if event.delta is .Some(delta) && delta.stop_reason is .Some("pause_turn") { fail onset.llm.http.broken_off() }
                 if event.usage is .Some(usage) && usage.output_tokens is .Some(_) { out.completion_tokens = usage.output_tokens }
             }
             "message_stop" => {

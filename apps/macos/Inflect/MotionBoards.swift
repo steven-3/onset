@@ -403,6 +403,38 @@ extension SnapshotRenderer {
 
 #if BEHAVIOR || WALKTHROUGH
 extension SnapshotRenderer {
+    /// A question that is looked up, and answers with the pages they cite.
+    private static func sourceBoard(to directory: URL) throws {
+        let question = "Will it rain in Lisbon tomorrow?"
+        func searching() -> BarPicture {
+            let sample = HelperSample()
+            sample.say(question)
+            _ = sample.desk.talkPart(id: 1, text: "")
+            return BarPicture(.alert(sample.view().alert!), words: question)
+        }
+        func answered(_ answer: String, _ sources: [String]) -> BarPicture {
+            let sample = HelperSample()
+            sample.say(question) { .answered(id: $0, answer: answer, sources: sources) }
+            let alert = sample.view().alert!
+            return BarPicture(.alert(alert), threads: ThreadExtras(sample.desk.threads(now: sample.now), beside: alert))
+        }
+        let short = "Yes, from about 15:00, with 8 mm by the evening ([weather.example](https://weather.example/lisbon?utm_source=openai))."
+        let long = "Yes. Showers start at about 15:00 and bring 8 mm by the evening, with gusts up to 60 km/h from the west. The morning stays dry at 17 °C, so go out before lunch and take a jacket for later."
+        let bars = [searching(), answered(short, ["https://weather.example/lisbon"]),
+                    answered(long, ["https://www.weather.example/lisbon", "https://news.example.org/rain", "https://forecast.for-the-whole-atlantic-coast.example.net/today"])]
+        try write(to: directory, name: "sources", size: CGSize(width: 1320, height: 900), scheme: .dark) {
+            Grid(horizontalSpacing: Space.section, verticalSpacing: Space.section) {
+                ForEach(bars.indices, id: \.self) { row in
+                    GridRow {
+                        ForEach([true, false], id: \.self) { notched in
+                            ScreenTop(bar: notched ? bars[row].around(book.notch!.size) : bars[row], screen: notched ? book : display, height: 272)
+                        }
+                    }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.desktop)
+        }
+    }
+
     /// --render-motion <folder> --buddy writes the native views at 30 frames a second.
     private static func buddyMotion(to directory: URL, question: String, thinking: HelperAlert, reply: HelperAlert) throws {
         let poses = Buddy.allCases
@@ -479,6 +511,7 @@ extension SnapshotRenderer {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Onset.canvas)
         }
+        try sourceBoard(to: directory)
         if CommandLine.arguments.contains("--stills") { return }
         let frames = directory.appending(path: "frames", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)

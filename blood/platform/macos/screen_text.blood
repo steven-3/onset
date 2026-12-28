@@ -82,6 +82,13 @@ pub fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     if right > left && bottom > top { .Some(Rect { x: left, y: top, width: right - left, height: bottom - top }) } else { .None }
 }
 
+/// What an element is called for VoiceOver, when that says more than its text: "Your iMessage, Sounds good, 3:55 AM" tells
+/// who wrote it. A name that says something else is not taken.
+pub fn labelled(text: str, name: Option<str>) -> str {
+    let plain = onset.core.chars.trim(text)
+    if name is .Some(label) && !plain.is_empty() && label.len() > plain.len() && label.len() < plain.len() + 100 && label.contains(plain) { label.clone() } else { text.clone() }
+}
+
 /// The text that was found so far, a piece for each element that had some.
 pub struct Pieces {
     pub all: Vec<str> = []

@@ -1,0 +1,123 @@
+/// A search that Onset does for a service, whichever it is: how the service asks for it, and how it names what it used.
+///
+/// Both are a line of its answer that nobody sees. Instead of an answer it writes `SEARCH: one query | another`, and
+/// after an answer from what was found `SOURCES: 1, 3`.
+namespace onset.engine.helper.ask.lookup
+
+const ASKS: str = "SEARCH:"
+const USED: str = "SOURCES:"
+
+const MOST_QUERIES: u64 = 2
+/// Parallel takes no more.
+const QUERY_CHARS: u64 = 200
+/// The pages shown when the service names none.
+const UNNAMED: u64 = 2
+
+/// The marks of Markdown that a service may put around a line.
+priv const MARKS: str = "*_`#>- \t"
+
+/// Where the line with `mark` starts. In capitals it counts anywhere, or else only as the start of a line.
+priv fn mark_at(text: str, mark: str) -> Option<u64> {
+    if std.text.find_sub_in(text, 0, text.len(), mark) is .Some(at) {
+        let line = line_start(text[..at])
+        return .Some(if start_of(text[line..at]).is_empty() { line } else { at })
+    }
+    let low = onset.core.chars.ascii_lowercase(mark)
+    let start: u64 = 0
+    for line in text.split("\n") {
+        if start_of(line).starts_with(low) { return .Some(start) }
+        start += line.len() + 1
+    }
+    .None
+}
+
+/// Where the last line starts.
+priv fn line_start(text: str) -> u64 { if onset.core.strings.rfind(text, { c => c == '\n' }) is .Some(end) { end + 1 } else { 0 } }
+
+priv fn start_of(line: str) -> str { onset.core.chars.ascii_lowercase(onset.core.strings.trim_start_set(line, MARKS)) }
+
+/// `text` without the line with `mark` and all behind it. While it `grows`, what may become that line is left out too.
+priv fn before(text: str, mark: str, grows: bool) -> str {
+    if mark_at(text, mark) is .Some(at) { return text[..at].clone() }
+    if !grows { return text.clone() }
+    let line = line_start(text)
+    if line < text.len() && onset.core.chars.ascii_lowercase(mark).starts_with(start_of(text[line..])) { return text[..line].clone() }
+    for left in 1..mark.len() {
+        let length = mark.len() - left
+        if text.ends_with(mark[..length]) { return text[..text.len() - length].clone() }
+    }
+    text.clone()
+}
+
+/// Whether a number of a result, such as "[1]" or "[1, 3]", starts at the "[" at `at`, and where it ends. `None` when
+/// something else does, and the end of the text when it has not ended yet.
+priv fn number_end(text: str, at: u64) -> Option<u64> {
+    let bytes: [u8] = text
+    let next = at + 1
+    while next < bytes.len() && ((bytes[next] >= '0' && bytes[next] <= '9') || bytes[next] == ',' || bytes[next] == ' ') { next += 1 }
+    if next == bytes.len() { return .Some(next) }
+    if bytes[next] != ']' || next == at + 1 { return .None }
+    // A link.
+    if next + 1 < bytes.len() && bytes[next + 1] == '(' { return .None }
+    .Some(next + 1)
+}
+
+/// Services like to put the number of a result behind a sentence, where it means nothing to the user.
+priv fn without_numbers(text: str) -> str {
+    let bytes: [u8] = text
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] == '[' && number_end(text, at) is .Some(end) {
+            out.push(onset.core.strings.trim_end_set(text[from..at], " "))
+            from = end
+            at = end
+        } else {
+            at += 1
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+/// What may be shown of an answer. While it `grows`, each longer one starts with the one before.
+fn shown(text: str, grows: bool) -> str {
+    let all = without_numbers(before(before(text, ASKS, grows), USED, grows))
+    onset.core.strings.trim_end_set(all, " \n").to_owned()
+}
+
+/// What the service wants to have searched, or `None` when it answered. Without any words there is nothing to search.
+fn wanted(text: str) -> Option<Vec<str>> {
+    let at = mark_at(text, ASKS)?
+    let rest: str = text[at..].clone()
+    let from = (onset.core.strings.find(rest, { c => c == ':' }) ?? 0) + 1
+    let end = std.text.find_sub_in(rest, from, rest.len(), "\n") ?? rest.len()
+    let line: str = rest[from..end].clone()
+    let queries: Vec<str> = []
+    for part in line.split("|") {
+        let query = onset.engine.helper.tidy(onset.core.strings.trim_set(part, "*_`<>\"“”' \t"), QUERY_CHARS)
+        if !query.is_empty() && queries.len() < MOST_QUERIES { queries.push(query) }
+    }
+    .Some(queries)
+}
+
+/// The addresses of the pages that the answer names, or of the first ones.
+fn sources(text: str, pages: [onset.search.parallel.Page]) -> Vec<str> {
+    let used: Vec<str> = []
+    if mark_at(text, USED) is .Some(at) {
+        let number: u64 = 0
+        let rest: [u8] = text[at..]
+        for i in 0..rest.len() + 1 {
+            if i < rest.len() && rest[i] >= '0' && rest[i] <= '9' {
+                // Longer than any number of a page.
+                number = std.num.min(number * 10 + (rest[i] - '0').to_u64(), 1_000)
+                continue
+            }
+            if number >= 1 && number <= pages.len() { used.push(pages[number - 1].url.clone()) }
+            number = 0
+        }
+    }
+    if used.is_empty() { for page in pages { if used.len() < UNNAMED { used.push(page.url.clone()) } } }
+    used
+}

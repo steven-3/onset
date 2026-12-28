@@ -139,10 +139,13 @@ fn Zone.clock(z: Zone, time: u64) -> str {
     onset.core.copy.clock_time(minute.to_u32(), z.twelve_hours)
 }
 
-/// What to read for the rules at this time: from yesterday on, to the end of tomorrow.
+/// How far ahead a question can look, today not counted: to the end of next week on any day.
+const AHEAD: i64 = 14
+
+/// What to read at this time: from yesterday on, which the rules need, to the last day that can be asked about.
 pub fn span(zone: Zone, now: u64) -> (u64, u64) {
     let today = zone.day(now)
-    (zone.at(today - 1, 0), zone.at(today + 2, 0))
+    (zone.at(today - 1, 0), zone.at(today + AHEAD + 1, 0))
 }
 
 /// What the user can turn off. Each is a switch in the settings.
@@ -197,6 +200,21 @@ priv struct Known {
     is_skipped: bool
 }
 
+/// An event without a time, such as a trip.
+priv struct WholeDay { title: str, start: u64, end: u64 }
+
+priv fn whole_days(all: [Event]) -> Vec<WholeDay> {
+    let days: Vec<WholeDay> = []
+    for event in all {
+        if !event.all_day || event.skipped { continue }
+        let title = titled(event.title, onset.core.copy.AGENDA_EVENT)
+        let is_known = false
+        for one in days { if one.start == event.start && is_same_title(one.title, title) { is_known = true } }
+        if !is_known { days.push(WholeDay { title, start: event.start, end: event.end }) }
+    }
+    days
+}
+
 /// What this occurrence is called outside.
 priv fn Known.name(e: Known) -> str { "${e.start} ${e.ids[0]}" }
 
@@ -236,6 +254,8 @@ pub struct Agenda {
     priv read: Option<i64> = .None
     /// By start, without those that never interrupt.
     priv events: Vec<Known> = []
+    /// Those of whole days. They never interrupt, and are for lists and questions only.
+    priv whole_days: Vec<WholeDay> = []
     priv reminders: Vec<Reminder> = []
     priv told: Vec<onset.core.settings.HelperTold> = []
     /// `told` is not saved yet.
@@ -251,6 +271,7 @@ pub fn Agenda.new(told: [onset.core.settings.HelperTold]) -> Agenda { Agenda { t
 pub fn Agenda.set(mut a: Agenda, events: Vec<Event>, reminders: Vec<Reminder>, zone: Zone, now: u64) {
     a.read = .Some(zone.day(now))
     a.zone = zone.clone()
+    a.whole_days = whole_days(events)
     a.events = once_each(events)
     a.reminders = [Reminder { title: titled(one.title, onset.core.copy.AGENDA_REMINDER), ..one.clone() } for one in reminders]
     a.reminders.sort_by { x, y => if x.due == y.due { x.id.cmp(y.id) } else { x.due.cmp(y.due) } }
@@ -260,6 +281,7 @@ pub fn Agenda.set(mut a: Agenda, events: Vec<Event>, reminders: Vec<Reminder>, z
 pub fn Agenda.clear(mut a: Agenda) {
     a.read = .None
     a.events = []
+    a.whole_days = []
     a.reminders = []
     a.held = []
 }
@@ -642,15 +664,31 @@ pub fn Agenda.link(a: Agenda, id: str, joins: bool) -> Option<Link> {
 // For a question
 
 /// An event or a reminder, for a list.
-struct Listed { title: str, at: u64, is_whole_day: bool, is_reminder: bool }
+struct Listed {
+    title: str
+    at: u64
+    /// When an event with a time is over. 0 for all others.
+    until: u64 = 0
+    is_whole_day: bool
+    is_reminder: bool
+}
 
 /// Whether there is anything to look at.
 fn Agenda.is_read(a: Agenda) -> bool { a.read is .Some(_) }
 
-/// Everything that was read and is not over, by time. An event is over when it has begun.
-fn Agenda.listed(a: Agenda, now: u64) -> Vec<Listed> {
+/// Everything that was read and is not over, by time. In a list an event is over when it has begun. A question also gets
+/// those that still go on, because "am I free now?" is about them.
+fn Agenda.listed(a: Agenda, now: u64, has_running: bool) -> Vec<Listed> {
     let all: Vec<Listed> = []
-    if a.choice.calendar { for event in a.events { if now < event.start + STARTED { all.push(Listed { title: event.title.clone(), at: event.start, is_whole_day: false, is_reminder: false }) } } }
+    if a.choice.calendar {
+        for event in a.events { if now < event.start + STARTED || (has_running && now < event.end) { all.push(Listed { title: event.title.clone(), at: event.start, until: event.end, is_whole_day: false, is_reminder: false }) } }
+        // Once for each of its days, so that a trip stands on the Friday that is asked about.
+        for one in a.whole_days {
+            let first = std.num.max(a.zone.day(one.start), a.zone.day(now))
+            let last = std.num.min(a.zone.day(std.num.max(one.end, one.start + 1) - 1), a.zone.day(now) + AHEAD)
+            for day in first..last + 1 { all.push(Listed { title: one.title.clone(), at: a.zone.at(day, 0), is_whole_day: true, is_reminder: false }) }
+        }
+    }
     if a.choice.reminders { for one in a.reminders { all.push(Listed { title: one.title.clone(), at: one.due, is_whole_day: one.whole_day, is_reminder: true }) } }
     // Without a time it comes after what has one that day.
     all.sort_by { x, y =>

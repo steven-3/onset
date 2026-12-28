@@ -389,6 +389,10 @@ pub struct HelperSettings {
     pub read_threads: bool = false
     /// The user may write to a thread, with a sign-in of its own that T3 Code gives for it.
     pub write_threads: bool = false
+    /// A question about what the user sees may take the text of the window in front to the service in `answers`.
+    pub read_window: bool = false
+    /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain and not here.
+    pub web_search: Option<str> = .None
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold> = []
 }

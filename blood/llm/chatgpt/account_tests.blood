@@ -644,6 +644,50 @@ test "a usage limit pauses requests until a test passes, and half an answer is n
     }
 }
 
+/// What the model says to a question that may search: its pieces, "?" where it starts to search, and its pages.
+priv fn looked_up(mut p: onset.llm.chatgpt.provider.ChatGpt, a: Account) -> str needs { System } {
+    let asks = onset.core.ports.LlmRequest { thinks: true, search_prompt: .Some("You can search."), ..request(5_000) }
+    let heard = ""
+    match try p.complete(a, asks, { => false }, { piece =>
+        heard.push(if piece.is_empty() { "?" } else { piece })
+        true
+    }) { .Ok(answer) => "$heard = ${answer.text} ${std.json.encode(answer.sources)}", .Err(why) => "$why" }
+}
+
+test "a question may search until the account refuses it, and a dictation never does" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.core.ports.SecretStore.File, Mac } {
+        let folder = std.r#test.TempDir.with_prefix("onset-chatgpt-")?
+        defer { let _: Option<()> = try folder.close() }
+        let kept = Kept { folder: folder.path().clone() }
+        kept.put(signed_in(0))?
+        let openai = open_ai()?
+        defer close(move openai)
+        let account = openai.open(kept)?
+        defer end(move account)
+        let luna = new_luna()?
+        defer onset.llm.chatgpt.provider.end(move luna)
+        let search = "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"in_progress\"}}\n\ndata: {\"type\":\"response.web_search_call.in_progress\",\"output_index\":1,\"item_id\":\"ws_1\"}\n\ndata: {\"type\":\"response.web_search_call.searching\",\"output_index\":1,\"item_id\":\"ws_1\"}\n\n"
+        let cited = "data: {\"type\":\"response.output_text.annotation.added\",\"annotation_index\":0,\"annotation\":{\"type\":\"url_citation\",\"start_index\":0,\"end_index\":9,\"title\":\"Scores\",\"url\":\"https://scores.example.com/1?utm_source=openai\"}}\n\ndata: {\"type\":\"response.output_text.annotation.added\",\"annotation_index\":1,\"annotation\":{\"type\":\"file_citation\",\"file_id\":\"file-abc\",\"index\":0,\"filename\":\"a.txt\"}}\n\n"
+        openai.answer(stream("${deltas(["Let me look."])}$search${deltas(["The Foxes, "])}$cited$search${deltas(["3 to 1."])}$END"))
+        std.test.assert_eq("search", looked_up(mut luna, account), "Let me look.?The Foxes, 3 to 1. = The Foxes, 3 to 1. [\"https://scores.example.com/1?utm_source=openai\"]")
+        std.test.assert_eq("dictation", rewrite(mut luna, account, 5_000), "Ship it.")
+        let sent = openai.asked(RESPONSES)
+        assert sent[0].body.contains("\"instructions\":\"You can search.\"") && sent[0].body.contains("\"tools\":[{\"type\":\"web_search\",\"search_context_size\":\"low\"}],\"store\":false")
+        assert !sent[1].body.contains("tools") && sent[1].body.contains("\"instructions\":\"Clean up.\"")
+
+        // Another refusal is none of the tool.
+        openai.answer(refusal(400, "{\"error\":{\"code\":\"invalid_value\",\"param\":\"input\"}}"))
+        assert looked_up(mut luna, account).contains("HTTP 400") && openai.count(RESPONSES) == 3
+        // The account may not use the tool: asked again without it, and told so only once.
+        openai.answer(refusal(400, "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"tools[0].type\"}}"))
+        for _ in 0..2 { std.test.assert_eq("without", looked_up(mut luna, account), "Ship it. = Ship it. []") }
+        let all = openai.asked(RESPONSES)
+        assert all.len() == 6 && all[3].body.contains("web_search")
+        for at in 4..6 { assert !all[at].body.contains("tools") && all[at].body.contains("\"instructions\":\"Clean up.\"") }
+        assert account.status()?.state == .Connected { plan_use: true }
+    }
+}
+
 test "a dictation finds the connection open" {
     provide { std.sys.Host, std.sys.Threads.Live, onset.core.ports.SecretStore.File, Mac } {
         let folder = std.r#test.TempDir.with_prefix("onset-chatgpt-")?

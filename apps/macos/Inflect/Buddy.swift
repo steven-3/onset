@@ -33,6 +33,7 @@ enum Buddy: CaseIterable {
             case "grok_bot": "bubble.left.fill"
             case "calendar": "calendar"
             case "reminders": "checklist"
+            case "web_search": "magnifyingglass"
             default: "link"
             }
         }

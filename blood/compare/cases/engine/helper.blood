@@ -57,6 +57,14 @@ priv fn step_said(mut desk: onset.engine.helper.Desk, step: Step, now: u64) -> s
     ""
 }
 
+/// Only Blood lets a service search the web. `ask_tests.blood` tests when.
+priv fn as_rust_has_it(order: onset.engine.helper.ask.Order) -> onset.engine.helper.ask.Order {
+    match order {
+        .Ask { id, system, user, .. } => .Ask { id, system: system.clone(), user: user.clone(), search: .None, window: false }
+        _ => order.clone()
+    }
+}
+
 priv fn run_all(all: Run) -> Vec<Said> {
     let desk = onset.engine.helper.Desk.new(all.servers, all.told)
     let now = all.start
@@ -67,7 +75,7 @@ priv fn run_all(all: Run) -> Vec<Said> {
         // The Rust desk sends no earlier questions with a follow-up. `ask_tests.blood` tests them.
         desk.ask.earlier = onset.engine.helper.ask.Earlier {}
         let text = step_said(mut desk, step, now)
-        let order: Option<onset.engine.helper.ask.Order> = if step.what == "talked" { .Some(desk.talked(step.text, step.choice, step.service, step.zone, now)) } else { .None }
+        let order: Option<onset.engine.helper.ask.Order> = if step.what == "talked" { .Some(as_rust_has_it(desk.talked(step.text, step.choice, step.service, step.zone, now))) } else { .None }
         let view = desk.view(step.choice, step.screen, now)
         wake_at = view.wake_at
         let id = if view.waiting.len() > 0 { view.waiting[0].id.clone() } else { step.text.clone() }

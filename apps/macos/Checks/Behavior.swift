@@ -478,7 +478,7 @@ struct Behavior {
         try await clickControl("Turn on Buddy")
         precondition(store.settings.helper.talk, "Turn on Buddy left it off")
         try expect(visibleWords(), shows: ["choose who answers", CoreCopy.answersOther], hides: ["Turn on Buddy"], "Buddy without a service")
-        try expect(await words(ChatGptSheet(answers: true)), shows: [answersConsent(service: "ChatGPT"), CoreCopy.chatgptContinue],
+        try expect(await words(ChatGptSheet(answers: true)), shows: [answersConsent(service: "ChatGPT", search: nil), CoreCopy.chatgptContinue],
                    hides: ["Fix my slips"], "ChatGPT, asked to answer")
         precondition(store.settings.helper.answers == nil, "ChatGPT answers before anybody signed in")
         engine.chatgpt.state = .waitingForBrowser
@@ -491,16 +491,33 @@ struct Behavior {
         precondition(store.settings.helper.answers == .chatgpt && store.settings.fixSlips == nil, "Connecting ChatGPT to answer did something else")
         store.update { $0.helper.answers = nil }
         engine.createProvider(ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil)))
-        try expect(await words(TalkGroup(picked: "test"), of: Store(engine)), shows: [answersUse(service: "Test"), answersConsent(service: "Test")],
-                   hides: [answersConsent(service: "ChatGPT")], "Buddy with another service picked")
+        try expect(await words(TalkGroup(picked: "test"), of: Store(engine)), shows: [answersUse(service: "Test"), answersConsent(service: "Test", search: nil)],
+                   hides: [answersConsent(service: "ChatGPT", search: nil)], "Buddy with another service picked")
         engine.deleteProvider("test")
-        try expect(await words(BuddyPage()), shows: [answersUse(service: "ChatGPT"), answersConsent(service: "ChatGPT")], "Buddy beside a connected service")
+        try expect(await words(BuddyPage()), shows: [answersUse(service: "ChatGPT"), answersConsent(service: "ChatGPT", search: nil)], "Buddy beside a connected service")
         try await clickControl("helper.answers")
         precondition(store.settings.helper.answers == .chatgpt, "One click did not choose the connected service")
         engine.helper.connections = HelperSample(nil).desk.connections(around: FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false))
         try expect(await words(BuddyPage(), of: Store(engine)), shows: [connectionsMissing(names: ["Claude Code", "Codex", "Grok Bot"])],
                    hides: ["Codex is not on this Mac."], "Programs that are not installed")
         engine.helper = HelperState()
+
+        // The key of the web search: what is sent stands beside the field, and the key is never shown again.
+        try expect(await words(SearchSheet(), of: Store(engine)), shows: [CoreCopy.searchKeyAbout, CoreCopy.searchGetKey, "API key", "Connect"],
+                   hides: ["Test connection", "Disconnect"], "The web search before it is connected")
+        try await clickControl("Connect")
+        try expect(visibleWords(), shows: [CoreCopy.serviceNeedsKey], hides: ["Test connection"], "The web search without a key")
+        engine.connectSearch(key: "made-up")
+        engine.searchVerdict = .badKey(detail: "No such key.")
+        try expect(await words(SearchSheet(), of: Store(engine)), shows: ["Test connection", "Disconnect", "Done"], hides: ["Save"], "The connected web search")
+        try await clickControl("Test connection")
+        try expect(visibleWords(), shows: [CoreCopy.serviceBadKey, "No such key."], "The test of a wrong key")
+        precondition(engine.helperRequests.contains { if case .searchKey(.refused) = $0 { true } else { false } }, "The row did not hear of a wrong key")
+        store.reload()
+        try expect(await words(BuddyPage(), of: Store(engine)), shows: [answersConsent(service: "ChatGPT", search: "parallel")],
+                   hides: [answersConsent(service: "ChatGPT", search: nil)], "Buddy with a web search")
+        engine.disconnectSearch()
+        store.reload()
         print("PASS Buddy is set up on its own page, and says what a service gets before it is chosen")
 
         // Setup goes on when the switch in System Settings changes, and a No to macOS opens nothing.

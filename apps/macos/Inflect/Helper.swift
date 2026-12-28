@@ -177,6 +177,7 @@ struct BuddyPage: View {
             case .service(let preset, let answers): ServiceSheet(preset: preset, saved: store.service(preset), answers: answers)
             case .t3Code(let address): HelperSheet(address: address)
             case .machines: MachineSheet()
+            case .search: SearchSheet()
             }
         }
         .onAppear(perform: look)
@@ -354,6 +355,8 @@ struct TalkGroup: View {
             ShortcutRow(use: .talk)
             Rule()
             answers
+            Rule()
+            SettingToggle("helper.read_window", store.binding(\.helper.readWindow)).disabled(!store.settings.helper.talk || store.settings.helper.answers == nil)
         }
         .task { if store.settings.providers.contains(where: { $0.id == .chatgpt }) { await store.readChatgpt() } }
         .sheet(item: $connecting) { service in
@@ -368,7 +371,7 @@ struct TalkGroup: View {
         let chosen = store.settings.answersWith
         // The words say what a service gets before the click that chooses it.
         let named = chosen ?? services.first { $0.id == picked } ?? store.settings.suggestedAnswers
-        let consent = named.map { answersConsent(service: $0.name) + ($0.id == .chatgpt ? " " + CoreCopy.chatgptPlanLimits : "") }
+        let consent = named.map { answersConsent(service: $0.name, search: store.settings.helper.webSearch) + ($0.id == .chatgpt ? " " + CoreCopy.chatgptPlanLimits : "") }
         SettingRow(named.map { answersWith(service: $0.name) } ?? SettingMeta.label(id),
                    help: consent ?? (services.isEmpty ? CoreCopy.answersAbout : SettingMeta.help(id))) {
             let talk = store.settings.helper.talk
@@ -430,7 +433,7 @@ struct AnswersIntro: View {
             }
         } else {
             Text(answersWith(service: service)).font(Type.label)
-            Text(answersConsent(service: service)).muted().fixedSize(horizontal: false, vertical: true)
+            Text(answersConsent(service: service, search: store.settings.helper.webSearch)).muted().fixedSize(horizontal: false, vertical: true)
         }
     }
 }

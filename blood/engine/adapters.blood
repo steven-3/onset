@@ -22,6 +22,26 @@ pub layer Providers.Real: Providers needs { onset.llm.factory.System, onset.llm.
     fn check(config: onset.core.provider.ProviderConfig, models_dir: str, timeout_ns: u64) -> onset.llm.http.Verdict { onset.llm.factory.check(config, models_dir, timeout_ns) }
 }
 
+/// The search of the web that the user connected, with their key.
+pub shareable service WebSearch {
+    /// Searches once. Parallel gets `queries` and nothing else. `deadline_ns` is a time of `std.perf.now_ns`.
+    fn find(key: str, queries: [str], deadline_ns: u64, is_cancelled: () -> bool) -> Vec<onset.search.parallel.Page> fails { onset.search.parallel.Trouble }
+    fn check(key: str, timeout_ns: u64) -> onset.llm.http.Verdict
+}
+
+pub layer WebSearch.Real: WebSearch needs { onset.os.mac.http.System } {
+    fn find(key: str, queries: [str], deadline_ns: u64, is_cancelled: () -> bool) -> Vec<onset.search.parallel.Page> fails { onset.search.parallel.Trouble } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.search.parallel.find(client, onset.search.parallel.ADDRESS, key, queries, deadline_ns, is_cancelled)?
+    }
+    fn check(key: str, timeout_ns: u64) -> onset.llm.http.Verdict {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.search.parallel.check(client, onset.search.parallel.ADDRESS, key, timeout_ns)
+    }
+}
+
 pub shareable service Models {
     fn catalog() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError }
     fn installed(paths: onset.core.paths.DataPaths) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError }

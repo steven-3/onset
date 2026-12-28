@@ -77,6 +77,16 @@ extension Behavior {
         precondition(deliveryBoard.string(forType: .string) == "About 384,000 km." && pill.state?.completed == true)
         try await settle(2500)
 
+        // A question about the window asks once. One click allows it, and the same question goes out.
+        say("What does this mean?")
+        try await settle()
+        precondition(engine.questions == ["How far is the moon?"] && card?.step == .seeWindow(words: "What does this mean?"), "\(engine.questions) \(String(describing: card))")
+        try press(card!.button)
+        try await settle()
+        precondition(engine.settings.helper.readWindow && engine.questions.count == 2 && engine.questions[1].contains("What does this mean?") && card?.mark == .answer, "\(engine.questions)")
+        agent.receive(.escape)
+        try await settle(300)
+
         // An answer that comes after Escape is not shown.
         engine.answer = { id in
             try? await Task.sleep(for: .milliseconds(900))
@@ -99,6 +109,7 @@ extension Behavior {
         precondition(card == nil, "\(String(describing: card))")
 
         try await checkConversation()
+        try await checkSources()
         checkBuddyLife()
         try await checkBuddyControls()
         try await checkWritingOnTheCard()
@@ -251,14 +262,100 @@ extension Behavior {
         print("PASS pin, unpin, typed follow-up, close and opening a ready update")
     }
 
+    /// An answer from the web shows its pages, and only a click opens one. No browser opens here.
+    private static func checkSources() async throws {
+        func settle() async throws { try await Task.sleep(for: .milliseconds(500)) }
+        let engine = MockEngineClient()
+        engine.settings.helper.talk = true
+        engine.settings.providers = [ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
+        engine.settings.helper.answers = "test"
+        let pill = RecordingPill(engine: engine, chooseModel: {})
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample())
+        defer { agent.stop() }
+        var card: HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
+
+        // While it searches the card says so, and the question stays.
+        let question = "Will it rain in Lisbon tomorrow?"
+        engine.answerParts = ["Let me look.", ""]
+        engine.answer = { id in
+            try? await Task.sleep(for: .milliseconds(900))
+            return .answered(id: id, answer: "Yes, from 15:00 ([weather.example](https://www.weather.example/lisbon?utm_source=openai)).",
+                             sources: ["https://www.weather.example/lisbon?utm_source=openai", "http://plain.example", "file:///etc/hosts", "https://news.example.org/rain"])
+        }
+        agent.receive(.talk(question))
+        try await settle()
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is PillView }),
+              let view = window.contentView as? PillView else { throw EngineFailure(message: "Missing card") }
+        precondition(engine.searches == [true] && card?.mark == .asking && card?.title == "Looking it up…", "\(String(describing: card))")
+        precondition(view.accessibilityLabel() == "Looking it up…" && view.accessibilityValue() as? String == question)
+
+        try await settle()
+        await view.waitForCard()
+        precondition(card?.line == "Yes, from 15:00.", "\(String(describing: card))")
+        let first = "https://www.weather.example/lisbon", second = "https://news.example.org/rain"
+        guard let button = view.button(for: .source(first)), let other = view.button(for: .source(second)) else { throw EngineFailure(message: "Missing sources") }
+        precondition(button.accessibilityLabel() == "Open weather.example in your browser" && button.accessibilityRole() == .button)
+        let bounds = view.bounds, send = view.button(for: .send)!
+        precondition(bounds.contains(button.frame) && bounds.contains(other.frame) && !button.frame.intersects(other.frame) && button.frame.minY > send.frame.maxY)
+        precondition(view.subviews.filter { $0.accessibilityLabel()?.hasSuffix("in your browser") == true }.count == 2)
+
+        // A click asks for that page, and the card stays for the other one.
+        var clicked: [PillView.Action] = []
+        let act = pill.onAlertAction
+        pill.onAlertAction = { clicked.append($0) }
+        precondition(button.accessibilityPerformPress() && other.accessibilityPerformPress())
+        precondition(clicked == [.source(first), .source(second)] && card != nil)
+        pill.onAlertAction = act
+
+        engine.answerParts = []
+        // Beside a long name the short ones stay whole.
+        let long = "https://forecast.for-the-whole-atlantic-coast.example.net/today", whole = [button.frame.width, other.frame.width]
+        engine.answer = { .answered(id: $0, answer: "Yes.", sources: [first, second, long]) }
+        agent.receive(.talk(question))
+        try await settle()
+        await view.waitForCard()
+        guard let shorts = [first, second].map({ view.button(for: .source($0))?.frame.width }) as? [CGFloat], let cut = view.button(for: .source(long)) else { throw EngineFailure(message: "Missing sources") }
+        precondition(shorts == whole && cut.frame.maxX <= view.bounds.maxX, "\(shorts) \(whole)")
+
+        // What the service gets of the user's day goes out without a search, and so does what follows.
+        engine.answer = { .answered(id: $0, answer: "Yes.") }
+        for words in ["Am I free at 3?", "And who won the game?"] {
+            agent.receive(.talk(words))
+            try await settle()
+        }
+        precondition(engine.searches == [true, true, false, false] && view.button(for: .source(first)) == nil, "\(engine.searches)")
+
+        // With the user's own key the row says when Parallel does not take it, and the card that nothing was looked up.
+        var row: FfiConnection? { agent.state.connections.first { $0.id == "web_search" } }
+        agent.request(.look)
+        precondition(row?.state == .off && row?.action?.step == .connect, "\(String(describing: row))")
+        engine.connectSearch(key: "made-up")
+        agent.request(.searchKey(.fine))
+        precondition(row?.state == .on && row?.action?.step == .manage, "\(String(describing: row))")
+        for (searched, state) in [(FfiSearched.badKey, FfiConnectionState.needsYou), (.failed, .needsYou), (.found, .on), (.noCredit, .needsYou)] {
+            agent.receive(.escape)
+            engine.answer = { .answered(id: $0, answer: "Perhaps.", searched: searched) }
+            agent.receive(.talk("Who won the game?"))
+            try await settle()
+            precondition(row?.state == state && (card?.line == "Perhaps.") == (searched == .found), "\(searched) \(String(describing: row))")
+        }
+        engine.disconnectSearch()
+        agent.request(.searchKey(.fine))
+        precondition(row?.state == .off)
+        agent.receive(.escape)
+        try await settle()
+        print("PASS an answer from the web shows its pages, which open on a click, and nothing of the day is searched for")
+    }
+
     private static func checkConversation() async throws {
         defer { ScreenLayout.pretendNotch = nil }
         let question = "How far is the moon?"
         let sample = HelperSample()
         sample.say(question)
         let thinking = sample.view().alert!
-        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth. At its closest the Moon is about 363,000 kilometres away, and at its farthest about 406,000. A passenger jet would need more than 16 days for the trip without a stop."
-        let long = first + " The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again, which is also why a full Moon near its closest point looks somewhat larger and brighter in the sky than one at the far end of the orbit, although few people would notice."
+        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth. The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again."
+        // Longer than a card takes, so its last sentence goes.
+        let long = first + " The astronauts of Apollo needed about three days for the journey, while a car at motorway speed would need more than five months without a single stop, and an ordinary airliner, if it could fly there at all, would still need around eighteen days to cover all of that distance."
         sample.say(question, { .answered(id: $0, answer: long) })
         let reply = sample.view().alert!
         precondition(reply.line == first)
@@ -283,7 +380,7 @@ extension Behavior {
             pill.receive(.statusChanged(.ready))
             pill.tell(thinking, question: question)
             precondition(view.accessibilityLabel() == "Thinking…" && view.accessibilityValue() as? String == question)
-            for count in [5, 14, 42, 58, reply.line.count, 490, 495, 500, 505, 510, 515] {
+            for count in [5, 14, 42, 58, 139, reply.line.count, 495, 499, 503, 507, 511, 515] {
                 var next = reply
                 next.line = String(long.prefix(count))
                 next.step = .nothing

@@ -35,7 +35,7 @@ public protocol FfiEngineObserver: AnyObject, Sendable {
 
 /// Gets the answer to a question while it comes, for `FfiHelperDesk.talkPart`.
 public protocol FfiAnswerParts: AnyObject, Sendable {
-    /// All of it so far, at most 20 times a second.
+    /// All of it so far, at most 20 times a second. Empty when the service starts to search the web.
     func onPart(text: String)
 }
 
@@ -91,8 +91,9 @@ public final class InflectHandle: Sendable {
 
     /// Asks the service that may answer questions, and answers for `FfiHelperDesk.talkDone`.
     /// Takes seconds, and ends as soon as `desk` does not wait for it any more. `parts` hears of it on this thread.
-    public func answer(id: UInt64, system: String, user: String, desk: FfiHelperDesk, parts: FfiAnswerParts) -> FfiTalkDone {
-        let question: Fields = ["id": id, "desk": desk.number, "system": system, "user": user]
+    /// With `search` the service may search the web, where it can.
+    public func answer(id: UInt64, system: String, user: String, search: FfiQuestionSearch? = nil, window: Bool = false, desk: FfiHelperDesk, parts: FfiAnswerParts) -> FfiTalkDone {
+        let question: Fields = ["id": id, "desk": desk.number, "system": system, "user": user, "search": search, "window": window]
         return (try? engine(number, "answer", question) { parts.onPart(text: $0) }) ?? .notAnswered(id: id, why: .failed)
     }
 
@@ -260,6 +261,13 @@ public final class InflectHandle: Sendable {
     /// closed without losing words.
     public func stopIfNothingWaits() throws -> Bool { try ask("stop_if_nothing_waits") }
 
+    /// Connects the web search for questions, or gives it another key.
+    public func connectSearch(key: String) throws { try order("connect_search", key) }
+
+    public func disconnectSearch() throws { try order("disconnect_search") }
+
+    public func testSearch() throws -> FfiConnectionVerdict { try ask("test_search") }
+
     public func testProvider(id: String) throws -> FfiConnectionVerdict { try ask("test_provider", id) }
 
     /// Takes back exactly what `onWordLearned` told. Returns whether it was still there.
@@ -425,7 +433,10 @@ public final class FfiHelperDesk: Sendable {
     }
 }
 
-public func answersConsent(service: String) -> String { (try? words("answers_consent", service)) ?? "" }
+/// `search` is `webSearch` of the settings.
+public func answersConsent(service: String, search: String?) -> String {
+    (try? words("answers_consent", ["service": service, "search": search] as Fields)) ?? ""
+}
 
 /// The label of the switch that lets this service answer questions, and what it then gets.
 public func answersWith(service: String) -> String { (try? words("answers_with", service)) ?? "" }
@@ -685,7 +696,7 @@ private let noSettings = FfiSettings(
         waiting: true, finished: true, failed: true, servers: [], calendar: false, events: true, flights: true, evening: true,
         reminders: false, due: true, today: true, told: [], talk: false,
         talkShortcut: FfiHotkeyBinding(modifiers: [.rightCommand], key: nil), answers: nil,
-        readThreads: false, writeThreads: false))
+        readThreads: false, writeThreads: false, readWindow: false, webSearch: nil))
 
 /// Several values for one call.
 private struct Fields: Encodable, ExpressibleByDictionaryLiteral {

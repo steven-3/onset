@@ -53,14 +53,33 @@ pub fn Provider.warm(p: Provider, deadline: u64) needs { onset.os.mac.http.Syste
 }
 
 /// Ends early when `on_token` says false, and a service also whenever `is_cancelled` says true.
-pub fn Provider.complete(p: Provider, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } fails { onset.core.error.InflectError } {
-    match p {
-        .OpenAi(it) => it.complete(req, is_cancelled, on_token)?
-        .Anthropic(it) => it.complete(req, is_cancelled, on_token)?
-        .Gemini(it) => it.complete(req, is_cancelled, on_token)?
-        .Local(path) => onset.llm.local.LocalLlama.complete(path, req, on_token)?
+pub fn Provider.complete(mut p: Provider, req: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } fails { onset.core.error.InflectError } {
+    // Claude learns whether it may search, and a pattern does not let what it finds change.
+    match move std.mem.replace(mut p, .Local("")) {
+        .Anthropic(it) => {
+            let own = move it
+            let made = try own.complete(req, is_cancelled, on_token)
+            p.put_back(move Provider.Anthropic(own))
+            made?
+        }
+        .OpenAi(it) => {
+            let made = try it.complete(req, is_cancelled, on_token)
+            p.put_back(move Provider.OpenAi(it))
+            made?
+        }
+        .Gemini(it) => {
+            let made = try it.complete(req, is_cancelled, on_token)
+            p.put_back(move Provider.Gemini(it))
+            made?
+        }
+        .Local(path) => {
+            p.put_back(move Provider.Local(path.clone()))
+            onset.llm.local.LocalLlama.complete(path, req, on_token)?
+        }
     }
 }
+
+fn Provider.put_back(mut p: Provider, move own: Provider) needs { onset.os.mac.http.System } { end(move std.mem.replace(mut p, own)) }
 
 fn Provider.check(p: Provider, timeout_ns: u64) -> onset.llm.http.Verdict needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } {
     match p {

@@ -30,6 +30,8 @@ nonisolated enum HelperRequest: Codable {
     case openItem(String, joins: Bool)
     /// A click in the settings, the menu or on a card about threads.
     case thread(ThreadRequest)
+    /// The web search has another key or none, or a test showed how its key does.
+    case searchKey(FfiSearchKey)
 }
 
 /// Runs `onset-helper` (docs/HELPER.md) in the resident process, only while a T3 Code is connected or
@@ -60,6 +62,7 @@ final class HelperAgent {
     var openSettings: (() -> Void)?
     var menuOpen = false { didSet { if menuOpen != oldValue { refresh() } } }
 
+    private var searchKey = FfiSearchKey.fine
     private var process: Process?
     private var input: FileHandle?
     private var ends: UInt32 = 0
@@ -125,11 +128,14 @@ final class HelperAgent {
             return look()
         case .openItem(let id, let joins): return openItem(id, joins: joins)
         case .thread(let request): return thread(request)
+        case .searchKey(let key):
+            searchKey = key
+            return refresh()
         default: break
         }
         guard state.support == .ready, !engine.isDemo else { return }
         switch request {
-        case .allow, .look, .openItem, .thread: break
+        case .allow, .look, .openItem, .thread, .searchKey: break
         case .connectAgent(let id): tell(desk.connectAgent(id: id, program: program.path))
         case .disconnectAgent(let id): tell(desk.disconnectAgent(id: id, program: program.path))
         case .connect(let address):
@@ -400,7 +406,7 @@ final class HelperAgent {
         // The rest is not for the windows, and would only wake them.
         let readsAgain = view.readAgain
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
-        (threads.card, threads.ask, threads.again) = (nil, nil, "")
+        (threads.card, threads.ask, threads.again, threads.sources) = (nil, nil, "", [])
         let connections = desk.connections(around: around)
         if view != state.view || choice != state.choice || connections != state.connections || threads != state.threads {
             (state.view, state.choice, state.connections, state.threads) = (view, choice, connections, threads)
@@ -413,7 +419,7 @@ final class HelperAgent {
         let settings = engine.settings
         return FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
                                     grok: settings.providers.contains { $0.id == .grok }, grokAnswers: settings.helper.answers == .grok,
-                                    grokBot: hasGrokBot)
+                                    grokBot: hasGrokBot, search: settings.helper.webSearch == nil ? nil : searchKey)
     }
 
     /// Since somebody last used the keyboard or the mouse.
@@ -474,8 +480,8 @@ final class HelperAgent {
         case .unmake(let id): unmake(id)
         case .shot(let of, let copies): shoot(of, copies: copies)
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
-        case .ask(let id, let system, let user):
-            answer(FfiThreadQuestion(id: id, system: system, user: user))
+        case .ask(let id, let system, let user, let search, let window):
+            answer(FfiThreadQuestion(id: id, system: system, user: user, search: search, window: window))
         }
         refresh(question: words)
     }
@@ -483,7 +489,7 @@ final class HelperAgent {
     private func answer(_ ask: FfiThreadQuestion) {
         Task { [weak self, engine, desk] in
             // Ends when the desk does not wait for it any more: Escape, the close button, another card.
-            let done = await engine.answer(ask.id, system: ask.system, user: ask.user, desk: desk) { text in
+            let done = await engine.answer(ask, desk: desk) { text in
                 if let self, self.desk.talkPart(id: ask.id, text: text) { self.refresh() }
             }
             self?.did(done)
@@ -491,6 +497,14 @@ final class HelperAgent {
     }
 
     private func did(_ done: FfiTalkDone) {
+        if case .answered(_, _, _, let searched) = done {
+            switch searched {
+            case .found: searchKey = .fine
+            case .badKey: searchKey = .refused
+            case .noCredit: searchKey = .noCredit
+            case .no, .failed: break
+            }
+        }
         desk.talkDone(done: done, now: Self.now)
         refresh()
     }
@@ -564,10 +578,17 @@ final class HelperAgent {
                 openSettings?()
             case .allowReminders: allow(in: "Reminders")
             case .allowScreen: allow(in: "ScreenCapture")
+            case .seeWindow(let words):
+                engine.turn("helper.read_window", on: true)
+                return talked(words)
             case .nothing: break
             }
         case .dismiss: desk.dismissed(now: Self.now)
         case .thread(let request): return thread(request)
+        // The card stays: one answer has several pages. Nothing but a page of the web is opened, whatever it says.
+        case .source(let address):
+            if let page = URL(string: address), page.scheme == "https" { Self.go(to: page) }
+            return
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return

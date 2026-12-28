@@ -17,7 +17,7 @@ use super::{HelperAlert, HelperDesk, HelperItem, HelperMark, HelperRow, HelperSt
 use crate::runtime::NoAnswer;
 use inflect_core::tokens::duration_ms;
 use inflect_core::{HelperSettings, copy};
-use question::{Item, Today};
+use question::{Item, Today, full_day};
 use wish::{List, Wish, understand};
 
 const TITLE_CHARS: usize = 200;
@@ -435,7 +435,7 @@ fn listed(
             _ => clock(),
         }
     };
-    let known = agenda.known(now);
+    let known = agenda.known(now, false);
     let dated = known
         .iter()
         .filter(|known| wanted(known))
@@ -475,29 +475,36 @@ fn listed(
     alert
 }
 
-/// What a question about the day may send: titles and times, no places, notes or addresses.
+/// What a question about the day may send, of the next two weeks: titles and times, no places, notes or addresses.
 fn today(agenda: &Agenda, waiting: &[HelperItem], zone: &AgendaZone, now: u64) -> Today {
-    let day = zone.day(now);
+    let threads = waiting.iter().map(|item| Item {
+        title: item.title.clone(),
+        at: String::new(),
+        until: String::new(),
+    });
     let mut today = Today {
-        waiting_threads: waiting
-            .iter()
-            .map(|item| Item {
-                title: item.title.clone(),
-                at: String::new(),
-            })
-            .collect(),
+        waiting_threads: threads.collect(),
         ..Today::default()
     };
-    for known in agenda.known(now) {
-        if zone.day(known.at) != day {
-            continue;
-        }
+    if !agenda.choice.calendar || !agenda.is_read() {
+        today.not_connected.push("calendar");
+    }
+    if !agenda.choice.reminders || !agenda.is_read() {
+        today.not_connected.push("reminders");
+    }
+    for known in agenda.known(now, true) {
+        let day = full_day(zone.day(known.at), zone.day(now));
         let item = Item {
             title: known.title.to_owned(),
             at: if known.whole_day {
-                String::new()
+                day
             } else {
-                zone.clock(known.at)
+                format!("{day}, {}", zone.clock(known.at))
+            },
+            until: if known.until > known.at {
+                zone.clock(known.until)
+            } else {
+                String::new()
             },
         };
         if known.reminder {

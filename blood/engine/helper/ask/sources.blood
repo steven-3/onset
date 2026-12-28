@@ -1,0 +1,173 @@
+/// The pages an answer cites, and its text without the links to them.
+///
+/// Both come from the web. An address is only shown by its host, and only a click opens it.
+namespace onset.engine.helper.ask.sources
+
+const MOST: u64 = 3
+const ADDRESS_BYTES: u64 = 2_000
+
+/// A page for the card.
+@derive(std.Json, Eq)
+pub struct Source {
+    /// Without "www.".
+    pub host: str
+    /// Always https.
+    pub url: str
+    /// What the button does, for VoiceOver.
+    pub label: str
+}
+
+/// One page for each host, the first ones, and only those over https with a name.
+fn of(cited: [str]) -> Vec<Source> {
+    let all: Vec<Source> = []
+    for address in cited {
+        if all.len() == MOST { break }
+        if page(address) is .Some(it) && !all.any({ other => other.host == it.host }) { all.push(it.clone()) }
+    }
+    all
+}
+
+priv fn page(address: str) -> Option<Source> {
+    if address.len() > ADDRESS_BYTES { return .None }
+    let url = (try std.url.parse(untracked(address))).ok()?
+    if url.scheme != "https" || !url.userinfo.is_empty() || !is_a_name(url.host) { return .None }
+    let host = if url.host.starts_with("www.") { url.host[4..].clone() } else { url.host.clone() }
+    .Some(Source { url: url.text.clone(), label: onset.core.copy.ask_open_source(host), host })
+}
+
+/// Not a number or an address of this network, such as "localhost".
+priv fn is_a_name(host: str) -> bool {
+    let bytes: [u8] = host
+    let last = onset.core.strings.rfind(host, { c => c == '.' }) ?? 0
+    last > 0 && last + 1 < bytes.len() && bytes[last + 1] >= 'a' && bytes[last + 1] <= 'z' && !host.ends_with(".local")
+}
+
+/// The address without what only counts who came from where, such as "utm_source=openai".
+fn untracked(address: str) -> str {
+    let mark = onset.core.strings.find(address, { c => c == '#' }) ?? address.len()
+    let start = onset.core.strings.find(address[..mark], { c => c == '?' }) ?? mark
+    if start == mark { return address.clone() }
+    let query = address[start + 1..mark].clone()
+    let kept = ""
+    for part in query.split("&") {
+        if part.starts_with("utm_") { continue }
+        kept.push(if kept.is_empty() { "?" } else { "&" })
+        kept.push(part)
+    }
+    "${address[..start]}$kept${address[mark..]}"
+}
+
+/// A link of Markdown: where its words are, and where it ends.
+@derive(Copy)
+priv struct Link { from: u64, to: u64, end: u64 }
+
+/// What stands at a "[".
+@derive(Copy)
+priv enum Bracket {
+    Link(Link)
+    /// It may still become one.
+    Open
+    Words
+}
+
+priv fn bracket(text: str, at: u64) -> Bracket {
+    let bytes: [u8] = text
+    let to = at + 1
+    while to < bytes.len() && bytes[to] != ']' {
+        if bytes[to] == '[' || bytes[to] == '\n' { return .Words }
+        to += 1
+    }
+    if to + 1 >= bytes.len() { return .Open }
+    if bytes[to + 1] != '(' { return .Words }
+    // An address may have brackets of its own.
+    let depth: u64 = 1
+    let end = to + 2
+    while end < bytes.len() {
+        if bytes[end] == '\n' { return .Words }
+        if bytes[end] == '(' { depth += 1 }
+        if bytes[end] == ')' { depth -= 1 }
+        end += 1
+        if depth == 0 { return .Link(Link { from: at + 1, to, end }) }
+    }
+    .Open
+}
+
+/// Where a reference ends that starts at the "(" at `at`: a bracket that holds nothing but links.
+priv fn reference_end(text: str, at: u64) -> Option<u64> {
+    let bytes: [u8] = text
+    let next = at + 1
+    let has_link = false
+    while next < bytes.len() {
+        match bytes[next] {
+            ' ' | ',' | ';' => next += 1
+            '[' => {
+                let .Link(link) = bracket(text, next) else { return .None }
+                next = link.end
+                has_link = true
+            }
+            ')' => return if has_link { .Some(next + 1) } else { .None }
+            _ => return .None
+        }
+    }
+    .None
+}
+
+/// Whether a link, or a bracket with links, starts at `at` and its end has not come yet.
+priv fn is_unfinished(text: str, at: u64) -> bool {
+    let bytes: [u8] = text
+    if bytes[at] == '[' { return bracket(text, at) is .Open }
+    let next = at + 1
+    while next < bytes.len() {
+        match bytes[next] {
+            ' ' | ',' | ';' => next += 1
+            '[' => match bracket(text, next) {
+                .Open => return true
+                .Link(link) => next = link.end
+                .Words => return false
+            }
+            _ => return false
+        }
+    }
+    true
+}
+
+/// The text without references such as "([example.com](https://example.com))", and only the words of any other link.
+/// While the text `grows`, one that has not ended is left out too.
+fn without_links(text: str, grows: bool) -> str {
+    let bytes: [u8] = text
+    let out = ""
+    // What is not copied yet.
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        let is_round = bytes[at] == '('
+        if !is_round && bytes[at] != '[' {
+            at += 1
+            continue
+        }
+        if grows && is_unfinished(text, at) {
+            out.push(text[from..at])
+            return onset.core.strings.trim_end_set(out, " ").to_owned()
+        }
+        if is_round {
+            let .Some(end) = reference_end(text, at) else {
+                at += 1
+                continue
+            }
+            out.push(text[from..at])
+            out = onset.core.strings.trim_end_set(out, " ").to_owned()
+            at = end
+        } else {
+            let .Link(link) = bracket(text, at) else {
+                at += 1
+                continue
+            }
+            out.push(text[from..at])
+            out.push(text[link.from..link.to])
+            at = link.end
+        }
+        from = at
+    }
+    out.push(text[from..])
+    out.replace("?utm_source=openai", "").replace("&utm_source=openai", "")
+}

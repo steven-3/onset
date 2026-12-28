@@ -140,7 +140,7 @@ extension Behavior {
         let berlin = TimeZone(identifier: "Europe/Berlin")!, march = Date(ms: 1_774_746_000_000)
         let zone = FfiAgendaZone(berlin, around: march.addingTimeInterval(-86_400), locale: Locale(identifier: "de_DE"))
         precondition(zone.offsets == [FfiAgendaOffset(since: 0, seconds: 3600), FfiAgendaOffset(since: march.ms, seconds: 7200)] && !zone.twelveHours)
-        precondition(FfiAgendaZone(berlin, around: march.addingTimeInterval(-864_000), locale: Locale(identifier: "en_US")).offsets.count == 1)
+        precondition(FfiAgendaZone(berlin, around: march.addingTimeInterval(-2_592_000), locale: Locale(identifier: "en_US")).offsets.count == 1)
         precondition(FfiAgendaZone(berlin, locale: Locale(identifier: "en_US")).twelveHours)
         print("PASS the calendar and the reminders are read only when on and allowed, follow changes, and let go")
     }

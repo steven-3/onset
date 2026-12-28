@@ -9,11 +9,15 @@ struct ThreadExtras: Equatable {
     var answer: String?
     /// A question that the user typed and that got no answer. It goes back into a field, on this card.
     var again: String
+    /// The pages that the answer cites.
+    var sources: [FfiSource]
 
-    init(card: FfiThreadCard? = nil, answer: String? = nil, again: String = "") { (self.card, self.answer, self.again) = (card, answer, again) }
+    init(card: FfiThreadCard? = nil, answer: String? = nil, again: String = "", sources: [FfiSource] = []) {
+        (self.card, self.answer, self.again, self.sources) = (card, answer, again, sources)
+    }
 
     init(_ view: FfiThreadsView, beside alert: HelperAlert?) {
-        (card, again) = (view.card, view.again)
+        (card, again, sources) = (view.card, view.again, view.sources)
         if card == nil, alert?.mark == .waiting, case .open(let id)? = alert?.step, view.answerable.contains(id) { answer = view.answer }
     }
 

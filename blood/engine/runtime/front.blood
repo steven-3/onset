@@ -264,13 +264,21 @@ pub fn Engine.delete_provider(e: Engine, id: onset.core.ids.ProviderId) fails { 
 
 pub fn Engine.test_provider(e: Engine, id: onset.core.ids.ProviderId) -> onset.llm.http.Verdict fails { onset.core.error.InflectError } { e.try_ask<onset.llm.http.Verdict>({ move reply => .TestProvider { id: id.clone(), reply } })? }
 
+/// Connects the search of the web for questions, or gives it another key.
+pub fn Engine.connect_search(e: Engine, key: str) fails { onset.core.error.InflectError } { e.order(.ConnectSearch(key.clone()))? }
+
+pub fn Engine.disconnect_search(e: Engine) fails { onset.core.error.InflectError } { e.order(.DisconnectSearch)? }
+
+pub fn Engine.test_search(e: Engine) -> onset.llm.http.Verdict fails { onset.core.error.InflectError } { e.try_ask<onset.llm.http.Verdict>({ move reply => .TestSearch(reply) })? }
+
 /// Asks the service the user picked for questions, and waits for the answer. The request ends when `is_wanted` says no.
-pub fn Engine.answer(e: Engine, system: str, user: str, is_wanted: () -> bool, on_part: str -> ()) -> Result<str, NoAnswer> {
+/// With `search` the web may be searched for it. `on_part` gets the text so far, and an empty one when a search starts.
+pub fn Engine.answer(e: Engine, system: str, user: str, search: Option<onset.engine.helper.ask.question.Search>, window: bool, is_wanted: () -> bool, on_part: str -> ()) -> Result<Answered, NoAnswer> {
     e.house.with({ h =>
         if h.is_over.load(.SeqCst) { return .Err(.Failed) }
         let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
         let number = h.next_ask()
-        h.send(move Msg.Ask(.Answer { system: system.clone(), user: user.clone(), reply: Reply { to: said.sink(), ask: number } }))
+        h.send(move Msg.Ask(.Answer { system: system.clone(), user: user.clone(), search: search.clone(), window, reply: Reply { to: said.sink(), ask: number } }))
         let answer = listen(said, { => h.is_unanswered(number) || !is_wanted() }, on_part)
         // The request sees that nobody listens any more.
         said.close()

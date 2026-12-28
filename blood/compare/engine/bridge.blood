@@ -529,6 +529,12 @@ layer onset.engine.runtime.Plan.Remote(r: Rust): onset.engine.runtime.Plan needs
     fn prepare(_shelf: onset.engine.runtime.ShelfAt, _model: str, deadline_ns: u64) fails { onset.core.error.InflectError } { r.do("plan.prepare", deadline_ns.saturating_sub(std.perf.now_ns()))? }
 }
 
+/// The Rust engine has no search of the web, so only `tests/web_search.rs` connects one, and this finds nothing.
+layer onset.engine.adapters.WebSearch.Nowhere: onset.engine.adapters.WebSearch {
+    fn find(_key: str, _queries: [str], _deadline_ns: u64, _is_cancelled: () -> bool) -> Vec<onset.search.parallel.Page> fails { onset.search.parallel.Trouble } { fail .Failed }
+    fn check(_key: str, _timeout_ns: u64) -> onset.llm.http.Verdict { .Unreachable { detail: "" } }
+}
+
 /// Runs an errand of the engine, with Rust for all it asks of the system.
 @export("compare_engine_run")
 pub fn run(errand: u64, step: u32) -> i32 {
@@ -541,7 +547,7 @@ pub fn run(errand: u64, step: u32) -> i32 {
                 onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
                 onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
                 onset.os.homes.Environment, SecretsOfTheProcess, onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
-                onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+                onset.engine.adapters.WebSearch.Nowhere, onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
             } {
                 onset.engine.runtime.run_errand(errand, step)
             } }
@@ -552,7 +558,7 @@ pub fn run(errand: u64, step: u32) -> i32 {
             onset.core.ports.AudioSource.Remote(r), onset.core.ports.ComputerMemory.Remote(r), onset.core.ports.SttEngine.Remote(r), onset.core.ports.SttInterrupt.Remote(r)
             onset.core.ports.HotkeyListener.Remote(r), onset.core.ports.TextInjector.Remote(r), onset.core.ports.Permissions.Remote(r), onset.core.ports.FrontApp.Remote(r)
             onset.core.ports.SecretStore.Remote(r), onset.core.ports.EngineObserver.Remote(r), onset.engine.adapters.Models.Remote(r)
-            onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
+            onset.engine.adapters.WebSearch.Nowhere, onset.engine.runtime.Writers.Remote(r), onset.engine.runtime.Plan.Remote(r)
         } {
             onset.engine.runtime.run_errand(errand, step)
         } }
@@ -756,6 +762,9 @@ fn dispatch(e: onset.engine.runtime.Engine, r: Rust, what: str, input: str) need
         "set_provider_api_key" => call_set_provider_api_key(e, r, input)
         "delete_provider_api_key" => call_delete_provider_api_key(e, r, input)
         "has_provider_api_key" => call_has_provider_api_key(e, r, input)
+        "connect_search" => call_connect_search(e, r, input)
+        "disconnect_search" => call_disconnect_search(e, r)
+        "test_search" => r.answer<onset.llm.http.Verdict>(try { e.test_search()? })
         "check_permission" => call_check_permission(e, r, input)
         "access" => call_access(e, r)
         "request_permission" => call_request_permission(e, r, input)
@@ -1051,15 +1060,15 @@ fn call_delete_provider(e: onset.engine.runtime.Engine, r: Rust, input: str) nee
 }
 
 @derive(std.Json)
-struct Question { system: str, user: str }
+struct Question { system: str, user: str, search: Option<onset.engine.helper.ask.question.Search> = .None }
 
 @derive(std.Json)
 struct Answered { text: str = "", why: Option<onset.engine.runtime.NoAnswer> = .None }
 
 fn call_answer(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
     let i: Question = decoded(r, "answer", input)
-    r.answer<Answered>(.Ok(match e.answer(i.system, i.user, { => true }, { text => { let _: Nothing = r.get("answer.part", text) } }) {
-        .Ok(text) => Answered { text }
+    r.answer<Answered>(.Ok(match e.answer(i.system, i.user, i.search, false, { => true }, { text => { let _: Nothing = r.get("answer.part", text) } }) {
+        .Ok(made) => Answered { text: made.text.clone() }
         .Err(why) => Answered { why: .Some(why) }
     }))
 }
@@ -1088,6 +1097,21 @@ fn call_delete_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: 
 fn call_has_provider_api_key(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
     let i: onset.core.ids.SecretRef = decoded(r, "has_provider_api_key", input)
     r.answer<bool>(try { e.has_provider_api_key(i)? })
+}
+
+fn call_connect_search(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
+    let i: str = decoded(r, "connect_search", input)
+    r.answer<Nothing>(try {
+        e.connect_search(i)?
+        Nothing {}
+    })
+}
+
+fn call_disconnect_search(e: onset.engine.runtime.Engine, r: Rust) needs { Host } {
+    r.answer<Nothing>(try {
+        e.disconnect_search()?
+        Nothing {}
+    })
 }
 
 fn call_check_permission(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {

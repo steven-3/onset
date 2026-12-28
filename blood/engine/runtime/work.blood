@@ -32,6 +32,7 @@ enum Work {
     Download(Fetching)
     WarmUp(str)
     TestWriter(Checking)
+    TestSearch(CheckingSearch)
     EndPlan
     /// The model it is asked for.
     PreparePlan(str)
@@ -57,6 +58,7 @@ fn drop_work(move w: Work) {
         .PasteLast(it) => drop_repeat(move it)
         .AnswerQuestion(it) => drop_asking(move it)
         .TestWriter(it) => drop_checking(move it)
+        .TestSearch(it) => drop_checking_search(move it)
         .Standing | .OwnName | .WarmDelivery | .AskMicrophone(_) | .LoadModel(_) | .WarmWriter(_) | .Watch(_) | .Download(_) | .WarmUp(_) | .EndPlan | .PreparePlan(_) | .OpenConnection(_) => ()
     }
 }
@@ -113,6 +115,7 @@ fn do_in(e: Errand, h: House, move work: Work) needs { Ports } {
         .Download(it) => fetch_a_model(h, it)
         .WarmUp(path) => warm_up_the_model(e, h, path)
         .TestWriter(it) => check_a_provider(h, move it)
+        .TestSearch(it) => check_the_search(move it)
         .EndPlan => { let _ = (try Plan.disconnect(h.shelf)).is_ok() }
         .PreparePlan(model) => { let _ = (try Plan.prepare(h.shelf, model, std.perf.now_ns() + PREPARE_LIMIT)).is_ok() }
         other => drop_work(move other)

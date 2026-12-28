@@ -122,7 +122,7 @@ struct ModelsPage: View {
             }
             if let active = store.languageModel {
                 Rule()
-                ConnectionTest(service: "local", title: "Test the model", idle: "Checks that it loads and answers.").id(active.id)
+                ConnectionTest(title: "Test the model", idle: "Checks that it loads and answers.") { try await $0.testConnection("local") }.id(active.id)
             }
         }
     }

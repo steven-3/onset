@@ -1,0 +1,42 @@
+namespace onset.engine.helper.ask.window
+
+test "a question about what is on the screen is one, and others are not" {
+    for words in [
+        "Yo, what is this thing that my buddy's saying?", "What does this mean?", "What's this?", "What should I reply?", "How do I respond to her?", "Summarize this", "Summarize this page for me", "What's on my screen?",
+        "Explain the selected text", "What does the error say?", "What does he mean?", "Is this true?", "Reply to him", "Translate this to Spanish", "What do you think of this?", "What am I supposed to do here?",
+        "Who's this guy?", "What does the last message say?", "Rewrite this to be nicer", "TLDR", "What is she talking about?", "What does that mean?", "Is this a scam?", "Fix this"
+    ] {
+        std.test.assert_eq(words, is_asked_about(words, false), true)
+    }
+    for words in [
+        "How far is the moon?", "What's on this week?", "What should I cook this weekend?", "Will it rain this afternoon?", "Can you freeze bread?", "Who won the game last night?", "What time is it in Tokyo?",
+        "Can you transfer hotel points to a bank?", "Good pizza places near here?", "How do you spell necessary?", "What happened this year?", "Is this Friday a holiday?", "What's the capital of Peru?", "What's 18 percent of 240?", "Remind me at 5 to call the bank"
+    ] {
+        std.test.assert_eq(words, is_asked_about(words, false), false)
+    }
+    // Then it is about the answer.
+    assert !is_asked_about("What does that mean?", true)
+}
+
+test "the text of a window goes out without codes and keys, the nearest first and not too much" {
+    let shown = onset.core.ports.ScreenText {
+        app_name: "Messages"
+        window_title: .Some("Kim")
+        pieces: ["Sciatica?", "every other reel I get is about my sciatica", "Your Garden code is 326897", "Sign in. Don't share this code. 941 359 or 123-456", "Verification", "G-778812", "Call me at 555 0100", "In 2026 we spent 1250", "key sk-abcDEF123456789012345", "aB3dE5gH7jK9mN1pQ3sT5vW7", "word ".repeat(400)]
+    }
+    let it = seen(.Some(shown))
+    assert it.app == "Messages" && it.title == "Kim" && it.is_unreadable is .None
+    assert it.texts[0] == "Sciatica?" && it.texts[1].contains("sciatica")
+    let all = std.json.encode(it)
+    for secret in ["326897", "123-456", "G-778812", "sk-abc", "aB3dE5"] { assert !all.contains(secret) }
+    for word in ["Your Garden code is [hidden]", "In 2026 we spent 1250"] { assert all.contains(word) }
+    let much = seen(.Some(onset.core.ports.ScreenText { app_name: "Notes", pieces: ["many words here ".repeat(60) for _ in 0..40] }))
+    let chars: u64 = 0
+    for text in much.texts { chars += text.char_count() }
+    assert chars <= MOST_CHARS && much.texts.len() < 10
+}
+
+test "a window that may not be read is said to be so" {
+    assert std.json.encode(seen(.None)) == "{\"is_unreadable\":true}"
+    assert seen(.Some(onset.core.ports.ScreenText { app_name: "Game", window_title: .Some("Level 3") })) == Window { app: "Game", title: "Level 3", is_unreadable: .Some(true) }
+}

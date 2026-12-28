@@ -47,7 +47,7 @@ test "what everybody has comes before the programs of a few" {
     let ids: Vec<str> = []
     let d = desk([])
     for one in d.connections(Around {}) { ids.push(one.id.clone()) }
-    assert ids == ["calendar", "reminders", "t3_code", "claude_code", "codex", "grok", "grok_bot"]
+    assert ids == ["calendar", "reminders", "t3_code", "claude_code", "codex", "web_search", "grok", "grok_bot"]
 }
 
 test "the calendar offers what helps with what macOS says" {
@@ -56,6 +56,17 @@ test "the calendar offers what helps with what macOS says" {
     let unasked = row(desk([]), Around { reminders: .Some(.Unasked) }, "reminders")?
     assert unasked.action is .Some(first) && first.step is .Allow
     assert row(desk([]), Around { calendar: .Some(.Granted) }, "calendar")?.state is .On
+}
+
+test "the web search says when its key does not work" {
+    let d = desk([])
+    let off = row(d, Around {}, "web_search")?
+    assert off.state is .Off && off.action is .Some(first) && first.step is .Connect
+    let on = row(d, Around { search: .Some(.Fine) }, "web_search")?
+    assert on.state is .On && on.action is .Some(then) && then.step is .Manage
+    let refused = row(d, Around { search: .Some(.Refused) }, "web_search")?
+    let empty = row(d, Around { search: .Some(.NoCredit) }, "web_search")?
+    assert refused.state is .NeedsYou && empty.state is .NeedsYou && refused.line != empty.line && refused.action == on.action
 }
 
 test "Grok answers once it was chosen, and Grok Bot has nothing to connect" {

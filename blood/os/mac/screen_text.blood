@@ -70,9 +70,10 @@ pub fn read_window(window: onset.os.mac.cf.Ref, focused: Option<onset.os.mac.cf.
     let text = onset.core.ports.ScreenText {}
     let clip: Option<onset.platform.macos.screen_text.Rect> = if about(walk, window) is .Some(it) { it.frame } else { .None }
     if focused is .Some(field) {
-        let (before, after) = around_cursor(field)
+        let (before, after, selected) = around_cursor(field)
         text.before_cursor = before
         text.after_cursor = after
+        text.selected = selected
         let _ = walk.visit(field, clip, false, 0)
         walk.outwards(field, window, clip)
     } else {
@@ -172,16 +173,18 @@ priv fn Walk.visit(mut w: Walk, element: onset.os.mac.cf.Ref, clip: Option<onset
     }
     match it.role {
         "AXTextArea" | "AXTextField" | "AXComboBox" => {
-            if visible_text(element) is .Some(text) { w.pieces.take(text) }
+            if visible_text(element) is .Some(text) { w.pieces.take(onset.platform.macos.screen_text.labelled(text, it.title)) }
             true
         }
         "AXStaticText" => {
-            if onset.os.mac.ax.text(element, "AXValue") is .Some(value) { w.pieces.take(value) } else if it.title is .Some(title) { w.pieces.take(title) }
+            if onset.os.mac.ax.text(element, "AXValue") is .Some(value) { w.pieces.take(onset.platform.macos.screen_text.labelled(value, it.title)) } else if it.title is .Some(title) { w.pieces.take(title) }
             true
         }
         _ => {
             let before = w.pieces.all.len()
             w.children_of(element, it.role, inside, from_end, depth)
+            // The bubble of a chat has one text, and its own name says whose it is.
+            if w.pieces.all.len() == before + 1 { w.pieces.all[before] = onset.platform.macos.screen_text.labelled(w.pieces.all[before], it.title) }
             // Buttons and tabs without text in them have it as their name.
             if w.pieces.all.len() == before && it.title is .Some(title) && title.char_count() < 200 { w.pieces.take(title) }
             true
@@ -238,9 +241,9 @@ priv fn visible_text(field: onset.os.mac.cf.Ref) -> Option<str> needs { System }
 
 priv fn text_at(field: onset.os.mac.cf.Ref, location: i64, length: i64) -> Option<str> needs { System } { onset.os.mac.ax.text_in_range(field, onset.os.mac.cf.Range { location, length }) }
 
-/// The text of the field right before the cursor, and right after it or after what is selected.
-priv fn around_cursor(field: onset.os.mac.cf.Ref) -> (str, str) needs { System } {
-    let .Some(selected) = onset.os.mac.ax.range(field, "AXSelectedTextRange") else { return ("", "") }
+/// The text of the field right before the cursor, right after it or after what is selected, and what is selected.
+priv fn around_cursor(field: onset.os.mac.cf.Ref) -> (str, str, str) needs { System } {
+    let .Some(selected) = onset.os.mac.ax.range(field, "AXSelectedTextRange") else { return ("", "", "") }
     let start = std.num.max(selected.location, 0)
     let end = start + std.num.max(selected.length, 0)
     let before = std.num.min(start, BEFORE_CURSOR)
@@ -248,5 +251,7 @@ priv fn around_cursor(field: onset.os.mac.cf.Ref) -> (str, str) needs { System }
     let after = std.num.min(std.num.max(total - end, 0), AFTER_CURSOR)
     let first = if before > 0 { text_at(field, start - before, before) ?? "" } else { "" }
     let second = if after > 0 { text_at(field, end, after) ?? "" } else { "" }
-    (first, second)
+    let chosen = std.num.min(end - start, onset.platform.macos.screen_text.MAX_PIECE.to_i64())
+    let third = if chosen > 0 { text_at(field, start, chosen) ?? "" } else { "" }
+    (first, second, third)
 }

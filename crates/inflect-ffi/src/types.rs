@@ -844,6 +844,9 @@ pub struct FfiHelperSettings {
     pub answers: Option<String>,
     pub read_threads: bool,
     pub write_threads: bool,
+    pub read_window: bool,
+    /// The connected search. Only the engine changes it, with its key.
+    pub web_search: Option<String>,
 }
 
 impl From<HelperSettings> for FfiHelperSettings {
@@ -866,6 +869,8 @@ impl From<HelperSettings> for FfiHelperSettings {
             answers: value.answers.map(|id| id.as_str().to_owned()),
             read_threads: value.read_threads,
             write_threads: value.write_threads,
+            read_window: value.read_window,
+            web_search: value.web_search,
         }
     }
 }
@@ -890,6 +895,8 @@ impl From<FfiHelperSettings> for HelperSettings {
             answers: value.answers.map(ProviderId::new),
             read_threads: value.read_threads,
             write_threads: value.write_threads,
+            read_window: value.read_window,
+            web_search: value.web_search,
         }
     }
 }
@@ -1739,6 +1746,12 @@ pub struct FfiSharedCopy {
     pub helper_open_app: String,
     pub helper_address: String,
     pub helper_address_example: String,
+    pub search_key_about: String,
+    pub search_get_key: String,
+    pub search_key_page: String,
+    pub search_test_about: String,
+    pub search_disconnect_about: String,
+    pub connection_search: String,
     pub helper_address_about: String,
     pub helper_asking: String,
     pub helper_in_browser: String,

@@ -159,7 +159,7 @@ fn work(w: World, errand: u64, step: u32) needs { Mac } {
             onset.core.ports.HotkeyListener.Mac(w.shortcut), onset.core.ports.Permissions.Mac, onset.core.ports.ComputerMemory.Mac
             onset.core.ports.FrontApp.Mac(w.browsers, w.own_field), onset.core.ports.TextInjector.Mac(w.clipboard)
             onset.core.ports.EngineObserver.InSwift(w.shell), onset.engine.adapters.Models.Real
-            onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
+            onset.engine.adapters.WebSearch.Real, onset.engine.runtime.Writers.Real, onset.engine.runtime.Plan.Real
         } {
             onset.engine.runtime.run_errand(errand, step)
         }

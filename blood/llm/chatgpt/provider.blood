@@ -32,6 +32,8 @@ pub linear struct ChatGpt {
     effort: Effort = .None
     /// For a request that may think.
     thought: Effort = .Low
+    /// The account or the model may not search the web.
+    refuses_search: bool = false
     rest: Option<Rest>
     /// When the connection was last known to be open.
     last_used: Option<u64> = .None
@@ -44,6 +46,13 @@ struct Message { role: str, content: str }
 struct Reasoning { effort: str }
 
 @derive(std.Json)
+struct Tool {
+    @std.Json(rename: "type")
+    kind: str
+    search_context_size: str
+}
+
+@derive(std.Json)
 struct Payload {
     model: str
     @std.Json(omit_empty)
@@ -51,6 +60,8 @@ struct Payload {
     input: Vec<Message>
     @std.Json(omit_empty)
     reasoning: Option<Reasoning>
+    @std.Json(omit_empty)
+    tools: Vec<Tool>
     store: bool
     stream: bool
 }
@@ -66,10 +77,15 @@ struct Event {
     @std.Json(rename: "type")
     kind: str
     delta: Option<str>
+    annotation: Option<Annotation>
     response: Option<Response>
     error: Option<Fault>
     code: Option<std.json.Value>
 }
+
+/// Of the kinds there are, only a citation of a web page has an address.
+@derive(std.Json)
+struct Annotation { url: Option<str> }
 
 @derive(std.Json)
 struct Response { error: Option<Fault>, incomplete_details: Option<Incomplete>, usage: Option<Usage> }
@@ -89,7 +105,7 @@ pub fn ChatGpt.new(id: onset.core.ids.ProviderId, model: str) -> ChatGpt needs {
 }
 
 pub fn end(move p: ChatGpt) needs { onset.os.mac.http.System } {
-    let ChatGpt { id: _, model: _, client, effort: _, thought: _, rest, last_used: _ } = move p
+    let ChatGpt { id: _, model: _, client, effort: _, thought: _, refuses_search: _, rest, last_used: _ } = move p
     if move rest is .Some(it) { let_go(move it) }
     client.end()
 }
@@ -163,18 +179,28 @@ fn ChatGpt.ask(
             if req.thinks { p.thought = next } else { p.effort = next }
             continue
         }
+        if refusal.status == 400 && refusal.is_about("tools") && p.searches(req) {
+            p.refuses_search = true
+            continue
+        }
         let why = refusal.failure(p.model)
         account.pause_after(why)
         fail why
     }
 }
 
+/// Whether this request lets the model search the web.
+fn ChatGpt.searches(p: ChatGpt, req: onset.core.ports.LlmRequest) -> bool { req.search_prompt is .Some(_) && !p.refuses_search }
+
 fn ChatGpt.send(mut p: ChatGpt, account: onset.llm.chatgpt.account.Account, req: onset.core.ports.LlmRequest, token: str, is_cancelled: () -> bool) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.llm.chatgpt.failure.Failure } {
+    let searches = p.searches(req)
+    let instructions = if searches { (req.search_prompt ?? "").clone() } else { req.system_prompt.clone() }
     let body = std.json.encode(Payload {
         model: p.model.clone()
-        instructions: if req.system_prompt == "" { .None } else { .Some(req.system_prompt.clone()) }
+        instructions: if instructions == "" { .None } else { .Some(instructions) }
         input: [Message { role: "user", content: req.user_prompt.clone() }]
         reasoning: match (if req.thinks { p.thought } else { p.effort }).name() { .Some(name) => .Some(Reasoning { effort: name.clone() }), .None => .None }
+        tools: if searches { [Tool { kind: "web_search", search_context_size: "low" }] } else { [] }
         store: false
         stream: true
     })
@@ -237,6 +263,14 @@ fn ChatGpt.follow(p: ChatGpt, mut events: onset.llm.http.Events, is_cancelled: (
                 if delta == "" { continue }
                 out.text.push(delta)
                 if !on_token(delta) { fail .Cancelled }
+            }
+            "response.output_text.annotation.added" => if event.annotation is .Some(it) && it.url is .Some(url) { out.sources.push(url.clone()) }
+            "response.web_search_call.in_progress" => {
+                // What stands before the first citation only said that it is going to look.
+                if out.sources.is_empty() {
+                    out.text = ""
+                    if !on_token("") { fail .Cancelled }
+                }
             }
             "response.completed" => {
                 if event.response is .Some(response) && response.usage is .Some(usage) {

@@ -16,7 +16,7 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 
 @derive(std.Json) priv struct Learn { id: onset.core.ids.HistoryId, edited: str }
 @derive(std.Json) priv struct Value { id: str, value: onset.core.settings_schema.SettingValue }
-@derive(std.Json) priv struct Question { id: u64, desk: u64, system: str, user: str }
+@derive(std.Json) priv struct Question { id: u64, desk: u64, system: str, user: str, search: Option<onset.engine.helper.ask.question.Search> = .None, window: bool = false }
 @derive(std.Json) priv struct Import { path: str, kind: Option<onset.core.model.ModelKind> }
 @derive(std.Json) priv struct Search { query: str, limit: u64 }
 @derive(std.Json) priv struct Describe { candidate: onset.models.huggingface.Candidate, kind: onset.core.model.ModelKind }
@@ -79,8 +79,8 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset
         })
         "answer" => to.give<onset.engine.helper.ask.Done, onset.core.error.InflectError>(try {
             let it: Question = read(input)?
-            match e.answer(it.system, it.user, { => onset.ffi.mac.is_awaited(it.desk, it.id) }, { text => { let _ = parts.bytes(text) } }) {
-                .Ok(answer) => .Answered { id: it.id, answer }
+            match e.answer(it.system, it.user, it.search, it.window, { => onset.ffi.mac.is_awaited(it.desk, it.id) }, { text => { let _ = parts.bytes(text) } }) {
+                .Ok(made) => .Answered { id: it.id, answer: made.text.clone(), sources: made.sources.clone(), searched: made.searched }
                 .Err(why) => .NotAnswered { id: it.id, why }
             }
         })
@@ -160,6 +160,9 @@ fn call_about_services(e: onset.engine.runtime.Engine, what: str, input: [u8], t
             let it: Key = read(input)?
             e.set_provider_api_key(it.key, it.secret)?
         })
+        "connect_search" => done(to, try { e.connect_search(read<str>(input)?)? })
+        "disconnect_search" => done(to, try { e.disconnect_search()? })
+        "test_search" => to.give<onset.llm.http.Verdict, onset.core.error.InflectError>(try { e.test_search()? })
         "check_permission" => to.give<onset.core.ports.PermissionState, onset.core.error.InflectError>(try { e.check_permission(read(input)?) })
         "access" => to.say<Option<Access>>(if e.access() is .Some(it) { .Some(Access { permissions: it.permissions, status: it.status.clone() }) } else { .None })
         "request_permission" => to.give<onset.core.ports.PermissionState, onset.core.error.InflectError>(try { e.request_permission(read(input)?)? })

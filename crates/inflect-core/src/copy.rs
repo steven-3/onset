@@ -1072,6 +1072,18 @@ pub const CONNECTION_GROK_NOT_ASKED: &str = "Connected. Choose it above to ask i
 pub const CONNECTION_GROK_BOT: &str = "Grok Bot";
 pub const CONNECTION_GROK_BOT_ABOUT: &str =
     "Say “ask Grok Bot” and your question. It opens there, ready to send.";
+pub const CONNECTION_SEARCH: &str = "Web search";
+pub const CONNECTION_SEARCH_ABOUT: &str =
+    "Lets Buddy look things up, whichever service answers, with your own Parallel key.";
+pub const CONNECTION_SEARCH_ON: &str = "Buddy looks things up with Parallel.";
+pub const CONNECTION_SEARCH_REFUSED: &str = "Parallel did not take your key. Enter another one.";
+pub const CONNECTION_SEARCH_NO_CREDIT: &str =
+    "Your Parallel account has no credit left, so Buddy cannot look things up.";
+pub const SEARCH_KEY_ABOUT: &str = "When a question needs something new, Parallel gets a few search words for it, and nothing about your day. Your key stays in your Keychain.";
+pub const SEARCH_GET_KEY: &str = "Get a key from Parallel";
+pub const SEARCH_KEY_PAGE: &str = "https://platform.parallel.ai";
+pub const SEARCH_TEST_ABOUT: &str = "Searches for one word with your key.";
+pub const SEARCH_DISCONNECT_ABOUT: &str = "Your key is deleted from the Keychain.";
 // After the name of an agent, for “is Codex done?”.
 pub const ASK_AGENT_NONE: &str = "has no open session";
 pub const ASK_NO_AGENTS: &str = "No agent is connected";
@@ -1255,17 +1267,39 @@ pub fn answers_with(service: &str) -> String {
     format!("Answer questions with {service}")
 }
 
-/// All that a question sends, before and after the switch is on.
-pub fn answers_consent(service: &str) -> String {
+/// All that a question sends, before and after the switch is on. `search` is the name of the
+/// connected web search.
+pub fn answers_consent(service: &str, search: Option<&str>) -> String {
+    if let Some(name) = search {
+        return format!(
+            "{service} gets the words of your question and the time. \
+             When something has to be looked up, {name} gets a few search words for it, and {service} \
+             the pages that it finds. \
+             Only when the question is about your day, {service} also gets the titles and times of \
+             your events and reminders for the next two weeks and the titles of waiting threads, and then nothing is searched. \
+             A follow-up also sends the earlier questions and answers of its card, and once one of them \
+             was about your day, those titles and times again. When you let Buddy see the window in front, \
+             a question about your screen also sends the text of that window, and then nothing is searched."
+        );
+    }
     format!(
-        "{service} gets the words of your question and the time. Only when the question is about \
-         your day, it also gets the titles and times of today’s events, reminders and waiting threads. \
+        "{service} gets the words of your question and the time, and may search the web for the answer. \
+         Only when the question is about your day, it also gets the titles and times of your events \
+         and reminders for the next two weeks and the titles of waiting threads, and then it may not search. \
          A follow-up also sends the earlier questions and answers of its card, and once one of them was \
-         about your day, those titles and times again."
+         about your day, those titles and times again. When you let Buddy see the window in front, \
+             a question about your screen also sends the text of that window, and then nothing is searched."
     )
 }
 
+/// Before the first question about the screen.
+pub const ASK_WINDOW: &str = "Can I look at this window?";
+pub const ASK_WINDOW_ALLOW: &str = "Let Buddy look";
 pub const ASK_THINKING: &str = "Thinking…";
+/// While the service searches the web for an answer.
+pub const ASK_SEARCHING: &str = "Looking it up…";
+/// Behind an answer that could not be looked up.
+pub const ASK_SEARCH_FAILED: &str = "The web search did not work, so this may be out of date.";
 pub const ASK_NOT_HEARD: &str = "Buddy missed that. Try again.";
 pub const ASK_NOTHING_WAITS: &str = "Nothing is waiting for you";
 pub const ASK_NOTHING_NEXT: &str = "Nothing is coming up";
@@ -1276,6 +1310,11 @@ pub const ASK_NOTHING_FORGOTTEN: &str = "Nothing that Buddy knows of";
 pub const ASK_NEXT: &str = "Coming up";
 pub const ASK_TODAY: &str = "Today";
 pub const ASK_TOMORROW: &str = "Tomorrow";
+pub const ASK_THIS_WEEK: &str = "This week";
+pub const ASK_NEXT_WEEK: &str = "Next week";
+pub const ASK_THIS_WEEKEND: &str = "This weekend";
+pub const ASK_NEXT_WEEKEND: &str = "Next weekend";
+pub const ASK_ALL_DAY: &str = "All day";
 pub const ASK_OPEN: &str = "Still open";
 pub const ASK_FORGOTTEN: &str = "Don’t forget";
 /// In place of a time, before a thread and before a reminder of an earlier day.
@@ -1315,6 +1354,27 @@ pub const ASK_NO_SERVICE_ABOUT: &str =
 pub fn ask_service(_service: &str) -> String {
     ASK_THINKING.to_owned()
 }
+/// "Nothing on" and one of the names of days above, or a date.
+pub fn ask_nothing_on(days: &str) -> String {
+    match days {
+        ASK_THIS_WEEK | ASK_NEXT_WEEK | ASK_THIS_WEEKEND | ASK_NEXT_WEEKEND => {
+            format!("Nothing {}", days.to_lowercase())
+        }
+        _ => format!("Nothing on {days}"),
+    }
+}
+
+/// The button of a page that an answer cites, such as "example.com".
+pub fn ask_open_source(host: &str) -> String {
+    format!("Open {host} in your browser")
+}
+pub fn ask_window_about(service: &str) -> String {
+    format!(
+        "When you ask about your screen, its text goes to {service} with the question. Never \
+         passwords, codes or private windows."
+    )
+}
+
 pub fn ask_too_slow(_service: &str) -> String {
     "Buddy took too long".to_owned()
 }

@@ -297,6 +297,16 @@ priv fn words() -> Vec<Word> {
         Word { name: "CONNECTION_GROK_NOT_ASKED", text: onset.core.copy.CONNECTION_GROK_NOT_ASKED.clone() },
         Word { name: "CONNECTION_GROK_BOT", text: onset.core.copy.CONNECTION_GROK_BOT.clone() },
         Word { name: "CONNECTION_GROK_BOT_ABOUT", text: onset.core.copy.CONNECTION_GROK_BOT_ABOUT.clone() },
+        Word { name: "CONNECTION_SEARCH", text: onset.core.copy.CONNECTION_SEARCH.clone() },
+        Word { name: "CONNECTION_SEARCH_ABOUT", text: onset.core.copy.CONNECTION_SEARCH_ABOUT.clone() },
+        Word { name: "CONNECTION_SEARCH_ON", text: onset.core.copy.CONNECTION_SEARCH_ON.clone() },
+        Word { name: "CONNECTION_SEARCH_REFUSED", text: onset.core.copy.CONNECTION_SEARCH_REFUSED.clone() },
+        Word { name: "CONNECTION_SEARCH_NO_CREDIT", text: onset.core.copy.CONNECTION_SEARCH_NO_CREDIT.clone() },
+        Word { name: "SEARCH_KEY_ABOUT", text: onset.core.copy.SEARCH_KEY_ABOUT.clone() },
+        Word { name: "SEARCH_GET_KEY", text: onset.core.copy.SEARCH_GET_KEY.clone() },
+        Word { name: "SEARCH_KEY_PAGE", text: onset.core.copy.SEARCH_KEY_PAGE.clone() },
+        Word { name: "SEARCH_TEST_ABOUT", text: onset.core.copy.SEARCH_TEST_ABOUT.clone() },
+        Word { name: "SEARCH_DISCONNECT_ABOUT", text: onset.core.copy.SEARCH_DISCONNECT_ABOUT.clone() },
         Word { name: "ASK_AGENT_NONE", text: onset.core.copy.ASK_AGENT_NONE.clone() },
         Word { name: "ASK_NO_AGENTS", text: onset.core.copy.ASK_NO_AGENTS.clone() },
         Word { name: "ASK_GROK_BOT_EMPTY", text: onset.core.copy.ASK_GROK_BOT_EMPTY.clone() },
@@ -345,7 +355,11 @@ priv fn words() -> Vec<Word> {
         Word { name: "ANSWERS_CONNECT", text: onset.core.copy.ANSWERS_CONNECT.clone() },
         Word { name: "ANSWERS_OTHER", text: onset.core.copy.ANSWERS_OTHER.clone() },
         Word { name: "ANSWERS_ON", text: onset.core.copy.ANSWERS_ON.clone() },
+        Word { name: "ASK_WINDOW", text: onset.core.copy.ASK_WINDOW.clone() },
+        Word { name: "ASK_WINDOW_ALLOW", text: onset.core.copy.ASK_WINDOW_ALLOW.clone() },
         Word { name: "ASK_THINKING", text: onset.core.copy.ASK_THINKING.clone() },
+        Word { name: "ASK_SEARCHING", text: onset.core.copy.ASK_SEARCHING.clone() },
+        Word { name: "ASK_SEARCH_FAILED", text: onset.core.copy.ASK_SEARCH_FAILED.clone() },
         Word { name: "ASK_NOT_HEARD", text: onset.core.copy.ASK_NOT_HEARD.clone() },
         Word { name: "ASK_NOTHING_WAITS", text: onset.core.copy.ASK_NOTHING_WAITS.clone() },
         Word { name: "ASK_NOTHING_NEXT", text: onset.core.copy.ASK_NOTHING_NEXT.clone() },
@@ -356,6 +370,11 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_NEXT", text: onset.core.copy.ASK_NEXT.clone() },
         Word { name: "ASK_TODAY", text: onset.core.copy.ASK_TODAY.clone() },
         Word { name: "ASK_TOMORROW", text: onset.core.copy.ASK_TOMORROW.clone() },
+        Word { name: "ASK_THIS_WEEK", text: onset.core.copy.ASK_THIS_WEEK.clone() },
+        Word { name: "ASK_NEXT_WEEK", text: onset.core.copy.ASK_NEXT_WEEK.clone() },
+        Word { name: "ASK_THIS_WEEKEND", text: onset.core.copy.ASK_THIS_WEEKEND.clone() },
+        Word { name: "ASK_NEXT_WEEKEND", text: onset.core.copy.ASK_NEXT_WEEKEND.clone() },
+        Word { name: "ASK_ALL_DAY", text: onset.core.copy.ASK_ALL_DAY.clone() },
         Word { name: "ASK_OPEN", text: onset.core.copy.ASK_OPEN.clone() },
         Word { name: "ASK_FORGOTTEN", text: onset.core.copy.ASK_FORGOTTEN.clone() },
         Word { name: "ASK_WAITS", text: onset.core.copy.ASK_WAITS.clone() },
@@ -566,10 +585,13 @@ priv fn say(s: Say) -> Option<str> {
         "agenda_due_today" => .Some(onset.core.copy.agenda_due_today(s.number))
         "agenda_several" => .Some(onset.core.copy.agenda_several(s.number % 4, (s.number >> 2) % 4))
         "answers_with" => .Some(onset.core.copy.answers_with(s.text))
-        "answers_consent" => .Some(onset.core.copy.answers_consent(s.text))
+        "answers_consent" => .Some(onset.core.copy.answers_consent(s.text, s.other))
         "answers_use" => .Some(onset.core.copy.answers_use(s.text))
         "ask_hint" => .Some(onset.core.copy.ask_hint(s.text))
         "ask_service" => .Some(onset.core.copy.ask_service(s.text))
+        "ask_nothing_on" => .Some(onset.core.copy.ask_nothing_on(s.text))
+        "ask_open_source" => .Some(onset.core.copy.ask_open_source(s.text))
+        "ask_window_about" => .Some(onset.core.copy.ask_window_about(s.text))
         "ask_too_slow" => .Some(onset.core.copy.ask_too_slow(s.text))
         "ask_failed" => .Some(onset.core.copy.ask_failed(s.text))
         "ask_offline_about" => .Some(onset.core.copy.ask_offline_about(s.text))

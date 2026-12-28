@@ -125,10 +125,13 @@ impl AgendaZone {
     }
 }
 
-/// What to read for the rules at this time: from yesterday on, to the end of tomorrow.
+/// How far ahead a question can look, today not counted: to the end of next week on any day.
+const AHEAD: i64 = 14;
+
+/// What to read at this time: from yesterday on, which the rules need, to the last day that can be asked about.
 pub fn agenda_span(zone: &AgendaZone, now: u64) -> (u64, u64) {
     let today = zone.day(now);
-    (zone.at(today - 1, 0), zone.at(today + 2, 0))
+    (zone.at(today - 1, 0), zone.at(today + AHEAD + 1, 0))
 }
 
 /// What the user can turn off. Each is a switch in the settings.
@@ -222,6 +225,8 @@ pub struct AgendaItem {
 pub(super) struct Known<'a> {
     pub(super) title: &'a str,
     pub(super) at: u64,
+    /// When an event is over. 0 for a reminder.
+    pub(super) until: u64,
     pub(super) whole_day: bool,
     pub(super) reminder: bool,
 }
@@ -246,6 +251,8 @@ pub(super) struct Agenda {
     read: Option<i64>,
     /// By start, without those that never interrupt.
     events: Vec<Event>,
+    /// Those of whole days. They never interrupt, and are for lists and questions only.
+    whole_days: Vec<WholeDay>,
     reminders: Vec<AgendaReminder>,
     told: Vec<HelperTold>,
     /// `told` is not saved yet.
@@ -274,6 +281,7 @@ impl Agenda {
     ) {
         self.read = Some(zone.day(now));
         self.zone = zone;
+        self.whole_days = whole_days(&events);
         self.events = once_each(events);
         self.reminders = reminders;
         for reminder in &mut self.reminders {
@@ -287,6 +295,7 @@ impl Agenda {
     pub(super) fn clear(&mut self) {
         self.read = None;
         self.events.clear();
+        self.whole_days.clear();
         self.reminders.clear();
         self.held.clear();
     }
@@ -819,15 +828,19 @@ impl Agenda {
         self.read.is_some()
     }
 
-    /// Everything that was read and is not over, by time. An event is over when it has begun.
-    pub(super) fn known(&self, now: u64) -> Vec<Known<'_>> {
+    /// Everything that was read and is not over, by time. An event is over when it has begun. A question
+    /// also gets those that still go on.
+    pub(super) fn known(&self, now: u64, running: bool) -> Vec<Known<'_>> {
         let events = self
             .events
             .iter()
-            .filter(|event| self.choice.calendar && now < event.start + STARTED)
+            .filter(|event| {
+                self.choice.calendar && (now < event.start + STARTED || running && now < event.end)
+            })
             .map(|event| Known {
                 title: &event.title,
                 at: event.start,
+                until: event.end,
                 whole_day: false,
                 reminder: false,
             });
@@ -838,10 +851,31 @@ impl Agenda {
             .map(|reminder| Known {
                 title: &reminder.title,
                 at: reminder.due,
+                until: 0,
                 whole_day: reminder.whole_day,
                 reminder: true,
             });
-        let mut known: Vec<_> = events.chain(reminders).collect();
+        // Once for each of its days, so that a trip stands on the Friday that is asked about.
+        let today = self.zone.day(now);
+        let days = self
+            .whole_days
+            .iter()
+            .filter(|_| self.choice.calendar)
+            .flat_map(|it| {
+                let first = self.zone.day(it.start).max(today);
+                let last = self
+                    .zone
+                    .day(it.end.max(it.start + 1) - 1)
+                    .min(today + AHEAD);
+                (first..=last).map(|day| Known {
+                    title: &it.title,
+                    at: self.zone.at(day, 0),
+                    until: 0,
+                    whole_day: true,
+                    reminder: false,
+                })
+            });
+        let mut known: Vec<_> = events.chain(days).chain(reminders).collect();
         // Without a time it comes after what has one that day.
         known.sort_by_key(|it| (self.zone.day(it.at), it.whole_day, it.at));
         known
@@ -897,6 +931,31 @@ impl Agenda {
             !own.is_empty() && away && !screen.away,
         )
     }
+}
+
+/// An event without a time, such as a trip.
+struct WholeDay {
+    title: String,
+    start: u64,
+    end: u64,
+}
+
+fn whole_days(all: &[AgendaEvent]) -> Vec<WholeDay> {
+    let mut days: Vec<WholeDay> = Vec::new();
+    for event in all.iter().filter(|event| event.all_day && !event.skipped) {
+        let title = titled(&event.title, copy::AGENDA_EVENT);
+        if !days
+            .iter()
+            .any(|it| it.start == event.start && same_title(&it.title, &title))
+        {
+            days.push(WholeDay {
+                title,
+                start: event.start,
+                end: event.end,
+            });
+        }
+    }
+    days
 }
 
 /// The events that may interrupt, by start. One that is in several calendars counts once, and not at

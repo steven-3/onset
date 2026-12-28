@@ -48,12 +48,12 @@ priv fn list_name(list: onset.engine.helper.ask.wish.List) -> str {
 @derive(std.Json)
 priv struct Asked { text: str, titles: Option<Vec<str>>, now: u64, zone: onset.engine.helper.agenda.Zone }
 
-priv fn items(titles: [str], at: str) -> Vec<onset.engine.helper.ask.question.Item> { [onset.engine.helper.ask.question.Item { title: title.clone(), at: at.clone() } for title in titles] }
+priv fn items(titles: [str], at: str) -> Vec<onset.engine.helper.ask.question.Item> { [onset.engine.helper.ask.question.Item { title: title.clone(), at: at.clone(), until: if at.is_empty() { "" } else { "11:30" } } for title in titles] }
 
 priv fn ask(asked: Asked) -> onset.engine.helper.ask.question.Asked {
     let today: Option<onset.engine.helper.ask.question.Today> = .None
-    if asked.titles is .Some(titles) { today = .Some(onset.engine.helper.ask.question.Today { events: items(titles, "10:30"), reminders: items(titles, ""), waiting_threads: items(titles, "") }) }
-    onset.engine.helper.ask.question.ask(asked.text, [], today, asked.zone, asked.now)
+    if asked.titles is .Some(titles) { today = .Some(onset.engine.helper.ask.question.Today { events: items(titles, "10:30"), reminders: items(titles, ""), waiting_threads: items(titles, ""), not_connected: ["reminders"] }) }
+    onset.engine.helper.ask.question.ask(asked.text, [], today, false, asked.zone, asked.now)
 }
 
 priv fn table(name: str, mut c: compare.Call) {

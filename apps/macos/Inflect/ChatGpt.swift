@@ -196,8 +196,8 @@ struct ChatGptSheet: View {
                 }
                 if saved != nil {
                     Rule()
-                    ConnectionTest(service: .chatgpt, idle: changed ? CoreCopy.serviceTestSaveFirst : CoreCopy.chatgptTestAbout,
-                                   blocked: changed).id(model)
+                    ConnectionTest(idle: changed ? CoreCopy.serviceTestSaveFirst : CoreCopy.chatgptTestAbout,
+                                   blocked: changed) { try await $0.testConnection(.chatgpt) }.id(model)
                 }
             }
             if saved != nil {

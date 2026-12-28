@@ -302,6 +302,16 @@ const WORDS: &[(&str, &str)] = words![
     CONNECTION_GROK_NOT_ASKED
     CONNECTION_GROK_BOT
     CONNECTION_GROK_BOT_ABOUT
+    CONNECTION_SEARCH
+    CONNECTION_SEARCH_ABOUT
+    CONNECTION_SEARCH_ON
+    CONNECTION_SEARCH_REFUSED
+    CONNECTION_SEARCH_NO_CREDIT
+    SEARCH_KEY_ABOUT
+    SEARCH_GET_KEY
+    SEARCH_KEY_PAGE
+    SEARCH_TEST_ABOUT
+    SEARCH_DISCONNECT_ABOUT
     ASK_AGENT_NONE
     ASK_NO_AGENTS
     ASK_GROK_BOT_EMPTY
@@ -350,7 +360,11 @@ const WORDS: &[(&str, &str)] = words![
     ANSWERS_CONNECT
     ANSWERS_OTHER
     ANSWERS_ON
+    ASK_WINDOW
+    ASK_WINDOW_ALLOW
     ASK_THINKING
+    ASK_SEARCHING
+    ASK_SEARCH_FAILED
     ASK_NOT_HEARD
     ASK_NOTHING_WAITS
     ASK_NOTHING_NEXT
@@ -361,6 +375,11 @@ const WORDS: &[(&str, &str)] = words![
     ASK_NEXT
     ASK_TODAY
     ASK_TOMORROW
+    ASK_THIS_WEEK
+    ASK_NEXT_WEEK
+    ASK_THIS_WEEKEND
+    ASK_NEXT_WEEKEND
+    ASK_ALL_DAY
     ASK_OPEN
     ASK_FORGOTTEN
     ASK_WAITS
@@ -592,10 +611,13 @@ fn say(s: &Say) -> Option<String> {
         "agenda_due_today" => copy::agenda_due_today(s.number),
         "agenda_several" => copy::agenda_several(s.number % 4, (s.number >> 2) % 4),
         "answers_with" => copy::answers_with(text),
-        "answers_consent" => copy::answers_consent(text),
+        "answers_consent" => copy::answers_consent(text, s.other.as_deref()),
         "answers_use" => copy::answers_use(text),
         "ask_hint" => copy::ask_hint(text),
         "ask_service" => copy::ask_service(text),
+        "ask_nothing_on" => copy::ask_nothing_on(text),
+        "ask_open_source" => copy::ask_open_source(text),
+        "ask_window_about" => copy::ask_window_about(text),
         "ask_too_slow" => copy::ask_too_slow(text),
         "ask_failed" => copy::ask_failed(text),
         "ask_offline_about" => copy::ask_offline_about(text),

@@ -176,13 +176,16 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var answers: ProviderId?
     var readThreads = false
     var writeThreads = false
+    var readWindow = false
+    /// The connected web search. Only the engine writes it, with its key.
+    var webSearch: String?
 
     var record: FfiHelperSettings {
         FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
                           calendar: calendar, events: events, flights: flights, evening: evening,
                           reminders: reminders, due: due, today: today, told: [],
                           talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
-                          readThreads: readThreads, writeThreads: writeThreads)
+                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, webSearch: webSearch)
     }
 }
 
@@ -363,6 +366,10 @@ nonisolated enum EngineEvent: Codable {
     func deleteProvider(_ id: ProviderId) throws
     func testConnection(_ id: ProviderId) async throws -> ConnectionVerdict
     func saveAPIKey(_ key: String, for ref: SecretRef) throws
+    /// The web search for questions to Buddy. The key goes to the Keychain and never comes back.
+    func connectSearch(key: String) throws
+    func disconnectSearch() throws
+    func testSearch() async throws -> ConnectionVerdict
     func chatgptStatus() async throws -> ChatGptStatus
     /// The page to open in the browser. It can hold a token: never show or log it.
     func startChatgptSignIn(anotherAccount: Bool) async throws -> String
@@ -409,9 +416,9 @@ nonisolated enum EngineEvent: Codable {
     /// What was told from the calendar and the reminders, for the resident process.
     var helperTold: [HelperTold] { get }
     func saveHelperTold(_ told: [HelperTold])
-    /// Asks the service that may answer questions. `id` comes back with the answer. `part` gets the text so far
+    /// Asks the service that may answer questions. Its `id` comes back with the answer. `part` gets the text so far
     /// while it comes.
-    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
     /// Turns the setting with this id on or off.
     func turn(_ setting: String, on: Bool)
 }
@@ -445,6 +452,6 @@ extension EngineClient {
     func saveHelperServers(_ servers: [HelperServer]) {}
     var helperTold: [HelperTold] { [] }
     func saveHelperTold(_ told: [HelperTold]) {}
-    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: id, why: .off) }
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: question.id, why: .off) }
     func turn(_ setting: String, on: Bool) {}
 }

@@ -79,7 +79,7 @@ let choice = defaultSettings().helper
 
 func words() {
     say("appBundleId", appBundleId())
-    say("answersConsent", answersConsent(service: "Claude"))
+    for search in [nil, "parallel"] { say("answersConsent", answersConsent(service: "Claude", search: search)) }
     say("answersWith", answersWith(service: "Claude"))
     say("answersUse", answersUse(service: "Claude"))
     say("askHint", askHint(shortcut: "Right ⌘"))
@@ -247,7 +247,7 @@ func desk() {
         desk.talkStarted(now: now + 399_000)
         let order = desk.talked(words: words, choice: agenda, service: "Claude", zone: zone, now: now + 400_000)
         say("talked \(words)", order)
-        if case let .ask(id, _, _) = order {
+        if case let .ask(id, _, _, _, _) = order {
             say("talkPart", desk.talkPart(id: id, text: "**Because of"))
             say("talkPart", desk.talkPart(id: id + 1, text: "Late"))
             desk.talkDone(done: .answered(id: id, answer: "Because of the air."), now: now + 401_000)

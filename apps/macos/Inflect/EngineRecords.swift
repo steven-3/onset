@@ -32,7 +32,8 @@ extension Settings {
             calendar: value.helper.calendar, events: value.helper.events, flights: value.helper.flights, evening: value.helper.evening,
             reminders: value.helper.reminders, due: value.helper.due, today: value.helper.today,
             talk: value.helper.talk, talkShortcut: value.helper.talkShortcut, answers: value.helper.answers.map { ProviderId($0) },
-            readThreads: value.helper.readThreads, writeThreads: value.helper.writeThreads)
+            readThreads: value.helper.readThreads, writeThreads: value.helper.writeThreads, readWindow: value.helper.readWindow,
+            webSearch: value.helper.webSearch)
     }
 
     // The core also owns fields without a UI, including the LLM timeout.
@@ -61,7 +62,7 @@ extension Settings {
         value.updates = updates
         let kept = value.helper
         value.helper = helper.record
-        (value.helper.servers, value.helper.told) = (kept.servers, kept.told)
+        (value.helper.servers, value.helper.told, value.helper.webSearch) = (kept.servers, kept.told, kept.webSearch)
     }
 
     private static let start = defaultSettings()

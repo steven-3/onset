@@ -185,7 +185,9 @@ final class RecordingPill {
         guard !busy, state != .alert(alert) || view.threads != threads else { return }
         let isNew = state != .alert(alert)
         view.threads = threads
-        show(.alert(alert), question: alert.mark == .asking ? question : "")
+        // The words of the question stay while the card says what goes on.
+        let said = question.isEmpty && state?.buddy != nil ? view.question : question
+        show(.alert(alert), question: alert.mark == .asking ? said : "")
         // Wait for the finished answer. Reading each fragment would interrupt the previous one.
         if !isNew || alert.mark == .asking || (alert.mark == .answer && alert.button.isEmpty) { return }
         announce(PillState.alert(alert).message)
@@ -455,7 +457,7 @@ final class RecordingPill {
     private func perform(_ action: PillView.Action) {
         do {
             switch action {
-            case .step, .later, .stopKind, .thread: onAlertAction?(action)
+            case .step, .later, .stopKind, .thread, .source: onAlertAction?(action)
             case .more: showMore()
             case .dismiss:
                 if case .alert = state { onAlertAction?(.dismiss) }

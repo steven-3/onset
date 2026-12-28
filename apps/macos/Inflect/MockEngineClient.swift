@@ -97,16 +97,20 @@ final class MockEngineClient: EngineClient {
     /// What a made-up service answers, and what it was asked.
     var answer: @MainActor (UInt64) async -> FfiTalkDone = { .notAnswered(id: $0, why: .off) }
     private(set) var questions: [String] = []
+    /// Whether each of them may be answered with a search of the web.
+    private(set) var searches: [Bool] = []
     /// What comes of the answer before all of it.
     var answerParts: [String] = []
-    func answer(_ id: UInt64, system: String, user: String, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
-        questions.append(user)
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
+        questions.append(question.user)
+        searches.append(question.search != nil)
         answerParts.forEach(part)
-        return await answer(id)
+        return await answer(question.id)
     }
     func turn(_ setting: String, on: Bool) {
         let paths: [String: WritableKeyPath<HelperChoice, Bool>] = [
             "helper.events": \.events, "helper.flights": \.flights, "helper.evening": \.evening, "helper.due": \.due, "helper.today": \.today,
+            "helper.read_window": \.readWindow,
         ]
         if let path = paths[setting] { settings.helper[keyPath: path] = on }
     }
@@ -264,6 +268,11 @@ final class MockEngineClient: EngineClient {
         return id == "custom" ? .unreachable(detail: "Check the endpoint URL and try again.") : .works
     }
     func saveAPIKey(_ key: String, for ref: SecretRef) {}
+    /// What a made-up Parallel says to the key.
+    var searchVerdict = ConnectionVerdict.works
+    func connectSearch(key: String) { settings.helper.webSearch = "parallel" }
+    func disconnectSearch() { settings.helper.webSearch = nil }
+    func testSearch() async -> ConnectionVerdict { searchVerdict }
     var chatgpt = ChatGptStatus(state: .signedOut, email: nil, knowsAccount: false, limitReached: false, problem: nil)
     func chatgptStatus() async -> ChatGptStatus { chatgpt }
     /// Opens no browser. A check sets how it goes on.
