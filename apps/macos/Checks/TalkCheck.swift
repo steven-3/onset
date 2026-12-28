@@ -437,7 +437,7 @@ extension Behavior {
         engine.settings.providers = [ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
         engine.settings.helper.answers = "test"
         let pill = RecordingPill(engine: engine, chooseModel: {})
-        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample())
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample(), apps: AppSample())
         defer { agent.stop() }
         var card: HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
 

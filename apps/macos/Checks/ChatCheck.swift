@@ -12,7 +12,7 @@ extension Behavior {
         engine.settings.providers = [ProviderConfig(id: "test", name: "Test", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
         engine.settings.helper.answers = "test"
         let pill = RecordingPill(engine: engine, chooseModel: {})
-        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample())
+        let agent = HelperAgent(engine: engine, pill: pill, agenda: AgendaSample(), shots: ScreenshotSample(), apps: AppSample())
         defer { agent.stop() }
         func settle(_ ms: Int = 400) async throws { try await Task.sleep(for: .milliseconds(ms)) }
         func expect(_ value: Bool, _ message: String) throws { guard value else { throw EngineFailure(message: message) } }
