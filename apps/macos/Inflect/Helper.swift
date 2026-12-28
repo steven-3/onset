@@ -164,7 +164,8 @@ struct BuddyPage: View {
                             ConnectionRow(item: item) { sheet = store.act(on: item) }
                         }
                     }
-                    Text("Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”")
+                    Text(store.helper.view.machines.isEmpty ? "Try asking “What’s next?”, “What’s on tomorrow?” or “What’s still open?”"
+                         : "Try asking “What’s next?”, “What are my agents doing?” or “What did the login thread do?”")
                         .font(Type.body).muted().padding(.leading, Space.unit)
                     TalkGroup()
                     if store.settings.helper.calendar || store.settings.helper.reminders {

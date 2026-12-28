@@ -90,9 +90,9 @@ test "status comes as rows from the machines, without a service" {
     let b = bench()
     assert b.say("what are my agents doing") is .Nothing
     assert b.sends() == "{\"do\":\"threads\",\"id\":1}"
-    assert b.card() == "Looking in T3 Code…"
+    assert b.card() == "Looking…"
     b.hear(listed(1, some(), "\"$STUDIO\""))
-    let rows = "Waits 3 min: Send mail in the evening · Garden | Needs approval 5 min: Deploy script · Orchard | Runs 12 min: Fix the login page · Garden | Finished 1 h: Dark mode for settings · Garden | Failed 1 h: Rewrite the parser · Garden"
+    let rows = "Waits 3 min: Send mail in the evening · Garden | Approval 5 min: Deploy script · Orchard | Runs 12 min: Fix the login page · Garden | Finished 1 h: Dark mode for settings · Garden | Failed 1 h: Rewrite the parser · Garden"
     assert b.card().starts_with("Your threads | $rows | (")
     let .Some(card) = b.view().card else { assert false }
     assert card.rows.len() == 5 && !card.picks && card.notes.len() == 1 && card.rows[2].span == "12 min" && card.rows[2].what == "Runs"
@@ -145,6 +145,7 @@ test "the service gets the messages as data, and only with the switch" {
     assert ask.user == "{\"question\":\"what did the login thread do\",\"threads\":[{\"title\":\"Fix the login page\",\"project\":\"Garden\",\"state\":\"working\",\"messages\":[{\"from\":\"user\",\"text\":\"Fix it\"},{\"from\":\"agent\",\"text\":\"$bad\"}]}]}"
     // Once.
     assert b.view().ask is .None && b.card() == onset.core.copy.ask_service("Made-up")
+    assert b.desk.talk_part(ask.id, "It fixed") && b.card() == "what did the login thread do | It fixed"
     b.desk.talk_done(.Answered { id: ask.id, answer: "It fixed the page." }, b.now)
     assert b.card() == "what did the login thread do | It fixed the page. | [Copy]"
     assert b.view().card is .Some(card) && card.rows.len() == 1

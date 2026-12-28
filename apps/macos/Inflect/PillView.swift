@@ -748,8 +748,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         if let layout = face.draft, let text = draftText?.text {
             let field = draftField ?? makeDraftField(layout.draft.title)
             field.show(text, free: layout.draft.free)
-            field.frame = CGRect(x: bounds.midX - face.width / 2 + layout.box.minX + Space.row, y: bounds.maxY - layout.box.maxY + DraftLayout.pad,
-                                 width: layout.box.width - 2 * Space.row, height: layout.box.height - 2 * DraftLayout.pad)
+            field.frame = CGRect(x: bounds.midX - face.width / 2 + layout.text.minX, y: bounds.maxY - layout.text.maxY,
+                                 width: layout.text.width, height: layout.text.height)
             field.alphaValue = displayed.alpha * displayed.reveal(through: layout.box.maxY)
             button(for: .sendDraft)?.setAccessibilityEnabled(layout.ready)
         } else if let field = draftField {
@@ -1141,7 +1141,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         } else {
             let title = switch buddy {
             case .listening: CoreCopy.statusListening
-            case .thinking: CoreCopy.askThinking
+            // "Sending…" to a thread is no thought.
+            case .thinking: face.card?.title ?? CoreCopy.askThinking
             case .answering: CoreCopy.buddyAnswering
             default: CoreCopy.buddyName
             }
@@ -1242,7 +1243,9 @@ final class PillView: NSView, NSTextFieldDelegate {
         for (index, row) in card.rows.enumerated() {
             let start = left + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
             label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
-            label(row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
+            // The project goes before a part of the title does.
+            let bare = face.threads?.card.flatMap { $0.rows.indices.contains(index) ? $0.rows[index].title : nil }
+            label(Self.measure(row.title, Face.lineFont) > end - start ? bare ?? row.title : row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
         }
     }
 

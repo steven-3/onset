@@ -35,6 +35,7 @@ struct DraftLayout {
     let about: [String]
     let chips: [(name: String, frame: CGRect)]
     let box: CGRect
+    let text: CGRect
     let problem: CGFloat?
     let buttons: CGFloat
     let height: CGFloat
@@ -76,6 +77,7 @@ struct DraftLayout {
         y += AlertLayout.gap
         let tall = Self.textHeight(text, width: room - 2 * Space.row) + 2 * Self.pad
         box = CGRect(x: left, y: y, width: room, height: max(DesignTokens.Bar.buddyField, tall))
+        self.text = box.insetBy(dx: Space.row, dy: (box.height - tall) / 2 + Self.pad)
         y = box.maxY
         problem = draft.problem.isEmpty ? nil : y + Space.unit
         if problem != nil { y += Space.unit + AlertLayout.row }
@@ -91,6 +93,11 @@ final class DraftField: NSScrollView, NSTextViewDelegate {
     private final class Text: NSTextView {
         var focus: (() -> Void)?
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        /// As the rest of the card. Smoothing makes light text on black a weight heavier.
+        override func draw(_ dirtyRect: NSRect) {
+            NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+            super.draw(dirtyRect)
+        }
         override func mouseDown(with event: NSEvent) {
             if isEditable { focus?() }
             super.mouseDown(with: event)
@@ -101,7 +108,7 @@ final class DraftField: NSScrollView, NSTextViewDelegate {
         }
     }
 
-    private let field = Text()
+    private let field = Text(usingTextLayoutManager: false)
     var changed: ((String) -> Void)?
     var send: (() -> Void)?
     var cancel: (() -> Void)?

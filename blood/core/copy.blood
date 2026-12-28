@@ -738,7 +738,7 @@ pub fn helper_waiting_count(count: u64) -> str { helper_count(count, 0, 0, 0) }
 pub fn helper_connected(name: str) -> str { "Connected to $name" }
 
 // What the user asks about their threads and says to one (docs/HELPER.md).
-pub const THREADS_LOOKING: str = "Looking in T3 Code…"
+pub const THREADS_LOOKING: str = "Looking…"
 pub const THREADS_NOT_CONNECTED: str = "No T3 Code is connected"
 pub const THREADS_NOT_CONNECTED_ABOUT: str = "Connect it on the Buddy page."
 pub const THREADS_NO_REPLY: str = "T3 Code did not answer"
@@ -754,7 +754,7 @@ pub const THREADS_NONE_FAILED: str = "No thread has failed today"
 pub const THREADS_TODAY: str = "Today in T3 Code"
 pub const THREADS_NONE_TODAY: str = "Nothing happened in T3 Code today"
 pub const THREADS_IS_WORKING: str = "Runs"
-pub const THREADS_IS_APPROVAL: str = "Needs approval"
+pub const THREADS_IS_APPROVAL: str = "Approval"
 pub const THREADS_IS_FINISHED: str = "Finished"
 pub const THREADS_IS_FAILED: str = "Failed"
 pub const THREADS_IS_STOPPED: str = "Stopped"

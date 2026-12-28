@@ -132,7 +132,7 @@ pub struct Row {
     pub title: str
     pub place: str
     pub state: State
-    /// "Runs" or "Needs approval".
+    /// "Runs" or "Approval".
     pub what: str
     /// "12 min", since then.
     pub span: str
