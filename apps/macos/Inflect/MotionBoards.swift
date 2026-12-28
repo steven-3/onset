@@ -53,6 +53,7 @@ struct BarPicture: NSViewRepresentable {
 private struct ScreenTop: View {
     let bar: BarPicture
     var screen = book
+    var height: CGFloat?
 
     var body: some View {
         let place = screen.recordingFrame(avoiding: nil)
@@ -68,13 +69,13 @@ private struct ScreenTop: View {
                 bar.floating.offset(x: place.midX - screen.usable.midX, y: notch.maxY - place.maxY)
             }
             if let buddy = bar.frame.layers.last?.face.state.buddy {
-                HStack(spacing: Space.gap) {
+                HStack(spacing: Space.tight) {
                     Image(nsImage: buddy.image).renderingMode(.template)
                     Text("10:42").font(Type.control)
                 }.foregroundStyle(Onset.text).frame(height: notch.height)
-                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Space.row)
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Space.small)
             }
-        }.frame(width: 624, height: bar.frame.layers.last?.face.scene == .buddy ? 244 : 136)
+        }.frame(width: 624, height: height ?? (bar.frame.layers.last?.face.scene == .buddy ? 244 : 136))
     }
 }
 
@@ -162,7 +163,7 @@ extension SnapshotRenderer {
             sample.news(state, index)
             return try show(sample)
         }
-        let listening = BarPicture(.talking, words: question, levels: [0.12])
+        let listening = BarPicture(.talking, words: question, levels: Array(BarPicture.voice[9...13]))
         let thinking = BarPicture(.alert(thinking), words: question)
         let answer = BarPicture(.alert(reply))
         let examples: [(name: String, label: String, bar: BarPicture)] = [
@@ -197,7 +198,7 @@ extension SnapshotRenderer {
             for screen in [book, display] {
                 let notch = screen.notch?.size
                 let name = notch == nil ? "use-cases-no-notch" : "use-cases"
-                try write(to: directory, name: name, size: CGSize(width: 2048, height: 1056), scheme: .dark) {
+                try write(to: directory, name: name, size: CGSize(width: 2176, height: 1056), scheme: .dark) {
                     VStack(spacing: Space.section) {
                         ForEach(0..<4, id: \.self) { row in
                             HStack(spacing: Space.section) {
@@ -206,8 +207,9 @@ extension SnapshotRenderer {
                                     let picture = notch.map { example.bar.around($0) } ?? example.bar
                                     VStack(alignment: .leading, spacing: Space.gap) {
                                         Text(example.label).font(Type.intro.weight(.medium))
-                                        picture.fixedSize().frame(width: 476, height: 200, alignment: .top)
-                                            .background(Onset.canvas)
+                                        picture.fixedSize().frame(width: 508, height: 200, alignment: .top)
+                                            .background(Onset.canvas.padding(.top, notch?.height ?? 24))
+                                            .background(Onset.inset)
                                     }
                                 }
                             }
@@ -432,9 +434,10 @@ extension SnapshotRenderer {
                 }
             }.foregroundStyle(Onset.text).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
         }
-        let comparison = [BarPicture(.listening(.hold, "Clean")), BarPicture(.talking)]
-        try write(to: directory, name: "dictation-vs-talk", size: CGSize(width: 1248, height: 560), scheme: .dark) {
-            Grid(horizontalSpacing: 0, verticalSpacing: Space.row) {
+        let voice = Array(BarPicture.voice[9...13])
+        let comparison = [BarPicture(.listening(.hold, "Clean"), levels: voice), BarPicture(.talking, levels: voice)]
+        try write(to: directory, name: "dictation-vs-talk", size: CGSize(width: 1320, height: 416), scheme: .dark) {
+            Grid(horizontalSpacing: Space.section, verticalSpacing: Space.row) {
                 GridRow {
                     Text("Dictation")
                     Text(CoreCopy.talkToOnset)
@@ -443,7 +446,7 @@ extension SnapshotRenderer {
                     GridRow {
                         ForEach(0..<2, id: \.self) { i in
                             let bar = notched ? comparison[i].around(book.notch!.size) : comparison[i]
-                            ScreenTop(bar: bar, screen: notched ? book : display).frame(height: 220, alignment: .top).clipped()
+                            ScreenTop(bar: bar, screen: notched ? book : display, height: 156)
                         }
                     }
                 }

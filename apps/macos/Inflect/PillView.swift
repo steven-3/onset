@@ -122,8 +122,11 @@ final class PillView: NSView, NSTextFieldDelegate {
                 answer = Self.answerLines(body, room: room)
                 message = answer.map { $0.string.trimmingCharacters(in: .whitespaces) }
                 let rows = Self.questionHeight(visibleLines.count) + CGFloat(answer.count) * DesignTokens.TypeSize.lineEntry
-                let compose = card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0
-                height = compact ? header : top + max(rows, metrics.buddySymbol) + compose + AlertLayout.pad
+                // The rising dots have their own room below the text. Trade that space for
+                // the field when the last line arrives, keeping the question in place.
+                let footer = buddy == .answering ? metrics.buddyGlow
+                    : AlertLayout.pad + (card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0)
+                height = compact ? header : top + max(rows, metrics.buddySymbol) + footer
                 return
             }
             let shown = Self.shown(state)
@@ -206,7 +209,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         fileprivate static let answerFont = NSFont.systemFont(ofSize: TypeSize.entry)
         /// The engine sends plain text. Style quantities and names without treating text as markup.
         private static let keyWords = try! NSRegularExpression(
-            pattern: #"(?<![\p{L}\d])(?:[+-]?\d+(?:[.,:]\d+)*(?:[ ]?(?:%|°[CF]?|km|kg|mph|mm|cm|m|am|pm)(?!\p{L}))?|[A-Z]{2,}\b|(?<=\s)\p{Lu}\p{Ll}{2,}\b)"#)
+            pattern: #"(?<![\p{L}\d])(?:[+-]?\d+(?:[.,:]\d+)*(?:[ ]?(?:%|°[CF]?|km|kg|mph|mm|cm|m|am|pm)(?!\p{L}))?|[A-Z]{2,}\b|(?<=[\p{L},]\s)\p{Lu}\p{Ll}{2,}\b)"#)
 
         private static func answerLines(_ text: String, room: CGFloat) -> [NSAttributedString] {
             guard !text.isEmpty else { return [] }
@@ -972,12 +975,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         if buddy.working, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, let rise = Self.rise {
             context.saveGState()
             context.interpolationQuality = .none
-            let height = face.compact ? DesignTokens.Bar.buddyGlow : AlertLayout.pad + Space.unit
+            let height = DesignTokens.Bar.buddyGlow
             let lift = round(Space.unit * (1 - cos(phase * .pi)))
-            context.setAlpha(0.72)
+            context.setAlpha(face.compact ? 0.48 : 0.74)
             context.draw(rise, in: CGRect(x: rect.midX - LayoutSize.strip.width / 2,
-                                         y: bounds.maxY - displayed.height - Space.small + lift,
-                                         width: LayoutSize.strip.width, height: height))
+                                         y: bounds.maxY - displayed.height - Space.unit,
+                                         width: LayoutSize.strip.width, height: height - Space.small + lift))
             context.restoreGState()
         }
         if let turn, turn.to == buddy {
@@ -1195,9 +1198,21 @@ private enum Glyphs {
     static func draw(_ name: String, color: NSColor, at center: CGPoint, fit: CGFloat? = nil) {
         let key = Symbol(name: name, color: color, size: fit ?? TypeSize.label)
         if made[key] == nil {
+            // A one-colour palette paints both the fill and the check or cross in it.
+            // Tint the monochrome mask instead, preserving the symbol's cutouts.
             let config = NSImage.SymbolConfiguration(pointSize: key.size, weight: .semibold)
-                .applying(.init(paletteColors: [color]))
-            made[key] = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+                .applying(.preferringMonochrome())
+            guard let mask = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            else { return }
+            made[key] = NSImage(size: mask.size, flipped: false) { rect in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+                mask.draw(in: rect)
+                color.setFill()
+                rect.fill(using: .sourceIn)
+                context.endTransparencyLayer()
+                return true
+            }
         }
         guard let image = made[key] else { return }
         let scale = fit.map { $0 / max(image.size.width, image.size.height) } ?? 1

@@ -257,7 +257,9 @@ extension Behavior {
             pill.tell(reply)
             precondition(view.displayed.height == tall && window.frame.maxY == anchor)
             try await Task.sleep(for: .milliseconds(250))
-            precondition(view.displayed.height < tall && view.bounds.height == view.intrinsicContentSize.height)
+            guard view.displayed.height < tall && view.bounds.height == view.intrinsicContentSize.height else {
+                throw EngineFailure(message: "Answer did not shrink from \(tall) to \(view.displayed.height). Panel \(view.bounds.height), expected \(view.intrinsicContentSize.height).")
+            }
             precondition(window.frame.maxY == anchor && view.button(for: .copyAnswer) != nil)
             precondition(announcements == [PillState.alert(reply).message])
             var copied: PillView.Action?
