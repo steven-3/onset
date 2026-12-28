@@ -1,0 +1,73 @@
+namespace onset.engine.helper.ask.picture
+
+priv fn said(wanted: Option<Wanted>) -> str { if wanted is .Some(it) { "${if it.are_several { "some" } else { "one" }} ${it.subject}" } else { "" } }
+
+test "the sentences that ask for a picture" {
+    for (words, meant) in [
+        ("Show me a picture of a capybara", "one capybara"), ("Can you show me a photo of the Eiffel Tower, please?", "one Eiffel Tower"), ("Picture of a red panda", "one red panda"),
+        ("Hey Onset, find me an image of the Statue of Liberty", "one Statue of Liberty"), ("I want to see a picture of Saturn", "one Saturn"),
+        ("show me some pictures of capybaras", "some capybaras"), ("Show me photos of Machu Picchu", "some Machu Picchu"),
+        ("What does a monstera look like?", "some monstera"), ("Show me what a monstera looks like", "some monstera"), ("What do capybaras look like?", "some capybaras"), ("What does Mount Fuji look like?", "some Mount Fuji"),
+    ] { std.test.assert_eq(words, said(understand(words)), meant) }
+}
+
+test "in doubt it is a question for the service" {
+    for words in [
+        "Show me how to tie a tie", "Show me a picture of my dog", "Show me a picture of you", "Show me a photo of the window", "What does this look like?", "What does it look like?", "What does the weather look like?", "What does my day look like?",
+        "What does success look like?", "What does a good resume look like?", "Draw me a picture of a cat", "Make a picture of a cat", "Take a picture of the screen", "Show me a picture of a cat riding a horse", "Show me a picture of Rome at night",
+        "What is a picture of health?", "What looks like a monstera?", "Which picture should I hang?", "Show me sushi in Lisbon", "Show me a picture", "Show me a picture of", "Picture this", "How far is the moon?", "",
+        "Show me a picture of a naked woman", "what does a corpse look like", "Show me a picture of my neighbor Anna", "Show me what you can do",
+    ] { std.test.assert_eq(words, said(understand(words)), "") }
+}
+
+test "a follow-up is about another thing" {
+    let last = Wanted { subject: "capybara", are_several: true }
+    for (words, meant) in [("And a beaver?", "some beaver"), ("What about the Amazon river dolphin?", "some Amazon river dolphin"), ("What about Mount Fuji", "some Mount Fuji"), ("And why?", ""), ("How big is it?", ""), ("And how big is it?", ""), ("What about my dog?", "")] { std.test.assert_eq(words, said(follow(last, words)), meant) }
+}
+
+fn capybara(title: str) -> onset.search.pictures.Picture {
+    onset.search.pictures.Picture { title: title.clone(), about: "largest species of rodents", url: "https://en.wikipedia.org/wiki/Capybara", image: "https://upload.wikimedia.org/a.jpg", width: 960, height: 640, by: "Ada Example", licence: "CC BY-SA 4.0" }
+}
+
+test "the card shows as many as were asked for, and says who made them" {
+    let all = [capybara("Capybara"), capybara("Capybara Island"), capybara("Capybara Lake"), capybara("Capybara Hill")]
+    let .Some(one) = told(Wanted { subject: "capybara" }, all) else { assert false }
+    assert one.alert.title == "Capybara" && one.alert.line == "Largest species of rodents" && one.show.all.len() == 1
+    assert one.show.all[0].credit == "Ada Example · CC BY-SA 4.0 · Wikipedia" && one.show.all[0].label == "Open Capybara on Wikipedia. Picture: Ada Example · CC BY-SA 4.0 · Wikipedia"
+    let .Some(some) = told(Wanted { subject: "capybara", are_several: true }, all) else { assert false }
+    assert some.show.all.len() == 3 && told(Wanted { subject: "capybara" }, []) is .None
+}
+
+const TEN: u64 = 20_445 * 24 * 60 * 60 * 1000 + 10 * 60 * 60 * 1000
+const FREE: onset.engine.helper.Screen = onset.engine.helper.Screen { free: true, bar_free: true }
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { talk: true } }
+
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order { t.desk.talked(words, t.choice, .Some("Made-up"), onset.engine.helper.agenda.Zone {}, TEN) }
+priv fn Talk.title(mut t: Talk) -> str { if t.desk.view(t.choice, FREE, TEN).alert is .Some(alert) { alert.title.clone() } else { "" } }
+
+priv fn Talk.finds(mut t: Talk, words: str, wanted: onset.engine.helper.ask.look.Fetch, found: onset.engine.helper.ask.look.Found) -> str {
+    let .Look { id, of } = t.say(words) else { return "no look" }
+    if of != wanted { return "another subject" }
+    if t.title() != onset.core.copy.ASK_SEARCHING { return "not said" }
+    t.desk.talk_done(.Looked { id, found: found.clone() }, TEN)
+    t.title()
+}
+
+test "a picture comes without its subject being kept, a follow-up shows another, and none says so" {
+    let talk = Talk {}
+    std.test.assert_eq("one", talk.finds("Show me a picture of a capybara", .Pictures { subject: "capybara", most: 1 }, .Pictures([capybara("Capybara")])), "Capybara")
+    let shown = talk.desk.threads_view(TEN)
+    assert shown.show is .Some(.Pictures(it)) && it.all.len() == 1 && shown.weather_place is .None
+    std.test.assert_eq("more", talk.finds("What do beavers look like?", .Pictures { subject: "beavers", most: 3 }, .Pictures([capybara("Beaver"), capybara("Beaver Dam")])), "Beaver")
+    std.test.assert_eq("and", talk.finds("And an otter?", .Pictures { subject: "otter", most: 3 }, .Nothing), "Buddy found no picture of otter")
+    assert talk.desk.threads_view(TEN).again == "And an otter?" && talk.desk.threads_view(TEN).show is .None
+    // The service hears what the card showed.
+    let _ = talk.finds("Show me a picture of a capybara", .Pictures { subject: "capybara", most: 1 }, .Pictures([capybara("Capybara")])).len()
+    assert talk.say("How big is it?") is .Ask { user, .. } && user.contains("Capybara: Largest species of rodents")
+    // Without a service it works as well.
+    let .Look { id, .. } = talk.desk.talked("Show me a picture of a capybara", talk.choice, .None, onset.engine.helper.agenda.Zone {}, TEN) else { assert false }
+    assert talk.title() == onset.core.copy.ASK_SEARCHING && talk.desk.escape()
+    talk.desk.talk_done(.Looked { id, found: .Pictures([capybara("Capybara")]) }, TEN)
+    assert talk.title() == ""
+}

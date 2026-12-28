@@ -385,6 +385,8 @@ const WORDS: &[(&str, &str)] = words![
     ASK_THIS_WEEKEND
     ASK_NEXT_WEEKEND
     ASK_ALL_DAY
+    ASK_FREE
+    ASK_NO_REMINDERS
     ASK_OPEN
     ASK_FORGOTTEN
     ASK_WAITS
@@ -432,6 +434,20 @@ const WORDS: &[(&str, &str)] = words![
     ASK_SHOT_FAILED
     ASK_SHOT_REFUSED
     ASK_SHOT_REFUSED_ABOUT
+    LOOK_FAILED
+    WEATHER_CREDIT
+    WEATHER_WHERE
+    WEATHER_WHERE_ABOUT
+    WEATHER_TOO_FAR
+    WEATHER_TOO_FAR_ABOUT
+    PICTURE_SOURCE
+    PICTURE_UNKNOWN_ABOUT
+    SHOT_LAST
+    SHOT_NONE
+    SHOT_NONE_ABOUT
+    SHOT_GONE
+    SHOT_GONE_ABOUT
+    MAP_WHERE_ABOUT
     ASK_NO_SERVICE
     ASK_NO_SERVICE_ABOUT
     ASK_OFFLINE
@@ -664,6 +680,19 @@ fn say(s: &Say) -> Option<String> {
         "ask_window_about" => copy::ask_window_about(text),
         "hand_over_paste" => copy::hand_over_paste(text),
         "ask_too_slow" => copy::ask_too_slow(text),
+        "weather_sky" => copy::weather_sky(s.number % 101).to_owned(),
+        "weather_chance" => copy::weather_chance(s.number % 101, s.on),
+        "weather_range" => copy::weather_range(text, other.unwrap_or("17°")),
+        "weather_on" => copy::weather_on(text, other.unwrap_or("Friday")),
+        "weather_unknown" => copy::weather_unknown(text),
+        "map_title" => copy::map_title(text, other.unwrap_or("Lisbon")),
+        "map_found" => copy::map_found(s.number % 6),
+        "map_open" => copy::map_open(text),
+        "map_unknown" => copy::map_unknown(other.unwrap_or(""), text),
+        "shot_label" => copy::shot_label(text),
+        "picture_unknown" => copy::picture_unknown(text),
+        "picture_credit" => copy::picture_credit(other.unwrap_or(""), text),
+        "picture_label" => copy::picture_label(text, other.unwrap_or("Ada")),
         "ask_failed" => copy::ask_failed(text),
         "ask_offline_about" => copy::ask_offline_about(text),
         "timer_span" => copy::timer_span(s.number % 100_000),

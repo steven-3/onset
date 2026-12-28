@@ -110,6 +110,7 @@ extension Behavior {
 
         try await checkConversation()
         try await checkSources()
+        try await checkShown()
         checkBuddyLife()
         try await checkBuddyControls()
         try await checkWritingOnTheCard()
@@ -442,7 +443,7 @@ extension Behavior {
         var card: HelperAlert? { if case .alert(let alert) = pill.state { alert } else { nil } }
 
         // While it searches the card says so, and the question stays.
-        let question = "Will it rain in Lisbon tomorrow?"
+        let question = "Does the ferry to Lisbon run in a storm?"
         engine.answerParts = ["Let me look.", ""]
         engine.answer = { id in
             try? await Task.sleep(for: .milliseconds(900))

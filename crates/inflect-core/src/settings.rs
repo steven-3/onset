@@ -578,6 +578,8 @@ pub struct HelperSettings {
     /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain
     /// and not here.
     pub web_search: Option<String>,
+    /// The place that the user named last when they asked for the weather, for a question without one.
+    pub weather_place: Option<String>,
     /// What was told in the last days, so that a new start does not tell it again.
     pub told: Vec<HelperTold>,
     /// The timers that run, so that they outlive a new start. Only Buddy on the Mac sets any.
@@ -605,6 +607,7 @@ impl Default for HelperSettings {
             write_threads: false,
             read_window: false,
             web_search: None,
+            weather_place: None,
             told: Vec::new(),
             timers: Vec::new(),
         }

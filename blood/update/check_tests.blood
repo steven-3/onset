@@ -31,7 +31,7 @@ pub fn test_feed(channel: str, url: str, size: u64, digest: str) -> Vec<Page> ne
     [Page { path: "/onset-nightly.json", body: text }, Page { path: "/onset-nightly.json.sig", body: "$proof\n" }]
 }
 
-/// What the server answers for `path`.
+/// What the server answers for `path`, whatever is asked behind a question mark.
 pub struct Page {
     pub path: str
     /// Only for a request that holds this.
@@ -114,7 +114,7 @@ priv fn answer_one(listener: std.os.Fd, pages: Vec<Page>, asked: Shared<Mutex<Ve
     if path == "/stop" { return false }
     asked.with_mutex({ mut all => all.push(request.clone()) })
     for page in pages {
-        if page.path != path || !request.contains(page.when) { continue }
+        if (page.path != path && !path.starts_with("${page.path}?")) || !request.contains(page.when) { continue }
         let moved = if page.location == "" { "" } else { "location: ${page.location}\r\n" }
         // Without a type the system keeps back the head until 512 bytes came, to guess one.
         std.sys.Net.send(peer, "HTTP/1.1 ${page.status} Said\r\n${moved}${page.head}content-type: application/octet-stream\r\ncontent-length: ${page.length ?? page.body.len()}\r\nconnection: close\r\n\r\n")?

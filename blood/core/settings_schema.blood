@@ -232,7 +232,7 @@ pub struct NonUserFacingSetting {
     pub reason: str
 }
 
-pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 12] = [
+pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 13] = [
     NonUserFacingSetting {
         id: "modes"
         reason: "List of built-in and custom modes managed on the Modes screen and via `inflect modes`."
@@ -272,6 +272,10 @@ pub const NON_USER_FACING_SETTINGS: [NonUserFacingSetting; 12] = [
     NonUserFacingSetting {
         id: "helper.web_search"
         reason: "The connected web search, set and removed with its key under Web search on the Buddy page."
+    },
+    NonUserFacingSetting {
+        id: "helper.weather_place"
+        reason: "The place for the weather, kept when the user names one and forgotten with a button on the Buddy page."
     },
     NonUserFacingSetting {
         id: "helper.told"

@@ -1,0 +1,130 @@
+/// "Show me a picture of a capybara", "what does a monstera look like?": what is to be seen, and the card with what
+/// `onset.search.pictures` finds. "What does this look like?" and "draw me a cat" are questions for the service.
+namespace onset.engine.helper.ask.picture
+
+@derive(Eq)
+struct Wanted {
+    /// Without "a" and "the".
+    subject: str
+    /// More than one.
+    are_several: bool = false
+}
+
+const MOST: u64 = 3
+priv const MOST_WORDS: u64 = 6
+priv const MOST_CHARS: u64 = 60
+
+priv const LEAD: str = "please? show|show_us|show_me|find|find_me|get|get_me|give_me|bring_up|pull_up|look_up|i_want_to_see|i_would_like_to_see|id_like_to_see|let_me_see|can_i_see|could_i_see"
+priv const ONE: str = "a|an|one|the|another? nice|good|cute|quick? picture|photo|image|pic|photograph of"
+priv const SEVERAL: str = "some|a_few|a_couple_of|two|three|more|any|the? nice|good|cute? pictures|photos|images|pics|photographs of"
+/// Before what a thing looks like.
+priv const LOOKS: str = "what does|do"
+
+priv const ARTICLE: str = "a|an|the|some"
+
+/// What was asked for, when it is a picture of something that a page can be about.
+fn understand(text: str) -> Option<Wanted> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    let from = onset.engine.helper.ask.words.follows(words, 0, LEAD) ?? 0
+    // "Picture of a capybara" is enough.
+    for (are_several, pattern) in [(true, SEVERAL), (false, ONE)] {
+        if onset.engine.helper.ask.words.follows(words, from, pattern) is .Some(end) { return subject(words[end..], are_several) }
+    }
+    let start = onset.engine.helper.ask.words.follows(words, from, LOOKS) ?? onset.engine.helper.ask.words.follows(words, from, "what")?
+    if start >= words.len() { return .None }
+    let is_after = onset.engine.helper.ask.words.at(words, start - 1) == "what"
+    // "What does a monstera look like" and "show me what a monstera looks like".
+    let last = words.len() - 1
+    if words[last].low != "like" || last < start + 2 || !(words[last - 1].low is "look" | "looks") || (is_after && from == 0) { return .None }
+    let named = words[start..last - 1]
+    // "What does success look like?" is no picture, and "what do capybaras look like?" is one.
+    if onset.engine.helper.ask.words.follows(named, 0, ARTICLE) is .None && !onset.core.strings.starts_upper(named[0].written) && !(words[start - 1].low == "do" && named[named.len() - 1].low.ends_with("s")) { return .None }
+    subject(named, true)
+}
+
+/// The same of something else: "and a beaver?". `last` is what the card on the screen is about.
+fn follow(last: Wanted, text: str) -> Option<Wanted> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let from = onset.engine.helper.ask.words.follows(words, 0, "and|so|ok|okay? what_about|how_about|and")?
+    let range = onset.engine.helper.ask.wish.core(words)
+    if from >= range.to { return .None }
+    // Without an article it may be about anything: "and why?"
+    if onset.engine.helper.ask.words.follows(words, from, ARTICLE) is .None && !onset.core.strings.starts_upper(words[from].written) { return .None }
+    subject(words[from..range.to], last.are_several)
+}
+
+/// None for what no page is about: the user's own things, and what happens in the picture.
+priv fn subject(words: [onset.engine.helper.ask.words.Word], are_several: bool) -> Option<Wanted> {
+    let from = onset.engine.helper.ask.words.follows(words, 0, ARTICLE) ?? 0
+    if from >= words.len() || words.len() - from > MOST_WORDS { return .None }
+    let named = words[from..]
+    for word in named { if is_no_subject(word.low) { return .None } }
+    let text = onset.engine.helper.tidy(onset.engine.helper.ask.words.written(named), MOST_CHARS)
+    if text.is_empty() { .None } else { .Some(Wanted { subject: text, are_several }) }
+}
+
+priv fn is_no_subject(word: str) -> bool {
+    match word {
+        "i" | "me" | "my" | "mine" | "you" | "your" | "yours" | "he" | "him" | "his" | "she" | "her" | "hers" | "it" | "its" | "we" | "us" | "our" | "they" | "them" | "their" | "this" | "that" | "these" | "those" | "there" | "here" | "one" | "someone" | "somebody" | "something" | "anything" | "everything" | "what" | "who" | "which" | "whose" | "how" | "when" | "where" | "why" => true
+        "with" | "without" | "and" | "or" | "but" | "than" | "vs" | "versus" | "from" | "by" | "is" | "are" | "was" | "were" | "in" | "on" | "at" | "next" | "wearing" | "holding" | "doing" | "riding" | "eating" | "if" | "for" | "about" | "to" | "today" | "now" | "yesterday" | "tomorrow" => true
+        "good" | "bad" | "great" | "typical" | "normal" | "healthy" | "perfect" | "ideal" | "average" | "best" | "worst" | "future" | "weather" | "forecast" | "day" | "week" | "calendar" | "schedule" | "agenda" | "screen" | "window" | "screenshot" | "screenshots" | "desktop" | "selfie" | "friend" | "neighbor" | "neighbour" | "colleague" => true
+        // Wikipedia has a picture for these, and nobody wants it in a corner of the screen by accident.
+        "porn" | "porno" | "sex" | "sexy" | "sexual" | "nude" | "nudes" | "nudity" | "naked" | "topless" | "penis" | "vagina" | "vulva" | "clitoris" | "breast" | "breasts" | "boobs" | "nipple" | "nipples" | "anus" | "genitals" | "genitalia" | "scrotum" | "testicle" | "testicles" | "erection" | "semen" | "orgasm" | "masturbation" | "hentai" | "bdsm" | "fetish" | "corpse" | "corpses" | "gore" | "execution" | "beheading" | "torture" | "suicide" | "autopsy" | "feces" | "faeces" | "poop" | "vomit" | "gangrene" | "wound" | "wounds" => true
+        _ => word.starts_with("http")
+    }
+}
+
+// The card
+
+/// One picture, or two or three beside each other.
+@derive(std.Json, Eq)
+pub struct Pictures {
+    pub all: Vec<Picture>
+    /// Where they are from.
+    pub source: str
+}
+
+@derive(std.Json, Eq)
+pub struct Picture {
+    pub title: str
+    /// For the engine, which fetches it: `Engine.picture`.
+    pub image: str
+    pub width: u64
+    pub height: u64
+    /// Who made it, and under which licence.
+    pub by: str
+    pub licence: str
+    /// Both and where it is from.
+    pub credit: str
+    /// The page.
+    pub url: str
+    pub label: str
+}
+
+struct Told { alert: onset.engine.helper.Alert, show: Pictures }
+
+/// The card in words, for a question that follows it.
+fn Told.words(t: Told) -> str { "${t.alert.title}: ${t.alert.line}" }
+
+/// The card. None without a picture.
+fn told(wanted: Wanted, found: [onset.search.pictures.Picture]) -> Option<Told> {
+    let most: u64 = if wanted.are_several { MOST } else { 1 }
+    let all = [Picture {
+        title: one.title.clone()
+        image: one.image.clone()
+        width: one.width
+        height: one.height
+        by: one.by.clone()
+        licence: one.licence.clone()
+        credit: onset.core.copy.picture_credit(one.by, one.licence)
+        url: one.url.clone()
+        label: onset.core.copy.picture_label(one.title, onset.core.copy.picture_credit(one.by, one.licence))
+    } for one in found]
+    all.truncate(most)
+    if all.is_empty() { return .None }
+    // The first page is the one that was asked for.
+    .Some(Told { alert: onset.engine.helper.ask.card(.List, onset.engine.helper.ask.wish.capital(found[0].title), onset.engine.helper.ask.wish.capital(found[0].about)), show: Pictures { all, source: onset.core.copy.PICTURE_SOURCE.clone() } })
+}

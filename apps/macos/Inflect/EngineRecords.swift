@@ -33,7 +33,7 @@ extension Settings {
             reminders: value.helper.reminders, due: value.helper.due, today: value.helper.today,
             talk: value.helper.talk, talkShortcut: value.helper.talkShortcut, answers: value.helper.answers.map { ProviderId($0) },
             readThreads: value.helper.readThreads, writeThreads: value.helper.writeThreads, readWindow: value.helper.readWindow,
-            webSearch: value.helper.webSearch)
+            webSearch: value.helper.webSearch, weatherPlace: value.helper.weatherPlace)
     }
 
     // The core also owns fields without a UI, including the LLM timeout.
@@ -62,7 +62,9 @@ extension Settings {
         value.updates = updates
         let kept = value.helper
         value.helper = helper.record
-        (value.helper.servers, value.helper.told, value.helper.webSearch, value.helper.timers) = (kept.servers, kept.told, kept.webSearch, kept.timers)
+        (value.helper.servers, value.helper.told) = (kept.servers, kept.told)
+        (value.helper.webSearch, value.helper.weatherPlace) = (kept.webSearch, kept.weatherPlace)
+        value.helper.timers = kept.timers
     }
 
     private static let start = defaultSettings()

@@ -32,6 +32,8 @@ nonisolated enum HelperRequest: Codable {
     case thread(ThreadRequest)
     /// The web search has another key or none, or a test showed how its key does.
     case searchKey(FfiSearchKey)
+    /// The last place of the weather.
+    case forgetPlace
 }
 
 /// Runs `onset-helper` (docs/HELPER.md) in the resident process, only while a T3 Code is connected or
@@ -51,6 +53,10 @@ final class HelperAgent {
     private var typed: Set<String> = []
     /// While a live chat is open: what ends it although nobody touched its card.
     private var chat: [(NotificationCenter, NSObjectProtocol)]?
+    /// Of the card that shows them, and gone with it. `looking` is what is fetched now.
+    var images: [String: CGImage] = [:]
+    var looking: UInt64?
+    lazy var places: any PlaceSource = engine.isDemo ? PlaceSample() : MapKitPlaces()
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -157,11 +163,14 @@ final class HelperAgent {
         case .searchKey(let key):
             searchKey = key
             return refresh()
+        case .forgetPlace:
+            engine.saveWeatherPlace(nil)
+            return refresh()
         default: break
         }
         guard state.support == .ready, !engine.isDemo else { return }
         switch request {
-        case .allow, .look, .openItem, .thread, .searchKey: break
+        case .allow, .look, .openItem, .thread, .searchKey, .forgetPlace: break
         case .connectAgent(let id): tell(desk.connectAgent(id: id, program: program.path))
         case .disconnectAgent(let id): tell(desk.disconnectAgent(id: id, program: program.path))
         case .connect(let address):
@@ -416,9 +425,10 @@ final class HelperAgent {
         send(desk.outgoing())
         var threads = desk.threads(now: now)
         if let ask = threads.ask { answer(ask) }
+        if let place = threads.weatherPlace.take() { engine.saveWeatherPlace(place) }
         // What was only said has no field to go back to.
         if !typed.contains(threads.again) { threads.again = "" }
-        pill.tell(view.alert, question: question, threads: ThreadExtras(threads, beside: view.alert))
+        pill.tell(view.alert, question: question, threads: ThreadExtras(threads, beside: view.alert, images: images(for: threads.show, barFree: barFree)))
         keepTime(desk.timers(sounds: engine.settings.sounds, now: now))
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
@@ -433,7 +443,7 @@ final class HelperAgent {
         // The rest is not for the windows, and would only wake them.
         let readsAgain = view.readAgain
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
-        (threads.card, threads.ask, threads.again, threads.sources) = (nil, nil, "", [])
+        (threads.card, threads.ask, threads.again, threads.sources, threads.show) = (nil, nil, "", [], nil)
         let connections = desk.connections(around: around)
         if view != state.view || choice != state.choice || connections != state.connections || threads != state.threads {
             (state.view, state.choice, state.connections, state.threads) = (view, choice, connections, threads)
@@ -580,6 +590,7 @@ final class HelperAgent {
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
         case .ask(let id, let system, let user, let search, let window):
             answer(FfiThreadQuestion(id: id, system: system, user: user, search: search, window: window))
+        case .look(let id, let of): look(id, of: of)
         }
         refresh(question: words)
     }
@@ -594,7 +605,7 @@ final class HelperAgent {
         }
     }
 
-    private func did(_ done: FfiTalkDone) {
+    func did(_ done: FfiTalkDone) {
         if case .answered(_, _, _, let searched) = done {
             switch searched {
             case .found: searchKey = .fine
@@ -765,6 +776,11 @@ final class HelperAgent {
         // A trial does not touch the browser of whoever works on this Mac.
         if CommandLine.arguments.contains("--print-pages") { return print("OPEN", page.absoluteString) }
         #endif
+        // Its links are pages for the browser and places for its app.
+        if page.host() == "maps.apple.com", let maps = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Maps") {
+            NSWorkspace.shared.open([page], withApplicationAt: maps, configuration: NSWorkspace.OpenConfiguration())
+            return
+        }
         NSWorkspace.shared.open(page)
     }
 }

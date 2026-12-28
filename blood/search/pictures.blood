@@ -1,0 +1,150 @@
+/// Pictures of a subject, from Wikipedia: the picture at the top of a page whose name is the subject. Nothing else is
+/// searched, so somebody without a page has no picture here. It gets the subject and nothing else.
+///
+/// Only pictures that anybody may use, with the name and the licence that they ask for (https://www.mediawiki.org/wiki/API).
+namespace onset.search.pictures
+
+pub const WIKIPEDIA: str = "https://en.wikipedia.org"
+
+/// Pages to look through for those that have a picture.
+const PAGES: u64 = 10
+/// Pixels across. Twice as many as the card has points.
+const WIDTH: u64 = 960
+const MOST_TEXT: u64 = 80
+
+/// Every text is one line, and both addresses are https.
+@derive(std.Json, Eq)
+pub struct Picture {
+    pub title: str
+    /// "Largest species of rodents"
+    pub about: str
+    /// The page.
+    pub url: str
+    pub image: str
+    pub width: u64
+    pub height: u64
+    pub by: str
+    pub licence: str
+}
+
+@derive(std.Json)
+priv struct Thumbnail { source: str, width: u64, height: u64 }
+@derive(std.Json)
+priv struct Page { title: str, index: u64 = 0, thumbnail: Option<Thumbnail> = .None, pageimage: Option<str> = .None, fullurl: str = "", description: Option<str> = .None }
+@derive(std.Json)
+priv struct Redirect { from: str, to: str }
+@derive(std.Json)
+priv struct Pages { pages: Vec<Page> = [], redirects: Vec<Redirect> = [] }
+@derive(std.Json)
+priv struct Found { query: Option<Pages> = .None }
+
+@derive(std.Json)
+priv struct Value { value: str = "" }
+@derive(std.Json)
+priv struct Credits { Artist: Option<Value> = .None, LicenseShortName: Option<Value> = .None }
+@derive(std.Json)
+priv struct Info { extmetadata: Option<Credits> = .None }
+@derive(std.Json)
+priv struct File { title: str, imageinfo: Vec<Info> = [] }
+@derive(std.Json)
+priv struct Files { pages: Vec<File> = [] }
+@derive(std.Json)
+priv struct Told { query: Option<Files> = .None }
+
+/// At most `most`, the best first. Empty when there is none.
+pub fn find(client: onset.os.mac.http.Client, wikipedia: str, subject: str, most: u64, deadline: u64, is_cancelled: () -> bool) -> Vec<Picture> needs { onset.os.mac.http.System } fails { onset.search.open.Trouble } {
+    let pages = named(client, wikipedia, subject, most, deadline, is_cancelled)?
+    if pages.is_empty() && subject.ends_with("s") { pages = named(client, wikipedia, subject[..subject.len() - 1].clone(), most, deadline, is_cancelled)? }
+    if pages.is_empty() { return [] }
+    let names = ["File:${page.pageimage ?? ""}" for page in pages]
+    let titles = ""
+    for name in names { titles.push(if titles.is_empty() { onset.search.open.escaped(name) } else { "%7C${onset.search.open.escaped(name)}" }) }
+    let url = "$wikipedia/w/api.php?action=query&format=json&formatversion=2&prop=imageinfo&iiprop=extmetadata&iiextmetadatafilter=Artist%7CLicenseShortName&titles=$titles"
+    let .Ok(told) = try std.json.decode<Told>(onset.search.open.text(client, url, deadline, is_cancelled)?) else { fail .Failed }
+    let .Some(files) = told.query else { fail .Failed }
+    let all: Vec<Picture> = []
+    for i in 0..pages.len() {
+        let page = pages[i]
+        let .Some(thumbnail) = page.thumbnail else { continue }
+        for file in files.pages {
+            // The service writes spaces for underscores.
+            if file.title != names[i].replace("_", " ") || file.imageinfo.is_empty() { continue }
+            let .Some(credits) = file.imageinfo[0].extmetadata else { continue }
+            let licence = line(value(credits.LicenseShortName))
+            if licence.is_empty() { continue }
+            all.push(Picture {
+                title: line(page.title)
+                about: line(page.description ?? "")
+                url: page.fullurl.clone()
+                image: bare(thumbnail.source)
+                width: thumbnail.width
+                height: thumbnail.height
+                by: line(value(credits.Artist))
+                licence
+            })
+            break
+        }
+    }
+    all
+}
+
+/// The bytes of a picture that `find` gave.
+pub fn load(client: onset.os.mac.http.Client, image: str, deadline: u64, is_cancelled: () -> bool) -> Vec<u8> needs { onset.os.mac.http.System } fails { onset.search.open.Trouble } {
+    if !is_picture(image) { fail .Failed }
+    onset.search.open.bytes(client, image, onset.search.open.MOST_PICTURE, deadline, is_cancelled)?
+}
+
+/// Pages that are called `subject`, or begin with it, and have a free picture.
+priv fn named(client: onset.os.mac.http.Client, wikipedia: str, subject: str, most: u64, deadline: u64, is_cancelled: () -> bool) -> Vec<Page> needs { onset.os.mac.http.System } fails { onset.search.open.Trouble } {
+    let url = "$wikipedia/w/api.php?action=query&format=json&formatversion=2&generator=prefixsearch&gpsprofile=strict&gpslimit=$PAGES&gpssearch=${onset.search.open.escaped(subject)}&redirects=1&prop=pageimages%7Cinfo%7Cdescription&piprop=thumbnail%7Cname&pithumbsize=$WIDTH&pilicense=free&pilimit=$PAGES&inprop=url"
+    let .Ok(found) = try std.json.decode<Found>(onset.search.open.text(client, url, deadline, is_cancelled)?) else { fail .Failed }
+    let .Some(came) = found.query else { return [] }
+    let pages = [page.clone() for page in came.pages if is_shown(page) && is_about(page.title, subject, came.redirects)]
+    pages.sort_by { x, y => x.index.cmp(y.index) }
+    pages.truncate(most)
+    pages
+}
+
+/// The page itself, or another name of it: "Swiss cheese plant" is Monstera deliciosa. A page to which only a part of the
+/// subject leads is about something else.
+priv fn is_about(title: str, subject: str, redirects: [Redirect]) -> bool {
+    let wanted = onset.core.chars.lowercase(subject)
+    for one in redirects { if one.to == title && onset.core.chars.lowercase(one.from) == wanted { return true } }
+    let name = onset.core.chars.lowercase(title)
+    name.starts_with(wanted) && (name.len() == wanted.len() || !std.text.is_alphanumeric(std.text.decode_char(name, wanted.len()).c))
+}
+
+priv fn is_shown(page: Page) -> bool {
+    // A drawing for a page with many meanings is no picture of it.
+    let about = onset.core.chars.lowercase(page.description ?? "")
+    page.pageimage is .Some(_) && page.thumbnail is .Some(it) && is_picture(it.source) && it.width > 0 && it.height > 0 && page.fullurl.starts_with("https://en.wikipedia.org/wiki/") && !about.contains("topics referred to by the same term")
+}
+
+/// Of the servers where Wikipedia keeps its pictures.
+priv fn is_picture(url: str) -> bool {
+    if !url.starts_with("https://") { return false }
+    let rest = url[8..]
+    let end = onset.core.strings.find(rest, { c => c == '/' || c == '?' || c == '#' || c == '@' || c == ':' || c == '\\' }) ?? 0
+    end < rest.len() && rest[end..end + 1] == "/" && rest[..end].ends_with(".wikimedia.org")
+}
+
+/// Without what only counts visits.
+priv fn bare(url: str) -> str { if onset.core.strings.find(url, { c => c == '?' }) is .Some(end) { url[..end].clone() } else { url.clone() } }
+
+priv fn value(of: Option<Value>) -> str { if of is .Some(it) { it.value.clone() } else { "" } }
+
+/// The text of a piece of a page, in one line.
+priv fn line(html: str) -> str {
+    let text = ""
+    let is_tag = false
+    for c in html.chars() {
+        if c == '<' {
+            is_tag = true
+        } else if c == '>' && is_tag {
+            is_tag = false
+            text.push(" ")
+        } else if !is_tag { text.push_char(c) }
+    }
+    for (sign, means) in [("&nbsp;", " "), ("&#160;", " "), ("&quot;", "\""), ("&#039;", "’"), ("&#39;", "’"), ("&lt;", "‹"), ("&gt;", "›"), ("&amp;", "&")] { text = text.replace(sign, means) }
+    onset.engine.helper.tidy(text, MOST_TEXT)
+}

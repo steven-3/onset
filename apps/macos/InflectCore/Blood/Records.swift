@@ -581,8 +581,10 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var readWindow: Bool
     /// The connected web search. Only the engine changes it, with its key.
     public var webSearch: String?
+    /// The last place the weather was shown for. Only the resident process writes it.
+    public var weatherPlace: String?
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?, weatherPlace: String? = nil) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -603,6 +605,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.writeThreads = writeThreads
         self.readWindow = readWindow
         self.webSearch = webSearch
+        self.weatherPlace = weatherPlace
     }
 }
 
@@ -2329,6 +2332,7 @@ public enum FfiTalkDone: Hashable, Sendable {
     /// `sources` are the addresses that the answer cites, as the service gave them. Only `FfiThreadsView.sources` may be shown.
     case answered(id: UInt64, answer: String, sources: [String] = [], searched: FfiSearched = .no)
     case notAnswered(id: UInt64, why: FfiNoAnswer)
+    case looked(id: UInt64, found: FfiFound)
 }
 
 extension FfiTalkDone: Decodable {
@@ -2351,6 +2355,7 @@ extension FfiTalkDone: Decodable {
         case "ShotFailed": self = .shotFailed
         case "Answered": self = .answered(id: try it.field("id"), answer: try it.field("answer"), sources: try it.field("sources"), searched: try it.field("searched"))
         case "NotAnswered": self = .notAnswered(id: try it.field("id"), why: try it.field("why"))
+        case "Looked": self = .looked(id: try it.field("id"), found: try it.field("found"))
         default: throw it.unknown
         }
     }
@@ -2375,6 +2380,7 @@ extension FfiTalkDone: Encodable {
         case .shotFailed: try encoder.plain("ShotFailed")
         case let .answered(id, answer, sources, searched): try encoder.variant("Answered") { try $0.put("id", id); try $0.put("answer", answer); try $0.put("sources", sources); try $0.put("searched", searched) }
         case let .notAnswered(id, why): try encoder.variant("NotAnswered") { try $0.put("id", id); try $0.put("why", why) }
+        case let .looked(id, found): try encoder.variant("Looked") { try $0.put("id", id); try $0.put("found", found) }
         }
     }
 }
@@ -2393,6 +2399,8 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case handOver(page: String, words: String)
     /// `search` is there only when the web may be searched for it.
     case ask(id: UInt64, system: String, user: String, search: FfiQuestionSearch?, window: Bool)
+    /// For `Engine.look`, and its `id` comes back with what was found.
+    case look(id: UInt64, of: FfiLook)
 }
 
 extension FfiTalkOrder: Decodable {
@@ -2411,6 +2419,7 @@ extension FfiTalkOrder: Decodable {
         case "Open": self = .`open`(id: try it.field("id"))
         case "HandOver": self = .handOver(page: try it.field("page"), words: try it.field("words"))
         case "Ask": self = .ask(id: try it.field("id"), system: try it.field("system"), user: try it.field("user"), search: try it.maybe("search"), window: try it.field("window"))
+        case "Look": self = .look(id: try it.field("id"), of: try it.field("of"))
         default: throw it.unknown
         }
     }

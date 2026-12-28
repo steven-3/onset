@@ -1,0 +1,70 @@
+namespace onset.engine.helper.ask.week
+
+const HOUR: u64 = 60 * 60 * 1000
+const DAY: u64 = 24 * HOUR
+/// Tuesday, December 23, 2025, at midnight in Greenwich.
+const TUESDAY: u64 = 20_445 * DAY
+
+priv fn busy(title: str, day: u64, hour: u64) -> onset.engine.helper.agenda.Event { onset.engine.helper.agenda.Event { id: title.clone(), title: title.clone(), start: TUESDAY + day * DAY + hour * HOUR, end: TUESDAY + day * DAY + (hour + 1) * HOUR } }
+
+priv struct Shown { title: str, days: Vec<Day>, desk: onset.engine.helper.Desk }
+
+priv fn Shown.opens(s: Shown, id: str) -> Option<onset.engine.helper.agenda.Link> { s.desk.agenda_link(id, false) }
+
+/// The card for these words, said on Tuesday at 9.
+priv fn shown(words: str, events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, calendar: bool) -> Shown {
+    let desk = onset.engine.helper.Desk.new([], [])
+    let choice = onset.core.settings.HelperSettings { calendar, reminders: true, talk: true }
+    let zone = onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] }
+    let now = TUESDAY + 9 * HOUR
+    desk.set_agenda(events, reminders, zone, now)
+    let _ = desk.talked(words, choice, .None, zone, now)
+    let view = desk.view(choice, onset.engine.helper.Screen { free: true, bar_free: true }, now)
+    let days: Vec<Day> = if desk.threads_view(now).show is .Some(.Agenda(it)) { it.days.clone() } else { [] }
+    Shown { title: if view.alert is .Some(alert) { alert.title.clone() } else { "" }, days, desk: move desk }
+}
+
+/// "Wed 24: 10:00 Dentist", with "*" for today.
+priv fn drawn(days: [Day]) -> str {
+    let all = ""
+    for day in days {
+        if !all.is_empty() { all.push(" | ") }
+        all.push("${day.name} ${day.number}${if day.is_today { "*" } else { "" }}:")
+        for one in day.events { all.push(" ${one.when} ${one.title},") }
+        all.push(" ${day.note}")
+    }
+    all
+}
+
+test "a week shows its days in order, with today and the free ones" {
+    let trip = onset.engine.helper.agenda.Event { id: "trip", title: "Trip", start: TUESDAY + 3 * DAY, end: TUESDAY + 5 * DAY - 1, all_day: true }
+    let rent = onset.engine.helper.agenda.Reminder { id: "rent", title: "Rent", due: TUESDAY + 3 * DAY + 18 * HOUR }
+    let week = shown("What's on this week?", [busy("Lunch", 1, 13), busy("Dentist", 1, 10), trip.clone()], [rent.clone()], true)
+    std.test.assert_eq("week", drawn(week.days), "Tue 23*: Free | Wed 24: 10:00 Dentist, 13:00 Lunch,  | Thu 25: Free | Fri 26: 18:00 Rent, All day Trip,  | Sat 27: All day Trip,  | Sun 28: Free")
+    assert week.title == "This week" && week.days[0].label == "today, Tuesday, December 23" && week.days[1].label == "tomorrow, Wednesday, December 24"
+    // A click opens the event, also one of whole days, or the reminder.
+    assert week.opens(week.days[1].events[0].id) == .Some(onset.engine.helper.agenda.Link.Event { id: "Dentist", start: TUESDAY + DAY + 10 * HOUR })
+    assert week.opens(week.days[3].events[0].id) == .Some(onset.engine.helper.agenda.Link.Reminder { id: "rent" })
+    assert week.opens(week.days[4].events[0].id) == .Some(onset.engine.helper.agenda.Link.Event { id: "trip", start: TUESDAY + 3 * DAY })
+    std.test.assert_eq("weekend", drawn(shown("Any plans for this weekend?", [trip.clone()], [], true).days), "Sat 27: All day Trip,  | Sun 28: Free")
+    // The title names a single day.
+    let friday = shown("What do I have on Friday?", [trip], [rent], true)
+    std.test.assert_eq("Friday", drawn(friday.days), " : 18:00 Rent, All day Trip, ")
+}
+
+test "nobody is told they are free by reminders alone, and an empty week is a sentence" {
+    let rent = onset.engine.helper.agenda.Reminder { id: "rent", title: "Rent", due: TUESDAY + 4 * DAY, whole_day: true }
+    std.test.assert_eq("reminders", drawn(shown("What's on this weekend?", [], [rent], false).days), "Sat 27: All day Rent,  | Sun 28: No reminders")
+    let nothing = shown("What's on this week?", [], [], true)
+    assert nothing.title == "Nothing this week" && nothing.days.is_empty()
+}
+
+test "a full week stays a card, and says what it leaves out" {
+    let all: Vec<onset.engine.helper.agenda.Event> = []
+    for day in 0u64..6 { for i in 0u64..6 { all.push(busy("Call $day$i", day, 10 + i)) } }
+    let week = shown("What's on this week?", all, [], true)
+    assert week.days.len() == 6 && week.days.all({ day => day.events.len() == 2 && day.note == "and 4 more" })
+    // One full day among free ones has more room.
+    let one = shown("What's on this week?", [busy("Call $i", 2, 9 + i) for i in 0u64..9], [], true)
+    assert one.days[2].events.len() == 4 && one.days[2].note == "and 5 more" && one.days[1].note == "Free"
+}

@@ -11,19 +11,23 @@ struct ThreadExtras: Equatable {
     var again: String
     /// The pages that the answer cites.
     var sources: [FfiSource]
+    /// What the card shows below its title, see ShowCard.swift.
+    var show: FfiShow?
+    /// The pictures in it, by their address.
+    var images: [String: CGImage] = [:]
 
-    init(card: FfiThreadCard? = nil, answer: String? = nil, again: String = "", sources: [FfiSource] = []) {
-        (self.card, self.answer, self.again, self.sources) = (card, answer, again, sources)
+    init(card: FfiThreadCard? = nil, answer: String? = nil, again: String = "", sources: [FfiSource] = [], show: FfiShow? = nil) {
+        (self.card, self.answer, self.again, self.sources, self.show) = (card, answer, again, sources, show)
     }
 
-    init(_ view: FfiThreadsView, beside alert: HelperAlert?) {
-        (card, again, sources) = (view.card, view.again, view.sources)
+    init(_ view: FfiThreadsView, beside alert: HelperAlert?, images: [String: CGImage] = [:]) {
+        (card, again, sources, show, self.images) = (view.card, view.again, view.sources, view.show, images)
         if card == nil, alert?.mark == .waiting, case .open(let id)? = alert?.step, view.answerable.contains(id) { answer = view.answer }
     }
 
     /// A thread or a message is no schedule and no question.
     func symbol(_ alert: HelperAlert) -> String? {
-        guard let card else { return nil }
+        guard let card else { return show?.symbol }
         return card.draft != nil ? "paperplane.fill" : alert.mark == .list ? "bubble.left.and.bubble.right.fill" : nil
     }
 

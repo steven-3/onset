@@ -1,0 +1,34 @@
+namespace onset.engine.helper.ask.last_shot
+
+test "only the last screenshot is meant, and taking one stays an order" {
+    for words in ["Show me my last screenshot", "Can you show me the last screenshot, please?", "Open my latest screenshot", "Where is my last screenshot?", "Show me the screenshot you just took", "my last screenshot", "Show me that screenshot again", "Hey Onset, show my last screenshot in the Finder"] {
+        assert is_meant(words)
+        assert onset.engine.helper.ask.wish.understand(words) is .Question
+    }
+    for words in ["Take a screenshot", "Show me a screenshot of the moon landing", "Show me my last vacation photo", "Show me my screenshots", "Delete my last screenshot", "Send my last screenshot to Ada", "Why is my last screenshot blurry?", "Show me the last picture in my downloads", "What is a screenshot?", ""] { assert !is_meant(words) }
+}
+
+const TEN: u64 = 20_445 * 24 * 60 * 60 * 1000 + 10 * 60 * 60 * 1000
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { talk: true } }
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order { t.desk.talked(words, t.choice, .Some("Made-up"), onset.engine.helper.agenda.Zone {}, TEN) }
+priv fn Talk.title(mut t: Talk) -> str { if t.desk.view(t.choice, onset.engine.helper.Screen { free: true, bar_free: true }, TEN).alert is .Some(alert) { alert.title.clone() } else { "" } }
+
+test "it is the one that Onset took, and its name goes to no service" {
+    let talk = Talk {}
+    assert talk.say("Show me my last screenshot") is .Nothing && talk.title() == onset.core.copy.SHOT_NONE
+    // One on the clipboard has no file.
+    talk.desk.talk_done(.ShotCopied, TEN)
+    assert talk.say("Show me my last screenshot") is .Nothing
+    talk.desk.talk_done(.ShotSaved { path: "/made-up/One.png" }, TEN)
+    talk.desk.talk_done(.ShotSaved { path: "/made-up/Two.png" }, TEN)
+    let .Look { id, of: .Shot { path } } = talk.say("Show me my last screenshot") else { assert false }
+    assert path == "/made-up/Two.png"
+    talk.desk.talk_done(.Looked { id, found: .Shot { width: 800, height: 500 } }, TEN)
+    assert talk.title() == onset.core.copy.SHOT_LAST && talk.desk.threads_view(TEN).show is .Some(.Shot(it)) && it.name == "Two.png" && it.width == 800
+    assert talk.say("How far is the moon?") is .Ask { user, .. } && !user.contains("Two.png")
+    // Moved or thrown away since.
+    let .Look { id, .. } = talk.say("Show me my last screenshot") else { assert false }
+    talk.desk.talk_done(.Looked { id, found: .Nothing }, TEN)
+    assert talk.title() == onset.core.copy.SHOT_GONE
+}

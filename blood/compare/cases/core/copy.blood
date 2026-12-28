@@ -380,6 +380,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_THIS_WEEKEND", text: onset.core.copy.ASK_THIS_WEEKEND.clone() },
         Word { name: "ASK_NEXT_WEEKEND", text: onset.core.copy.ASK_NEXT_WEEKEND.clone() },
         Word { name: "ASK_ALL_DAY", text: onset.core.copy.ASK_ALL_DAY.clone() },
+        Word { name: "ASK_FREE", text: onset.core.copy.ASK_FREE.clone() },
+        Word { name: "ASK_NO_REMINDERS", text: onset.core.copy.ASK_NO_REMINDERS.clone() },
         Word { name: "ASK_OPEN", text: onset.core.copy.ASK_OPEN.clone() },
         Word { name: "ASK_FORGOTTEN", text: onset.core.copy.ASK_FORGOTTEN.clone() },
         Word { name: "ASK_WAITS", text: onset.core.copy.ASK_WAITS.clone() },
@@ -427,6 +429,20 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_SHOT_FAILED", text: onset.core.copy.ASK_SHOT_FAILED.clone() },
         Word { name: "ASK_SHOT_REFUSED", text: onset.core.copy.ASK_SHOT_REFUSED.clone() },
         Word { name: "ASK_SHOT_REFUSED_ABOUT", text: onset.core.copy.ASK_SHOT_REFUSED_ABOUT.clone() },
+        Word { name: "LOOK_FAILED", text: onset.core.copy.LOOK_FAILED.clone() },
+        Word { name: "WEATHER_CREDIT", text: onset.core.copy.WEATHER_CREDIT.clone() },
+        Word { name: "WEATHER_WHERE", text: onset.core.copy.WEATHER_WHERE.clone() },
+        Word { name: "WEATHER_WHERE_ABOUT", text: onset.core.copy.WEATHER_WHERE_ABOUT.clone() },
+        Word { name: "WEATHER_TOO_FAR", text: onset.core.copy.WEATHER_TOO_FAR.clone() },
+        Word { name: "WEATHER_TOO_FAR_ABOUT", text: onset.core.copy.WEATHER_TOO_FAR_ABOUT.clone() },
+        Word { name: "PICTURE_SOURCE", text: onset.core.copy.PICTURE_SOURCE.clone() },
+        Word { name: "PICTURE_UNKNOWN_ABOUT", text: onset.core.copy.PICTURE_UNKNOWN_ABOUT.clone() },
+        Word { name: "SHOT_LAST", text: onset.core.copy.SHOT_LAST.clone() },
+        Word { name: "SHOT_NONE", text: onset.core.copy.SHOT_NONE.clone() },
+        Word { name: "SHOT_NONE_ABOUT", text: onset.core.copy.SHOT_NONE_ABOUT.clone() },
+        Word { name: "SHOT_GONE", text: onset.core.copy.SHOT_GONE.clone() },
+        Word { name: "SHOT_GONE_ABOUT", text: onset.core.copy.SHOT_GONE_ABOUT.clone() },
+        Word { name: "MAP_WHERE_ABOUT", text: onset.core.copy.MAP_WHERE_ABOUT.clone() },
         Word { name: "ASK_NO_SERVICE", text: onset.core.copy.ASK_NO_SERVICE.clone() },
         Word { name: "ASK_NO_SERVICE_ABOUT", text: onset.core.copy.ASK_NO_SERVICE_ABOUT.clone() },
         Word { name: "ASK_OFFLINE", text: onset.core.copy.ASK_OFFLINE.clone() },
@@ -638,6 +654,19 @@ priv fn say(s: Say) -> Option<str> {
         "ask_window_about" => .Some(onset.core.copy.ask_window_about(s.text))
         "hand_over_paste" => .Some(onset.core.copy.hand_over_paste(s.text))
         "ask_too_slow" => .Some(onset.core.copy.ask_too_slow(s.text))
+        "weather_sky" => .Some(onset.core.copy.weather_sky(s.number % 101))
+        "weather_chance" => .Some(onset.core.copy.weather_chance(s.number % 101, s.on))
+        "weather_range" => .Some(onset.core.copy.weather_range(s.text, s.other ?? "17°"))
+        "weather_on" => .Some(onset.core.copy.weather_on(s.text, s.other ?? "Friday"))
+        "weather_unknown" => .Some(onset.core.copy.weather_unknown(s.text))
+        "map_title" => .Some(onset.core.copy.map_title(s.text, s.other ?? "Lisbon"))
+        "map_found" => .Some(onset.core.copy.map_found(s.number % 6))
+        "map_open" => .Some(onset.core.copy.map_open(s.text))
+        "map_unknown" => .Some(onset.core.copy.map_unknown(s.other ?? "", s.text))
+        "shot_label" => .Some(onset.core.copy.shot_label(s.text))
+        "picture_unknown" => .Some(onset.core.copy.picture_unknown(s.text))
+        "picture_credit" => .Some(onset.core.copy.picture_credit(s.other ?? "", s.text))
+        "picture_label" => .Some(onset.core.copy.picture_label(s.text, s.other ?? "Ada"))
         "ask_failed" => .Some(onset.core.copy.ask_failed(s.text))
         "ask_offline_about" => .Some(onset.core.copy.ask_offline_about(s.text))
         "timer_span" => .Some(onset.core.copy.timer_span(s.number % 100_000))

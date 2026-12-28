@@ -634,8 +634,8 @@ test "days ahead are a list, in many words and without a service" {
 test "a follow-up about another day stays with what the answer was about" {
     let talk = Talk {}
     talk.has([event("Dentist", TEN + 24 * HOUR)], [])
-    let _ = talk.hears("Will it rain in Oslo today?", "No.").len()
-    // The weather this week, and nothing of the calendar.
+    let _ = talk.hears("Who won the race in Oslo?", "Nobody.").len()
+    // The races this week, and nothing of the calendar.
     assert talk.say("What about this week?", TEN) is .Ask { user, .. } && !user.contains("Dentist")
     talk.desk.opened()
     let _ = talk.hears("Am I free today?", "Yes.").len()
@@ -722,7 +722,7 @@ test "a follow-up to a summary of threads may not search" {
 test "the weather is not the user's day, and a meeting in the rain is" {
     let talk = Talk {}
     talk.has([event("Design review", TEN + HOUR)], [])
-    for words in ["Do I need an umbrella today?", "Will it rain on my way home tonight?", "Did my team score this evening?"] {
+    for words in ["Will it rain on my way home tonight?", "Did my team score this evening?"] {
         let .Ask { user, search, .. } = talk.say(words, TEN) else { assert false }
         std.test.assert_eq(words, user, words)
         assert search is .Some(_)

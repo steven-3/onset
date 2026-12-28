@@ -231,6 +231,10 @@ pub struct View {
     pub again: str
     /// The pages that the answer on the card cites.
     pub sources: Vec<onset.engine.helper.ask.sources.Source>
+    /// Drawn below the title of the card.
+    pub show: Option<onset.engine.helper.ask.show.Show>
+    /// Keep this in the settings, as `helper.weather_place`.
+    pub weather_place: Option<str>
 }
 
 // What is known in between.
@@ -1288,6 +1292,8 @@ pub fn onset.engine.helper.Desk.threads_view(mut d: onset.engine.helper.Desk, no
         ask: d.ask.threads.ask.take()
         again: d.ask.again.clone()
         sources: d.ask.sources()
+        show: d.ask.shown_picture()
+        weather_place: d.ask.place_to_keep.take()
     }
 }
 

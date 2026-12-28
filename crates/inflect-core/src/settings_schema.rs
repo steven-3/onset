@@ -307,6 +307,10 @@ pub const NON_USER_FACING_SETTINGS: &[NonUserFacingSetting] = &[
         reason: "The connected web search, set and removed with its key under Web search on the Buddy page.",
     },
     NonUserFacingSetting {
+        id: "helper.weather_place",
+        reason: "The place for the weather, kept when the user names one and forgotten with a button on the Buddy page.",
+    },
+    NonUserFacingSetting {
         id: "helper.told",
         reason: "What was told from the calendar and the reminders, kept so that a new start does not tell it again.",
     },

@@ -1,0 +1,37 @@
+/// "Show me my last screenshot": the one that Onset took since it started. It knows of no other picture on this Mac.
+namespace onset.engine.helper.ask.last_shot
+
+priv const PATTERNS: [str; 5] = [
+    "show|show_me|show_us|open|find|find_me|get|get_me|give_me|bring_up|pull_up|see|let_me_see|can_i_see|i_want_to_see my|the|that|your last|latest|newest|most_recent|previous|recent? screenshot|screen_shot|screen_capture|screen_grab WHOSE?"
+    "wheres|where_is|where_did my|the|that|your last|latest|newest|most_recent|previous|recent? screenshot|screen_shot|screen_capture|screen_grab go|end_up|saved? WHOSE?"
+    "my|the last|latest|newest|most_recent|previous screenshot|screen_shot|screen_capture|screen_grab WHOSE?"
+    "show|show_me|open the|that screenshot|screen_shot again"
+    "what did you|i just? capture|screenshot"
+]
+priv const WHOSE: str = "i_took|i_just_took|you_took|you_just_took|i_made|i_just_made|you_made|you_just_made|from_just_now|again|in_the_finder|in_finder"
+
+fn is_meant(text: str) -> bool {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(words)
+    if range.from >= range.to { return false }
+    for pattern in PATTERNS { if onset.engine.helper.ask.words.follows(words[range.from..range.to], 0, pattern.replace("WHOSE", WHOSE)) is .Some(end) && range.from + end == range.to { return true } }
+    false
+}
+
+/// A small picture of it. A click shows the file in the Finder.
+@derive(std.Json, Eq)
+pub struct Shot {
+    pub path: str
+    pub name: str
+    pub width: u64
+    pub height: u64
+    pub label: str
+}
+
+struct Told { alert: onset.engine.helper.Alert, show: Shot }
+
+fn told(path: str, width: u64, height: u64) -> Told {
+    let start = if onset.core.strings.rfind(path, { c => c == '/' }) is .Some(at) { at + 1 } else { 0 }
+    let name = onset.engine.helper.tidy(path[start..], 80)
+    Told { alert: onset.engine.helper.ask.card(.Shot, onset.core.copy.SHOT_LAST, name), show: Shot { path: path.clone(), label: onset.core.copy.shot_label(name), name, width, height } }
+}

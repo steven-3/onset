@@ -491,6 +491,7 @@ final class HelperSample {
         if order == .findApp { order = desk.pickApp(apps: AppSample.all, now: now) }
         var asked: UInt64 = 0
         if case .ask(let id, _, _, _, _) = order { asked = id }
+        if case .look(let id, _) = order { asked = id }
         if let done { desk.talkDone(done: done(asked), now: now) }
     }
 }

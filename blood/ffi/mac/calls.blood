@@ -17,6 +17,8 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 @derive(std.Json) priv struct Learn { id: onset.core.ids.HistoryId, edited: str }
 @derive(std.Json) priv struct Value { id: str, value: onset.core.settings_schema.SettingValue }
 @derive(std.Json) priv struct Question { id: u64, desk: u64, system: str, user: str, search: Option<onset.engine.helper.ask.question.Search> = .None, window: bool = false }
+@derive(std.Json) priv struct Look { id: u64, desk: u64, of: onset.engine.helper.ask.look.Fetch, fahrenheit: bool }
+@derive(std.Json) priv struct Picture { id: u64, desk: u64, image: str }
 @derive(std.Json) priv struct Import { path: str, kind: Option<onset.core.model.ModelKind> }
 @derive(std.Json) priv struct Search { query: str, limit: u64 }
 @derive(std.Json) priv struct Describe { candidate: onset.models.huggingface.Candidate, kind: onset.core.model.ModelKind }
@@ -29,7 +31,7 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 @derive(std.Json)
 priv struct Access { permissions: onset.core.ports.PermissionStates, status: onset.core.session.EngineStatus }
 
-bundle Needs = { std.Unsafe, onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.runtime.Plan, onset.engine.runtime.Hands }
+bundle Needs = { std.Unsafe, onset.ffi.host.Host, onset.engine.adapters.Models, onset.engine.adapters.Sights, onset.engine.runtime.Plan, onset.engine.runtime.Hands }
 
 fn done(to: onset.ffi.host.Reply, it: Result<(), onset.core.error.InflectError>) -> i32 needs { onset.ffi.host.Host } {
     match it {
@@ -83,6 +85,15 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset
                 .Ok(made) => .Answered { id: it.id, answer: made.text.clone(), sources: made.sources.clone(), searched: made.searched }
                 .Err(why) => .NotAnswered { id: it.id, why }
             }
+        })
+        "look" => to.give<onset.engine.helper.ask.look.Found, onset.core.error.InflectError>(try {
+            let it: Look = read(input)?
+            e.look(it.of, it.fahrenheit, { => onset.ffi.mac.is_awaited(it.desk, it.id) })
+        })
+        // As base64, and empty when there is none.
+        "picture" => to.give<str, onset.core.error.InflectError>(try {
+            let it: Picture = read(input)?
+            std.enc.base64_str(e.picture(it.image, { => onset.ffi.mac.is_awaited(it.desk, it.id) }), .Standard)
         })
         _ => call_about_words(e, what, input, to)
     }

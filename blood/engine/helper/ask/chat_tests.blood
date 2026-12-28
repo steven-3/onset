@@ -192,3 +192,31 @@ test "news waits until the chat is over" {
     c.talk.desk.chat_ended(true, c.now)
     assert c.card().title == "Made-up meeting"
 }
+
+test "what is looked up for a card is a turn like an answer, and stays" {
+    let c = Chatting.new()
+    c.say("What’s the weather in Lisbon?")
+    c.say("How far is the moon?")
+    // Nothing is asked before the weather is there.
+    assert c.card().mark is .Asking && c.asked.is_empty() && c.talk.desk.ask.chat.waiting.len() == 1
+    c.talk.desk.talk_done(.Looked { id: c.talk.desk.ask.asked, found: .Nothing }, c.now)
+    c.look()
+    assert c.card().title.contains("Lisbon") && c.asked.is_empty()
+    c.now += MOST_READING_MS
+    c.look()
+    assert c.asked.len() == 1 && c.asked[0].contains("How far is the moon?")
+}
+
+test "an event is written before the next words have their turn" {
+    let c = Chatting.new()
+    c.talk.has([], [])
+    c.say("Put lunch with Ada on my calendar tomorrow at 1")
+    assert c.talk.desk.ask.chat.is_order_out
+    c.say("How far is the moon?")
+    assert c.asked.is_empty()
+    c.talk.desk.talk_done(.EventAdded { id: "made-up" }, c.now)
+    c.look()
+    c.now += MOST_READING_MS
+    c.look()
+    assert c.asked.len() == 1
+}

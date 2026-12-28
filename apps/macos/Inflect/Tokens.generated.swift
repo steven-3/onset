@@ -159,6 +159,7 @@ enum DesignTokens {
         static let helperNews: Int = 5000
         static let helperAnswer: Int = 6000
         static let helperAnswerWord: Int = 280
+        static let helperShow: Int = 6000
         static let buddyTurn: Int = 300
         static let buddyGlance: Int = 480
         static let buddyRestMin: Int = 60000
@@ -186,6 +187,7 @@ enum DesignTokens {
         static let helperNews: Double = 5
         static let helperAnswer: Double = 6
         static let helperAnswerWord: Double = 0.28
+        static let helperShow: Double = 6
         static let buddyTurn: Double = 0.3
         static let buddyGlance: Double = 0.48
         static let buddyRestMin: Double = 60
@@ -267,6 +269,18 @@ enum DesignTokens {
         static let alertButton: CGFloat = 28
         static let alertWhenGap: CGFloat = 12
         static let alertPad: CGFloat = 14
+        static let showLine: CGFloat = 20
+        static let showDay: CGFloat = 72
+        static let showToday: CGFloat = 20
+        static let showHill: CGFloat = 56
+        static let showSky: CGFloat = 34
+        static let showDegrees: CGFloat = 36
+        static let showBar: CGFloat = 6
+        static let showPicture: CGFloat = 236
+        static let showPictures: CGFloat = 120
+        static let showPictureMin: CGFloat = 96
+        static let showMap: CGFloat = 184
+        static let showDrop: CGFloat = 30
         static let shadowDrop: CGFloat = 6
         static let shadowBlur: CGFloat = 18
         static let shadowAlpha: CGFloat = 0.32

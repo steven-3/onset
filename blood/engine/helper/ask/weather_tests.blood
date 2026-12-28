@@ -1,0 +1,185 @@
+namespace onset.engine.helper.ask.weather
+
+/// Tuesday, December 23, 2025.
+const TUESDAY: i64 = 20_445
+const MIDNIGHT: i64 = TUESDAY * 24 * 60 * 60
+const TEN: u64 = (TUESDAY.to_u64() * 24 + 10) * 60 * 60 * 1000
+
+/// "rain Oslo +1", "sky Lisbon now", "sky ? +4..+5", or "" for a question.
+priv fn said(wanted: Option<Wanted>) -> str {
+    let .Some(it) = wanted else { return "" }
+    let what = match it.asks {
+        .Sky => "sky"
+        .Rain => "rain"
+        .Snow => "snow"
+    }
+    let when = if it.days is .Some(days) { if days.is_today { "today" } else if days.from == days.to { "+${days.from - TUESDAY}" } else { "+${days.from - TUESDAY}..+${days.to - TUESDAY}" } } else { "now" }
+    "$what ${if it.place.is_empty() { "?" } else { it.place }} $when"
+}
+
+test "the sentences that ask for the weather" {
+    for (words, meant) in [
+        ("What's the weather in Lisbon?", "sky Lisbon now"), ("what is the weather like in New York right now", "sky New York now"),
+        ("Will it rain in Oslo tomorrow?", "rain Oslo +1"), ("Will it rain tomorrow in Oslo?", "rain Oslo +1"), ("Is it raining in Bergen?", "rain Bergen now"),
+        ("weather this weekend in Rome", "sky Rome +4..+5"), ("Hey Onset, what's the weather for Rome this weekend, please?", "sky Rome +4..+5"),
+        ("How's the weather in Porto on Friday?", "sky Porto +3"), ("What's the forecast for next week in Madrid?", "sky Madrid +6..+12"),
+        ("What will the weather be like in The Hague tomorrow morning?", "sky The Hague +1"), ("Tell me the weather in Paris, Texas", "sky Paris, Texas now"),
+        ("What's the weather?", "sky ? now"), ("What's the weather today?", "sky ? today"), ("Weather here", "sky ? now"), ("What's tomorrow's weather?", "sky ? +1"),
+        ("Is it going to rain tonight?", "rain ? today"), ("Do I need an umbrella today?", "rain ? today"), ("Should I take an umbrella in London?", "rain London now"),
+        ("Will it snow in Vienna on Sunday?", "snow Vienna +5"), ("How cold is it in Helsinki?", "sky Helsinki now"), ("How warm will it be in Rome on Thursday?", "sky Rome +2"),
+        ("What's the weather going to be like in Lisbon this weekend", "sky Lisbon +4..+5"), ("What does the weather look like in Rome", "sky Rome now"),
+        ("Lisbon weather tomorrow", "sky Lisbon +1"), ("What's the weather in São Tomé?", "sky São Tomé now"),
+    ] { std.test.assert_eq(words, said(understand(words, TUESDAY)), meant) }
+}
+
+test "in doubt it is a question for the service" {
+    for words in [
+        "What's the weather like on Mars?", "What's the weather in space?", "What was the weather in Rome last week?", "Will it rain during my meeting?", "Will it rain in an hour?", "Will it rain at 5?",
+        "What's the weather usually like in Rome in July?", "What's the weather in July?", "Why is the weather in London so bad?", "Is the weather better in Rome or in Naples?", "How does weather work?",
+        "Will it rain on my way home tonight?", "What's the weather in the house?", "How cold is liquid nitrogen?", "Is it cold in my fridge?", "Write a poem about the weather in Rome", "Is it hot or not?", "Show me how to tie a tie", "How far is the moon?", "", "the weather app crashes",
+        "What's on this week?", "Will it be ready tomorrow?", "How hot is the sun?",
+    ] { std.test.assert_eq(words, said(understand(words, TUESDAY)), "") }
+}
+
+test "a follow-up changes the day or the place, and nothing else" {
+    let last = Wanted { place: "Oslo", days: .None, asks: .Rain }
+    for (words, meant) in [
+        ("And tomorrow?", "rain Oslo +1"), ("What about this weekend?", "rain Oslo +4..+5"), ("And in Porto?", "rain Porto now"), ("What about Porto?", "rain Porto now"),
+        ("How about Lisbon tomorrow?", "rain Lisbon +1"), ("And who won the game?", ""), ("Porto", ""), ("What about dinner?", ""), ("How far is it?", ""), ("What about my meeting?", ""),
+    ] { std.test.assert_eq(words, said(follow(last, words, TUESDAY)), meant) }
+    // Asked where, the name alone is an answer.
+    let nowhere = Wanted { days: .Some(Span { from: TUESDAY + 1, to: TUESDAY + 1 }) }
+    for (words, meant) in [("Porto", "sky Porto +1"), ("in Porto please", "sky Porto +1"), ("lisbon", "sky lisbon +1"), ("Lisbon today", "sky Lisbon today"), ("How far is the moon?", ""), ("My house", "")] { std.test.assert_eq(words, said(follow(nowhere, words, TUESDAY)), meant) }
+}
+
+/// Lisbon on that Tuesday at ten, with rain from 15:00 on and on Wednesday, and snow on Friday.
+fn lisbon() -> onset.search.weather.Forecast {
+    let hours: Vec<onset.search.weather.Hour> = []
+    for i in 0i64..15 * 24 { hours.push(onset.search.weather.Hour { at: MIDNIGHT + i * HOUR, temperature: 8.0 + (i % 24).to_f64() / 4.0, rain: if i >= 15 && i < 48 { 80 } else { 5 }, code: if i >= 15 && i < 48 { 63 } else { 1 }, is_day: i % 24 >= 8 && i % 24 < 18 }) }
+    let days: Vec<onset.search.weather.Day> = []
+    for i in 0i64..15 { days.push(onset.search.weather.Day { at: MIDNIGHT + i * DAY, code: if i < 2 { 63 } else if i == 3 { 73 } else { 2 }, high: 15.4 - i.to_f64(), low: 7.6 - i.to_f64(), rain: if i < 2 { 80 } else if i == 3 { 45 } else { 5 } }) }
+    onset.search.weather.Forecast { place: "Lisbon", country: "Portugal", offset: 0, now: onset.search.weather.Now { at: MIDNIGHT + 10 * HOUR + 600, temperature: 12.7, code: 1, is_day: true }, hours, days }
+}
+
+priv fn card_for(words: str) -> Told {
+    let .Some(wanted) = understand(words, TUESDAY) else { assert false }
+    told(wanted, lisbon(), false) ?? Told { alert: onset.engine.helper.ask.card(.Failed, "nothing", ""), show: Weather { sky: .Fog, is_day: true, temperature: "", hours: [], days: [], credit: "", credit_url: "" } }
+}
+
+test "the card answers what was asked, now, on a day and over several" {
+    let now = card_for("What's the weather in Lisbon?")
+    std.test.assert_eq("title", now.alert.title, "Lisbon, Portugal")
+    std.test.assert_eq("line", now.alert.line, "Mostly clear. 8° to 15°. Rain is likely (80%).")
+    assert now.show.temperature == "13°" && now.show.sky is .Clear && now.show.credit == "Weather data by Open-Meteo.com" && now.show.credit_url == "https://open-meteo.com/"
+    std.test.assert_eq("hours", std.text.join([hour.when.clone() for hour in now.show.hours], " "), "10:00 12:00 14:00 16:00 18:00 20:00 22:00 0:00")
+    assert now.show.hours[2].rain == "" && now.show.hours[3].rain == "80%" && now.show.hours[3].label == "16:00, 12°, Rain, 80%"
+    std.test.assert_eq("days", std.text.join([day.name.clone() for day in now.show.days], " "), "Today Wed Thu Fri Sat Sun")
+    assert now.show.days[0].to == 1.0 && now.show.days[5].from == 0.0 && !now.show.days.any({ day => day.is_meant })
+    let rain = card_for("Will it rain in Lisbon tomorrow?")
+    std.test.assert_eq("title", rain.alert.title, "Lisbon, Portugal · Tomorrow")
+    std.test.assert_eq("line", rain.alert.line, "Rain is likely (80%). 7° to 14°.")
+    assert rain.show.temperature == "14°" && rain.show.hours.len() == 8 && rain.show.hours[1].when == "3:00" && rain.show.days[1].is_meant
+    // Where it snows it does not rain, and the other way round.
+    std.test.assert_eq("snow", card_for("Will it snow in Lisbon on Friday?").alert.line, "Snow is possible (45%). 5° to 12°.")
+    std.test.assert_eq("no snow", card_for("Will it snow in Lisbon tomorrow?").alert.line, "No snow expected. 7° to 14°.")
+    std.test.assert_eq("no rain", card_for("Will it rain in Lisbon on Friday?").alert.line, "No rain expected. 5° to 12°.")
+    let weekend = card_for("weather this weekend in Lisbon")
+    assert weekend.alert.title == "Lisbon, Portugal" && weekend.show.temperature.is_empty() && weekend.show.hours.is_empty() && weekend.show.days[4].is_meant && weekend.show.days[5].is_meant && !weekend.show.days[0].is_meant
+    // Next week begins with its Monday.
+    assert card_for("What's the weather next week in Lisbon?").show.days[0].name == "Mon"
+}
+
+test "a day begins at midnight where the place is" {
+    // It is Wednesday in Auckland already, and there the clock changes next week.
+    let far = lisbon()
+    far.offset = 13 * HOUR
+    far.now.at = MIDNIGHT + 20 * HOUR
+    for day in mut far.days { day.at -= 13 * HOUR }
+    far.days[4].at += HOUR
+    let .Some(card) = told(Wanted { place: "Auckland", days: .Some(Span { from: TUESDAY, to: TUESDAY, is_today: true }) }, far, false) else { assert false }
+    std.test.assert_eq("days", std.text.join([day.name.clone() for day in card.show.days], " "), "Today Thu Fri Sat Sun Mon")
+    assert card.show.hours[0].when == "9:00"
+}
+
+test "gaps and strange numbers make no strange card" {
+    let empty = onset.search.weather.Forecast { hours: [], days: [], ..lisbon() }
+    assert told(Wanted { place: "Lisbon" }, empty, false) is .None
+    let only_days = onset.search.weather.Forecast { hours: [], ..lisbon() }
+    assert told(Wanted { place: "Lisbon" }, only_days, false) is .Some(card) && card.show.hours.is_empty() && card.show.days.len() == 6
+    let odd = onset.search.weather.Forecast { place: "Lis\u{202e}bon\n\n${"x".repeat(500)}", country: "", ..lisbon() }
+    assert told(Wanted { place: "Lisbon" }, odd, false) is .Some(cut) && cut.alert.title.starts_with("Lisbon x") && cut.alert.title.char_count() <= 60
+}
+
+// The desk
+
+const FREE: onset.engine.helper.Screen = onset.engine.helper.Screen { free: true, bar_free: true }
+const BUSY: onset.engine.helper.Screen = onset.engine.helper.Screen {}
+
+priv struct Talk {
+    desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], [])
+    choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { talk: true }
+    service: Option<str> = .Some("Made-up")
+}
+
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order { t.desk.talked(words, t.choice, t.service, onset.engine.helper.agenda.Zone {}, TEN) }
+
+priv fn Talk.title(mut t: Talk, now: u64) -> str { if t.desk.view(t.choice, FREE, now).alert is .Some(alert) { alert.title.clone() } else { "" } }
+
+/// Says it, gives this answer, and the card that is there then.
+priv fn Talk.finds(mut t: Talk, words: str, place: str, found: onset.engine.helper.ask.look.Found) -> str {
+    let .Look { id, of } = t.say(words) else { return "no look" }
+    if of != (onset.engine.helper.ask.look.Fetch.Weather { place: place.clone() }) { return "another place" }
+    if t.title(TEN) != onset.core.copy.ASK_SEARCHING { return "not said" }
+    t.desk.talk_done(.Looked { id, found: found.clone() }, TEN + 500)
+    t.title(TEN + 500)
+}
+
+test "the place of the last weather is kept, and nothing else" {
+    let talk = Talk {}
+    // Nobody knows where. The next words can say it.
+    assert talk.say("What's the weather?") is .Nothing && talk.title(TEN) == onset.core.copy.WEATHER_WHERE
+    std.test.assert_eq("where", talk.finds("Lisbon", "Lisbon", .Weather(lisbon())), "Lisbon, Portugal")
+    let shown = talk.desk.threads_view(TEN + 500)
+    assert shown.show is .Some(.Weather(_)) && shown.weather_place == .Some("Lisbon") && talk.desk.threads_view(TEN + 500).weather_place is .None
+    talk.choice.weather_place = .Some("Lisbon")
+    talk.desk.opened()
+    std.test.assert_eq("again", talk.finds("Will it rain tomorrow?", "Lisbon", .Weather(lisbon())), "Lisbon, Portugal · Tomorrow")
+    assert talk.desk.threads_view(TEN + 500).weather_place is .None
+    // A place that nobody knows is not kept.
+    std.test.assert_eq("unknown", talk.finds("What's the weather in Xyzzy?", "Xyzzy", .Nothing), "Buddy found no place called Xyzzy")
+    assert talk.desk.threads_view(TEN + 500).weather_place is .None
+}
+
+test "it works without a service, and a follow-up goes on with the card" {
+    let talk = Talk { service: .None }
+    std.test.assert_eq("first", talk.finds("What's the weather in Lisbon?", "Lisbon", .Weather(lisbon())), "Lisbon, Portugal")
+    // The recording takes the place of the card.
+    talk.desk.talk_started(TEN + 600)
+    let _ = talk.desk.view(talk.choice, BUSY, TEN + 700).held_back
+    std.test.assert_eq("tomorrow", talk.finds("And tomorrow?", "Lisbon", .Weather(lisbon())), "Lisbon, Portugal · Tomorrow")
+    std.test.assert_eq("porto", talk.finds("And in Porto?", "Porto", .Weather(lisbon())), "Lisbon, Portugal · Tomorrow")
+    // Without a card it is about nothing.
+    talk.desk.opened()
+    assert !(talk.say("And in Porto?") is .Look { .. })
+}
+
+test "a question after the weather takes what the card says along, and may be looked up" {
+    let talk = Talk {}
+    let _ = talk.finds("What's the weather in Lisbon?", "Lisbon", .Weather(lisbon())).len()
+    assert talk.say("What should I wear there?") is .Ask { user, search, .. } && user.contains("Lisbon, Portugal: 13°") && user.contains("tomorrow, Wednesday, December 24, Rain, 7° to 14°, 80%") && search is .Some(_)
+}
+
+test "Escape ends it, and no answer says why" {
+    let talk = Talk {}
+    let .Look { id, .. } = talk.say("What's the weather in Lisbon?") else { assert false }
+    assert talk.title(TEN) == onset.core.copy.ASK_SEARCHING && talk.desk.waits_for(id)
+    // It may take its time.
+    assert talk.title(TEN + 7_000) == onset.core.copy.ASK_SEARCHING
+    assert talk.desk.escape() && !talk.desk.waits_for(id)
+    talk.desk.talk_done(.Looked { id, found: .Weather(lisbon()) }, TEN + 8_000)
+    assert talk.title(TEN + 8_000) == "" && talk.desk.threads_view(TEN + 8_000).weather_place is .None
+    for (why, title) in [(onset.search.open.Trouble.Offline, onset.core.copy.ASK_OFFLINE), (.TooSlow, "Buddy took too long"), (.Failed, onset.core.copy.LOOK_FAILED)] {
+        std.test.assert_eq("why", talk.finds("What's the weather in Lisbon?", "Lisbon", .Failed(why)), title)
+        assert talk.desk.threads_view(TEN + 500).again == "What's the weather in Lisbon?" && talk.desk.threads_view(TEN + 500).show is .None
+    }
+}

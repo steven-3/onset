@@ -1,0 +1,14 @@
+/// What a card shows below its title when words are not enough. The shell draws it, and says the labels to VoiceOver.
+///
+/// Every text from outside in here was cut to one line, and an address is always https. Nothing of it is kept.
+namespace onset.engine.helper.ask.show
+
+@derive(std.Json, Eq)
+pub enum Show {
+    /// Days with what is on each.
+    Agenda(onset.engine.helper.ask.week.Agenda)
+    Weather(onset.engine.helper.ask.weather.Weather)
+    Pictures(onset.engine.helper.ask.picture.Pictures)
+    Map(onset.engine.helper.ask.map.Map)
+    Shot(onset.engine.helper.ask.last_shot.Shot)
+}

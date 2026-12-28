@@ -1,0 +1,51 @@
+namespace onset.search.weather
+
+// A made-up Open-Meteo on this Mac. Nothing goes to the real one.
+
+priv const SPOTS: str = "{\"results\":[{\"id\":1,\"name\":\"Paris\",\"latitude\":48.85,\"longitude\":2.35,\"country_code\":\"FR\",\"country\":\"France\",\"admin1\":\"Île-de-France\",\"population\":2138551},{\"id\":2,\"name\":\"Paris\",\"latitude\":33.66,\"longitude\":-95.55,\"country_code\":\"US\",\"country\":\"United States\",\"admin1\":\"Texas\"}],\"generationtime_ms\":0.1}"
+priv const WEATHER: str = "{\"latitude\":48.9,\"utc_offset_seconds\":3600,\"timezone\":\"Europe/Paris\",\"current_units\":{\"time\":\"unixtime\"},\"current\":{\"time\":1798450200,\"interval\":900,\"temperature_2m\":-0.4,\"weather_code\":3,\"is_day\":1},\"hourly\":{\"time\":[1798448400,1798452000,1798455600],\"temperature_2m\":[1.5,2.0,null],\"precipitation_probability\":[10,null,3],\"weather_code\":[61,2,1],\"is_day\":[1,0,0]},\"daily\":{\"time\":[1798412400,1798498800],\"weather_code\":[61,2],\"temperature_2m_max\":[4.1,null],\"temperature_2m_min\":[-1.0,0.0],\"precipitation_probability_max\":[70,0]}}"
+
+priv fn spots(body: str) -> onset.update.check.Page { onset.update.check.Page { path: "/v1/search", body: body.clone() } }
+priv fn forecasts() -> onset.update.check.Page { onset.update.check.Page { path: "/v1/forecast", body: WEATHER } }
+
+priv fn found(base: str, place: str, in_fahrenheit: bool, ms: u64, is_cancelled: bool) -> Result<Option<Forecast>, onset.search.open.Trouble> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    try find(client, base, base, place, in_fahrenheit, std.perf.now_ns() + ms * 1_000_000, { => is_cancelled })
+}
+
+test "it asks for the place and then for its weather, and says nothing about the user" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let asked = onset.update.check.with_server([spots(SPOTS), forecasts()], { base =>
+            let .Ok(.Some(it)) = found(base, "Paris", false, 5_000, false) else { assert false }
+            assert it.place == "Paris" && it.country == "France" && it.offset == 3600 && it.now.temperature == -0.4 && it.now.code == 3
+            // An hour and a day without a number are left out.
+            assert it.hours.len() == 2 && it.hours[0].rain == 10 && it.hours[1].rain == 0 && !it.hours[1].is_day && it.days.len() == 1 && it.days[0].rain == 70
+        })?
+        assert asked.len() == 2 && asked[0].contains("/v1/search?name=Paris&count=1&") && asked[1].contains("latitude=48.85&longitude=2.35&") && !asked[1].contains("fahrenheit")
+        for one in asked { assert std.text.ascii_lower_str(one).contains("user-agent: onset\r\n") && std.text.ascii_lower_str(one).contains("accept-language: *\r\n") }
+        for words in ["Paris, Texas", "Paris, texas"] {
+            let far = onset.update.check.with_server([spots(SPOTS), forecasts()], { base => assert found(base, words, true, 5_000, false) is .Ok(.Some(it)) && it.country == "United States" })?
+            assert far[0].contains("name=Paris&") && far[1].contains("latitude=33.66&") && far[1].contains("temperature_unit=fahrenheit")
+        }
+        let odd = onset.update.check.with_server([spots("{}")], { base => assert found(base, "São & Co?name=x#", false, 5_000, false) is .Ok(.None) })?
+        assert odd[0].contains("name=S%C3%A3o%20%26%20Co%3Fname%3Dx%23&")
+    }
+}
+
+test "no answer, a broken one and a slow one say so" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for body in ["", "<html>", "{\"results\":5}"] { let _ = onset.update.check.with_server([spots(body)], { base => assert found(base, "Paris", false, 5_000, false) is .Err(.Failed) })? }
+        let _ = onset.update.check.with_server([onset.update.check.Page { path: "/v1/search", status: 429, body: "{\"error\":true}" }], { base => assert found(base, "Paris", false, 5_000, false) is .Err(.Failed) })?
+        let slow = onset.update.check.Page { path: "/v1/search", body: SPOTS, pause_ms: 1_000 }
+        let _ = onset.update.check.with_server([slow.clone()], { base => assert found(base, "Paris", false, 200, false) is .Err(.TooSlow) })?
+        // Escape does not wait for the answer.
+        let begun = std.perf.now_ns()
+        let _ = onset.update.check.with_server([slow], { base => {
+            assert found(base, "Paris", false, 5_000, true) is .Err(.Failed)
+            assert std.perf.now_ns() - begun < 900_000_000
+        } })?
+        // Nobody listens there.
+        assert found("http://127.0.0.1:9", "Paris", false, 2_000, false) is .Err(.Offline)
+    }
+}

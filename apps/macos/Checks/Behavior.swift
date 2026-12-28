@@ -520,6 +520,15 @@ struct Behavior {
         try expect(await words(BuddyPage(), of: Store(engine)), shows: [answersConsent(service: "ChatGPT", search: "parallel")],
                    hides: [answersConsent(service: "ChatGPT", search: nil)], "Buddy with a web search")
         engine.disconnectSearch()
+        // The place he remembers for the weather is on the page, and one click forgets it.
+        (engine.settings.helper.talk, engine.settings.helper.weatherPlace) = (true, "Lisbon")
+        try expect(await words(BuddyPage(), of: Store(engine)), shows: ["What Buddy can show", "Weather in Lisbon", "Forget"], "Buddy with a place for the weather")
+        // On the page it is below the edge of the window.
+        try expect(await words(ShownGroup(), of: Store(engine)), shows: ["Weather in Lisbon"], "What Buddy shows")
+        try await clickControl("Forget")
+        precondition(engine.helperRequests.contains { if case .forgetPlace = $0 { true } else { false } }, "The place was not forgotten")
+        engine.settings.helper.weatherPlace = nil
+        try expect(await words(BuddyPage(), of: Store(engine)), shows: ["What Buddy can show"], hides: ["Weather in Lisbon"], "Buddy without one")
         store.reload()
         print("PASS Buddy is set up on its own page, and says what a service gets before it is chosen")
 

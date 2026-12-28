@@ -1,0 +1,90 @@
+/// "What's on this week?" as a picture: the days in order, and what is on each. `ahead` finds out which days are meant.
+namespace onset.engine.helper.ask.week
+
+/// More than this makes a card that nobody takes in at once.
+const MOST_LINES: u64 = 21
+const MOST_OF_A_DAY: u64 = 5
+/// Two events, or one and how many more there are.
+const LEAST_OF_A_DAY: u64 = 2
+
+@derive(std.Json, Eq)
+pub struct Agenda { pub days: Vec<Day> }
+
+@derive(std.Json, Eq)
+pub struct Day {
+    /// "Mon", or empty for a single day, which the title names.
+    pub name: str
+    pub number: str
+    pub is_today: bool
+    /// "today, Monday, December 29", for VoiceOver.
+    pub label: str
+    pub events: Vec<Event>
+    /// Below the events: "and 2 more", or that there are none.
+    pub note: str
+}
+
+@derive(std.Json, Eq)
+pub struct Event {
+    pub when: str
+    pub title: str
+    /// For `Step.Event`, which opens a reminder too.
+    pub id: str
+    pub is_reminder: bool
+    pub is_whole_day: bool
+}
+
+/// The name of these days, for the title.
+fn title(days: onset.engine.helper.ask.ahead.Days, today: i64) -> str {
+    match days.of {
+        .ThisWeek => onset.core.copy.ASK_THIS_WEEK.clone()
+        .NextWeek => onset.core.copy.ASK_NEXT_WEEK.clone()
+        .ThisWeekend => onset.core.copy.ASK_THIS_WEEKEND.clone()
+        .NextWeekend => onset.core.copy.ASK_NEXT_WEEKEND.clone()
+        .OneDay => onset.engine.helper.ask.question.date_name(today + days.from)
+    }
+}
+
+/// `all` is in order. Without anything on these days there is nothing to draw. `knows_events`: a day without any is
+/// free, and not only without reminders.
+fn picture(days: onset.engine.helper.ask.ahead.Days, all: [onset.engine.helper.agenda.Listed], knows_events: bool, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Agenda> {
+    let today = zone.day(now)
+    let shown: Vec<Day> = []
+    let is_empty = true
+    for day in today + days.from..today + days.to + 1 {
+        let events = [event(one, zone) for one in all if zone.day(one.at) == day]
+        if !events.is_empty() { is_empty = false }
+        // A single day has nothing to be told apart from.
+        let is_alone = days.from == days.to
+        shown.push(Day {
+            name: if is_alone { "" } else { onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()][..3].clone() }
+            number: if is_alone { "" } else { "${onset.engine.helper.ask.when.civil(day).day}" }
+            is_today: day == today && !is_alone
+            label: onset.engine.helper.ask.question.full_day(day, today)
+            note: if !events.is_empty() || is_alone { "" } else if knows_events { onset.core.copy.ASK_FREE } else { onset.core.copy.ASK_NO_REMINDERS }
+            events
+        })
+    }
+    if is_empty { return .None }
+    cut(mut shown)
+    .Some(Agenda { days: shown })
+}
+
+priv fn event(one: onset.engine.helper.agenda.Listed, zone: onset.engine.helper.agenda.Zone) -> Event { Event { when: if one.is_whole_day { onset.core.copy.ASK_ALL_DAY } else { zone.clock(one.at) }, title: one.title.clone(), id: one.id.clone(), is_reminder: one.is_reminder, is_whole_day: one.is_whole_day } }
+
+/// Leaves out of the fullest days what makes the card too long, and says how much.
+priv fn cut(mut days: Vec<Day>) {
+    // A single day has the card for itself.
+    let most: u64 = if days.len() == 1 { MOST_LINES / 2 } else { MOST_OF_A_DAY }
+    while most > LEAST_OF_A_DAY {
+        let all: u64 = 0
+        for day in days { all += std.num.clamp(day.events.len(), 1, most) }
+        if all <= MOST_LINES { break }
+        most -= 1
+    }
+    for day in mut days {
+        if day.events.len() > most {
+            day.note = onset.core.copy.helper_more(day.events.len() - most + 1)
+            day.events.truncate(most - 1)
+        }
+    }
+}

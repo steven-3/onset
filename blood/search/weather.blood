@@ -1,0 +1,110 @@
+/// The weather of a place, from Open-Meteo (https://open-meteo.com/en/docs). It is free and without a key for programs that
+/// cost nothing and show no advertising, and wants a link beside what it gave (CC BY 4.0, https://open-meteo.com/en/licence).
+///
+/// It gets the name of the place, and then where that is.
+namespace onset.search.weather
+
+pub const PLACES: str = "https://geocoding-api.open-meteo.com"
+pub const FORECASTS: str = "https://api.open-meteo.com"
+
+/// Today and as far as a question can look.
+const DAYS: u64 = 15
+const HOURS: u64 = 24 * 15
+
+/// Times are in seconds since 1970, and temperatures in degrees of the unit that was asked for.
+@derive(std.Json, Eq)
+pub struct Forecast {
+    pub place: str
+    pub country: str = ""
+    /// Of the place, east of Greenwich.
+    pub offset: i64
+    pub now: Now
+    pub hours: Vec<Hour> = []
+    pub days: Vec<Day> = []
+}
+
+/// `code` is one of the WMO.
+@derive(std.Json, Copy, Eq)
+pub struct Now { pub at: i64, pub temperature: f64, pub code: u64, pub is_day: bool }
+
+/// `rain` is how likely it is, in percent.
+@derive(std.Json, Copy, Eq)
+pub struct Hour { pub at: i64, pub temperature: f64, pub rain: u64, pub code: u64, pub is_day: bool }
+
+@derive(std.Json, Copy, Eq)
+pub struct Day { pub at: i64, pub code: u64, pub high: f64, pub low: f64, pub rain: u64 }
+
+@derive(std.Json)
+priv struct Spot { name: str, latitude: f64, longitude: f64, country: Option<str> = .None, country_code: Option<str> = .None, admin1: Option<str> = .None }
+@derive(std.Json)
+priv struct Spots { results: Vec<Spot> = [] }
+
+@derive(std.Json, Copy)
+priv struct Current { time: i64, temperature_2m: f64, weather_code: f64, is_day: f64 }
+@derive(std.Json)
+priv struct Hourly { time: Vec<i64>, temperature_2m: Vec<Option<f64>>, precipitation_probability: Vec<Option<f64>>, weather_code: Vec<Option<f64>>, is_day: Vec<Option<f64>> }
+@derive(std.Json)
+priv struct Daily { time: Vec<i64>, weather_code: Vec<Option<f64>>, temperature_2m_max: Vec<Option<f64>>, temperature_2m_min: Vec<Option<f64>>, precipitation_probability_max: Vec<Option<f64>> }
+@derive(std.Json)
+priv struct Came { utc_offset_seconds: i64, current: Current, hourly: Hourly, daily: Daily }
+
+/// What Open-Meteo gives for `place`, or `None` when it knows no such place. Of several with this name it is the one that
+/// most people mean, which comes first.
+pub fn find(client: onset.os.mac.http.Client, places: str, forecasts: str, place: str, in_fahrenheit: bool, deadline: u64, is_cancelled: () -> bool) -> Option<Forecast> needs { onset.os.mac.http.System } fails { onset.search.open.Trouble } {
+    let (name, area) = parts(place)
+    let known = spot(client, places, name, area, deadline, is_cancelled)?
+    if known is .None && area.is_empty() && onset.core.strings.rfind(name, { c => c == ' ' }) is .Some(at) {
+        // "Paris Texas"
+        known = spot(client, places, name[..at].clone(), name[at + 1..].clone(), deadline, is_cancelled)?
+    }
+    let .Some(spot) = known else { return .None }
+    let unit = if in_fahrenheit { "&temperature_unit=fahrenheit" } else { "" }
+    let url = "$forecasts/v1/forecast?latitude=${spot.latitude}&longitude=${spot.longitude}&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&timeformat=unixtime&forecast_days=$DAYS$unit"
+    let .Ok(came) = try std.json.decode<Came>(onset.search.open.text(client, url, deadline, is_cancelled)?) else { fail .Failed }
+    .Some(forecast(spot, came))
+}
+
+/// "Paris" and "Texas" of "Paris, Texas".
+priv fn parts(place: str) -> (str, str) {
+    if (try std.text.split_once(place, ",")) is .Ok(pair) { return (onset.core.chars.trimmed(pair.before), onset.core.chars.trimmed(pair.after)) }
+    (place.clone(), "")
+}
+
+/// Open-Meteo looks for the name alone, so `area` picks from what it finds.
+priv fn spot(client: onset.os.mac.http.Client, places: str, name: str, area: str, deadline: u64, is_cancelled: () -> bool) -> Option<Spot> needs { onset.os.mac.http.System } fails { onset.search.open.Trouble } {
+    let count: u64 = if area.is_empty() { 1 } else { 20 }
+    let found = onset.search.open.text(client, "$places/v1/search?name=${onset.search.open.escaped(name)}&count=$count&language=en&format=json", deadline, is_cancelled)?
+    let .Ok(spots) = try std.json.decode<Spots>(found) else { fail .Failed }
+    let wanted = onset.core.chars.lowercase(area)
+    for it in spots.results {
+        if area.is_empty() { return .Some(it.clone()) }
+        if is_named(it.country, wanted) || is_named(it.country_code, wanted) || is_named(it.admin1, wanted) { return .Some(it.clone()) }
+    }
+    .None
+}
+
+priv fn is_named(name: Option<str>, wanted: str) -> bool { name is .Some(it) && onset.core.chars.lowercase(it) == wanted }
+
+/// The last days have gaps, and what has no value is left out.
+priv fn forecast(spot: Spot, came: Came) -> Forecast {
+    let hourly = came.hourly
+    let hours: Vec<Hour> = []
+    for i in 0..std.num.min(hourly.time.len(), HOURS) {
+        if number(hourly.temperature_2m, i) is .Some(temperature) { hours.push(Hour { at: hourly.time[i], temperature, rain: whole(number(hourly.precipitation_probability, i)), code: whole(number(hourly.weather_code, i)), is_day: (number(hourly.is_day, i) ?? 1.0) > 0.5 }) }
+    }
+    let daily = came.daily
+    let days: Vec<Day> = []
+    for i in 0..std.num.min(daily.time.len(), DAYS) {
+        if number(daily.temperature_2m_max, i) is .Some(high) && number(daily.temperature_2m_min, i) is .Some(low) { days.push(Day { at: daily.time[i], code: whole(number(daily.weather_code, i)), high, low, rain: whole(number(daily.precipitation_probability_max, i)) }) }
+    }
+    let current = came.current
+    Forecast { place: spot.name.clone(), country: (spot.country ?? "").clone(), offset: came.utc_offset_seconds, now: Now { at: current.time, temperature: current.temperature_2m, code: whole(.Some(current.weather_code)), is_day: current.is_day > 0.5 }, hours, days }
+}
+
+priv fn number(all: [Option<f64>], i: u64) -> Option<f64> { if i < all.len() { all[i] } else { .None } }
+
+/// A percentage or a code. Anything else is 0.
+priv fn whole(value: Option<f64>) -> u64 {
+    let it = value ?? 0.0
+    if it >= 0.0 && it <= 100.0 { it.to_u64() } else { 0 }
+}

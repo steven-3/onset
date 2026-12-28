@@ -1,0 +1,33 @@
+/// Fetches what a card of Buddy shows. It is done on the thread of the shell that asks, so nothing else waits for it.
+namespace onset.engine.runtime
+
+/// Two requests at most, and nobody looks at the bar for longer.
+const LOOK_LIMIT: u64 = 8 * SECOND
+
+/// Ends when `is_wanted` says no. `in_fahrenheit` is for the weather.
+pub fn Engine.look(e: Engine, of: onset.engine.helper.ask.look.Fetch, in_fahrenheit: bool, is_wanted: () -> bool) -> onset.engine.helper.ask.look.Found needs { onset.engine.adapters.Sights } {
+    if (try e.is_there()) is .Err(_) { return .Failed(.Failed) }
+    let deadline = std.perf.now_ns() + LOOK_LIMIT
+    match of {
+        .Weather { place } => match try onset.engine.adapters.Sights.weather(place, in_fahrenheit, deadline, { => !is_wanted() }) {
+            .Ok(.Some(it)) => .Weather(it.clone())
+            .Ok(.None) => .Nothing
+            .Err(why) => .Failed(why)
+        }
+        .Pictures { subject, most } => match try onset.engine.adapters.Sights.pictures(subject, most, deadline, { => !is_wanted() }) {
+            .Ok(all) => if all.is_empty() { .Nothing } else { .Pictures(all.clone()) }
+            .Err(why) => .Failed(why)
+        }
+        // The maps and the files belong to the shell.
+        .Map { .. } | .Shot { .. } => .Failed(.Failed)
+    }
+}
+
+/// One of the pictures that `look` found, as Wikipedia has it. Empty when it does not come.
+pub fn Engine.picture(e: Engine, image: str, is_wanted: () -> bool) -> Vec<u8> needs { onset.engine.adapters.Sights } {
+    if (try e.is_there()) is .Err(_) { return [] }
+    match try onset.engine.adapters.Sights.picture(image, std.perf.now_ns() + LOOK_LIMIT, { => !is_wanted() }) {
+        .Ok(bytes) => bytes.clone()
+        .Err(_) => []
+    }
+}

@@ -1,0 +1,146 @@
+/// What Buddy has to look up before a card can show it: understanding the sentence, what is fetched for it, and the card
+/// from what was found. `show` has what the card then holds.
+///
+/// A service gets what is in `Fetch` and nothing else. Only rules decide here, and what they do not know is a question.
+namespace onset.engine.helper.ask.look
+
+/// What the shell fetches: a map with the maps of the system, a screenshot from its file, everything else with `Engine.look`.
+@derive(std.Json, Eq)
+pub enum Fetch {
+    Weather { place: str }
+    /// `most` pages with a picture. Each picture is one more request, see `Engine.picture`.
+    Pictures { subject: str, most: u64 }
+    /// `what` is empty for the place itself.
+    Map { what: str, place: str }
+    Shot { path: str }
+}
+
+@derive(std.Json, Eq)
+pub enum Found {
+    Weather(onset.search.weather.Forecast)
+    /// Those that the shell could load.
+    Pictures(Vec<onset.search.pictures.Picture>)
+    Map(Vec<onset.engine.helper.ask.map.Spot>)
+    /// It is there, and this large.
+    Shot { width: u64, height: u64 }
+    Nothing
+    Failed(onset.search.open.Trouble)
+}
+
+/// What a card is about. A follow-up such as "and tomorrow?" goes on with it.
+@derive(Eq)
+enum Subject {
+    Weather(onset.engine.helper.ask.weather.Wanted)
+    Pictures(onset.engine.helper.ask.picture.Wanted)
+    Map(onset.engine.helper.ask.map.Wanted)
+    /// Empty when Onset took none.
+    Shot { path: str }
+}
+
+struct Card {
+    alert: onset.engine.helper.Alert
+    show: Option<onset.engine.helper.ask.show.Show> = .None
+    /// What it says, for a question after it.
+    words: str = ""
+    /// The question goes back into its field.
+    can_ask_again: bool = false
+}
+
+/// What is to be looked up for these words. `last` is what the card on the screen is about.
+fn subject(words: str, last: Option<Subject>, today: i64) -> Option<Subject> {
+    if last is .Some(.Weather(before)) && onset.engine.helper.ask.weather.follow(before, words, today) is .Some(it) { return .Some(.Weather(it.clone())) }
+    if last is .Some(.Pictures(before)) && onset.engine.helper.ask.picture.follow(before, words) is .Some(it) { return .Some(.Pictures(it.clone())) }
+    if last is .Some(.Map(before)) && onset.engine.helper.ask.map.follow(before, words) is .Some(it) { return .Some(.Map(it.clone())) }
+    if onset.engine.helper.ask.weather.understand(words, today) is .Some(it) { return .Some(.Weather(it.clone())) }
+    if onset.engine.helper.ask.picture.understand(words) is .Some(it) { return .Some(.Pictures(it.clone())) }
+    if onset.engine.helper.ask.map.understand(words) is .Some(it) { return .Some(.Map(it.clone())) }
+    if onset.engine.helper.ask.last_shot.is_meant(words) { return .Some(.Shot { path: "" }) }
+    .None
+}
+
+/// With what the user named the last time, and the last screenshot.
+priv fn Subject.completed(s: Subject, choice: onset.core.settings.HelperSettings, last_shot: Option<str>) -> Subject {
+    match s {
+        .Weather(it) => .Weather(onset.engine.helper.ask.weather.Wanted { place: if it.place.is_empty() { (choice.weather_place ?? "").clone() } else { it.place.clone() }, ..it.clone() })
+        .Shot { .. } => .Shot { path: (last_shot ?? "").clone() }
+        _ => s.clone()
+    }
+}
+
+/// None when something is missing.
+fn Subject.fetch(s: Subject) -> Option<Fetch> {
+    match s {
+        .Weather(it) => if it.place.is_empty() { .None } else { .Some(.Weather { place: it.place.clone() }) }
+        .Pictures(it) => .Some(.Pictures { subject: it.subject.clone(), most: if it.are_several { onset.engine.helper.ask.picture.MOST } else { 1 } })
+        .Map(it) => if it.place.is_empty() { .None } else { .Some(.Map { what: it.what.clone(), place: it.place.clone() }) }
+        .Shot { path } => if path.is_empty() { .None } else { .Some(.Shot { path: path.clone() }) }
+    }
+}
+
+/// Asks for it, or says that there is none.
+fn Subject.missing(s: Subject) -> onset.engine.helper.Alert {
+    match s {
+        .Weather(_) => onset.engine.helper.ask.card(.Hint, onset.core.copy.WEATHER_WHERE, onset.core.copy.WEATHER_WHERE_ABOUT)
+        .Shot { .. } => onset.engine.helper.ask.card(.Hint, onset.core.copy.SHOT_NONE, onset.core.copy.SHOT_NONE_ABOUT)
+        _ => onset.engine.helper.ask.card(.Hint, onset.core.copy.WEATHER_WHERE, onset.core.copy.MAP_WHERE_ABOUT)
+    }
+}
+
+/// The place to keep for the next time, once the weather there was found.
+fn Subject.place(s: Subject) -> Option<str> {
+    match s {
+        .Weather(it) => .Some(it.place.clone())
+        _ => .None
+    }
+}
+
+fn Subject.card(s: Subject, found: Found, twelve_hours: bool) -> Card {
+    match (s, found) {
+        (_, .Failed(why)) => Card { alert: failed(why), can_ask_again: true }
+        (.Weather(wanted), .Weather(it)) => if onset.engine.helper.ask.weather.told(wanted, it, twelve_hours) is .Some(told) {
+            Card { alert: told.alert.clone(), show: .Some(.Weather(told.show.clone())), words: told.words() }
+        } else {
+            Card { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.WEATHER_TOO_FAR, onset.core.copy.WEATHER_TOO_FAR_ABOUT) }
+        }
+        (.Pictures(wanted), .Pictures(all)) => if onset.engine.helper.ask.picture.told(wanted, all) is .Some(told) {
+            Card { alert: told.alert.clone(), show: .Some(.Pictures(told.show.clone())), words: told.words() }
+        } else { no_picture(wanted.subject) }
+        (.Pictures(wanted), _) => no_picture(wanted.subject)
+        (.Map(wanted), .Map(all)) => if onset.engine.helper.ask.map.told(wanted, all) is .Some(told) {
+            Card { alert: told.alert.clone(), show: .Some(.Map(told.show.clone())), words: told.words() }
+        } else { no_place(wanted) }
+        (.Map(wanted), _) => no_place(wanted)
+        // Its name goes to no service, so it has no words.
+        (.Shot { path }, .Shot { width, height }) => {
+            let it = onset.engine.helper.ask.last_shot.told(path, width, height)
+            Card { alert: it.alert.clone(), show: .Some(.Shot(it.show.clone())) }
+        }
+        (.Shot { .. }, _) => Card { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.SHOT_GONE, onset.core.copy.SHOT_GONE_ABOUT) }
+        (.Weather(wanted), _) => Card { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.weather_unknown(wanted.place), ""), can_ask_again: true }
+    }
+}
+
+priv fn no_picture(subject: str) -> Card { Card { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.picture_unknown(subject), onset.core.copy.PICTURE_UNKNOWN_ABOUT), can_ask_again: true } }
+
+priv fn no_place(wanted: onset.engine.helper.ask.map.Wanted) -> Card { Card { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.map_unknown(wanted.what, wanted.place), ""), can_ask_again: true } }
+
+priv fn failed(why: onset.search.open.Trouble) -> onset.engine.helper.Alert {
+    match why {
+        .Offline => onset.engine.helper.ask.card(.Failed, onset.core.copy.ASK_OFFLINE, onset.core.copy.ask_offline_about(""))
+        .TooSlow => onset.engine.helper.ask.card(.Failed, onset.core.copy.ask_too_slow(""), onset.core.copy.ASK_TRY_AGAIN)
+        .Failed => onset.engine.helper.ask.card(.Failed, onset.core.copy.LOOK_FAILED, onset.core.copy.ASK_TRY_AGAIN)
+    }
+}
+
+/// The user asked about `it`, and it can be looked up.
+fn onset.engine.helper.Desk.look(mut d: onset.engine.helper.Desk, it: Subject, words: str, service: str, twelve_hours: bool, now: u64) -> onset.engine.helper.ask.Order {
+    let subject = it.completed(d.agenda.choice, d.ask.last_shot)
+    let .Some(of) = subject.fetch() else {
+        d.ask.show(subject.missing(), now)
+        d.ask.earlier.subject = .Some(subject.clone())
+        return .Nothing
+    }
+    d.ask.earlier.subject = .Some(subject.clone())
+    let id = d.ask.wait_for_look(words, service, subject, twelve_hours)
+    .Look { id, of: of.clone() }
+}

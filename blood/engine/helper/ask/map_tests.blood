@@ -1,0 +1,40 @@
+namespace onset.engine.helper.ask.map
+
+priv fn said(wanted: Option<Wanted>) -> str { if wanted is .Some(it) { "${if it.what.is_empty() { "itself" } else { it.what }} @ ${if it.place.is_empty() { "?" } else { it.place }}" } else { "" } }
+
+test "the sentences that mean a map" {
+    for (words, meant) in [
+        ("Show me sushi in Lisbon", "sushi @ Lisbon"), ("show me sushi restaurants in lisbon", "sushi restaurants @ lisbon"), ("Can you find me a good coffee shop near the Eiffel Tower, please?", "coffee shop @ the Eiffel Tower"),
+        ("Where can I get ramen in New York?", "ramen @ New York"), ("Pharmacies in Porto", "pharmacies @ Porto"), ("Hey Onset, is there a post office in Cascais?", "post office @ Cascais"),
+        ("Where is the Prado?", "itself @ the Prado"), ("Where's Lisbon?", "itself @ Lisbon"), ("Where is Tower Bridge?", "itself @ Tower Bridge"), ("where is new zealand", "itself @ new zealand"),
+        ("Show me a map of Rome", "itself @ Rome"), ("Show me the Prado on a map", "itself @ the Prado"), ("Map of Lisbon", "itself @ Lisbon"), ("Show me Anna Street on the map", "itself @ Anna Street"),
+        ("Show me sushi near me", "sushi @ ?"), ("coffee nearby", "coffee @ ?"), ("Find a pharmacy around here", "pharmacy @ ?"), ("Show me pharmacies on a map", "pharmacies @ ?"),
+    ] { std.test.assert_eq(words, said(understand(words)), meant) }
+}
+
+test "in doubt it is a question for the service" {
+    for words in [
+        "Show me sushi", "Show me how to tie a tie", "How do I make sushi in a pan?", "Show me sushi in a movie", "Is there coffee in my kitchen?", "Where is Anna?", "Where is Anna Example?", "Where are my keys?", "Where is the Design Review?", "Where is the login thread?", "Where is the bathroom?",
+        "Where is the best sushi in the world?", "Why is there a bank in every street?", "What is a good hotel?", "Show me Anna", "Where is it?", "Where is this?", "Where is the nearest pharmacy?", "Where does sushi come from?", "Where is the moon?", "How far is Lisbon?", "Who is the director of the Prado?", "Show me the museum of my life", "",
+        "Dinner in Lisbon was great", "Show me restaurants I have been to", "What parks are for", "Is there a bank holiday in Spain?",
+    ] { std.test.assert_eq(words, said(understand(words)), "") }
+}
+
+test "a follow-up is about another place, or something else there" {
+    let last = Wanted { what: "sushi", place: "Lisbon" }
+    for (words, meant) in [("And in Porto?", "sushi @ Porto"), ("What about Porto?", "sushi @ Porto"), ("What about coffee?", "coffee @ Lisbon"), ("And why?", ""), ("Porto", ""), ("What about my keys?", ""), ("How expensive is it?", "")] { std.test.assert_eq(words, said(follow(last, words)), meant) }
+    let nowhere = Wanted { what: "sushi" }
+    for (words, meant) in [("Lisbon", "sushi @ Lisbon"), ("in lisbon please", "sushi @ lisbon"), ("My house", ""), ("How far is the moon?", "")] { std.test.assert_eq(words, said(follow(nowhere, words)), meant) }
+}
+
+fn spot(name: str) -> Spot { Spot { name: name.clone(), address: "Rua 1, Lisbon", latitude: 38.7, longitude: -9.1, x: 0.25, y: 0.5 } }
+
+test "the card has at most five places, and each opens in Maps" {
+    let .Some(some) = told(Wanted { what: "sushi", place: "Lisbon" }, [spot("Made & Up"), spot("B"), spot("C"), spot("D"), spot("E"), spot("F")]) else { assert false }
+    assert some.alert.title == "Sushi · Lisbon" && some.alert.line == "5 places from Apple Maps" && some.show.places.len() == 5
+    assert some.show.places[0].url == "https://maps.apple.com/?ll=38.7,-9.1&q=Made%20%26%20Up" && some.show.places[0].label == "Open Made & Up, Rua 1, Lisbon in Maps"
+    assert some.show.url.starts_with("https://maps.apple.com/?q=sushi%20Lisbon&") && some.words().contains("Made & Up, Rua 1, Lisbon.")
+    let .Some(one) = told(Wanted { place: "the Prado" }, [spot("Museo del Prado\n\u{202e}x"), spot("B")]) else { assert false }
+    assert one.alert.title == "Museo del Prado x" && one.alert.line == "Rua 1, Lisbon" && one.show.places.len() == 1
+    assert told(Wanted { place: "Xyzzy" }, []) is .None
+}

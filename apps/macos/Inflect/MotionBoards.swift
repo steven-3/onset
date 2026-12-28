@@ -2,9 +2,9 @@ import InflectCore
 import SwiftUI
 
 // Only the camera housing is illustrative. The app uses AppKit's safe areas.
-private let book = ScreenLayout(usable: CGRect(x: 0, y: 60, width: 1512, height: 884),
+let book = ScreenLayout(usable: CGRect(x: 0, y: 60, width: 1512, height: 884),
                                 notch: CGRect(x: 656, y: 944, width: 200, height: 38))
-private let display = ScreenLayout(usable: CGRect(x: 0, y: 60, width: 1920, height: 996), notch: nil)
+let display = ScreenLayout(usable: CGRect(x: 0, y: 60, width: 1920, height: 996), notch: nil)
 
 /// The recording bar at one moment, on a picture.
 struct BarPicture: NSViewRepresentable {
@@ -290,6 +290,7 @@ extension SnapshotRenderer {
     static func motion(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if BEHAVIOR || WALKTHROUGH
+        if CommandLine.arguments.contains("--show") { return try showBoards(to: directory) }
         if CommandLine.arguments.contains("--buddy") {
             return try conversation(to: directory, question: "How far is the Moon?",
                                     answer: "About 384,400 km away on average. Light takes 1.3 seconds to travel that far.")
@@ -421,7 +422,7 @@ extension SnapshotRenderer {
 extension SnapshotRenderer {
     /// A question that is looked up, and answers with the pages they cite.
     private static func sourceBoard(to directory: URL) throws {
-        let question = "Will it rain in Lisbon tomorrow?"
+        let question = "Does the ferry to Lisbon run in a storm?"
         func searching() -> BarPicture {
             let sample = HelperSample()
             sample.say(question)

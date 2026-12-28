@@ -180,13 +180,16 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var readWindow = false
     /// The connected web search. Only the engine writes it, with its key.
     var webSearch: String?
+    /// The last place the weather was shown for. Only the resident process writes it.
+    var weatherPlace: String?
 
     var record: FfiHelperSettings {
         FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
                           calendar: calendar, events: events, flights: flights, evening: evening,
                           reminders: reminders, due: due, today: today, told: [], timers: [],
                           talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
-                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, webSearch: webSearch)
+                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, webSearch: webSearch,
+                          weatherPlace: weatherPlace)
     }
 }
 
@@ -428,6 +431,12 @@ nonisolated enum EngineEvent: Codable {
     /// Asks the service that may answer questions. Its `id` comes back with the answer. `part` gets the text so far
     /// while it comes.
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
+    /// Fetches what a card shows. Its `id` comes back with what was found.
+    func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone
+    /// The bytes of a picture that `look` found.
+    func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data?
+    /// For the next question about the weather that names no place. Nil forgets it.
+    func saveWeatherPlace(_ place: String?)
     /// Turns the setting with this id on or off.
     func turn(_ setting: String, on: Bool)
 }
@@ -465,5 +474,8 @@ extension EngineClient {
     var helperTimers: [HelperTimer] { [] }
     func saveHelperTimers(_ timers: [HelperTimer]) {}
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: question.id, why: .off) }
+    func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone { .looked(id: id, found: .failed(.failed)) }
+    func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { nil }
+    func saveWeatherPlace(_ place: String?) {}
     func turn(_ setting: String, on: Bool) {}
 }

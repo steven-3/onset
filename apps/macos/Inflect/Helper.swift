@@ -175,6 +175,7 @@ struct BuddyPage: View {
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda
                     }
+                    if store.settings.helper.talk { ShownGroup() }
                     if !store.helper.view.machines.isEmpty || hasAgent { HelperGroup() }
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()

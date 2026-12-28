@@ -186,8 +186,12 @@ public struct FfiThreadsView: Hashable, Sendable, Codable {
     /// The question that the card could not answer, for its field.
     public var again: String
     public var sources: [FfiSource]
+    /// Drawn below the title of the card.
+    public var show: FfiShow?
+    /// To be kept in the settings: the place whose weather was found.
+    public var weatherPlace: String?
 
-    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?, again: String, sources: [FfiSource] = []) {
+    public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?, again: String, sources: [FfiSource] = [], show: FfiShow? = nil) {
         self.card = card
         self.writing = writing
         self.answerable = answerable
@@ -195,5 +199,6 @@ public struct FfiThreadsView: Hashable, Sendable, Codable {
         self.ask = ask
         self.again = again
         self.sources = sources
+        self.show = show
     }
 }

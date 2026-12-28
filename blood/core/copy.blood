@@ -978,7 +978,7 @@ pub const TALK_ABOUT: str = "Try “what’s next” or “remind me at 5 to cal
 pub const TALK_RECORD: str = "Press the keys you want to hold while you talk to Buddy."
 pub const TALK_SAME_AS_HOLD: str = "Hold to dictate and Talk to Blood Buddy would share keys. Choose other ones."
 pub const TALK_SAME_AS_PASTE_LAST: str = "Paste last dictation and Talk to Blood Buddy would share keys. Choose other ones."
-pub const ANSWERS_ABOUT: str = "For anything but your day and reminders, Buddy asks a service you connect. Without one, your words stay on this Mac."
+pub const ANSWERS_ABOUT: str = "For anything but your day, reminders, the weather, pictures and places, Buddy asks a service you connect. Without one, those questions stay on this Mac."
 pub const ANSWERS_CONNECT: str = "Connect ChatGPT…"
 pub const ANSWERS_OTHER: str = "Other service"
 pub const ANSWERS_ON: str = "Buddy can answer your questions now."
@@ -1007,6 +1007,9 @@ pub const ASK_NEXT_WEEK: str = "Next week"
 pub const ASK_THIS_WEEKEND: str = "This weekend"
 pub const ASK_NEXT_WEEKEND: str = "Next weekend"
 pub const ASK_ALL_DAY: str = "All day"
+/// On a day without events, and on one without reminders when only those are known.
+pub const ASK_FREE: str = "Free"
+pub const ASK_NO_REMINDERS: str = "No reminders"
 pub const ASK_OPEN: str = "Still open"
 pub const ASK_FORGOTTEN: str = "Don’t forget"
 pub const ASK_WAITS: str = "Waits"
@@ -1058,6 +1061,89 @@ pub const ASK_SHOT_COPIED: str = "Screenshot copied to clipboard"
 pub const ASK_SHOT_FAILED: str = "The screenshot did not work"
 pub const ASK_SHOT_REFUSED: str = "macOS does not let Onset take screenshots"
 pub const ASK_SHOT_REFUSED_ABOUT: str = "Allow Onset under Screen Recording in System Settings, then say it again."
+/// Instead of the weather, a picture or a map.
+pub const LOOK_FAILED: str = "Buddy couldn’t look that up"
+
+// The weather, which comes from Open-Meteo
+
+/// Its terms ask for these words, as a link.
+pub const WEATHER_CREDIT: str = "Weather data by Open-Meteo.com"
+pub const WEATHER_WHERE: str = "Where?"
+pub const WEATHER_WHERE_ABOUT: str = "Say the name of the place. Buddy remembers the last one, and never looks where you are."
+pub const WEATHER_TOO_FAR: str = "The forecast ends before that"
+pub const WEATHER_TOO_FAR_ABOUT: str = "Buddy can look two weeks ahead."
+
+/// The sky by the code of the WMO that Open-Meteo gives.
+pub fn weather_sky(code: u64) -> str {
+    match code {
+        0 => "Clear"
+        1 => "Mostly clear"
+        2 => "Partly cloudy"
+        45 | 48 => "Fog"
+        51 | 53 | 55 | 56 | 57 => "Drizzle"
+        61 | 63 | 65 | 66 | 67 => "Rain"
+        71 | 73 | 75 | 77 => "Snow"
+        80 | 81 | 82 => "Showers"
+        85 | 86 => "Snow showers"
+        95 | 96 | 99 => "Thunderstorms"
+        _ => "Cloudy"
+    }
+}
+
+/// How likely it is to rain or snow, in percent.
+pub fn weather_chance(percent: u64, snow: bool) -> str {
+    let what = if snow { "Snow" } else { "Rain" }
+    if percent >= 60 { return "$what is likely ($percent%)." }
+    if percent >= 20 { return "$what is possible ($percent%)." }
+    "No ${onset.core.chars.lowercase(what)} expected."
+}
+
+pub fn weather_range(low: str, high: str) -> str { "$low to $high." }
+
+/// "Lisbon, Portugal · Tomorrow"
+pub fn weather_on(place: str, day: str) -> str { "$place · $day" }
+
+/// Nothing has this name.
+pub fn weather_unknown(place: str) -> str { "Buddy found no place called $place" }
+
+// Pictures, which come from Wikipedia
+
+/// No page with this name has a picture that may be shown.
+pub fn picture_unknown(subject: str) -> str { "Buddy found no picture of $subject" }
+pub const PICTURE_SOURCE: str = "Wikipedia"
+pub const PICTURE_UNKNOWN_ABOUT: str = "He looks for a page on Wikipedia with that name."
+
+/// Who made it and under which licence, below the picture.
+pub fn picture_credit(by: str, licence: str) -> str { if by.is_empty() { "$licence · Wikipedia" } else { "$by · $licence · Wikipedia" } }
+
+/// What a click on it does, and all that is written below it.
+pub fn picture_label(title: str, credit: str) -> str { "Open $title on Wikipedia. Picture: $credit" }
+
+// Maps, which come from Apple
+
+/// "Sushi · Lisbon"
+pub fn map_title(what: str, place: str) -> str { "$what · $place" }
+
+pub fn map_found(places: u64) -> str { if places == 1 { "1 place from Apple Maps" } else { "$places places from Apple Maps" } }
+
+/// What a click on a place does.
+pub fn map_open(place: str) -> str { "Open $place in Maps" }
+
+/// The maps know nothing like it. `what` is empty for the place itself.
+pub fn map_unknown(what: str, place: str) -> str { if what.is_empty() { weather_unknown(place) } else { "Buddy found no $what in $place" } }
+pub const MAP_WHERE_ABOUT: str = "Say the name of the place. Buddy never looks where you are."
+
+// The last screenshot that Buddy took
+
+pub const SHOT_LAST: str = "Your last screenshot"
+pub const SHOT_NONE: str = "No screenshot yet"
+pub const SHOT_NONE_ABOUT: str = "Buddy knows only the ones he took since Onset started. Say “take a screenshot”."
+pub const SHOT_GONE: str = "The last screenshot is gone"
+pub const SHOT_GONE_ABOUT: str = "It was moved, renamed or deleted since Buddy took it."
+
+/// What a click on it does.
+pub fn shot_label(name: str) -> str { "Show $name in the Finder" }
+
 pub const ASK_NO_SERVICE: str = "Buddy can’t answer yet"
 pub const ASK_NO_SERVICE_ABOUT: str = "Turn on “Answer questions” on the Buddy page. Your question was not sent."
 pub const ASK_OFFLINE: str = "No connection"

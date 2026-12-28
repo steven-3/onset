@@ -100,6 +100,18 @@ public final class InflectHandle: Sendable {
         return (try? engine(number, "answer", question) { parts.onPart(text: $0) }) ?? .notAnswered(id: id, why: .failed)
     }
 
+    /// Fetches what a card shows, and answers for `FfiHelperDesk.talkDone`. Ends as `answer` does.
+    public func look(id: UInt64, of: FfiLook, fahrenheit: Bool, desk: FfiHelperDesk) -> FfiTalkDone {
+        let look: Fields = ["id": id, "desk": desk.number, "of": of, "fahrenheit": fahrenheit]
+        return .looked(id: id, found: (try? ask("look", look)) ?? .failed(.failed))
+    }
+
+    /// The bytes of a picture that `look` found. Nil when it does not come.
+    public func picture(id: UInt64, image: String, desk: FfiHelperDesk) -> Data? {
+        let picture: Fields = ["id": id, "desk": desk.number, "image": image]
+        return (try? ask("picture", picture) as String).flatMap { Data(base64Encoded: $0) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// Another app came to the front: the next words go there, and so do the ones being spoken.
     /// Returns at once. The engine reads the app itself when a dictation needs it.
     public func appInFront(bundleId: String?, name: String) {

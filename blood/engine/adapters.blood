@@ -42,6 +42,34 @@ pub layer WebSearch.Real: WebSearch needs { onset.os.mac.http.System } {
     }
 }
 
+/// What a card of Buddy shows, from public services without a key. Each gets the place or the subject and nothing else.
+pub shareable service Sights {
+    /// None: no such place. `deadline_ns` is a time of `std.perf.now_ns`.
+    fn weather(place: str, in_fahrenheit: bool, deadline_ns: u64, is_cancelled: () -> bool) -> Option<onset.search.weather.Forecast> fails { onset.search.open.Trouble }
+    /// Empty: no page with that name has one.
+    fn pictures(subject: str, most: u64, deadline_ns: u64, is_cancelled: () -> bool) -> Vec<onset.search.pictures.Picture> fails { onset.search.open.Trouble }
+    /// The bytes of `image` of one of them.
+    fn picture(image: str, deadline_ns: u64, is_cancelled: () -> bool) -> Vec<u8> fails { onset.search.open.Trouble }
+}
+
+pub layer Sights.Real: Sights needs { onset.os.mac.http.System } {
+    fn weather(place: str, in_fahrenheit: bool, deadline_ns: u64, is_cancelled: () -> bool) -> Option<onset.search.weather.Forecast> fails { onset.search.open.Trouble } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.search.weather.find(client, onset.search.weather.PLACES, onset.search.weather.FORECASTS, place, in_fahrenheit, deadline_ns, is_cancelled)?
+    }
+    fn pictures(subject: str, most: u64, deadline_ns: u64, is_cancelled: () -> bool) -> Vec<onset.search.pictures.Picture> fails { onset.search.open.Trouble } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.search.pictures.find(client, onset.search.pictures.WIKIPEDIA, subject, most, deadline_ns, is_cancelled)?
+    }
+    fn picture(image: str, deadline_ns: u64, is_cancelled: () -> bool) -> Vec<u8> fails { onset.search.open.Trouble } {
+        let client = onset.os.mac.http.Client.new()
+        defer client.end()
+        onset.search.pictures.load(client, image, deadline_ns, is_cancelled)?
+    }
+}
+
 pub shareable service Models {
     fn catalog() -> Vec<onset.core.model.ModelSpec> fails { onset.core.error.InflectError }
     fn installed(paths: onset.core.paths.DataPaths) -> Vec<onset.core.model.InstalledModel> fails { onset.core.error.InflectError }

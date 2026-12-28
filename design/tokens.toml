@@ -156,6 +156,7 @@ helper_waiting = 12000  # a thread that waits for the user, and after it the men
 helper_news = 5000      # one that has finished or failed
 helper_answer = 6000    # what Onset says to the user, plus the next for each of its words
 helper_answer_word = 280
+helper_show = 6000      # more, for a card with something to look at
 
 # Blood Buddy. Only a short glance wakes the resting menu icon.
 buddy_turn = 300
@@ -239,6 +240,18 @@ alert_row = 18.0           # a line of the question
 alert_button = 28.0
 alert_when_gap = 12.0      # between the times and the titles of a list
 alert_pad = 14.0           # above and below, without a notch
+show_line = 20.0           # an event of a day, and a day of the weather
+show_day = 72.0            # the column with the days
+show_today = 20.0          # the round mark behind today's number
+show_hill = 56.0           # the hours of the weather
+show_sky = 34.0
+show_degrees = 36.0        # the column of a temperature
+show_bar = 6.0
+show_picture = 236.0       # the most a picture is high, and of several beside each other
+show_pictures = 120.0
+show_picture_min = 96.0
+show_map = 184.0
+show_drop = 30.0           # a place on the map
 shadow_drop = 6.0
 shadow_blur = 18.0
 shadow_alpha = 0.32

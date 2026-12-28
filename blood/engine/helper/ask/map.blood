@@ -1,0 +1,187 @@
+/// "Show me sushi in Lisbon", "where is the Prado?": what is to be found where, and the card with what the maps of the
+/// system find. "Where is Anna?" and "where did I leave my keys?" are questions for the service.
+namespace onset.engine.helper.ask.map
+
+@derive(Eq)
+struct Wanted {
+    /// A kind of place. Empty when the place itself is meant.
+    what: str = ""
+    /// Empty when none was named, as in "near me".
+    place: str = ""
+}
+
+const MOST: u64 = 5
+priv const MOST_CHARS: u64 = 60
+
+priv const LEAD: str = "please? show|show_us|show_me|find|find_me|find_us|get_me|give_me|search_for|look_for|look_up|where_can_i_find|where_can_i_get|where_can_i_eat|where_can_i_drink|where_can_i_buy|where_can_we_find|where_can_we_get|where_can_we_eat|where_is_there|wheres_there|is_there|are_there|i_need|i_want|im_looking_for|i_am_looking_for|whats|what_are|where_are"
+priv const SOME: str = "me? a|an|some|the|any|all_the|all|more|a_few? good|nice|best|great|closest|nearest|cheap|quiet|cozy|decent|other? good|nice|best|great|cheap?"
+priv const AFTER: str = "places|place|spots|spot|options|restaurants|restaurant|shops|shop|stores|store|bars|bar?"
+priv const NEAR: str = "in|near|around|close_to|next_to|by|at|over_in|in_the_center_of|in_the_centre_of|in_downtown"
+priv const ON_THE_MAP: str = "on|in the|a map|maps|apple_maps"
+
+/// Kinds of places that a map knows, as people say them.
+priv const KINDS: str = "sushi|ramen|pizza|pizzerias|pizzeria|burgers|burger|tacos|taco|tapas|kebab|kebabs|noodles|dumplings|curry|pho|falafel|barbecue|bbq|steak|seafood|ice_cream|gelato|breakfast|brunch|lunch|dinner|food|coffee|cafes|cafe|cafés|café|coffee_shops|coffee_shop|bakeries|bakery|restaurants|restaurant|vegan_restaurants|vegan_food|vegetarian_restaurants|vegetarian_food|italian_restaurants|italian_food|japanese_restaurants|japanese_food|chinese_restaurants|chinese_food|indian_restaurants|indian_food|thai_restaurants|thai_food|mexican_restaurants|mexican_food|greek_restaurants|greek_food|korean_restaurants|korean_food|turkish_restaurants|portuguese_restaurants|spanish_restaurants|french_restaurants|vietnamese_restaurants|lebanese_restaurants|bars|bar|cocktail_bars|wine_bars|pubs|pub|breweries|clubs|night_clubs|hotels|hotel|hostels|hostel|campsites|museums|museum|art_museums|galleries|art_galleries|gallery|theaters|theatres|theater|theatre|cinemas|cinema|movie_theaters|concert_halls|parks|park|playgrounds|playground|beaches|beach|gardens|zoos|zoo|aquariums|viewpoints|castles|churches|church|mosques|synagogues|temples|libraries|library|bookstores|bookshops|bookstore|bookshop|supermarkets|supermarket|grocery_stores|grocery_store|markets|flea_markets|pharmacies|pharmacy|drugstores|hospitals|hospital|doctors|doctor|dentists|dentist|vets|vet|banks|bank|atms|atm|post_offices|post_office|gas_stations|gas_station|petrol_stations|charging_stations|car_parks|parking|parking_garages|train_stations|train_station|metro_stations|subway_stations|bus_stops|airports|airport|taxis|bike_shops|bike_rental|car_rental|gyms|gym|swimming_pools|swimming_pool|pools|climbing_gyms|yoga_studios|spas|spa|saunas|hairdressers|hairdresser|barbers|barber|laundromats|laundromat|hardware_stores|hardware_store|electronics_stores|clothing_stores|shoe_stores|toy_stores|flower_shops|florists|florist|pet_stores|music_stores|record_stores|record_shops|vintage_shops|thrift_stores|malls|shopping_malls|coworking_spaces|police_stations|police_station|schools|universities|toilets|public_toilets|embassies"
+
+/// Words in the name of what stands somewhere.
+priv const SITE: str = "museum|gallery|cathedral|church|basilica|mosque|temple|palace|castle|tower|bridge|square|plaza|street|avenue|boulevard|park|garden|gardens|station|airport|stadium|arena|university|library|hospital|hotel|theater|theatre|opera|market|beach|lake|river|mountain|mount|island|islands|valley|canyon|falls|desert|bay|harbor|harbour|port|zoo|monument|memorial|city|town|village|district|quarter|building|center|centre|hall|house|fort|fortress|abbey|monastery|pier|forest|volcano|glacier|peninsula|strait|canal"
+
+/// Places that people ask for by their name alone. Every other name may be that of a person.
+priv const KNOWN: str = "portugal|spain|france|germany|italy|austria|switzerland|belgium|netherlands|luxembourg|denmark|norway|sweden|finland|iceland|ireland|scotland|england|wales|poland|czechia|slovakia|slovenia|hungary|croatia|serbia|bosnia|montenegro|albania|greece|bulgaria|romania|moldova|ukraine|belarus|lithuania|latvia|estonia|russia|turkey|cyprus|malta|morocco|algeria|tunisia|libya|egypt|senegal|ghana|nigeria|kenya|ethiopia|tanzania|uganda|rwanda|namibia|botswana|madagascar|mauritius|israel|lebanon|iraq|iran|oman|qatar|kuwait|yemen|india|pakistan|nepal|bhutan|bangladesh|china|mongolia|japan|taiwan|vietnam|laos|cambodia|thailand|myanmar|malaysia|singapore|indonesia|philippines|australia|fiji|canada|mexico|cuba|jamaica|haiti|guatemala|honduras|nicaragua|panama|colombia|venezuela|ecuador|peru|bolivia|brazil|paraguay|uruguay|argentina|lisbon|porto|madrid|barcelona|seville|valencia|bilbao|paris|lyon|marseille|bordeaux|toulouse|berlin|munich|hamburg|cologne|frankfurt|leipzig|dresden|rome|milan|naples|venice|turin|bologna|palermo|vienna|salzburg|graz|zurich|geneva|basel|bern|brussels|antwerp|ghent|bruges|amsterdam|rotterdam|utrecht|copenhagen|aarhus|oslo|bergen|trondheim|stockholm|gothenburg|helsinki|reykjavik|dublin|london|manchester|liverpool|edinburgh|glasgow|warsaw|krakow|gdansk|prague|brno|bratislava|budapest|zagreb|split|dubrovnik|belgrade|sarajevo|athens|thessaloniki|sofia|bucharest|kyiv|vilnius|riga|tallinn|moscow|istanbul|ankara|marrakesh|marrakech|casablanca|cairo|nairobi|lagos|accra|dakar|johannesburg|jerusalem|beirut|dubai|doha|baghdad|tehran|mumbai|delhi|bangalore|kolkata|chennai|kathmandu|beijing|shanghai|shenzhen|tokyo|kyoto|osaka|sapporo|seoul|busan|taipei|hanoi|bangkok|jakarta|manila|melbourne|brisbane|perth|auckland|wellington|toronto|montreal|vancouver|ottawa|chicago|boston|seattle|philadelphia|detroit|atlanta|dallas|denver|miami|minneapolis|honolulu|havana|bogota|lima|quito|santiago|valparaiso"
+priv const KNOWN_OF_TWO: str = "new_york|new_york_city|los_angeles|san_francisco|san_diego|las_vegas|new_orleans|mexico_city|buenos_aires|rio_de_janeiro|sao_paulo|cape_town|hong_kong|kuala_lumpur|tel_aviv|abu_dhabi|south_africa|saudi_arabia|sri_lanka|new_zealand|south_korea|north_korea|costa_rica|el_salvador|united_states|united_kingdom|united_arab_emirates|north_macedonia|the_hague|st_petersburg|machu_picchu|costa_brava"
+
+/// What was asked for, when it is on a map.
+fn understand(text: str) -> Option<Wanted> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    for (pattern, from) in [("show_me|show_us|show|open|give_me|find|find_me|get_me? a|the? map of", 0u64)] {
+        if onset.engine.helper.ask.words.follows(words, from, pattern) is .Some(end) { return itself(words[end..], true) }
+    }
+    if onset.engine.helper.ask.words.follows(words, 0, "wheres|where_is|where_are") is .Some(start) {
+        let end = map_at(words) ?? words.len()
+        if start < end && kind(words, start) is .None { return itself(words[start..end], end < words.len()) }
+    }
+    if map_at(words) is .Some(end) && onset.engine.helper.ask.words.follows(words, 0, "show_me|show_us|show|find|find_me") is .Some(start) && start < end && kind(words, start) is .None { return itself(words[start..end], true) }
+    let from = onset.engine.helper.ask.words.follows(words, 0, LEAD) ?? 0
+    let found = kind(words, from)?
+    let end = map_at(words) ?? words.len()
+    if found.end >= end {
+        // "Show me sushi" may be about how it is made. With a map it is not.
+        return if end < words.len() { .Some(Wanted { what: found.what.clone() }) } else { .None }
+    }
+    if onset.engine.helper.ask.words.follows(words, found.end, onset.engine.helper.ask.place.HERE) is .Some(last) { return if last >= end { .Some(Wanted { what: found.what.clone() }) } else { .None } }
+    let start = onset.engine.helper.ask.words.follows(words, found.end, NEAR)?
+    if start >= end { return .None }
+    // "In a movie", "in my kitchen"
+    if onset.engine.helper.ask.words.follows(words, start, onset.engine.helper.ask.place.HERE) is .Some(last) && last >= end { return .Some(Wanted { what: found.what.clone() }) }
+    if !are_named(words[start..end]) { return .None }
+    .Some(Wanted { what: found.what.clone(), place: onset.engine.helper.ask.place.name(words[start..end])? })
+}
+
+/// The same somewhere else, or something else in the same place: "and in Porto?", "what about coffee?". When the card asked
+/// for the place, that alone is enough.
+fn follow(last: Wanted, text: str) -> Option<Wanted> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let start = onset.engine.helper.ask.words.follows(words, 0, "and|so|ok|okay? what_about|how_about|and")
+    let range = onset.engine.helper.ask.wish.core(words)
+    let from = start ?? range.from
+    if from >= range.to || last.what.is_empty() { return .None }
+    if start is .None && !last.place.is_empty() { return .None }
+    if kind(words, from) is .Some(found) && found.end == range.to { return if last.place.is_empty() { .None } else { .Some(Wanted { what: found.what.clone(), place: last.place.clone() }) } }
+    let at = onset.engine.helper.ask.words.follows(words, from, NEAR) ?? from
+    if at >= range.to || (!last.place.is_empty() && !are_named(words[at..range.to])) { return .None }
+    .Some(Wanted { what: last.what.clone(), place: onset.engine.helper.ask.place.name(words[at..range.to])? })
+}
+
+/// Where "on the map" begins, when that is the end.
+priv fn map_at(words: [onset.engine.helper.ask.words.Word]) -> Option<u64> {
+    for at in 1..words.len() { if onset.engine.helper.ask.words.follows(words, at, ON_THE_MAP) is .Some(end) && end == words.len() { return .Some(at) } }
+    .None
+}
+
+priv struct Kind { what: str, end: u64 }
+
+/// The kind of place that is named from `from` on, as in "a good coffee shop".
+priv fn kind(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Kind> {
+    let start = onset.engine.helper.ask.words.follows(words, from, SOME) ?? from
+    for at in [start, from] {
+        if onset.engine.helper.ask.words.follows(words, at, KINDS) is .Some(end) {
+            let last = onset.engine.helper.ask.words.follows(words, end, AFTER) ?? end
+            let what = ""
+            for word in words[at..last] { what.push(if what.is_empty() { word.low.clone() } else { " ${word.low}" }) }
+            return .Some(Kind { what, end: last })
+        }
+    }
+    .None
+}
+
+/// Written as names are, but for the small words in them. Someone who talks about a kitchen does not mean a place on a map.
+priv fn are_named(words: [onset.engine.helper.ask.words.Word]) -> bool {
+    let has_name = false
+    for word in words {
+        if onset.core.strings.starts_upper(word.written) { has_name = true } else if !(word.low is "the" | "of" | "de" | "del" | "della" | "di" | "da" | "do" | "dos" | "la" | "le" | "les" | "el" | "al" | "am" | "an" | "der" | "den" | "and" | "y" | "e") { return is_known(words) }
+    }
+    has_name
+}
+
+priv fn is_known(words: [onset.engine.helper.ask.words.Word]) -> bool {
+    for names in [KNOWN, KNOWN_OF_TWO] { if onset.engine.helper.ask.words.follows(words, 0, names) is .Some(end) && end == words.len() { return true } }
+    false
+}
+
+/// The place that these words name. `is_sure`: the user said that it is on a map.
+priv fn itself(words: [onset.engine.helper.ask.words.Word], is_sure: bool) -> Option<Wanted> {
+    if words.is_empty() { return .None }
+    if !is_sure && !is_known(words) {
+        if !are_named(words) { return .None }
+        // "Where is Anna?" is about a person, and "where is the Design Review?" about the day.
+        let is_the = words[0].low == "the" && words.len() > 1
+        let is_site = false
+        for word in words {
+            if word.low is "meeting" | "review" | "call" | "standup" | "sync" | "workshop" | "interview" | "appointment" | "dinner" | "lunch" | "party" | "thread" | "session" | "agent" | "file" | "folder" | "document" | "doc" | "link" | "app" | "button" | "setting" | "settings" | "pr" | "branch" | "repo" | "email" | "wifi" { return .None }
+        }
+        for i in 0..words.len() { if onset.engine.helper.ask.words.follows(words, i, SITE) is .Some(_) { is_site = true } }
+        if !is_the && !is_site { return .None }
+    }
+    .Some(Wanted { place: onset.engine.helper.ask.place.name(words)? })
+}
+
+// The card
+
+/// What the maps of the system found. `x` and `y` are where it is on the picture, from its top left corner to 1.
+@derive(std.Json, Eq)
+pub struct Spot {
+    pub name: str
+    pub address: str = ""
+    pub latitude: f64
+    pub longitude: f64
+    pub x: f64
+    pub y: f64
+}
+
+@derive(std.Json, Eq)
+pub struct Map {
+    pub places: Vec<Place>
+    /// All of it in Maps.
+    pub url: str
+    pub label: str
+}
+
+@derive(std.Json, Eq)
+pub struct Place {
+    pub name: str
+    pub address: str
+    pub x: f64
+    pub y: f64
+    pub url: str
+    pub label: str
+}
+
+struct Told { alert: onset.engine.helper.Alert, show: Map }
+
+/// The card in words, for a question that follows it.
+fn Told.words(t: Told) -> str {
+    let all = "${t.alert.title}: ${t.alert.line}"
+    for place in t.show.places { all.push(" ${place.name}, ${place.address}.") }
+    all
+}
+
+/// The card. None without a place.
+fn told(wanted: Wanted, found: [Spot]) -> Option<Told> {
+    if found.is_empty() { return .None }
+    let is_one = wanted.what.is_empty()
+    let places: Vec<Place> = []
+    for spot in found {
+        if places.len() == (if is_one { 1 } else { MOST }) { break }
+        let name = onset.engine.helper.ask.wish.capital(onset.engine.helper.tidy(spot.name, MOST_CHARS))
+        let address = onset.engine.helper.tidy(spot.address, MOST_CHARS)
+        places.push(Place { label: onset.core.copy.map_open(if address.is_empty() { name } else { "$name, $address" }), url: "$MAPS?ll=${spot.latitude},${spot.longitude}&q=${onset.search.open.escaped(name)}", name, address, x: spot.x, y: spot.y })
+    }
+    let title = if is_one { places[0].name.clone() } else { onset.core.copy.map_title(onset.engine.helper.ask.wish.capital(wanted.what), wanted.place) }
+    let line = if is_one { places[0].address.clone() } else { onset.core.copy.map_found(places.len()) }
+    let search = if is_one { places[0].url.clone() } else { "$MAPS?q=${onset.search.open.escaped("${wanted.what} ${wanted.place}")}&near=${found[0].latitude},${found[0].longitude}" }
+    .Some(Told { alert: onset.engine.helper.ask.card(.List, title, line), show: Map { places, label: onset.core.copy.map_open(title), url: search } })
+}
+
+priv const MAPS: str = "https://maps.apple.com/"

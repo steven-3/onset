@@ -10,7 +10,7 @@ struct Days { of: Of, from: i64, to: i64 }
 enum Of { ThisWeek, NextWeek, ThisWeekend, NextWeekend, OneDay }
 
 /// What `WHEN` stands for in the patterns below: "for the rest of this week", "on Friday evening".
-priv const WHEN: str = "on|for|over|in|during|at|later|coming_up|the_rest_of|for_the_rest_of? this|the|next|coming|this_coming? week|weekend|few_days|next_few_days|coming_days|monday|tuesday|wednesday|thursday|friday|saturday|sunday morning|afternoon|evening|night?"
+const WHEN: str = "on|for|over|in|during|at|later|coming_up|the_rest_of|for_the_rest_of? this|the|next|coming|this_coming? week|weekend|few_days|next_few_days|coming_days|monday|tuesday|wednesday|thursday|friday|saturday|sunday morning|afternoon|evening|night?"
 
 priv const LISTS: [str; 22] = [
     "whats|what_is on|planned|happening|scheduled|up|left|going_on|coming_up FOR? WHEN"
@@ -67,7 +67,7 @@ priv fn of(text: str, patterns: [str], today: i64) -> Option<Days> {
 }
 
 /// `now` is the weekday, and Sunday is 0. Weeks begin on Monday. On a Sunday "this week" is the one that begins.
-priv fn days(words: [onset.engine.helper.ask.words.Word], now: i64) -> Days {
+fn days(words: [onset.engine.helper.ask.words.Word], now: i64) -> Days {
     let is_next = onset.engine.helper.ask.words.has(words, "next")
     let sunday = (7 - now) % 7
     if onset.engine.helper.ask.words.has(words, "today") { return Days { of: .OneDay, from: 0, to: 0 } }

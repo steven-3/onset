@@ -201,7 +201,7 @@ priv struct Known {
 }
 
 /// An event without a time, such as a trip.
-priv struct WholeDay { title: str, start: u64, end: u64 }
+priv struct WholeDay { id: str, title: str, start: u64, end: u64 }
 
 priv fn whole_days(all: [Event]) -> Vec<WholeDay> {
     let days: Vec<WholeDay> = []
@@ -210,13 +210,15 @@ priv fn whole_days(all: [Event]) -> Vec<WholeDay> {
         let title = titled(event.title, onset.core.copy.AGENDA_EVENT)
         let is_known = false
         for one in days { if one.start == event.start && is_same_title(one.title, title) { is_known = true } }
-        if !is_known { days.push(WholeDay { title, start: event.start, end: event.end }) }
+        if !is_known { days.push(WholeDay { id: event.id.clone(), title, start: event.start, end: event.end }) }
     }
     days
 }
 
 /// What this occurrence is called outside.
 priv fn Known.name(e: Known) -> str { "${e.start} ${e.ids[0]}" }
+
+priv fn WholeDay.name(e: WholeDay) -> str { "${e.start} ${e.id}" }
 
 /// Something to say, whether its time has come or not.
 priv struct Nudge {
@@ -657,6 +659,7 @@ pub fn Agenda.link(a: Agenda, id: str, joins: bool) -> Option<Link> {
             return .Some(.Event { id: event.ids[0].clone(), start: event.start })
         }
     }
+    for one in a.whole_days { if one.name() == id { return .Some(.Event { id: one.id.clone(), start: one.start }) } }
     for reminder in a.reminders { if reminder.id == id { return .Some(.Reminder { id: id.clone() }) } }
     .None
 }
@@ -665,6 +668,8 @@ pub fn Agenda.link(a: Agenda, id: str, joins: bool) -> Option<Link> {
 
 /// An event or a reminder, for a list.
 struct Listed {
+    /// For `Agenda.link`.
+    id: str
     title: str
     at: u64
     /// When an event with a time is over. 0 for all others.
@@ -681,15 +686,15 @@ fn Agenda.is_read(a: Agenda) -> bool { a.read is .Some(_) }
 fn Agenda.listed(a: Agenda, now: u64, has_running: bool) -> Vec<Listed> {
     let all: Vec<Listed> = []
     if a.choice.calendar {
-        for event in a.events { if now < event.start + STARTED || (has_running && now < event.end) { all.push(Listed { title: event.title.clone(), at: event.start, until: event.end, is_whole_day: false, is_reminder: false }) } }
+        for event in a.events { if now < event.start + STARTED || (has_running && now < event.end) { all.push(Listed { id: event.name(), title: event.title.clone(), at: event.start, until: event.end, is_whole_day: false, is_reminder: false }) } }
         // Once for each of its days, so that a trip stands on the Friday that is asked about.
         for one in a.whole_days {
             let first = std.num.max(a.zone.day(one.start), a.zone.day(now))
             let last = std.num.min(a.zone.day(std.num.max(one.end, one.start + 1) - 1), a.zone.day(now) + AHEAD)
-            for day in first..last + 1 { all.push(Listed { title: one.title.clone(), at: a.zone.at(day, 0), is_whole_day: true, is_reminder: false }) }
+            for day in first..last + 1 { all.push(Listed { id: one.name(), title: one.title.clone(), at: a.zone.at(day, 0), is_whole_day: true, is_reminder: false }) }
         }
     }
-    if a.choice.reminders { for one in a.reminders { all.push(Listed { title: one.title.clone(), at: one.due, is_whole_day: one.whole_day, is_reminder: true }) } }
+    if a.choice.reminders { for one in a.reminders { all.push(Listed { id: one.id.clone(), title: one.title.clone(), at: one.due, is_whole_day: one.whole_day, is_reminder: true }) } }
     // Without a time it comes after what has one that day.
     all.sort_by { x, y =>
         let (x_day, y_day) = (a.zone.day(x.at), a.zone.day(y.at))

@@ -1,0 +1,347 @@
+/// "What's the weather in Lisbon?", "will it rain in Oslo tomorrow?": which place and which days are meant, and the card
+/// from what `onset.search.weather` finds. "What's the weather like on Mars?" is a question for the service.
+namespace onset.engine.helper.ask.weather
+
+@derive(Copy, Eq)
+enum Asks { Sky, Rain, Snow }
+
+/// Days are counted from 1970, on the calendar of the user.
+@derive(Eq)
+struct Wanted {
+    /// Empty when none was named.
+    place: str = ""
+    /// None for now.
+    days: Option<Span> = .None
+    asks: Asks = .Sky
+}
+
+@derive(Copy, Eq)
+struct Span { from: i64, to: i64, is_today: bool = false }
+
+priv const LEAD: str = "tell|show|give me|us?"
+priv const SKY: [str; 11] = [
+    "whats|what_is|hows|how_is the|todays|tomorrows? weather|forecast|weather_forecast|temperature like|looking|looking_like|doing?"
+    "whats|what_is the weather|temperature going_to_be like?"
+    "what|how will the weather|temperature be like?"
+    "what does the weather|forecast look_like"
+    "what|how is the weather|temperature going_to_be|supposed_to_be like?"
+    "the|todays|tomorrows? weather|forecast|weather_forecast|weather_report"
+    "how cold|hot|warm is|will it be|going_to_be|going_to_get|get?"
+    "how cold|hot|warm does it get"
+    "is it going_to_be|gonna_be|supposed_to_be? cold|hot|warm|sunny|cloudy|freezing|chilly"
+    "will it be|get cold|hot|warm|sunny|cloudy|freezing|chilly"
+    "what temperature is_it|will_it_be"
+]
+priv const RAIN: [str; 6] = [
+    "will it rain|be_raining|be_rainy"
+    "is it going_to_rain|gonna_rain|supposed_to_rain|raining|rainy"
+    "is|will there be? any? rain"
+    "do|will|should i need|take|bring|pack|wear|have an|my|a|the umbrella|raincoat|rain_jacket"
+    "do|will i need|have to_take|to_bring|to_pack|to_wear an|my|a|the umbrella|raincoat|rain_jacket"
+    "whats|what_is? the? chance|chances|probability of rain"
+]
+priv const SNOW: [str; 4] = [
+    "will it snow|be_snowing|be_snowy"
+    "is it going_to_snow|gonna_snow|supposed_to_snow|snowing|snowy"
+    "is|will there be? any? snow"
+    "whats|what_is? the? chance|chances|probability of snow"
+]
+
+priv const NOW: str = "now|right_now|currently|at_the_moment|outside|out_there|outdoors|out"
+/// With what `ahead` knows.
+priv const TODAY: str = "for? today|later_today|later|tonight|this_morning|this_afternoon|this_evening"
+priv const TOMORROW: str = "for? tomorrow morning|afternoon|evening|night?"
+
+/// What was asked for, when it is the weather and nothing else.
+fn understand(text: str, today: i64) -> Option<Wanted> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    let from = onset.engine.helper.ask.words.follows(words, 0, LEAD) ?? 0
+    for (asks, patterns) in [(Asks.Rain, RAIN[..]), (.Snow, SNOW[..]), (.Sky, SKY[..])] {
+        if onset.engine.helper.ask.words.furthest(words, from, patterns) is .Some(end) {
+            let wanted = Wanted { asks }
+            if onset.engine.helper.ask.words.has(words[from..end], "tomorrows") { wanted.days = .Some(Span { from: today + 1, to: today + 1 }) }
+            if onset.engine.helper.ask.words.has(words[from..end], "todays") { wanted.days = .Some(Span { from: today, to: today, is_today: true }) }
+            return rest(words, end, wanted, today)
+        }
+    }
+    // "Lisbon weather tomorrow", with the name as a recognizer writes it.
+    for at in from + 1..std.num.min(words.len(), from + 4) {
+        if words[at].low is "weather" | "forecast" && onset.core.strings.starts_upper(words[from].written) && onset.engine.helper.ask.place.name(words[from..at]) is .Some(place) { return rest(words, at + 1, Wanted { place }, today) }
+    }
+    .None
+}
+
+/// The same about another day or place: "and tomorrow?", "what about Porto?". `last` is what the card on the screen is
+/// about. When it asked for the place, that alone is enough.
+fn follow(last: Wanted, text: str, today: i64) -> Option<Wanted> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let start = onset.engine.helper.ask.words.follows(words, 0, "and|so|ok|okay? what_about|how_about|and|what_if")
+    let range = onset.engine.helper.ask.wish.core(words)
+    let from = start ?? range.from
+    if from >= range.to { return .None }
+    let meant = words[from..range.to]
+    let is_asked_where = last.place.is_empty()
+    if start is .None && !is_asked_where { return .None }
+    let end: u64 = 0
+    while end < meant.len() && day_at(meant, end, today) is .None { end += 1 }
+    if is_asked_where || onset.core.strings.starts_upper(meant[0].written) { if onset.engine.helper.ask.place.name(meant[0..end]) is .Some(place) { return rest(meant, end, Wanted { place, ..last.clone() }, today) } }
+    rest(meant, 0, last, today)
+}
+
+@derive(Copy)
+priv struct Days { days: Option<Span>, end: u64 }
+
+/// The day whose words begin at `at`.
+priv fn day_at(words: [onset.engine.helper.ask.words.Word], at: u64, today: i64) -> Option<Days> {
+    if onset.engine.helper.ask.words.follows(words, at, TODAY) is .Some(end) { return .Some(Days { days: .Some(Span { from: today, to: today, is_today: true }), end }) }
+    if onset.engine.helper.ask.words.follows(words, at, TOMORROW) is .Some(end) { return .Some(Days { days: .Some(Span { from: today + 1, to: today + 1 }), end }) }
+    if onset.engine.helper.ask.words.follows(words, at, onset.engine.helper.ask.ahead.WHEN) is .Some(end) {
+        let days = onset.engine.helper.ask.ahead.days(words[at..end], onset.engine.helper.ask.when.weekday(today))
+        return .Some(Days { days: .Some(Span { from: today + days.from, to: today + days.to }), end })
+    }
+    if onset.engine.helper.ask.words.follows(words, at, NOW) is .Some(end) { return .Some(Days { days: .None, end }) }
+    .None
+}
+
+/// Reads all from `from` on. A word that is neither place nor day makes it a question for the service.
+priv fn rest(words: [onset.engine.helper.ask.words.Word], from: u64, wanted: Wanted, today: i64) -> Option<Wanted> {
+    let all = wanted.clone()
+    let at = from
+    while at < words.len() {
+        if day_at(words, at, today) is .Some(day) {
+            all.days = day.days
+            at = day.end
+        } else if onset.engine.helper.ask.words.follows(words, at, onset.engine.helper.ask.place.HERE) is .Some(end) {
+            all.place = ""
+            at = end
+        } else if onset.engine.helper.ask.words.follows(words, at, "like|be_like|looking_like|look_like|be") is .Some(end) {
+            at = end
+        } else {
+            let start = onset.engine.helper.ask.words.follows(words, at, "in|at|for|around|near|over_in|out_in")?
+            let end = start + 1
+            while end < words.len() && day_at(words, end, today) is .None && !(words[end].low is "like" | "be") { end += 1 }
+            all.place = onset.engine.helper.ask.place.name(words[start..std.num.min(end, words.len())])?
+            at = end
+        }
+    }
+    .Some(all)
+}
+
+// The card
+
+@derive(std.Json, Copy, Eq)
+pub enum Sky { Clear, PartlyCloudy, Cloudy, Fog, Rain, Snow, Thunder }
+
+/// Temperatures are "17°". Of `high` and `low`, and in the bars, 0 is the lowest that is shown and 1 the highest.
+@derive(std.Json, Eq)
+pub struct Weather {
+    pub sky: Sky
+    pub is_day: bool
+    /// Now, or the highest of the day that was asked about. Empty for several days.
+    pub temperature: str
+    /// None for several days.
+    pub hours: Vec<Hour>
+    pub days: Vec<Day>
+    /// What the terms of the service ask for, beside its numbers.
+    pub credit: str
+    pub credit_url: str
+}
+
+@derive(std.Json, Eq)
+pub struct Hour {
+    pub when: str
+    pub temperature: str
+    pub height: f64
+    pub sky: Sky
+    pub is_day: bool
+    /// "80%", or empty when it is not worth a word.
+    pub rain: str
+    pub label: str
+}
+
+@derive(std.Json, Eq)
+pub struct Day {
+    pub name: str
+    pub sky: Sky
+    pub high: str
+    pub low: str
+    pub from: f64
+    pub to: f64
+    pub rain: str
+    /// It was asked about.
+    pub is_meant: bool
+    pub label: str
+}
+
+const CREDIT_URL: str = "https://open-meteo.com/"
+const DAY: i64 = 24 * 60 * 60
+const HOUR: i64 = 60 * 60
+const HOURS: u64 = 8
+/// Hours from one to the next: of today, and of another day.
+const NEXT_STEP: i64 = 2
+const DAY_STEP: i64 = 3
+const DAYS: u64 = 6
+/// Less is not worth a word.
+const SOME_RAIN: u64 = 20
+const PLACE_CHARS: u64 = 60
+
+fn sky(code: u64) -> Sky {
+    match code {
+        0 | 1 => .Clear
+        2 => .PartlyCloudy
+        45 | 48 => .Fog
+        c if is_snow(c) => .Snow
+        c if c >= 95 => .Thunder
+        c if c >= 51 => .Rain
+        _ => .Cloudy
+    }
+}
+
+priv fn is_snow(code: u64) -> bool { (code >= 71 && code <= 77) || code == 85 || code == 86 }
+
+struct Told { alert: onset.engine.helper.Alert, show: Weather }
+
+/// The card in words, for a question that follows it.
+fn Told.words(t: Told) -> str {
+    let all = "${t.alert.title}: ${t.show.temperature} ${t.alert.line}"
+    for day in t.show.days { all.push(" ${day.label}.") }
+    all
+}
+
+priv fn day_of(at: i64) -> i64 { (at - (at % DAY + DAY) % DAY) / DAY }
+
+priv fn degrees(value: f64) -> str {
+    let it = value.round().to_i64()
+    if it < 0 { "−${-it}°" } else { "$it°" }
+}
+
+priv fn percent(rain: u64) -> str { if rain >= SOME_RAIN { "$rain%" } else { "" } }
+
+/// Where `value` is from the lowest to the highest that is shown.
+priv fn share(value: f64, low: f64, high: f64) -> f64 { if high - low < 0.1 { 0.5 } else { (value - low) / (high - low) } }
+
+/// The card. None when the forecast does not reach to what was asked about.
+fn told(wanted: Wanted, it: onset.search.weather.Forecast, twelve_hours: bool) -> Option<Told> {
+    let today = day_of(it.now.at + it.offset)
+    let asked = wanted.days ?? Span { from: today, to: today, is_today: true }
+    // Where it is another day already, today is the day there.
+    let span = if asked.is_today { Span { from: today, to: today, is_today: true } } else { asked }
+    let meant = [day for day in it.days if local_day(day, it.offset) >= span.from && local_day(day, it.offset) <= span.to]
+    if meant.is_empty() { return .None }
+    let place = place_of(it)
+    let is_one = span.from == span.to
+    let title = if !is_one || span.is_today { place } else {
+        match onset.engine.helper.ask.question.day_name(span.from, today) {
+            .Today => place
+            .Tomorrow => onset.core.copy.weather_on(place, onset.core.copy.ASK_TOMORROW)
+            .Other(name) => onset.core.copy.weather_on(place, name)
+        }
+    }
+    let first = meant[0]
+    let (low, high) = ends(meant)
+    let is_snow = is_snow(first.code)
+    let chance = if span.is_today { left_of_today(it, today) ?? first.rain } else { first.rain }
+    // Where rain is meant and not snow, the forecast has none of the other.
+    let chances = match wanted.asks {
+        .Sky => onset.core.copy.weather_chance(chance, is_snow)
+        .Rain => onset.core.copy.weather_chance(if is_snow { 0 } else { chance }, false)
+        .Snow => onset.core.copy.weather_chance(if is_snow { chance } else { 0 }, true)
+    }
+    let range = onset.core.copy.weather_range(degrees(low), degrees(high))
+    let word = onset.core.copy.weather_sky(if span.is_today { it.now.code } else { first.code })
+    let line = if !is_one { range } else if wanted.asks is .Sky { "$word. $range $chances" } else { "$chances $range" }
+    .Some(Told {
+        alert: onset.engine.helper.ask.card(.List, title, line)
+        show: Weather {
+            sky: sky(if span.is_today { it.now.code } else { first.code })
+            is_day: !span.is_today || it.now.is_day
+            temperature: if !is_one { "" } else { degrees(if span.is_today { it.now.temperature } else { first.high }) }
+            hours: if is_one { hours(it, span, twelve_hours) } else { [] }
+            days: days(it, span, today)
+            credit: onset.core.copy.WEATHER_CREDIT
+            credit_url: CREDIT_URL
+        }
+    })
+}
+
+/// `day.at` is midnight there, which is another hour of this clock once theirs has changed.
+priv fn local_day(day: onset.search.weather.Day, offset: i64) -> i64 { day_of(day.at + offset + DAY / 2) }
+
+/// "Lisbon, Portugal". Both were written by others.
+priv fn place_of(it: onset.search.weather.Forecast) -> str {
+    let place = onset.engine.helper.tidy(it.place, PLACE_CHARS)
+    let country = onset.engine.helper.tidy(it.country, PLACE_CHARS)
+    if country.is_empty() || country == place { place } else { "$place, $country" }
+}
+
+priv fn ends(days: [onset.search.weather.Day]) -> (f64, f64) {
+    let (low, high) = (days[0].low, days[0].high)
+    for day in days {
+        low = std.num.min(low, day.low)
+        high = std.num.max(high, day.high)
+    }
+    (low, high)
+}
+
+/// The most rain of the hours of today that are still to come.
+priv fn left_of_today(it: onset.search.weather.Forecast, today: i64) -> Option<u64> {
+    let most: Option<u64> = .None
+    for hour in it.hours { if hour.at > it.now.at - HOUR && day_of(hour.at + it.offset) == today { most = .Some(std.num.max(most ?? 0, hour.rain)) } }
+    most
+}
+
+/// The next hours, or those of the day that was asked about.
+priv fn hours(it: onset.search.weather.Forecast, span: Span, twelve_hours: bool) -> Vec<Hour> {
+    let step = if span.is_today { NEXT_STEP } else { DAY_STEP }
+    let picked: Vec<onset.search.weather.Hour> = []
+    for hour in it.hours {
+        let local = hour.at + it.offset
+        let is_in = if span.is_today { hour.at > it.now.at - HOUR } else { day_of(local) == span.from }
+        if !is_in || picked.len() == HOURS { continue }
+        if picked.is_empty() || hour.at - picked[picked.len() - 1].at >= step * HOUR { picked.push(hour) }
+    }
+    if picked.is_empty() { return [] }
+    let (low, high) = (picked[0].temperature, picked[0].temperature)
+    for hour in picked {
+        low = std.num.min(low, hour.temperature)
+        high = std.num.max(high, hour.temperature)
+    }
+    let all: Vec<Hour> = []
+    for hour in picked {
+        let minute = (hour.at + it.offset - day_of(hour.at + it.offset) * DAY) / 60
+        let when = onset.core.copy.clock_time(minute.to_u32(), twelve_hours)
+        let (temperature, rain) = (degrees(hour.temperature), percent(hour.rain))
+        let label = "$when, $temperature, ${onset.core.copy.weather_sky(hour.code)}${if rain.is_empty() { "" } else { ", $rain" }}"
+        all.push(Hour { when, temperature, height: share(hour.temperature, low, high), sky: sky(hour.code), is_day: hour.is_day, rain, label })
+    }
+    all
+}
+
+/// The days from today on, or from the first that was asked about when they would not all be among them.
+priv fn days(it: onset.search.weather.Forecast, span: Span, today: i64) -> Vec<Day> {
+    let first = if span.to < today + DAYS.to_i64() { today } else { span.from }
+    let picked = [day for day in it.days if local_day(day, it.offset) >= first && local_day(day, it.offset) < first + DAYS.to_i64()]
+    if picked.is_empty() { return [] }
+    let (low, high) = ends(picked)
+    let all: Vec<Day> = []
+    for day in picked {
+        let number = local_day(day, it.offset)
+        let weekday: str = onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(number).to_u64()]
+        let rain = percent(day.rain)
+        all.push(Day {
+            name: if number == today { onset.core.copy.ASK_TODAY } else { weekday[..3].clone() }
+            sky: sky(day.code)
+            high: degrees(day.high)
+            low: degrees(day.low)
+            from: share(day.low, low, high)
+            to: share(day.high, low, high)
+            label: "${onset.engine.helper.ask.question.full_day(number, today)}, ${onset.core.copy.weather_sky(day.code)}, ${degrees(day.low)} to ${degrees(day.high)}${if rain.is_empty() { "" } else { ", $rain" }}"
+            rain
+            is_meant: !span.is_today && number >= span.from && number <= span.to
+        })
+    }
+    all
+}

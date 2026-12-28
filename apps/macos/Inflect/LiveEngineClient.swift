@@ -258,6 +258,13 @@ final class LiveEngineClient: EngineClient {
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
         (try? await run { $0.answer(id: question.id, system: question.system, user: question.user, search: question.search, desk: desk, parts: AnswerParts(part)) }) ?? .notAnswered(id: question.id, why: .failed)
     }
+    func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone {
+        // As the user set it for this Mac, not as the place has it.
+        let fahrenheit = UnitTemperature(forLocale: .current) == .fahrenheit
+        return (try? await run { $0.look(id: id, of: of, fahrenheit: fahrenheit, desk: desk) }) ?? .looked(id: id, found: .failed(.failed))
+    }
+    func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { try? await run { $0.picture(id: id, image: image, desk: desk) } }
+    func saveWeatherPlace(_ place: String?) { keep { $0.weatherPlace = place } }
     func turn(_ setting: String, on: Bool) {
         do { try handle.setSetting(id: setting, value: .bool(value: on)) } catch { observer?(.error(error.userMessage)) }
     }

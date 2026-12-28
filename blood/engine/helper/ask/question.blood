@@ -289,14 +289,19 @@ fn so_far(text: str) -> str { shown(onset.core.strings.trim_end_set(text, "*_`#-
 
 /// "today, Tuesday, December 23". A model counts days wrong when it has to.
 fn full_day(day: i64, today: i64) -> str {
-    let date = onset.engine.helper.ask.when.civil(day)
     let near = match day - today {
         -1 => "yesterday, "
         0 => "today, "
         1 => "tomorrow, "
         _ => ""
     }
-    "$near${onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()]}, ${onset.engine.helper.ask.when.MONTHS[(date.month - 1).to_u64()]} ${date.day}"
+    "$near${date_name(day)}"
+}
+
+/// "Friday, December 26".
+fn date_name(day: i64) -> str {
+    let date = onset.engine.helper.ask.when.civil(day)
+    "${onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()]}, ${onset.engine.helper.ask.when.MONTHS[(date.month - 1).to_u64()]} ${date.day}"
 }
 
 /// The day of a reminder, in the words of its card.

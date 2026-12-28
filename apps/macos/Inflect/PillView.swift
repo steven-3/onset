@@ -66,6 +66,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         private(set) var card: HelperAlert?
         private(set) var threads: ThreadExtras?
         private(set) var draft: DraftLayout?
+        private(set) var show: ShowLayout?
         private(set) var source: Buddy.Source?
         private(set) var conversation = false
         private(set) var header: CGFloat = 0
@@ -162,6 +163,12 @@ final class PillView: NSView, NSTextFieldDelegate {
                         return
                     }
                     message = Self.lines(card.line, most: 2, room: room, font: Self.lineFont)
+                    if let show = threads?.show {
+                        let layout = ShowLayout(show, images: threads?.images ?? [:], lines: message.count, top: top, left: leading, width: width)
+                        self.show = layout
+                        height = layout.height + (asks ? metrics.buddyField + Space.gap : 0)
+                        return
+                    }
                     let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
                     height = top + max(content, metrics.buddySymbol) + AlertLayout.pad
                         + (hasField || threads?.again.isEmpty == false ? metrics.buddyField + Space.gap : 0)
@@ -519,6 +526,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                     button(draft.draft.cancel, .thread(.cancel), main: false)
                     return controls
                 }
+                if let show { return controls + show.controls(in: rect) }
                 for index in card.rows.indices {
                     guard let action = threads?.opens(index) else { break }
                     let bottom = rect.maxY - top - AlertLayout.title - Space.optical - CGFloat(message.count + index + 1) * AlertLayout.row
@@ -916,7 +924,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     private func configure() {
         setAccessibilityLabel(face.label)
         setAccessibilityHelp(face.source?.name)
-        setAccessibilityValue(face.words.isEmpty || face.card?.mark == .answer ? nil : face.words)
+        setAccessibilityValue(face.show?.spoken ?? (face.words.isEmpty || face.card?.mark == .answer ? nil : face.words))
         toolTip = face.label
         let controls = face.controls(in: rect(width: face.width, height: face.height))
         followPointer()
@@ -1548,8 +1556,13 @@ final class PillView: NSView, NSTextFieldDelegate {
         let threads = face.threads?.card?.rows ?? []
         let logo = threads.isEmpty ? 0 : DesignTokens.Bar.buddyRowSource + Space.small
         let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
-        // A draft has its own parts below the title.
+        // A draft has its own parts below the title, and so has what is shown.
         if face.draft != nil { return }
+        if let show = face.show {
+            let shown = displayed
+            show.draw(in: rect(width: face.width, height: face.height), lit: face.hover ?? face.press) { shown.reveal(through: $0) }
+            return
+        }
         for (index, row) in card.rows.enumerated() {
             let start = left + logo + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
             let thread = threads.indices.contains(index) ? threads[index] : nil
@@ -1661,7 +1674,7 @@ final class PillView: NSView, NSTextFieldDelegate {
 }
 
 /// Symbols of the bar. The bar draws up to twenty times a second, so each is made once.
-private enum Glyphs {
+enum Glyphs {
     private struct Symbol: Hashable {
         let name: String
         let color: NSColor

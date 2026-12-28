@@ -1,0 +1,28 @@
+/// Whether words name a place, for the weather and for maps. In doubt they do not, and then the question goes on to the
+/// service.
+namespace onset.engine.helper.ask.place
+
+const MOST_WORDS: u64 = 5
+const MOST_CHARS: u64 = 60
+
+/// "The weather here". Onset does not know where that is and asks.
+const HERE: str = "here|around_here|near_here|nearby|near_me|around_me|close_to_me|close_by|where_i_am|in_my_area|in_my_city|in_my_town|in_the_area|in_town|at_home|around_the_corner"
+
+/// These begin something else: "in an hour", "in my bag", "in general".
+priv fn starts_no_place(word: str) -> bool {
+    match word {
+        "a" | "an" | "my" | "your" | "our" | "his" | "her" | "their" | "its" | "this" | "that" | "these" | "those" | "it" | "me" | "you" | "him" | "them" | "us" | "one" | "some" | "any" | "every" | "each" | "all" | "both" | "no" | "what" | "which" | "who" | "where" | "when" | "how" | "why" | "if" | "case" | "general" | "total" | "fact" | "order" | "front" | "between" | "about" | "in" | "at" | "for" | "on" | "near" | "around" | "after" | "before" | "during" | "until" | "since" | "next" | "last" | "is" | "are" | "was" | "will" | "to" | "of" | "and" | "or" | "with" | "without" | "less" | "more" | "there" | "space" | "heaven" | "hell" | "mars" | "venus" | "jupiter" | "saturn" | "neptune" | "uranus" | "spring" | "summer" | "autumn" | "fall" | "winter" | "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december" | "morning" | "evening" | "night" | "minecraft" | "fortnite" => true
+        _ => word.is_empty() || std.text.is_ascii_digit(word.byte(0))
+    }
+}
+
+/// The name as it was written, when these words may be one.
+fn name(words: [onset.engine.helper.ask.words.Word]) -> Option<str> {
+    if words.is_empty() || words.len() > MOST_WORDS || starts_no_place(words[0].low) { return .None }
+    // "The Hague", and not "the house".
+    if words[0].low == "the" && !(words.len() > 1 && onset.core.strings.starts_upper(words[1].written)) { return .None }
+    // "Rome and then in Naples" is more than a place.
+    for word in words[1..] { if word.low is "and" | "or" | "in" | "at" | "for" | "with" | "to" | "is" | "will" | "than" | "like" | "when" | "if" | "but" | "because" | "during" | "compared" | "last" | "yesterday" { return .None } }
+    let text = onset.engine.helper.tidy(onset.engine.helper.ask.words.written(words), MOST_CHARS)
+    if text.is_empty() { .None } else { .Some(text) }
+}

@@ -4,5 +4,6 @@ Artifacts/Helpers/
 Artifacts/InflectCoreFFI.xcframework/
 Sources/InflectCore/InflectCore.swift
 Sources/InflectCore/Records.swift
+Sources/InflectCore/HelperShow.swift
 Sources/InflectCore/HelperThreads.swift
 Sources/InflectCore/Wire.swift

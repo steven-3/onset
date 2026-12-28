@@ -1,0 +1,46 @@
+namespace onset.search.pictures
+
+// A made-up Wikipedia on this Mac. Nothing goes to the real one.
+
+priv const PAGES_FOUND: str = "{\"query\":{\"redirects\":[{\"index\":2,\"from\":\"Capybara Walking\",\"to\":\"Animal Locomotion\"}],\"pages\":[{\"title\":\"Capybara Games\",\"index\":4,\"fullurl\":\"https://en.wikipedia.org/wiki/Capybara_Games\"},{\"title\":\"Capybara (app)\",\"index\":3,\"pageimage\":\"Other_picture.png\",\"thumbnail\":{\"source\":\"https://upload.wikimedia.org/b.png\",\"width\":400,\"height\":400},\"fullurl\":\"https://en.wikipedia.org/wiki/Capybara_(app)\"},{\"title\":\"Animal Locomotion\",\"index\":2,\"pageimage\":\"Horse.jpg\",\"thumbnail\":{\"source\":\"https://upload.wikimedia.org/c.jpg\",\"width\":400,\"height\":400},\"fullurl\":\"https://en.wikipedia.org/wiki/Animal_Locomotion\"},{\"title\":\"Capybara\",\"index\":1,\"pageimage\":\"A_capybara.jpg\",\"thumbnail\":{\"source\":\"https://thumb.wikimedia.org/a/960px-A_capybara.jpg?utm_source=x\",\"width\":960,\"height\":640},\"fullurl\":\"https://en.wikipedia.org/wiki/Capybara\",\"description\":\"Largest species\\nof rodents\"}]}}"
+priv const CREDITS: str = "{\"query\":{\"pages\":[{\"title\":\"File:A capybara.jpg\",\"imageinfo\":[{\"extmetadata\":{\"Artist\":{\"value\":\"<a href=\\\"//example.org\\\">Ada &amp; Co</a>\"},\"LicenseShortName\":{\"value\":\"CC BY-SA 4.0\"}}}]},{\"title\":\"File:Other picture.png\",\"imageinfo\":[{\"extmetadata\":{\"Artist\":{\"value\":\"Bo\"}}}]}]}}"
+
+priv fn page(when: str, body: str) -> onset.update.check.Page { onset.update.check.Page { path: "/w/api.php", when: when.clone(), body: body.clone() } }
+
+priv fn found(base: str, subject: str, most: u64, ms: u64, is_cancelled: bool) -> Result<Vec<Picture>, onset.search.open.Trouble> needs { onset.os.mac.http.System } {
+    let client = onset.os.mac.http.Client.new()
+    defer client.end()
+    try find(client, base, subject, most, std.perf.now_ns() + ms * 1_000_000, { => is_cancelled })
+}
+
+test "it asks for pages of that name, and gives those with a free picture, who made it and under which licence" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let asked = onset.update.check.with_server([page("generator=prefixsearch", PAGES_FOUND), page("prop=imageinfo", CREDITS)], { base =>
+            let .Ok(all) = found(base, "capybara", 3, 5_000, false) else { assert false }
+            // The app has no licence, and the horse is about something else.
+            assert all.len() == 1
+            assert all[0] == Picture { title: "Capybara", about: "Largest species of rodents", url: "https://en.wikipedia.org/wiki/Capybara", image: "https://thumb.wikimedia.org/a/960px-A_capybara.jpg", width: 960, height: 640, by: "Ada & Co", licence: "CC BY-SA 4.0" }
+        })?
+        assert asked.len() == 2 && asked[0].contains("gpssearch=capybara&") && asked[0].contains("pilicense=free") && asked[1].contains("titles=File%3AA_capybara.jpg%7CFile%3AOther_picture.png")
+        for one in asked { assert std.text.ascii_lower_str(one).contains("user-agent: onset\r\n") && std.text.ascii_lower_str(one).contains("accept-language: *\r\n") }
+        // Two looks for "capybarases", and none for a credit.
+        let odd = onset.update.check.with_server([page("generator=prefixsearch", "{\"batchcomplete\":true}")], { base => assert found(base, "Anna & Bo Examples", 1, 5_000, false) is .Ok(all) && all.is_empty() })?
+        assert odd.len() == 2 && odd[0].contains("gpssearch=Anna%20%26%20Bo%20Examples&") && odd[1].contains("gpssearch=Anna%20%26%20Bo%20Example&")
+    }
+}
+
+test "no answer, a broken one and a slow one say so, and only pictures of Wikipedia are fetched" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for body in ["", "<html>", "{\"query\":5}"] { let _ = onset.update.check.with_server([page("", body)], { base => assert found(base, "capybara", 1, 5_000, false) is .Err(.Failed) })? }
+        let slow = onset.update.check.Page { path: "/w/api.php", body: PAGES_FOUND, pause_ms: 1_000 }
+        let _ = onset.update.check.with_server([slow.clone()], { base => assert found(base, "capybara", 1, 200, false) is .Err(.TooSlow) })?
+        let begun = std.perf.now_ns()
+        let _ = onset.update.check.with_server([slow], { base => {
+            assert found(base, "capybara", 1, 5_000, true) is .Err(.Failed)
+            assert std.perf.now_ns() - begun < 900_000_000
+        } })?
+        assert found("http://127.0.0.1:9", "capybara", 1, 2_000, false) is .Err(.Offline)
+    }
+    assert is_picture("https://upload.wikimedia.org/a/b.jpg") && is_picture("https://thumb.wikimedia.org/a?utm=1")
+    for url in ["http://upload.wikimedia.org/a.jpg", "https://wikimedia.org.example.com/a.jpg", "https://example.com/.wikimedia.org/a.jpg", "https://example.com?.wikimedia.org/", "https://example.com#.wikimedia.org/", "https://evil@upload.wikimedia.org:80/a", "https://notwikimedia.org/a.jpg", "file:///etc/hosts", "https://", "https://upload.wikimedia.org"] { assert !is_picture(url) }
+}

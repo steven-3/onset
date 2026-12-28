@@ -113,6 +113,17 @@ final class MockEngineClient: EngineClient {
         answerParts.forEach(part)
         return await answer(question.id)
     }
+    /// What made-up services find, and what was looked up.
+    var found: @MainActor (FfiLook) async -> FfiFound = { _ in .failed(.offline) }
+    private(set) var looks: [FfiLook] = []
+    func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone {
+        looks.append(of)
+        return .looked(id: id, found: await found(of))
+    }
+    /// The bytes of each made-up picture.
+    var pictures: [String: Data] = [:]
+    func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { pictures[image] }
+    func saveWeatherPlace(_ place: String?) { settings.helper.weatherPlace = place }
     func turn(_ setting: String, on: Bool) {
         let paths: [String: WritableKeyPath<HelperChoice, Bool>] = [
             "helper.events": \.events, "helper.flights": \.flights, "helper.evening": \.evening, "helper.due": \.due, "helper.today": \.today,
