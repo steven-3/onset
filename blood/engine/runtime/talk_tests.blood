@@ -1,0 +1,50 @@
+namespace onset.engine.runtime
+
+/// Writes 200 words in 200 ms, then nothing for half a second, and then the end.
+priv fn write_slowly(to: std.sync.Sink<Said>) needs { std.sys.Clock } {
+    for _ in 0..200 {
+        let _ = to.try_send(.More("word ")).is_ok()
+        pause(MS)
+    }
+    pause(500 * MS)
+    let _ = to.try_send(.Done(.Ok("whole"))).is_ok()
+}
+
+test "a fast answer is told in few parts and a slow one leaves no word behind" {
+    provide { std.sys.Clock.Live, std.sys.Threads.Live } {
+        let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+        let service = std.sys.Thread.spawn(said.sink(), std.sys.Thread.Options {}, { move to =>
+            write_slowly(to)
+            std.sync.Sink.release(move to)
+        })
+        let parts: Vec<str> = []
+        let times: Vec<u64> = []
+        let answer = listen(said, { => false }, { text =>
+            parts.push(text.clone())
+            times.push(std.perf.now_ns())
+        })
+        match move service {
+            .Ok(thread) => std.sys.Thread.join(move thread)
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+                std.sync.Sink.release(move arg)
+                assert false
+            }
+        }
+        std.sync.Channel.release(move said)
+        assert answer is .Ok("whole")
+        assert parts[parts.len() - 1] == "word ".repeat(200)
+        for at in 1..parts.len() { assert times[at] - times[at - 1] >= PART_PAUSE && parts[at].starts_with(parts[at - 1]) }
+    }
+}
+
+test "an engine that is gone leaves nobody waiting" {
+    let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+    let to = said.sink()
+    let _ = to.try_send(.More("Half an")).is_ok()
+    // The thread that asks trapped, and its share of the queue is still there.
+    assert listen(said, { => true }, { _ => () }) is .Err(.Failed)
+    std.sync.Sink.release(move to)
+    assert listen(said, { => false }, { _ => () }) is .Err(.Failed)
+    std.sync.Channel.release(move said)
+}

@@ -59,6 +59,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         private(set) var card: HelperAlert?
         private(set) var threads: ThreadExtras?
         private(set) var draft: DraftLayout?
+        private(set) var source: Buddy.Source?
         private(set) var conversation = false
         private(set) var header: CGFloat = 0
         private(set) var answer: [NSAttributedString] = []
@@ -98,7 +99,10 @@ final class PillView: NSView, NSTextFieldDelegate {
             if let buddy = state.buddy {
                 parts = []
                 symbol = nil
-                if case .alert(let alert) = state { card = alert }
+                if case .alert(let alert) = state {
+                    card = alert
+                    source = Buddy.Source.forAlert(alert, threads: threads)
+                }
                 if case .update = state {
                     card = HelperAlert(mark: .hint, title: state.message, what: "", line: CoreCopy.updateRestarts, rows: [],
                                        button: CoreCopy.helperOpen, step: .nothing, canWait: false, canStop: false)
@@ -651,6 +655,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         pictureTime = time
     }
     #endif
+    #if BEHAVIOR
+    /// Include the final panel resize, and any animation that superseded this one.
+    func waitForCard() async {
+        while let motion = animation?.task { await motion.value }
+    }
+    #endif
     var state: PillState { face.state }
     var action: ((Action) -> Void)?
     /// The pointer came onto an alert, or left it.
@@ -720,6 +730,7 @@ final class PillView: NSView, NSTextFieldDelegate {
 
     private func configure() {
         setAccessibilityLabel(face.label)
+        setAccessibilityHelp(face.source?.name)
         setAccessibilityValue(face.words.isEmpty || face.card?.mark == .answer ? nil : face.words)
         toolTip = face.label
         let controls = face.controls(in: rect(width: face.width, height: face.height))
@@ -1111,7 +1122,17 @@ final class PillView: NSView, NSTextFieldDelegate {
         let controls = face.controls(in: rect)
         let start = center.x + side / 2 + Space.small
         let room = rect.midX - (face.notch?.width ?? 0) / 2 - start - Space.unit
-        if buddy == .done {
+        if let source = face.source {
+            let size = DesignTokens.Bar.buddySource
+            let box = CGRect(x: start, y: middle - size / 2, width: size, height: size)
+            if let icon = source.icon {
+                icon.draw(in: box)
+            } else {
+                Glyphs.draw("terminal.fill", color: Ink.barMuted, at: CGPoint(x: box.midX, y: middle), fit: size)
+            }
+            label(source.name, x: box.maxX + Space.unit, width: room - size - Space.unit,
+                  font: NSFont.systemFont(ofSize: TypeSize.control, weight: .semibold), middle: middle)
+        } else if buddy == .done {
             let title = CoreCopy.agendaDone
             let chip = CGRect(x: start, y: middle - NotchLayout.stop / 2, width: Self.measure(title, Self.buttonFont) + Space.menu,
                               height: NotchLayout.stop)

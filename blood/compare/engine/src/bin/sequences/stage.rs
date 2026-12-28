@@ -644,15 +644,20 @@ impl LlmProvider for Writer {
         self.stage.set(|s| s.moves += 1);
     }
 
-    fn complete(&self, request: &LlmRequest, _on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
-        self.complete_cancellable(request, &LlmCancel::new(), &mut |_| {})
+    fn warm(&self, _deadline: Instant) -> Result<()> {
+        self.stage.note("writer gets ready", self.id.to_string());
+        Ok(())
+    }
+
+    fn complete(&self, request: &LlmRequest, on_token: &mut dyn FnMut(&str)) -> Result<LlmResponse> {
+        self.complete_cancellable(request, &LlmCancel::new(), on_token)
     }
 
     fn complete_cancellable(
         &self,
         request: &LlmRequest,
         cancel: &LlmCancel,
-        _on_token: &mut dyn FnMut(&str),
+        on_token: &mut dyn FnMut(&str),
     ) -> Result<LlmResponse> {
         self.stage.passes("the writer writes");
         let asked = asked_about(&request.user_prompt).to_owned();
@@ -686,6 +691,12 @@ impl LlmProvider for Writer {
             Outcome::Fails => return Err(InflectError::Llm("it cannot write that".to_owned())),
             Outcome::Dies => return Err(InflectError::Network("connection reset by peer".to_owned())),
         };
+        drop(state);
+        // The second half comes too soon after the first to be told alone.
+        let middle = text.char_indices().nth(text.chars().count() / 2).map_or(0, |(at, _)| at);
+        for half in [&text[..middle], &text[middle..]] {
+            on_token(half);
+        }
         Ok(LlmResponse { text, infer_ms: 15, prompt_tokens: Some(12), completion_tokens: Some(6) })
     }
 }

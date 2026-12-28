@@ -571,6 +571,8 @@ priv fn onset.engine.helper.Desk.resolve(mut d: onset.engine.helper.Desk, move e
         let waiting = of_states(all, [.Waiting], 0)
         let failed = of_states(all, [.Failed], 0)
         let focus: Vec<Thread> = if d.ask.threads.focus is .Some(before) { [it.clone() for it in all if it.server == before.server && it.thread == before.thread] } else { [] }
+        // News of a run that ended has the name of the run, so its title has to do.
+        if focus.is_empty() && d.ask.threads.focus is .Some(told) { focus = [it.clone() for it in all if it.server == told.server && it.title == told.title && it.place == told.place] }
         if errand.wish is .Tell { .. } && waiting.len() > 0 && !(focus.len() == 1 && focus[0].state is .Waiting) {
             could = waiting
         } else if focus.len() == 1 && (!why || !(focus[0].state is .Finished)) {

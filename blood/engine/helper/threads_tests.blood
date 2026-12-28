@@ -174,6 +174,14 @@ test "why it failed means the last that failed" {
     assert b.card() == "No thread has failed today"
 }
 
+test "it is the thread of the alert before" {
+    let b = bench()
+    b.hear("{\"event\":\"finished\",\"item\":{\"id\":\"t3code $MINI run-7\",\"source\":\"t3_code\",\"server\":\"$MINI\",\"state\":\"finished\",\"place\":\"Garden\",\"title\":\"Dark mode for settings\",\"line\":\"\",\"time\":5,\"link\":null}}")
+    assert b.card().starts_with("Dark mode for settings")
+    b.asks("what did it do", some())
+    assert b.sends().contains("\"thread\":\"dark\"")
+}
+
 test "a message goes out only for a click, as it stands on the card" {
     let b = bench()
     b.asks("tell the login thread to also run the tests", some())

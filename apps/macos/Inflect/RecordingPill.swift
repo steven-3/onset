@@ -37,7 +37,7 @@ enum PillState: Equatable {
 
     var badge: Buddy.Badge? {
         switch self {
-        case .update: Buddy.Badge(pose: .done, symbol: "arrow.down.circle.fill", ink: Ink.buddyAdded)
+        case .update: Buddy.Badge(pose: .idle, symbol: "arrow.down.circle.fill", ink: Ink.buddyAdded)
         case .heard: .thinking
         case .missed: .failed
         case .alert(let alert): .forAlert(alert)

@@ -352,7 +352,7 @@ let engine = onset.engine.runtime.Engine.open(Caller { call, world, shelf }, pat
 
 | | |
 |---|---|
-| The tests of the Rust engine, unchanged | 246 of 246 pass: `engine_runtime`, `chatgpt`, `diagnostics_and_logging`, `hotkey_lifecycle`, `local_llm_cancel`, `model_selection`. `chatgpt` also with the sign-in and the requests of Blood |
+| The tests of the Rust engine, unchanged | all pass: `engine_runtime`, `chatgpt`, `diagnostics_and_logging`, `hotkey_lifecycle`, `local_llm_cancel`, `model_selection`. `chatgpt` also with the sign-in and the requests of Blood, and the three about an answer that is shown while it is written also with its HTTP |
 | Random events on both engines | Keys, sound, slow, wrong and dying models, words and questions for Onset itself, changed settings, apps, password fields, downloads, short memory, a full disk, a computer that slept, quitting. Every message, question to a model, paste, answer, line of the log, History and settings are compared. No difference in the last 427 sequences with 26,524 events |
 | `traps.rs` | A trap in each of 13 places, and at quit. The words are in History, and the next dictation is pasted. After a trap while the user talks to Onset, nothing of it is kept |
 
@@ -561,6 +561,7 @@ Found in the Rust on the way and fixed there: closing the idle microphone (`disa
 - The Rust can also take a manifest with a test key when it is built for tests. Blood has only the key of the app; tests give another one to the policy.
 - URLSession replaces `ureq`. It holds the start of an answer back until 512 bytes came when a server names no type, and it obeys App Transport Security, see step 7.
 - **A download takes 5.6 MB at its peak** at 75 and at 125 MB a second, where the Rust takes 2.2 (300 MB from this Mac, whole small programs). At full speed from this Mac itself, over 1 GB a second, it takes 18 to 28 MB. It was 25 MB and up to 210. URLSession hands its data over by calling back, and reads ahead only while that call returns. So the call now waits until the reader took the last pieces: eight of 64 KB at most. About 4 MB of what is left is URLSession itself. A download task that writes to a file was measured too and is no better (4.5 MB, 10 at full speed). It would make the SHA-256 a second pass over gigabytes, so it was not taken.
+- After a `HEAD`, which opens the connection for a question to Onset, URLSession now and then closes the connection instead of keeping it: 1 in 80 times when the question follows at once, and once in about 1,600 with the pause of real speech. The question then opens another, and only the time saved is lost. After a `POST` it never happened in 2,000.
 - An answer that nobody reads holds up the other requests of its client. Whoever leaves one waiting has a client of its own.
 - Making keys and signing releases (`onset-release-sign`) stays in Rust. It is a tool of ours that ships in no app, and has to move before the crate goes.
 

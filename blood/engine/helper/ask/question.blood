@@ -108,6 +108,9 @@ fn shown(answer: str) -> str {
     if onset.core.strings.rfind(cut, { c => c == '.' || c == '!' || c == '?' }) is .Some(end) && end > cut.len() / 2 { cut[..end + 1].clone() } else { cut }
 }
 
+/// What is shown of an answer that still comes. A mark of Markdown at its end may be half of one.
+fn so_far(text: str) -> str { shown(onset.core.strings.trim_end_set(text, "*_`#- \n").to_owned()) }
+
 /// The day of a reminder, in the words of its card.
 fn day_name(day: i64, today: i64) -> onset.core.copy.AskDay {
     let ahead = day - today

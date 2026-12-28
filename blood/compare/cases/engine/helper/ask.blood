@@ -60,6 +60,7 @@ priv fn table(name: str, mut c: compare.Call) {
     match name {
         "understood" => c.run(understood)
         "about_the_day" => c.run<str, bool> { text => onset.engine.helper.ask.question.is_about_the_day(text) }
+        "so_far" => c.run<str, str> { text => onset.engine.helper.ask.question.so_far(text) }
         "shown" => c.run<str, str> { text => onset.engine.helper.ask.question.shown(text) }
         "ask" => c.run(ask)
         _ => {}

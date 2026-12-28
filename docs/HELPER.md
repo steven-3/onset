@@ -124,7 +124,7 @@ Not proven: the real question of macOS and a real calendar, because no check may
 The third part answers. With **Settings > Helper > Talk to Blood Buddy** on, the user holds a second shortcut and speaks to Blood Buddy. It uses the microphone, the speech model and the panel of a dictation. Its resting menu icon sleeps between occasional glances.
 
 - `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. The field and the window in front are not read.
-- `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes.
+- `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes. The Blood engine has the same in `blood/engine/runtime/talk.blood` and `blood/engine/helper/ask`.
 - `HelperAgent.swift` carries it out. `Screenshot.swift` starts the `screencapture` of macOS, and `Agenda.swift` writes the reminder.
 
 The shortcut is Right Command at first. It is beside Right Option, every Mac keyboard has it, and macOS does nothing when it is held alone. Right Control is missing on a MacBook. A modifier alone has to be down for 0.2 seconds before the microphone opens, and another key ends it, so Right Command and C still copies. Keys of hold to talk or of Paste last dictation are refused.
@@ -171,13 +171,14 @@ Not proven: a real screenshot and the question of macOS before it, a real remind
 
 **Writing.** `helper.write_threads` is off at first. Turned on, it asks each connected T3 Code for a sign-in of its own, in the browser. Turned off, that sign-in ends at the server and leaves the Keychain.
 
+- `HelperThreads.swift` hands the clicks on, and `ThreadCard.swift` lays out the card. An alert about a thread that waits has Answer beside Open, which starts an empty draft.
 - The card shows the exact text, the thread and its project. The user can change the text there. `Desk.send_draft` is the only way out: it takes the number of the draft that is on the screen, and the shell calls it for a click on Send. "Yes" and "send it" do nothing.
 - A thread that asks a question gets an answer: one of its options, whose words are matched and whose value is sent, or other words when T3 Code takes them. Several questions at once are for T3 Code.
 - A command or a permission that waits for approval is shown, with Open. Onset never approves.
 - The page in the browser can stay open for ten minutes. A thread of the helper waits for it alone, so news and status go on, and another click on Allow opens a new page.
 - When no answer comes to a message, the card says that it may have arrived. The helper sends it again under the same `clientRequestId`, so T3 Code takes it once.
 
-Not proven: the cards on a screen, a real recognizer with real titles, a real service, and T3 Code of somebody else than this repository's tests.
+Not proven: a hand on the cards of a real screen, a real recognizer with real titles, a real service, and T3 Code of somebody else than this repository's tests.
 
 ## When it speaks
 

@@ -10,6 +10,8 @@ namespace onset.engine.runtime
 const HELD: u64 = 200 * MS
 /// Nobody looks at the bar for longer than this.
 const ANSWER_LIMIT: u64 = 8 * SECOND
+/// Between two parts of an answer. Nobody sees more of them than 20 in a second.
+const PART_PAUSE: u64 = 50 * MS
 /// Some models think in tokens before they write.
 const MOST_ANSWER_TOKENS: u32 = 2_048
 
@@ -22,6 +24,42 @@ pub enum NoAnswer {
     Offline
     /// The service refused, or wrote nothing.
     Failed
+}
+
+/// What comes back of a question.
+enum Said {
+    /// The next words.
+    More(str)
+    /// The whole answer, or why there is none, also after some of its words.
+    Done(Result<str, NoAnswer>)
+}
+
+/// Hands on the text so far: the first words at once, and what follows after a pause each time. `is_lost`: nothing will
+/// come any more.
+fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ()) -> Result<str, NoAnswer> {
+    let text = ""
+    let told: u64 = 0
+    let next: u64 = 0
+    loop {
+        let wait = if text.len() > told { next.saturating_sub(std.perf.now_ns()) } else { 100 * MS }
+        match said.recv_timeout(wait) {
+            .Ok(.More(words)) => text.push(words)
+            .Ok(.Done(answer)) => return answer.clone()
+            .Err(.Closed) => return .Err(.Failed)
+            .Err(_) => if is_lost() { return last_said(said) }
+        }
+        if text.len() > told && std.perf.now_ns() >= next {
+            on_part(text)
+            told = text.len()
+            next = std.perf.now_ns() + PART_PAUSE
+        }
+    }
+}
+
+/// The end may have come just before the engine was gone.
+fn last_said(said: std.sync.Channel<Said>) -> Result<str, NoAnswer> {
+    while said.try_recv().ok() is .Some(it) { if it is .Done(answer) { return answer.clone() } }
+    .Err(.Failed)
 }
 
 /// The key went down, and is not held for long enough yet.
@@ -62,8 +100,16 @@ fn Actor.talk_heard(mut a: Actor, transcript: onset.core.transcript.Transcript) 
 
 fn Actor.escape_in_idle(a: Actor) { if a.settings.helper.talk { a.tell(.Escape) } }
 
+/// While the user talks: a question then finds an open connection. Whether there will be one is not known yet, and the
+/// service hears nothing of it.
+fn Actor.connect_for_a_question(mut a: Actor) needs { Ports } {
+    let .Some(writer) = a.answering_service() else { return }
+    Writers.hold(writer)
+    if !start(a.house, Hire { name: "answer-connect", writer: .Some(writer) }, move Work.OpenConnection(writer)) { Writers.let_go(writer) }
+}
+
 /// A question on its way to `writer`, which the errand holds.
-struct Asking { writer: Writer, request: onset.core.ports.LlmRequest, reply: Reply<Result<str, NoAnswer>> }
+struct Asking { writer: Writer, request: onset.core.ports.LlmRequest, reply: Reply<Said> }
 
 fn drop_asking(move it: Asking) {
     let Asking { reply, .. } = move it
@@ -71,9 +117,9 @@ fn drop_asking(move it: Asking) {
 }
 
 /// Asks the service that may answer questions. It gets these two texts and nothing else.
-fn Actor.answer_question(mut a: Actor, system: str, user: str, move reply: Reply<Result<str, NoAnswer>>) needs { Ports } {
+fn Actor.answer_question(mut a: Actor, system: str, user: str, move reply: Reply<Said>) needs { Ports } {
     let .Some(writer) = a.answering_service() else {
-        answer(move reply, .Err(.Off))
+        answer(move reply, .Done(.Err(.Off)))
         return
     }
     let request = onset.core.ports.LlmRequest {
@@ -98,13 +144,18 @@ fn Actor.answering_service(mut a: Actor) -> Option<Writer> needs { Ports } {
 
 fn answer_a_question(move it: Asking) needs { Writers } {
     let Asking { writer, request, reply } = move it
-    answer(move reply, ask_service(writer, request))
+    let made = ask_service(writer, request, reply.to)
+    answer(move reply, .Done(made))
 }
 
-fn ask_service(writer: Writer, request: onset.core.ports.LlmRequest) -> Result<str, NoAnswer> needs { Writers } {
-    let made = try Writers.complete(writer, request, { => false })
-    // The service was not reached, unlike one that answered with an error.
-    let is_unreached = made is .Err(.Network(why)) && !why.contains("deadline expired") && !why.contains("(HTTP ")
+fn ask_service(writer: Writer, request: onset.core.ports.LlmRequest, to: std.sync.Sink<Said>) -> Result<str, NoAnswer> needs { Writers } {
+    let has_begun = false
+    let made = try Writers.complete(writer, request, { => false }, { words =>
+        has_begun = true
+        let _ = to.try_send(.More(words.clone())).is_ok()
+    })
+    // The service was not reached, unlike one that answered with an error or stopped in the middle.
+    let is_unreached = !has_begun && made is .Err(.Network(why)) && !why.contains("deadline expired") && !why.contains("(HTTP ")
     let answer = answer_of(made, request.max_tokens)
     if answer is .Ok(text) && !is_blank(text) { return .Ok(text.clone()) }
     .Err(if answer is .Err(.TooSlow) { .TooSlow } else if is_unreached { .Offline } else { .Failed })

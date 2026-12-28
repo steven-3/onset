@@ -5,6 +5,7 @@ namespace onset.ffi.mac.desk
 @derive(std.Json) priv struct Look { choice: onset.core.settings.HelperSettings, screen: onset.engine.helper.Screen, now: u64 }
 @derive(std.Json) priv struct Talk { words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64 }
 @derive(std.Json) priv struct TalkDone { done: onset.engine.helper.ask.Done, now: u64 }
+@derive(std.Json) priv struct TalkPart { id: u64, text: str }
 @derive(std.Json, Copy) priv struct Pointed { over: bool, now: u64 }
 @derive(std.Json) priv struct Agenda { events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64 }
 @derive(std.Json) priv struct Linked { id: str, joins: bool }
@@ -34,6 +35,10 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
         "talked" => {
             let it: Talk = onset.ffi.mac.calls.read(input)?
             to.say(d.talked(it.words, it.choice, it.service, it.zone, it.now))
+        }
+        "talk_part" => {
+            let it: TalkPart = onset.ffi.mac.calls.read(input)?
+            to.say(d.talk_part(it.id, it.text))
         }
         "escape" => to.say(d.escape())
         "stop_kind" => to.say(d.stop_kind(onset.ffi.mac.calls.read<u64>(input)?))

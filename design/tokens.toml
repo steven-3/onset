@@ -157,8 +157,10 @@ helper_answer_word = 280
 
 # Blood Buddy. Only a short glance wakes the resting menu icon.
 buddy_turn = 300
-buddy_glance = 840
-buddy_rest = 8000
+buddy_glance = 480
+buddy_rest_min = 60000
+buddy_rest_max = 120000
+buddy_idle_limit = 120000
 buddy_pulse = 1500
 buddy_frame = 33
 
@@ -222,7 +224,8 @@ buddy_compact_header = 34.0
 buddy_wing = 136.0
 buddy_inset = 16.0
 buddy_radius = 22.0
-buddy_symbol = 32.0
+buddy_symbol = 42.0
+buddy_source = 18.0
 buddy_field = 40.0
 buddy_glyph = 15.0
 buddy_dot = 3.0
