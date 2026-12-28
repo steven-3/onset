@@ -33,6 +33,12 @@ public protocol FfiEngineObserver: AnyObject, Sendable {
     func onError(error: FfiError)
 }
 
+/// Gets the answer to a question while it comes, for `FfiHelperDesk.talkPart`.
+public protocol FfiAnswerParts: AnyObject, Sendable {
+    /// All of it so far, at most 20 times a second.
+    func onPart(text: String)
+}
+
 /// The engine of the app.
 public final class InflectHandle: Sendable {
     /// What Blood knows the engine by.
@@ -84,9 +90,10 @@ public final class InflectHandle: Sendable {
     public func access() -> FfiAccess? { (try? ask("access") as FfiAccess?) ?? nil }
 
     /// Asks the service that may answer questions, and answers for `FfiHelperDesk.talkDone`.
-    /// Takes seconds.
-    public func answer(id: UInt64, system: String, user: String) -> FfiTalkDone {
-        (try? ask("answer", ["id": id, "system": system, "user": user] as Fields)) ?? .notAnswered(id: id, why: .failed)
+    /// Takes seconds. `parts` hears of it on this thread.
+    public func answer(id: UInt64, system: String, user: String, parts: FfiAnswerParts) -> FfiTalkDone {
+        let question: Fields = ["id": id, "system": system, "user": user]
+        return (try? engine(number, "answer", question) { parts.onPart(text: $0) }) ?? .notAnswered(id: id, why: .failed)
     }
 
     /// Another app came to the front: the next words go there, and so do the ones being spoken.
@@ -343,6 +350,9 @@ public final class FfiHelperDesk: Sendable {
 
     public func talkDone(done: FfiTalkDone, now: UInt64) { try? order("talk_done", ["done": done, "now": now] as Fields) }
 
+    /// See `Desk.talk_part` in blood/engine/helper.
+    public func talkPart(id: UInt64, text: String) -> Bool { (try? ask("talk_part", ["id": id, "text": text] as Fields)) ?? false }
+
     /// See `Desk.talked` in blood/engine/helper. `zone` covers the next 400 days here.
     public func talked(words: String, choice: FfiHelperSettings, service: String?, zone: FfiAgendaZone, now: UInt64) -> FfiTalkOrder {
         (try? ask("talked", ["words": words, "choice": choice, "service": service, "zone": zone, "now": now] as Fields)) ?? .nothing
@@ -566,11 +576,23 @@ private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "app.onset.m
 /// What the user reads after a trap. It cannot come from the engine like every other word.
 private let trapped = FfiError.Internal(message: "Something went wrong inside Onset. Try again.")
 
-private func engine<Value: Decodable>(_ number: UInt64, _ call: String, _ input: some Encodable) throws -> Value {
+/// `part` gets what comes before the answer.
+private func engine<Value: Decodable>(
+    _ number: UInt64, _ call: String, _ input: some Encodable, part: (String) -> Void = { _ in }
+) throws -> Value {
     let input = try written(input)
-    return try result(call) { reply in
-        lend(Data(call.utf8)) { name, nameLength in
-            lend(input) { onset_mac_engine(number, name, nameLength, $0, $1, reply) }
+    return try withoutActuallyEscaping(part) { part in
+        try withUnsafePointer(to: part) { part in
+            var parts = onset_ffi_host_Reply(context: UnsafeMutableRawPointer(mutating: part)) { context, piece, length in
+                guard let context, let piece else { return }
+                let text = String(decoding: UnsafeBufferPointer(start: piece, count: length), as: UTF8.self)
+                context.assumingMemoryBound(to: ((String) -> Void).self).pointee(text)
+            }
+            return try result(call) { reply in
+                lend(Data(call.utf8)) { name, nameLength in
+                    lend(input) { onset_mac_engine(number, name, nameLength, $0, $1, &parts, reply) }
+                }
+            }
         }
     }
 }

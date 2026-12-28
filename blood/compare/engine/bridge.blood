@@ -181,6 +181,9 @@ struct Pull { id: Option<onset.core.ids.ModelId> = .None, spec: Option<onset.cor
 struct Pulled { progress: Vec<onset.core.model.DownloadProgress>, done: Vec<Answer<onset.core.model.InstalledModel>> }
 
 @derive(std.Json)
+struct Written { words: Vec<str>, done: Vec<Answer<onset.core.ports.LlmResponse>> }
+
+@derive(std.Json)
 struct Import { path: str, kind: Option<onset.core.model.ModelKind> }
 
 @derive(std.Json)
@@ -462,7 +465,7 @@ layer onset.engine.runtime.Writers.Remote(r: Rust): onset.engine.runtime.Writers
     fn is_ready_now(writer: onset.engine.runtime.Writer) -> bool { r.get("llm.is_ready", writer.id) }
     fn is_made_for_dictation(writer: onset.engine.runtime.Writer) -> bool { r.get("llm.for_dictation", writer.id) }
     fn prime(writer: onset.engine.runtime.Writer, it: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } { r.do("llm.prime", request(writer, it))? }
-    fn complete(writer: onset.engine.runtime.Writer, it: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } {
+    fn complete(writer: onset.engine.runtime.Writer, it: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } {
         let id: u64 = r.get("llm.complete", request(writer, it))
         let is_told = false
         loop {
@@ -470,10 +473,11 @@ layer onset.engine.runtime.Writers.Remote(r: Rust): onset.engine.runtime.Writers
                 let _: Nothing = r.get("llm.give_up", id)
                 is_told = true
             }
-            let done: Vec<Answer<onset.core.ports.LlmResponse>> = r.get("llm.completed", Timed { id, ns: LOOK_EVERY })
-            if done.len() > 0 {
-                if done[0].error.len() > 0 { fail error_of(done[0].error) }
-                return done[0].ok[0].clone()
+            let news: Written = r.get("llm.completed", Timed { id, ns: LOOK_EVERY })
+            for words in news.words { on_words(words) }
+            if news.done.len() > 0 {
+                if news.done[0].error.len() > 0 { fail error_of(news.done[0].error) }
+                return news.done[0].ok[0].clone()
             }
         }
     }
@@ -1053,7 +1057,7 @@ struct Answered { text: str = "", why: Option<onset.engine.runtime.NoAnswer> = .
 
 fn call_answer(e: onset.engine.runtime.Engine, r: Rust, input: str) needs { Host } {
     let i: Question = decoded(r, "answer", input)
-    r.answer<Answered>(.Ok(match e.answer(i.system, i.user) {
+    r.answer<Answered>(.Ok(match e.answer(i.system, i.user, { text => { let _: Nothing = r.get("answer.part", text) } }) {
         .Ok(text) => Answered { text }
         .Err(why) => Answered { why: .Some(why) }
     }))

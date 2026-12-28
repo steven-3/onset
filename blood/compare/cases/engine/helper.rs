@@ -125,6 +125,8 @@ struct Step {
     zone: Zone,
     service: Option<String>,
     done: Option<Done>,
+    /// The question of a part of an answer.
+    id: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -239,6 +241,7 @@ fn run(all: &Run) -> Vec<Said> {
                     String::new()
                 }
                 "talk_done" => { desk.talk_done(step.done.as_ref().unwrap().real(), now); String::new() }
+                "talk_part" => desk.talk_part(step.id, &step.text).to_string(),
                 "escape" => desk.escape().to_string(),
                 "reminder_done" => { desk.reminder_done(&step.text); String::new() }
                 _ => String::new(),
@@ -356,7 +359,7 @@ impl Making {
     }
 
     fn step(&self, now: u64, random: &mut Random) -> Step {
-        let what = *random.pick(&["receive", "receive", "receive", "receive", "set_agenda", "set_agenda", "nothing", "nothing", "nothing", "later", "opened", "pointed", "pointed", "stop_kind", "undo_stop", "reminder_done", "started", "ended", "connect", "stop_connecting", "disconnect", "clear_agenda", "retry", "talked", "talked", "talked", "talked", "talk_done", "talk_done", "talk_done", "escape"]);
+        let what = *random.pick(&["receive", "receive", "receive", "receive", "set_agenda", "set_agenda", "nothing", "nothing", "nothing", "later", "opened", "pointed", "pointed", "stop_kind", "undo_stop", "reminder_done", "started", "ended", "connect", "stop_connecting", "disconnect", "clear_agenda", "retry", "talked", "talked", "talked", "talked", "talk_part", "talk_part", "talk_part", "talk_part", "talk_done", "talk_done", "talk_done", "escape"]);
         let mut step = Step { what: what.to_owned(), wakes: random.one_in(3), on: random.one_in(2), ..Step::default() };
         step.after = match random.below(8) {
             0 | 1 => 0,
@@ -371,12 +374,15 @@ impl Making {
             "reminder_done" => format!("r{}", random.below(4)),
             "connect" => (*random.pick(&[" https://mini.example.ts.net/mcp ", "https://mini.example.ts.net", "nonsense"])).to_owned(),
             "talked" => (*random.pick(SAID)).to_owned(),
+            "talk_part" => (*random.pick(&["", " **", "**Ab", "**About*", "**About** 384,000 km.\n\n- ", "# Far\n- **away", "\u{200b}", "The moon is about 384,000 kilometres away. It is"])).to_owned(),
             _ => (*random.pick(SERVERS)).to_owned(),
         };
         if what == "talked" {
             step.zone = self.zone.clone();
             step.service = (!random.one_in(4)).then(|| "Made-up".to_owned());
         }
+        // The one that is asked is among the first of a run.
+        if what == "talk_part" { step.id = 1 + random.below(3) as u64 }
         if what == "talk_done" {
             // The one that is asked is among the first of a run.
             let id = 1 + random.below(3) as u64;

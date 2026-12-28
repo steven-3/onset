@@ -22,6 +22,8 @@ pub shareable service Writers {
     fn hold(writer: Writer)
     /// The last one to let go ends it.
     fn let_go(writer: Writer)
+    /// Gets ready for a request that may come: a model on this computer loads, and a service gets a connection. Nothing of
+    /// the request is known yet, and nothing of the user's is sent.
     fn warm(_writer: Writer, _deadline_ns: u64) fails { onset.core.error.InflectError } {}
     fn unload(_writer: Writer) {}
     fn worker_pid(_writer: Writer) -> Option<u32> { .None }
@@ -32,7 +34,8 @@ pub shareable service Writers {
     fn is_made_for_dictation(_writer: Writer) -> bool { false }
     /// Reads the start of a request that is about to come, so that the request itself has less to read.
     fn prime(_writer: Writer, _request: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } {}
-    fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError }
+    /// `on_words` gets the next words of the answer as they come.
+    fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError }
     /// Ends the request that runs or waits, without unloading the model. That one then fails.
     fn cancel(_writer: Writer) {}
 }

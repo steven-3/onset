@@ -101,7 +101,7 @@ fn fix_slips(h: House, move q: SlipQuestion) needs { Writers } {
     live.with({ l =>
         let is_secret = into_the_field && l.secret_at_release(request.deadline_ns)
         if h.is_slip_cancelled(id, l) { return }
-        let answer: Answer = if is_secret { .Err(.PasswordField) } else { answer_of(try Writers.complete(writer, request, { => h.is_slip_cancelled(id, l) }), request.max_tokens) }
+        let answer: Answer = if is_secret { .Err(.PasswordField) } else { answer_of(try Writers.complete(writer, request, { => h.is_slip_cancelled(id, l) }, { _ => () }), request.max_tokens) }
         if !h.is_slip_cancelled(id, l) { h.send(move Msg.Meant { session: l.session, answer }) }
     })
 }

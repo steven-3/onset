@@ -99,6 +99,8 @@ pub fn Anthropic.check(p: Anthropic, timeout_ns: u64) -> onset.llm.http.Verdict 
     onset.llm.http.probe(p.client, p.base.endpoint("v1/messages"), p.payload("", "ping", 1, false), p.headers(false), false, timeout_ns)
 }
 
+pub fn Anthropic.warm(p: Anthropic, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } { onset.llm.http.open_connection(p.client, p.base, deadline)? }
+
 pub fn Anthropic.complete(p: Anthropic, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
     let started = std.perf.now_ns()
     if started >= req.deadline_ns { fail onset.llm.http.expired() }

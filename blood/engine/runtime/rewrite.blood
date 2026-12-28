@@ -309,7 +309,7 @@ fn ask_the_writer(h: House, move q: WriterQuestion) needs { Writers, onset.core.
             .Some(it) => l.secret_at_release(it.deadline)
             .None => l.look(h)
         })
-        let answer: Answer = if is_secret { .Err(.PasswordField) } else { answer_of(try Writers.complete(writer, request, { => h.is_rewrite_cancelled(id) }), MAX_LLM_TOKENS) }
+        let answer: Answer = if is_secret { .Err(.PasswordField) } else { answer_of(try Writers.complete(writer, request, { => h.is_rewrite_cancelled(id) }, { _ => () }), MAX_LLM_TOKENS) }
         if !h.is_rewrite_cancelled(id) { h.send(move Msg.RewriteAnswer { session: l.session, id, answer }) }
     })
 }

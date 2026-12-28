@@ -29,6 +29,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError
 use std::time::{Duration, Instant};
 
 pub type Progress<'a> = &'a mut dyn FnMut(DownloadProgress);
+pub type Parts<'a> = &'a mut dyn FnMut(&str);
 
 /// The library that `scripts/check-blood.sh` built.
 pub struct Blood {
@@ -110,6 +111,7 @@ thread_local! {
     static ANSWER: RefCell<String> = RefCell::default();
     static FIELDS: RefCell<HashMap<u64, Box<dyn PastedField>>> = RefCell::default();
     static PROGRESS: RefCell<Vec<*mut (dyn FnMut(DownloadProgress) + 'static)>> = RefCell::default();
+    static PARTS: RefCell<Vec<*mut (dyn FnMut(&str) + 'static)>> = RefCell::default();
 }
 
 pub fn ask_at() -> u64 {
@@ -227,6 +229,15 @@ pub fn with_progress<T>(on_progress: Progress, f: impl FnOnce() -> T) -> T {
     PROGRESS.with_borrow_mut(|all| all.push(at));
     let made = f();
     PROGRESS.with_borrow_mut(|all| all.pop());
+    made
+}
+
+pub fn with_parts<T>(on_part: Parts, f: impl FnOnce() -> T) -> T {
+    // SAFETY: only the life time changes, and the pointer is gone when this returns.
+    let at = unsafe { transmute::<*mut (dyn FnMut(&str) + '_), *mut (dyn FnMut(&str) + 'static)>(on_part) };
+    PARTS.with_borrow_mut(|all| all.push(at));
+    let made = f();
+    PARTS.with_borrow_mut(|all| all.pop());
     made
 }
 
@@ -464,9 +475,10 @@ struct Span {
     end: usize,
 }
 
-/// Work on a thread of its own that Blood waits for a little at a time, to notice a cancel.
-struct Job<T> {
-    done: Mutex<(Vec<DownloadProgress>, Option<Result<T>>)>,
+/// Work on a thread of its own that Blood waits for a little at a time, to notice a cancel. `N` is what it tells on
+/// the way.
+struct Job<N, T> {
+    done: Mutex<(Vec<N>, Option<Result<T>>)>,
     changed: Condvar,
     stop: Box<dyn Fn() + Send + Sync>,
     /// The language model at work.
@@ -477,11 +489,11 @@ struct Job<T> {
     has_panicked: AtomicBool,
 }
 
-impl<T: Send + 'static> Job<T> {
+impl<N: Send + 'static, T: Send + 'static> Job<N, T> {
     fn start(
         writer: u64,
         stop: impl Fn() + Send + Sync + 'static,
-        work: impl FnOnce(&mut dyn FnMut(DownloadProgress)) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&mut dyn FnMut(N)) -> Result<T> + Send + 'static,
     ) -> Arc<Self> {
         let job = Arc::new(Self {
             done: Mutex::new((Vec::new(), None)),
@@ -507,7 +519,7 @@ impl<T: Send + 'static> Job<T> {
         job
     }
 
-    fn wait(&self, ns: u64) -> (Vec<DownloadProgress>, Option<Result<T>>) {
+    fn wait(&self, ns: u64) -> (Vec<N>, Option<Result<T>>) {
         self.asked.fetch_add(1, Ordering::SeqCst);
         let done = self.done.open();
         assert!(!self.has_panicked.load(Ordering::SeqCst), "the made-up model panicked");
@@ -570,8 +582,8 @@ pub struct World {
     chatgpt: Arc<ChatGptAccount>,
     /// The language models, and how many hold each.
     writers: Mutex<HashMap<u64, (Arc<dyn LlmProvider>, u32)>>,
-    answers: Mutex<HashMap<u64, Arc<Job<LlmResponse>>>>,
-    pulls: Mutex<HashMap<u64, Arc<Job<InstalledModel>>>>,
+    answers: Mutex<HashMap<u64, Arc<Job<String, LlmResponse>>>>,
+    pulls: Mutex<HashMap<u64, Arc<Job<DownloadProgress, InstalledModel>>>>,
 }
 
 impl World {
@@ -662,6 +674,12 @@ impl World {
         let text = match what {
             "answer" => {
                 ANSWER.with_borrow_mut(|answer| input.clone_into(answer));
+                "{}".to_owned()
+            }
+            "answer.part" => {
+                let at = PARTS.with_borrow(|all| *all.last().unwrap());
+                // SAFETY: `with_parts` is on this stack.
+                unsafe { (*at)(&read::<String>(input)) };
                 "{}".to_owned()
             }
             "broken" => {
@@ -1120,8 +1138,8 @@ impl World {
                 let request = it.read();
                 let cancel = LlmCancel::new();
                 let own = cancel.clone();
-                let job = Job::start(it_is, move || cancel.cancel(), move |_| {
-                    writer?.complete_cancellable(&request, &own, &mut |_| {})
+                let job = Job::start(it_is, move || cancel.cancel(), move |tell| {
+                    writer?.complete_cancellable(&request, &own, &mut |words| tell(words.to_owned()))
                 });
                 let id = next();
                 self.answers.open().insert(id, job);
@@ -1134,11 +1152,12 @@ impl World {
             "completed" => {
                 let it: Timed = read(input);
                 let job = Arc::clone(&self.answers.open()[&it.id]);
-                let (_, done) = job.wait(it.ns);
+                let (words, done) = job.wait(it.ns);
                 if done.is_some() {
                     self.answers.open().remove(&it.id);
                 }
-                write(&done.into_iter().map(answer_of).collect::<Vec<_>>())
+                let done: Vec<_> = done.into_iter().map(answer_of).collect();
+                json!({ "words": words, "done": done }).to_string()
             }
             "cancel" => {
                 // As in Rust, a request knows that it is cancelled before its helper hears of it.

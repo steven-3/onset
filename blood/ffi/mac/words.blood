@@ -429,6 +429,7 @@ fn shared_copy() -> Map<str, str> {
     all.insert("agenda_reminders_unasked", onset.core.copy.AGENDA_REMINDERS_UNASKED.clone())
     all.insert("agenda_reminders_refused", onset.core.copy.AGENDA_REMINDERS_REFUSED.clone())
     all.insert("agenda_not_done", onset.core.copy.AGENDA_NOT_DONE.clone())
+    all.insert("ask_thinking", onset.core.copy.ASK_THINKING.clone())
     all.insert("talk_to_onset", onset.core.copy.TALK_TO_ONSET.clone())
     all.insert("talk_record", onset.core.copy.TALK_RECORD.clone())
     all.insert("answers_about", onset.core.copy.ANSWERS_ABOUT.clone())

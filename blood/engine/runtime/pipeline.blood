@@ -91,7 +91,10 @@ fn load_the_model(e: Errand, h: House, load: Loading) needs { onset.core.ports.S
 /// At key down, queued behind capture. The language model waits for the dictation's style when the app is still
 /// being read: the style decides which instructions to prime.
 fn Actor.warm_for_dictation(mut a: Actor) needs { Ports } {
-    if a.is_talk() { return }
+    if a.is_talk() {
+        a.connect_for_a_question()
+        return
+    }
     if !a.is_delivery_warmed {
         a.is_delivery_warmed = true
         let _ = start(a.house, Hire { name: "deliver-warm", kin: .WarmUp }, move Work.WarmDelivery)

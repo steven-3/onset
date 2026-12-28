@@ -395,14 +395,14 @@ impl Engine {
         self.run("delete_provider", id)
     }
 
-    pub fn answer(&self, system: &str, user: &str) -> std::result::Result<String, NoAnswer> {
+    pub fn answer(&self, system: &str, user: &str, on_part: world::Parts) -> std::result::Result<String, NoAnswer> {
         #[derive(serde::Deserialize)]
         struct Answered {
             text: String,
             why: Option<String>,
         }
         let asked = serde_json::json!({ "system": system, "user": user });
-        match self.call::<Answered>("answer", &asked) {
+        match world::with_parts(on_part, || self.call::<Answered>("answer", &asked)) {
             Ok(Answered { text, why: None }) => Ok(text),
             Ok(Answered { why, .. }) => Err(match why.as_deref() {
                 Some("Off") => NoAnswer::Off,

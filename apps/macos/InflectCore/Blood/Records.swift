@@ -1296,6 +1296,7 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var agendaRemindersUnasked = ""
     public var agendaRemindersRefused = ""
     public var agendaNotDone = ""
+    public var askThinking = ""
     public var talkToOnset = ""
     public var talkRecord = ""
     public var answersAbout = ""

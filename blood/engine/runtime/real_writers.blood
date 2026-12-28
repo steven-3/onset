@@ -151,10 +151,13 @@ fn Shelf.put_back(s: Shelf, move it: Subscriber) needs { Outside } {
     if move slot is .Some(left) { end_subscriber(move left) }
 }
 
-fn Shelf.ask_plan(s: Shelf, model: str, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
+fn Shelf.ask_plan(s: Shelf, model: str, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
     let own = s.subscriber(model)?
     let account = s.account()
-    let made = try own.client.complete(account, request, is_cancelled, { _ => true })
+    let made = try own.client.complete(account, request, is_cancelled, { words =>
+        on_words(words)
+        true
+    })
     onset.llm.chatgpt.account.leave(move account)
     s.put_back(move own)
     made?
@@ -170,14 +173,34 @@ fn Shelf.prepare(s: Shelf, model: str, deadline: u64) needs { Outside } fails { 
     made?
 }
 
-fn Shelf.ask_service(s: Shelf, source: Source, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
-    if source.config.kind is .ChatGpt { model, .. } { return s.ask_plan(model, request, is_cancelled)? }
+fn Shelf.ask_service(s: Shelf, source: Source, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
+    if source.config.kind is .ChatGpt { model, .. } { return s.ask_plan(model, request, is_cancelled, on_words)? }
+    let client = source.take_client()?
+    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = provide { onset.llm.local.LocalLlama.Helper(s.nobody) } { try client.complete(request, { words =>
+        on_words(words)
+        !is_cancelled()
+    }) }
+    source.put_back(move client)
+    made?
+}
+
+/// The client that was used last, whose connection is open, or a new one while others have them all. `put_back` it.
+fn Source.take_client(source: Source) -> onset.llm.factory.Provider needs { Outside } fails { onset.core.error.InflectError } {
     let idle: Option<onset.llm.factory.Provider> = source.idle.with({ mut idle => idle.clients.try_remove(idle.clients.len().saturating_sub(1)) })
-    let client = if move idle is .Some(it) { it } else { onset.llm.factory.build(source.config, source.models_dir)? }
-    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = provide { onset.llm.local.LocalLlama.Helper(s.nobody) } { try client.complete(request, { _ => !is_cancelled() }) }
+    if move idle is .Some(it) { it } else { onset.llm.factory.build(source.config, source.models_dir)? }
+}
+
+fn Source.put_back(source: Source, move client: onset.llm.factory.Provider) needs { Outside } {
     let slot: Option<onset.llm.factory.Provider> = .Some(client)
     source.idle.with({ mut idle => if move std.mem.replace(mut slot, .None) is .Some(it) { idle.clients.push(move it) } })
     if move slot is .Some(it) { onset.llm.factory.end(move it) }
+}
+
+/// Opens the connection that the next request finds.
+fn Source.connect(source: Source, deadline: u64) needs { Outside } fails { onset.core.error.InflectError } {
+    let client = source.take_client()?
+    let made = try client.warm(deadline)
+    source.put_back(move client)
     made?
 }
 
@@ -218,7 +241,7 @@ pub layer Writers.Real: Writers needs { Outside } {
     fn is_ready_now(writer: Writer) -> bool { writer.shelf.ask({ s => s.is_ready_now(writer) }) ?? false }
     fn is_made_for_dictation(writer: Writer) -> bool { writer.shelf.ask({ s => s.is_made_for_dictation(writer) }) ?? false }
     fn prime(writer: Writer, request: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<(), onset.core.error.InflectError>>({ s => try s.prime(writer, request) }) ?? .Err(gone()))? }
-    fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>>({ s => try s.complete(writer, request, is_cancelled) }) ?? .Err(gone()))? }
+    fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>>({ s => try s.complete(writer, request, is_cancelled, on_words) }) ?? .Err(gone()))? }
     fn cancel(writer: Writer) { let _ = writer.shelf.ask({ s => s.cancel(writer) }) }
 }
 
@@ -303,20 +326,23 @@ fn Shelf.warm(s: Shelf, writer: Writer, deadline: u64) needs { Outside } fails {
         return
     }
     let .Some(source) = move s.source(writer) else { fail gone() }
-    let plan: Option<str> = source.with({ it => if it.config.kind is .ChatGpt { model, .. } { .Some(model.clone()) } else { .None } })
+    let made: Result<(), onset.core.error.InflectError> = source.with({ it => if it.config.kind is .ChatGpt { model, .. } { try s.prepare(model, deadline) } else { try it.connect(deadline) } })
     Shared.release_with(move source, end_source)
-    if plan is .Some(model) { s.prepare(model, deadline)? }
+    made?
 }
 
-fn Shelf.complete(s: Shelf, writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
+fn Shelf.complete(s: Shelf, writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse needs { Outside } fails { onset.core.error.InflectError } {
     if is_cancelled() { fail onset.llm.http.cancelled() }
     if move s.model(writer) is .Some(own) {
-        let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = own.with({ it => try it.model.complete(it.path, request, { _ => !is_cancelled() }) })
+        let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = own.with({ it => try it.model.complete(it.path, request, { words =>
+            on_words(words)
+            !is_cancelled()
+        }) })
         Shared.release_with(move own, end_model)
         return made?
     }
     let .Some(source) = move s.source(writer) else { fail gone() }
-    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = source.with({ it => try s.ask_service(it, request, is_cancelled) })
+    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = source.with({ it => try s.ask_service(it, request, is_cancelled, on_words) })
     Shared.release_with(move source, end_source)
     made?
 }

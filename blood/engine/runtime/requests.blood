@@ -35,7 +35,7 @@ enum Ask {
     TestProvider { id: onset.core.ids.ProviderId, reply: Reply<Result<onset.llm.http.Verdict, onset.core.error.InflectError>> }
     Microphones(Reply<Result<Vec<onset.core.audio.AudioDevice>, onset.core.error.InflectError>>)
     /// A question for the service the user picked for them.
-    Answer { system: str, user: str, reply: Reply<Result<str, NoAnswer>> }
+    Answer { system: str, user: str, reply: Reply<Said> }
     TranscribeFile { path: str, model: Option<onset.core.ids.ModelId>, mode: Option<onset.core.ids.ModeId>, reply: Reply<Result<TranscriptionRun, onset.core.error.InflectError>> }
     PolishText { text: str, mode: Option<onset.core.ids.ModeId>, timeout_ms: Option<u32>, app: Option<onset.core.history.AppContext>, reply: Reply<Result<PolishRun, onset.core.error.InflectError>> }
 }

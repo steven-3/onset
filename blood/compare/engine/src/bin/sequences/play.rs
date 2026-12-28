@@ -180,7 +180,11 @@ pub fn play(acts: &[Act], folder: &Path) -> BTreeMap<&'static str, Vec<String>> 
                 let run = engine.polish_text(act::polished(*which), None, Some(2_000));
                 format!("{:?}", run.map(|it| (it.final_text, it.used_llm, it.fallback_reason, it.model_text)))
             }
-            Act::Ask if !stage.state().is_writing_slow => format!("{:?}", engine.answer("Be short.", "How deep is the harbour?")),
+            Act::Ask if !stage.state().is_writing_slow => {
+                let mut parts = Vec::new();
+                let answer = engine.answer("Be short.", "How deep is the harbour?", &mut |text| parts.push(text.to_owned()));
+                format!("{parts:?} {answer:?}")
+            }
             Act::StopIfNothingWaits => {
                 // The app quits when it may. Here it goes on.
                 let went = engine.stop_if_nothing_waits();

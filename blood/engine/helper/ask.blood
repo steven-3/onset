@@ -22,7 +22,7 @@ pub enum Order {
     /// Takes out this reminder, which Onset added.
     Unmake { id: str }
     Open { id: str }
-    /// With `Engine.answer`. `id` comes back with the answer.
+    /// With `Engine.answer`. `id` comes back with the answer and with every part of it.
     Ask { id: u64, system: str, user: str }
 }
 
@@ -45,7 +45,7 @@ pub enum Done {
 
 priv struct Card {
     alert: onset.engine.helper.Alert
-    /// None while a service is asked.
+    /// None while a service is asked, and while its answer comes.
     until: Option<u64>
     /// It was on the screen.
     is_seen: bool = false
@@ -172,7 +172,25 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     .Nothing
 }
 
+/// The answer to question `id` as far as it has come. `true` when the card changed.
+pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u64, text: str) -> bool {
+    let .Some(asking) = d.ask.asking else { return false }
+    if asking.id != id { return false }
+    let line = onset.engine.helper.ask.question.so_far(text)
+    if line.is_empty() { return false }
+    let alert = card(.Answer, asking.question, line)
+    let is_seen = false
+    if d.ask.card is .Some(old) {
+        if old.alert == alert { return false }
+        is_seen = old.is_seen
+    }
+    d.ask.card = .Some(Card { alert, until: .None, is_seen })
+    true
+}
+
 pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
+    // The card of an answer that came in parts stays, and the pointer may be on it.
+    let has_grown = d.ask.card is .Some(old) && old.is_seen && old.until is .None && old.alert.mark is .Answer
     let alert = match done {
         .Reminded { id } => {
             let .Some(added) = d.ask.adding.take() else { return }
@@ -208,7 +226,7 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
             }
         }
     }
-    d.is_pointed_at = false
+    d.is_pointed_at = d.is_pointed_at && has_grown
     d.ask.show(alert, now)
 }
 

@@ -91,7 +91,7 @@ Not proven: the real question of macOS and a real calendar, because no check may
 The third part answers. With **Settings > Helper > Talk to Onset** on, the user holds a second shortcut and says something to Onset itself. It uses the microphone, the speech model and the bar of a dictation, and no process or timer of its own.
 
 - `crates/inflect-engine/src/runtime/talk.rs` records it. The words go to the app and nowhere else: no paste, no rewrite, no History, no log, also after a cancel or a failure. The field and the window in front are not read.
-- `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes.
+- `crates/inflect-engine/src/helper/ask/` understands it, by rules and in English: `wish.rs` what is wanted, `when.rs` the time, `question.rs` what a service gets. `HelperDesk::talked` answers with an order for the app, and `talk_done` hears how it went. `talk_part` gets an answer while it comes. The Blood engine has the same in `blood/engine/runtime/talk.blood` and `blood/engine/helper/ask`.
 - `HelperAgent.swift` carries it out. `Screenshot.swift` starts the `screencapture` of macOS, and `Agenda.swift` writes the reminder.
 
 The shortcut is Right Command at first. It is beside Right Option, every Mac keyboard has it, and macOS does nothing when it is held alone. Right Control is missing on a MacBook. A modifier alone has to be down for 0.2 seconds before the microphone opens, and another key ends it, so Right Command and C still copies. Keys of hold to talk or of Paste last dictation are refused.

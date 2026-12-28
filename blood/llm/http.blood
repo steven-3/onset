@@ -51,14 +51,28 @@ priv fn is_this_mac(host: str) -> bool {
 /// Sends `body` to `url`, or asks for it when there is none, and waits for the head of the answer,
 /// whatever its status. `deadline` is a time of `std.perf.now_ns`.
 pub fn send(client: onset.os.mac.http.Client, url: str, body: Option<str>, move headers: Vec<(str, str)>, deadline: u64) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
-    let all = move headers
-    all.push(("User-Agent", AGENT))
-    all.push(("Accept-Language", "*"))
     let bytes: Option<Vec<u8>> = match body { .Some(text) => .Some(std.bytes.of_str(text)), .None => .None }
-    match move (try client.send(onset.os.mac.http.Request { url: url.clone(), body: bytes, headers: all }, deadline)) {
+    send_as_onset(client, move onset.os.mac.http.Request { url: url.clone(), body: bytes, headers }, deadline)?
+}
+
+priv fn send_as_onset(client: onset.os.mac.http.Client, move request: onset.os.mac.http.Request, deadline: u64) -> onset.os.mac.http.Answer needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let all = move request
+    all.headers.push(("User-Agent", AGENT))
+    all.headers.push(("Accept-Language", "*"))
+    match move (try client.send(all, deadline)) {
         .Ok(answer) => answer
         .Err(why) => fail transport_failure("HTTP request failed", why, deadline)
     }
+}
+
+/// Leaves a connection to the service open, so that the next request of `client` finds it. It asks for nothing and says
+/// nothing: no key, no model, no words.
+pub fn open_connection(client: onset.os.mac.http.Client, base: BaseUrl, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    if std.perf.now_ns() >= deadline { fail expired() }
+    let answer = send_as_onset(client, move onset.os.mac.http.Request { url: base.text.clone(), is_head: true }, deadline)?
+    defer onset.os.mac.http.close(move answer)
+    // Whatever it answers, there is a connection. It is free again only at the end of the answer.
+    let _ = whole_text(mut answer, MAX_ERROR, deadline)
 }
 
 pub fn expired() -> onset.core.error.InflectError { .Network("request deadline expired") }

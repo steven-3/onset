@@ -3,7 +3,7 @@
 use super::llm_http::{REFUSALS, plain_verdict};
 use crate::table::Module;
 use crate::texts::{Random, changed_json, literals, with_changed_copies};
-use crate::wire::{BROKE, End, Reply, Server, plain};
+use crate::wire::{BROKE, End, Reply, Server, Told, plain};
 use inflect_core::{LlmProvider, LlmRequest, LlmResponse, ProviderId, Result};
 use open_llm::{AnthropicProvider, ConnectionVerdict, GeminiProvider, OpenAiCompatibleProvider};
 use serde::{Deserialize, Serialize};
@@ -117,6 +117,10 @@ impl Provider {
         match self { Self::OpenAi(it) => it.complete(req, on_token), Self::Anthropic(it) => it.complete(req, on_token), Self::Gemini(it) => it.complete(req, on_token) }
     }
 
+    fn warm(&self, deadline: Instant) -> Result<()> {
+        match self { Self::OpenAi(it) => it.warm(deadline), Self::Anthropic(it) => it.warm(deadline), Self::Gemini(it) => it.warm(deadline) }
+    }
+
     fn test(&self, timeout: Duration) -> ConnectionVerdict {
         match self { Self::OpenAi(it) => it.test_connection(timeout), Self::Anthropic(it) => it.test_connection(timeout), Self::Gemini(it) => it.test_connection(timeout) }
     }
@@ -211,6 +215,19 @@ pub fn cases(module: &mut Module) {
         let (value, said) = match verdict { Ok(verdict) => (verdict, String::new()), Err(why) => (json!(null), plain(&why.to_string())) };
         json!({"value": value, "said": said, "seen": server.seen(&work.base)})
     });
+    let warm = |work: &Work| provider(work).and_then(|provider| provider.warm(Instant::now() + Duration::from_millis(work.timeout_ms)));
+    let opened: Vec<Work> = (0..300)
+        .map(|_| {
+            let mut one = work(&mut random, &server, &texts, &changed, true);
+            // An answer to HEAD has no body, whatever the service says.
+            let reply = Reply::new(*random.pick(&[200, 204, 302, 400, 401, 403, 404, 405, 429, 500, 503]), "");
+            one.base = server.script(move |_, _| reply.clone());
+            if random.one_in(20) { one.timeout_ms = 0 }
+            one
+        })
+        .collect();
+    module.case("warm", opened, |work| Told::new(warm(work).map(|()| true), server.seen(&work.base)));
     let nobody = |service: &str| Work { base: "http://127.0.0.1:1".to_owned(), service: service.to_owned(), model: "m".to_owned(), key: "k".to_owned(), system: String::new(), user: String::new(), max_tokens: 0, temperature: 0.0, timeout_ms: 1_000, breaks: false };
+    module.case("warm_nobody", ["openai", "anthropic", "gemini"].map(nobody), |work| plain(&warm(work).unwrap_err().to_string()));
     module.case("nobody", ["openai", "anthropic", "gemini"].map(nobody), |work| plain_verdict(&provider(work).unwrap().test(Duration::from_secs(1))));
 }

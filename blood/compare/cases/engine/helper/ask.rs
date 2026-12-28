@@ -4,7 +4,7 @@
 
 use crate::table::Module;
 use crate::texts::{Random, with_changed_copies};
-use open_engine::helper::ask::question::{Item, Today, ask, day_name, is_about_the_day, shown};
+use open_engine::helper::ask::question::{Item, Today, ask, day_name, is_about_the_day, shown, so_far};
 use open_engine::helper::ask::wish::{Wish, understand};
 use open_engine::{AgendaOffset, AgendaZone};
 use serde::{Deserialize, Serialize};
@@ -155,6 +155,7 @@ pub fn cases(module: &mut Module) {
     };
     let mut said: Vec<String> = (0..30_000).map(|_| answers(&mut random)).collect();
     said.extend(module.some_texts(10_000));
+    module.case("so_far", said.clone(), |text| so_far(text));
     module.case("shown", said, |text| shown(text));
 
     let asked: Vec<Asked> = questions

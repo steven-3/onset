@@ -42,6 +42,16 @@ pub fn end(move p: Provider) needs { onset.os.mac.http.System } {
     }
 }
 
+/// Opens the connection to a service. A model on this computer is loaded through its helper.
+pub fn Provider.warm(p: Provider, deadline: u64) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    match p {
+        .OpenAi(it) => it.warm(deadline)?
+        .Anthropic(it) => it.warm(deadline)?
+        .Gemini(it) => it.warm(deadline)?
+        .Local(_) => ()
+    }
+}
+
 pub fn Provider.complete(p: Provider, req: onset.core.ports.LlmRequest, on_token: str -> bool) -> onset.core.ports.LlmResponse needs { onset.os.mac.http.System, onset.llm.local.LocalLlama } fails { onset.core.error.InflectError } {
     match p {
         .OpenAi(it) => it.complete(req, on_token)?

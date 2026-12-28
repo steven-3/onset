@@ -150,7 +150,7 @@ fn drop_single(move s: Single) {
 
 fn ask_for_one(move s: Single) needs { Writers } {
     let Single { writer, request, is_given_up, to } = move s
-    let made = answer_of(try Writers.complete(writer, request, { => is_given_up.with({ it => it.load(.SeqCst) }) }), MAX_LLM_TOKENS)
+    let made = answer_of(try Writers.complete(writer, request, { => is_given_up.with({ it => it.load(.SeqCst) }) }, { _ => () }), MAX_LLM_TOKENS)
     Shared.release(move is_given_up)
     let _ = to.try_send(made).is_ok()
     std.sync.Sink.release(move to)

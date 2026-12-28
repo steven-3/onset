@@ -33,6 +33,10 @@ func say<Value>(_ name: String, _ value: @autoclosure () throws -> Value) {
     do { print(name, plain(String(reflecting: try value()))) } catch { print(name, "FAILED", plain(String(reflecting: error))) }
 }
 
+final class Parts: FfiAnswerParts {
+    func onPart(text: String) { print("part", text) }
+}
+
 final class Listener: FfiEngineObserver, @unchecked Sendable {
     private let lock = NSLock()
     private var all: [String] = []
@@ -240,6 +244,8 @@ func desk() {
         let order = desk.talked(words: words, choice: agenda, service: "Claude", zone: zone, now: now + 400_000)
         say("talked \(words)", order)
         if case let .ask(id, _, _) = order {
+            say("talkPart", desk.talkPart(id: id, text: "**Because of"))
+            say("talkPart", desk.talkPart(id: id + 1, text: "Late"))
             desk.talkDone(done: .answered(id: id, answer: "Because of the air."), now: now + 401_000)
             say("view answer", desk.view(choice: agenda, screen: screen, now: now + 401_000))
             desk.talkDone(done: .notAnswered(id: id, why: .offline), now: now + 401_000)
@@ -328,11 +334,11 @@ func engine(_ engine: InflectHandle, _ listener: Listener) {
         say("testProvider", try engine.testProvider(id: saved.id))
         saved.name = "Ours"
         say("updateProvider", try engine.updateProvider(config: saved))
-        say("answer", engine.answer(id: 9, system: "s", user: "u"))
+        say("answer", engine.answer(id: 9, system: "s", user: "u", parts: Parts()))
         var settings = engine.settings()
         (settings.helper.answers, settings.helper.talk) = (saved.id, true)
         say("updateSettings", try engine.updateSettings(settings: settings))
-        say("answer", engine.answer(id: 9, system: "s", user: "u"))
+        say("answer", engine.answer(id: 9, system: "s", user: "u", parts: Parts()))
         say("deleteProvider", try engine.deleteProvider(id: saved.id))
         say("deleteProvider", try engine.deleteProvider(id: saved.id))
     }
@@ -506,7 +512,7 @@ case "traps":
     say("status", engine.status())
     say("stop", try engine.stop())
     say("listVocab", try engine.listVocab())
-    say("answer", engine.answer(id: 1, system: "", user: ""))
+    say("answer", engine.answer(id: 1, system: "", user: "", parts: Parts()))
     say("coreVersion", coreVersion())
     let desk = FfiHelperDesk(servers: [], told: [])
     say("known", desk.known())

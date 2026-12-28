@@ -107,10 +107,45 @@ priv fn check(w: Work) -> Checked needs { onset.os.mac.http.System } {
     }
 }
 
+priv fn warmed(w: Work) needs { onset.os.mac.http.System } fails { onset.core.error.InflectError } {
+    let id = onset.core.ids.ProviderId { text: w.service.clone() }
+    let deadline = std.perf.now_ns() + w.timeout_ms * 1_000_000
+    match w.service {
+        "anthropic" => {
+            let p = onset.llm.anthropic.Anthropic.new(id, w.base, w.model, w.key)?
+            defer p.end()
+            p.warm(deadline)?
+        }
+        "gemini" => {
+            let p = onset.llm.gemini.Gemini.new(id, w.base, w.model, w.key)?
+            defer p.end()
+            p.warm(deadline)?
+        }
+        _ => {
+            let p = onset.llm.openai.OpenAi.new(id, "${w.base}/v1", w.model, .Some(w.key.clone()))?
+            defer p.end()
+            p.warm(deadline)?
+        }
+    }
+}
+
+priv fn warm(w: Work) -> compare.wire.Told<bool> needs { onset.os.mac.http.System } {
+    let result: Result<bool, onset.core.error.InflectError> = try {
+        warmed(w)?
+        true
+    }
+    compare.wire.told(move result, seen(w.base))
+}
+
+/// Without a server nobody can say what was asked.
+priv fn warm_nobody(w: Work) -> str needs { onset.os.mac.http.System } { if (try warmed(w)) is .Err(why) { compare.wire.plain("$why") } else { "" } }
+
 priv fn table(name: str, mut c: compare.Call) needs { onset.os.mac.http.System } {
     match name {
         "complete" => c.run<Work, Answer>(complete)
         "check" => c.run<Work, Checked>(check)
+        "warm" => c.run<Work, compare.wire.Told<bool>>(warm)
+        "warm_nobody" => c.run<Work, str>(warm_nobody)
         "nobody" => c.run<Work, Option<onset.llm.http.Verdict>> { w => (try verdict(w)).ok() }
         _ => {}
     }
