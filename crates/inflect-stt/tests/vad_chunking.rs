@@ -210,6 +210,9 @@ fn context_prompt_tail_truncates_on_word_boundary_and_strips_control_tokens() {
         Some("hello  world".to_owned())
     );
     let long = "alpha beta gamma delta epsilon zeta";
+    // One that never ends stays, and nothing before it is said twice.
+    let unfinished = context_prompt_tail("say <|en|> hello <| world", 100);
+    assert_eq!(unfinished, Some("say  hello <| world".to_owned()));
     let tail = context_prompt_tail(long, 15).expect("tail");
     assert!(tail.len() <= 15);
     assert!(tail.ends_with("zeta"));

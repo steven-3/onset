@@ -91,7 +91,7 @@ pub mod model {
     pub struct LlamaChatMessage(pub String, pub String);
     impl LlamaChatMessage {
         pub fn new(role: String, content: String) -> Result<Self, String> {
-            if content.contains('\0') { Err("null".to_owned()) } else { Ok(Self(role, content)) }
+            if content.contains('\0') { Err("it holds a null character".to_owned()) } else { Ok(Self(role, content)) }
         }
     }
     pub struct LlamaChatTemplate(pub String);

@@ -463,6 +463,7 @@ fn strip_control_tokens(input: &str) -> String {
         if let Some(close) = after_open.find("|>") {
             rest = &after_open[close + 2..];
         } else {
+            rest = &rest[open..];
             break;
         }
     }
