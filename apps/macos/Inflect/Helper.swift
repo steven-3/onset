@@ -119,22 +119,52 @@ struct ComingUp: View {
     }
 }
 
+/// The same still, textured pose as the menu bar companion.
+struct BuddyPortrait: View {
+    var body: some View {
+        let face = Buddy.idle.shape()
+        Canvas { drawing, size in
+            drawing.withCGContext { context in
+                context.translateBy(x: 0, y: size.height)
+                context.scaleBy(x: 1, y: -1)
+                face.draw(at: CGPoint(x: size.width / 2, y: size.height / 2), width: size.width, in: context)
+            }
+        }.frame(width: Space.block, height: Space.block).accessibilityHidden(true)
+    }
+}
+
 struct BuddyPage: View {
     @Environment(Store.self) private var store
-    @State private var connecting = false
+    @State private var sheet: ConnectionSheet?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader("Blood Buddy")
+            HStack(spacing: Space.card) {
+                BuddyPortrait()
+                VStack(alignment: .leading, spacing: Space.optical) {
+                    Text(CoreCopy.buddyName).font(Type.page).tracking(DesignTokens.TypeSize.trackingPage * TypeSize.page)
+                        .accessibilityAddTraits(.isHeader)
+                    let shortcut = store.settings.helper.talkShortcut.display
+                    Text(store.settings.helper.talk ? "Hold \(shortcut) to ask about your day or set a reminder." :
+                            "Turn on voice control below, then hold \(shortcut) to ask about your day.")
+                        .font(Type.body).muted()
+                }
+            }.padding(.top, Space.row).frame(height: LayoutSize.header)
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.section) {
                     CardGroup("Connections") {
                         let items = connections
                         ForEach(items) { item in
                             if item.id != items.first?.id { Rule(inset: Space.row + LayoutSize.appIcon + Space.gap) }
-                            ConnectionRow(item: item)
+                            ConnectionRow(item: item) { sheet = store.act(on: item) }
                         }
                     }
+                    HStack(spacing: Space.small) {
+                        ForEach(["What’s next?", "What’s on tomorrow?", "What’s still open?"], id: \.self) { example in
+                            Text(example).pill()
+                        }
+                    }.padding(.leading, Space.unit).accessibilityElement(children: .combine)
+                        .accessibilityLabel("Try asking Buddy")
                     TalkGroup()
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda
@@ -143,7 +173,12 @@ struct BuddyPage: View {
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()
         }
-        .sheet(isPresented: $connecting) { HelperSheet() }
+        .sheet(item: $sheet) { stage in
+            switch stage {
+            case .t3Code(let address): HelperSheet(address: address)
+            case .machines: MachineSheet()
+            }
+        }
         .onAppear(perform: look)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
     }
@@ -152,56 +187,58 @@ struct BuddyPage: View {
         if store.settings.helper.calendar || store.settings.helper.reminders { store.askHelper(.look) }
     }
 
-    private var connections: [BuddyConnection] {
-        [machines, source("helper.calendar", .calendar, \.calendar, store.helper.calendar),
-         source("helper.reminders", .reminders, \.reminders, store.helper.reminders)]
+    /// Blood owns the copy, order, and actions. The Rust engine and the demo still
+    /// send separate machine and access records, with no connection list.
+    private var connections: [FfiConnection] {
+        let helper = store.helper
+        if !helper.connections.isEmpty { return helper.connections }
+        return [machines, source("calendar", .calendar, helper.calendar), source("reminders", .reminders, helper.reminders)]
     }
 
-    private var machines: BuddyConnection {
+    private var machines: FfiConnection {
         let name = SettingMeta.groupLabel("helper.waiting")
         let helper = store.helper
         let id = "t3_code"
         guard helper.support == .ready else {
-            return BuddyConnection(id: id, name: name, state: .unavailable,
-                                   line: helper.support == .oldSystem ? CoreCopy.helperOldSystem : CoreCopy.helperNotBuilt)
+            return FfiConnection(id: id, name: name, state: .notInstalled,
+                                 line: helper.support == .oldSystem ? CoreCopy.helperOldSystem : CoreCopy.helperNotBuilt, action: nil)
         }
-        let connected = helper.view.machines.map(\.name)
-        let line = connected.isEmpty ? CoreCopy.helperAbout : connected.formatted(.list(type: .and))
-        return BuddyConnection(id: id, name: name, state: connected.isEmpty ? .off : .on,
-                               line: helper.view.notRevoked ? CoreCopy.helperNotRevoked : line,
-                               action: .init(label: connected.isEmpty ? CoreCopy.helperConnect : CoreCopy.helperConnectAnother,
-                                             identifier: "helper.servers", perform: { connecting = true }))
+        if let machine = helper.view.machines.first(where: \.needsSignIn) {
+            return FfiConnection(id: id, name: name, state: .needsYou, line: machine.line,
+                                 action: .init(step: .signIn(server: machine.server), label: CoreCopy.helperSignInAgain))
+        }
+        if let machine = helper.view.machines.first {
+            return FfiConnection(id: id, name: name, state: machine.trouble ? .needsYou : .on,
+                                 line: machine.name + " · " + machine.line, action: .init(step: .manage, label: CoreCopy.serviceManage))
+        }
+        return FfiConnection(id: id, name: name, state: .off,
+                             line: helper.view.notRevoked ? CoreCopy.helperNotRevoked : CoreCopy.helperAbout,
+                             action: .init(step: .connect, label: CoreCopy.helperConnect))
     }
 
-    private func source(_ id: String, _ kind: AgendaKind, _ path: WritableKeyPath<HelperChoice, Bool>,
-                        _ access: AgendaAccess?) -> BuddyConnection {
-        let on = store.settings.helper[keyPath: path]
-        let trouble = on ? kind.trouble(access) : nil
-        func set(_ value: Bool) {
-            store.update { $0.helper[keyPath: path] = value }
-            if value { store.askHelper(.allow(kind)) }
-        }
-        let state: BuddyConnection.State
-        let action: BuddyConnection.Action
-        if !on {
+    private func source(_ id: String, _ kind: AgendaKind, _ access: AgendaAccess?) -> FfiConnection {
+        let setting = "helper." + id
+        let state: FfiConnectionState
+        let action: FfiConnectionAction?
+        switch access {
+        case nil:
             state = .off
-            action = .init(label: CoreCopy.serviceConnect, identifier: id, perform: { set(true) })
-        } else if access == nil || access == .asking {
+            action = .init(step: .connect, label: CoreCopy.serviceConnect)
+        case .asking:
             state = .connecting
-            action = .init(label: CoreCopy.serviceDisconnect, identifier: id, destructive: true, perform: { set(false) })
-        } else if access == .unasked {
+            action = nil
+        case .unasked:
             state = .needsYou
-            action = .init(label: CoreCopy.agendaAllow, identifier: id, perform: { store.askHelper(.allow(kind)) })
-        } else if access == .refused || access == .limited, let page = kind.systemSettings {
+            action = .init(step: .allow, label: CoreCopy.agendaAllow)
+        case .refused, .limited:
             state = .needsYou
-            action = .init(label: CoreCopy.agendaSystemSettings, identifier: id, perform: { NSWorkspace.shared.open(page) })
-        } else {
+            action = .init(step: .systemSettings, label: CoreCopy.agendaSystemSettings)
+        case .granted:
             state = .on
-            action = .init(label: CoreCopy.serviceDisconnect, identifier: id, destructive: true, perform: { set(false) })
+            action = .init(step: .disconnect, label: CoreCopy.serviceDisconnect)
         }
-        return BuddyConnection(id: kind == .calendar ? "calendar" : "reminders", name: SettingMeta.label(id),
-                               state: state, line: trouble ?? SettingMeta.help(id), action: action,
-                               disconnect: state == .needsYou ? { set(false) } : nil)
+        return FfiConnection(id: id, name: SettingMeta.label(setting), state: state,
+                             line: kind.trouble(access) ?? SettingMeta.help(setting), action: action)
     }
 
     private var agenda: some View {
@@ -224,36 +261,25 @@ struct BuddyPage: View {
     }
 }
 
-private struct BuddyConnection: Identifiable {
-    enum State { case unavailable, off, connecting, on, needsYou }
-    struct Action {
-        let label: String
-        let identifier: String
-        var destructive = false
-        let perform: () -> Void
-    }
-    let id: String
-    let name: String
-    let state: State
-    let line: String
-    var action: Action?
-    var disconnect: (() -> Void)?
-
+private extension FfiConnection {
     var bundleId: String? {
         switch id {
         case "t3_code": "com.t3tools.t3code"
         case "claude_code": "com.anthropic.claudefordesktop"
         case "codex": "com.openai.codex"
-        case "grok": "ai.x.grok"
+        case "grok", "grok_bot": "ai.x.grok"
         case "calendar": "com.apple.iCal"
         case "reminders": "com.apple.reminders"
         default: nil
         }
     }
+
+    var settingId: String { id == "t3_code" ? "helper.servers" : "helper." + id }
 }
 
 private struct ConnectionRow: View {
-    let item: BuddyConnection
+    let item: FfiConnection
+    let perform: () -> Void
 
     var body: some View {
         HStack(spacing: Space.gap) {
@@ -266,35 +292,23 @@ private struct ConnectionRow: View {
                     } else if item.state == .needsYou {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(Onset.warning)
                     }
-                    Text(item.line).font(Type.body).muted().fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: item.line).font(Type.body).muted().fixedSize(horizontal: false, vertical: true)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let action = item.action {
-                Group {
-                    if item.state == .on {
-                        Menu {
-                            if action.destructive {
-                                Button(action.label, systemImage: "minus.circle", role: .destructive, action: action.perform)
-                            } else {
-                                Button(action.label, action: action.perform)
-                            }
-                        } label: {
-                            Label(CoreCopy.serviceConnected, systemImage: "checkmark")
-                        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.other)
-                    } else if action.destructive {
-                        Button(action.label, systemImage: "minus.circle", role: .destructive, action: action.perform)
-                    } else if let disconnect = item.disconnect {
-                        Button(action.label, action: action.perform)
-                            .contextMenu {
-                                Button(CoreCopy.serviceDisconnect, systemImage: "minus.circle", role: .destructive, action: disconnect)
-                            }
-                            .accessibilityAction(named: Text(CoreCopy.serviceDisconnect), disconnect)
-                    } else {
-                        Button(action.label, action: action.perform)
-                    }
+                if action.step == .disconnect {
+                    Menu {
+                        Button(action.label, systemImage: "minus.circle", role: .destructive, action: perform)
+                    } label: {
+                        Label(CoreCopy.serviceConnected, systemImage: "checkmark")
+                    }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.other).fixedSize()
+                        .accessibilityIdentifier(item.settingId)
+                        .accessibilityLabel("\(CoreCopy.serviceConnected) \(item.name)")
+                } else {
+                    Button(action.label, action: perform).fixedSize()
+                        .accessibilityIdentifier(item.settingId)
+                        .accessibilityLabel("\(action.label) \(item.name)")
                 }
-                .accessibilityIdentifier(action.identifier).fixedSize()
-                .accessibilityLabel("\(item.state == .on ? CoreCopy.serviceConnected : action.label) \(item.name)")
             }
         }.padding(.horizontal, Space.row).padding(.vertical, Space.inset)
             .frame(minHeight: LayoutSize.settingRowHelp)
@@ -322,7 +336,7 @@ struct TalkGroup: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        CardGroup(SettingMeta.groupLabel("helper.talk")) {
+        Card {
             SettingToggle("helper.talk", store.binding(\.helper.talk))
             Rule()
             // Also while it is off, so that keys another shortcut has can be changed first.
@@ -359,26 +373,49 @@ struct TalkGroup: View {
     }
 }
 
-/// T3 Code in Buddy: the connected machines, and which alerts they give.
+/// Alerts are available once a machine is connected.
 struct HelperGroup: View {
     @Environment(Store.self) private var store
-    @State private var again: HelperMachine?
-    @State private var leaving: HelperMachine?
 
     var body: some View {
-        let helper = store.helper
-        let machines = helper.view.machines
         CardGroup(SettingMeta.groupLabel("helper.waiting"), about: CoreCopy.helperAbout) {
-            ForEach(machines, id: \.server) { machine in
-                row(machine)
-                Rule()
-            }
             SettingToggle("helper.waiting", store.binding(\.helper.waiting))
             Rule()
             SettingToggle("helper.finished", plain: true, store.binding(\.helper.finished))
             Rule()
             SettingToggle("helper.failed", plain: true, store.binding(\.helper.failed))
         }
+    }
+}
+
+struct MachineSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var connecting = false
+    @Environment(Store.self) private var store
+    @State private var again: HelperMachine?
+    @State private var leaving: HelperMachine?
+
+    var body: some View {
+        let machines = store.helper.view.machines
+        SheetPage(SettingMeta.groupLabel("helper.waiting")) {
+            if !machines.isEmpty {
+                ScrollView {
+                    Card {
+                        ForEach(machines, id: \.server) { machine in
+                            if machine.server != machines.first?.server { Rule() }
+                            row(machine)
+                        }
+                    }
+                }.scrollerInMargin(Space.menu).frame(maxHeight: LayoutSize.sheetList)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if store.helper.view.notRevoked { Text(CoreCopy.helperNotRevoked).muted() }
+        } buttons: {
+            Button(CoreCopy.helperConnectAnother, systemImage: "plus") { connecting = true }
+            Spacer()
+            Button("Done") { dismiss() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
+        }
+        .sheet(isPresented: $connecting) { HelperSheet() }
         .motion(machines)
         .sheet(item: $again) { HelperSheet(address: $0.server) }
         .confirmationDialog(serviceDisconnectQuestion(name: leaving?.name ?? ""),

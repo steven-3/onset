@@ -46,7 +46,13 @@ struct WindowGlass: View {
             if solid {
                 Onset.canvas
             } else {
-                DesktopMaterial()
+                // Clear glass already samples the desktop. A second sidebar material
+                // beneath it would tint the picture twice and flatten every colour.
+                if #available(macOS 26, *) {
+                    Color.clear.glassEffect(.clear, in: .rect(cornerRadius: Radius.window))
+                } else {
+                    DesktopMaterial()
+                }
                 if let rail {
                     PageTint(rail: rail, inset: GlassToken.inset, radius: GlassToken.sidebarRadius)
                         .fill(Onset.pageTint, style: FillStyle(eoFill: true))
@@ -89,11 +95,10 @@ private struct GlassBackground<S: InsettableShape>: View {
             if solid {
                 shape.fill(part.opaque)
             } else {
-                if part == .sheet || part == .popover {
-                    DesktopMaterial().clipShape(shape)
-                }
                 if #available(macOS 26, *) {
                     Color.clear.glassEffect(part == .search ? .regular : .clear, in: shape)
+                } else if part == .sheet || part == .popover {
+                    DesktopMaterial().clipShape(shape)
                 }
                 shape.fill(part.tint)
             }

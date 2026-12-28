@@ -38,7 +38,7 @@ enum Contrast {
                 let selection = over(GlassToken.highlight, rail)
                 check("navigation/glass", Ink.color(GlassToken.navigation), rail, 4.5)
                 check("active/glass", Ink.text, selection, 4.5)
-                check("symbol/glass", Ink.link, selection, 3)
+                check("symbol/glass", Ink.color(GlassToken.sidebarSymbol), selection, 3)
                 let page = over(GlassToken.page, desktop)
                 let popup = over(GlassToken.popover, desktop)
                 for (role, fg) in labels.sorted(by: { $0.key < $1.key }) {

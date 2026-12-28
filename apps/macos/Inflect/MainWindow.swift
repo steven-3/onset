@@ -41,9 +41,21 @@ private struct Sidebar: View {
             Spacer(minLength: Space.small)
             state.padding(.horizontal, Space.inset)
         }.padding(.horizontal, Space.gap)
-            .padding(.bottom, GlassToken.ditherHeight + Space.small)
-            .overlay(alignment: .bottom) {
-                BloodRise().frame(height: GlassToken.ditherHeight).opacity(GlassToken.ditherOpacity)
+            .padding(.bottom, GlassToken.sidebarRise / 2)
+            .background(alignment: .bottom) {
+                BloodRise().frame(height: GlassToken.sidebarRise)
+                    .opacity(GlassToken.sidebarRiseOpacity)
+                    .mask(alignment: .bottom) {
+                        // Let the dots climb the outside edge, leaving clear space under the status.
+                        VStack(spacing: 0) {
+                            HStack(spacing: 0) {
+                                Spacer()
+                                LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: compact ? Space.inset : Space.block)
+                            }
+                            Rectangle().frame(height: GlassToken.sidebarRise / 2 - Space.small)
+                        }
+                    }
             }.clipShape(.rect(cornerRadius: GlassToken.sidebarRadius))
     }
 
@@ -51,8 +63,14 @@ private struct Sidebar: View {
         let active = item == store.section
         return Button { store.section = item } label: {
             HStack(spacing: Space.inset) {
-                Image(systemName: item.symbol).font(Type.label.weight(DesignTokens.TypeWeight.medium)).frame(width: Space.menu)
-                    .foregroundStyle(active ? Onset.link : Onset.navigation)
+                Group {
+                    if item == .buddy {
+                        Image(nsImage: Buddy.idle.image).renderingMode(.template).resizable().scaledToFit()
+                            .frame(width: Space.row, height: Space.row)
+                    } else {
+                        Image(systemName: item.symbol).font(Type.label.weight(DesignTokens.TypeWeight.medium))
+                    }
+                }.frame(width: Space.menu).foregroundStyle(active ? Onset.sidebarSymbol : Onset.navigation)
                 if !compact {
                     Text(item.rawValue)
                         .font(Type.label.weight(active ? DesignTokens.TypeWeight.semibold : DesignTokens.TypeWeight.regular))

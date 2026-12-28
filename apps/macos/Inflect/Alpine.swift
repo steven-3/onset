@@ -79,6 +79,7 @@ enum Onset {
     static let highlight = Color(nsColor: Ink.color(GlassToken.highlight))
     static let press = Color(nsColor: Ink.color(GlassToken.press))
     static let groove = Color(nsColor: Ink.color(GlassToken.groove))
+    static let sidebarSymbol = Color(nsColor: Ink.color(GlassToken.sidebarSymbol))
     static let navigation = Color(nsColor: Ink.color(GlassToken.navigation))
     static let canvas = Color(nsColor: Ink.canvas)
     static let rail = Color(nsColor: Ink.rail)

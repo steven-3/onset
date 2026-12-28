@@ -10,7 +10,7 @@ enum SectionName: String, CaseIterable {
         case .modes: "slider.horizontal.3"
         case .vocabulary: "character.book.closed"
         case .models: "square.stack.3d.up"
-        case .buddy: "waveform.bubble"
+        case .buddy: "bubble.left"
         case .settings: "gearshape"
         }
     }

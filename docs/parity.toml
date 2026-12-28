@@ -448,7 +448,7 @@ id = "t3-code-alerts"
 group = "ui"
 title = "Alerts when a T3 Code thread waits, has finished or has failed"
 settings = ["helper.waiting", "helper.finished", "helper.failed"]
-mac = { status = "partial", note = ", off until a T3 Code is connected on the Buddy page. A thread that waits shows its question for 12 seconds, with Open and Later, and stays in the menu until it is answered. The helper pairs each state with a symbol and a colour. Finished and failed threads have Open. Several are one alert. Never during a dictation, while the Mac is locked or while its screen is recorded or shared. macOS does not tell Onset about a Focus, so an alert also comes during one. Needs macOS 14.4", checked = "Engine tests of the rules (`inflect-engine/src/helper/tests.rs`). Behavior check (`apps/macos/Checks/Behavior.swift`)" }
+mac = { status = "partial", note = ", off until a T3 Code is connected on the Buddy page. Manage opens its machines in a sheet. A thread that waits shows its question for 12 seconds, with Open and Later, and stays in the menu until it is answered. The helper pairs each state with a symbol and a colour. Finished and failed threads have Open. Several are one alert. Never during a dictation, while the Mac is locked or while its screen is recorded or shared. macOS does not tell Onset about a Focus, so an alert also comes during one. Needs macOS 14.4", checked = "Engine tests of the rules (`inflect-engine/src/helper/tests.rs`). Behavior check (`apps/macos/Checks/Behavior.swift`)" }
 windows = { status = "not-started", note = "the rules are in the engine already. The helper is only built for the Mac", checked = "" }
 ios = { status = "not-started", note = "", checked = "" }
 

@@ -237,10 +237,10 @@ extension SnapshotRenderer {
                 client.deleteProvider(plan.id)
                 store.reload()
             }
-            try workspace("buddy", .buddy)
+            try workspace("buddy", .buddy, height: GlassToken.fullBuddy)
             for tab in SettingsTab.allCases {
                 store.tab = tab
-                try workspace(String(describing: tab), .settings, height: tab == .general ? Self.wholePage : LayoutSize.window.height)
+                try workspace(String(describing: tab), .settings, height: tab == .general ? GlassToken.fullSettings : LayoutSize.window.height)
             }
             for step in [SetupStep.welcome, .access, .model, .test, .buddy] {
                 try render("setup-\(step)") {
@@ -354,11 +354,11 @@ extension SnapshotRenderer {
                                       ("update-failed", .failed(.replaceByHand, releasesUrl: ""))] {
                     store.engine.observer?(.updateStateChanged(state))
                     try menu("menu-" + name)
-                    try workspace("general-" + name, .settings, height: Self.wholePage)
+                    try workspace("general-" + name, .settings, height: GlassToken.fullSettings)
                 }
                 store.engine.observer?(.updateStateChanged(.idle))
                 store.update { $0.pasteLast.enabled = true }
-                try workspace("general-paste-last", .settings, height: Self.wholePage)
+                try workspace("general-paste-last", .settings, height: GlassToken.fullSettings)
                 store.update { $0.pasteLast.enabled = false }
                 if let client = store.engine as? MockEngineClient,
                    let model = store.catalog.first(where: { $0.kind == .speaker }),
@@ -368,7 +368,7 @@ extension SnapshotRenderer {
                                           ("failed", .failed(message: "Check your internet connection, then try again."))] {
                         store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
                             downloadedBytes: model.sizeBytes * 38 / 100, totalBytes: model.sizeBytes, phase: phase)))
-                        try workspace("general-own-voice-" + name, .settings, height: Self.wholePage)
+                        try workspace("general-own-voice-" + name, .settings, height: GlassToken.fullSettings)
                     }
                     store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
                         downloadedBytes: model.sizeBytes, totalBytes: model.sizeBytes, phase: .completed)))
@@ -376,7 +376,7 @@ extension SnapshotRenderer {
                     let speech = store.settings.speechModel
                     client.install(other)
                     store.update { $0.speechModel = other.id }
-                    try workspace("general-own-voice-unavailable", .settings, height: Self.wholePage)
+                    try workspace("general-own-voice-unavailable", .settings, height: GlassToken.fullSettings)
                     store.update { $0.speechModel = speech }
                     store.perform { try $0.deleteModel(other.id) }
                 }
@@ -584,7 +584,7 @@ extension SnapshotRenderer {
                               reminders: [Sample.reminder("9:00", "Water the plants"), Sample.reminder("14:00", "Call the bank"), Sample.reminder(nil, "Pay rent")])
         let question = "How far is the moon?"
         let answer = "About 384,400 km on average. Light takes just over a second to travel from the moon to Earth."
-        try conversation(to: folder, question: question, answer: answer)
+        if pages.isEmpty { try conversation(to: folder, question: question, answer: answer) }
         let said: [(String, ((UInt64) -> FfiTalkDone)?, String?)] = [
             ("What’s next?", nil, nil),
             ("Did I forget something?", nil, nil),
@@ -701,7 +701,7 @@ extension SnapshotRenderer {
             sample.agenda("9:52", items)
             client.helper = HelperState(view: sample.view())
             try writePair(to: folder, name: name) {
-                ZStack { Onset.desktop; MenuPopover(open: { _ in }, setup: {}, demo: {}).windowSurface() }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; MenuPopover(open: { _ in }, setup: {}, demo: {}).windowSurface() }.onset(store).environment(\.appearsActive, true)
             }
         }
 
@@ -798,6 +798,7 @@ extension SnapshotRenderer {
             }
             shows(sample)
             try settings(event.replacingOccurrences(of: "_", with: "-"))
+            if event == "connected" { try picture("machines") { MachineSheet() } }
         }
 
         // The sheet from the address to the name.

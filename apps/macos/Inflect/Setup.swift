@@ -35,9 +35,8 @@ struct Setup: View {
                 case .model: modelChoice
                 case .test: test
                 case .buddy:
-                    Image(nsImage: Buddy.idle.image).resizable().scaledToFit()
-                        .frame(width: Space.block, height: Space.block).accessibilityHidden(true)
-                    heading("Meet Blood Buddy", "Get alerts from your apps or hold a shortcut to ask a question.")
+                    BuddyPortrait()
+                    heading("Meet \(CoreCopy.buddyName)", "Get alerts from your apps or hold a shortcut to ask a question.")
                 }
                 Button(nextTitle, action: advance)
                     .buttonStyle(step == .test && !hasTried && text.isEmpty ? .quiet : .main)
