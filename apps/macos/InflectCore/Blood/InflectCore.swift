@@ -301,6 +301,9 @@ public final class FfiHelperDesk: Sendable {
 
     public func connect(address: String) -> Data { (try? frame("connect", address)) ?? Data() }
 
+    /// See `Desk.connections` in blood/engine/helper/connections.blood.
+    public func connections(around: FfiConnectionsAround) -> [FfiConnection] { (try? ask("connections", around)) ?? [] }
+
     public func disconnect(server: String) -> Data { (try? frame("disconnect", server)) ?? Data() }
 
     public func ended() { try? order("ended") }

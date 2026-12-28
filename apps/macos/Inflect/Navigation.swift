@@ -2,21 +2,22 @@ import Foundation
 
 enum SectionName: String, CaseIterable {
     case history = "History", modes = "Modes", vocabulary = "Vocabulary"
-    case models = "Models", settings = "Settings"
+    case models = "Models", buddy = "Buddy", settings = "Settings"
 
     var symbol: String {
         switch self {
         case .history: "clock.arrow.circlepath"
         case .modes: "slider.horizontal.3"
-        case .vocabulary: "book.closed"
-        case .models: "square.2.layers.3d"
+        case .vocabulary: "character.book.closed"
+        case .models: "square.stack.3d.up"
+        case .buddy: "bubble.left"
         case .settings: "gearshape"
         }
     }
 }
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", helper = "Helper", privacy = "Privacy", about = "About"
+    case general = "General", privacy = "Privacy", about = "About"
 }
 
 extension Store {

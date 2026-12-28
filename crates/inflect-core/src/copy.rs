@@ -105,7 +105,8 @@ pub fn learned_word(term: &str) -> String {
 }
 pub const UNDO: &str = "Undo";
 /// Under "Write only my voice".
-pub const OWN_VOICE_ABOUT: &str = "Leaves out the TV and people softer than you. After each start Onset learns your voice first, while nobody else talks, and never saves it.";
+pub const OWN_VOICE_ABOUT: &str =
+    "Leaves out the TV and quieter people. Learns your voice after each start and never saves it.";
 
 /// Before its download. The speaker model has no row on the page Models, so this names it.
 pub const OWN_VOICE_MODEL: &str = "Downloads Nemotron 3 Diarization (108 MB, OpenMDW 1.1 license).";
@@ -879,8 +880,7 @@ pub fn helper_waiting_count(count: u64) -> String {
     helper_count(count, 0, 0, 0)
 }
 
-pub const HELPER_ABOUT: &str = "Onset tells you when a thread waits for you, has finished or has \
-     failed. It only reads, unless you let Buddy answer threads.";
+pub const HELPER_ABOUT: &str = "Tells you when a thread waits for you, has finished or has failed.";
 pub const HELPER_CONNECT: &str = "Connect…";
 pub const HELPER_CONNECT_TITLE: &str = "Connect T3 Code";
 pub const HELPER_CONNECT_ANOTHER: &str = "Another machine";
@@ -931,7 +931,7 @@ pub fn helper_connected(name: &str) -> String {
 // What the user asks about their threads and says to one (docs/HELPER.md).
 pub const THREADS_LOOKING: &str = "Looking in T3 Code…";
 pub const THREADS_NOT_CONNECTED: &str = "No T3 Code is connected";
-pub const THREADS_NOT_CONNECTED_ABOUT: &str = "Connect it in Settings, under Helper.";
+pub const THREADS_NOT_CONNECTED_ABOUT: &str = "Connect it on the Buddy page.";
 pub const THREADS_NO_REPLY: &str = "T3 Code did not answer";
 pub const THREADS_NO_REPLY_ABOUT: &str =
     "Check that the machine is awake and that T3 Code runs on it.";
@@ -959,7 +959,7 @@ pub const THREADS_WHICH: &str = "Which thread?";
 pub const THREADS_NO_WORDS: &str = "Nothing is written in this thread yet.";
 pub const THREADS_WRITING_OFF: &str = "Buddy may only read your threads";
 pub const THREADS_WRITING_OFF_ABOUT: &str =
-    "Turn on “Let Buddy answer threads” in Settings, under Helper. Nothing was sent.";
+    "Turn on “Let Buddy answer threads” on the Buddy page. Nothing was sent.";
 pub const THREADS_NOT_ALLOWED: &str = "T3 Code has not allowed Buddy to write";
 pub const THREADS_NOT_ALLOWED_ABOUT: &str = "Allow it in your browser and pick Full access there. With less, Buddy can only write to threads that ask before they act.";
 pub const THREADS_ALLOW: &str = "Allow in browser";
@@ -1022,6 +1022,24 @@ pub fn threads_sent_to(title: &str) -> String {
     format!("Sent to “{title}”")
 }
 
+// What Onset is connected to, one row each (docs/HELPER.md).
+pub const CONNECTION_T3_CODE: &str = "T3 Code";
+pub const CONNECTION_T3_CODE_ABOUT: &str =
+    "Tells you when a thread waits for you, has finished or has failed.";
+pub const CONNECTION_CALENDAR: &str = "Calendar";
+pub const CONNECTION_CALENDAR_ABOUT: &str = "Tells you before events, flights and early starts.";
+pub const CONNECTION_REMINDERS: &str = "Reminders";
+pub const CONNECTION_REMINDERS_ABOUT: &str = "Tells you when a reminder is due.";
+
+/// With several machines, of which some may be asleep.
+pub fn connection_machines(connected: u64, all: u64) -> String {
+    if connected == all {
+        format!("{all} machines connected")
+    } else {
+        format!("{connected} of {all} machines connected")
+    }
+}
+
 // What is coming up in the calendar and the reminders (docs/HELPER.md). The words after a title go on
 // from it: "Design review in 10 minutes".
 pub const AGENDA_JOIN: &str = "Join";
@@ -1039,7 +1057,7 @@ pub const AGENDA_BREAK: &str = "Maybe take a break before you go.";
 pub const AGENDA_COMING: &str = "Coming up";
 pub const AGENDA_DAY: &str = "Today";
 pub const AGENDA_TOMORROW: &str = "Tomorrow";
-pub const AGENDA_OFF: &str = "Onset no longer tells you this";
+pub const AGENDA_OFF: &str = "Buddy won’t show these alerts";
 
 pub fn agenda_off_about(setting: &str) -> String {
     format!("To get it back, turn on “{setting}” in Settings.")
@@ -1114,9 +1132,8 @@ pub fn agenda_several(events: u64, reminders: u64) -> String {
 }
 
 // The switches for both, in Settings.
-pub const AGENDA_ABOUT: &str = "Tells you at the right moment, beside the apps you use. Google \
-     calendars count too, once they are added to this Mac. Nothing leaves this Mac, unless you let \
-     a service answer your questions.";
+pub const AGENDA_ABOUT: &str =
+    "Tells you at the right moment. Stays on this Mac unless a service answers your questions.";
 pub const AGENDA_ALLOW: &str = "Allow…";
 pub const AGENDA_SYSTEM_SETTINGS: &str = "System Settings…";
 pub const AGENDA_ASKING: &str = "macOS asks you now whether Onset may read it.";
@@ -1131,18 +1148,24 @@ pub const AGENDA_REMINDERS_REFUSED: &str = "macOS does not let Onset read your r
 pub const AGENDA_NOT_DONE: &str = "The reminder could not be marked as done. Open Reminders and \
      try there.";
 
-// Talking to Onset (docs/HELPER.md): its settings, and the cards that answer.
-pub const TALK_TO_ONSET: &str = "Talk to Onset";
-pub const TALK_ABOUT: &str = "Say “remind me at 5 to call the bank”, “what’s next” or “screenshot this window”. \
-     It is never typed and never kept.";
-pub const TALK_RECORD: &str = "Press the keys you want to hold while you talk to Onset.";
+// Talking to Blood Buddy (docs/HELPER.md): its settings, and the cards that answer.
+pub const BUDDY_NAME: &str = "Blood Buddy";
+pub const BUDDY_KEEP_OPEN: &str = "Keep open";
+pub const BUDDY_UNPIN: &str = "Unpin";
+pub const BUDDY_FOLLOW_UP: &str = "Follow up…";
+pub const BUDDY_SEND: &str = "Send";
+pub const BUDDY_ANSWERING: &str = "Answering";
+pub const TALK_TO_ONSET: &str = "Talk to Blood Buddy";
+pub const TALK_ABOUT: &str =
+    "Try “what’s next” or “remind me at 5 to call the bank”. Never typed and never kept.";
+pub const TALK_RECORD: &str = "Press the keys you want to hold while you talk to Buddy.";
 pub const TALK_SAME_AS_HOLD: &str =
-    "Hold to talk and Talk to Onset would share keys. Choose other ones.";
+    "Hold to talk and Talk to Blood Buddy would share keys. Choose other ones.";
 pub const TALK_SAME_AS_PASTE_LAST: &str =
-    "Paste last dictation and Talk to Onset would share keys. Choose other ones.";
+    "Paste last dictation and Talk to Blood Buddy would share keys. Choose other ones.";
 /// Under "Answer questions" while no service is chosen.
-pub const ANSWERS_ABOUT: &str = "A connected service answers what is not one of these. Without it, \
-     nothing you say to Onset leaves this Mac.";
+pub const ANSWERS_ABOUT: &str =
+    "A connected service answers other questions. Without it, your words stay on this Mac.";
 pub const ANSWERS_CONNECT: &str = "Connect a service…";
 
 pub fn answers_with(service: &str) -> String {
@@ -1158,13 +1181,13 @@ pub fn answers_consent(service: &str) -> String {
 }
 
 pub const ASK_THINKING: &str = "Thinking…";
-pub const ASK_NOT_HEARD: &str = "Onset did not get that. Please say it again.";
+pub const ASK_NOT_HEARD: &str = "Buddy missed that. Try again.";
 pub const ASK_NOTHING_WAITS: &str = "No thread waits for you";
 pub const ASK_NOTHING_NEXT: &str = "Nothing is coming up";
 pub const ASK_NOTHING_TODAY: &str = "Nothing more today";
 pub const ASK_NOTHING_TOMORROW: &str = "Nothing tomorrow";
 pub const ASK_NOTHING_OPEN: &str = "Nothing is open";
-pub const ASK_NOTHING_FORGOTTEN: &str = "Nothing that Onset knows of";
+pub const ASK_NOTHING_FORGOTTEN: &str = "Nothing that Buddy knows of";
 pub const ASK_NEXT: &str = "Coming up";
 pub const ASK_TODAY: &str = "Today";
 pub const ASK_TOMORROW: &str = "Tomorrow";
@@ -1174,7 +1197,7 @@ pub const ASK_FORGOTTEN: &str = "Don’t forget";
 pub const ASK_WAITS: &str = "Waits";
 pub const ASK_YESTERDAY: &str = "Yesterday";
 /// Before anything can be listed.
-pub const ASK_NO_SOURCES: &str = "Onset does not know your day yet";
+pub const ASK_NO_SOURCES: &str = "Buddy can’t see your day yet";
 pub const ASK_NO_SOURCES_ABOUT: &str =
     "Turn on your calendar or reminders in Settings, under Helper.";
 pub const ASK_SETTINGS: &str = "Open Settings";
@@ -1183,9 +1206,9 @@ pub const ASK_REMINDER_UNTITLED: &str = "Reminder";
 pub const ASK_REMINDER_ADDED: &str = "Added to Reminders.";
 pub const ASK_REMINDER_NO_TIME: &str =
     "Added to Reminders without a time. Say “at 5” or “in 20 minutes” to get one.";
-pub const ASK_REMINDER_EMPTY: &str = "What should Onset remind you of?";
+pub const ASK_REMINDER_EMPTY: &str = "What should Buddy remind you of?";
 pub const ASK_REMINDER_EMPTY_ABOUT: &str = "Say “remind me at 5 to call the bank”.";
-pub const ASK_REMINDER_REPEATS: &str = "Onset sets a reminder for one time only";
+pub const ASK_REMINDER_REPEATS: &str = "Buddy can set a one-time reminder";
 pub const ASK_REMINDER_REPEATS_ABOUT: &str = "Add one that repeats in Reminders.";
 pub const ASK_REMINDER_REFUSED: &str = "macOS does not let Onset add reminders";
 pub const ASK_REMINDER_REFUSED_ABOUT: &str = "Allow it in System Settings, then say it again.";
@@ -1202,21 +1225,21 @@ pub const ASK_SHOT_REFUSED_ABOUT: &str =
     "Allow Onset under Screen Recording in System Settings, then say it again.";
 
 /// A question without a service that may answer it.
-pub const ASK_NO_SERVICE: &str = "Onset cannot answer this yet";
+pub const ASK_NO_SERVICE: &str = "Buddy can’t answer yet";
 pub const ASK_NO_SERVICE_ABOUT: &str =
     "Turn on “Answer questions” in Settings, under Helper. Your question was not sent.";
 pub fn ask_service(_service: &str) -> String {
     ASK_THINKING.to_owned()
 }
 pub fn ask_too_slow(_service: &str) -> String {
-    "Onset took too long".to_owned()
+    "Buddy took too long".to_owned()
 }
 pub fn ask_failed(_service: &str) -> String {
-    "Onset couldn’t answer".to_owned()
+    "Buddy couldn’t answer".to_owned()
 }
 pub const ASK_OFFLINE: &str = "No connection";
 pub fn ask_offline_about(_service: &str) -> String {
-    "Onset is offline. Reminders, screenshots and lists still work.".to_owned()
+    "Buddy is offline. Reminders, screenshots and lists still work.".to_owned()
 }
 pub const ASK_TRY_AGAIN: &str = "Try again in a moment.";
 

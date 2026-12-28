@@ -278,6 +278,12 @@ const WORDS: &[(&str, &str)] = words![
     HELPER_TOO_MANY
     HELPER_KEYCHAIN
     HELPER_BAD_COMMAND
+    CONNECTION_T3_CODE
+    CONNECTION_T3_CODE_ABOUT
+    CONNECTION_CALENDAR
+    CONNECTION_CALENDAR_ABOUT
+    CONNECTION_REMINDERS
+    CONNECTION_REMINDERS_ABOUT
     AGENDA_JOIN
     AGENDA_DONE
     AGENDA_STOP
@@ -307,6 +313,12 @@ const WORDS: &[(&str, &str)] = words![
     PASTE_LAST_SAME_KEYS
     PASTE_LAST_NOTHING
     SETTINGS_HELPER
+    BUDDY_NAME
+    BUDDY_KEEP_OPEN
+    BUDDY_UNPIN
+    BUDDY_FOLLOW_UP
+    BUDDY_SEND
+    BUDDY_ANSWERING
     TALK_TO_ONSET
     TALK_ABOUT
     TALK_RECORD
@@ -534,6 +546,7 @@ fn say(s: &Say) -> Option<String> {
         "threads_send_to" => copy::threads_send_to(&s.text),
         "threads_answer_to" => copy::threads_answer_to(&s.text),
         "threads_sent_to" => copy::threads_sent_to(&s.text),
+        "connection_machines" => copy::connection_machines(s.number % 4, (s.number >> 2) % 4),
         "agenda_off_about" => copy::agenda_off_about(&s.text),
         "clock_time" => copy::clock_time((s.number % 1440) as u32, s.number % 7 < 3),
         "agenda_in" => copy::agenda_in(s.number % 1500),

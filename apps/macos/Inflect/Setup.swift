@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SetupStep: Int {
-    case welcome = 1, access, model, test
+    case welcome = 1, access, model, test, buddy
 }
 
 struct Setup: View {
@@ -15,12 +15,12 @@ struct Setup: View {
     @State private var monitor: Any?
     @State private var pressed: UInt16?
     @State private var lastDown: TimeInterval?
+    var meetBuddy: () -> Void = {}
     var finish: () -> Void
 
     private var models: [ModelSpec] { store.catalog.filter { $0.kind == .speech } }
     private var model: ModelSpec? { models.first { $0.id == selected } ?? store.activeModel ?? models.first { $0.recommended } ?? models.first }
     private var installed: Bool { store.installed.contains { $0.spec.id == model?.id } }
-    private var microphone: Bool { store.permissions[.microphone] == .granted }
     private var failure: String? {
         if let id = model?.id, case let .failed(message) = store.progress[id]?.phase { return message }
         return nil
@@ -34,28 +34,44 @@ struct Setup: View {
                 case .access: access
                 case .model: modelChoice
                 case .test: test
+                case .buddy:
+                    BuddyPortrait()
+                    heading("Meet \(CoreCopy.buddyName)", "Get alerts from your apps or hold a shortcut to ask a question.")
                 }
-                Button(nextTitle, action: advance).buttonStyle(.main).keyboardShortcut(.defaultAction)
+                Button(nextTitle, action: advance)
+                    .buttonStyle(step == .test && !hasTried && text.isEmpty ? .quiet : .main)
+                    .keyboardShortcut(.defaultAction)
                     .accessibilityLabel(step == .access && missing != nil ? store.permissionAction(missing ?? .microphone, includeName: true) : nextTitle)
                     .disabled(step == .model && (model == nil || (downloading && failure == nil && !installed)))
-            }.frame(width: LayoutSize.sheet).id(step).transition(.opacity)
+                if step == .buddy {
+                    Button("Finish setup", action: finish).buttonStyle(.quiet).keyboardShortcut(.cancelAction)
+                }
+            }.padding(.top, GlassToken.ditherHeight).frame(width: LayoutSize.sheet).id(step).transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 if step == .model && downloading && !installed {
                     Button("Choose another model", systemImage: "chevron.left") { cancel() }.buttonStyle(.quiet).padding(.leading, -Space.gap)
                 } else if step != .welcome {
                     Button("Back", systemImage: "chevron.left") {
-                        step = SetupStep(rawValue: step.rawValue - 1) ?? .welcome
+                        if step == .model && missing == nil { step = .welcome }
+                        else { step = SetupStep(rawValue: step.rawValue - 1) ?? .welcome }
                     }.buttonStyle(.quiet).padding(.leading, -Space.gap)
                 }
                 Spacer()
-                Text("Step \(step.rawValue) of 4").muted()
+                Text("Step \(step.rawValue) of \(SetupStep.buddy.rawValue)").muted()
             }.frame(height: LayoutSize.control).padding(Space.section)
         }.frame(width: LayoutSize.setup.width, height: LayoutSize.setup.height)
-            .background(Onset.canvas)
+            .background { WindowGlass() }
+            .overlay(alignment: .top) {
+                BloodRise().frame(height: GlassToken.ditherHeight).rotationEffect(.degrees(180))
+                    .opacity(GlassToken.ditherOpacity)
+            }
             .motion(step)
             .motion(downloading)
             .motion(missing)
+        .onChange(of: missing) {
+            if step == .access && missing == nil { step = .model }
+        }
         .onChange(of: step) { old, _ in
             if old == .test { stopTrial() }
         }
@@ -86,14 +102,16 @@ struct Setup: View {
         case .access: missing.map { store.permissionAction($0) } ?? "Continue"
         case .model:
             if failure != nil && downloading { "Try again" }
-            else if installed || downloading { "Continue" }
+            else if installed { "Continue" }
+            else if downloading { "Downloading…" }
             else { "Download \(model?.size ?? "")" }
-        case .test: "Finish setup"
+        case .test: text.isEmpty && !hasTried ? "Skip test" : "Continue"
+        case .buddy: "Set up Buddy"
         }
     }
     private func advance() {
         switch step {
-        case .welcome: step = .access
+        case .welcome: step = missing == nil ? .model : .access
         case .access:
             if let missing { Task { await store.request(missing) } } else { step = .model }
         case .model:
@@ -103,7 +121,8 @@ struct Setup: View {
             } else {
                 downloading = store.perform { try $0.download(model) }
             }
-        case .test: finish()
+        case .test: step = .buddy
+        case .buddy: meetBuddy()
         }
     }
     private func cancel() {
@@ -155,7 +174,7 @@ struct Setup: View {
                 Segments(items: DeliveryChoice.allCases, selection: store.deliveryChoice, label: SettingMeta.label("paste.paste_at_cursor"))
             }
         }
-        Label("Your audio stays on this Mac. Free, open source, no account.", systemImage: "lock").muted()
+        Label("Your audio stays on this Mac.", systemImage: "lock").muted()
     }
 
     private var missing: PermissionKind? {
@@ -172,20 +191,19 @@ struct Setup: View {
     }
 
     @ViewBuilder private var access: some View {
-        let paste = store.settings.paste.pasteAtCursor
-        heading(accessTitle, missing.map(store.permissionHelp) ?? (paste ? "Onset can hear you and insert text at your cursor." :
-                    "Onset can hear you and copy your dictation to the clipboard."))
-        Card {
-            ForEach(store.requiredPermissions, id: \.self) { kind in
-                if kind != .microphone { Rule() }
-                SettingRow(kind.rawValue, help: kind == .microphone ? "Records only while you dictate." :
-                        kind == .accessibility && paste ? "Inserts text in the active app." : "Detects your dictation shortcut.") {
-                    if store.permissions[kind] == .granted {
-                        Label("Allowed", systemImage: "checkmark").foregroundStyle(Onset.secondary)
-                            .accessibilityLabel("\(kind.rawValue) allowed")
-                    } else { Text("Not allowed yet").muted() }
-                }
+        if let missing {
+            let why = switch missing {
+            case .microphone: "Onset uses the microphone only when you dictate."
+            case .accessibility: "Onset needs Accessibility to type at your cursor."
+            case .inputMonitoring: "Input Monitoring lets Onset hear your shortcut in any app."
             }
+            heading(accessTitle, why)
+            Card {
+                Label(store.permissionHelp(missing), systemImage: missing == .microphone ? "mic" : "gearshape")
+                    .font(Type.label).cardRow()
+            }
+        } else {
+            heading(accessTitle, "You can now try dictation on this Mac.")
         }
     }
 
@@ -217,45 +235,30 @@ struct Setup: View {
             }
         } else if models.isEmpty {
             Text("No speech models available").muted()
-        } else {
-            ViewThatFits(in: .vertical) {
-                choices
-                ScrollView { choices }.scrollerInMargin(Space.menu)
-            }
-        }
-    }
-
-    private var choices: some View {
-        Card {
-            ForEach(models) { item in
-                if item.id != models.first?.id { Rule() }
-                choice(item)
-            }
-        }
-    }
-
-    private func choice(_ item: ModelSpec) -> some View {
-        let chosen = item.id == model?.id
-        return Button { selected = item.id } label: {
-            HStack(spacing: Space.gap) {
-                VStack(alignment: .leading, spacing: Space.unit) {
-                    HStack(spacing: Space.small) {
-                        Text(item.name).lineLimit(1).truncationMode(.tail).help(item.name)
-                            .font(Type.label.weight(chosen ? DesignTokens.TypeWeight.medium : DesignTokens.TypeWeight.regular))
-                        if let bestFor = item.bestFor { Text(bestFor).pill().besideName() }
+        } else if let model {
+            Card {
+                SettingRow(model.name, help: model.facts) {
+                    MenuButton(CoreCopy.modelsSpeech, value: CoreCopy.modelChange) {
+                        ForEach(models) { item in
+                            Button {
+                                selected = item.id
+                            } label: {
+                                let name = [item.name, item.bestFor, item.size].compactMap { $0 }.joined(separator: " · ")
+                                if item.id == model.id { Label(name, systemImage: "checkmark") }
+                                else { Text(name) }
+                            }
+                        }
                     }
-                    Text(item.facts).font(Type.body).muted().lineLimit(1)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "checkmark").font(Type.control).opacity(chosen ? 1 : 0)
-            }.padding(.horizontal, Space.row).padding(.vertical, Space.inset).contentShape(Rectangle())
-        }.buttonStyle(.row).accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }
     }
 
     @ViewBuilder private var test: some View {
         let arrived = store.lastEntry.map { !$0.finalText.isEmpty && text.contains($0.finalText) } ?? false
         let heard = arrived || hasTried
         heading(heard ? "You’re ready to dictate" : "Try your shortcut",
-                heard ? "Use the shortcut in any app." : "Hold the shortcut, say a sentence, then let go.")
+                heard ? "Use the shortcut in any app." : "Hold \(store.settings.hotkey.display), say a sentence, then let go.")
         TextEditor(text: $text).editorNavigation().focused($trialFocused).onAppear { trialFocused = true }
             .onChange(of: arrived) { if arrived { hasTried = true } }
             .accessibilityLabel("Test dictation").fieldArea().frame(height: LayoutSize.textArea)
@@ -266,8 +269,6 @@ struct Setup: View {
             }
         Card {
             ShortcutRow()
-            Rule()
-            SettingToggle("activation", store.handsFree)
         }
     }
 }

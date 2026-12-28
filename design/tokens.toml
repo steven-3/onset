@@ -155,6 +155,13 @@ helper_news = 5000      # one that has finished or failed
 helper_answer = 6000    # what Onset says to the user, plus the next for each of its words
 helper_answer_word = 280
 
+# Blood Buddy. Only a short glance wakes the resting menu icon.
+buddy_turn = 300
+buddy_glance = 840
+buddy_rest = 8000
+buddy_pulse = 1500
+buddy_frame = 33
+
 [motion]
 pressed_scale = 0.97
 disabled_opacity = 0.46
@@ -206,13 +213,22 @@ notch_stop = 22.0
 notch_stop_glyph = 8.0
 notch_wave = 20.0          # the tallest bar of the waveform
 notch_wide = 420.0         # for a message that needs more room
-# Onset beside a question or alert, and in the menu bar
-buddy_width = 32.0
-buddy_menu_width = 20.0
-buddy_radius = 18.0
-buddy_badge = 20.0
-buddy_symbol = 14.0
-alert_width = 420.0        # one width throughout a conversation
+# Blood Buddy. Width includes both shoulders' content but excludes the outside curves.
+buddy_width = 30.0
+buddy_menu_width = 18.0
+buddy_compact = 18.0
+buddy_header = 44.0
+buddy_compact_header = 34.0
+buddy_wing = 136.0
+buddy_inset = 16.0
+buddy_radius = 22.0
+buddy_symbol = 32.0
+buddy_field = 40.0
+buddy_glyph = 15.0
+buddy_dot = 3.0
+buddy_glow = 36.0
+buddy_grid = 48.0
+alert_width = 472.0        # one width throughout a conversation
 alert_row = 18.0           # a line of the question
 alert_button = 28.0
 alert_when_gap = 12.0      # between the times and the titles of a list
@@ -360,3 +376,37 @@ slow_start = 500
 no_speech = 8000
 reduced = 140
 undo_spoken = 20000      # with VoiceOver, which needs its time
+
+# The Mac window. A stronger wash behind the page keeps small text legible on white and black desktops.
+[mac_glass]
+page = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.92, dark_alpha = 0.93 }
+sidebar = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.75, dark_alpha = 0.705 }
+popover = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.91, dark_alpha = 0.87 }
+card = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.55, dark_alpha = 0.065 }
+rim = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.84, dark_alpha = 0.13 }
+rule = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.085, dark_alpha = 0.095 }
+button = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.065, dark_alpha = 0.095 }
+highlight = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.10, dark_alpha = 0.085 }
+press = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.15, dark_alpha = 0.20 }
+groove = { light = 0x17181A, dark = 0x000000, light_alpha = 0.065, dark_alpha = 0.22 }
+detail = { light = 0x515359, dark = 0xAFB2B9 }
+navigation = { light = 0x303236, dark = 0xE5E7E9 }
+inset = 9.0
+sidebar_radius = 17.0
+window_radius = 26.0
+card_radius = 16.0
+row_radius = 11.0
+line = 0.75
+heading = 28.0
+header_height = 84.0
+window_height = 720.0
+link = { light = 0xA40F21, dark = 0xFF9BA0 }
+dither_height = 36.0
+dither_opacity = 0.62
+history_icon = 34.0
+proof_margin = 40.0
+sidebar_rise = 168.0
+sidebar_rise_opacity = 0.55
+sidebar_symbol = { light = 0xA40F21, dark = 0xFFB0B4 }
+full_settings = 1660.0
+full_buddy = 1080.0

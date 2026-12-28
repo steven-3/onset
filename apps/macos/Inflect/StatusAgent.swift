@@ -11,6 +11,8 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private let engine: any EngineClient
     private let setup: Bool
     private var item: NSStatusItem?
+    private let buddyMenu = Buddy.Menu()
+    private var offeredBuild: UInt64?
     private var panels: Process?
     /// Not private, so that the check can answer in place of a window process.
     var writer: PipeWriter?
@@ -52,7 +54,15 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
     private lazy var updater: UpdateCoordinator = {
         let status = { [weak self] in self?.lastStatus ?? .noModel }
         let settings = { [weak self] in self?.engine.settings.updates ?? defaultUpdateSettings() }
-        let changed = { [weak self] (state: UpdateState) -> Void in self?.send(.event(.updateStateChanged(state))) }
+        let changed = { [weak self] (state: UpdateState) -> Void in
+            guard let self else { return }
+            send(.event(.updateStateChanged(state)))
+            if case .ready(let update) = state, offeredBuild != update.build, engine.settings.helper.talk,
+               !windowOpen, !helper.menuOpen, pill.state == nil {
+                offeredBuild = update.build
+                pill.offerUpdate(update.version)
+            }
+        }
         let log = { [weak self] (step: FfiUpdateStep, version: String?, reason: String?) -> Void in
             self?.engine.logUpdate(step, version: version, reason: reason)
         }
@@ -98,6 +108,7 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
             update(lastStatus)
             send(.event(.helperChanged(state)))
         }
+        pill.openUpdate = { [weak self] in self?.menu() }
         helper.openMenu = { [weak self] in self?.menu() }
         helper.openSettings = { [weak self] in self?.show(.helperSettings) }
         #if WALKTHROUGH
@@ -365,18 +376,20 @@ final class StatusAgent: NSObject, NSApplicationDelegate {
         let label: String
         let waiting = helper.state.view.waiting.count
         if case .inserted(let destination, let style) = pill.state {
+            buddyMenu.show(nil, on: item?.button)
             label = destination.title(style: style)
             let image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: label)
             image?.isTemplate = true
             item?.button?.image = image
         } else if let state = pill.state, let buddy = state.buddy {
             label = state.message
-            item?.button?.image = buddy.image
-        } else if status == .ready, !paused, engine.settings.helper.talk {
-            label = status.label
-            item?.button?.image = (waiting > 0 ? Buddy.waiting : .idle).image
+            buddyMenu.show(buddy, on: item?.button)
+        } else if status == .ready, engine.settings.helper.talk {
+            label = paused ? CoreCopy.statusPaused : status.label
+            buddyMenu.show(paused ? .sleeping : waiting > 0 ? .waiting : .idle, on: item?.button)
         } else {
             label = paused ? "Paused" : status.label
+            buddyMenu.show(nil, on: item?.button)
             item?.button?.image = Glyph(status, paused: paused).image(waiting: waiting > 0)
         }
         let whole = waiting > 0 ? label + " · " + helperWaitingCount(count: UInt64(waiting)) : label

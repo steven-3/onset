@@ -1,9 +1,9 @@
 import AppKit
 import InflectCore
 
-/// The same cutout draws against the dark card and as a macOS menu bar template.
+/// One silhouette for the black card and the menu bar template.
 enum Buddy: CaseIterable {
-    case idle, listening, thinking, answering, done, failed, waiting
+    case idle, listening, thinking, answering, waiting, reminder, done, failed, sleeping
 
     struct Badge {
         let pose: Buddy
@@ -25,15 +25,15 @@ enum Buddy: CaseIterable {
                 case .open, .show: return Badge(pose: .failed, symbol: "xmark.circle.fill", ink: Ink.buddyFailure)
                 default: return .failed
                 }
-            case .event: return Badge(pose: .waiting, symbol: "calendar", ink: Ink.buddyEvent)
-            case .flight: return Badge(pose: .waiting, symbol: "airplane", ink: Ink.buddyFlight)
-            case .evening: return Badge(pose: .waiting, symbol: "moon.stars.fill", ink: Ink.buddyEvening)
+            case .event: return Badge(pose: .reminder, symbol: "calendar", ink: Ink.buddyEvent)
+            case .flight: return Badge(pose: .reminder, symbol: "airplane", ink: Ink.buddyFlight)
+            case .evening: return Badge(pose: .sleeping, symbol: "moon.stars.fill", ink: Ink.buddyEvening)
             case .reminder:
                 if case .unmake = alert.step { return Badge(pose: .done, symbol: "checklist", ink: Ink.buddyAdded) }
-                return Badge(pose: .waiting, symbol: "bell.fill", ink: Ink.buddyDue)
+                return Badge(pose: .reminder, symbol: "bell.fill", ink: Ink.buddyDue)
             case .off: return Badge(pose: .done, symbol: "bell.slash.fill", ink: Ink.barMuted)
             case .shot: return Badge(pose: .done, symbol: "camera.fill", ink: Ink.buddyShot)
-            case .list: return Badge(pose: .answering, symbol: "calendar.badge.clock", ink: Ink.buddySchedule)
+            case .list: return Badge(pose: .done, symbol: "calendar.badge.clock", ink: Ink.buddySchedule)
             case .hint: return Badge(pose: .waiting, symbol: "lightbulb.fill", ink: Ink.buddyHint)
             }
         }
@@ -41,61 +41,219 @@ enum Buddy: CaseIterable {
 
     static let width = DesignTokens.Bar.buddyWidth
 
-    var image: NSImage {
-        let width = DesignTokens.Bar.buddyMenuWidth
-        let image = NSImage(size: CGSize(width: width, height: width), flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(at: CGPoint(x: rect.midX, y: rect.midY), width: width, ink: .black, in: context)
-            return true
+    var working: Bool { self == .listening || self == .thinking || self == .answering }
+
+    /// Unit coordinates, with y up. The two pairs of side lobes fold into the ball.
+    struct Shape {
+        var body: CGFloat = 1
+        var height: CGFloat = 1
+        var tip: CGFloat = 0
+        var lift: CGFloat = 0
+        var spread: CGFloat = 0
+        var bars: CGFloat = 0
+        var drops: CGFloat = 0
+        var gaze: CGPoint = CGPoint(x: 0.102, y: 0.088)
+        var eye: CGPoint = CGPoint(x: 0.038, y: 0.164)
+        var bend: CGFloat = 0
+        var tilt: CGFloat = 0
+        var wink: CGFloat = 0
+        var eyes: CGFloat = 1
+        var beat: CGFloat = 0
+
+        func toward(_ end: Shape, by t: CGFloat) -> Shape {
+            func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + t * (b - a) }
+            func point(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: mix(a.x, b.x), y: mix(a.y, b.y)) }
+            return Shape(body: mix(body, end.body), height: mix(height, end.height),
+                         tip: mix(tip, end.tip), lift: mix(lift, end.lift),
+                         spread: mix(spread, end.spread), bars: mix(bars, end.bars),
+                         drops: mix(drops, end.drops), gaze: point(gaze, end.gaze),
+                         eye: point(eye, end.eye), bend: mix(bend, end.bend),
+                         tilt: mix(tilt, end.tilt), wink: mix(wink, end.wink),
+                         eyes: mix(eyes, end.eyes), beat: mix(beat, end.beat))
         }
-        image.isTemplate = true
-        return image
+
+        /// A rounded dome and a circular base. Pull the handles towards the centre to form a tip.
+        private func lobe(_ path: CGMutablePath, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, tip: CGFloat) {
+            guard width > 0, height > 0 else { return }
+            let r = width / 2, h = height / 2
+            let joint = -h * 0.24 * tip
+            let tangent = r * 0.5523
+            func p(_ u: CGFloat, _ v: CGFloat) -> CGPoint { CGPoint(x: x + u, y: y + v) }
+            path.move(to: p(0, -h))
+            for side: CGFloat in [1, -1] {
+                let edge = r * side, handle = tangent * side
+                let base = p(handle, -h), corner = p(edge, joint - (joint + h) * 0.5523)
+                let shoulder = p(edge, joint + h * (0.5523 - 0.04 * tip))
+                let top = p(handle * (1 - 0.74 * tip), h)
+                if side == 1 {
+                    path.addCurve(to: p(edge, joint), control1: base, control2: corner)
+                    path.addCurve(to: p(0, h), control1: shoulder, control2: top)
+                } else {
+                    path.addCurve(to: p(edge, joint), control1: top, control2: shoulder)
+                    path.addCurve(to: p(0, -h), control1: corner, control2: base)
+                }
+            }
+            path.closeSubpath()
+        }
+
+        func draw(at center: CGPoint, width: CGFloat, in context: CGContext, template: Bool = false) {
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.translateBy(x: center.x, y: center.y + lift * width)
+            context.scaleBy(x: width, y: width)
+            let path = CGMutablePath()
+            lobe(path, x: 0, y: 0, width: body, height: height, tip: tip)
+            for side: CGFloat in [-1, 1] {
+                let w = 0.105 * bars + 0.25 * drops
+                let h = (0.48 + side * 0.12 * beat) * bars + 0.31 * drops
+                lobe(path, x: side * spread, y: 0.105 * side * beat * drops, width: w, height: h, tip: drops)
+                lobe(path, x: side * spread * 1.49, y: 0, width: 0.09 * bars,
+                     height: (0.24 - side * 0.08 * beat) * bars, tip: 0)
+            }
+            context.saveGState()
+            context.addPath(path)
+            context.clip()
+            if !template, let image = Buddy.texture {
+                context.interpolationQuality = .none
+                context.draw(image, in: CGRect(x: -0.55, y: -0.55, width: 1.1, height: 1.1))
+            } else {
+                context.setFillColor((template ? NSColor.black : Ink.blood).cgColor)
+                context.fill(path.boundingBox)
+            }
+            context.restoreGState()
+            guard eyes > 0 else { return }
+            if template { context.setBlendMode(.clear) }
+            context.setStrokeColor(NSColor.white.cgColor)
+            context.setLineCap(.round)
+            context.setLineWidth(0.115 * min(1, eyes))
+            for side: CGFloat in [-1, 1] {
+                let x = gaze.x + side * 0.143 * min(1, body * 1.4)
+                let y = gaze.y - side * gaze.x * 0.14
+                let dx = (eye.x + side * tilt) / 2
+                let dy = (eye.y + side * wink) / 2
+                context.move(to: CGPoint(x: x - dx, y: y - dy))
+                context.addQuadCurve(to: CGPoint(x: x + dx, y: y + dy), control: CGPoint(x: x, y: y + bend))
+            }
+            context.strokePath()
+        }
+
+        var image: NSImage {
+            let width = DesignTokens.Bar.buddyMenuWidth
+            let image = NSImage(size: CGSize(width: width, height: width), flipped: false) { rect in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                draw(at: CGPoint(x: rect.midX, y: rect.midY), width: width, in: context, template: true)
+                return true
+            }
+            image.isTemplate = true
+            return image
+        }
     }
 
-    func draw(at center: CGPoint, width: CGFloat, ink: NSColor, voice: CGFloat = 0, in context: CGContext) {
-        context.saveGState()
-        defer { context.restoreGState() }
-        // Unit coordinates keep the visor and its eyes legible at both sizes.
-        context.translateBy(x: center.x, y: center.y)
-        context.scaleBy(x: width, y: width)
-        let path = CGMutablePath()
-        func round(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) {
-            path.addRoundedRect(in: CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h),
-                                cornerWidth: r, cornerHeight: r)
+    private static let texture: CGImage? = {
+        let count = Int(DesignTokens.Bar.buddyGrid)
+        let inks = [Ink.bloodDeep, Ink.blood, Ink.bloodBright].map(\.cgColor)
+        return Dither.image(columns: count, rows: count, inks: inks) { column, row in
+            let x = (Double(column) + 0.5) / Double(count) * 2.2 - 1.1
+            let y = (Double(row) + 0.5) / Double(count) * 2.2 - 1.1
+            let light = Dither.ball(x: x, y: y) ?? 0.5
+            return (4 * light - 1) / 3
         }
-        let listening = self == .listening
-        let pads: CGFloat = listening ? 0.34 + voice * 0.18 : 0.2
-        round(0, 0, 0.8, 0.68, 0.26)
-        round(0, -0.025, 0.63, 0.4, 0.18)
-        for side: CGFloat in [-1, 1] {
-            round(side * 0.46, -0.015, 0.08, pads, 0.04)
+    }()
+
+    var image: NSImage { shape().image }
+
+    func shape(phase: CGFloat = 0, voice: CGFloat = 0) -> Shape {
+        let pulse = sin(phase * 2 * .pi)
+        switch self {
+        case .idle: return Shape()
+        case .listening:
+            return Shape(body: 0.49, height: 0.76 + 0.2 * voice, tip: 0.34,
+                         spread: 0.30, bars: 0.72 + 0.28 * voice, gaze: .zero,
+                         eye: CGPoint(x: 0.012, y: 0.13 + 0.09 * voice), eyes: 0.78, beat: pulse)
+        case .thinking:
+            return Shape(body: 0.31, height: 0.39, tip: 0.86, lift: 0.035 * cos(phase * 4 * .pi),
+                         spread: 0.36, drops: 1, eyes: 0, beat: pulse)
+        case .answering:
+            return Shape(body: 0.91, height: 0.98, tip: 0.56, gaze: CGPoint(x: 0.086 * pulse, y: -0.078),
+                         eye: CGPoint(x: 0.022 * pulse, y: 0.155))
+        case .waiting:
+            return Shape(body: 0.92, tip: 0.22, gaze: CGPoint(x: -0.055, y: 0.11),
+                         eye: CGPoint(x: -0.05, y: 0.20), wink: 0.092)
+        case .reminder:
+            return Shape(body: 0.82, tip: 1, gaze: CGPoint(x: -0.048, y: -0.096), eye: CGPoint(x: -0.025, y: 0.14))
+        case .done:
+            return Shape(height: 0.92, gaze: CGPoint(x: 0.036, y: 0.028),
+                         eye: CGPoint(x: 0.142, y: 0), bend: 0.17, eyes: 0.85)
+        case .failed:
+            return Shape(height: 0.86, gaze: CGPoint(x: 0, y: -0.056),
+                         eye: CGPoint(x: 0, y: -0.10), tilt: 0.137, eyes: 0.9)
+        case .sleeping:
+            return Shape(height: 0.68, lift: -0.12, gaze: CGPoint(x: 0, y: -0.032),
+                         eye: CGPoint(x: 0.14, y: 0), bend: -0.082, eyes: 0.72)
         }
-        context.setFillColor(ink.cgColor)
-        context.addPath(path)
-        context.fillPath(using: .evenOdd)
-        func eye(_ x: CGFloat, _ y: CGFloat, _ height: CGFloat) {
-            context.move(to: CGPoint(x: x, y: y - height / 2))
-            context.addLine(to: CGPoint(x: x, y: y + height / 2))
+    }
+
+    /// Interruption starts at the shape actually on screen, even between audio samples.
+    struct Turn {
+        let from: Shape
+        let to: Buddy
+        let start: Double
+
+        /// The shoulders must open far enough for the drop before it leaves the edge.
+        static func arrival(_ pose: Buddy, at time: Double) -> Turn {
+            Turn(from: Shape(body: 0.36, tip: 1, lift: 0.58, eyes: 0), to: pose,
+                 start: time + DesignTokens.DurationSeconds.barMorph / 2)
         }
-        context.setStrokeColor(ink.cgColor)
-        context.setLineWidth(0.09)
-        context.setLineCap(.round)
-        for side: CGFloat in [-1, 1] {
-            let x = side * 0.13
-            switch self {
-            case .done:
-                context.move(to: CGPoint(x: x - 0.055, y: -0.045))
-                context.addQuadCurve(to: CGPoint(x: x + 0.055, y: -0.045), control: CGPoint(x: x, y: 0.09))
-            case .failed:
-                context.move(to: CGPoint(x: x - side * 0.045, y: 0.005))
-                context.addLine(to: CGPoint(x: x + side * 0.045, y: -0.055))
-            case .idle: eye(x, -0.025, 0.05)
-            case .listening: eye(x, -0.02 + voice * 0.025, 0.12 + voice * 0.08)
-            case .thinking: eye(x + 0.055, 0.055, 0.035)
-            case .answering: eye(x + 0.05, -0.045, 0.105)
-            case .waiting: eye(x, side < 0 ? -0.04 : 0.015, side < 0 ? 0.035 : 0.175)
+
+        func sample(at time: Double, voice: CGFloat = 0) -> Shape {
+            let elapsed = max(0, time - start)
+            let target = to.shape(phase: elapsed / DesignTokens.DurationSeconds.buddyPulse, voice: voice)
+            let t = min(1, elapsed / DesignTokens.DurationSeconds.buddyTurn)
+            guard t < 1 else { return target }
+            let spring = 1 - exp(-6 * t) * (cos(7 * t) + 6.0 / 7 * sin(7 * t))
+            return from.toward(target, by: spring)
+        }
+    }
+
+    static func glance(_ t: CGFloat, left: Bool) -> Shape {
+        let look = pow(sin(t * .pi), 2)
+        let closed = max(0, 1 - abs(t - 0.59) * 10)
+        var shape = Shape()
+        shape.gaze.x -= look * (left ? 0.244 : -0.035)
+        shape.gaze.y += look * (left ? -0.102 : 0.11)
+        shape.eye = CGPoint(x: 0.38 * shape.gaze.x + closed * 0.08, y: shape.eye.y * (1 - closed))
+        shape.eyes -= closed * 0.4
+        return shape
+    }
+
+    /// The menu item uses a still template between glances. No timer or display link ticks then.
+    final class Menu {
+        private var glance: Task<Void, Never>?
+        private var shown: Buddy?
+
+        func show(_ pose: Buddy?, on button: NSStatusBarButton?) {
+            guard shown != pose, let button else { return }
+            shown = pose
+            glance?.cancel()
+            guard let pose else { return }
+            button.image = pose.image
+            guard pose == .idle else { return }
+            glance = Task { [weak button] in
+                var left = true
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyRest))
+                    guard !Task.isCancelled, button != nil else { return }
+                    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { continue }
+                    let start = CACurrentMediaTime()
+                    while !Task.isCancelled {
+                        let t = min(1, (CACurrentMediaTime() - start) / DesignTokens.DurationSeconds.buddyGlance)
+                        button?.image = Buddy.glance(t, left: left).image
+                        if t == 1 { break }
+                        try? await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyFrame))
+                    }
+                    left.toggle()
+                }
             }
         }
-        context.strokePath()
     }
 }

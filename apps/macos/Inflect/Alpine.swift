@@ -13,17 +13,17 @@ enum Ink {
     static let segment = color(DesignTokens.Colors.segment)
     static let text = color(DesignTokens.Colors.text)
     static let secondary = color(DesignTokens.Colors.secondary)
-    static let muted = color(DesignTokens.Colors.muted)
+    static let muted = color(GlassToken.detail)
     static let edge = color(DesignTokens.Colors.edge)
     static let divider = color(DesignTokens.Colors.divider)
-    static let focus = color(DesignTokens.Colors.focus)
+    static let focus = color(GlassToken.link)
     static let action = color(DesignTokens.Colors.action)
     static let onAction = color(DesignTokens.Colors.onAction)
     static let actionHover = color(DesignTokens.Colors.actionHover)
     static let actionPressed = color(DesignTokens.Colors.actionPressed)
-    static let accent = color(DesignTokens.Colors.accent)
+    static let accent = color(DesignTokens.Colors.blood)
     static let onAccent = color(DesignTokens.Colors.onAccent)
-    static let link = color(DesignTokens.Colors.link)
+    static let link = color(GlassToken.link)
     static let toggleOff = color(DesignTokens.Colors.toggleOff)
     static let blood = color(DesignTokens.Colors.blood)
     static let bloodBright = color(DesignTokens.Colors.bloodBright)
@@ -58,16 +58,29 @@ enum Ink {
     static let minimize = color(DesignTokens.Colors.minimize)
     static let zoom = color(DesignTokens.Colors.zoom)
 
-    private static func color(_ pair: DesignTokens.ColorPair) -> NSColor {
+    static func color(_ pair: DesignTokens.ColorPair) -> NSColor {
         NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? pair.dark : pair.light
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = dark ? pair.dark : pair.light
             return NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
-                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+                           blue: CGFloat(hex & 255) / 255, alpha: dark ? pair.darkAlpha : pair.lightAlpha)
         }
     }
 }
 
 enum Onset {
+    static let pageTint = Color(nsColor: Ink.color(GlassToken.page))
+    static let sidebarTint = Color(nsColor: Ink.color(GlassToken.sidebar))
+    static let popoverTint = Color(nsColor: Ink.color(GlassToken.popover))
+    static let card = Color(nsColor: Ink.color(GlassToken.card))
+    static let rim = Color(nsColor: Ink.color(GlassToken.rim))
+    static let rule = Color(nsColor: Ink.color(GlassToken.rule))
+    static let button = Color(nsColor: Ink.color(GlassToken.button))
+    static let highlight = Color(nsColor: Ink.color(GlassToken.highlight))
+    static let press = Color(nsColor: Ink.color(GlassToken.press))
+    static let groove = Color(nsColor: Ink.color(GlassToken.groove))
+    static let sidebarSymbol = Color(nsColor: Ink.color(GlassToken.sidebarSymbol))
+    static let navigation = Color(nsColor: Ink.color(GlassToken.navigation))
     static let canvas = Color(nsColor: Ink.canvas)
     static let rail = Color(nsColor: Ink.rail)
     static let panel = Color(nsColor: Ink.panel)
@@ -123,27 +136,25 @@ enum Space {
 }
 
 enum Radius {
-    static let card: CGFloat = DesignTokens.Radius.card
-    /// The chosen part inside a segmented control.
-    static let segment: CGFloat = control - Space.optical
+    static let card: CGFloat = GlassToken.cardRadius
     static let badge: CGFloat = DesignTokens.Radius.badge
     static let control: CGFloat = DesignTokens.Radius.control
-    static let row: CGFloat = DesignTokens.Radius.row
+    static let row: CGFloat = GlassToken.rowRadius
     static let sample: CGFloat = DesignTokens.Radius.sample
     static let strip: CGFloat = DesignTokens.Radius.strip
     static let menu: CGFloat = DesignTokens.Radius.menu
-    static let window: CGFloat = DesignTokens.Radius.window
+    static let window: CGFloat = GlassToken.windowRadius
 }
 
 enum LayoutSize {
     static let statusItem: CGFloat = DesignTokens.Layout.statusItem
-    static let window = CGSize(width: DesignTokens.Layout.windowWidth, height: DesignTokens.Layout.windowHeight)
+    static let window = CGSize(width: DesignTokens.Layout.windowWidth, height: GlassToken.windowHeight)
     static let compactWindow = CGSize(width: window.width - rail + compactRail, height: setup.height)
     static let setup = CGSize(width: DesignTokens.Layout.setupWidth, height: DesignTokens.Layout.setupHeight)
     static let rail: CGFloat = DesignTokens.Layout.rail
     static let compactRail: CGFloat = DesignTokens.Layout.compactRailMac
     static let pageMargin: CGFloat = DesignTokens.Layout.pageMargin
-    static let navRow: CGFloat = DesignTokens.Layout.navRow
+    static let navRow: CGFloat = Space.group
     static let appIcon: CGFloat = DesignTokens.Layout.appIcon
     static let appIconSmall: CGFloat = DesignTokens.Layout.appIconSmall
     static let settingRow: CGFloat = DesignTokens.Layout.settingRow
@@ -158,7 +169,7 @@ enum LayoutSize {
     static let badge: CGFloat = DesignTokens.Layout.badge
     static let dot: CGFloat = DesignTokens.Layout.dot
     static let search: CGFloat = DesignTokens.Layout.search
-    static let header: CGFloat = DesignTokens.Layout.header
+    static let header: CGFloat = GlassToken.headerHeight
     static let empty: CGFloat = DesignTokens.Layout.empty
     static let sheet: CGFloat = DesignTokens.Layout.sheet
     static let sheetList: CGFloat = DesignTokens.Layout.sheetList
@@ -180,12 +191,12 @@ enum TypeSize {
     static let section: CGFloat = DesignTokens.TypeSize.section
     static let blocker: CGFloat = DesignTokens.TypeSize.blocker
     static let brand: CGFloat = DesignTokens.TypeSize.brand
-    static let page: CGFloat = DesignTokens.TypeSize.page
+    static let page: CGFloat = GlassToken.heading
 }
 
 /// The five roles of the interface, and the few larger sizes of setup and sheets.
 enum Type {
-    static let page = Font.system(size: TypeSize.page, weight: DesignTokens.TypeWeight.semibold)
+    static let page = Font.system(size: TypeSize.page, weight: DesignTokens.TypeWeight.bold)
     static let blocker = Font.system(size: TypeSize.blocker, weight: DesignTokens.TypeWeight.semibold)
     static let section = Font.system(size: TypeSize.section, weight: DesignTokens.TypeWeight.semibold)
     static let intro = Font.system(size: TypeSize.intro)
@@ -264,7 +275,7 @@ extension View {
             .buttonStyle(.other).toggleStyle(SwitchControl())
     }
     func windowSurface() -> some View {
-        background(Onset.canvas).clipShape(.rect(cornerRadius: Radius.window))
+        clipShape(.rect(cornerRadius: Radius.window))
     }
     func muted() -> some View { foregroundStyle(Onset.muted) }
     /// The words the user said, on lines 22 high.

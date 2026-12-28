@@ -5,12 +5,13 @@ struct FieldOutline: ViewModifier {
     @Environment(\.previewInteraction) private var interaction
     @Environment(\.isEnabled) private var enabled
     @FocusState private var focused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
         let ring = focused || interaction == .focus
         content.focused($focused)
-            .background(Onset.inset, in: .rect(cornerRadius: Radius.control))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control)
-                .strokeBorder(ring ? Onset.focus : Onset.edge, lineWidth: ring ? Space.optical : Space.hairline)
+            .background(Onset.button, in: .rect(cornerRadius: Radius.row))
+            .overlay(RoundedRectangle(cornerRadius: Radius.row)
+                .strokeBorder(ring ? Onset.focus : contrast == .increased ? Onset.secondary : Onset.rule, lineWidth: ring ? Space.optical : Space.hairline)
                 .allowsHitTesting(false))
             .opacity(enabled ? 1 : DesignTokens.Motion.disabledOpacity)
     }
@@ -75,9 +76,14 @@ struct SearchField: View {
                 Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
                     .buttonStyle(.icon).fieldEnd()
             }
-        }.font(Type.body).padding(.horizontal, Space.gap)
-            .frame(width: LayoutSize.search, height: LayoutSize.field)
-            .modifier(FieldOutline())
+        }.font(Type.body).padding(.horizontal, Space.card)
+            .frame(width: LayoutSize.search, height: Space.group)
+            .glass(.search, in: Capsule())
+            .overlay {
+                if focused || interaction == .focus {
+                    Capsule().strokeBorder(Onset.focus, lineWidth: Space.optical).allowsHitTesting(false)
+                }
+            }
     }
 
     private func find() {

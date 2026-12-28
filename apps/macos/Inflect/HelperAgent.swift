@@ -10,6 +10,8 @@ nonisolated struct HelperState: Codable, Equatable {
     /// Nil while its switch is off.
     var calendar: AgendaAccess?
     var reminders: AgendaAccess?
+    /// The rows of the Buddy page: everything Onset is connected to, or can be.
+    var connections: [FfiConnection] = []
     /// The switches as they are now. Nil where nobody knows them.
     var choice: HelperChoice?
     /// Whether Buddy may write to the threads of each machine, and the threads it can answer. The card is not for the windows.
@@ -82,6 +84,7 @@ final class HelperAgent {
             self?.desk.pointed(over: over, now: Self.now)
             self?.refresh()
         }
+        pill.onFollowUp = { [weak self] in self?.talked($0) }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
         // One change of a calendar comes as several.
         agenda.onChange = { [weak self] in self?.look(after: .milliseconds(500)) }
@@ -371,11 +374,17 @@ final class HelperAgent {
         let readsAgain = view.readAgain
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
         (threads.card, threads.ask) = (nil, nil)
-        if view != state.view || choice != state.choice || threads != state.threads {
-            (state.view, state.choice, state.threads) = (view, choice, threads)
+        let connections = desk.connections(around: around)
+        if view != state.view || choice != state.choice || connections != state.connections || threads != state.threads {
+            (state.view, state.choice, state.connections, state.threads) = (view, choice, connections, threads)
             onChange?(state)
         }
         if readsAgain { look() }
+    }
+
+    private var around: FfiConnectionsAround {
+        FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
+                             grok: false, grokBot: false)
     }
 
     /// Since somebody last used the keyboard or the mouse.
@@ -520,6 +529,7 @@ final class HelperAgent {
             case .allowScreen: allow(in: "ScreenCapture")
             case .nothing: break
             }
+        case .dismiss: desk.opened()
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return

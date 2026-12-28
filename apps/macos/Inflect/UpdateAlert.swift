@@ -61,6 +61,7 @@ final class UpdateAlert: NSObject {
             add(CoreCopy.updateRestart, #selector(install), to: alert)
             add(CoreCopy.updateLater, #selector(close), to: alert)
         case .failed, .unsupportedSchema:
+            alert.alertStyle = .warning
             add(CoreCopy.updateOpenReleases, #selector(openReleases), to: alert)
             add(CoreCopy.updateClose, #selector(close), to: alert)
         default:

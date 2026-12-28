@@ -273,6 +273,12 @@ priv fn words() -> Vec<Word> {
         Word { name: "HELPER_TOO_MANY", text: onset.core.copy.HELPER_TOO_MANY.clone() },
         Word { name: "HELPER_KEYCHAIN", text: onset.core.copy.HELPER_KEYCHAIN.clone() },
         Word { name: "HELPER_BAD_COMMAND", text: onset.core.copy.HELPER_BAD_COMMAND.clone() },
+        Word { name: "CONNECTION_T3_CODE", text: onset.core.copy.CONNECTION_T3_CODE.clone() },
+        Word { name: "CONNECTION_T3_CODE_ABOUT", text: onset.core.copy.CONNECTION_T3_CODE_ABOUT.clone() },
+        Word { name: "CONNECTION_CALENDAR", text: onset.core.copy.CONNECTION_CALENDAR.clone() },
+        Word { name: "CONNECTION_CALENDAR_ABOUT", text: onset.core.copy.CONNECTION_CALENDAR_ABOUT.clone() },
+        Word { name: "CONNECTION_REMINDERS", text: onset.core.copy.CONNECTION_REMINDERS.clone() },
+        Word { name: "CONNECTION_REMINDERS_ABOUT", text: onset.core.copy.CONNECTION_REMINDERS_ABOUT.clone() },
         Word { name: "AGENDA_JOIN", text: onset.core.copy.AGENDA_JOIN.clone() },
         Word { name: "AGENDA_DONE", text: onset.core.copy.AGENDA_DONE.clone() },
         Word { name: "AGENDA_STOP", text: onset.core.copy.AGENDA_STOP.clone() },
@@ -302,6 +308,12 @@ priv fn words() -> Vec<Word> {
         Word { name: "PASTE_LAST_SAME_KEYS", text: onset.core.copy.PASTE_LAST_SAME_KEYS.clone() },
         Word { name: "PASTE_LAST_NOTHING", text: onset.core.copy.PASTE_LAST_NOTHING.clone() },
         Word { name: "SETTINGS_HELPER", text: onset.core.copy.SETTINGS_HELPER.clone() },
+        Word { name: "BUDDY_NAME", text: onset.core.copy.BUDDY_NAME.clone() },
+        Word { name: "BUDDY_KEEP_OPEN", text: onset.core.copy.BUDDY_KEEP_OPEN.clone() },
+        Word { name: "BUDDY_UNPIN", text: onset.core.copy.BUDDY_UNPIN.clone() },
+        Word { name: "BUDDY_FOLLOW_UP", text: onset.core.copy.BUDDY_FOLLOW_UP.clone() },
+        Word { name: "BUDDY_SEND", text: onset.core.copy.BUDDY_SEND.clone() },
+        Word { name: "BUDDY_ANSWERING", text: onset.core.copy.BUDDY_ANSWERING.clone() },
         Word { name: "TALK_TO_ONSET", text: onset.core.copy.TALK_TO_ONSET.clone() },
         Word { name: "TALK_ABOUT", text: onset.core.copy.TALK_ABOUT.clone() },
         Word { name: "TALK_RECORD", text: onset.core.copy.TALK_RECORD.clone() },
@@ -508,6 +520,7 @@ priv fn say(s: Say) -> Option<str> {
         "threads_send_to" => .Some(onset.core.copy.threads_send_to(s.text))
         "threads_answer_to" => .Some(onset.core.copy.threads_answer_to(s.text))
         "threads_sent_to" => .Some(onset.core.copy.threads_sent_to(s.text))
+        "connection_machines" => .Some(onset.core.copy.connection_machines(s.number % 4, (s.number >> 2) % 4))
         "agenda_off_about" => .Some(onset.core.copy.agenda_off_about(s.text))
         "clock_time" => .Some(onset.core.copy.clock_time((s.number % 1440).to_u32(), s.number % 7 < 3))
         "agenda_in" => .Some(onset.core.copy.agenda_in(s.number % 1500))

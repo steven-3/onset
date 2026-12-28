@@ -131,7 +131,7 @@ extension View {
                 }.padding(ProofSize.windowButtons)
             }
             .windowSurface()
-            .overlay(RoundedRectangle(cornerRadius: Radius.window).strokeBorder(Onset.edge))
+            .overlay { SurfaceEdge(shape: RoundedRectangle(cornerRadius: Radius.window), color: Onset.rim) }
     }
 }
 
@@ -249,5 +249,5 @@ private enum ProofSize {
     static let stripHeader: CGFloat = 66, index: CGFloat = 39, label: CGFloat = 223
     static let note: CGFloat = 218, stripRow: CGFloat = 81, rowName: CGFloat = 170
     static let column: CGFloat = 238, controlRow: CGFloat = 58, controlHeader: CGFloat = 52
-    static let windowButton: CGFloat = 14, windowButtonGap: CGFloat = 9, windowButtons: CGFloat = 19
+    static let windowButton: CGFloat = Space.gap, windowButtonGap: CGFloat = Space.small, windowButtons: CGFloat = Space.large
 }

@@ -46,9 +46,10 @@ struct ModelsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader("Models") {
                 if !store.engine.isDemo {
-                    Button("Import…") { importing = true }
+                    Button("Import…", systemImage: "folder") { importing = true }
                 }
                 Button("Add from Hugging Face", systemImage: "plus") { adding = true }
+                    .buttonStyle(store.activeModel == nil ? .other : .main)
             }
             ScrollViewReader { reader in
                 ScrollView {
@@ -105,6 +106,7 @@ struct ModelsPage: View {
             ForEach(choices) { model in
                 if active != nil || model.id != choices.first?.id { Rule() }
                 ModelRow(model: model)
+                    .buttonStyle(active == nil && model.recommended ? .main : .other)
             }
         }
     }
@@ -138,7 +140,7 @@ private struct ModelRow: View {
             HStack(spacing: Space.row) {
                 VStack(alignment: .leading, spacing: Space.unit) {
                     HStack(spacing: Space.small) {
-                        Text(model.name).font(Type.label).lineLimit(2).help(model.license)
+                        Text(model.name).font(Type.label.weight(DesignTokens.TypeWeight.medium)).lineLimit(2).help(model.license)
                         if let bestFor = model.bestFor { Text(bestFor).pill().besideName() }
                     }
                     let about = model.rewritingGuide ?? model.about
@@ -276,7 +278,7 @@ struct AddModel: View {
     @State private var choice: ModelCandidate?
     var body: some View {
         SheetPage("Add from Hugging Face") {
-            Text(store.engine.isDemo ? "Paste the link to a public model. Onset will check the files before you download anything." : "Paste a public Hugging Face link or search for a model by name. Choose a GGUF file to check before downloading.")
+            Text(store.engine.isDemo ? "Paste a public model link to check its files." : "Paste a public link or search by name, then choose a GGUF file.")
                 .muted().fixedSize(horizontal: false, vertical: true)
             Segments(items: ModelKind.choices, selection: $kind, label: "Model type")
             LineField("Model link", text: $link, example: "https://huggingface.co/…").labeled("Model link")
@@ -371,7 +373,7 @@ private struct DeletionQuestion: ViewModifier {
         content.confirmationDialog("Delete \(model?.name ?? "model")?", isPresented: Binding(
             get: { model != nil }, set: { if !$0 { model = nil } }
         ), presenting: model) { model in
-            Button(CoreCopy.modelDelete, role: .destructive) { store.perform { try $0.deleteModel(model.id) } }
+            Button(CoreCopy.modelDelete, systemImage: "trash", role: .destructive) { store.perform { try $0.deleteModel(model.id) } }
         } message: { _ in Text(CoreCopy.modelDeleteAbout) }
     }
 }
@@ -408,7 +410,7 @@ struct StorageManager: View {
             ForEach(store.installed.map(\.spec)) { model in
                 if model.id != store.installed.first?.spec.id { Rule() }
                 SettingRow(model.name, help: model.details) {
-                    Button("Delete…", role: .destructive) { deleting = model }
+                    Button("Delete…", systemImage: "trash", role: .destructive) { deleting = model }
                         .fixedSize().accessibilityLabel("Delete \(model.name)")
                 }
             }

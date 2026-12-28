@@ -306,7 +306,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "smart_formatting"
             group: .Dictation
             label: "Smart formatting"
-            help: "Writes spoken lists line by line and numbers as figures, and quotes and spelled-out words the way you meant them."
+            help: "Writes lists line by line, numbers as figures, and quotes the way you meant them."
             kind: .Switch
             default_value: .Bool(defaults.smart_formatting)
             platforms: all_platforms()
@@ -335,7 +335,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "read_screen"
             group: .Dictation
             label: "Use names from your screen"
-            help: "Spells names, files and versions the way the window you dictate into shows them. What Onset reads stays on this Mac and is forgotten after each dictation."
+            help: "Spells names the way your window shows them. What Onset reads never leaves this Mac."
             kind: .Switch
             default_value: .Bool(defaults.read_screen)
             // The others follow once they read windows.
@@ -345,7 +345,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "live_words"
             group: .Dictation
             label: "Show words as you talk"
-            help: "The bar shows each word right away. Turned off, words appear when you pause, and pasting can be a moment faster."
+            help: "Shows each word right away. Turned off, pasting can be a moment faster."
             kind: .Switch
             default_value: .Bool(defaults.live_words)
             // The Windows bar shows no words yet, so there the switch would do nothing.
@@ -537,7 +537,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "helper.read_threads"
             group: .Helper
             label: "Summarise threads"
-            help: "Sends the last messages of the threads you ask about to the service that answers your questions. While this is off, Buddy shows the last words of a thread instead."
+            help: "Sends the last messages of a thread you ask about to the service that answers your questions."
             kind: .Switch
             default_value: .Bool(defaults.helper.read_threads)
             platforms: [.MacOs]
@@ -546,7 +546,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "helper.write_threads"
             group: .Helper
             label: "Let Buddy answer threads"
-            help: "You see the text and the thread first, and it goes out when you press Send. T3 Code asks in your browser: pick Full access. Commands are never approved here."
+            help: "You see every message first and press Send. T3 Code asks for permission in your browser."
             kind: .Switch
             default_value: .Bool(defaults.helper.write_threads)
             platforms: [.MacOs]
@@ -626,7 +626,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
         SettingDescriptor {
             id: "helper.talk_shortcut"
             group: .Talk
-            label: "Shortcut to talk to Onset"
+            label: "Shortcut to talk to Buddy"
             help: "Hold it, say what you need, and let go."
             kind: .Shortcut
             default_value: .Shortcut(defaults.helper.talk_shortcut.clone())

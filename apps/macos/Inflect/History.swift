@@ -52,29 +52,33 @@ struct HistoryPage: View {
                 } else {
                     let target = store.settings.paste.pasteAtCursor ? "insert text" : "copy to the clipboard"
                     EmptyPage(symbol: SectionName.history.symbol, title: "No dictations yet",
-                              message: store.dictationBlocker ?? "Hold the shortcut, speak, then release to \(target). Your past dictations will appear here.") {
+                              message: store.dictationBlocker ?? "Hold \(store.settings.hotkey.display), speak, then release to \(target).") {
                         if store.paused {
                             Button("Resume") { store.togglePause() }.buttonStyle(.main)
                         } else if case .needsPermission(let kind) = store.status {
                             Button(store.permissionAction(kind)) { Task { await store.request(kind) } }.buttonStyle(.main)
                         } else if store.status == .noModel {
                             Button("Choose model") { store.modelKind = .speech; store.section = .models }.buttonStyle(.main)
+                        } else {
+                            Button("Run setup") { (NSApp.delegate as? Application)?.openSetup() }.buttonStyle(.main)
                         }
                     }
                 }
             } else if entries.isEmpty {
-                EmptyPage(symbol: "magnifyingglass", title: "Nothing found", message: "No dictation has “\(query)” in it.") {}
+                EmptyPage(symbol: "magnifyingglass", title: "Nothing found", message: "Try a different word or clear your search.") {
+                    Button("Clear search") { query = "" }.buttonStyle(.main)
+                }
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Space.section) {
                         let groups = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.date) }
                         ForEach(groups.keys.sorted(by: >), id: \.self) { day in
                             let items = groups[day] ?? []
-                            VStack(alignment: .leading, spacing: Space.inset) {
-                                Text(dayLabel(day)).groupName()
+                            VStack(alignment: .leading, spacing: Space.small) {
+                                Text(dayLabel(day)).groupName().padding(.leading, Space.unit)
                                 LazyVStack(alignment: .leading, spacing: 0) {
                                     ForEach(items) { entry in
-                                        if entry.id != items.first?.id { Rule() }
+                                        if entry.id != items.first?.id { Rule(inset: Space.row + Space.card + GlassToken.historyIcon) }
                                         row(entry, open: disclosure.shows(entry, newest: entries.first?.id))
                                     }
                                 }.card()
@@ -93,7 +97,7 @@ struct HistoryPage: View {
         .motion(disclosure)
         .motion(store.languageModelOffer?.id)
         .confirmationDialog("Clear all dictations?", isPresented: $clearing) {
-            Button("Clear history", role: .destructive) {
+            Button("Clear history", systemImage: "trash", role: .destructive) {
                 select(.newest)
                 store.perform { try $0.clearHistory() }
             }
@@ -115,7 +119,7 @@ struct HistoryPage: View {
     }
     private func row(_ entry: HistoryEntry, open: Bool) -> some View {
         HStack(alignment: .top, spacing: Space.card) {
-            AppIcon(bundleId: entry.app?.bundleId)
+            AppIcon(bundleId: entry.app?.bundleId, size: GlassToken.historyIcon)
             VStack(alignment: .leading, spacing: Space.unit) {
                 if open {
                     Text(highlight(entry.finalText)).words().textSelection(.enabled)
@@ -174,18 +178,18 @@ struct HistoryPage: View {
     private func copyButton(_ entry: HistoryEntry) -> some View {
         let done = copied == entry.id
         let action = entry.keptFromPasswordField ? "Copy sensitive dictation" : "Copy dictation"
-        return Button(done ? "Copied" : "Copy", systemImage: done ? "checkmark" : "square.on.square") { copy(entry) }
+        return Button(done ? "Copied" : "Copy", systemImage: done ? "checkmark" : "doc.on.doc") { copy(entry) }
             .accessibilityLabel("\(done ? "Copied" : action) from \(entry.date.formatted())")
             .help(action)
     }
 
     @ViewBuilder private func actions(_ entry: HistoryEntry) -> some View {
         Button("Copy") { copy(entry) }
-        Button("Delete dictation", role: .destructive) {
+        Button("Delete dictation", systemImage: "trash", role: .destructive) {
             if disclosure.shows(entry, newest: entries.first?.id) { select(.newest) }
             store.deleteHistory(entry.id)
         }
-        Button("Clear history…", role: .destructive) { clearing = true }
+        Button("Clear history…", systemImage: "trash", role: .destructive) { clearing = true }
     }
 
     @ViewBuilder private func detail(_ entry: HistoryEntry) -> some View {
@@ -195,7 +199,7 @@ struct HistoryPage: View {
                     LineField("Words to replace", text: $heard).labeled("Words to replace")
                     LineField("Preferred spelling", text: $replacement).labeled("Preferred spelling")
                 }
-                Text("Vocabulary remembers this spelling for your next dictations. This one stays as it is.").font(Type.body).muted()
+                Text("This spelling applies to future dictations.").font(Type.body).muted()
                 HStack(spacing: Space.small) {
                     Button("Remember") {
                         store.remember(entry.id, heard: heard, replacement: replacement)

@@ -6,7 +6,6 @@ struct RememberedView: View {
     let term: String
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.menu)
         HStack(spacing: Space.gap) {
             Image(systemName: "checkmark").foregroundStyle(Onset.success).accessibilityHidden(true)
             Text("Added \(term) to Vocabulary").font(Type.label.weight(DesignTokens.TypeWeight.medium)).lineLimit(3).help(term)
@@ -15,7 +14,6 @@ struct RememberedView: View {
             Button(CoreCopy.undo) { store.undo() }.buttonStyle(.quiet).fixedSize().keyboardShortcut("z")
         }.padding(.horizontal, Space.menu).padding(.vertical, Space.gap)
             .frame(width: LayoutSize.correction)
-            .background(Onset.canvas, in: shape)
-            .overlay(shape.strokeBorder(Onset.edge).allowsHitTesting(false))
+            .glass(.popover, in: .rect(cornerRadius: Radius.window))
     }
 }

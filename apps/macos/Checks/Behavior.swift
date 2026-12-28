@@ -2004,16 +2004,17 @@ struct Behavior {
             Set(elements(root).compactMap { $0.value(forKey: "accessibilityIdentifier") as? String }.filter { !$0.isEmpty })
         }
 
-        // Render both Settings tabs at full height so every control is mounted in the accessibility tree.
+        // Mount every setting on its real page, including Buddy's connection and alert controls.
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: LayoutSize.window.width, height: 2400)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let page = NSHostingView(rootView: SettingsPage().onset(store))
+        let page = NSHostingView(rootView: Workspace().onset(store))
         panel.contentView = page
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
 
         var settingsIds = Set<String>()
-        for tab in [SettingsTab.general, .helper, .privacy] {
+        for (section, tab) in [(SectionName.settings, SettingsTab.general), (.buddy, .general), (.settings, .privacy)] {
+            store.section = section
             store.tab = tab
             await Task.detached {
                 var windows: CFTypeRef?
@@ -2073,7 +2074,7 @@ struct Behavior {
         func scrollViews(_ view: NSView) -> [NSScrollView] {
             (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
         }
-        let pages = SectionName.allCases.map { ($0, SettingsTab.general) } + [(.settings, .helper), (.settings, .privacy), (.settings, .about)]
+        let pages = SectionName.allCases.map { ($0, SettingsTab.general) } + [(.settings, .privacy), (.settings, .about)]
         let controls: Set<String> = ["AXButton", "AXCheckBox", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXTextField", "AXSwitch"]
         var checked = 0
         for (section, tab) in pages {
@@ -2125,6 +2126,8 @@ struct Behavior {
             try await Task.sleep(for: .seconds(5))
             return
         }
+        if CommandLine.arguments.contains("--buddy-idle") { return try await checkBuddyIdle() }
+        if CommandLine.arguments.contains("--buddy") { return try await checkTalk() }
         if CommandLine.arguments.contains("--bar") {
             checkTranscript()
             try await checkBarChanges()

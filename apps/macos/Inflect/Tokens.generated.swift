@@ -7,6 +7,8 @@ enum DesignTokens {
     struct ColorPair {
         let light: Int
         let dark: Int
+        var lightAlpha = 1.0
+        var darkAlpha = 1.0
     }
 
     enum Colors {
@@ -155,6 +157,11 @@ enum DesignTokens {
         static let helperNews: Int = 5000
         static let helperAnswer: Int = 6000
         static let helperAnswerWord: Int = 280
+        static let buddyTurn: Int = 300
+        static let buddyGlance: Int = 840
+        static let buddyRest: Int = 8000
+        static let buddyPulse: Int = 1500
+        static let buddyFrame: Int = 33
     }
 
     enum DurationSeconds {
@@ -175,6 +182,11 @@ enum DesignTokens {
         static let helperNews: Double = 5
         static let helperAnswer: Double = 6
         static let helperAnswerWord: Double = 0.28
+        static let buddyTurn: Double = 0.3
+        static let buddyGlance: Double = 0.84
+        static let buddyRest: Double = 8
+        static let buddyPulse: Double = 1.5
+        static let buddyFrame: Double = 0.033
     }
 
     enum Motion {
@@ -228,12 +240,21 @@ enum DesignTokens {
         static let notchStopGlyph: CGFloat = 8
         static let notchWave: CGFloat = 20
         static let notchWide: CGFloat = 420
-        static let buddyWidth: CGFloat = 32
-        static let buddyMenuWidth: CGFloat = 20
-        static let buddyRadius: CGFloat = 18
-        static let buddyBadge: CGFloat = 20
-        static let buddySymbol: CGFloat = 14
-        static let alertWidth: CGFloat = 420
+        static let buddyWidth: CGFloat = 30
+        static let buddyMenuWidth: CGFloat = 18
+        static let buddyCompact: CGFloat = 18
+        static let buddyHeader: CGFloat = 44
+        static let buddyCompactHeader: CGFloat = 34
+        static let buddyWing: CGFloat = 136
+        static let buddyInset: CGFloat = 16
+        static let buddyRadius: CGFloat = 22
+        static let buddySymbol: CGFloat = 32
+        static let buddyField: CGFloat = 40
+        static let buddyGlyph: CGFloat = 15
+        static let buddyDot: CGFloat = 3
+        static let buddyGlow: CGFloat = 36
+        static let buddyGrid: CGFloat = 48
+        static let alertWidth: CGFloat = 472
         static let alertRow: CGFloat = 18
         static let alertButton: CGFloat = 28
         static let alertWhenGap: CGFloat = 12
@@ -280,5 +301,39 @@ enum DesignTokens {
         static let sheet: CGFloat = 480
         static let sheetList: CGFloat = 400
         static let textArea: CGFloat = 112
+    }
+
+    enum MacGlass {
+        static let page = ColorPair(light: 0xF7F8FA, dark: 0x121317, lightAlpha: 0.92, darkAlpha: 0.93)
+        static let sidebar = ColorPair(light: 0xF7F8FA, dark: 0x121317, lightAlpha: 0.75, darkAlpha: 0.705)
+        static let popover = ColorPair(light: 0xF7F8FA, dark: 0x121317, lightAlpha: 0.91, darkAlpha: 0.87)
+        static let card = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.55, darkAlpha: 0.065)
+        static let rim = ColorPair(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.84, darkAlpha: 0.13)
+        static let rule = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.085, darkAlpha: 0.095)
+        static let button = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.065, darkAlpha: 0.095)
+        static let highlight = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.1, darkAlpha: 0.085)
+        static let press = ColorPair(light: 0x17181A, dark: 0xFFFFFF, lightAlpha: 0.15, darkAlpha: 0.2)
+        static let groove = ColorPair(light: 0x17181A, dark: 0x000000, lightAlpha: 0.065, darkAlpha: 0.22)
+        static let detail = ColorPair(light: 0x515359, dark: 0xAFB2B9)
+        static let navigation = ColorPair(light: 0x303236, dark: 0xE5E7E9)
+        static let inset: CGFloat = 9
+        static let sidebarRadius: CGFloat = 17
+        static let windowRadius: CGFloat = 26
+        static let cardRadius: CGFloat = 16
+        static let rowRadius: CGFloat = 11
+        static let line: CGFloat = 0.75
+        static let heading: CGFloat = 28
+        static let headerHeight: CGFloat = 84
+        static let windowHeight: CGFloat = 720
+        static let link = ColorPair(light: 0xA40F21, dark: 0xFF9BA0)
+        static let ditherHeight: CGFloat = 36
+        static let ditherOpacity: CGFloat = 0.62
+        static let historyIcon: CGFloat = 34
+        static let proofMargin: CGFloat = 40
+        static let sidebarRise: CGFloat = 168
+        static let sidebarRiseOpacity: CGFloat = 0.55
+        static let sidebarSymbol = ColorPair(light: 0xA40F21, dark: 0xFFB0B4)
+        static let fullSettings: CGFloat = 1660
+        static let fullBuddy: CGFloat = 1080
     }
 }

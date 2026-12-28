@@ -136,6 +136,16 @@ extension SnapshotRenderer {
     private static let wholePage: CGFloat = 1360
 
     static func scenarios(to directory: URL) throws {
+        if let index = CommandLine.arguments.firstIndex(of: "--wallpaper") {
+            guard let path = CommandLine.arguments.dropFirst(index + 1).first,
+                  let image = NSImage(contentsOfFile: path) else { throw CocoaError(.fileReadUnknown) }
+            wallpaper = image
+        }
+        defer { endPictures() }
+        if let index = CommandLine.arguments.firstIndex(of: "--only") {
+            guard let list = CommandLine.arguments.dropFirst(index + 1).first, !list.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            pages = Set(list.split(separator: ",").map(String.init))
+        }
         let fixtures = try RenderFixtures(in: directory)
         try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
         try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
@@ -143,13 +153,14 @@ extension SnapshotRenderer {
 
         if CommandLine.arguments.contains("--helpers-only") { return }
         for scenario in Scenario.allCases {
+            if !pages.isEmpty && !pages.contains(where: { $0.hasPrefix(scenario.rawValue + "/") }) { continue }
             let folder = directory.appending(path: scenario.rawValue, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let store = try fixtures.store(scenario)
             func render(_ name: String, @ViewBuilder _ view: () -> some View) throws {
                 try writePair(to: folder, name: name) {
                     ZStack {
-                        Onset.desktop
+                        if wallpaper == nil { Onset.desktop }
                         view().windowSurface()
                     }.onset(store).environment(\.appearsActive, true)
                 }
@@ -159,7 +170,7 @@ extension SnapshotRenderer {
             }
             func window(_ name: String, size: CGSize = LayoutSize.window, @ViewBuilder _ view: () -> some View) throws {
                 try writePair(to: folder, name: name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                    ZStack { Onset.desktop; view().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                    ZStack { if wallpaper == nil { Onset.desktop }; view().windowProof(size) }.onset(store).environment(\.appearsActive, true)
                 }
             }
             func workspace(_ name: String, _ section: SectionName, correcting: Bool = false, height: CGFloat = LayoutSize.window.height) throws {
@@ -226,11 +237,12 @@ extension SnapshotRenderer {
                 client.deleteProvider(plan.id)
                 store.reload()
             }
+            try workspace("buddy", .buddy, height: GlassToken.fullBuddy)
             for tab in SettingsTab.allCases {
                 store.tab = tab
-                try workspace(String(describing: tab), .settings, height: tab == .general ? Self.wholePage : LayoutSize.window.height)
+                try workspace(String(describing: tab), .settings, height: tab == .general ? GlassToken.fullSettings : LayoutSize.window.height)
             }
-            for step in [SetupStep.welcome, .access, .model, .test] {
+            for step in [SetupStep.welcome, .access, .model, .test, .buddy] {
                 try render("setup-\(step)") {
                     Setup(step: step, downloading: scenario.downloadingModel, finish: {})
                 }
@@ -316,7 +328,7 @@ extension SnapshotRenderer {
                     store.section = section
                     try window("compact-" + section.rawValue.lowercased(), size: LayoutSize.compactWindow) { Workspace() }
                 }
-                for tab in [SettingsTab.general, .helper, .privacy] {
+                for tab in [SettingsTab.general, .privacy] {
                     store.tab = tab
                     try window("compact-\(tab)", size: LayoutSize.compactWindow) { Workspace() }
                 }
@@ -342,11 +354,11 @@ extension SnapshotRenderer {
                                       ("update-failed", .failed(.replaceByHand, releasesUrl: ""))] {
                     store.engine.observer?(.updateStateChanged(state))
                     try menu("menu-" + name)
-                    try workspace("general-" + name, .settings, height: Self.wholePage)
+                    try workspace("general-" + name, .settings, height: GlassToken.fullSettings)
                 }
                 store.engine.observer?(.updateStateChanged(.idle))
                 store.update { $0.pasteLast.enabled = true }
-                try workspace("general-paste-last", .settings, height: Self.wholePage)
+                try workspace("general-paste-last", .settings, height: GlassToken.fullSettings)
                 store.update { $0.pasteLast.enabled = false }
                 if let client = store.engine as? MockEngineClient,
                    let model = store.catalog.first(where: { $0.kind == .speaker }),
@@ -356,7 +368,7 @@ extension SnapshotRenderer {
                                           ("failed", .failed(message: "Check your internet connection, then try again."))] {
                         store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
                             downloadedBytes: model.sizeBytes * 38 / 100, totalBytes: model.sizeBytes, phase: phase)))
-                        try workspace("general-own-voice-" + name, .settings, height: Self.wholePage)
+                        try workspace("general-own-voice-" + name, .settings, height: GlassToken.fullSettings)
                     }
                     store.engine.observer?(.downloadProgress(DownloadProgress(modelId: model.id,
                         downloadedBytes: model.sizeBytes, totalBytes: model.sizeBytes, phase: .completed)))
@@ -364,7 +376,7 @@ extension SnapshotRenderer {
                     let speech = store.settings.speechModel
                     client.install(other)
                     store.update { $0.speechModel = other.id }
-                    try workspace("general-own-voice-unavailable", .settings, height: Self.wholePage)
+                    try workspace("general-own-voice-unavailable", .settings, height: GlassToken.fullSettings)
                     store.update { $0.speechModel = speech }
                     store.perform { try $0.deleteModel(other.id) }
                 }
@@ -572,7 +584,7 @@ extension SnapshotRenderer {
                               reminders: [Sample.reminder("9:00", "Water the plants"), Sample.reminder("14:00", "Call the bank"), Sample.reminder(nil, "Pay rent")])
         let question = "How far is the moon?"
         let answer = "About 384,400 km on average. Light takes just over a second to travel from the moon to Earth."
-        try conversation(to: folder, question: question, answer: answer)
+        if pages.isEmpty { try conversation(to: folder, question: question, answer: answer) }
         let said: [(String, ((UInt64) -> FfiTalkDone)?, String?)] = [
             ("What’s next?", nil, nil),
             ("Did I forget something?", nil, nil),
@@ -618,8 +630,7 @@ extension SnapshotRenderer {
             }
         }
 
-        store.section = .settings
-        store.tab = .helper
+        store.section = .buddy
         let services = [ProviderConfig(id: "a", name: "OpenRouter", kind: .openAiCompatible(baseUrl: "https://openrouter.ai/api/v1", model: "m", key: nil)),
                         ProviderConfig(id: "b", name: "Groq", kind: .openAiCompatible(baseUrl: "https://api.groq.com/openai/v1", model: "m", key: nil))]
         let before = store.settings
@@ -632,7 +643,7 @@ extension SnapshotRenderer {
             }
             let size = CGSize(width: LayoutSize.window.width, height: 900)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
         store.update { $0 = before }
@@ -690,12 +701,11 @@ extension SnapshotRenderer {
             sample.agenda("9:52", items)
             client.helper = HelperState(view: sample.view())
             try writePair(to: folder, name: name) {
-                ZStack { Onset.desktop; MenuPopover(open: { _ in }, setup: {}, demo: {}).windowSurface() }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; MenuPopover(open: { _ in }, setup: {}, demo: {}).windowSurface() }.onset(store).environment(\.appearsActive, true)
             }
         }
 
-        store.section = .settings
-        store.tab = .helper
+        store.section = .buddy
         for (name, calendar, reminders) in [
             ("off", nil, nil), ("on", .granted, .granted), ("refused", .limited, .refused), ("asking", .asking, .unasked),
         ] as [(String, AgendaAccess?, AgendaAccess?)] {
@@ -703,7 +713,7 @@ extension SnapshotRenderer {
             client.helper = HelperState(view: HelperSample(nil).view(), calendar: calendar, reminders: reminders)
             let size = CGSize(width: LayoutSize.window.width, height: 1400)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
         store.update { ($0.helper.calendar, $0.helper.reminders) = (false, false) }
@@ -719,7 +729,7 @@ extension SnapshotRenderer {
         }
         func picture(_ name: String, @ViewBuilder _ view: () -> some View) throws {
             try writePair(to: folder, name: name) {
-                ZStack { Onset.desktop; view().windowSurface() }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; view().windowSurface() }.onset(store).environment(\.appearsActive, true)
             }
         }
 
@@ -768,12 +778,11 @@ extension SnapshotRenderer {
         }
 
         // Settings, without a machine and with one or two in every standing.
-        store.section = .settings
-        store.tab = .helper
+        store.section = .buddy
         func settings(_ name: String) throws {
             let size = CGSize(width: LayoutSize.window.width, height: 1200)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
         let nothing = HelperSample(nil)
@@ -789,6 +798,7 @@ extension SnapshotRenderer {
             }
             shows(sample)
             try settings(event.replacingOccurrences(of: "_", with: "-"))
+            if event == "connected" { try picture("machines") { MachineSheet() } }
         }
 
         // The sheet from the address to the name.
