@@ -77,7 +77,8 @@ struct DraftLayout {
         y += AlertLayout.gap
         let tall = Self.textHeight(text, width: room - 2 * Space.row) + 2 * Self.pad
         box = CGRect(x: left, y: y, width: room, height: max(DesignTokens.Bar.buddyField, tall))
-        self.text = box.insetBy(dx: Space.row, dy: (box.height - tall) / 2 + Self.pad)
+        // On a whole point: from a half one, a screen without Retina cuts the last row of its letters.
+        self.text = CGRect(x: left + Space.row, y: y + floor((box.height - tall) / 2) + Self.pad, width: room - 2 * Space.row, height: tall - 2 * Self.pad)
         y = box.maxY
         problem = draft.problem.isEmpty ? nil : y + Space.unit
         if problem != nil { y += Space.unit + AlertLayout.row }
