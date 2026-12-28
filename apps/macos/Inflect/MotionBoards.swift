@@ -474,7 +474,7 @@ extension SnapshotRenderer {
         let notch = book.notch!.size
         var previous: PillView.Frame?
         var change: (from: PillView.Frame, start: Double, height: CGFloat)?
-        var turn = Buddy.Turn(from: Buddy.Shape(body: 0.36, tip: 1, lift: 0.58, eyes: 0), to: .listening, start: 0)
+        var turn = Buddy.Turn.arrival(.listening, at: 0)
         for i in 0..<234 {
             let time = Double(i) / 30
             let state: PillState

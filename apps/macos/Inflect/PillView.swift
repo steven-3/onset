@@ -476,6 +476,15 @@ final class PillView: NSView, NSTextFieldDelegate {
         var layers: [(face: Face, weight: CGFloat)]
         var lineOpacity: [CGFloat] = []
 
+        /// Keep text at its final position and reveal it only once the panel can hold it.
+        func reveal(through bottom: CGFloat) -> CGFloat {
+            min(1, max(0, (height - bottom) / Space.gap))
+        }
+
+        func fieldOpacity(_ face: Face) -> CGFloat {
+            reveal(through: face.height - face.field.minY)
+        }
+
         /// The first frame of a bar, already there and almost at its size.
         static func opening(_ face: Face) -> Frame {
             var frame = settled(face)
@@ -572,9 +581,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         movement?.cancel()
         guard let pose else { turn = nil; return }
         let time = now
-        let entry = Buddy.Shape(body: 0.36, height: 1, tip: 1, lift: 0.58, eyes: 0)
-        let from = appearing ? entry : turn?.sample(at: time, voice: voice) ?? Buddy.idle.shape()
-        turn = Buddy.Turn(from: from, to: pose, start: time)
+        if appearing && !reduced {
+            turn = .arrival(pose, at: time)
+        } else {
+            let from = turn?.sample(at: time, voice: voice) ?? Buddy.idle.shape()
+            turn = Buddy.Turn(from: from, to: pose, start: time)
+        }
         movement = Task { [weak self] in
             while !Task.isCancelled {
                 self?.needsDisplay = true
@@ -677,6 +689,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             let size = field.cell?.cellSize.height ?? AlertLayout.title
             field.frame = CGRect(x: box.minX + Space.row, y: round(box.midY - size / 2),
                                  width: box.width - Space.row - box.height, height: size)
+            field.alphaValue = displayed.alpha * displayed.fieldOpacity(face)
             button(for: .send)?.setAccessibilityEnabled(canSend)
         } else {
             endEditing()
@@ -854,9 +867,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
 
     private func reshape() {
-        if let field = followUp {
-            field.alphaValue = min(displayed.alpha, max(0, 1 - abs(face.height - displayed.height) / face.field.height))
-        }
+        followUp?.alphaValue = displayed.alpha * displayed.fieldOpacity(face)
         if case .listening = face.state, !subviews.isEmpty {
             let moving = rect(width: displayed.width, height: displayed.height)
             for (button, control) in zip(subviews, face.controls(in: moving)) {
@@ -919,7 +930,8 @@ final class PillView: NSView, NSTextFieldDelegate {
             context.clip()
             faded(fadeShape ? 1 : displayed.alpha, context) {
                 for (face, weight) in displayed.layers {
-                    faded(weight, context) { draw(face, around: notch, in: rect, context: context) }
+                    let fit = face.scene == .buddy ? min(1, max(0, 1 - (face.width - rect.width) / (2 * Space.gap))) : 1
+                    faded(weight * fit, context) { draw(face, around: notch, in: rect, context: context) }
                 }
             }
             context.restoreGState()
@@ -967,7 +979,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         let rect = self.rect(width: face.width, height: face.height)
         let time = now
         let still = reduced
-        let age = time - (turn?.start ?? time)
+        let age = max(0, time - (turn?.start ?? time))
         let phase = still ? 0 : age / DesignTokens.DurationSeconds.buddyPulse
         let middle = rect.maxY - face.header / 2
         let side = face.compact ? DesignTokens.Bar.buddyCompact : Buddy.width
@@ -1045,8 +1057,9 @@ final class PillView: NSView, NSTextFieldDelegate {
         if face.conversation {
             let title = top - AlertLayout.title / 2
             for (index, line) in face.visibleLines.enumerated() {
+                let opacity = displayed.reveal(through: face.top + CGFloat(index + 1) * AlertLayout.title)
                 label(line, x: left, width: end - left, font: Self.wordsFont,
-                      color: Ink.barMuted, middle: title - CGFloat(index) * AlertLayout.title, transcript: true)
+                      color: Ink.barMuted.withAlphaComponent(opacity), middle: title - CGFloat(index) * AlertLayout.title, transcript: true)
             }
             let start = top - Face.questionHeight(face.visibleLines.count)
             for (index, text) in face.answer.enumerated() {
@@ -1058,14 +1071,18 @@ final class PillView: NSView, NSTextFieldDelegate {
             }
             if face.complete {
                 let box = face.field.offsetBy(dx: rect.minX, dy: rect.minY)
-                glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing)
+                faded(displayed.fieldOpacity(face), context) {
+                    glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing)
+                }
             }
         } else if let card = face.card {
             drawAlert(card, face: face, left: left, end: end, title: top - AlertLayout.title / 2)
         }
         for control in controls {
-            PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action,
-                             enabled: control.action != .send || canSend, context: context)
+            faded(control.action == .send ? displayed.fieldOpacity(face) : 1, context) {
+                PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action,
+                                 enabled: control.action != .send || canSend, context: context)
+            }
         }
     }
 

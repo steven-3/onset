@@ -146,7 +146,14 @@ extension Behavior {
             let first = button.image
             let start = CACurrentMediaTime()
             let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
-            try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyRest + DesignTokens.DurationMs.buddyGlance + 100))
+            let quiet = DesignTokens.DurationMs.buddyRest / 2
+            try await Task.sleep(for: .milliseconds(quiet))
+            let idle = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
+            if first === button.image {
+                print(String(format: "Between glances, %.3f%% of a core", 100 * idle / (CACurrentMediaTime() - start)))
+            }
+            let interval = DesignTokens.DurationMs.buddyRest + DesignTokens.DurationMs.buddyGlance + 100
+            try await Task.sleep(for: .milliseconds(interval - quiet))
             let seconds = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
             let elapsed = CACurrentMediaTime() - start
             precondition(button.image?.isTemplate == true)
