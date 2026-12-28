@@ -146,7 +146,14 @@ extension Behavior {
             let first = button.image
             let start = CACurrentMediaTime()
             let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
-            try await Task.sleep(for: .milliseconds(DesignTokens.DurationMs.buddyRest + DesignTokens.DurationMs.buddyGlance + 100))
+            let quiet = DesignTokens.DurationMs.buddyRest / 2
+            try await Task.sleep(for: .milliseconds(quiet))
+            let idle = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
+            if first === button.image {
+                print(String(format: "Between glances, %.3f%% of a core", 100 * idle / (CACurrentMediaTime() - start)))
+            }
+            let interval = DesignTokens.DurationMs.buddyRest + DesignTokens.DurationMs.buddyGlance + 100
+            try await Task.sleep(for: .milliseconds(interval - quiet))
             let seconds = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - cpu) / 1e9
             let elapsed = CACurrentMediaTime() - start
             precondition(button.image?.isTemplate == true)
@@ -257,7 +264,9 @@ extension Behavior {
             pill.tell(reply)
             precondition(view.displayed.height == tall && window.frame.maxY == anchor)
             try await Task.sleep(for: .milliseconds(250))
-            precondition(view.displayed.height < tall && view.bounds.height == view.intrinsicContentSize.height)
+            guard view.displayed.height < tall && view.bounds.height == view.intrinsicContentSize.height else {
+                throw EngineFailure(message: "Answer did not shrink from \(tall) to \(view.displayed.height). Panel \(view.bounds.height), expected \(view.intrinsicContentSize.height).")
+            }
             precondition(window.frame.maxY == anchor && view.button(for: .copyAnswer) != nil)
             precondition(announcements == [PillState.alert(reply).message])
             var copied: PillView.Action?

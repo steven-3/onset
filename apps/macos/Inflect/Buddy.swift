@@ -199,6 +199,12 @@ enum Buddy: CaseIterable {
         let to: Buddy
         let start: Double
 
+        /// The shoulders must open far enough for the drop before it leaves the edge.
+        static func arrival(_ pose: Buddy, at time: Double) -> Turn {
+            Turn(from: Shape(body: 0.36, tip: 1, lift: 0.58, eyes: 0), to: pose,
+                 start: time + DesignTokens.DurationSeconds.barMorph / 2)
+        }
+
         func sample(at time: Double, voice: CGFloat = 0) -> Shape {
             let elapsed = max(0, time - start)
             let target = to.shape(phase: elapsed / DesignTokens.DurationSeconds.buddyPulse, voice: voice)

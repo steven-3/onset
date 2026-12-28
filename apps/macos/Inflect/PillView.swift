@@ -122,8 +122,11 @@ final class PillView: NSView, NSTextFieldDelegate {
                 answer = Self.answerLines(body, room: room)
                 message = answer.map { $0.string.trimmingCharacters(in: .whitespaces) }
                 let rows = Self.questionHeight(visibleLines.count) + CGFloat(answer.count) * DesignTokens.TypeSize.lineEntry
-                let compose = card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0
-                height = compact ? header : top + max(rows, metrics.buddySymbol) + compose + AlertLayout.pad
+                // The rising dots have their own room below the text. Trade that space for
+                // the field when the last line arrives, keeping the question in place.
+                let footer = buddy == .answering ? metrics.buddyGlow
+                    : AlertLayout.pad + (card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0)
+                height = compact ? header : top + max(rows, metrics.buddySymbol) + footer
                 return
             }
             let shown = Self.shown(state)
@@ -206,7 +209,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         fileprivate static let answerFont = NSFont.systemFont(ofSize: TypeSize.entry)
         /// The engine sends plain text. Style quantities and names without treating text as markup.
         private static let keyWords = try! NSRegularExpression(
-            pattern: #"(?<![\p{L}\d])(?:[+-]?\d+(?:[.,:]\d+)*(?:[ ]?(?:%|°[CF]?|km|kg|mph|mm|cm|m|am|pm)(?!\p{L}))?|[A-Z]{2,}\b|(?<=\s)\p{Lu}\p{Ll}{2,}\b)"#)
+            pattern: #"(?<![\p{L}\d])(?:[+-]?\d+(?:[.,:]\d+)*(?:[ ]?(?:%|°[CF]?|km|kg|mph|mm|cm|m|am|pm)(?!\p{L}))?|[A-Z]{2,}\b|(?<=[\p{L},]\s)\p{Lu}\p{Ll}{2,}\b)"#)
 
         private static func answerLines(_ text: String, room: CGFloat) -> [NSAttributedString] {
             guard !text.isEmpty else { return [] }
@@ -473,6 +476,15 @@ final class PillView: NSView, NSTextFieldDelegate {
         var layers: [(face: Face, weight: CGFloat)]
         var lineOpacity: [CGFloat] = []
 
+        /// Keep text at its final position and reveal it only once the panel can hold it.
+        func reveal(through bottom: CGFloat) -> CGFloat {
+            min(1, max(0, (height - bottom) / Space.gap))
+        }
+
+        func fieldOpacity(_ face: Face) -> CGFloat {
+            reveal(through: face.height - face.field.minY)
+        }
+
         /// The first frame of a bar, already there and almost at its size.
         static func opening(_ face: Face) -> Frame {
             var frame = settled(face)
@@ -569,9 +581,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         movement?.cancel()
         guard let pose else { turn = nil; return }
         let time = now
-        let entry = Buddy.Shape(body: 0.36, height: 1, tip: 1, lift: 0.58, eyes: 0)
-        let from = appearing ? entry : turn?.sample(at: time, voice: voice) ?? Buddy.idle.shape()
-        turn = Buddy.Turn(from: from, to: pose, start: time)
+        if appearing && !reduced {
+            turn = .arrival(pose, at: time)
+        } else {
+            let from = turn?.sample(at: time, voice: voice) ?? Buddy.idle.shape()
+            turn = Buddy.Turn(from: from, to: pose, start: time)
+        }
         movement = Task { [weak self] in
             while !Task.isCancelled {
                 self?.needsDisplay = true
@@ -674,6 +689,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             let size = field.cell?.cellSize.height ?? AlertLayout.title
             field.frame = CGRect(x: box.minX + Space.row, y: round(box.midY - size / 2),
                                  width: box.width - Space.row - box.height, height: size)
+            field.alphaValue = displayed.alpha * displayed.fieldOpacity(face)
             button(for: .send)?.setAccessibilityEnabled(canSend)
         } else {
             endEditing()
@@ -851,9 +867,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
 
     private func reshape() {
-        if let field = followUp {
-            field.alphaValue = min(displayed.alpha, max(0, 1 - abs(face.height - displayed.height) / face.field.height))
-        }
+        followUp?.alphaValue = displayed.alpha * displayed.fieldOpacity(face)
         if case .listening = face.state, !subviews.isEmpty {
             let moving = rect(width: displayed.width, height: displayed.height)
             for (button, control) in zip(subviews, face.controls(in: moving)) {
@@ -916,7 +930,8 @@ final class PillView: NSView, NSTextFieldDelegate {
             context.clip()
             faded(fadeShape ? 1 : displayed.alpha, context) {
                 for (face, weight) in displayed.layers {
-                    faded(weight, context) { draw(face, around: notch, in: rect, context: context) }
+                    let fit = face.scene == .buddy ? min(1, max(0, 1 - (face.width - rect.width) / (2 * Space.gap))) : 1
+                    faded(weight * fit, context) { draw(face, around: notch, in: rect, context: context) }
                 }
             }
             context.restoreGState()
@@ -964,7 +979,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         let rect = self.rect(width: face.width, height: face.height)
         let time = now
         let still = reduced
-        let age = time - (turn?.start ?? time)
+        let age = max(0, time - (turn?.start ?? time))
         let phase = still ? 0 : age / DesignTokens.DurationSeconds.buddyPulse
         let middle = rect.maxY - face.header / 2
         let side = face.compact ? DesignTokens.Bar.buddyCompact : Buddy.width
@@ -972,12 +987,12 @@ final class PillView: NSView, NSTextFieldDelegate {
         if buddy.working, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, let rise = Self.rise {
             context.saveGState()
             context.interpolationQuality = .none
-            let height = face.compact ? DesignTokens.Bar.buddyGlow : AlertLayout.pad + Space.unit
+            let height = DesignTokens.Bar.buddyGlow
             let lift = round(Space.unit * (1 - cos(phase * .pi)))
-            context.setAlpha(0.72)
+            context.setAlpha(face.compact ? 0.48 : 0.74)
             context.draw(rise, in: CGRect(x: rect.midX - LayoutSize.strip.width / 2,
-                                         y: bounds.maxY - displayed.height - Space.small + lift,
-                                         width: LayoutSize.strip.width, height: height))
+                                         y: bounds.maxY - displayed.height - Space.unit,
+                                         width: LayoutSize.strip.width, height: height - Space.small + lift))
             context.restoreGState()
         }
         if let turn, turn.to == buddy {
@@ -1042,8 +1057,9 @@ final class PillView: NSView, NSTextFieldDelegate {
         if face.conversation {
             let title = top - AlertLayout.title / 2
             for (index, line) in face.visibleLines.enumerated() {
+                let opacity = displayed.reveal(through: face.top + CGFloat(index + 1) * AlertLayout.title)
                 label(line, x: left, width: end - left, font: Self.wordsFont,
-                      color: Ink.barMuted, middle: title - CGFloat(index) * AlertLayout.title, transcript: true)
+                      color: Ink.barMuted.withAlphaComponent(opacity), middle: title - CGFloat(index) * AlertLayout.title, transcript: true)
             }
             let start = top - Face.questionHeight(face.visibleLines.count)
             for (index, text) in face.answer.enumerated() {
@@ -1055,14 +1071,18 @@ final class PillView: NSView, NSTextFieldDelegate {
             }
             if face.complete {
                 let box = face.field.offsetBy(dx: rect.minX, dy: rect.minY)
-                glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing)
+                faded(displayed.fieldOpacity(face), context) {
+                    glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing)
+                }
             }
         } else if let card = face.card {
             drawAlert(card, face: face, left: left, end: end, title: top - AlertLayout.title / 2)
         }
         for control in controls {
-            PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action,
-                             enabled: control.action != .send || canSend, context: context)
+            faded(control.action == .send ? displayed.fieldOpacity(face) : 1, context) {
+                PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action,
+                                 enabled: control.action != .send || canSend, context: context)
+            }
         }
     }
 
@@ -1195,9 +1215,21 @@ private enum Glyphs {
     static func draw(_ name: String, color: NSColor, at center: CGPoint, fit: CGFloat? = nil) {
         let key = Symbol(name: name, color: color, size: fit ?? TypeSize.label)
         if made[key] == nil {
+            // A one-colour palette paints both the fill and the check or cross in it.
+            // Tint the monochrome mask instead, preserving the symbol's cutouts.
             let config = NSImage.SymbolConfiguration(pointSize: key.size, weight: .semibold)
-                .applying(.init(paletteColors: [color]))
-            made[key] = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+                .applying(.preferringMonochrome())
+            guard let mask = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            else { return }
+            made[key] = NSImage(size: mask.size, flipped: false) { rect in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+                mask.draw(in: rect)
+                color.setFill()
+                rect.fill(using: .sourceIn)
+                context.endTransparencyLayer()
+                return true
+            }
         }
         guard let image = made[key] else { return }
         let scale = fit.map { $0 / max(image.size.width, image.size.height) } ?? 1
