@@ -334,9 +334,10 @@ fn at_most(all: Vec<onset.engine.helper.Row>) -> Vec<onset.engine.helper.Row> {
     rows
 }
 
-/// What a question about the day may send: titles and times, no places, notes or addresses.
+/// What a question about the day may send: titles and times, no places, notes or addresses, and nothing of a session in
+/// a terminal, whose title is what was typed there.
 priv fn today(agenda: onset.engine.helper.agenda.Agenda, waiting: [onset.engine.helper.Item], zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.question.Today {
-    let all = onset.engine.helper.ask.question.Today { waiting_threads: [onset.engine.helper.ask.question.Item { title: item.title.clone(), at: "" } for item in waiting] }
+    let all = onset.engine.helper.ask.question.Today { waiting_threads: [onset.engine.helper.ask.question.Item { title: item.title.clone(), at: "" } for item in waiting if !onset.engine.helper.agents.is_agent(item.server)] }
     for one in agenda.listed(now) {
         if zone.day(one.at) == zone.day(now) {
             let item = onset.engine.helper.ask.question.Item { title: one.title.clone(), at: if one.is_whole_day { "" } else { zone.clock(one.at) } }

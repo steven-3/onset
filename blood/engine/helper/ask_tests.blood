@@ -247,3 +247,14 @@ test "a dictation hides a growing answer and it comes back grown" {
     talk.desk.talk_done(.ShotCopied, TEN + 300)
     assert talk.desk.talk_part(id, "About 384,000 km.") && talk.line(TEN + 10 * MINUTE) == "About 384,000 km."
 }
+
+test "a session in a terminal is no part of a question to a service" {
+    let talk = Talk {}
+    let _ = talk.desk.set_agents([onset.engine.agents.Agent { id: "claude_code", standing: .On }], "/data/buddy")
+    for (server, title) in [("claude_code", "Secret session"), ("https://mini.example.ts.net", "Mend the fence")] {
+        let frame = "{\"event\":\"waiting\",\"item\":{\"id\":\"$server s\",\"source\":\"any\",\"server\":\"$server\",\"state\":\"waiting\",\"place\":\"onset\",\"title\":\"$title\",\"line\":\"\",\"time\":5,\"link\":null}}"
+        let _ = talk.desk.receive(onset.engine.helper.framed(frame), TEN)
+    }
+    let .Ask { user, .. } = talk.say("Am I free at 3?", TEN) else { assert false }
+    assert user.contains("Mend the fence") && !user.contains("Secret session")
+}
