@@ -316,6 +316,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = setup ? "Set up \(Self.name)" : Self.name
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.minSize = setup ? size : LayoutSize.compactWindow
             if !setup {
                 // An empty toolbar moves the window buttons down to where the sidebar begins.

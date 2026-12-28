@@ -16,7 +16,8 @@ struct OnsetButton: ButtonStyle {
     @ViewBuilder private func label(_ configuration: Configuration) -> some View {
         switch kind {
         case .main, .other, .quiet:
-            configuration.label.font(Type.control).lineLimit(1)
+            configuration.label.font(Type.body.weight(kind == .main ? DesignTokens.TypeWeight.semibold : DesignTokens.TypeWeight.medium))
+                .lineLimit(1).imageScale(.small)
                 .padding(.horizontal, Space.gap).frame(height: LayoutSize.control)
         case .icon:
             configuration.label.labelStyle(.iconOnly).font(Type.label)
@@ -72,19 +73,19 @@ private struct ButtonFeedback: ViewModifier {
     private var fill: Color {
         switch kind {
         case .main: down ? Onset.actionPressed : over ? Onset.actionHover : Onset.action
-        case .other: down ? Onset.pressed : over ? Onset.hover : Onset.inset
-        case .quiet, .icon, .row: down ? Onset.pressed : over ? Onset.hover : .clear
+        case .other: down ? Onset.press : over ? Onset.highlight : Onset.button
+        case .quiet, .icon, .row: down ? Onset.highlight : over ? Onset.button : .clear
         case .link, .bare: .clear
         }
     }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control)
+        let shape = RoundedRectangle(cornerRadius: scales ? LayoutSize.control / 2 : Radius.row)
         content
             .underline(kind == .link && over)
             .foregroundStyle(ink)
             .background(fill, in: shape)
-            .overlay { if kind == .other { shape.strokeBorder(Onset.edge).allowsHitTesting(false) } }
+            .overlay { if kind == .other { SurfaceEdge(shape: shape) } }
             .overlay {
                 if (focused || interaction == .focus) && enabled {
                     shape.stroke(Onset.focus, lineWidth: Space.optical).padding(-Space.optical).allowsHitTesting(false)
@@ -126,6 +127,7 @@ struct SwitchControl: ToggleStyle {
         Button { configuration.isOn.toggle() } label: {
             Capsule().fill(on ? Onset.accent : Onset.toggleOff)
                 .frame(width: LayoutSize.toggle.width, height: LayoutSize.toggle.height)
+                .overlay { SurfaceEdge(shape: Capsule()) }
                 .overlay(alignment: .leading) {
                     Circle().fill(Onset.onAccent)
                         .frame(width: LayoutSize.thumb, height: LayoutSize.thumb)
@@ -158,7 +160,7 @@ struct Segment: View {
                 .frame(maxWidth: wide ? .infinity : nil, minHeight: LayoutSize.control - 2 * Space.optical)
                 .background {
                     if active {
-                        RoundedRectangle(cornerRadius: Radius.segment).fill(Onset.segment)
+                        Capsule().fill(Onset.segment)
                             .matchedGeometryEffect(id: "selection", in: highlight)
                     }
                 }
@@ -191,8 +193,7 @@ struct Segments<Item: Hashable & RawRepresentable>: View where Item.RawValue == 
 extension View {
     /// The groove a segmented control lies in.
     func groove() -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control)
-        return background(Onset.track, in: shape).overlay(shape.strokeBorder(Onset.edge).allowsHitTesting(false))
+        background(Onset.groove, in: Capsule()).overlay { SurfaceEdge(shape: Capsule()) }
     }
 }
 
@@ -227,6 +228,7 @@ struct OnsetProgress: ProgressViewStyle {
             Capsule().fill(Onset.toggleOff)
                 .overlay(alignment: .leading) {
                     Capsule().fill(Onset.accent)
+                        .overlay { BloodRise().clipShape(Capsule()) }
                         .frame(width: geometry.size.width * (configuration.fractionCompleted ?? 0))
                         .motion(configuration.fractionCompleted, curve: .linear(duration: DesignTokens.DurationSeconds.progress))
                 }

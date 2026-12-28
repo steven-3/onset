@@ -8,8 +8,8 @@ enum SectionName: String, CaseIterable {
         switch self {
         case .history: "clock.arrow.circlepath"
         case .modes: "slider.horizontal.3"
-        case .vocabulary: "book.closed"
-        case .models: "square.2.layers.3d"
+        case .vocabulary: "character.book.closed"
+        case .models: "square.stack.3d.up"
         case .settings: "gearshape"
         }
     }

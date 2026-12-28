@@ -360,3 +360,32 @@ slow_start = 500
 no_speech = 8000
 reduced = 140
 undo_spoken = 20000      # with VoiceOver, which needs its time
+
+# The Mac window. A stronger wash behind the page keeps small text legible on white and black desktops.
+[mac_glass]
+page = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.92, dark_alpha = 0.93 }
+sidebar = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.78, dark_alpha = 0.79 }
+popover = { light = 0xF7F8FA, dark = 0x121317, light_alpha = 0.92, dark_alpha = 0.92 }
+card = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.55, dark_alpha = 0.065 }
+rim = { light = 0xFFFFFF, dark = 0xFFFFFF, light_alpha = 0.84, dark_alpha = 0.13 }
+rule = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.085, dark_alpha = 0.095 }
+button = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.065, dark_alpha = 0.095 }
+highlight = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.10, dark_alpha = 0.10 }
+press = { light = 0x17181A, dark = 0xFFFFFF, light_alpha = 0.15, dark_alpha = 0.20 }
+groove = { light = 0x17181A, dark = 0x000000, light_alpha = 0.065, dark_alpha = 0.22 }
+detail = { light = 0x505258, dark = 0xBFC1C7 }
+navigation = { light = 0x35373A, dark = 0xD4D6DA }
+inset = 9.0
+sidebar_radius = 17.0
+window_radius = 26.0
+card_radius = 16.0
+row_radius = 11.0
+line = 0.75
+heading = 28.0
+header_height = 84.0
+window_height = 720.0
+link = { light = 0xA40F21, dark = 0xFF858A }
+dither_height = 36.0
+dither_opacity = 0.62
+history_icon = 34.0
+proof_margin = 40.0

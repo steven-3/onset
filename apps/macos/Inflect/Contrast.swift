@@ -28,6 +28,24 @@ enum Contrast {
                 for (base, bg) in surfaces.sorted(by: { $0.key < $1.key }) {
                     for (role, fg) in labels.sorted(by: { $0.key < $1.key }) { check("\(role)/\(base)", fg, bg, 4.5) }
                 }
+                // The brightest and darkest possible desktops bound the contrast of each tint.
+                let desktop: NSColor = appearance == .darkAqua ? .white : .black
+                func over(_ pair: DesignTokens.ColorPair, _ base: NSColor) -> NSColor {
+                    let color = Ink.color(pair).usingColorSpace(.sRGB)!
+                    return base.usingColorSpace(.sRGB)!.blended(withFraction: color.alphaComponent, of: color.withAlphaComponent(1))!
+                }
+                let rail = over(GlassToken.sidebar, desktop)
+                let selection = over(GlassToken.highlight, rail)
+                check("navigation/glass", Ink.color(GlassToken.navigation), rail, 4.5)
+                check("active/glass", Ink.text, selection, 4.5)
+                check("symbol/glass", Ink.link, selection, 3)
+                let page = over(GlassToken.page, desktop)
+                let popup = over(GlassToken.popover, desktop)
+                for (role, fg) in labels.sorted(by: { $0.key < $1.key }) {
+                    check("\(role)/page", fg, page, 4.5)
+                    check("\(role)/card", fg, over(GlassToken.card, page), 4.5)
+                    check("\(role)/menuCard", fg, over(GlassToken.card, popup), 4.5)
+                }
                 for (name, fill) in main.sorted(by: { $0.key < $1.key }) { check("onAction/\(name)", Ink.onAction, fill, 4.5) }
                 check("row/selection", Ink.text, Ink.selection, 4.5)
                 check("chosen/segment", Ink.text, Ink.segment, 4.5)

@@ -10,17 +10,18 @@ struct MainWindow<Content: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width < LayoutSize.window.width || !store.sidebar
-            let rail = compact ? LayoutSize.compactRail : LayoutSize.rail
-            let margin = max(LayoutSize.pageMargin, (geometry.size.width - rail - LayoutSize.pageWidth) / 2)
+            let rail = compact ? LayoutSize.compactRail : LayoutSize.rail + 2 * GlassToken.inset
+            let margin = max(LayoutSize.pageMargin, (geometry.size.width - rail - LayoutSize.pageWidth + GlassToken.inset) / 2)
             HStack(spacing: 0) {
-                Sidebar(compact: compact).frame(width: rail).background(Onset.rail)
-                    .overlay(alignment: .trailing) { Onset.edge.frame(width: Space.hairline).accessibilityHidden(true) }
+                Sidebar(compact: compact)
+                    .glass(.sidebar, in: .rect(cornerRadius: GlassToken.sidebarRadius))
+                    .padding(GlassToken.inset).frame(width: rail)
                 content().id(store.section).transition(.opacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .environment(\.pageMargin, margin)
-                    .padding(.horizontal, margin)
-            }.motion(store.section).motion(store.sidebar)
-        }.background(Onset.canvas)
+                    .padding(.leading, margin - GlassToken.inset).padding(.trailing, margin)
+            }.background { WindowGlass(rail: rail) }.motion(store.section)
+        }
     }
 }
 
@@ -31,30 +32,35 @@ private struct Sidebar: View {
     var body: some View {
         VStack(alignment: compact ? .center : .leading, spacing: 0) {
             HStack(spacing: Space.small) {
-                Brand(size: TypeSize.blocker)
+                Brand(size: Space.menu)
                 if !compact { Text("Onset").font(Type.intro.weight(DesignTokens.TypeWeight.semibold)) }
-            }.frame(height: Space.group).padding(.horizontal, Space.gap).padding(.top, Space.block)
+            }.padding(.horizontal, Space.small).padding(.top, Space.block + Space.inset)
             VStack(spacing: Space.optical) {
                 ForEach(SectionName.allCases, id: \.self, content: row)
             }.padding(.top, Space.menu)
             Spacer(minLength: Space.small)
-            state.padding(.horizontal, Space.gap)
-        }.padding(.horizontal, Space.gap).padding(.bottom, Space.menu)
+            state.padding(.horizontal, Space.inset)
+        }.padding(.horizontal, Space.gap)
+            .padding(.bottom, GlassToken.ditherHeight + Space.small)
+            .overlay(alignment: .bottom) {
+                BloodRise().frame(height: GlassToken.ditherHeight).opacity(GlassToken.ditherOpacity)
+            }.clipShape(.rect(cornerRadius: GlassToken.sidebarRadius))
     }
 
     private func row(_ item: SectionName) -> some View {
         let active = item == store.section
         return Button { store.section = item } label: {
-            HStack(spacing: Space.small) {
-                Image(systemName: item.symbol).font(Type.label).frame(width: Space.menu)
+            HStack(spacing: Space.inset) {
+                Image(systemName: item.symbol).font(Type.label.weight(DesignTokens.TypeWeight.medium)).frame(width: Space.menu)
+                    .foregroundStyle(active ? Onset.link : Onset.navigation)
                 if !compact {
                     Text(item.rawValue)
-                        .font(Type.label.weight(active ? DesignTokens.TypeWeight.medium : DesignTokens.TypeWeight.regular))
+                        .font(Type.label.weight(active ? DesignTokens.TypeWeight.semibold : DesignTokens.TypeWeight.regular))
                     Spacer(minLength: 0)
                 }
-            }.foregroundStyle(active ? Onset.text : Onset.secondary)
-                .padding(.horizontal, Space.gap).frame(maxWidth: .infinity, minHeight: LayoutSize.navRow)
-                .background(active ? Onset.selection : .clear, in: .rect(cornerRadius: Radius.row))
+            }.foregroundStyle(active ? Onset.text : Onset.navigation)
+                .padding(.horizontal, Space.inset).frame(maxWidth: .infinity, minHeight: LayoutSize.navRow)
+                .background(active ? Onset.highlight : .clear, in: .rect(cornerRadius: Radius.row))
         }.buttonStyle(.row).accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityLabel(item.rawValue).help(compact ? item.rawValue : "")
     }
@@ -66,7 +72,7 @@ private struct Sidebar: View {
                 StatusDot(color: store.stateColor)
                 if !compact { Text(store.availability).font(Type.control) }
             }
-            if !compact { Text(hint).font(Type.body).muted().oneLine(hint) }
+            if !compact { Text(hint).font(Type.body).foregroundStyle(Onset.navigation).oneLine(hint) }
         }.help(compact ? "\(store.availability). \(hint)" : "")
             .accessibilityElement(children: .ignore).accessibilityLabel(store.availability).accessibilityValue(hint)
     }

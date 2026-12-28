@@ -4,7 +4,7 @@ One look for Mac, Windows and iPhone. Values live in `design/tokens.toml`. This 
 
 The look is calm, sleek and native. The words people said are the content, and everything else steps back.
 
-**Not allowed:** themes or metaphors, textures, gradients, glows, slanted or sharp shapes, the logo's shape anywhere but in the logo, purple, more than one main button in a view, decorative icons, animated decoration.
+**Not allowed:** metaphors, decorative textures, gradients, glows, slanted or sharp shapes, the logo's shape anywhere but in the logo, purple, more than one main button in a view, decorative icons, animated decoration.
 
 ## Colour
 
@@ -56,6 +56,14 @@ iPhone text follows Dynamic Type. No text below 13, except key labels that iOS s
 - **Notice.** A row at the top of the page in a card: symbol, one sentence, one button, and a cross when it can wait. In the popover the button of a failed update stands under its sentence.
 - **Sheet.** `canvas`, 480 wide with 24 around: a title of 20 semibold, the content 16 apart, then the buttons at the right with the main one last.
 - **Update pop-up** (Mac). The system's own alert with the app icon, for Check for Updates… in the Onset menu. A first line, one sentence under it, the system's progress bar while something runs, and at most two buttons. It waits for nothing: the window, the recording bar and a dictation go on beside it.
+
+## Mac window
+
+The desktop shows through one system material. Keep the page nearly opaque. The sidebar floats 9 pt inside the window, with a 17 pt corner and more desktop colour. The status and shortcut sit at its foot. Keep the system window buttons. Use Liquid Glass for the sidebar, search, sheets and menu on macOS 26 and later. Older systems use behind-window material. Reduce Transparency gives each part a solid fill. Increase Contrast strengthens the outlines.
+
+On Mac, use the blood accent on switches, progress and the selected sidebar symbol. Links and focus rings use its higher contrast shade. Put a symbol beside destructive actions. Red dots fade out at the foot of the sidebar, above Setup and empty states, and inside progress fills. Keep dots still and clear of words. Hide them with Increase Contrast.
+
+The page title is 28 pt bold. Use 16 pt corners on translucent cards and inset hairlines that start under the words. Buttons, search and segmented choices are capsules. A dark window has a white main button, a light window a black one. Keep system alerts and confirmation dialogs native.
 
 ## Pages
 

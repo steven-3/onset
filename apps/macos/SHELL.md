@@ -101,6 +101,16 @@ apps/macos/.build/Build/Products/Local/Onset.app/Contents/MacOS/Onset --contrast
 apps/macos/build.sh
 ```
 
+To see the desktop through the glass, pass a wallpaper file and the pages you want to capture. Each name is a scenario and a picture name separated by a slash. The renderer captures one window with the wallpaper inside it. It never captures another app. Commit your work before you run it.
+
+```sh
+if ! pgrep -f '[s]core.py|[i]nflect-(stt|llm)-worker'; then
+    heavy sim apps/macos/.build/Build/Products/Local/Onset.app/Contents/MacOS/Onset \
+        --render-scenarios .audit/glass --wallpaper "/System/Library/Desktop Pictures/Sonoma.heic" \
+        --only typical/history,typical/general
+fi
+```
+
 The build wrapper changes into `apps/macos`. The native renderer uses the Rust catalog and isolated settings with demo records. The optional take file supplies actual dictation measurements. No model download, permission request or provider secret is needed to render.
 
 | Scenario | What to inspect |

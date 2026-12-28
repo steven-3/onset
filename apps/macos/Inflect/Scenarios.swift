@@ -136,6 +136,16 @@ extension SnapshotRenderer {
     private static let wholePage: CGFloat = 1360
 
     static func scenarios(to directory: URL) throws {
+        if let index = CommandLine.arguments.firstIndex(of: "--wallpaper") {
+            guard let path = CommandLine.arguments.dropFirst(index + 1).first,
+                  let image = NSImage(contentsOfFile: path) else { throw CocoaError(.fileReadUnknown) }
+            wallpaper = image
+        }
+        defer { endPictures() }
+        if let index = CommandLine.arguments.firstIndex(of: "--only") {
+            guard let list = CommandLine.arguments.dropFirst(index + 1).first, !list.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            pages = Set(list.split(separator: ",").map(String.init))
+        }
         let fixtures = try RenderFixtures(in: directory)
         try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
         try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
@@ -143,13 +153,14 @@ extension SnapshotRenderer {
 
         if CommandLine.arguments.contains("--helpers-only") { return }
         for scenario in Scenario.allCases {
+            if !pages.isEmpty && !pages.contains(where: { $0.hasPrefix(scenario.rawValue + "/") }) { continue }
             let folder = directory.appending(path: scenario.rawValue, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let store = try fixtures.store(scenario)
             func render(_ name: String, @ViewBuilder _ view: () -> some View) throws {
                 try writePair(to: folder, name: name) {
                     ZStack {
-                        Onset.desktop
+                        if wallpaper == nil { Onset.desktop }
                         view().windowSurface()
                     }.onset(store).environment(\.appearsActive, true)
                 }
@@ -159,7 +170,7 @@ extension SnapshotRenderer {
             }
             func window(_ name: String, size: CGSize = LayoutSize.window, @ViewBuilder _ view: () -> some View) throws {
                 try writePair(to: folder, name: name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                    ZStack { Onset.desktop; view().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                    ZStack { if wallpaper == nil { Onset.desktop }; view().windowProof(size) }.onset(store).environment(\.appearsActive, true)
                 }
             }
             func workspace(_ name: String, _ section: SectionName, correcting: Bool = false, height: CGFloat = LayoutSize.window.height) throws {
@@ -632,7 +643,7 @@ extension SnapshotRenderer {
             }
             let size = CGSize(width: LayoutSize.window.width, height: 900)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
         store.update { $0 = before }
@@ -703,7 +714,7 @@ extension SnapshotRenderer {
             client.helper = HelperState(view: HelperSample(nil).view(), calendar: calendar, reminders: reminders)
             let size = CGSize(width: LayoutSize.window.width, height: 1400)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
         store.update { ($0.helper.calendar, $0.helper.reminders) = (false, false) }
@@ -719,7 +730,7 @@ extension SnapshotRenderer {
         }
         func picture(_ name: String, @ViewBuilder _ view: () -> some View) throws {
             try writePair(to: folder, name: name) {
-                ZStack { Onset.desktop; view().windowSurface() }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; view().windowSurface() }.onset(store).environment(\.appearsActive, true)
             }
         }
 
@@ -773,7 +784,7 @@ extension SnapshotRenderer {
         func settings(_ name: String) throws {
             let size = CGSize(width: LayoutSize.window.width, height: 1200)
             try writePair(to: folder, name: "settings-" + name, size: CGSize(width: size.width + Space.section, height: size.height + Space.section)) {
-                ZStack { Onset.desktop; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
+                ZStack { if wallpaper == nil { Onset.desktop }; Workspace().windowProof(size) }.onset(store).environment(\.appearsActive, true)
             }
         }
         let nothing = HelperSample(nil)
