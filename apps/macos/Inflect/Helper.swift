@@ -128,6 +128,7 @@ struct ComingUp: View {
 
 /// The same still, textured pose as the menu bar companion.
 struct BuddyPortrait: View {
+    var size: CGFloat = Space.block
     var body: some View {
         let face = Buddy.idle.shape()
         Canvas { drawing, size in
@@ -136,7 +137,7 @@ struct BuddyPortrait: View {
                 context.scaleBy(x: 1, y: -1)
                 face.draw(at: CGPoint(x: size.width / 2, y: size.height / 2), width: size.width, in: context)
             }
-        }.frame(width: Space.block, height: Space.block).accessibilityHidden(true)
+        }.frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 

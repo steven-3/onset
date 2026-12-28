@@ -30,14 +30,14 @@ struct Setup: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: Space.section) {
-                if step == .welcome { Brand(size: Space.block) }
+                if step == .welcome { MoonLogo() }
                 switch step {
                 case .welcome: welcome
                 case .access: access
                 case .model: modelChoice
                 case .test: test
                 case .buddy:
-                    BuddyPortrait()
+                    BuddyPortrait(size: GlassToken.moonEmpty)
                     heading("Meet \(CoreCopy.buddyName)", "Optional. Hold \(store.settings.helper.talkShortcut.display) to ask about your day or set a reminder.")
                 }
                 Button(nextTitle, action: advance)
@@ -52,7 +52,7 @@ struct Setup: View {
                 if step == .buddy {
                     Button("Finish setup", action: finish).buttonStyle(.quiet).keyboardShortcut(.cancelAction)
                 }
-            }.padding(.top, GlassToken.ditherHeight).frame(width: LayoutSize.sheet).id(step).transition(.opacity)
+            }.padding(.top, Space.block).frame(width: LayoutSize.sheet).id(step).transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 if step == .model && downloading && !installed {
@@ -68,9 +68,8 @@ struct Setup: View {
             }.frame(height: LayoutSize.control).padding(Space.section)
         }.frame(width: LayoutSize.setup.width, height: LayoutSize.setup.height)
             .background { WindowGlass() }
-            .overlay(alignment: .top) {
-                BloodRise().frame(height: GlassToken.ditherHeight).rotationEffect(.degrees(180))
-                    .opacity(GlassToken.ditherOpacity)
+            .overlay(alignment: .topTrailing) {
+                BloodDots(shape: .corner).frame(width: GlassToken.cornerWidth, height: GlassToken.cornerHeight)
             }
             .motion(step)
             .motion(downloading)

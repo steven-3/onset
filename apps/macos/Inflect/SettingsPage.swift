@@ -415,7 +415,7 @@ struct SettingsPage: View {
     @ViewBuilder private var about: some View {
         Card {
             HStack(spacing: Space.row) {
-                Brand(size: Space.block)
+                MoonLogo(size: Space.setup)
                 VStack(alignment: .leading, spacing: Space.unit) {
                     Text("Onset").font(Type.section)
                     Text(store.buildInfo.summary).muted()

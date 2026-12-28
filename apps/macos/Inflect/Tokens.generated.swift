@@ -334,13 +334,12 @@ enum DesignTokens {
         static let headerHeight: CGFloat = 84
         static let windowHeight: CGFloat = 720
         static let link = ColorPair(light: 0xA40F21, dark: 0xFF9BA0)
-        static let ditherHeight: CGFloat = 48
-        static let ditherOpacity: CGFloat = 0.9
         static let historyIcon: CGFloat = 34
         static let proofMargin: CGFloat = 40
         static let moonHeight: CGFloat = 152
         static let moonGlow: CGFloat = 34
         static let moonEmpty: CGFloat = 88
+        static let moonLogo: CGFloat = 124
         static let cornerWidth: CGFloat = 340
         static let cornerHeight: CGFloat = 84
         static let moonShade = ColorPair(light: 0xF0A3A9, dark: 0x5A0A18)

@@ -170,7 +170,7 @@ struct EmptyPage<Footer: View>: View {
         VStack(spacing: Space.small) {
             Image(systemName: symbol).font(Font.system(size: TypeSize.page)).foregroundStyle(Onset.onAction)
                 .frame(width: GlassToken.moonEmpty, height: GlassToken.moonEmpty)
-                .background { BloodDots(shape: .full) }.accessibilityHidden(true)
+                .background { FullMoon() }.accessibilityHidden(true)
                 .padding(.bottom, Space.small)
             Text(title).font(Type.entry.weight(DesignTokens.TypeWeight.medium))
             Text(message).font(Type.body).muted().multilineTextAlignment(.center)
@@ -251,6 +251,25 @@ struct Brand: View {
     var body: some View {
         Onset.text.frame(width: size, height: size)
             .mask(Image(nsImage: NSImage(named: "Mark")!).resizable()).accessibilityHidden(true)
+    }
+}
+
+/// A moon that carries something white. It is as deep a red in a light window, on its night side too.
+struct FullMoon: View {
+    var body: some View {
+        Circle().fill(Color(nsColor: Ink.color(GlassToken.moonShade)))
+            .overlay { BloodDots(shape: .full) }.environment(\.colorScheme, .dark)
+    }
+}
+
+/// The logo in front of its moon, as on the app icon.
+struct MoonLogo: View {
+    var size: CGFloat = GlassToken.moonLogo
+    var body: some View {
+        Brand(size: size * 0.46)
+            .shadow(color: .black.opacity(DesignTokens.Motion.scrimOpacity), radius: Space.unit)
+            .frame(width: size, height: size)
+            .background { FullMoon() }.environment(\.colorScheme, .dark)
     }
 }
 
