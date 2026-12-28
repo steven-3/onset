@@ -123,10 +123,20 @@ final class MockEngineClient: EngineClient {
     /// The bytes of each made-up picture.
     var pictures: [String: Data] = [:]
     func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { pictures[image] }
+    /// What is selected in a made-up app, and the texts that took its place.
+    var selected = FfiSelected.nothing
+    private(set) var replaced: [String] = []
+    func selection() async -> FfiSelected { selected }
+    func replaceSelection(place: String, old: String, text: String) async -> FfiReplaced {
+        guard case .text(let now) = selected, now.place == place, now.text == old else { return .moved }
+        replaced.append(text)
+        selected = .nothing
+        return .yes
+    }
     func saveWeatherPlace(_ place: String?) { settings.helper.weatherPlace = place }
     func turn(_ setting: String, on: Bool) {
         let paths: [String: WritableKeyPath<HelperChoice, Bool>] = [
-            "helper.events": \.events, "helper.flights": \.flights, "helper.evening": \.evening, "helper.due": \.due, "helper.today": \.today,
+            "helper.events": \.events, "helper.flights": \.flights, "helper.evening": \.evening, "helper.due": \.due, "helper.today": \.today, "helper.brief": \.brief,
             "helper.read_window": \.readWindow,
         ]
         if let path = paths[setting] { settings.helper[keyPath: path] = on }

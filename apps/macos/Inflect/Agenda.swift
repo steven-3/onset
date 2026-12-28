@@ -27,7 +27,11 @@ protocol AgendaSource: AnyObject {
     /// Marks a reminder as done.
     func done(_ id: String) async -> Bool
     /// Puts a reminder on the list that Reminders uses for new ones. Answers with its id.
-    func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String?
+    func add(_ title: String, due: UInt64, wholeDay: Bool, repeats: FfiRepeat?) async -> String?
+    /// All reminders that are not done, also those without a day.
+    func open() async -> [FfiOpenReminder]
+    /// Marks a reminder as done, gives it another time, or leaves it as it was before its last change.
+    func change(_ id: String, to: FfiReminderTo) async -> Bool
     /// Takes out a reminder that `add` made.
     func remove(_ id: String) async -> Bool
     /// Puts an event into the calendar that Calendar uses for new ones. Answers with its id.
@@ -138,23 +142,102 @@ final class EventKitAgenda: AgendaSource {
         return true
     }
 
-    func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String? {
-        await Self.add(title, due: Date(ms: due), wholeDay: wholeDay, in: store)
+    func open() async -> [FfiOpenReminder] { await Self.open(in: store) }
+
+    @concurrent private nonisolated static func open(in held: Store) async -> [FfiOpenReminder] {
+        let store = held.store, wanted = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
+        return await withCheckedContinuation { done in store.fetchReminders(matching: wanted) { done.resume(returning: ($0 ?? []).map(openRecord)) } }
     }
 
-    @concurrent private nonisolated static func add(_ title: String, due: Date, wholeDay: Bool, in held: Store) async -> String? {
+    nonisolated static func openRecord(_ reminder: EKReminder) -> FfiOpenReminder {
+        let dated = record(reminder)
+        return FfiOpenReminder(id: reminder.calendarItemIdentifier, title: reminder.title ?? "", due: dated?.due, wholeDay: dated?.wholeDay ?? true, repeats: reminder.hasRecurrenceRules)
+    }
+
+    /// What a change puts another value in the place of.
+    nonisolated struct Before: Sendable {
+        let start: DateComponents?, due: DateComponents?
+        /// The times of its alarms. One that goes by the due time or by a place stays as it is.
+        let alarms: [Date]
+        init(_ reminder: EKReminder) {
+            (start, due) = (reminder.startDateComponents, reminder.dueDateComponents)
+            alarms = (reminder.alarms ?? []).compactMap(\.absoluteDate)
+        }
+    }
+    /// For Undo, until Onset ends.
+    private var before: [String: Before] = [:]
+
+    func change(_ id: String, to: FfiReminderTo) async -> Bool {
+        let was = before[id]
+        if case .before = to, was == nil { return false }
+        guard let now = await Self.change(id, to: to, was, in: store) else { return false }
+        if case .before = to { before[id] = nil } else { before[id] = now }
+        return true
+    }
+
+    @concurrent private nonisolated static func change(_ id: String, to: FfiReminderTo, _ was: Before?, in held: Store) async -> Before? {
+        guard let reminder = held.store.calendarItem(withIdentifier: id) as? EKReminder else { return nil }
+        let now = Before(reminder)
+        apply(to, was, on: reminder)
+        do { try held.store.save(reminder, commit: true) } catch { return nil }
+        return now
+    }
+
+    nonisolated static func apply(_ to: FfiReminderTo, _ was: Before?, on reminder: EKReminder) {
+        func set(alarms: [Date]) {
+            for old in reminder.alarms ?? [] where old.absoluteDate != nil { reminder.removeAlarm(old) }
+            for time in alarms { reminder.addAlarm(EKAlarm(absoluteDate: time)) }
+        }
+        switch to {
+        case .done: reminder.isCompleted = true
+        case .due(let at, let wholeDay):
+            let parts = parts(of: Date(ms: at), wholeDay: wholeDay)
+            // It may not begin after it is due.
+            if reminder.startDateComponents != nil { reminder.startDateComponents = parts }
+            reminder.dueDateComponents = parts
+            set(alarms: wholeDay ? [] : [Date(ms: at)])
+        case .before:
+            guard let was else { return }
+            reminder.isCompleted = false
+            (reminder.startDateComponents, reminder.dueDateComponents) = (was.start, was.due)
+            set(alarms: was.alarms)
+        }
+    }
+
+    func add(_ title: String, due: UInt64, wholeDay: Bool, repeats: FfiRepeat?) async -> String? {
+        await Self.add(title, due: Date(ms: due), wholeDay: wholeDay, repeats: repeats, in: store)
+    }
+
+    @concurrent private nonisolated static func add(_ title: String, due: Date, wholeDay: Bool, repeats: FfiRepeat?, in held: Store) async -> String? {
         guard let list = held.store.defaultCalendarForNewReminders() else { return nil }
-        let reminder = made(title, due: due, wholeDay: wholeDay, in: held.store)
+        let reminder = made(title, due: due, wholeDay: wholeDay, repeats: repeats, in: held.store)
         reminder.calendar = list
         do { try held.store.save(reminder, commit: true) } catch { return nil }
         return reminder.calendarItemIdentifier
     }
 
-    nonisolated static func made(_ title: String, due: Date, wholeDay: Bool, in store: EKEventStore) -> EKReminder {
+    /// Without a zone, so that it is due at this time wherever the Mac is.
+    private nonisolated static func parts(of due: Date, wholeDay: Bool) -> DateComponents {
+        Calendar(identifier: .gregorian).dateComponents(wholeDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute], from: due)
+    }
+
+    nonisolated static func rule(_ repeats: FfiRepeat) -> EKRecurrenceRule {
+        let every: EKRecurrenceFrequency = switch repeats.every {
+        case .day: .daily
+        case .week: .weekly
+        case .month: .monthly
+        case .year: .yearly
+        }
+        let days = (repeats.days ?? []).compactMap { EKWeekday(rawValue: Int($0) + 1) }.map { EKRecurrenceDayOfWeek($0) }
+        return EKRecurrenceRule(recurrenceWith: every, interval: max(1, Int(repeats.each)), daysOfTheWeek: days.isEmpty ? nil : days,
+                                daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)
+    }
+
+    nonisolated static func made(_ title: String, due: Date, wholeDay: Bool, repeats: FfiRepeat? = nil, in store: EKEventStore) -> EKReminder {
         let reminder = EKReminder(eventStore: store)
         reminder.title = title
-        let parts: Set<Calendar.Component> = wholeDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
-        reminder.dueDateComponents = Calendar(identifier: .gregorian).dateComponents(parts, from: due)
+        reminder.dueDateComponents = parts(of: due, wholeDay: wholeDay)
+        if let repeats { reminder.addRecurrenceRule(rule(repeats)) }
         // Without an alarm Reminders shows the time and stays silent.
         if !wholeDay { reminder.addAlarm(EKAlarm(absoluteDate: due)) }
         return reminder

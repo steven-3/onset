@@ -171,6 +171,7 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var reminders = false
     var due = true
     var today = true
+    var brief = false
     var talk = false
     var talkShortcut = HotkeyBinding(modifiers: [.rightCommand], key: nil)
     /// The connected service that may answer questions.
@@ -186,7 +187,7 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var record: FfiHelperSettings {
         FfiHelperSettings(waiting: waiting, finished: finished, failed: failed, servers: [],
                           calendar: calendar, events: events, flights: flights, evening: evening,
-                          reminders: reminders, due: due, today: today, told: [], timers: [],
+                          reminders: reminders, due: due, today: today, brief: brief, told: [], timers: [],
                           talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
                           readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, webSearch: webSearch,
                           weatherPlace: weatherPlace)
@@ -433,6 +434,10 @@ nonisolated enum EngineEvent: Codable {
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
     /// Fetches what a card shows. Its `id` comes back with what was found.
     func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone
+    /// What is selected in the app in front, as far as the user lets Buddy see it.
+    func selection() async -> FfiSelected
+    /// Puts `text` in place of `old`, if that is still selected at this place.
+    func replaceSelection(place: String, old: String, text: String) async -> FfiReplaced
     /// The bytes of a picture that `look` found.
     func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data?
     /// For the next question about the weather that names no place. Nil forgets it.
@@ -476,6 +481,8 @@ extension EngineClient {
     func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: question.id, why: .off) }
     func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone { .looked(id: id, found: .failed(.failed)) }
     func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { nil }
+    func selection() async -> FfiSelected { .nothing }
+    func replaceSelection(place: String, old: String, text: String) async -> FfiReplaced { .failed }
     func saveWeatherPlace(_ place: String?) {}
     func turn(_ setting: String, on: Bool) {}
 }

@@ -377,6 +377,8 @@ pub struct HelperSettings {
     pub reminders: bool = false
     pub due: bool = true
     pub today: bool = true
+    /// Shows the whole day once in the morning. It then stands for `today` too.
+    pub brief: bool = false
     /// The user holds `talk_shortcut` and tells Onset something, which is never typed.
     pub talk: bool = false
     /// Right Command is beside Right Option on every Mac keyboard, and macOS does nothing when it is

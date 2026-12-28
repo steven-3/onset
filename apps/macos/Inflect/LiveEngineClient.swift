@@ -264,6 +264,10 @@ final class LiveEngineClient: EngineClient {
         return (try? await run { $0.look(id: id, of: of, fahrenheit: fahrenheit, desk: desk) }) ?? .looked(id: id, found: .failed(.failed))
     }
     func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { try? await run { $0.picture(id: id, image: image, desk: desk) } }
+    func selection() async -> FfiSelected { (try? await run { $0.selection() }) ?? .nothing }
+    func replaceSelection(place: String, old: String, text: String) async -> FfiReplaced {
+        (try? await run { $0.replaceSelection(place: place, old: old, text: text) }) ?? .failed
+    }
     func saveWeatherPlace(_ place: String?) { keep { $0.weatherPlace = place } }
     func turn(_ setting: String, on: Bool) {
         do { try handle.setSetting(id: setting, value: .bool(value: on)) } catch { observer?(.error(error.userMessage)) }

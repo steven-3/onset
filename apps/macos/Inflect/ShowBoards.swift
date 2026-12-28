@@ -147,9 +147,6 @@ extension SnapshotRenderer {
                       inChat(looked("What does Made-up Hill look like?", all, images: images)), inChat(mapped("Show me sushi in Lisbon", ""))]),
             ("screenshot", [shot(true), shot(false), saved(.nothing)]),
         ]
-        func inChat(_ bar: BarPicture?) -> BarPicture? {
-            bar?.frame.layers.last.map { BarPicture($0.face.state, levels: Array(BarPicture.voice[9...13]), threads: $0.face.threads, chat: true) }
-        }
         // What the Buddy page says about it.
         let client = MockEngineClient()
         (client.settings.helper.talk, client.settings.helper.weatherPlace) = (true, "Lisbon")
@@ -157,6 +154,103 @@ extension SnapshotRenderer {
         try writePair(to: directory, name: "page", size: CGSize(width: 760, height: 260)) {
             ShownGroup().padding(Space.section).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Onset.canvas).onset(store)
         }
+        try write(boards, to: directory)
+    }
+
+    /// The same card while the chat is open.
+    private static func inChat(_ bar: BarPicture?) -> BarPicture? {
+        bar?.frame.layers.last.map { BarPicture($0.face.state, levels: Array(BarPicture.voice[9...13]), threads: $0.face.threads, chat: true) }
+    }
+
+    /// --render-motion <folder> --daily: the cards of a day, on both kinds of screens.
+    static func dailyBoards(to directory: URL) throws {
+        func rewritten(_ words: String, _ text: String, _ answer: String, isEditable: Bool = true, then: (HelperSample) -> Void = { _ in }) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.choice.readWindow = true
+            sample.selected = .text(FfiSelection(place: "1", text: text, isEditable: isEditable))
+            sample.say(words) { .answered(id: $0, answer: answer) }
+            then(sample)
+            return sample.shownPicture()
+        }
+        func said(_ words: String, reads: Bool = true) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.choice.readWindow = reads
+            sample.say(words)
+            return sample.shownPicture()
+        }
+        func replaced(_ how: FfiReplaced) -> BarPicture? {
+            rewritten("Fix the grammar", "i cant come today", "I can’t come today.") {
+                _ = $0.desk.replace()
+                $0.desk.talkDone(done: .replaced(how: how), now: $0.now)
+            }
+        }
+        func reminders(_ words: String, _ titles: [(String, String?)] = [("Do the laundry", nil), ("Call the dentist about the crown", "15:00"), ("Pay the dentist’s bill", nil)],
+                       done: Bool? = nil, undone: Bool = false) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.now = AgendaSample.time(0, "9:41")
+            sample.open = titles.map { title, clock in
+                FfiOpenReminder(id: title, title: title, due: clock.map { AgendaSample.time(2, $0) }, wholeDay: clock == nil, repeats: title.contains("plants"))
+            }
+            sample.say(words, done.map { done in { _ in .reminderChanged(changed: done) } })
+            if undone {
+                _ = sample.desk.takeBack(id: titles[0].0)
+                sample.desk.talkDone(done: .reminderChanged(changed: true), now: sample.now)
+            }
+            return sample.shownPicture()
+        }
+        func made(_ words: String) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.now = AgendaSample.time(0, "9:41")
+            sample.say(words) { _ in .reminded(id: "1") }
+            return sample.shownPicture()
+        }
+        func brief(_ items: AgendaItems, _ words: String? = "Brief me", clock: String = "7:10", weather: FfiFound? = nil, reminders: Bool = true, waits: Int = 0) -> BarPicture? {
+            let sample = HelperSample(waits > 0 ? "Studio Mac" : nil)
+            (sample.choice.weatherPlace, sample.choice.reminders, sample.choice.brief) = (weather == nil ? nil : "Lisbon", reminders, words == nil)
+            sample.agenda(clock, items)
+            for thread in 0..<waits { sample.news("waiting", thread) }
+            let done = weather.map { found in { (id: UInt64) in FfiTalkDone.looked(id: id, found: found) } }
+            if let words {
+                sample.say(words, done)
+            } else {
+                _ = sample.view()
+                guard sample.desk.threads(now: sample.now).brief else { return nil }
+                let order = sample.desk.brief(zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: false), now: sample.now)
+                if case .look(let id, _) = order, let done { sample.desk.talkDone(done: done(id), now: sample.now) }
+            }
+            return sample.shownPicture()
+        }
+        var dentist = AgendaSample.event(0, "10:00", "Dentist", place: "Harbour Street 4")
+        dentist.travelMs = 25 * 60_000
+        let morning = AgendaItems(events: [AgendaSample.event(0, "8:30", "Standup", call: true), dentist, AgendaSample.event(0, "13:00", "Lunch with Kim", place: "Corner Café")],
+                                  reminders: [AgendaSample.reminder("17:00", "Call the bank"), AgendaSample.reminder(nil, "Pay rent")])
+        let full = AgendaItems(events: (8..<18).map { AgendaSample.event(0, "\($0):00", "Interview \($0 - 7)") }, reminders: morning.reminders)
+        let clear = FfiForecast.sample(now: AgendaSample.time(0, "7:00"))
+        let note = "hey ada, sorry but i cant make it today becuase im sick. can we move to thursday? same time is ok for me"
+        let nicer = "Hi Ada,\n\nI’m sorry, but I can’t make it today because I’m sick. Could we move to Thursday? The same time works for me.\n\nBest,\nKim"
+        // The switch of the brief on the Buddy page.
+        let client = MockEngineClient(), store = Store(client)
+        store.section = .buddy
+        store.update { ($0.helper.calendar, $0.helper.reminders, $0.helper.brief) = (true, true, true) }
+        client.helper = HelperState(view: HelperSample(nil).view(), calendar: .granted, reminders: .granted)
+        let size = CGSize(width: LayoutSize.window.width, height: 1400)
+        try writePair(to: directory, name: "page", size: size) { Workspace().windowProof(size).onset(store).environment(\.appearsActive, true) }
+        let long = (1...30).map { "\($0). A made-up line of a long list" }.joined(separator: "\n")
+        try write([
+            ("rewrite", [rewritten("Rewrite this nicer", note, nicer), rewritten("Make this shorter", note, "Sick today, sorry. Thursday, same time?"),
+                         rewritten("Translate this to Spanish", "Good morning", "Buenos días", isEditable: false), rewritten("Turn this into a list", "a made-up list", long)]),
+            ("rewrite-hints", [said("Make this shorter", reads: false), said("Make this shorter"), replaced(.yes), replaced(.moved)]),
+            ("rewrite-chat", [inChat(rewritten("Rewrite this nicer", note, nicer)), inChat(replaced(.yes))]),
+            ("brief", [brief(morning, weather: .weather(clear), waits: 1), brief(morning, nil, weather: .weather(clear)), brief(morning), brief(AgendaItems())]),
+            ("brief-more", [brief(full, waits: 4), brief(AgendaItems(events: [dentist]), "What does my day look like?", clock: "9:40", weather: .failed(.offline), reminders: false), inChat(brief(morning, weather: .weather(clear)))]),
+            ("reminders", [made("Remind me every Monday at 9 to take out the trash"), reminders("Check off the laundry", done: true),
+                           reminders("Move the crown reminder to Friday at 3", done: true), reminders("Water the plants is done", [("Water the plants", "9:00")], done: true)]),
+            ("reminders-hints", [reminders("Move the dentist reminder to Friday"), reminders("Check off the shopping"), reminders("Move the laundry reminder"),
+                                 made("Remind me on the first Monday of every month to pay rent"), reminders("Check off the laundry", done: true, undone: true), reminders("Check off the laundry", done: false)]),
+        ], to: directory)
+    }
+
+    private static func write(_ boards: [(String, [BarPicture?])], to directory: URL) throws {
         for (name, cards) in boards {
             for screen in [display, book] {
                 let notch = screen.notch?.size

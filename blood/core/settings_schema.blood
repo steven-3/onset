@@ -627,6 +627,15 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: [.MacOs]
         },
         SettingDescriptor {
+            id: "helper.brief"
+            group: .Agenda
+            label: "Morning brief"
+            help: "Once, when you first use the Mac: your day, what to leave for, and the weather where you last asked for it."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.brief)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
             id: "helper.talk"
             group: .Talk
             label: onset.core.copy.TALK_TO_ONSET.clone()
@@ -657,7 +666,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "helper.read_window"
             group: .Talk
             label: "See the window in front"
-            help: "Ask about what is on your screen. Buddy then sends the text of that window along, without passwords and codes, and never from private windows."
+            help: "Ask about what is on your screen, or have the text you select rewritten. Buddy then sends the text of that window, or your selection, along, without passwords and codes, and never from private windows."
             kind: .Switch
             default_value: .Bool(defaults.helper.read_window)
             platforms: [.MacOs]
@@ -709,6 +718,7 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "helper.reminders" => .Bool(s.helper.reminders)
         "helper.due" => .Bool(s.helper.due)
         "helper.today" => .Bool(s.helper.today)
+        "helper.brief" => .Bool(s.helper.brief)
         "helper.talk" => .Bool(s.helper.talk)
         "helper.talk_shortcut" => .Shortcut(s.helper.talk_shortcut.clone())
         "helper.answers" => .ListItem(if s.helper.answers is .Some(service) { .Some(service.text.clone()) } else { .None })
@@ -841,6 +851,7 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "helper.reminders" => { s.helper.reminders = on }
                 "helper.due" => { s.helper.due = on }
                 "helper.today" => { s.helper.today = on }
+                "helper.brief" => { s.helper.brief = on }
                 _ => { s.history.enabled = on }
             }
         }

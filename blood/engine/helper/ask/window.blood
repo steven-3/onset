@@ -118,7 +118,12 @@ priv fn tells_a_code(text: str) -> bool {
 }
 
 /// Without what signs somebody in: short numbers beside the word "code", and keys, which are long and mixed.
-priv fn without_secrets(text: str, is_near_a_code: bool) -> str {
+priv fn without_secrets(text: str, is_near_a_code: bool) -> str { changed(text, is_near_a_code, { _ => HIDDEN.clone() }) }
+
+/// The same with something else in each place.
+fn hiding(text: str, instead: str -> str) -> str { changed(text, tells_a_code(text), instead) }
+
+priv fn changed(text: str, is_near_a_code: bool, instead: str -> str) -> str {
     let out = ""
     let from: u64 = 0
     while from < text.len() {
@@ -131,7 +136,7 @@ priv fn without_secrets(text: str, is_near_a_code: bool) -> str {
             continue
         }
         let token: view str = text[from..to]
-        if is_secret(token, is_near_a_code) { out.push(HIDDEN) } else { out.push(token) }
+        if is_secret(token, is_near_a_code) { out.push(instead(token.to_owned())) } else { out.push(token) }
         from = to
     }
     out

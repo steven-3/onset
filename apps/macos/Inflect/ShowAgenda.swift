@@ -40,7 +40,8 @@ struct AgendaParts: ShownParts {
             for event in day.events {
                 spots.append(ShowLayout.Spot(
                     frame: CGRect(x: box.minX + column - Space.small, y: y, width: box.width - column + Space.small + Space.tight, height: Bar.showLine),
-                    action: .step(.event(id: event.id)), name: "\(event.title), \(day.label), \(event.when)"))
+                    action: agenda.picks ? .pickReminder(event.id) : .step(event.isThread ? .open(id: event.id) : .event(id: event.id)),
+                    name: [event.title, day.label, event.when].filter { !$0.isEmpty }.joined(separator: ", ")))
                 add(event, event.title)
             }
             if !day.note.isEmpty { add(nil, day.note) }
@@ -70,7 +71,7 @@ struct AgendaParts: ShownParts {
                     canvas.text(line.words, x: left, width: box.maxX - left, middle: line.middle, color: Ink.barMuted)
                     continue
                 }
-                canvas.text(event.when, x: left, width: whens, middle: line.middle, color: Ink.buddySchedule)
+                canvas.text(event.when, x: left, width: whens, middle: line.middle, color: event.isThread ? Ink.buddyWaitingWord : Ink.buddySchedule)
                 let start = left + whens + AlertLayout.whenGap
                 canvas.text(line.words, x: start, width: box.maxX - start, middle: line.middle)
             }

@@ -11,6 +11,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         case thread(ThreadRequest), option(Int), sendDraft
         /// The address of a page that the answer cites.
         case source(String)
+        /// The reminder that is meant, of several.
+        case pickReminder(String)
     }
     struct Control: Equatable {
         let name: String
@@ -90,6 +92,11 @@ final class PillView: NSView, NSTextFieldDelegate {
         var complete: Bool { card?.mark == .answer && card?.button.isEmpty == false }
         /// It has the field for a question: after an answer, and to ask again what the user typed and nobody answered.
         var asks: Bool { draft == nil && (hasField || complete || threads?.again.isEmpty == false) }
+        /// Puts a new text where the user's own is selected.
+        fileprivate var replaces: Bool { Self.replaces(card) }
+        private static func replaces(_ card: HelperAlert?) -> Bool {
+            if let card, card.mark == .answer, case .replace = card.step { true } else { false }
+        }
         /// The pages that a whole answer cites, below it.
         private var sources: [FfiSource] { complete ? threads?.sources ?? [] : [] }
         /// Where they stand, from the top of the card.
@@ -179,7 +186,8 @@ final class PillView: NSView, NSTextFieldDelegate {
                 visibleLines = Self.wrap(self.words, width: room, previous: previous, cuts: &cuts)
                 let body = reply?.line ?? (buddy == .failed ? state.message : "")
                 answer = chat && buddy == .thinking ? [NSAttributedString(string: CoreCopy.askThinking, attributes: [.font: Self.answerFont, .foregroundColor: Ink.barMuted])]
-                    : Self.answerLines(body, room: room)
+                    // The new text of a rewrite looks as it will in the app.
+                    : Self.answerLines(body, room: room, isPlain: Self.replaces(card))
                 message = answer.map { $0.string.trimmingCharacters(in: .whitespaces) }
                 let rows = Self.questionHeight(visibleLines.count) + CGFloat(answer.count) * DesignTokens.TypeSize.lineEntry
                 // The rising dots have their own room below the text. Trade that space for
@@ -188,7 +196,8 @@ final class PillView: NSView, NSTextFieldDelegate {
                     : AlertLayout.pad + (card?.mark == .answer && card?.button.isEmpty == false ? metrics.buddyField + Space.gap : 0)
                 let text = max(rows, metrics.buddySymbol)
                 sourcesTop = top + text + Space.gap
-                let pages = card?.mark == .answer && card?.button.isEmpty == false && threads?.sources.isEmpty == false ? Space.gap + NotchLayout.stop : 0
+                let pages = Self.replaces(card) ? Space.gap + AlertLayout.button
+                    : card?.mark == .answer && card?.button.isEmpty == false && threads?.sources.isEmpty == false ? Space.gap + NotchLayout.stop : 0
                 height = compact ? header : top + text + pages + footer
                 return
             }
@@ -274,13 +283,13 @@ final class PillView: NSView, NSTextFieldDelegate {
         private static let keyWords = try! NSRegularExpression(
             pattern: #"(?<![\p{L}\d])(?:[+-]?\d+(?:[.,:]\d+)*(?:[ ]?(?:%|°[CF]?|km|kg|mph|mm|cm|m|am|pm)(?!\p{L}))?|[A-Z]{2,}\b|(?<=[\p{L},]\s)\p{Lu}\p{Ll}{2,}\b)"#)
 
-        private static func answerLines(_ text: String, room: CGFloat) -> [NSAttributedString] {
+        private static func answerLines(_ text: String, room: CGFloat, isPlain: Bool) -> [NSAttributedString] {
             guard !text.isEmpty else { return [] }
             let body = NSMutableAttributedString(string: text, attributes: [.font: answerFont, .foregroundColor: Ink.barText])
             let bold = NSFont.systemFont(ofSize: TypeSize.entry, weight: .bold)
-            for match in keyWords.matches(in: text, range: NSRange(location: 0, length: body.length)) {
+            if !isPlain { for match in keyWords.matches(in: text, range: NSRange(location: 0, length: body.length)) {
                 body.addAttribute(.font, value: bold, range: match.range)
-            }
+            } }
             let typesetter = CTTypesetterCreateWithAttributedString(body)
             var start = 0, lines: [NSAttributedString] = []
             while start < body.length {
@@ -487,6 +496,11 @@ final class PillView: NSView, NSTextFieldDelegate {
                                             frame: CGRect(x: target.maxX - target.height, y: target.minY, width: target.height, height: target.height),
                                             symbol: "arrow.up"))
                 }
+                if replaces, take == nil, let card {
+                    let width = ceil(measure(card.button, buttonFont)) + 2 * StripLayout.gap
+                    controls.append(Control(name: card.button, action: .step(card.step),
+                                            frame: CGRect(x: rect.minX + leading, y: rect.maxY - sourcesTop - AlertLayout.button, width: width, height: AlertLayout.button), main: true))
+                }
                 if !sources.isEmpty {
                     var widths = sources.map { ceil(measure($0.host, buttonFont)) + 2 * Space.inset }
                     // The short names stay whole, as long as the others keep two thirds of an equal part.
@@ -526,7 +540,10 @@ final class PillView: NSView, NSTextFieldDelegate {
                     button(draft.draft.cancel, .thread(.cancel), main: false)
                     return controls
                 }
-                if let show { return controls + show.controls(in: rect) }
+                if let show {
+                    if card.canStop, take == nil { round(CoreCopy.agendaMore, .more, "ellipsis") }
+                    return controls + show.controls(in: rect)
+                }
                 for index in card.rows.indices {
                     guard let action = threads?.opens(index) else { break }
                     let bottom = rect.maxY - top - AlertLayout.title - Space.optical - CGFloat(message.count + index + 1) * AlertLayout.row
@@ -1515,6 +1532,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             let opacity = switch control.action {
             case .send: displayed.fieldOpacity(face)
             case .source: displayed.reveal(through: face.sourcesTop + NotchLayout.stop)
+            case .step where face.replaces: displayed.reveal(through: face.sourcesTop + AlertLayout.button)
             default: CGFloat(1)
             }
             faded(opacity, context) {
@@ -1846,7 +1864,7 @@ private final class PillButton: NSView {
             Glyphs.draw("xmark", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
         case .more:
             Glyphs.draw("ellipsis", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
-        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send, .thread, .option, .sendDraft, .source:
+        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send, .thread, .option, .sendDraft, .source, .pickReminder:
             // An answer to pick can be longer than the card. The field has all of it.
             draw(control.name, color: Ink.barText, breaking: .byTruncatingTail, in: bounds)
         }

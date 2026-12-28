@@ -1,0 +1,62 @@
+namespace onset.engine.helper.ask
+
+/// "Take out the trash @ Monday 9:00, every Monday"
+priv fn rhythm(words: str, now: u64) -> str {
+    match onset.engine.helper.ask.repeat.understand(words) {
+        .None => "no rhythm"
+        .Some(.Unclear) => "unclear"
+        .Some(.Remind(it)) => {
+            let first = it.first(london(), now)
+            assert first.due.whole_day || first.due.at > now
+            "${it.title} @ ${moment(first.due, now, london())}, ${first.repeat.said(first.due.at, london())}"
+        }
+    }
+}
+
+test "a reminder with a rhythm begins on the first day that fits" {
+    for (words, wanted) in [
+        ("Remind me every Monday to take out the trash", "Take out the trash @ Monday, every Monday")
+        ("Remind me every Tuesday at 9 to call Kim", "Call Kim @ December 30 9:00, every Tuesday")
+        ("Remind me every Tuesday at 11 to call Kim", "Call Kim @ today 11:00, every Tuesday")
+        ("Every Monday remind me to take out the trash", "Take out the trash @ Monday, every Monday")
+        ("Remind me to water the plants every Monday, Wednesday and Friday at 6", "Water the plants @ tomorrow 18:00, every Monday, Wednesday and Friday")
+        ("Remind me on Mondays and Thursdays to stretch", "Stretch @ Thursday, every Monday and Thursday")
+        ("Remind me on weekdays at 8 to pack lunch", "Pack lunch @ tomorrow 8:00, every weekday")
+        ("Remind me on weekends to call mom", "Call mom @ Saturday, every Saturday and Sunday")
+        ("Remind me every day at 9 to stretch", "Stretch @ tomorrow 9:00, every day")
+        ("Ping me every day at 5 to stretch", "Stretch @ today 17:00, every day")
+        ("Ping me every Friday to send the report", "Send the report @ Friday, every Friday")
+        ("Don't let me forget my pills every morning", "My pills @ tomorrow 9:00, every day")
+        ("Remind me every evening at 8 to lock the door", "Lock the door @ today 20:00, every day")
+        ("Remind me every night to charge my phone", "Charge my phone @ today 20:00, every day")
+        ("Remind me every Monday morning to plan the week", "Plan the week @ Monday 9:00, every Monday")
+        ("Remind me to take my pills daily", "Take my pills @ today, every day")
+        ("Remind me every other day to water the plants", "Water the plants @ today, every other day")
+        ("Remind me every other Friday at 3 to send the invoice", "Send the invoice @ Friday 15:00, every other Friday")
+        ("Remind me every 2 weeks on Friday to clean the fridge", "Clean the fridge @ Friday, every other Friday")
+        ("Remind me every three days to back up", "Back up @ today, every 3 days")
+        ("Remind me every 3 weeks on Monday to change the filter", "Change the filter @ Monday, every 3 weeks on Monday")
+        ("Remind me every month on the 5th to pay the rent", "Pay the rent @ January 5, every month on the 5th")
+        ("Remind me on the 1st of every month at 10 to pay the rent", "Pay the rent @ January 1 10:00, every month on the 1st")
+        ("Remind me on the 31st of every month to back up", "Back up @ December 31, every month on the 31st")
+        ("Remind me every third day to back up", "Back up @ today, every 3 days")
+        ("Remind me every year on January 5 to call Ada", "Call Ada @ January 5, every year on January 5")
+        ("Set a reminder every Sunday at 7pm to call Ada", "Call Ada @ Sunday 19:00, every Sunday")
+        ("Remind me every day starting tomorrow to stretch", "Stretch @ tomorrow, every day")
+    ] { std.test.assert_eq(words, rhythm(words, TEN), wanted) }
+}
+
+test "a rhythm that Buddy cannot keep is said so, and what only sounds like one is none" {
+    for words in ["Remind me every hour to drink water", "Remind me hourly to stretch", "Remind me every few days to stretch", "Remind me every day until June to stretch", "Remind me every second Monday to clean", "Remind me on the last day of every month to pay", "Remind me on the first Monday of every month to clean", "Remind me every 15 minutes to blink", "Remind me every day for the next week to stretch"] { std.test.assert_eq(words, rhythm(words, TEN), "unclear") }
+    for words in ["Remind me to read the daily report", "Remind me to cancel Monday's meeting", "Remind me to call Kim on Monday", "What happens every Monday?", "I go running every day", "Every Monday I go running", "Remind me to read every second word", "Remind me to thank everyone"] { std.test.assert_eq(words, rhythm(words, TEN), "no rhythm") }
+}
+
+test "a reminder that repeats is written with its rhythm, and taken back whole" {
+    let talk = Talk {}
+    let order = talk.say("Remind me every Monday at 9 to take out the trash", TEN)
+    assert order == Order.Remind { title: "Take out the trash", due: TUESDAY + 6 * 24 * HOUR + 9 * HOUR, whole_day: false, repeats: .Some(onset.engine.helper.ask.repeat.Repeat { every: .Week, days: [1] }) }
+    talk.desk.talk_done(.Reminded { id: "made" }, TEN)
+    let .Some(card) = talk.desk.view(talk.choice, FREE, TEN).alert else { assert false }
+    assert card.title == "Take out the trash" && card.what == "on Monday at 9:00" && card.line == "Added to Reminders, every Monday." && card.step == onset.engine.helper.Step.Unmake { id: "made" }
+    assert talk.say("Remind me every hour to stretch", TEN) is .Nothing && talk.title(FREE, TEN) == onset.core.copy.ASK_REPEAT_UNCLEAR
+}

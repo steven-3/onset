@@ -729,6 +729,15 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             platforms: &[SettingPlatform::MacOs],
         },
         SettingDescriptor {
+            id: "helper.brief",
+            group: SettingGroup::Agenda,
+            label: "Morning brief",
+            help: "Once, when you first use the Mac: your day, what to leave for, and the weather where you last asked for it.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.brief),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
             id: "helper.talk",
             group: SettingGroup::Talk,
             label: TALK_TO_ONSET,
@@ -762,7 +771,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             id: "helper.read_window",
             group: SettingGroup::Talk,
             label: "See the window in front",
-            help: "Ask about what is on your screen. Buddy then sends the text of that window along, without passwords and codes, and never from private windows.",
+            help: "Ask about what is on your screen, or have the text you select rewritten. Buddy then sends the text of that window, or your selection, along, without passwords and codes, and never from private windows.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.helper.read_window),
             platforms: &[SettingPlatform::MacOs],
@@ -815,6 +824,7 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "helper.reminders" => SettingValue::Bool(settings.helper.reminders),
         "helper.due" => SettingValue::Bool(settings.helper.due),
         "helper.today" => SettingValue::Bool(settings.helper.today),
+        "helper.brief" => SettingValue::Bool(settings.helper.brief),
         "helper.talk" => SettingValue::Bool(settings.helper.talk),
         "helper.talk_shortcut" => SettingValue::Shortcut(settings.helper.talk_shortcut.clone()),
         "helper.answers" => {
@@ -952,6 +962,7 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.reminders", SettingValue::Bool(v)) => settings.helper.reminders = v,
         ("helper.due", SettingValue::Bool(v)) => settings.helper.due = v,
         ("helper.today", SettingValue::Bool(v)) => settings.helper.today = v,
+        ("helper.brief", SettingValue::Bool(v)) => settings.helper.brief = v,
         ("helper.talk", SettingValue::Bool(v)) => {
             change_shortcuts(settings, |settings| {
                 settings.helper.talk = v;

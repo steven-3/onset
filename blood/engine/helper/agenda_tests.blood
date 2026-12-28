@@ -350,8 +350,8 @@ test "a kind can be turned off on its card and on again" {
     assert b.view().alert is .Some(alert) && alert.mark is .Off && alert.step is .Undo && alert.button == "Undo" && !alert.can_stop && alert.line.contains("Before an event starts")
     assert b.desk.undo_stop() == .Some("helper.events") && b.desk.undo_stop() is .None && b.says() == ""
     // Every kind has a switch of its own.
-    let kinds: Vec<Kind> = [.Event, .Due, .Flight, .Evening, .Today]
-    for kind in kinds { assert onset.core.settings_schema.setting_descriptor(kind.setting()) is .Some(_) && kind.is_wanted(b.choice) == !(kind is .Event) }
+    let kinds: Vec<Kind> = [.Event, .Due, .Flight, .Evening, .Today, .Brief]
+    for kind in kinds { assert onset.core.settings_schema.setting_descriptor(kind.setting()) is .Some(_) && kind.is_wanted(b.choice) == !(kind is .Event | .Brief) }
 }
 
 test "the cards of threads and of the agenda take turns" {

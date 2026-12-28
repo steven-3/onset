@@ -1,0 +1,40 @@
+/// The text that the user selected in the app in front, for Buddy to write in other words (`helper.ask.rewrite`).
+namespace onset.engine.runtime
+
+/// The keyboard needs a moment to come back from Buddy's card to the app behind it.
+const KEYBOARD_BACK_WITHIN: u64 = 500 * MS
+const LOOK_AGAIN_AFTER: u64 = 30 * MS
+
+/// Only what the user let Buddy see.
+pub fn Engine.selection(e: Engine) -> onset.core.ports.Selected needs { onset.core.ports.FrontApp } {
+    let helper = e.settings().helper
+    if helper.talk && helper.read_window { onset.core.ports.FrontApp.selection() } else { .Nothing }
+}
+
+/// Puts `text` in place of `old`, after the user clicked the button for it. Another selection stays as it is.
+pub fn Engine.replace_selection(e: Engine, place: str, old: str, text: str) -> onset.core.ports.Replaced needs { onset.core.ports.FrontApp, onset.core.ports.TextInjector, std.sys.Clock } {
+    if (try e.is_there()) is .Err(_) { return .Failed }
+    let helper = e.settings().helper
+    if helper.talk && helper.read_window { replace(place, old, text) } else { .Moved }
+}
+
+fn replace(place: str, old: str, text: str) -> onset.core.ports.Replaced needs { onset.core.ports.FrontApp, onset.core.ports.TextInjector, std.sys.Clock } {
+    let until = std.perf.now_ns() + KEYBOARD_BACK_WITHIN
+    loop {
+        // While the card has the keyboard the words would land in its own field.
+        if !onset.core.ports.FrontApp.is_in_own_field() {
+            match onset.core.ports.FrontApp.selection() {
+                .Text(it) if it.is_editable && it.place == place && it.text == old => break
+                .Private => return .Private
+                _ => ()
+            }
+        }
+        if std.perf.now_ns() >= until { return .Moved }
+        pause(LOOK_AGAIN_AFTER)
+    }
+    match try onset.core.ports.TextInjector.paste_and_put_back(text) {
+        .Ok(.Pasted) => .Yes
+        .Ok(.RefusedSecureInput) => .Private
+        .Ok(.CopiedToClipboard) | .Err(_) => .Failed
+    }
+}

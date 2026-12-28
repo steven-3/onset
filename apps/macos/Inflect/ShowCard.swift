@@ -38,6 +38,8 @@ struct ShowLayout {
             parts = MacParts(mac, box: CGRect(x: left, y: below, width: right - left, height: 0))
         case .map(let map):
             parts = MapParts(map, images: images, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width))
+        case .brief(let brief):
+            parts = BriefParts(brief, box: CGRect(x: left, y: below, width: right - left, height: 0))
         case .shot(let shot):
             parts = PictureParts([PictureParts.item(shot)], images: images, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width), left: left)
         }
@@ -169,13 +171,14 @@ extension FfiShow {
     /// In the header, where no app says what the card is about.
     var symbol: String {
         switch self {
-        case .agenda: "calendar"
+        case .agenda(let agenda): agenda.picks ? "checklist" : "calendar"
         case .weather: "cloud.sun.fill"
         case .pictures: "photo.fill"
         case .map: "map.fill"
         case .shot: "camera.fill"
         case .dictations: "text.quote"
         case .mac(let mac): mac.symbol
+        case .brief: "sun.horizon.fill"
         }
     }
 }

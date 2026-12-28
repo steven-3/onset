@@ -118,6 +118,7 @@ extension Behavior {
         try await checkTimers()
         try await checkEvents()
         try await checkOpening()
+        try await checkDaily()
 
         // The reminder as EventKit gets it, on no list.
         let store = EKEventStore(), due = Date(ms: AgendaSample.time(0, "15:30"))
@@ -160,8 +161,8 @@ extension Behavior {
     }
 
     /// Says where, also in the optimized build that runs the checks.
-    private static func expect(_ value: Bool, _ found: String = "", line: Int = #line) throws {
-        guard value else { throw EngineFailure(message: "TalkCheck.swift:\(line) \(found)") }
+    static func expect(_ value: Bool, _ found: String = "", file: String = #file, line: Int = #line) throws {
+        guard value else { throw EngineFailure(message: "\((file as NSString).lastPathComponent):\(line) \(found)") }
     }
 
     /// The rules of the timers are tested in the engine. This is the sound, the settings, a new start and the buttons.

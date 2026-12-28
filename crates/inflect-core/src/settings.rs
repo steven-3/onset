@@ -563,6 +563,8 @@ pub struct HelperSettings {
     pub reminders: bool,
     pub due: bool,
     pub today: bool,
+    /// Shows the whole day once in the morning. It then stands for `today` too.
+    pub brief: bool,
     /// The user holds `talk_shortcut` and tells Onset something, which is never typed.
     pub talk: bool,
     pub talk_shortcut: HotkeyBinding,
@@ -600,6 +602,7 @@ impl Default for HelperSettings {
             reminders: false,
             due: true,
             today: true,
+            brief: false,
             talk: false,
             talk_shortcut: talk_shortcut(),
             answers: None,

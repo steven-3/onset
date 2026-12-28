@@ -291,6 +291,7 @@ extension SnapshotRenderer {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if BEHAVIOR || WALKTHROUGH
         if CommandLine.arguments.contains("--show") { return try showBoards(to: directory) }
+        if CommandLine.arguments.contains("--daily") { return try dailyBoards(to: directory) }
         if CommandLine.arguments.contains("--buddy") {
             return try conversation(to: directory, question: "How far is the Moon?",
                                     answer: "About 384,400 km away on average. Light takes 1.3 seconds to travel that far.")

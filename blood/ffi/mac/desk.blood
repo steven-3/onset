@@ -10,6 +10,7 @@ namespace onset.ffi.mac.desk
 @derive(std.Json, Copy) priv struct ChatEnded { answers_the_rest: bool, now: u64 }
 @derive(std.Json, Copy) priv struct Held { pinned: bool, words: bool }
 @derive(std.Json) priv struct Agenda { events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>, zone: onset.engine.helper.agenda.Zone, now: u64 }
+@derive(std.Json) priv struct Brief { zone: onset.engine.helper.agenda.Zone, now: u64 }
 @derive(std.Json) priv struct Linked { id: str, joins: bool }
 @derive(std.Json) priv struct OfThread { id: str, now: u64 }
 @derive(std.Json) priv struct Send { number: u64, text: str, now: u64 }
@@ -17,6 +18,8 @@ namespace onset.ffi.mac.desk
 @derive(std.Json, Copy) priv struct Timers { sounds: bool, now: u64 }
 @derive(std.Json, Copy) priv struct Timer { id: u64, now: u64 }
 @derive(std.Json) priv struct Apps { apps: Vec<onset.engine.helper.ask.launch.App>, now: u64 }
+@derive(std.Json) priv struct Reminders { reminders: Vec<onset.engine.helper.ask.change.Open>, now: u64 }
+@derive(std.Json) priv struct Selection { found: onset.core.ports.Selected, now: u64 }
 @derive(std.Json, Copy) priv struct Done {}
 /// `id` is the agent that the user connects or disconnects.
 @derive(std.Json) priv struct Agents { id: Option<str>, program: str }
@@ -63,6 +66,24 @@ pub fn call(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.f
             let it: Apps = onset.ffi.mac.calls.read(input)?
             to.say(d.pick_app(it.apps, it.now))
         }
+        "take_selection" => {
+            let it: Selection = onset.ffi.mac.calls.read(input)?
+            to.say(d.take_selection(it.found, it.now))
+        }
+        "replace" => to.say(d.replace())
+        "pick_reminder" => {
+            let it: Reminders = onset.ffi.mac.calls.read(input)?
+            to.say(d.pick_reminder(it.reminders, it.now))
+        }
+        "pick" => {
+            let it: OfThread = onset.ffi.mac.calls.read(input)?
+            to.say(d.pick(it.id, it.now))
+        }
+        "brief" => {
+            let it: Brief = onset.ffi.mac.calls.read(input)?
+            to.say(d.brief(it.zone, it.now))
+        }
+        "take_back" => to.say(d.take_back(onset.ffi.mac.calls.read<str>(input)?))
         "talk_part" => {
             let it: TalkPart = onset.ffi.mac.calls.read(input)?
             to.say(d.talk_part(it.id, it.text))

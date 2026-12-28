@@ -457,6 +457,9 @@ final class RecordingPill {
         panel.show(view, size: view.intrinsicContentSize, on: display)
     }
 
+    /// The next words go to the app in front. What is typed on the card stays.
+    func letGoOfKeyboard() { panel.letGoOfKeyboard() }
+
     private func hide() {
         pending?.cancel()
         pending = nil
@@ -501,7 +504,7 @@ final class RecordingPill {
     private func perform(_ action: PillView.Action) {
         do {
             switch action {
-            case .step, .later, .stopKind, .thread, .source: onAlertAction?(action)
+            case .step, .later, .stopKind, .thread, .source, .pickReminder: onAlertAction?(action)
             case .more: showMore()
             case .dismiss:
                 if case .alert = state { onAlertAction?(.dismiss) }
@@ -515,7 +518,11 @@ final class RecordingPill {
                 hide()
                 onUndo?()
             case .copyAnswer:
-                if case .alert(let alert) = state, case .copy = alert.step { onAlertAction?(.step(alert.step)) }
+                guard case .alert(let alert) = state else { break }
+                switch alert.step {
+                case .copy(let text), .replace(let text): onAlertAction?(.step(.copy(text: text)))
+                default: break
+                }
             case .copy:
                 guard let entry = notPasted, copyText(entry.finalText, concealed: entry.keptFromPasswordField) else { return }
                 copied()

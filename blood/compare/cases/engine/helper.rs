@@ -285,8 +285,9 @@ const NOTES: &[&str] = &[
     "https://ZOOM.us/j/3,", "https://zoom.us:8443/j/1", "https://teams.live.com/meet/9é", "https://meet.google.com/",
 ];
 
+// "Remind me every day to walk" is not here: only the Blood engine sets up reminders that repeat.
 const SAID: &[&str] = &[
-    "what's next", "what's on today", "what do I have tomorrow", "what's still open", "did I forget something", "open the thread that waits", "undo that", "never mind", "Screenshot this window", "remind me at 5 to call the bank", "remind me in 20 minutes", "remind me to buy milk", "remind me", "remind me every day to walk",
+    "what's next", "what's on today", "what do I have tomorrow", "what's still open", "did I forget something", "open the thread that waits", "undo that", "never mind", "Screenshot this window", "remind me at 5 to call the bank", "remind me in 20 minutes", "remind me to buy milk", "remind me",
     "How far is the moon?", "How far is the moon?", "Am I free at 3?", "What meetings do we have this evening, and who is there?", "",
 ];
 

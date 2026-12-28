@@ -450,6 +450,11 @@ final class HelperSample {
     }()
     var now: UInt64 = 1_798_360_920_000
 
+    /// The reminders that are not done.
+    var open: [FfiOpenReminder] = []
+    /// What is selected in the app in front.
+    var selected = FfiSelected.nothing
+
     /// Nothing is connected without `name`.
     init(_ name: String? = "Studio Mac", desk: FfiHelperDesk = FfiHelperDesk(servers: [], told: [])) {
         self.desk = desk
@@ -488,6 +493,8 @@ final class HelperSample {
     func say(_ words: String, _ done: ((UInt64) -> FfiTalkDone)? = nil, service: String? = "OpenRouter") {
         var order = desk.talked(words: words, choice: choice, service: service,
                                 zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: false), now: now)
+        if order == .readSelection { order = desk.takeSelection(found: selected, now: now) }
+        if case .findReminders = order { order = desk.pickReminder(reminders: open, now: now) }
         if order == .findApp { order = desk.pickApp(apps: AppSample.all, now: now) }
         var asked: UInt64 = 0
         if case .ask(let id, _, _, _, _) = order { asked = id }
@@ -551,8 +558,28 @@ final class AgendaSample: AgendaSource {
         items.reminders.removeAll { $0.id == id }
         return true
     }
-    func add(_ title: String, due: UInt64, wholeDay: Bool) async -> String? {
+    /// The rhythm of those that repeat, and what `change` did.
+    private(set) var rhythms: [String: FfiRepeat] = [:]
+    private var before: [String: (FfiAgendaReminder, Int)] = [:]
+    func open() async -> [FfiOpenReminder] {
+        items.reminders.map { FfiOpenReminder(id: $0.id, title: $0.title, due: $0.due, wholeDay: $0.wholeDay, repeats: rhythms[$0.id] != nil) }
+    }
+    func change(_ id: String, to: FfiReminderTo) async -> Bool {
+        guard !fails else { return false }
+        if case .before = to {
+            guard let (was, at) = before.removeValue(forKey: id) else { return false }
+            items.reminders.removeAll { $0.id == id }
+            items.reminders.insert(was, at: min(at, items.reminders.count))
+            return true
+        }
+        guard let at = items.reminders.firstIndex(where: { $0.id == id }) else { return false }
+        before[id] = (items.reminders[at], at)
+        if case .due(let due, let wholeDay) = to { (items.reminders[at].due, items.reminders[at].wholeDay) = (due, wholeDay) } else { items.reminders.remove(at: at) }
+        return true
+    }
+    func add(_ title: String, due: UInt64, wholeDay: Bool, repeats: FfiRepeat?) async -> String? {
         guard !fails else { return nil }
+        rhythms["made \(title)"] = repeats
         items.reminders.append(FfiAgendaReminder(id: "made \(title)", title: title, due: due, wholeDay: wholeDay))
         return "made \(title)"
     }

@@ -442,7 +442,8 @@ final class HelperAgent {
             }
         }
         // The rest is not for the windows, and would only wake them.
-        let readsAgain = view.readAgain
+        let readsAgain = view.readAgain, briefs = threads.brief
+        threads.brief = false
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
         (threads.card, threads.ask, threads.again, threads.sources, threads.show) = (nil, nil, "", [], nil)
         let connections = desk.connections(around: around)
@@ -451,6 +452,7 @@ final class HelperAgent {
             onChange?(state)
         }
         if readsAgain { look() }
+        if briefs { carry(out: desk.brief(zone: FfiAgendaZone(days: 400), now: now), words: "") }
         if let words = desk.nextWords(now: now) { carryOut(words) }
     }
 
@@ -588,7 +590,9 @@ final class HelperAgent {
         // Only after `findApp`, which knows the list that it has to be from.
         case .openApp: break
         case .shot(let of, let copies): shoot(of, copies: copies)
-        case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
+        case .remind(let title, let due, let wholeDay, let repeats): remind(title, due: due, wholeDay: wholeDay, repeats: repeats)
+        case .findReminders(let asks): findReminders(asks: asks, words)
+        case .changeReminder(let id, let to): changeReminder(id, to: to)
         case .ask(let id, let system, let user, let search, let window):
             answer(FfiThreadQuestion(id: id, system: system, user: user, search: search, window: window))
         case .turn(let turn):
@@ -598,6 +602,9 @@ final class HelperAgent {
             }
         case .play(let play): Task { [weak self, mac] in self?.did(.played(await mac.play(play))) }
         case .look(let id, let of): look(id, of: of)
+        case .readSelection: readSelection(words)
+        // Only a click gives it, see `replaceSelection`.
+        case .replace: break
         }
         refresh(question: words)
     }
@@ -639,18 +646,22 @@ final class HelperAgent {
     }
 
     /// macOS asks at the first reminder, and not before.
-    private func remind(_ title: String, due: UInt64, wholeDay: Bool) {
+    private func mayUseReminders() async -> Bool {
+        if agenda.access(.reminders) == .unasked {
+            asking.insert(.reminders)
+            await agenda.ask(.reminders)
+            asking.remove(.reminders)
+        }
+        return agenda.access(.reminders) == .granted
+    }
+
+    private func remind(_ title: String, due: UInt64, wholeDay: Bool, repeats: FfiRepeat?) {
         Task { [weak self, agenda] in
-            if agenda.access(.reminders) == .unasked {
-                self?.asking.insert(.reminders)
-                await agenda.ask(.reminders)
-                self?.asking.remove(.reminders)
-            }
-            guard agenda.access(.reminders) == .granted else {
+            guard await self?.mayUseReminders() == true else {
                 self?.did(.remindersRefused)
                 return
             }
-            let id = await agenda.add(title, due: due, wholeDay: wholeDay)
+            let id = await agenda.add(title, due: due, wholeDay: wholeDay, repeats: repeats)
             self?.did(id.map { .reminded(id: $0) } ?? .reminderFailed)
             self?.look()
         }
@@ -659,6 +670,42 @@ final class HelperAgent {
     private func unmake(_ id: String) {
         Task { [weak self, agenda] in
             self?.did(.unmade(removed: await agenda.remove(id)))
+            self?.look()
+        }
+    }
+
+    private func readSelection(_ words: String) {
+        Task { [weak self, engine] in
+            let found = await engine.selection()
+            guard let self else { return }
+            carry(out: desk.takeSelection(found: found, now: Self.now), words: words)
+        }
+    }
+
+    /// The user clicked the button for it. The engine looks once more at what is selected.
+    private func replaceSelection() {
+        guard case .replace(let place, let old, let text) = desk.replace() else { return }
+        // The words go to the app behind the card, which needs the keyboard for them.
+        pill.letGoOfKeyboard()
+        Task { [weak self, engine] in self?.did(.replaced(how: await engine.replaceSelection(place: place, old: old, text: text))) }
+    }
+
+    /// Without `asks` the words may be about something else, and macOS is not asked for them.
+    private func findReminders(asks: Bool, _ words: String) {
+        Task { [weak self, agenda] in
+            if asks, await self?.mayUseReminders() != true {
+                self?.did(.remindersRefused)
+                return
+            }
+            let all = agenda.access(.reminders) == .granted ? await agenda.open() : []
+            guard let self else { return }
+            carry(out: desk.pickReminder(reminders: all, now: Self.now), words: words)
+        }
+    }
+
+    private func changeReminder(_ id: String, to: FfiReminderTo) {
+        Task { [weak self, agenda] in
+            self?.did(.reminderChanged(changed: await agenda.change(id, to: to)))
             self?.look()
         }
     }
@@ -736,6 +783,8 @@ final class HelperAgent {
             case .seeWindow(let words):
                 engine.turn("helper.read_window", on: true)
                 return talked(words)
+            case .replace: return replaceSelection()
+            case .takeBack(let id): return carry(out: desk.takeBack(id: id), words: "")
             case .nothing: break
             }
         case .dismiss:
@@ -746,6 +795,7 @@ final class HelperAgent {
         case .source(let address):
             if let page = URL(string: address), page.scheme == "https" { Self.go(to: page) }
             return
+        case .pickReminder(let id): return carry(out: desk.pick(id: id, now: Self.now), words: "")
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return

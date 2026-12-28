@@ -1,0 +1,162 @@
+namespace onset.engine.helper.ask.brief
+
+const MINUTE: u64 = 60 * 1000
+const HOUR: u64 = 60 * MINUTE
+/// Tuesday, December 23, 2025, at midnight in Greenwich.
+const TUESDAY: u64 = 20_445 * 24 * HOUR
+const SEVEN: u64 = TUESDAY + 7 * HOUR
+
+test "the sentences that ask for the day" {
+    for words in [
+        "Brief me", "Brief me, please", "Hey Onset, brief me on my day", "What does my day look like?", "What does my day look like today?", "How does my day look?", "What's my day look like?", "How's my day looking?",
+        "Give me my morning brief", "Give me a rundown of my day", "My morning brief", "Daily brief", "Run me through my day", "Can you walk me through today's day?", "Show me the briefing for today", "Give me an overview of my day",
+    ] { std.test.assert_eq(words, is_meant(words), true) }
+    // A question, or a list of one kind.
+    for words in [
+        "Brief me on the new contract", "What does this look like?", "What does tomorrow look like?", "What does my week look like?", "What does my day look like on Friday?", "How was my day?", "What's on today?", "What's next?", "Write a brief for my designer",
+        "Give me a brief history of Rome", "How does my day look compared to yesterday?", "",
+    ] { std.test.assert_eq(words, is_meant(words), false) }
+}
+
+priv struct Morning {
+    desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], [])
+    choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { calendar: true, reminders: true, talk: true }
+}
+
+priv fn zone() -> onset.engine.helper.agenda.Zone { onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] } }
+
+priv fn screen(is_free: bool, idle_ms: u64) -> onset.engine.helper.Screen { onset.engine.helper.Screen { free: is_free, bar_free: is_free, away: false, menu_open: false, idle_ms } }
+
+priv fn event(title: str, start: u64, place: str, travel_ms: u64) -> onset.engine.helper.agenda.Event { onset.engine.helper.agenda.Event { id: title.clone(), title: title.clone(), place: place.clone(), texts: [], start, end: start + HOUR, travel_ms } }
+
+priv fn reminder(title: str, due: u64, whole_day: bool) -> onset.engine.helper.agenda.Reminder { onset.engine.helper.agenda.Reminder { id: title.clone(), title: title.clone(), due, whole_day } }
+
+priv fn Morning.has(mut m: Morning, events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>) { m.desk.set_agenda(events, reminders, zone(), SEVEN) }
+
+priv fn Morning.say(mut m: Morning, words: str, now: u64) -> onset.engine.helper.ask.Order { m.desk.talked(words, m.choice, .Some("Made-up"), zone(), now) }
+
+/// The card, its rows and notes: "Tuesday, December 23|Leave by …|8:00 Standup;and 2 more".
+priv fn Morning.card(mut m: Morning, now: u64) -> str {
+    let .Some(alert) = m.desk.view(m.choice, screen(true, 0), now).alert else { return "" }
+    let parts: Vec<str> = []
+    if m.desk.threads_view(now).show is .Some(.Brief(it)) {
+        if it.weather is .Some(weather) { parts.push("${weather.temperature} ${weather.place}") }
+        for day in it.agenda.days {
+            for one in day.events { parts.push("${one.when} ${one.title}") }
+            if !day.note.is_empty() { parts.push(day.note.clone()) }
+        }
+    }
+    "${alert.title}|${alert.line}|${std.text.join(parts, ";")}"
+}
+
+/// Whether it is time for the brief, as the shell hears it.
+priv fn Morning.comes(mut m: Morning, is_free: bool, idle_ms: u64, now: u64) -> bool {
+    let _ = m.desk.view(m.choice, screen(is_free, idle_ms), now).held_back
+    m.desk.threads_view(now).brief
+}
+
+test "the day on one card, without a service" {
+    let m = Morning {}
+    m.has(
+        [event("Standup", SEVEN + 2 * HOUR, "", 0), event("Dentist", SEVEN + 4 * HOUR, "Harbour Street 4", 25 * MINUTE), event("Tomorrow", SEVEN + 26 * HOUR, "Elsewhere", 0)]
+        [reminder("Pay rent", TUESDAY, true), reminder("Call the bank", TUESDAY + 17 * HOUR, false), reminder("Water the plants", TUESDAY - 20 * HOUR, false), reminder("Later", TUESDAY + 30 * HOUR, false)]
+    )
+    assert m.say("Brief me", SEVEN) is .Nothing
+    std.test.assert_eq("card", m.card(SEVEN), "Tuesday, December 23|Leave by 10:35 for Harbour Street 4.|Yesterday Water the plants;9:00 Standup;11:00 Dentist;17:00 Call the bank;Today Pay rent")
+    // The way there has begun, and then the event.
+    let _ = m.say("What does my day look like?", SEVEN + 3 * HOUR + 40 * MINUTE)
+    assert m.card(SEVEN + 3 * HOUR + 40 * MINUTE).contains("|Leave now for Harbour Street 4.|")
+    let _ = m.say("Brief me", SEVEN + 4 * HOUR + 10 * MINUTE)
+    assert m.card(SEVEN + 4 * HOUR + 10 * MINUTE).contains("||Yesterday Water the plants;11:00 Dentist;")
+    // Without the length of the way nobody knows when to go.
+    m.has([event("Lunch", SEVEN + 5 * HOUR, "Corner Café", 0)], [])
+    let _ = m.say("Brief me", SEVEN)
+    std.test.assert_eq("first", m.card(SEVEN), "Tuesday, December 23|First stop: Corner Café at 12:00.|12:00 Lunch")
+}
+
+test "a free day, a full one, and what is not connected" {
+    let m = Morning {}
+    let _ = m.say("Brief me", SEVEN)
+    assert m.card(SEVEN).starts_with(onset.core.copy.ASK_NO_SOURCES)
+    m.has([], [])
+    let _ = m.say("Brief me", SEVEN)
+    std.test.assert_eq("free", m.card(SEVEN), "Tuesday, December 23|Nothing more today|")
+    m.has([event("Event $i", SEVEN + i * HOUR, "", 0) for i in 1u64..11], [])
+    m.choice.reminders = false
+    let _ = m.say("Brief me", SEVEN)
+    let card = m.card(SEVEN)
+    assert card.contains("13:00 Event 6;and 4 more;Your reminders are not connected.") && !card.contains("Event 7")
+}
+
+test "the weather comes later, only for a place that was named, and trouble is not worth a word" {
+    let m = Morning {}
+    m.has([event("Standup", SEVEN + 4 * HOUR, "", 0)], [])
+    m.choice.weather_place = .Some("Lisbon")
+    let now = SEVEN + 3 * HOUR
+    let .Look { id, of } = m.say("Brief me", now) else { assert false }
+    assert of == (onset.engine.helper.ask.look.Fetch.Weather { place: "Lisbon" }) && m.desk.waits_for(id)
+    // The card is there at once.
+    std.test.assert_eq("before", m.card(now), "Tuesday, December 23||11:00 Standup")
+    m.desk.talk_done(.Looked { id, found: .Weather(onset.engine.helper.ask.weather.lisbon()) }, now + 900)
+    std.test.assert_eq("after", m.card(now + 900), "Tuesday, December 23||13° Lisbon, Portugal;11:00 Standup")
+    // What comes twice or for a card that is gone changes nothing.
+    m.desk.talk_done(.Looked { id, found: .Nothing }, now + 1_000)
+    assert m.card(now + 1_000).contains("13° Lisbon")
+    let .Look { id: other, .. } = m.say("Brief me", now) else { assert false }
+    m.desk.talk_done(.Looked { id: other, found: .Failed(.Offline) }, now + 500)
+    std.test.assert_eq("offline", m.card(now + 500), "Tuesday, December 23||11:00 Standup")
+    let .Look { id: late, .. } = m.say("Brief me", now) else { assert false }
+    assert m.card(now) != "" && m.desk.escape() && !m.desk.waits_for(late)
+    m.desk.talk_done(.Looked { id: late, found: .Weather(onset.engine.helper.ask.weather.lisbon()) }, now + 500)
+    assert m.card(now + 500) == ""
+}
+
+test "by itself it comes once in the morning, when somebody is there" {
+    let m = Morning {}
+    let day = 24 * HOUR
+    m.has([event("Dentist", SEVEN + 4 * HOUR, "Harbour Street 4", 0)], [reminder("Pay rent", TUESDAY, true)])
+    // Off until the user turns it on, and then it stands for the card about what is due today.
+    assert !m.comes(true, 0, SEVEN) && m.card(SEVEN).starts_with("Pay rent")
+    m = Morning {}
+    m.choice.brief = true
+    m.has([event("Dentist", SEVEN + 4 * HOUR, "Harbour Street 4", 0)], [reminder("Pay rent", TUESDAY, true)])
+    for (is_free, idle_ms, now) in [(true, 0u64, TUESDAY + 4 * HOUR), (true, 10 * MINUTE, SEVEN), (false, 0, SEVEN)] { assert !m.comes(is_free, idle_ms, now) }
+    assert m.comes(true, 0, SEVEN) && !m.comes(true, 0, SEVEN + 1)
+    assert m.desk.brief(zone(), SEVEN) is .Nothing
+    std.test.assert_eq("card", m.card(SEVEN + 1), "Tuesday, December 23|First stop: Harbour Street 4 at 11:00.|11:00 Dentist;Today Pay rent")
+    // One dictation covers it, and the second one ends it.
+    assert m.desk.view(m.choice, screen(false, 0), SEVEN + 1_000).alert is .None
+    assert m.card(SEVEN + 5_000) != ""
+    assert m.desk.view(m.choice, screen(false, 0), SEVEN + 6_000).alert is .None
+    assert m.card(SEVEN + 9_000) == ""
+    // Not again today, but tomorrow. A day without anything is no news.
+    assert !m.comes(true, 0, SEVEN + 2 * HOUR)
+    m.desk.set_agenda([], [], zone(), SEVEN + day)
+    assert m.comes(true, 0, SEVEN + day) && m.desk.brief(zone(), SEVEN + day) is .Nothing && m.card(SEVEN + day) == ""
+    m.desk.set_agenda([], [reminder("Late", TUESDAY + 2 * day, true)], zone(), TUESDAY + 2 * day + 13 * HOUR)
+    assert !m.comes(true, 0, TUESDAY + 2 * day + 13 * HOUR)
+}
+
+test "its own menu turns it off, and Undo on again" {
+    let m = Morning {}
+    m.choice.brief = true
+    m.has([event("Dentist", SEVEN + 4 * HOUR, "", 0)], [])
+    assert m.comes(true, 0, SEVEN)
+    let _ = m.desk.brief(zone(), SEVEN)
+    assert m.desk.view(m.choice, screen(true, 0), SEVEN).alert is .Some(alert) && alert.can_stop
+    assert m.desk.stop_kind(SEVEN + 1) == .Some("helper.brief")
+    m.choice.brief = false
+    assert m.card(SEVEN + 2).contains("Morning brief") && m.desk.undo_stop() == .Some("helper.brief")
+    // The one that the user asked for is no kind of alert.
+    let _ = m.say("Brief me", SEVEN)
+    assert m.desk.view(m.choice, screen(true, 0), SEVEN).alert is .Some(asked) && !asked.can_stop
+}
+
+test "in a chat the next words do not wait for the weather" {
+    let m = Morning {}
+    m.has([event("Dentist", SEVEN + 4 * HOUR, "", 0)], [])
+    m.choice.weather_place = .Some("Lisbon")
+    m.desk.chat_started("Right Command")
+    assert !m.desk.chat_waits("Brief me") && m.say("Brief me", SEVEN) is .Look { .. }
+    assert !m.desk.chat_waits("And tomorrow?")
+}

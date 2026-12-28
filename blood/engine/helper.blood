@@ -141,6 +141,10 @@ pub enum Step {
     AllowAutomation
     /// Turns `helper.read_window` on and asks these words again.
     SeeWindow { words: str }
+    /// Leaves a reminder as it was before Buddy changed it.
+    TakeBack { id: str }
+    /// Puts this text in place of the selection, see `ask.rewrite`. Copying the card takes it too.
+    Replace { text: str }
     /// The card has no button.
     Nothing
 }
@@ -639,7 +643,7 @@ pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen
     d.agenda.end_shown(around, d.is_pointed_at, now)
     // One card at a time: first what stands at a time, then the threads, then what can wait.
     for turn in 0..3 {
-        if !is_free || d.shown is .Some(_) || d.agenda.is_shown() { break }
+        if !is_free || d.shown is .Some(_) || d.agenda.is_shown() || d.agenda.wants_brief { break }
         d.is_pointed_at = false
         if turn == 1 { d.show_next(now) } else { d.agenda.show_next(around, turn == 0, now) }
     }
@@ -770,6 +774,10 @@ pub fn Desk.clear_agenda(mut d: Desk) { d.agenda.clear() }
 /// The user wants no more cards of this kind. Its setting is to be turned off.
 pub fn Desk.stop_kind(mut d: Desk, now: u64) -> Option<str> {
     d.is_pointed_at = false
+    if d.ask.briefing() is .Some(brief) && brief.is_own {
+        d.ask.close()
+        return .Some(d.agenda.stop_brief(now))
+    }
     d.agenda.stop(now)
 }
 

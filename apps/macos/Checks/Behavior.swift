@@ -2211,6 +2211,7 @@ struct Behavior {
         if CommandLine.arguments.contains("--buddy-idle") { return try await checkBuddyIdle() }
         if CommandLine.arguments.contains("--own-field") { return try await checkWritingOnTheCard() }
         if CommandLine.arguments.contains("--buddy") { return try await checkTalk() }
+        if CommandLine.arguments.contains("--daily") { return try await checkDaily() }
         if CommandLine.arguments.contains("--bar") {
             checkTranscript()
             try await checkBarChanges()

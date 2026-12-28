@@ -61,6 +61,7 @@ pub layer onset.core.ports.FrontApp.Mac(browsers: Shared<Mutex<onset.os.mac.page
     fn account_name() -> Option<str> { onset.os.mac.account.full_name() }
     fn app_names() -> Vec<str> { onset.os.mac.apps.names() }
     fn screen_text(budget_ms: u64) -> Option<onset.core.ports.ScreenText> { onset.os.mac.screen_text.read(budget_ms, { id => opens_web_links(browsers, id) }) }
+    fn selection() -> onset.core.ports.Selected { onset.os.mac.screen_text.selection({ id => opens_web_links(browsers, id) }) }
     fn pasted_field(app: onset.core.history.AppContext) -> Option<onset.core.ports.PastedField> { onset.os.mac.pasted_field.pasted_field(app) }
     fn field_cursor(field: onset.core.ports.PastedField) -> Option<u64> { onset.os.mac.pasted_field.cursor(field) }
     fn read_field(field: onset.core.ports.PastedField, range: onset.core.voice.Span) -> onset.core.ports.FieldRead { onset.os.mac.pasted_field.read(field, range) }

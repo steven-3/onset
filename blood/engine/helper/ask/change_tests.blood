@@ -1,0 +1,151 @@
+namespace onset.engine.helper.ask
+
+priv fn open_one(title: str, due: Option<u64>, whole_day: bool) -> onset.engine.helper.ask.change.Open { onset.engine.helper.ask.change.Open { id: title.clone(), title: title.clone(), due, whole_day, repeats: false } }
+
+/// What a sentence does to the dentist at 15:00 on Friday, or to whichever it names.
+priv fn meant(words: str) -> str {
+    let wish = wish_of(words)
+    if !(wish is .Question) || onset.engine.helper.ask.timer.understand(words) is .Some(_) || onset.engine.helper.ask.event.understand(words) is .Some(_) || onset.engine.helper.ask.rewrite.understand(words, false) is .Some(_) { return "other" }
+    let .Some(it) = onset.engine.helper.ask.change.understand(words) else { return "no" }
+    let how: str = match it.what {
+        .Finish => "done"
+        .Move(.Unsaid) => "to when"
+        .Move(to) => {
+            let due = to.due(open_one("Dentist", .Some(TUESDAY + 3 * 24 * HOUR + 15 * HOUR), false), london(), TEN)
+            "to ${moment(due, TEN, london())}"
+        }
+    }
+    "${it.name}, $how${if it.is_sure { "" } else { ", maybe" }}"
+}
+
+test "what is done and what goes to another time" {
+    for (words, wanted) in [
+        ("Check off the laundry", "the laundry, done")
+        ("Tick off call the bank", "call the bank, done")
+        ("Check the laundry off my list", "the laundry, done")
+        ("Mark the dentist as done", "the dentist, done")
+        ("Mark the laundry reminder as complete", "the laundry reminder, done")
+        ("Complete the laundry reminder", "the laundry reminder, done")
+        ("Cross the milk off the list", "the milk, done")
+        ("Check it off", ", done")
+        ("I called the bank", "called the bank, done, maybe")
+        ("I've already paid the rent", "paid the rent, done, maybe")
+        ("I just took out the trash", "took out the trash, done, maybe")
+        ("The laundry is done", "The laundry, done, maybe")
+        ("I'm done with the laundry", "the laundry, done, maybe")
+        ("Move the dentist reminder to Friday at 3", "the dentist reminder, to Friday 15:00")
+        ("Move the dentist reminder to tomorrow", "the dentist reminder, to tomorrow 15:00")
+        ("Move the dentist reminder to 4", "the dentist reminder, to Friday 16:00")
+        ("Move the dentist reminder to 9 am", "the dentist reminder, to Friday 9:00")
+        ("Push the dentist reminder back by an hour", "the dentist reminder, to Friday 16:00")
+        ("Postpone the dentist by two days", "the dentist, to Sunday 15:00, maybe")
+        ("Snooze the dentist reminder for an hour", "the dentist reminder, to today 11:00")
+        ("Snooze the laundry until tomorrow morning", "the laundry, to tomorrow 9:00, maybe")
+        ("Reschedule the dentist to next week", "the dentist, to December 30 15:00, maybe")
+        ("Change the dentist reminder to the 5th", "the dentist reminder, to January 5 15:00")
+        ("Move the reminder to call the bank to Monday", "the reminder to call the bank, to Monday 15:00")
+        ("Move my meeting to 3", "my meeting, to Friday 15:00, maybe")
+        ("Reschedule the dentist reminder", "the dentist reminder, to when")
+        ("Move it to 6", ", to Friday 18:00, maybe")
+    ] { std.test.assert_eq(words, meant(words), wanted) }
+    for words in ["Check the weather", "Finish this sentence", "I need the bank", "What did I call the bank for?", "I didn't call the bank", "Move to Lisbon", "How do I move a file to another folder?", "Set the table", "Is the laundry done?", "Complete the sentence", "Mark Twain wrote what?", "Change the color to red", "Put the milk in the fridge", "I called the bank?"] { std.test.assert_eq(words, meant(words), "no") }
+}
+
+test "a reminder is found by its words, and a statement needs all of what it says" {
+    let all = [open_one(title, .None, false) for title in ["Call the bank", "Call Kim about the rent", "Pay the rent", "Do the laundry", "Water the plants", "Buy invoices folder", "Dentist"]]
+    for (name, is_sure, wanted) in [
+        ("called the bank", false, "Call the bank")
+        ("paid the rent", false, "Pay the rent")
+        ("the rent", true, "Call Kim about the rent, Pay the rent")
+        ("called Kim", false, "Call Kim about the rent")
+        ("did the laundry", false, "Do the laundry")
+        ("watered the plants", false, "Water the plants")
+        ("the plant", true, "Water the plants")
+        ("called Ada", false, "")
+        ("called", false, "")
+        ("called the bank and they were closed", false, "")
+        ("the dentist reminder", true, "Dentist")
+        ("the garage", true, "")
+        ("", true, "")
+    ] {
+        let found = ""
+        for one in onset.engine.helper.ask.change.fitting(name, is_sure, all) { found.push("${if found.is_empty() { "" } else { ", " }}${one.title}") }
+        std.test.assert_eq(name, found, wanted)
+    }
+}
+
+const FRIDAY: u64 = TUESDAY + 3 * 24 * HOUR
+
+priv fn list() -> Vec<onset.engine.helper.ask.change.Open> { [open_one("Call the bank", .Some(TEN - HOUR), false), open_one("Dentist: book", .Some(FRIDAY + 15 * HOUR), false), open_one("Dentist: pay the bill", .Some(FRIDAY), true), open_one("Buy milk", .None, true)] }
+
+test "a finished reminder is taken back by the button and by voice" {
+    let talk = Talk {}
+    assert talk.say("I called the bank", TEN) == Order.FindReminders { asks: false }
+    assert talk.desk.pick_reminder(list(), TEN) == Order.ChangeReminder { id: "Call the bank", to: .Done }
+    talk.desk.talk_done(.ReminderChanged { changed: true }, TEN)
+    let .Some(shown) = talk.desk.view(talk.choice, FREE, TEN).alert else { assert false }
+    assert shown.title == "Call the bank" && shown.line == onset.core.copy.CHANGE_DONE && shown.step == onset.engine.helper.Step.TakeBack { id: "Call the bank" }
+    assert talk.say("Undo that", TEN) == Order.ChangeReminder { id: "Call the bank", to: .Before }
+    talk.desk.talk_done(.ReminderChanged { changed: true }, TEN)
+    assert talk.title(FREE, TEN) == onset.core.copy.CHANGE_UNDONE
+    assert talk.say("Undo that", TEN) is .Nothing && talk.title(FREE, TEN) == onset.core.copy.ASK_NOTHING_TO_UNDO
+}
+
+test "a statement about no reminder, and one about an event, go to the service as before" {
+    let talk = Talk {}
+    assert talk.say("I called Ada", TEN) is .FindReminders { asks: false }
+    assert talk.desk.pick_reminder(list(), TEN) is .Ask { user, .. } && user == "I called Ada"
+    // Two that fit are no clear case.
+    assert talk.say("I paid the dentist", TEN) is .FindReminders { .. }
+    assert talk.desk.pick_reminder([open_one("Pay the dentist in Rome", .None, false), open_one("Pay the dentist in Oslo", .None, false)], TEN) is .Ask { .. }
+    // Buddy cannot move an event.
+    talk.has([event("Dentist", FRIDAY + 9 * HOUR)], [])
+    assert talk.say("Move the dentist to Friday at 3", TEN) is .FindReminders { asks: false }
+    assert talk.desk.pick_reminder(list(), TEN) is .Ask { .. }
+    // With reminders turned off a statement reads none.
+    talk.choice.reminders = false
+    assert talk.say("I called the bank", TEN) is .Ask { .. }
+    assert talk.say("Check off the laundry", TEN) == Order.FindReminders { asks: true }
+    assert talk.desk.pick_reminder(list(), TEN) is .Nothing && talk.title(FREE, TEN) == "No open reminder says “the laundry”"
+    // A list that comes late changes nothing.
+    assert talk.desk.pick_reminder(list(), TEN) is .Nothing
+}
+
+test "with several that fit a click or a word says which" {
+    let talk = Talk {}
+    let ask = "Move the dentist reminder to Monday"
+    assert talk.say(ask, TEN) == Order.FindReminders { asks: true }
+    assert talk.desk.pick_reminder(list(), TEN) is .Nothing && talk.title(FREE, TEN) == onset.core.copy.CHANGE_WHICH
+    let .Some(.Agenda(shown)) = talk.desk.threads_view(TEN).show else { assert false }
+    assert shown.picks && [it.when.clone() for it in shown.days[0].events] == ["Friday 15:00", "Friday"]
+    // The time stays, and a reminder without one gets none.
+    assert talk.desk.pick("Dentist: book", TEN) == Order.ChangeReminder { id: "Dentist: book", to: .Due { at: FRIDAY + 3 * 24 * HOUR + 15 * HOUR, whole_day: false } }
+    talk.desk.talk_done(.ReminderChanged { changed: true }, TEN)
+    let .Some(moved) = talk.desk.view(talk.choice, FREE, TEN).alert else { assert false }
+    assert moved.title == "Dentist: book" && moved.what == "on Monday at 15:00" && moved.line == onset.core.copy.CHANGE_MOVED
+    for (words, id) in [("The second one", "Dentist: pay the bill"), ("The one about the bill", "Dentist: pay the bill"), ("the last one please", "Dentist: pay the bill"), ("First", "Dentist: book")] {
+        assert talk.say(ask, TEN) is .FindReminders { .. }
+        let _ = talk.desk.pick_reminder(list(), TEN) == Order.Nothing
+        let _ = talk.title(FREE, TEN).len()
+        let .ChangeReminder { id: picked, .. } = talk.say(words, TEN) else { assert false }
+        std.test.assert_eq(words, picked, id)
+    }
+    // Something else is something else.
+    let _ = talk.say(ask, TEN) == Order.Nothing
+    let _ = talk.desk.pick_reminder(list(), TEN) == Order.Nothing
+    assert talk.say("How far is the moon?", TEN) is .Ask { .. } && talk.desk.pick("Dentist: book", TEN) is .Nothing
+}
+
+test "a time that is missing is asked for, and the one just made is meant by it" {
+    let talk = Talk {}
+    assert talk.say("Reschedule the milk reminder", TEN) is .FindReminders { .. }
+    assert talk.desk.pick_reminder(list(), TEN) is .Nothing && talk.title(FREE, TEN) == onset.core.copy.CHANGE_WHEN
+    assert talk.say("Tomorrow at 3", TEN) == Order.ChangeReminder { id: "Buy milk", to: .Due { at: TUESDAY + 24 * HOUR + 15 * HOUR, whole_day: false } }
+    assert talk.say("Remind me at 5 to buy bread", TEN) is .Remind { .. }
+    talk.desk.talk_done(.Reminded { id: "made" }, TEN)
+    let made = onset.engine.helper.ask.change.Open { id: "made", title: "Buy bread", due: .Some(TUESDAY + 17 * HOUR), whole_day: false, repeats: false }
+    assert talk.say("Move it to 6", TEN) is .FindReminders { .. }
+    assert talk.desk.pick_reminder([made], TEN) == Order.ChangeReminder { id: "made", to: .Due { at: TUESDAY + 18 * HOUR, whole_day: false } }
+    talk.desk.talk_done(.ReminderChanged { changed: false }, TEN)
+    assert talk.title(FREE, TEN) == onset.core.copy.CHANGE_FAILED
+}

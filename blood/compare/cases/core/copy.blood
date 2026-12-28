@@ -562,6 +562,37 @@ priv fn words() -> Vec<Word> {
         Word { name: "UPDATE_REOPEN", text: onset.core.copy.UPDATE_REOPEN.clone() },
         Word { name: "UPDATE_CHECK_WAITS", text: onset.core.copy.UPDATE_CHECK_WAITS.clone() },
         Word { name: "UPDATE_DICTATION_UNSAVED", text: onset.core.copy.UPDATE_DICTATION_UNSAVED.clone() },
+        Word { name: "REWRITE_REPLACE", text: onset.core.copy.REWRITE_REPLACE.clone() },
+        Word { name: "REWRITE_ALLOW", text: onset.core.copy.REWRITE_ALLOW.clone() },
+        Word { name: "REWRITE_NOTHING", text: onset.core.copy.REWRITE_NOTHING.clone() },
+        Word { name: "REWRITE_TOO_LONG", text: onset.core.copy.REWRITE_TOO_LONG.clone() },
+        Word { name: "REWRITE_TOO_LONG_ABOUT", text: onset.core.copy.REWRITE_TOO_LONG_ABOUT.clone() },
+        Word { name: "REWRITE_PRIVATE", text: onset.core.copy.REWRITE_PRIVATE.clone() },
+        Word { name: "REWRITE_PRIVATE_ABOUT", text: onset.core.copy.REWRITE_PRIVATE_ABOUT.clone() },
+        Word { name: "REWRITE_CLICK", text: onset.core.copy.REWRITE_CLICK.clone() },
+        Word { name: "REWRITE_SAME", text: onset.core.copy.REWRITE_SAME.clone() },
+        Word { name: "REWRITE_SAME_ABOUT", text: onset.core.copy.REWRITE_SAME_ABOUT.clone() },
+        Word { name: "REWRITE_DONE", text: onset.core.copy.REWRITE_DONE.clone() },
+        Word { name: "REWRITE_DONE_ABOUT", text: onset.core.copy.REWRITE_DONE_ABOUT.clone() },
+        Word { name: "REWRITE_UNDO", text: onset.core.copy.REWRITE_UNDO.clone() },
+        Word { name: "REWRITE_MOVED", text: onset.core.copy.REWRITE_MOVED.clone() },
+        Word { name: "REWRITE_MOVED_ABOUT", text: onset.core.copy.REWRITE_MOVED_ABOUT.clone() },
+        Word { name: "REWRITE_FAILED", text: onset.core.copy.REWRITE_FAILED.clone() },
+        Word { name: "REWRITE_COPY_ABOUT", text: onset.core.copy.REWRITE_COPY_ABOUT.clone() },
+        Word { name: "ASK_REPEAT_UNCLEAR", text: onset.core.copy.ASK_REPEAT_UNCLEAR.clone() },
+        Word { name: "ASK_REPEAT_UNCLEAR_ABOUT", text: onset.core.copy.ASK_REPEAT_UNCLEAR_ABOUT.clone() },
+        Word { name: "CHANGE_NONE_ABOUT", text: onset.core.copy.CHANGE_NONE_ABOUT.clone() },
+        Word { name: "CHANGE_WHICH", text: onset.core.copy.CHANGE_WHICH.clone() },
+        Word { name: "CHANGE_NO_DAY", text: onset.core.copy.CHANGE_NO_DAY.clone() },
+        Word { name: "CHANGE_WHEN", text: onset.core.copy.CHANGE_WHEN.clone() },
+        Word { name: "CHANGE_DONE", text: onset.core.copy.CHANGE_DONE.clone() },
+        Word { name: "CHANGE_DONE_REPEATS", text: onset.core.copy.CHANGE_DONE_REPEATS.clone() },
+        Word { name: "CHANGE_MOVED", text: onset.core.copy.CHANGE_MOVED.clone() },
+        Word { name: "CHANGE_UNDONE", text: onset.core.copy.CHANGE_UNDONE.clone() },
+        Word { name: "CHANGE_FAILED", text: onset.core.copy.CHANGE_FAILED.clone() },
+        Word { name: "CHANGE_WHICH_ABOUT", text: onset.core.copy.CHANGE_WHICH_ABOUT.clone() },
+        Word { name: "BRIEF_NO_CALENDAR", text: onset.core.copy.BRIEF_NO_CALENDAR.clone() },
+        Word { name: "BRIEF_NO_REMINDERS", text: onset.core.copy.BRIEF_NO_REMINDERS.clone() },
     ]
 }
 
@@ -723,6 +754,16 @@ priv fn say(s: Say) -> Option<str> {
         "timers_running" => .Some(onset.core.copy.timers_running(s.number % 9))
         "event_until" => .Some(onset.core.copy.event_until(s.text))
         "event_say" => .Some(onset.core.copy.event_say("at 1", s.text))
+        "rewrite_allow_about" => .Some(onset.core.copy.rewrite_allow_about(s.text))
+        "rewrite_nothing_about" => .Some(onset.core.copy.rewrite_nothing_about(s.text))
+        "rewrite_more" => .Some(onset.core.copy.rewrite_more(s.number % 9))
+        "ask_every" => .Some(onset.core.copy.ask_every(s.number % 9, s.text))
+        "ask_repeat_added" => .Some(onset.core.copy.ask_repeat_added(s.text))
+        "change_none" => .Some(onset.core.copy.change_none(s.text))
+        "change_when_about" => .Some(onset.core.copy.change_when_about(s.text))
+        "brief_first" => .Some(onset.core.copy.brief_first(s.text, s.text))
+        "brief_leave_by" => .Some(onset.core.copy.brief_leave_by(s.text, s.text))
+        "brief_leave_now" => .Some(onset.core.copy.brief_leave_now(s.text))
         "app_none" => .Some(onset.core.copy.app_none(s.text))
         "apps_several" => .Some(onset.core.copy.apps_several(s.text))
         "ask_reminder_when" => {

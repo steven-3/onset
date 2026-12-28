@@ -1,0 +1,430 @@
+/// "I called the bank", "check off the laundry", "move the dentist reminder to Friday at 3": a reminder that is there
+/// already. The words say which one, `Desk.pick_reminder` looks for it among those that are open, and every change can be
+/// taken back.
+///
+/// Statements need care: "I called the bank" is about a reminder only when one is open that says so, and otherwise it is
+/// said to the service as before.
+namespace onset.engine.helper.ask.change
+
+const MINUTE: u64 = 60 * 1000
+
+/// A reminder that is not done, with or without a time. Whoever shares a list may have written its title.
+@derive(std.Json, Eq)
+pub struct Open {
+    pub id: str
+    pub title: str
+    /// None when it has no day.
+    pub due: Option<u64>
+    pub whole_day: bool
+    pub repeats: bool
+}
+
+/// What becomes of a reminder.
+@derive(std.Json, Copy, Eq)
+pub enum To {
+    Done
+    Due { at: u64, whole_day: bool }
+    /// As it was before the last change.
+    Before
+}
+
+/// Where a reminder goes.
+@derive(Eq)
+enum Where {
+    /// "To Friday at 3"
+    When(onset.engine.helper.ask.when.When)
+    /// "By an hour"
+    Later(u64)
+    /// It was not said.
+    Unsaid
+}
+
+@derive(Eq)
+enum What { Finish, Move(Where) }
+
+@derive(Eq)
+struct Wish {
+    what: What
+    /// The reminder, as it was said. Empty for the one that was just made: "move it to 6".
+    name: str
+    /// It can only be about reminders. Otherwise it is a question where none fits.
+    is_sure: bool
+}
+
+/// One of these, as the user said it or clicked it.
+struct Picking { wish: Wish, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone, found: Vec<Open> = [] }
+
+/// What was sent to the shell, for the card after it.
+struct Changing { id: str, title: str, to: To, zone: onset.engine.helper.agenda.Zone, repeats: bool }
+
+priv const NOUN: str = "reminder|reminders|task|to-do|to_do|todo"
+
+priv fn word(words: [onset.engine.helper.ask.words.Word], i: u64) -> view str from { words } { onset.engine.helper.ask.words.at(words, i) }
+
+/// The one that has just been made or named.
+priv fn leans(words: [onset.engine.helper.ask.words.Word]) -> bool { onset.engine.helper.ask.words.are(words, ["it|that|this|that_one|this_one", "that|this|the reminder|task"]) }
+
+/// Which reminder, without the words that only say that it is one.
+priv fn name_of(words: [onset.engine.helper.ask.words.Word]) -> str { if leans(words) { "" } else { onset.engine.helper.ask.words.written(words) } }
+
+priv fn has_noun(words: [onset.engine.helper.ask.words.Word]) -> bool {
+    for i in 0..words.len() { if onset.engine.helper.ask.words.follows(words, i, NOUN) is .Some(_) { return true } }
+    false
+}
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || range.to - range.from > 24 || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    if finished(words) is .Some(wish) { return .Some(wish) }
+    if moved(words) is .Some(wish) { return .Some(wish) }
+    if stated(words) is .Some(name) { return .Some(Wish { what: .Finish, name, is_sure: false }) }
+    .None
+}
+
+// Done
+
+priv const LIST: str = "my|the? list|reminders|reminder_list|to-do_list|todo_list|to_do_list|tasks|todos|to-dos"
+
+/// Where the words about the list begin that end a sentence: "off my list".
+priv fn before_the_list(words: [onset.engine.helper.ask.words.Word], from: u64) -> u64 {
+    for i in from..words.len() { if onset.engine.helper.ask.words.follows(words, i, "on|from|off|in|of LIST".replace("LIST", LIST)) == .Some(words.len()) { return i } }
+    words.len()
+}
+
+priv fn finished(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    let end = before_the_list(words, 1)
+    let is_listed = end < words.len()
+    // "Check off the laundry"
+    if onset.engine.helper.ask.words.follows(words, 0, "check|tick|cross|mark off") is .Some(from) && from < end { return .Some(Wish { what: .Finish, name: name_of(words[from..end]), is_sure: true }) }
+    if onset.engine.helper.ask.words.follows(words, 0, "check|tick|cross|mark|set") is .Some(from) {
+        for i in from + 1..words.len() {
+            // "Tick the laundry off", "mark the dentist as done"
+            if words[0].low != "set" && words[i].low == "off" && (i + 1 == end || i == end || i + 1 == words.len()) { return .Some(Wish { what: .Finish, name: name_of(words[from..i]), is_sure: words[0].low != "mark" }) }
+            if onset.engine.helper.ask.words.follows(words, i, "as|to? done|complete|completed|finished") == .Some(end) { return .Some(Wish { what: .Finish, name: name_of(words[from..i]), is_sure: words[0].low is "mark" | "tick" | "check" || has_noun(words) }) }
+        }
+        if words[0].low == "cross" && is_listed { return .Some(Wish { what: .Finish, name: name_of(words[from..end]), is_sure: true }) }
+    }
+    // "Complete the laundry reminder"
+    if onset.engine.helper.ask.words.follows(words, 0, "complete|finish|close") is .Some(from) && from < end && (is_listed || has_noun(words[from..])) { return .Some(Wish { what: .Finish, name: name_of(words[from..end]), is_sure: true }) }
+    // "The laundry is done", "I'm done with the laundry"
+    if onset.engine.helper.ask.words.follows(words, 0, "im|i_am|were|we_are? all? done|finished with") is .Some(from) && from < words.len() { return .Some(Wish { what: .Finish, name: name_of(words[from..]), is_sure: false }) }
+    for i in 1..words.len() { if onset.engine.helper.ask.words.follows(words, i, "is|are|got all? done|finished|completed|taken_care_of|dealt_with now|already?") == .Some(words.len()) { return .Some(Wish { what: .Finish, name: name_of(words[..i]), is_sure: false }) } }
+    .None
+}
+
+/// "I called the bank", "I've already paid the rent".
+priv fn stated(words: [onset.engine.helper.ask.words.Word]) -> Option<str> {
+    let .Some(from) = onset.engine.helper.ask.words.follows(words, 0, "i|ive|i_have|we|weve|we_have just|already|finally|now|also|actually?") else { return .None }
+    if from + 1 >= words.len() || !is_past(words[from].low) { return .None }
+    for it in words { if it.low is "not" | "didnt" | "havent" | "never" | "if" | "when" | "because" | "should" | "would" | "will" { return .None } }
+    .Some(onset.engine.helper.ask.words.written(words[from..]))
+}
+
+priv fn is_past(word: str) -> bool { base(word) is .Some(_) || (word.len() > 4 && word.ends_with("ed") && !word.ends_with("eed")) }
+
+/// Of the verbs that are done to a reminder.
+priv fn base(word: str) -> Option<str> {
+    match word {
+        "took" | "taken" => .Some("take")
+        "bought" => .Some("buy")
+        "paid" => .Some("pay")
+        "sent" => .Some("send")
+        "did" | "done" => .Some("do")
+        "made" => .Some("make")
+        "wrote" | "written" => .Some("write")
+        "got" | "gotten" => .Some("get")
+        "went" | "gone" => .Some("go")
+        "brought" => .Some("bring")
+        "told" => .Some("tell")
+        "spoke" | "spoken" => .Some("speak")
+        "met" => .Some("meet")
+        "gave" | "given" => .Some("give")
+        "left" => .Some("leave")
+        "hung" => .Some("hang")
+        "fed" => .Some("feed")
+        "found" => .Some("find")
+        "rang" | "rung" => .Some("ring")
+        "read" => .Some("read")
+        "put" => .Some("put")
+        "cut" => .Some("cut")
+        "built" => .Some("build")
+        "drove" | "driven" => .Some("drive")
+        "ran" => .Some("run")
+        "swept" => .Some("sweep")
+        "washed" => .Some("wash")
+        "set" => .Some("set")
+        "sold" => .Some("sell")
+        "sewed" | "sewn" => .Some("sew")
+        "threw" | "thrown" => .Some("throw")
+        _ => .None
+    }
+}
+
+// Another time
+
+priv const MOVES: str = "move|push|reschedule|re-schedule|postpone|change|shift|delay|snooze|bring|set|put|update"
+
+priv fn moved(words: [onset.engine.helper.ask.words.Word]) -> Option<Wish> {
+    let .Some(from) = onset.engine.helper.ask.words.follows(words, 0, "$MOVES back|forward|off?") else { return .None }
+    let verb = words[0].low.clone()
+    // "Change", "set" and the like are said of a thousand other things.
+    let is_strong = verb is "reschedule" | "re-schedule" | "postpone" | "snooze" | "delay"
+    for i in from + 1..words.len() {
+        // "Push the call back by an hour"
+        let at = if word(words, i) is "back" | "forward" | "off" { i + 1 } else { i }
+        let .Some(to) = where_to(words, at, verb == "snooze") else { continue }
+        let name = words[from..i]
+        if has_noun(name) || leans(name) || is_strong || verb is "move" | "push" | "shift" { return .Some(Wish { what: .Move(to), name: name_of(name), is_sure: has_noun(name) }) }
+        return .None
+    }
+    // "Move the dentist reminder"
+    if has_noun(words[from..]) && verb is "move" | "reschedule" | "re-schedule" | "postpone" | "snooze" | "delay" | "shift" { return .Some(Wish { what: .Move(.Unsaid), name: name_of(words[from..]), is_sure: true }) }
+    .None
+}
+
+/// The time that is all of the words from `from` on.
+priv fn where_to(words: [onset.engine.helper.ask.words.Word], from: u64, is_from_now: bool) -> Option<Where> {
+    if from >= words.len() { return .None }
+    let first = words[from].low.clone()
+    let has_to = first is "to" | "until" | "till" | "for" | "by" | "on" | "at" | "in"
+    let rest = onset.engine.helper.ask.words.written(words[if has_to { from + 1 } else { from }..])
+    if rest.is_empty() { return .None }
+    // "By an hour", "an hour"
+    if !(first is "to" | "until" | "till" | "on" | "at") && all_of("in $rest") is .Some(when) && when.length_ms() is .Some(length) { return .Some(if is_from_now || first == "in" { .When(when) } else { .Later(length) }) }
+    if !has_to && !(first is "today" | "tomorrow" | "tonight" | "next") { return .None }
+    for lead in ["", "on ", "at ", "in ", "on the "] { if all_of("$lead$rest") is .Some(when) { return .Some(.When(when)) } }
+    .None
+}
+
+/// Words that are a time and nothing else.
+fn all_of(text: str) -> Option<onset.engine.helper.ask.when.When> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    if onset.engine.helper.ask.when.read(words, 0) is .Some(said) && said.end == words.len() && said.when.is_clear() { .Some(said.when.clone()) } else { .None }
+}
+
+/// The answer to "To when?".
+fn time_of(text: str) -> Option<Where> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(words)
+    let bare = if words.is_empty() { "" } else { onset.engine.helper.ask.words.written(words[range.from..range.to]) }
+    for said in ["to $bare", bare.clone()] { if where_to(onset.engine.helper.ask.words.words_of(said), 0, false) is .Some(to) { return .Some(to) } }
+    .None
+}
+
+/// When it is due after that. "To Friday" leaves the time as it was, and "to 4" the day.
+fn Where.due(w: Where, old: Open, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.when.Due {
+    let was: Option<u64> = if old.whole_day { .None } else { old.due }
+    let when = match w {
+        .Later(length) => {
+            // Of something that is overdue "an hour later" is an hour from now.
+            let from = std.num.max(old.due ?? now, now)
+            if old.whole_day { return onset.engine.helper.ask.when.Due { at: zone.at(zone.day(from) + (std.num.max(length / (24 * 60 * MINUTE), 1)).to_i64(), 0), whole_day: true } }
+            return onset.engine.helper.ask.when.Due { at: from + length, whole_day: false }
+        }
+        .Unsaid => return onset.engine.helper.ask.when.Due { at: old.due ?? now, whole_day: old.whole_day }
+        .When(it) => it.clone()
+    }
+    if when.has_day() {
+        let due = when.due(zone, now)
+        if when.has_clock() || !due.whole_day { return due }
+        let .Some(at) = was else { return due }
+        let (_, minute) = zone.local(at)
+        let same = zone.at(zone.day(due.at), minute)
+        return if same > now { onset.engine.helper.ask.when.Due { at: same, whole_day: false } } else { due }
+    }
+    let .Some(due) = old.due else { return when.due(zone, now) }
+    let day = zone.day(due)
+    if day <= zone.day(now) { return when.due(zone, now) }
+    // "Move the dentist to 4", from 3 in the afternoon.
+    let best = when.likely_minute() ?? 0
+    if was is .Some(at) && !when.has_part() {
+        let (_, minute) = zone.local(at)
+        for one in when.minutes() { if (one - minute).abs() < (best - minute).abs() { best = one } }
+    }
+    onset.engine.helper.ask.when.Due { at: zone.at(day, best), whole_day: false }
+}
+
+// Which one
+
+/// What titles and statements are full of without saying anything.
+priv fn is_filler(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "my" | "our" | "your" | "his" | "her" | "their" | "to" | "of" | "for" | "about" | "with" | "and" | "in" | "at" | "on" | "off" | "it" | "i" | "me" | "is" | "are" | "was" | "that" | "this" |
+            "reminder" | "reminders" | "task" | "tasks" | "todo" | "to-do" | "item" | "do" | "did" | "done" | "just" | "already" | "please" | "today" | "yesterday" | "earlier" | "now" | "one" | "finish" | "finished" | "complete" | "completed" => true
+        _ => false
+    }
+}
+
+/// The same for "call" and "called", "plant" and "plants".
+fn stem(word: str) -> str {
+    if base(word) is .Some(it) { return shortened(it) }
+    for ending in ["ing", "ed", "es", "s"] { if word.len() > ending.len() + 2 && word.ends_with(ending) && !word.ends_with("ss") && !word.ends_with("eed") { return shortened(word[..word.len() - ending.len()].clone()) } }
+    shortened(word)
+}
+
+priv fn shortened(word: str) -> str {
+    let out = word.clone()
+    if out.len() > 3 && out.ends_with("e") { out = out[..out.len() - 1].clone() }
+    let n = out.len()
+    if n > 3 && std.text.is_ascii_alpha(out.byte(n - 1)) && out.byte(n - 1) == out.byte(n - 2) { out = out[..n - 1].clone() }
+    if out.len() > 2 && (out.ends_with("i") || out.ends_with("y")) { out = "${out[..out.len() - 1]}y" }
+    out
+}
+
+fn stems(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for it in onset.engine.helper.ask.words.words_of(text) {
+        if is_filler(it.low) { continue }
+        let one = stem(it.low)
+        if !all.contains(one) { all.push(one) }
+    }
+    all
+}
+
+/// The reminders that the name can mean: those with all of its words, or the one that is nothing but these. A statement
+/// has to say what the title says, with two words of it at least.
+fn fitting(name: str, is_sure: bool, all: [Open]) -> Vec<Open> {
+    let wanted = stems(name)
+    let some: Vec<Open> = []
+    let same: Vec<Open> = []
+    if wanted.is_empty() { return some }
+    for one in all {
+        let of_title = stems(one.title)
+        let has_all = true
+        for it in wanted { if !of_title.contains(it) { has_all = false } }
+        if !has_all { continue }
+        if of_title.len() == wanted.len() { same.push(one.clone()) }
+        if is_sure || wanted.len() >= 2 || of_title.len() == 1 { some.push(one.clone()) }
+    }
+    if same.is_empty() { some } else { same }
+}
+
+// On the desk
+
+/// Looks for the reminder that the words mean. Whoever did not turn reminders on is not read because of a statement.
+fn onset.engine.helper.Desk.find_reminder(mut d: onset.engine.helper.Desk, wish: Wish, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.Order {
+    if !wish.is_sure && !d.agenda.choice.reminders { return d.ask_service(words, service, earlier, zone, now) }
+    d.ask.picking = .Some(Picking { wish: wish.clone(), words: words.clone(), service: service.clone(), earlier: earlier.clone(), zone: zone.clone() })
+    .FindReminders { asks: wish.is_sure }
+}
+
+/// The reminders that are not done, after `Order.FindReminders`.
+pub fn onset.engine.helper.Desk.pick_reminder(mut d: onset.engine.helper.Desk, all: [Open], now: u64) -> onset.engine.helper.ask.Order {
+    d.ask.chat.is_order_out = false
+    let .Some(p) = d.ask.picking.take() else { return .Nothing }
+    let last: str = match d.ask.made { .Some(.Reminder { id }) | .Some(.Changed { id }) => id, _ => "" }
+    let found = if p.wish.name.is_empty() { [one.clone() for one in all if one.id == last] } else { fitting(p.wish.name, p.wish.is_sure, all) }
+    let is_statement = !p.wish.is_sure && p.wish.what is .Finish
+    // Buddy cannot move an event, and what the user says of one is a question.
+    let is_event = !p.wish.is_sure && !found.is_empty() && d.has_event(p.wish.name, now)
+    if !p.wish.is_sure && (found.is_empty() || is_event || (is_statement && found.len() > 1)) { return d.ask_service(p.words, p.service, p.earlier, p.zone, now) }
+    if found.len() == 1 { return d.change(found[0], p.wish.what, p.zone, now) }
+    if found.is_empty() {
+        d.ask.show(onset.engine.helper.ask.card(.Hint, onset.core.copy.change_none(onset.engine.helper.tidy(p.wish.name, onset.engine.helper.ask.NAME_CHARS)), onset.core.copy.CHANGE_NONE_ABOUT), now)
+        return .Nothing
+    }
+    d.ask_which(Picking { found: found.clone(), ..p.clone() }, now)
+    .Nothing
+}
+
+priv fn onset.engine.helper.Desk.has_event(d: onset.engine.helper.Desk, name: str, now: u64) -> bool {
+    let events = [Open { id: "", title: one.title.clone(), due: .None, whole_day: false, repeats: false } for one in d.agenda.listed(now, true) if !one.is_reminder]
+    !fitting(name, true, events).is_empty()
+}
+
+/// More of them than these are no choice.
+const MOST_PICKS: u64 = 6
+
+priv fn onset.engine.helper.Desk.ask_which(mut d: onset.engine.helper.Desk, p: Picking, now: u64) {
+    let few = [one.clone() for one in p.found]
+    few.truncate(MOST_PICKS)
+    let rows = [onset.engine.helper.ask.week.Event { when: due_name(one, p.zone, now), title: onset.engine.helper.tidy(one.title, onset.engine.helper.ask.TITLE_CHARS), id: one.id.clone(), is_reminder: true, is_whole_day: one.whole_day } for one in few]
+    let note = if p.found.len() > MOST_PICKS { onset.core.copy.helper_more(p.found.len() - MOST_PICKS) } else { "" }
+    let picture = onset.engine.helper.ask.week.Agenda { days: [onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: "", events: rows, note }], picks: true }
+    d.ask.show_picture(onset.engine.helper.ask.card(.Hint, onset.core.copy.CHANGE_WHICH, onset.core.copy.CHANGE_WHICH_ABOUT), .Some(.Agenda(picture)), now)
+    d.ask.wait_for_words(.Which(p.clone()), now)
+}
+
+/// "Tomorrow", "Fri 15:00", or that it has no day.
+priv fn due_name(one: Open, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
+    let .Some(due) = one.due else { return onset.core.copy.CHANGE_NO_DAY.clone() }
+    let day: str = match onset.engine.helper.ask.question.day_name(zone.day(due), zone.day(now)) {
+        .Today => if one.whole_day { onset.core.copy.ASK_TODAY } else { "" }
+        .Tomorrow => onset.core.copy.ASK_TOMORROW
+        .Other(name) => name
+    }
+    if one.whole_day { day } else { onset.core.chars.trimmed("$day ${zone.clock(due)}") }
+}
+
+/// The user clicked one of those that `Order.FindReminders` found.
+pub fn onset.engine.helper.Desk.pick(mut d: onset.engine.helper.Desk, id: str, now: u64) -> onset.engine.helper.ask.Order {
+    let .Some(before) = d.ask.unfinished.take() else { return .Nothing }
+    let .Which(p) = before.wish else { return .Nothing }
+    for one in p.found {
+        if one.id == id {
+            d.ask.close()
+            let order = d.change(one, p.wish.what, p.zone, now)
+            d.sent_out(order)
+            return order
+        }
+    }
+    .Nothing
+}
+
+/// "The second one", "the one about the rent". None when the words mean none of them.
+fn onset.engine.helper.Desk.pick_by_words(mut d: onset.engine.helper.Desk, p: Picking, words: str, now: u64) -> Option<onset.engine.helper.ask.Order> {
+    let all = onset.engine.helper.ask.words.words_of(words)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let said = all[range.from..range.to]
+    let place: Option<u64> = .None
+    let names = ["first|1st|top", "second|2nd", "third|3rd", "fourth|4th", "fifth|5th", "sixth|6th"]
+    for at in 0..names.len() { if onset.engine.helper.ask.words.are(said, ["the? ${names[at]} one|reminder?"]) { place = .Some(at) } }
+    if onset.engine.helper.ask.words.are(said, ["the? last|bottom one|reminder?"]) { place = .Some(std.num.min(p.found.len(), MOST_PICKS) - 1) }
+    if place is .Some(at) { return if at < p.found.len() { .Some(d.change(p.found[at], p.wish.what, p.zone, now)) } else { .None } }
+    let found = fitting(words, true, p.found)
+    if found.len() == 1 { .Some(d.change(found[0], p.wish.what, p.zone, now)) } else { .None }
+}
+
+fn onset.engine.helper.Desk.change(mut d: onset.engine.helper.Desk, one: Open, what: What, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.Order {
+    let title = onset.engine.helper.tidy(one.title, onset.engine.helper.ask.TITLE_CHARS)
+    let to: To = match what {
+        .Finish => .Done
+        .Move(.Unsaid) => {
+            d.ask.show(onset.engine.helper.ask.card(.Hint, onset.core.copy.CHANGE_WHEN, onset.core.copy.change_when_about(title)), now)
+            d.ask.wait_for_words(.MoveTo { one: one.clone(), zone: zone.clone() }, now)
+            return .Nothing
+        }
+        .Move(place) => {
+            let due = place.due(one, zone, now)
+            .Due { at: due.at, whole_day: due.whole_day }
+        }
+    }
+    d.ask.changing = .Some(Changing { id: one.id.clone(), title, to, zone: zone.clone(), repeats: one.repeats })
+    .ChangeReminder { id: one.id.clone(), to }
+}
+
+/// Undo on the card, or "undo that".
+pub fn onset.engine.helper.Desk.take_back(mut d: onset.engine.helper.Desk, id: str) -> onset.engine.helper.ask.Order {
+    d.ask.changing = .Some(Changing { id: id.clone(), title: "", to: .Before, zone: onset.engine.helper.agenda.Zone {}, repeats: false })
+    let order = onset.engine.helper.ask.Order.ChangeReminder { id: id.clone(), to: .Before }
+    d.sent_out(order)
+    order
+}
+
+/// The card after `Order.ChangeReminder`.
+fn changed(c: Changing, is_there: bool, now: u64) -> onset.engine.helper.Alert {
+    if !is_there { return onset.engine.helper.ask.card(.Failed, onset.core.copy.CHANGE_FAILED, "") }
+    let undo = onset.engine.helper.Step.TakeBack { id: c.id.clone() }
+    match c.to {
+        .Before => onset.engine.helper.ask.card(.Finished, onset.core.copy.CHANGE_UNDONE, "")
+        .Done => onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Finished, c.title, if c.repeats { onset.core.copy.CHANGE_DONE_REPEATS } else { onset.core.copy.CHANGE_DONE }), onset.core.copy.UNDO, undo)
+        .Due { at, whole_day } => {
+            let clock: Option<str> = if whole_day { .None } else { .Some(c.zone.clock(at)) }
+            let what = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(c.zone.day(at), c.zone.day(now)), clock)
+            onset.engine.helper.Alert { what, ..onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Reminder, c.title, onset.core.copy.CHANGE_MOVED), onset.core.copy.UNDO, undo) }
+        }
+    }
+}

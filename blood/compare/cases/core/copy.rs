@@ -567,6 +567,37 @@ const WORDS: &[(&str, &str)] = words![
     UPDATE_REOPEN
     UPDATE_CHECK_WAITS
     UPDATE_DICTATION_UNSAVED
+    REWRITE_REPLACE
+    REWRITE_ALLOW
+    REWRITE_NOTHING
+    REWRITE_TOO_LONG
+    REWRITE_TOO_LONG_ABOUT
+    REWRITE_PRIVATE
+    REWRITE_PRIVATE_ABOUT
+    REWRITE_CLICK
+    REWRITE_SAME
+    REWRITE_SAME_ABOUT
+    REWRITE_DONE
+    REWRITE_DONE_ABOUT
+    REWRITE_UNDO
+    REWRITE_MOVED
+    REWRITE_MOVED_ABOUT
+    REWRITE_FAILED
+    REWRITE_COPY_ABOUT
+    ASK_REPEAT_UNCLEAR
+    ASK_REPEAT_UNCLEAR_ABOUT
+    CHANGE_NONE_ABOUT
+    CHANGE_WHICH
+    CHANGE_NO_DAY
+    CHANGE_WHEN
+    CHANGE_DONE
+    CHANGE_DONE_REPEATS
+    CHANGE_MOVED
+    CHANGE_UNDONE
+    CHANGE_FAILED
+    CHANGE_WHICH_ABOUT
+    BRIEF_NO_CALENDAR
+    BRIEF_NO_REMINDERS
 ];
 const SOURCE: &str = include_str!("../../../../crates/inflect-core/src/copy.rs");
 
@@ -749,6 +780,16 @@ fn say(s: &Say) -> Option<String> {
         "timers_running" => copy::timers_running(s.number % 9),
         "event_until" => copy::event_until(&s.text),
         "event_say" => copy::event_say("at 1", &s.text),
+        "rewrite_allow_about" => copy::rewrite_allow_about(&s.text),
+        "rewrite_nothing_about" => copy::rewrite_nothing_about(&s.text),
+        "rewrite_more" => copy::rewrite_more(s.number % 9),
+        "ask_every" => copy::ask_every(s.number % 9, &s.text),
+        "ask_repeat_added" => copy::ask_repeat_added(&s.text),
+        "change_none" => copy::change_none(&s.text),
+        "change_when_about" => copy::change_when_about(&s.text),
+        "brief_first" => copy::brief_first(&s.text, &s.text),
+        "brief_leave_by" => copy::brief_leave_by(&s.text, &s.text),
+        "brief_leave_now" => copy::brief_leave_now(&s.text),
         "app_none" => copy::app_none(&s.text),
         "apps_several" => copy::apps_several(&s.text),
         "ask_reminder_when" => {

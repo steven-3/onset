@@ -70,6 +70,22 @@ fn When.has_exact_clock(w: When) -> bool { w.clock is .Some(_) || w.after is .So
 /// The minutes of a day that its clock can mean, both for "at 3".
 fn When.minutes(w: When) -> Vec<i64> { if w.clock is .Some(clock) { [minute % (24 * HOURS) for minute in clock.minutes(w.part, true)] } else { [] } }
 
+/// The minute of a day that is the likeliest: 17:00 for "at 5", 9:00 for "in the morning".
+fn When.likely_minute(w: When) -> Option<i64> { if w.clock is .Some(clock) { .Some(clock.minutes(w.part, false)[0] % (24 * HOURS)) } else if w.part is .Some(part) { .Some(part.usual()) } else { .None } }
+
+/// The day it names.
+fn When.on(w: When, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<i64> {
+    let (today, minute) = zone.local(now)
+    if w.day is .Some(day) { .Some(resolve(day, today, minute)) } else { .None }
+}
+
+/// "In an hour" and "in 2 days", as a length.
+fn When.length_ms(w: When) -> Option<u64> { if w.after is .Some(after) { .Some(after) } else if w.day is .Some(.In(days)) && days > 0 { .Some(days.to_u64() * (24 * HOURS).to_u64() * MINUTE) } else { .None } }
+
+fn When.has_part(w: When) -> bool { w.part is .Some(_) }
+
+fn When.is_length(w: When) -> bool { w.after is .Some(_) }
+
 /// Without its day, where that one is over.
 fn When.of_another_day(w: When) -> When { When { clock: w.clock, part: w.part } }
 

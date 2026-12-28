@@ -106,6 +106,14 @@ public final class InflectHandle: Sendable {
         return .looked(id: id, found: (try? ask("look", look)) ?? .failed(.failed))
     }
 
+    /// What is selected in the app in front, as far as the user lets Buddy see it. Takes up to a second.
+    public func selection() -> FfiSelected { (try? ask("selection")) ?? .nothing }
+
+    /// Puts `text` in place of `old`, if that is still selected at this place. Takes up to a second.
+    public func replaceSelection(place: String, old: String, text: String) -> FfiReplaced {
+        (try? ask("replace_selection", ["place": place, "old": old, "text": text] as Fields)) ?? .failed
+    }
+
     /// The bytes of a picture that `look` found. Nil when it does not come.
     public func picture(id: UInt64, image: String, desk: FfiHelperDesk) -> Data? {
         let picture: Fields = ["id": id, "desk": desk.number, "image": image]
@@ -415,6 +423,26 @@ public final class FfiHelperDesk: Sendable {
 
     /// The installed apps, after `FfiTalkOrder.findApp`.
     public func pickApp(apps: [FfiApp], now: UInt64) -> FfiTalkOrder { (try? ask("pick_app", ["apps": apps, "now": now] as Fields)) ?? .nothing }
+
+    /// After `FfiTalkOrder.readSelection`.
+    public func takeSelection(found: FfiSelected, now: UInt64) -> FfiTalkOrder { (try? ask("take_selection", ["found": found, "now": now] as Fields)) ?? .nothing }
+
+    /// After `FfiTalkOrder.findReminders`.
+    public func pickReminder(reminders: [FfiOpenReminder], now: UInt64) -> FfiTalkOrder {
+        (try? ask("pick_reminder", ["reminders": reminders, "now": now] as Fields)) ?? .nothing
+    }
+
+    /// The brief of the morning, when `FfiThreadsView.brief` says so.
+    public func brief(zone: FfiAgendaZone, now: UInt64) -> FfiTalkOrder { (try? ask("brief", ["zone": zone, "now": now] as Fields)) ?? .nothing }
+
+    /// The user clicked one of those that a card asks about.
+    public func pick(id: String, now: UInt64) -> FfiTalkOrder { (try? ask("pick", ["id": id, "now": now] as Fields)) ?? .nothing }
+
+    /// Undo on the card of a reminder that was changed.
+    public func takeBack(id: String) -> FfiTalkOrder { (try? ask("take_back", id)) ?? .nothing }
+
+    /// The user clicked the button of a card with a new text.
+    public func replace() -> FfiTalkOrder { (try? ask("replace")) ?? .nothing }
 
     public func stopTimer(id: UInt64, now: UInt64) { try? order("stop_timer", ["id": id, "now": now] as Fields) }
 
@@ -739,7 +767,7 @@ private let noSettings = FfiSettings(
     updates: FfiUpdateSettings(channel: .stable, autoCheck: true),
     helper: FfiHelperSettings(
         waiting: true, finished: true, failed: true, servers: [], calendar: false, events: true, flights: true, evening: true,
-        reminders: false, due: true, today: true, told: [], talk: false,
+        reminders: false, due: true, today: true, brief: false, told: [], talk: false,
         talkShortcut: FfiHotkeyBinding(modifiers: [.rightCommand], key: nil), answers: nil,
         readThreads: false, writeThreads: false, readWindow: false, webSearch: nil))
 

@@ -1,0 +1,261 @@
+/// "Remind me every Monday to take out the trash": which days, and the first of them. Reminders itself repeats, so this
+/// knows only what that can: days, weeks, months and years without an end.
+namespace onset.engine.helper.ask.repeat
+
+const MINUTE: u64 = 60 * 1000
+
+@derive(std.Json, Copy, Eq)
+pub enum Every {
+    Day
+    Week
+    Month
+    Year
+}
+
+@derive(std.Json, Eq)
+pub struct Repeat {
+    pub every: Every
+    /// 2 for every other one.
+    pub each: u64 = 1
+    /// Of a week, from Sunday on.
+    @std.Json(omit_empty)
+    pub days: Vec<i64> = []
+}
+
+/// A wish without its rhythm, and the rhythm.
+@derive(Eq)
+struct Repeating { title: str, when: onset.engine.helper.ask.when.When, repeat: Repeat }
+
+@derive(Eq)
+enum Wish {
+    Remind(Repeating)
+    /// "Every hour", "until June". Reminders has more of them than Buddy.
+    Unclear
+}
+
+/// The first time, and the days of the week where none was said.
+struct First { due: onset.engine.helper.ask.when.Due, repeat: Repeat }
+
+/// Where the rhythm stands. `part`: words in its place, "in the morning" for "every morning".
+priv struct Phrase { repeat: Repeat, part: str = "", from: u64, to: u64 }
+
+priv enum Read { Is(Phrase), Unclear }
+
+/// None when the words say no rhythm.
+fn understand(text: str) -> Option<Wish> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let wish = onset.engine.helper.ask.wish_of(text)
+    // "Every Monday remind me to …"
+    if wish is .Question && phrase(words, onset.engine.helper.ask.wish.core(words).from) is .Some(.Is(found)) { return without(words, found) }
+    if !(wish is .RemindAgainAndAgain | .Remind { .. }) { return .None }
+    for i in 0..words.len() {
+        let .Some(read) = phrase(words, i) else { continue }
+        let .Is(found) = read else { return .Some(.Unclear) }
+        return .Some(without(words, found) ?? .Unclear)
+    }
+    if wish is .RemindAgainAndAgain { .Some(.Unclear) } else { .None }
+}
+
+priv fn word(words: [onset.engine.helper.ask.words.Word], i: u64) -> view str from { words } { onset.engine.helper.ask.words.at(words, i) }
+
+priv fn part_of(word: str) -> str {
+    match word {
+        "morning" | "mornings" => "in the morning"
+        "afternoon" | "afternoons" => "in the afternoon"
+        "evening" | "evenings" => "in the evening"
+        "night" | "nights" => "at night"
+        _ => ""
+    }
+}
+
+priv fn unit(word: str) -> Option<Every> {
+    match word {
+        "day" | "days" => .Some(.Day)
+        "week" | "weeks" => .Some(.Week)
+        "month" | "months" => .Some(.Month)
+        "year" | "years" => .Some(.Year)
+        _ => .None
+    }
+}
+
+/// `is_many`: "Mondays", and not "Monday".
+priv fn weekday(word: str, is_many: bool) -> Option<i64> {
+    for i in 0..onset.engine.helper.ask.when.WEEKDAYS.len() {
+        let name = onset.core.chars.ascii_lowercase(onset.engine.helper.ask.when.WEEKDAYS[i])
+        if word == "${name}s" || (!is_many && word == name) { return .Some(i.to_i64()) }
+    }
+    .None
+}
+
+/// The days that begin at `from`: "Monday, Wednesday and Friday", "weekdays".
+priv fn days(words: [onset.engine.helper.ask.words.Word], from: u64, is_many: bool) -> Option<(Vec<i64>, u64)> {
+    match word(words, from) {
+        "weekday" => if !is_many { return .Some(([1, 2, 3, 4, 5], from + 1)) }
+        "weekdays" => return .Some(([1, 2, 3, 4, 5], from + 1))
+        "weekend" => if !is_many { return .Some(([6], from + 1)) }
+        "weekends" => return .Some(([0, 6], from + 1))
+        _ => ()
+    }
+    let all: Vec<i64> = []
+    let end = from
+    let at = from
+    // "Cancel Monday's meeting" has no Mondays in it.
+    while weekday(word(words, at), is_many) is .Some(day) && !(words[at].written.contains("'") || words[at].written.contains("’")) {
+        if !all.contains(day) { all.push(day) }
+        end = at + 1
+        at = if word(words, end) == "and" { if word(words, end + 1) == "on" { end + 2 } else { end + 1 } } else { end }
+    }
+    if all.is_empty() { return .None }
+    all.sort()
+    .Some((all, end))
+}
+
+/// The rhythm that begins at `from`, with the part of the day behind it.
+priv fn phrase(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Read> {
+    let first = word(words, from)
+    let found: Option<Phrase> = .None
+    match first {
+        "every" | "each" => {
+            let .Some(read) = after_every(words, from) else { return if onset.engine.helper.ask.wish.repeats(words, from) || weekday(word(words, from + 2), false) is .Some(_) { .Some(.Unclear) } else { .None } }
+            found = .Some(read)
+        }
+        "everyday" => found = .Some(Phrase { repeat: Repeat { every: .Day }, from, to: from + 1 })
+        "daily" | "nightly" | "weekly" | "monthly" | "yearly" | "annually" | "hourly" => {
+            // "Read the daily report" says nothing of the kind.
+            if !(from + 1 == words.len() || word(words, from + 1) is "at" | "to" | "on" | "please") { return .None }
+            if first == "hourly" { return .Some(.Unclear) }
+            let every: Every = match first { "weekly" => .Week, "monthly" => .Month, "yearly" | "annually" => .Year, _ => .Day }
+            found = .Some(Phrase { repeat: Repeat { every }, part: if first == "nightly" { "at night" } else { "" }, from, to: from + 1 })
+        }
+        "on" => if days(words, from + 1, true) is .Some((all, end)) { found = .Some(Phrase { repeat: Repeat { every: .Week, days: all.clone() }, from, to: end }) }
+        _ => ()
+    }
+    let .Some(it) = found else { return .None }
+    if it.part.is_empty() && part_of(word(words, it.to)) != "" {
+        it.part = part_of(word(words, it.to))
+        it.to += 1
+    }
+    // "On the 5th of every month"
+    if it.from > 0 && word(words, it.from - 1) == "of" { it.from -= 1 }
+    .Some(.Is(it))
+}
+
+priv fn after_every(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Phrase> {
+    let at = if word(words, from + 1) == "single" { from + 2 } else { from + 1 }
+    let part = part_of(word(words, at))
+    if part != "" { return .Some(Phrase { repeat: Repeat { every: .Day }, part, from, to: at + 1 }) }
+    if days(words, at, false) is .Some((all, end)) { return .Some(Phrase { repeat: Repeat { every: .Week, days: all.clone() }, from, to: end }) }
+    if unit(word(words, at)) is .Some(every) { return .Some(Phrase { repeat: Repeat { every }, from, to: at + 1 }) }
+    let each: u64 = match word(words, at) { "other" | "second" => 2, "third" => 3, "fourth" => 4, _ => 0 }
+    if each == 0 {
+        let .Some(count) = onset.engine.helper.ask.words.number(words, at) else { return .None }
+        if count.value < 1 || count.value > 99 { return .None }
+        each = count.value.to_u64()
+        at = count.end - 1
+    }
+    if unit(word(words, at + 1)) is .Some(every) { return .Some(Phrase { repeat: Repeat { every, each }, from, to: at + 2 }) }
+    // "Every second Monday" may be that of a month.
+    if word(words, at) != "other" { return .None }
+    let .Some((all, end)) = days(words, at + 1, false) else { return .None }
+    .Some(Phrase { repeat: Repeat { every: .Week, each, days: all.clone() }, from, to: end })
+}
+
+/// "Starting tomorrow", and where it stands.
+priv struct Starts { when: onset.engine.helper.ask.when.When, from: u64, to: u64 }
+
+priv fn starts(words: [onset.engine.helper.ask.words.Word]) -> Option<Starts> {
+    for i in 0..words.len() {
+        if !(words[i].low is "starting" | "beginning" | "from") { continue }
+        if onset.engine.helper.ask.when.read(words, if word(words, i + 1) == "on" { i + 2 } else { i + 1 }) is .Some(said) && said.when.has_day() { return .Some(Starts { when: said.when.clone(), from: i, to: said.end }) }
+    }
+    .None
+}
+
+/// "On the 5th of", and not "the last day of".
+priv fn ends_in_a_date(words: [onset.engine.helper.ask.words.Word]) -> bool {
+    for i in 0..words.len() { if onset.engine.helper.ask.when.read(words, i) is .Some(said) && said.end == words.len() && said.when.has_day() { return true } }
+    false
+}
+
+/// Reads the words again without their rhythm. None when what is left is no reminder, or says more than Buddy can do.
+priv fn without(words: [onset.engine.helper.ask.words.Word], p: Phrase) -> Option<Wish> {
+    if words[p.from].low == "of" && (!ends_in_a_date(words[..p.from]) || (!(p.repeat.every is .Week) && weekday(word(words, p.from - 1), false) is .Some(_))) { return .None }
+    for i in 0..words.len() {
+        if i >= p.from && i < p.to { continue }
+        if words[i].low is "until" | "till" | "except" | "unless" | "times" || phrase(words, i) is .Some(_) { return .None }
+        if onset.engine.helper.ask.words.follows(words, i, "for the? next|coming") is .Some(_) { return .None }
+    }
+    let starts = starts(words)
+    let kept = ""
+    for i in 0..words.len() {
+        if i == p.from { kept.push(" ${p.part}") }
+        if (i >= p.from && i < p.to) || (starts is .Some(it) && i >= it.from && i < it.to) { continue }
+        kept.push(" ${words[i].written}")
+    }
+    // "Ping me to stretch" is an order only with a time.
+    for stand_in in ["", " tomorrow"] {
+        if onset.engine.helper.ask.wish_of("$kept$stand_in") is .Remind { title, when } {
+            let known = if stand_in.is_empty() { when.clone() } else { when.of_another_day() }
+            if known.is_length() { return .None }
+            if starts is .Some(it) {
+                let .Some(both) = known.and(it.when) else { return .None }
+                known = both
+            }
+            return .Some(.Remind(Repeating { title: title.clone(), when: known, repeat: p.repeat.clone() }))
+        }
+    }
+    .None
+}
+
+priv fn is_over(day: i64, minute: Option<i64>, zone: onset.engine.helper.agenda.Zone, now: u64) -> bool { minute is .Some(at) && zone.at(day, at) <= now }
+
+/// The first day that fits and is not over.
+fn Repeating.first(r: Repeating, zone: onset.engine.helper.agenda.Zone, now: u64) -> First {
+    let today = zone.day(now)
+    let begins = std.num.max(r.when.on(zone, now) ?? today, today)
+    let minute = r.when.likely_minute()
+    let repeat = r.repeat.clone()
+    // Without a day of its own it begins on the first one that still has the time.
+    if r.when.on(zone, now) is .None && is_over(begins, minute, zone, now) { begins += 1 }
+    if repeat.every is .Week && repeat.days.is_empty() { repeat.days = [onset.engine.helper.ask.when.weekday(begins)] }
+    let of = onset.engine.helper.ask.when.civil(begins)
+    let day = begins
+    // The longest way is from one 29th of February to the next.
+    for _ in 0..8 * 366 {
+        let date = onset.engine.helper.ask.when.civil(day)
+        let fits = match repeat.every {
+            .Day => true
+            .Week => repeat.days.contains(onset.engine.helper.ask.when.weekday(day))
+            .Month => date.day == of.day
+            .Year => date.day == of.day && date.month == of.month
+        }
+        if fits && !is_over(day, minute, zone, now) { break }
+        day += 1
+    }
+    First { due: onset.engine.helper.ask.when.Due { at: zone.at(day, minute ?? 0), whole_day: minute is .None }, repeat }
+}
+
+/// "every Monday and Friday", "every other week", "every month on the 5th".
+fn Repeat.said(r: Repeat, due: u64, zone: onset.engine.helper.agenda.Zone) -> str {
+    let date = onset.engine.helper.ask.when.civil(zone.day(due))
+    match r.every {
+        .Day => onset.core.copy.ask_every(r.each, "day")
+        .Week => {
+            let is_working_week = r.days.len() == 5 && r.days[0] == 1 && r.days[4] == 5
+            let names: str = if is_working_week { "weekday" } else { "" }
+            // A week ends on Sunday here.
+            let days = [day for day in r.days if day > 0]
+            if r.days.contains(0) { days.push(0) }
+            let last = days.len() - 1
+            if names.is_empty() { for i in 0..days.len() { names.push("${if i == 0 { "" } else if i == last { " and " } else { ", " }}${onset.engine.helper.ask.when.WEEKDAYS[days[i].to_u64()]}") } }
+            if r.each <= 2 { onset.core.copy.ask_every(r.each, names) } else { "${onset.core.copy.ask_every(r.each, "week")} on $names" }
+        }
+        .Month => "${onset.core.copy.ask_every(r.each, "month")} on the ${ordinal(date.day)}"
+        .Year => "${onset.core.copy.ask_every(r.each, "year")} on ${onset.engine.helper.ask.when.MONTHS[(date.month - 1).to_u64()]} ${date.day}"
+    }
+}
+
+fn ordinal(day: i64) -> str {
+    let ending: str = if day / 10 == 1 { "th" } else { match day % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }
+    "$day$ending"
+}

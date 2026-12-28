@@ -9,6 +9,7 @@ public enum FfiShow: Hashable, Sendable {
     case shot(FfiShownShot)
     case dictations(FfiShownDictations)
     case mac(FfiShownMac)
+    case brief(FfiShownBrief)
 }
 
 extension FfiShow: Decodable {
@@ -22,6 +23,7 @@ extension FfiShow: Decodable {
         case "Shot": self = .shot(try it.field("0"))
         case "Dictations": self = .dictations(try it.field("0"))
         case "Mac": self = .mac(try it.field("0"))
+        case "Brief": self = .brief(try it.field("0"))
         default: throw it.unknown
         }
     }
@@ -37,14 +39,17 @@ extension FfiShow: Encodable {
         case .shot(let it): try encoder.variant("Shot") { try $0.put("0", it) }
         case .dictations(let it): try encoder.variant("Dictations") { try $0.put("0", it) }
         case .mac(let it): try encoder.variant("Mac") { try $0.put("0", it) }
+        case .brief(let it): try encoder.variant("Brief") { try $0.put("0", it) }
         }
     }
 }
 
 public struct FfiShownAgenda: Hashable, Sendable, Codable {
     public var days: [FfiShownDay]
+    /// A click picks one of them, and opens none: `FfiHelperDesk.pick`.
+    public var picks: Bool
 
-    public init(days: [FfiShownDay]) { self.days = days }
+    public init(days: [FfiShownDay], picks: Bool = false) { (self.days, self.picks) = (days, picks) }
 }
 
 public struct FfiShownDay: Hashable, Sendable, Codable {
@@ -66,6 +71,27 @@ public struct FfiShownEvent: Hashable, Sendable, Codable {
     public var id: String
     public var isReminder: Bool
     public var isWholeDay: Bool
+    /// `id` is one of the threads.
+    public var isThread: Bool
+}
+
+/// The day in the morning.
+public struct FfiShownBrief: Hashable, Sendable, Codable {
+    /// Of the place where the user asked for it last. It comes a little later than the rest.
+    public var weather: FfiShownNow?
+    public var agenda: FfiShownAgenda
+}
+
+public struct FfiShownNow: Hashable, Sendable, Codable {
+    public var sky: FfiSky
+    public var isDay: Bool
+    public var temperature: String
+    /// "Partly cloudy. 12° to 19°."
+    public var words: String
+    public var place: String
+    /// The link that the service asks for.
+    public var credit: String
+    public var creditUrl: String
 }
 
 public enum FfiSky: String, Sendable, Codable {

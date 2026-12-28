@@ -1,0 +1,153 @@
+/// "Brief me", "What does my day look like?", and once in the morning by itself: the day on one card. First what the user
+/// has to leave for, then the weather, the events with the reminders that are due, and the threads that wait.
+///
+/// Rules put it together, and no service gets anything of it. Only the weather comes from outside, for the place that the
+/// user named the last time, and never of anybody who named none. The card does not wait for it.
+namespace onset.engine.helper.ask.brief
+
+/// What does not fit is counted. Threads have room of their own, so that a full day does not hide them.
+const MOST_OF_THE_DAY: u64 = 7
+const MOST_THREADS: u64 = 2
+const PLACE_CHARS: u64 = 60
+
+@derive(std.Json, Eq)
+pub struct Brief {
+    pub weather: Option<Weather>
+    /// The day, the threads that wait, and what Buddy cannot see, without the names of days.
+    pub agenda: onset.engine.helper.ask.week.Agenda
+}
+
+@derive(std.Json, Eq)
+pub struct Weather {
+    pub sky: onset.engine.helper.ask.weather.Sky
+    pub is_day: bool
+    pub temperature: str
+    /// "Partly cloudy. 12° to 19°."
+    pub words: str
+    pub place: str
+    pub credit: str
+    pub credit_url: str
+}
+
+/// What the card needs to be made again when the weather has come.
+struct Briefing {
+    /// Nobody asked for it.
+    is_own: bool
+    zone: onset.engine.helper.agenda.Zone
+    /// A dictation has covered it once. The next one ends it.
+    was_covered: bool = false
+}
+
+priv const MEANT: [str; 10] = [
+    "brief me about|on|for? my|the? day|today|morning? please?"
+    "give|show|read|tell me my|the|a|todays? morning|daily? brief|briefing|rundown for|of? today|the_day|my_day? please?"
+    "my|the|todays? morning|daily? brief|briefing please?"
+    "what|how does|will my|the day look like? today|now?"
+    "whats|hows my|the|todays day look|looking|looking_like|look_like|like today|now?"
+    "what|how is my|the day looking like? today|now?"
+    "run|walk|take|talk me through my|the|todays day today?"
+    "catch me up on my|the day"
+    "give|show|tell me an|a overview|summary of|about my|the day"
+    "whats my day going_to_look|gonna_look like today?"
+]
+
+/// In doubt it is a question: "brief me on the new contract".
+fn is_meant(text: str) -> bool {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(words)
+    range.from < range.to && onset.engine.helper.ask.words.are(words[range.from..range.to], MEANT[..])
+}
+
+/// "Yesterday" for what is overdue, and a time only where there is one.
+priv fn when_of(one: onset.engine.helper.agenda.Listed, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
+    if zone.day(one.at) < zone.day(now) { return onset.core.copy.ASK_YESTERDAY.clone() }
+    if !one.is_whole_day { return zone.clock(one.at) }
+    if one.is_reminder { onset.core.copy.ASK_TODAY.clone() } else { onset.core.copy.ASK_ALL_DAY.clone() }
+}
+
+/// Some of these, and how many more there are.
+priv fn block(all: Vec<onset.engine.helper.ask.week.Event>, most: u64, label: str) -> onset.engine.helper.ask.week.Day {
+    let events = all.clone()
+    let note = ""
+    if events.len() > most {
+        note = onset.core.copy.helper_more(events.len() - most + 1)
+        events.truncate(most - 1)
+    }
+    onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: label.clone(), events, note }
+}
+
+/// The line under the date: where the user has to be first.
+fn leave(first: onset.engine.helper.agenda.Outing, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
+    let there = if first.place.is_empty() { first.title } else { onset.engine.helper.tidy(first.place, PLACE_CHARS) }
+    if first.travel == 0 { return onset.core.copy.brief_first(there, zone.clock(first.start)) }
+    let at = first.start.saturating_sub(first.travel)
+    if at <= now { onset.core.copy.brief_leave_now(there) } else { onset.core.copy.brief_leave_by(there, zone.clock(at)) }
+}
+
+/// The weather of today where the user asked for it last. None when nothing useful came.
+priv fn weather_of(found: onset.engine.helper.ask.look.Found, wanted: onset.engine.helper.ask.weather.Wanted, twelve_hours: bool) -> Option<Weather> {
+    let .Weather(forecast) = found else { return .None }
+    let told = onset.engine.helper.ask.weather.told(wanted, forecast, twelve_hours)?
+    .Some(Weather { sky: told.show.sky, is_day: told.show.is_day, temperature: told.show.temperature.clone(), words: told.alert.line.clone(), place: told.alert.title.clone(), credit: told.show.credit.clone(), credit_url: told.show.credit_url.clone() })
+}
+
+struct Made { alert: onset.engine.helper.Alert, show: Brief, has_something: bool }
+
+priv fn onset.engine.helper.Desk.make_brief(d: onset.engine.helper.Desk, it: Briefing, weather: Option<Weather>, now: u64) -> Made {
+    let today = it.zone.day(now)
+    let events: Vec<onset.engine.helper.ask.week.Event> = []
+    for one in d.agenda.listed(now, true) {
+        let day = it.zone.day(one.at)
+        if day == today || (one.is_reminder && day < today) { events.push(onset.engine.helper.ask.week.Event { when: when_of(one, it.zone, now), title: one.title.clone(), id: one.id.clone(), is_reminder: one.is_reminder, is_whole_day: one.is_whole_day }) }
+    }
+    let threads = [onset.engine.helper.ask.week.Event { when: onset.core.copy.ASK_WAITS, title: one.title.clone(), id: one.id.clone(), is_reminder: false, is_whole_day: false, is_thread: true } for one in d.waiting_items()]
+    let rows = [onset.engine.helper.Row { when: one.when.clone(), title: one.title.clone() } for one in events]
+    for one in threads { rows.push(onset.engine.helper.Row { when: one.when.clone(), title: one.title.clone() }) }
+    let line = if d.agenda.first_outing(it.zone, now) is .Some(first) { leave(first, it.zone, now) } else if events.is_empty() && d.agenda.is_read() { onset.core.copy.ASK_NOTHING_TODAY } else { "" }
+    let has_something = !rows.is_empty()
+    let days: Vec<onset.engine.helper.ask.week.Day> = []
+    if !events.is_empty() { days.push(block(events, MOST_OF_THE_DAY, onset.core.copy.ASK_TODAY)) }
+    if !threads.is_empty() { days.push(block(threads, MOST_THREADS, "")) }
+    // Whoever left one of them out knows it. A free day is said only of what Buddy can see.
+    let missing = if !d.agenda.choice.calendar || !d.agenda.is_read() { onset.core.copy.BRIEF_NO_CALENDAR } else if !d.agenda.choice.reminders { onset.core.copy.BRIEF_NO_REMINDERS } else { "" }
+    if !it.is_own && !missing.is_empty() { days.push(onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: "", events: [], note: missing }) }
+    Made {
+        alert: onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most(rows, onset.engine.helper.ask.ROWS), can_stop: it.is_own, ..onset.engine.helper.ask.card(.List, onset.engine.helper.ask.question.date_name(today), line) }
+        show: Brief { weather: weather.clone(), agenda: onset.engine.helper.ask.week.Agenda { days } }
+        has_something
+    }
+}
+
+/// The user asked for it.
+fn onset.engine.helper.Desk.brief_on_request(mut d: onset.engine.helper.Desk, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.Order {
+    if !d.agenda.is_read() && d.waiting_items().is_empty() {
+        d.ask.show(onset.engine.helper.ask.no_sources(), now)
+        return .Nothing
+    }
+    d.show_brief(Briefing { is_own: false, zone: zone.clone() }, now)
+}
+
+/// The shell gives the time zone for the one that `threads_view` asked for. A day with nothing in it is no news.
+pub fn onset.engine.helper.Desk.brief(mut d: onset.engine.helper.Desk, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.Order {
+    if d.ask.holds_alerts() { return .Nothing }
+    let it = Briefing { is_own: true, zone: zone.clone() }
+    if !d.make_brief(it, .None, now).has_something { return .Nothing }
+    d.show_brief(it, now)
+}
+
+priv fn onset.engine.helper.Desk.show_brief(mut d: onset.engine.helper.Desk, it: Briefing, now: u64) -> onset.engine.helper.ask.Order {
+    let made = d.make_brief(it, .None, now)
+    d.ask.show_brief(made.alert, .Some(.Brief(made.show.clone())), it, now)
+    let .Some(place) = d.agenda.choice.weather_place else { return .Nothing }
+    let today = it.zone.day(now)
+    let wanted = onset.engine.helper.ask.weather.Wanted { place: place.clone(), days: .Some(onset.engine.helper.ask.weather.Span { from: today, to: today, is_today: true }) }
+    .Look { id: d.ask.wait_for_weather(wanted, it.zone), of: .Weather { place: place.clone() } }
+}
+
+/// The weather goes into the card that is there. Without it the brief is as good as before, so nothing is said of trouble.
+fn onset.engine.helper.Desk.add_weather(mut d: onset.engine.helper.Desk, found: onset.engine.helper.ask.look.Found, wanted: onset.engine.helper.ask.weather.Wanted, twelve_hours: bool, now: u64) {
+    let .Some(it) = d.ask.briefing() else { return }
+    let .Some(weather) = weather_of(found, wanted, twelve_hours) else { return }
+    let made = d.make_brief(it, .Some(weather), now)
+    d.ask.renew_brief(made.alert, .Some(.Brief(made.show.clone())), now)
+}

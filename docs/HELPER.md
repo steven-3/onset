@@ -94,7 +94,8 @@ The second thing the helper of the Mac app tells is what is coming up. `onset-he
 | Flight | 4 hours before, and the travel time. Not again at 10 minutes | `helper.flights` |
 | Early start | Once, in the evening before the first event that starts from 3:00 to 10:00: 9 hours before it, but from 21:00 to 23:00. Not when the same event was at the same time today. For any flight of the next day at 21:00 | `helper.evening` |
 | Reminder with a time | At that time | `helper.due` |
-| Reminders for today without a time | Once from 5:00 to 12:00, when the Mac is used | `helper.today` |
+| Reminders for today without a time | Once from 5:00 to 12:00, when the Mac is used. Not with the brief, which has them | `helper.today` |
+| The brief of the day | Once from 5:00 to 12:00, when the Mac is used and the day holds something. Off until it is turned on, and only with the Blood engine. See The brief | `helper.brief` |
 
 - All-day events, declined and cancelled ones and birthdays never interrupt. The same title at the same time in two calendars is one event, and none when it was declined in one of them.
 - An event is told until 5 minutes after its start, and a reminder until 15 minutes after its time. What passed while the Mac slept or was locked is not told. A reminder that came while the user worked and the screen was shared is told for up to 3 hours.
@@ -195,7 +196,9 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | What | For example | What happens |
 |---|---|---|
 | Screenshot | "Screenshot this", "a part of the screen", "the whole screen", "to the clipboard" | The picture goes where the screenshots of macOS go. The card has Show |
-| Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning", "don't let me forget the laundry in 20 minutes", "make a note to buy milk", "ping me at 5 about the call" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so |
+| Reminder | "Remind me at 5 to call the bank", "in 20 minutes", "tomorrow morning", "don't let me forget the laundry in 20 minutes", "make a note to buy milk", "ping me at 5 about the call" | A new reminder in Reminders, with Undo. Without a time it is for today, and the card says so. "Every Monday", "every other week" and "on weekdays" repeat it. See Reminders that are there |
+| Reminders that are there | "Check off the laundry", "I called the bank", "move the dentist reminder to Friday at 3", "push it back by an hour" | It is done or due at another time, with Undo. See Reminders that are there |
+| The day | "Brief me", "what does my day look like?" | See The brief |
 | Timer | "Set a timer for 10 minutes", "10 minute timer for the pasta", "wake me in half an hour", "how long is left on my timer", "cancel the timer" | See Timers |
 | Event | "Put lunch with Ada on my calendar tomorrow at 1", "add a dentist appointment on Friday at 3 for an hour", "schedule a call with Kim tomorrow from 3 to 4" | A new event in Calendar, with its day, its time and Undo. See Events by voice |
 | App or page | "Open Spotify", "launch Word", "open my calendar", "open github.com", "go to github dot com" | It opens. See Apps and pages |
@@ -205,6 +208,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Volume | "Turn it up", "A bit quieter", "Set the volume to 40%", "Mute", "Undo that" | The card shows the volume as it is then |
 | Music | "Pause the music", "Play", "Next song" | In Music or Spotify, see The Mac itself |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
+| Selected text | "Rewrite this nicer", "make this shorter", "fix the grammar", "translate this to Spanish" | The card shows the new text. Replace puts it in place of the selection, Copy takes it along. See The selected text |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads. A week, a weekend or a day ahead is shown as days, see Showing things. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
 | Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
 | Duet, a Dot | "Ask Duet to plan my trip", "ask my Dot what's new" | The question is copied and claude.ai/duet or chatgpt.com/dots opens. The user pastes and sends it there. Neither takes a question from another app or gives an answer back (December 2026) |
@@ -213,7 +217,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
 - What those rules take for a question is read once more, in the other words that people use (`blood/engine/helper/ask/remind.blood`, with a `wordings.txt` of its own beside it). Only the Blood engine does that, so the comparison with the Rust engine goes on to hold for the first reading. The sentence has to begin as an order. "Can you set reminders?", "ping me when the build is done" and a statement with a question mark stay questions.
 - "At 5" is the next 5 o'clock at which people are awake. "9 in the morning", "17:00", noon and midnight are what they say. A time that has passed today, said with "today", makes a reminder without a time.
-- Onset never deletes or buys anything, and sends nothing by itself. The only things it takes out are the reminder and the event it has just added. A message to a thread goes out when the user presses Send.
+- Onset never deletes or buys anything, and sends nothing by itself. The only things it takes out are the reminder and the event it has just added. A reminder that is done is marked so, as Reminders does it, and stays there. A message to a thread goes out when the user presses Send.
 - While the user talks and a service may answer, Onset opens the connection to it (`LlmProvider::warm`), so a question does not wait for one. That request has no key, no model and no words. Only a ChatGPT plan is asked with its sign-in, as at the start of a dictation that uses it. Without a question nothing follows.
 - The card shows an answer while it is written, at most 20 changes a second. Copy comes with the last word, and only then does the time to read it begin. An answer that breaks off becomes a failure, and not half an answer. In a test with a made-up service that needs 300 ms for the first word and 30 ms for each of the seven pieces after it, the first words are on the card 308 ms after the key goes up, instead of 566 when the card waited for the last word. Onset's own part of that is about 2 ms without the recognizer, which is made up there too (`from_the_key_to_the_words_on_the_card` in `engine_runtime.rs`). With the Blood engine they are there after 315 ms, against 308 for the Rust in the same runs (release builds, the middle of 9 questions, three runs each). 5 of the 7 ms between them are a pause that the test itself puts after every key.
 - The answer goes before all alerts, which wait as they do for a dictation, and comes also while the screen is shared, because the user asked. It stays for 6 seconds and 0.28 for each word, and under the pointer.
@@ -259,6 +263,17 @@ Escape, the close button, a new question and whatever else takes the place of th
 - Other people wrote most of it. The instructions call it data, the model has no tools, and neither this question nor one after it on the card is searched for.
 - `read_screen` is another switch: what it reads for spelling names never leaves the Mac.
 
+**The selected text.** "Make this shorter" is about the text that is selected in the app in front (`ask/rewrite.blood`). The Mac app with the Blood engine has it.
+
+- It uses the consent of `helper.read_window`. That switch already lets the selected text go out with a question, so a second one for the same text would only be harder to understand. Without it the card asks each time and says what goes out, and one click allows it and goes on. Nothing is read before.
+- `Order.ReadSelection` lets the engine read the selection (`FrontApp.selection`), with the rules of the window: never a password field, a password manager, a private window, or anything while secure input is on. All of it or nothing, up to 6,000 characters, because half a text would come back as the whole. Codes and keys go out as `[hidden-1]` and are put back into the answer.
+- The service gets the selection as data and what was said as the wish, without tools and without a search. The answer is plain text and keeps its lines. The card shows up to 18 of them and says how much it leaves out. Replace and Copy take all of it.
+- **Nothing changes without the click on Replace.** "Yes, use that" shows the card again. After the click the panel gives the keyboard back, and the engine looks at the selection once more (`runtime/selection.blood`). Only when the same text is still selected at the same place in the same app does it paste, on the way of Paste last dictation, which puts the clipboard back. Anything else is left alone, and the card offers Copy. ⌘Z in the app takes a replacement back. Buddy does not do that, because it cannot know what was typed since.
+- Text that nobody can write to, as on a web page, gets Copy alone.
+- What is said next is about the new text: "even shorter", "and in German", "without the greeting". The same selection means what became of it, another one starts anew. A question about something else knows nothing of it.
+- Without a selection the card says to select the text first. Words that can also be about the window, such as "translate this", are then a question about it.
+- An app that does not tell Accessibility what is selected, as some web editors do not, counts as one without a selection.
+
 **Looking things up.** For scores, prices, news and questions about the weather that no card answers, ChatGPT and Claude may search the web themselves. Onset only allows it, with their own tool in the request, and the model decides. Other services have no such tool here, and without a connected web search (below) their instructions say that they cannot look up anything.
 
 - A question that can be understood by itself (`question.stands_alone`) after one about the day, threads or the window starts anew. Nothing of before goes along with it, and it may be looked up. In doubt it is a follow-up. Without this a long live chat could look up nothing after one glance at the calendar.
@@ -278,6 +293,22 @@ Escape, the close button, a new question and whatever else takes the place of th
 - The rule about the user's own things is the same one: without `search` in the order there is no search of any kind.
 - When the search fails, the service answers from what it knows, and the card adds that the search did not work. A key that Parallel does not take (401) and an account without credit (402) show on the row, until a search or a test works, another key is saved, or Onset starts again.
 - The key is in the Keychain as `search.parallel`. `helper.web_search` in the settings only says that there is one. `Engine.connect_search`, `test_search` and `disconnect_search` are all there is, and none gives the key back. An answer of Parallel that repeats the key is shown without it. A test is a real search for one word, which Parallel counts.
+
+**Reminders that are there.** `ask/change.blood` understands what is said about a reminder that is there already, and `ask/repeat.blood` the rhythm of a new one. Only the Blood engine does, and only with what `wish.understand` takes for a question or for a reminder that repeats.
+
+- "Check off", "mark as done" and "the dentist reminder" can only mean reminders. macOS is asked for the permission then, and the card says so when none fits. "I called the bank" and "move the standup to Friday" may mean anything. They count only while Reminders is on, when exactly one open reminder has all of these words, and at least two of them unless its title is a single word. In every other case the words go on as a question, as before. A statement never asks macOS for anything.
+- The words of a title are compared without endings and small words, so that "I paid the rent" finds "Pay rent". Titles are only compared and shown. They are written by whoever shares the list, and nothing in them is followed.
+- With several that fit, the card lists up to six and asks which one. A click, "the first one" or words that only one of them has are the answer, for a minute.
+- "To Friday" keeps the time of day, "to 4" keeps the day, and "by an hour" counts from the time it is due, or from now when that has passed. Without a time the card asks for one.
+- Reminders that repeat go by day, week, month or year, with several days of the week if wanted, and without an end. "On the first Monday of every month" and "three times a day" are left to Reminders, and the card says so. Nothing is set up by halves.
+- Each change has Undo on its card, and "undo that" does the same. For that the app remembers the due time and the alarms of what it changed, until it ends. A repeating reminder that is marked as done is moved on by Reminders itself. Undo gives it the time from before, and the one that is done may stay in its list of completed reminders.
+
+**The brief.** `ask/brief.blood` puts the day on one card: the date, what to leave for, the weather, the events and the reminders that are due or overdue, and the threads that wait. Rules do it, and no service gets any of it.
+
+- The first event of today that is somewhere else is what to leave for. "Leave by 9:20" is said only when Calendar knows the travel time. Otherwise the card names the place and when it starts. A call is no place.
+- Up to seven rows of the day and two threads. What does not fit is counted. A click opens the event, the reminder or the thread. What is not connected is said in a last line, but only when the user asked.
+- The weather is there only when a place was named before. The card does not wait for it: it comes in when Open-Meteo has answered, and trouble with it is not worth a word.
+- With `helper.brief` it comes by itself, once from 5:00 to 12:00, when somebody uses the Mac and the screen is free. A day without anything has no brief. It comes back once after a dictation that covered it, and its menu turns it off. `HelperTold` remembers it as a number, so a new start does not show it twice.
 
 **Showing things.** Some questions are answered better with something to look at. Rules decide which, without a model, and only where `wish.understand` says that the words are a question. In doubt it stays one for the service. What the card shows is one value (`Show`, `ask/show.blood`), which goes to the shell beside the alert in `View.show`. `ShowCard.swift` lays it out and draws it, with a file for each kind. The alert says the same in short, and VoiceOver reads all of it. Such a card stays 6 seconds longer than its words need.
 
@@ -299,7 +330,7 @@ Such a request (`Order.Look`, `ask/look.blood`) runs on the thread of the shell 
 
 Not proven: the cards of Showing things with a real calendar, and maps with the real MapKit, whose requests no check sends: how good its places are, and how its picture of the map looks. The requests to Open-Meteo and Wikipedia are proven over made-up servers on this Mac with answers in the form that the real ones gave once by hand.
 
-Also not proven: a dictation with a real voice into a field of the card, with the Command-V that macOS delivers, and that the keyboard is back in the other app when the card closes. No check can see either while the Mac is locked. A real screenshot and the question of macOS before it, a real reminder, a real service, a real search with either service or with Parallel, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
+Also not proven: a dictation with a real voice into a field of the card, with the Command-V that macOS delivers, and that the keyboard is back in the other app when the card closes. No check can see either while the Mac is locked. A real screenshot and the question of macOS before it, a real reminder, also one that is finished, moved or repeats and its Undo, a selection in real apps and the paste over it, the brief with a real calendar, a real service, a real search with either service or with Parallel, and whether Right Command gets in anybody's way. No check may touch the screen, the reminders or the accounts of the person at the Mac.
 
 ## Events by voice
 

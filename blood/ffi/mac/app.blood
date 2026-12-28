@@ -131,6 +131,16 @@ pub fn drop_running(move r: Running) needs { Mac, onset.core.ports.SecretStore }
 /// The panel tells where the keyboard is: the text before the cursor in its field, or `None` when it is elsewhere.
 pub fn Running.tell_own_field(r: Running, before_cursor: Option<str>) { r.world.with({ w => w.own_field.with({ f => f.tell(before_cursor) }) }) }
 
+/// A call by its name.
+pub fn Running.call(r: Running, what: str, input: [u8], parts: onset.ffi.host.Reply, reply: onset.ffi.host.Reply) -> i32 needs { Mac, Calls } { r.world.with({ w => call_in(w, r.engine, what, input, parts, reply) }) }
+
+pub bundle Calls = { onset.core.ports.SecretStore, onset.engine.adapters.Models, onset.engine.adapters.Sights, onset.engine.runtime.Plan }
+
+/// With the clipboard of this engine, which comes back after the last of two pastes.
+fn call_in(w: World, engine: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset.ffi.host.Reply, reply: onset.ffi.host.Reply) -> i32 needs { Mac, Calls } {
+    provide { onset.core.ports.FrontApp.Mac(w.browsers, w.own_field), onset.core.ports.TextInjector.Mac(w.clipboard) } { onset.ffi.mac.calls.call(engine, what, input, parts, reply) }
+}
+
 fn drop_world(move w: World) needs { Mac } {
     let World { turns, speech, microphone, shortcut, clipboard, browsers, own_field, .. } = move w
     onset.os.mac.hotkey.end_shared(move shortcut)

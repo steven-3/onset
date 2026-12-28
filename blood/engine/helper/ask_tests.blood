@@ -199,7 +199,7 @@ struct Talk {
 
 fn Talk.say(mut t: Talk, words: str, now: u64) -> Order { t.desk.talked(words, t.choice, t.service, london(), now) }
 
-priv fn Talk.title(mut t: Talk, screen: onset.engine.helper.Screen, now: u64) -> str { if t.desk.view(t.choice, screen, now).alert is .Some(alert) { alert.title.clone() } else { "" } }
+fn Talk.title(mut t: Talk, screen: onset.engine.helper.Screen, now: u64) -> str { if t.desk.view(t.choice, screen, now).alert is .Some(alert) { alert.title.clone() } else { "" } }
 
 fn Talk.has(mut t: Talk, events: Vec<onset.engine.helper.agenda.Event>, reminders: Vec<onset.engine.helper.agenda.Reminder>) { t.desk.set_agenda(events, reminders, london(), TEN) }
 
@@ -805,4 +805,40 @@ test "a reminder for a place is not one for today" {
     }
     assert talk.say("Remind me at 6 when I get home to water the plants", TEN) is .Remind { whole_day: false, .. }
     assert talk.say("Remind me to call mom", TEN) is .Remind { .. }
+}
+
+/// Which part of Buddy takes `words`, after an answer when `follows`.
+priv fn taken_by(words: str, follows: bool) -> str {
+    let talk = Talk { choice: onset.core.settings.HelperSettings { talk: true, reminders: true, calendar: true, read_window: true } }
+    if follows {
+        let id = talk.asks("How far is the moon?")
+        talk.desk.talk_done(.Answered { id, answer: "About 384,000 km." }, TEN)
+    }
+    match talk.say(words, TEN) {
+        .Look { of: .Dictations { .. }, .. } => "dictations"
+        .Look { of: .Mac(_), .. } => "mac"
+        .Look { of: .Weather { .. }, .. } => "weather"
+        .Look { .. } => "look"
+        .Turn(_) => "volume"
+        .Play(_) => "music"
+        .ReadSelection => "rewrite"
+        .FindReminders { .. } => "reminder"
+        .FindApp => "app"
+        .Ask { .. } => "service"
+        .Nothing => "card"
+        _ => "other"
+    }
+}
+
+test "each wish goes to the part of Buddy that it is for" {
+    for (words, part) in [
+        ("What did I say about the bank?", "dictations"), ("Find what I dictated yesterday about the laundry", "dictations"), ("Copy my last dictation", "dictations"),
+        ("Turn the volume down", "volume"), ("Set the volume to 40", "volume"), ("Make it louder", "volume"), ("Pause the music", "music"), ("Next song", "music"),
+        ("How much battery do I have?", "mac"), ("What’s the weather in Lisbon?", "weather"), ("Open my latest screenshot", "card"), ("Open Spotify", "app"),
+        ("Make this shorter", "rewrite"), ("Fix the grammar", "rewrite"), ("Translate this to Spanish", "rewrite"),
+        ("Check off the laundry", "reminder"), ("Move the dentist reminder to Friday at 3", "reminder"),
+        ("How far is the sun?", "service"),
+    ] {
+        for follows in [false, true] { std.test.assert_eq("$words ($follows)", taken_by(words, follows), part) }
+    }
 }

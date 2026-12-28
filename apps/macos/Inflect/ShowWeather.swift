@@ -85,7 +85,7 @@ struct WeatherParts: ShownParts {
     }
 }
 
-private extension FfiSky {
+extension FfiSky {
     func symbol(day: Bool) -> String {
         switch self {
         case .clear: day ? "sun.max.fill" : "moon.stars.fill"

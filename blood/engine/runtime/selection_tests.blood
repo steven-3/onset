@@ -1,0 +1,59 @@
+namespace onset.engine.runtime
+
+/// An app with this selected. The keyboard is on Buddy's card for so many looks more.
+priv struct MadeUpApp { shown: onset.core.ports.Selected, looks_away: u64 = 0, pasted: Vec<str> = [] }
+
+priv layer onset.core.ports.FrontApp.Made(app: Shared<Mutex<MadeUpApp>>): onset.core.ports.FrontApp {
+    fn is_in_own_field() -> bool {
+        app.with_mutex({ mut a =>
+            let is_there = a.looks_away > 0
+            if is_there { a.looks_away -= 1 }
+            is_there
+        })
+    }
+    fn current() -> Option<onset.core.history.AppContext> fails { onset.core.error.InflectError } { .None }
+    fn secret_field() -> Option<onset.core.secret_field.SecretField> fails { onset.core.error.InflectError } { .None }
+    fn current_and_char_before_cursor() -> onset.core.ports.FrontNow fails { onset.core.error.InflectError } { onset.core.ports.FrontNow { app: .None, before_cursor: .None } }
+    fn selection() -> onset.core.ports.Selected { app.with_mutex({ mut a => a.shown.clone() }) }
+}
+
+priv layer onset.core.ports.TextInjector.Made(app: Shared<Mutex<MadeUpApp>>): onset.core.ports.TextInjector {
+    fn deliver(text: str, _behavior: onset.core.settings.PasteBehavior) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } {
+        app.with_mutex({ mut a => a.pasted.push(text.clone()) })
+        .Pasted
+    }
+    fn paste_and_put_back(text: str) -> onset.core.ports.DeliveryOutcome fails { onset.core.error.InflectError } {
+        app.with_mutex({ mut a => a.pasted.push(text.clone()) })
+        .Pasted
+    }
+}
+
+priv fn marked(place: str, text: str, is_editable: bool) -> onset.core.ports.Selected { .Text(onset.core.ports.Selection { place: place.clone(), text: text.clone(), is_editable }) }
+
+/// What becomes of "old" at "7", and what was pasted.
+priv fn after(shown: onset.core.ports.Selected, looks_away: u64) -> (onset.core.ports.Replaced, Vec<str>) needs { std.sys.Clock } {
+    let app = Shared.new_mutex<MadeUpApp>(MadeUpApp { shown: shown.clone(), looks_away })
+    let how = provide { onset.core.ports.FrontApp.Made(app), onset.core.ports.TextInjector.Made(app) } { replace("7", "old", "new") }
+    let pasted = app.with_mutex({ mut a => a.pasted.clone() })
+    Shared.release_mutex(move app)
+    (how, pasted)
+}
+
+test "the new text takes the place of the very selection it was made from, and of nothing else" {
+    provide { std.sys.Clock.Live } {
+        let (how, pasted) = after(marked("7", "old", true), 0)
+        assert how is .Yes && pasted.len() == 1 && pasted[0] == "new"
+        // The keyboard comes back from the card first.
+        let (how, pasted) = after(marked("7", "old", true), 3)
+        assert how is .Yes && pasted.len() == 1
+        for other in [marked("8", "old", true), marked("7", "other", true), marked("7", "old", false), .Nothing, .TooLong] {
+            let (how, pasted) = after(other, 0)
+            assert how is .Moved && pasted.is_empty()
+        }
+        let (how, pasted) = after(.Private, 0)
+        assert how is .Private && pasted.is_empty()
+        // It never comes back.
+        let (how, pasted) = after(marked("7", "old", true), 1_000)
+        assert how is .Moved && pasted.is_empty()
+    }
+}

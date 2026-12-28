@@ -27,7 +27,7 @@ struct Chat {
 }
 
 /// What an order or a question did is not on the card yet.
-priv fn Ask.is_busy(a: Ask) -> bool { a.chat.is_order_out || a.asking is .Some(_) || (a.card is .Some(card) && card.until is .None && card.alert.mark is .Asking) }
+priv fn Ask.is_busy(a: Ask) -> bool { a.chat.is_order_out || (a.asking is .Some(asking) && !asking.is_for_the_brief) || (a.card is .Some(card) && card.until is .None && card.alert.mark is .Asking) }
 
 /// While the chat is open its card is there, so that everybody sees that Buddy listens.
 fn Ask.look_after_chat(mut a: Ask, now: u64) {
@@ -95,4 +95,4 @@ pub fn onset.engine.helper.Desk.next_words(mut d: onset.engine.helper.Desk, now:
 }
 
 /// The shell carries out `order`, and says so with `talk_done`.
-pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } | .AddEvent { .. } | .RemoveEvent { .. } | .Turn(_) | .Play(_) { d.ask.chat.is_order_out = true } }
+pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } | .AddEvent { .. } | .RemoveEvent { .. } | .ReadSelection | .Replace { .. } | .FindReminders { .. } | .ChangeReminder { .. } | .Turn(_) | .Play(_) { d.ask.chat.is_order_out = true } }

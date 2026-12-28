@@ -25,7 +25,13 @@ pub enum Order {
     Nothing
     /// With the system's own screenshots. `copies`: to the clipboard, and into no file.
     Shot { of: onset.engine.helper.ask.wish.ShotOf, copies: bool }
-    Remind { title: str, due: u64, whole_day: bool }
+    Remind {
+        title: str
+        due: u64
+        whole_day: bool
+        @std.Json(omit_empty)
+        repeats: Option<onset.engine.helper.ask.repeat.Repeat> = .None
+    }
     /// Takes out this reminder, which Onset added.
     Unmake { id: str }
     /// Only while the calendar is on and allowed.
@@ -50,6 +56,13 @@ pub enum Order {
     Play(onset.engine.helper.ask.mac.Play)
     /// Looks something up for a card, see `look`. `id` comes back with what was found.
     Look { id: u64, of: onset.engine.helper.ask.look.Fetch }
+    /// The reminders that are not done, for `Desk.pick_reminder`. `asks`: macOS may ask the user for the permission.
+    FindReminders { asks: bool }
+    ChangeReminder { id: str, to: onset.engine.helper.ask.change.To }
+    /// Reads what is selected in the app in front, for `Desk.take_selection`.
+    ReadSelection
+    /// Puts `text` in place of `old`, if that is still selected at this place. Only a click gives it.
+    Replace { place: str, old: str, text: str }
 }
 
 /// How an order went.
@@ -77,6 +90,10 @@ pub enum Done {
     Turned { before: Option<onset.engine.helper.ask.mac.Volume>, now: Option<onset.engine.helper.ask.mac.Volume> }
     Played(onset.engine.helper.ask.mac.Played)
     Looked { id: u64, found: onset.engine.helper.ask.look.Found }
+    /// After `Order.ChangeReminder`.
+    ReminderChanged { changed: bool }
+    /// After `Order.Replace`.
+    Replaced { how: onset.core.ports.Replaced }
 }
 
 priv struct Card {
@@ -91,10 +108,12 @@ priv struct Card {
     sources: Vec<onset.engine.helper.ask.sources.Source> = []
     /// Drawn below the title. The alert says the same in short, for a shell that knows no more.
     show: Option<onset.engine.helper.ask.show.Show> = .None
+    /// It is the brief of the day.
+    brief: Option<onset.engine.helper.ask.brief.Briefing> = .None
 }
 
 /// The question a service is asked now.
-priv struct Asking { id: u64, words: str, question: str, whole: str, service: str, is_about_the_day: bool, is_about_the_window: bool, is_private: bool, look: Option<Look> = .None }
+priv struct Asking { id: u64, words: str, question: str, whole: str, service: str, is_about_the_day: bool, is_about_the_window: bool, is_private: bool, look: Option<Look> = .None, rewrite: Option<onset.engine.helper.ask.rewrite.Rewriting> = .None, is_for_the_brief: bool = false }
 
 /// Something that is looked up now, and no service is asked.
 priv struct Look { subject: onset.engine.helper.ask.look.Subject, zone: onset.engine.helper.agenda.Zone }
@@ -111,6 +130,8 @@ struct Earlier {
     is_about_the_window: bool = false
     /// What the card shows, or needs to know before it can.
     subject: Option<onset.engine.helper.ask.look.Subject> = .None
+    /// The text of the user that the card has in other words.
+    rewrite: Option<onset.engine.helper.ask.rewrite.Rewriting> = .None
 }
 
 /// A follow-up that is spoken takes the place of the card, whose questions wait for its words.
@@ -131,6 +152,10 @@ enum Made {
     Event { id: str }
     /// How the volume was.
     Volume(onset.engine.helper.ask.mac.Volume)
+    /// Text in another app, which only that can take back.
+    Text
+    /// A reminder of the user that was changed.
+    Changed { id: str }
 }
 
 /// A wish that lacks something, which the next words may bring.
@@ -139,6 +164,10 @@ enum Lacking {
     Timer { name: str }
     /// "Put lunch on my calendar", and then "tomorrow at 1".
     Event(onset.engine.helper.ask.event.Event)
+    /// Which of these reminders.
+    Which(onset.engine.helper.ask.change.Picking)
+    /// Where this one goes.
+    MoveTo { one: onset.engine.helper.ask.change.Open, zone: onset.engine.helper.agenda.Zone }
 }
 
 struct Unfinished { wish: Lacking, until: u64 }
@@ -164,6 +193,9 @@ struct Ask {
     /// It outlives its card, whose place the next words take.
     unfinished: Option<Unfinished> = .None
     looking: Option<Looking> = .None
+    selecting: Option<onset.engine.helper.ask.rewrite.Selecting> = .None
+    picking: Option<onset.engine.helper.ask.change.Picking> = .None
+    changing: Option<onset.engine.helper.ask.change.Changing> = .None
     /// The user keeps the card with its pin, or has typed into its field.
     is_pinned: bool = false
     has_words: bool = false
@@ -205,6 +237,28 @@ fn Ask.show_picture(mut a: Ask, alert: onset.engine.helper.Alert, show: Option<o
     a.show(alert, now)
     if show is .None { return }
     if a.card.take() is .Some(card) { a.card = .Some(Card { show: show.clone(), ..card }) }
+}
+
+fn Ask.show_brief(mut a: Ask, alert: onset.engine.helper.Alert, show: Option<onset.engine.helper.ask.show.Show>, it: onset.engine.helper.ask.brief.Briefing, now: u64) {
+    a.show_picture(alert, show, now)
+    if a.card.take() is .Some(card) { a.card = .Some(Card { brief: .Some(it.clone()), ..card }) }
+}
+
+/// The same card with more on it, wherever it is.
+fn Ask.renew_brief(mut a: Ask, alert: onset.engine.helper.Alert, show: Option<onset.engine.helper.ask.show.Show>, now: u64) {
+    let .Some(card) = a.card.take() else { return }
+    let renewed = Card { alert: alert.clone(), show: show.clone(), ..card }
+    if renewed.is_seen && renewed.until is .Some(until) { renewed.until = .Some(std.num.max(until, now + renewed.reading_ms())) }
+    a.card = .Some(renewed)
+}
+
+fn Ask.briefing(a: Ask) -> Option<onset.engine.helper.ask.brief.Briefing> { if a.card is .Some(card) { card.brief.clone() } else { .None } }
+
+/// The card stays as it is until the weather is there.
+fn Ask.wait_for_weather(mut a: Ask, wanted: onset.engine.helper.ask.weather.Wanted, zone: onset.engine.helper.agenda.Zone) -> u64 {
+    a.asked += 1
+    a.asking = .Some(Asking { look: .Some(Look { subject: .Weather(wanted.clone()), zone: zone.clone() }), is_for_the_brief: true, ..asking(a.asked, "", "", false, false, false) })
+    a.asked
 }
 
 /// How long a card about threads stays.
@@ -259,13 +313,21 @@ fn Ask.wait_for_look(mut a: Ask, words: str, service: str, subject: onset.engine
     a.asked
 }
 
+/// A service writes a text of the user in other words.
+fn Ask.wait_for_rewrite(mut a: Ask, words: str, service: str, it: onset.engine.helper.ask.rewrite.Rewriting) -> u64 {
+    a.asked += 1
+    a.asking = .Some(Asking { rewrite: .Some(it.clone()), ..asking(a.asked, words, service, false, false, true) })
+    a.card = .Some(Card { alert: card(.Asking, onset.core.copy.ask_service(service), ""), until: .None })
+    a.asked
+}
+
 fn Ask.is_shown(a: Ask) -> bool { a.card is .Some(_) }
 
 /// Alerts wait for a card, and for the words of a follow-up.
 fn Ask.holds_alerts(a: Ask) -> bool { a.is_shown() || a.listening != .No }
 
 /// The talk key went down.
-fn Ask.listen(mut a: Ask, now: u64) { if !a.earlier.exchanges.is_empty() || a.earlier.subject is .Some(_) { a.listening = .Starting(now + HEARD_MS) } }
+fn Ask.listen(mut a: Ask, now: u64) { if !a.earlier.exchanges.is_empty() || a.earlier.subject is .Some(_) || a.earlier.rewrite is .Some(_) { a.listening = .Starting(now + HEARD_MS) } }
 
 priv fn Ask.hear(mut a: Ask, bar_free: bool, now: u64) {
     a.listening = match a.listening {
@@ -299,7 +361,10 @@ fn Ask.end_shown(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: 
 priv fn Ask.end_card(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_at: bool, now: u64) {
     let .Some(card) = a.card.take() else { return }
     if !screen.bar_free {
-        if card.is_seen && card.until is .Some(_) && card.number == 0 && !a.is_held() { return }
+        // Nobody asked for the brief of the morning, so one dictation does not take it away.
+        let comes_back = card.brief is .Some(it) && it.is_own && !it.was_covered
+        if card.is_seen && card.until is .Some(_) && card.number == 0 && !a.is_held() && !comes_back { return }
+        if card.is_seen && comes_back && card.brief is .Some(it) { card.brief = .Some(onset.engine.helper.ask.brief.Briefing { was_covered: true, ..it.clone() }) }
         card.is_seen = false
     } else if !card.is_seen {
         card.is_seen = true
@@ -345,6 +410,8 @@ fn Ask.close(mut a: Ask) {
     a.listening = .No
     a.unfinished = .None
     a.looking = .None
+    a.selecting = .None
+    a.picking = .None
     a.threads.close()
 }
 
@@ -353,9 +420,9 @@ priv fn Ask.answered(mut a: Ask, id: u64) -> Option<Asking> {
     if a.asking is .Some(asking) && asking.id == id { a.asking.take() } else { .None }
 }
 
-priv fn no_service() -> onset.engine.helper.Alert { with_button(card(.Hint, onset.core.copy.ASK_NO_SERVICE, onset.core.copy.ASK_NO_SERVICE_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings) }
+fn no_service() -> onset.engine.helper.Alert { with_button(card(.Hint, onset.core.copy.ASK_NO_SERVICE, onset.core.copy.ASK_NO_SERVICE_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings) }
 
-priv fn no_sources() -> onset.engine.helper.Alert { with_button(card(.Hint, onset.core.copy.ASK_NO_SOURCES, onset.core.copy.ASK_NO_SOURCES_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings) }
+fn no_sources() -> onset.engine.helper.Alert { with_button(card(.Hint, onset.core.copy.ASK_NO_SOURCES, onset.core.copy.ASK_NO_SOURCES_ABOUT), onset.core.copy.ASK_SETTINGS, .Settings) }
 /// `wish` is the grammar of both engines. What it takes for a question may still be an order in other words.
 fn wish_of(text: str) -> onset.engine.helper.ask.wish.Wish {
     let wish = onset.engine.helper.ask.wish.understand(text)
@@ -431,16 +498,20 @@ priv fn onset.engine.helper.Desk.finish(mut d: onset.engine.helper.Desk, wish: L
             let .Some(whole) = onset.engine.helper.ask.event.with_words(event, words) else { return .None }
             .Some(d.add_event(.Add(whole), zone, now))
         }
+        .Which(picking) => d.pick_by_words(picking, words, now)
+        .MoveTo { one, .. } => if onset.engine.helper.ask.change.time_of(words) is .Some(to) { .Some(d.change(one, .Move(to), zone, now)) } else { .None }
     }
 }
 
 /// The words go to the service, with the questions of the card before and, when they are about the day, with the day.
-priv fn onset.engine.helper.Desk.ask_service(mut d: onset.engine.helper.Desk, words: str, service: Option<str>, earlier: Earlier, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
+fn onset.engine.helper.Desk.ask_service(mut d: onset.engine.helper.Desk, words: str, service: Option<str>, earlier: Earlier, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
     let .Some(name) = service else {
         d.ask.show(no_service(), now)
         return .Nothing
     }
     d.ask.go_on(earlier, name)
+    // The question is about something else than the text.
+    d.ask.earlier.rewrite = .None
     if d.ask.earlier.is_private && onset.engine.helper.ask.question.stands_alone(words) && !onset.engine.helper.ask.question.is_about_the_day(words) { d.ask.earlier = Earlier {} }
     let is_seen = d.ask.earlier.is_about_the_window || onset.engine.helper.ask.window.is_asked_about(words, !d.ask.earlier.exchanges.is_empty())
     if is_seen && !d.agenda.choice.read_window && !d.ask.has_offered_window {
@@ -506,6 +577,12 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     }
     if d.heard(words, service, zone, now) { return .Nothing }
     let wish = wish_of(words)
+    if earlier.rewrite is .Some(shown) && (wish is .Nothing || (wish is .Question && onset.engine.helper.ask.rewrite.agrees(words))) {
+        // Words are no click, and they do not take the text away either.
+        d.ask.show(onset.engine.helper.ask.rewrite.card(onset.core.copy.REWRITE_CLICK, shown), now)
+        d.ask.earlier = earlier
+        return .Nothing
+    }
     if wish is .Question && onset.engine.helper.ask.mac.understand(words) is .Some(of_mac) {
         match of_mac {
             .Show(part) => {
@@ -520,11 +597,15 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
             }
         }
     }
+    if wish is .Question | .List(_) && onset.engine.helper.ask.brief.is_meant(words) { return d.brief_on_request(zone, now) }
     if wish is .Question && onset.engine.helper.ask.timer.understand(words) is .Some(of_timer) && d.timer_card(of_timer, zone, now) is .Some(alert) {
         d.ask.show(alert, now)
         return .Nothing
     }
     if wish is .Question && onset.engine.helper.ask.event.understand(words) is .Some(of_calendar) { return d.add_event(of_calendar, zone, now) }
+    if wish is .Question && onset.engine.helper.ask.rewrite.understand(words, !earlier.exchanges.is_empty()) is .Some(wanted) { return d.rewrite(words, wanted.is_sure, service, earlier, zone, now) }
+    if wish is .Question && earlier.rewrite is .Some(before) && service is .Some(name) && earlier.service == name && d.agenda.choice.read_window && onset.engine.helper.ask.rewrite.goes_on(words) { return d.ask_to_rewrite(before, words, name) }
+    if wish is .Question && onset.engine.helper.ask.change.understand(words) is .Some(of_reminder) { return d.find_reminder(of_reminder, words, service, earlier, zone, now) }
     if wish is .Question && !onset.engine.helper.ask.last_shot.is_meant(words) && onset.engine.helper.ask.launch.understand(words) is .Some(opens) {
         match opens {
             .Page { address } => return .OpenPage { address }
@@ -533,6 +614,20 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
                 return .FindApp
             }
         }
+    }
+    if onset.engine.helper.ask.repeat.understand(words) is .Some(rhythm) {
+        match rhythm {
+            .Unclear => d.ask.show(card(.Hint, onset.core.copy.ASK_REPEAT_UNCLEAR, onset.core.copy.ASK_REPEAT_UNCLEAR_ABOUT), now)
+            .Remind(it) if onset.engine.helper.tidy(it.title, TITLE_CHARS).is_empty() => d.ask.show(card(.Hint, onset.core.copy.ASK_REMINDER_EMPTY, onset.core.copy.ASK_REMINDER_EMPTY_ABOUT), now)
+            .Remind(it) => {
+                let first = it.first(zone, now)
+                let what = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(zone.day(first.due.at), zone.day(now)), if first.due.whole_day { .None } else { .Some(zone.clock(first.due.at)) })
+                let title = onset.engine.helper.tidy(it.title, TITLE_CHARS)
+                d.ask.adding = .Some(Adding { title: title.clone(), what, line: onset.core.copy.ask_repeat_added(first.repeat.said(first.due.at, zone)) })
+                return .Remind { title, due: first.due.at, whole_day: first.due.whole_day, repeats: .Some(first.repeat.clone()) }
+            }
+        }
+        return .Nothing
     }
     let alert = match wish {
         .Nothing | .NeverMind => return .Nothing
@@ -547,6 +642,8 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
                 } else {
                     nothing_to_undo()
                 }
+                .Some(.Changed { id }) => return d.take_back(id)
+                .Some(.Text) => card(.Hint, onset.core.copy.REWRITE_UNDO, "")
                 .None => nothing_to_undo()
             }
         }
@@ -612,7 +709,7 @@ pub fn onset.engine.helper.Desk.waits_for(d: onset.engine.helper.Desk, id: u64) 
 pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u64, text: str) -> bool {
     let .Some(asking) = d.ask.asking else { return false }
     if asking.id != id { return false }
-    let line = onset.engine.helper.ask.question.so_far(onset.engine.helper.ask.sources.without_links(text, true))
+    let line = if asking.rewrite is .Some(it) { onset.engine.helper.ask.rewrite.shown(it.written(text) ?? "", false) } else { onset.engine.helper.ask.question.so_far(onset.engine.helper.ask.sources.without_links(text, true)) }
     if line.is_empty() && !text.is_empty() { return false }
     let alert = if text.is_empty() { card(.Asking, onset.core.copy.ASK_SEARCHING, "") } else { card(.Answer, asking.question, line) }
     let is_seen = false
@@ -625,6 +722,12 @@ pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u
 }
 
 pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
+    if done is .Looked { id, found } && d.ask.asking is .Some(asking) && asking.id == id && asking.is_for_the_brief {
+        let look = asking.look.clone()
+        d.ask.asking = .None
+        if look is .Some(it) && it.subject is .Weather(wanted) { d.add_weather(found, wanted, it.zone.twelve_hours, now) }
+        return
+    }
     if !(done is .Answered { .. } | .NotAnswered { .. }) { d.ask.chat.is_order_out = false }
     // The card of an answer that came in parts stays, and the pointer may be on it.
     let has_grown = d.ask.card is .Some(old) && old.is_seen && old.until is .None && old.alert.mark is .Answer
@@ -668,6 +771,21 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         .ShotCancelled => return
         .ShotRefused => with_button(card(.Failed, onset.core.copy.ASK_SHOT_REFUSED, onset.core.copy.ASK_SHOT_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowScreen)
         .ShotFailed => card(.Failed, onset.core.copy.ASK_SHOT_FAILED, onset.core.copy.ASK_TRY_AGAIN)
+        .Answered { id, answer, .. } if d.ask.asking is .Some(asking) && asking.id == id && asking.rewrite is .Some(_) => {
+            let .Some(asked) = d.ask.answered(id) else { return }
+            let .Some(it) = asked.rewrite else { return }
+            if it.written(answer) is .Some(text) {
+                let is_same = text == onset.engine.helper.ask.rewrite.core(if it.text.is_empty() { it.selection.text } else { it.text })
+                it.text = text
+                // What follows is about the text, and a new question starts anew.
+                d.ask.earlier = Earlier { service: asked.service.clone(), is_private: true, rewrite: .Some(it.clone()) }
+                if is_same && it.wishes.len() == 1 { card(.Finished, onset.core.copy.REWRITE_SAME, onset.core.copy.REWRITE_SAME_ABOUT) } else { onset.engine.helper.ask.rewrite.card(asked.question, it) }
+            } else {
+                again = asked.words.clone()
+                if !it.text.is_empty() { d.ask.earlier = Earlier { service: asked.service.clone(), is_private: true, rewrite: .Some(it.before()) } }
+                card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
+            }
+        }
         .Answered { id, answer, sources, searched } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             let text = onset.engine.helper.ask.question.shown(onset.engine.helper.ask.sources.without_links(answer, false))
@@ -711,9 +829,21 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
             show = made.show.clone()
             made.alert.clone()
         }
+        .ReminderChanged { changed } => {
+            let .Some(it) = d.ask.changing.take() else { return }
+            if changed { d.ask.made = if it.to is .Before { .None } else { .Some(.Changed { id: it.id.clone() }) } }
+            onset.engine.helper.ask.change.changed(it, changed, now)
+        }
+        .Replaced { how } => {
+            let it = d.ask.earlier.rewrite.clone()
+            if how is .Yes { d.ask.made = .Some(.Text) }
+            onset.engine.helper.ask.rewrite.replaced(how, it)
+        }
         .NotAnswered { id, why } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             again = asked.words.clone()
+            // The wish is asked once more, and the text of the card before is still there for it.
+            if asked.rewrite is .Some(it) && !it.text.is_empty() { d.ask.earlier = Earlier { service: asked.service.clone(), is_private: true, rewrite: .Some(it.before()) } }
             match why {
                 .Off => no_service()
                 .TooSlow => card(.Failed, onset.core.copy.ask_too_slow(asked.service), onset.core.copy.ASK_TRY_AGAIN)

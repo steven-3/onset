@@ -1354,7 +1354,7 @@ pub const ASK_REMINDER_EMPTY: &str = "What should Buddy remind you of?";
 pub const ASK_REMINDER_EMPTY_ABOUT: &str = "Say “remind me at 5 to call the bank”.";
 pub const ASK_REMINDER_REPEATS: &str = "Buddy can set a one-time reminder";
 pub const ASK_REMINDER_REPEATS_ABOUT: &str = "Add one that repeats in Reminders.";
-pub const ASK_REMINDER_REFUSED: &str = "macOS does not let Onset add reminders";
+pub const ASK_REMINDER_REFUSED: &str = "macOS does not let Onset use Reminders";
 pub const ASK_REMINDER_REFUSED_ABOUT: &str = "Allow it in System Settings, then say it again.";
 pub const ASK_REMINDER_FAILED: &str = "The reminder could not be added";
 pub const ASK_REMINDER_REMOVED: &str = "Reminder removed";
@@ -1793,6 +1793,103 @@ pub enum AskDay {
     Today,
     Tomorrow,
     Other(String),
+}
+
+// A text of the user in other words
+
+pub const REWRITE_REPLACE: &str = "Replace";
+pub const REWRITE_ALLOW: &str = "Can I read what you select?";
+pub const REWRITE_NOTHING: &str = "Select the text first";
+pub const REWRITE_TOO_LONG: &str = "That is a lot of text";
+pub const REWRITE_TOO_LONG_ABOUT: &str = "Select a page of it at most, then say it again.";
+pub const REWRITE_PRIVATE: &str = "Buddy never reads this field or window";
+pub const REWRITE_PRIVATE_ABOUT: &str =
+    "Password fields, password managers and private windows stay yours alone.";
+pub const REWRITE_CLICK: &str = "Click Replace to put it in, or Copy";
+pub const REWRITE_SAME: &str = "Nothing to change";
+pub const REWRITE_SAME_ABOUT: &str = "The text is fine as it is.";
+pub const REWRITE_DONE: &str = "Text replaced";
+pub const REWRITE_DONE_ABOUT: &str = "⌘Z in the app brings the old one back.";
+pub const REWRITE_UNDO: &str = "Press ⌘Z in the app to get the old text back";
+pub const REWRITE_MOVED: &str = "Something else is selected now";
+pub const REWRITE_MOVED_ABOUT: &str =
+    "Nothing was changed. Copy the new text and paste it where it belongs.";
+pub const REWRITE_FAILED: &str = "The text did not go in";
+pub const REWRITE_COPY_ABOUT: &str = "Copy it and paste it yourself.";
+
+/// The same permission lets Buddy see the window, so it says so.
+pub fn rewrite_allow_about(service: &str) -> String {
+    format!(
+        "It goes to {service} to be rewritten. Buddy may then also see the window when you ask. \
+         Never passwords or codes."
+    )
+}
+
+pub fn rewrite_nothing_about(words: &str) -> String {
+    format!("Mark it in your app, then say “{words}” again.")
+}
+
+/// Under a new text that is too long for the card.
+pub fn rewrite_more(characters: u64) -> String {
+    format!("({characters} more characters)")
+}
+
+// Reminders that repeat, and those that are there
+
+pub const ASK_REPEAT_UNCLEAR: &str = "Buddy repeats by day, week, month or year";
+pub const ASK_REPEAT_UNCLEAR_ABOUT: &str =
+    "Say “remind me every Monday at 9 to…”. Reminders itself can do more.";
+
+/// "every day", "every other Monday", "every 3 weeks".
+pub fn ask_every(each: u64, what: &str) -> String {
+    match each {
+        0 | 1 => format!("every {what}"),
+        2 => format!("every other {what}"),
+        _ => format!("every {each} {what}s"),
+    }
+}
+
+/// Under a reminder that repeats: "every Monday".
+pub fn ask_repeat_added(every: &str) -> String {
+    format!("Added to Reminders, {every}.")
+}
+
+pub const CHANGE_NONE_ABOUT: &str = "It has to be in Apple’s Reminders, and not done yet.";
+pub const CHANGE_WHICH: &str = "Which one?";
+pub const CHANGE_NO_DAY: &str = "No day";
+pub const CHANGE_WHEN: &str = "When should it be due?";
+pub const CHANGE_DONE: &str = "Marked as done in Reminders.";
+pub const CHANGE_DONE_REPEATS: &str = "Done for this time. The next one stays in Reminders.";
+pub const CHANGE_MOVED: &str = "Moved in Reminders.";
+pub const CHANGE_UNDONE: &str = "Back as it was";
+pub const CHANGE_FAILED: &str = "The reminder could not be changed";
+
+pub fn change_none(name: &str) -> String {
+    format!("No open reminder says “{name}”")
+}
+
+pub fn change_when_about(title: &str) -> String {
+    format!("Say “tomorrow at 3” for “{title}”.")
+}
+
+pub const CHANGE_WHICH_ABOUT: &str = "Click it, or say “the first one”.";
+
+// The brief of the day
+
+pub const BRIEF_NO_CALENDAR: &str = "Your calendar is not connected.";
+pub const BRIEF_NO_REMINDERS: &str = "Your reminders are not connected.";
+
+/// What the user has to go to first, where nobody knows how long the way is.
+pub fn brief_first(place: &str, time: &str) -> String {
+    format!("First stop: {place} at {time}.")
+}
+
+pub fn brief_leave_by(place: &str, time: &str) -> String {
+    format!("Leave by {time} for {place}.")
+}
+
+pub fn brief_leave_now(place: &str) -> String {
+    format!("Leave now for {place}.")
 }
 
 #[cfg(test)]

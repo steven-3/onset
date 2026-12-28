@@ -190,6 +190,8 @@ public struct FfiThreadsView: Hashable, Sendable, Codable {
     public var show: FfiShow?
     /// To be kept in the settings: the place whose weather was found.
     public var weatherPlace: String?
+    /// It is time for the morning brief: `FfiHelperDesk.brief`, once.
+    public var brief = false
 
     public init(card: FfiThreadCard?, writing: [FfiThreadWriting], answerable: [String], answer: String, ask: FfiThreadQuestion?, again: String, sources: [FfiSource] = [], show: FfiShow? = nil) {
         self.card = card

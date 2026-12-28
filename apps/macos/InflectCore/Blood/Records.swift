@@ -570,6 +570,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var reminders: Bool
     public var due: Bool
     public var today: Bool
+    public var brief: Bool
     public var told: [FfiHelperTold]
     public var timers: [FfiHelperTimer]
     public var talk: Bool
@@ -584,7 +585,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     /// The last place the weather was shown for. Only the resident process writes it.
     public var weatherPlace: String?
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?, weatherPlace: String? = nil) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, webSearch: String?, weatherPlace: String? = nil) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -596,6 +597,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.reminders = reminders
         self.due = due
         self.today = today
+        self.brief = brief
         self.told = told
         self.timers = timers
         self.talk = talk
@@ -1882,6 +1884,10 @@ public enum FfiHelperStep: Hashable, Sendable {
     case allowScreen
     case allowAutomation
     case seeWindow(words: String)
+    /// Leaves a reminder as it was: `FfiHelperDesk.takeBack`.
+    case takeBack(id: String)
+    /// Puts this text in place of the selection: `FfiHelperDesk.replace`.
+    case replace(text: String)
     case nothing
 }
 
@@ -1905,6 +1911,8 @@ extension FfiHelperStep: Decodable {
         case "AllowScreen": self = .allowScreen
         case "AllowAutomation": self = .allowAutomation
         case "SeeWindow": self = .seeWindow(words: try it.field("words"))
+        case "TakeBack": self = .takeBack(id: try it.field("id"))
+        case "Replace": self = .replace(text: try it.field("text"))
         case "Nothing": self = .nothing
         default: throw it.unknown
         }
@@ -1930,6 +1938,8 @@ extension FfiHelperStep: Encodable {
         case .allowScreen: try encoder.plain("AllowScreen")
         case .allowAutomation: try encoder.plain("AllowAutomation")
         case let .seeWindow(words): try encoder.variant("SeeWindow") { try $0.put("words", words) }
+        case let .takeBack(id): try encoder.variant("TakeBack") { try $0.put("id", id) }
+        case let .replace(text): try encoder.variant("Replace") { try $0.put("text", text) }
         case .nothing: try encoder.plain("Nothing")
         }
     }
@@ -2339,6 +2349,8 @@ public enum FfiTalkDone: Hashable, Sendable {
     case turned(before: FfiVolume?, now: FfiVolume?)
     case played(FfiPlayed)
     case looked(id: UInt64, found: FfiFound)
+    case replaced(how: FfiReplaced)
+    case reminderChanged(changed: Bool)
 }
 
 extension FfiTalkDone: Decodable {
@@ -2364,6 +2376,8 @@ extension FfiTalkDone: Decodable {
         case "Turned": self = .turned(before: try it.maybe("before"), now: try it.maybe("now"))
         case "Played": self = .played(try it.field("0"))
         case "Looked": self = .looked(id: try it.field("id"), found: try it.field("found"))
+        case "Replaced": self = .replaced(how: try it.field("how"))
+        case "ReminderChanged": self = .reminderChanged(changed: try it.field("changed"))
         default: throw it.unknown
         }
     }
@@ -2391,6 +2405,102 @@ extension FfiTalkDone: Encodable {
         case let .turned(before, now): try encoder.variant("Turned") { try $0.put("before", before); try $0.put("now", now) }
         case .played(let it): try encoder.variant("Played") { try $0.put("0", it) }
         case let .looked(id, found): try encoder.variant("Looked") { try $0.put("id", id); try $0.put("found", found) }
+        case let .replaced(how): try encoder.variant("Replaced") { try $0.put("how", how) }
+        case let .reminderChanged(changed): try encoder.variant("ReminderChanged") { try $0.put("changed", changed) }
+        }
+    }
+}
+
+public enum FfiEvery: String, Hashable, Sendable, Codable {
+    case day = "Day"
+    case week = "Week"
+    case month = "Month"
+    case year = "Year"
+}
+
+/// The rhythm of a reminder, without an end.
+public struct FfiRepeat: Hashable, Sendable, Codable {
+    public var every: FfiEvery
+    /// 2 for every other one.
+    public var each: UInt64
+    /// Of a week, from Sunday on, which is 0.
+    public var days: [Int64]?
+    public init(every: FfiEvery, each: UInt64 = 1, days: [Int64]? = nil) { (self.every, self.each, self.days) = (every, each, days) }
+}
+
+/// A reminder that is not done, also one without a day.
+public struct FfiOpenReminder: Hashable, Sendable, Codable {
+    public var id: String
+    public var title: String
+    public var due: UInt64?
+    public var wholeDay: Bool
+    public var repeats: Bool
+    public init(id: String, title: String, due: UInt64?, wholeDay: Bool, repeats: Bool) {
+        (self.id, self.title, self.due, self.wholeDay, self.repeats) = (id, title, due, wholeDay, repeats)
+    }
+}
+
+/// What becomes of a reminder.
+public enum FfiReminderTo: Hashable, Sendable {
+    case done
+    case due(at: UInt64, wholeDay: Bool)
+    /// As it was before the last change.
+    case before
+}
+
+extension FfiReminderTo: Decodable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Done": self = .done
+        case "Due": self = .due(at: try it.field("at"), wholeDay: try it.field("wholeDay"))
+        case "Before": self = .before
+        default: throw it.unknown
+        }
+    }
+}
+
+/// What became of the new text.
+public enum FfiReplaced: String, Hashable, Sendable, Codable {
+    case yes = "Yes"
+    case moved = "Moved"
+    case `private` = "Private"
+    case failed = "Failed"
+}
+
+/// The text that the user selected in the app in front.
+public struct FfiSelection: Hashable, Sendable, Codable {
+    public var place: String
+    public var text: String
+    public var isEditable: Bool
+    public init(place: String, text: String, isEditable: Bool) { (self.place, self.text, self.isEditable) = (place, text, isEditable) }
+}
+
+public enum FfiSelected: Hashable, Sendable {
+    case text(FfiSelection)
+    case nothing
+    case `private`
+    case tooLong
+}
+
+extension FfiSelected: Codable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Text": self = .text(try it.field("0"))
+        case "Nothing": self = .nothing
+        case "Private": self = .private
+        case "TooLong": self = .tooLong
+        default: throw it.unknown
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .text(let it): try encoder.variant("Text") { try $0.put("0", it) }
+        case .nothing: try encoder.plain("Nothing")
+        case .private: try encoder.plain("Private")
+        case .tooLong: try encoder.plain("TooLong")
         }
     }
 }
@@ -2398,7 +2508,10 @@ extension FfiTalkDone: Encodable {
 public enum FfiTalkOrder: Hashable, Sendable {
     case nothing
     case shot(of: FfiShotOf, copies: Bool)
-    case remind(title: String, due: UInt64, wholeDay: Bool)
+    case remind(title: String, due: UInt64, wholeDay: Bool, repeats: FfiRepeat?)
+    /// All that are not done, for `FfiHelperDesk.pickReminder`. `asks`: macOS may ask the user for the permission.
+    case findReminders(asks: Bool)
+    case changeReminder(id: String, to: FfiReminderTo)
     case unmake(id: String)
     case addEvent(title: String, start: UInt64, end: UInt64, wholeDay: Bool)
     case removeEvent(id: String)
@@ -2413,6 +2526,10 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case play(FfiPlay)
     /// For `Engine.look`, and its `id` comes back with what was found.
     case look(id: UInt64, of: FfiLook)
+    /// For `FfiEngine.selection`, and `FfiHelperDesk.takeSelection` gets what it finds.
+    case readSelection
+    /// For `FfiEngine.replaceSelection`. Only a click gives it.
+    case replace(place: String, old: String, text: String)
 }
 
 extension FfiTalkOrder: Decodable {
@@ -2421,10 +2538,12 @@ extension FfiTalkOrder: Decodable {
         switch it.name {
         case "Nothing": self = .nothing
         case "Shot": self = .shot(of: try it.field("of"), copies: try it.field("copies"))
-        case "Remind": self = .remind(title: try it.field("title"), due: try it.field("due"), wholeDay: try it.field("wholeDay"))
+        case "Remind": self = .remind(title: try it.field("title"), due: try it.field("due"), wholeDay: try it.field("wholeDay"), repeats: try it.maybe("repeats"))
         case "Unmake": self = .unmake(id: try it.field("id"))
         case "AddEvent": self = .addEvent(title: try it.field("title"), start: try it.field("start"), end: try it.field("end"), wholeDay: try it.field("wholeDay"))
         case "RemoveEvent": self = .removeEvent(id: try it.field("id"))
+        case "FindReminders": self = .findReminders(asks: try it.field("asks"))
+        case "ChangeReminder": self = .changeReminder(id: try it.field("id"), to: try it.field("to"))
         case "FindApp": self = .findApp
         case "OpenApp": self = .openApp(path: try it.field("path"))
         case "OpenPage": self = .openPage(address: try it.field("address"))
@@ -2434,6 +2553,8 @@ extension FfiTalkOrder: Decodable {
         case "Turn": self = .turn(try it.field("0"))
         case "Play": self = .play(try it.field("0"))
         case "Look": self = .look(id: try it.field("id"), of: try it.field("of"))
+        case "ReadSelection": self = .readSelection
+        case "Replace": self = .replace(place: try it.field("place"), old: try it.field("old"), text: try it.field("text"))
         default: throw it.unknown
         }
     }

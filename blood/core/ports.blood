@@ -358,6 +358,38 @@ pub struct FrontNow {
     pub before_cursor: Option<std.text.Char>
 }
 
+/// A few pages. A service takes long for more, and nobody can check it on a card.
+pub const MOST_SELECTED: i64 = 6_000
+
+/// The text that the user selected in the app in front. It is theirs: never log it or keep it.
+@derive(std.Json, Eq)
+pub struct Selection {
+    /// Where it stands. Another place, and another length of the text around it, is another word.
+    pub place: str
+    pub text: str
+    /// The app takes text there.
+    pub is_editable: bool
+}
+
+@derive(std.Json, Eq)
+pub enum Selected {
+    Text(Selection)
+    Nothing
+    /// A password field, a password manager or a private window, whose text is never read.
+    Private
+    TooLong
+}
+
+/// What became of `Order.Replace`.
+@derive(std.Json, Eq)
+pub enum Replaced {
+    Yes
+    /// Something else is selected now, or nothing.
+    Moved
+    Private
+    Failed
+}
+
 /// Shareable: several looks at the app in front run at once, each on a thread of its own.
 pub shareable service FrontApp {
     /// Whether a text field of Onset itself has the keyboard, such as the one on Buddy's card. Then that is the app all
@@ -389,6 +421,8 @@ pub shareable service FrontApp {
     /// (a password field, a private browser window, a password manager, secure input) and where the platform cannot
     /// read windows.
     fn screen_text(_budget_ms: u64) -> Option<ScreenText> { .None }
+    /// What is selected there, all of it or nothing. As `screen_text`, it reads nothing that has to stay private.
+    fn selection() -> Selected { .Nothing }
     /// The text field that has just taken a paste in `app`, to see whether the user corrects a name in it. `None` when
     /// another app is in front by now, when the field takes secret text, and where the platform cannot read fields.
     /// Called after the paste, on a thread of its own that also uses it and drops it with `forget_field`. Every call

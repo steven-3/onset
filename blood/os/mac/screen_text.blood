@@ -17,6 +17,8 @@ const HIDDEN_IN_A_ROW: u64 = 6
 const MAX_DEPTH: u64 = 60
 /// The most one question may take, in seconds. An app that is busy gets none after a few of those.
 const QUESTION: f32 = 0.05
+/// The same for the text that the user selected, which is all that is asked for.
+const SELECTION: f32 = 0.3
 /// How much of the field is taken on each side of the cursor.
 const BEFORE_CURSOR: i64 = 600
 const AFTER_CURSOR: i64 = 200
@@ -26,31 +28,74 @@ const SIZE: u32 = 2
 
 pub bundle System = { onset.os.mac.secure_input.System }
 
-pub fn read(budget_ms: u64, opens_web_links: str -> bool) -> Option<onset.core.ports.ScreenText> needs { System } {
-    if !onset.os.mac.ax.trusted() { return .None }
-    let .Some(front) = onset.os.mac.apps.front() else { return .None }
+/// Why nothing of the app in front is read.
+enum Shut {
+    /// There is nothing to read, or macOS does not allow it.
+    Nothing
+    Private
+}
+
+/// The window in front, as long as it may be read.
+struct Shown { app_name: str, title: Option<str>, pid: i32, window: onset.os.mac.cf.Ref, field: Option<onset.os.mac.cf.Ref> }
+
+/// Hands the window in front to `read`, when nothing in it has to stay private, neither before nor after.
+priv fn in_window<T>(opens_web_links: str -> bool, read: Shown -> T) -> Result<T, Shut> needs { System } {
+    if !onset.os.mac.ax.trusted() { return .Err(.Nothing) }
+    let .Some(front) = onset.os.mac.apps.front() else { return .Err(.Nothing) }
     // An app without an id may be anything, a password manager too.
-    let .Some(id) = front.bundle_id else { return .None }
-    if onset.platform.macos.screen_text.is_password_manager(id, front.app_name) { return .None }
+    let .Some(id) = front.bundle_id else { return .Err(.Private) }
+    if onset.platform.macos.screen_text.is_password_manager(id, front.app_name) { return .Err(.Private) }
     let field = onset.os.mac.secure_input.focused_field(front, false)
     defer onset.os.mac.secure_input.close(move field)
-    if field.secret is .Some(_) { return .None }
-    let deadline = std.perf.now_ns() + budget_ms * 1_000_000
-    let .Some(window) = move window_of(front.pid, field.as_ref()) else { return .None }
+    if field.secret is .Some(_) { return .Err(.Private) }
+    let .Some(window) = move window_of(front.pid, field.as_ref()) else { return .Err(.Nothing) }
     defer onset.os.mac.cf.release(move window)
     onset.os.mac.ax.limit(window.as_ref(), QUESTION)
     let title = onset.os.mac.ax.text(window.as_ref(), "AXTitle")
     if title is .Some(shown) && shown.is_empty() { title = .None }
-    if onset.platform.macos.browser.Browser.of_app(id, front.is_electron, opens_web_links) is .Some(browser) && !browser.is_public(title) { return .None }
-    let text = read_window(window.as_ref(), field.as_ref(), deadline)
+    if onset.platform.macos.browser.Browser.of_app(id, front.is_electron, opens_web_links) is .Some(browser) && !browser.is_public(title) { return .Err(.Private) }
+    let found = read(Shown { app_name: front.app_name.clone(), title, pid: front.pid, window: window.as_ref(), field: field.as_ref() })
     // The user can have gone to a password field or to another app meanwhile.
-    if onset.os.mac.apps.front_pid() != .Some(front.pid) { return .None }
+    if onset.os.mac.apps.front_pid() != .Some(front.pid) { return .Err(.Nothing) }
     let after = onset.os.mac.secure_input.focused_field(front, true)
     defer onset.os.mac.secure_input.close(move after)
-    if after.secret is .Some(_) { return .None }
-    text.app_name = front.app_name.clone()
-    text.window_title = title
-    .Some(text)
+    if after.secret is .Some(_) { return .Err(.Private) }
+    .Ok(move found)
+}
+
+pub fn read(budget_ms: u64, opens_web_links: str -> bool) -> Option<onset.core.ports.ScreenText> needs { System } {
+    let deadline = std.perf.now_ns() + budget_ms * 1_000_000
+    match in_window<onset.core.ports.ScreenText>(opens_web_links, { it =>
+        let text = read_window(it.window, it.field, deadline)
+        text.app_name = it.app_name.clone()
+        text.window_title = it.title.clone()
+        text
+    }) {
+        .Ok(text) => .Some(text.clone())
+        .Err(_) => .None
+    }
+}
+
+/// What the user selected, whole or not at all: half of it would come back as the whole.
+pub fn selection(opens_web_links: str -> bool) -> onset.core.ports.Selected needs { System } {
+    match in_window<onset.core.ports.Selected>(opens_web_links, { it => if it.field is .Some(field) { selected_in(field, it.pid) } else { .Nothing } }) {
+        .Ok(it) => it.clone()
+        .Err(.Nothing) => .Nothing
+        .Err(.Private) => .Private
+    }
+}
+
+priv fn selected_in(field: onset.os.mac.cf.Ref, pid: i32) -> onset.core.ports.Selected needs { System } {
+    onset.os.mac.ax.limit(field, SELECTION)
+    let range = onset.os.mac.ax.range(field, "AXSelectedTextRange") ?? onset.os.mac.cf.Range { location: -1, length: -1 }
+    if range.length == 0 { return .Nothing }
+    if range.length > onset.core.ports.MOST_SELECTED { return .TooLong }
+    let text = onset.os.mac.ax.text(field, "AXSelectedText") ?? ""
+    if text.is_empty() && range.length > 0 { text = onset.os.mac.ax.text_in_range(field, range) ?? "" }
+    if text.is_empty() { return .Nothing }
+    if text.char_count().to_i64() > onset.core.ports.MOST_SELECTED { return .TooLong }
+    let all = onset.os.mac.ax.number(field, "AXNumberOfCharacters") ?? -1
+    .Text(onset.core.ports.Selection { place: "$pid ${range.location} ${range.length} $all", text, is_editable: onset.os.mac.ax.is_settable(field, "AXSelectedText") })
 }
 
 priv fn window_of(pid: i32, focused: Option<onset.os.mac.cf.Ref>) -> Option<onset.os.mac.cf.Owned> needs { System } {

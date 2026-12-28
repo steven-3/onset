@@ -8,7 +8,11 @@ const MOST_OF_A_DAY: u64 = 5
 const LEAST_OF_A_DAY: u64 = 2
 
 @derive(std.Json, Eq)
-pub struct Agenda { pub days: Vec<Day> }
+pub struct Agenda {
+    pub days: Vec<Day>
+    /// Which of these is meant: a click picks it, and does not open it.
+    pub picks: bool = false
+}
 
 @derive(std.Json, Eq)
 pub struct Day {
@@ -31,6 +35,8 @@ pub struct Event {
     pub id: str
     pub is_reminder: bool
     pub is_whole_day: bool
+    /// For `Step.Open`.
+    pub is_thread: bool = false
 }
 
 /// The name of these days, for the title.

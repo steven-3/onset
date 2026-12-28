@@ -282,7 +282,12 @@ struct BuddyPage: View {
                 if helper.calendar { Rule() }
                 SettingToggle("helper.due", plain: true, store.binding(\.helper.due))
                 Rule()
-                SettingToggle("helper.today", plain: true, store.binding(\.helper.today))
+                // The brief says it too.
+                SettingToggle("helper.today", plain: true, store.binding(\.helper.today)).disabled(helper.brief)
+            }
+            if helper.calendar || helper.reminders {
+                Rule()
+                SettingToggle("helper.brief", store.binding(\.helper.brief))
             }
         }
     }

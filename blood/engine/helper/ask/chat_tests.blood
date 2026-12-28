@@ -1,9 +1,9 @@
 namespace onset.engine.helper.ask
 
 /// What the app does with a desk while the chat is open: every word goes through here, and what waits comes back.
-priv struct Chatting { talk: Talk = Talk {}, asked: Vec<str> = [], ids: Vec<u64> = [], now: u64 = TEN }
+struct Chatting { talk: Talk = Talk {}, asked: Vec<str> = [], ids: Vec<u64> = [], now: u64 = TEN }
 
-priv fn Chatting.new() -> Chatting {
+fn Chatting.new() -> Chatting {
     let c = Chatting {}
     c.talk.desk.chat_started("Right ⌘")
     c.look()
@@ -11,7 +11,7 @@ priv fn Chatting.new() -> Chatting {
 }
 
 /// Looks at the desk as the app does, and gives the words whose turn it is.
-priv fn Chatting.look(mut c: Chatting) {
+fn Chatting.look(mut c: Chatting) {
     for _ in 0..8 {
         let _ = c.talk.desk.view(c.talk.choice, FREE, c.now)
         let .Some(words) = c.talk.desk.next_words(c.now) else { return }
@@ -19,7 +19,7 @@ priv fn Chatting.look(mut c: Chatting) {
     }
 }
 
-priv fn Chatting.go(mut c: Chatting, words: str) {
+fn Chatting.go(mut c: Chatting, words: str) {
     let order = c.talk.say(words, c.now)
     c.talk.desk.sent_out(order)
     if order is .Ask { id, user, .. } {
@@ -28,17 +28,17 @@ priv fn Chatting.go(mut c: Chatting, words: str) {
     }
 }
 
-priv fn Chatting.say(mut c: Chatting, words: str) {
+fn Chatting.say(mut c: Chatting, words: str) {
     if !c.talk.desk.chat_waits(words) { c.go(words) }
     c.look()
 }
 
-priv fn Chatting.answer(mut c: Chatting, at: u64, answer: str) {
+fn Chatting.answer(mut c: Chatting, at: u64, answer: str) {
     c.talk.desk.talk_done(.Answered { id: c.ids[at], answer: answer.clone() }, c.now)
     c.look()
 }
 
-priv fn Chatting.card(mut c: Chatting) -> onset.engine.helper.Alert { c.talk.desk.view(c.talk.choice, FREE, c.now).alert ?? card(.Off, "", "") }
+fn Chatting.card(mut c: Chatting) -> onset.engine.helper.Alert { c.talk.desk.view(c.talk.choice, FREE, c.now).alert ?? card(.Off, "", "") }
 
 test "the card is there from the start, stays, and says how to end the chat" {
     let c = Chatting.new()

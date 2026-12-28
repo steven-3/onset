@@ -150,7 +150,7 @@ pub fn span(zone: Zone, now: u64) -> (u64, u64) {
 
 /// What the user can turn off. Each is a switch in the settings.
 @derive(Copy, Eq)
-enum Kind { Event, Due, Flight, Evening, Today }
+enum Kind { Event, Due, Flight, Evening, Today, Brief }
 
 priv fn Kind.number(k: Kind) -> u8 {
     match k {
@@ -159,6 +159,7 @@ priv fn Kind.number(k: Kind) -> u8 {
         .Flight => 2
         .Evening => 3
         .Today => 4
+        .Brief => 5
     }
 }
 
@@ -169,6 +170,7 @@ fn Kind.setting(k: Kind) -> str {
         .Flight => "helper.flights"
         .Evening => "helper.evening"
         .Today => "helper.today"
+        .Brief => "helper.brief"
     }
 }
 
@@ -178,7 +180,9 @@ fn Kind.is_wanted(k: Kind, choice: onset.core.settings.HelperSettings) -> bool {
         .Flight => choice.calendar && choice.flights
         .Evening => choice.calendar && choice.evening
         .Due => choice.reminders && choice.due
-        .Today => choice.reminders && choice.today
+        // The brief has these too.
+        .Today => choice.reminders && choice.today && !choice.brief
+        .Brief => (choice.calendar || choice.reminders) && choice.brief
     }
 }
 
@@ -266,6 +270,8 @@ pub struct Agenda {
     priv held: Vec<u64> = []
     priv shown: Option<Shown> = .None
     priv off: Option<Off> = .None
+    /// The time of the brief has come, and `Desk.brief` shows it.
+    wants_brief: bool = false
 }
 
 pub fn Agenda.new(told: [onset.core.settings.HelperTold]) -> Agenda { Agenda { told: told.to_vec() } }
@@ -329,6 +335,7 @@ priv fn Agenda.nudges(a: Agenda, now: u64) -> Vec<Nudge> {
     // Past midnight it is still the night of yesterday.
     for day in [today - 1, today] { if a.evening(day) is .Some(nudge) { nudges.push(nudge) } }
     if due.len() > 0 { nudges.push(Nudge { kind: .Today, keys: [key(.Today, "", today.cast_unsigned())], from: a.zone.at(today, MORNING_FROM), until: a.zone.at(today, MORNING_TO), about: due }) }
+    if a.read is .Some(_) { nudges.push(Nudge { kind: .Brief, keys: [key(.Brief, "", today.cast_unsigned())], from: a.zone.at(today, MORNING_FROM), until: a.zone.at(today, MORNING_TO), about: [] }) }
     nudges.retain { nudge => nudge.kind.is_wanted(a.choice) }
     nudges.sort_by { x, y => if x.kind == y.kind { x.from.cmp(y.from) } else { x.kind.number().cmp(y.kind.number()) } }
     nudges
@@ -406,6 +413,7 @@ priv fn Agenda.later_at(a: Agenda, nudge: Nudge, now: u64) -> Option<u64> {
         .Flight => if now + 2 * HOUR <= nudge.until { .Some(now + HOUR) } else { .None }
         .Evening => if now + 30 * MINUTE < nudge.until { .Some(now + 30 * MINUTE) } else { .None }
         .Today => if now + HOUR < nudge.until { .Some(now + HOUR) } else { .None }
+        .Brief => .None
     }
 }
 
@@ -474,6 +482,10 @@ pub fn Agenda.show_next(mut a: Agenda, screen: onset.engine.helper.Screen, only_
         for at in 0..nudge.keys.len() { a.told.push(onset.core.settings.HelperTold { key: nudge.keys[at], at: now, again: .None, own: at == 0 && !nudge.kind.is_timed() }) }
     }
     a.is_unsaved = true
+    if due[0].kind is .Brief {
+        a.wants_brief = true
+        return
+    }
     a.shown = .Some(Shown { what: [nudge.told() for nudge in due], since: now, until: now + onset.core.tokens.duration_ms.HELPER_WAITING })
 }
 
@@ -517,6 +529,12 @@ priv fn Agenda.kind_on_card(a: Agenda) -> Option<Kind> {
     let .Some(shown) = a.shown else { return .None }
     for one in shown.what { if one.kind != shown.what[0].kind { return .None } }
     if shown.what.len() == 0 { .None } else { .Some(shown.what[0].kind) }
+}
+
+/// The same for the brief, which is a card of `ask`.
+fn Agenda.stop_brief(mut a: Agenda, now: u64) -> str {
+    a.off = .Some(Off { kind: .Brief, until: now + onset.core.tokens.duration_ms.HELPER_NEWS })
+    Kind.Brief.setting()
 }
 
 /// Takes back `stop`.
@@ -701,6 +719,19 @@ fn Agenda.listed(a: Agenda, now: u64, has_running: bool) -> Vec<Listed> {
         if x_day != y_day { x_day.cmp(y_day) } else if x.is_whole_day != y.is_whole_day { x.is_whole_day.cmp(y.is_whole_day) } else { x.at.cmp(y.at) }
     }
     all
+}
+
+/// What the user has to go to.
+struct Outing { title: str, place: str, start: u64, travel: u64 }
+
+/// The first event of today that has not begun and is somewhere else. A call is none.
+fn Agenda.first_outing(a: Agenda, zone: Zone, now: u64) -> Option<Outing> {
+    if !a.choice.calendar { return .None }
+    for event in a.events {
+        if event.start <= now || zone.day(event.start) != zone.day(now) { continue }
+        if event.travel > 0 || (event.link is .None && !event.place.is_empty()) { return .Some(Outing { title: event.title.clone(), place: event.place.clone(), start: event.start, travel: event.travel }) }
+    }
+    .None
 }
 
 // When to ask again

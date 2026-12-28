@@ -235,6 +235,8 @@ pub struct View {
     pub show: Option<onset.engine.helper.ask.show.Show>
     /// Keep this in the settings, as `helper.weather_place`.
     pub weather_place: Option<str>
+    /// It is time for the morning brief: `Desk.brief`.
+    pub brief: bool
 }
 
 // What is known in between.
@@ -1294,6 +1296,7 @@ pub fn onset.engine.helper.Desk.threads_view(mut d: onset.engine.helper.Desk, no
         sources: d.ask.sources()
         show: d.ask.shown_picture()
         weather_place: d.ask.place_to_keep.take()
+        brief: std.mem.replace(mut d.agenda.wants_brief, false)
     }
 }
 
