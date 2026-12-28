@@ -6,6 +6,8 @@
     <string>Onset.icns</string>
     <key>CFBundleIconName</key>
     <string>Onset</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Onset plays, pauses and skips the music when you say so. It reads the title of the song to tell you, and nothing else.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Onset tells you shortly before an event starts, and adds one when you say so. What it reads stays on this Mac, unless you let a service answer your questions.</string>
     <key>NSDesktopFolderUsageDescription</key>

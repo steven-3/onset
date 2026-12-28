@@ -447,6 +447,39 @@ const WORDS: &[(&str, &str)] = words![
     SHOT_NONE_ABOUT
     SHOT_GONE
     SHOT_GONE_ABOUT
+    RECALL_LAST
+    RECALL_COPIED
+    RECALL_COPY_FAILED
+    RECALL_COPY_ONE
+    RECALL_COPY_SOME
+    RECALL_NEWEST
+    RECALL_NONE_ABOUT
+    RECALL_OFF_ABOUT
+    RECALL_HIDDEN
+    RECALL_HIDDEN_ABOUT
+    MAC_NAME
+    MAC_BATTERY
+    MAC_STORAGE
+    MAC_VOLUME
+    MAC_MUTED
+    MAC_NO_BATTERY
+    MAC_PLUGGED_IN
+    MAC_FULL
+    MAC_CHARGING
+    MAC_ON_BATTERY
+    MAC_NO_VOLUME
+    MAC_NO_VOLUME_ABOUT
+    MAC_WIFI
+    MAC_WIFI_ABOUT
+    MUSIC_PLAYING
+    MUSIC_PAUSED
+    MUSIC_NEXT
+    MUSIC_PREVIOUS
+    MUSIC_NOT_OPEN
+    MUSIC_NOT_OPEN_ABOUT
+    MUSIC_SILENT
+    MUSIC_SILENT_ABOUT
+    MUSIC_REFUSED_ABOUT
     MAP_WHERE_ABOUT
     ASK_NO_SERVICE
     ASK_NO_SERVICE_ABOUT
@@ -690,6 +723,17 @@ fn say(s: &Say) -> Option<String> {
         "map_open" => copy::map_open(text),
         "map_unknown" => copy::map_unknown(other.unwrap_or(""), text),
         "shot_label" => copy::shot_label(text),
+        "recall_title" => copy::recall_title(s.number % 4, text),
+        "recall_label" => copy::recall_label(other.unwrap_or("14:05"), text),
+        "battery_title" => copy::battery_title(s.number % 101),
+        "battery_time" => copy::battery_time(s.number % 700, s.on),
+        "storage_size" => copy::storage_size(s.number % 9_000_000_000_000),
+        "storage_free" => copy::storage_free(text),
+        "storage_of" => copy::storage_of(text),
+        "volume_title" => copy::volume_title(s.number % 101),
+        "music_song" => copy::music_song(text, other.unwrap_or("")),
+        "music_refused" => copy::music_refused(text),
+        "music_failed" => copy::music_failed(text),
         "picture_unknown" => copy::picture_unknown(text),
         "picture_credit" => copy::picture_credit(other.unwrap_or(""), text),
         "picture_label" => copy::picture_label(text, other.unwrap_or("Ada")),

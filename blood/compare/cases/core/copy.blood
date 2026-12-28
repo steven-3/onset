@@ -442,6 +442,39 @@ priv fn words() -> Vec<Word> {
         Word { name: "SHOT_NONE_ABOUT", text: onset.core.copy.SHOT_NONE_ABOUT.clone() },
         Word { name: "SHOT_GONE", text: onset.core.copy.SHOT_GONE.clone() },
         Word { name: "SHOT_GONE_ABOUT", text: onset.core.copy.SHOT_GONE_ABOUT.clone() },
+        Word { name: "RECALL_LAST", text: onset.core.copy.RECALL_LAST.clone() },
+        Word { name: "RECALL_COPIED", text: onset.core.copy.RECALL_COPIED.clone() },
+        Word { name: "RECALL_COPY_FAILED", text: onset.core.copy.RECALL_COPY_FAILED.clone() },
+        Word { name: "RECALL_COPY_ONE", text: onset.core.copy.RECALL_COPY_ONE.clone() },
+        Word { name: "RECALL_COPY_SOME", text: onset.core.copy.RECALL_COPY_SOME.clone() },
+        Word { name: "RECALL_NEWEST", text: onset.core.copy.RECALL_NEWEST.clone() },
+        Word { name: "RECALL_NONE_ABOUT", text: onset.core.copy.RECALL_NONE_ABOUT.clone() },
+        Word { name: "RECALL_OFF_ABOUT", text: onset.core.copy.RECALL_OFF_ABOUT.clone() },
+        Word { name: "RECALL_HIDDEN", text: onset.core.copy.RECALL_HIDDEN.clone() },
+        Word { name: "RECALL_HIDDEN_ABOUT", text: onset.core.copy.RECALL_HIDDEN_ABOUT.clone() },
+        Word { name: "MAC_NAME", text: onset.core.copy.MAC_NAME.clone() },
+        Word { name: "MAC_BATTERY", text: onset.core.copy.MAC_BATTERY.clone() },
+        Word { name: "MAC_STORAGE", text: onset.core.copy.MAC_STORAGE.clone() },
+        Word { name: "MAC_VOLUME", text: onset.core.copy.MAC_VOLUME.clone() },
+        Word { name: "MAC_MUTED", text: onset.core.copy.MAC_MUTED.clone() },
+        Word { name: "MAC_NO_BATTERY", text: onset.core.copy.MAC_NO_BATTERY.clone() },
+        Word { name: "MAC_PLUGGED_IN", text: onset.core.copy.MAC_PLUGGED_IN.clone() },
+        Word { name: "MAC_FULL", text: onset.core.copy.MAC_FULL.clone() },
+        Word { name: "MAC_CHARGING", text: onset.core.copy.MAC_CHARGING.clone() },
+        Word { name: "MAC_ON_BATTERY", text: onset.core.copy.MAC_ON_BATTERY.clone() },
+        Word { name: "MAC_NO_VOLUME", text: onset.core.copy.MAC_NO_VOLUME.clone() },
+        Word { name: "MAC_NO_VOLUME_ABOUT", text: onset.core.copy.MAC_NO_VOLUME_ABOUT.clone() },
+        Word { name: "MAC_WIFI", text: onset.core.copy.MAC_WIFI.clone() },
+        Word { name: "MAC_WIFI_ABOUT", text: onset.core.copy.MAC_WIFI_ABOUT.clone() },
+        Word { name: "MUSIC_PLAYING", text: onset.core.copy.MUSIC_PLAYING.clone() },
+        Word { name: "MUSIC_PAUSED", text: onset.core.copy.MUSIC_PAUSED.clone() },
+        Word { name: "MUSIC_NEXT", text: onset.core.copy.MUSIC_NEXT.clone() },
+        Word { name: "MUSIC_PREVIOUS", text: onset.core.copy.MUSIC_PREVIOUS.clone() },
+        Word { name: "MUSIC_NOT_OPEN", text: onset.core.copy.MUSIC_NOT_OPEN.clone() },
+        Word { name: "MUSIC_NOT_OPEN_ABOUT", text: onset.core.copy.MUSIC_NOT_OPEN_ABOUT.clone() },
+        Word { name: "MUSIC_SILENT", text: onset.core.copy.MUSIC_SILENT.clone() },
+        Word { name: "MUSIC_SILENT_ABOUT", text: onset.core.copy.MUSIC_SILENT_ABOUT.clone() },
+        Word { name: "MUSIC_REFUSED_ABOUT", text: onset.core.copy.MUSIC_REFUSED_ABOUT.clone() },
         Word { name: "MAP_WHERE_ABOUT", text: onset.core.copy.MAP_WHERE_ABOUT.clone() },
         Word { name: "ASK_NO_SERVICE", text: onset.core.copy.ASK_NO_SERVICE.clone() },
         Word { name: "ASK_NO_SERVICE_ABOUT", text: onset.core.copy.ASK_NO_SERVICE_ABOUT.clone() },
@@ -664,6 +697,17 @@ priv fn say(s: Say) -> Option<str> {
         "map_open" => .Some(onset.core.copy.map_open(s.text))
         "map_unknown" => .Some(onset.core.copy.map_unknown(s.other ?? "", s.text))
         "shot_label" => .Some(onset.core.copy.shot_label(s.text))
+        "recall_title" => .Some(onset.core.copy.recall_title(s.number % 4, s.text))
+        "recall_label" => .Some(onset.core.copy.recall_label(s.other ?? "14:05", s.text))
+        "battery_title" => .Some(onset.core.copy.battery_title(s.number % 101))
+        "battery_time" => .Some(onset.core.copy.battery_time(s.number % 700, s.on))
+        "storage_size" => .Some(onset.core.copy.storage_size(s.number % 9_000_000_000_000))
+        "storage_free" => .Some(onset.core.copy.storage_free(s.text))
+        "storage_of" => .Some(onset.core.copy.storage_of(s.text))
+        "volume_title" => .Some(onset.core.copy.volume_title(s.number % 101))
+        "music_song" => .Some(onset.core.copy.music_song(s.text, s.other ?? ""))
+        "music_refused" => .Some(onset.core.copy.music_refused(s.text))
+        "music_failed" => .Some(onset.core.copy.music_failed(s.text))
         "picture_unknown" => .Some(onset.core.copy.picture_unknown(s.text))
         "picture_credit" => .Some(onset.core.copy.picture_credit(s.other ?? "", s.text))
         "picture_label" => .Some(onset.core.copy.picture_label(s.text, s.other ?? "Ada"))

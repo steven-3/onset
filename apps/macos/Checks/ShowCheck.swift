@@ -52,6 +52,9 @@ extension Behavior {
         try await checkShownPictures()
         try await checkShownMap()
         try await checkShownShot()
+        try await checkRecall()
+        try await checkMac()
+        try await checkMusic()
     }
 
     private static func checkShownWeek() async throws {
@@ -203,6 +206,169 @@ extension Behavior {
         precondition(buddy.card?.title == "No connection", "\(String(describing: buddy.card))")
         try await buddy.escape()
         print("PASS places on a map, asking where, another place, and none")
+    }
+
+    /// History is made up, and what is copied goes to a clipboard of this check.
+    private static func checkRecall() async throws {
+        guard deliveryBoard.name != .general else { throw EngineFailure(message: "This check needs a private pasteboard") }
+        let buddy = Shown(), engine = buddy.engine, now = HelperAgent.now
+        defer { buddy.agent.stop() }
+        let first = "The landlord called.\n\nHe wants the key back.", second = "Write to the landlord about the heating."
+        engine.found = { look in
+            guard case .dictations(let wanted) = look else { return .nothing }
+            if wanted.stems == ["invoice"] { return .dictations(FfiMemory()) }
+            let all = [FfiMemory.Dictation(text: first, at: now - 60_000, app: "Notes"), .init(text: second, at: now - 86_400_000, app: "Mail")]
+            return .dictations(FfiMemory(all: wanted.isLast ? [all[0]] : all))
+        }
+        func copied() -> String? { deliveryBoard.string(forType: .string) }
+        try await buddy.say("What did I say about the landlord?")
+        guard case .dictations(let shown)? = buddy.threads.show else { throw EngineFailure(message: "No dictations: \(String(describing: buddy.card))") }
+        precondition(shown.all.map(\.app) == ["Notes", "Mail"] && shown.all[0].pieces.contains { $0.isFound && $0.text.contains("landlord") })
+        precondition(buddy.spoken.contains("He wants the key back.") && buddy.spoken.contains("Mail"), buddy.spoken)
+        try buddy.click(.step(.copy(text: first)))
+        guard let view = buddy.view, let button = view.button(for: .step(.copy(text: second))) else { throw EngineFailure(message: "The second one has no click") }
+        click(button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), in: view.window!)
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(copied() == second && buddy.pill.state?.completed == true, "\(copied() ?? "nothing") \(String(describing: buddy.pill.state))")
+        try await Task.sleep(for: .milliseconds(2500))
+
+        try await buddy.say("Copy my last dictation")
+        precondition(copied() == first && buddy.card?.title == "Your last dictation is copied", "\(copied() ?? "nothing") \(String(describing: buddy.card))")
+        try await buddy.say("What did I say about the invoice?")
+        precondition(buddy.card?.title == "No dictation about the invoice" && buddy.threads.show == nil, "\(String(describing: buddy.card))")
+        engine.found = { _ in .dictations(FfiMemory(isOn: false)) }
+        try await buddy.say("Copy my last dictation")
+        precondition(buddy.card?.title == "History is off" && copied() == first, "\(String(describing: buddy.card))")
+
+        // Nothing of it goes to a service with the next question.
+        engine.found = { _ in .dictations(FfiMemory(all: [.init(text: first, at: now, app: "Notes")])) }
+        engine.settings.providers = [ProviderConfig(id: "made-up", name: "Made-up", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
+        engine.settings.helper.answers = "made-up"
+        buddy.agent.settingsChanged()
+        try await buddy.say("What did I just dictate?")
+        precondition(buddy.threads.show != nil && engine.questions.isEmpty)
+        engine.answer = { .answered(id: $0, answer: "Far.") }
+        try await buddy.say("How far is the moon?")
+        precondition(engine.questions.count == 1 && !engine.questions[0].contains("landlord") && !engine.questions[0].contains("key back"), "\(engine.questions)")
+        try await buddy.escape()
+
+        // In a chat the card stays after a click.
+        for event in [EngineEvent.chatStarted, .statusChanged(.recording(.handsFree))] {
+            buddy.agent.receive(event)
+            buddy.pill.receive(event)
+        }
+        try await buddy.say("What did I just dictate?")
+        deliveryBoard.clearContents()
+        guard buddy.view?.button(for: .step(.copy(text: first)))?.accessibilityPerformPress() == true else { throw EngineFailure(message: "No click in a chat") }
+        try await Task.sleep(for: .milliseconds(200))
+        guard let field = buddy.view?.subviews.first(where: { $0 is NSTextField }), let row = buddy.view?.button(for: .step(.copy(text: first))) else { throw EngineFailure(message: "The card of the chat is gone") }
+        precondition(copied() == first && row.frame.minY > field.frame.maxY && buddy.threads.show != nil)
+        for event in [EngineEvent.chatEnded(answersTheRest: false), .statusChanged(.ready)] {
+            buddy.agent.receive(event)
+            buddy.pill.receive(event)
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        print("PASS dictations from History: found, copied by a click and by voice, none, History off, and never sent")
+    }
+
+    private static func checkMac() async throws {
+        let buddy = Shown(), mac = MacSample()
+        defer { buddy.agent.stop() }
+        buddy.agent.mac = mac
+        try await buddy.say("How much battery do I have left?")
+        precondition(buddy.card?.title == "Battery 62%" && buddy.card?.line == "About 3 hours 20 minutes left.", "\(String(describing: buddy.card))")
+        try await buddy.say("How is my Mac doing?")
+        precondition(buddy.spoken == "Battery: 62%. Storage: 96 GB free. Volume: 40%", buddy.spoken)
+        try await buddy.say("Turn it up")
+        precondition(mac.state.volume == FfiVolume(percent: 50, isMuted: false) && buddy.card?.title == "Volume 50%", "\(String(describing: buddy.card))")
+        try await buddy.say("Mute")
+        precondition(mac.state.volume?.isMuted == true && buddy.card?.title == "Muted")
+        try await buddy.say("Undo that")
+        precondition(mac.state.volume == FfiVolume(percent: 50, isMuted: false), "\(String(describing: mac.state.volume))")
+        try await buddy.say("Set the volume to 100")
+        mac.state.volume = nil
+        try await buddy.say("Louder")
+        precondition(buddy.card?.title == "Buddy can’t change the volume here", "\(String(describing: buddy.card))")
+        try await buddy.say("What Wi-Fi am I on?")
+        precondition(buddy.card?.title == "Buddy can’t see which Wi-Fi this is" && buddy.engine.questions.isEmpty && buddy.engine.looks.isEmpty)
+        mac.played = .done(play: .next, title: "Made-up Song", by: "Ada Example")
+        try await buddy.say("Next song")
+        precondition(mac.plays == [.next] && buddy.card?.title == "Next song" && buddy.card?.line == "Made-up Song · Ada Example", "\(String(describing: buddy.card))")
+        try await buddy.escape()
+
+        // Two orders in a chat, one after the other.
+        mac.state = MacSample.state
+        for event in [EngineEvent.chatStarted, .statusChanged(.recording(.handsFree))] {
+            buddy.agent.receive(event)
+            buddy.pill.receive(event)
+        }
+        buddy.agent.receive(.talk("Louder"))
+        buddy.agent.receive(.talk("Louder"))
+        try await Task.sleep(for: .milliseconds(4_500))
+        precondition(mac.state.volume?.percent == 60, "\(String(describing: mac.state.volume))")
+        for event in [EngineEvent.chatEnded(answersTheRest: false), .statusChanged(.ready)] {
+            buddy.agent.receive(event)
+            buddy.pill.receive(event)
+        }
+        try await Task.sleep(for: .milliseconds(500))
+
+        // What macOS says of a battery, in its own words.
+        let source: [String: Any] = ["Type": "InternalBattery", "Is Present": true, "Current Capacity": 40, "Max Capacity": 80, "Is Charging": false, "Power Source State": "Battery Power", "Time to Empty": 95, "Time to Full Charge": 0]
+        precondition(ThisMac.battery(source) == FfiBattery(percent: 50, isPluggedIn: false, isCharging: false, minutes: 95))
+        let charging = source.merging(["Is Charging": true, "Power Source State": "AC Power", "Time to Full Charge": -1]) { $1 }
+        precondition(ThisMac.battery(charging) == FfiBattery(percent: 50, isPluggedIn: true, isCharging: true, minutes: nil))
+        precondition(ThisMac.battery(source.merging(["Type": "UPS"]) { $1 }) == nil)
+        let loud = FfiVolume(percent: 95, isMuted: true)
+        precondition(ThisMac.wanted(FfiTurn(by: 10, isMuted: false), from: loud) == FfiVolume(percent: 100, isMuted: false) && ThisMac.wanted(FfiTurn(by: -100), from: loud).percent == 0)
+        // Only reads, and changes nothing.
+        let disk = await ThisMac().state(.storage).storage
+        precondition(disk.map { $0.all > 0 && $0.free <= $0.all } == true)
+        print("PASS the state of the Mac, the volume with undo and in a chat, and what macOS says of a battery")
+    }
+
+    /// No script runs here: the apps and their answers are made up.
+    private static func checkMusic() async throws {
+        final class Player {
+            var how: String, refuses = false, sticks = false, orders: [FfiPlay] = []
+            init(_ how: String) { self.how = how }
+        }
+        func apps(_ players: [String: Player]) -> MusicApps {
+            let music = MusicApps()
+            music.isRunning = { players[$0.name] != nil }
+            music.run = { source in
+                for app in MusicApps.all {
+                    guard let player = players[app.name] else { continue }
+                    if source == MusicApps.source(app, nil) { return player.refuses ? .refused : .said("\(player.how)\nSong of \(app.name)\nAda Example") }
+                    for order in [FfiPlay.play, .pause, .next, .previous] where source == MusicApps.source(app, order) {
+                        player.orders.append(order)
+                        if !player.sticks { player.how = order == .pause ? "paused" : "playing" }
+                        return .said("\(player.how)\nSong of \(app.name)\nAda Example")
+                    }
+                }
+                return .failed
+            }
+            return music
+        }
+        func expect(_ players: [String: Player], _ play: FfiPlay, _ wanted: FfiPlayed, line: Int = #line) async throws {
+            let came = await apps(players).play(play)
+            guard came == wanted else { throw EngineFailure(message: "ShowCheck.swift:\(line) \(came)") }
+        }
+        let music = Player("paused"), spotify = Player("playing")
+        // The one that plays is meant, and pause never starts anything.
+        try await expect(["Music": music, "Spotify": spotify], .pause, .done(play: .pause, title: "Song of Spotify", by: "Ada Example"))
+        precondition(music.orders.isEmpty && spotify.orders == [.pause])
+        try await expect(["Music": music, "Spotify": spotify], .pause, .silent)
+        try await expect(["Music": music], .next, .silent)
+        precondition(music.orders.isEmpty)
+        try await expect(["Music": music], .play, .done(play: .play, title: "Song of Music", by: "Ada Example"))
+        try await expect(["Music": music], .play, .done(play: .play, title: "Song of Music", by: "Ada Example"))
+        precondition(music.orders == [.play], "It was told to play twice")
+        try await expect([:], .play, .notOpen)
+        music.sticks = true
+        try await expect(["Music": music], .pause, .failed(app: "Music"))
+        music.refuses = true
+        try await expect(["Music": music], .pause, .refused(app: "Music"))
+        print("PASS play, pause and skip: only what plays, and what came of it")
     }
 
     private static func checkShownShot() async throws {

@@ -1880,6 +1880,7 @@ public enum FfiHelperStep: Hashable, Sendable {
     case settings
     case allowReminders
     case allowScreen
+    case allowAutomation
     case seeWindow(words: String)
     case nothing
 }
@@ -1902,6 +1903,7 @@ extension FfiHelperStep: Decodable {
         case "Settings": self = .settings
         case "AllowReminders": self = .allowReminders
         case "AllowScreen": self = .allowScreen
+        case "AllowAutomation": self = .allowAutomation
         case "SeeWindow": self = .seeWindow(words: try it.field("words"))
         case "Nothing": self = .nothing
         default: throw it.unknown
@@ -1926,6 +1928,7 @@ extension FfiHelperStep: Encodable {
         case .settings: try encoder.plain("Settings")
         case .allowReminders: try encoder.plain("AllowReminders")
         case .allowScreen: try encoder.plain("AllowScreen")
+        case .allowAutomation: try encoder.plain("AllowAutomation")
         case let .seeWindow(words): try encoder.variant("SeeWindow") { try $0.put("words", words) }
         case .nothing: try encoder.plain("Nothing")
         }
@@ -2332,6 +2335,9 @@ public enum FfiTalkDone: Hashable, Sendable {
     /// `sources` are the addresses that the answer cites, as the service gave them. Only `FfiThreadsView.sources` may be shown.
     case answered(id: UInt64, answer: String, sources: [String] = [], searched: FfiSearched = .no)
     case notAnswered(id: UInt64, why: FfiNoAnswer)
+    /// Nil where the volume cannot be changed.
+    case turned(before: FfiVolume?, now: FfiVolume?)
+    case played(FfiPlayed)
     case looked(id: UInt64, found: FfiFound)
 }
 
@@ -2355,6 +2361,8 @@ extension FfiTalkDone: Decodable {
         case "ShotFailed": self = .shotFailed
         case "Answered": self = .answered(id: try it.field("id"), answer: try it.field("answer"), sources: try it.field("sources"), searched: try it.field("searched"))
         case "NotAnswered": self = .notAnswered(id: try it.field("id"), why: try it.field("why"))
+        case "Turned": self = .turned(before: try it.maybe("before"), now: try it.maybe("now"))
+        case "Played": self = .played(try it.field("0"))
         case "Looked": self = .looked(id: try it.field("id"), found: try it.field("found"))
         default: throw it.unknown
         }
@@ -2380,6 +2388,8 @@ extension FfiTalkDone: Encodable {
         case .shotFailed: try encoder.plain("ShotFailed")
         case let .answered(id, answer, sources, searched): try encoder.variant("Answered") { try $0.put("id", id); try $0.put("answer", answer); try $0.put("sources", sources); try $0.put("searched", searched) }
         case let .notAnswered(id, why): try encoder.variant("NotAnswered") { try $0.put("id", id); try $0.put("why", why) }
+        case let .turned(before, now): try encoder.variant("Turned") { try $0.put("before", before); try $0.put("now", now) }
+        case .played(let it): try encoder.variant("Played") { try $0.put("0", it) }
         case let .looked(id, found): try encoder.variant("Looked") { try $0.put("id", id); try $0.put("found", found) }
         }
     }
@@ -2399,6 +2409,8 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case handOver(page: String, words: String)
     /// `search` is there only when the web may be searched for it.
     case ask(id: UInt64, system: String, user: String, search: FfiQuestionSearch?, window: Bool)
+    case turn(FfiTurn)
+    case play(FfiPlay)
     /// For `Engine.look`, and its `id` comes back with what was found.
     case look(id: UInt64, of: FfiLook)
 }
@@ -2419,6 +2431,8 @@ extension FfiTalkOrder: Decodable {
         case "Open": self = .`open`(id: try it.field("id"))
         case "HandOver": self = .handOver(page: try it.field("page"), words: try it.field("words"))
         case "Ask": self = .ask(id: try it.field("id"), system: try it.field("system"), user: try it.field("user"), search: try it.maybe("search"), window: try it.field("window"))
+        case "Turn": self = .turn(try it.field("0"))
+        case "Play": self = .play(try it.field("0"))
         case "Look": self = .look(id: try it.field("id"), of: try it.field("of"))
         default: throw it.unknown
         }

@@ -1144,6 +1144,82 @@ pub const SHOT_GONE_ABOUT: str = "It was moved, renamed or deleted since Buddy t
 /// What a click on it does.
 pub fn shot_label(name: str) -> str { "Show $name in the Finder" }
 
+// What the user dictated before, found in History on this computer
+
+pub const RECALL_LAST: str = "Your last dictation"
+pub const RECALL_COPIED: str = "Your last dictation is copied"
+pub const RECALL_COPY_FAILED: str = "Buddy couldn’t copy it"
+pub const RECALL_COPY_ONE: str = "A click copies it."
+pub const RECALL_COPY_SOME: str = "A click copies one."
+pub const RECALL_NEWEST: str = "These are the newest. A click copies one."
+pub const RECALL_NONE_ABOUT: str = "Buddy looked in History, on this Mac."
+pub const RECALL_OFF_ABOUT: str = "Buddy finds what you dictated only with “Save history” on, in Settings."
+pub const RECALL_HIDDEN: str = "Buddy doesn’t show your last dictation"
+pub const RECALL_HIDDEN_ABOUT: str = "You made it at a password field. It is on the History page."
+
+// The state of the Mac, and its switches
+
+pub const MAC_NAME: str = "This Mac"
+pub const MAC_BATTERY: str = "Battery"
+pub const MAC_STORAGE: str = "Storage"
+pub const MAC_VOLUME: str = "Volume"
+pub const MAC_MUTED: str = "Muted"
+pub const MAC_NO_BATTERY: str = "This Mac has no battery"
+pub const MAC_PLUGGED_IN: str = "Plugged in, not charging."
+pub const MAC_FULL: str = "Plugged in and full."
+pub const MAC_CHARGING: str = "Charging."
+pub const MAC_ON_BATTERY: str = "Not plugged in."
+pub const MAC_NO_VOLUME: str = "Buddy can’t change the volume here"
+pub const MAC_NO_VOLUME_ABOUT: str = "The sound goes to something with a volume of its own, such as a display."
+pub const MAC_WIFI: str = "Buddy can’t see which Wi-Fi this is"
+pub const MAC_WIFI_ABOUT: str = "macOS tells the name only to apps that may know where you are, and Buddy never asks for that. The Wi-Fi menu shows it."
+pub const MUSIC_PLAYING: str = "Playing"
+pub const MUSIC_PAUSED: str = "Paused"
+pub const MUSIC_NEXT: str = "Next song"
+pub const MUSIC_PREVIOUS: str = "Previous song"
+pub const MUSIC_NOT_OPEN: str = "Neither Music nor Spotify is open"
+pub const MUSIC_NOT_OPEN_ABOUT: str = "Buddy can play, pause and skip only in these two."
+pub const MUSIC_SILENT: str = "Nothing is playing"
+pub const MUSIC_SILENT_ABOUT: str = "Buddy sees only Music and Spotify, and no videos."
+pub const MUSIC_REFUSED_ABOUT: str = "Allow it in System Settings, then ask again."
+
+/// `what` is "about the landlord yesterday", or empty.
+pub fn recall_title(count: u64, what: str) -> str {
+    let noun: str = if count == 0 { "No dictation" } else if count == 1 { "Your dictation" } else { "Your dictations" }
+    if what.is_empty() { noun } else { "$noun $what" }
+}
+
+/// What a click on one does, for VoiceOver.
+pub fn recall_label(when: str, words: str) -> str { "Copy what you dictated, $when: $words" }
+
+pub fn battery_title(percent: u64) -> str { "Battery $percent%" }
+
+/// macOS guesses it, so it is rounded to 5 minutes.
+pub fn battery_time(minutes: u64, charging: bool) -> str {
+    let all = (minutes + 4) / 5 * 5
+    let hours = all / 60
+    let rest = all % 60
+    let unit = if hours == 1 { "hour" } else { "hours" }
+    let span = if hours == 0 { "$rest minutes" } else if rest == 0 { "$hours $unit" } else { "$hours $unit $rest minutes" }
+    if charging { "Charging. Full in about $span." } else { "About $span left." }
+}
+
+/// As the Finder counts: a gigabyte has 1,000,000,000 bytes.
+pub fn storage_size(bytes: u64) -> str {
+    let tenths = bytes / 100_000_000
+    if tenths >= 10_000 { return "${tenths / 10_000}.${tenths / 1000 % 10} TB" }
+    if tenths >= 100 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
+}
+pub fn storage_free(size: str) -> str { "$size free" }
+pub fn storage_of(size: str) -> str { "of $size on this Mac" }
+
+pub fn volume_title(percent: u64) -> str { "Volume $percent%" }
+
+/// `by` may be empty.
+pub fn music_song(title: str, by: str) -> str { if by.is_empty() { title.clone() } else { "$title · $by" } }
+pub fn music_refused(app: str) -> str { "Buddy may not control $app" }
+pub fn music_failed(app: str) -> str { "$app didn’t do that" }
+
 pub const ASK_NO_SERVICE: str = "Buddy can’t answer yet"
 pub const ASK_NO_SERVICE_ABOUT: str = "Turn on “Answer questions” on the Buddy page. Your question was not sent."
 pub const ASK_OFFLINE: str = "No connection"

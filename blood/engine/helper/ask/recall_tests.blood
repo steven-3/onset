@@ -1,0 +1,166 @@
+namespace onset.engine.helper.ask.recall
+
+priv const HOUR: u64 = 60 * 60 * 1000
+priv const DAY: u64 = 24 * HOUR
+/// A Thursday, December 24, at 10:00.
+priv const TODAY: i64 = 20_446 + 365
+priv const TEN: u64 = (20_446 + 365) * DAY + 10 * HOUR
+priv const UTC: onset.engine.helper.agenda.Zone = onset.engine.helper.agenda.Zone {}
+
+priv fn says(words: str) -> str {
+    assert onset.engine.helper.ask.wish.understand(words) is .Question
+    let .Some(it) = understand(words, UTC, TEN) else { return "a question" }
+    let all = if it.copies { "copy" } else if it.is_last { "last" } else { "find" }
+    if !it.about.is_empty() { all.push(" ${it.about} [${std.text.join(it.stems, " ")}]") }
+    if !it.when.is_empty() { all.push(" ${it.when}") }
+    all
+}
+
+test "what somebody wants from History" {
+    for (words, wanted) in [
+        ("What did I just dictate?", "last"), ("Hey Onset, what did I just dictate?", "last"), ("What was the last thing I dictated?", "last"), ("Show me my last dictation, please.", "last"), ("What did I dictate just now?", "last"), ("Read me what I just dictated", "last"),
+        ("Copy my last dictation", "copy"), ("Can you copy my last dictation to the clipboard?", "copy"), ("Put my last dictation on the clipboard", "copy"), ("Copy what I just dictated", "copy"), ("Copy the last thing I said", "copy"),
+        ("What did I say about the landlord?", "find about the landlord [landlord]"), ("What did I say about the landlord’s letter yesterday?", "find about the landlord’s letter [landlord letter] yesterday"),
+        ("Find what I dictated yesterday about the invoice", "find about the invoice [invoice] yesterday"), ("Find what I dictated about invoices last week", "find about invoices [invoice] last week"),
+        ("Copy what I said about the landlord", "find about the landlord [landlord]"), ("What have I dictated today?", "find today"), ("What did I dictate in Slack this morning?", "find in Slack [slack] this morning"),
+        ("When did I mention the dentist?", "find about the dentist [dentist]"), ("Show me my last three dictations", "find"), ("Show me my dictations from yesterday", "find yesterday"), ("Search my dictations for the word invoice", "a question"),
+        ("Find my dictations with the word invoice", "find about invoice [invoice]"), ("What did I say about the budget on Monday?", "find about the budget [budget] on Monday"), ("What did I dictate on December 12?", "find on December 12"),
+        ("What did I say about the trip in November?", "find about the trip [trip] in November"), ("What did I dictate in the last two hours?", "find in the last 2 hours"), ("Did I say anything about the car?", "find about the car [car]"),
+        ("What did I say about the car last night", "find about the car [car] last night")
+    ] { std.test.assert_eq(words, says(words), wanted) }
+}
+
+test "a sentence that only resembles it is a question" {
+    for words in [
+        "What did I say?", "What did I just say?", "What did I say wrong?", "What did I say about it?", "What did I say about that?", "What did I say yesterday?", "What did you say about the landlord?", "What did she say about the invoice?", "What did I tell Kim about the invoice?",
+        "What did I write about the invoice?", "What did I dictate to you?", "What is dictation?", "Dictation", "How does dictation work?", "What did I say about the landlord and is he right?", "Find what I dictated about the invoice and send it to Kim",
+        "Summarize what I dictated yesterday", "What did I say about the landlord since Monday?", "What should I say about the landlord?", "Copy that", "Copy my last screenshot", "Copy the invoice", "Find my invoice", "Find the invoice about the landlord", "Search my history for the invoice",
+        "What did I do yesterday?", "What did I dictate in my sleep?", "Delete my last dictation", "What did I just do?", "Who dictated the constitution?", "What did I say about how to fix the sink?"
+    ] { std.test.assert_eq(words, says(words), "a question") }
+}
+
+/// The hours from the beginning of today on.
+priv fn hours(words: str) -> str {
+    let .Some(it) = understand(words, UTC, TEN) else { assert false }
+    let until = if it.until == FOREVER { 9999i64 } else { (it.until / HOUR).to_i64() - TODAY * 24 }
+    "${(it.from / HOUR).to_i64() - TODAY * 24} $until"
+}
+
+test "the times are those that are over" {
+    assert onset.engine.helper.ask.when.weekday(TODAY) == 4
+    for (words, from, until) in [
+        ("What did I dictate yesterday?", -24i64, 0i64), ("What did I dictate last night?", -7i64, 4i64), ("What did I dictate this morning?", 0i64, 12i64), ("What did I dictate the day before yesterday?", -48i64, -24i64), ("What did I dictate this week?", -72i64, 9999i64),
+        ("What did I dictate last week?", -240i64, -72i64), ("What did I dictate on Wednesday?", -24i64, 0i64), ("What did I dictate on Thursday?", -168i64, -144i64), ("What did I dictate this month?", -23 * 24i64, 9999i64), ("What did I dictate last month?", -53 * 24i64, -23 * 24i64),
+        ("What did I dictate in November?", -53 * 24i64, -23 * 24i64), ("What did I dictate on December 31st?", -358 * 24i64, -357 * 24i64), ("What did I dictate in the last hour?", 9i64, 9999i64)
+    ] { std.test.assert_eq(words, hours(words), "$from $until") }
+}
+
+priv fn entry(at: u64, text: str) -> onset.core.history.HistoryEntry { onset.core.history.HistoryEntry { id: onset.core.ids.HistoryId { text: "made-up $at" }, created_at: at, raw_text: text.clone(), final_text: text.clone(), mode: onset.core.ids.ModeId.raw(), model: onset.core.ids.ModelId { text: "made-up" }, app: .Some(onset.core.history.AppContext { app_name: "Notes" }), audio_ms: 1000, timings: onset.core.history.Timings {} } }
+
+priv fn found(words: str, entries: [onset.core.history.HistoryEntry]) -> Memory {
+    let .Some(wanted) = understand(words, UTC, TEN) else { assert false }
+    let memory = Memory {}
+    for one in entries { if !memory.take(wanted, one) { break } }
+    memory
+}
+
+/// How many hours ago each was made that fits.
+priv fn ages(words: str, entries: [onset.core.history.HistoryEntry]) -> str { std.text.join(["${(TEN - one.at) / HOUR}" for one in found(words, entries).all], " ") }
+
+test "all words have to be there, in any form" {
+    let all = [entry(TEN - HOUR, "Please pay both invoices from the landlord."), entry(TEN - 2 * HOUR, "The LANDLORD’S answer came."), entry(TEN - DAY, "Land is expensive. The company's re-invoice is wrong."), entry(TEN - 2 * DAY, "Companies renovate.")]
+    assert ages("What did I say about the landlord?", all) == "1 2"
+    assert ages("What did I say about the landlord's invoice?", all) == "1"
+    assert ages("What did I say about the invoice?", all) == "1 24"
+    assert ages("What did I say about the invoice yesterday?", all) == "24"
+    assert ages("What did I say about companies?", all) == "24 48"
+    assert ages("What did I say about the land?", all) == "24"
+    assert ages("What did I dictate in Notes?", all) == "1 2 24 48"
+    assert ages("What did I dictate in Slack?", all) == ""
+    let .Some(wanted) = understand("What did I say about the landlord's invoice?", UTC, TEN) else { assert false }
+    assert wanted.needle() == .Some("landlord")
+}
+
+test "what was taken back or belongs to a password field" {
+    let cancelled = onset.core.history.HistoryEntry { status: .Cancelled, ..entry(TEN - HOUR, "The landlord, no.") }
+    let secret = onset.core.history.HistoryEntry { sensitive: true, ..entry(TEN - 2 * HOUR, "The landlord and a password.") }
+    let old = entry(TEN - 3 * HOUR, "The landlord.")
+    let last = found("What did I just dictate?", [cancelled.clone(), secret.clone(), old.clone()])
+    assert last.is_hidden && last.all.is_empty()
+    assert found("Copy my last dictation", [cancelled.clone(), old.clone()]).all[0].text == "The landlord."
+    let some = found("What did I say about the landlord?", [cancelled, secret, old])
+    assert some.all.len() == 2 && some.all[0].text == "The landlord, no." && !some.is_hidden
+    let many = found("What did I say about the landlord?", [entry(TEN - i * HOUR, "landlord") for i in 1u64..9])
+    assert many.all.len() == MOST && many.has_more
+}
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { talk: true }, service: Option<str> = .Some("Made-up") }
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order { t.desk.talked(words, t.choice, t.service, UTC, TEN) }
+priv fn Talk.card(mut t: Talk) -> onset.engine.helper.Alert { t.desk.view(t.choice, onset.engine.helper.Screen { free: true, bar_free: true }, TEN).alert ?? onset.engine.helper.ask.card(.Failed, "no card", "") }
+/// Asks, and gives what is found.
+priv fn Talk.find(mut t: Talk, words: str, memory: Memory) -> Wanted {
+    let .Look { id, of: .Dictations(wanted) } = t.say(words) else { assert false }
+    t.desk.talk_done(.Looked { id, found: .Dictations(memory.clone()) }, TEN)
+    wanted
+}
+priv const SECRET: str = "Zanzibar"
+
+test "the card shows the words around what was found, and a click copies all of them" {
+    let talk = Talk {}
+    let long = "${"Before it there is a lot that nobody asked about. ".repeat(5)}Then the landlord called about $SECRET. ${"And it goes on. ".repeat(30)}"
+    talk.find("What did I say about the landlord?", Memory { all: [Dictation { text: long.clone(), at: TEN - HOUR, app: "Notes" }, Dictation { text: "Landlord:\n\n- call", at: TEN - DAY }] })
+    let card = talk.card()
+    assert card.title == "Your dictations about the landlord" && card.line == onset.core.copy.RECALL_COPY_SOME && card.rows.len() == 2
+    let .Some(.Dictations(show)) = talk.desk.threads_view(TEN).show else { assert false }
+    let first = show.all[0]
+    assert first.text == long && first.when == "9:00" && first.app == "Notes" && first.pieces.len() == 3
+    assert first.pieces[0].text.starts_with("… ") && first.pieces[1] == Piece { text: "landlord ", is_found: true } && first.pieces[2].text.starts_with("called about") && first.pieces[2].text.ends_with("…")
+    assert plain(first.pieces).len() < EXCERPT + 20
+    assert show.all[1].when == "Yesterday 10:00" && plain(show.all[1].pieces) == "Landlord: - call" && show.all[1].text == "Landlord:\n\n- call"
+}
+
+test "nothing of it goes to a service, also not with what is asked next" {
+    let talk = Talk {}
+    talk.find("What did I just dictate?", Memory { all: [Dictation { text: "The key is under the $SECRET mat.", at: TEN - HOUR }] })
+    assert talk.card().title == onset.core.copy.RECALL_LAST
+    for words in ["How far is the moon?", "Is it blue?", "And why?"] {
+        let .Ask { user, system, .. } = talk.say(words) else { assert false }
+        assert !user.contains(SECRET) && !system.contains(SECRET) && !user.contains("dictate")
+        talk.find("What did I just dictate?", Memory { all: [Dictation { text: "The key is under the $SECRET mat.", at: TEN - HOUR }] })
+    }
+    // Also not between two questions to the same service.
+    let .Ask { id, .. } = talk.say("How far is the moon?") else { assert false }
+    talk.desk.talk_done(.Answered { id, answer: "Far." }, TEN)
+    talk.find("What did I just dictate?", Memory { all: [Dictation { text: "The key is under the $SECRET mat.", at: TEN - HOUR }] })
+    let .Ask { user, .. } = talk.say("How long would a car need?") else { assert false }
+    assert user.contains("moon") && !user.contains(SECRET)
+}
+
+test "it goes on from what the card shows, and says so when there is nothing" {
+    let talk = Talk { service: .None }
+    talk.find("What did I say about the landlord?", Memory {})
+    assert talk.card().title == "No dictation about the landlord" && talk.card().line == onset.core.copy.RECALL_NONE_ABOUT
+    let wanted = talk.find("And yesterday?", Memory {})
+    assert wanted.stems == ["landlord"] && wanted.when == "yesterday" && talk.card().title == "No dictation about the landlord yesterday"
+    assert talk.find("What about the invoice?", Memory {}).about == "about the invoice"
+    talk.find("What did I just dictate?", Memory {})
+    assert talk.card().title == "No dictation"
+    talk.find("What did I just dictate?", Memory { is_on: false })
+    assert talk.card().title == onset.core.copy.HISTORY_OFF
+    talk.find("What did I just dictate?", Memory { is_hidden: true })
+    assert talk.card().title == onset.core.copy.RECALL_HIDDEN
+    talk.find("Copy my last dictation", Memory { is_copied: true, all: [Dictation { text: "Made up.", at: TEN - HOUR }] })
+    assert talk.card().title == onset.core.copy.RECALL_COPIED
+    talk.find("Copy my last dictation", Memory { all: [Dictation { text: "Made up.", at: TEN - HOUR }] })
+    assert talk.card().title == onset.core.copy.RECALL_COPY_FAILED
+}
+
+test "after an answer, 'what about' is about the answer" {
+    let talk = Talk {}
+    let .Ask { id, .. } = talk.say("How far is the moon?") else { assert false }
+    talk.desk.talk_done(.Answered { id, answer: "Far." }, TEN)
+    talk.find("What did I say about the landlord?", Memory {})
+    let .Ask { id, .. } = talk.say("How large is it?") else { assert false }
+    talk.desk.talk_done(.Answered { id, answer: "Large." }, TEN)
+    assert talk.say("What about Mars?") is .Ask { .. }
+}

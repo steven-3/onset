@@ -105,7 +105,38 @@ extension SnapshotRenderer {
         let hills = PictureSample.hills, wide = hills[0], all = FfiFound.pictures(hills.map(\.found))
         let images = Dictionary(uniqueKeysWithValues: hills.map { ($0.found.image, $0.image) })
         let snow = FfiForecast.sample("Oslo", "Norway", now: AgendaSample.time(0, "14:00"), colder: 14, codes: [71, 3, 2])
+        func recalled(_ words: String, _ all: [(String, Int, String, String)], more: Bool = false, copied: Bool = false) -> BarPicture? {
+            looked(words, .dictations(FfiMemory(all: all.map { .init(text: $0.3, at: AgendaSample.time($0.1, $0.2), app: $0.0) }, hasMore: more, isCopied: copied)))
+        }
+        let landlord = [
+            ("Mail", 0, "8:12", "Hi Ada, the landlord called back this morning. He will send somebody for the heating on Thursday, and he wants to know whether the new windows are fine."),
+            ("Notes", -1, "17:40", "Ask the landlord about the second key."),
+            ("Messages", -4, "11:05", "I told you that our landlord’s letter came a week late, so we still have until the end of the month to answer it. Can you look at it with me tonight? I would like to have a second pair of eyes on it."),
+            ("Slack", -60, "9:30", "Landlords do not have to agree to that."),
+        ]
+        /// The pointer is on the first one, and in a chat a click has just copied it.
+        func pointed(_ bar: BarPicture?, copied: Bool = false) -> BarPicture? {
+            guard var face = bar?.frame.layers.last?.face else { return nil }
+            (face.hover, face.copied) = (.step(.copy(text: landlord[0].3)), copied)
+            return BarPicture(frame: .settled(face))
+        }
+        func state(_ words: String, _ state: FfiMacState = MacSample.state) -> BarPicture? { looked(words, .mac(state)) }
+        func did(_ words: String, _ done: FfiTalkDone) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.agenda("9:00", HelperSample.week())
+            sample.say(words) { _ in done }
+            return sample.shownPicture()
+        }
         let boards: [(String, [BarPicture?])] = [
+            ("dictations", [recalled("What did I say about the landlord?", landlord, more: true), recalled("What did I just dictate?", [landlord[2]]),
+                            recalled("What did I say about the landlord’s letter last week?", [landlord[2]]), recalled("Copy my last dictation", [landlord[1]], copied: true),
+                            recalled("What did I say about the invoice yesterday?", []), looked("What did I just dictate?", .dictations(FfiMemory(isOn: false)))]),
+            ("dictations-pointer", [pointed(recalled("What did I say about the landlord?", landlord)), pointed(inChat(recalled("What did I say about the landlord?", landlord)), copied: true)]),
+            ("dictations-chat", [inChat(recalled("What did I say about the landlord?", landlord)), inChat(did("Louder", .turned(before: MacSample.state.volume, now: FfiVolume(percent: 50, isMuted: false))))]),
+            ("mac", [state("How is my Mac doing?"), state("How much battery do I have left?"), state("How much storage do I have left?"),
+                     did("Turn it up", .turned(before: MacSample.state.volume, now: FfiVolume(percent: 50, isMuted: false))), did("Mute", .turned(before: nil, now: FfiVolume(percent: 50, isMuted: true))),
+                     did("Louder", .turned(before: nil, now: nil)), asked("What Wi-Fi am I on?")]),
+            ("music", [did("Next song", .played(.done(play: .next, title: "Made-up Song", by: "Ada Example"))), did("Pause", .played(.silent)), did("Pause", .played(.refused(app: "Music"))), did("Play", .played(.notOpen))]),
             ("week", [asked("What’s on this week?"), asked("What’s on this weekend?"), asked("What do I have on Friday?"), asked("What’s on this week?", full)]),
             ("weather", [looked("What’s the weather in Lisbon?", .weather(.sample())), looked("Will it snow in Oslo?", .weather(snow), clock: "14:00"),
                          looked("Will it rain in Lisbon on Thursday?", .weather(.sample())), looked("What’s the weather this weekend in Lisbon?", .weather(.sample()))]),

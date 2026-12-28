@@ -11,4 +11,6 @@ pub enum Show {
     Pictures(onset.engine.helper.ask.picture.Pictures)
     Map(onset.engine.helper.ask.map.Map)
     Shot(onset.engine.helper.ask.last_shot.Shot)
+    Dictations(onset.engine.helper.ask.recall.Dictations)
+    Mac(onset.engine.helper.ask.mac.Mac)
 }

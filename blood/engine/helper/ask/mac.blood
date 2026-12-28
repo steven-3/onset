@@ -1,0 +1,385 @@
+/// How the Mac is ("how much battery do I have left?"), and its simple switches: the volume, and play, pause and skip in
+/// Music and Spotify. The shell reads and turns them. An order has to be the whole sentence, as in `wish`.
+namespace onset.engine.helper.ask.mac
+
+@derive(std.Json, Copy, Eq)
+pub enum Part { Battery, Storage, Volume, All }
+
+@derive(std.Json, Copy, Eq)
+pub struct Battery {
+    pub percent: u64
+    pub is_plugged_in: bool
+    pub is_charging: bool
+    /// Until it is empty, or full while it is charged. macOS does not always know.
+    pub minutes: Option<u64> = .None
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct Storage { pub free: u64, pub all: u64 }
+
+@derive(std.Json, Copy, Eq)
+pub struct Volume { pub percent: u64, pub is_muted: bool }
+
+/// What was asked for and is there.
+@derive(std.Json, Copy, Eq)
+pub struct State {
+    pub battery: Option<Battery> = .None
+    pub storage: Option<Storage> = .None
+    pub volume: Option<Volume> = .None
+}
+
+/// `to` goes before `by`, and `is_muted` is left as it is when there is none.
+@derive(std.Json, Copy, Eq)
+pub struct Turn {
+    pub to: Option<u64> = .None
+    pub by: i64 = 0
+    pub is_muted: Option<bool> = .None
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Play { Play, Pause, Next, Previous }
+
+/// What came of it.
+@derive(std.Json, Eq)
+pub enum Played {
+    /// What is on now. `title` may be empty.
+    Done { play: Play, title: str, by: str }
+    /// Neither Music nor Spotify runs.
+    NotOpen
+    /// There is nothing to pause or to skip.
+    Silent
+    /// macOS does not allow it.
+    Refused { app: str }
+    Failed { app: str }
+}
+
+@derive(Copy, Eq)
+enum Wish {
+    Show(Part)
+    /// Which Wi-Fi it is, which nobody tells Onset without the user's location.
+    WiFi
+    Turn(Turn)
+    Play(Play)
+}
+
+// The state
+
+priv const MAC: str = "mac|macbook|computer|laptop|machine|imac|mac_mini"
+priv const ON: str = "on|of|in my|the|this mac|macbook|computer|laptop|machine|imac|mac_mini|disk|drive|hard_drive|ssd"
+priv const HAVE: str = "do_i_have|i_have|have_i_got|i_have_got|ive_got|is_there|there_is|does_my_mac_have|does_the_mac_have|does_this_mac_have|does_my_macbook_have|does_my_computer_have|does_my_laptop_have|my_mac_has|is"
+
+priv const BATTERY: [str; 9] = [
+    "how much battery|charge|battery_life|battery_power|power HAVE left|remaining?"
+    "how much battery|charge|battery_life|battery_power is_left|left|remaining"
+    "whats|what_is|hows|how_is my|the|this|my_macs|the_macs|my_macbooks|my_laptops|my_computers battery|battery_level|battery_percentage|battery_status|battery_life|charge at|level|percentage|status|like|looking_like|doing|looking?"
+    "my? battery|battery_level|battery_percentage|battery_status|battery_life level|status|percentage|left?"
+    "is my|the|this MAC charging|charged|fully_charged|plugged_in"
+    "is my|the battery charging|charged|fully_charged|full|low|empty|almost_empty"
+    "how long will|does|is my|the battery|charge last|hold|hold_out|going_to_last"
+    "how long until|till|before my|the battery|mac|macbook|laptop is full|charged|fully_charged|empty|dead"
+    "how full|charged|empty|low is|my my|the? battery is?"
+]
+priv const STORAGE: [str; 10] = [
+    "how much free|available storage|space|disk_space|storage_space|room HAVE left|available? ON?"
+    "how much storage|disk_space|storage_space|hard_drive_space|hard_disk_space HAVE left|free|available|remaining? ON?"
+    "how much space|room|memory HAVE left|free|available|remaining? ON"
+    "how much space|room HAVE left|free|available|remaining"
+    "how full is my|the|this disk|hard_drive|hard_disk|drive|ssd|storage|mac|macbook|computer|laptop"
+    "is my|the|this disk|hard_drive|hard_disk|drive|ssd|storage|mac full|almost_full|nearly_full"
+    "am i running_out|running_low|low of|on storage|space|disk_space|storage_space ON?"
+    "whats|what_is|hows my|the free? storage|disk_space|storage_space|free_space|disk_usage left|like|looking? ON?"
+    "my|the? free? disk_space|storage_space|free_space left|status? ON?"
+    "my|the? storage left|space|status ON?"
+]
+priv const VOLUME: [str; 4] = [
+    "whats|what_is my|the|this|my_macs|the_macs volume|volume_level|sound_level at|on|set_to|level?"
+    "how loud|high is my|the|this mac|macbook|computer|laptop|volume|sound"
+    "is my|the|this mac|macbook|computer|laptop|sound|volume muted|on_mute|mute"
+    "volume|volume_level level?"
+]
+priv const ALL: [str; 4] = [
+    "hows|how_is my|the|this MAC doing|feeling|holding_up|looking?"
+    "whats|what_is? the|my? status|state|condition of my|the|this MAC"
+    "my|the? mac|macbook|system|computer status|state"
+    "how does my|the|this MAC look"
+]
+priv const WIFI: [str; 4] = [
+    "what|which wifi|wi-fi|wi_fi|network|wifi_network|wi-fi_network|wi_fi_network|wireless_network am_i|i_am|im|are_we|is_my_mac|is_this_mac|is_my_computer|is_this on|using|in|connected_to|connected_with|joined_to"
+    "whats|what_is my|the|this wifi|wi-fi|wi_fi|network|wifi_network|wi-fi_network|wi_fi_network called|name"
+    "whats|what_is the name of my|the|this wifi|wi-fi|wi_fi|network|wifi_network|wi-fi_network|wi_fi_network"
+    "what|which wifi|wi-fi|wi_fi is this"
+]
+
+// The volume
+
+priv const LOUD: str = "volume|sound|music|audio"
+priv const NOISE: str = "mac|macbook|computer|laptop|sound|volume|audio|speakers|speaker|music|everything"
+/// How far, by what was said. 10 without a word.
+priv const LITTLE: str = "a_bit|a_little|a_little_bit|a_tad|slightly|a_touch|just_a_bit|a_notch"
+priv const LOT: str = "a_lot|way|way_up|way_down|much|a_whole_lot|a_good_bit"
+priv const UP: [str; 6] = [
+    "turn|crank|bring|put the|my? LOUD up"
+    "turn|crank up the|my? LOUD"
+    "turn it up"
+    "increase|raise|boost the|my? volume"
+    "volume|sound up"
+    "make? the|my|it? LOUD? louder"
+]
+priv const DOWN: [str; 6] = [
+    "turn|bring|put the|my? LOUD down"
+    "turn down the|my? LOUD"
+    "turn it down"
+    "decrease|lower|reduce the|my? volume"
+    "volume|sound down"
+    "make? the|my|it? LOUD? quieter|softer"
+]
+priv const SET: str = "set|turn|put|change|make|bring? the|my|my_macs? volume|sound|volume_level up|down? to|at"
+priv const MUTE: [str; 4] = [
+    "mute"
+    "mute|silence my|the|this|all? NOISE"
+    "turn|switch the|my? sound|volume|audio|speakers off"
+    "turn|switch off the|my? sound|volume|audio|speakers"
+]
+priv const UNMUTE: [str; 4] = [
+    "unmute"
+    "unmute my|the|this? NOISE"
+    "turn|switch the|my? sound|volume|audio|speakers back? on again?"
+    "turn|switch back? on the|my? sound|volume|audio|speakers again?"
+]
+
+// Music and Spotify
+
+priv const SONG: str = "song|track"
+priv const TUNE: str = "music|song|track|playback|playlist|album"
+priv const PLAYING: [str; 4] = [
+    "play|unpause|press_play|hit_play"
+    "play|resume|unpause|continue the|my|some|this? TUNE again?"
+    "resume|continue playing the|my? TUNE?"
+    "turn|put|switch the|my? music back? on"
+]
+priv const PAUSING: [str; 4] = [
+    "pause"
+    "pause|stop the|my|this|that? TUNE"
+    "stop playing the|my|this? TUNE?"
+    "turn|switch the|my? music off"
+]
+priv const NEXT: [str; 4] = [
+    "next SONG"
+    "play|skip|skip_to|go_to|jump_to the? next SONG"
+    "skip the|this|that? SONG"
+    "skip to the? next one"
+]
+priv const PREVIOUS: [str; 3] = [
+    "previous SONG"
+    "play|go_to|go_back_to|skip_to|skip_back_to|back_to the previous|last SONG again?"
+    "go|skip back a|one SONG"
+]
+
+priv fn whole(pattern: str) -> str {
+    let all = pattern.clone()
+    for (name, words) in [("HAVE", HAVE), ("MAC", MAC), ("LOUD", LOUD), ("NOISE", NOISE), ("SONG", SONG), ("TUNE", TUNE)] { all = all.replace(name, words) }
+    all
+}
+
+/// Where the furthest of them ends. As a last word that may be missing, all of ON may be.
+priv fn ends(words: [onset.engine.helper.ask.words.Word], patterns: [str]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for pattern in patterns {
+        let bare = whole(pattern)
+        let some: Vec<str> = if bare.ends_with(" ON?") { [bare[..bare.len() - 4].clone(), "${bare[..bare.len() - 4]} $ON"] } else if bare.ends_with(" ON") { ["${bare[..bare.len() - 3]} $ON"] } else { [bare] }
+        for one in some { if onset.engine.helper.ask.words.follows(words, 0, one) is .Some(end) { best = .Some(std.num.max(best ?? end, end)) } }
+    }
+    best
+}
+
+priv fn are(words: [onset.engine.helper.ask.words.Word], patterns: [str]) -> bool { ends(words, patterns) is .Some(end) && end == words.len() }
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    let from = onset.engine.helper.ask.words.follows(words, 0, "tell|show|give me|us") ?? 0
+    if state(words[from..]) is .Some(part) { return .Some(.Show(part)) }
+    if are(words[from..], WIFI) { return .Some(.WiFi) }
+    // "Mute?" and "the next song?" may ask for something else.
+    if onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    if volume(words) is .Some(turn) { return .Some(.Turn(turn)) }
+    if are(words, PLAYING) { return .Some(.Play(.Play)) }
+    if are(words, PAUSING) { return .Some(.Play(.Pause)) }
+    if are(words, NEXT) { return .Some(.Play(.Next)) }
+    if are(words, PREVIOUS) { return .Some(.Play(.Previous)) }
+    .None
+}
+
+priv fn state(words: [onset.engine.helper.ask.words.Word]) -> Option<Part> {
+    if are(words, BATTERY) { return .Some(.Battery) }
+    if are(words, STORAGE) { return .Some(.Storage) }
+    if are(words, VOLUME) { return .Some(.Volume) }
+    if are(words, ALL) { return .Some(.All) }
+    .None
+}
+
+priv fn volume(words: [onset.engine.helper.ask.words.Word]) -> Option<Turn> {
+    if are(words, MUTE) { return .Some(Turn { is_muted: .Some(true) }) }
+    if are(words, UNMUTE) { return .Some(Turn { is_muted: .Some(false) }) }
+    // "Volume 40" and "turn the volume down to 20%"
+    if onset.engine.helper.ask.words.furthest(words, 0, [SET, "volume"]) is .Some(at) && level(words, at) is .Some(percent) { return .Some(Turn { to: .Some(percent), is_muted: if percent > 0 { .Some(false) } else { .None } }) }
+    // "Turn it up a bit", "a little louder", "volume up by 20"
+    let start = onset.engine.helper.ask.words.furthest(words, 0, [LITTLE, LOT]) ?? 0
+    for (patterns, sign) in [(UP, 1i64), (DOWN, -1i64)] {
+        if ends(words[start..], patterns) is .Some(length) {
+            let end = start + length
+            let step: Option<i64> = if start > 0 && end == words.len() { size(words[..start]) } else if start == 0 { steps(words[end..]) } else { .None }
+            if step is .Some(by) { return .Some(Turn { by: sign * by, is_muted: if sign > 0 { .Some(false) } else { .None } }) }
+        }
+    }
+    .None
+}
+
+priv fn size(words: [onset.engine.helper.ask.words.Word]) -> Option<i64> {
+    if words.is_empty() { return .Some(10) }
+    if onset.engine.helper.ask.words.follows(words, 0, LITTLE) is .Some(end) && end == words.len() { return .Some(5) }
+    if onset.engine.helper.ask.words.follows(words, 0, LOT) is .Some(end) && end == words.len() { return .Some(25) }
+    .None
+}
+
+/// How far, behind the order.
+priv fn steps(words: [onset.engine.helper.ask.words.Word]) -> Option<i64> {
+    if onset.engine.helper.ask.words.at(words, 0) == "by" && level(words, 1) is .Some(by) { return .Some(by.to_i64()) }
+    let more = if words.len() > 1 && words[words.len() - 1].low == "more" { words.len() - 1 } else { words.len() }
+    size(words[..more])
+}
+
+/// Up to 100, at the end.
+priv fn level(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<u64> {
+    let last = onset.engine.helper.ask.words.at(words, from)
+    if from + 1 == words.len() {
+        match last {
+            "max" | "maximum" | "full" => return .Some(100)
+            "half" => return .Some(50)
+            "min" | "minimum" => return .Some(1)
+            _ => ()
+        }
+    }
+    let percent: Option<i64> = if last.ends_with("%") {
+        if from + 1 == words.len() { onset.engine.helper.ask.words.whole(last[..last.len() - 1]) } else { .None }
+    } else if onset.engine.helper.ask.words.number(words, from) is .Some(it) && (it.end == words.len() || onset.engine.helper.ask.words.follows(words, it.end, "percent|per_cent") == .Some(words.len())) {
+        .Some(it.value)
+    } else {
+        .None
+    }
+    if percent is .Some(value) && value >= 0 && value <= 100 { .Some(value.to_u64()) } else { .None }
+}
+
+// The cards
+
+@derive(std.Json, Copy, Eq)
+pub enum Of { Battery, Storage, Volume }
+
+/// A bar that is filled from 0 to 1.
+@derive(std.Json, Eq)
+pub struct Gauge {
+    pub of: Of
+    /// Both are empty when the title of the card says it.
+    pub name: str
+    pub value: str
+    pub part: f64
+    pub label: str
+}
+
+@derive(std.Json, Eq)
+pub struct Mac { pub gauges: Vec<Gauge> }
+
+struct Told { alert: onset.engine.helper.Alert, show: Option<Mac> = .None }
+
+/// What a gauge says, as the title of a card and the line below it.
+priv struct Words { title: str, line: str, value: str }
+
+priv fn Battery.words(b: Battery) -> Words {
+    let line: str = if b.is_charging {
+        if b.minutes is .Some(minutes) && minutes > 0 { onset.core.copy.battery_time(minutes, true) } else { onset.core.copy.MAC_CHARGING }
+    } else if b.is_plugged_in {
+        if b.percent >= 100 { onset.core.copy.MAC_FULL } else { onset.core.copy.MAC_PLUGGED_IN }
+    } else if b.minutes is .Some(minutes) && minutes > 0 {
+        onset.core.copy.battery_time(minutes, false)
+    } else {
+        onset.core.copy.MAC_ON_BATTERY
+    }
+    Words { title: onset.core.copy.battery_title(b.percent), line, value: "${b.percent}%" }
+}
+
+priv fn Storage.words(s: Storage) -> Words {
+    let free = onset.core.copy.storage_free(onset.core.copy.storage_size(s.free))
+    Words { title: free.clone(), line: onset.core.copy.storage_of(onset.core.copy.storage_size(s.all)), value: free }
+}
+
+priv fn Volume.words(v: Volume) -> Words {
+    let title: str = if v.is_muted { onset.core.copy.MAC_MUTED } else { onset.core.copy.volume_title(v.percent) }
+    Words { title, line: if v.is_muted { onset.core.copy.volume_title(v.percent) } else { "" }, value: if v.is_muted { onset.core.copy.MAC_MUTED } else { "${v.percent}%" } }
+}
+
+priv fn share(part: u64, all: u64) -> f64 { if all == 0 { 0.0 } else { std.num.min(part, all).to_f64() / all.to_f64() } }
+
+priv fn one(of: Of, name: str, words: Words, part: f64, is_alone: bool) -> Told {
+    let label = if is_alone { "${words.title}. ${words.line}" } else { "$name: ${words.value}" }
+    Told {
+        alert: onset.engine.helper.ask.card(.List, words.title, words.line)
+        show: .Some(Mac { gauges: [Gauge { of, name: if is_alone { "" } else { name.clone() }, value: if is_alone { "" } else { words.value.clone() }, part, label }] })
+    }
+}
+
+priv fn of_battery(b: Battery, is_alone: bool) -> Told { one(.Battery, onset.core.copy.MAC_BATTERY, b.words(), share(b.percent, 100), is_alone) }
+
+/// The bar is what is taken.
+priv fn of_storage(s: Storage, is_alone: bool) -> Told { one(.Storage, onset.core.copy.MAC_STORAGE, s.words(), share(s.all.saturating_sub(s.free), s.all), is_alone) }
+
+fn of_volume(v: Volume, is_alone: bool) -> Told { one(.Volume, onset.core.copy.MAC_VOLUME, v.words(), if v.is_muted { 0.0 } else { share(v.percent, 100) }, is_alone) }
+
+fn no_volume() -> onset.engine.helper.Alert { onset.engine.helper.ask.card(.Hint, onset.core.copy.MAC_NO_VOLUME, onset.core.copy.MAC_NO_VOLUME_ABOUT) }
+
+fn wifi() -> onset.engine.helper.Alert { onset.engine.helper.ask.card(.Hint, onset.core.copy.MAC_WIFI, onset.core.copy.MAC_WIFI_ABOUT) }
+
+fn told(part: Part, state: State) -> Told {
+    match part {
+        .Battery => if state.battery is .Some(it) { of_battery(it, true) } else { Told { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.MAC_NO_BATTERY, "") } }
+        .Storage => if state.storage is .Some(it) { of_storage(it, true) } else { Told { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.LOOK_FAILED, onset.core.copy.ASK_TRY_AGAIN) } }
+        .Volume => if state.volume is .Some(it) { of_volume(it, true) } else { Told { alert: no_volume() } }
+        .All => {
+            let gauges: Vec<Gauge> = []
+            let rows: Vec<onset.engine.helper.Row> = []
+            let all: Vec<Told> = []
+            if state.battery is .Some(it) { all.push(of_battery(it, false)) }
+            if state.storage is .Some(it) { all.push(of_storage(it, false)) }
+            if state.volume is .Some(it) { all.push(of_volume(it, false)) }
+            for one in all {
+                if one.show is .Some(mac) {
+                    for gauge in mac.gauges {
+                        rows.push(onset.engine.helper.Row { when: gauge.name.clone(), title: gauge.value.clone() })
+                        gauges.push(gauge.clone())
+                    }
+                }
+            }
+            if gauges.is_empty() { return Told { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.LOOK_FAILED, onset.core.copy.ASK_TRY_AGAIN) } }
+            Told { alert: onset.engine.helper.Alert { rows, ..onset.engine.helper.ask.card(.List, onset.core.copy.MAC_NAME, "") }, show: .Some(Mac { gauges }) }
+        }
+    }
+}
+
+fn played(it: Played) -> onset.engine.helper.Alert {
+    match it {
+        .Done { play, title, by } => {
+            let what: str = match play {
+                .Play => onset.core.copy.MUSIC_PLAYING
+                .Pause => onset.core.copy.MUSIC_PAUSED
+                .Next => onset.core.copy.MUSIC_NEXT
+                .Previous => onset.core.copy.MUSIC_PREVIOUS
+            }
+            onset.engine.helper.ask.card(.Finished, what, if title.is_empty() { "" } else { onset.core.copy.music_song(onset.engine.helper.tidy(title, 80), onset.engine.helper.tidy(by, 60)) })
+        }
+        .NotOpen => onset.engine.helper.ask.card(.Hint, onset.core.copy.MUSIC_NOT_OPEN, onset.core.copy.MUSIC_NOT_OPEN_ABOUT)
+        .Silent => onset.engine.helper.ask.card(.Hint, onset.core.copy.MUSIC_SILENT, onset.core.copy.MUSIC_SILENT_ABOUT)
+        .Refused { app } => onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Failed, onset.core.copy.music_refused(app), onset.core.copy.MUSIC_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowAutomation)
+        .Failed { app } => onset.engine.helper.ask.card(.Failed, onset.core.copy.music_failed(app), onset.core.copy.ASK_TRY_AGAIN)
+    }
+}

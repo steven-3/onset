@@ -207,7 +207,7 @@ fn weekday(day: i64) -> i64 { left(day + 4, 7) }
 struct Date { year: i64, month: i64, day: i64 }
 
 /// The days from 1970 to a date, and back (Howard Hinnant's `days_from_civil`).
-priv fn days(year_of: i64, month: i64, day: i64) -> i64 {
+fn days(year_of: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year_of - 1 } else { year_of }
     let of_era = left(year, 400)
     let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1

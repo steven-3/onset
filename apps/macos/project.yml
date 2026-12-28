@@ -22,6 +22,8 @@ targets:
         com.apple.security.device.audio-input: true
         # For the calendars and the reminders.
         com.apple.security.personal-information.calendars: true
+        # For play, pause and skip in Music and Spotify, see docs/HELPER.md. macOS asks the user at the first one.
+        com.apple.security.automation.apple-events: true
     postBuildScripts:
       - name: Embed model workers
         basedOnDependencyAnalysis: false

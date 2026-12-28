@@ -27,6 +27,10 @@ test "it is the one that Onset took, and its name goes to no service" {
     talk.desk.talk_done(.Looked { id, found: .Shot { width: 800, height: 500 } }, TEN)
     assert talk.title() == onset.core.copy.SHOT_LAST && talk.desk.threads_view(TEN).show is .Some(.Shot(it)) && it.name == "Two.png" && it.width == 800
     assert talk.say("How far is the moon?") is .Ask { user, .. } && !user.contains("Two.png")
+    // "Open" is not only for apps.
+    let .Look { id, .. } = talk.say("Open my latest screenshot") else { assert false }
+    talk.desk.talk_done(.Looked { id, found: .Shot { width: 800, height: 500 } }, TEN)
+    assert talk.say("Open Spotify") is .FindApp
     // Moved or thrown away since.
     let .Look { id, .. } = talk.say("Show me my last screenshot") else { assert false }
     talk.desk.talk_done(.Looked { id, found: .Nothing }, TEN)

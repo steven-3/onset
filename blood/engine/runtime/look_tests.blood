@@ -1,0 +1,32 @@
+namespace onset.engine.runtime
+
+priv const POLICY: onset.core.settings.HistoryPolicy = onset.core.settings.HistoryPolicy { enabled: true, max_entries: .None, retention_days: .None }
+
+priv fn dictation(i: u64, text: str) -> onset.core.history.HistoryEntry { onset.core.history.HistoryEntry { id: onset.core.ids.HistoryId { text: "made-up $i" }, created_at: 1_000_000 + i * 1000, raw_text: text.clone(), final_text: text.clone(), mode: onset.core.ids.ModeId.raw(), model: onset.core.ids.ModelId { text: "made-up" }, app: .None, audio_ms: 1000, timings: onset.core.history.Timings {} } }
+
+priv fn wanted(words: str) -> onset.engine.helper.ask.recall.Wanted {
+    let .Some(it) = onset.engine.helper.ask.recall.understand(words, onset.engine.helper.agenda.Zone {}, 2_000_000) else { assert false }
+    it
+}
+
+/// The dictations that are found, one a line.
+priv fn found(words: str, store: onset.engine.history_store.Store) -> str needs { onset.engine.history_store.System } {
+    let .Some(memory) = remember(wanted(words), { query => (try store.query(query, POLICY)).ok() }) else { return "nobody could read it" }
+    std.text.join([one.text.clone() for one in memory.all], "\n")
+}
+
+test "a dictation is found behind many others, in the file of History" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-recall-")?
+        defer { let _: Option<()> = try folder.close() }
+        let store = onset.engine.history_store.Store { path: "${folder.path()}/history.jsonl" }
+        let _ = store.append(dictation(0, "The landlord wants the invoice."), POLICY)?
+        let last = PAGE.to_u64() + 20
+        for i in 1..=last { let _ = store.append(dictation(i, "The landlord, number $i."), POLICY)? }
+        // History looks for the longer word, and that is in all of them.
+        std.test.assert_eq("two words", found("What did I say about the landlord and the invoice?", store), "The landlord wants the invoice.")
+        std.test.assert_eq("the last", found("What did I just dictate?", store), "The landlord, number $last.")
+        std.test.assert_eq("nothing", found("What did I say about the garden?", store), "")
+        assert remember(wanted("What did I just dictate?"), { _ => .None }) is .None
+    }
+}

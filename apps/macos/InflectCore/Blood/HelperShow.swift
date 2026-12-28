@@ -7,6 +7,8 @@ public enum FfiShow: Hashable, Sendable {
     case pictures(FfiShownPictures)
     case map(FfiShownMap)
     case shot(FfiShownShot)
+    case dictations(FfiShownDictations)
+    case mac(FfiShownMac)
 }
 
 extension FfiShow: Decodable {
@@ -18,6 +20,8 @@ extension FfiShow: Decodable {
         case "Pictures": self = .pictures(try it.field("0"))
         case "Map": self = .map(try it.field("0"))
         case "Shot": self = .shot(try it.field("0"))
+        case "Dictations": self = .dictations(try it.field("0"))
+        case "Mac": self = .mac(try it.field("0"))
         default: throw it.unknown
         }
     }
@@ -31,6 +35,8 @@ extension FfiShow: Encodable {
         case .pictures(let it): try encoder.variant("Pictures") { try $0.put("0", it) }
         case .map(let it): try encoder.variant("Map") { try $0.put("0", it) }
         case .shot(let it): try encoder.variant("Shot") { try $0.put("0", it) }
+        case .dictations(let it): try encoder.variant("Dictations") { try $0.put("0", it) }
+        case .mac(let it): try encoder.variant("Mac") { try $0.put("0", it) }
         }
     }
 }
@@ -148,13 +154,49 @@ public struct FfiShownShot: Hashable, Sendable, Codable {
     public var label: String
 }
 
-/// For `Engine.look`, but a map and a screenshot, which the app fetches itself.
+/// What the user dictated before, from History on this Mac.
+public struct FfiShownDictations: Hashable, Sendable, Codable {
+    public struct Dictation: Hashable, Sendable, Codable {
+        public struct Piece: Hashable, Sendable, Codable {
+            public var text: String
+            /// It was looked for.
+            public var isFound: Bool
+        }
+        public var when: String
+        public var app: String
+        /// The words around those that were looked for.
+        public var pieces: [Piece]
+        /// All of it, for the clipboard.
+        public var text: String
+        public var label: String
+    }
+    public var all: [Dictation]
+}
+
+/// How this Mac is, as bars.
+public struct FfiShownMac: Hashable, Sendable, Codable {
+    public enum Of: String, Sendable, Codable { case battery = "Battery", storage = "Storage", volume = "Volume" }
+    public struct Gauge: Hashable, Sendable, Codable {
+        public var of: Of
+        /// Both are empty when the title of the card says it.
+        public var name: String
+        public var value: String
+        /// From 0 to 1.
+        public var part: Double
+        public var label: String
+    }
+    public var gauges: [Gauge]
+}
+
+/// For `Engine.look`, but a map, a screenshot and the state of the Mac, which the app fetches itself.
 public enum FfiLook: Hashable, Sendable {
     case weather(place: String)
     case pictures(subject: String, most: UInt64)
     /// `what` is empty for the place itself.
     case map(what: String, place: String)
     case shot(path: String)
+    case dictations(FfiRecall)
+    case mac(FfiMacPart)
 }
 
 extension FfiLook: Decodable {
@@ -165,6 +207,8 @@ extension FfiLook: Decodable {
         case "Pictures": self = .pictures(subject: try it.field("subject"), most: try it.field("most"))
         case "Map": self = .map(what: try it.field("what"), place: try it.field("place"))
         case "Shot": self = .shot(path: try it.field("path"))
+        case "Dictations": self = .dictations(try it.field("0"))
+        case "Mac": self = .mac(try it.field("0"))
         default: throw it.unknown
         }
     }
@@ -177,6 +221,116 @@ extension FfiLook: Encodable {
         case let .pictures(subject, most): try encoder.variant("Pictures") { try $0.put("subject", subject); try $0.put("most", most) }
         case let .map(what, place): try encoder.variant("Map") { try $0.put("what", what); try $0.put("place", place) }
         case .shot(let path): try encoder.variant("Shot") { try $0.put("path", path) }
+        case .dictations(let it): try encoder.variant("Dictations") { try $0.put("0", it) }
+        case .mac(let part): try encoder.variant("Mac") { try $0.put("0", part) }
+        }
+    }
+}
+
+/// What to look for in History. The engine made it and reads it again.
+public struct FfiRecall: Hashable, Sendable, Codable {
+    public var about: String
+    public var stems: [String]
+    public var from: UInt64
+    public var until: UInt64
+    public var when: String
+    public var isLast: Bool
+    /// What is found goes to the clipboard at once.
+    public var copies: Bool
+}
+
+public struct FfiMemory: Hashable, Sendable, Codable {
+    public struct Dictation: Hashable, Sendable, Codable {
+        public var text: String
+        public var at: UInt64
+        public var app: String
+        public init(text: String, at: UInt64, app: String) { (self.text, self.at, self.app) = (text, at, app) }
+    }
+    /// History is on.
+    public var isOn: Bool
+    public var all: [Dictation]
+    public var hasMore: Bool
+    public var isHidden: Bool
+    public var isCopied: Bool
+
+    public init(isOn: Bool = true, all: [Dictation] = [], hasMore: Bool = false, isHidden: Bool = false, isCopied: Bool = false) {
+        (self.isOn, self.all, self.hasMore, self.isHidden, self.isCopied) = (isOn, all, hasMore, isHidden, isCopied)
+    }
+}
+
+public enum FfiMacPart: String, Sendable, Codable { case battery = "Battery", storage = "Storage", volume = "Volume", all = "All" }
+
+public struct FfiBattery: Hashable, Sendable, Codable {
+    public var percent: UInt64
+    public var isPluggedIn: Bool
+    public var isCharging: Bool
+    /// Until it is empty, or full while it is charged.
+    public var minutes: UInt64?
+    public init(percent: UInt64, isPluggedIn: Bool, isCharging: Bool, minutes: UInt64?) {
+        (self.percent, self.isPluggedIn, self.isCharging, self.minutes) = (percent, isPluggedIn, isCharging, minutes)
+    }
+}
+
+public struct FfiStorage: Hashable, Sendable, Codable {
+    public var free: UInt64
+    public var all: UInt64
+    public init(free: UInt64, all: UInt64) { (self.free, self.all) = (free, all) }
+}
+
+public struct FfiVolume: Hashable, Sendable, Codable {
+    public var percent: UInt64
+    public var isMuted: Bool
+    public init(percent: UInt64, isMuted: Bool) { (self.percent, self.isMuted) = (percent, isMuted) }
+}
+
+public struct FfiMacState: Hashable, Sendable, Codable {
+    public var battery: FfiBattery?
+    public var storage: FfiStorage?
+    public var volume: FfiVolume?
+    public init(battery: FfiBattery? = nil, storage: FfiStorage? = nil, volume: FfiVolume? = nil) { (self.battery, self.storage, self.volume) = (battery, storage, volume) }
+}
+
+/// `to` goes before `by`. What is nil stays as it is.
+public struct FfiTurn: Hashable, Sendable, Codable {
+    public var to: UInt64?
+    public var by: Int64
+    public var isMuted: Bool?
+    public init(to: UInt64? = nil, by: Int64 = 0, isMuted: Bool? = nil) { (self.to, self.by, self.isMuted) = (to, by, isMuted) }
+}
+
+public enum FfiPlay: String, Sendable, Codable { case play = "Play", pause = "Pause", next = "Next", previous = "Previous" }
+
+/// What came of it.
+public enum FfiPlayed: Hashable, Sendable {
+    case done(play: FfiPlay, title: String, by: String)
+    case notOpen
+    case silent
+    case refused(app: String)
+    case failed(app: String)
+}
+
+extension FfiPlayed: Decodable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Done": self = .done(play: try it.field("play"), title: try it.field("title"), by: try it.field("by"))
+        case "NotOpen": self = .notOpen
+        case "Silent": self = .silent
+        case "Refused": self = .refused(app: try it.field("app"))
+        case "Failed": self = .failed(app: try it.field("app"))
+        default: throw it.unknown
+        }
+    }
+}
+
+extension FfiPlayed: Encodable {
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .done(play, title, by): try encoder.variant("Done") { try $0.put("play", play); try $0.put("title", title); try $0.put("by", by) }
+        case .notOpen: try encoder.plain("NotOpen")
+        case .silent: try encoder.plain("Silent")
+        case .refused(let app): try encoder.variant("Refused") { try $0.put("app", app) }
+        case .failed(let app): try encoder.variant("Failed") { try $0.put("app", app) }
         }
     }
 }
@@ -188,6 +342,8 @@ public enum FfiFound: Hashable, Sendable {
     case pictures([FfiFoundPicture])
     case map([FfiSpot])
     case shot(width: UInt64, height: UInt64)
+    case dictations(FfiMemory)
+    case mac(FfiMacState)
     case nothing
     case failed(FfiTrouble)
 }
@@ -200,6 +356,8 @@ extension FfiFound: Decodable {
         case "Pictures": self = .pictures(try it.field("0"))
         case "Map": self = .map(try it.field("0"))
         case "Shot": self = .shot(width: try it.field("width"), height: try it.field("height"))
+        case "Dictations": self = .dictations(try it.field("0"))
+        case "Mac": self = .mac(try it.field("0"))
         case "Nothing": self = .nothing
         case "Failed": self = .failed(try it.field("0"))
         default: throw it.unknown
@@ -214,6 +372,8 @@ extension FfiFound: Encodable {
         case .pictures(let all): try encoder.variant("Pictures") { try $0.put("0", all) }
         case .map(let all): try encoder.variant("Map") { try $0.put("0", all) }
         case let .shot(width, height): try encoder.variant("Shot") { try $0.put("width", width); try $0.put("height", height) }
+        case .dictations(let it): try encoder.variant("Dictations") { try $0.put("0", it) }
+        case .mac(let it): try encoder.variant("Mac") { try $0.put("0", it) }
         case .nothing: try encoder.plain("Nothing")
         case .failed(let why): try encoder.variant("Failed") { try $0.put("0", why) }
         }

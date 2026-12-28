@@ -200,6 +200,10 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Event | "Put lunch with Ada on my calendar tomorrow at 1", "add a dentist appointment on Friday at 3 for an hour", "schedule a call with Kim tomorrow from 3 to 4" | A new event in Calendar, with its day, its time and Undo. See Events by voice |
 | App or page | "Open Spotify", "launch Word", "open my calendar", "open github.com", "go to github dot com" | It opens. See Apps and pages |
 | Thread | "Open the thread that waits" | It opens |
+| Dictations | "What did I just dictate?", "What did I say about the landlord?", "Find what I dictated yesterday about the invoice", "Copy my last dictation" | See Dictations from History |
+| The Mac | "How much battery do I have left?", "How full is my disk?", "How is my Mac doing?" | See The Mac itself |
+| Volume | "Turn it up", "A bit quieter", "Set the volume to 40%", "Mute", "Undo that" | The card shows the volume as it is then |
+| Music | "Pause the music", "Play", "Next song" | In Music or Spotify, see The Mac itself |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads. A week, a weekend or a day ahead is shown as days, see Showing things. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
 | Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
@@ -315,6 +319,39 @@ Also not proven: a dictation with a real voice into a field of the card, with th
 - The whole name goes first, then a part of it, such as "Chrome" or "Word", then a few other names, such as "VS Code". Two that fit are named on the card and none opens. After "my" and "the" only the whole name counts. An uninstaller is never meant.
 - When no app fits, the card says so only for a clear order: "open" or "launch" and a name with a capital letter. "Open the door", "can you open Photoshop?" and "start over" are questions then.
 - A page needs its domain, with a known ending. It opens in the browser of the user, always with https. "main.rs", addresses of numbers, other schemes, ports, sign-ins and anything after "?" are refused and stay questions.
+
+## Dictations from History
+
+`blood/engine/helper/ask/recall.blood` understands them and makes the card. `Engine.look` (`blood/engine/runtime/look.blood`) finds them in History. Only the Blood engine does. It needs no switch beside Talk to Blood Buddy and **Save history**.
+
+- **All of it stays on this Mac.** Neither the question nor what is found goes to a service. The card has no words for the exchange that a follow-up takes along, so "How far is the moon?" after it goes out alone. Tests hold that for the desk and for the app.
+- "Dictate" is enough of a sign, with or without a time: "What did I dictate this morning?". "Say" and "mention" need what it was about. "What did I just say?", "What did I tell Kim?" and "What did I write about the trip?" stay questions, because they may mean something else. So does a sentence that wants more, such as "… and send it to Kim".
+- A dictation fits when it has all the words that were named, in any form ("invoice" finds "invoices"). The name of the app counts too, so "in Slack" works. There is no fuzzy search and no model. The title says what was looked for.
+- The times are those that are over: today and its parts, yesterday, last night, this and last week or month, a weekday, a date, "in the last two hours". "Since Monday" and "three days ago" are not understood, and make a question of it.
+- The newest four are shown, with the time, the app and the words around the first that fits. A click copies the whole dictation. "Copy my last dictation" copies at once, and the card shows what it was. "And yesterday?" and "what about the invoice?" go on from there.
+- A dictation at a password field is never shown or copied here, as in the menu. When it is the last one, the card says so. One that was cancelled is not "the last", but its words are found.
+- With History off the card says that, and looks at nothing. At most 5,000 entries that hold the longest of the words are read, the newest first.
+
+Not proven: a real voice, and a History of years.
+
+## The Mac itself
+
+`blood/engine/helper/ask/mac.blood` understands these, and `ThisMac.swift` reads and switches. Only the Blood engine does. What it says goes to no service.
+
+- **Battery**: IOKit's power sources (`IOPSCopyPowerSourcesInfo`), with the time that macOS expects. A Mac without a battery says so.
+- **Storage**: what the Finder calls available, with what macOS would clear for something important.
+- **Volume**: that of the output in use, through Core Audio, as with the volume keys. A step is 10%, "a bit" 5 and "a lot" 25. "Undo that" puts back what was there before. A display or a receiver often has a volume of its own that no program can change, and then the card says that. Where an output cannot be muted, it is turned to 0.
+- **Which Wi-Fi: left out.** Since macOS 14, `CWInterface.ssid` is empty unless the user lets the app know their location. Onset never asks for that, so the card says why and names the Wi-Fi menu.
+- None of these needs a permission.
+
+**Play, pause and skip** work in Music and Spotify, with the scripts that both offer (Apple events, run by `osascript`).
+
+- **Why not the media keys.** They would reach every app, also a video in a browser, and Onset may send them already. But there is one key for play and pause, and no public API tells whether something plays: "pause" could start music in the middle of a call, and Buddy could not say what he did. The framework that knows is private.
+- **Why macOS asks.** Another app can be controlled only with the user's permission. macOS asks once for each of the two, at the first such order and at no other time. Nothing else in Onset needs it. The entitlement is `com.apple.security.automation.apple-events`.
+- Only an app that runs is asked, so none starts by itself. The one that plays is meant. Buddy reads whether it plays before and after, with the title and the artist for the card. "Pause" with nothing playing does nothing and says so.
+- The scripts are fixed. Nothing that the user said is in them.
+
+Not proven: the real battery card on a MacBook, a change of the real volume, and everything with a real Music or Spotify, including the question of macOS. No check may touch the sound or the music of the person at the Mac. The script for Music was compiled against its dictionary. Spotify was not on the Mac where this was written.
 
 ## Timers
 

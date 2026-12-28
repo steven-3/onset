@@ -57,6 +57,7 @@ final class HelperAgent {
     var images: [String: CGImage] = [:]
     var looking: UInt64?
     lazy var places: any PlaceSource = engine.isDemo ? PlaceSample() : MapKitPlaces()
+    lazy var mac: any MacSource = engine.isDemo ? MacSample() : ThisMac()
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -565,8 +566,8 @@ final class HelperAgent {
     private func carryOut(_ words: String) {
         let settings = engine.settings
         let service = settings.providers.first { $0.id == settings.helper.answers && $0.isAService }?.name
-        // A reminder can be for a day of next year.
-        carry(out: desk.talked(words: words, choice: settings.helper.record, service: service, zone: FfiAgendaZone(days: 400), now: Self.now), words: words)
+        // A reminder can be for a day of next year, and a dictation was made on one of the last.
+        carry(out: desk.talked(words: words, choice: settings.helper.record, service: service, zone: FfiAgendaZone(past: 400, days: 400), now: Self.now), words: words)
     }
 
     private func carry(out order: FfiTalkOrder, words: String) {
@@ -590,6 +591,12 @@ final class HelperAgent {
         case .remind(let title, let due, let wholeDay): remind(title, due: due, wholeDay: wholeDay)
         case .ask(let id, let system, let user, let search, let window):
             answer(FfiThreadQuestion(id: id, system: system, user: user, search: search, window: window))
+        case .turn(let turn):
+            Task { [weak self, mac] in
+                let (before, now) = await mac.turn(turn)
+                self?.did(.turned(before: before, now: now))
+            }
+        case .play(let play): Task { [weak self, mac] in self?.did(.played(await mac.play(play))) }
         case .look(let id, let of): look(id, of: of)
         }
         refresh(question: words)
@@ -725,6 +732,7 @@ final class HelperAgent {
                 openSettings?()
             case .allowReminders: allow(in: "Reminders")
             case .allowScreen: allow(in: "ScreenCapture")
+            case .allowAutomation: allow(in: "Automation")
             case .seeWindow(let words):
                 engine.turn("helper.read_window", on: true)
                 return talked(words)

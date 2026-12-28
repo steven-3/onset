@@ -4,7 +4,8 @@
 /// A service gets what is in `Fetch` and nothing else. Only rules decide here, and what they do not know is a question.
 namespace onset.engine.helper.ask.look
 
-/// What the shell fetches: a map with the maps of the system, a screenshot from its file, everything else with `Engine.look`.
+/// What the shell fetches: a map with the maps of the system, a screenshot from its file, the state of the Mac from macOS,
+/// everything else with `Engine.look`.
 @derive(std.Json, Eq)
 pub enum Fetch {
     Weather { place: str }
@@ -13,6 +14,9 @@ pub enum Fetch {
     /// `what` is empty for the place itself.
     Map { what: str, place: str }
     Shot { path: str }
+    /// In History, on this computer. With `copies` the shell puts what was found on the clipboard, and says so.
+    Dictations(onset.engine.helper.ask.recall.Wanted)
+    Mac(onset.engine.helper.ask.mac.Part)
 }
 
 @derive(std.Json, Eq)
@@ -23,6 +27,8 @@ pub enum Found {
     Map(Vec<onset.engine.helper.ask.map.Spot>)
     /// It is there, and this large.
     Shot { width: u64, height: u64 }
+    Dictations(onset.engine.helper.ask.recall.Memory)
+    Mac(onset.engine.helper.ask.mac.State)
     Nothing
     Failed(onset.search.open.Trouble)
 }
@@ -35,6 +41,8 @@ enum Subject {
     Map(onset.engine.helper.ask.map.Wanted)
     /// Empty when Onset took none.
     Shot { path: str }
+    Dictations(onset.engine.helper.ask.recall.Wanted)
+    Mac(onset.engine.helper.ask.mac.Part)
 }
 
 struct Card {
@@ -47,7 +55,10 @@ struct Card {
 }
 
 /// What is to be looked up for these words. `last` is what the card on the screen is about.
-fn subject(words: str, last: Option<Subject>, today: i64) -> Option<Subject> {
+fn subject(words: str, last: Option<Subject>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Subject> {
+    let today = zone.day(now)
+    if last is .Some(.Dictations(before)) && onset.engine.helper.ask.recall.follow(before, words, zone, now) is .Some(it) { return .Some(.Dictations(it.clone())) }
+    if onset.engine.helper.ask.recall.understand(words, zone, now) is .Some(it) { return .Some(.Dictations(it.clone())) }
     if last is .Some(.Weather(before)) && onset.engine.helper.ask.weather.follow(before, words, today) is .Some(it) { return .Some(.Weather(it.clone())) }
     if last is .Some(.Pictures(before)) && onset.engine.helper.ask.picture.follow(before, words) is .Some(it) { return .Some(.Pictures(it.clone())) }
     if last is .Some(.Map(before)) && onset.engine.helper.ask.map.follow(before, words) is .Some(it) { return .Some(.Map(it.clone())) }
@@ -74,6 +85,8 @@ fn Subject.fetch(s: Subject) -> Option<Fetch> {
         .Pictures(it) => .Some(.Pictures { subject: it.subject.clone(), most: if it.are_several { onset.engine.helper.ask.picture.MOST } else { 1 } })
         .Map(it) => if it.place.is_empty() { .None } else { .Some(.Map { what: it.what.clone(), place: it.place.clone() }) }
         .Shot { path } => if path.is_empty() { .None } else { .Some(.Shot { path: path.clone() }) }
+        .Dictations(it) => .Some(.Dictations(it.clone()))
+        .Mac(part) => .Some(.Mac(part))
     }
 }
 
@@ -94,10 +107,10 @@ fn Subject.place(s: Subject) -> Option<str> {
     }
 }
 
-fn Subject.card(s: Subject, found: Found, twelve_hours: bool) -> Card {
+fn Subject.card(s: Subject, found: Found, zone: onset.engine.helper.agenda.Zone, now: u64) -> Card {
     match (s, found) {
         (_, .Failed(why)) => Card { alert: failed(why), can_ask_again: true }
-        (.Weather(wanted), .Weather(it)) => if onset.engine.helper.ask.weather.told(wanted, it, twelve_hours) is .Some(told) {
+        (.Weather(wanted), .Weather(it)) => if onset.engine.helper.ask.weather.told(wanted, it, zone.twelve_hours) is .Some(told) {
             Card { alert: told.alert.clone(), show: .Some(.Weather(told.show.clone())), words: told.words() }
         } else {
             Card { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.WEATHER_TOO_FAR, onset.core.copy.WEATHER_TOO_FAR_ABOUT) }
@@ -116,6 +129,16 @@ fn Subject.card(s: Subject, found: Found, twelve_hours: bool) -> Card {
             Card { alert: it.alert.clone(), show: .Some(.Shot(it.show.clone())) }
         }
         (.Shot { .. }, _) => Card { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.SHOT_GONE, onset.core.copy.SHOT_GONE_ABOUT) }
+        // Neither has words for a question after it: what somebody dictated, and how their Mac is, goes to no service.
+        (.Dictations(wanted), .Dictations(memory)) => {
+            let it = onset.engine.helper.ask.recall.told(wanted, memory, zone, now)
+            Card { alert: it.alert.clone(), show: if it.show is .Some(all) { .Some(.Dictations(all.clone())) } else { .None } }
+        }
+        (.Mac(part), .Mac(state)) => {
+            let it = onset.engine.helper.ask.mac.told(part, state)
+            Card { alert: it.alert.clone(), show: if it.show is .Some(mac) { .Some(.Mac(mac.clone())) } else { .None } }
+        }
+        (.Dictations(_), _) | (.Mac(_), _) => Card { alert: failed(.Failed) }
         (.Weather(wanted), _) => Card { alert: onset.engine.helper.ask.card(.Failed, onset.core.copy.weather_unknown(wanted.place), ""), can_ask_again: true }
     }
 }
@@ -133,7 +156,7 @@ priv fn failed(why: onset.search.open.Trouble) -> onset.engine.helper.Alert {
 }
 
 /// The user asked about `it`, and it can be looked up.
-fn onset.engine.helper.Desk.look(mut d: onset.engine.helper.Desk, it: Subject, words: str, service: str, twelve_hours: bool, now: u64) -> onset.engine.helper.ask.Order {
+fn onset.engine.helper.Desk.look(mut d: onset.engine.helper.Desk, it: Subject, words: str, service: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.Order {
     let subject = it.completed(d.agenda.choice, d.ask.last_shot)
     let .Some(of) = subject.fetch() else {
         d.ask.show(subject.missing(), now)
@@ -141,6 +164,6 @@ fn onset.engine.helper.Desk.look(mut d: onset.engine.helper.Desk, it: Subject, w
         return .Nothing
     }
     d.ask.earlier.subject = .Some(subject.clone())
-    let id = d.ask.wait_for_look(words, service, subject, twelve_hours)
+    let id = d.ask.wait_for_look(words, service, subject, zone)
     .Look { id, of: of.clone() }
 }

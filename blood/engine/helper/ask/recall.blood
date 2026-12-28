@@ -1,0 +1,457 @@
+/// "What did I just dictate?", "what did I say about the landlord?", "copy my last dictation": found in History, on this
+/// computer. What was found is on the card and nowhere else: no service gets it, not even with a question after it.
+///
+/// "Say" may be about anything that was said, so it needs "about". "Tell" and "write" stay questions.
+namespace onset.engine.helper.ask.recall
+
+/// So many are on a card.
+pub const MOST: u64 = 4
+priv const EXCERPT: u64 = 130
+/// Of one that is alone on its card.
+priv const EXCERPT_ALONE: u64 = 400
+/// What stands before the first word that fits.
+priv const BEFORE: u64 = 40
+priv const ABOUT_CHARS: u64 = 48
+priv const MOST_WORDS: u64 = 6
+/// JSON has no larger whole number that every reader keeps as it is.
+const FOREVER: u64 = 9_007_199_254_740_991
+
+/// What to look for. `Engine.look` does it.
+@derive(std.Json, Eq)
+pub struct Wanted {
+    /// "about the landlord", for the title.
+    pub about: str = ""
+    /// How the words begin that have to be in it. Without any, all fit.
+    pub stems: Vec<str> = []
+    pub from: u64 = 0
+    pub until: u64 = FOREVER
+    /// "yesterday"
+    pub when: str = ""
+    /// Only the newest.
+    pub is_last: bool = false
+    /// It goes to the clipboard at once.
+    pub copies: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct Dictation {
+    /// All of it, as it was written.
+    pub text: str
+    pub at: u64
+    pub app: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Memory {
+    pub is_on: bool = true
+    /// The newest first.
+    pub all: Vec<Dictation> = []
+    pub has_more: bool = false
+    /// The newest was made at a password field.
+    pub is_hidden: bool = false
+    /// The shell has put it on the clipboard.
+    pub is_copied: bool = false
+}
+
+// What was said
+
+priv const LAST: str = "last|latest|newest|most_recent|previous"
+priv const IT: str = "dictation|dictated_text|thing_i_dictated|thing_i_said|words_i_dictated"
+priv const JUST: str = "what_i_just_dictated|what_i_dictated_last|what_i_last_dictated|what_i_dictated_just_now|what_ive_just_dictated|what_i_just_said"
+priv const COPY: [str; 2] = [
+    "copy|put|get my|the|that LAST IT on|onto|to|in|into? the|my? clipboard?"
+    "copy|put|get JUST on|onto|to|in|into? the|my? clipboard?"
+]
+priv const NEWEST: [str; 5] = [
+    "what did|have i just|last dictate|dictated just_now|again?"
+    "what did i dictate just_now|last|a_moment_ago|a_minute_ago|a_second_ago"
+    "whats|what_is|what_was|show|show_me|show_us|read|read_me|find|find_me|get|get_me|give_me|tell_me|see? my|the LAST IT again?"
+    "show|show_me|tell_me|find|read_me|get|give_me JUST again?"
+    "what was it? that? i just dictated"
+]
+/// Several, or one that has something in it.
+priv const LIST: str = "show|show_me|show_us|find|find_me|list|get|get_me|give_me|search|search_for|look_for|look_up|look_through|what_are|what_were? my|all_my|the|all_the|all|a|that|any? last|latest|recent|newest|most_recent? two|three|four|five|2|3|4|5|few? dictations|dictation"
+priv const DICTATED: [str; 4] = [
+    "what did|have i dictate|dictated"
+    "show|show_me|find|find_me|get|get_me|give_me|search_for|look_for|look_up|list what|everything|anything|all|something? i dictated|have_dictated|ive_dictated"
+    "find|show|show_me|get|look_for|search_for me? the|that dictation|thing|note|text|message where|in_which i dictated"
+    "did|have i dictate|dictated anything|something|a_note"
+]
+priv const SAID: [str; 4] = [
+    "what did|have i say|said|mention|mentioned"
+    "show|show_me|find|find_me|get|get_me|give_me|search_for|look_for|look_up what|everything|anything|all|something? i said|have_said|ive_said|mentioned"
+    "find|show|show_me|get|look_for|search_for me? the|that dictation|dictations where i talk|talked|spoke|said_something"
+    "did|have i say|said|mention|mentioned anything|something"
+]
+/// What was mentioned follows at once.
+priv const MENTIONED: [str; 2] = [
+    "when|where did i last? mention"
+    "find|show|show_me|get|look_for|search_for me? the|that|my dictation|dictations where|in_which i mention|mentioned"
+]
+priv const ABOUT: str = "about|regarding|concerning"
+priv const WITH: str = "with|containing|that_mention|that_mentions|mentioning the? word|words?"
+
+priv fn said(pattern: str) -> str { pattern.replace("LAST", LAST).replace("IT", IT).replace("JUST", JUST) }
+
+priv fn are(words: [onset.engine.helper.ask.words.Word], patterns: [str]) -> bool {
+    for pattern in patterns { if onset.engine.helper.ask.words.follows(words, 0, said(pattern)) is .Some(end) && end == words.len() { return true } }
+    false
+}
+
+/// What is wanted from History, when that is all that these words are about.
+fn understand(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    // "Just now" and "last" can also be a part of what is meant.
+    for to in [range.to, all.len()] {
+        if range.from >= to { continue }
+        let words = all[range.from..to]
+        if are(words, COPY) { return .Some(Wanted { is_last: true, copies: true }) }
+        if are(words, NEWEST) { return .Some(Wanted { is_last: true }) }
+    }
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    // "Copy what I said about the landlord" shows them, and a click copies the right one.
+    let start = onset.engine.helper.ask.words.follows(words, 0, "copy") ?? 0
+    let is_copy = start > 0
+    if onset.engine.helper.ask.words.furthest(words, 0, MENTIONED) is .Some(from) { return of(words, from, Wanted {}, zone, now) }
+    if is_copy && onset.engine.helper.ask.words.follows(words, start, "what|everything i dictated|said") is .Some(from) { return rest(words, from, false, zone, now) }
+    if onset.engine.helper.ask.words.furthest(words, 0, DICTATED) is .Some(from) { return rest(words, from, true, zone, now) }
+    if onset.engine.helper.ask.words.furthest(words, 0, SAID) is .Some(from) { return rest(words, from, false, zone, now) }
+    if onset.engine.helper.ask.words.follows(words, 0, LIST) is .Some(from) {
+        // "Dictation" alone is a word like any other.
+        if from == 1 { return .None }
+        return rest(words, from, words[from - 1].low == "dictations", zone, now)
+    }
+    .None
+}
+
+/// After "what did I dictate": a time, what it was about, or both in any order. `may_be_all`: neither is needed.
+priv fn rest(words: [onset.engine.helper.ask.words.Word], from: u64, may_be_all: bool, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let at = from
+    let wanted = Wanted {}
+    if past(words, at, zone, now) is .Some(span) {
+        wanted = span.wanted()
+        at = span.end
+    }
+    if at == words.len() { return if may_be_all { .Some(wanted) } else { .None } }
+    if onset.engine.helper.ask.words.furthest(words, at, [ABOUT, WITH]) is .Some(about) { return of(words, about, wanted, zone, now) }
+    // "In Slack", and not "in my sleep"
+    if may_be_all && words[at].low == "in" && at + 1 < words.len() && onset.core.strings.starts_upper(words[at + 1].written) {
+        let it = of(words, at + 1, wanted, zone, now)?
+        return .Some(Wanted { about: "in ${it.about["about ".len()..]}", ..it })
+    }
+    .None
+}
+
+/// The words from `from` on are what it has to be about, with a time behind them or without.
+priv fn of(words: [onset.engine.helper.ask.words.Word], from: u64, known: Wanted, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let wanted = known.clone()
+    let to = words.len()
+    if known.when.is_empty() {
+        for i in from + 1..words.len() {
+            if past(words, i, zone, now) is .Some(span) && span.end == words.len() {
+                wanted = span.wanted()
+                to = i
+                break
+            }
+        }
+    }
+    if from >= to || to - from > MOST_WORDS { return .None }
+    for word in words[from..to] {
+        if goes_on(word.low) { return .None }
+        if !is_small(word.low) { for part in parts(word.low) { wanted.stems.push(stem(part)) } }
+    }
+    if wanted.stems.is_empty() { return .None }
+    wanted.about = "about ${onset.engine.helper.tidy(onset.engine.helper.ask.words.written(words[from..to]), ABOUT_CHARS)}"
+    .Some(wanted)
+}
+
+/// The same with another time or about something else: "and yesterday?", "what about the invoice?"
+fn follow(last: Wanted, text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let start = onset.engine.helper.ask.words.follows(words, 0, "and|so|ok|okay? what_about|how_about|and")?
+    let to = onset.engine.helper.ask.wish.core(words).to
+    if start >= to { return .None }
+    let all = words[..to]
+    if past(all, start, zone, now) is .Some(span) && span.end == to { return .Some(Wanted { about: last.about.clone(), stems: last.stems.clone(), ..span.wanted() }) }
+    let from = onset.engine.helper.ask.words.follows(all, start, ABOUT) ?? start
+    of(all, from, Wanted {}, zone, now)
+}
+
+/// The user wants more than to find it, or means a time that nobody here understands.
+priv fn goes_on(word: str) -> bool {
+    match word {
+        "is" | "are" | "was" | "were" | "be" | "do" | "does" | "did" | "should" | "could" | "would" | "can" | "will" | "what" | "why" | "how" | "who" | "when" | "where" | "which" | "whether" | "if" | "because" | "so" | "then" | "than" |
+            "since" | "before" | "after" | "until" | "till" | "between" | "ago" | "send" | "translate" | "summarize" | "summarise" | "rewrite" | "turn" | "make" | "tell" | "explain" | "fix" | "paste" | "copy" | "delete" | "remove" | "add" |
+            "put" | "remind" | "write" | "read" | "wrong" => true
+        _ => false
+    }
+}
+
+priv fn is_small(word: str) -> bool {
+    match word {
+        "the" | "a" | "an" | "my" | "our" | "your" | "his" | "her" | "its" | "their" | "this" | "that" | "these" | "those" | "of" | "for" | "to" | "in" | "on" | "at" | "with" | "and" | "or" | "about" | "some" | "any" | "from" | "by" | "as" | "it" | "i" |
+            "me" | "we" | "you" | "he" | "she" | "they" | "them" | "him" | "us" | "all" | "thing" | "things" | "stuff" | "something" | "anything" | "everything" | "one" => true
+        _ => false
+    }
+}
+
+// When
+
+priv struct Span { from: u64, until: u64, name: str, end: u64 }
+
+priv fn Span.wanted(s: Span) -> Wanted { Wanted { from: s.from, until: s.until, when: s.name.clone() } }
+
+/// A time that is over, or began before now.
+priv fn past(words: [onset.engine.helper.ask.words.Word], from: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Span> {
+    let today = zone.day(now)
+    // From which hour to which, 28 being 4 in the next morning.
+    for (pattern, day, start, stop) in [
+        ("the day before yesterday", -2i64, 0i64, 24i64), ("yesterday morning", -1i64, 0i64, 12i64), ("yesterday afternoon", -1i64, 12i64, 18i64), ("yesterday evening|night", -1i64, 17i64, 28i64), ("last night", -1i64, 17i64, 28i64),
+        ("from|of? yesterday", -1i64, 0i64, 24i64), ("this morning", 0i64, 0i64, 12i64), ("this afternoon", 0i64, 12i64, 18i64), ("this evening", 0i64, 17i64, 24i64), ("tonight", 0i64, 17i64, 24i64), ("earlier|from|of? today", 0i64, 0i64, 24i64)
+    ] {
+        if onset.engine.helper.ask.words.follows(words, from, pattern) is .Some(end) {
+            let start_word = if words[from].low is "from" | "of" | "earlier" { from + 1 } else { from }
+            let name = std.text.join([word.low.clone() for word in words[start_word..end]], " ")
+            return .Some(Span { from: zone.at(today + day, start * 60), until: zone.at(today + day + stop / 24, stop % 24 * 60), name, end })
+        }
+    }
+    let monday = today - (onset.engine.helper.ask.when.weekday(today) + 6) % 7
+    if onset.engine.helper.ask.words.follows(words, from, "during|from? this week") is .Some(end) { return .Some(Span { from: zone.at(monday, 0), until: FOREVER, name: "this week", end }) }
+    if onset.engine.helper.ask.words.follows(words, from, "during|from? last week") is .Some(end) { return .Some(Span { from: zone.at(monday - 7, 0), until: zone.at(monday, 0), name: "last week", end }) }
+    let first = today - onset.engine.helper.ask.when.civil(today).day + 1
+    if onset.engine.helper.ask.words.follows(words, from, "during|from? this month") is .Some(end) { return .Some(Span { from: zone.at(first, 0), until: FOREVER, name: "this month", end }) }
+    if onset.engine.helper.ask.words.follows(words, from, "during|from? last month") is .Some(end) { return .Some(Span { from: zone.at(first - onset.engine.helper.ask.when.civil(first - 1).day, 0), until: zone.at(first, 0), name: "last month", end }) }
+    if onset.engine.helper.ask.words.follows(words, from, "in|during|within|over the last|past") is .Some(at) && of_now(words, at, now) is .Some(span) { return .Some(span) }
+    if weekday(words, from, zone, today) is .Some(span) { return .Some(span) }
+    date(words, from, zone, today)
+}
+
+/// "In the last hour", "in the past 3 days"
+priv fn of_now(words: [onset.engine.helper.ask.words.Word], from: u64, now: u64) -> Option<Span> {
+    let (count, at) = if onset.engine.helper.ask.words.number(words, from) is .Some(it) { (it.value, it.end) } else { (1i64, from) }
+    let word = onset.engine.helper.ask.words.at(words, at)
+    let minutes: u64 = match word {
+        "minute" | "minutes" => 1
+        "hour" | "hours" => 60
+        "day" | "days" => 24 * 60
+        "week" | "weeks" => 7 * 24 * 60
+        _ => return .None
+    }
+    if count < 1 { return .None }
+    let name = if at == from { "in the last $word" } else { "in the last $count $word" }
+    .Some(Span { from: now.saturating_sub(count.to_u64() * minutes * 60 * 1000), until: FOREVER, name, end: at + 1 })
+}
+
+/// The last one that is over: on a Monday, "on Monday" is a week ago.
+priv fn weekday(words: [onset.engine.helper.ask.words.Word], from: u64, zone: onset.engine.helper.agenda.Zone, today: i64) -> Option<Span> {
+    let at = onset.engine.helper.ask.words.follows(words, from, "on|from? last|this?") ?? from
+    let word = onset.engine.helper.ask.words.at(words, at)
+    for i in 0i64..7 {
+        let name: str = onset.engine.helper.ask.when.WEEKDAYS[i.to_u64()]
+        if onset.core.chars.lowercase(name) == word {
+            let day = today - ((onset.engine.helper.ask.when.weekday(today) - i + 6) % 7 + 1)
+            return .Some(Span { from: zone.at(day, 0), until: zone.at(day + 1, 0), name: "on $name", end: at + 1 })
+        }
+    }
+    .None
+}
+
+/// "On December 12", "in November": the last one that has begun.
+priv fn date(words: [onset.engine.helper.ask.words.Word], from: u64, zone: onset.engine.helper.agenda.Zone, today: i64) -> Option<Span> {
+    let at = onset.engine.helper.ask.words.follows(words, from, "on|in|from|during")?
+    let word = onset.engine.helper.ask.words.at(words, at)
+    let now = onset.engine.helper.ask.when.civil(today)
+    for i in 1i64..=12 {
+        let name: str = onset.engine.helper.ask.when.MONTHS[(i - 1).to_u64()]
+        if onset.core.chars.lowercase(name) != word { continue }
+        let next = onset.engine.helper.ask.words.at(words, at + 1)
+        let digits = onset.core.strings.trim_end_where(next, { c => std.text.is_alphabetic(c) })
+        if onset.engine.helper.ask.words.natural(digits) is .Some(number) && number >= 1 && number <= 31 {
+            let first = onset.engine.helper.ask.when.days(now.year, i, number.to_i64())
+            let day = if first > today { onset.engine.helper.ask.when.days(now.year - 1, i, number.to_i64()) } else { first }
+            return .Some(Span { from: zone.at(day, 0), until: zone.at(day + 1, 0), name: "on $name $number", end: at + 2 })
+        }
+        let year = if i > now.month { now.year - 1 } else { now.year }
+        return .Some(Span { from: zone.at(onset.engine.helper.ask.when.days(year, i, 1), 0), until: zone.at(onset.engine.helper.ask.when.days(year + i / 12, i % 12 + 1, 1), 0), name: "in $name", end: at + 1 })
+    }
+    .None
+}
+
+// What fits
+
+/// "Invoices" and "invoice" are one word, and so are "company" and "companies".
+priv fn stem(word: str) -> str {
+    if word.len() > 4 && word.ends_with("ies") { return word[..word.len() - 3].clone() }
+    if word.len() > 4 && word.ends_with("y") { return word[..word.len() - 1].clone() }
+    if word.len() > 3 && word.ends_with("s") && !word.ends_with("ss") { return word[..word.len() - 1].clone() }
+    word.clone()
+}
+
+/// The words in one of the text, in small letters: two in "re-invoice", one in "landlord's".
+priv fn parts(word: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let part = ""
+    for c in word.chars() {
+        if std.text.is_alphanumeric(c) {
+            onset.core.chars.push_lowercase(mut part, c)
+        } else if c != '\'' && c != '’' && !part.is_empty() {
+            all.push(part.clone())
+            part = ""
+        }
+    }
+    if !part.is_empty() { all.push(part) }
+    all
+}
+
+/// The start of a long word is enough: "renovat" for "renovation".
+priv fn fits(wanted: str, part: str) -> bool {
+    if part.byte(0) != wanted.byte(0) { return false }
+    let found = stem(part)
+    found == wanted || (wanted.len() >= 5 && found.starts_with(wanted))
+}
+
+/// All words that are wanted are in the text or in the name of the app.
+priv fn Wanted.fits(w: Wanted, text: str, app: str) -> bool {
+    if w.stems.is_empty() { return true }
+    let there = [false for _ in w.stems]
+    let left = w.stems.len()
+    for some in [text.clone(), app.clone()] {
+        for word in onset.core.strings.words(some) {
+            for part in parts(word) {
+                for i in 0..w.stems.len() {
+                    if !there[i] && fits(w.stems[i], part) {
+                        there[i] = true
+                        left -= 1
+                        if left == 0 { return true }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// What History itself can look for: every entry that fits has it.
+pub fn Wanted.needle(w: Wanted) -> Option<str> {
+    let longest = ""
+    for stem in w.stems { if stem.len() > longest.len() { longest = stem.clone() } }
+    if longest.is_empty() { .None } else { .Some(longest) }
+}
+
+/// Takes `entry` when it fits. Entries come from the newest to the oldest. `false` when no more are needed.
+pub fn Memory.take(mut m: Memory, wanted: Wanted, entry: onset.core.history.HistoryEntry) -> bool {
+    if entry.created_at < wanted.from { return false }
+    // What the user took back is not their last dictation. When they look for its words, they want it.
+    if entry.created_at >= wanted.until || onset.core.chars.trim(entry.final_text).len() == 0 || (wanted.is_last && entry.status is .Cancelled) { return true }
+    if entry.sensitive {
+        // The menu does not show it either.
+        m.is_hidden = m.is_hidden || wanted.is_last
+        return !wanted.is_last
+    }
+    let app = if entry.app is .Some(it) { it.app_name.clone() } else { "" }
+    if !wanted.fits(entry.final_text, app) { return true }
+    if m.all.len() == MOST {
+        m.has_more = true
+        return false
+    }
+    m.all.push(Dictation { text: entry.final_text.clone(), at: entry.created_at, app })
+    !wanted.is_last
+}
+
+// The card
+
+/// Dictations, each with a click that copies it.
+@derive(std.Json, Eq)
+pub struct Dictations { pub all: Vec<Shown> }
+
+@derive(std.Json, Eq)
+pub struct Shown {
+    pub when: str
+    pub app: str
+    /// The words around those that were looked for.
+    pub pieces: Vec<Piece>
+    /// All of it, for the clipboard.
+    pub text: str
+    pub label: str
+}
+
+@derive(std.Json, Eq)
+pub struct Piece { pub text: str, pub is_found: bool }
+
+struct Told { alert: onset.engine.helper.Alert, show: Option<Dictations> = .None }
+
+priv fn when(at: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
+    let day = zone.day(at)
+    let before = zone.day(now) - day
+    let clock = zone.clock(at)
+    if before <= 0 { return clock }
+    if before == 1 { return "${onset.core.copy.ASK_YESTERDAY} $clock" }
+    if before < 7 {
+        let name: str = onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()]
+        return "${name[..3]} $clock"
+    }
+    let date = onset.engine.helper.ask.when.civil(day)
+    let name: str = onset.engine.helper.ask.when.MONTHS[(date.month - 1).to_u64()]
+    if date.year == onset.engine.helper.ask.when.civil(zone.day(now)).year { "${name[..3]} ${date.day} $clock" } else { "${name[..3]} ${date.day}, ${date.year}" }
+}
+
+/// One line of at most about `most` letters, with the first word that fits near its start.
+priv fn excerpt(text: str, stems: [str], most: u64) -> Vec<Piece> {
+    let line = onset.engine.helper.tidy(text, std.u64.MAX)
+    let words = onset.core.strings.words(line)
+    let found = [parts(word).any({ part => stems.any({ stem => fits(stem, part) }) }) for word in words]
+    let first = found.find_index({ it => it }) ?? 0
+    let from = first
+    let before: u64 = 0
+    while from > 0 && (before + words[from - 1].len() < BEFORE || line.len() <= most) {
+        from -= 1
+        before += words[from].len() + 1
+    }
+    let pieces: Vec<Piece> = []
+    let run = if from > 0 { "… " } else { "" }
+    let is_run_found = false
+    let length: u64 = 0
+    let to = from
+    while to < words.len() && (length == 0 || length + words[to].len() <= most) {
+        if found[to] != is_run_found {
+            if !run.is_empty() { pieces.push(Piece { text: run, is_found: is_run_found }) }
+            run = ""
+            is_run_found = found[to]
+        }
+        run.push(words[to])
+        length += words[to].len() + 1
+        to += 1
+        if to < words.len() { run.push(" ") }
+    }
+    if to < words.len() { run.push("…") }
+    if !run.is_empty() { pieces.push(Piece { text: run, is_found: is_run_found }) }
+    pieces
+}
+
+priv fn plain(pieces: [Piece]) -> str {
+    let all = ""
+    for piece in pieces { all.push(piece.text) }
+    all
+}
+
+/// The card. Its words are for no service, so nothing else is made of them.
+fn told(wanted: Wanted, memory: Memory, zone: onset.engine.helper.agenda.Zone, now: u64) -> Told {
+    let what = if wanted.about.is_empty() || wanted.when.is_empty() { "${wanted.about}${wanted.when}" } else { "${wanted.about} ${wanted.when}" }
+    if !memory.is_on { return Told { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.HISTORY_OFF, onset.core.copy.RECALL_OFF_ABOUT) } }
+    if memory.is_hidden { return Told { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.RECALL_HIDDEN, onset.core.copy.RECALL_HIDDEN_ABOUT) } }
+    let count = memory.all.len()
+    if count == 0 { return Told { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.recall_title(0, what), onset.core.copy.RECALL_NONE_ABOUT) } }
+    let all: Vec<Shown> = []
+    for it in memory.all {
+        let pieces = excerpt(it.text, wanted.stems, if count == 1 { EXCERPT_ALONE } else { EXCERPT })
+        let time = when(it.at, zone, now)
+        all.push(Shown { label: onset.core.copy.recall_label(time, plain(pieces)), when: time, app: onset.engine.helper.tidy(it.app, 40), pieces, text: it.text.clone() })
+    }
+    let title = if !wanted.is_last { onset.core.copy.recall_title(count, what) } else if memory.is_copied { onset.core.copy.RECALL_COPIED } else if wanted.copies { onset.core.copy.RECALL_COPY_FAILED } else { onset.core.copy.RECALL_LAST }
+    let line = if memory.is_copied { "" } else if memory.has_more { onset.core.copy.RECALL_NEWEST } else if count == 1 { onset.core.copy.RECALL_COPY_ONE } else { onset.core.copy.RECALL_COPY_SOME }
+    let rows = [onset.engine.helper.Row { when: one.when.clone(), title: plain(one.pieces) } for one in all]
+    let mark: onset.engine.helper.Mark = if memory.is_copied { .Finished } else { .List }
+    Told { alert: onset.engine.helper.Alert { rows, ..onset.engine.helper.ask.card(mark, title, line) }, show: .Some(Dictations { all }) }
+}

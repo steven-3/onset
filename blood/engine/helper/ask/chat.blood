@@ -22,7 +22,7 @@ struct Chat {
     waiting: Vec<str> = []
     /// Until when the answer on the card is read, while words wait.
     read_until: Option<u64> = .None
-    /// A screenshot is taken, or a reminder or an event written.
+    /// A screenshot is taken, a reminder or an event written, or the volume or the music changed.
     is_order_out: bool = false
 }
 
@@ -95,4 +95,4 @@ pub fn onset.engine.helper.Desk.next_words(mut d: onset.engine.helper.Desk, now:
 }
 
 /// The shell carries out `order`, and says so with `talk_done`.
-pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } | .AddEvent { .. } | .RemoveEvent { .. } { d.ask.chat.is_order_out = true } }
+pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } | .AddEvent { .. } | .RemoveEvent { .. } | .Turn(_) | .Play(_) { d.ask.chat.is_order_out = true } }

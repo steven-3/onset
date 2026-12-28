@@ -18,7 +18,16 @@ extension HelperAgent {
                 if looking == id, let image { images = [path: image] }
                 return looked(.looked(id: id, found: image.map { .shot(width: UInt64($0.width), height: UInt64($0.height)) } ?? .nothing), id)
             }
+            if case .mac(let part) = of {
+                guard let self else { return }
+                return looked(.looked(id: id, found: .mac(await mac.state(part))), id)
+            }
             var done = await engine.look(id, of: of, desk: desk)
+            // The desk asked for it. One that was given up meanwhile found nothing.
+            if case .dictations(let wanted) = of, wanted.copies, case .looked(_, .dictations(var memory)) = done, let last = memory.all.first {
+                memory.isCopied = copyText(last.text)
+                done = .looked(id: id, found: .dictations(memory))
+            }
             if case .looked(_, .pictures(let all)) = done, let self { done = .looked(id: id, found: await load(all, id: id)) }
             self?.looked(done, id)
         }

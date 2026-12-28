@@ -1560,7 +1560,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         if face.draft != nil { return }
         if let show = face.show {
             let shown = displayed
-            show.draw(in: rect(width: face.width, height: face.height), lit: face.hover ?? face.press) { shown.reveal(through: $0) }
+            show.draw(in: rect(width: face.width, height: face.height), lit: face.hover ?? face.press, copied: face.copied) { shown.reveal(through: $0) }
             return
         }
         for (index, row) in card.rows.enumerated() {

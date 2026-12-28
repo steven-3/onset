@@ -589,6 +589,25 @@ final class AppSample: AppSource {
     }
 }
 
+/// Has a volume and a song of its own.
+final class MacSample: MacSource {
+    static let state = FfiMacState(battery: FfiBattery(percent: 62, isPluggedIn: false, isCharging: false, minutes: 198),
+                                   storage: FfiStorage(free: 96_400_000_000, all: 494_000_000_000), volume: FfiVolume(percent: 40, isMuted: false))
+    var state = MacSample.state
+    var played = FfiPlayed.silent
+    private(set) var plays: [FfiPlay] = []
+    func state(_ part: FfiMacPart) async -> FfiMacState { state }
+    func turn(_ turn: FfiTurn) async -> (before: FfiVolume?, now: FfiVolume?) {
+        let before = state.volume
+        state.volume = before.map { ThisMac.wanted(turn, from: $0) }
+        return (before, state.volume)
+    }
+    func play(_ play: FfiPlay) async -> FfiPlayed {
+        plays.append(play)
+        return played
+    }
+}
+
 /// Takes no picture of anything.
 final class ScreenshotSample: ScreenshotTaker {
     var answer = FfiTalkDone.shotSaved(path: "/made-up/Screenshot.png")

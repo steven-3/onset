@@ -137,6 +137,8 @@ pub enum Step {
     /// Opens System Settings where macOS allows it to add reminders, or to take screenshots.
     AllowReminders
     AllowScreen
+    /// The same for telling Music and Spotify what to do.
+    AllowAutomation
     /// Turns `helper.read_window` on and asks these words again.
     SeeWindow { words: str }
     /// The card has no button.

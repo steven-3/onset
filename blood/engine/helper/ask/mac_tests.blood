@@ -1,0 +1,126 @@
+namespace onset.engine.helper.ask.mac
+
+priv const TEN: u64 = 20_445 * 24 * 60 * 60 * 1000 + 10 * 60 * 60 * 1000
+
+priv fn says(words: str) -> str {
+    // Neither may take what the shared grammar means.
+    assert onset.engine.helper.ask.wish.understand(words) is .Question
+    let .Some(it) = understand(words) else { return "a question" }
+    match it {
+        .Show(.Battery) => "battery"
+        .Show(.Storage) => "storage"
+        .Show(.Volume) => "volume"
+        .Show(.All) => "mac"
+        .WiFi => "wifi"
+        .Play(.Play) => "play"
+        .Play(.Pause) => "pause"
+        .Play(.Next) => "next"
+        .Play(.Previous) => "previous"
+        .Turn(turn) => {
+            let muted: str = if turn.is_muted is .Some(is_muted) { if is_muted { " muted" } else { " loud" } } else { "" }
+            if turn.to is .Some(to) { "to $to$muted" } else { "by ${turn.by}$muted" }
+        }
+    }
+}
+
+test "how the Mac is" {
+    for (wanted, some) in [
+        ("battery", "How much battery do I have left? | Can you tell me how much battery I have left? | What’s my battery at? | What's my Mac's battery level? | Is my Mac charging? | Is my MacBook plugged in? | How long will my battery last? | Battery | battery status | How full is my battery? | How long until my battery is full?"),
+        ("storage", "How much storage do I have left? | How much disk space is left on my Mac? | How much free space do I have? | How much space is left on this Mac? | How full is my disk? | Is my disk almost full? | Am I running out of storage? | Storage left"),
+        ("volume", "What’s the volume? | What is my volume at? | How loud is my Mac? | Is my Mac muted? | volume"), ("mac", "How is my Mac doing? | How’s my Mac? | What’s the status of my Mac? | Mac status"),
+        ("wifi", "What Wi-Fi am I on? | Which wifi am I connected to? | What's my Wi-Fi called? | What's the name of this network?")
+    ] { for words in std.text.split(some, " | ") { std.test.assert_eq(words, says(words), wanted) } }
+}
+
+test "the volume" {
+    for (wanted, some) in [
+        ("by 10 loud", "Volume up | Turn it up | Turn the volume up, please | Turn up the music | Louder | Make it louder | Increase the volume | Can you turn up the volume?"), ("by -10", "Volume down | Turn it down | Turn the sound down | Quieter | Lower the volume"), ("by 5 loud", "A bit louder | Turn it up a little"),
+        ("by -25", "Turn the volume down a lot | Way quieter"), ("by 20 loud", "Turn it up by 20 | Volume up by 20 percent"), ("to 50 loud", "Set the volume to 50% | Volume 50 | Set the volume to fifty percent | Turn the volume up to half | Set the volume to 50 per cent"), ("to 100 loud", "Volume to max | Turn the volume up to 100"),
+        ("to 0", "Set the volume to zero"), ("by 0 muted", "Mute | Mute my Mac | Turn off the sound | Turn the sound off"), ("by 0 loud", "Unmute | Turn the sound back on")
+    ] { for words in std.text.split(some, " | ") { std.test.assert_eq(words, says(words), wanted) } }
+}
+
+test "play, pause and skip" {
+    for (wanted, some) in [("play", "Play | Play music | Play some music | Resume the music | Turn the music back on"), ("pause", "Pause | Pause the music | Stop the music | Can you pause this song? | Stop playing"), ("next", "Next song | Skip this song | Play the next track | Skip to the next one"), ("previous", "Previous song | Play the last song again | Go back one song")] { for words in std.text.split(some, " | ") { std.test.assert_eq(words, says(words), wanted) } }
+}
+
+test "what only resembles it stays a question" {
+    for words in [
+        "How much battery does an iPhone have?", "How do I save battery?", "Why is my battery empty?", "What is a battery?", "How much battery is left on my phone?", "How much storage does an iPhone have?", "How much space is there between two planets?", "What is storage?", "How do I free up storage on my Mac?", "What's the Wi-Fi password?",
+        "Why is my Wi-Fi slow?", "How do I connect to Wi-Fi?", "What’s the volume of a sphere?", "Set the volume to 200", "Set the volume to 5 minutes", "Turn the heating down", "Turn down the invitation", "Turn up the brightness", "Mute notifications", "Mute my microphone", "Mute Slack", "Next", "Skip", "Next song?",
+        "What is the next song?", "Play chess with me", "Play Yesterday by the Beatles", "Pause the timer", "Stop the video", "Resume", "Continue", "What does pause mean?", "How is my Mac made?", "How's my friend doing?", "Louder than what?", "Turn it off", "Set the volume", "Turn it up by a lot of money"
+    ] { std.test.assert_eq(words, says(words), "a question") }
+}
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), choice: onset.core.settings.HelperSettings = onset.core.settings.HelperSettings { talk: true } }
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order { t.desk.talked(words, t.choice, .Some("Made-up"), onset.engine.helper.agenda.Zone {}, TEN) }
+priv fn Talk.card(mut t: Talk) -> str { if t.desk.view(t.choice, onset.engine.helper.Screen { free: true, bar_free: true }, TEN).alert is .Some(alert) { "${alert.title} | ${alert.line}" } else { "no card" } }
+priv fn Talk.look(mut t: Talk, words: str, state: State) -> str {
+    let .Look { id, of: .Mac(_) } = t.say(words) else { return "no look" }
+    t.desk.talk_done(.Looked { id, found: .Mac(state) }, TEN)
+    t.card()
+}
+
+test "the cards say how it is, and none of it goes to a service" {
+    let talk = Talk {}
+    let battery = Battery { percent: 62, is_plugged_in: false, is_charging: false, minutes: .Some(198) }
+    for (now, card) in [
+        (battery, "Battery 62% | About 3 hours 20 minutes left."), (Battery { minutes: .None, ..battery }, "Battery 62% | Not plugged in."), (Battery { is_plugged_in: true, is_charging: true, minutes: .Some(58), ..battery }, "Battery 62% | Charging. Full in about 1 hour."),
+        (Battery { is_plugged_in: true, ..battery }, "Battery 62% | Plugged in, not charging."), (Battery { percent: 100, is_plugged_in: true, ..battery }, "Battery 100% | Plugged in and full.")
+    ] { std.test.assert_eq("battery", talk.look("How much battery do I have left?", State { battery: .Some(now) }), card) }
+    let .Ask { user, .. } = talk.say("Is that a lot?") else { assert false }
+    assert !user.contains("62") && !user.contains("battery")
+    std.test.assert_eq("no battery", talk.look("How much battery do I have left?", State {}), "This Mac has no battery | ")
+    let storage = Storage { free: 96_400_000_000, all: 494_000_000_000 }
+    std.test.assert_eq("storage", talk.look("How full is my disk?", State { storage: .Some(storage) }), "96 GB free | of 494 GB on this Mac")
+    std.test.assert_eq("all", talk.look("How is my Mac doing?", State { battery: .Some(battery), storage: .Some(storage), volume: .Some(Volume { percent: 40, is_muted: true }) }), "This Mac | ")
+    let .Some(.Mac(show)) = talk.desk.threads_view(TEN).show else { assert false }
+    assert std.text.join([gauge.label.clone() for gauge in show.gauges], ", ") == "Battery: 62%, Storage: 96 GB free, Volume: Muted" && show.gauges[2].part == 0.0 && show.gauges[1].part > 0.8
+    assert talk.say("What Wi-Fi am I on?") is .Nothing && talk.card().starts_with(onset.core.copy.MAC_WIFI)
+}
+
+test "the volume goes back as it was" {
+    let talk = Talk {}
+    let was = Volume { percent: 40, is_muted: false }
+    let .Turn(turn) = talk.say("Turn it up") else { assert false }
+    assert turn == Turn { by: 10, is_muted: .Some(false) }
+    talk.desk.talk_done(.Turned { before: .Some(was), now: .Some(Volume { percent: 50, is_muted: false }) }, TEN)
+    std.test.assert_eq("card", talk.card(), "Volume 50% | ")
+    let .Turn(back) = talk.say("Undo that") else { assert false }
+    assert back == Turn { to: .Some(40), is_muted: .Some(false) }
+    talk.desk.talk_done(.Turned { before: .None, now: .None }, TEN)
+    std.test.assert_eq("no volume", talk.card(), "${onset.core.copy.MAC_NO_VOLUME} | ${onset.core.copy.MAC_NO_VOLUME_ABOUT}")
+}
+
+test "a glance at the battery does not end what was talked about" {
+    let talk = Talk {}
+    let .Ask { id, .. } = talk.say("What is the capital of France?") else { assert false }
+    talk.desk.talk_done(.Answered { id, answer: "Paris." }, TEN)
+    let _ = talk.look("How much battery do I have left?", State { battery: .Some(Battery { percent: 62, is_plugged_in: false, is_charging: false }) })
+    let .Ask { user, .. } = talk.say("And of Spain?") else { assert false }
+    assert user.contains("Paris") && !user.contains("62")
+}
+
+test "what came of play, pause and skip" {
+    let talk = Talk {}
+    for (words, came, card) in [
+        ("Pause", Played.Done { play: .Pause, title: "Made-up Song", by: "Ada Example" }, "Paused | Made-up Song · Ada Example"), ("Play", Played.Done { play: .Play, title: "", by: "" }, "Playing | "), ("Next song", Played.Done { play: .Next, title: "Other Song", by: "" }, "Next song | Other Song"),
+        ("Pause", Played.Silent, "Nothing is playing | ${onset.core.copy.MUSIC_SILENT_ABOUT}"), ("Pause", Played.NotOpen, "${onset.core.copy.MUSIC_NOT_OPEN} | ${onset.core.copy.MUSIC_NOT_OPEN_ABOUT}"), ("Pause", Played.Refused { app: "Music" }, "Buddy may not control Music | ${onset.core.copy.MUSIC_REFUSED_ABOUT}"),
+        ("Pause", Played.Failed { app: "Music" }, "Music didn’t do that | ${onset.core.copy.ASK_TRY_AGAIN}")
+    ] {
+        assert talk.say(words) is .Play(_)
+        talk.desk.talk_done(.Played(came.clone()), TEN)
+        std.test.assert_eq(words, talk.card(), card)
+    }
+}
+
+test "in a chat the next words wait until the volume is changed" {
+    let talk = Talk {}
+    talk.desk.chat_started("Right Command")
+    let order = talk.say("Louder")
+    talk.desk.sent_out(order)
+    assert talk.desk.chat_waits("Louder") && talk.desk.next_words(TEN) is .None
+    talk.desk.talk_done(.Turned { before: .None, now: .Some(Volume { percent: 50, is_muted: false }) }, TEN)
+    let _ = talk.card()
+    assert talk.desk.next_words(TEN + 10_000) == .Some("Louder")
+}

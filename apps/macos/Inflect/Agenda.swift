@@ -222,9 +222,9 @@ extension Date {
 
 extension FfiAgendaZone {
     /// The zone of this Mac for the days that are read, or for more of them, with every change of the clock.
-    init(_ zone: TimeZone = .current, around now: Date = .now, days: Double = 17, locale: Locale = .current) {
+    init(_ zone: TimeZone = .current, around now: Date = .now, past: Double = 3, days: Double = 17, locale: Locale = .current) {
         let day: TimeInterval = 86_400
-        var since = now.addingTimeInterval(-3 * day)
+        var since = now.addingTimeInterval(-past * day)
         var offsets = [FfiAgendaOffset(since: 0, seconds: Int32(zone.secondsFromGMT(for: since)))]
         while let next = zone.nextDaylightSavingTimeTransition(after: since), next < now.addingTimeInterval(days * day) {
             offsets.append(FfiAgendaOffset(since: next.ms, seconds: Int32(zone.secondsFromGMT(for: next))))

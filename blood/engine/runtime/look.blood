@@ -18,9 +18,36 @@ pub fn Engine.look(e: Engine, of: onset.engine.helper.ask.look.Fetch, in_fahrenh
             .Ok(all) => if all.is_empty() { .Nothing } else { .Pictures(all.clone()) }
             .Err(why) => .Failed(why)
         }
-        // The maps and the files belong to the shell.
-        .Map { .. } | .Shot { .. } => .Failed(.Failed)
+        .Dictations(wanted) => match e.recall(wanted, is_wanted) {
+            .Some(it) => .Dictations(it.clone())
+            .None => .Failed(.Failed)
+        }
+        // The maps, the files and the state of the Mac belong to the shell.
+        .Map { .. } | .Shot { .. } | .Mac(_) => .Failed(.Failed)
     }
+}
+
+/// So many entries of History are read at once, and so many times.
+const PAGE: u32 = 200
+const MOST_PAGES: u64 = 25
+
+/// What fits in History, on this computer. None when it cannot be read, or nobody wants it any more.
+priv fn Engine.recall(e: Engine, wanted: onset.engine.helper.ask.recall.Wanted, is_wanted: () -> bool) -> Option<onset.engine.helper.ask.recall.Memory> {
+    if !e.settings().history.enabled { return .Some(onset.engine.helper.ask.recall.Memory { is_on: false }) }
+    remember(wanted, { query => if is_wanted() { (try e.query_history(query)).ok() } else { .None } })
+}
+
+/// `read` gives a page of History, or None to end it all.
+fn remember(wanted: onset.engine.helper.ask.recall.Wanted, read: onset.engine.history_store.Query -> Option<Vec<onset.core.history.HistoryEntry>>) -> Option<onset.engine.helper.ask.recall.Memory> {
+    let memory = onset.engine.helper.ask.recall.Memory {}
+    let before: Option<onset.core.ids.HistoryId> = .None
+    for _ in 0..MOST_PAGES {
+        let page = read(onset.engine.history_store.Query { search: wanted.needle(), limit: .Some(PAGE), before })?
+        for entry in page { if !memory.take(wanted, entry) { return .Some(memory) } }
+        if page.len() < PAGE.to_u64() { break }
+        before = .Some(page[page.len() - 1].id.clone())
+    }
+    .Some(memory)
 }
 
 /// One of the pictures that `look` found, as Wikipedia has it. Empty when it does not come.

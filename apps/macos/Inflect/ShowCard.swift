@@ -32,6 +32,10 @@ struct ShowLayout {
             parts = WeatherParts(weather, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width), left: left)
         case .pictures(let pictures):
             parts = PictureParts(PictureParts.items(pictures.all), source: pictures.source, images: images, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width), left: left)
+        case .dictations(let dictations):
+            parts = DictationParts(dictations, box: CGRect(x: left, y: below, width: right - left, height: 0))
+        case .mac(let mac):
+            parts = MacParts(mac, box: CGRect(x: left, y: below, width: right - left, height: 0))
         case .map(let map):
             parts = MapParts(map, images: images, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width))
         case .shot(let shot):
@@ -51,10 +55,10 @@ struct ShowLayout {
         spots.map { PillView.Control(name: $0.name, action: $0.action, frame: Self.turned($0.frame, in: card), row: true) }
     }
 
-    /// `lit` is what the pointer is on. `reveal` tells how much of a part shows whose lower edge is there, while the card opens.
-    func draw(in card: CGRect, lit: PillView.Action?, reveal: @escaping (CGFloat) -> CGFloat) {
+    /// `lit` is what the pointer is on, and `copied` says that a click on it copied something a moment ago. `reveal` tells how much of a part shows whose lower edge is there, while the card opens.
+    func draw(in card: CGRect, lit: PillView.Action?, copied: Bool, reveal: @escaping (CGFloat) -> CGFloat) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        parts.draw(Canvas(card: card, context: context, reveal: reveal), lit: lit)
+        parts.draw(Canvas(card: card, context: context, copied: copied, reveal: reveal), lit: lit)
     }
 
     /// AppKit counts from the bottom.
@@ -66,6 +70,7 @@ struct ShowLayout {
     struct Canvas {
         let card: CGRect
         let context: CGContext
+        let copied: Bool
         let reveal: (CGFloat) -> CGFloat
 
         func place(_ frame: CGRect) -> CGRect { ShowLayout.turned(frame, in: card) }
@@ -91,6 +96,16 @@ struct ShowLayout {
             context.textMatrix = .identity
             context.textPosition = CGPoint(x: card.minX + start, y: round(card.maxY - middle - (font.ascender + font.descender) / 2))
             CTLineDraw(line, context)
+        }
+
+        /// One that was broken and has its fonts and colors already.
+        func line(_ line: CTLine, x: CGFloat, middle: CGFloat, font: NSFont) {
+            context.saveGState()
+            context.setAlpha(reveal(middle + font.pointSize / 2))
+            context.textMatrix = .identity
+            context.textPosition = CGPoint(x: card.minX + x, y: round(card.maxY - middle - (font.ascender + font.descender) / 2))
+            CTLineDraw(line, context)
+            context.restoreGState()
         }
 
         func symbol(_ name: String, at center: CGPoint, fit: CGFloat, color: NSColor) {
@@ -159,6 +174,8 @@ extension FfiShow {
         case .pictures: "photo.fill"
         case .map: "map.fill"
         case .shot: "camera.fill"
+        case .dictations: "text.quote"
+        case .mac(let mac): mac.symbol
         }
     }
 }

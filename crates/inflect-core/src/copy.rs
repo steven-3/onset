@@ -1515,6 +1515,124 @@ pub fn shot_label(name: &str) -> String {
     format!("Show {name} in the Finder")
 }
 
+// What the user dictated before, found in History on this computer
+
+pub const RECALL_LAST: &str = "Your last dictation";
+pub const RECALL_COPIED: &str = "Your last dictation is copied";
+pub const RECALL_COPY_FAILED: &str = "Buddy couldn’t copy it";
+pub const RECALL_COPY_ONE: &str = "A click copies it.";
+pub const RECALL_COPY_SOME: &str = "A click copies one.";
+pub const RECALL_NEWEST: &str = "These are the newest. A click copies one.";
+pub const RECALL_NONE_ABOUT: &str = "Buddy looked in History, on this Mac.";
+pub const RECALL_OFF_ABOUT: &str =
+    "Buddy finds what you dictated only with “Save history” on, in Settings.";
+pub const RECALL_HIDDEN: &str = "Buddy doesn’t show your last dictation";
+pub const RECALL_HIDDEN_ABOUT: &str = "You made it at a password field. It is on the History page.";
+
+// The state of the Mac, and its switches
+
+pub const MAC_NAME: &str = "This Mac";
+pub const MAC_BATTERY: &str = "Battery";
+pub const MAC_STORAGE: &str = "Storage";
+pub const MAC_VOLUME: &str = "Volume";
+pub const MAC_MUTED: &str = "Muted";
+pub const MAC_NO_BATTERY: &str = "This Mac has no battery";
+pub const MAC_PLUGGED_IN: &str = "Plugged in, not charging.";
+pub const MAC_FULL: &str = "Plugged in and full.";
+pub const MAC_CHARGING: &str = "Charging.";
+pub const MAC_ON_BATTERY: &str = "Not plugged in.";
+pub const MAC_NO_VOLUME: &str = "Buddy can’t change the volume here";
+pub const MAC_NO_VOLUME_ABOUT: &str =
+    "The sound goes to something with a volume of its own, such as a display.";
+pub const MAC_WIFI: &str = "Buddy can’t see which Wi-Fi this is";
+pub const MAC_WIFI_ABOUT: &str = "macOS tells the name only to apps that may know where you are, and Buddy never asks for that. The Wi-Fi menu shows it.";
+pub const MUSIC_PLAYING: &str = "Playing";
+pub const MUSIC_PAUSED: &str = "Paused";
+pub const MUSIC_NEXT: &str = "Next song";
+pub const MUSIC_PREVIOUS: &str = "Previous song";
+pub const MUSIC_NOT_OPEN: &str = "Neither Music nor Spotify is open";
+pub const MUSIC_NOT_OPEN_ABOUT: &str = "Buddy can play, pause and skip only in these two.";
+pub const MUSIC_SILENT: &str = "Nothing is playing";
+pub const MUSIC_SILENT_ABOUT: &str = "Buddy sees only Music and Spotify, and no videos.";
+pub const MUSIC_REFUSED_ABOUT: &str = "Allow it in System Settings, then ask again.";
+
+/// `what` is "about the landlord yesterday", or empty.
+pub fn recall_title(count: u64, what: &str) -> String {
+    let noun = match count {
+        0 => "No dictation",
+        1 => "Your dictation",
+        _ => "Your dictations",
+    };
+    if what.is_empty() {
+        noun.to_owned()
+    } else {
+        format!("{noun} {what}")
+    }
+}
+
+/// What a click on one does, for VoiceOver.
+pub fn recall_label(when: &str, words: &str) -> String {
+    format!("Copy what you dictated, {when}: {words}")
+}
+
+pub fn battery_title(percent: u64) -> String {
+    format!("Battery {percent}%")
+}
+
+/// macOS guesses it, so it is rounded to 5 minutes.
+pub fn battery_time(minutes: u64, charging: bool) -> String {
+    let minutes = minutes.div_ceil(5) * 5;
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    let unit = if hours == 1 { "hour" } else { "hours" };
+    let span = match (hours, rest) {
+        (0, _) => format!("{rest} minutes"),
+        (_, 0) => format!("{hours} {unit}"),
+        _ => format!("{hours} {unit} {rest} minutes"),
+    };
+    if charging {
+        format!("Charging. Full in about {span}.")
+    } else {
+        format!("About {span} left.")
+    }
+}
+
+/// As the Finder counts: a gigabyte has 1,000,000,000 bytes.
+pub fn storage_size(bytes: u64) -> String {
+    let tenths = bytes / 100_000_000;
+    if tenths >= 10_000 {
+        format!("{}.{} TB", tenths / 10_000, tenths / 1000 % 10)
+    } else if tenths >= 100 {
+        format!("{} GB", tenths / 10)
+    } else {
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    }
+}
+pub fn storage_free(size: &str) -> String {
+    format!("{size} free")
+}
+pub fn storage_of(size: &str) -> String {
+    format!("of {size} on this Mac")
+}
+
+pub fn volume_title(percent: u64) -> String {
+    format!("Volume {percent}%")
+}
+
+/// `by` may be empty.
+pub fn music_song(title: &str, by: &str) -> String {
+    if by.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} · {by}")
+    }
+}
+pub fn music_refused(app: &str) -> String {
+    format!("Buddy may not control {app}")
+}
+pub fn music_failed(app: &str) -> String {
+    format!("{app} didn’t do that")
+}
+
 /// A question without a service that may answer it.
 pub const ASK_NO_SERVICE: &str = "Buddy can’t answer yet";
 pub const ASK_NO_SERVICE_ABOUT: &str =
