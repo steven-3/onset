@@ -1,0 +1,60 @@
+/// "Ask Grok Bot …": opens Grok Bot with the question in its message box. The user sends it there. Grok Bot has no way
+/// for a program to get the answer (docs/HELPER.md).
+namespace onset.engine.helper.ask.hand_over
+
+const GROK_BOT: str = "grok_bot"
+/// What its link takes.
+const LONGEST: u64 = 1000
+
+priv const ASKING: [str; 3] = [
+    "ask|tell|message|text grok|groc|croc|grock|rock bot|bots|bott that|to|about?"
+    "ask|tell|message|text grokbot|grockbot that|to|about?"
+    "send|give|hand|pass this|it? to grok|groc|grock bot"
+]
+
+/// The question for Grok Bot, "" when there is none. None when this is not for Grok Bot.
+fn for_grok_bot(text: str) -> Option<str> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let from = onset.engine.helper.ask.wish.core(words).from
+    let .Some(start) = onset.engine.helper.ask.words.furthest(words, from, ASKING) else { return .None }
+    // "Ask Grok Bot to order milk" and "about the news" keep the word.
+    let first = if start > 0 && start <= words.len() && words[start - 1].low == "about" { start - 1 } else { start }
+    if first >= words.len() { return .Some("") }
+    let question = onset.engine.helper.ask.words.written(words[first..])
+    .Some("${onset.core.chars.uppercase(first_of(question))}${question[first_of(question).len()..]}")
+}
+
+priv fn first_of(text: str) -> str { if text.is_empty() { "" } else { text[..std.text.decode_char(text, 0).len].clone() } }
+
+/// False when nothing can be handed over.
+fn onset.engine.helper.Desk.hand_over(mut d: onset.engine.helper.Desk, question: str) -> bool {
+    if question.is_empty() || !d.has_grok_bot { return false }
+    d.for_grok_bot = .Some(question.clone())
+    true
+}
+
+fn refused(has_grok_bot: bool) -> onset.engine.helper.Alert { if has_grok_bot { onset.engine.helper.ask.card(.Hint, onset.core.copy.ASK_GROK_BOT_EMPTY, onset.core.copy.ASK_GROK_BOT_EMPTY_ABOUT) } else { onset.engine.helper.ask.card(.Hint, onset.core.copy.connection_missing(onset.core.copy.CONNECTION_GROK_BOT), "") } }
+
+/// Once, and only for what the user just said.
+fn onset.engine.helper.Desk.grok_bot_link(mut d: onset.engine.helper.Desk) -> Option<onset.engine.helper.Link> {
+    let .Some(question) = d.for_grok_bot.take() else { return .None }
+    let link = "grokbot://app/v1/prompt?text=${encoded(question)}"
+    .Some(onset.engine.helper.Link { app: link.clone(), web: link })
+}
+
+/// At most what the link takes, in whole characters.
+priv fn encoded(text: str) -> str {
+    let out = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == LONGEST { break }
+        count += 1
+        let one = ""
+        std.text.push_char(mut one, c)
+        let bytes: [u8] = one
+        for b in bytes { if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' { out.push(one) } else { out.push("%${hex(b >> 4)}${hex(b & 15)}") } }
+    }
+    out
+}
+
+priv fn hex(n: u8) -> str { "0123456789ABCDEF"[n.to_u64()..n.to_u64() + 1].clone() }

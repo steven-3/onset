@@ -39,6 +39,7 @@ final class HelperAgent {
     private let shots: any ScreenshotTaker
     /// Nothing of Onset may be in the picture.
     private var shooting = false
+    private var hasGrokBot = false
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -141,6 +142,7 @@ final class HelperAgent {
 
     /// How Claude Code and Codex stand may change without Onset: somebody installs one, or edits its settings.
     private func lookAtAgents() {
+        hasGrokBot = URL(string: "grokbot://app").flatMap(NSWorkspace.shared.urlForApplication(toOpen:)) != nil
         guard state.support == .ready, !engine.isDemo else { return }
         tell(desk.lookAtAgents(program: program.path))
     }
@@ -390,8 +392,10 @@ final class HelperAgent {
     }
 
     private var around: FfiConnectionsAround {
-        FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
-                             grok: false, grokBot: false)
+        let settings = engine.settings
+        return FfiConnectionsAround(support: state.support.record, calendar: state.calendar?.record, reminders: state.reminders?.record,
+                                    grok: settings.providers.contains { $0.id == .grok }, grokAnswers: settings.helper.answers == .grok,
+                                    grokBot: hasGrokBot)
     }
 
     /// Since somebody last used the keyboard or the mouse.

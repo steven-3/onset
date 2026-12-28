@@ -136,6 +136,7 @@ struct BuddyPortrait: View {
 struct BuddyPage: View {
     @Environment(Store.self) private var store
     @State private var sheet: ConnectionSheet?
+    @State private var hadService = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -169,14 +170,23 @@ struct BuddyPage: View {
                 }.padding(.top, Space.inset).padding(.bottom, Space.section)
             }.scrollerInMargin()
         }
-        .sheet(item: $sheet) { stage in
+        .sheet(item: $sheet, onDismiss: letGrokAnswer) { stage in
             switch stage {
+            case .service(let preset): ServiceSheet(preset: preset, saved: store.service(preset))
             case .t3Code(let address): HelperSheet(address: address)
             case .machines: MachineSheet()
             }
         }
+        .onChange(of: sheet) { _, stage in if case .service(let preset) = stage { hadService = store.service(preset) != nil } }
         .onAppear(perform: look)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
+    }
+
+    /// Whoever connects Grok here wants to ask it. A service that was chosen before stays.
+    private func letGrokAnswer() {
+        guard !hadService, store.settings.helper.answers == nil, store.settings.providers.contains(where: { $0.id == .grok }) else { return }
+        hadService = true
+        store.update { $0.helper.answers = .grok }
     }
 
     private func look() {

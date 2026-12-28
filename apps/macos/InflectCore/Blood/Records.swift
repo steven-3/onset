@@ -508,13 +508,15 @@ public struct FfiConnectionsAround: Hashable, Sendable, Codable {
     public var calendar: FfiAgendaAccess?
     public var reminders: FfiAgendaAccess?
     public var grok: Bool
+    public var grokAnswers: Bool
     public var grokBot: Bool
 
-    public init(support: FfiHelperSupport, calendar: FfiAgendaAccess?, reminders: FfiAgendaAccess?, grok: Bool, grokBot: Bool) {
+    public init(support: FfiHelperSupport, calendar: FfiAgendaAccess?, reminders: FfiAgendaAccess?, grok: Bool, grokAnswers: Bool, grokBot: Bool) {
         self.support = support
         self.calendar = calendar
         self.reminders = reminders
         self.grok = grok
+        self.grokAnswers = grokAnswers
         self.grokBot = grokBot
     }
 }

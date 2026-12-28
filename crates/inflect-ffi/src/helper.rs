@@ -359,6 +359,7 @@ pub struct FfiConnectionsAround {
     pub calendar: Option<FfiAgendaAccess>,
     pub reminders: Option<FfiAgendaAccess>,
     pub grok: bool,
+    pub grok_answers: bool,
     pub grok_bot: bool,
 }
 

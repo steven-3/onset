@@ -7,7 +7,8 @@ priv fn desk(standings: [onset.engine.helper.Standing]) -> onset.engine.helper.D
 }
 
 priv fn row(d: onset.engine.helper.Desk, around: Around, id: str) -> Connection fails { std.NotFound } {
-    for one in d.connections(around) { if one.id == id { return one.clone() } }
+    let own = d.clone()
+    for one in own.connections(around) { if one.id == id { return one.clone() } }
     fail std.NotFound {}
 }
 
@@ -15,7 +16,8 @@ test "every row that is off or needs the user has one button, and what is missin
     let none: Option<Access> = .None
     for access in [none, .Some(.Unasked), .Some(.Asking), .Some(.Granted), .Some(.Limited), .Some(.Refused)] {
         for support in [Support.Ready, Support.OldSystem, Support.NotBuilt] {
-            for one in desk([]).connections(Around { support, calendar: access, reminders: access }) {
+            let d = desk([])
+            for one in d.connections(Around { support, calendar: access, reminders: access }) {
                 assert one.name.len() > 0 && one.line.len() > 0
                 assert (one.state is .Off | .NeedsYou | .On) == (one.action is .Some(_))
                 if one.action is .Some(action) { assert action.label.len() > 0 }
@@ -47,4 +49,15 @@ test "the calendar offers what helps with what macOS says" {
     let unasked = row(desk([]), Around { reminders: .Some(.Unasked) }, "reminders")?
     assert unasked.action is .Some(first) && first.step is .Allow
     assert row(desk([]), Around { calendar: .Some(.Granted) }, "calendar")?.state is .On
+}
+
+test "Grok answers once it was chosen, and Grok Bot has nothing to connect" {
+    let d = desk([])
+    assert row(d, Around {}, "grok")?.state is .Off
+    let saved = row(d, Around { grok: true }, "grok")?
+    let chosen = row(d, Around { grok: true, grok_answers: true }, "grok")?
+    assert saved.state is .On && chosen.state is .On && saved.line != chosen.line && chosen.action is .Some(does) && does.step is .Manage
+    assert row(d, Around {}, "grok_bot")?.state is .NotInstalled
+    let bot = row(d, Around { grok_bot: true }, "grok_bot")?
+    assert bot.state is .On && bot.action is .None
 }

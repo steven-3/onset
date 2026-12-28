@@ -60,7 +60,7 @@ pub struct ProviderPreset {
 /// The preset, the provider and the secret of the ChatGPT plan. There is one of each.
 pub const CHATGPT_ID: str = "chatgpt"
 
-pub const PROVIDER_PRESETS: [ProviderPreset; 10] = [
+pub const PROVIDER_PRESETS: [ProviderPreset; 11] = [
     ProviderPreset {
         id: "chatgpt"
         name: "ChatGPT"
@@ -87,6 +87,14 @@ pub const PROVIDER_PRESETS: [ProviderPreset; 10] = [
         name: "Google Gemini"
         base_url: "https://generativelanguage.googleapis.com"
         default_model: "gemini-3.5-flash-lite"
+        requires_api_key: true
+    },
+    // Reached as other services are. xAI calls this way in an older one and goes on serving it.
+    ProviderPreset {
+        id: "grok"
+        name: "Grok"
+        base_url: "https://api.grok.com/v1"
+        default_model: "grok-4.3"
         requires_api_key: true
     },
     ProviderPreset {

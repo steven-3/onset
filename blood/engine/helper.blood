@@ -320,6 +320,9 @@ pub struct Desk {
     agents: Vec<onset.engine.agents.Agent> = []
     hooks_at: str = ""
     sessions: Vec<onset.engine.helper.agents.Session> = []
+    has_grok_bot: bool = false
+    /// The question on its way to Grok Bot, until its link was asked for.
+    for_grok_bot: Option<str> = .None
 }
 
 /// `servers` and `told` are those of the settings.
@@ -756,7 +759,8 @@ pub fn Desk.reminder_done(mut d: Desk, id: str) {
 pub fn Desk.agenda_link(d: Desk, id: str, joins: bool) -> Option<onset.engine.helper.agenda.Link> { d.agenda.link(id, joins) }
 
 /// Where the thread opens, if its link is one of the two that may be followed.
-pub fn Desk.link(d: Desk, id: str) -> Option<Link> {
+pub fn Desk.link(mut d: Desk, id: str) -> Option<Link> {
+    if id == onset.engine.helper.ask.hand_over.GROK_BOT { return d.grok_bot_link() }
     for there in d.waiting { if there.item.id == id { return thread_link(there.item) } }
     if d.shown is .Some(shown) { for item in shown.items { if item.id == id { return thread_link(item) } } }
     .None

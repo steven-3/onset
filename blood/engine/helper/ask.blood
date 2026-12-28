@@ -128,6 +128,11 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     d.is_pointed_at = false
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
+    if onset.engine.helper.ask.hand_over.for_grok_bot(words) is .Some(question) {
+        if d.hand_over(question) { return .Open { id: onset.engine.helper.ask.hand_over.GROK_BOT } }
+        d.ask.show(onset.engine.helper.ask.hand_over.refused(d.has_grok_bot), now)
+        return .Nothing
+    }
     if onset.engine.helper.ask.agents.asked(words) is .Some(whose) {
         d.ask.show(d.sessions_card(whose), now)
         return .Nothing

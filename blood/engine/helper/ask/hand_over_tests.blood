@@ -1,0 +1,23 @@
+namespace onset.engine.helper.ask.hand_over
+
+test "what is for Grok Bot" {
+    for (words, question) in [("Ask Grok Bot what's new today.", "What's new today"), ("hey, please ask Grok bot to order milk", "Order milk"), ("Tell Grokbot about the trip", "About the trip"), ("Ask Grok Bot", ""), ("ask grok bot über Köln", "Über Köln")] { std.test.assert_eq(words, for_grok_bot(words) ?? "-", question) }
+    for words in ["What is Grok Bot?", "Ask Tom about Grok Bot", "Ask Grok what's new", "Remind me to ask Grok Bot"] { std.test.assert_eq(words, for_grok_bot(words) ?? "-", "-") }
+}
+
+test "its link has the question once, and nothing that could leave the text" {
+    let d = onset.engine.helper.Desk.new([], [])
+    let zone = onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] }
+    let choice = onset.core.settings.HelperSettings { talk: true }
+    // Without the app nothing opens.
+    assert d.talked("Ask Grok Bot what's new", choice, .None, zone, 1000) is .Nothing
+    assert d.link(GROK_BOT) is .None
+    let _ = d.connections(onset.engine.helper.connections.Around { grok_bot: true })
+    assert d.talked("Ask Grok Bot what's new, a&b old? id=1#ü", choice, .None, zone, 1000) == .Open { id: GROK_BOT }
+    let link = d.link(GROK_BOT)
+    assert link is .Some(it) && it.app == "grokbot://app/v1/prompt?text=What%27s%20new%2C%20a%26b%20old%3F%20id%3D1%23%C3%BC"
+    assert d.link(GROK_BOT) is .None
+    let long = ""
+    for _ in 0..1200 { long.push("ü") }
+    assert encoded(long).len() == 6000
+}

@@ -131,6 +131,17 @@ Codex has [hooks](https://developers.openai.com/codex/hooks) of the same shape, 
 
 Tried on 2026-12-27 with Codex 0.177.4 in folders of its own, against a made-up service: the question about new hooks, a prompt, a failure, the end, and the same as a session of T3 Code. A permission was tried only with what the documentation says that Codex sends.
 
+## Grok
+
+There are two things of xAI, and they do not know of each other.
+
+- **Grok as a service** answers questions to Buddy in the card, like every other service with a key (`blood/core/provider.blood`). Connect on the Buddy page opens the sheet for the key, which goes into the Keychain. When no service answers questions yet, Grok does from then on. It gets no tools. The default is `grok-4.3` without reasoning, the only model of xAI that can do without, because an answer should begin at once. A key costs by use at `console.x.ai`. A subscription to Grok does not include it.
+- **Grok Bot**, the app of xAI with agents of its own, has no way for another program to read an answer: no API, and its MCP only goes out. What it has is a [link](https://docs.grok.com/grok-bot/deep-links) that fills its message box, up to 1,000 characters, and does not send it. "Ask Grok Bot …" opens that (`ask/hand_over.blood`). It needs the app, signed in and with a primary Bot, else nothing happens. It only works while the message box is empty. A routine of Grok Bot can also be started by a [webhook](https://docs.grok.com/grok-bot/routine-triggers), and its answer also stays in Grok Bot. Onset does not use that.
+
+xAI calls the way that Onset uses, chat completions, the older one, and goes on serving it. Not tried: a real key, and the link with the real app.
+
+**Claude as the one who answers** is the service Anthropic, with a key. Onset does not start the user's own `claude -p` for it. By [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) a product that runs Claude Code has to agree to the commercial terms first, and no other program may send requests through a Free, Pro, Max or Ultra plan on behalf of its users. It would be quick enough: 0.1 to 0.3 seconds until the first word, on top of what the model needs, measured with a made-up service that answers at once.
+
 ## The list of connections
 
 `blood/engine/helper/connections.blood` makes one row for each thing Onset is or can be connected to. The Buddy page draws its rows from `HelperState.connections`, and has no words or rules of its own for them.
@@ -162,6 +173,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Thread | "Open the thread that waits" | It opens |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow" | At most five rows from the calendar, the reminders and the threads |
 | Agents | "What is Claude doing", "is Codex done", "what are my agents doing" | How it stands, with the last words of a single session, or a row for each: Waits, Works, Done or Failed. Open leads to the one that waits |
+| Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
 | End | "Never mind", Escape | Nothing |
 
 - A command has to be the whole sentence, but for polite and filler words. One word too many makes it a question. `ask/wordings.txt` has more than 400 sentences with what each has to mean.
