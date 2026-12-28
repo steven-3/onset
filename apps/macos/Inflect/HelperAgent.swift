@@ -50,8 +50,6 @@ final class HelperAgent {
     private var somebody: Any?
     private let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/onset-helper")
     private(set) var state = HelperState()
-    /// Beside the alert that the pill shows. Nil when that is not about threads.
-    private(set) var threadCard: FfiThreadCard?
     var onChange: ((HelperState) -> Void)?
     var openMenu: (() -> Void)?
     var openSettings: (() -> Void)?
@@ -358,8 +356,7 @@ final class HelperAgent {
         send(desk.outgoing())
         var threads = desk.threads(now: now)
         if let ask = threads.ask { answer(ask) }
-        threadCard = threads.card
-        pill.tell(view.alert, question: question)
+        pill.tell(view.alert, question: question, threads: ThreadExtras(threads, beside: view.alert))
         let again = view.heldBack && watched ? now + Self.watchedAgain : nil
         wake?.cancel()
         wake = [view.wakeAt, again].compactMap(\.self).min().map { time in
@@ -530,6 +527,7 @@ final class HelperAgent {
             case .nothing: break
             }
         case .dismiss: desk.opened()
+        case .thread(let request): return thread(request)
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return

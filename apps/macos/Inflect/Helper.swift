@@ -52,6 +52,11 @@ struct WaitingThreads: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(Text(verbatim: "\(item.title) \(CoreCopy.helperWaits). \(item.line)"))
             .accessibilityHint(CoreCopy.helperOpen)
+            .contextMenu {
+                if let threads = store.helper.threads, threads.answerable.contains(item.id) {
+                    Button(threads.answer) { store.askHelper(.thread(.answer(item.id))) }
+                }
+            }
             .help(Text(verbatim: [item.place, item.title, item.line].filter { !$0.isEmpty }.joined(separator: "\n")))
     }
 }

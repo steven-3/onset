@@ -148,6 +148,7 @@ extension SnapshotRenderer {
         }
         let fixtures = try RenderFixtures(in: directory)
         try helperScenes(to: directory.appending(path: "t3-code", directoryHint: .isDirectory), fixtures.store(.typical))
+        try threadScenes(to: directory.appending(path: "threads", directoryHint: .isDirectory), fixtures.store(.typical))
         try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
         try agendaScenes(to: directory.appending(path: "agenda", directoryHint: .isDirectory), fixtures.store(.typical))
 
@@ -440,7 +441,7 @@ final class HelperSample {
         ("Write the release notes for version 4, with everything customers asked for since the summer", "Are these highlights right?"),
         ("Check why the nightly build is slow", "May I delete the old build folder?"),
     ]
-    private let desk: FfiHelperDesk
+    let desk: FfiHelperDesk
     var choice: FfiHelperSettings = {
         var choice = HelperChoice()
         (choice.calendar, choice.reminders) = (true, true)

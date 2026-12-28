@@ -2,7 +2,7 @@ import InflectCore
 import SwiftUI
 
 /// What the user clicked about a thread of T3 Code. `Desk` in blood/engine/helper/threads.blood has the rules.
-nonisolated enum ThreadRequest: Codable {
+nonisolated enum ThreadRequest: Codable, Equatable {
     /// One of the rows of a card with `picks`.
     case pick(String)
     /// Send on a draft: its number, and the text as it stands in the field.

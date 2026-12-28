@@ -7,6 +7,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         case stop, cancel, settings(PermissionKind), models, undo, copy, copyAnswer, dismiss
         /// Of an alert: its main button, bring it back later, its small menu, and no more of its kind.
         case step(FfiHelperStep), later, more, stopKind, pin, send, openUpdate
+        /// About a thread of T3 Code: for the engine, one of the answers to pick from, and Send on a draft.
+        case thread(ThreadRequest), option(Int), sendDraft
     }
     struct Control: Equatable {
         let name: String
@@ -15,6 +17,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         var main = false
         var symbol: String?
         var selected = false
+        /// A line of the card. It shows itself only under the pointer.
+        var row = false
     }
 
     /// One thing the bar shows, from left to right.
@@ -53,6 +57,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         let notch: CGSize?
         let message: [String]
         private(set) var card: HelperAlert?
+        private(set) var threads: ThreadExtras?
+        private(set) var draft: DraftLayout?
         private(set) var conversation = false
         private(set) var header: CGFloat = 0
         private(set) var answer: [NSAttributedString] = []
@@ -79,7 +85,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         /// Cancel takes the place of what is at the right end while the pointer is there.
         fileprivate var covered: Bool { !locked && (hover ?? press) == .cancel }
 
-        init(state: PillState, words: String = "", limit: CGFloat = size.width, notch: CGSize? = nil, previous: Face? = nil) {
+        init(state: PillState, words: String = "", limit: CGFloat = size.width, notch: CGSize? = nil, threads: ThreadExtras? = nil, draft text: String? = nil,
+             previous: Face? = nil) {
             self.state = state
             self.notch = notch
             if case .listening(.handsFree, _) = state { locked = true } else { locked = false }
@@ -110,8 +117,17 @@ final class PillView: NSView, NSTextFieldDelegate {
                 if let card, !conversation {
                     self.words = ""
                     visibleLines = []
+                    self.threads = threads
+                    if let draft = threads?.card?.draft {
+                        let about = draft.question.isEmpty ? draft.place : draft.question
+                        message = Self.lines(about, most: 2, room: room, font: Self.lineFont)
+                        let layout = DraftLayout(draft, text: text ?? draft.text, top: top, left: leading, room: room, about: message)
+                        self.draft = layout
+                        height = layout.height
+                        return
+                    }
                     message = Self.lines(card.line, most: 2, room: room, font: Self.lineFont)
-                    let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty)
+                    let content = AlertLayout.content(message.count + card.rows.count, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
                     height = top + max(content, metrics.buddySymbol) + AlertLayout.pad
                     return
                 }
@@ -415,18 +431,38 @@ final class PillView: NSView, NSTextFieldDelegate {
                                             symbol: "arrow.up"))
                     return controls
                 }
-                guard let card, !card.button.isEmpty else { return controls }
+                guard let card, !conversation else { return controls }
                 var x = rect.minX + leading
-                let y = rect.maxY - top - AlertLayout.content(message.count + card.rows.count)
-                func button(_ name: String, _ action: Action) {
+                var y = rect.maxY - top - AlertLayout.content(message.count + card.rows.count)
+                func button(_ name: String, _ action: Action, main: Bool = true) {
                     let width = ceil(measure(name, buttonFont)) + 2 * StripLayout.gap
                     defer { x += width + Space.small }
-                    controls.append(Control(name: name, action: action, frame: CGRect(x: x, y: y, width: width, height: AlertLayout.button),
-                                            main: action != .later))
+                    controls.append(Control(name: name, action: action, frame: CGRect(x: x, y: y, width: width, height: AlertLayout.button), main: main))
                 }
+                if let draft {
+                    for (index, chip) in draft.chips.enumerated() {
+                        let frame = CGRect(x: rect.minX + chip.frame.minX, y: rect.maxY - chip.frame.maxY, width: chip.frame.width, height: chip.frame.height)
+                        controls.append(Control(name: chip.name, action: .option(index), frame: frame, selected: index == draft.chosen))
+                    }
+                    y = rect.maxY - draft.buttons - AlertLayout.button
+                    button(draft.draft.send, .sendDraft)
+                    button(draft.draft.cancel, .thread(.cancel), main: false)
+                    return controls
+                }
+                for index in card.rows.indices {
+                    guard let action = threads?.opens(index) else { break }
+                    let bottom = rect.maxY - top - AlertLayout.title - Space.optical - CGFloat(message.count + index + 1) * AlertLayout.row
+                    controls.append(Control(name: "\(card.rows[index].title), \(card.rows[index].when)", action: action,
+                                            frame: CGRect(x: rect.minX + leading - Space.small, y: bottom,
+                                                          width: width - leading - trailing + 2 * Space.small, height: AlertLayout.row), row: true))
+                }
+                let allow = threads?.card?.allow
+                if let allow { button(allow.button, .thread(.allowWriting(allow.server))) }
+                guard !card.button.isEmpty else { return controls }
                 if case .update = state { button(card.button, .openUpdate) }
-                else { button(card.button, .step(card.step)) }
-                if card.canWait { button(CoreCopy.helperLater, .later) }
+                else { button(card.button, .step(card.step), main: allow == nil) }
+                if let answer = threads?.answer, case .open(let id) = card.step { button(answer, .thread(.answer(id)), main: false) }
+                if card.canWait { button(CoreCopy.helperLater, .later, main: false) }
                 if card.canStop { round(CoreCopy.agendaMore, .more, "ellipsis") }
                 return controls
             }
@@ -564,8 +600,20 @@ final class PillView: NSView, NSTextFieldDelegate {
     private var turn: Buddy.Turn?
     private var movement: Task<Void, Never>?
     private var followUp: NSTextField?
+    private var draftField: DraftField?
+    /// What stands in the field of a draft now, by its number. It outlives a dictation.
+    private var draftText: (number: UInt64, text: String)?
+    /// Set it before `show`.
+    var threads: ThreadExtras? {
+        didSet {
+            guard let draft = threads?.card?.draft else { return }
+            if draftText?.number != draft.number { draftText = (draft.number, draft.text) }
+        }
+    }
+    /// The card needs another height while it is there.
+    var onResize: (() -> Void)?
     var onFollowUp: ((String) -> Void)?
-    var editing: Bool { followUp?.currentEditor() != nil || requestingFocus }
+    var editing: Bool { followUp?.currentEditor() != nil || draftField?.editing == true || requestingFocus }
     private var requestingFocus = false
     private var overCard = false
     private var holdsCard: Bool { face.pinned || editing || overCard }
@@ -618,9 +666,12 @@ final class PillView: NSView, NSTextFieldDelegate {
     private var limit: CGFloat { notch == nil ? bounds.width : Self.size.width }
 
     init(_ state: PillState, words: String = "", levels: [Float] = [], initial: Frame? = nil) {
-        face = Face(state: state, words: words, notch: initial?.layers.last?.face.notch)
+        let threads = initial?.layers.last?.face.threads
+        face = Face(state: state, words: words, notch: initial?.layers.last?.face.notch, threads: threads)
         displayed = initial ?? .settled(face)
         self.levels = levels
+        self.threads = threads
+        draftText = threads?.card?.draft.map { ($0.number, $0.text) }
         super.init(frame: .zero)
         setFrameSize(intrinsicContentSize)
         // The bar is dark in both themes, and so is what stands on it.
@@ -657,7 +708,7 @@ final class PillView: NSView, NSTextFieldDelegate {
 
     /// Lays the bar out again for the same state, with other words, a longer time or another width.
     private func change(words: String? = nil) {
-        face = Face(state: face.state, words: words ?? face.words, limit: limit, notch: notch, previous: face)
+        face = Face(state: face.state, words: words ?? face.words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, previous: face)
         configure()
         if animation == nil, displayed.width == face.width, displayed.height == face.height {
             displayed = .settled(face)
@@ -682,6 +733,18 @@ final class PillView: NSView, NSTextFieldDelegate {
             for control in controls {
                 addSubview(PillButton(control) { [weak self] in self?.press(control.action) })
             }
+        }
+        if let layout = face.draft, let text = draftText?.text {
+            let field = draftField ?? makeDraftField(layout.draft.title)
+            field.show(text, free: layout.draft.free)
+            field.frame = CGRect(x: bounds.midX - face.width / 2 + layout.box.minX + Space.row, y: bounds.maxY - layout.box.maxY + DraftLayout.pad,
+                                 width: layout.box.width - 2 * Space.row, height: layout.box.height - 2 * DraftLayout.pad)
+            field.alphaValue = displayed.alpha * displayed.reveal(through: layout.box.maxY)
+            button(for: .sendDraft)?.setAccessibilityEnabled(layout.ready)
+        } else if let field = draftField {
+            draftField = nil
+            field.removeFromSuperview()
+            if window?.isKeyWindow == true { window?.resignKey() }
         }
         if face.complete {
             let field = followUp ?? makeField()
@@ -720,6 +783,39 @@ final class PillView: NSView, NSTextFieldDelegate {
         addSubview(field)
         followUp = field
         return field
+    }
+
+    private func makeDraftField(_ thread: String) -> DraftField {
+        let field = DraftField(label: thread)
+        field.focus = { [weak self, weak field] in
+            guard let self else { return }
+            requestingFocus = true
+            window?.makeKey()
+            field?.edit()
+            requestingFocus = false
+            onHover?(true)
+            needsDisplay = true
+        }
+        field.changed = { [weak self] in self?.write($0) }
+        field.send = { [weak self] in self?.press(.sendDraft) }
+        field.cancel = { [weak self] in self?.press(.thread(.cancel)) }
+        field.ended = { [weak self] in
+            guard let self else { return }
+            onHover?(holdsCard)
+            needsDisplay = true
+        }
+        addSubview(field)
+        draftField = field
+        return field
+    }
+
+    /// The text of the draft is another one. The card grows and shrinks with it.
+    private func write(_ text: String) {
+        guard let number = draftText?.number else { return }
+        draftText = (number, text)
+        let height = intrinsicContentSize.height
+        change()
+        if intrinsicContentSize.height > height { onResize?() }
     }
 
     private func endEditing() {
@@ -763,6 +859,10 @@ final class PillView: NSView, NSTextFieldDelegate {
             guard let field = followUp, canSend else { return }
             let words = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             onFollowUp?(words)
+        case .option(let index):
+            if let options = face.draft?.draft.options, options.indices.contains(index) { write(options[index]) }
+        case .sendDraft:
+            if let layout = face.draft, layout.ready, let draftText { action?(.thread(.send(layout.draft.number, draftText.text))) }
         default: action?(request)
         }
     }
@@ -788,7 +888,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         guard notch != face.notch else { return }
         animation?.task.cancel()
         animation = nil
-        face = Face(state: face.state, words: face.words, notch: notch, previous: face)
+        face = Face(state: face.state, words: face.words, notch: notch, threads: threads, draft: draftText?.text, previous: face)
         displayed = .settled(face)
         configure()
         reshape()
@@ -797,7 +897,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     func show(_ state: PillState, words: String, levels: [Float], appearing: Bool) {
         changePose(state.buddy, appearing: appearing)
         self.levels = levels
-        face = Face(state: state, words: words, limit: limit, notch: notch, previous: face)
+        face = Face(state: state, words: words, limit: limit, notch: notch, threads: threads, draft: draftText?.text, previous: face)
         configure()
         if !appearing, face.scene == .buddy, displayed.layers.last?.face.scene == .buddy,
            displayed.width == face.width, displayed.height == face.height, animation == nil {
@@ -826,6 +926,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         movement?.cancel()
         overCard = false
         endEditing()
+        draftField = nil
         subviews = []
         face = Face(state: face.state, notch: notch)
         setAccessibilityValue(nil)
@@ -868,6 +969,7 @@ final class PillView: NSView, NSTextFieldDelegate {
 
     private func reshape() {
         followUp?.alphaValue = displayed.alpha * displayed.fieldOpacity(face)
+        if let layout = face.draft { draftField?.alphaValue = displayed.alpha * displayed.reveal(through: layout.box.maxY) }
         if case .listening = face.state, !subviews.isEmpty {
             let moving = rect(width: displayed.width, height: displayed.height)
             for (button, control) in zip(subviews, face.controls(in: moving)) {
@@ -1051,7 +1153,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         let top = rect.maxY - face.top
         if let badge = face.state.badge, buddy != .thinking {
             let size = DesignTokens.Bar.buddySymbol
-            Glyphs.draw(badge.symbol, color: badge.ink,
+            let symbol = face.card.flatMap { face.threads?.symbol($0) }
+            Glyphs.draw(symbol ?? badge.symbol, color: symbol == nil ? badge.ink : Ink.buddyAnswer,
                         at: CGPoint(x: rect.minX + DesignTokens.Bar.buddyInset + size / 2, y: top - size / 2), fit: size)
         }
         if face.conversation {
@@ -1078,16 +1181,27 @@ final class PillView: NSView, NSTextFieldDelegate {
         } else if let card = face.card {
             drawAlert(card, face: face, left: left, end: end, title: top - AlertLayout.title / 2)
         }
+        if let layout = face.draft {
+            faded(displayed.reveal(through: layout.box.maxY), context) {
+                let box = CGRect(x: rect.minX + layout.box.minX, y: rect.maxY - layout.box.maxY, width: layout.box.width, height: layout.box.height)
+                glass(box, ink: editing ? Ink.bloodBright : Ink.barText, focused: editing, radius: DesignTokens.Bar.buddyField / 2)
+                if let problem = layout.problem {
+                    label(layout.draft.problem, x: left, width: end - left, font: Face.lineFont, color: Ink.barWarning,
+                          middle: rect.maxY - problem - AlertLayout.row / 2)
+                }
+            }
+        }
         for control in controls {
             faded(control.action == .send ? displayed.fieldOpacity(face) : 1, context) {
                 PillButton.paint(control, hovered: face.hover == control.action, pressed: face.press == control.action,
-                                 enabled: control.action != .send || canSend, context: context)
+                                 enabled: control.action == .send ? canSend : control.action != .sendDraft || face.draft?.ready == true, context: context)
             }
         }
     }
 
-    private func glass(_ box: CGRect, ink: NSColor, focused: Bool = false) {
-        let shape = NSBezierPath(roundedRect: box, xRadius: box.height / 2, yRadius: box.height / 2)
+    private func glass(_ box: CGRect, ink: NSColor, focused: Bool = false, radius: CGFloat? = nil) {
+        let radius = radius ?? box.height / 2
+        let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
         ink.withAlphaComponent(0.085).setFill()
         shape.fill()
         ink.withAlphaComponent(focused ? 0.75 : 0.2).setStroke()
@@ -1102,6 +1216,8 @@ final class PillView: NSView, NSTextFieldDelegate {
             label(line, x: left, width: end - left, font: Face.lineFont, color: Ink.barMuted, middle: middle(index))
         }
         let whens = card.rows.map { ceil(Self.measure($0.when, Face.lineFont)) }.max() ?? 0
+        // A draft has its own parts below the title.
+        if face.draft != nil { return }
         for (index, row) in card.rows.enumerated() {
             let start = left + (whens > 0 ? whens + AlertLayout.whenGap : 0), middle = middle(face.message.count + index)
             label(row.when, x: left, width: whens, font: Face.lineFont, color: Ink.buddySchedule, middle: middle)
@@ -1307,6 +1423,14 @@ private final class PillButton: NSView {
             context.scaleBy(x: Motion.pressed, y: Motion.pressed)
             context.translateBy(x: -bounds.midX, y: -bounds.midY)
         }
+        if control.row {
+            if hovered || pressed {
+                Ink.barText.withAlphaComponent(pressed ? 0.21 : 0.095).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: Radius.badge, yRadius: Radius.badge).fill()
+            }
+            context.restoreGState()
+            return
+        }
         if let symbol = control.symbol {
             let highlighted = control.selected || (control.action == .send && enabled)
             let alpha: CGFloat = pressed || hovered ? 0.21 : 0.095
@@ -1318,10 +1442,11 @@ private final class PillButton: NSView {
             context.restoreGState()
             return
         }
+        if !enabled { context.setAlpha(DesignTokens.Motion.disabledOpacity) }
         let stop = control.action == .stop
         let main = stop || control.main
-        (main ? (pressed ? Ink.actionPressed : hovered ? Ink.actionHover : Ink.action)
-            : (hovered || pressed ? Ink.barControlHover : Ink.barControl)).setFill()
+        if control.selected { Ink.blood.setFill() } else { (main ? (pressed ? Ink.actionPressed : hovered ? Ink.actionHover : Ink.action)
+            : (hovered || pressed ? Ink.barControlHover : Ink.barControl)).setFill() }
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         switch control.action {
         case .stop:
@@ -1333,10 +1458,14 @@ private final class PillButton: NSView {
             Glyphs.draw("xmark", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
         case .more:
             Glyphs.draw("ellipsis", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
-        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send:
-            let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: main ? Ink.barSurface : Ink.barText])
-            let size = text.size()
-            text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send, .thread, .option, .sendDraft:
+            let style = NSMutableParagraphStyle()
+            (style.lineBreakMode, style.alignment) = (.byTruncatingTail, .center)
+            let text = NSAttributedString(string: control.name, attributes: [.font: Type.key, .foregroundColor: main ? Ink.barSurface : Ink.barText,
+                                                                             .paragraphStyle: style])
+            let height = text.size().height
+            // An answer to pick can be longer than the card. The field has all of it.
+            text.draw(in: CGRect(x: bounds.minX + Space.unit, y: bounds.midY - height / 2, width: bounds.width - 2 * Space.unit, height: height))
         }
         context.restoreGState()
     }
