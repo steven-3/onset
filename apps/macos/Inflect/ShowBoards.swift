@@ -330,7 +330,7 @@ extension SnapshotRenderer {
         }
     }
 }
-#endif
+
 
 /// Made-up requests to services, in the file that the engine reads them from.
 @MainActor private enum SpendSample {
@@ -360,3 +360,4 @@ extension SnapshotRenderer {
         return [none, first] + ["How much have we spent on AI?", "How much have we spent on AI this past week?", "How much have we spent on AI since the beginning?", "How much AI spend by model this month?"].map { asked($0, items) }
     }
 }
+#endif
