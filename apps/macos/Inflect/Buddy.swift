@@ -108,6 +108,7 @@ enum Buddy: CaseIterable {
             case .off: return Badge(pose: .done, symbol: "bell.slash.fill", ink: Ink.barMuted)
             case .shot: return Badge(pose: .done, symbol: "camera.fill", ink: Ink.buddyShot)
             case .list: return Badge(pose: .done, symbol: "calendar.badge.clock", ink: Ink.buddySchedule)
+            case .app: return Badge(pose: .done, symbol: "app.badge.fill", ink: Ink.buddyAnswer)
             case .hint: return Badge(pose: .waiting, symbol: "lightbulb.fill", ink: Ink.buddyHint)
             }
         }

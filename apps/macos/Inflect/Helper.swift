@@ -80,6 +80,7 @@ extension HelperMark {
         case .list: "list.bullet"
         case .hint: "info.circle"
         case .timer: "timer"
+        case .app: "app.badge"
         }
     }
 }
@@ -173,6 +174,7 @@ struct BuddyPage: View {
                         }
                     }
                     ToolsGroup { sheet = .tool($0) }
+                    GuestsGroup()
                     if store.settings.helper.calendar || store.settings.helper.reminders {
                         agenda
                     }
@@ -301,8 +303,10 @@ private extension FfiConnection {
     var settingId: String { id == "t3_code" ? "helper.servers" : "helper." + id }
 }
 
-private struct ConnectionRow: View {
+struct ConnectionRow: View {
     let item: FfiConnection
+    /// Of its button, where it is not the one of the connection.
+    var id: String?
     let perform: () -> Void
 
     var body: some View {
@@ -326,11 +330,11 @@ private struct ConnectionRow: View {
                     } label: {
                         Label(CoreCopy.serviceConnected, systemImage: "checkmark")
                     }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.other).fixedSize()
-                        .accessibilityIdentifier(item.settingId)
+                        .accessibilityIdentifier(id ?? item.settingId)
                         .accessibilityLabel("\(CoreCopy.serviceConnected) \(item.name)")
                 } else {
                     Button(action.label, action: perform).fixedSize()
-                        .accessibilityIdentifier(item.settingId)
+                        .accessibilityIdentifier(id ?? item.settingId)
                         .accessibilityLabel("\(action.label) \(item.name)")
                 }
             }

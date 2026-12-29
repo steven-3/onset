@@ -542,6 +542,15 @@ windows = { status = "not-started", note = "Buddy is not there", checked = "" }
 ios = { status = "not-applicable", note = "there is no Buddy", checked = "" }
 
 [[features]]
+id = "buddy-serves"
+group = "ui"
+title = "Other apps on this Mac use Blood Buddy over MCP: show a card, ask a question, add a reminder, read the day"
+settings = ["helper.serves", "helper.serves_day"]
+mac = { status = "partial", note = "with the Blood engine only, under Tools on the Buddy page, and off at first. Claude Code and Codex have a row with Connect, and Copy settings is for any other app. A second switch lets them read the day. Each card says which app it is from, at most 10 a minute. No real session of these apps has used it yet", checked = "Unit tests (`blood/engine/helper/guests_tests.blood`, `blood/engine/agents/servers_tests.blood`), the real program with a made-up app (`blood/helper/check_mcp.py`), and the page and the cards in `apps/macos/Checks/GuestCheck.swift`" }
+windows = { status = "not-started", note = "Buddy is not there", checked = "" }
+ios = { status = "not-applicable", note = "there is no Buddy", checked = "" }
+
+[[features]]
 id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"

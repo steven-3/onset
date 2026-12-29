@@ -1773,6 +1773,32 @@ pub fn tool_working(server: &str) -> String {
     format!("Asking {server}…")
 }
 
+/// The cards that other apps on this Mac show through Buddy. Their name is what they say of themselves.
+pub const SERVES_QUESTION: &str = "Question";
+pub const SERVES_DECLINE: &str = "Don’t answer";
+/// On the Buddy page, for Claude Code and Codex.
+pub const SERVES_ON: &str = "Connected. Sessions that start from now on can use Buddy.";
+pub const SERVES_WAITS: &str = "Connected. Buddy answers it once other apps may use him.";
+pub const SERVES_TAKEN: &str = "Its settings have another server called “onset-buddy”. Rename or remove that one, then connect again.";
+pub fn serves_from(name: &str) -> String {
+    format!("From {name}")
+}
+/// The button of a card with a link, so that nobody has to guess where it leads.
+pub fn serves_open(host: &str) -> String {
+    format!("Open {host}")
+}
+/// After an answer that was spoken.
+pub fn serves_told(name: &str) -> String {
+    format!("Told {name}")
+}
+/// The user was still writing the answer.
+pub fn serves_late(name: &str) -> String {
+    format!("{name} stopped waiting")
+}
+pub fn serves_agent_about(name: &str) -> String {
+    format!("Lets {name} show you a card and ask you through Buddy.")
+}
+
 /// The name of another assistant, such as "Claude Duet".
 pub fn hand_over_paste(name: &str) -> String {
     format!("Paste it into {name}")

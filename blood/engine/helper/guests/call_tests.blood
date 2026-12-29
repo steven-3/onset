@@ -1,0 +1,46 @@
+namespace onset.engine.helper.guests.call
+
+const HOUR: u64 = 60 * MINUTE
+/// Tuesday, December 23, 2025, 10:00 in Berlin.
+const NOW: u64 = 20_445 * 24 * HOUR + 9 * HOUR
+
+priv fn berlin() -> onset.engine.helper.agenda.Zone { onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 3600 }] } }
+
+priv fn wish(tool: str, input: str) -> Wish { read(onset.mcp.serve.Call { client: "x", tool: tool.clone(), input: input.clone() }, berlin(), NOW) }
+
+test "texts are cut and cleaned as on every card" {
+    let long = "a".repeat(500)
+    let wished = wish("tell_user", "{\"title\":\"Build\\nis \\u202egreen\",\"text\":\"$long\",\"link\":\"https://github.com/a/b?utm_source=x\"}")
+    assert wished is .Tell { title, text, link } && title == "Build is green" && text.len() == 199 + "…".len() && link is .Some(page) && page.host == "github.com" && page.url == "https://github.com/a/b"
+    assert name_of("claude-code") == "claude-code" && name_of(" \n") == "another app" && name_of("b".repeat(99)) == "${"b".repeat(23)}…"
+}
+
+test "only https pages with a name may stand on a card" {
+    for link in ["http://example.com", "javascript:alert(1)", "file:///etc/passwd", "https://user:pw@example.com", "https://localhost/x", "https://127.0.0.1/", "onset://x", "x"] {
+        assert wish("tell_user", "{\"title\":\"a\",\"link\":\"$link\"}") is .Bad { .. }
+    }
+    assert wish("tell_user", "{\"title\":\"a\",\"link\":\"\",\"text\":null}") is .Tell { link: .None, .. }
+}
+
+test "an input that is not what the tool takes gets a sentence" {
+    for (tool, input) in [("tell_user", "{}"), ("tell_user", "{\"title\":\" \"}"), ("tell_user", "{\"title\":7}"), ("ask_user", "{\"question\":\"\"}"), ("ask_user", "{\"question\":\"a\",\"options\":\"b\"}"), ("ask_user", "{\"question\":\"a\",\"options\":[\"b\",\"b\"]}"), ("ask_user", "{\"question\":\"a\",\"options\":[\"1\",\"2\",\"3\",\"4\",\"5\"]}"), ("get_day", "{\"days\":0}"), ("get_day", "{\"days\":15}"), ("get_day", "{\"days\":\"all\"}"), ("add_reminder", "{\"title\":\"a\"}"), ("brief_user", "{}")] {
+        assert wish(tool, input) is .Bad { why } && !why.is_empty()
+    }
+    assert wish("get_day", "{}") is .Day { days: 1 }
+    assert wish("ask_user", "{\"question\":\"Go?\",\"options\":[\"Yes\",\"No\"]}") is .Ask { question, options } && question == "Go?" && options == ["Yes", "No"]
+}
+
+test "a time is the one of this Mac, unless it says which" {
+    let (day, minute) = (20_445i64, 15i64 * 60)
+    for text in ["2025-12-23T15:00", "2025-12-23 15:00:00", "2025-12-23T15:00:00.123", "2025-12-23T14:00Z", "2025-12-23T09:00:00-05:00", "2025-12-23T19:30+0530"] { std.test.assert_eq(text, moment(text, berlin()), .Some((berlin().at(day, minute), false))) }
+    assert moment("2028-02-29", berlin()) == .Some((berlin().at(onset.engine.helper.ask.when.days(2028, 2, 29), 0), true))
+    for text in ["", "tomorrow", "2025-02-29", "2025-13-01", "2025-12-23T24:00", "2025-12-23T15", "2025-12-23T15:00 PM", "2025-12-23T15:0", "2025-12-23T15:00+25:00", "2025-12-23T15:00:0", "２０２５-12-23", "2025-12-23T15:00+"] { std.test.assert_eq(text, moment(text, berlin()), .None) }
+}
+
+test "a reminder is for a time ahead, and within a year" {
+    for when in ["2025-12-23T09:58", "2025-12-22", "2027-01-05", "1970-01-01"] { assert wish("add_reminder", "{\"title\":\"a\",\"when\":\"$when\"}") is .Bad { .. } }
+    assert wish("add_reminder", "{\"title\":\"a\",\"when\":\"2025-12-23\"}") is .Remind { whole_day: true, .. }
+    assert wish("add_reminder", "{\"title\":\"a\",\"when\":\"2026-12-23T10:00\"}") is .Remind { whole_day: false, .. }
+    // It says what time it is here, so that the app can do better.
+    assert wish("add_reminder", "{\"title\":\"a\",\"when\":\"2025-12-23T08:00\"}") is .Bad { why } && why.contains("2025-12-23T10:00")
+}

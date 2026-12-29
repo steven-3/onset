@@ -33,6 +33,7 @@ extension Settings {
             reminders: value.helper.reminders, due: value.helper.due, today: value.helper.today, brief: value.helper.brief,
             talk: value.helper.talk, talkShortcut: value.helper.talkShortcut, answers: value.helper.answers.map { ProviderId($0) },
             readThreads: value.helper.readThreads, writeThreads: value.helper.writeThreads, readWindow: value.helper.readWindow, keepTalks: value.helper.keepTalks,
+            serves: value.helper.serves, servesDay: value.helper.servesDay,
             webSearch: value.helper.webSearch, weatherPlace: value.helper.weatherPlace)
     }
 

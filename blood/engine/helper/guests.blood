@@ -1,0 +1,478 @@
+/// Other apps on this Mac that use Buddy, such as Claude Code (docs/HELPER.md): their cards, one after another, what
+/// they may ask for and how much of it, and who gets which answer.
+///
+/// All that such an app says is data. It stands on a card, and an answer goes back to the app that asked. It is no
+/// order for Buddy, goes to no service, and is kept nowhere. Only what the user clicks, types or says to a question that
+/// is on the screen is an answer.
+namespace onset.engine.helper.guests
+
+const MINUTE: u64 = 60 * 1000
+/// How long a question waits, from its arrival on.
+const ANSWER_MS: u64 = 5 * MINUTE
+/// For so long nothing of Buddy's own takes the place of a question that just came.
+const TURN_MS: u64 = 30 * 1000
+/// What nobody could be shown for so long is dropped.
+const STALE_MS: u64 = 60 * MINUTE
+/// A click that was meant for what stood there before is no answer.
+const JUST_NOW_MS: u64 = 400
+const MOST_A_MINUTE: u64 = 10
+/// Cards that wait for their turn.
+const MOST_CARDS: u64 = 10
+const ANSWER_BYTES: u64 = 4_000
+/// Drafts of `threads` have small numbers.
+const FIRST: u64 = 1_000_000_000
+
+const OFF: str = onset.mcp.serve.NOT_THERE
+const TOO_MANY: str = "The user gets at most $MOST_A_MINUTE cards in a minute from all apps. Nothing was shown."
+const TOO_FULL: str = "Other cards wait to be shown already. Nothing was shown."
+const ONE_QUESTION: str = "Another question of yours is still open. Wait for its answer first."
+const NO_DAY: str = "The user does not let other apps see their day. They can turn on “Let them see your day” in Onset, on the Buddy page under Tools."
+const NO_AGENDA: str = "Buddy knows no calendar and no reminders. The user can turn them on in Onset, on the Buddy page."
+const NOT_READ: str = "Buddy has not read the calendar yet. Try again in a moment."
+const NO_REMINDERS: str = "macOS does not let Onset add reminders. The user can allow it in Onset, on the Buddy page. Nothing was added."
+const NOT_ADDED: str = "The reminder could not be added."
+const NO_ANSWER: str = "The user did not answer within 5 minutes. That is neither a yes nor a no."
+const CLOSED: str = "The user closed the question without an answer. That is neither a yes nor a no."
+
+// What the helper says and hears.
+
+@derive(std.Json) priv struct Called { id: u64, call: onset.mcp.serve.Call }
+@derive(std.Json) priv struct HungUp { id: u64 }
+
+@derive(std.Json)
+priv struct Serve {
+    @std.Json(rename: "do")
+    what: str = "serve"
+    at: Option<str>
+}
+
+@derive(std.Json)
+priv struct Replying {
+    @std.Json(rename: "do")
+    what: str = "reply"
+    id: u64
+    reply: onset.mcp.serve.Reply
+}
+
+/// A reminder for the shell to add. `Desk.reminder_added` hears what became of it.
+@derive(std.Json, Eq)
+pub struct ToAdd { pub number: u64, pub title: str, pub due: u64, pub whole_day: bool }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum NotAdded { Refused, Failed }
+
+priv struct Question { text: str, options: Vec<str>, written: str = "", problem: str = "" }
+
+priv enum What {
+    Card { alert: onset.engine.helper.Alert, made: Option<onset.engine.helper.ask.Made> }
+    Question(Question)
+}
+
+/// A card that is on the screen or waits for it.
+priv struct Slip {
+    number: u64
+    /// Who waits for the answer to the question.
+    call: u64
+    session: u64
+    client: str
+    since: u64
+    what: What
+    /// It was on the screen at this time for the first time.
+    first_on: Option<u64> = .None
+}
+
+/// What is on the screen, since when and until when.
+@derive(Copy)
+priv struct On { number: u64, since: u64, until: u64 }
+
+/// The question that the user began to answer with the talk key.
+priv struct Spoken { number: u64, client: str }
+
+priv struct Adding { number: u64, call: u64, client: str, title: str, when: str }
+
+struct Guests {
+    /// Where the helper listens. Empty while the switch is off.
+    folder: str = ""
+    /// Claude Code and Codex, see `page`.
+    agents: Vec<onset.engine.agents.Agent> = []
+    /// Calls that nobody has looked at yet.
+    calls: Vec<Called> = []
+    slips: Vec<Slip> = []
+    on: Option<On> = .None
+    adding: Vec<Adding> = []
+    spoken: Option<Spoken> = .None
+    /// When the cards of the last minute came.
+    came: Vec<u64> = []
+    last: u64 = FIRST
+    /// Bytes for the helper.
+    out: Vec<u8> = []
+}
+
+fn Guests.new() -> Guests { Guests {} }
+
+fn Guests.is_open(g: Guests) -> bool { !g.folder.is_empty() }
+
+/// For a helper that starts, or whose folder is another one.
+fn Guests.at_door(g: Guests) -> Vec<u8> { onset.engine.helper.framed(std.json.encode(Serve { at: if g.folder.is_empty() { .None } else { .Some(g.folder.clone()) } })) }
+
+priv fn Guests.number(mut g: Guests) -> u64 {
+    g.last += 1
+    g.last
+}
+
+priv fn Guests.reply(mut g: Guests, call: u64, reply: onset.mcp.serve.Reply) { if call > 0 { g.out.push_bytes(onset.engine.helper.framed(std.json.encode(Replying { id: call, reply: reply.clone() }))) } }
+
+priv fn Guests.refuse(mut g: Guests, call: u64, why: str) { g.reply(call, onset.mcp.serve.refused(why)) }
+
+priv fn Guests.find(g: Guests, number: u64) -> Option<u64> { g.slips.find_index({ it => it.number == number }) }
+
+priv fn Guests.at(g: Guests) -> Option<u64> { if g.on is .Some(on) { g.find(on.number) } else { .None } }
+
+/// The question on the screen.
+priv fn Guests.asks(g: Guests) -> Option<u64> { if g.at() is .Some(at) && g.slips[at].what is .Question(_) { .Some(at) } else { .None } }
+
+fn Guests.is_on(g: Guests) -> bool { g.on is .Some(_) }
+
+fn Guests.has_more(g: Guests) -> bool { !g.slips.is_empty() }
+
+/// Whether this is the draft of a question here.
+fn Guests.has(g: Guests, number: u64) -> bool { number >= FIRST }
+
+priv fn Guests.drop(mut g: Guests, number: u64) {
+    g.slips.retain { it => it.number != number }
+    if g.on is .Some(on) && on.number == number { g.on = .None }
+}
+
+priv fn Guests.card(mut g: Guests, client: str, alert: onset.engine.helper.Alert, now: u64) {
+    let number = g.number()
+    g.slips.push(Slip { number, call: 0, session: 0, client: client.clone(), since: now, what: .Card { alert: alert.clone(), made: .None } })
+}
+
+/// The words of an answer that nobody waits for any more, to copy. They may be the only ones of their kind.
+priv fn Guests.give_back(mut g: Guests, client: str, title: str, line: str, words: str, now: u64) {
+    if words.is_empty() { return }
+    let shown = if line.is_empty() { onset.engine.helper.tidy(words, onset.engine.helper.LINE_CHARS) } else { line.clone() }
+    g.card(client, onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Hint, title, shown), onset.core.copy.COPY, .Copy { text: words.clone() }), now)
+}
+
+priv fn unanswered(why: str) -> onset.mcp.serve.Reply { onset.mcp.serve.Reply { text: why.clone(), is_question: true } }
+
+/// The question at `at` is over without an answer.
+priv fn Guests.end_question(mut g: Guests, at: u64, reply: Option<onset.mcp.serve.Reply>, now: u64) {
+    let slip = g.slips[at]
+    let (number, call, client) = (slip.number, slip.call, slip.client.clone())
+    let written = if slip.what is .Question(it) { it.written.clone() } else { "" }
+    if reply is .Some(it) { g.reply(call, it) }
+    g.drop(number)
+    g.give_back(client, onset.core.copy.serves_late(client), "", written, now)
+}
+
+// The switch, and the helper.
+
+/// The user turned the switch on, with the folder where the helper listens, or off. The bytes are for the helper.
+pub fn onset.engine.helper.Desk.serve(mut d: onset.engine.helper.Desk, folder: Option<str>, now: u64) -> Vec<u8> {
+    let at: str = if folder is .Some(it) { it.clone() } else { "" }
+    if d.guests.folder == at { return [] }
+    d.guests.folder = at
+    if d.guests.folder.is_empty() {
+        for one in d.guests.calls.clone() { d.guests.refuse(one.id, OFF) }
+        d.guests.calls = []
+        let count = d.guests.slips.len()
+        for i in 0..count {
+            let place = count - 1 - i
+            if d.guests.slips[place].what is .Question(_) { d.guests.end_question(place, .Some(onset.mcp.serve.refused(OFF)), now) }
+        }
+        // What the user wrote stays, and what an app did can still be undone.
+        d.guests.slips.retain { it => it.what is .Card { alert, .. } && !(alert.mark is .App) }
+        if d.guests.at() is .None { d.guests.on = .None }
+        d.guests.forget_who_adds()
+    }
+    let bytes = std.mem.replace(mut d.guests.out, [])
+    bytes.push_bytes(d.guests.at_door())
+    bytes
+}
+
+priv fn Guests.forget_who_adds(mut g: Guests) { for one in mut g.adding { one.call = 0 } }
+
+/// The helper ended, and with it the line to everyone who waits.
+fn Guests.lost(mut g: Guests) {
+    g.calls = []
+    g.out = []
+    g.forget_who_adds()
+    for one in mut g.slips { one.call = 0 }
+}
+
+/// A frame of the helper.
+fn Guests.take(mut g: Guests, event: str, frame: [u8], now: u64, mut orders: onset.engine.helper.Orders) fails { std.json.Bad } {
+    match event {
+        "called" => {
+            let it: Called = std.json.decode_bytes(frame)?
+            if g.is_open() {
+                g.calls.push(it)
+                orders.calls = true
+            } else {
+                g.refuse(it.id, OFF)
+            }
+        }
+        "hung_up" => {
+            let it: HungUp = std.json.decode_bytes(frame)?
+            g.calls.retain { one => one.id != it.id }
+            for one in mut g.adding { if one.call == it.id { one.call = 0 } }
+            if g.slips.find_index({ one => one.call == it.id }) is .Some(at) { g.end_question(at, .None, now) }
+        }
+        _ => ()
+    }
+}
+
+// The calls.
+
+/// Carries out what other apps called since `Orders.calls`. The reminders are for the shell to add.
+pub fn onset.engine.helper.Desk.take_calls(mut d: onset.engine.helper.Desk, choice: onset.core.settings.HelperSettings, zone: onset.engine.helper.agenda.Zone, now: u64) -> Vec<ToAdd> {
+    let add: Vec<ToAdd> = []
+    for one in std.mem.replace(mut d.guests.calls, []) {
+        let id = one.id
+        let client = onset.engine.helper.guests.call.name_of(one.call.client)
+        if !choice.serves {
+            d.guests.refuse(id, OFF)
+            continue
+        }
+        let wish = onset.engine.helper.guests.call.read(one.call, zone, now)
+        if wish is .Bad { why } {
+            d.guests.refuse(id, why)
+            continue
+        }
+        if wish is .Day { days } {
+            if !choice.serves_day { d.guests.refuse(id, NO_DAY) } else if !choice.calendar && !choice.reminders { d.guests.refuse(id, NO_AGENDA) } else if !d.agenda.is_read() { d.guests.refuse(id, NOT_READ) } else { d.guests.reply(id, onset.mcp.serve.Reply { text: onset.engine.helper.guests.call.day(d.agenda, days, zone, now) }) }
+            continue
+        }
+        if wish is .Ask { .. } && d.guests.slips.any({ it => it.call > 0 && it.session == one.call.session }) {
+            d.guests.refuse(id, ONE_QUESTION)
+            continue
+        }
+        d.guests.came.retain { time => now < time + MINUTE }
+        if d.guests.came.len() >= MOST_A_MINUTE || d.guests.slips.len() + d.guests.adding.len() >= MOST_CARDS {
+            d.guests.refuse(id, if d.guests.came.len() >= MOST_A_MINUTE { TOO_MANY } else { TOO_FULL })
+            continue
+        }
+        d.guests.came.push(now)
+        let from = onset.core.copy.serves_from(client)
+        match wish {
+            .Tell { title, text, link } => {
+                let card = onset.engine.helper.Alert { what: from, ..onset.engine.helper.ask.card(.App, title, text) }
+                if link is .Some(page) { card = onset.engine.helper.ask.with_button(card, opens(page.host), .OpenPage { address: page.url.clone() }) }
+                d.guests.card(client, card, now)
+                d.guests.reply(id, onset.mcp.serve.Reply { text: "The user gets this card, at once or when the screen is free." })
+            }
+            .Ask { question, options } => {
+                let number = d.guests.number()
+                d.guests.slips.push(Slip { number, call: id, session: one.call.session, client, since: now, what: .Question(Question { text: question.clone(), options: options.clone() }) })
+            }
+            .Remind { title, due, whole_day } => {
+                let when = onset.core.copy.ask_reminder_when(onset.engine.helper.ask.question.day_name(zone.day(due), zone.day(now)), if whole_day { .None } else { .Some(zone.clock(due)) })
+                let number = d.guests.number()
+                d.guests.adding.push(Adding { number, call: id, client, title: title.clone(), when })
+                add.push(ToAdd { number, title: title.clone(), due, whole_day })
+            }
+            .Day { .. } | .Bad { .. } => ()
+        }
+    }
+    add
+}
+
+/// The button that opens a page of `host`. The end of a long name says whose it is.
+priv fn opens(host: str) -> str {
+    let most: u64 = 28
+    let count: u64 = 0
+    for _ in host.chars() { count += 1 }
+    if count <= most { return onset.core.copy.serves_open(host) }
+    let end = ""
+    let at: u64 = 0
+    for c in host.chars() {
+        at += 1
+        if at > count - most + 1 { end.push_char(c) }
+    }
+    onset.core.copy.serves_open("…$end")
+}
+
+/// The reminder `number` is in Reminders now, with this id, or not.
+pub fn onset.engine.helper.Desk.reminder_added(mut d: onset.engine.helper.Desk, number: u64, id: Option<str>, why_not: NotAdded, now: u64) {
+    let .Some(at) = d.guests.adding.find_index({ it => it.number == number }) else { return }
+    let it = d.guests.adding[at].clone()
+    d.guests.adding.retain { one => one.number != number }
+    let .Some(made) = id else {
+        d.guests.refuse(it.call, if why_not is .Refused { NO_REMINDERS } else { NOT_ADDED })
+        return
+    }
+    d.guests.reply(it.call, onset.mcp.serve.Reply { text: "Added “${it.title}” ${it.when}. The user sees a card with Undo." })
+    let line = "${onset.engine.helper.ask.wish.capital(it.when)}. ${onset.core.copy.ASK_REMINDER_ADDED}"
+    let card = onset.engine.helper.Alert { what: onset.core.copy.serves_from(it.client), ..onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Reminder, it.title, line), onset.core.copy.UNDO, .Unmake { id: made.clone() }) }
+    d.guests.slips.push(Slip { number, call: 0, session: 0, client: it.client.clone(), since: now, what: .Card { alert: card, made: .Some(.Reminder { id: made.clone(), title: it.title.clone() }) } })
+}
+
+// The screen.
+
+/// Ends what had its time, and says whether the card that is there keeps its place before Buddy's own.
+fn Guests.end_shown(mut g: Guests, is_free: bool, is_pointed_at: bool, now: u64) -> bool {
+    let count = g.slips.len()
+    for i in 0..count {
+        let at = count - 1 - i
+        if g.slips[at].what is .Question(_) && now >= g.slips[at].since + ANSWER_MS { g.end_question(at, .Some(unanswered(NO_ANSWER)), now) }
+    }
+    g.slips.retain { it => it.first_on is .Some(_) || now < it.since + STALE_MS }
+    let (.Some(on), .Some(at)) = (g.on, g.at()) else {
+        g.on = .None
+        return false
+    }
+    if g.slips[at].what is .Question(it) {
+        if !is_free {
+            g.on = .None
+            return false
+        }
+        if is_pointed_at || !it.written.is_empty() || now < (g.slips[at].first_on ?? now) + TURN_MS { return true }
+        // It had its turn, and comes back after one that had none.
+        if g.slips.any({ other => other.first_on is .None }) { g.on = .None }
+        return false
+    }
+    // What a dictation took the place of comes back when nobody can have read it.
+    if if is_free { !is_pointed_at && now >= on.until } else { now >= on.since + onset.engine.helper.READ_MS } {
+        g.drop(on.number)
+        return false
+    }
+    if !is_free { g.on = .None }
+    is_free
+}
+
+/// Shows the next card where the place is free.
+fn onset.engine.helper.Desk.show_guest(mut d: onset.engine.helper.Desk, is_free: bool, now: u64) {
+    if !is_free {
+        d.guests.on = .None
+        return
+    }
+    if d.guests.on is .Some(_) || d.guests.slips.is_empty() { return }
+    let at = d.guests.slips.find_index({ it => it.first_on is .None }) ?? 0
+    let slip = d.guests.slips[at].clone()
+    let time = if slip.what is .Card { alert, .. } { std.num.max(onset.core.tokens.duration_ms.HELPER_NEWS, onset.engine.helper.ask.reading_ms(alert)) } else { 0 }
+    d.guests.on = .Some(On { number: slip.number, since: now, until: now + time })
+    if slip.first_on is .None { d.guests.slips[at].first_on = .Some(now) }
+    d.is_pointed_at = false
+    // From now on "undo that" means this.
+    if slip.what is .Card { made: .Some(made), .. } { d.ask.made = .Some(made.clone()) }
+}
+
+fn Guests.alert(g: Guests) -> Option<onset.engine.helper.Alert> {
+    let .Some(at) = g.at() else { return .None }
+    match g.slips[at].what {
+        .Card { alert, .. } => .Some(alert.clone())
+        .Question(_) => .Some(onset.engine.helper.Alert { what: onset.core.copy.serves_from(g.slips[at].client), ..onset.engine.helper.ask.card(.Waiting, onset.core.copy.SERVES_QUESTION, "") })
+    }
+}
+
+/// The question on the screen, with its options and the field for an answer.
+fn Guests.draft(g: Guests) -> Option<onset.engine.helper.threads.Draft> {
+    let .Some(at) = g.asks() else { return .None }
+    let .Question(it) = g.slips[at].what else { return .None }
+    .Some(onset.engine.helper.threads.Draft { number: g.slips[at].number, id: "", title: onset.core.copy.SERVES_QUESTION, place: "", question: it.text.clone(), options: it.options.clone(), free: true, text: it.written.clone(), problem: it.problem.clone(), note: "", open: "", send: onset.core.copy.THREADS_SEND, cancel: onset.core.copy.SERVES_DECLINE, at_once: true })
+}
+
+fn Guests.wake_at(g: Guests, is_pointed_at: bool, now: u64) -> Option<u64> {
+    let next = std.u64.MAX
+    for it in g.slips {
+        if !(it.what is .Question(_)) { continue }
+        next = std.num.min(next, it.since + ANSWER_MS)
+        if it.first_on is .Some(first) && now < first + TURN_MS { next = std.num.min(next, first + TURN_MS) }
+    }
+    if g.on is .Some(on) && on.until > on.since && !is_pointed_at { next = std.num.min(next, on.until) }
+    if next == std.u64.MAX { .None } else { .Some(next) }
+}
+
+/// The pointer left the card.
+fn Guests.stay(mut g: Guests, now: u64) { if g.on is .Some(on) && on.until > on.since { g.on = .Some(On { until: std.num.max(on.until, now + onset.engine.helper.READ_MS), ..on }) } }
+
+/// The user went where a card leads. A question stays: it waits for them.
+fn Guests.close(mut g: Guests) { if g.asks() is .None && g.on is .Some(on) { g.drop(on.number) } }
+
+// The answer.
+
+/// The text in the field of the question, as it stands there now.
+fn Guests.wrote(mut g: Guests, number: u64, text: str) -> bool {
+    if number < FIRST { return false }
+    if g.find(number) is .Some(at) && g.slips[at].what is .Question(it) { g.slips[at].what = .Question(Question { written: text.clone(), problem: "", ..it.clone() }) }
+    true
+}
+
+/// The user clicked an option of the question on the screen, or Send with this text.
+fn onset.engine.helper.Desk.answer_guest(mut d: onset.engine.helper.Desk, number: u64, text: str, now: u64) -> bool {
+    let (.Some(on), .Some(at)) = (d.guests.on, d.guests.asks()) else { return false }
+    if on.number != number || now < on.since + JUST_NOW_MS { return false }
+    let words = onset.engine.helper.threads.visible(text)
+    let problem = if words.is_empty() { onset.core.copy.THREADS_EMPTY.clone() } else if words.len() > ANSWER_BYTES { onset.core.copy.THREADS_TOO_LONG.clone() } else { "" }
+    if !problem.is_empty() {
+        if d.guests.slips[at].what is .Question(it) { d.guests.slips[at].what = .Question(Question { written: text.clone(), problem, ..it.clone() }) }
+        return false
+    }
+    d.is_pointed_at = false
+    d.guests.answer(at, words)
+    true
+}
+
+priv fn Guests.answer(mut g: Guests, at: u64, words: str) {
+    let (number, call) = (g.slips[at].number, g.slips[at].call)
+    g.reply(call, onset.mcp.serve.Reply { text: "The user answered: $words", answer: .Some(words.clone()), is_question: true })
+    g.drop(number)
+}
+
+/// "Don't answer".
+fn onset.engine.helper.Desk.decline_guest(mut d: onset.engine.helper.Desk) {
+    let .Some(at) = d.guests.asks() else { return }
+    let (number, call) = (d.guests.slips[at].number, d.guests.slips[at].call)
+    d.guests.reply(call, unanswered(CLOSED))
+    d.guests.drop(number)
+}
+
+/// The close button. Words in the field were not sent, and nobody said that they are to go.
+fn onset.engine.helper.Desk.dismiss_guest(mut d: onset.engine.helper.Desk, now: u64) {
+    d.is_pointed_at = false
+    if d.guests.asks() is .Some(at) {
+        let client = d.guests.slips[at].client.clone()
+        let written = if d.guests.slips[at].what is .Question(it) { it.written.clone() } else { "" }
+        d.decline_guest()
+        d.guests.give_back(client, onset.core.copy.threads_not_sent_to(client), onset.core.copy.THREADS_CLOSED, written, now)
+    } else if d.guests.on is .Some(on) {
+        d.guests.drop(on.number)
+    }
+}
+
+/// The talk key went down, or something else begins that ends what the user was going to say.
+pub fn onset.engine.helper.Desk.listens_for_guest(mut d: onset.engine.helper.Desk, is_talk: bool) {
+    let asks: Option<u64> = if is_talk { d.guests.asks() } else { .None }
+    d.guests.spoken = if asks is .Some(at) { .Some(Spoken { number: d.guests.slips[at].number, client: d.guests.slips[at].client.clone() }) } else { .None }
+}
+
+/// The words that the user said. `true` when they answer the question that was on the screen as they began: then they
+/// are nothing for Buddy, and he keeps nothing of them.
+pub fn onset.engine.helper.Desk.said_to_guest(mut d: onset.engine.helper.Desk, words: str, now: u64) -> bool {
+    let .Some(spoken) = d.guests.spoken.take() else { return false }
+    let said = onset.engine.helper.threads.visible(words)
+    let .Some(at) = d.guests.find(spoken.number) else {
+        d.guests.give_back(spoken.client, onset.core.copy.serves_late(spoken.client), "", said, now)
+        return true
+    }
+    let .Question(it) = d.guests.slips[at].what else { return false }
+    if said.is_empty() { return true }
+    let client = spoken.client.clone()
+    let picked = onset.engine.helper.threads.named_option(it.options, said)
+    if picked is .None && onset.engine.helper.ask.words.are(onset.engine.helper.ask.words.words_of(said), ["never_mind|nevermind that|this|it?"]) {
+        let call = d.guests.slips[at].call
+        d.guests.reply(call, unanswered(CLOSED))
+        d.guests.drop(spoken.number)
+        return true
+    }
+    let answer = if picked is .Some(i) { it.options[i].clone() } else { said }
+    d.guests.answer(at, answer)
+    d.guests.card(client, onset.engine.helper.ask.card(.Finished, onset.core.copy.serves_told(client), onset.engine.helper.tidy(answer, onset.engine.helper.LINE_CHARS)), now)
+    true
+}
+
+/// Bytes for the helper since the last call.
+fn Guests.outgoing(mut g: Guests) -> Vec<u8> { std.mem.replace(mut g.out, []) }

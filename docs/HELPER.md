@@ -343,6 +343,17 @@ Escape, the close button, a new question and whatever else takes the place of th
 
 An example is the flight server of [HasData](https://docs.hasdata.com/), `https://mcp.hasdata.com/mcp?apis=google_travel_flights`, which needs an account there and its key. Nobody has asked it for Onset yet.
 
+**Other apps that use Buddy.** The other way round, `onset-helper mcp` is an MCP server, so that Claude Code, Codex and others on this Mac can reach the user through Buddy. `helper.serves` turns it on and is off at first. Only the Blood engine has it.
+
+- The app that calls starts `onset-helper mcp` itself and talks to it over its input and output (`blood/helper/mcp.blood`, `blood/mcp/serve.blood`). That program decides nothing. It hands each call through a socket in Onset's own folder, which only this user can open, to the helper (`blood/helper/guests.blood`), and the rules are in the running app (`engine/helper/guests.blood`). With the switch off, or without Onset, every tool says so in one sentence. It never starts the app.
+- Four tools: `tell_user` shows a card, with a link if it is https. `ask_user` asks one question, with up to four options or a field, and waits up to 5 minutes. `get_day` lists events and reminders of up to 14 days, and needs `helper.serves_day`, which is off at first too. `add_reminder` adds one at once, and its card has Undo. None reads a window, History, a dictation or the clipboard, opens anything by itself or runs anything.
+- Only a click, or what the user types or says to the question on the screen, is an answer. The close button and five minutes are none, and the app reads that there was none.
+- What an app sends is data. It is no order for Buddy, goes to no service and is not remembered. Each card says "From" and the name that the app gives itself, which can be a lie. So a card proves nothing about who sent it.
+- At most 10 cards a minute from all apps together, 10 that wait, and one open question for each running app. Texts are cut to what a card shows.
+- An app is no reason for macOS to ask the user: without the permission for Reminders, `add_reminder` says that it did not work.
+- **Connect** puts one entry, `onset-buddy`, into `.claude.json` or Codex's `config.toml` (`engine/agents/servers.blood`), and **Disconnect** takes just that one out. Everything else in the file stays byte for byte, and an entry of that name from somebody else is left alone. The command is a link in Onset's folder that leads to the program in the app, so it goes on working after an update. **Copy settings** has the usual `mcpServers` JSON for any other app.
+- Proven by `blood/helper/check_mcp.py`, with a made-up app and the real program. Not proven: a real session of Claude Code, Codex, Claude Desktop or Cursor.
+
 **Reminders that are there.** `ask/change.blood` understands what is said about a reminder that is there already, and `ask/repeat.blood` the rhythm of a new one. Only the Blood engine does, and only with what `wish.understand` takes for a question or for a reminder that repeats.
 
 - "Check off", "mark as done" and "the dentist reminder" can only mean reminders. macOS is asked for the permission then, and the card says so when none fits. "I called the bank" and "move the standup to Friday" may mean anything. They count only while Reminders is on, when exactly one open reminder has all of these words, and at least two of them unless its title is a single word. In every other case the words go on as a question, as before. A statement never asks macOS for anything.

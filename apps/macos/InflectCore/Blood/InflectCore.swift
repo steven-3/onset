@@ -393,6 +393,35 @@ public final class FfiHelperDesk: Sendable {
         (try? frame("disconnect_agent", ["id": id, "program": program])) ?? Data()
     }
 
+    /// Reads how Claude Code and Codex stand as apps that use Buddy, and opens or closes the door for all of them. `on` is
+    /// the switch of the user. Bytes for the helper, as from the next two.
+    public func lookAtGuests(program: String, on: Bool, now: UInt64) -> Data { guests("look_at_guests", nil, program, on, now) }
+
+    /// Puts Buddy into the settings of an agent, or takes him out.
+    public func connectGuest(id: String, program: String, on: Bool, now: UInt64) -> Data { guests("connect_guest", id, program, on, now) }
+    public func disconnectGuest(id: String, program: String, on: Bool, now: UInt64) -> Data { guests("disconnect_guest", id, program, on, now) }
+
+    private func guests(_ call: String, _ id: String?, _ program: String, _ on: Bool, _ now: UInt64) -> Data {
+        (try? frame(call, ["id": id, "program": program, "on": on, "now": now] as Fields)) ?? Data()
+    }
+
+    /// Their rows on the Buddy page, and the settings for any other app.
+    public func guests(around: FfiConnectionsAround) -> FfiGuestsView { (try? ask("guests", around)) ?? FfiGuestsView(rows: [], settings: "") }
+
+    /// Does what other apps called for since `FfiHelperOrders.calls`. Answers with the reminders to add, and then wants to
+    /// hear of each one.
+    public func takeCalls(choice: FfiHelperSettings, zone: FfiAgendaZone, now: UInt64) -> [FfiGuestReminder] {
+        (try? ask("take_calls", ["choice": choice, "zone": zone, "now": now] as Fields)) ?? []
+    }
+
+    /// `id` is nil when it is not there, because macOS or the user does not let Onset add any (`refused`), or for another reason.
+    public func reminderAdded(_ reminder: FfiGuestReminder, id: String?, refused: Bool, now: UInt64) {
+        try? order("reminder_added", ["number": reminder.number, "id": id, "why": refused ? "refused" : "failed", "now": now] as Fields)
+    }
+
+    /// The next words come from a field of Buddy's own card, and are no answer to another app.
+    public func typed() { try? order("typed", true) }
+
     /// The file with the talks that were kept, when there is one.
     public func keptTalks() -> String? { (try? ask("kept_talks") as String?) ?? nil }
 

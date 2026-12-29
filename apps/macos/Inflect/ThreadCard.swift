@@ -28,6 +28,8 @@ struct ThreadExtras: Equatable {
     /// A thread or a message is no schedule and no question.
     func symbol(_ alert: HelperAlert) -> String? {
         guard let card else { return show?.symbol }
+        // The question of another app keeps the mark of a question.
+        if card.draft?.atOnce == true { return nil }
         return card.draft != nil ? "paperplane.fill" : alert.mark == .list ? "bubble.left.and.bubble.right.fill" : nil
     }
 

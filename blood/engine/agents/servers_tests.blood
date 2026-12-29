@@ -1,0 +1,95 @@
+namespace onset.engine.agents.servers
+
+/// A home folder of its own for each test, with a program where the app has its helper.
+priv fn home(name: str) -> onset.engine.agents.Places needs { std.sys.Fs, std.sys.Env, onset.os.rights.Rights } fails { std.sys.IoError } {
+    let root = "${std.sys.Fs.resolve(std.sys.Env.var("TMPDIR") ?? "/tmp") ?? "/tmp"}/onset-servers-$name"
+    let _: Option<()> = (try std.sys.Fs.remove_tree(root)).ok()
+    std.sys.Fs.make_dir_all("$root/home/.claude/projects")?
+    std.sys.Fs.make_dir_all("$root/home/.codex")?
+    save("$root/helper", "#!/bin/sh\n")?
+    onset.engine.agents.Places { home: "$root/home", data: "$root/data of ${name}'s", program: "$root/helper" }
+}
+
+priv fn save(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: [u8] = text
+    std.sys.Fs.write(path, bytes.to_vec())?
+}
+
+priv fn standing(p: onset.engine.agents.Places, id: str) -> onset.engine.agents.Standing needs { onset.engine.agents.Needs } {
+    for one in look(p, false) { if one.id == id { return one.standing } }
+    .NotInstalled
+}
+
+test "both connect and disconnect without a trace, and the files keep their rights" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("both")?
+        let (claude, codex) = ("${p.home}/.claude.json", "${p.home}/.codex/config.toml")
+        let (json, toml) = ("{\n  \"oauthAccount\": {\"token\": \"made-up-secret\"},\n  \"big\": 12345678901234567890\n}\n", "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"made-up-secret\"")
+        save(claude, json)?
+        save(codex, toml)?
+        onset.os.rights.set(claude, onset.os.rights.PRIVATE_FILE)?
+        for id in [onset.engine.agents.CLAUDE_CODE, onset.engine.agents.CODEX] {
+            assert standing(p, id) == .Off
+            assert connect(p, id) is .None && standing(p, id) == .On
+            // A second time changes nothing.
+            assert connect(p, id) is .None
+        }
+        let with = std.sys.Fs.read_text(claude)?
+        assert with.contains(program(p.data)) && with.contains("made-up-secret") && std.sys.Fs.read_text(codex)?.contains("tool_timeout_sec = 330")
+        assert std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(claude))?.mode.to_u32() & 511 == onset.os.rights.PRIVATE_FILE
+        assert std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(folder(p.data)))?.mode.to_u32() & 511 == onset.os.rights.PRIVATE_FOLDER
+        assert std.sys.Fs.read_link(program(p.data))? == p.program
+        // The keys in these files are in no copy.
+        for one in std.sys.Fs.list(folder(p.data))? { if one.name != "onset-helper" { assert !std.sys.Fs.read_text(onset.core.paths.join(folder(p.data), one.name))?.contains("secret") } }
+        assert disconnect(p, onset.engine.agents.CLAUDE_CODE, false) is .None && onset.engine.agents.is_there(folder(p.data))
+        assert disconnect(p, onset.engine.agents.CODEX, false) is .None && !onset.engine.agents.is_there(folder(p.data))
+        std.test.assert_eq("claude", std.sys.Fs.read_text(claude)?, json)
+        std.test.assert_eq("codex", std.sys.Fs.read_text(codex)?, toml)
+        assert !onset.engine.agents.is_there("$claude.lock")
+    }
+}
+
+test "files that were not there go again, and the folder stays while other apps may use Buddy" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("fresh")?
+        for (id, file) in [(onset.engine.agents.CLAUDE_CODE, ".claude.json"), (onset.engine.agents.CODEX, ".codex/config.toml")] {
+            assert connect(p, id) is .None && standing(p, id) == .On && onset.engine.agents.is_there("${p.home}/$file")
+            assert disconnect(p, id, true) is .None && standing(p, id) == .Off && !onset.engine.agents.is_there("${p.home}/$file")
+        }
+        assert onset.engine.agents.is_there(program(p.data))
+        // An empty file is a file.
+        save("${p.home}/.codex/config.toml", "")?
+        assert connect(p, onset.engine.agents.CODEX) is .None && disconnect(p, onset.engine.agents.CODEX, false) is .None
+        assert std.sys.Fs.read_text("${p.home}/.codex/config.toml")? == ""
+    }
+}
+
+test "a server of the user with our name, and a broken file, are left alone" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("taken")?
+        let (claude, codex) = ("${p.home}/.claude.json", "${p.home}/.codex/config.toml")
+        let (json, toml) = ("{\"mcpServers\":{\"onset-buddy\":{\"command\":\"mine\"}}}", "mcp_servers = { }\n")
+        save(claude, json)?
+        save(codex, toml)?
+        assert standing(p, onset.engine.agents.CLAUDE_CODE) == .Taken && standing(p, onset.engine.agents.CODEX) == .Unreadable
+        assert connect(p, onset.engine.agents.CLAUDE_CODE) is .None && disconnect(p, onset.engine.agents.CLAUDE_CODE, true) is .None
+        assert connect(p, onset.engine.agents.CODEX) == .Some(.Unreadable)
+        assert std.sys.Fs.read_text(claude)? == json && std.sys.Fs.read_text(codex)? == toml
+    }
+}
+
+test "every folder with settings gets it, and the link follows the app" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let p = home("many")?
+        std.sys.Fs.make_dir_all("${p.home}/.claude-work/projects")?
+        assert connect(p, onset.engine.agents.CLAUDE_CODE) is .None
+        assert onset.engine.agents.is_there("${p.home}/.claude.json") && onset.engine.agents.is_there("${p.home}/.claude-work/.claude.json")
+        std.sys.Fs.make_dir_all("${p.home}/.claude-new/projects")?
+        assert standing(p, onset.engine.agents.CLAUDE_CODE) == .Partly
+        let moved = onset.engine.agents.Places { program: "${p.home}/moved", ..p.clone() }
+        assert look(moved, false).len() == 2 && std.sys.Fs.read_link(program(p.data))? == "${p.home}/moved"
+        // A session of Claude Code writes at this moment, for longer than anyone waits.
+        std.sys.Fs.create_dir("${p.home}/.claude.json.lock")?
+        assert disconnect(p, onset.engine.agents.CLAUDE_CODE, false) is .None && !onset.engine.agents.is_there("${p.home}/.claude.json") && onset.engine.agents.is_there("${p.home}/.claude.json.lock")
+    }
+}

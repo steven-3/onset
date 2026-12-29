@@ -1,0 +1,49 @@
+/// One end of a connection on this Mac, on which each side says one line. Nothing here waits.
+namespace onset_helper.line
+
+pub linear struct Line {
+    fd: std.os.Fd
+    priv said: std.bytes.Bytes
+    priv out: std.bytes.Bytes
+    priv sent: u64
+}
+
+pub enum Came {
+    /// All of its line, without the end.
+    Whole { bytes: Vec<u8> }
+    /// Nothing whole yet.
+    Part
+    /// It is gone, or says more than anyone should.
+    Ended
+}
+
+pub fn new(move fd: std.os.Fd) -> Line { Line { fd, said: std.bytes.Bytes.new(), out: std.bytes.Bytes.new(), sent: 0 } }
+
+pub fn close(move line: Line) needs { std.sys.Net } {
+    let Line { fd, said: _, out: _, sent: _ } = move line
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// Reads once.
+pub fn Line.hear(mut l: Line, longest: u64) -> Came needs { std.sys.Net } {
+    let before = l.said.len()
+    let read = try { std.sys.Net.recv(l.fd, mut l.said)? } catch { std.sys.IoError { kind, .. } => return if kind is .WouldBlock { .Part } else { .Ended } }
+    if read == 0 { return .Ended }
+    let all = l.said.view_of()
+    for at in before..all.len() { if all[at] == '\n' { return .Whole { bytes: all[..at].to_vec() } } }
+    if l.said.len() > longest { .Ended } else { .Part }
+}
+
+/// `text` has no line break.
+pub fn Line.say(mut l: Line, text: str) {
+    l.out.push_str(text)
+    l.out.push_str("\n")
+}
+
+/// Sends what fits. True when nothing is left to send, or nobody takes it.
+pub fn Line.send(mut l: Line) -> bool needs { std.sys.Net } {
+    while l.sent < l.out.len() {
+        try { l.sent += std.sys.Net.send_from(l.fd, l.out, l.sent)? } catch { std.sys.IoError { kind, .. } => return !(kind is .WouldBlock) }
+    }
+    true
+}

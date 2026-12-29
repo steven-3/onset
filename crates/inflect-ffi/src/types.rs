@@ -870,6 +870,8 @@ pub struct FfiHelperSettings {
     pub write_threads: bool,
     pub read_window: bool,
     pub keep_talks: bool,
+    pub serves: bool,
+    pub serves_day: bool,
     /// The connected search. Only the engine changes it, with its key.
     pub web_search: Option<String>,
     /// The connected servers with tools. Only the engine changes them, with their keys.
@@ -901,6 +903,8 @@ impl From<HelperSettings> for FfiHelperSettings {
             write_threads: value.write_threads,
             read_window: value.read_window,
             keep_talks: value.keep_talks,
+            serves: value.serves,
+            serves_day: value.serves_day,
             web_search: value.web_search,
             tools: value.tools.into_iter().map(Into::into).collect(),
             weather_place: value.weather_place,
@@ -932,6 +936,8 @@ impl From<FfiHelperSettings> for HelperSettings {
             write_threads: value.write_threads,
             read_window: value.read_window,
             keep_talks: value.keep_talks,
+            serves: value.serves,
+            serves_day: value.serves_day,
             web_search: value.web_search,
             tools: value.tools.into_iter().map(Into::into).collect(),
             weather_place: value.weather_place,

@@ -1,0 +1,129 @@
+/// Connects Claude Code and Codex to Buddy the other way round (docs/HELPER.md): puts `onset-helper mcp` as a server
+/// with tools into their settings (`entry`), and takes exactly that out again.
+///
+/// These files have more in them than settings, also keys. No copy of them is made. Kept is only a word about what they
+/// did not have before.
+namespace onset.engine.agents.servers
+
+/// A question to the user waits for five minutes. Codex gives up after one if nobody tells it.
+const SECONDS: u64 = 330
+/// Claude Code holds its own file for a moment while it writes.
+const PATIENCE_NS: u64 = 500_000_000
+
+/// Onset's own folder for this: the link to the program, and the socket.
+pub fn folder(data: str) -> str { onset.core.paths.join(data, "buddy-apps") }
+
+/// The settings name this link. The app is replaced in its place by an update, and renews the link when it moves.
+pub fn program(data: str) -> str { onset.core.paths.join(folder(data), "onset-helper") }
+
+pub fn args(data: str) -> Vec<str> { ["mcp", folder(data)] }
+
+priv fn is_claude(id: str) -> bool { id == onset.engine.agents.CLAUDE_CODE }
+
+/// The usual one of Claude Code is beside its folder, and not in it.
+priv fn settings(p: onset.engine.agents.Places, id: str, place: str) -> str needs { std.sys.Fs } {
+    let path = if !is_claude(id) { onset.core.paths.join(place, "config.toml") } else if place == onset.core.paths.join(p.home, ".claude") && p.claude_folder != .Some(place.clone()) { onset.core.paths.join(p.home, ".claude.json") } else { onset.core.paths.join(place, ".claude.json") }
+    onset.engine.agents.real(path)
+}
+
+priv fn whose(p: onset.engine.agents.Places, id: str, text: str) -> onset.engine.agents.entry.Whose fails { onset.engine.agents.edit.Trouble } { if is_claude(id) { onset.engine.agents.entry.whose_json(text, program(p.data))? } else { onset.engine.agents.entry.whose_toml(text, program(p.data))? } }
+
+/// Where the word about a settings file is.
+priv fn note_of(p: onset.engine.agents.Places, id: str, path: str) -> str { onset.core.paths.join(folder(p.data), "$id-${onset.engine.agents.number_of(path)}") }
+
+priv fn stands(p: onset.engine.agents.Places, id: str) -> onset.engine.agents.Standing needs { std.sys.Fs } {
+    let places = onset.engine.agents.folders(p, id)
+    if places.is_empty() { return .NotInstalled }
+    let with: u64 = 0
+    let is_unreadable = false
+    let is_taken = false
+    for place in places {
+        let text = onset.engine.agents.read(settings(p, id, place))
+        let found: Option<onset.engine.agents.entry.Whose> = if text is .Some(it) { (try whose(p, id, it)).ok() } else { .None }
+        match found {
+            .None => is_unreadable = true
+            .Some(.Ours) => with += 1
+            .Some(.Another) => is_taken = true
+            .Some(.Nobody) => ()
+        }
+    }
+    if is_taken { .Taken } else if is_unreadable { .Unreadable } else if with == 0 { .Off } else if with < places.len() { .Partly } else { .On }
+}
+
+/// How both stand. This also renews the link while one of them may use it, and has the folder ready for the helper when
+/// `is_on`.
+pub fn look(p: onset.engine.agents.Places, is_on: bool) -> Vec<onset.engine.agents.Agent> needs { onset.engine.agents.Needs } {
+    let all: Vec<onset.engine.agents.Agent> = [onset.engine.agents.Agent { id: id.clone(), standing: stands(p, id) } for id in [onset.engine.agents.CLAUDE_CODE, onset.engine.agents.CODEX]]
+    if is_on || all.any({ one => one.standing is .On | .Partly }) { let _: Option<()> = (try prepare(p)).ok() }
+    all
+}
+
+priv fn prepare(p: onset.engine.agents.Places) needs { onset.engine.agents.Needs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder(p.data))?
+    onset.os.rights.set(folder(p.data), onset.os.rights.PRIVATE_FOLDER)?
+    onset.engine.agents.lead(program(p.data), p.program)?
+}
+
+/// Puts the server in. What stands in the way is said by the next `look`, but for a file that could not be written.
+pub fn connect(p: onset.engine.agents.Places, id: str) -> Option<onset.engine.agents.Standing> needs { onset.engine.agents.Needs } {
+    if (try prepare(p)).is_err() { return .Some(.NotWritten) }
+    each(p, id, true)
+}
+
+/// Takes it out again. `is_on`: other apps may still use Buddy.
+pub fn disconnect(p: onset.engine.agents.Places, id: str, is_on: bool) -> Option<onset.engine.agents.Standing> needs { onset.engine.agents.Needs } {
+    let trouble = each(p, id, false)
+    if trouble is .None && !is_on && !look(p, false).any({ one => one.standing is .On | .Partly }) { let _: Option<()> = (try std.sys.Fs.remove_tree(folder(p.data))).ok() }
+    trouble
+}
+
+priv fn each(p: onset.engine.agents.Places, id: str, is_in: bool) -> Option<onset.engine.agents.Standing> needs { onset.engine.agents.Needs } {
+    let trouble: Option<onset.engine.agents.Standing> = .None
+    for place in onset.engine.agents.folders(p, id) {
+        let path = settings(p, id, place)
+        let is_held = is_claude(id) && hold(path)
+        try { if is_in { put(p, id, place, path)? } else { take(p, id, path)? } } catch {
+            onset.engine.agents.edit.Trouble.Unreadable => trouble = .Some(.Unreadable)
+            std.sys.IoError { .. } => trouble = .Some(.NotWritten)
+        }
+        if is_held { let _: Option<()> = (try std.sys.Fs.remove(lock(path))).ok() }
+    }
+    trouble
+}
+
+priv fn lock(path: str) -> str { "$path.lock" }
+
+/// Takes the lock that the sessions of Claude Code use among each other. Without it the file is still written only
+/// when nobody changed it meanwhile.
+priv fn hold(path: str) -> bool needs { std.sys.Fs } {
+    let until = std.perf.now_ns() + PATIENCE_NS
+    loop {
+        let made: Result<(), std.sys.IoError> = try std.sys.Fs.create_dir(lock(path))
+        match made {
+            .Ok(_) => return true
+            .Err(std.sys.IoError { kind, .. }) => if !(kind is .Exists) || std.perf.now_ns() >= until { return false }
+        }
+    }
+}
+
+priv fn put(p: onset.engine.agents.Places, id: str, place: str, path: str) needs { onset.engine.agents.Needs } fails { onset.engine.agents.edit.Trouble, std.sys.IoError } {
+    let before = onset.engine.agents.readable(path)?
+    // One of another maker, or ours already.
+    if !(whose(p, id, before)? is .Nobody) { return }
+    let entry = onset.engine.agents.entry.Entry { program: program(p.data), args: args(p.data), seconds: SECONDS }
+    let (text, made) = if is_claude(id) { onset.engine.agents.entry.add_json(before, entry)? } else { onset.engine.agents.entry.add_toml(before, entry)? }
+    std.sys.Fs.make_dir_all(place)?
+    onset.engine.agents.keep(note_of(p, id, path), if made is .File && onset.engine.agents.is_there(path) { "entry" } else { made.word() })?
+    onset.engine.agents.write(path, before, text)?
+}
+
+priv fn take(p: onset.engine.agents.Places, id: str, path: str) needs { onset.engine.agents.Needs } fails { onset.engine.agents.edit.Trouble, std.sys.IoError } {
+    let before = onset.engine.agents.readable(path)?
+    if !(whose(p, id, before)? is .Ours) { return }
+    let note = note_of(p, id, path)
+    let made = onset.engine.agents.entry.made_of(onset.engine.agents.read(note) ?? "")
+    let text = if is_claude(id) { onset.engine.agents.entry.remove_json(before, made)? } else { onset.engine.agents.entry.remove_toml(before, made)? }
+    // There was no file before Onset, and nobody else put anything into it.
+    if made is .File && text.is_empty() { std.sys.Fs.remove(path)? } else { onset.engine.agents.write(path, before, text)? }
+    let _: Option<()> = (try std.sys.Fs.remove(note)).ok()
+}

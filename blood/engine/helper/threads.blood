@@ -184,6 +184,8 @@ pub struct Draft {
     pub open: str
     pub send: str
     pub cancel: str
+    /// A click on an option is the answer. Without that it only writes the option into the text.
+    pub at_once: bool = false
 }
 
 /// The sign-in that may write is missing.
@@ -991,18 +993,27 @@ priv fn onset.engine.helper.Desk.know_question(mut d: onset.engine.helper.Desk, 
     d.draft(errand, now)
 }
 
-/// The option that `said` names: by its words, its number or its place.
-priv fn option_of(question: Question, said: str) -> Option<u64> {
-    let bare = onset.core.chars.lowercase(onset.core.strings.trim_where(said, { c => !std.text.is_alphanumeric(c) }))
+/// The one of these options that `said` names without a doubt: by its words, its number or its place.
+fn named_option(labels: [str], said: str) -> Option<u64> {
+    let bare = bare_words(said)
     if bare.is_empty() { return .None }
-    for i in 0..question.options.len() { if onset.core.chars.lowercase(onset.core.chars.trim(question.options[i].label)) == bare || question.options[i].value == said { return .Some(i) } }
+    for i in 0..labels.len() { if bare_words(labels[i]) == bare { return .Some(i) } }
     let words = onset.engine.helper.ask.words.words_of(said)
     let places = ["first|1st", "second|2nd", "third|3rd", "fourth|4th", "fifth|5th"]
     let numbers = ["one", "two", "three", "four", "five"]
-    for i in 0..std.num.min(places.len(), question.options.len()) {
+    for i in 0..std.num.min(places.len(), labels.len()) {
         if onset.engine.helper.ask.words.are(words, ["the? ${places[i]} one|option|answer|choice?", "option|number|answer ${i + 1}|${numbers[i]}"]) { return .Some(i) }
     }
-    if words.len() > 6 { return .None }
+    .None
+}
+
+priv fn bare_words(text: str) -> str { onset.core.chars.lowercase(onset.core.strings.trim_where(text, { c => !std.text.is_alphanumeric(c) })) }
+
+/// The option that `said` means.
+priv fn option_of(question: Question, said: str) -> Option<u64> {
+    if question.options.find_index({ it => it.value == said }) is .Some(i) { return .Some(i) }
+    if named_option([it.label.clone() for it in question.options], said) is .Some(i) { return .Some(i) }
+    if onset.engine.helper.ask.words.words_of(said).len() > 6 { return .None }
     match onset.engine.helper.threads.names.find(said, [onset.engine.helper.threads.names.Name { title: it.label.clone(), place: "" } for it in question.options]) {
         .One(at) => .Some(at)
         _ => .None
@@ -1039,13 +1050,14 @@ pub fn onset.engine.helper.Desk.answer_thread(mut d: onset.engine.helper.Desk, i
 /// The text of the draft `number` as it stands in its field now. The card has it already, and the draft from now on
 /// keeps it (`Errand.is_kept`).
 pub fn onset.engine.helper.Desk.written(mut d: onset.engine.helper.Desk, number: u64, text: str) {
+    if d.guests.wrote(number, text) { return }
     let .Some(errand) = move d.ask.threads.errand.take() else { return }
     if errand.id == number && errand.has_field() { errand.text = text.clone() }
     d.ask.threads.errand = .Some(errand)
 }
 
 /// Without what cannot be seen on the card, so that what goes out is what stood there.
-priv fn visible(text: str) -> str {
+fn visible(text: str) -> str {
     let out = ""
     for c in text.chars() { if c == '\n' || c == '\t' || !(onset.core.chars.is_control(c) || onset.engine.helper.is_hidden(c)) { out.push_char(c) } }
     onset.core.chars.trimmed(out)
@@ -1053,6 +1065,7 @@ priv fn visible(text: str) -> str {
 
 /// The user clicked Send for the draft `number`, with this text on the card. The only way out for a message.
 pub fn onset.engine.helper.Desk.send_draft(mut d: onset.engine.helper.Desk, number: u64, text: str, now: u64) -> bool {
+    if d.guests.has(number) { return d.answer_guest(number, text, now) }
     let is_there = d.ask.threads.errand is .Some(waits) && waits.stage is .Drafting && waits.id == number
     if !is_there || !d.agenda.choice.write_threads || !d.ask.is_seen(d.ask.threads.number) { return false }
     let .Some(errand) = move d.ask.threads.errand.take() else { return false }
@@ -1090,6 +1103,7 @@ pub fn onset.engine.helper.Desk.send_draft(mut d: onset.engine.helper.Desk, numb
 /// Cancel on a draft, or on a choice.
 pub fn onset.engine.helper.Desk.cancel_draft(mut d: onset.engine.helper.Desk) {
     d.is_pointed_at = false
+    if d.guests.is_on() { return d.decline_guest() }
     d.ask.threads.give_up()
     d.ask.close()
 }
@@ -1102,6 +1116,7 @@ pub fn onset.engine.helper.Desk.dismissed(mut d: onset.engine.helper.Desk, now: 
         let _ = d.timers.leave()
         return
     }
+    if d.guests.is_on() { return d.dismiss_guest(now) }
     let is_kept = d.ask.is_seen(d.ask.threads.number) && d.ask.threads.errand is .Some(shown) && shown.has_field() && shown.is_kept()
     if !is_kept {
         d.opened()
@@ -1266,7 +1281,11 @@ fn Threads.wake_at(t: Threads) -> Option<u64> {
 }
 
 /// Bytes for the helper since the last call.
-pub fn onset.engine.helper.Desk.outgoing(mut d: onset.engine.helper.Desk) -> Vec<u8> { std.mem.replace(mut d.ask.threads.out, []) }
+pub fn onset.engine.helper.Desk.outgoing(mut d: onset.engine.helper.Desk) -> Vec<u8> {
+    let bytes = std.mem.replace(mut d.ask.threads.out, [])
+    bytes.push_bytes(d.guests.outgoing())
+    bytes
+}
 
 /// A thread that stands on the card.
 fn Threads.find(t: Threads, id: str) -> Option<onset.engine.helper.Item> {
@@ -1302,6 +1321,7 @@ pub fn onset.engine.helper.Desk.threads_view(mut d: onset.engine.helper.Desk, no
 
 priv fn onset.engine.helper.Desk.threads_card(d: onset.engine.helper.Desk, now: u64) -> Option<Card> {
     let t = d.ask.threads
+    if d.guests.draft() is .Some(draft) { return .Some(Card { rows: [], picks: false, notes: [], draft: .Some(draft), allow: .None }) }
     let .Some(alert) = d.ask.alert() else { return .None }
     // The answer of the service is a card of `Ask`, and about these threads.
     let is_answer = alert.mark is .Answer && !t.about.is_empty() && alert.title == t.about

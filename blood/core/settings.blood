@@ -395,6 +395,10 @@ pub struct HelperSettings {
     pub read_window: bool = false
     /// What is said to Buddy and what he answers goes into a file on this Mac.
     pub keep_talks: bool = false
+    /// Other apps on this Mac may use Buddy as a server with tools: tell the user something, ask them, add a reminder.
+    pub serves: bool = false
+    /// The same apps may read what is in the calendar and the reminders.
+    pub serves_day: bool = false
     /// The id of the search that the user connected, such as `parallel`. Its key is in the Keychain and not here.
     pub web_search: Option<str> = .None
     /// The servers with tools that the user connected.

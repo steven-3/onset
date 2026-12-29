@@ -1,0 +1,149 @@
+/// What another app on this Mac starts to use Buddy (docs/HELPER.md): a server with tools that speaks the Model
+/// Context Protocol over its input and output, one line for one message. It ends when its input does.
+///
+/// It has no rights and keeps nothing. Each call goes to the running helper of Onset and the reply comes back, over
+/// one line each at the socket in Onset's own folder. It never starts Onset.
+namespace onset_helper.mcp
+
+/// The app ends a question after five minutes, and anything else at once. This is for when it hangs.
+const QUESTION_NS: u64 = 315_000_000_000
+const OTHER_NS: u64 = 15_000_000_000
+/// A client that hears nothing for a while may give up.
+const SIGN_NS: u64 = 10_000_000_000
+/// Calls at once.
+const MOST: u64 = 16
+const LONGEST_REPLY: u64 = 1024 * 1024
+
+const INPUT: u64 = 0
+
+pub bundle System = { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random }
+
+/// A call under way.
+linear struct Open { number: u64, caller: onset.mcp.serve.Caller, line: onset_helper.line.Line, until: u64, next_sign: u64, signs: u64 }
+
+fn close(move open: Open) needs { std.sys.Net } {
+    let Open { line, .. } = move open
+    onset_helper.line.close(move line)
+}
+
+/// `mcp <folder>`
+pub fn run(args: [str]) needs { System } {
+    let _: Option<()> = (try serve(if args.is_empty() { "" } else { args[0] })).ok()
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { if !line.is_empty() { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("$line\n"))? } }
+
+/// Fails when the client is gone.
+fn serve(folder: str) needs { System } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { let _: Option<()> = (try std.sys.Poll.close(mut poller)).ok() }
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: INPUT }, std.sys.Interest.of(.Readable))?
+    let calls: Vec<Open> = Vec.new_linear()
+    let ended = try follow(folder, mut poller, mut calls)
+    Vec.drain_with(move calls, { move open => close(move open) })
+    ended?
+}
+
+fn follow(folder: str, mut poller: std.sys.Poller, mut calls: Vec<Open>) needs { System } fails { std.sys.IoError } {
+    let talk = onset.mcp.serve.Talk.new()
+    let drawn: Option<Vec<u8>> = try std.sys.Random.bytes(8)
+    // Fits into a number of JSON.
+    let session = if drawn is .Some(it) { std.bytes.load_u64_le(it, 0) >> 11 } else { 0 }
+    let input = std.bytes.Bytes.new()
+    // The rest of a line that is too long.
+    let skips = false
+    let last: u64 = INPUT
+    let events: Vec<std.sys.PollEvent> = []
+    loop {
+        let now = std.perf.now_ns()
+        let due: Option<u64> = .None
+        for c in calls { due = .Some(std.num.min(due ?? std.u64.MAX, std.num.min(c.until, c.next_sign))) }
+        std.sys.Poll.wait(mut poller, mut events, if due is .Some(at) { .Some(at.saturating_sub(now)) } else { .None })?
+        // Replies first: one that is there is worth more than the wish to stop it.
+        for event in events {
+            let raw = event.token.raw
+            if raw == INPUT { continue }
+            let .Some(at) = calls.find_index({ c => c.number == raw }) else { continue }
+            let reply: Option<onset.mcp.serve.Reply> = match calls[at].line.hear(LONGEST_REPLY) {
+                .Part => .None
+                .Ended => .Some(onset.mcp.serve.refused(onset.mcp.serve.SILENT))
+                .Whole { bytes } => .Some((try { std.json.Cursor.new(bytes).decode<onset.mcp.serve.Reply>()? }).ok() ?? onset.mcp.serve.refused(onset.mcp.serve.SILENT))
+            }
+            if reply is .Some(it) { finish(mut poller, mut calls, at, it)? }
+        }
+        if events.any({ event => event.token.raw == INPUT }) {
+            let before = input.len()
+            // The client has closed it.
+            if std.sys.Stdio.read_in(mut input)? == 0 { return }
+            let from: u64 = 0
+            let all = input.view_of().to_vec()
+            for at in before..all.len() {
+                if all[at] != '\n' { continue }
+                let line = std.text.from_utf8_lossy(all[from..at])
+                from = at + 1
+                if std.mem.replace(mut skips, false) { continue }
+                match talk.hear(line) {
+                    .Nothing => {}
+                    .Answer(text) => say(text)?
+                    .Cancel { id } => if calls.find_index({ c => c.caller.id == id }) is .Some(at) { end(mut poller, mut calls, at) }
+                    .Use { caller, call } => {
+                        if calls.len() >= MOST {
+                            say(caller.line(onset.mcp.serve.refused("Too many calls at once. Wait for the others.")))?
+                            continue
+                        }
+                        last += 1
+                        let started = std.perf.now_ns()
+                        let until = started + if call.tool == onset.mcp.serve.ASK { QUESTION_NS } else { OTHER_NS }
+                        match move hand_over(folder, onset.mcp.serve.Call { session, ..call.clone() }, last, mut poller) {
+                            .Some(line) => calls.push_linear(Open { number: last, caller: caller.clone(), line, until, next_sign: started + SIGN_NS, signs: 0 })
+                            .None => say(caller.line(onset.mcp.serve.refused(onset.mcp.serve.NOT_THERE)))?
+                        }
+                    }
+                }
+            }
+            let rest = all[from..]
+            input.clear()
+            // What is that long is no call, and its end is still to come.
+            if rest.len() > onset.mcp.serve.LONGEST || skips { skips = true } else { input.push_bytes(rest) }
+        }
+        let after = std.perf.now_ns()
+        let count = calls.len()
+        for i in 0..count {
+            let at = count - 1 - i
+            if after >= calls[at].until {
+                finish(mut poller, mut calls, at, onset.mcp.serve.refused(onset.mcp.serve.SILENT))?
+            } else if after >= calls[at].next_sign {
+                calls[at].signs += 1
+                calls[at].next_sign = after + SIGN_NS
+                say(calls[at].caller.goes_on(calls[at].signs))?
+            }
+        }
+    }
+}
+
+/// The line on which the reply will come. None when nobody is there.
+fn hand_over(folder: str, call: onset.mcp.serve.Call, number: u64, mut poller: std.sys.Poller) -> Option<onset_helper.line.Line> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let found: Option<std.os.Fd> = try std.sys.Unix.connect(onset_helper.listener.socket(folder))
+    let .Some(fd) = move found else { return .None }
+    let is_told: Option<()> = try {
+        // This may wait for room, but the other side reads at once.
+        std.sys.Net.send(fd, "${std.json.encode(call)}\n")?
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: number }, std.sys.Interest.of(.Readable))?
+    }
+    if is_told is .Some(_) { return .Some(onset_helper.line.new(move fd)) }
+    std.sys.Net.close_quiet(move fd)
+    .None
+}
+
+fn end(mut poller: std.sys.Poller, mut calls: Vec<Open>, at: u64) needs { std.sys.Net, std.sys.Poll } {
+    let _: Option<()> = (try std.sys.Poll.deregister_fd(mut poller, calls[at].line.fd.borrow())).ok()
+    let taken: Option<Open> = try calls.swap_remove(at)
+    match move taken { .Some(open) => close(move open), .None => {} }
+}
+
+fn finish(mut poller: std.sys.Poller, mut calls: Vec<Open>, at: u64, reply: onset.mcp.serve.Reply) needs { std.sys.Stdio, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let line = calls[at].caller.line(reply)
+    end(mut poller, mut calls, at)
+    say(line)?
+}

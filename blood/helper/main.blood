@@ -27,6 +27,10 @@ pub enum Command {
     /// Nothing goes out after `until`, in milliseconds since 1970: the app has given up by then.
     Send { id: u64, server: str, thread: str, text: str, key: str, until: i64 }
     Answer { id: u64, server: str, answer: onset_helper.look.Answer, until: i64 }
+    /// Let other apps on this Mac call, at the socket in the folder `at`. None: no longer.
+    Serve { at: Option<str> }
+    /// The reply to a call. `text` goes to the client as it is.
+    Reply { id: u64, reply: onset.mcp.serve.Reply }
 }
 
 /// A thread by its names at the source.
@@ -77,6 +81,10 @@ pub enum Frame {
     Asks { id: u64, asks: Option<onset_helper.look.Asks>, approval: Option<str>, reached: bool }
     Sent { id: u64, how: onset_helper.look.Delivery }
     NotSent { id: u64, why: onset_helper.look.Unsent }
+    /// Another app on this Mac wants to use a tool of Buddy. All of it is what that app says.
+    Called { id: u64, call: onset.mcp.serve.Call }
+    /// It no longer waits for the reply.
+    HungUp { id: u64 }
 }
 
 /// What reaches the office.
@@ -85,6 +93,9 @@ pub enum Word {
     Report { server: str, report: onset_helper.server.Report }
     /// From a hook of Claude Code or Codex.
     Note { bytes: Vec<u8> }
+    /// From `onset-helper mcp`.
+    Called { id: u64, bytes: Vec<u8> }
+    HungUp { id: u64 }
 }
 
 /// One sign-in, as the Keychain keeps it. Without a token the server asks for a new one. `writer` is the one
@@ -117,6 +128,26 @@ struct Round {
 /// The way to the thread of a server, which stays for the next sign-in when this one ends.
 linear struct Way { orders: Shared<std.sync.Mutex<Vec<onset_helper.server.Order>>>, door: std.sync.Sink<onset.os.mac.http.Arrival>, thread: std.sys.Thread<()> }
 
+/// The door for other apps, if it is open, and how many calls came before.
+linear struct Reception { door: Vec<onset_helper.guests.Guests>, last: u64 = 0 }
+
+fn Reception.open(mut r: Reception, at: Option<str>, door: std.sync.Sink<Word>) needs { System } {
+    if r.door.len() > 0 {
+        if at == .Some(r.door[0].folder.clone()) { return }
+        let before: Option<onset_helper.guests.Guests> = try r.door.pop_linear()
+        match move before { .Some(there) => onset_helper.guests.stop(move there), .None => {} }
+    }
+    if at is .Some(folder) && onset_helper.guests.start(folder, r.last, door.share()) is .Some(there) { r.door.push_linear(move there) }
+}
+
+fn Reception.reply(r: Reception, id: u64, reply: onset.mcp.serve.Reply) { if r.door.len() > 0 { r.door[0].reply(id, std.json.encode(reply)) } }
+
+fn Reception.called(mut r: Reception, id: u64, bytes: Vec<u8>) needs { std.sys.Stdio } {
+    r.last = id
+    let read: Option<onset.mcp.serve.Call> = try { std.json.Cursor.new(bytes).decode<onset.mcp.serve.Call>()? }.ok()
+    if read is .Some(call) { onset.os.helper.answer(std.json.encode(Frame.Called { id, call: call.clone() })) ?? () } else { r.reply(id, onset.mcp.serve.refused("Buddy did not understand this call.")) }
+}
+
 struct Office {
     limits: onset_helper.limits.Limits
     keychain: str
@@ -135,15 +166,19 @@ struct Office {
     rounds: Vec<Round> = []
 }
 
-bundle System = { onset_helper.server.System, onset.os.processes.Processes, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Clock, onset.os.mac.keychain.Items, std.Unsafe, std.sys.Stdio, std.sys.Threads }
+bundle System = { onset_helper.server.System, onset.os.processes.Processes, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Clock, onset.os.mac.keychain.Items, std.Unsafe, std.sys.Stdio, std.sys.Threads, std.sys.Poll }
 
-/// `hook` is what Claude Code and Codex run. `--limits JSON` and `--keychain NAME` are for the tests.
+/// `hook` is what Claude Code and Codex run, and `mcp` what an app starts to use Buddy. `--limits JSON` and `--keychain NAME` are for the tests.
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Unix.Live, onset.os.processes.Processes, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, onset.os.mac.cf.Cf, onset.os.mac.http.Http, onset.os.mac.keychain.Items } {
+    provide { std.Unsafe } { provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Unix.Live, onset.os.processes.Processes, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Random.Live, std.sys.Threads.Live, std.sys.Poll.Live, std.os.Libc, onset.os.mac.cf.Cf, onset.os.mac.http.Http, onset.os.mac.keychain.Items } {
         assert mac_frameworks.linked()
         let args = std.os.args()
         if args.len() > 0 && args[0] == "hook" {
             onset_helper.hook.run(args[1..])
+            return 0
+        }
+        if args.len() > 0 && args[0] == "mcp" {
+            onset_helper.mcp.run(args[1..])
             return 0
         }
         let office = Office { limits: onset_helper.limits.Limits {}, keychain: KEYCHAIN.clone(), gather: onset_helper.gather.Gather.new(), sessions: onset_helper.sessions.Sessions.new() }
@@ -182,6 +217,7 @@ fn listen(move door: std.sync.Sink<Word>) needs { std.sys.Stdio, std.os.Libc } {
 fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
     let door = inbox.sink()
     let ways: Vec<Way> = Vec.new_linear()
+    let guests = Reception { door: Vec.new_linear() }
     let saved = o.kept()
     if saved is .None {
         o.may_save = false
@@ -197,9 +233,11 @@ fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
         for round in o.rounds { due = std.num.min(due, round.until) }
         let wait = due.saturating_sub(std.perf.now_ns())
         match inbox.recv_timeout(wait) {
-            .Ok(.Command { bytes }) => o.command(bytes, mut ways, door)
+            .Ok(.Command { bytes }) => o.command(bytes, mut ways, mut guests, door)
             .Ok(.Report { server, report }) => o.report(server, report, mut ways, door)
             .Ok(.Note { bytes }) => o.note(bytes)
+            .Ok(.Called { id, bytes }) => guests.called(id, bytes)
+            .Ok(.HungUp { id }) => o.send(.HungUp { id })
             .Err(why) => if why is .Closed { break }
         }
         o.close_rounds(std.perf.now_ns())
@@ -208,6 +246,8 @@ fn Office.run(mut o: Office, inbox: std.sync.Channel<Word>) needs { System } {
         if o.gather.take(std.perf.now_ns(), o.limits) is .Some(news) { o.publish(news) }
     }
     std.sync.Sink.release(move door)
+    let Reception { door: guests, .. } = move guests
+    Vec.drain_with(move guests, { move there => onset_helper.guests.stop(move there) })
     Vec.drain_with(move ways, { move way =>
         let Way { orders, door, thread } = move way
         std.sync.Sink.release(move door)
@@ -222,7 +262,7 @@ fn Office.send(o: Office, frame: Frame) needs { std.sys.Stdio } {
     onset.os.helper.answer(std.json.encode(frame)) ?? ()
 }
 
-fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.sync.Sink<Word>) needs { System } {
+fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, mut guests: Reception, door: std.sync.Sink<Word>) needs { System } {
     let read: Option<Command> = try { std.json.Cursor.new(bytes).decode<Command>()? }.ok()
     let .Some(command) = read else {
         o.send(.Refused { server: "", why: .BadCommand })
@@ -251,6 +291,8 @@ fn Office.command(mut o: Office, bytes: Vec<u8>, mut ways: Vec<Way>, door: std.s
             }
             o.send(.Sessions { sessions: o.sessions.list() })
         }
+        .Serve { at } => guests.open(at, door)
+        .Reply { id, reply } => guests.reply(id, reply)
         .Allow { server } => {
             let origin = onset_helper.sign_in.origin(server) ?? ""
             if o.place_of(origin) is .Some(at) && o.servers[at].token != "" {

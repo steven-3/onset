@@ -18,6 +18,8 @@ nonisolated struct HelperState: Codable, Equatable {
     var choice: HelperChoice?
     /// Whether Buddy may write to the threads of each machine, and the threads it can answer. The card is not for the windows.
     var threads: FfiThreadsView?
+    /// Other apps that use Buddy: the rows of Claude Code and Codex, and the settings for any other.
+    var guests: FfiGuestsView?
 }
 
 nonisolated enum HelperRequest: Codable {
@@ -28,6 +30,8 @@ nonisolated enum HelperRequest: Codable {
     case look
     /// Claude Code or Codex, by the id of its row.
     case connectAgent(String), disconnectAgent(String)
+    /// The same two as apps that use Buddy.
+    case connectGuest(String), disconnectGuest(String)
     /// Opens an event or a reminder in its app, or joins the call.
     case openItem(String, joins: Bool)
     /// A click in the settings, the menu or on a card about threads.
@@ -129,6 +133,7 @@ final class HelperAgent {
             guard let self else { return }
             if chat == nil { typed = [] }
             typed.insert($0)
+            desk.typed()
             talked($0)
         }
         pill.onAlertAction = { [weak self] in self?.perform($0) }
@@ -138,6 +143,7 @@ final class HelperAgent {
 
     func start() {
         lookAtAgents()
+        lookAtGuests()
         if desk.isNeeded() { run() }
         look()
         if !read.isEmpty || desk.isNeeded() || !engine.helperTimers.isEmpty { refresh() }
@@ -167,6 +173,7 @@ final class HelperAgent {
         case .look:
             lookForTalks()
             lookAtAgents()
+            lookAtGuests()
             refresh()
             return look()
         case .openItem(let id, let joins): return openItem(id, joins: joins)
@@ -190,6 +197,8 @@ final class HelperAgent {
         case .allow, .look, .openItem, .thread, .searchKey, .forgetPlace, .showTalks, .clearTalks: break
         case .connectAgent(let id): tell(desk.connectAgent(id: id, program: program.path))
         case .disconnectAgent(let id): tell(desk.disconnectAgent(id: id, program: program.path))
+        case .connectGuest(let id): tell(desk.connectGuest(id: id, program: program.path, on: serves, now: Self.now))
+        case .disconnectGuest(let id): tell(desk.disconnectGuest(id: id, program: program.path, on: serves, now: Self.now))
         case .connect(let address):
             // It reads the state of all machines first.
             let bytes = desk.connect(address: address)
@@ -222,10 +231,46 @@ final class HelperAgent {
         if process != nil { send(bytes) } else if desk.isNeeded(), restart == nil { run() }
     }
 
+    // MARK: Other apps that use Buddy
+
+    /// The switch as the desk knows it.
+    private var serves = false
+
+    /// The settings of both may change without Onset. A door that is to be open is, and none without the switch.
+    private func lookAtGuests() {
+        guard state.support == .ready, !engine.isDemo else { return }
+        serves = engine.settings.helper.serves
+        tell(desk.lookAtGuests(program: program.path, on: serves, now: Self.now))
+    }
+
+    /// What they called for. It is on a card, or answered, before this ends.
+    private func takeCalls() {
+        let calls = desk.takeCalls(choice: engine.settings.helper.record, zone: FfiAgendaZone(days: 400), now: Self.now)
+        for reminder in calls {
+            Task { [weak self, agenda] in
+                // An app is no reason for macOS to ask the user.
+                let may = agenda.access(.reminders) == .granted
+                let id = may ? await agenda.add(reminder.title, due: reminder.due, wholeDay: reminder.wholeDay, repeats: nil) : nil
+                guard let self else { return }
+                desk.reminderAdded(reminder, id: id, refused: !may, now: Self.now)
+                refresh()
+                look()
+            }
+        }
+    }
+
     // MARK: The calendar and the reminders
 
     func settingsChanged() {
         let choice = engine.settings.helper
+        if choice.serves != serves {
+            lookAtGuests()
+            // The helper first says to whoever waits that it is over.
+            if !serves { Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.rest()
+            } }
+        }
         if !choice.talk { _ = desk.escape() }
         if (choice.calendar, choice.reminders) != (state.calendar != nil, state.reminders != nil) { look() }
         refresh()
@@ -347,13 +392,19 @@ final class HelperAgent {
         send(desk.started())
     }
 
+    /// A check hears here what the helper is told.
+    var sent: ((Data) -> Void)?
+
     private func send(_ bytes: Data) {
+        if !bytes.isEmpty { sent?(bytes) }
         // Should the helper be gone, the end of its output says so.
         if !bytes.isEmpty { try? input?.write(contentsOf: bytes) }
     }
 
-    private func receive(_ bytes: Data) {
+    /// Frames of the helper. A check gives them here itself.
+    func receive(_ bytes: Data) {
         let orders = desk.receive(bytes: bytes, now: Self.now)
+        if orders.calls { takeCalls() }
         if let servers = orders.save { engine.saveHelperServers(servers) }
         if let page = orders.open.flatMap(URL.init(string:)) { Self.go(to: page) }
         if orders.restart {
@@ -462,9 +513,9 @@ final class HelperAgent {
         threads.brief = false
         (view.alert, view.heldBack, view.wakeAt, view.wantsSomebody, view.readAgain, view.told) = (nil, false, nil, false, false, nil)
         (threads.card, threads.ask, threads.again, threads.sources, threads.show) = (nil, nil, "", [], nil)
-        let connections = desk.connections(around: around)
-        if view != state.view || choice != state.choice || connections != state.connections || threads != state.threads {
-            (state.view, state.choice, state.connections, state.threads) = (view, choice, connections, threads)
+        let connections = desk.connections(around: around), guests = desk.guests(around: around)
+        if view != state.view || choice != state.choice || connections != state.connections || threads != state.threads || guests != state.guests {
+            (state.view, state.choice, state.connections, state.threads, state.guests) = (view, choice, connections, threads, guests)
             onChange?(state)
         }
         if readsAgain { look() }
@@ -818,6 +869,9 @@ final class HelperAgent {
             // The desk knows whether this card still counts, and the engine what was shown on it.
             case .useTool(let number): if desk.allowTool(number: number, now: Self.now) { engine.allowTool(number) }
             case .replace: return replaceSelection()
+            case .openPage(let address):
+                desk.opened()
+                if let page = URL(string: address), page.scheme == "https", page.host() != nil { openPage(page) }
             case .takeBack(let id): return carry(out: desk.takeBack(id: id), words: "")
             case .nothing: break
             }

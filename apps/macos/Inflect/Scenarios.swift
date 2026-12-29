@@ -151,6 +151,7 @@ extension SnapshotRenderer {
         try threadScenes(to: directory.appending(path: "threads", directoryHint: .isDirectory), fixtures.store(.typical))
         try talkScenes(to: directory.appending(path: "talk", directoryHint: .isDirectory), fixtures.store(.typical))
         try toolScenes(to: directory.appending(path: "tools", directoryHint: .isDirectory), fixtures.store(.typical))
+        try guestScenes(to: directory.appending(path: "guests", directoryHint: .isDirectory), fixtures.store(.typical))
         try agendaScenes(to: directory.appending(path: "agenda", directoryHint: .isDirectory), fixtures.store(.typical))
 
         if CommandLine.arguments.contains("--helpers-only") { return }

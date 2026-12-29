@@ -117,6 +117,6 @@ fn onset.engine.helper.Desk.agent_row(d: onset.engine.helper.Desk, id: str, supp
         .HooksOff => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_HOOKS_OFF, action: disconnect, ..row }
         .Partly => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_PARTLY, ..row }
         .Unreadable => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_UNREADABLE, ..row }
-        .NotWritten => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_NOT_WRITTEN, ..row }
+        .NotWritten | .Taken => onset.engine.helper.connections.Connection { line: onset.core.copy.CONNECTION_AGENT_NOT_WRITTEN, ..row }
     }
 }

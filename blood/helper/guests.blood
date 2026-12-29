@@ -1,0 +1,177 @@
+/// The door for other apps on this Mac (docs/HELPER.md): the socket at which each `onset-helper mcp` hands over one
+/// call and waits for its reply. It is in Onset's own folder, and only this user can open it.
+///
+/// This knows nothing of what a call means. The app decides that, and also who may ask.
+namespace onset_helper.guests
+
+/// More calls at once than anyone has a use for.
+const MOST: u64 = 32
+/// To say a call, and to take a reply. A question stays open between the two for as long as the app wants.
+const PATIENCE_NS: u64 = 2_000_000_000
+
+const WOKEN: u64 = 0
+const KNOCK: u64 = 1
+
+pub bundle System = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Poll }
+bundle AtDoor = { std.sys.Net, std.sys.Clock, std.sys.Poll }
+
+/// What the office wants of the thread at the door.
+struct Orders { replies: Vec<Said> = [], is_over: bool = false }
+
+struct Said { id: u64, text: str }
+
+pub linear struct Guests { pub folder: str, orders: Shared<std.sync.Mutex<Orders>>, waker: std.sys.Waker, thread: std.sys.Thread<()> }
+
+linear struct Job { folder: str, listener: std.os.Fd, poller: std.sys.Poller, orders: Shared<std.sync.Mutex<Orders>>, door: std.sync.Sink<onset_helper.Word>, first: u64 }
+
+/// Listens at the socket in `folder` on a thread of its own. The calls get the numbers after `first`, so that no late
+/// reply reaches another one.
+pub fn start(folder: str, first: u64, move door: std.sync.Sink<onset_helper.Word>) -> Option<Guests> needs { System } {
+    let at = onset_helper.listener.socket(folder)
+    // Left by a helper that was killed. No other one runs: Onset starts one.
+    let _: Option<()> = (try std.sys.Fs.remove(at)).ok()
+    let bound: Option<std.os.Fd> = try std.sys.Unix.listen_with_mode(at, 128, onset.os.rights.PRIVATE_FILE)
+    let .Some(listener) = move bound else {
+        std.sync.Sink.release(move door)
+        return .None
+    }
+    let ready: Option<(std.sys.Poller, std.sys.Waker)> = try {
+        let poller = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: KNOCK }, std.sys.Interest.of(.Readable))?
+        let waker = poller.waker(std.sys.Token { raw: WOKEN })?
+        (poller, waker)
+    }
+    let .Some((poller, waker)) = move ready else {
+        std.sys.Net.close_quiet(move listener)
+        std.sync.Sink.release(move door)
+        return .None
+    }
+    let orders = Shared.new_mutex<Orders>(Orders {})
+    let job = Job { folder: folder.clone(), listener, poller, orders: orders.share(), door, first }
+    match move std.sys.Thread.spawn(job, std.sys.Thread.Options { name: .Some("guests"), stack_bytes: .Some(524_288) }, { move job => serve(move job) }) {
+        .Ok(thread) => .Some(Guests { folder: folder.clone(), orders, waker, thread })
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move refused
+            drop(move arg)
+            Shared.release_mutex(move orders)
+            std.sys.Waker.release(move waker)
+            .None
+        }
+    }
+}
+
+pub fn Guests.reply(g: Guests, id: u64, text: str) {
+    Shared.with_mutex(g.orders, { mut orders => orders.replies.push(Said { id, text: text.clone() }) })
+    g.waker.wake()
+}
+
+/// Nobody finds the door from now on. Who still waits gets no reply but those already given.
+pub fn stop(move g: Guests) needs { System } {
+    let Guests { folder, orders, waker, thread } = move g
+    let _: Option<()> = (try std.sys.Fs.remove(onset_helper.listener.socket(folder))).ok()
+    Shared.with_mutex(orders, { mut orders => orders.is_over = true })
+    waker.wake()
+    std.sys.Thread.join(move thread)
+    std.sys.Waker.release(move waker)
+    Shared.release_mutex(move orders)
+}
+
+fn drop(move job: Job) needs { std.sys.Net, std.sys.Poll } {
+    let Job { folder: _, listener, poller, orders, door, first: _ } = move job
+    let _: Option<()> = (try std.sys.Poll.close(mut poller)).ok()
+    std.sys.Net.close_quiet(move listener)
+    Shared.release_mutex(move orders)
+    std.sync.Sink.release(move door)
+}
+
+@derive(Copy, Eq)
+enum Phase { Speaks, Waits, Hears }
+
+linear struct Guest { id: u64, line: onset_helper.line.Line, phase: Phase, until: u64 }
+
+fn close(move guest: Guest) needs { std.sys.Net } {
+    let Guest { line, .. } = move guest
+    onset_helper.line.close(move line)
+}
+
+fn serve(move job: Job) needs { AtDoor } {
+    let guests: Vec<Guest> = Vec.new_linear()
+    let last = job.first
+    let events: Vec<std.sys.PollEvent> = []
+    let end: Option<u64> = .None
+    loop {
+        let now = std.perf.now_ns()
+        let due: Option<u64> = end
+        for g in guests { if g.phase != .Waits { due = .Some(std.num.min(due ?? std.u64.MAX, g.until)) } }
+        let waited: Option<u64> = try std.sys.Poll.wait(mut job.poller, mut events, if due is .Some(at) { .Some(at.saturating_sub(now)) } else { .None })
+        if waited is .None { std.sys.Clock.sleep(std.time.millis(50)) }
+        let gone: Vec<u64> = []
+        for event in events {
+            let raw = event.token.raw
+            if raw == WOKEN { continue }
+            if raw == KNOCK {
+                let came: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(job.listener)
+                match move came {
+                    .Some(fd) => {
+                        last += 1
+                        let guest = Guest { id: last, line: onset_helper.line.new(move fd), phase: .Speaks, until: std.perf.now_ns() + PATIENCE_NS }
+                        let is_known: Option<()> = if guests.len() < MOST { try std.sys.Poll.register_fd(mut job.poller, guest.line.fd.borrow(), token(guest.id), std.sys.Interest.of(.Readable)) } else { .None }
+                        if is_known is .Some(_) { guests.push_linear(guest) } else { close(move guest) }
+                    }
+                    // Out of files for the moment.
+                    .None => std.sys.Clock.sleep(std.time.millis(50))
+                }
+                continue
+            }
+            let .Some(at) = guests.find_index({ g => token(g.id).raw == raw }) else { continue }
+            let id = guests[at].id
+            if gone.contains(id) { continue }
+            match guests[at].phase {
+                .Speaks => match guests[at].line.hear(onset.mcp.serve.LONGEST) {
+                    .Part => {}
+                    .Ended => gone.push(id)
+                    .Whole { bytes } => {
+                        guests[at].phase = .Waits
+                        if !(job.door.try_send(.Called { id, bytes: bytes.clone() }) is .Ok(_)) { gone.push(id) }
+                    }
+                }
+                // It has nothing more to say, so this is its end.
+                .Waits => {
+                    gone.push(id)
+                    let _ = job.door.try_send(.HungUp { id })
+                }
+                .Hears => if guests[at].line.send() { gone.push(id) }
+            }
+        }
+        let orders = Shared.with_mutex(job.orders, { mut orders => std.mem.replace(mut orders, Orders { is_over: orders.is_over }) })
+        for said in orders.replies {
+            let .Some(at) = guests.find_index({ g => g.id == said.id && g.phase == .Waits }) else { continue }
+            guests[at].line.say(said.text)
+            guests[at].phase = .Hears
+            guests[at].until = std.perf.now_ns() + PATIENCE_NS
+            if guests[at].line.send() {
+                gone.push(said.id)
+            } else {
+                let _: Option<()> = (try std.sys.Poll.modify_fd(mut job.poller, guests[at].line.fd.borrow(), token(said.id), std.sys.Interest.of(.Writable))).ok()
+            }
+        }
+        let after = std.perf.now_ns()
+        if orders.is_over && end is .None { end = .Some(after + PATIENCE_NS) }
+        let is_late = end is .Some(at) && after >= at
+        let count = guests.len()
+        for i in 0..count {
+            let place = count - 1 - i
+            let g = guests[place]
+            let has_time = g.phase == .Waits || after < g.until
+            if !gone.contains(g.id) && has_time && !is_late && !(orders.is_over && g.phase != .Hears) { continue }
+            let _: Option<()> = (try std.sys.Poll.deregister_fd(mut job.poller, guests[place].line.fd.borrow())).ok()
+            let taken: Option<Guest> = try guests.swap_remove(place)
+            match move taken { .Some(guest) => close(move guest), .None => {} }
+        }
+        if orders.is_over && guests.is_empty() { break }
+    }
+    Vec.drain_with(move guests, { move guest => close(move guest) })
+    drop(move job)
+}
+
+fn token(id: u64) -> std.sys.Token { std.sys.Token { raw: id + KNOCK } }

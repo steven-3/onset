@@ -15,9 +15,9 @@ pub enum Trouble {
 @derive(Eq, Show)
 pub struct Hook { pub event: str, pub entry: str }
 
-priv struct Member { key: str, start: u64, value: u64, end: u64 }
+struct Member { key: str, start: u64, value: u64, end: u64 }
 
-priv struct Container { items: Vec<Member>, open: u64, close: u64 }
+struct Container { items: Vec<Member>, open: u64, close: u64 }
 
 priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
 
@@ -60,7 +60,7 @@ priv fn after_string(text: [u8], from: u64) -> u64 {
 }
 
 /// The members of an object or the values of a list.
-priv fn container(text: str, from: u64, is_object: bool) -> Container fails { Trouble } {
+fn container(text: str, from: u64, is_object: bool) -> Container fails { Trouble } {
     let bytes: [u8] = text
     if from >= bytes.len() || bytes[from] != (if is_object { '{' } else { '[' }) { fail .Unreadable }
     let items: Vec<Member> = []
@@ -85,21 +85,22 @@ priv fn container(text: str, from: u64, is_object: bool) -> Container fails { Tr
     Container { items, open: from, close: at }
 }
 
-priv fn root(text: str) -> Container fails { Trouble } {
+/// The file, where `key` stands at most once.
+fn root(text: str, key: str) -> Container fails { Trouble } {
     // Whoever reads the file is as strict as this.
     let _ = try { std.json.format_pretty(text)? } catch { std.json.Bad { .. } => fail Trouble.Unreadable }
     let all = container(text, after_space(text, 0), true)?
     // Which of two members counts is a guess.
-    for one in all.items { if one.key == "hooks" && all.items.filter({ other => other.key == "hooks" }).len() > 1 { fail .Unreadable } }
+    for one in all.items { if one.key == key && all.items.filter({ other => other.key == key }).len() > 1 { fail .Unreadable } }
     all
 }
 
-priv fn member(all: Container, key: str) -> Option<u64> { all.items.find_index({ one => one.key == key }) }
+fn member(all: Container, key: str) -> Option<u64> { all.items.find_index({ one => one.key == key }) }
 
 /// How the file goes to the next line, and by how much it indents.
-priv struct Style { line: str, unit: str }
+struct Style { line: str, unit: str }
 
-priv fn style(text: str, all: Container) -> Style {
+fn style(text: str, all: Container) -> Style {
     if all.items.len() == 0 { return Style { line: "\n", unit: "  " } }
     let bytes: [u8] = text
     let from = all.items[0].start
@@ -110,14 +111,14 @@ priv fn style(text: str, all: Container) -> Style {
     Style { line: if start > 1 && bytes[start - 2] == '\r' { "\r\n" } else { "\n" }, unit: text[start..from].clone() }
 }
 
-priv fn Style.at(s: Style, depth: u64) -> str {
+fn Style.at(s: Style, depth: u64) -> str {
     let out = s.line.clone()
     for _ in 0..depth { out.push(s.unit) }
     out
 }
 
 /// Puts `piece` behind the last thing in `all`, which is `depth` deep.
-priv fn behind(text: str, all: Container, piece: str, look: Style, depth: u64) -> str {
+fn behind(text: str, all: Container, piece: str, look: Style, depth: u64) -> str {
     let last = all.items.len()
     if last == 0 { return "${text[..all.open + 1]}${look.at(depth)}$piece${look.at(depth - 1)}${text[all.close..]}" }
     let end = all.items[last - 1].end
@@ -125,7 +126,7 @@ priv fn behind(text: str, all: Container, piece: str, look: Style, depth: u64) -
 }
 
 /// Takes the thing at `at` out, with the comma that goes with it.
-priv fn without(text: str, all: Container, at: u64) -> str {
+fn without(text: str, all: Container, at: u64) -> str {
     let count = all.items.len()
     if count == 1 { return "${text[..all.open + 1]}${text[all.close..]}" }
     if at > 0 { return "${text[..all.items[at - 1].end]}${text[all.items[at].end..]}" }
@@ -136,7 +137,7 @@ priv fn without(text: str, all: Container, at: u64) -> str {
 pub fn add(text: str, hooks: [Hook]) -> str fails { Trouble } {
     let out: str = if onset.core.chars.trim(text).len() == 0 { "{}\n" } else { text.clone() }
     for hook in hooks {
-        let all = root(out)?
+        let all = root(out, "hooks")?
         let look = style(out, all)
         let .Some(at) = member(all, "hooks") else {
             let list = "\"hooks\": {${look.at(2)}\"${hook.event}\": [${look.at(3)}${hook.entry}${look.at(2)}]${look.at(1)}}"
@@ -151,7 +152,7 @@ pub fn add(text: str, hooks: [Hook]) -> str fails { Trouble } {
             out = behind(out, events, "\"${hook.event}\": [${look.at(3)}${hook.entry}${look.at(2)}]", look, 2)
         }
     }
-    let _ = root(out)?
+    let _ = root(out, "hooks")?
     out
 }
 
@@ -167,7 +168,7 @@ pub fn remove(text: str, mark: str) -> str fails { Trouble } {
 
 /// None when there is no such command left.
 priv fn without_one(text: str, mark: str) -> Option<str> fails { Trouble } {
-    let all = root(text)?
+    let all = root(text, "hooks")?
     let .Some(at) = member(all, "hooks") else { return .None }
     let events = container(text, all.items[at].value, true)?
     for e in 0..events.items.len() {
@@ -199,7 +200,7 @@ priv fn is_marked(text: str, one: Member, mark: str) -> bool fails { Trouble } {
 pub fn marked(text: str, mark: str) -> Vec<str> fails { Trouble } {
     let found: Vec<str> = []
     if onset.core.chars.trim(text).len() == 0 { return found }
-    let all = root(text)?
+    let all = root(text, "hooks")?
     let .Some(at) = member(all, "hooks") else { return found }
     let events = container(text, all.items[at].value, true)?
     for event in events.items {
@@ -216,7 +217,7 @@ pub fn marked(text: str, mark: str) -> Vec<str> fails { Trouble } {
 
 /// Which entry in the list of `event` has the command with `mark` in it.
 pub fn place(text: str, event: str, mark: str) -> Option<u64> fails { Trouble } {
-    let all = root(text)?
+    let all = root(text, "hooks")?
     let .Some(at) = member(all, "hooks") else { return .None }
     let events = container(text, all.items[at].value, true)?
     let .Some(there) = member(events, event) else { return .None }

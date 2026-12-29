@@ -37,7 +37,7 @@ public struct FfiThreadDraft: Hashable, Sendable, Codable {
     public var place: String
     /// What the thread asked, or empty for a message.
     public var question: String
-    /// The answers to pick from. A click puts one into the text.
+    /// The answers to pick from. A click puts one into the text, or sends it: see `atOnce`.
     public var options: [String]
     /// The user may write something else.
     public var free: Bool
@@ -50,8 +50,10 @@ public struct FfiThreadDraft: Hashable, Sendable, Codable {
     public var open: String
     public var send: String
     public var cancel: String
+    /// A click on an option is the answer.
+    public var atOnce: Bool
 
-    public init(number: UInt64, id: String, title: String, place: String, question: String, options: [String], free: Bool, text: String, problem: String, note: String, open: String, send: String, cancel: String) {
+    public init(number: UInt64, id: String, title: String, place: String, question: String, options: [String], free: Bool, text: String, problem: String, note: String, open: String, send: String, cancel: String, atOnce: Bool = false) {
         self.number = number
         self.id = id
         self.title = title
@@ -65,6 +67,7 @@ public struct FfiThreadDraft: Hashable, Sendable, Codable {
         self.open = open
         self.send = send
         self.cancel = cancel
+        self.atOnce = atOnce
     }
 }
 
@@ -242,5 +245,26 @@ public struct FfiThreadsView: Hashable, Sendable, Codable {
         self.again = again
         self.sources = sources
         self.show = show
+    }
+}
+
+/// Other apps on this Mac that use Buddy, for the Buddy page.
+public struct FfiGuestsView: Hashable, Sendable, Codable {
+    public var rows: [FfiConnection]
+    /// JSON to paste into the settings of an app. Empty where the helper cannot run.
+    public var settings: String
+
+    public init(rows: [FfiConnection], settings: String) { (self.rows, self.settings) = (rows, settings) }
+}
+
+/// A reminder that another app wants to add. `number` is for `FfiHelperDesk.reminderAdded`.
+public struct FfiGuestReminder: Hashable, Sendable, Codable {
+    public var number: UInt64
+    public var title: String
+    public var due: UInt64
+    public var wholeDay: Bool
+
+    public init(number: UInt64, title: String, due: UInt64, wholeDay: Bool) {
+        (self.number, self.title, self.due, self.wholeDay) = (number, title, due, wholeDay)
     }
 }

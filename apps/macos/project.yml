@@ -65,6 +65,7 @@ targets:
       - Checks/OwnFieldCheck.swift
       - Checks/Permissions.swift
       - Checks/Live.swift
+      - Checks/GuestCheck.swift
       - Checks/HelperTrial.swift
       - Checks/Latency.swift
       - Checks/Dictation.swift

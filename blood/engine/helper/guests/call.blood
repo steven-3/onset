@@ -1,0 +1,188 @@
+/// What another app on this Mac put into a call, read and cut to what a card can show. No state and no clock.
+namespace onset.engine.helper.guests.call
+
+const TITLE_CHARS: u64 = 80
+const LINE_CHARS: u64 = 200
+const OPTION_CHARS: u64 = 60
+const MOST_OPTIONS: u64 = 4
+const NAME_CHARS: u64 = 24
+const DAYS: i64 = 14
+const YEAR: i64 = 366
+const MINUTE: u64 = 60_000
+/// A day has never so many.
+const MOST_ITEMS: u64 = 200
+
+const UNREADABLE: str = "Buddy did not understand the input of this tool."
+
+@derive(std.Json) priv struct TellInput { title: str, text: Option<str> = .None, link: Option<str> = .None }
+@derive(std.Json) priv struct AskInput { question: str, options: Option<Vec<str>> = .None }
+@derive(std.Json) priv struct DayInput { days: Option<i64> = .None }
+@derive(std.Json) priv struct RemindInput { title: str, when: str }
+
+/// What the app that calls wants, ready for a card.
+@derive(Eq)
+enum Wish {
+    Tell { title: str, text: str, link: Option<onset.engine.helper.ask.sources.Source> }
+    Ask { question: str, options: Vec<str> }
+    /// Today is the first of them.
+    Day { days: i64 }
+    Remind { title: str, due: u64, whole_day: bool }
+    /// What the app gets to read in place of it.
+    Bad { why: str }
+}
+
+/// What it calls itself. It can say anything, so this is only ever shown as what it says.
+fn name_of(client: str) -> str {
+    let name = onset.engine.helper.tidy(client, NAME_CHARS)
+    if name.is_empty() { "another app" } else { name }
+}
+
+fn read(call: onset.mcp.serve.Call, zone: onset.engine.helper.agenda.Zone, now: u64) -> Wish {
+    if call.tool == onset.mcp.serve.TELL {
+        let read: Option<TellInput> = try std.json.decode<TellInput>(call.input)
+        let .Some(it) = read else { return bad("$UNREADABLE It needs a title.") }
+        let title = onset.engine.helper.tidy(it.title, TITLE_CHARS)
+        if title.is_empty() { return bad("The title is empty.") }
+        let address = onset.core.chars.trimmed(it.link ?? "")
+        let link = onset.engine.helper.ask.sources.page(address)
+        if link is .None && !address.is_empty() { return bad("The link has to be an https address with a name. Nothing was shown.") }
+        return .Tell { title, text: onset.engine.helper.tidy(it.text ?? "", LINE_CHARS), link: link.clone() }
+    }
+    if call.tool == onset.mcp.serve.ASK {
+        let read: Option<AskInput> = try std.json.decode<AskInput>(call.input)
+        let .Some(it) = read else { return bad("$UNREADABLE It needs a question, and options are a list of texts.") }
+        let question = onset.engine.helper.tidy(it.question, LINE_CHARS)
+        if question.is_empty() { return bad("The question is empty.") }
+        let options: Vec<str> = []
+        for one in it.options ?? [] {
+            let option = onset.engine.helper.tidy(one, OPTION_CHARS)
+            // Two that look the same are one for whoever has to choose.
+            if option.is_empty() || options.contains(option) { return bad("Each option needs words of its own.") }
+            options.push(option)
+        }
+        if options.len() > MOST_OPTIONS { return bad("At most $MOST_OPTIONS options.") }
+        return .Ask { question, options }
+    }
+    if call.tool == onset.mcp.serve.DAY {
+        let read: Option<DayInput> = try std.json.decode<DayInput>(call.input)
+        let .Some(it) = read else { return bad("$UNREADABLE Days are a number from 1 to $DAYS.") }
+        let days = it.days ?? 1
+        return if days < 1 || days > DAYS { bad("Days are a number from 1 to $DAYS.") } else { .Day { days } }
+    }
+    if call.tool == onset.mcp.serve.REMIND {
+        let read: Option<RemindInput> = try std.json.decode<RemindInput>(call.input)
+        let .Some(it) = read else { return bad("$UNREADABLE It needs a title and when.") }
+        let title = onset.engine.helper.tidy(it.title, TITLE_CHARS)
+        if title.is_empty() { return bad("The title is empty.") }
+        let .Some((due, whole_day)) = moment(it.when, zone) else { return bad("“When” has to be a date and time such as 2027-01-05T15:00, or a date such as 2027-01-05.") }
+        let today = zone.day(now)
+        if zone.day(due) < today || (!whole_day && due + MINUTE <= now) { return bad("This time is over. It is ${local(zone, now)} for the user.") }
+        if zone.day(due) > today + YEAR { return bad("This is more than a year ahead.") }
+        return .Remind { title, due, whole_day }
+    }
+    bad("Buddy has no such tool.")
+}
+
+priv fn bad(why: str) -> Wish { .Bad { why: why.clone() } }
+
+/// The number that these digits are.
+priv fn digits(text: str) -> Option<i64> {
+    let bytes: [u8] = text
+    if bytes.is_empty() { return .None }
+    let all: i64 = 0
+    for b in bytes {
+        if b < '0' || b > '9' { return .None }
+        all = all * 10 + (b - '0').to_i64()
+    }
+    .Some(all)
+}
+
+/// A date and a time as ISO 8601, and whether it is only a date. Without an offset it is the time of this Mac.
+fn moment(text: str, zone: onset.engine.helper.agenda.Zone) -> Option<(u64, bool)> {
+    let said = onset.core.chars.trimmed(text)
+    let bytes: [u8] = said
+    // Nothing else belongs to it, and what is plain text can be cut anywhere.
+    for b in bytes { if !((b >= '0' && b <= '9') || b == '-' || b == ':' || b == '.' || b == '+' || b == ' ' || b == 'T' || b == 't' || b == 'Z' || b == 'z') { return .None } }
+    if bytes.len() < 10 || bytes[4] != '-' || bytes[7] != '-' { return .None }
+    let (year, month, day) = (digits(said[..4])?, digits(said[5..7])?, digits(said[8..10])?)
+    let number = onset.engine.helper.ask.when.days(year, month, day)
+    let date = onset.engine.helper.ask.when.civil(number)
+    if month < 1 || month > 12 || date.day != day || date.month != month || year < 1970 { return .None }
+    if bytes.len() == 10 { return .Some((zone.at(number, 0), true)) }
+    if bytes.len() < 16 || !(bytes[10] == 'T' || bytes[10] == 't' || bytes[10] == ' ') || bytes[13] != ':' { return .None }
+    let (hour, minute) = (digits(said[11..13])?, digits(said[14..16])?)
+    if hour > 23 || minute > 59 { return .None }
+    let at: u64 = 16
+    if at < bytes.len() && bytes[at] == ':' {
+        if bytes.len() < 19 || (digits(said[17..19])?) > 59 { return .None }
+        at = 19
+        if at < bytes.len() && bytes[at] == '.' {
+            at += 1
+            while at < bytes.len() && bytes[at] >= '0' && bytes[at] <= '9' { at += 1 }
+        }
+    }
+    if at == bytes.len() { return .Some((zone.at(number, hour * 60 + minute), false)) }
+    let away = offset(said[at..])?
+    let time = (number * 1440 + hour * 60 + minute - away) * MINUTE.to_i64()
+    if time < 0 { .None } else { .Some((time.to_u64(), false)) }
+}
+
+/// Minutes east of Greenwich: "Z", "+01:00", "-0530".
+priv fn offset(text: str) -> Option<i64> {
+    if text == "Z" || text == "z" { return .Some(0) }
+    let bytes: [u8] = text
+    if !(bytes[0] == '+' || bytes[0] == '-') { return .None }
+    let rest = text[1..].clone().replace(":", "")
+    if rest.len() != 4 { return .None }
+    let (hours, minutes) = (digits(rest[..2])?, digits(rest[2..])?)
+    if hours > 14 || minutes > 59 { return .None }
+    let all = hours * 60 + minutes
+    .Some(if bytes[0] == '-' { 0 - all } else { all })
+}
+
+priv fn two(number: i64) -> str { if number < 10 { "0$number" } else { "$number" } }
+
+priv fn date(day: i64) -> str {
+    let it = onset.engine.helper.ask.when.civil(day)
+    "${it.year}-${two(it.month)}-${two(it.day)}"
+}
+
+/// The clock of this Mac as ISO 8601.
+fn local(zone: onset.engine.helper.agenda.Zone, time: u64) -> str {
+    let (day, minute) = zone.local(time)
+    "${date(day)}T${two(minute / 60)}:${two(minute % 60)}"
+}
+
+@derive(std.Json)
+priv struct Entry {
+    kind: str
+    title: str
+    start: str
+    @std.Json(omit_empty)
+    end: str = ""
+}
+
+@derive(std.Json)
+priv struct Day {
+    now: str
+    /// With only a date, an entry has no time.
+    items: Vec<Entry>
+    /// What the user has not turned on in Onset.
+    @std.Json(omit_empty)
+    not_shared: Vec<str> = []
+}
+
+/// What the app gets to read of these days.
+fn day(agenda: onset.engine.helper.agenda.Agenda, days: i64, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
+    let today = zone.day(now)
+    let items: Vec<Entry> = []
+    for one in agenda.listed(now, true) {
+        let on = zone.day(one.at)
+        if on >= today + days || (on < today && one.until <= now) || items.len() == MOST_ITEMS { continue }
+        items.push(Entry { kind: if one.is_reminder { "reminder" } else { "event" }, title: onset.engine.helper.tidy(one.title, TITLE_CHARS), start: if one.is_whole_day { date(on) } else { local(zone, one.at) }, end: if one.until > 0 { local(zone, one.until) } else { "" } })
+    }
+    let not_shared: Vec<str> = []
+    if !agenda.choice.calendar { not_shared.push("calendar") }
+    if !agenda.choice.reminders { not_shared.push("reminders") }
+    std.json.encode(Day { now: local(zone, now), items, not_shared })
+}

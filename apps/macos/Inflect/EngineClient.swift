@@ -180,6 +180,8 @@ nonisolated struct HelperChoice: Codable, Equatable {
     var writeThreads = false
     var readWindow = false
     var keepTalks = false
+    /// Other apps may use Buddy, and may read the day.
+    var serves = false, servesDay = false
     /// The connected web search. Only the engine writes it, with its key.
     var webSearch: String?
     /// The last place the weather was shown for. Only the resident process writes it.
@@ -190,7 +192,7 @@ nonisolated struct HelperChoice: Codable, Equatable {
                           calendar: calendar, events: events, flights: flights, evening: evening,
                           reminders: reminders, due: due, today: today, brief: brief, told: [], timers: [],
                           talk: talk, talkShortcut: talkShortcut, answers: answers?.value,
-                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, keepTalks: keepTalks, webSearch: webSearch,
+                          readThreads: readThreads, writeThreads: writeThreads, readWindow: readWindow, keepTalks: keepTalks, serves: serves, servesDay: servesDay, webSearch: webSearch,
                           weatherPlace: weatherPlace)
     }
 }

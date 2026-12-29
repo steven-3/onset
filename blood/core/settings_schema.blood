@@ -684,6 +684,24 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default_value: .Bool(defaults.helper.keep_talks)
             platforms: [.MacOs]
         },
+        SettingDescriptor {
+            id: "helper.serves"
+            group: .Talk
+            label: "Let other apps use Buddy"
+            help: "Claude Code, Codex and other apps on this Mac can show you a card, ask you something, and add a reminder. Buddy does nothing else for them."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.serves)
+            platforms: [.MacOs]
+        },
+        SettingDescriptor {
+            id: "helper.serves_day"
+            group: .Talk
+            label: "Let them see your day"
+            help: "The same apps can read the titles and times of your events and reminders for the next two weeks."
+            kind: .Switch
+            default_value: .Bool(defaults.helper.serves_day)
+            platforms: [.MacOs]
+        },
     ]
 }
 
@@ -725,6 +743,8 @@ pub fn get_setting(s: onset.core.settings.Settings, id: str) -> SettingValue fai
         "helper.write_threads" => .Bool(s.helper.write_threads)
         "helper.read_window" => .Bool(s.helper.read_window)
         "helper.keep_talks" => .Bool(s.helper.keep_talks)
+        "helper.serves" => .Bool(s.helper.serves)
+        "helper.serves_day" => .Bool(s.helper.serves_day)
         "helper.calendar" => .Bool(s.helper.calendar)
         "helper.events" => .Bool(s.helper.events)
         "helper.flights" => .Bool(s.helper.flights)
@@ -867,6 +887,8 @@ pub fn set_setting(mut s: onset.core.settings.Settings, id: str, value: SettingV
                 "helper.today" => { s.helper.today = on }
                 "helper.brief" => { s.helper.brief = on }
                 "helper.keep_talks" => { s.helper.keep_talks = on }
+                "helper.serves" => { s.helper.serves = on }
+                "helper.serves_day" => { s.helper.serves_day = on }
                 _ => { s.history.enabled = on }
             }
         }

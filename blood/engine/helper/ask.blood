@@ -280,7 +280,7 @@ fn with_button(alert: onset.engine.helper.Alert, button: str, step: onset.engine
 priv fn words_in(text: str) -> u64 { onset.core.strings.words(text).len() }
 
 /// Long enough to read it twice without hurry.
-priv fn reading_ms(alert: onset.engine.helper.Alert) -> u64 {
+fn reading_ms(alert: onset.engine.helper.Alert) -> u64 {
     let all = words_in(alert.title) + words_in(alert.what) + words_in(alert.line)
     for row in alert.rows { all += 1 + words_in(row.title) }
     onset.core.tokens.duration_ms.HELPER_ANSWER + all * onset.core.tokens.duration_ms.HELPER_ANSWER_WORD

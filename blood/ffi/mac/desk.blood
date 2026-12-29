@@ -26,6 +26,11 @@ namespace onset.ffi.mac.desk
 /// `id` is the agent that the user connects or disconnects.
 @derive(std.Json) priv struct Agents { id: Option<str>, program: str }
 
+/// `on` is the switch that lets other apps use Buddy.
+@derive(std.Json) priv struct Guests { id: Option<str>, program: str, on: bool, now: u64 }
+@derive(std.Json) priv struct Calls { choice: onset.core.settings.HelperSettings, zone: onset.engine.helper.agenda.Zone, now: u64 }
+@derive(std.Json) priv struct Added { number: u64, id: Option<str>, why: onset.engine.helper.guests.NotAdded, now: u64 }
+
 pub bundle Needs = { onset.ffi.host.Host, onset.engine.agents.Needs, std.sys.Env }
 
 /// Where the agents are. A copy of Onset with a home of its own, as in every test, stays away from the settings of the
@@ -72,6 +77,8 @@ fn carry_out(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.
         }
         "talked" => {
             let it: Talk = onset.ffi.mac.calls.read(input)?
+            // Before anything else: an answer to another app is for that one alone.
+            if d.said_to_guest(it.words, it.now) { return to.say(onset.engine.helper.ask.Order.Nothing) }
             if d.needs_facts() { d.know(if (try onset.engine.storage.read_json<Vec<str>>(facts()?)) is .Ok(.Some(all)) { all.clone() } else { [] }) }
             keep(d.keep_words(it.words, it.choice, it.now))
             let order = d.talked(it.words, it.choice, it.service, it.zone, it.now)
@@ -146,6 +153,22 @@ fn carry_out(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.
             if trouble is .Some(.NotWritten) { for one in mut now { if one.id == id { one.standing = .NotWritten } } }
             to.bytes(d.set_agents(now, onset.engine.agents.folder(at.data)))
         }
+        "look_at_guests" | "connect_guest" | "disconnect_guest" => {
+            let it: Guests = onset.ffi.mac.calls.read(input)?
+            let at = places(it.program)?
+            let id = it.id ?? ""
+            let trouble: Option<onset.engine.agents.Standing> = if what == "connect_guest" { onset.engine.agents.servers.connect(at, id) } else if what == "disconnect_guest" { onset.engine.agents.servers.disconnect(at, id, it.on) } else { .None }
+            let now = onset.engine.agents.servers.look(at, it.on)
+            // Only `look` cannot see this one.
+            if trouble is .Some(.NotWritten) { for one in mut now { if one.id == id { one.standing = .NotWritten } } }
+            d.set_guests(now)
+            to.bytes(d.serve(if it.on { .Some(onset.engine.agents.servers.folder(at.data)) } else { .None }, it.now))
+        }
+        "guests" => to.say(d.guests_view(places("")?.data, onset.ffi.mac.calls.read<onset.engine.helper.connections.Around>(input)?.support))
+        "take_calls" => {
+            let it: Calls = onset.ffi.mac.calls.read(input)?
+            to.say(d.take_calls(it.choice, it.zone, it.now))
+        }
         "place" => to.say(d.place(onset.ffi.mac.calls.read<str>(input)?))
         "connections" => to.say(d.connections(onset.ffi.mac.calls.read<onset.engine.helper.connections.Around>(input)?))
         // The file, when there is one.
@@ -201,8 +224,20 @@ fn tell(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.ffi.h
             let it: Held = onset.ffi.mac.calls.read(input)?
             d.held(it.pinned, it.words)
         }
-        "talk_started" => d.talk_started(onset.ffi.mac.calls.read<u64>(input)?)
-        "chat_started" => d.chat_started(onset.ffi.mac.calls.read<str>(input)?)
+        "talk_started" => {
+            d.listens_for_guest(true)
+            d.talk_started(onset.ffi.mac.calls.read<u64>(input)?)
+        }
+        // The next words come from a field of Buddy's own.
+        "typed" => d.listens_for_guest(false)
+        "chat_started" => {
+            d.listens_for_guest(false)
+            d.chat_started(onset.ffi.mac.calls.read<str>(input)?)
+        }
+        "reminder_added" => {
+            let it: Added = onset.ffi.mac.calls.read(input)?
+            d.reminder_added(it.number, it.id, it.why, it.now)
+        }
         "chat_ended" => {
             let it: ChatEnded = onset.ffi.mac.calls.read(input)?
             d.chat_ended(it.answers_the_rest, it.now)

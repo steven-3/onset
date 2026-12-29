@@ -1,0 +1,69 @@
+namespace onset.engine.agents.entry
+
+const LINK: str = "/Users/a b/buddy-apps/onset-helper"
+
+priv fn ours() -> Entry { Entry { program: LINK, args: ["mcp", "/Users/a b/buddy-apps"], seconds: 330 } }
+
+test "the settings of Claude Code come back byte for byte" {
+    for text in [
+        ""
+        "{}"
+        "{\n  \"numStartups\": 12,\n  \"userID\": \"0123\"\n}"
+        "{\n  \"mcpServers\": {},\n  \"n\": 12345678901234567890.10\n}\n"
+        "{\n\t\"mcpServers\": {\n\t\t\"other\": {\n\t\t\t\"command\": \"x\"\n\t\t}\n\t},\n\t\"projects\": {\"/a\": {\"mcpServers\": {\"onset-buddy\": {\"command\": \"mine\"}}}}\n}\n"
+        "{\"mcpServers\":{\"a\":{\"type\":\"http\",\"url\":\"https://example.com\"}},\"b\":[]}"
+    ] {
+        assert whose_json(text, LINK)? == .Nobody
+        let (with, made) = add_json(text, ours())?
+        assert whose_json(with, LINK)? == .Ours && whose_json(with, "/else")? == .Another
+        assert std.json.Cursor.new(with).field("mcpServers")?.field(NAME)?.str_or("command", "")? == LINK
+        std.test.assert_eq("back", remove_json(with, made_of(made.word()))?, text)
+    }
+}
+
+test "what came into the file since stays there" {
+    let (with, made) = add_json("", ours())?
+    assert made is .File
+    let since = with.replace("{\n  \"mcpServers\"", "{\n  \"numStartups\": 1,\n  \"mcpServers\"")
+    std.test.assert_eq("rest", remove_json(since, made)?, "{\n  \"numStartups\": 1\n}\n")
+}
+
+test "the settings of Codex come back byte for byte" {
+    for text in [
+        ""
+        "model = \"gpt\"\n"
+        "model = \"gpt\""
+        "model = \"gpt\"\n\n\n"
+        "# note\r\nmodel = \"gpt\"\r\n"
+        "notes = \"\"\"\n[mcp_servers.onset-buddy]\ncommand = \"no\"\"\"\"\nmodel = 'a\\'\n[mcp_servers.\"other one\"]\ncommand = \"npx\" # [x]\nargs = [\n  \"-y\", # ]\n  \"x\",\n]\nenv = { A = \"}\" }\n\n[[skills.config]]\npath = \"/x\"\n# the end"
+        "[projects.\"/Users/a b\"]\ntrust_level = \"trusted\"\n"
+    ] {
+        assert whose_toml(text, LINK)? == .Nobody
+        let (with, made) = add_toml(text, ours())?
+        assert whose_toml(with, LINK)? == .Ours && whose_toml(with, "/else")? == .Another
+        assert with.contains("[mcp_servers.onset-buddy]") && with.contains("tool_timeout_sec = 330")
+        std.test.assert_eq("back", remove_toml(with, made_of(made.word()))?, text)
+    }
+}
+
+test "what Codex and the user wrote after ours stays, and what is about ours goes with it" {
+    let (with, made) = add_toml("a = 1\n", ours())?
+    let since = "$with\n[mcp_servers.onset-buddy.tools.tell_user]\napproval_mode = \"approve\"\n\n# mine\n[mcp_servers.x]\ncommand = 'y'\n"
+    assert whose_toml(since, LINK)? == .Ours
+    std.test.assert_eq("rest", remove_toml(since, made)?, "a = 1\n\n# mine\n[mcp_servers.x]\ncommand = 'y'\n")
+}
+
+test "a server of the same name is found in every form" {
+    for text in ["[mcp_servers.onset-buddy]\ncommand = \"x\"\n", "[mcp_servers]\nonset-buddy = { command = \"x\" }\n", "mcp_servers.onset-buddy.command = \"x\"\n", "[ mcp_servers . \"onset-buddy\" ]\nurl = \"https://example.com\"\n"] { assert whose_toml(text, LINK)? == .Another }
+    assert whose_json("{\"mcpServers\":{\"onset-buddy\":{\"url\":\"https://example.com\"}}}", LINK)? == .Another
+}
+
+test "a file that nobody can read for certain is left alone" {
+    for text in ["mcp_servers = { a = { command = \"x\" } }\n", "a = \"\n", "a = [1\n", "[a\n", "a\n", "a = '''x\n", "[a] b\n", "= 1\n", "a = 1]\n"] { assert (try add_toml(text, ours())) is .Err(.Unreadable) }
+    for text in ["{", "[]", "{\"mcpServers\":[]}", "{\"mcpServers\":{},\"mcpServers\":{}}", "// x\n{}"] { assert (try add_json(text, ours())) is .Err(.Unreadable) }
+}
+
+test "the settings for another app are the usual ones" {
+    let it = std.json.Cursor.new(as_json(LINK, ["mcp", "/x"])).field("mcpServers")?.field("onset-buddy")?
+    assert it.str_or("command", "")? == LINK && it.field("args")?.raw()? == b"[\"mcp\", \"/x\"]"
+}

@@ -1,0 +1,66 @@
+namespace onset.mcp.serve
+
+priv fn said(heard: Heard) -> std.json.Value {
+    let line: str = if heard is .Answer(it) { it.clone() } else { "" }
+    assert !line.contains("\n")
+    onset.mcp.wire.read_json(line) ?? std.json.Value.Null
+}
+
+priv fn asked(mut t: Talk, method: str, params: str) -> std.json.Value { said(t.hear("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}")) }
+
+priv const NOW: str = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"new-client\",\"version\":\"1\"},\"progressToken\":\"p1\"}"
+
+test "a client with a greeting gets its version, the tools, and is known by its name" {
+    let t = Talk {}
+    let hello = asked(mut t, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"claude-code\",\"version\":\"2\"}}")
+    let result = hello.get("result")?
+    assert onset.mcp.wire.text_of(result, "protocolVersion") == "2025-06-18"
+    assert onset.mcp.wire.text_of(result.get("serverInfo")?, "name") == "onset-buddy"
+    assert result.get_view("resultType") is .None
+    assert t.hear(onset.mcp.wire.greeted()) is .Nothing
+    let tools = asked(mut t, "tools/list", "{}").get("result")?.get("tools")?
+    let names: Vec<str> = []
+    for at in 0..tools.len() { names.push(onset.mcp.wire.text_of(tools.at(at)?, "name")) }
+    assert names == [TELL.clone(), ASK.clone(), DAY.clone(), REMIND.clone()]
+    let heard = t.hear("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/call\",\"params\":{\"name\":\"tell_user\",\"arguments\":{\"title\":\"Hi\"}}}")
+    assert heard == .Use { caller: Caller { id: "\"a\"", progress: "", is_modern: false }, call: Call { client: "claude-code", tool: "tell_user", input: "{\"title\":\"Hi\"}" } }
+    // A version that nobody knows yet.
+    let other = Talk {}
+    assert onset.mcp.wire.text_of(asked(mut other, "initialize", "{\"protocolVersion\":\"2031-01-01\"}").get("result")?, "protocolVersion") == onset.mcp.wire.OLD_VERSION
+}
+
+test "a client without a greeting says its version and its name with each request" {
+    let t = Talk {}
+    let found = asked(mut t, "server/discover", "{$NOW}").get("result")?
+    assert found.get("supportedVersions")?.at(0)?.as_str() == .Some("2026-07-28") && onset.mcp.wire.text_of(found, "resultType") == "complete"
+    assert onset.mcp.wire.text_of(asked(mut t, "tools/list", "{$NOW}").get("result")?, "cacheScope") == "public"
+    let heard = t.hear("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_day\",$NOW}}")
+    let caller = Caller { id: "3", progress: "\"p1\"", is_modern: true }
+    assert heard == .Use { caller: caller.clone(), call: Call { client: "new-client", tool: "get_day", input: "{}" } }
+    assert onset.mcp.wire.text_of(said(.Answer(caller.line(Reply { text: "x" }))).get("result")?, "resultType") == "complete"
+    assert caller.goes_on(2).contains("\"progressToken\":\"p1\",\"progress\":2")
+    let wrong = asked(mut t, "tools/list", "{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"1900-01-01\"}}").get("error")?
+    assert wrong.get("code")?.as_i64() == .Some(-32022) && wrong.get("data")?.get("supported")?.at(0)?.as_str() == .Some("2026-07-28")
+}
+
+test "what Buddy's own client reads is what this writes" {
+    let caller = Caller { id: "5", progress: "", is_modern: true }
+    let line = caller.line(Reply { text: "The user answered: “ja”\nthanks", answer: .Some("ja"), is_question: true })
+    let read = onset.mcp.wire.read(line, 5, false)
+    assert read is .Reply(.Result(value)) && value.get("structuredContent")?.get("answer")?.as_str() == .Some("ja")
+    assert !line.contains("\n")
+    assert Caller { is_modern: false, ..caller.clone() }.line(Reply { text: "", is_question: true }).contains("{\"answered\":false}")
+}
+
+test "nonsense gets an error or silence, and never ends the talk" {
+    let t = Talk {}
+    for (line, code) in [("{", -32700i64), ("[1]", -32600), ("{\"id\":null,\"method\":\"ping\"}", -32600), ("{\"id\":{},\"method\":\"ping\"}", -32600), ("{\"id\":1,\"method\":\"resources/list\"}", -32601), ("{\"id\":1,\"method\":\"tools/call\"}", -32602), ("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_history\"}}", -32602)] {
+        std.test.assert_eq(line, said(t.hear(line)).get("error")?.get("code")?.as_i64(), .Some(code))
+    }
+    for line in ["", "  ", "{\"id\":1,\"result\":{}}", "{\"method\":\"notifications/initialized\"}", "{\"method\":\"notifications/cancelled\"}", "{}"] { assert t.hear(line) is .Nothing }
+    assert t.hear("{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"a\"}}") == .Cancel { id: "\"a\"" }
+    // For the model, which can try again.
+    assert said(t.hear("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"tell_user\",\"arguments\":[]}}")).get("result")?.get("isError")?.as_bool() == .Some(true)
+    let long = "x".repeat(LONGEST)
+    assert said(t.hear("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"tell_user\",\"arguments\":{\"title\":\"$long\"}}}")).get("result")?.get("isError")?.as_bool() == .Some(true)
+}

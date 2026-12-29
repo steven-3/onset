@@ -1,0 +1,36 @@
+/// The part of the Buddy page about other apps: a row each for Claude Code and Codex, and the settings for any other.
+namespace onset.engine.helper.guests.page
+
+@derive(std.Json, Eq, Show)
+pub struct View {
+    pub rows: Vec<onset.engine.helper.connections.Connection>
+    /// The usual JSON with the command, to paste into the settings of an app. Empty where there is no helper.
+    pub settings: str
+}
+
+/// How both stand now, see `onset.engine.agents.servers`.
+pub fn onset.engine.helper.Desk.set_guests(mut d: onset.engine.helper.Desk, agents: Vec<onset.engine.agents.Agent>) { d.guests.agents = agents.clone() }
+
+pub fn onset.engine.helper.Desk.guests_view(d: onset.engine.helper.Desk, data: str, support: onset.engine.helper.connections.Support) -> View {
+    let is_ready = support is .Ready
+    View {
+        rows: if is_ready { [row(one, d.guests.is_open()) for one in d.guests.agents] } else { [] }
+        settings: if is_ready { onset.engine.agents.entry.as_json(onset.engine.agents.servers.program(data), onset.engine.agents.servers.args(data)) } else { "" }
+    }
+}
+
+priv fn row(one: onset.engine.agents.Agent, is_on: bool) -> onset.engine.helper.connections.Connection {
+    let name = onset.engine.helper.agents.name(one.id)
+    let off = onset.engine.helper.connections.Connection { id: one.id.clone(), name: name.clone(), state: .Off, line: onset.core.copy.serves_agent_about(name), action: onset.engine.helper.connections.does(.Connect, onset.core.copy.SERVICE_CONNECT) }
+    let on = onset.engine.helper.connections.Connection { action: onset.engine.helper.connections.does(.Disconnect, onset.core.copy.SERVICE_DISCONNECT), ..off.clone() }
+    match one.standing {
+        .NotInstalled => onset.engine.helper.connections.Connection { state: .NotInstalled, line: onset.core.copy.connection_missing(name), action: .None, ..off }
+        .Off => off
+        .On | .NotAllowed | .HooksOff => if is_on { onset.engine.helper.connections.Connection { state: .On, line: onset.core.copy.SERVES_ON, ..on } } else { onset.engine.helper.connections.Connection { line: onset.core.copy.SERVES_WAITS, ..on } }
+        .Partly => onset.engine.helper.connections.Connection { state: .NeedsYou, line: onset.core.copy.CONNECTION_AGENT_PARTLY, ..off }
+        .Unreadable => onset.engine.helper.connections.Connection { state: .NeedsYou, line: onset.core.copy.CONNECTION_AGENT_UNREADABLE, ..off }
+        .NotWritten => onset.engine.helper.connections.Connection { state: .NeedsYou, line: onset.core.copy.CONNECTION_AGENT_NOT_WRITTEN, ..off }
+        // Nothing that Onset could do about it.
+        .Taken => onset.engine.helper.connections.Connection { state: .NeedsYou, line: onset.core.copy.SERVES_TAKEN, action: .None, ..off }
+    }
+}

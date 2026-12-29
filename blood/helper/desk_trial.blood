@@ -17,20 +17,40 @@ priv struct Order {
 priv struct Seen {
     did: bool
     open: Option<str>
+    /// Another app called.
+    calls: bool
+    /// Reminders for the shell to add.
+    add: Vec<onset.engine.helper.guests.ToAdd>
     /// For the helper.
     out: Vec<u8>
     alert: Option<onset.engine.helper.Alert>
     threads: onset.engine.helper.threads.View
 }
 
+priv fn zone() -> onset.engine.helper.agenda.Zone { onset.engine.helper.agenda.Zone { offsets: [onset.engine.helper.agenda.Offset { since: 0, seconds: 0 }] } }
+
 priv fn seen(mut desk: onset.engine.helper.Desk, it: Order) -> Seen {
     let out: Vec<u8> = []
     let open: Option<str> = .None
+    let add: Vec<onset.engine.helper.guests.ToAdd> = []
+    let calls = false
     let did = true
     match it.what {
         "started" => { out = desk.started() }
-        "receive" => { open = desk.receive(it.bytes, it.now).open.clone() }
-        "say" => { did = desk.talked(it.text, it.choice, .Some("Made-up"), onset.engine.helper.agenda.Zone { offsets: [] }, it.now) is .Nothing }
+        "receive" => {
+            let orders = desk.receive(it.bytes, it.now)
+            open = orders.open.clone()
+            calls = orders.calls
+        }
+        "serve" => { out = desk.serve(if it.text.is_empty() { .None } else { .Some(it.text.clone()) }, it.now) }
+        "calls" => { add = desk.take_calls(it.choice, zone(), it.now) }
+        "added" => desk.reminder_added(it.number, if it.text.is_empty() { .None } else { .Some(it.text.clone()) }, .Refused, it.now)
+        "event" => {
+            desk.agenda.choice = it.choice.clone()
+            desk.set_agenda([onset.engine.helper.agenda.Event { id: "e", title: it.text.clone(), start: it.number, end: it.number + 3_600_000 }], [], zone(), it.now)
+        }
+        "talk" => desk.listens_for_guest(true)
+        "say" => if !desk.said_to_guest(it.text, it.now) { did = desk.talked(it.text, it.choice, .Some("Made-up"), onset.engine.helper.agenda.Zone { offsets: [] }, it.now) is .Nothing }
         "pick" => { did = desk.pick_thread(it.text, it.now) }
         "send" => { did = desk.send_draft(it.number, it.text, it.now) }
         "answer" => { did = desk.answer_thread(it.text, it.now) }
@@ -40,7 +60,7 @@ priv fn seen(mut desk: onset.engine.helper.Desk, it: Order) -> Seen {
     }
     let view = desk.view(it.choice, onset.engine.helper.Screen { free: true, bar_free: true }, it.now)
     out.push_bytes(desk.outgoing())
-    Seen { did, open, out, alert: view.alert.clone(), threads: desk.threads_view(it.now) }
+    Seen { did, open, calls, add, out, alert: view.alert.clone(), threads: desk.threads_view(it.now) }
 }
 
 pub fn main() -> u8 {

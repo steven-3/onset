@@ -50,10 +50,10 @@ extension HelperSample {
         }])
     }
 
-    /// Claude Code and Codex in a terminal, connected in a folder of its own that is made up and goes again. The settings
-    /// of whoever works on this Mac are never touched, and without that folder there is no picture.
-    static func agents(_ sample: HelperSample, _ sessions: [(agent: String, title: String, state: String, minutes: UInt64, line: String)]) -> HelperSample? {
-        let home = FileManager.default.temporaryDirectory.appending(path: "onset-agents-\(UUID().uuidString)", directoryHint: .isDirectory)
+    /// Runs `work` with a home folder that is made up and goes again. The settings of whoever works on this Mac are never
+    /// touched, and without that folder there is no picture.
+    static func apart<Value>(_ work: (URL) throws -> Value?) -> Value? {
+        let home = FileManager.default.temporaryDirectory.appending(path: "onset-apart-\(UUID().uuidString)", directoryHint: .isDirectory)
         let names = ["INFLECT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]
         let before = names.map { ProcessInfo.processInfo.environment[$0] }
         defer {
@@ -62,21 +62,30 @@ extension HelperSample {
         }
         setenv(names[0], home.path, 1)
         names.dropFirst().forEach { unsetenv($0) }
-        let around = FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false)
-        func states() -> [FfiConnectionState] { sample.desk.connections(around: around).filter { ["claude_code", "codex"].contains($0.id) }.map(\.state) }
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            return try work(home)
+        } catch { return nil }
+    }
+
+    static let agentFolders = [".claude", ".codex"]
+
+    /// Claude Code and Codex in a terminal, connected in such a folder.
+    static func agents(_ sample: HelperSample, _ sessions: [(agent: String, title: String, state: String, minutes: UInt64, line: String)]) -> HelperSample? {
+        apart { home in
+            let around = FfiConnectionsAround(support: .ready, calendar: nil, reminders: nil, grok: false, grokAnswers: false, grokBot: false)
+            func states() -> [FfiConnectionState] { sample.desk.connections(around: around).filter { ["claude_code", "codex"].contains($0.id) }.map(\.state) }
             _ = sample.desk.lookAtAgents(program: "/usr/bin/true")
             // In an empty folder there is no agent. Anything else is somebody's own.
             guard states() == [.notInstalled, .notInstalled] else { return nil }
-            for agent in [".claude", ".codex"] { try FileManager.default.createDirectory(at: home.appending(path: agent), withIntermediateDirectories: false) }
-        } catch { return nil }
-        for agent in ["claude_code", "codex"] { _ = sample.desk.connectAgent(id: agent, program: "/usr/bin/true") }
-        sample.send(["event": "sessions", "sessions": sessions.enumerated().map { index, it in
-            ["id": "\(it.agent):\(index)", "server": it.agent, "state": it.state, "place": "website", "title": it.title, "line": it.line,
-             "time": sample.now - it.minutes * 60_000, "folder": "/Users/sample/website", "app": "com.apple.Terminal"] as [String: Any]
-        }])
-        return sample
+            for agent in agentFolders { try FileManager.default.createDirectory(at: home.appending(path: agent), withIntermediateDirectories: false) }
+            for agent in ["claude_code", "codex"] { _ = sample.desk.connectAgent(id: agent, program: "/usr/bin/true") }
+            sample.send(["event": "sessions", "sessions": sessions.enumerated().map { index, it in
+                ["id": "\(it.agent):\(index)", "server": it.agent, "state": it.state, "place": "website", "title": it.title, "line": it.line,
+                 "time": sample.now - it.minutes * 60_000, "folder": "/Users/sample/website", "app": "com.apple.Terminal"] as [String: Any]
+            }])
+            return sample
+        }
     }
 
     /// News of a session, as its hook tells it.

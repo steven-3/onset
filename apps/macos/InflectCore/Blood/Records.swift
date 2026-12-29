@@ -447,11 +447,14 @@ public struct FfiHelperOrders: Hashable, Sendable, Codable {
     public var `open`: String?
     public var save: [FfiHelperServer]?
     public var restart: Bool
+    /// Another app called: `FfiHelperDesk.takeCalls`.
+    public var calls: Bool
 
-    public init(`open`: String?, save: [FfiHelperServer]?, restart: Bool) {
+    public init(`open`: String?, save: [FfiHelperServer]?, restart: Bool, calls: Bool = false) {
         self.open = `open`
         self.save = save
         self.restart = restart
+        self.calls = calls
     }
 }
 
@@ -660,6 +663,9 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     public var writeThreads: Bool
     public var readWindow: Bool
     public var keepTalks: Bool
+    /// Other apps may use Buddy, and may read the day.
+    public var serves: Bool
+    public var servesDay: Bool
     /// The connected web search. Only the engine changes it, with its key.
     public var webSearch: String?
     /// The connected servers with tools. Only the engine changes them, with their keys.
@@ -667,7 +673,7 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
     /// The last place the weather was shown for. Only the resident process writes it.
     public var weatherPlace: String?
 
-    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, keepTalks: Bool = false, webSearch: String?, tools: [FfiHelperTool] = [], weatherPlace: String? = nil) {
+    public init(waiting: Bool, finished: Bool, failed: Bool, servers: [FfiHelperServer], calendar: Bool, events: Bool, flights: Bool, evening: Bool, reminders: Bool, due: Bool, today: Bool, brief: Bool, told: [FfiHelperTold], timers: [FfiHelperTimer] = [], talk: Bool, talkShortcut: FfiHotkeyBinding, answers: String?, readThreads: Bool, writeThreads: Bool, readWindow: Bool, keepTalks: Bool = false, serves: Bool = false, servesDay: Bool = false, webSearch: String?, tools: [FfiHelperTool] = [], weatherPlace: String? = nil) {
         self.waiting = waiting
         self.finished = finished
         self.failed = failed
@@ -689,6 +695,8 @@ public struct FfiHelperSettings: Hashable, Sendable, Codable {
         self.writeThreads = writeThreads
         self.readWindow = readWindow
         self.keepTalks = keepTalks
+        self.serves = serves
+        self.servesDay = servesDay
         self.webSearch = webSearch
         self.tools = tools
         self.weatherPlace = weatherPlace
@@ -1950,6 +1958,7 @@ public enum FfiHelperMark: String, Sendable, Codable {
     case list = "List"
     case hint = "Hint"
     case timer = "Timer"
+    case app = "App"
 }
 
 public enum FfiHelperStep: Hashable, Sendable {
@@ -1975,6 +1984,8 @@ public enum FfiHelperStep: Hashable, Sendable {
     case useTool(number: UInt64)
     /// Puts this text in place of the selection: `FfiHelperDesk.replace`.
     case replace(text: String)
+    /// Opens a page that another app gave. Always https.
+    case openPage(address: String)
     case nothing
 }
 
@@ -2001,6 +2012,7 @@ extension FfiHelperStep: Decodable {
         case "UseTool": self = .useTool(number: try it.field("number"))
         case "TakeBack": self = .takeBack(id: try it.field("id"))
         case "Replace": self = .replace(text: try it.field("text"))
+        case "OpenPage": self = .openPage(address: try it.field("address"))
         case "Nothing": self = .nothing
         default: throw it.unknown
         }
@@ -2028,6 +2040,7 @@ extension FfiHelperStep: Encodable {
         case let .seeWindow(words): try encoder.variant("SeeWindow") { try $0.put("words", words) }
         case let .useTool(number): try encoder.variant("UseTool") { try $0.put("number", number) }
         case let .takeBack(id): try encoder.variant("TakeBack") { try $0.put("id", id) }
+        case let .openPage(address): try encoder.variant("OpenPage") { try $0.put("address", address) }
         case let .replace(text): try encoder.variant("Replace") { try $0.put("text", text) }
         case .nothing: try encoder.plain("Nothing")
         }

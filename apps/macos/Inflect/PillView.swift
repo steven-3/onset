@@ -1169,7 +1169,9 @@ final class PillView: NSView, NSTextFieldDelegate {
             followText = ""
             action?(.dismiss)
         case .option(let index):
-            if let options = face.draft?.draft.options, options.indices.contains(index) { write(options[index]) }
+            if let options = face.draft?.draft.options, options.indices.contains(index) {
+                if let draft = face.draft?.draft, draft.atOnce { action?(.thread(.send(draft.number, options[index]))) } else { write(options[index]) }
+            }
         case .sendDraft:
             if let layout = face.draft, layout.ready, let draftText { action?(.thread(.send(layout.draft.number, draftText.text))) }
         default: action?(request)

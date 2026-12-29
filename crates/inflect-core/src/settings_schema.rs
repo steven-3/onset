@@ -789,6 +789,24 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             default: SettingValue::Bool(defaults.helper.keep_talks),
             platforms: &[SettingPlatform::MacOs],
         },
+        SettingDescriptor {
+            id: "helper.serves",
+            group: SettingGroup::Talk,
+            label: "Let other apps use Buddy",
+            help: "Claude Code, Codex and other apps on this Mac can show you a card, ask you something, and add a reminder. Buddy does nothing else for them.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.serves),
+            platforms: &[SettingPlatform::MacOs],
+        },
+        SettingDescriptor {
+            id: "helper.serves_day",
+            group: SettingGroup::Talk,
+            label: "Let them see your day",
+            help: "The same apps can read the titles and times of your events and reminders for the next two weeks.",
+            kind: SettingKind::Switch,
+            default: SettingValue::Bool(defaults.helper.serves_day),
+            platforms: &[SettingPlatform::MacOs],
+        },
     ]
 }
 
@@ -839,6 +857,8 @@ pub fn get_setting(settings: &Settings, id: &str) -> Result<SettingValue> {
         "helper.today" => SettingValue::Bool(settings.helper.today),
         "helper.brief" => SettingValue::Bool(settings.helper.brief),
         "helper.keep_talks" => SettingValue::Bool(settings.helper.keep_talks),
+        "helper.serves" => SettingValue::Bool(settings.helper.serves),
+        "helper.serves_day" => SettingValue::Bool(settings.helper.serves_day),
         "helper.talk" => SettingValue::Bool(settings.helper.talk),
         "helper.talk_shortcut" => SettingValue::Shortcut(settings.helper.talk_shortcut.clone()),
         "helper.answers" => {
@@ -978,6 +998,8 @@ pub fn set_setting(settings: &mut Settings, id: &str, value: SettingValue) -> Re
         ("helper.today", SettingValue::Bool(v)) => settings.helper.today = v,
         ("helper.brief", SettingValue::Bool(v)) => settings.helper.brief = v,
         ("helper.keep_talks", SettingValue::Bool(v)) => settings.helper.keep_talks = v,
+        ("helper.serves", SettingValue::Bool(v)) => settings.helper.serves = v,
+        ("helper.serves_day", SettingValue::Bool(v)) => settings.helper.serves_day = v,
         ("helper.talk", SettingValue::Bool(v)) => {
             change_shortcuts(settings, |settings| {
                 settings.helper.talk = v;

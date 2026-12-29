@@ -27,7 +27,8 @@ fn of(cited: [str]) -> Vec<Source> {
     all
 }
 
-priv fn page(address: str) -> Option<Source> {
+/// The page at this address, if a card may lead there.
+fn page(address: str) -> Option<Source> {
     if address.len() > ADDRESS_BYTES { return .None }
     if onset.llm.google_link.split(address) is .Some(link) {
         let site = link.site.strip_prefix("www.") ?? link.site

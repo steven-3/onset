@@ -369,6 +369,11 @@ const WORDS: &[(&str, &str)] = words![
     ASK_WINDOW_ALLOW
     TOOL_ALLOW
     TOOL_ASKS
+    SERVES_QUESTION
+    SERVES_DECLINE
+    SERVES_ON
+    SERVES_WAITS
+    SERVES_TAKEN
     ASK_THINKING
     ASK_SEARCHING
     ASK_SEARCH_FAILED
@@ -777,6 +782,11 @@ fn say(s: &Say) -> Option<String> {
         "tool_ask_about" => copy::tool_ask_about(text, s.on),
         "tool_click" => copy::tool_click(text),
         "tool_working" => copy::tool_working(text),
+        "serves_from" => copy::serves_from(text),
+        "serves_open" => copy::serves_open(text),
+        "serves_told" => copy::serves_told(text),
+        "serves_late" => copy::serves_late(text),
+        "serves_agent_about" => copy::serves_agent_about(text),
         "hand_over_paste" => copy::hand_over_paste(text),
         "ask_too_slow" => copy::ask_too_slow(text),
         "weather_sky" => copy::weather_sky(s.number % 101).to_owned(),
