@@ -13,7 +13,12 @@ const LOOK_AGAIN_NS: i64 = 2_000_000
 
 pub bundle System = { onset.mcp.server.System, onset.core.ports.SecretStore, std.sys.Clock }
 
-pub struct Hub { places: onset.mcp.program.Places, lanes: Mutex<Lanes> }
+pub struct Hub {
+    places: onset.mcp.program.Places
+    lanes: Mutex<Lanes>
+    /// What waits for a click.
+    offers: Mutex<onset.mcp.offer.Offers> = Mutex.new(onset.mcp.offer.Offers {})
+}
 
 linear struct Lanes {
     all: Vec<Shared<Lane>>
@@ -46,7 +51,8 @@ pub fn secret(id: str) -> onset.core.ids.SecretRef { onset.core.ids.SecretRef { 
 pub fn Hub.new() -> Hub needs { std.sys.Env } { Hub { places: onset.mcp.program.Places.here(), lanes: Mutex.new(Lanes { all: Vec.new_linear(), left: Vec.new_linear() }) } }
 
 pub fn end(move h: Hub) needs { onset.mcp.server.System } {
-    let Hub { lanes, .. } = move h
+    let Hub { lanes, offers, .. } = move h
+    let _ = Mutex.into_inner(move offers)
     let Lanes { all, left } = Mutex.into_inner(move lanes)
     Vec.drain_with(move all, drop_lane)
     Vec.drain_with(move left, drop_lane)
@@ -158,6 +164,17 @@ pub fn Hub.call(h: Hub, server: str, tool: str, arguments: str, is_clicked: bool
     drop_lane(move lane)
     made?
 }
+
+/// Keeps a call that needs a click. Gives the number that the click has to name.
+pub fn Hub.offer(h: Hub, call: onset.mcp.line.Call) -> u64 { h.offers.with({ mut all => all.add(call, std.perf.now_ns()) }) }
+
+/// The user clicked for this number. False when nothing waits under it.
+pub fn Hub.allow(h: Hub, number: u64) -> bool { h.offers.with({ mut all => all.allow(number, std.perf.now_ns()) }) }
+
+/// The call that the user clicked for. It is there once.
+pub fn Hub.take_allowed(h: Hub, number: u64) -> Option<onset.mcp.line.Call> { h.offers.with({ mut all => all.take_allowed(number) }) }
+
+pub fn Hub.withdraw(h: Hub, number: u64) { h.offers.with({ mut all => all.drop(number) }) }
 
 fn Lane.call(l: Lane, places: onset.mcp.program.Places, name: str, input: std.json.Value, is_clicked: bool, deadline: u64, is_cancelled: () -> bool) -> str needs { System } fails { onset.mcp.trouble.Trouble } {
     let found: Option<onset.mcp.tool.Tool> = l.known.with({ mut known =>

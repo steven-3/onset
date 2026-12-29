@@ -1,0 +1,71 @@
+/// The card that asks before a tool of the user is used that may change something. What was clicked for waits in the
+/// engine (`onset.mcp.offer`) under the number of the card. This decides whether a click counts: only one on the card that
+/// is on the screen, and only once.
+namespace onset.engine.helper.ask
+
+const PATIENCE_MS: u64 = onset.mcp.offer.PATIENCE_NS / 1_000_000
+/// Longer names stand in front of what they name, and not beside it.
+const BESIDE_CHARS: u64 = 16
+
+struct Offered { number: u64, server: str, until: u64 }
+
+priv fn offer_card(it: onset.mcp.offer.Offer) -> onset.engine.helper.Alert {
+    let is_beside = !it.inputs.any({ one => one.name.char_count() > BESIDE_CHARS })
+    let rows = [if is_beside { onset.engine.helper.Row { when: one.name.clone(), title: one.value.clone() } } else { onset.engine.helper.Row { when: "", title: "${one.name}: ${one.value}" } } for one in it.inputs]
+    onset.engine.helper.Alert { rows, ..with_button(card(.Hint, onset.core.copy.tool_ask(it.server), onset.core.copy.tool_ask_about(it.tool, !it.inputs.is_empty())), onset.core.copy.TOOL_ALLOW, .UseTool { number: it.number }) }
+}
+
+/// Whether the card still asks for this number, on the screen or behind a dictation.
+priv fn Ask.asks_for(a: Ask, number: u64) -> bool { a.card is .Some(card) && card.alert.step == .UseTool { number } }
+
+/// No click counts any more, and the engine hears that nobody waits.
+fn Ask.end_offer(mut a: Ask) {
+    a.offered = .None
+    a.asking = .None
+}
+
+/// Its time is over, or something else took its place.
+fn Ask.look_after_offer(mut a: Ask, now: u64) {
+    let .Some(it) = a.offered.clone() else { return }
+    if !a.asks_for(it.number) {
+        a.end_offer()
+    } else if now >= it.until {
+        a.close()
+    }
+}
+
+/// Somebody said "yes" to the card, aloud or in its field. It stays, and says what counts.
+fn Ask.wants_a_click(mut a: Ask, words: str) -> bool {
+    let .Some(it) = a.offered else { return false }
+    let title = onset.core.copy.tool_click(it.server)
+    if !onset.engine.helper.ask.rewrite.agrees(words) && !allows(words) { return false }
+    let .Some(card) = a.card.take() else { return false }
+    a.card = .Some(Card { alert: onset.engine.helper.Alert { title, ..card.alert.clone() }, ..card })
+    true
+}
+
+priv fn allows(text: str) -> bool {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    range.from < range.to && onset.engine.helper.ask.words.are(all[range.from..range.to], ["yes|yeah|yep|sure|okay|ok? allow|go|do|okay|ok|you_may|you_can|go_for it|that|ahead|once|this?"])
+}
+
+/// The service wants to use this tool for question `id`. `true` when the card changed.
+pub fn onset.engine.helper.Desk.tool_asks(mut d: onset.engine.helper.Desk, id: u64, offer: onset.mcp.offer.Offer, now: u64) -> bool {
+    if !d.ask.waits_for(id) { return false }
+    let is_seen = d.ask.card is .Some(before) && before.is_seen
+    d.ask.offered = .Some(Offered { number: offer.number, server: offer.server.clone(), until: now + PATIENCE_MS })
+    d.ask.card = .Some(Card { alert: offer_card(offer), until: .None, is_seen })
+    true
+}
+
+/// The user clicked on the button of the card. `true` when that lets call `number` go out: `Engine.allow_tool` has it.
+pub fn onset.engine.helper.Desk.allow_tool(mut d: onset.engine.helper.Desk, number: u64, now: u64) -> bool {
+    let .Some(it) = d.ask.offered else { return false }
+    let is_seen = d.ask.card is .Some(card) && card.is_seen
+    if it.number != number || now >= it.until || !is_seen || !d.ask.asks_for(number) { return false }
+    let title = onset.core.copy.tool_working(it.server)
+    d.ask.offered = .None
+    d.ask.card = .Some(Card { alert: card(.Asking, title, ""), until: .None, is_seen })
+    true
+}

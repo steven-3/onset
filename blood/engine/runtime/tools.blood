@@ -25,6 +25,13 @@ pub shareable service Tools {
     /// The text of the answer, at most `onset.mcp.server.ANSWER_CHARS` long. A stranger wrote it. `is_clicked`: the user
     /// clicked for this one call. Without that a call with `needs_click` fails.
     fn call(shelf: ShelfAt, wish: onset.mcp.line.Call, is_clicked: bool, deadline_ns: u64, is_cancelled: () -> bool) -> str fails { onset.mcp.trouble.Trouble }
+    /// Keeps a call that needs a click. Gives the number that the click has to name.
+    fn offer(_shelf: ShelfAt, _wish: onset.mcp.line.Call) -> u64 { 0 }
+    /// The user clicked for this number. False when nothing waits under it.
+    fn allow(_shelf: ShelfAt, _number: u64) -> bool { false }
+    /// The call that the user clicked for, once.
+    fn take_allowed(_shelf: ShelfAt, _number: u64) -> Option<onset.mcp.line.Call> { .None }
+    fn withdraw(_shelf: ShelfAt, _number: u64) {}
     /// Whether a program runs or a connection is open.
     fn is_open(_shelf: ShelfAt) -> bool { false }
     /// Ends what nobody used for a while or wants any more.
@@ -43,6 +50,10 @@ pub layer Tools.Real: Tools needs { Outside } {
     fn refresh(shelf: ShelfAt, id: str, deadline_ns: u64) -> Vec<onset.mcp.tool.Tool> fails { onset.mcp.trouble.Trouble } { (shelf.ask<Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble>>({ s => try s.tools.refresh(id, deadline_ns, { => false }) }) ?? .Err(.Cancelled))? }
     fn look(shelf: ShelfAt, new: NewTool, deadline_ns: u64) -> Vec<onset.mcp.tool.Tool> fails { onset.mcp.trouble.Trouble } { (shelf.ask<Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble>>({ s => try s.tools.look(new.reach, new.key_field(), new.own_key(), new.name, deadline_ns, { => false }) }) ?? .Err(.Cancelled))? }
     fn call(shelf: ShelfAt, wish: onset.mcp.line.Call, is_clicked: bool, deadline_ns: u64, is_cancelled: () -> bool) -> str fails { onset.mcp.trouble.Trouble } { shelf.use_tool(wish, is_clicked, deadline_ns, is_cancelled)? }
+    fn offer(shelf: ShelfAt, wish: onset.mcp.line.Call) -> u64 { shelf.ask({ s => s.tools.offer(wish) }) ?? 0 }
+    fn allow(shelf: ShelfAt, number: u64) -> bool { shelf.ask({ s => s.tools.allow(number) }) ?? false }
+    fn take_allowed(shelf: ShelfAt, number: u64) -> Option<onset.mcp.line.Call> { shelf.ask({ s => s.tools.take_allowed(number) }) ?? .None }
+    fn withdraw(shelf: ShelfAt, number: u64) { let _ = shelf.ask({ s => s.tools.withdraw(number) }) }
     fn is_open(shelf: ShelfAt) -> bool { shelf.ask({ s => s.tools.is_open() }) ?? false }
     fn tidy(shelf: ShelfAt) { let _ = shelf.ask({ s => s.tools.tidy(onset.mcp.hub.IDLE_NS) }) }
 }
@@ -90,6 +101,8 @@ pub struct ToolRow {
     pub title: str
     pub about: str
     pub can_use: bool
+    /// It may change something, so Buddy asks each time.
+    pub asks: bool
 }
 
 /// What a look at a server found, or in one sentence why there is nothing.
@@ -98,7 +111,7 @@ pub struct ToolLook { pub trouble: Option<str>, pub tools: Vec<ToolRow> }
 
 fn look_of(found: Result<Vec<onset.mcp.tool.Tool>, onset.mcp.trouble.Trouble>) -> ToolLook {
     match found {
-        .Ok(tools) => ToolLook { trouble: .None, tools: [ToolRow { name: it.name.clone(), title: it.title.clone(), about: it.about.clone(), can_use: it.can_use() } for it in tools] }
+        .Ok(tools) => ToolLook { trouble: .None, tools: [ToolRow { name: it.name.clone(), title: it.title.clone(), about: it.about.clone(), can_use: it.can_use(), asks: !it.only_reads } for it in tools] }
         .Err(why) => ToolLook { trouble: .Some(why.words()), tools: [] }
     }
 }
@@ -185,6 +198,9 @@ pub fn Engine.remove_tool(e: Engine, id: str) fails { onset.core.error.InflectEr
 
 /// Asks a connected server for its tools again. Takes a while.
 pub fn Engine.test_tool(e: Engine, id: str) -> ToolLook needs { Tools } { look_of(try Tools.refresh(e.shelf(), id, std.perf.now_ns() + TOOL_LOOK_LIMIT)) }
+
+/// The user clicked on the card that shows this number. That lets its call go out, once. False when none waits.
+pub fn Engine.allow_tool(e: Engine, number: u64) -> bool needs { Tools } { Tools.allow(e.shelf(), number) }
 
 // The loop.
 

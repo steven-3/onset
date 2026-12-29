@@ -1,0 +1,131 @@
+/// Uses of tools that wait for a click of the user, and what the card says about each.
+///
+/// The call stays here, under a number. The card gets the number and the words, so whoever clicks can only say yes to
+/// what was shown: another input is another call with another number.
+namespace onset.mcp.offer
+
+/// After this long nobody remembers what the card was about.
+pub const PATIENCE_NS: u64 = 120_000_000_000
+/// What a card can show as a whole.
+const MOST_INPUTS: u64 = 8
+const MOST_CHARS: u64 = 600
+const DEPTH: u64 = 4
+
+/// One input as a person reads it: "Departure date" and "2027-03-01".
+@derive(std.Json, Eq)
+pub struct Input { pub name: str, pub value: str }
+
+/// What the card needs to ask.
+@derive(std.Json, Eq)
+pub struct Offer {
+    pub number: u64
+    /// What the user calls the server.
+    pub server: str
+    pub tool: str
+    pub inputs: Vec<Input>
+}
+
+struct Waiting { number: u64, call: onset.mcp.line.Call, until: u64, is_allowed: bool = false }
+
+pub struct Offers { all: Vec<Waiting> = [], last: u64 = 0 }
+
+/// Keeps `call` until `now` and `PATIENCE_NS`. Gives its number.
+pub fn Offers.add(mut o: Offers, call: onset.mcp.line.Call, now: u64) -> u64 {
+    o.all.retain({ it => now < it.until })
+    o.last += 1
+    o.all.push(Waiting { number: o.last, call: call.clone(), until: now + PATIENCE_NS })
+    o.last
+}
+
+/// The user clicked. False when nothing with this number waits any more, or it was clicked already.
+pub fn Offers.allow(mut o: Offers, number: u64, now: u64) -> bool {
+    for it in mut o.all {
+        if it.number == number && !it.is_allowed && now < it.until {
+            it.is_allowed = true
+            return true
+        }
+    }
+    false
+}
+
+/// The call, once, after the click for it.
+pub fn Offers.take_allowed(mut o: Offers, number: u64) -> Option<onset.mcp.line.Call> {
+    let at = o.all.find_index({ it => it.number == number && it.is_allowed })?
+    let call = o.all[at].call.clone()
+    o.drop(number)
+    .Some(call)
+}
+
+/// Nobody may click for it any more.
+pub fn Offers.drop(mut o: Offers, number: u64) { o.all.retain({ it => it.number != number }) }
+
+/// The words for the card. `None` when it could not show all that goes out: then the user would allow what they do not
+/// see.
+pub fn of(call: onset.mcp.line.Call, tools: [onset.mcp.tool.Tool]) -> Option<Offer> {
+    let at = tools.find_index({ it => it.server == call.server && it.name == call.tool })?
+    let inputs: Vec<Input> = []
+    if !add(onset.mcp.wire.read_json(call.input)?, "", 0, mut inputs) || inputs.len() > MOST_INPUTS { return .None }
+    let chars: u64 = 0
+    for it in inputs { chars += it.name.char_count() + it.value.char_count() }
+    if chars > MOST_CHARS { return .None }
+    .Some(Offer { number: 0, server: tools[at].server_name.clone(), tool: tools[at].title.clone(), inputs })
+}
+
+/// False for what no card can show: too deep, or with characters that nobody sees.
+priv fn add(value: std.json.Value, name: str, depth: u64, mut out: Vec<Input>) -> bool {
+    if depth > DEPTH || out.len() > MOST_INPUTS { return false }
+    match value {
+        .Object { keys, values } if keys.len() > 0 || depth == 0 => {
+            for at in 0..keys.len() {
+                if hides(keys[at]) { return false }
+                if !add(values[at], if name.is_empty() { keys[at].clone() } else { "${name}_${keys[at]}" }, depth + 1, mut out) { return false }
+            }
+            return true
+        }
+        .List { items } if has_parts(items) => {
+            for at in 0..items.len() { if !add(items[at], "${name}_${at + 1}", depth + 1, mut out) { return false } }
+            return true
+        }
+        _ => ()
+    }
+    let shown = plain(value)
+    if hides(shown) { return false }
+    out.push(Input { name: label(name), value: onset.engine.helper.tidy(shown, std.u64.MAX) })
+    true
+}
+
+/// More than plain values.
+priv fn has_parts(items: buf<std.json.Value>) -> bool {
+    for at in 0..items.len() { if items[at].is_object() || items[at].is_array() { return true } }
+    false
+}
+
+/// As `title_of`, and never cut.
+priv fn label(name: str) -> str {
+    let title = onset.mcp.tool.title_of(name)
+    if title.is_empty() || title.ends_with("…") { onset.engine.helper.tidy(name, std.u64.MAX) } else { title }
+}
+
+priv fn plain(value: std.json.Value) -> str {
+    if value.as_str() is .Some(words) { return if onset.core.chars.trim(words).is_empty() { "empty" } else { words } }
+    if value.as_bool() is .Some(yes) { return if yes { "yes" } else { "no" } }
+    match value {
+        .List { items } if items.len() > 0 => {
+            let all: Vec<str> = []
+            for at in 0..items.len() { all.push(plain(items[at])) }
+            std.text.join(all, ", ")
+        }
+        .List { .. } | .Object { .. } => "empty"
+        _ => if value.is_null() { "empty" } else { value.encode() }
+    }
+}
+
+/// Whether some of it is there and cannot be seen, or turns the writing around. Line breaks are shown as spaces.
+priv fn hides(text: str) -> bool {
+    for c in text.chars() {
+        if onset.engine.helper.is_hidden(c) || (onset.core.chars.is_control(c) && c != '\n' && c != '\r' && c != '\t') { return true }
+        // Fillers, and the selectors that change nothing in a text. The one of emoji stays.
+        if c == 0x34f || c == 0x115f || c == 0x1160 || c == 0x180e || c == 0x3164 || c == 0xffa0 || (c >= 0xfe00 && c <= 0xfe0e) { return true }
+    }
+    false
+}

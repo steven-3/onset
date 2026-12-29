@@ -438,8 +438,10 @@ nonisolated enum EngineEvent: Codable {
     var helperTimers: [HelperTimer] { get }
     func saveHelperTimers(_ timers: [HelperTimer])
     /// Asks the service that may answer questions. Its `id` comes back with the answer. `part` gets the text so far
-    /// while it comes.
-    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
+    /// while it comes, and `offer` what a tool would do that waits for `allowTool`.
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, offer: @escaping @MainActor @Sendable (FfiToolOffer) -> Void, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone
+    /// The user clicked, and the desk took it: the call with this number goes out, once.
+    func allowTool(_ number: UInt64)
     /// Fetches what a card shows. Its `id` comes back with what was found.
     func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone
     /// What is selected in the app in front, as far as the user lets Buddy see it.
@@ -486,7 +488,8 @@ extension EngineClient {
     func saveHelperTold(_ told: [HelperTold]) {}
     var helperTimers: [HelperTimer] { [] }
     func saveHelperTimers(_ timers: [HelperTimer]) {}
-    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: question.id, why: .off) }
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, offer: @escaping @MainActor @Sendable (FfiToolOffer) -> Void, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone { .notAnswered(id: question.id, why: .off) }
+    func allowTool(_ number: UInt64) {}
     func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone { .looked(id: id, found: .failed(.failed)) }
     func picture(_ id: UInt64, image: String, desk: FfiHelperDesk) async -> Data? { nil }
     func selection() async -> FfiSelected { .nothing }

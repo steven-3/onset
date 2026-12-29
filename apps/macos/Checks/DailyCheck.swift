@@ -11,6 +11,7 @@ extension Behavior {
         try await checkRewriting()
         try await checkReminders()
         try await checkBrief()
+        try await checkToolOffer()
     }
 
     /// Like `press`, also on a card that has the keyboard.

@@ -133,6 +133,45 @@ public struct FfiTimersView: Hashable, Sendable, Codable {
     }
 }
 
+/// What Buddy has to ask before he uses a tool that may change something. The call itself stays in the engine.
+public struct FfiToolOffer: Hashable, Sendable, Codable {
+    public struct Input: Hashable, Sendable, Codable {
+        public var name: String
+        public var value: String
+
+        public init(name: String, value: String) {
+            self.name = name
+            self.value = value
+        }
+    }
+
+    public var number: UInt64
+    public var server: String
+    public var tool: String
+    public var inputs: [Input]
+
+    public init(number: UInt64, server: String, tool: String, inputs: [Input]) {
+        self.number = number
+        self.server = server
+        self.tool = tool
+        self.inputs = inputs
+    }
+}
+
+/// What comes before an answer.
+enum AnswerPart: Decodable {
+    case text(String), asks(FfiToolOffer)
+
+    init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Text": self = .text(try it.field("0"))
+        case "Asks": self = .asks(try it.field("0"))
+        default: throw it.unknown
+        }
+    }
+}
+
 /// For `Engine.answer`, as `FfiTalkOrder.ask`.
 public struct FfiThreadQuestion: Hashable, Sendable, Codable {
     public var id: UInt64

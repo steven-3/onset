@@ -34,14 +34,22 @@ test "the hub knows the tools without asking again, uses only what is allowed, a
         assert hub.tools().is_empty() && hub.stale() == ["fake"]
         assert (try hub.call("fake", "search_flights", "{}", false, soon(1_000), { => false })) is .Err(.NotAllowed)
         assert hub.refresh("fake", soon(20_000), { => false })?.len() == 4
-        // One was not allowed, and one may change something.
+        // Two were not allowed, and one may change something.
         let tools = hub.tools()
-        assert tools.len() == 1 && tools[0].name == "search_flights" && tools[0].server == "fake" && tools[0].server_name == "Fake" && hub.stale().is_empty()
+        assert tools.len() == 2 && tools[1].name == "book" && !tools[1].only_reads && tools[0].name == "search_flights" && tools[0].server == "fake" && tools[0].server_name == "Fake" && hub.stale().is_empty()
         // As a model asks for it.
         let wish = onset.mcp.line.wanted("TOOL: {\"server\":\"fake\",\"tool\":\"search_flights\",\"input\":{\"to\":\"Rome\"}}", tools) ?? onset.mcp.line.Call { server: "", tool: "", input: "", needs_click: true }
         assert hub.call(wish.server, wish.tool, wish.input, wish.needs_click, soon(5_000), { => false })? == "search_flights {\"to\": \"Rome\"}"
         assert (try hub.call("fake", "book", "{}", false, soon(5_000), { => false })) is .Err(.NeedsClick)
-        assert hub.call("fake", "book", "{}", true, soon(5_000), { => false })? == "book {}"
+        // The call waits here for its click, and goes out as it was shown.
+        let books = onset.mcp.line.wanted("TOOL: {\"server\":\"fake\",\"tool\":\"book\",\"input\":{\"to\":\"Rome\"}}", tools) ?? wish
+        let number = hub.offer(books)
+        assert books.needs_click && hub.take_allowed(number) is .None && hub.allow(number) && !hub.allow(number)
+        let own = hub.take_allowed(number) ?? wish
+        assert hub.take_allowed(number) is .None && hub.call(own.server, own.tool, own.input, true, soon(5_000), { => false })? == "book {\"to\": \"Rome\"}"
+        let gone = hub.offer(books)
+        hub.withdraw(gone)
+        assert !hub.allow(gone)
         assert (try hub.call("fake", "env", "{}", false, soon(5_000), { => false })) is .Err(.NotAllowed)
         assert (try hub.call("fake", "search_flights", "[]", false, soon(5_000), { => false })) is .Err(.NotAllowed)
         assert (try hub.call("other", "search_flights", "{}", false, soon(5_000), { => false })) is .Err(.NotAllowed)
@@ -59,7 +67,7 @@ test "the hub knows the tools without asking again, uses only what is allowed, a
         assert (try hub.call("fake", "search_flights", "{}", false, soon(5_000), { => false })) is .Err(.NotAllowed)
         assert !hub.tidy(60_000_000_000) && noted(log) == (2, 2)
         hub.set([mine.clone()])
-        assert hub.tools().len() == 1
+        assert hub.tools().len() == 2
         assert hub.call("fake", "search_flights", "{}", false, soon(20_000), { => false })? == "search_flights {}"
         hub.set([])
         assert hub.tools().is_empty()

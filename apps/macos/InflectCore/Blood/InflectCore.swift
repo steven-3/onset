@@ -40,6 +40,12 @@ public protocol FfiEngineObserver: AnyObject, Sendable {
 public protocol FfiAnswerParts: AnyObject, Sendable {
     /// All of it so far, at most 20 times a second. Empty when the service starts to search the web.
     func onPart(text: String)
+    /// A tool may change something, so the user has to click first. For `FfiHelperDesk.toolAsks`.
+    func onOffer(offer: FfiToolOffer)
+}
+
+public extension FfiAnswerParts {
+    func onOffer(offer: FfiToolOffer) {}
 }
 
 /// The engine of the app.
@@ -95,10 +101,19 @@ public final class InflectHandle: Sendable {
     /// Asks the service that may answer questions, and answers for `FfiHelperDesk.talkDone`.
     /// Takes seconds, and ends as soon as `desk` does not wait for it any more. `parts` hears of it on this thread.
     /// With `search` the service may search the web, where it can.
-    public func answer(id: UInt64, system: String, user: String, search: FfiQuestionSearch? = nil, window: Bool = false, desk: FfiHelperDesk, parts: FfiAnswerParts) -> FfiTalkDone {
+    public func answer(id: UInt64, system: String, user: String, search: FfiQuestionSearch? = nil, window: Bool, desk: FfiHelperDesk, parts: FfiAnswerParts) -> FfiTalkDone {
         let question: Fields = ["id": id, "desk": desk.number, "system": system, "user": user, "search": search, "window": window]
-        return (try? engine(number, "answer", question) { parts.onPart(text: $0) }) ?? .notAnswered(id: id, why: .failed)
+        return (try? engine(number, "answer", question) { json in
+            guard let part = try? JSONDecoder().decode(AnswerPart.self, from: Data(json.utf8)) else { return }
+            switch part {
+            case .text(let text): parts.onPart(text: text)
+            case .asks(let offer): parts.onOffer(offer: offer)
+            }
+        }) ?? .notAnswered(id: id, why: .failed)
     }
+
+    /// Lets the call go out that the card with this number shows, once. Only after `FfiHelperDesk.allowTool` said yes.
+    public func allowTool(number: UInt64) { let _: Bool? = try? ask("allow_tool", number) }
 
     /// Fetches what a card shows, and answers for `FfiHelperDesk.talkDone`. Ends as `answer` does.
     public func look(id: UInt64, of: FfiLook, fahrenheit: Bool, desk: FfiHelperDesk) -> FfiTalkDone {
@@ -494,6 +509,14 @@ public final class FfiHelperDesk: Sendable {
 
     /// See `Desk.talk_part` in blood/engine/helper.
     public func talkPart(id: UInt64, text: String) -> Bool { (try? ask("talk_part", ["id": id, "text": text] as Fields)) ?? false }
+
+    /// A tool waits for a click, for question `id`. See blood/engine/helper/ask/offer.blood.
+    public func toolAsks(id: UInt64, offer: FfiToolOffer, now: UInt64) -> Bool {
+        (try? ask("tool_asks", ["id": id, "offer": offer, "now": now] as Fields)) ?? false
+    }
+
+    /// The user clicked on the button of the card. Whether that counts, and then `InflectHandle.allowTool` is next.
+    public func allowTool(number: UInt64, now: UInt64) -> Bool { (try? ask("allow_tool", ["number": number, "now": now] as Fields)) ?? false }
 
     /// See `Desk.talk_started` in blood/engine/helper.
     public func talkStarted(now: UInt64) { try? order("talk_started", now) }

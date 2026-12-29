@@ -52,7 +52,7 @@ fn the_key_stays_in_the_keychain_and_only_a_question_that_may_be_looked_up_uses_
         let said = engine.answer_or_look_up(&question).unwrap();
         let asked = stage.state().seen["writer is asked"][from..].to_vec();
         assert!(asked.iter().all(|it| !it.contains(KEY)), "the service saw the key");
-        let with: Vec<_> = ["plain", "itself", "asks", "reads"].into_iter().flat_map(|it| asked.iter().filter(move |line| line.contains(&format!("\"{it}\" |"))).map(move |_| it)).collect();
+        let with: Vec<_> = ["plain", "itself", "asks", "reads"].into_iter().flat_map(|it| asked.iter().filter(move |line| line.contains(&format!("\"{it}\" |")) || line.contains(&format!("\"{it}\\n"))).map(move |_| it)).collect();
         (said, with)
     };
 

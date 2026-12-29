@@ -1693,6 +1693,28 @@ pub fn ask_window_about(service: &str) -> String {
     )
 }
 
+/// Before Buddy uses a tool of the user that may change something. What goes to the tool stands below.
+pub const TOOL_ALLOW: &str = "Allow once";
+/// Beside such a tool, where the user turns it on.
+pub const TOOL_ASKS: &str = "Buddy asks you each time before he uses it.";
+pub fn tool_ask(server: &str) -> String {
+    format!("Can I use {server}?")
+}
+pub fn tool_ask_about(tool: &str, has_input: bool) -> String {
+    if has_input {
+        format!("“{tool}” may change something. It gets only this:")
+    } else {
+        format!("“{tool}” may change something. It gets no details.")
+    }
+}
+/// After "yes": words do not count.
+pub fn tool_click(server: &str) -> String {
+    format!("Click “{TOOL_ALLOW}” to use {server}")
+}
+pub fn tool_working(server: &str) -> String {
+    format!("Asking {server}…")
+}
+
 /// The name of another assistant, such as "Claude Duet".
 pub fn hand_over_paste(name: &str) -> String {
     format!("Paste it into {name}")

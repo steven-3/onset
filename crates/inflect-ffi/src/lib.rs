@@ -883,6 +883,7 @@ pub fn shared_copy() -> FfiSharedCopy {
         helper_open_app: copy::HELPER_OPEN_APP.to_owned(),
         helper_address: copy::HELPER_ADDRESS.to_owned(),
         helper_address_example: copy::HELPER_ADDRESS_EXAMPLE.to_owned(),
+        tool_asks: copy::TOOL_ASKS.to_owned(),
         search_key_about: copy::SEARCH_KEY_ABOUT.to_owned(),
         search_get_key: copy::SEARCH_GET_KEY.to_owned(),
         search_key_page: copy::SEARCH_KEY_PAGE.to_owned(),

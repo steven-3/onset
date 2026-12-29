@@ -192,7 +192,7 @@ struct ToolSheet: View {
             Card {
                 ForEach(rows) { row in
                     if row.id != rows.first?.id { Rule() }
-                    SettingRow(row.title, help: row.about.isEmpty ? nil : row.about) {
+                    SettingRow(row.title, help: help(row)) {
                         Toggle(row.title, isOn: Binding(get: { row.canUse && tool.allowed.contains(row.name) }, set: { on in
                             store.change(tool, allowed: tool.allowed.filter { $0 != row.name } + (on ? [row.name] : []))
                         })).accessibilityIdentifier("helper.tools." + row.name)
@@ -201,8 +201,13 @@ struct ToolSheet: View {
             }
         }.scrollerInMargin(Space.menu).frame(maxHeight: LayoutSize.sheetList).fixedSize(horizontal: false, vertical: true)
         if rows.contains(where: { !$0.canUse }) {
-            Text("Buddy only uses tools that say they just look things up. The others may change something, so they stay off.")
-                .muted().fixedSize(horizontal: false, vertical: true)
+            Text("Buddy cannot use the others.").muted().fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// What it does, and that he asks before it.
+    private func help(_ row: FfiToolRow) -> String? {
+        let words = [row.about, row.asks ? CoreCopy.toolAsks : ""].filter { !$0.isEmpty }.joined(separator: " ")
+        return words.isEmpty ? nil : words
     }
 }

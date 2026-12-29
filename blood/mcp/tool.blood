@@ -13,9 +13,9 @@ const WORDS: [u64; 3] = [160, 60, 0]
 const DEPTH: u64 = 7
 const HEADER: str = "x-mcp-header"
 
-/// While Buddy cannot ask on his card before he uses a tool, one that may change something stays off. `call` runs such
-/// a tool only with a click of the user in any case.
-pub const ASKS_FIRST: bool = false
+/// Buddy asks on his card before he uses a tool that may change something. Without that such a tool stays off. `Hub.call`
+/// runs one only with a click of the user in any case.
+pub const ASKS_FIRST: bool = true
 
 pub struct Tool {
     /// The id of its server in the settings.

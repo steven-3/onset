@@ -237,6 +237,16 @@ extension SnapshotRenderer {
             }
             return sample.shownPicture()
         }
+        func tool(_ server: String, _ tool: String, _ inputs: [(String, String)], says: String? = nil, clicks: Bool = false) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.say("Book the flight to Lisbon")
+            let offer = FfiToolOffer(number: 1, server: server, tool: tool, inputs: inputs.map { .init(name: $0, value: $1) })
+            _ = sample.desk.toolAsks(id: 1, offer: offer, now: sample.now)
+            if let says { sample.say(says) }
+            _ = sample.view()
+            if clicks { _ = sample.desk.allowTool(number: 1, now: sample.now) }
+            return sample.shownPicture()
+        }
         func made(_ words: String) -> BarPicture? {
             let sample = HelperSample(nil)
             sample.now = AgendaSample.time(0, "9:41")
@@ -267,6 +277,9 @@ extension SnapshotRenderer {
         let clear = FfiForecast.sample(now: AgendaSample.time(0, "7:00"))
         let note = "hey ada, sorry but i cant make it today becuase im sick. can we move to thursday? same time is ok for me"
         let nicer = "Hi Ada,\n\nI’m sorry, but I can’t make it today because I’m sick. Could we move to Thursday? The same time works for me.\n\nBest,\nKim"
+        let trip = [("From", "Oslo"), ("To", "Lisbon"), ("Date", "2027-03-01"), ("Adults", "2")]
+        // As much as a card shows.
+        let letter = String((nicer + " " + nicer + " " + nicer).replacing("\n\n", with: " ").prefix(560))
         // The switch of the brief on the Buddy page.
         let client = MockEngineClient(), store = Store(client)
         store.section = .buddy
@@ -280,6 +293,10 @@ extension SnapshotRenderer {
                          rewritten("Translate this to Spanish", "Good morning", "Buenos días", isEditable: false), rewritten("Turn this into a list", "a made-up list", long)]),
             ("rewrite-hints", [said("Make this shorter", reads: false), said("Make this shorter"), replaced(.yes), replaced(.moved)]),
             ("rewrite-chat", [inChat(rewritten("Rewrite this nicer", note, nicer)), inChat(replaced(.yes))]),
+            ("tools", [tool("Flights", "Book flight", trip), tool("Flights", "Book flight", trip, says: "Yes"), tool("Flights", "Book flight", trip, clicks: true), tool("Notes", "Clear all", [])]),
+            ("tools-long", [tool("Mail", "Send message", [("To", "ada@example.com"), ("Subject", "Thursday"), ("Body", letter)]),
+                            tool("Travel", "Find a connection with every operator", [("Earliest departure date", "2027-03-01"), ("Latest arrival date", "2027-03-04"), ("Class", "economy")]),
+                            inChat(tool("Flights", "Book flight", trip))]),
             ("brief", [brief(morning, weather: .weather(clear), waits: 1), brief(morning, nil, weather: .weather(clear)), brief(morning), brief(AgendaItems())]),
             ("brief-more", [brief(full, waits: 4), brief(AgendaItems(events: [dentist]), "What does my day look like?", clock: "9:40", weather: .failed(.offline), reminders: false), inChat(brief(morning, weather: .weather(clear)))]),
             ("reminders", [made("Remind me every Monday at 9 to take out the trash"), reminders("Check off the laundry", done: true),

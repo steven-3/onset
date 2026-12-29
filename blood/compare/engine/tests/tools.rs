@@ -43,15 +43,15 @@ fn a_tool_is_connected_used_and_forgotten_and_its_key_is_in_no_file() {
     }
     let look = engine.about_tools("look_at_tool", &works).unwrap();
     assert_eq!(look["trouble"], json!(null), "{look}");
-    let names = |can_use: bool| -> Vec<String> {
-        look["tools"].as_array().unwrap().iter().filter(|it| it["can_use"] == json!(can_use)).map(|it| it["name"].as_str().unwrap().to_owned()).collect()
+    let names = |asks: bool| -> Vec<String> {
+        look["tools"].as_array().unwrap().iter().filter(|it| it["can_use"] == json!(true) && it["asks"] == json!(asks)).map(|it| it["name"].as_str().unwrap().to_owned()).collect()
     };
     assert!(!names(true).is_empty() && !names(false).is_empty(), "{look}");
     assert_eq!((engine.about_tools("tools", &json!(true)).unwrap(), stage.get(&secret).unwrap()), (json!([]), None));
 
     assert!(engine.about_tools("add_tool", &json!({ "new": new("http://flights.example.com/mcp"), "allowed": [] })).is_err());
 
-    let id = engine.about_tools("add_tool", &json!({ "new": works, "allowed": names(true) })).unwrap();
+    let id = engine.about_tools("add_tool", &json!({ "new": works, "allowed": names(false) })).unwrap();
     assert_eq!(id, json!("google-flights"));
     assert_eq!(stage.get(&secret).unwrap().as_deref(), Some(KEY));
     let saved = std::fs::read_to_string(folder.join("settings.json")).unwrap();

@@ -15,7 +15,7 @@ const DAY: u64 = 24 * HOUR;
 
 /// Of two for a whole day the second one goes, whichever day it is.
 fn is_new(known: &mut Vec<(String, Option<u64>)>, title: &str, whole_day: bool, at: u64) -> bool {
-    let letters = title.chars().filter(|c| !c.is_whitespace() && !"'’‘ʼ`´".contains(*c)).flat_map(char::to_lowercase).collect();
+    let letters = title.chars().filter(|c| !c.is_whitespace() && !c.is_control() && !"\u{200b}\u{200d}\u{feff}'’‘ʼ`´".contains(*c)).flat_map(char::to_lowercase).collect();
     let one = (letters, (!whole_day).then_some(at));
     let is_new = !known.contains(&one);
     known.push(one);

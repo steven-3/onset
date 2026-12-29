@@ -81,6 +81,11 @@ pub fn onset.engine.helper.Desk.chat_waits(mut d: onset.engine.helper.Desk, word
         }
         _ => ()
     }
+    // The card waits for a click, and another question is the end of that. A yes is told what counts.
+    if d.ask.offered is .Some(_) {
+        if d.ask.wants_a_click(words) { return true }
+        d.ask.end_offer()
+    }
     if d.ask.chat.waiting.is_empty() && !d.ask.is_busy() { return false }
     d.ask.chat.waiting.push(words.clone())
     true

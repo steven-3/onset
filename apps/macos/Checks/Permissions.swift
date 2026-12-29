@@ -234,7 +234,7 @@ enum AccessCheck {
                 "history": try! encoder.encode(engine.entries), "microphones": try! encoder.encode(engine.microphones),
                 "models": try! encoder.encode(ModelInventory(catalog: engine.catalog, installed: engine.installed, diskBytes: 0)),
                 "buildInfo": try! encoder.encode(engine.buildInfo), "updateState": try! encoder.encode(engine.updateState),
-                "helper": try! encoder.encode(engine.helper),
+                "helper": try! encoder.encode(engine.helper), "tools": try! encoder.encode(engine.tools),
                 "request": try! encoder.encode(PermissionState.granted),
                 "status": try! encoder.encode(EngineStatus.ready), "check": try! encoder.encode(PermissionState.granted),
             ]

@@ -143,6 +143,8 @@ pub enum Step {
     SeeWindow { words: str }
     /// Leaves a reminder as it was before Buddy changed it.
     TakeBack { id: str }
+    /// Lets a tool do what the card shows, once, see `ask/offer.blood`.
+    UseTool { number: u64 }
     /// Puts this text in place of the selection, see `ask.rewrite`. Copying the card takes it too.
     Replace { text: str }
     /// The card has no button.
@@ -624,6 +626,7 @@ priv fn Desk.close(mut d: Desk) {
 pub fn Desk.view(mut d: Desk, choice: onset.core.settings.HelperSettings, screen: Screen, now: u64) -> View {
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
     d.tick_threads(now)
+    d.ask.look_after_offer(now)
     d.waiting.retain { there => there.confirm_by is .None || now < (there.confirm_by ?? now) }
     d.news.retain { news => now < news.since + STALE_MS && if news.item.state is .Failed { choice.failed } else { choice.finished } }
     if screen.menu_open || !choice.waiting { for there in mut d.waiting { if !choice.waiting || (there.due ?? now) <= now { there.due = .None } } }

@@ -94,6 +94,9 @@ final class PillView: NSView, NSTextFieldDelegate {
         var complete: Bool { card?.mark == .answer && card?.button.isEmpty == false }
         /// It has the field for a question: after an answer, and to ask again what the user typed and nobody answered.
         var asks: Bool { draft == nil && (hasField || complete || threads?.again.isEmpty == false) }
+        /// It asks before a tool is used, and shows all that goes out.
+        fileprivate var asksFirst: Bool { Self.asksFirst(card) }
+        private static func asksFirst(_ card: HelperAlert?) -> Bool { if case .useTool = card?.step { true } else { false } }
         /// Puts a new text where the user's own is selected.
         fileprivate var replaces: Bool { Self.replaces(card) }
         private static func replaces(_ card: HelperAlert?) -> Bool {
@@ -172,7 +175,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                         height = layout.height
                         return
                     }
-                    message = ShowType.lines(card.line, width: room, font: Self.lineFont, most: 2)
+                    message = ShowType.lines(card.line, width: room, font: Self.lineFont, most: Self.asksFirst(card) ? .max : 2)
                     if let show = threads?.show {
                         let layout = ShowLayout(show, images: threads?.images ?? [:], below: top + AlertLayout.content(message.count, buttons: false) + Space.inset, top: top, left: leading, width: width)
                         self.show = layout
@@ -181,7 +184,7 @@ final class PillView: NSView, NSTextFieldDelegate {
                     }
                     // A thread has its place in one line, and is cut by itself.
                     let whens = card.rows.map { ceil(PillView.measure($0.when, Self.lineFont)) }.max() ?? 0
-                    let beside = room - (whens > 0 ? whens + AlertLayout.whenGap : 0), most = threads?.card == nil ? 2 : 1
+                    let beside = room - (whens > 0 ? whens + AlertLayout.whenGap : 0), most = Self.asksFirst(card) ? Int.max : threads?.card == nil ? 2 : 1
                     titles = card.rows.map { $0.title.isEmpty ? [""] : ShowType.lines($0.title, width: beside, font: Self.lineFont, most: most) }
                     let content = AlertLayout.content(message.count + titles.reduce(0) { $0 + $1.count }, buttons: !card.button.isEmpty || threads?.card?.allow != nil)
                     height = top + max(content, metrics.buddySymbol) + AlertLayout.pad
@@ -1606,7 +1609,7 @@ final class PillView: NSView, NSTextFieldDelegate {
             }
             // The project goes before a part of the title does.
             let bare = thread?.title
-            label(Self.measure(row.title, Face.lineFont) > end - start ? bare ?? row.title : row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty ? Ink.barMuted : Ink.barText, middle: middle)
+            label(Self.measure(row.title, Face.lineFont) > end - start ? bare ?? row.title : row.title, x: start, width: end - start, font: Face.lineFont, color: row.when.isEmpty && !face.asksFirst ? Ink.barMuted : Ink.barText, middle: middle)
         }
     }
 

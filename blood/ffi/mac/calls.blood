@@ -19,6 +19,8 @@ pub fn read<T: std.Json>(input: [u8]) -> T fails { onset.core.error.InflectError
 @derive(std.Json) priv struct Learn { id: onset.core.ids.HistoryId, edited: str }
 @derive(std.Json) priv struct Value { id: str, value: onset.core.settings_schema.SettingValue }
 @derive(std.Json) priv struct Question { id: u64, desk: u64, system: str, user: str, search: Option<onset.engine.helper.ask.question.Search> = .None, window: bool = false }
+/// What a question has before its answer: all of the text so far, or a tool that waits for a click.
+@derive(std.Json) priv enum Part { Text(str), Asks(onset.mcp.offer.Offer) }
 @derive(std.Json) priv struct Look { id: u64, desk: u64, of: onset.engine.helper.ask.look.Fetch, fahrenheit: bool }
 @derive(std.Json) priv struct Picture { id: u64, desk: u64, image: str }
 @derive(std.Json) priv struct Replace { place: str, old: str, text: str }
@@ -46,7 +48,7 @@ fn done(to: onset.ffi.host.Reply, it: Result<(), onset.core.error.InflectError>)
     }
 }
 
-/// 0 for a name that is no call. `parts` gets what a call has before its answer, each a text as it is. Only "answer" has.
+/// 0 for a name that is no call. `parts` gets what a call has before its answer, each a `Part`. Only "answer" has.
 pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset.ffi.host.Reply, to: onset.ffi.host.Reply) -> i32 needs { Needs } {
     match what {
         "start" => done(to, try { e.start()? })
@@ -84,11 +86,13 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset
         })
         "answer" => to.give<onset.engine.helper.ask.Done, onset.core.error.InflectError>(try {
             let it: Question = read(input)?
-            match e.answer(it.system, it.user, it.search, it.window, { => onset.ffi.mac.is_awaited(it.desk, it.id) }, { text => { let _ = parts.bytes(text) } }) {
+            match e.answer(it.system, it.user, it.search, it.window, { => onset.ffi.mac.is_awaited(it.desk, it.id) }, { offer => { let _ = parts.say(Part.Asks(offer.clone())) } }, { text => { let _ = parts.say(Part.Text(text.clone())) } }) {
                 .Ok(made) => .Answered { id: it.id, answer: made.text.clone(), sources: made.sources.clone(), searched: made.searched }
                 .Err(why) => .NotAnswered { id: it.id, why }
             }
         })
+        // After `Desk.allow_tool`. Nothing but the number of the card comes from the app.
+        "allow_tool" => to.give<bool, onset.core.error.InflectError>(try { e.allow_tool(read<u64>(input)?) })
         "look" => to.give<onset.engine.helper.ask.look.Found, onset.core.error.InflectError>(try {
             let it: Look = read(input)?
             e.look(it.of, it.fahrenheit, { => onset.ffi.mac.is_awaited(it.desk, it.id) })

@@ -533,10 +533,10 @@ struct Behavior {
         precondition(engine.tools.isEmpty, "A tool that did not answer was connected")
         engine.toolLook = look
         try await clickControl("Connect")
-        try expect(visibleWords(), shows: ["Search flights", "Book flight", "so they stay off", "Remove…", "Done"], hides: ["API key"], "A connected tool")
-        precondition(engine.tools.first?.allowed == ["search_flights", "compare_days"], "A new tool may do \(engine.tools)")
+        try expect(visibleWords(), shows: ["Search flights", "Book flight", "Books a seat. " + CoreCopy.toolAsks, "Remove…", "Done"], hides: ["API key"], "A connected tool")
+        precondition(engine.tools.first?.allowed == ["search_flights", "compare_days", "book_flight"], "A new tool may do \(engine.tools)")
         try await clickControl("helper.tools.compare_days")
-        precondition(engine.tools.first?.allowed == ["search_flights"], "The switch of one tool did nothing")
+        precondition(engine.tools.first?.allowed == ["search_flights", "book_flight"], "The switch of one tool did nothing")
         try expect(await words(ToolsGroup { _ in }, of: toolStore), shows: ["flights.example.com", "Search flights", "Another one"], "Buddy with a tool")
         try await clickControl("helper.tools.flights.example.com")
         precondition(engine.tools.first?.isOn == false, "The switch of a server did nothing")

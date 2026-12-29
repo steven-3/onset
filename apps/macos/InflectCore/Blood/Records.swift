@@ -611,15 +611,18 @@ public struct FfiToolRow: Hashable, Sendable, Codable, Identifiable {
     public var name: String
     public var title: String
     public var about: String
-    /// Whether Buddy can use it at all. He only uses those that say that they change nothing.
+    /// Whether Buddy can use it at all.
     public var canUse: Bool
+    /// It does not say that it changes nothing, so he asks each time.
+    public var asks: Bool
     public var id: String { name }
 
-    public init(name: String, title: String, about: String, canUse: Bool) {
+    public init(name: String, title: String, about: String, canUse: Bool, asks: Bool = false) {
         self.name = name
         self.title = title
         self.about = about
         self.canUse = canUse
+        self.asks = asks
     }
 }
 
@@ -1467,6 +1470,7 @@ public struct FfiSharedCopy: Hashable, Sendable, Codable {
     public var helperOpenApp = ""
     public var helperAddress = ""
     public var helperAddressExample = ""
+    public var toolAsks = ""
     public var searchKeyAbout = ""
     public var searchGetKey = ""
     public var searchKeyPage = ""
@@ -1967,6 +1971,8 @@ public enum FfiHelperStep: Hashable, Sendable {
     case seeWindow(words: String)
     /// Leaves a reminder as it was: `FfiHelperDesk.takeBack`.
     case takeBack(id: String)
+    /// Lets a tool do what the card shows, once: `FfiHelperDesk.allowTool`.
+    case useTool(number: UInt64)
     /// Puts this text in place of the selection: `FfiHelperDesk.replace`.
     case replace(text: String)
     case nothing
@@ -1992,6 +1998,7 @@ extension FfiHelperStep: Decodable {
         case "AllowScreen": self = .allowScreen
         case "AllowAutomation": self = .allowAutomation
         case "SeeWindow": self = .seeWindow(words: try it.field("words"))
+        case "UseTool": self = .useTool(number: try it.field("number"))
         case "TakeBack": self = .takeBack(id: try it.field("id"))
         case "Replace": self = .replace(text: try it.field("text"))
         case "Nothing": self = .nothing
@@ -2019,6 +2026,7 @@ extension FfiHelperStep: Encodable {
         case .allowScreen: try encoder.plain("AllowScreen")
         case .allowAutomation: try encoder.plain("AllowAutomation")
         case let .seeWindow(words): try encoder.variant("SeeWindow") { try $0.put("words", words) }
+        case let .useTool(number): try encoder.variant("UseTool") { try $0.put("number", number) }
         case let .takeBack(id): try encoder.variant("TakeBack") { try $0.put("id", id) }
         case let .replace(text): try encoder.variant("Replace") { try $0.put("text", text) }
         case .nothing: try encoder.plain("Nothing")
@@ -2212,6 +2220,8 @@ public enum FfiNoAnswer: String, Sendable, Codable {
     case tooSlow = "TooSlow"
     case offline = "Offline"
     case failed = "Failed"
+    /// A tool needed a click, and none came.
+    case noClick = "NoClick"
 }
 
 public enum FfiNotPastedReason: String, Sendable, Codable {

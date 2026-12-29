@@ -628,7 +628,9 @@ final class HelperAgent {
     private func answer(_ ask: FfiThreadQuestion) {
         Task { [weak self, engine, desk] in
             // Ends when the desk does not wait for it any more: Escape, the close button, another card.
-            let done = await engine.answer(ask, desk: desk) { text in
+            let done = await engine.answer(ask, desk: desk, offer: { offer in
+                if let self, self.desk.toolAsks(id: ask.id, offer: offer, now: Self.now) { self.refresh() }
+            }) { text in
                 if let self, self.desk.talkPart(id: ask.id, text: text) { self.refresh() }
             }
             self?.did(done)
@@ -799,6 +801,8 @@ final class HelperAgent {
             case .seeWindow(let words):
                 engine.turn("helper.read_window", on: true)
                 return talked(words)
+            // The desk knows whether this card still counts, and the engine what was shown on it.
+            case .useTool(let number): if desk.allowTool(number: number, now: Self.now) { engine.allowTool(number) }
             case .replace: return replaceSelection()
             case .takeBack(let id): return carry(out: desk.takeBack(id: id), words: "")
             case .nothing: break

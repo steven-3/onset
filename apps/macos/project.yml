@@ -59,6 +59,7 @@ targets:
       - Checks/TalkCheck.swift
       - Checks/DailyCheck.swift
       - Checks/ChatCheck.swift
+      - Checks/ToolCheck.swift
       - Checks/ShowCheck.swift
       - Checks/OwnFieldCheck.swift
       - Checks/Permissions.swift

@@ -107,10 +107,21 @@ final class MockEngineClient: EngineClient {
     private(set) var searches: [Bool] = []
     /// What comes of the answer before all of it.
     var answerParts: [String] = []
-    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
+    /// What a made-up tool would do before the answer, and the clicks that let it. Without one there is no answer.
+    var toolOffer: FfiToolOffer?
+    private(set) var allowedTools: [UInt64] = []
+    func allowTool(_ number: UInt64) { allowedTools.append(number) }
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, offer: @escaping @MainActor @Sendable (FfiToolOffer) -> Void, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
         questions.append(question.user)
         searches.append(question.search != nil)
         answerParts.forEach(part)
+        if let toolOffer {
+            offer(toolOffer)
+            while !allowedTools.contains(toolOffer.number) {
+                if self.toolOffer != toolOffer { return .notAnswered(id: question.id, why: .noClick) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
         return await answer(question.id)
     }
     /// What made-up services find, and what was looked up.
@@ -305,7 +316,7 @@ final class MockEngineClient: EngineClient {
     var toolLook = FfiToolLook(trouble: nil, tools: [
         FfiToolRow(name: "search_flights", title: "Search flights", about: "Flights between two airports on a day, with prices.", canUse: true),
         FfiToolRow(name: "compare_days", title: "Compare days", about: "The lowest price for each day of a month.", canUse: true),
-        FfiToolRow(name: "book_flight", title: "Book flight", about: "Books a seat.", canUse: false)
+        FfiToolRow(name: "book_flight", title: "Book flight", about: "Books a seat.", canUse: true, asks: true)
     ])
     /// What was typed for the last one that was added.
     private(set) var newTool: FfiNewTool?

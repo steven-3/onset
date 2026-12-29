@@ -60,10 +60,12 @@ private nonisolated final class LiveObserver: FfiEngineObserver {
 // Comes on the thread that waits for the answer.
 private nonisolated final class AnswerParts: FfiAnswerParts {
     let part: @MainActor @Sendable (String) -> Void
+    let offer: @MainActor @Sendable (FfiToolOffer) -> Void
 
-    init(_ part: @escaping @MainActor @Sendable (String) -> Void) { self.part = part }
+    init(_ part: @escaping @MainActor @Sendable (String) -> Void, offer: @escaping @MainActor @Sendable (FfiToolOffer) -> Void) { (self.part, self.offer) = (part, offer) }
 
     func onPart(text: String) { DispatchQueue.main.async { [part] in part(text) } }
+    func onOffer(offer it: FfiToolOffer) { DispatchQueue.main.async { [offer] in offer(it) } }
 }
 
 final class LiveEngineClient: EngineClient {
@@ -261,9 +263,10 @@ final class LiveEngineClient: EngineClient {
         edit(&record.helper)
         do { try handle.updateSettings(settings: record) } catch { observer?(.error(error.userMessage)) }
     }
-    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
-        (try? await run { $0.answer(id: question.id, system: question.system, user: question.user, search: question.search, desk: desk, parts: AnswerParts(part)) }) ?? .notAnswered(id: question.id, why: .failed)
+    func answer(_ question: FfiThreadQuestion, desk: FfiHelperDesk, offer: @escaping @MainActor @Sendable (FfiToolOffer) -> Void, part: @escaping @MainActor @Sendable (String) -> Void) async -> FfiTalkDone {
+        (try? await run { $0.answer(id: question.id, system: question.system, user: question.user, search: question.search, window: question.window, desk: desk, parts: AnswerParts(part, offer: offer)) }) ?? .notAnswered(id: question.id, why: .failed)
     }
+    func allowTool(_ number: UInt64) { handle.allowTool(number: number) }
     func look(_ id: UInt64, of: FfiLook, desk: FfiHelperDesk) async -> FfiTalkDone {
         // As the user set it for this Mac, not as the place has it.
         let fahrenheit = UnitTemperature(forLocale: .current) == .fahrenheit

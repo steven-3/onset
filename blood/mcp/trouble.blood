@@ -60,7 +60,7 @@ pub fn Trouble.words(why: Trouble) -> str {
         .Busy => "It takes no more requests right now. Your account there may be used up."
         .NoTools => "It has no tools that Buddy can use."
         .NotAllowed => "Buddy may not use this tool."
-        .NeedsClick => "This tool may change something, and Buddy only uses tools that look things up."
+        .NeedsClick => "This tool may change something, and you did not click to allow it."
         .AsksBack => "It wants to ask something first, which Buddy cannot answer yet."
         .Refused(said) => if said.is_empty() { "It answered with an error." } else { "It said: $said" }
     }

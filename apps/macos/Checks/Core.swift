@@ -349,11 +349,11 @@ func engine(_ engine: InflectHandle, _ listener: Listener) {
         say("testProvider", try engine.testProvider(id: saved.id))
         saved.name = "Ours"
         say("updateProvider", try engine.updateProvider(config: saved))
-        say("answer", engine.answer(id: 1, system: "s", user: "u", desk: asking(), parts: Parts()))
+        say("answer", engine.answer(id: 1, system: "s", user: "u", window: false, desk: asking(), parts: Parts()))
         var settings = engine.settings()
         (settings.helper.answers, settings.helper.talk) = (saved.id, true)
         say("updateSettings", try engine.updateSettings(settings: settings))
-        say("answer", engine.answer(id: 1, system: "s", user: "u", desk: asking(), parts: Parts()))
+        say("answer", engine.answer(id: 1, system: "s", user: "u", window: false, desk: asking(), parts: Parts()))
         say("deleteProvider", try engine.deleteProvider(id: saved.id))
         say("deleteProvider", try engine.deleteProvider(id: saved.id))
     }
@@ -529,7 +529,7 @@ case "traps":
     say("status", engine.status())
     say("stop", try engine.stop())
     say("listVocab", try engine.listVocab())
-    say("answer", engine.answer(id: 1, system: "", user: "", desk: asking(), parts: Parts()))
+    say("answer", engine.answer(id: 1, system: "", user: "", window: false, desk: asking(), parts: Parts()))
     say("coreVersion", coreVersion())
     let desk = FfiHelperDesk(servers: [], told: [])
     say("known", desk.known())

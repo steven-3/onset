@@ -210,6 +210,8 @@ struct Ask {
     selecting: Option<onset.engine.helper.ask.rewrite.Selecting> = .None
     picking: Option<onset.engine.helper.ask.change.Picking> = .None
     changing: Option<onset.engine.helper.ask.change.Changing> = .None
+    /// The tool that waits for a click on the card.
+    offered: Option<Offered> = .None
     /// The user keeps the card with its pin, or has typed into its field.
     is_pinned: bool = false
     has_words: bool = false
@@ -401,6 +403,7 @@ priv fn Ask.end_card(mut a: Ask, screen: onset.engine.helper.Screen, is_pointed_
 
 fn Ask.wake_at(a: Ask, is_pointed_at: bool) -> Option<u64> {
     let card_until: Option<u64> = if a.card is .Some(card) && card.is_seen && !is_pointed_at && !a.is_held() { card.until } else { .None }
+    if a.offered is .Some(it) { card_until = .Some(std.num.min(card_until ?? it.until, it.until)) }
     match a.listening {
         .Starting(until) | .Heard(until) => .Some(std.num.min(card_until ?? until, until))
         .No | .Speaking => card_until
@@ -435,6 +438,7 @@ priv fn Ask.added(mut a: Ask, is_event: bool) -> Option<Adding> {
 fn Ask.close(mut a: Ask) {
     a.card = .None
     a.asking = .None
+    a.offered = .None
     a.again = ""
     a.is_pinned = false
     a.has_words = false
@@ -635,6 +639,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     if d.keeps_draft(words) { return .Nothing }
     d.is_pointed_at = false
     if !std.mem.replace(mut d.ask.is_due, false) { d.ask.forced = .None }
+    if d.ask.forced is .None && d.ask.wants_a_click(words) { return .Nothing }
     let earlier = d.ask.earlier.clone()
     let unfinished = d.ask.unfinished.take()
     // It rang, and these words are the answer.
@@ -948,6 +953,10 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         }
         .NotAnswered { id, why } => {
             let .Some(asked) = d.ask.answered(id) else { return }
+            if why is .NoClick {
+                d.ask.close()
+                return
+            }
             again = asked.words.clone()
             // The wish is asked once more, and the text of the card before is still there for it.
             if asked.rewrite is .Some(it) && !it.text.is_empty() { d.ask.earlier = Earlier { service: asked.service.clone(), is_private: true, rewrite: .Some(it.before()) } }
@@ -955,7 +964,7 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
                 .Off => no_service()
                 .TooSlow => card(.Failed, onset.core.copy.ask_too_slow(asked.service), onset.core.copy.ASK_TRY_AGAIN)
                 .Offline => card(.Failed, onset.core.copy.ASK_OFFLINE, onset.core.copy.ask_offline_about(asked.service))
-                .Failed => card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
+                .Failed | .NoClick => card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
             }
         }
     }
@@ -974,6 +983,11 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
 pub fn onset.engine.helper.Desk.escape(mut d: onset.engine.helper.Desk) -> bool {
     // The card of a timer stays, and is quiet.
     if d.timers.is_on() { return d.timers.hush() }
+    // A question that waits for a click is over, whatever else is written.
+    if d.ask.offered is .Some(_) {
+        d.ask.close()
+        return true
+    }
     if d.ask.has_words || d.ask.threads.has_message() { return false }
     let was = d.ask.is_shown()
     // Also what has no card yet: a selection that is read, a reminder or an app that is looked for.

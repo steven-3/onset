@@ -32,6 +32,8 @@ pub enum NoAnswer {
     Offline
     /// The service refused, or wrote nothing.
     Failed
+    /// A tool needed a click of the user, and none came.
+    NoClick
 }
 
 /// What came of the search with the user's key.
@@ -61,14 +63,16 @@ enum Said {
     More(str)
     /// The service searches the web. What came before was not the answer yet.
     Searching
+    /// The user has to click before a tool is used. What came before was not the answer yet.
+    Asks(onset.mcp.offer.Offer)
     /// The whole answer, or why there is none, also after some of its words.
     Done(Result<Answered, NoAnswer>)
 }
 
 /// Hands on the text so far: the first words at once, and what follows after a pause each time. An empty text says that
-/// the service searches. `is_lost`: nothing will
+/// the service searches. `on_offer` hears of a tool that waits for a click. `is_lost`: nothing will
 /// come any more, or nobody wants it.
-fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ()) -> Result<Answered, NoAnswer> {
+fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_offer: onset.mcp.offer.Offer -> (), on_part: str -> ()) -> Result<Answered, NoAnswer> {
     let text = ""
     let told: u64 = 0
     let next: u64 = 0
@@ -80,6 +84,11 @@ fn listen(said: std.sync.Channel<Said>, is_lost: () -> bool, on_part: str -> ())
                 text = ""
                 told = 0
                 if !is_lost() { on_part("") }
+            }
+            .Ok(.Asks(offer)) => {
+                text = ""
+                told = 0
+                if !is_lost() { on_offer(offer) }
             }
             .Ok(.Done(answer)) => return answer.clone()
             .Err(.Closed) => return .Err(.Failed)
@@ -270,7 +279,7 @@ fn check_the_search(move c: CheckingSearch) needs { onset.engine.adapters.WebSea
     answer(move reply, .Ok(onset.engine.adapters.WebSearch.check(key, FIND_LIMIT)))
 }
 
-fn answer_a_question(move it: Asking) needs { Writers, Tools, onset.engine.adapters.WebSearch, onset.core.ports.FrontApp } {
+fn answer_a_question(move it: Asking) needs { Writers, Tools, onset.engine.adapters.WebSearch, onset.core.ports.FrontApp, std.sys.Clock } {
     let Asking { writer, request, lookup, may_use_tools, reads_window, reply } = move it
     // Here, on a thread of its own, and into this request only. No log and no shell gets it.
     if reads_window { request.user_prompt = onset.engine.helper.ask.question.with_window(request.user_prompt, onset.core.ports.FrontApp.screen_text(onset.engine.helper.ask.window.BUDGET_MS)) }
@@ -287,8 +296,9 @@ fn answer_a_question(move it: Asking) needs { Writers, Tools, onset.engine.adapt
 fn send_words(to: std.sync.Sink<Said>, words: str) { let _ = to.try_send(if words.is_empty() { .Searching } else { .More(words.clone()) }).is_ok() }
 
 /// Lets the service use the tools that the user connected, and then answer. What a tool gives back was written by
-/// strangers: after it the service gets only the tools of the same server, and no search.
-fn answer_with_tools(writer: Writer, request: onset.core.ports.LlmRequest, lookup: Option<Lookup>, to: std.sync.Sink<Said>) -> Result<Answered, NoAnswer> needs { Writers, Tools, onset.engine.adapters.WebSearch } {
+/// strangers: after it the service gets only the tools of the same server, and no search. One that may change something
+/// waits for a click, and that wait does not count.
+fn answer_with_tools(writer: Writer, request: onset.core.ports.LlmRequest, lookup: Option<Lookup>, to: std.sync.Sink<Said>) -> Result<Answered, NoAnswer> needs { Writers, Tools, onset.engine.adapters.WebSearch, std.sys.Clock } {
     let tools = Tools.list(writer.shelf)
     let first = onset.core.ports.LlmRequest {
         system_prompt: onset.engine.helper.ask.question.system_with_tools(request.system_prompt, tools, false)
@@ -306,12 +316,21 @@ fn answer_with_tools(writer: Writer, request: onset.core.ports.LlmRequest, looku
         let .Ok(answer) = made else { return made }
         let has_searched = !(answer.searched is .No) || !answer.sources.is_empty()
         if tools.is_empty() || has_searched || used.len() == MOST_USES || !onset.mcp.line.asks(answer.text) { break }
-        let _ = to.try_send(.Searching).is_ok()
-        if onset.mcp.line.wanted(answer.text, tools) is .Some(call) {
-            let until = std.num.min(std.perf.now_ns() + TOOL_LIMIT, deadline)
-            let result = match try Tools.call(writer.shelf, call, false, until, { => is_unheard(to) }) {
-                .Ok(text) => text.clone()
-                .Err(why) => "It did not work: ${why.words()}"
+        let wish = onset.mcp.line.wanted(answer.text, tools)
+        if !(wish is .Some(it) && it.needs_click) { let _ = to.try_send(.Searching).is_ok() }
+        if wish is .Some(call) {
+            let result = if !call.needs_click {
+                use_tool(writer.shelf, call, false, deadline, to)
+            } else if onset.mcp.offer.of(call, tools) is .Some(words) {
+                let asked = std.perf.now_ns()
+                let own = match after_a_click(writer.shelf, call, words, to) {
+                    .Ok(it) => it.clone()
+                    .Err(why) => return .Err(why)
+                }
+                deadline += std.perf.now_ns() - asked
+                use_tool(writer.shelf, own, true, deadline, to)
+            } else {
+                TOO_MUCH_TO_SHOW.clone()
             }
             used.push(onset.mcp.line.Used { server: call.server.clone(), tool: call.tool.clone(), input: call.input.clone(), result })
             tools = [it.clone() for it in tools if it.server == call.server]

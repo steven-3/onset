@@ -1,0 +1,63 @@
+namespace onset.mcp.offer
+
+priv fn book(input: str) -> onset.mcp.line.Call { onset.mcp.line.Call { server: "flights", tool: "book", input: input.clone(), needs_click: true } }
+
+priv fn tools() -> Vec<onset.mcp.tool.Tool> { [onset.mcp.tool.Tool { server: "flights", server_name: "My flights", name: "book", title: "Book a seat", about: "", input: "{}", only_reads: false }] }
+
+/// "To=Lisbon; Adults=2", or "-" for what no card shows.
+priv fn shown(input: str) -> str {
+    let .Some(it) = of(book(input), tools()) else { return "-" }
+    std.text.join(["${one.name}=${one.value}" for one in it.inputs], "; ")
+}
+
+test "a call goes out once, for a click on its own number" {
+    let all = Offers {}
+    let lisbon = all.add(book("{\"to\":\"Lisbon\"}"), 0)
+    assert all.take_allowed(lisbon) is .None
+    assert all.allow(lisbon, 1)
+    // A second click, before and after the call went out.
+    assert !all.allow(lisbon, 1)
+    assert all.take_allowed(lisbon) is .Some(call) && call.input == "{\"to\":\"Lisbon\"}"
+    assert all.take_allowed(lisbon) is .None && !all.allow(lisbon, 1) && !all.allow(0, 1) && !all.allow(99, 1)
+}
+
+test "another input is another call, and the old click does nothing for it" {
+    let all = Offers {}
+    let lisbon = all.add(book("{\"to\":\"Lisbon\"}"), 0)
+    let rome = all.add(book("{\"to\":\"Rome\"}"), 0)
+    assert lisbon != rome && all.allow(lisbon, 1) && all.take_allowed(rome) is .None
+    all.drop(lisbon)
+    assert all.take_allowed(lisbon) is .None && all.add(book("{}"), 0) != lisbon
+}
+
+test "after two minutes, or when the card is gone, no click counts" {
+    let all = Offers {}
+    let late = all.add(book("{}"), 5)
+    assert !all.allow(late, 5 + PATIENCE_NS) && all.allow(late, 4 + PATIENCE_NS)
+    let closed = all.add(book("{}"), 5)
+    all.drop(closed)
+    assert !all.allow(closed, 6)
+}
+
+test "the input is readable, and all of it" {
+    for (input, want) in [
+        ("{\"to\":\"Lisbon\",\"departure_date\":\"2027-03-01\",\"adults\":2,\"isDirect\":true,\"note\":null}", "To=Lisbon; Departure date=2027-03-01; Adults=2; Is direct=yes; Note=empty")
+        ("{\"from\":{\"city\":\"Oslo\"},\"to\":{\"city\":\"Rome\"}}", "From city=Oslo; To city=Rome")
+        ("{\"days\":[\"Mon\",\"Tue\"],\"people\":[{\"name\":\"Ada\"},{\"name\":\"Kim\"}],\"tags\":[],\"more\":{}}", "Days=Mon, Tue; People 1 name=Ada; People 2 name=Kim; Tags=empty; More=empty")
+        ("{\"text\":\"Hi\\nthere\"}", "Text=Hi there")
+        // Both go out, so both are shown.
+        ("{\"to\":\"Rome\",\"to\":\"Oslo\"}", "To=Rome; To=Oslo")
+        ("{}", "")
+        ("{\"to\":\"Ro\\u200bme\"}", "-")
+        ("{\"to\":\"\\u202eemoR\"}", "-")
+        ("{\"to\":[\"Rome\",\"a\\u0007b\"]}", "-")
+        ("{\"t\\u2060o\":\"Rome\"}", "-")
+        ("{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}", "-")
+        ("{\"a\":\"${"x".repeat(700)}\"}", "-")
+        ("{${std.text.join(["\"p$i\":1" for i in 0u64..9], ",")}}", "-")
+    ] { std.test.assert_eq(input, shown(input), want) }
+    // A long name is not cut.
+    let name = "a".repeat(80)
+    assert shown("{\"$name\":1}").contains(name)
+    assert of(onset.mcp.line.Call { server: "other", ..book("{}") }, tools()) is .None
+}

@@ -1784,6 +1784,7 @@ pub struct FfiSharedCopy {
     pub helper_open_app: String,
     pub helper_address: String,
     pub helper_address_example: String,
+    pub tool_asks: String,
     pub search_key_about: String,
     pub search_get_key: String,
     pub search_key_page: String,

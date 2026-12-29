@@ -1,0 +1,95 @@
+namespace onset.engine.helper.ask
+
+priv fn flights(number: u64) -> onset.mcp.offer.Offer { onset.mcp.offer.Offer { number, server: "My flights", tool: "Book a seat", inputs: [onset.mcp.offer.Input { name: "To", value: "Lisbon" }] } }
+
+priv fn goes_out(mut t: Talk, words: str) -> u64 { if t.say(words, TEN) is .Ask { id, .. } { id } else { 0 } }
+
+priv fn shown_line(t: Talk) -> str { if t.desk.ask.alert() is .Some(alert) { alert.line.clone() } else { "" } }
+
+/// The card asks for call 7, and it is on the screen.
+priv fn offered() -> (Talk, u64) {
+    let talk = Talk {}
+    let id = goes_out(mut talk, "Book the flight to Lisbon")
+    assert talk.title(FREE, TEN) == onset.core.copy.ASK_THINKING
+    assert talk.desk.tool_asks(id, flights(7), TEN) && talk.title(FREE, TEN) == "Can I use My flights?"
+    (talk, id)
+}
+
+test "the card shows what goes out, and one click lets it go" {
+    let (talk, id) = offered()
+    let card = talk.desk.ask.alert() ?? no_service()
+    assert card.line == "“Book a seat” may change something. It gets only this:" && card.button == "Allow once" && card.step == onset.engine.helper.Step.UseTool { number: 7 }
+    assert card.rows == [onset.engine.helper.Row { when: "To", title: "Lisbon" }]
+    assert !talk.desk.allow_tool(6, TEN) && talk.desk.allow_tool(7, TEN)
+    assert talk.title(FREE, TEN) == "Asking My flights…" && talk.desk.waits_for(id)
+    // A second click.
+    assert !talk.desk.allow_tool(7, TEN)
+    talk.desk.talk_done(.Answered { id, answer: "It is booked.", searched: .Tool }, TEN)
+    assert talk.title(FREE, TEN) == "Book the flight to Lisbon" && shown_line(talk) == "It is booked." && !talk.desk.allow_tool(7, TEN)
+}
+
+test "a name that is long stands in front of its value" {
+    let long = onset.mcp.offer.Offer { inputs: [onset.mcp.offer.Input { name: "Earliest departure date", value: "March 1" }, onset.mcp.offer.Input { name: "To", value: "Rome" }], ..flights(1) }
+    assert [row.title.clone() for row in offer_card(long).rows] == ["Earliest departure date: March 1", "To: Rome"]
+    assert offer_card(onset.mcp.offer.Offer { inputs: [], ..flights(1) }).line.contains("It gets no details.")
+}
+
+test "escape, closing, another question and two minutes end it, and then no click counts" {
+    for end in ["escape", "close", "question", "time", "other card", "no click"] {
+        let (talk, id) = offered()
+        let later = TEN + 1_000
+        match end {
+            "escape" => assert talk.desk.escape()
+            "close" => talk.desk.dismissed(later)
+            "question" => { let _ = goes_out(mut talk, "How far is the moon?") }
+            "time" => {
+                later = TEN + PATIENCE_MS
+                assert talk.desk.view(talk.choice, FREE, TEN).wake_at == .Some(later)
+                assert !talk.desk.allow_tool(7, later)
+                assert talk.title(FREE, later) == ""
+            }
+            "other card" => {
+                talk.desk.talk_done(.ShotCopied, later)
+                assert talk.title(FREE, later) == onset.core.copy.ASK_SHOT_COPIED
+            }
+            _ => {
+                talk.desk.talk_done(.NotAnswered { id, why: .NoClick }, later)
+                assert talk.title(FREE, later) == ""
+            }
+        }
+        std.test.assert_eq(end, talk.desk.waits_for(id), false)
+        std.test.assert_eq(end, talk.desk.allow_tool(7, later), false)
+        // What comes late shows no card.
+        std.test.assert_eq(end, talk.desk.tool_asks(id, flights(8), later), false)
+    }
+}
+
+test "words are no click" {
+    let (talk, id) = offered()
+    for words in ["Yes", "yes, do it", "Allow it", "Go ahead", "Allow once", "OK"] {
+        let _ = talk.say(words, TEN)
+        std.test.assert_eq(words, talk.title(FREE, TEN), "Click “Allow once” to use My flights")
+        std.test.assert_eq(words, talk.desk.waits_for(id), true)
+    }
+    // It is still the same card, with the same input.
+    assert talk.desk.ask.alert() is .Some(card) && card.rows.len() == 1 && talk.desk.allow_tool(7, TEN)
+}
+
+test "nothing can be clicked while the card is not on the screen" {
+    let (talk, id) = offered()
+    assert talk.title(BUSY, TEN) == "" && !talk.desk.allow_tool(7, TEN) && talk.desk.waits_for(id)
+    assert talk.title(FREE, TEN) == "Can I use My flights?" && talk.desk.allow_tool(7, TEN)
+}
+
+test "in a chat another question ends it, and words from before wait" {
+    let talk = Talk {}
+    talk.desk.chat_started("Right Command")
+    let first = goes_out(mut talk, "What is the capital of Portugal?")
+    talk.desk.talk_done(.Answered { id: first, answer: "Lisbon." }, TEN)
+    let id = goes_out(mut talk, "Book a flight there")
+    assert talk.desk.tool_asks(id, flights(7), TEN) && talk.title(FREE, TEN) == "Can I use My flights?"
+    assert talk.desk.chat_waits("Yes") && talk.desk.waits_for(id) && talk.desk.next_words(TEN) is .None
+    assert !talk.desk.chat_waits("How far is the moon?") && !talk.desk.waits_for(id) && !talk.desk.allow_tool(7, TEN)
+    // What was answered before still goes along.
+    assert talk.say("How far is it?", TEN) is .Ask { user, .. } && user.contains("Lisbon.")
+}

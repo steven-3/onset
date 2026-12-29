@@ -367,6 +367,8 @@ const WORDS: &[(&str, &str)] = words![
     ASK_REMINDER_PLACE_ABOUT
     ASK_WINDOW
     ASK_WINDOW_ALLOW
+    TOOL_ALLOW
+    TOOL_ASKS
     ASK_THINKING
     ASK_SEARCHING
     ASK_SEARCH_FAILED
@@ -751,6 +753,10 @@ fn say(s: &Say) -> Option<String> {
         "ask_open_source" => copy::ask_open_source(text),
         "ask_open_through_google" => copy::ask_open_through_google(text),
         "ask_window_about" => copy::ask_window_about(text),
+        "tool_ask" => copy::tool_ask(text),
+        "tool_ask_about" => copy::tool_ask_about(text, s.on),
+        "tool_click" => copy::tool_click(text),
+        "tool_working" => copy::tool_working(text),
         "hand_over_paste" => copy::hand_over_paste(text),
         "ask_too_slow" => copy::ask_too_slow(text),
         "weather_sky" => copy::weather_sky(s.number % 101).to_owned(),

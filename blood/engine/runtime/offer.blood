@@ -1,0 +1,37 @@
+/// A tool that may change something, for a question under way: the card asks, and nothing goes to the tool before the
+/// click. The call waits in `Tools` (`onset.mcp.offer`), and the question here with it. It ends when nobody waits for the
+/// answer any more, which Escape, the close button and another question bring about.
+namespace onset.engine.runtime
+
+const CLICK_PAUSE: u64 = 50 * MS
+/// For the service, in place of a result.
+const TOO_MUCH_TO_SHOW: str = "Nothing was used: the user could not see all of the input on the card. Use at most eight values and 600 characters, without invisible characters."
+
+/// The call that the user clicked for, with the input that the card showed.
+fn after_a_click(shelf: ShelfAt, call: onset.mcp.line.Call, words: onset.mcp.offer.Offer, to: std.sync.Sink<Said>) -> Result<onset.mcp.line.Call, NoAnswer> needs { Tools, std.sys.Clock } {
+    let number = Tools.offer(shelf, call)
+    let _ = to.try_send(.Asks(onset.mcp.offer.Offer { number, ..words.clone() })).is_ok()
+    let made = wait_for_the_click(shelf, number, std.perf.now_ns() + onset.mcp.offer.PATIENCE_NS, to)
+    Tools.withdraw(shelf, number)
+    made
+}
+
+fn wait_for_the_click(shelf: ShelfAt, number: u64, until: u64, to: std.sync.Sink<Said>) -> Result<onset.mcp.line.Call, NoAnswer> needs { Tools, std.sys.Clock } {
+    loop {
+        // Before the last look, so that no click is lost.
+        let is_over = std.perf.now_ns() >= until
+        if is_unheard(to) { return .Err(.Failed) }
+        if Tools.take_allowed(shelf, number) is .Some(own) { return .Ok(own) }
+        if is_over { return .Err(.NoClick) }
+        pause(CLICK_PAUSE)
+    }
+}
+
+/// What the tool gave back, or in a sentence why there is nothing.
+fn use_tool(shelf: ShelfAt, call: onset.mcp.line.Call, is_clicked: bool, deadline: u64, to: std.sync.Sink<Said>) -> str needs { Tools } {
+    let until = std.num.min(std.perf.now_ns() + TOOL_LIMIT, deadline)
+    match try Tools.call(shelf, call, is_clicked, until, { => is_unheard(to) }) {
+        .Ok(text) => text.clone()
+        .Err(why) => "It did not work: ${why.words()}"
+    }
+}

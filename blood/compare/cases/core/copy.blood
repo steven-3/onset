@@ -362,6 +362,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_REMINDER_PLACE_ABOUT", text: onset.core.copy.ASK_REMINDER_PLACE_ABOUT.clone() },
         Word { name: "ASK_WINDOW", text: onset.core.copy.ASK_WINDOW.clone() },
         Word { name: "ASK_WINDOW_ALLOW", text: onset.core.copy.ASK_WINDOW_ALLOW.clone() },
+        Word { name: "TOOL_ALLOW", text: onset.core.copy.TOOL_ALLOW.clone() },
+        Word { name: "TOOL_ASKS", text: onset.core.copy.TOOL_ASKS.clone() },
         Word { name: "ASK_THINKING", text: onset.core.copy.ASK_THINKING.clone() },
         Word { name: "ASK_SEARCHING", text: onset.core.copy.ASK_SEARCHING.clone() },
         Word { name: "ASK_SEARCH_FAILED", text: onset.core.copy.ASK_SEARCH_FAILED.clone() },
@@ -726,6 +728,10 @@ priv fn say(s: Say) -> Option<str> {
         "ask_open_source" => .Some(onset.core.copy.ask_open_source(s.text))
         "ask_open_through_google" => .Some(onset.core.copy.ask_open_through_google(s.text))
         "ask_window_about" => .Some(onset.core.copy.ask_window_about(s.text))
+        "tool_ask" => .Some(onset.core.copy.tool_ask(s.text))
+        "tool_ask_about" => .Some(onset.core.copy.tool_ask_about(s.text, s.on))
+        "tool_click" => .Some(onset.core.copy.tool_click(s.text))
+        "tool_working" => .Some(onset.core.copy.tool_working(s.text))
         "hand_over_paste" => .Some(onset.core.copy.hand_over_paste(s.text))
         "ask_too_slow" => .Some(onset.core.copy.ask_too_slow(s.text))
         "weather_sky" => .Some(onset.core.copy.weather_sky(s.number % 101))

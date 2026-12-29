@@ -1,0 +1,75 @@
+namespace onset.engine.runtime
+
+priv fn tool_that_changes(name: str) -> onset.mcp.tool.Tool { onset.mcp.tool.Tool { only_reads: false, ..made_up_tool("flights", name) } }
+
+priv fn books(to: str) -> Spoken { Spoken { pieces: ["I book it. TOOL: {\"server\":\"flights\",\"tool\":\"book\",\"input\":{\"to\":\"$to\"}}"] } }
+
+test "a tool that may change something is shown first, and then the question goes on with what it gave back" {
+    provide { std.sys.Clock.Live } {
+        let went = helped([tool_that_changes("book"), made_up_tool("notes", "find")], ["Booked"], [books("OSL"), Spoken { pieces: ["It is booked."] }])
+        assert went.answer is .Ok(made) && made.text == "It is booked." && made.searched is .Tool
+        assert went.offers.len() == 1 && went.offers[0].server == "flights" && went.offers[0].inputs == [onset.mcp.offer.Input { name: "To", value: "OSL" }]
+        assert went.calls.len() == 1 && went.calls[0].input == "{\"to\":\"OSL\"}" && went.requests.len() == 2 && went.requests[1].user_prompt.contains("Booked")
+        // The same server alone from then on, and no search.
+        assert went.requests[0].system_prompt.contains("asks_first") && !went.requests[1].system_prompt.contains("\"notes\"")
+        for part in went.parts { assert !part.contains("TOOL") }
+    }
+}
+
+test "each use has a click of its own, up to the same limit" {
+    provide { std.sys.Clock.Live } {
+        let went = helped([tool_that_changes("book")], ["a", "b", "c", "d"], [books("OSL"), books("OSL"), books("RIX"), books("OSL")])
+        assert went.offers.len() == 3 && went.calls.len() == 3 && went.requests.len() == 4 && went.answer is .Ok(made) && !made.text.contains("TOOL")
+        assert went.offers[0].number != went.offers[1].number && went.offers[1].number != went.offers[2].number
+        assert went.offers[2].inputs[0].value == "RIX" && went.calls[2].input.contains("RIX")
+    }
+}
+
+test "what the card cannot show as a whole is never offered" {
+    provide { std.sys.Clock.Live } {
+        let went = helped([tool_that_changes("book")], ["Booked"], [books("x".repeat(2_000)), Spoken { pieces: ["That is too long."] }])
+        assert went.offers.is_empty() && went.calls.is_empty() && went.requests[1].user_prompt.contains("Nothing was used")
+        assert went.answer is .Ok(made) && made.text == "That is too long."
+    }
+}
+
+/// Waits for a click on one call. `act` gets its number while the question waits, on this thread.
+priv struct Waited { made: Result<onset.mcp.line.Call, NoAnswer>, is_allowed_later: bool }
+
+priv fn waited(act: str) -> Waited needs { std.sys.Clock } {
+    let bench = Shared.new_mutex(Bench { tools: [], answers: [], clicks: false })
+    let said: std.sync.Channel<Said> = std.sync.Channel.unbounded()
+    let to = said.sink()
+    let call = onset.mcp.line.Call { server: "flights", tool: "book", input: "{\"to\":\"OSL\"}", needs_click: true }
+    let went = provide { Tools.Scripted(bench) } {
+        let shelf = ShelfAt {}
+        let other = Tools.offer(shelf, onset.mcp.line.Call { input: "{\"to\":\"RIX\"}", ..call.clone() })
+        let number = Tools.offer(shelf, call)
+        match act {
+            "click" => { let _ = Tools.allow(shelf, number) }
+            "click on another input" => { let _ = Tools.allow(shelf, other) }
+            "escape" => {
+                said.close()
+                let _ = Tools.allow(shelf, number)
+            }
+            _ => ()
+        }
+        let made = wait_for_the_click(shelf, number, std.perf.now_ns() + 200 * MS, to)
+        Tools.withdraw(shelf, number)
+        Waited { made, is_allowed_later: Tools.allow(shelf, number) }
+    }
+    std.sync.Sink.release(move to)
+    std.sync.Channel.release(move said)
+    Shared.release_mutex(move bench)
+    went
+}
+
+test "only the click on this very call lets it go, and only while somebody waits" {
+    provide { std.sys.Clock.Live } {
+        assert waited("click").made is .Ok(own) && own.input == "{\"to\":\"OSL\"}"
+        assert waited("nothing").made is .Err(.NoClick)
+        assert waited("click on another input").made is .Err(.NoClick)
+        assert waited("escape").made is .Err(.Failed)
+        for act in ["click", "nothing", "escape"] { assert !waited(act).is_allowed_later }
+    }
+}

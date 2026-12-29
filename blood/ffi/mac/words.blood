@@ -421,6 +421,7 @@ fn shared_copy() -> Map<str, str> {
     all.insert("helper_open_app", onset.core.copy.HELPER_OPEN_APP.clone())
     all.insert("helper_address", onset.core.copy.HELPER_ADDRESS.clone())
     all.insert("helper_address_example", onset.core.copy.HELPER_ADDRESS_EXAMPLE.clone())
+    all.insert("tool_asks", onset.core.copy.TOOL_ASKS.clone())
     all.insert("search_key_about", onset.core.copy.SEARCH_KEY_ABOUT.clone())
     all.insert("search_get_key", onset.core.copy.SEARCH_GET_KEY.clone())
     all.insert("search_key_page", onset.core.copy.SEARCH_KEY_PAGE.clone())
