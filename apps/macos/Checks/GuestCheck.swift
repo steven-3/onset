@@ -144,13 +144,19 @@ extension Behavior {
         try expect(agenda.items.reminders.map(\.title) == ["Call Anna"] && card?.title == "Call Anna" && (try reply()?["is_error"] as? Bool) == false, "\(told) \(String(describing: card))")
         try press(CoreCopy.undo)
         try await settle()
-        try expect(agenda.items.reminders.isEmpty, "\(agenda.items.reminders)")
-        agent.desk.opened()
+        try expect(agenda.items.reminders.isEmpty && card?.mark == .finished, "\(agenda.items.reminders) \(String(describing: card))")
+        agent.receive(.escape)
+        try await settle()
+        try expect(card == nil, "\(String(describing: card))")
 
         // An app is no reason for macOS to ask the user.
         agenda.answers = [:]
         try await call("add_reminder", ["title": "Call Kim", "when": when])
         try expect(agenda.asked.isEmpty && agenda.items.reminders.isEmpty && (try reply()?["is_error"] as? Bool) == true, "\(agenda.asked) \(told)")
+        // The checks after this one look for their own card.
+        agent.receive(.escape)
+        for _ in 0..<50 where !pill.isGone { try await settle(100) }
+        try expect(pill.isGone, "\(String(describing: pill.state))")
         print("PASS a question of another app: a click, the close button and spoken words, a page only by a click, and a reminder with Undo")
     }
 }

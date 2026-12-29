@@ -392,6 +392,12 @@ fn Guests.stay(mut g: Guests, now: u64) { if g.on is .Some(on) && on.until > on.
 /// The user went where a card leads. A question stays: it waits for them.
 fn Guests.close(mut g: Guests) { if g.asks() is .None && g.on is .Some(on) { g.drop(on.number) } }
 
+/// The reminder with this id is gone, and with it the card that could take it back.
+fn Guests.unmade(mut g: Guests, id: str) {
+    let of_it: Vec<u64> = [it.number for it in g.slips if it.what is .Card { made: .Some(.Reminder { id: made, .. }), .. } && made == id]
+    for number in of_it { g.drop(number) }
+}
+
 // The answer.
 
 /// The text in the field of the question, as it stands there now.

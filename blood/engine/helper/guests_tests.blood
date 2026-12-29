@@ -270,6 +270,17 @@ test "a reminder is added at once, and its card takes it back" {
     }
 }
 
+test "a card whose reminder was taken back does not return" {
+    let t = trial()
+    let add = t.call("add_reminder", "{\"title\":\"Call Anna\",\"when\":\"2025-12-24T15:00\"}", 0)
+    t.desk.reminder_added(add[0].number, .Some("r1"), .Failed, t.now)
+    assert t.card().step == .Unmake { id: "r1" }
+    t.now += 500
+    t.desk.talk_done(.Unmade { removed: true }, t.now)
+    assert t.card().title == onset.core.copy.ASK_REMINDER_REMOVED
+    assert !t.desk.guests.has_more()
+}
+
 priv fn event(title: str, hour: u64) -> onset.engine.helper.agenda.Event { onset.engine.helper.agenda.Event { id: title.clone(), title: title.clone(), start: TEN + hour * HOUR, end: TEN + (hour + 1) * HOUR, place: "Secret place" } }
 
 test "the day is read only with its own switch" {

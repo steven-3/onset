@@ -925,6 +925,8 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
     let pages: Vec<onset.engine.helper.ask.sources.Source> = []
     let show: Option<onset.engine.helper.ask.show.Show> = .None
     let last: Option<Made> = if d.ask.undoing.take() is .Some(it) { .Some(it) } else { d.ask.made.clone() }
+    // The card of another app that offered it has nothing left to take back.
+    if done is .Unmade { removed: true } && last is .Some(.Reminder { id, .. }) { d.guests.unmade(id) }
     let undone: str = match last { .Some(.Reminder { title, .. }) | .Some(.Event { title, .. }) => title, _ => "" }
     // "Undo that" is about the last thing that was done, also when it cannot be undone or did not work.
     if !(done is .Answered { .. } | .NotAnswered { .. } | .Looked { .. } | .ShotCancelled) { d.ask.made = .None }
