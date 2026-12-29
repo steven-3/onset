@@ -51,6 +51,10 @@ pub enum Played {
     /// macOS does not allow it.
     Refused { app: str }
     Failed { app: str }
+    /// The app that was named is not on this Mac.
+    NoApp { app: str }
+    /// It has the song in its search now, and the user plays it there.
+    Searched { app: str }
 }
 
 @derive(Copy, Eq)
@@ -211,6 +215,16 @@ fn understand(text: str) -> Option<Wish> {
     if are(words, PREVIOUS) { return .Some(.Play(.Previous)) }
     .None
 }
+
+priv const LIKE_PAUSE: [str; 4] = [
+    "its? a? positive thing?"
+    "pardon me?"
+    "paws|pauses|paused|posit|pose|pass|poise|pauze it|that?"
+    "positive|pause that|it"
+]
+
+/// What the recognizer makes of "pause it". Only right after music began, see `talked`.
+fn sounds_like_pause(text: str) -> bool { onset.engine.helper.ask.words.are(onset.engine.helper.ask.words.words_of(text), LIKE_PAUSE) }
 
 priv fn state(words: [onset.engine.helper.ask.words.Word]) -> Option<Part> {
     if are(words, BATTERY) { return .Some(.Battery) }
@@ -381,5 +395,7 @@ fn played(it: Played) -> onset.engine.helper.Alert {
         .Silent => onset.engine.helper.ask.card(.Hint, onset.core.copy.MUSIC_SILENT, onset.core.copy.MUSIC_SILENT_ABOUT)
         .Refused { app } => onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Failed, onset.core.copy.music_refused(app), onset.core.copy.MUSIC_REFUSED_ABOUT), onset.core.copy.AGENDA_SYSTEM_SETTINGS, .AllowAutomation)
         .Failed { app } => onset.engine.helper.ask.card(.Failed, onset.core.copy.music_failed(app), onset.core.copy.ASK_TRY_AGAIN)
+        .NoApp { app } => onset.engine.helper.ask.card(.Hint, onset.core.copy.app_none(app), "")
+        .Searched { app } => onset.engine.helper.ask.card(.Finished, onset.core.copy.music_searched(app), onset.core.copy.MUSIC_SEARCHED_ABOUT)
     }
 }

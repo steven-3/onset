@@ -61,6 +61,7 @@ priv const OF_THE_ANSWER: str = "what|whats|who|whos|is|does|explain|translate|s
 /// Whether a question is about the window in front. `has_answer`: it follows an answer on the card.
 fn is_asked_about(text: str, has_answer: bool) -> bool {
     let words = onset.engine.helper.ask.words.words_of(text)
+    if is_open_here(text) { return true }
     for from in 0..words.len() {
         for pattern in POINTS {
             let whole = pattern.replace("THING", THING)
@@ -73,6 +74,20 @@ fn is_asked_about(text: str, has_answer: bool) -> bool {
     // Alone they can mean nothing else.
     if !has_answer && onset.engine.helper.ask.words.are(meant, [OF_THE_ANSWER]) { return true }
     onset.engine.helper.ask.words.are(meant, ["summarize|summarise|explain|translate|proofread|reply|respond"])
+}
+
+priv const OPEN_HERE: [str; 4] = [
+    "what|which session|thread|chat|conversation|project do_i_have|have_i_got|i_have open|up|open_now"
+    "what|which session|thread|chat|conversation|project am_i|i_am|im|are_we in|on|looking_at"
+    "what|which session|thread|chat|conversation|project is|s? open|up on|in my|the|this mac|screen|computer|window"
+    "whats|what_is the|my session|thread|chat|conversation i_have|im|i_am open|in|on|looking_at"
+]
+
+/// The one session that the user looks at. "Which sessions do I have open?" is about all of them.
+fn is_open_here(text: str) -> bool {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    for from in 0..words.len() { if onset.engine.helper.ask.words.furthest(words, from, OPEN_HERE) is .Some(_) { return true } }
+    false
 }
 
 /// The words before `end` or right after them are "this week".

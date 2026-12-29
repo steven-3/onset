@@ -1,7 +1,7 @@
 namespace onset.engine.helper.ask.hand_over
 
 test "what is for Grok Bot" {
-    for (words, question) in [("Ask Grok Bot what's new today.", "What's new today"), ("hey, please ask Grok bot to order milk", "Order milk"), ("Tell Grokbot about the trip", "About the trip"), ("Ask Grok Bot", ""), ("ask grok bot über Köln", "Über Köln")] { std.test.assert_eq(words, for_grok_bot(words) ?? "-", question) }
+    for (words, question) in [("Ask Grok Bot what's new today.", "What's new today"), ("hey, please ask Grok bot to order milk", "Order milk"), ("Tell Grokbot about the trip", "What can you tell me about the trip?"), ("Ask Grok Bot", ""), ("ask grok bot über Köln", "Über Köln")] { std.test.assert_eq(words, for_grok_bot(words) ?? "-", question) }
     for words in ["What is Grok Bot?", "Ask Tom about Grok Bot", "Ask Grok what's new", "Remind me to ask Grok Bot"] { std.test.assert_eq(words, for_grok_bot(words) ?? "-", "-") }
 }
 

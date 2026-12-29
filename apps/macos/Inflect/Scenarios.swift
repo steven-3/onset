@@ -634,6 +634,18 @@ final class MacSample: MacSource {
         plays.append(play)
         return played
     }
+    /// As with Spotify: without a link there is nothing to play yet.
+    private(set) var songs: [FfiSong] = []
+    func play(_ song: FfiSong) async -> FfiPlayed? {
+        songs.append(song)
+        if song.track.isEmpty { return song.isLookedUp ? .searched(app: "Spotify") : nil }
+        return .done(play: .play, title: song.title, by: "Ada Example")
+    }
+    private(set) var spots: [FfiWindowPlace] = []
+    func arrange(_ to: FfiWindowPlace) async -> FfiArranged {
+        spots.append(to)
+        return .done(to: to, app: "Made-up")
+    }
 }
 
 /// Takes no picture of anything.

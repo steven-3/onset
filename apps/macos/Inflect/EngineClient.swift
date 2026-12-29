@@ -421,6 +421,8 @@ nonisolated enum EngineEvent: Codable {
     func cancelDictation() throws
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?)
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?)
+    /// Buddy had no answer. `reason` has nothing of what was said.
+    func logBuddy(_ reason: String)
     var buildInfo: BuildInfo { get }
     var updateState: UpdateState { get }
     func checkForUpdates() throws
@@ -476,6 +478,7 @@ extension EngineClient {
     func fetchStatus() async -> EngineStatus { status }
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String? = nil) {}
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?) {}
+    func logBuddy(_ reason: String) {}
     var buildInfo: BuildInfo { BuildInfo(InflectCore.buildInfo()) }
     var updateState: UpdateState { .idle }
     func checkForUpdates() throws {}

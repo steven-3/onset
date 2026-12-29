@@ -1,0 +1,71 @@
+/// "Can you put it in the center of the screen?": moves the window in front. The shell does it with the permission that
+/// Onset has for pasting. An order has to be the whole sentence, as in `wish`.
+namespace onset.engine.helper.ask.arrange
+
+@derive(std.Json, Copy, Eq)
+pub enum Spot { Center, Left, Right, Top, Bottom, Full }
+
+/// What came of it. `app` is the one whose window it is.
+@derive(std.Json, Eq)
+pub enum Arranged {
+    Done { to: Spot, app: str }
+    /// The app in front has none, or it fills a screen of its own.
+    NoWindow
+    /// The window does not let itself be moved there.
+    Failed { app: str }
+}
+
+priv const IT: str = "it|that|this|this_one|the_window|my_window|this_window|that_window|the_app|this_app|that_app|the_front_window|the_current_window"
+priv const VERB: str = "put|move|place|snap|bring|position|drag|shift|push|stick|get|throw|dock|tile"
+priv const SCREEN: str = "of|on the|my|this screen|display|monitor|desktop"
+
+priv const CENTER: [str; 3] = [
+    "VERB IT back? in|to|into|at|on the? center|middle|centre SCREEN?"
+    "center|centre IT SCREEN?"
+    "make IT centered|centred SCREEN?"
+]
+priv const FULL: [str; 5] = [
+    "maximize|maximise IT"
+    "make IT full_screen|fullscreen|full_size|as_big_as_possible|fill_the_screen|fill_my_screen|cover_the_screen|the_whole_screen"
+    "VERB IT in|to|into|on full_screen|fullscreen|full_size|the_whole_screen|the_full_screen"
+    "fill the|my screen with IT"
+    "fullscreen|full_screen IT"
+]
+priv const SIDE: str = "in|to|on|onto|at|into the|my? NAME half|side|hand_side|edge? SCREEN?"
+priv const HALF: str = "make IT the|a? NAME half SCREEN?"
+
+priv fn whole(pattern: str) -> str { pattern.replace("VERB", VERB).replace("IT", IT).replace("SCREEN?", "SCREEN").replace("SCREEN", SCREEN) }
+
+/// With and without where, which is several words that may all be missing.
+priv fn are(words: [onset.engine.helper.ask.words.Word], pattern: str) -> bool {
+    if onset.engine.helper.ask.words.are(words, [whole(pattern)]) { return true }
+    pattern.ends_with(" SCREEN?") && onset.engine.helper.ask.words.are(words, [whole(pattern[..pattern.len() - 8].clone())])
+}
+
+fn understand(text: str) -> Option<Spot> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    for pattern in CENTER { if are(words, pattern) { return .Some(.Center) } }
+    for pattern in FULL { if are(words, pattern) { return .Some(.Full) } }
+    for (name, spot) in [("left", Spot.Left), ("right", Spot.Right), ("top|upper", Spot.Top), ("bottom|lower", Spot.Bottom)] {
+        if are(words, "VERB IT ${SIDE.replace("NAME", name)}") || are(words, HALF.replace("NAME", name)) { return .Some(spot) }
+    }
+    .None
+}
+
+fn card(it: Arranged) -> onset.engine.helper.Alert {
+    match it {
+        .Done { to, app } => onset.engine.helper.ask.card(.Finished, match to {
+            .Center => onset.core.copy.WINDOW_CENTER
+            .Left => onset.core.copy.WINDOW_LEFT
+            .Right => onset.core.copy.WINDOW_RIGHT
+            .Top => onset.core.copy.WINDOW_TOP
+            .Bottom => onset.core.copy.WINDOW_BOTTOM
+            .Full => onset.core.copy.WINDOW_FULL
+        }, onset.engine.helper.tidy(app, 60))
+        .NoWindow => onset.engine.helper.ask.card(.Hint, onset.core.copy.WINDOW_NONE, onset.core.copy.WINDOW_NONE_ABOUT)
+        .Failed { app } => onset.engine.helper.ask.card(.Failed, onset.core.copy.window_failed(onset.engine.helper.tidy(app, 60)), "")
+    }
+}

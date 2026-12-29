@@ -1,0 +1,114 @@
+/// "What was the first question I asked you?": what was said to Buddy in this talk, from memory and by rules. A service
+/// knows only what went along with a question, and nothing of the days on a card.
+namespace onset.engine.helper.ask.asked
+
+const MOST: u64 = 60
+/// A pause this long begins another talk.
+priv const PAUSE: u64 = 30 * 60 * 1000
+/// "And the second?" goes on with it for this long.
+priv const GOES_ON: u64 = 3 * 60 * 1000
+priv const ROWS: u64 = 8
+
+struct Said { at: u64, words: str }
+
+@derive(Copy, Eq)
+enum Which {
+    /// From 0.
+    Nth(u64)
+    /// From the end, 0 for the last one.
+    Back(u64)
+    All
+}
+
+priv const NTH: str = "first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last|latest|previous|very_first"
+priv const THING: str = "question|questions|thing|one|message|request"
+priv const PUT: str = "i asked|said|told|asked_you|said_to_you|told_you|sent_you|wrote_you|asked_buddy|ask_you|ask|put_to_you"
+priv const ONE: [str; 5] = [
+    "what|whats|which was|is|were? the|my NTH question|questions PUT?"
+    "what|whats|which was|is|were? the NTH thing|one|message|request PUT"
+    "whats|what_is|what_was my|the NTH question"
+    "what did i ask|say_to|tell you|buddy? first|last|before_that|just_now"
+    "what did i first|last|just ask|say_to|tell you|buddy?"
+]
+priv const ALL: [str; 4] = [
+    "what|which questions? have|did i ask|asked|said_to|told you|buddy so_far|today|before|earlier|already|until_now?"
+    "what|which questions have|did i ask|asked you|buddy? so_far|today|before|earlier|already?"
+    "what have we talked|spoken about so_far|today|before|earlier?"
+    "list|show_me|tell_me all? my|the questions i_asked|i_asked_you|ive_asked_you|so_far?"
+]
+priv const NEXT_ONE: [str; 2] = [
+    "and? what|whats|which was|is|about? the? NTH question|one|thing PUT?"
+    "and|and_the|what_about|what_about_the|how_about_the|the NTH question|one|thing?"
+]
+
+priv fn whole(pattern: str) -> str { pattern.replace("NTH", NTH).replace("PUT?", "PUT").replace("PUT", PUT) }
+
+priv fn are(words: [onset.engine.helper.ask.words.Word], patterns: [str]) -> bool {
+    for pattern in patterns {
+        if onset.engine.helper.ask.words.are(words, [whole(pattern)]) { return true }
+        if pattern.ends_with(" PUT?") && onset.engine.helper.ask.words.are(words, [whole(pattern[..pattern.len() - 5].clone())]) { return true }
+    }
+    false
+}
+
+/// `goes_on`: the card before was one of these.
+fn understand(text: str, goes_on: bool) -> Option<Which> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    if are(words, ALL) { return .Some(.All) }
+    if !are(words, ONE) && !(goes_on && are(words, NEXT_ONE)) && !(goes_on && words.len() <= 5 && are(words, ["what|whats was|is? the NTH"])) { return .None }
+    for it in words {
+        match it.low {
+            "first" | "1st" => return .Some(.Nth(0))
+            "second" | "2nd" => return .Some(.Nth(1))
+            "third" | "3rd" => return .Some(.Nth(2))
+            "fourth" | "4th" => return .Some(.Nth(3))
+            "fifth" | "5th" => return .Some(.Nth(4))
+            _ => ()
+        }
+    }
+    .Some(.Back(0))
+}
+
+struct Log { said: Vec<Said> = [], told_at: Option<u64> = .None }
+
+fn Log.add(mut l: Log, words: str, now: u64) {
+    if onset.core.chars.trim(words) == "" { return }
+    l.said.push(Said { at: now, words: onset.engine.helper.tidy(words, onset.engine.helper.ask.TITLE_CHARS) })
+    l.said.drop_front(l.said.len().saturating_sub(MOST))
+}
+
+fn Log.goes_on(l: Log, now: u64) -> bool { l.told_at is .Some(at) && now.saturating_sub(at) < GOES_ON }
+
+/// Those of this talk.
+priv fn Log.talk(l: Log, now: u64) -> Vec<Said> {
+    let from = l.said.len()
+    let after = now
+    while from > 0 && after.saturating_sub(l.said[from - 1].at) < PAUSE {
+        from -= 1
+        after = l.said[from].at
+    }
+    l.said[from..].to_vec()
+}
+
+/// A greeting or an order is no question.
+priv fn is_question(words: str) -> bool { words.contains("?") }
+
+fn Log.card(l: Log, which: Which, only_questions: bool, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
+    let all = l.talk(now)
+    let some = [it.clone() for it in all if is_question(it.words)]
+    if !only_questions || some.is_empty() { some = all }
+    if some.is_empty() { return onset.engine.helper.ask.card(.Hint, onset.core.copy.ASKED_NOTHING, "") }
+    let at: Option<u64> = match which {
+        .Nth(n) => .Some(n)
+        .Back(n) => if n < some.len() { .Some(some.len() - 1 - n) } else { .None }
+        .All => {
+            let from = some.len().saturating_sub(ROWS)
+            let rows = [onset.engine.helper.Row { when: zone.clock(it.at), title: it.words.clone() } for it in some[from..]]
+            return onset.engine.helper.Alert { rows, ..onset.engine.helper.ask.card(.List, onset.core.copy.ASKED_ALL, "") }
+        }
+    }
+    if at is .Some(i) && i < some.len() { onset.engine.helper.ask.card(.Answer, some[i].words, onset.core.copy.asked_at(zone.clock(some[i].at), i + 1, some.len())) } else { onset.engine.helper.ask.card(.Hint, onset.core.copy.asked_only(some.len()), "") }
+}

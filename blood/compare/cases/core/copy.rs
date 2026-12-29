@@ -487,6 +487,17 @@ const WORDS: &[(&str, &str)] = words![
     MUSIC_SILENT
     MUSIC_SILENT_ABOUT
     MUSIC_REFUSED_ABOUT
+    MUSIC_SEARCHED_ABOUT
+    WINDOW_CENTER
+    WINDOW_LEFT
+    WINDOW_RIGHT
+    WINDOW_TOP
+    WINDOW_BOTTOM
+    WINDOW_FULL
+    WINDOW_NONE
+    WINDOW_NONE_ABOUT
+    ASKED_NOTHING
+    ASKED_ALL
     MAP_WHERE_ABOUT
     ASK_NO_SERVICE
     ASK_NO_SERVICE_ABOUT
@@ -780,6 +791,14 @@ fn say(s: &Say) -> Option<String> {
         "music_song" => copy::music_song(text, other.unwrap_or("")),
         "music_refused" => copy::music_refused(text),
         "music_failed" => copy::music_failed(text),
+        "music_searched" => copy::music_searched(text),
+        "window_failed" => copy::window_failed(text),
+        "asked_at" => copy::asked_at(text, s.number % 9, s.number % 60),
+        "asked_only" => copy::asked_only(s.number % 6),
+        "ask_latest" => copy::ask_latest(text),
+        "ask_about" => copy::ask_about(text),
+        "ask_can_you_tell" => copy::ask_can_you_tell(text),
+        "ask_named_bot" => copy::ask_named_bot(other.unwrap_or("Travel"), text),
         "picture_unknown" => copy::picture_unknown(text),
         "picture_credit" => copy::picture_credit(other.unwrap_or(""), text),
         "picture_label" => copy::picture_label(text, other.unwrap_or("Ada")),

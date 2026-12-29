@@ -43,6 +43,7 @@ enum Msg {
     Ask(Ask)
     Shutdown(Reply<()>)
     LogHotkeyArmState { state: onset.core.diagnostics.HotkeyArmState, reason: Option<onset.core.failure.FailureReason> }
+    LogBuddy { reason: str }
     LogUpdate { step: onset.engine.log.UpdateStep, version: Option<str>, reason: Option<onset.core.failure.FailureReason> }
     /// An errand trapped, and this is what will not come.
     Lost(Lost)
@@ -114,6 +115,6 @@ fn drop_message(move m: Msg) {
         .Ask(ask) => drop_ask(move ask)
         .Shutdown(reply) => drop_reply(move reply)
         .TranscriptDone(it) => drop_transcribed(move it)
-        .LogHotkeyArmState { .. } | .LogUpdate { .. } | .Lost(_) | .CorrectionNoticed(_) | .FieldLeft { .. } | .Hotkey { .. } | .FirstAudioSample { .. } | .PumpAudioLevel { .. } | .PumpPartialText { .. } | .PumpAheadText { .. } | .AppleModelMissing | .Meant { .. } | .RewriteAnswer { .. } | .CaptureFailed { .. } | .StreamLost { .. } | .AudioSourceExhausted { .. } | .ModelLoaded { .. } | .WarmUpFinished { .. } | .SpeechModelInstalled(_) | .HistorySaved { .. } | .PasteLastDone(_) | .KeptReady { .. } | .KeptIdle | .KeptNeedsModel | .DeliverDone(_) | .DownloadProgressUpdate(_) | .DownloadFinished { .. } | .ExternalModelLoaded { .. } | .RecordVocabHits(_) | .MicrophoneAnswer { .. } | .AttachStream { .. } | .WarmLocalLlm | .AppLooked { .. } | .OtherAppAtPaste { .. } | .MemoryPressure(_) | .WriterLoaded(_) | .AppInFront(_) | .PlanConnected | .ChatIsSpokenTo { .. } | .ChatHeard { .. } | .ChatGoesOn => ()
+        .LogHotkeyArmState { .. } | .LogUpdate { .. } | .LogBuddy { .. } | .Lost(_) | .CorrectionNoticed(_) | .FieldLeft { .. } | .Hotkey { .. } | .FirstAudioSample { .. } | .PumpAudioLevel { .. } | .PumpPartialText { .. } | .PumpAheadText { .. } | .AppleModelMissing | .Meant { .. } | .RewriteAnswer { .. } | .CaptureFailed { .. } | .StreamLost { .. } | .AudioSourceExhausted { .. } | .ModelLoaded { .. } | .WarmUpFinished { .. } | .SpeechModelInstalled(_) | .HistorySaved { .. } | .PasteLastDone(_) | .KeptReady { .. } | .KeptIdle | .KeptNeedsModel | .DeliverDone(_) | .DownloadProgressUpdate(_) | .DownloadFinished { .. } | .ExternalModelLoaded { .. } | .RecordVocabHits(_) | .MicrophoneAnswer { .. } | .AttachStream { .. } | .WarmLocalLlm | .AppLooked { .. } | .OtherAppAtPaste { .. } | .MemoryPressure(_) | .WriterLoaded(_) | .AppInFront(_) | .PlanConnected | .ChatIsSpokenTo { .. } | .ChatHeard { .. } | .ChatGoesOn => ()
     }
 }

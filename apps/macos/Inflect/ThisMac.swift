@@ -12,6 +12,10 @@ protocol MacSource: AnyObject {
     /// How the volume was, and how it is now. Nil where it cannot be changed.
     func turn(_ turn: FfiTurn) async -> (before: FfiVolume?, now: FfiVolume?)
     func play(_ play: FfiPlay) async -> FfiPlayed
+    /// Nil when Spotify is to play it and needs its link first.
+    func play(_ song: FfiSong) async -> FfiPlayed?
+    /// Moves the window in front.
+    func arrange(_ to: FfiWindowPlace) async -> FfiArranged
 }
 
 /// All of it is public API and needs no permission, but for the music, see `MusicApps`.
@@ -31,6 +35,8 @@ final class ThisMac: MacSource {
     }
 
     func play(_ play: FfiPlay) async -> FfiPlayed { await music.play(play) }
+    func play(_ song: FfiSong) async -> FfiPlayed? { await music.play(song) }
+    func arrange(_ to: FfiWindowPlace) async -> FfiArranged { await FrontWindow.arrange(to) }
 
     nonisolated static func wanted(_ turn: FfiTurn, from now: FfiVolume) -> FfiVolume {
         FfiVolume(percent: turn.to ?? UInt64(min(100, max(0, Int64(now.percent) + turn.by))), isMuted: turn.isMuted ?? now.isMuted)
@@ -124,7 +130,10 @@ final class MusicApps {
 
     /// A check has made-up ones.
     var isRunning: (App) -> Bool = { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.id).isEmpty }
-    var run: (String) async -> Answer = MusicApps.script
+    /// A script and what it is given.
+    var run: (String, [String]) async -> Answer = MusicApps.script
+    var isInstalled: (App) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+    var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     private struct State { let app: App, playing: Bool, paused: Bool, title: String, by: String }
 
@@ -133,7 +142,7 @@ final class MusicApps {
         let apps = Self.all.filter(isRunning)
         var states: [State] = [], trouble: FfiPlayed?
         for app in apps {
-            switch await run(Self.source(app, nil)) {
+            switch await run(Self.source(app, nil), []) {
             case .said(let words): states.append(Self.state(app, words))
             case .refused: trouble = trouble ?? .refused(app: app.name)
             case .failed: trouble = trouble ?? .failed(app: app.name)
@@ -144,7 +153,7 @@ final class MusicApps {
         guard let one = playing ?? (play == .play ? states.first(where: \.paused) ?? states.first : nil) else {
             return trouble ?? (apps.isEmpty ? .notOpen : .silent)
         }
-        switch await run(Self.source(one.app, play)) {
+        switch await run(Self.source(one.app, play), []) {
         case .said(let words):
             let now = Self.state(one.app, words)
             // Nothing is in the queue, or the app shows a question.
@@ -153,6 +162,63 @@ final class MusicApps {
         case .refused: return .refused(app: one.app.name)
         case .failed: return .failed(app: one.app.name)
         }
+    }
+
+    /// The app that the user named, or the one that plays, runs or is there.
+    func play(_ song: FfiSong) async -> FfiPlayed? {
+        guard let app = await player(for: song) else { return .noApp(app: song.app.isEmpty ? Self.spotify.name : song.app) }
+        let isSpotify = app.id == Self.spotify.id
+        if isSpotify, song.track.isEmpty, !song.isLookedUp { return nil }
+        if !isSpotify || !song.track.isEmpty {
+            switch await run(isSpotify ? Self.track : Self.ofLibrary, isSpotify ? ["spotify:track:" + song.track] : [song.title, song.by]) {
+            case .said(let words):
+                let now = Self.state(app, words)
+                if now.playing { return .done(play: .play, title: now.title, by: now.by) }
+            case .refused: return .refused(app: app.name)
+            case .failed: break
+            }
+        }
+        guard let search = Self.search(app, song), open(search) else { return .failed(app: app.name) }
+        return .searched(app: app.name)
+    }
+
+    private func player(for song: FfiSong) async -> App? {
+        if !song.app.isEmpty { return Self.all.first { $0.name == song.app && isInstalled($0) } }
+        let running = Self.all.filter(isRunning)
+        if running.count > 1 {
+            for app in running { if case .said(let words) = await run(Self.source(app, nil), []), Self.state(app, words).playing { return app } }
+        }
+        return running.last ?? Self.all.last(where: isInstalled)
+    }
+
+    /// The page of the app that searches for the song. It plays nothing by itself.
+    nonisolated static func search(_ app: App, _ song: FfiSong) -> URL? {
+        let words = [song.title, song.by].filter { !$0.isEmpty }.joined(separator: " ")
+        guard let term = words.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        return URL(string: app.id == spotify.id ? "spotify:search:" + term : "music://music.apple.com/search?term=" + term)
+    }
+
+    nonisolated static let spotify = all[1]
+
+    /// What the user said reaches a script only as something it is given, and never as a part of it.
+    nonisolated static let track = given(spotify, "play track (item 1 of argv)\ndelay 1.5")
+    nonisolated static let ofLibrary = given(all[0], """
+    set wanted to item 1 of argv
+    set singer to item 2 of argv
+    if singer is "" then
+    set found to (every track of library playlist 1 whose name contains wanted)
+    else if wanted is "" then
+    set found to (every track of library playlist 1 whose artist contains singer)
+    else
+    set found to (every track of library playlist 1 whose name contains wanted and artist contains singer)
+    end if
+    if (count of found) is 0 then return "none"
+    play item 1 of found
+    delay 0.7
+    """)
+
+    private nonisolated static func given(_ app: App, _ order: String) -> String {
+        "on run argv\n" + told(app, order) + "\nend run"
     }
 
     private static func state(_ app: App, _ words: String) -> State {
@@ -169,7 +235,11 @@ final class MusicApps {
         case .next: "next track\ndelay 0.7"
         case .previous: "previous track\ndelay 0.7"
         }
-        return """
+        return told(app, order)
+    }
+
+    private nonisolated static func told(_ app: App, _ order: String) -> String {
+        """
         with timeout of 60 seconds
         tell application id "\(app.id)"
         \(order)
@@ -189,10 +259,10 @@ final class MusicApps {
     }
 
     /// In a program of its own, so that nothing here waits for the app or for the question of macOS.
-    @concurrent private nonisolated static func script(_ source: String) async -> Answer {
+    @concurrent private nonisolated static func script(_ source: String, _ given: [String]) async -> Answer {
         let tool = Process(), (said, wrong) = (Pipe(), Pipe())
         tool.executableURL = URL(filePath: "/usr/bin/osascript")
-        tool.arguments = ["-e", source]
+        tool.arguments = ["-e", source] + given
         (tool.standardOutput, tool.standardError) = (said, wrong)
         let status = await withCheckedContinuation { (done: CheckedContinuation<Int32?, Never>) in
             tool.terminationHandler = { done.resume(returning: $0.terminationStatus) }

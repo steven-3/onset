@@ -339,6 +339,7 @@ fn Actor.handle(mut a: Actor, move message: Msg) needs { Ports } {
         .Ask(ask) => a.answer_ask(move ask)
         .Shutdown(reply) => drop_reply(move reply)
         .LogHotkeyArmState { state, reason } => a.emit(.HotkeyArmTransition { state, reason })
+        .LogBuddy { reason } => a.emit(.BuddyFailed { reason })
         .LogUpdate { step, version, reason } => a.emit(.Update { step, version, reason })
         .Lost(lost) => a.handle_lost(lost)
         .CorrectionNoticed(correction) => a.correction_noticed(correction)

@@ -206,11 +206,13 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Dictations | "What did I just dictate?", "What did I say about the landlord?", "Find what I dictated yesterday about the invoice", "Copy my last dictation" | See Dictations from History |
 | The Mac | "How much battery do I have left?", "How full is my disk?", "How is my Mac doing?" | See The Mac itself |
 | Volume | "Turn it up", "A bit quieter", "Set the volume to 40%", "Mute", "Undo that" | The card shows the volume as it is then |
-| Music | "Pause the music", "Play", "Next song" | In Music or Spotify, see The Mac itself |
+| Music | "Pause the music", "Play", "Next song", "Play Looking Back on Spotify" | In Music or Spotify, see The Mac itself |
+| The window in front | "Put it in the center of the screen", "left half", "make it full screen" | It moves, see The Mac itself |
+| What was asked | "What was the first question I asked you?", "What have I asked you today?" | From memory, by rules. A pause of 30 minutes begins a new talk |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Selected text | "Rewrite this nicer", "make this shorter", "fix the grammar", "translate this to Spanish" | The card shows the new text. Replace puts it in place of the selection, Copy takes it along. See The selected text |
 | Lists | "What's next", "what's still open", "did I forget something", "what's on tomorrow", "what's on this week", "what do I have on Friday" | At most five rows from the calendar, the reminders and the threads. A week, a weekend or a day ahead is shown as days, see Showing things. "Show me my week horizontally" puts them beside each other. "What about this week?" is a list too, unless the card has an answer about something else. Up to 14 days ahead (`blood/engine/helper/ask/ahead.blood`) |
-| Grok Bot | "Ask Grok Bot what is new today" | Grok Bot opens with the question in its message box. The user sends it there |
+| Grok Bot | "Ask Grok Bot what is new today", "Ask my Travel Grok Bot if the flight is on time" | Grok Bot opens with the question in its message box. The user sends it there |
 | Duet, a Dot | "Ask Duet to plan my trip", "ask my Dot what's new" | The question is copied and claude.ai/duet or chatgpt.com/dots opens. The user pastes and sends it there. Neither takes a question from another app or gives an answer back (December 2026) |
 | End | "Never mind", Escape unless something is written on the card or a message waits | Nothing |
 
@@ -259,6 +261,9 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 - `LOOK_AT: window` and `LOOK_AT: day`: the same question once more with that. The window needs `helper.read_window`, and without it the card asks for it.
 - `SHOW: {…}` after an answer: a small visual below it, see `ask/board.blood`.
 - "Ask Grok Bot to check" after a talk goes to the service first, which writes the whole question.
+- Grok Bot gets a question that can be understood alone: "about my trip" becomes "What’s the latest on my trip?". The name of one of the user's bots goes in front, because the link opens only the primary one.
+- A sentence that a service wants done and that may not be, or that the rules do not know, is not shown as a failure. The service gets the user's question once more and says in words what is not possible. It can want nothing done then.
+- Why a question got no answer stands in `inflect.log` as `event=buddy.failed`, with one of six words and nothing of what was said.
 
 **What to remember.** "Remember that I fly from Lisbon", "what do you know about me?", "forget that I fly from Lisbon", "forget everything about me" (`ask/facts.blood`). Up to 40 facts in the user's own words, in `buddy-facts.json` in the data folder. All go along with every question.
 
@@ -434,7 +439,16 @@ Not proven: a real voice, and a History of years.
 - **Why not the media keys.** They would reach every app, also a video in a browser, and Onset may send them already. But there is one key for play and pause, and no public API tells whether something plays: "pause" could start music in the middle of a call, and Buddy could not say what he did. The framework that knows is private.
 - **Why macOS asks.** Another app can be controlled only with the user's permission. macOS asks once for each of the two, at the first such order and at no other time. Nothing else in Onset needs it. The entitlement is `com.apple.security.automation.apple-events`.
 - Only an app that runs is asked, so none starts by itself. The one that plays is meant. Buddy reads whether it plays before and after, with the title and the artist for the card. "Pause" with nothing playing does nothing and says so.
-- The scripts are fixed. Nothing that the user said is in them.
+- The scripts are fixed. What the user said reaches one only as an argument (`on run argv`), and never as a part of it.
+- For a minute after Buddy started music, "positive", "it's a positive thing" and "pardon me" pause it: that is what the recognizer makes of "pause it".
+
+**One song** (`ask/song.blood`, `MusicApps.play`). The app that the user names, else the one that plays, runs or is installed.
+
+- *Music* looks in the user's library for the title and the artist, and plays the first that fits.
+- *Spotify* plays only a track whose id it is given. Its search for other programs needs an account for developers, and the free services that knew the ids have closed. So the service that answers questions looks for the page of the song, with its own search or the one that the user connected, and gets the name of the song and nothing else. Only an id from a real address at `open.spotify.com/track/`, after a search, is used.
+- Without an id, and when the library does not have the song, the app opens with the song in its search, and the card says that the user has to click it.
+
+**Moving a window** (`ask/arrange.blood`, `FrontWindow.swift`): to the center, to one half, or over the whole screen without the menu bar and the Dock. It uses the permission for Accessibility that Onset has for pasting. A window that fills a screen of its own stays there. The size is set before and after the place, because macOS holds back a window that would not fit.
 
 Not proven: the real battery card on a MacBook, a change of the real volume, and everything with a real Music or Spotify, including the question of macOS. No check may touch the sound or the music of the person at the Mac. The script for Music was compiled against its dictionary. Spotify was not on the Mac where this was written.
 

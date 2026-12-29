@@ -89,6 +89,12 @@ fn carry_out(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.
             d.keep_order(order, .None)
             to.say(order)
         }
+        "take_trouble" => to.say(d.take_trouble())
+        "find_track" => {
+            let order = d.find_track(onset.ffi.mac.calls.read<u64>(input)?)
+            d.keep_order(order, .None)
+            to.say(order)
+        }
         "take_selection" => {
             let it: Selection = onset.ffi.mac.calls.read(input)?
             let order = d.take_selection(it.found, it.now)

@@ -482,6 +482,17 @@ priv fn words() -> Vec<Word> {
         Word { name: "MUSIC_SILENT", text: onset.core.copy.MUSIC_SILENT.clone() },
         Word { name: "MUSIC_SILENT_ABOUT", text: onset.core.copy.MUSIC_SILENT_ABOUT.clone() },
         Word { name: "MUSIC_REFUSED_ABOUT", text: onset.core.copy.MUSIC_REFUSED_ABOUT.clone() },
+        Word { name: "MUSIC_SEARCHED_ABOUT", text: onset.core.copy.MUSIC_SEARCHED_ABOUT.clone() },
+        Word { name: "WINDOW_CENTER", text: onset.core.copy.WINDOW_CENTER.clone() },
+        Word { name: "WINDOW_LEFT", text: onset.core.copy.WINDOW_LEFT.clone() },
+        Word { name: "WINDOW_RIGHT", text: onset.core.copy.WINDOW_RIGHT.clone() },
+        Word { name: "WINDOW_TOP", text: onset.core.copy.WINDOW_TOP.clone() },
+        Word { name: "WINDOW_BOTTOM", text: onset.core.copy.WINDOW_BOTTOM.clone() },
+        Word { name: "WINDOW_FULL", text: onset.core.copy.WINDOW_FULL.clone() },
+        Word { name: "WINDOW_NONE", text: onset.core.copy.WINDOW_NONE.clone() },
+        Word { name: "WINDOW_NONE_ABOUT", text: onset.core.copy.WINDOW_NONE_ABOUT.clone() },
+        Word { name: "ASKED_NOTHING", text: onset.core.copy.ASKED_NOTHING.clone() },
+        Word { name: "ASKED_ALL", text: onset.core.copy.ASKED_ALL.clone() },
         Word { name: "MAP_WHERE_ABOUT", text: onset.core.copy.MAP_WHERE_ABOUT.clone() },
         Word { name: "ASK_NO_SERVICE", text: onset.core.copy.ASK_NO_SERVICE.clone() },
         Word { name: "ASK_NO_SERVICE_ABOUT", text: onset.core.copy.ASK_NO_SERVICE_ABOUT.clone() },
@@ -755,6 +766,14 @@ priv fn say(s: Say) -> Option<str> {
         "music_song" => .Some(onset.core.copy.music_song(s.text, s.other ?? ""))
         "music_refused" => .Some(onset.core.copy.music_refused(s.text))
         "music_failed" => .Some(onset.core.copy.music_failed(s.text))
+        "music_searched" => .Some(onset.core.copy.music_searched(s.text))
+        "window_failed" => .Some(onset.core.copy.window_failed(s.text))
+        "asked_at" => .Some(onset.core.copy.asked_at(s.text, s.number % 9, s.number % 60))
+        "asked_only" => .Some(onset.core.copy.asked_only(s.number % 6))
+        "ask_latest" => .Some(onset.core.copy.ask_latest(s.text))
+        "ask_about" => .Some(onset.core.copy.ask_about(s.text))
+        "ask_can_you_tell" => .Some(onset.core.copy.ask_can_you_tell(s.text))
+        "ask_named_bot" => .Some(onset.core.copy.ask_named_bot(s.other ?? "Travel", s.text))
         "picture_unknown" => .Some(onset.core.copy.picture_unknown(s.text))
         "picture_credit" => .Some(onset.core.copy.picture_credit(s.other ?? "", s.text))
         "picture_label" => .Some(onset.core.copy.picture_label(s.text, s.other ?? "Ada"))

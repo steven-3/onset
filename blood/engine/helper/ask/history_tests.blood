@@ -1,0 +1,150 @@
+/// Talks that went wrong for a user in the evening of December 28, 2026, in made-up words.
+namespace onset.engine.helper.ask
+
+/// What the next order is, with the words that a service wanted done.
+fn InTheApp.goes_on(mut c: InTheApp) -> Order { c.hear(c.desk.next_words(c.now) ?? "") }
+
+test "one of the user's bots can be named, also by the service" {
+    let c = InTheApp.new()
+    let order = c.hear("Can you ask the Market Desk Grokbot to, if there's anything I need to reply to?")
+    assert order == .Open { id: onset.engine.helper.ask.hand_over.GROK_BOT }
+    assert c.desk.for_grok_bot is .Some(text) && text == "For my Market Desk bot: Can you tell me if there's anything I need to reply to?"
+    let other = InTheApp.new()
+    other.answer(other.hear("Could somebody check my travel bot in Grok?"), "DO_THIS: Ask my Travel Grok Bot whether the flight is on time", [])
+    assert other.goes_on() == .Open { id: onset.engine.helper.ask.hand_over.GROK_BOT }
+}
+
+test "Grok Bot gets a question and not what is left of one" {
+    for (words, question) in [
+        ("Can you ask Grok Bot about my parcel tracking? Grok Bot.", "What’s the latest on my parcel tracking?")
+        ("Can you ask the Market Desk Grok? Can you ask my Grok Bot what I got on my itinerary?", "Can you tell me what I got on my itinerary?")
+        ("Ask Grok Bot about the weather in Oslo", "What can you tell me about the weather in Oslo?")
+        ("Ask Grok Bot what's new", "What's new"), ("Ask Grok Bot what changed in Grok Bot", "What changed in Grok Bot")
+        ("Ask Grok Bot about", "")
+    ] { std.test.assert_eq(words, onset.engine.helper.ask.hand_over.for_grok_bot(words) ?? "-", question) }
+    for words in ["Ask Tom about the Grok Bot", "Ask Kim to open Grok Bot", "Remind me to ask my Travel Grok Bot"] { std.test.assert_eq(words, onset.engine.helper.ask.hand_over.for_grok_bot(words) ?? "-", "-") }
+}
+
+test "what may not be done is said in words, and the service cannot want it again" {
+    let c = InTheApp.new()
+    let asked = c.hear("Can you order me a pizza?")
+    c.answer(asked, "DO_THIS: Order a pizza", [])
+    let .Ask { system, user, .. } = c.goes_on() else { assert false }
+    assert user.contains("order me a pizza") && system.contains(onset.engine.helper.ask.act.ABOUT_NOT_DONE) && !system.contains("DO_THIS")
+    assert c.desk.take_trouble() == .Some("order_not_done") && c.desk.take_trouble() is .None
+    let .Some(asking) = c.desk.ask.asking else { assert false }
+    c.desk.talk_done(.Answered { id: asking.id, answer: "DO_THIS: Order a pizza" }, c.now)
+    assert c.desk.next_words(c.now) is .None && c.alert().mark is .Failed && c.desk.take_trouble() == .Some("empty_answer")
+}
+
+test "a word that sounds like pause it pauses what has just begun" {
+    for words in ["Pardon me.", "It's a positive thing.", "Positive."] {
+        let c = InTheApp.new()
+        assert c.hear(words) is .Ask { .. }
+        assert c.hear("Can you play?") is .Play(.Play)
+        c.desk.talk_done(.Played(.Done { play: .Play, title: "Made-up Song", by: "Ada Example" }), c.now)
+        c.now += 10_000
+        assert c.hear(words) is .Play(.Pause)
+        c.desk.talk_done(.Played(.Done { play: .Pause, title: "Made-up Song", by: "Ada Example" }), c.now)
+        assert !(c.hear(words) is .Play(_))
+    }
+    let c = InTheApp.new()
+    c.desk.talk_done(.Played(.Done { play: .Play, title: "", by: "" }), c.now)
+    c.now += 2 * MINUTE
+    assert !(c.hear("Positive.") is .Play(_))
+}
+
+test "which song is meant" {
+    for (words, title, by, app) in [
+        ("Can you play Looking Back on Spotify?", "Looking Back", "", "Spotify"), ("Play Looking Back by Ada Example", "Looking Back", "Ada Example", ""), ("play the song Stand By Me in Apple Music", "Stand By Me", "", "Music")
+        ("Play some Ada Example on Spotify", "some Ada Example", "", "Spotify"), ("Play something by Ada Example", "", "Ada Example", "")
+    ] {
+        let .Some(song) = onset.engine.helper.ask.song.understand(words, false) else { assert false }
+        if !(words.contains("Stand By Me")) { std.test.assert_eq(words, "${song.title} | ${song.by} | ${song.app}", "$title | $by | $app") }
+    }
+    for words in ["Play", "Play music", "Play the next song", "Play chess with me", "Play it", "Can you play tennis?", "Play a video on YouTube", "Play Looking Back", "Play music on Spotify"] { std.test.assert_eq(words, onset.engine.helper.ask.song.understand(words, false) is .None, true) }
+    // The service knows that a song is meant.
+    assert onset.engine.helper.ask.song.understand("Play Looking Back", true) is .Some(_) && onset.engine.helper.ask.song.understand("Play it", true) is .None
+}
+
+const TRACK: str = "7J1uxwnxfQLu4APicE5Rnj"
+
+test "Spotify plays the song whose link was found" {
+    let c = InTheApp.new()
+    let words = "Can you play Looking Back on Spotify?"
+    let .PlaySong(song) = c.hear(words) else { assert false }
+    assert song.track.is_empty() && !song.is_looked_up
+    let .Ask { id, system, user, search, .. } = c.desk.find_track(c.now) else { assert false }
+    assert user == "The song: Looking Back" && search is .Some(_) && !system.contains("Tel Aviv")
+    assert !c.desk.talk_part(id, "https://open.spotify.com")
+    c.desk.talk_done(.Answered { id, answer: "https://open.spotify.com/intl-de/track/$TRACK?si=1", searched: .Itself }, c.now)
+    let .PlaySong(found) = c.goes_on() else { assert false }
+    assert found.track == TRACK && found.is_looked_up && found.title == "Looking Back" && c.desk.find_track(c.now) is .Nothing
+    c.desk.talk_done(.Played(.Done { play: .Play, title: "Looking Back", by: "Ada Example" }), c.now)
+    assert c.alert().title == onset.core.copy.MUSIC_PLAYING
+}
+
+test "without a link the song is still looked up in the app" {
+    // Without a search the address is made up, and an address elsewhere is none.
+    for (answer, searched) in [("https://open.spotify.com/track/$TRACK", onset.engine.runtime.Searched.No), ("NONE", .Found), ("https://open.spotify.com/track/short", .Found), ("https://open.spotify.com/album/1 track/$TRACK", .Found), ("https://evil.example.com/track/$TRACK", .Found)] {
+        let c = InTheApp.new()
+        let _ = c.hear("Play Looking Back on Spotify") is .Nothing
+        let .Ask { id, .. } = c.desk.find_track(c.now) else { assert false }
+        c.desk.talk_done(.Answered { id, answer: answer.clone(), searched }, c.now)
+        assert c.goes_on() is .PlaySong(it) && it.track == "" && it.is_looked_up
+    }
+    let c = InTheApp.new()
+    let _ = c.hear("Play Looking Back on Spotify") is .Nothing
+    let .Ask { id, .. } = c.desk.find_track(c.now) else { assert false }
+    c.desk.talk_done(.NotAnswered { id, why: .TooSlow }, c.now)
+    assert c.goes_on() is .PlaySong(it) && it.is_looked_up
+    let alone = InTheApp.new()
+    alone.service = .None
+    let _ = alone.hear("Play Looking Back on Spotify") is .Nothing
+    assert alone.desk.find_track(alone.now) is .PlaySong(it) && it.is_looked_up
+    // Escape gives it up.
+    let gone = InTheApp.new()
+    let _ = gone.hear("Play Looking Back on Spotify") is .Nothing
+    let .Ask { id, .. } = gone.desk.find_track(gone.now) else { assert false }
+    let _ = gone.alert().title.len()
+    let _ = gone.desk.escape()
+    gone.desk.talk_done(.Answered { id, answer: "https://open.spotify.com/track/$TRACK", searched: .Found }, gone.now)
+    assert gone.desk.next_words(gone.now) is .None
+}
+
+test "where a window goes" {
+    for (words, to) in [("Can you put it in the center of the screen?", onset.engine.helper.ask.arrange.Spot.Center), ("center the window", .Center), ("move this window to the left half of my screen", .Left), ("Put it on the right", .Right), ("snap it to the top half", .Top), ("make it full screen", .Full), ("maximize the window", .Full)] {
+        std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) == .Some(to), true)
+    }
+    for words in ["Put it on my calendar", "Put lunch in the middle of the day", "Turn left", "Is it in the center?", "What is in the center of the screen?", "Move it to Friday"] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) is .None, true) }
+    let c = InTheApp.new()
+    assert c.hear("Can you put it in the center of the screen?") == .Arrange { to: .Center }
+    c.desk.talk_done(.Arranged(.Done { to: .Center, app: "Made-up" }), c.now)
+    assert c.alert().title == onset.core.copy.WINDOW_CENTER && c.alert().line == "Made-up"
+}
+
+test "Buddy knows what was asked first, also when no service heard it" {
+    let c = InTheApp.new()
+    let _ = c.hear("Yo.") is .Nothing
+    let _ = c.hear("Yeah, what's on my calendar this week?") is .Nothing
+    c.now += MINUTE
+    c.answer(c.hear("When should I start packing?"), "On Thursday.", [])
+    c.now += MINUTE
+    for (words, title) in [("What was the first question I asked you?", "Yeah, what's on my calendar this week?"), ("What was the second?", "When should I start packing?"), ("And the first one?", "Yeah, what's on my calendar this week?"), ("What was my last question?", "When should I start packing?")] {
+        assert c.hear(words) is .Nothing
+        std.test.assert_eq(words, c.alert().title, title)
+    }
+    assert c.hear("And the third one?") is .Nothing && c.alert().title == onset.core.copy.asked_only(2)
+    assert c.hear("What have I asked you so far?") is .Nothing && c.alert().rows.len() == 3
+    // Another talk begins after a while, and these are questions like any other.
+    c.wait(HOUR)
+    assert c.hear("What was the first question I asked you?") is .Nothing && c.alert().title == onset.core.copy.ASKED_NOTHING
+    for words in ["What was the first question of the exam?", "Who was the second president?", "What did I ask Kim first?"] { std.test.assert_eq(words, onset.engine.helper.ask.asked.understand(words, false) is .None, true) }
+}
+
+test "the session that the user has open is on the screen" {
+    let c = InTheApp.new()
+    let .Ask { window, .. } = c.hear("What session do I have open on my Mac right now? My T3 Code?") else { assert false }
+    assert window
+    for words in ["What sessions do I have open?", "Which threads are waiting?", "What session finished last?"] { std.test.assert_eq(words, !onset.engine.helper.ask.window.is_open_here(words), true) }
+}

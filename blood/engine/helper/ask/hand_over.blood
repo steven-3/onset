@@ -6,14 +6,67 @@ const GROK_BOT: str = "grok_bot"
 /// What its link takes.
 const LONGEST: u64 = 1000
 
-priv const ASKING: [str; 3] = [
-    "ask|tell|message|text grok|groc|croc|grock|rock bot|bots|bott that|to|about?"
-    "ask|tell|message|text grokbot|grockbot that|to|about?"
-    "send|give|hand|pass this|it? to grok|groc|grock bot"
-]
+/// As the recognizer writes it.
+priv const BOT: str = "grok|groc|croc|grock|rock bot|bots|bott"
+priv const BOT_IN_ONE: str = "grokbot|grockbot|grokbots|grok-bot"
+/// "My Market Desk Grok Bot": this many words can be the name of one of the user's bots.
+priv const NAME_WORDS: u64 = 4
+
+struct ForBot { name: str = "", question: str }
 
 /// The question for Grok Bot, "" when there is none. None when this is not for Grok Bot.
-fn for_grok_bot(text: str) -> Option<str> { asked_of(text, ASKING) }
+fn for_grok_bot(text: str) -> Option<str> {
+    let it = to_a_bot(text)?
+    if it.name.is_empty() || it.question.is_empty() { return .Some(it.question) }
+    .Some(onset.core.copy.ask_named_bot(it.name, it.question))
+}
+
+priv fn bot_at(words: [onset.engine.helper.ask.words.Word], at: u64) -> Option<u64> { onset.engine.helper.ask.words.furthest(words, at, [BOT, BOT_IN_ONE]) }
+
+/// "Can you ask the Market Desk Grok? Can you ask my Grok Bot what's new?" begins twice, and the second one counts.
+priv fn to_a_bot(text: str) -> Option<ForBot> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let from: u64 = 0
+    for at in 0..all.len() {
+        let is_end = at > 0 && onset.core.strings.ends_with_any(all[at - 1].written, ".?!")
+        if is_end && onset.core.chars.lowercase(onset.engine.helper.ask.words.written(all[from..at])).contains("gro") && in_sentence(all[at..]) is .Some(it) && !it.question.is_empty() { return .Some(it) }
+    }
+    in_sentence(all)
+}
+
+priv fn in_sentence(all: [onset.engine.helper.ask.words.Word]) -> Option<ForBot> {
+    let words = all[onset.engine.helper.ask.wish.core(all).from..]
+    if onset.engine.helper.ask.words.follows(words, 0, "send|give|hand|pass this|it? to my|the?") is .Some(at) && bot_at(words, at) is .Some(end) { return .Some(ForBot { question: question_of(words, end) }) }
+    let start = onset.engine.helper.ask.words.follows(words, 0, "ask|tell|message|text my|the?")?
+    for at in start..=std.num.min(start + NAME_WORDS, words.len()) {
+        if bot_at(words, at) is .Some(end) {
+            // "Ask Tom about Grok Bot"
+            for it in words[start..at] { if it.low is "about" | "to" | "if" | "that" | "whether" | "for" | "and" | "what" | "how" { return .None } }
+            return .Some(ForBot { name: onset.engine.helper.ask.words.written(words[start..at]), question: question_of(words, end) })
+        }
+    }
+    .None
+}
+
+/// What stands after the bot, as a question that can be understood alone.
+priv fn question_of(words: [onset.engine.helper.ask.words.Word], after: u64) -> str {
+    let from = onset.engine.helper.ask.words.follows(words, after, "that|to|for?") ?? after
+    // "… about my trip? Grok Bot."
+    let to = words.len()
+    for at in from..words.len() { if at > from && bot_at(words, at) == .Some(words.len()) && onset.core.strings.ends_with_any(words[at - 1].written, ",.?!;:") { to = at } }
+    if from >= to { return "" }
+    let first = words[from].low
+    if first == "about" {
+        if from + 1 >= to { return "" }
+        let of = onset.engine.helper.ask.words.written(words[from + 1..to])
+        return if words[from + 1].low is "my" | "our" { onset.core.copy.ask_latest(of) } else { onset.core.copy.ask_about(of) }
+    }
+    let rest = onset.engine.helper.ask.words.written(words[from..to])
+    // "What I got on my itinerary" and "if there is anything new" are only parts of a question.
+    let is_part = first is "if" | "whether" || (first is "what" | "when" | "where" | "who" | "how" | "why" | "which" && from + 1 < to && words[from + 1].low is "i" | "we" | "he" | "she" | "they" | "you" | "my" | "the" | "a")
+    if is_part { return onset.core.copy.ask_can_you_tell(rest) }
+    with_capital(rest)
+}
 
 /// An assistant that takes no question from another app. Its page opens, and the question is on the clipboard.
 struct Other { name: str, page: str, asking: [str; 2] }
@@ -38,8 +91,10 @@ priv fn asked_of(text: str, asking: [str]) -> Option<str> {
     let first = if start > 0 && start <= words.len() && words[start - 1].low == "about" { start - 1 } else { start }
     if first >= words.len() { return .Some("") }
     let question = onset.engine.helper.ask.words.written(words[first..])
-    .Some("${onset.core.chars.uppercase(first_of(question))}${question[first_of(question).len()..]}")
+    .Some(with_capital(question))
 }
+
+priv fn with_capital(text: str) -> str { "${onset.core.chars.uppercase(first_of(text))}${text[first_of(text).len()..]}" }
 
 priv fn first_of(text: str) -> str { if text.is_empty() { "" } else { text[..std.text.decode_char(text, 0).len].clone() } }
 

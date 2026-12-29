@@ -286,6 +286,8 @@ final class LiveEngineClient: EngineClient {
     func logHotkeyArmState(_ state: HotkeyArmState, reason: String?) {
         handle.logHotkeyArmState(state: state, reason: reason)
     }
+    func logBuddy(_ reason: String) { handle.logBuddy(reason: reason) }
+
     func logUpdate(_ step: FfiUpdateStep, version: String?, reason: String?) {
         handle.logUpdate(step: step, version: version, reason: reason)
     }

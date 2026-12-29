@@ -339,6 +339,9 @@ public enum FfiPlayed: Hashable, Sendable {
     case silent
     case refused(app: String)
     case failed(app: String)
+    case noApp(app: String)
+    /// The app has the song in its search now.
+    case searched(app: String)
 }
 
 extension FfiPlayed: Decodable {
@@ -350,6 +353,8 @@ extension FfiPlayed: Decodable {
         case "Silent": self = .silent
         case "Refused": self = .refused(app: try it.field("app"))
         case "Failed": self = .failed(app: try it.field("app"))
+        case "NoApp": self = .noApp(app: try it.field("app"))
+        case "Searched": self = .searched(app: try it.field("app"))
         default: throw it.unknown
         }
     }
@@ -362,6 +367,52 @@ extension FfiPlayed: Encodable {
         case .notOpen: try encoder.plain("NotOpen")
         case .silent: try encoder.plain("Silent")
         case .refused(let app): try encoder.variant("Refused") { try $0.put("app", app) }
+        case .failed(let app): try encoder.variant("Failed") { try $0.put("app", app) }
+        case .noApp(let app): try encoder.variant("NoApp") { try $0.put("app", app) }
+        case .searched(let app): try encoder.variant("Searched") { try $0.put("app", app) }
+        }
+    }
+}
+
+/// One song. `app` is "Spotify", "Music" or empty for the one that is there, and `track` the id that Spotify has for it.
+public struct FfiSong: Hashable, Sendable, Codable {
+    public var title: String
+    public var by: String
+    public var app: String
+    public var track: String
+    /// There is no link to come any more.
+    public var isLookedUp: Bool
+    public init(title: String, by: String = "", app: String = "", track: String = "", isLookedUp: Bool = false) {
+        (self.title, self.by, self.app, self.track, self.isLookedUp) = (title, by, app, track, isLookedUp)
+    }
+}
+
+/// Where a window goes.
+public enum FfiWindowPlace: String, Sendable, Codable, CaseIterable { case center = "Center", left = "Left", right = "Right", top = "Top", bottom = "Bottom", full = "Full" }
+
+public enum FfiArranged: Hashable, Sendable {
+    case done(to: FfiWindowPlace, app: String)
+    case noWindow
+    case failed(app: String)
+}
+
+extension FfiArranged: Decodable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Done": self = .done(to: try it.field("to"), app: try it.field("app"))
+        case "NoWindow": self = .noWindow
+        case "Failed": self = .failed(app: try it.field("app"))
+        default: throw it.unknown
+        }
+    }
+}
+
+extension FfiArranged: Encodable {
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .done(to, app): try encoder.variant("Done") { try $0.put("to", to); try $0.put("app", app) }
+        case .noWindow: try encoder.plain("NoWindow")
         case .failed(let app): try encoder.variant("Failed") { try $0.put("app", app) }
         }
     }

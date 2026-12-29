@@ -70,6 +70,7 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset
             let it: ArmState = read(input)?
             e.log_hotkey_arm_state(it.state, it.reason)
         })
+        "log_buddy" => done(to, try { e.log_buddy(read<str>(input)?) })
         "log_update" => done(to, try {
             let it: Update = read(input)?
             e.log_update(it.step, it.version, it.reason)

@@ -342,6 +342,9 @@ fn House.reason_for_log(h: House, raw: Option<str>) -> Option<onset.core.failure
 pub fn Engine.log_hotkey_arm_state(e: Engine, state: onset.core.diagnostics.HotkeyArmState, reason: Option<str>) { e.house.with({ h => h.send(move Msg.LogHotkeyArmState { state, reason: h.reason_for_log(reason) }) }) }
 
 /// One line in the app's log for a step of the updater, which each app runs itself.
+/// Only words of `Desk.take_trouble`.
+pub fn Engine.log_buddy(e: Engine, reason: str) { if reason is "off" | "too_slow" | "offline" | "service_failed" | "empty_answer" | "order_not_done" { e.house.with({ h => h.send(move Msg.LogBuddy { reason: reason.clone() }) }) } }
+
 pub fn Engine.log_update(e: Engine, step: onset.engine.log.UpdateStep, version: Option<str>, reason: Option<str>) { e.house.with({ h => h.send(move Msg.LogUpdate { step, version: version.clone(), reason: h.reason_for_log(reason) }) }) }
 
 /// Tells the engine which app came to the front, by its id and name. The engine never asks for it between dictations. It

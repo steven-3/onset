@@ -94,6 +94,8 @@ pub enum Event {
     HotkeyAction { action: HotkeyAction }
     HotkeyArmTransition { state: onset.core.diagnostics.HotkeyArmState, reason: Option<onset.core.failure.FailureReason> }
     Update { step: UpdateStep, version: Option<str>, reason: Option<onset.core.failure.FailureReason> }
+    /// A question to Buddy got no answer. `reason` is a word of `Desk.take_trouble`.
+    BuddyFailed { reason: str }
     DictationStarted { session: u64, trigger: onset.core.session.RecordingTrigger }
     DictationFirstAudio { session: u64, key_down_to_first_sample_ms: Option<u32> }
     DictationReleased { session: u64 }

@@ -509,9 +509,9 @@ ios = { status = "not-applicable", note = "there is no shortcut to hold", checke
 [[features]]
 id = "buddy-mac"
 group = "ui"
-title = "Blood Buddy tells the battery, the free storage and the volume of the computer, changes the volume, and plays, pauses and skips music"
+title = "Blood Buddy tells the battery, the free storage and the volume of the computer, changes the volume, plays, pauses and skips music, plays one song, and moves the window in front"
 settings = []
-mac = { status = "partial", note = ", with the Blood engine only. Public API alone, and none of it goes to a service. \"Undo that\" puts the volume back. Music and Spotify get play, pause and skip as Apple events, for which macOS asks once each. Other players and videos in a browser are out of reach, because no public API tells whether they play. The name of the Wi-Fi needs the user's location, so Buddy says that he does not know it. Not tried yet with the real volume, a real battery, or a real Music or Spotify", checked = "Tests of the sentences and cards (`blood/engine/helper/ask/mac_tests.blood`). Behavior check with a made-up Mac and made-up players (`apps/macos/Checks/ShowCheck.swift`)" }
+mac = { status = "partial", note = ", with the Blood engine only. Public API alone, and none of it goes to a service. \"Undo that\" puts the volume back. Music and Spotify get play, pause and skip as Apple events, for which macOS asks once each. One song is played from the Music library, or in Spotify when the answering service found its link, and otherwise the app opens with it in its search. Not tried yet with a real window. Other players and videos in a browser are out of reach, because no public API tells whether they play. The name of the Wi-Fi needs the user's location, so Buddy says that he does not know it. Not tried yet with the real volume, a real battery, or a real Music or Spotify", checked = "Tests of the sentences and cards (`blood/engine/helper/ask/mac_tests.blood`). Behavior check with a made-up Mac and made-up players (`apps/macos/Checks/ShowCheck.swift`)" }
 windows = { status = "not-started", note = "the Windows app has no Blood Buddy yet", checked = "" }
 ios = { status = "not-applicable", note = "there is no shortcut to hold", checked = "" }
 

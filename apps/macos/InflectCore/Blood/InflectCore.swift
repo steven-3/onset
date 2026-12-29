@@ -234,6 +234,9 @@ public final class InflectHandle: Sendable {
         try? order("log_hotkey_arm_state", ["state": state, "reason": reason] as Fields)
     }
 
+    /// `reason` is what `FfiHelperDesk.takeTrouble` said.
+    public func logBuddy(reason: String) { try? order("log_buddy", reason) }
+
     public func logUpdate(step: FfiUpdateStep, version: String?, reason: String?) {
         try? order("log_update", ["step": step, "version": version, "reason": reason] as Fields)
     }
@@ -460,6 +463,12 @@ public final class FfiHelperDesk: Sendable {
 
     /// The installed apps, after `FfiTalkOrder.findApp`.
     public func pickApp(apps: [FfiApp], now: UInt64) -> FfiTalkOrder { (try? ask("pick_app", ["apps": apps, "now": now] as Fields)) ?? .nothing }
+
+    /// After `FfiTalkOrder.playSong`, when Spotify is to play it and has no link.
+    public func findTrack(now: UInt64) -> FfiTalkOrder { (try? ask("find_track", now)) ?? .nothing }
+
+    /// Why a question got no answer, once, for the log.
+    public func takeTrouble() -> String? { (try? ask("take_trouble") as String?) ?? nil }
 
     /// After `FfiTalkOrder.readSelection`.
     public func takeSelection(found: FfiSelected, now: UInt64) -> FfiTalkOrder { (try? ask("take_selection", ["found": found, "now": now] as Fields)) ?? .nothing }

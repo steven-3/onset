@@ -348,7 +348,7 @@ extension Behavior {
         func apps(_ players: [String: Player]) -> MusicApps {
             let music = MusicApps()
             music.isRunning = { players[$0.name] != nil }
-            music.run = { source in
+            music.run = { source, _ in
                 for app in MusicApps.all {
                     guard let player = players[app.name] else { continue }
                     if source == MusicApps.source(app, nil) { return player.refuses ? .refused : .said("\(player.how)\nSong of \(app.name)\nAda Example") }
@@ -382,6 +382,66 @@ extension Behavior {
         music.refuses = true
         try await expect(["Music": music], .pause, .refused(app: "Music"))
         print("PASS play, pause and skip: only what plays, and what came of it")
+        try await checkSong()
+        try await checkWindow()
+    }
+
+    /// Nothing plays and no app opens.
+    private static func checkSong() async throws {
+        let music = MusicApps()
+        var ran: [(String, [String])] = [], opened: [String] = [], says = MusicApps.Answer.said("playing\nLooking Back\nAda Example")
+        var installed: Set<String> = ["Music", "Spotify"]
+        music.isRunning = { _ in false }
+        music.isInstalled = { installed.contains($0.name) }
+        music.run = { ran.append(($0, $1)); return says }
+        music.open = { opened.append($0.absoluteString); return true }
+        let song = FfiSong(title: "Looking \"Back\" & more", by: "Ada", app: "Spotify")
+        let came1 = await music.play(song)
+        precondition(came1 == nil && ran.isEmpty, "Spotify has to have the link first")
+        var found = song
+        found.track = "7J1uxwnxfQLu4APicE5Rnj"
+        let came2 = await music.play(found)
+        precondition(came2 == .done(play: .play, title: "Looking Back", by: "Ada Example"))
+        // What was said is given to the script, and is no part of it.
+        precondition(ran.map(\.1) == [["spotify:track:7J1uxwnxfQLu4APicE5Rnj"]] && !ran[0].0.contains("Looking"))
+        found.track = ""
+        found.isLookedUp = true
+        let came3 = await music.play(found)
+        precondition(came3 == .searched(app: "Spotify") && opened == ["spotify:search:Looking%20%22Back%22%20%26%20more%20Ada"], "\(opened)")
+        let own = FfiSong(title: "Looking Back", app: "Music")
+        let came4 = await music.play(own)
+        precondition(came4 == .done(play: .play, title: "Looking Back", by: "Ada Example") && ran.last?.1 == ["Looking Back", ""])
+        says = .said("none")
+        let came5 = await music.play(own)
+        precondition(came5 == .searched(app: "Music") && opened.last == "music://music.apple.com/search?term=Looking%20Back")
+        says = .refused
+        let came6 = await music.play(own)
+        precondition(came6 == .refused(app: "Music"))
+        installed = ["Music"]
+        let came7 = await music.play(song)
+        precondition(came7 == .noApp(app: "Spotify"))
+
+        let buddy = Shown()
+        defer { buddy.agent.stop() }
+        let mac = MacSample()
+        buddy.agent.mac = mac
+        try await buddy.say("Can you play Looking Back on Spotify?")
+        // Nobody answers questions here, so there is no link to come.
+        precondition(mac.songs.count == 2 && mac.songs[1].isLookedUp && buddy.card?.title == "Spotify has it in its search", "\(mac.songs) \(String(describing: buddy.card))")
+        try await buddy.escape()
+        try await buddy.say("Can you put it in the center of the screen?")
+        precondition(mac.spots == [.center] && buddy.card?.title == "In the center" && buddy.card?.line == "Made-up", "\(String(describing: buddy.card))")
+        try await buddy.escape()
+        print("PASS one song by its link, in the library or in the search of its app")
+    }
+
+    private static func checkWindow() async throws {
+        let free = CGRect(x: 100, y: 30, width: 1001, height: 700), size = CGSize(width: 400, height: 300)
+        precondition(FrontWindow.frame(.center, size, on: free) == CGRect(x: 401, y: 230, width: 400, height: 300), "\(FrontWindow.frame(.center, size, on: free))")
+        precondition(FrontWindow.frame(.center, CGSize(width: 2000, height: 300), on: free).width == 1001)
+        for spot in FfiWindowPlace.allCases { precondition(free.contains(FrontWindow.frame(spot, size, on: free)), "\(spot)") }
+        precondition(!FrontWindow.frame(.left, size, on: free).intersects(FrontWindow.frame(.right, size, on: free)))
+        print("PASS where a window goes")
     }
 
     private static func checkShownShot() async throws {

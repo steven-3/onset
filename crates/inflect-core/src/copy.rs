@@ -1583,6 +1583,18 @@ pub const MUSIC_NOT_OPEN_ABOUT: &str = "Buddy can play, pause and skip only in t
 pub const MUSIC_SILENT: &str = "Nothing is playing";
 pub const MUSIC_SILENT_ABOUT: &str = "Buddy sees only Music and Spotify, and no videos.";
 pub const MUSIC_REFUSED_ABOUT: &str = "Allow it in System Settings, then ask again.";
+pub const MUSIC_SEARCHED_ABOUT: &str = "Click the song there to play it.";
+pub const WINDOW_CENTER: &str = "In the center";
+pub const WINDOW_LEFT: &str = "On the left half";
+pub const WINDOW_RIGHT: &str = "On the right half";
+pub const WINDOW_TOP: &str = "On the top half";
+pub const WINDOW_BOTTOM: &str = "On the bottom half";
+pub const WINDOW_FULL: &str = "Fills the screen";
+pub const WINDOW_NONE: &str = "Buddy sees no window to move";
+pub const WINDOW_NONE_ABOUT: &str =
+    "Click the window first. One that fills a screen of its own can’t be moved.";
+pub const ASKED_NOTHING: &str = "You asked nothing yet";
+pub const ASKED_ALL: &str = "What you asked";
 
 /// `what` is "about the landlord yesterday", or empty.
 pub fn recall_title(count: u64, what: &str) -> String {
@@ -1659,6 +1671,36 @@ pub fn music_refused(app: &str) -> String {
 }
 pub fn music_failed(app: &str) -> String {
     format!("{app} didn’t do that")
+}
+pub fn music_searched(app: &str) -> String {
+    format!("{app} has it in its search")
+}
+pub fn window_failed(app: &str) -> String {
+    format!("{app} doesn’t let its window move there")
+}
+/// `number` of `count`, from 1.
+pub fn asked_at(clock: &str, number: u64, count: u64) -> String {
+    format!("Asked at {clock}. Number {number} of {count} in this talk.")
+}
+pub fn asked_only(count: u64) -> String {
+    if count == 1 {
+        "You asked only one thing".to_owned()
+    } else {
+        format!("You asked only {count} things")
+    }
+}
+/// What Grok Bot is asked.
+pub fn ask_latest(of: &str) -> String {
+    format!("What’s the latest on {of}?")
+}
+pub fn ask_about(of: &str) -> String {
+    format!("What can you tell me about {of}?")
+}
+pub fn ask_can_you_tell(rest: &str) -> String {
+    format!("Can you tell me {rest}?")
+}
+pub fn ask_named_bot(name: &str, question: &str) -> String {
+    format!("For my {name} bot: {question}")
 }
 
 /// A question without a service that may answer it.

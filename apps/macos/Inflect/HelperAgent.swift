@@ -617,6 +617,8 @@ final class HelperAgent {
                 self?.did(.turned(before: before, now: now))
             }
         case .play(let play): Task { [weak self, mac] in self?.did(.played(await mac.play(play))) }
+        case .playSong(let song): playSong(song, words)
+        case .arrange(let to): Task { [weak self, mac] in self?.did(.arranged(await mac.arrange(to))) }
         case .look(let id, let of): look(id, of: of)
         case .readSelection: readSelection(words)
         // Only a click gives it, see `replaceSelection`.
@@ -648,6 +650,18 @@ final class HelperAgent {
         }
         desk.talkDone(done: done, now: Self.now)
         refresh()
+        logTrouble()
+    }
+
+    private func logTrouble() { if let reason = desk.takeTrouble() { engine.logBuddy(reason) } }
+
+    /// Spotify needs the link of the song, and the desk gets it from the service that answers.
+    private func playSong(_ song: FfiSong, _ words: String) {
+        Task { [weak self, mac] in
+            let played = await mac.play(song)
+            guard let self else { return }
+            if let played { did(.played(played)) } else { carry(out: desk.findTrack(now: Self.now), words: words) }
+        }
     }
 
     private func shoot(_ of: FfiShotOf, copies: Bool) {

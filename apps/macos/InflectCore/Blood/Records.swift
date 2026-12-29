@@ -2443,6 +2443,7 @@ public enum FfiTalkDone: Hashable, Sendable {
     /// Nil where the volume cannot be changed.
     case turned(before: FfiVolume?, now: FfiVolume?)
     case played(FfiPlayed)
+    case arranged(FfiArranged)
     case looked(id: UInt64, found: FfiFound)
     case replaced(how: FfiReplaced)
     case reminderChanged(changed: Bool)
@@ -2470,6 +2471,7 @@ extension FfiTalkDone: Decodable {
         case "NotAnswered": self = .notAnswered(id: try it.field("id"), why: try it.field("why"))
         case "Turned": self = .turned(before: try it.maybe("before"), now: try it.maybe("now"))
         case "Played": self = .played(try it.field("0"))
+        case "Arranged": self = .arranged(try it.field("0"))
         case "Looked": self = .looked(id: try it.field("id"), found: try it.field("found"))
         case "Replaced": self = .replaced(how: try it.field("how"))
         case "ReminderChanged": self = .reminderChanged(changed: try it.field("changed"))
@@ -2499,6 +2501,7 @@ extension FfiTalkDone: Encodable {
         case let .notAnswered(id, why): try encoder.variant("NotAnswered") { try $0.put("id", id); try $0.put("why", why) }
         case let .turned(before, now): try encoder.variant("Turned") { try $0.put("before", before); try $0.put("now", now) }
         case .played(let it): try encoder.variant("Played") { try $0.put("0", it) }
+        case .arranged(let it): try encoder.variant("Arranged") { try $0.put("0", it) }
         case let .looked(id, found): try encoder.variant("Looked") { try $0.put("id", id); try $0.put("found", found) }
         case let .replaced(how): try encoder.variant("Replaced") { try $0.put("how", how) }
         case let .reminderChanged(changed): try encoder.variant("ReminderChanged") { try $0.put("changed", changed) }
@@ -2619,6 +2622,9 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case ask(id: UInt64, system: String, user: String, search: FfiQuestionSearch?, window: Bool)
     case turn(FfiTurn)
     case play(FfiPlay)
+    /// For Spotify without a link, `FfiHelperDesk.findTrack` comes first.
+    case playSong(FfiSong)
+    case arrange(to: FfiWindowPlace)
     /// For `Engine.look`, and its `id` comes back with what was found.
     case look(id: UInt64, of: FfiLook)
     /// For `FfiEngine.selection`, and `FfiHelperDesk.takeSelection` gets what it finds.
@@ -2647,6 +2653,8 @@ extension FfiTalkOrder: Decodable {
         case "Ask": self = .ask(id: try it.field("id"), system: try it.field("system"), user: try it.field("user"), search: try it.maybe("search"), window: try it.field("window"))
         case "Turn": self = .turn(try it.field("0"))
         case "Play": self = .play(try it.field("0"))
+        case "PlaySong": self = .playSong(try it.field("0"))
+        case "Arrange": self = .arrange(to: try it.field("to"))
         case "Look": self = .look(id: try it.field("id"), of: try it.field("of"))
         case "ReadSelection": self = .readSelection
         case "Replace": self = .replace(place: try it.field("place"), old: try it.field("old"), text: try it.field("text"))
