@@ -42,6 +42,10 @@ pub fn line(at_ms: u64, event: onset.engine.log.Event) -> str {
         .DictationFirstAudio { session, key_down_to_first_sample_ms } => out.push("dictation.first_audio session=$session key_down_to_first_sample_ms=${or_invalid(key_down_to_first_sample_ms)}")
         .DictationReleased { session } => out.push("dictation.released session=$session")
         .DictationTranscribed { session, audio_ms, stt_ms, char_count } => out.push("dictation.transcribed session=$session audio_ms=$audio_ms stt_ms=$stt_ms char_count=$char_count")
+        .DictationHeard { session, sound, own_voice } => {
+            out.push("dictation.heard session=$session recorded_ms=${sound.recorded_ms} unheard_end_ms=${sound.end_ms}")
+            out.push(" end_db=${sound.end_db} voice_db=${sound.voice_db} quiet_db=${sound.quiet_db} own_voice=$own_voice")
+        }
         .DictationPolished { session, polish_ms, char_count } => out.push("dictation.polished session=$session polish_ms=$polish_ms char_count=$char_count")
         .DictationStyle { session, style, rule, mode, bundle_id } => {
             let name = if style is .Some(chosen) { chosen.as_str() } else { "selected" }

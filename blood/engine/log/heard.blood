@@ -1,0 +1,46 @@
+/// How loud the parts of a recording are, for the log. No sound and no word is in it.
+namespace onset.engine.log
+
+/// Loudness in whole dB below the loudest a sample can be. `NOTHING` is digital silence.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Heard {
+    pub recorded_ms: u64
+    /// What came after the last sound that was taken for a voice.
+    pub end_ms: u64
+    /// The loudest 100 ms of that.
+    pub end_db: i64 = NOTHING
+    /// The loudest 100 ms of the last seconds of the voice.
+    pub voice_db: i64 = NOTHING
+    /// The quietest 100 ms of all.
+    pub quiet_db: i64 = NOTHING
+}
+
+pub const NOTHING: i64 = -120
+const PART: u64 = 1_600
+const VOICE: u64 = 5 * 16_000
+
+/// `end` is where the last voice ended in `samples`. 0 when there was none.
+pub fn heard(samples: [f32], end: u64) -> Heard {
+    let until = std.num.min(end, samples.len())
+    let (_, after) = range(samples[until..])
+    let (_, voice) = range(samples[until.saturating_sub(VOICE)..until])
+    let (quiet, _) = range(samples)
+    Heard { recorded_ms: samples.len() / 16, end_ms: (samples.len() - until) / 16, end_db: after, voice_db: voice, quiet_db: quiet }
+}
+
+/// The quietest and the loudest part.
+priv fn range(samples: [f32]) -> (i64, i64) {
+    let (least, most) = (std.f32.INFINITY, 0.0f32)
+    for i in 0..samples.len() / PART {
+        let power: f32 = 0.0
+        for s in samples[i * PART..(i + 1) * PART] { power += s * s }
+        least = std.f32.min(least, power)
+        most = std.f32.max(most, power)
+    }
+    if samples.len() < PART { (NOTHING, NOTHING) } else { (decibels(least), decibels(most)) }
+}
+
+priv fn decibels(power: f32) -> i64 {
+    let mean = power / PART.to_f32()
+    if mean <= 1e-12 { NOTHING } else { (10.0 * mean.log10()).round().to_i64() }
+}

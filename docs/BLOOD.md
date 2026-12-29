@@ -631,3 +631,7 @@ Waits for the step that needs it:
 
 - Leaving a process at once (`end_process.rs`) and replacing files with a second try (`fs_ops.rs`) go to `onset.os`.
 - A release build has to write `blood/core/build_values.blood` as it sets `ONSET_VERSION`, `ONSET_BUILD` and `ONSET_CHANNEL` for Rust.
+
+## When words are missing
+
+After each dictation the log has a line `dictation.heard`, in numbers alone. `recorded_ms` beside the time between `dictation.started` and `dictation.released` says whether the microphone sent everything. `unheard_end_ms` is what came after the last sound that was taken for a voice, and `end_db` how loud that was: near `voice_db` it was most likely words, near `quiet_db` silence, and -120 is a microphone that sent nothing. `own_voice` is the setting Write only my voice. When little of the end is unheard and there are far fewer characters than about 12 for each second of `audio_ms`, the words were lost after that: by this setting or by the recognizer.

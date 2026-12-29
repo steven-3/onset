@@ -100,6 +100,9 @@ pub enum Event {
     DictationFirstAudio { session: u64, key_down_to_first_sample_ms: Option<u32> }
     DictationReleased { session: u64 }
     DictationTranscribed { session: u64, audio_ms: u32, stt_ms: u32, char_count: u32 }
+    /// How much sound a dictation had, and what of its end was not taken for a voice. Numbers alone, to tell words that
+    /// were missed from silence and from a microphone that sent nothing.
+    DictationHeard { session: u64, sound: Heard, own_voice: bool }
     DictationPolished { session: u64, polish_ms: u32, char_count: u32 }
     /// The style an app rule chose, or the selected mode. Names the app by its bundle id only.
     DictationStyle {

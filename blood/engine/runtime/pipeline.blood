@@ -247,7 +247,7 @@ fn Actor.transcribe(mut a: Actor, session: onset.core.ids.SessionId) needs { Por
 /// The recording that waits for the model is not wanted any more.
 fn Actor.let_go_of_pending(mut a: Actor) needs { onset.core.ports.SttEngine } { if move std.mem.replace(mut a.pending, .None) is .Some(it) { end_captured(move captured_of(move it)) } }
 
-struct Transcribing { pending: Pending, turn: u64 }
+struct Transcribing { pending: Pending, turn: u64, own_voice: bool }
 
 fn drop_transcribing(move t: Transcribing) {
     let Transcribing { pending, .. } = move t
@@ -259,11 +259,11 @@ fn Actor.start_transcription(a: Actor, move pending: Pending) needs { onset.core
     let turn = onset.core.ports.SttInterrupt.turn()
     let session = pending.captured.session
     let live = pending.live.share()
-    a.start_or_lose(Hire { name: "stt", lost: .Transcript { session } }, .Some(live), move Work.Transcribe(Transcribing { pending, turn }))
+    a.start_or_lose(Hire { name: "stt", lost: .Transcript { session } }, .Some(live), move Work.Transcribe(Transcribing { pending, turn, own_voice: a.settings.own_voice }))
 }
 
-fn transcribe_the_recording(e: Errand, h: House, move t: Transcribing) needs { onset.core.ports.SttEngine } {
-    let Transcribing { pending, turn } = move t
+fn transcribe_the_recording(e: Errand, h: House, move t: Transcribing) needs { onset.core.ports.SttEngine, std.sys.Clock } {
+    let Transcribing { pending, turn, own_voice } = move t
     let Pending { captured, options, live } = move pending
     let Captured { session, recorded, stream, .. } = move captured
     let (result, is_unheard) = live.with({ l => recorded.with({ r =>
@@ -272,8 +272,10 @@ fn transcribe_the_recording(e: Errand, h: House, move t: Transcribing) needs { o
     }) })
     leave_live(move live)
     let unheard: Option<Shared<Recorded>> = if is_unheard { .Some(recorded.share()) } else { .None }
-    Shared.release(move recorded)
     h.send(move Msg.TranscriptDone(Transcribed { session, result, unheard }))
+    // After the words are on their way, so that nobody waits for it.
+    recorded.with({ r => h.emit(.DictationHeard { session: session.number, sound: onset.engine.log.heard(r.samples, if r.speech is .Some(speech) { speech.end } else { 0 }), own_voice }) })
+    Shared.release(move recorded)
 }
 
 /// How a recording is transcribed.
