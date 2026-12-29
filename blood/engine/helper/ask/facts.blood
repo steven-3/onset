@@ -45,9 +45,11 @@ fn understand(text: str) -> Option<Wish> {
     .Some(.Keep("${onset.core.chars.uppercase(fact[..first])}${fact[first..]}"))
 }
 
-/// "Don't forget that I have to call mom tomorrow" is a wish for a reminder, and "that I swim every Friday" is not.
+/// "Don't forget that I have to call mom tomorrow" is a wish for a reminder, and "remember that I'm off on Friday" is not.
 fn is_for_a_day(text: str) -> bool {
     let has_day = false
+    let all = onset.engine.helper.ask.words.words_of(text)
+    if onset.engine.helper.ask.words.follows(all, onset.engine.helper.ask.wish.core(all).from, KEEP[2]) is .None { return false }
     for it in onset.engine.helper.ask.words.words_of(text) {
         match it.low {
             "every" | "each" | "always" | "usually" => return false

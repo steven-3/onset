@@ -188,7 +188,7 @@ struct Next { words: str, how: Forced }
 @derive(Copy, Eq)
 enum Forced {
     /// The sentence of the service, for the rules. `is_careful`: see `act.is_safe`. The others: see `act.may_do`.
-    Act { is_careful: bool, has_others: bool, names_grok: bool }
+    Act { is_careful: bool, has_others: bool, names_grok: bool, wants_kept: bool }
     /// The question once more, with the window or with the day.
     Seeing { window: bool, day: bool }
 }
@@ -563,7 +563,7 @@ fn onset.engine.helper.Desk.ask_service(mut d: onset.engine.helper.Desk, words: 
     if (d.ask.earlier.is_private || !d.ask.earlier.tool.is_empty()) && is_new && !onset.engine.helper.ask.question.is_about_the_day(words) { d.ask.earlier = Earlier {} }
     if d.ask.earlier.exchanges.is_empty() || !d.ask.earlier.is_private {
         // Also what was said before this card.
-        let along = d.ask.past.along(name, !is_new, now)
+        let along = d.ask.past.along(name, !is_new, onset.engine.helper.ask.question.points_back(words), now)
         if !along.exchanges.is_empty() { d.ask.earlier = Earlier { exchanges: along.exchanges, service: name.clone(), is_private: along.is_private, tool: along.tool.clone(), is_of_others: along.is_of_others, is_about_the_day: d.ask.earlier.is_about_the_day || along.is_of_the_day, is_about_the_window: d.ask.earlier.is_about_the_window || along.is_of_the_window } }
     }
     let is_seen = needs_window || d.ask.earlier.is_about_the_window || onset.engine.helper.ask.window.is_asked_about(words, !d.ask.earlier.exchanges.is_empty())
@@ -602,15 +602,15 @@ priv fn onset.engine.helper.Desk.acts(d: onset.engine.helper.Desk, is_private: b
 }
 
 /// The service wants something done, or to see more, before the question is answered. `true` when that comes next.
-priv fn onset.engine.helper.Desk.goes_on(mut d: onset.engine.helper.Desk, asked: Asking, answer: str, has_searched: bool) -> bool {
+priv fn onset.engine.helper.Desk.goes_on(mut d: onset.engine.helper.Desk, asked: Asking, answer: str, has_searched: bool, tool: str) -> bool {
     if !asked.can_act { return false }
     let .Some(act) = onset.engine.helper.ask.act.read(answer) else { return false }
     let names_grok = onset.core.chars.lowercase(asked.words).contains("grok") || d.ask.earlier.exchanges.any({ it => onset.core.chars.lowercase(it.question).contains("grok") })
     let has_others = d.ask.earlier.is_of_others
-    if asked.is_private && d.ask.keeping.take() is .Some(it) { d.ask.keeping = .Some(Keeping { is_private: true, ..it }) }
+    if d.ask.keeping.take() is .Some(it) { d.ask.keeping = .Some(Keeping { is_private: it.is_private || asked.is_private || !asked.tool.is_empty() || !tool.is_empty(), is_of_others: it.is_of_others || has_others || has_searched, ..it }) }
     d.ask.next = .Some(match act {
         // The pages of a search are of other people too.
-        .Say(sentence) => Next { words: sentence, how: .Act { is_careful: asked.is_private || has_searched || !asked.tool.is_empty(), has_others, names_grok } }
+        .Say(sentence) => Next { words: sentence, how: .Act { is_careful: asked.is_private || has_searched || !asked.tool.is_empty(), has_others, names_grok, wants_kept: onset.engine.helper.ask.facts.understand(asked.words) is .Some(.Keep(_)) } }
         .SeeWindow => if asked.is_about_the_window { return false } else { Next { words: asked.words.clone(), how: .Seeing { window: true, day: asked.is_about_the_day } } }
         .SeeDay => if asked.is_about_the_day { return false } else { Next { words: asked.words.clone(), how: .Seeing { window: asked.is_about_the_window, day: true } } }
     })
@@ -656,11 +656,11 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
     if d.ask.forced is .Some(.Seeing { .. }) { return d.ask_service(words, service, earlier, zone, now) }
-    if d.ask.forced is .Some(.Act { is_careful, has_others, names_grok }) && (if is_careful { !onset.engine.helper.ask.act.is_safe(words, zone.day(now)) } else { opens_a_page(words) || !onset.engine.helper.ask.act.may_do(words, has_others, names_grok) }) { return d.ask_service(words, service, earlier, zone, now) }
+    if d.ask.forced is .Some(.Act { is_careful, has_others, names_grok, wants_kept }) && (if is_careful { !onset.engine.helper.ask.act.is_safe(words, zone.day(now)) } else { opens_a_page(words) || !onset.engine.helper.ask.act.may_do(words, has_others, names_grok, wants_kept) }) { return d.ask_service(words, service, earlier, zone, now) }
     if has_rung && is_heard(words) { return .Nothing }
     if unfinished is .Some(before) && now < before.until && d.finish(before.wish, words, zone, now) is .Some(order) { return order }
     // "Ask Grok Bot to check": what, only the service knows from what was said before.
-    let is_whole = d.ask.forced is .Some(_) || service is .None || d.ask.past.along(service ?? "", true, now).exchanges.is_empty()
+    let is_whole = d.ask.forced is .Some(_) || service is .None || d.ask.past.along(service ?? "", true, true, now).exchanges.is_empty()
     if onset.engine.helper.ask.hand_over.for_grok_bot(words) is .Some(question) && (is_whole || question.is_empty() || onset.engine.helper.ask.question.stands_alone(question)) {
         if d.hand_over(question) { return .Open { id: onset.engine.helper.ask.hand_over.GROK_BOT } }
         d.ask.show(onset.engine.helper.ask.hand_over.refused(d.has_grok_bot), now)
@@ -906,7 +906,7 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         .Answered { id, answer, sources, searched, tool } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             let has_searched = !(searched is .No) || !sources.is_empty()
-            if d.goes_on(asked, answer, has_searched) { return }
+            if d.goes_on(asked, answer, has_searched, tool) { return }
             let taken = if asked.can_act { onset.engine.helper.ask.board.take(answer) } else { onset.engine.helper.ask.board.Taken { text: answer.clone(), board: .None } }
             let text = onset.engine.helper.ask.question.shown(onset.engine.helper.ask.sources.without_links(if asked.can_act { onset.engine.helper.ask.act.shown(taken.text, false) } else { taken.text.clone() }, false))
             if text.is_empty() {

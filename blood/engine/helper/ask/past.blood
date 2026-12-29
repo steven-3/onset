@@ -46,12 +46,15 @@ struct Along { exchanges: Vec<onset.engine.helper.ask.question.Exchange> = [], i
 
 /// `leans`: the words need the talk before them. A talk about something of the user's own goes along only when it is the
 /// last one, with those right before it that this service answered, and what a tool gave only when the last one is of
-/// that tool too. So a question about the world stays one that may be looked up.
-fn Past.along(p: Past, service: str, leans: bool, now: u64) -> Along {
+/// that tool too. `points`: they point at it, as "is that enough?" does. What Onset did itself goes along only then, and for
+/// ten minutes. So a question about the world stays one that may be looked up.
+fn Past.along(p: Past, service: str, leans: bool, points: bool, now: u64) -> Along {
     let known = [it.clone() for it in p.talks if now.saturating_sub(it.at) < TWO_HOURS && (it.service.is_empty() || it.service == service)]
+    // What Onset did itself, only for words that point at it, and not for long.
+    while !known.is_empty() && known[known.len() - 1].is_private && known[known.len() - 1].service.is_empty() && !(points && now.saturating_sub(known[known.len() - 1].at) < STILL_ABOUT_IT) { known.truncate(known.len() - 1) }
     if known.is_empty() { return Along {} }
     let last = known[known.len() - 1].clone()
-    let tool = if leans && !last.is_private { last.tool.clone() } else { "" }
+    let tool = if leans && !last.is_private && (points || now.saturating_sub(last.at) < STILL_ABOUT_IT) { last.tool.clone() } else { "" }
     // Where the private talks begin that go along.
     let from = known.len()
     if leans && last.is_private {

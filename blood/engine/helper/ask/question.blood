@@ -184,6 +184,14 @@ fn stands_alone(text: str) -> bool {
     true
 }
 
+/// Whether the words point at what was just there. "Last night" and "are there flights" do not.
+fn points_back(text: str) -> bool {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    if onset.engine.helper.ask.words.follows(words, 0, "and|or|but|so|then|also|what_about|how_about|why") is .Some(_) { return true }
+    for from in 0..words.len() { if onset.engine.helper.ask.words.follows(words, from, "it|its|that|thats|this|these|those|them|they") is .Some(_) { return true } }
+    false
+}
+
 /// What the service gets: the instructions and the message.
 @derive(std.Json, Eq)
 struct Asked { system: str, user: str }

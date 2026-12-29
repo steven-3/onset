@@ -58,7 +58,7 @@ priv fn name_of(order: Order) -> Option<str> {
 
 /// A talk under way. With `is_saved` it goes into the file, and otherwise only into `past`.
 /// `is_private`: the service had something of the user's own when it asked for what was done.
-struct Keeping { talk: Kept, is_saved: bool, is_private: bool = false }
+struct Keeping { talk: Kept, is_saved: bool, is_private: bool = false, is_of_others: bool = false }
 
 /// Before `talked`. Answers with the talk before it, when that never came to an end.
 pub fn onset.engine.helper.Desk.keep_words(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, now: u64) -> Option<Kept> {
@@ -73,7 +73,7 @@ pub fn onset.engine.helper.Desk.keep_words(mut d: onset.engine.helper.Desk, word
 pub fn onset.engine.helper.Desk.keep_order(mut d: onset.engine.helper.Desk, order: Order, service: Option<str>) {
     let .Some(it) = d.ask.keeping.take() else { return }
     if name_of(order) is .Some(name) { it.talk.did = name }
-    if order is .Ask { .. } && service is .Some(name) { it.talk.service = .Some(name.clone()) }
+    if order is .Ask { .. } && d.ask.asking is .Some(asking) { it.talk.service = .Some(asking.service.clone()) }
     d.ask.keeping = .Some(it)
 }
 
@@ -84,14 +84,14 @@ pub fn onset.engine.helper.Desk.kept(mut d: onset.engine.helper.Desk) -> Option<
     // The first card of a live chat only says that he listens.
     if d.ask.card is .Some(card) && !(card.until is .None && card.alert.title == onset.core.copy.CHAT_OPEN) {
         let alert = card.alert.clone()
-        d.ask.remember(it.talk, alert, it.is_private)
+        d.ask.remember(it.talk, alert, it.is_private, it.is_of_others)
         it.talk.card = .Some(KeptCard { mark: alert.mark, title: alert.title, what: alert.what, line: alert.line, rows: alert.rows, sources: [page.url.clone() for page in card.sources] })
     }
     if it.is_saved { .Some(it.talk) } else { .None }
 }
 
 /// For the questions that follow.
-priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert, was_private: bool) {
+priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert, was_private: bool, was_of_others: bool) {
     // The text of the user stays with its card, and a card about a thread has its own.
     if a.earlier.rewrite is .Some(_) || a.last_number > 0 || alert.mark is .Hint | .Failed | .Off { return }
     // Not even the question about what was dictated goes to a service.
@@ -110,6 +110,6 @@ priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert, w
         is_of_the_day
         is_of_the_window: a.earlier.is_about_the_window
         tool: a.earlier.tool.clone()
-        is_of_others: a.earlier.is_of_others
+        is_of_others: was_of_others || a.earlier.is_of_others
     })
 }

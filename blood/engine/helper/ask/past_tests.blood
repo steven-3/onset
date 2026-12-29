@@ -279,3 +279,43 @@ test "what is for a day is no fact, and the list of facts is not about the day" 
     let .Ask { user, .. } = c.hear("Is that a nice city?") else { assert false }
     assert !user.contains("Tel Aviv-Yafo")
 }
+
+test "after something that Onset did itself, questions about the world are still looked up" {
+    for words in ["Who won the Lakers game last night?", "Are there direct flights from Lisbon to Oslo?", "Lakers score?", "Bitcoin price", "Which phone has the best camera?"] {
+        for minutes in [1u64, 90] {
+            let c = InTheApp.new()
+            let _ = c.hear("Set a timer for 10 minutes")
+            c.wait(minutes * MINUTE)
+            let order = c.hear(words)
+            assert !(order is .Ask { user, search, .. } && (search is .None || user.contains("timer")))
+        }
+    }
+    let c = InTheApp.new()
+    let _ = c.hear("Set a timer for 10 minutes")
+    c.wait(MINUTE)
+    assert c.hear("Is that enough for pasta?") is .Ask { user, .. } && user.contains("10")
+    let after = InTheApp.new()
+    after.answer(after.hear("What would a flight to Oslo cost?"), "About $200.", ["https://fares.example.com"])
+    let _ = after.hear("Set a timer for 10 minutes")
+    after.wait(20 * MINUTE)
+    assert after.hear("Can you check again?") is .Ask { user, search: .Some(_), .. } && user.contains("Oslo")
+}
+
+test "a reminder made from the answer of a tool or a page keeps where it came from" {
+    let c = InTheApp.new()
+    let .Ask { id, .. } = c.hear("How much money do we have at the bank?") else { assert false }
+    c.desk.talk_done(.Answered { id, answer: "DO_THIS: Remind me tomorrow at 9 to move the 1200 at Made-up Bank", searched: .Tool, tool: "bank" }, c.now)
+    assert c.hear(c.desk.next_words(c.now) ?? "") is .Remind { .. }
+    c.desk.talk_done(.Reminded { id: "r" }, c.now)
+    let _ = c.desk.kept() is .None
+    let (user, may_search) = c.unrelated()
+    assert may_search && !user.contains("1200")
+}
+
+test "what the user wants remembered is kept, also with a day in it" {
+    for words in ["Remember that I'm off on Friday", "Remember that our trash day is Thursday", "Keep in mind that I have no time on Monday"] {
+        let c = InTheApp.new()
+        let _ = c.hear(words)
+        assert c.desk.ask.facts.all.len() == 1
+    }
+}
