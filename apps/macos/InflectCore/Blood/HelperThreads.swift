@@ -198,8 +198,6 @@ public struct FfiQuestionSearch: Hashable, Sendable, Codable {
     public var reads: String
     public var message: String
     public var onlyTool: String
-
-    private enum CodingKeys: String, CodingKey { case itself, asks, reads, message, onlyTool = "only_tool" }
 }
 
 /// A page that the answer on the card cites. The address is always https.
