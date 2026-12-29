@@ -4,15 +4,7 @@ namespace onset.engine.talk_store
 
 /// It is not worth a wait for the disk on the thread of the app, so a power cut may take the last ones.
 pub fn append(path: str, talk: onset.engine.helper.ask.Kept) needs { onset.engine.storage.Files } fails { onset.core.error.InflectError } {
-    let _ = onset.engine.storage.make_parent(path)?
-    try {
-        let file = onset.engine.storage.open_private(path, .ReadWriteCreate)?
-        defer std.sys.Fs.close_quiet(move file)
-        let length = std.sys.Fs.size(file)?
-        // A line that was cut short stays alone on its line.
-        let is_cut = length > 0 && std.sys.Fs.read_exact_at(file, length - 1, 1)?[0] != '\n'
-        let _ = std.sys.Fs.write_at(file, length, "${if is_cut { "\n" } else { "" }}${std.json.encode(talk)}\n")?
-    } catch { why => fail onset.engine.storage.failure("append to", path, why) }
+    onset.engine.storage.append_line(path, std.json.encode(talk))?
 }
 
 pub fn clear(path: str) needs { std.sys.Fs } fails { onset.core.error.InflectError } {

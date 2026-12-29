@@ -2033,6 +2033,49 @@ pub fn brief_leave_now(place: &str) -> String {
     format!("Leave now for {place}.")
 }
 
+// What the services cost (docs/HELPER.md, What it costs).
+pub const SPEND: &str = "AI spend";
+pub const SPEND_TODAY: &str = "Today";
+pub const SPEND_WEEK: &str = "This week";
+pub const SPEND_ALL: &str = "All time";
+pub const SPEND_MONEY: &str = "Spent";
+pub const SPEND_TOKENS: &str = "Tokens";
+pub const SPEND_REQUESTS: &str = "Requests";
+pub const SPEND_SEARCHES: &str = "Web searches";
+pub const SPEND_MODEL: &str = "Model";
+pub const SPEND_IN_PLAN: &str = "In your plan";
+pub const SPEND_FREE: &str = "Free";
+pub const SPEND_UNKNOWN: &str = "No price";
+pub const SPEND_NOTHING: &str = "Nothing counted yet";
+pub const SPEND_NOTHING_ABOUT: &str =
+    "From now on, Buddy counts every request to a service you connect. That uses no tokens.";
+/// `when` is "today", "this week" or "since December 29".
+pub fn spend_title(when: &str) -> String {
+    if when.is_empty() {
+        SPEND.to_owned()
+    } else {
+        format!("{SPEND} {when}")
+    }
+}
+pub fn spend_since(day: &str) -> String {
+    format!("Counted since {day}")
+}
+pub fn spend_in_out(input: &str, output: &str) -> String {
+    format!("{input} in, {output} out")
+}
+pub fn spend_by(buddy: u64) -> String {
+    format!("{buddy} from Buddy")
+}
+/// Requests whose price nobody said.
+pub fn spend_not_priced(count: u64) -> String {
+    let noun = if count == 1 { "request" } else { "requests" };
+    format!("Without the price of {count} {noun}")
+}
+pub fn spend_planned(count: u64) -> String {
+    format!("{count} in your ChatGPT plan")
+}
+pub const SPEND_LISTED: &str = "Estimated from list prices";
+
 #[cfg(test)]
 mod tests {
     use super::*;

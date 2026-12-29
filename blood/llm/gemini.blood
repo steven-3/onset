@@ -85,7 +85,22 @@ struct SaidPart { text: Option<str>, thought: Option<bool> }
 
 @derive(std.Json, Copy)
 @std.Json(rename_all: "camelCase")
-struct Usage { prompt_token_count: Option<u32>, candidates_token_count: Option<u32> }
+struct Usage {
+    prompt_token_count: Option<u32>
+    candidates_token_count: Option<u32>
+    thoughts_token_count: Option<u32>
+    cached_content_token_count: Option<u32>
+    /// What a tool of the service gave the model to read.
+    tool_use_prompt_token_count: Option<u32>
+}
+
+fn Usage.counted(u: Usage) -> onset.core.usage.Usage {
+    onset.core.usage.Usage {
+        input: (u.prompt_token_count ?? 0).to_u64() + (u.tool_use_prompt_token_count ?? 0).to_u64()
+        cached: (u.cached_content_token_count ?? 0).to_u64()
+        output: (u.candidates_token_count ?? 0).to_u64() + (u.thoughts_token_count ?? 0).to_u64()
+    }
+}
 
 @derive(std.Json)
 struct Fault { message: Option<str> }
@@ -174,6 +189,7 @@ pub fn Gemini.complete(mut p: Gemini, req: onset.core.ports.LlmRequest, is_cance
         if chunk.error is .Some(fault) { fail .Llm(fault.message ?? "Gemini stream returned error") }
         has_any = true
         if chunk.usage_metadata is .Some(usage) {
+            out.usage = .Some(usage.counted())
             if usage.prompt_token_count is .Some(_) { out.prompt_tokens = usage.prompt_token_count }
             if usage.candidates_token_count is .Some(_) { out.completion_tokens = usage.candidates_token_count }
         }

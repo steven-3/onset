@@ -466,6 +466,21 @@ priv fn words() -> Vec<Word> {
         Word { name: "RECALL_HIDDEN_ABOUT", text: onset.core.copy.RECALL_HIDDEN_ABOUT.clone() },
         Word { name: "MAC_NAME", text: onset.core.copy.MAC_NAME.clone() },
         Word { name: "MAC_BATTERY", text: onset.core.copy.MAC_BATTERY.clone() },
+        Word { name: "SPEND", text: onset.core.copy.SPEND.clone() },
+        Word { name: "SPEND_TODAY", text: onset.core.copy.SPEND_TODAY.clone() },
+        Word { name: "SPEND_WEEK", text: onset.core.copy.SPEND_WEEK.clone() },
+        Word { name: "SPEND_ALL", text: onset.core.copy.SPEND_ALL.clone() },
+        Word { name: "SPEND_MONEY", text: onset.core.copy.SPEND_MONEY.clone() },
+        Word { name: "SPEND_TOKENS", text: onset.core.copy.SPEND_TOKENS.clone() },
+        Word { name: "SPEND_REQUESTS", text: onset.core.copy.SPEND_REQUESTS.clone() },
+        Word { name: "SPEND_SEARCHES", text: onset.core.copy.SPEND_SEARCHES.clone() },
+        Word { name: "SPEND_MODEL", text: onset.core.copy.SPEND_MODEL.clone() },
+        Word { name: "SPEND_IN_PLAN", text: onset.core.copy.SPEND_IN_PLAN.clone() },
+        Word { name: "SPEND_FREE", text: onset.core.copy.SPEND_FREE.clone() },
+        Word { name: "SPEND_UNKNOWN", text: onset.core.copy.SPEND_UNKNOWN.clone() },
+        Word { name: "SPEND_NOTHING", text: onset.core.copy.SPEND_NOTHING.clone() },
+        Word { name: "SPEND_NOTHING_ABOUT", text: onset.core.copy.SPEND_NOTHING_ABOUT.clone() },
+        Word { name: "SPEND_LISTED", text: onset.core.copy.SPEND_LISTED.clone() },
         Word { name: "MAC_STORAGE", text: onset.core.copy.MAC_STORAGE.clone() },
         Word { name: "MAC_VOLUME", text: onset.core.copy.MAC_VOLUME.clone() },
         Word { name: "MAC_MUTED", text: onset.core.copy.MAC_MUTED.clone() },
@@ -716,6 +731,12 @@ priv fn say(s: Say) -> Option<str> {
         "rewrite_label" => .Some(onset.core.copy.rewrite_label(s.rewrite))
         "helper_count" => .Some(onset.core.copy.helper_count(s.number % 4, (s.number >> 2) % 4, (s.number >> 4) % 4, (s.number >> 6) % 4))
         "helper_more" => .Some(onset.core.copy.helper_more(s.number))
+        "spend_title" => .Some(onset.core.copy.spend_title(s.text))
+        "spend_since" => .Some(onset.core.copy.spend_since(s.text))
+        "spend_in_out" => .Some(onset.core.copy.spend_in_out(s.text, s.other ?? ""))
+        "spend_by" => .Some(onset.core.copy.spend_by(s.number))
+        "spend_not_priced" => .Some(onset.core.copy.spend_not_priced(s.number))
+        "spend_planned" => .Some(onset.core.copy.spend_planned(s.number))
         "helper_waiting_count" => .Some(onset.core.copy.helper_waiting_count(s.number))
         "helper_connected" => .Some(onset.core.copy.helper_connected(s.text))
         "threads_span" => .Some(onset.core.copy.threads_span(s.number % 200_000_000))

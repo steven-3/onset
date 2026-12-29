@@ -75,7 +75,7 @@ pub fn ProviderKind.with_running_model(k: ProviderKind) -> ProviderKind {
 }
 
 /// The host of an https address, and "" for any other.
-priv fn host_of(url: str) -> str {
+pub fn host_of(url: str) -> str {
     let low = onset.core.chars.ascii_lowercase(onset.core.chars.trim(url))
     let rest = low.strip_prefix("https://") ?? ""
     let end = onset.core.strings.find(rest, { c => c == '/' }) ?? rest.len()

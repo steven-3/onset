@@ -1,0 +1,35 @@
+/// What a service counted for one request. It has no word of what was asked or answered.
+namespace onset.core.usage
+
+/// A billionth of a dollar. A price for a million tokens is a whole number of them for each token.
+pub const NANOS_IN_A_DOLLAR: u64 = 1_000_000_000
+
+@derive(std.Json, Copy, Eq)
+pub struct Usage {
+    /// All that the model read, with `cached` and `stored`.
+    pub input: u64 = 0
+    /// What the service still had from a request before, which costs less.
+    pub cached: u64 = 0
+    /// What it keeps for the next one, which costs more.
+    pub stored: u64 = 0
+    /// What the model wrote, with what it thought.
+    pub output: u64 = 0
+    /// How often it searched the web by itself.
+    pub searches: u64 = 0
+    /// The price in billionths of a dollar, where the service says it.
+    pub told_nanos: Option<u64> = .None
+}
+
+/// Some services count the thoughts of a model with its answer and some beside it. Their total has both.
+pub fn output_of(input: u64, output: u64, total: Option<u64>) -> u64 { std.num.max(output, (total ?? 0).saturating_sub(input)) }
+
+/// None for what is no price.
+pub fn nanos_of(dollars: f64) -> Option<u64> { if dollars >= 0.0 && dollars < 1_000_000.0 { .Some((dollars * 1_000_000_000.0).round().to_u64()) } else { .None } }
+
+test "thoughts are counted once, wherever a service puts them" {
+    assert output_of(32, 9, .Some(151)) == 119 && output_of(32, 119, .Some(151)) == 119 && output_of(32, 9, .None) == 9 && output_of(32, 9, .Some(0)) == 9
+}
+
+test "a price is one of these" {
+    assert nanos_of(0.00014) == .Some(140_000) && nanos_of(0.0) == .Some(0) && nanos_of(-1.0) is .None && nanos_of(1e12) is .None
+}

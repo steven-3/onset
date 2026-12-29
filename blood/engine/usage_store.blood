@@ -1,0 +1,53 @@
+/// What each request to a service used and cost, as an append-only file of JSON lines, `model-usage.jsonl`, the newest
+/// last. It has numbers and the names of the service and the model, and no word of what was asked, dictated or answered.
+/// Nothing sends it anywhere. A model on this computer costs nothing and is not in it.
+namespace onset.engine.usage_store
+
+@derive(std.Json, Copy, Eq)
+pub enum Reason {
+    /// A question to him, with all that he asks a service for by himself.
+    Buddy
+    /// What the modes do with a dictation.
+    Dictation
+}
+
+@derive(std.Json, Eq)
+pub struct Entry {
+    /// When it was over, in milliseconds since 1970.
+    pub at: u64
+    pub reason: Reason
+    pub service: str
+    pub model: str
+    /// None for an answer that broke off, and for a service that does not say.
+    @std.Json(omit_empty)
+    pub used: Option<onset.core.usage.Usage> = .None
+    /// By the prices of that day, so what was spent stays the same when they change.
+    pub cost: onset.llm.prices.Cost
+}
+
+/// More than anybody asks in years. Of a larger file the newest part counts.
+const MOST_BYTES: u64 = 64_000_000
+
+pub fn of_answer(config: onset.core.provider.ProviderConfig, reason: Reason, used: Option<onset.core.usage.Usage>, at: u64) -> Entry {
+    let model: str = match config.kind {
+        .LocalLlama { model } => model.text.clone()
+        .OpenAiCompatible { model, .. } | .Anthropic { model, .. } | .Gemini { model, .. } | .ChatGpt { model, .. } => model.clone()
+    }
+    Entry { at, reason, service: config.name.clone(), model, used, cost: onset.llm.prices.cost(config.kind, used ?? onset.core.usage.Usage {}, at) }
+}
+
+/// Of the web, with the user's own key.
+pub fn of_search(at: u64) -> Entry {
+    Entry { at, reason: .Buddy, service: "Parallel", model: "", used: .Some(onset.core.usage.Usage { searches: 1 }), cost: .Listed(onset.llm.prices.PARALLEL_SEARCH) }
+}
+
+pub fn append(path: str, entry: Entry) needs { onset.engine.storage.Files } fails { onset.core.error.InflectError } { onset.engine.storage.append_line(path, std.json.encode(entry))? }
+
+/// The oldest first. A line that nobody can read is left out.
+pub fn read(path: str) -> Vec<Entry> needs { std.sys.Fs } fails { onset.core.error.InflectError } {
+    let .Some(bytes) = onset.engine.storage.read_if_there(path)? else { return [] }
+    let text = std.text.from_utf8_lossy(bytes[bytes.len().saturating_sub(MOST_BYTES)..])
+    let all: Vec<Entry> = []
+    for line in text.split("\n") { if !line.is_empty() && (try std.json.decode<Entry>(line)) is .Ok(it) { all.push(it.clone()) } }
+    all
+}

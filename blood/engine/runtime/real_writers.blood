@@ -17,6 +17,8 @@ pub struct Shelf {
     writers: Mutex<Writing>
     /// The servers with tools for Buddy.
     tools: onset.mcp.hub.Hub
+    /// Where the requests are counted, for one thread at a time.
+    usage: Mutex<str>
 }
 
 /// The account, and the clients nobody uses. These stay when the provider in the settings changes.
@@ -42,7 +44,7 @@ struct OnThisComputer { path: str, model: onset.llm.local.Local }
 linear struct Idle { clients: Vec<onset.llm.factory.Provider> }
 
 /// What the layers here need of the system.
-pub bundle Outside = { onset.llm.factory.System, onset.llm.local.System, onset.llm.chatgpt.account.System, std.sys.Net, onset.os.mac.rsa.System }
+pub bundle Outside = { onset.llm.factory.System, onset.llm.local.System, onset.llm.chatgpt.account.System, std.sys.Net, onset.os.mac.rsa.System, onset.engine.storage.Files }
 
 /// Only the first thread may call it: it reads the environment.
 pub fn Shelf.new(paths: onset.core.paths.DataPaths, endpoints: onset.llm.chatgpt.account.Endpoints) -> Shelf needs { std.sys.Env, onset.llm.local.System } fails { onset.core.error.InflectError } {
@@ -55,11 +57,13 @@ pub fn Shelf.new(paths: onset.core.paths.DataPaths, endpoints: onset.llm.chatgpt
         plan: Mutex.new(Subscription { account: plan, idle: Vec.new_linear() })
         writers: Mutex.new(Writing { made: Vec.new_linear() })
         tools: onset.mcp.hub.Hub.new()
+        usage: Mutex.new(paths.usage_path())
     }
 }
 
 fn end_shelf(move s: Shelf) needs { Outside } {
-    let Shelf { nobody, plan, writers, tools, .. } = move s
+    let Shelf { nobody, plan, writers, tools, usage, .. } = move s
+    let _ = Mutex.into_inner(move usage).len()
     onset.mcp.hub.end(move tools)
     let Writing { made, .. } = Mutex.into_inner(move writers)
     Vec.drain_with(move made, { move it =>
@@ -247,6 +251,7 @@ pub layer Writers.Real: Writers needs { Outside } {
     fn prime(writer: Writer, request: onset.core.ports.LlmRequest) fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<(), onset.core.error.InflectError>>({ s => try s.prime(writer, request) }) ?? .Err(gone()))? }
     fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError } { (writer.shelf.ask<Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>>({ s => try s.complete(writer, request, is_cancelled, on_words) }) ?? .Err(gone()))? }
     fn cancel(writer: Writer) { let _ = writer.shelf.ask({ s => s.cancel(writer) }) }
+    fn has_searched(shelf: ShelfAt) { let _ = shelf.ask({ s => s.count(onset.engine.usage_store.of_search(now_ms())) }) }
 }
 
 /// No config: the system holds Apple's model, for every app, and it has no file.
@@ -346,10 +351,25 @@ fn Shelf.complete(s: Shelf, writer: Writer, request: onset.core.ports.LlmRequest
         return made?
     }
     let .Some(source) = move s.source(writer) else { fail gone() }
-    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = source.with({ it => try s.ask_service(it, request, is_cancelled, on_words) })
+    let has_begun = false
+    let made: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError> = source.with({ it =>
+        let made = try s.ask_service(it, request, is_cancelled, { words =>
+            has_begun = true
+            on_words(words)
+        })
+        // One that was refused or never got there cost nothing. One that broke off did, and nobody says how much.
+        let used: Option<onset.core.usage.Usage> = if made is .Ok(answer) { answer.usage } else { .None }
+        if made is .Ok(_) || has_begun { s.count(onset.engine.usage_store.of_answer(it.config, if request.thinks { .Buddy } else { .Dictation }, used, now_ms())) }
+        made
+    })
     Shared.release_with(move source, end_source)
     made?
 }
+
+/// An answer matters more than its place in the file.
+fn Shelf.count(s: Shelf, entry: onset.engine.usage_store.Entry) needs { Outside } { s.usage.with({ mut path => let _ = (try onset.engine.usage_store.append(path, entry)).is_ok() }) }
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000 }
 
 pub layer Plan.Real: Plan needs { Outside } {
     fn status(shelf: ShelfAt) -> onset.llm.chatgpt.account.Status fails { onset.core.error.InflectError } {

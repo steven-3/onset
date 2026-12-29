@@ -1,0 +1,111 @@
+namespace onset.engine.helper.ask.spend
+
+priv const HOUR: u64 = 60 * 60 * 1000
+priv const DAY: u64 = 24 * HOUR
+/// A Thursday, December 24, at 10:00.
+priv const TEN: u64 = (20_446 + 365) * DAY + 10 * HOUR
+priv const UTC: onset.engine.helper.agenda.Zone = onset.engine.helper.agenda.Zone {}
+
+priv fn says(words: str) -> str {
+    let .Some(it) = understand(words, UTC, TEN) else { return "a question" }
+    let time = if it.is_all { "all" } else if it.when.is_empty() { "overview" } else { it.when.clone() }
+    match it.by { .Nothing => time, .Model => "$time by model", .Day => "$time by day" }
+}
+
+test "what somebody wants to know about the spending" {
+    for (words, wanted) in [
+        ("How much model spend have we done today?", "today"), ("Hey, like, how much model spend have we done today?", "today"), ("How much model spend have we done this past week?", "in the last 7 days"),
+        ("How much model spend have we done today or this past week, since the beginning?", "overview"), ("How much have we spent since the beginning?", "all"), ("How much have I spent on AI this week?", "this week"),
+        ("How much did we spend on AI yesterday?", "yesterday"), ("How much money have we spent on AI models last month?", "last month"), ("What's our AI spend?", "overview"), ("What’s my model spend this month?", "this month"),
+        ("How many tokens have we used today?", "today"), ("How many tokens did you use yesterday?", "yesterday"), ("Token usage this week", "this week"), ("Show me my token usage", "overview"), ("Show me my usage stats", "overview"),
+        ("How much do you cost me?", "overview"), ("How much do you cost me a month?", "in the last 30 days"), ("How much have you cost me so far?", "overview"), ("What did you cost me today?", "today"), ("How much are you costing me per week?", "in the last 7 days"),
+        ("Show me my AI spending by model", "overview by model"), ("How much have we spent this month by day?", "this month by day"), ("How much have we spent on tokens in the last 3 days?", "in the last 3 days"),
+        ("How much have we spent on AI all time?", "all"), ("What's the total AI cost?", "overview"), ("How much did we spend in December?", "in December"), ("How much AI usage have we had today?", "today"), ("How much have we spent?", "overview"),
+        ("Can you tell me how much we've spent on AI today?", "today"), ("How much has the AI assistant cost me this week?", "this week"), ("What have we spent on models this week?", "this week"), ("How much money are we spending on AI?", "overview"),
+    ] { std.test.assert_eq(words, says(words), wanted) }
+}
+
+test "other money and other tokens are a question" {
+    for words in [
+        "How much did I spend on groceries this week?", "How much does a flight to Oslo cost?", "What does Claude cost?", "How much does ChatGPT cost a month?", "How much is the rent?", "What's the budget for the trip?", "How many tokens fit into the context of Claude?",
+        "How much did the dinner cost?", "What's the cost of living in Lisbon?", "How much memory is used?", "What is a token?", "How much have we spent on the kitchen?", "Show me my bill from the dentist", "What did you do today?", "How much money do I have?", "How much did it rain today?",
+        "Remind me to check our AI spend", "What are statistics?", "How much would it cost to train a model?", "How much do you know about AI?", "How much did we do today?", "How many models are there?", "What do you do?",
+    ] { std.test.assert_eq(words, says(words), "a question") }
+}
+
+priv fn entry(at: u64, model: str, cost: onset.llm.prices.Cost, input: u64, output: u64) -> onset.engine.usage_store.Entry {
+    onset.engine.usage_store.Entry { at, reason: .Buddy, service: "Made-up", model: model.clone(), used: .Some(onset.core.usage.Usage { input, output }), cost }
+}
+
+priv const CENT: u64 = 10_000_000
+
+priv fn board(words: str, all: [onset.engine.usage_store.Entry]) -> (str, onset.engine.helper.ask.board.Board) {
+    let .Some(wanted) = understand(words, UTC, TEN) else { assert false }
+    let it = told(wanted, all, UTC, TEN)
+    let .Some(.Board(made)) = it.show else { assert false }
+    ("${it.alert.title}: ${it.alert.line}", made.clone())
+}
+
+test "the sums of today, the week and all of it" {
+    let all = [
+        entry(TEN - 20 * DAY, "a/old-1214", .Told(100 * CENT), 1_000_000, 200_000), entry(TEN - 2 * DAY, "a/new", .Told(30 * CENT), 90_000, 10_000),
+        entry(TEN - DAY, "a/new", .Unknown, 0, 0), entry(TEN - HOUR, "a/new", .Told(CENT / 5), 1_500, 40),
+    ]
+    let (line, it) = board("How much have we spent on AI?", all)
+    std.test.assert_eq("line", line, "AI spend: Without the price of 1 request")
+    std.test.assert_eq("board", it.label, "AI spend. Today, $$0.0020, 1.5K tokens. This week, $$0.30, 102K tokens. All time, $$1.30, 1.3M tokens. old, $$1.00. new, $$0.30")
+    let (line, it) = board("How much have we spent on AI this week?", all)
+    std.test.assert_eq("line", line, "AI spend this week: Without the price of 1 request")
+    let .Bars(days) = it.blocks[1].shape else { assert false }
+    std.test.assert_eq("days", std.text.join(["${it.label} ${it.value}" for it in days], ", "), "Monday $$0, Tuesday $$0.30, Wednesday No price, Today $$0.0020")
+    let (_, it) = board("AI spending by model", all)
+    let .Table(table) = it.blocks[1].shape else { assert false }
+    std.test.assert_eq("models", std.text.join([std.text.join(it.cells, " ") for it in table.rows], ", "), "old 1 1.2M $$1.00, new 3 102K $$0.30")
+    let (_, it) = board("How much have we spent on AI since the beginning?", all)
+    assert it.blocks[1].shape is .Line(points) && points.len() == 21 && points[0].height == 1.0
+}
+
+test "nothing yet, a plan, and prices from a list" {
+    let .Some(wanted) = understand("What do you cost me today?", UTC, TEN) else { assert false }
+    let none = told(wanted, [], UTC, TEN)
+    assert none.alert.mark is .Hint && none.show is .None
+    let (line, it) = board("What do you cost me today?", [entry(TEN - HOUR, "gpt-6-luna", .InPlan, 900, 99)])
+    std.test.assert_eq("plan", line, "AI spend today: ")
+    std.test.assert_eq("figures", it.label, "AI spend today. Spent, In your plan. Tokens, 999, 900 in, 99 out. Requests, 1")
+    let (line, _) = board("What do you cost me today?", [entry(TEN - HOUR, "gpt-6-luna", .InPlan, 900, 99), entry(TEN - HOUR, "claude-haiku-5-5", .Listed(3 * CENT), 900, 99)])
+    std.test.assert_eq("both", line, "AI spend today: 1 in your ChatGPT plan. Estimated from list prices")
+    let (line, _) = board("What did you cost me yesterday?", [entry(TEN - HOUR, "m", .Told(1), 9, 9)])
+    std.test.assert_eq("before", line, "AI spend yesterday: Counted since today")
+}
+
+test "sums are short, and small ones still say something" {
+    for (nanos, words) in [(0u64, "$$0"), (49_999u64, "< $$0.0001"), (140_000u64, "$$0.0001"), (4_250_000u64, "$$0.0043"), (9_990_000u64, "$$0.01"), (9_940_000u64, "$$0.0099"), (310_000_000u64, "$$0.31"), (1_204_500_000_000u64, "$$1,204.50"), (999_996_000u64, "$$1.00")] { std.test.assert_eq("$nanos", money(nanos), words) }
+    for (count, words) in [(0u64, "0"), (812u64, "812"), (1_000u64, "1K"), (12_340u64, "12.3K"), (102_000u64, "102K"), (999_949u64, "1M"), (1_234_567u64, "1.2M"), (45_000_000u64, "45M"), (3_000_000_000u64, "3B")] { std.test.assert_eq("$count", amount(count), words) }
+}
+
+test "names of models are short" {
+    for (model, name) in [("deepseek/deepseek-v4.1-flash-1214", "deepseek-v4.1-flash"), ("gpt-6-luna", "gpt-6-luna"), ("claude-haiku-5-5", "claude-haiku-5-5"), ("", "Made-up")] { std.test.assert_eq(model, model_name(entry(0, model, .Free, 1, 1)), name) }
+}
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []) }
+
+/// As `onset.ffi.mac.desk` does it.
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order {
+    if t.desk.needs_spending(words) { t.desk.know_spending([entry(TEN - 8 * DAY, "a", .Told(50 * CENT), 10, 10), entry(TEN - DAY, "b", .Told(30 * CENT), 10, 10), entry(TEN - HOUR, "a", .Told(CENT), 10, 10)]) }
+    t.desk.talked(words, onset.core.settings.HelperSettings { talk: true, read_window: true, calendar: true, reminders: true }, .Some("Made-up"), UTC, TEN)
+}
+
+test "the card comes without a service, and goes on from there" {
+    let talk = Talk {}
+    for (words, title) in [
+        ("How much have we spent on AI today?", "AI spend today"), ("And yesterday?", "AI spend yesterday"), ("What about this past week?", "AI spend in the last 7 days"), ("By model", "AI spend in the last 7 days"),
+        ("And since the beginning?", "AI spend since December 16"), ("How many tokens have we used?", "AI spend"),
+    ] {
+        assert talk.say(words) is .Nothing
+        let .Some(card) = talk.desk.ask.card else { assert false }
+        std.test.assert_eq(words, card.alert.title, title)
+        assert talk.desk.ask.spending.is_empty()
+    }
+    assert talk.say("How far is the moon?") is .Ask { .. }
+    assert talk.say("How much does a flight to Oslo cost?") is .Ask { .. }
+}

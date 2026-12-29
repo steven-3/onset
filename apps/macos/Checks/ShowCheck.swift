@@ -53,6 +53,7 @@ extension Behavior {
         try await checkShownMap()
         try await checkShownShot()
         try await checkRecall()
+        try await checkSpending()
         try await checkMac()
         try await checkMusic()
     }
@@ -282,6 +283,32 @@ extension Behavior {
         }
         try await Task.sleep(for: .milliseconds(500))
         print("PASS dictations from History: found, copied by a click and by voice, none, History off, and never sent")
+    }
+
+    /// The file is the real one of this check's own folder, and no service is asked.
+    private static func checkSpending() async throws {
+        guard let home = ProcessInfo.processInfo.environment["INFLECT_HOME"], !home.isEmpty else { throw EngineFailure(message: "This check needs a folder of its own") }
+        let file = URL(fileURLWithPath: home).appendingPathComponent("model-usage.jsonl")
+        let buddy = Shown(), engine = buddy.engine, now = HelperAgent.now
+        defer {
+            buddy.agent.stop()
+            try? FileManager.default.removeItem(at: file)
+        }
+        engine.settings.providers = [ProviderConfig(id: "made-up", name: "Made-up", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
+        engine.settings.helper.answers = "made-up"
+        buddy.agent.settingsChanged()
+        try await buddy.say("How much have we spent on AI today?")
+        precondition(buddy.card?.title == "Nothing counted yet" && buddy.threads.show == nil, "\(String(describing: buddy.card))")
+        let line = #"{"at":\#(now),"reason":"Buddy","service":"Made-up","model":"a/b","used":{"input":1500,"output":500},"cost":{"Told":{"0":310000000}}}"#
+        try "\(line)\n".write(to: file, atomically: true, encoding: .utf8)
+        try await buddy.say("How much have we spent on AI today?")
+        guard case .board(let board)? = buddy.threads.show else { throw EngineFailure(message: "No numbers: \(String(describing: buddy.card))") }
+        precondition(board.blocks.count == 1 && buddy.card?.title == "AI spend today" && buddy.spoken.contains("$0.31") && buddy.spoken.contains("1.5K in, 500 out"), buddy.spoken)
+        try await buddy.say("By model")
+        guard case .board(let models)? = buddy.threads.show else { throw EngineFailure(message: "No models: \(String(describing: buddy.card))") }
+        precondition(models.blocks.count == 2 && engine.questions.isEmpty, "\(engine.questions)")
+        try await buddy.escape()
+        print("PASS what the services cost: nothing yet, today, by model, and no service asked")
     }
 
     private static func checkMac() async throws {

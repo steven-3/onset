@@ -102,6 +102,9 @@ pub struct LlmResponse {
     pub completion_tokens: Option<u32>
     /// The addresses that the answer cites, as the service gave them. They are not to be trusted.
     pub sources: Vec<str> = []
+    /// What the service counted, and None when it said nothing. `completion_tokens` is there only where it measures the text.
+    @std.Json(omit_empty)
+    pub usage: Option<onset.core.usage.Usage> = .None
 }
 
 @derive(std.Json, Copy, Eq)

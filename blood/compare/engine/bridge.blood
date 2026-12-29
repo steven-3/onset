@@ -540,7 +540,7 @@ layer onset.engine.adapters.WebSearch.Nowhere: onset.engine.adapters.WebSearch {
 /// Runs an errand of the engine, with Rust for all it asks of the system.
 @export("compare_engine_run")
 pub fn run(errand: u64, step: u32) -> i32 {
-    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.os.homes.Environment, SecretsOfTheProcess } {
         let .Some(number) = onset.engine.runtime.world_of(errand) else { return 1 }
         let .Some(r) = rust_of(number) else { return 1 }
         if shelf_of(number) is .Some(_) {
@@ -640,7 +640,7 @@ fn Rust.answer<T: std.Json + std.Clone>(r: Rust, it: Result<T, onset.core.error.
 
 @export("compare_engine_shut")
 pub fn shut(engine: u64) {
-    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.os.homes.Environment, SecretsOfTheProcess } {
         if move onset.os.context.share_of<Held>(engine) is .Some(own) {
             own.with({ h => h.engine.shutdown() })
             Shared.release_with(move own, drop_held)
@@ -650,7 +650,7 @@ pub fn shut(engine: u64) {
 
 @export("compare_engine_end")
 pub fn end_engine(engine: u64) {
-    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.os.homes.Environment, SecretsOfTheProcess } {
         onset.os.context.take_back_with<Held>(engine, drop_held)
     } }
 }
@@ -690,11 +690,11 @@ fn account(it: onset.llm.chatgpt.account.Status) -> Account {
 /// Calls the function of the engine named `what`. The answer goes to Rust as an `Answer`. 0 when it trapped or the engine is gone.
 @export("compare_engine_call")
 pub fn call(engine: u64, ask: u64, take: u64, world: u64, what: [u8], input: [u8]) -> i32 {
-    provide { std.Unsafe } { provide { Host, Mac, onset.os.homes.Environment, SecretsOfTheProcess } {
+    provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.os.homes.Environment, SecretsOfTheProcess } {
         let .Some(own) = move onset.os.context.share_of<Held>(engine) else { return 0 }
         let r = Rust { ask, take, world }
         if shelf_of(own.with({ h => h.world })) is .Some(_) {
-            provide { std.Unsafe } { provide { Host, Mac, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.os.homes.Environment, SecretsOfTheProcess, onset.engine.runtime.Plan.Real, onset.engine.runtime.Tools.Real } {
+            provide { std.Unsafe } { provide { Host, Mac, onset.os.rights.Rights, onset.engine.runtime.Runner, onset.engine.adapters.Models.Remote(r), onset.os.homes.Environment, SecretsOfTheProcess, onset.engine.runtime.Plan.Real, onset.engine.runtime.Tools.Real } {
                 own.with({ h => dispatch(h.engine, r, std.text.from_utf8_lossy(what), std.text.from_utf8_lossy(input)) })
             } }
             Shared.release_with(move own, drop_held)

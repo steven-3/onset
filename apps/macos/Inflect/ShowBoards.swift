@@ -167,6 +167,7 @@ extension SnapshotRenderer {
             ("board-chat", [inChat(board("fares")), inChat(board("line")), inChat(board("steps")), inChat(board("flights"))]),
             ("week-columns", [turned("What’s on this week?"), turned("What’s on this week?", full), turned("What’s on this week?", long), turned("What’s on this weekend?")]),
             ("week-columns-chat", [inChat(turned("What’s on this week?", long)), inChat(asked("What’s on this week?", long)), inChat(asked("What’s next?", AgendaItems(events: [AgendaSample.event(0, "10:30", "Design review"), AgendaSample.event(0, "20:00", "Wednesday night: trash + bottles/cans/paper to the curb"), AgendaSample.event(1, "9:00", "Dentist")])))]),
+            ("spending", try SpendSample.pictures { asked($0, $1) }),
             ("dictations", [recalled("What did I say about the landlord?", landlord, more: true), recalled("What did I just dictate?", [landlord[2]]),
                             recalled("What did I say about the landlord’s letter last week?", [landlord[2]]), recalled("Copy my last dictation", [landlord[1]], copied: true),
                             recalled("What did I say about the invoice yesterday?", []), looked("What did I just dictate?", .dictations(FfiMemory(isOn: false)))]),
@@ -330,3 +331,32 @@ extension SnapshotRenderer {
     }
 }
 #endif
+
+/// Made-up requests to services, in the file that the engine reads them from.
+@MainActor private enum SpendSample {
+    static func pictures(_ asked: (String, AgendaItems) -> BarPicture?) throws -> [BarPicture?] {
+        // Never beside the file of the person at this Mac.
+        guard let home = ProcessInfo.processInfo.environment["INFLECT_HOME"], !home.isEmpty else { return [] }
+        let file = URL(fileURLWithPath: home).appendingPathComponent("model-usage.jsonl")
+        guard !FileManager.default.fileExists(atPath: file.path) else { return [] }
+        defer { try? FileManager.default.removeItem(at: file) }
+        let models = [("Buddy", "deepseek/deepseek-v4.1-flash-1214", 1), ("Dictation", "openai/gpt-6-luna", 3), ("Buddy", "example/a-model-with-a-rather-long-name", 9)]
+        func write(_ days: Int) throws {
+            let lines = (0..<days).flatMap { day in
+                (0..<(2 + day * 7 % 5)).map { index in
+                    let (reason, model, price) = models[(day + index) % models.count]
+                    let input = 1_400 + 310 * ((day * 5 + index) % 7), output = 90 + 37 * index
+                    let cost = (input * 270 + output * 1_100) * price
+                    return #"{"at":\#(AgendaSample.time(-day, "\(7 + index):10")),"reason":"\#(reason)","service":"OpenRouter","model":"\#(model)","used":{"input":\#(input),"output":\#(output)},"cost":{"Told":{"0":\#(cost)}}}"#
+                }
+            }
+            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        let items = AgendaItems(events: [], reminders: [])
+        let none = asked("How much have we spent on AI?", items)
+        try write(1)
+        let first = asked("What do you cost me today?", items)
+        try write(40)
+        return [none, first] + ["How much have we spent on AI?", "How much have we spent on AI this past week?", "How much have we spent on AI since the beginning?", "How much AI spend by model this month?"].map { asked($0, items) }
+    }
+}

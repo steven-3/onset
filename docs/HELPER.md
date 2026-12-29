@@ -204,6 +204,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | App or page | "Open Spotify", "launch Word", "open my calendar", "open github.com", "go to github dot com" | It opens. See Apps and pages |
 | Thread | "Open the thread that waits" | It opens |
 | Dictations | "What did I just dictate?", "What did I say about the landlord?", "Find what I dictated yesterday about the invoice", "Copy my last dictation" | See Dictations from History |
+| What it costs | "How much have we spent on AI today?", "What do you cost me a month?", "Token usage this week", "AI spend by model", "and yesterday?" | See What it costs |
 | The Mac | "How much battery do I have left?", "How full is my disk?", "How is my Mac doing?" | See The Mac itself |
 | Volume | "Turn it up", "A bit quieter", "Set the volume to 40%", "Mute", "Undo that" | The card shows the volume as it is then |
 | Music | "Pause the music", "Play", "Next song", "Play Looking Back on Spotify" | In Music or Spotify, see The Mac itself |
@@ -435,6 +436,18 @@ Also not proven: a dictation with a real voice into a field of the card, with th
 - With History off the card says that, and looks at nothing. At most 5,000 entries that hold the longest of the words are read, the newest first.
 
 Not proven: a real voice, and a History of years.
+
+## What it costs
+
+Every request to a service is counted, and Buddy answers "how much have we spent on AI today?", "this past week" or "since the beginning". Only the Blood engine does. Counting and answering ask no service, so neither uses a token.
+
+- `Shelf.complete` (`blood/engine/runtime/real_writers.blood`) is the one place through which every request goes: questions to Buddy, with each one that he sends by himself for a search or a tool, and the modes and the slips of dictations. After an answer it adds a line to `model-usage.jsonl` in the data folder (`blood/engine/usage_store.blood`): the time, Buddy or dictation, the service, the model, the tokens in and out, those from a cache, the searches, and the price. No line has a word of what was said or answered. A search with the user's own key for Parallel is a line too. A model on this Mac costs nothing and is not in it.
+- **The price** (`blood/llm/prices.blood`). OpenRouter and Grok say it with each answer. For OpenAI, Anthropic, Gemini, Groq, Cerebras and Together it comes from their price lists, as they were on December 29, 2026, and the card says "Estimated from list prices". Free tokens and discounts are not known. A ChatGPT plan has its answers in the plan. A model without a known price, and an answer that broke off, count as requests, and the card says how many have no price. The price is the one of that day, so a new list changes nothing that was spent.
+- OpenAI, Grok and Groq count a stream only when asked (`stream_options`), the others do it anyway.
+- **The question** (`blood/engine/helper/ask/spend.blood`) is understood by rules, with the times that Dictations from History know, "the past week", "a month" and "since the beginning". "And yesterday?", "by model" and "by day" go on from the card. Other money ("on groceries") stays a question. In other words the service may hand it back as one of its `DO_THIS:` sentences.
+- **The card** is a board that Onset fills in itself: without a time today, this week and all of it, each with its tokens, and the models. With a time the sum, the tokens and the requests, and the days as bars, or as a line when there are more than eight.
+
+Not proven: a bill of a real service beside these numbers, and whether the price that OpenRouter says has a search of its own in it. What was spent before the first line is not known, and the card says since when it counts.
 
 ## The Mac itself
 

@@ -1,0 +1,188 @@
+/// What one request costs. OpenRouter and Grok say it with the answer. For the others it comes from the lists below, which
+/// were read on December 29, 2026:
+/// - https://developers.openai.com/api/docs/pricing
+/// - https://platform.claude.com/docs/en/about-claude/pricing
+/// - https://ai.google.dev/gemini-api/docs/pricing
+/// - https://docs.x.ai/docs/models
+/// - https://console.groq.com/docs/models
+/// - https://inference-docs.cerebras.ai/models/overview
+/// - https://www.together.ai/pricing
+/// - https://docs.parallel.ai/getting-started/pricing
+///
+/// A model that is not on a list has no price here, and nobody guesses one. Several services want more for a request of
+/// more than 100,000 tokens. No request of Onset is that long.
+namespace onset.llm.prices
+
+@derive(std.Json, Copy, Eq)
+pub enum Cost {
+    /// The service said it. In billionths of a dollar, as all of them.
+    Told(u64)
+    /// By the list of the service. Free tokens and discounts of the account are not known.
+    Listed(u64)
+    /// The plan of the user has it.
+    InPlan
+    /// The model runs on a computer of the user.
+    Free
+    Unknown
+}
+
+/// Billionths of a dollar for a token, which is a thousandth of the dollars for a million.
+@derive(Copy)
+priv struct Price { input: u64, cached: u64, stored: u64, output: u64 }
+
+/// Of one search of the web by the service itself.
+priv const SEARCH: u64 = 10_000_000
+/// Of one search with the user's own key for Parallel.
+pub const PARALLEL_SEARCH: u64 = 1_000_000
+/// January 1, 2027, in milliseconds since 1970.
+priv const NEW_YEAR_2027: u64 = 1_798_761_600_000
+
+priv fn price(input: u64, cached: u64, output: u64) -> Option<Price> { .Some(Price { input, cached, stored: input, output }) }
+
+/// Where it costs a quarter more to keep something for the next request.
+priv fn storing(input: u64, cached: u64, output: u64) -> Option<Price> { .Some(Price { input, cached, stored: input + input / 4, output }) }
+
+priv fn openai(model: str) -> Option<Price> {
+    match model {
+        "gpt-6-luna" => storing(100, 10, 500)
+        "gpt-6.3-astra" | "gpt-6.2-astra" => storing(8_000, 400, 40_000)
+        "gpt-6-astra" => storing(10_000, 1_000, 50_000)
+        "gpt-6.2-sol" | "gpt-6.1-sol" => storing(2_000, 100, 10_000)
+        "gpt-6-sol" => storing(2_000, 200, 10_000)
+        "gpt-6.1-terra" => storing(1_000, 50, 5_000)
+        "gpt-5.6-sol" => storing(5_000, 500, 30_000)
+        "gpt-5.6-terra" => storing(2_000, 200, 12_000)
+        "gpt-5.6-luna" => storing(200, 20, 1_200)
+        "gpt-5.5" => price(5_000, 500, 30_000)
+        "gpt-5.4" => price(2_500, 250, 15_000)
+        "gpt-5.4-mini" => price(750, 75, 4_500)
+        "gpt-5.4-nano" => price(200, 20, 1_250)
+        "gpt-5.2" => price(1_750, 175, 14_000)
+        "gpt-5.1" => price(1_250, 125, 10_000)
+        "gpt-4.1-mini" => price(400, 100, 1_600)
+        _ => .None
+    }
+}
+
+priv fn anthropic(model: str) -> Option<Price> {
+    match model {
+        "claude-haiku-5-5" => storing(100, 10, 500)
+        "claude-haiku-4-5" => storing(1_000, 100, 5_000)
+        "claude-sonnet-5-6" | "claude-sonnet-5-5" => storing(2_000, 100, 10_000)
+        "claude-sonnet-5" => storing(2_000, 200, 10_000)
+        "claude-sonnet-4-6" => storing(3_000, 300, 15_000)
+        "claude-opus-5-6" | "claude-opus-5-5" => storing(4_000, 200, 20_000)
+        "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6" | "claude-opus-4-5" => storing(5_000, 500, 25_000)
+        "claude-fable-5-2" => storing(8_000, 200, 40_000)
+        "claude-fable-5-1" => storing(10_000, 250, 50_000)
+        "claude-fable-5" => storing(10_000, 1_000, 50_000)
+        _ => .None
+    }
+}
+
+priv fn gemini(model: str, at: u64) -> Option<Price> {
+    match model {
+        "gemini-3.5-flash-lite" => price(300, 30, 2_500)
+        "gemini-3.8-flash" | "gemini-3.6-flash" => if at < NEW_YEAR_2027 { price(750, 75, 3_750) } else { price(1_500, 150, 7_500) }
+        "gemini-3.1-flash-lite" => price(250, 25, 1_500)
+        _ => .None
+    }
+}
+
+/// Of the services that answer like OpenAI.
+priv fn at_host(host: str, model: str) -> Option<Price> {
+    match host {
+        "api.openai.com" => openai(model)
+        "api.grok.com" | "api.x.ai" => match model {
+            "grok-4.7" | "grok-4.6" => price(2_000, 500, 6_000)
+            "grok-4.5" => price(2_000, 300, 6_000)
+            "grok-4.3" => price(1_250, 200, 2_500)
+            _ => .None
+        }
+        "api.groq.com" => if model == "openai/gpt-oss-120b" { price(330, 170, 710) } else { .None }
+        "api.cerebras.ai" => match model {
+            "qwen-3.8-27b" => price(990, 990, 1_490)
+            "gpt-oss-120b" => price(350, 350, 750)
+            _ => .None
+        }
+        "api.together.ai" => if model == "Qwen/Qwen3.5-9B" { price(170, 170, 250) } else { .None }
+        _ => .None
+    }
+}
+
+/// A search has a price of its own only where that is known.
+priv fn of_search(kind: onset.core.provider.ProviderKind) -> Option<u64> {
+    match kind {
+        .Anthropic { .. } => .Some(SEARCH)
+        .OpenAiCompatible { base_url, .. } => if onset.core.provider.host_of(base_url) == "api.openai.com" { .Some(SEARCH) } else { .None }
+        _ => .None
+    }
+}
+
+/// `at` is in milliseconds since 1970: a list can change on a day that is known.
+pub fn cost(kind: onset.core.provider.ProviderKind, used: onset.core.usage.Usage, at: u64) -> Cost {
+    let found: Option<Price> = match kind {
+        .LocalLlama { .. } => return .Free
+        .ChatGpt { .. } => return .InPlan
+        .Anthropic { model, .. } => anthropic(model)
+        .Gemini { model, .. } => gemini(model, at)
+        .OpenAiCompatible { base_url, model, .. } => {
+            if is_here(base_url) { return .Free }
+            at_host(onset.core.provider.host_of(base_url), model)
+        }
+    }
+    if used.told_nanos is .Some(nanos) { return .Told(nanos) }
+    // A service that counted nothing did not say that it was free.
+    if used.input == 0 && used.output == 0 { return .Unknown }
+    let .Some(price) = found else { return .Unknown }
+    let searches: u64 = if used.searches == 0 { 0 } else if of_search(kind) is .Some(one) { one * used.searches } else { return .Unknown }
+    let fresh = used.input.saturating_sub(used.cached).saturating_sub(used.stored)
+    .Listed(fresh * price.input + used.cached * price.cached + used.stored * price.stored + used.output * price.output + searches)
+}
+
+/// Such as Ollama and LM Studio.
+priv fn is_here(url: str) -> bool {
+    let low = onset.core.chars.ascii_lowercase(onset.core.chars.trim(url))
+    for start in ["http://127.0.0.1", "http://localhost", "http://[::1]", "https://127.0.0.1", "https://localhost"] {
+        if low == start || low.starts_with("$start:") || low.starts_with("$start/") { return true }
+    }
+    false
+}
+
+priv fn like_openai(url: str, model: str) -> onset.core.provider.ProviderKind { .OpenAiCompatible { base_url: url.clone(), model: model.clone(), key: .None } }
+
+priv const USED: onset.core.usage.Usage = onset.core.usage.Usage { input: 1_000, cached: 400, stored: 100, output: 200 }
+
+test "each kind of token has its price" {
+    let key = onset.core.ids.SecretRef { text: "k" }
+    // 500 at 0.10, 400 at 0.01, 100 at 0.125 and 200 at 0.50 dollars for a million
+    assert cost(like_openai("https://api.openai.com/v1", "gpt-6-luna"), USED, 0) == .Listed(500 * 100 + 400 * 10 + 100 * 125 + 200 * 500)
+    assert cost(.Anthropic { model: "claude-haiku-5-5", key: key.clone() }, onset.core.usage.Usage { searches: 2, ..USED }, 0) == .Listed(166_500 + 20_000_000)
+    let flash: onset.core.provider.ProviderKind = .Gemini { model: "gemini-3.8-flash", key: key.clone() }
+    let plain = onset.core.usage.Usage { input: 10, output: 10 }
+    assert cost(flash, plain, NEW_YEAR_2027 - 1) == .Listed(45_000) && cost(flash, plain, NEW_YEAR_2027) == .Listed(90_000)
+}
+
+test "what the service says comes first, and nothing is guessed" {
+    let told = onset.core.usage.Usage { told_nanos: .Some(77), ..USED }
+    assert cost(like_openai("https://openrouter.ai/api/v1", "a/b"), told, 0) == .Told(77)
+    assert cost(like_openai("https://openrouter.ai/api/v1", "a/b"), USED, 0) is .Unknown
+    assert cost(like_openai("https://api.openai.com/v1", "gpt-9"), USED, 0) is .Unknown
+    assert cost(like_openai("https://api.openai.com/v1", "gpt-6-luna"), onset.core.usage.Usage {}, 0) is .Unknown
+    assert cost(like_openai("https://api.openai.com.example.com/v1", "gpt-6-luna"), USED, 0) is .Unknown
+    assert cost(like_openai("https://api.grok.com/v1", "grok-4.3"), onset.core.usage.Usage { searches: 1, ..USED }, 0) is .Unknown
+}
+
+test "a plan and a model at home cost nothing more" {
+    assert cost(.ChatGpt { model: "gpt-6-luna", key: onset.core.provider.chatgpt_secret() }, USED, 0) is .InPlan
+    assert cost(.LocalLlama { model: onset.core.ids.ModelId { text: "m" } }, USED, 0) is .Free
+    for url in ["http://127.0.0.1:11434/v1", " http://localhost/v1", "http://localhost"] { std.test.assert_eq(url, cost(like_openai(url, "m"), USED, 0) is .Free, true) }
+    for url in ["http://localhost.example.com/v1", "http://127.0.0.1.example.com"] { std.test.assert_eq(url, cost(like_openai(url, "m"), USED, 0) is .Unknown, true) }
+}
+
+test "every service that is offered with a key has a price for its first model, or says it" {
+    for preset in onset.core.provider.PROVIDER_PRESETS {
+        if preset.id == "openrouter" { continue }
+        std.test.assert_eq(preset.id, cost(preset.to_config(.None, .None).kind, USED, 0) is .Unknown, false)
+    }
+}

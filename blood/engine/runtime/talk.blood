@@ -377,6 +377,7 @@ fn look_up(writer: Writer, request: onset.core.ports.LlmRequest, own: Lookup, to
     let until = std.num.min(std.perf.now_ns() + FIND_LIMIT, deadline)
     let found: Result<Vec<onset.search.parallel.Page>, onset.search.parallel.Trouble> = if queries.is_empty() { .Err(.Failed) } else { try onset.engine.adapters.WebSearch.find(own.key, queries, until, { => is_unheard(to) }) }
     if found is .Ok(pages) {
+        Writers.has_searched(writer.shelf)
         // Only what may be shown is used, so that the numbers mean the same to both.
         let safe: Vec<onset.search.parallel.Page> = []
         for page in pages { if page.url.starts_with("https://") { safe.push(page.clone()) } }

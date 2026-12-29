@@ -1,0 +1,75 @@
+namespace onset.llm.usage
+
+// What each service counts, in the way it says it. The servers are made up.
+
+priv fn request() -> onset.core.ports.LlmRequest { onset.core.ports.LlmRequest { system_prompt: "", user_prompt: "Who won?", max_tokens: 99, temperature: 0.2, deadline_ns: std.perf.now_ns() + 5_000_000_000, thinks: true, search_prompt: .Some("Search.") } }
+
+priv fn page(path: str, events: [str]) -> onset.update.check.Page {
+    let body = ""
+    for event in events { body.push("data: $event\n\n") }
+    onset.update.check.Page { path: path.clone(), status: 200, body }
+}
+
+priv fn counted(said: Result<onset.core.ports.LlmResponse, onset.core.error.InflectError>) -> str {
+    match said {
+        .Ok(it) => if it.usage is .Some(used) { "${used.input} ${used.cached} ${used.stored} ${used.output} ${used.searches} ${std.json.encode(used.told_nanos)}" } else { "nothing" }
+        .Err(why) => "$why"
+    }
+}
+
+/// As if the server at `base` were `host`.
+priv fn openai(base: str, host: str) -> str needs { onset.os.mac.http.System } {
+    let .Ok(made) = move (try onset.llm.openai.OpenAi.new(onset.core.ids.ProviderId { text: "s" }, "$base/v1", "m", .Some("key"))) else { return "no service" }
+    let p = move made
+    defer p.end()
+    p.base.host = host.clone()
+    counted(try p.complete(request(), { => false }, { _ => true }))
+}
+
+priv const WORDS: str = "{\"choices\":[{\"delta\":{\"content\":\"Yes.\"},\"finish_reason\":\"stop\"}],\"usage\":null}"
+
+test "chat completions count at the end, each service in its own way" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        for (name, usage, wanted) in [
+            ("OpenRouter", "{\"prompt_tokens\":1200,\"completion_tokens\":90,\"total_tokens\":1290,\"cost\":0.00014,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":1000,\"cache_write_tokens\":5},\"cost_details\":{\"upstream_inference_cost\":0.00014}}", "1200 1000 5 90 0 140000"),
+            ("a key of one's own there", "{\"prompt_tokens\":10,\"completion_tokens\":9,\"cost\":0.00001,\"is_byok\":true,\"cost_details\":{\"upstream_inference_cost\":0.0002}}", "10 0 0 9 0 210000"),
+            ("xAI, which counts thoughts beside the answer", "{\"prompt_tokens\":32,\"completion_tokens\":9,\"total_tokens\":151,\"cost_in_usd_ticks\":25760000}", "32 0 0 119 0 2576000"),
+            ("no price", "{\"prompt_tokens\":32,\"completion_tokens\":9}", "32 0 0 9 0 null"),
+        ] {
+            let events = [WORDS, "{\"choices\":[],\"usage\":$usage}", "[DONE]"]
+            let _ = onset.update.check.with_server([page("/v1/chat/completions", events)], { base => std.test.assert_eq(name, openai(base, "example.com"), wanted) })?.len()
+        }
+    }
+}
+
+test "the Responses API counts its searches, and no page that it opened" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let did: fn(str) -> str = { what => "{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"$what\"}}}" }
+        let end = "{\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":900,\"input_tokens_details\":{\"cached_tokens\":300},\"output_tokens\":70,\"output_tokens_details\":{\"reasoning_tokens\":40},\"total_tokens\":970}}}"
+        let events = [did("search"), did("open_page"), did("search"), "{\"type\":\"response.output_text.delta\",\"delta\":\"Yes.\"}", end]
+        let _ = onset.update.check.with_server([page("/v1/responses", events)], { base => std.test.assert_eq("OpenAI", openai(base, "api.openai.com"), "900 300 0 70 2 null") })?.len()
+    }
+}
+
+test "Anthropic and Gemini say parts of it, and more of it later" {
+    provide { std.sys.Host, std.sys.Threads.Live, onset.os.mac.http.System } {
+        let claude = [
+            "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":2000,\"cache_creation_input_tokens\":30,\"output_tokens\":1}}}",
+            "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Yes.\"}}",
+            "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":700,\"output_tokens\":55,\"server_tool_use\":{\"web_search_requests\":2}}}", "{\"type\":\"message_stop\"}",
+        ]
+        let _ = onset.update.check.with_server([page("/v1/messages", claude)], { base =>
+            let .Ok(made) = move (try onset.llm.anthropic.Anthropic.new(onset.core.ids.ProviderId { text: "c" }, base, "m", "key")) else { assert false }
+            let p = move made
+            defer p.end()
+            std.test.assert_eq("Anthropic", counted(try p.complete(request(), { => false }, { _ => true })), "2730 2000 30 55 2 null")
+        })?.len()
+        let gemini = ["{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Yes.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":80,\"toolUsePromptTokenCount\":20,\"cachedContentTokenCount\":10,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":33,\"totalTokenCount\":140}}"]
+        let _ = onset.update.check.with_server([page("/v1beta/models/m:streamGenerateContent?alt=sse", gemini)], { base =>
+            let .Ok(made) = move (try onset.llm.gemini.Gemini.new(onset.core.ids.ProviderId { text: "g" }, base, "m", "key")) else { assert false }
+            let p = move made
+            defer p.end()
+            std.test.assert_eq("Gemini", counted(try p.complete(request(), { => false }, { _ => true })), "100 10 0 40 0 null")
+        })?.len()
+    }
+}

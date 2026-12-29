@@ -10,15 +10,18 @@ priv fn body(host: str, model: str, max_tokens: u32) -> str needs { onset.os.mac
 
 priv const START: str = "\"messages\":[{\"role\":\"system\",\"content\":\"Edit.\"},{\"role\":\"user\",\"content\":\"so um hello\"}],\"stream\":true"
 
+/// Only some services are asked to count.
+priv fn start(host: str) -> str { if host is "api.openai.com" | "api.grok.com" | "api.groq.com" { "$START,\"stream_options\":{\"include_usage\":true}" } else { START } }
+
 test "models that would think first are asked not to" {
     provide { onset.os.mac.http.System } {
-        std.test.assert_eq("Cerebras", body("api.cerebras.ai", "qwen-3.8-27b", 1_024)?, "{\"model\":\"qwen-3.8-27b\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
-        std.test.assert_eq("xAI", body("api.grok.com", "grok-4.3", 1_024)?, "{\"model\":\"grok-4.3\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
-        std.test.assert_eq("OpenRouter", body("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", 1_024)?, "{\"model\":\"deepseek/deepseek-v4.1-flash-1214\",$START,\"temperature\":0.0,\"max_tokens\":1024,\"reasoning\":{\"effort\":\"none\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}")
-        std.test.assert_eq("OpenAI's default", body("api.openai.com", "gpt-6-luna", 1_024)?, "{\"model\":\"gpt-6-luna\",$START,\"max_completion_tokens\":1024,\"reasoning_effort\":\"none\"}")
-        std.test.assert_eq("Groq cannot do without", body("api.groq.com", "openai/gpt-oss-120b", 1_024)?, "{\"model\":\"openai/gpt-oss-120b\",$START,\"temperature\":0.0,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}")
+        std.test.assert_eq("Cerebras", body("api.cerebras.ai", "qwen-3.8-27b", 1_024)?, "{\"model\":\"qwen-3.8-27b\",${start("api.cerebras.ai")},\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        std.test.assert_eq("xAI", body("api.grok.com", "grok-4.3", 1_024)?, "{\"model\":\"grok-4.3\",${start("api.grok.com")},\"temperature\":0.0,\"max_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        std.test.assert_eq("OpenRouter", body("openrouter.ai", "deepseek/deepseek-v4.1-flash-1214", 1_024)?, "{\"model\":\"deepseek/deepseek-v4.1-flash-1214\",${start("openrouter.ai")},\"temperature\":0.0,\"max_tokens\":1024,\"reasoning\":{\"effort\":\"none\"},\"provider\":{\"order\":[\"primeintellect\"],\"zdr\":true}}")
+        std.test.assert_eq("OpenAI's default", body("api.openai.com", "gpt-6-luna", 1_024)?, "{\"model\":\"gpt-6-luna\",${start("api.openai.com")},\"max_completion_tokens\":1024,\"reasoning_effort\":\"none\"}")
+        std.test.assert_eq("Groq cannot do without", body("api.groq.com", "openai/gpt-oss-120b", 1_024)?, "{\"model\":\"openai/gpt-oss-120b\",${start("api.groq.com")},\"temperature\":0.0,\"max_tokens\":5120,\"reasoning_effort\":\"low\"}")
         for model in ["gpt-6.3-astra", "gpt-5-mini", "o1", "o3-mini", "o4-mini"] {
-            std.test.assert_eq("OpenAI", body("api.openai.com", model, 1_024)?, "{\"model\":\"$model\",$START,\"max_completion_tokens\":1024}")
+            std.test.assert_eq("OpenAI", body("api.openai.com", model, 1_024)?, "{\"model\":\"$model\",${start("api.openai.com")},\"max_completion_tokens\":1024}")
         }
     }
 }
@@ -27,7 +30,7 @@ test "models that would think first are asked not to" {
 test "no other model or service gets the setting" {
     provide { onset.os.mac.http.System } {
         for (host, model) in [("api.cerebras.ai", "gpt-oss-120b"), ("api.grok.com", "grok-4.7"), ("api.groq.com", "qwen-3.8-27b"), ("api.openai.com", "gpt-4.1-mini"), ("openrouter.ai", "openai/gpt-6-luna"), ("api.together.ai", "deepseek/deepseek-v4.1-flash-1214"), ("example.com", "gpt-5-mini")] {
-            std.test.assert_eq(host, body(host, model, 0)?, "{\"model\":\"$model\",$START,\"temperature\":0.0}")
+            std.test.assert_eq(host, body(host, model, 0)?, "{\"model\":\"$model\",${start(host)},\"temperature\":0.0}")
         }
     }
 }
@@ -43,7 +46,7 @@ test "a question lets the same models think a little, with room for it" {
         ] {
             let p = OpenAi.new(onset.core.ids.ProviderId { text: "service" }, "https://$host/v1", model, .Some("key"))?
             defer p.end()
-            std.test.assert_eq("$host $model", p.payload("Edit.", "so um hello", 1_024, 0.2, true, true), "{\"model\":\"$model\",$START,$want")
+            std.test.assert_eq("$host $model", p.payload("Edit.", "so um hello", 1_024, 0.2, true, true), "{\"model\":\"$model\",${start(host)},$want")
         }
     }
 }

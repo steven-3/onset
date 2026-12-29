@@ -31,6 +31,8 @@ struct Payload {
     messages: Vec<Message>
     stream: bool
     @std.Json(omit_empty)
+    stream_options: Option<StreamOptions>
+    @std.Json(omit_empty)
     temperature: Option<f32>
     @std.Json(omit_empty)
     max_tokens: Option<u32>
@@ -53,8 +55,38 @@ struct Choice { delta: Option<Delta>, finish_reason: Option<str> }
 @derive(std.Json)
 struct Delta { content: Option<str> }
 
+/// See `onset.llm.responses.Usage` for the price.
 @derive(std.Json, Copy)
-struct Usage { prompt_tokens: Option<u32>, completion_tokens: Option<u32> }
+struct Usage {
+    prompt_tokens: Option<u32>
+    completion_tokens: Option<u32>
+    total_tokens: Option<u32>
+    prompt_tokens_details: Option<Kept>
+    cost: Option<f64>
+    is_byok: Option<bool>
+    cost_details: Option<onset.llm.responses.Upstream>
+    cost_in_usd_ticks: Option<u64>
+}
+
+@derive(std.Json, Copy)
+struct Kept { cached_tokens: Option<u32> = .None, cache_write_tokens: Option<u32> = .None }
+
+fn Usage.counted(u: Usage) -> onset.core.usage.Usage {
+    let input = (u.prompt_tokens ?? 0).to_u64()
+    let kept = u.prompt_tokens_details ?? Kept {}
+    let total: Option<u64> = if u.total_tokens is .Some(it) { .Some(it.to_u64()) } else { .None }
+    onset.core.usage.Usage {
+        input
+        cached: (kept.cached_tokens ?? 0).to_u64()
+        stored: (kept.cache_write_tokens ?? 0).to_u64()
+        output: onset.core.usage.output_of(input, (u.completion_tokens ?? 0).to_u64(), total)
+        told_nanos: onset.llm.responses.told_nanos(u.cost, u.is_byok ?? false, u.cost_details, u.cost_in_usd_ticks)
+    }
+}
+
+/// Asks for the usage at the end of a stream.
+@derive(std.Json, Copy)
+struct StreamOptions { include_usage: bool }
 
 @derive(std.Json)
 struct Fault { message: Option<str> }
@@ -84,6 +116,7 @@ fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperatur
         model: p.model.clone()
         messages
         stream
+        stream_options: if stream && p.counts_when_asked() { .Some(StreamOptions { include_usage: true }) } else { .None }
         temperature: if is_reasoner { .None } else { .Some(temperature) }
         max_tokens: if is_reasoner { .None } else { limit }
         max_completion_tokens: if is_reasoner { limit } else { .None }
@@ -92,6 +125,9 @@ fn OpenAi.payload(p: OpenAi, system: str, user: str, max_tokens: u32, temperatur
         provider: p.hosts()
     })
 }
+
+/// Those that say how much a stream used only when they are asked. The others say it anyway, or may not know the setting.
+fn OpenAi.counts_when_asked(p: OpenAi) -> bool { p.base.host is "api.openai.com" | "api.grok.com" | "api.x.ai" | "api.groq.com" }
 
 /// OpenRouter's default model thinks before it answers unless asked not to, and some sixty companies
 /// run it. The first in the order answers a dictation in a quarter of a second. Another one takes
@@ -206,6 +242,7 @@ pub fn OpenAi.complete(mut p: OpenAi, req: onset.core.ports.LlmRequest, is_cance
         has_any = true
         if chunk.usage is .Some(usage) {
             if usage.prompt_tokens is .Some(_) { out.prompt_tokens = usage.prompt_tokens }
+            out.usage = .Some(usage.counted())
             // With thoughts in them they are no measure of the text.
             if usage.completion_tokens is .Some(_) && !(req.thinks && p.may_not_think()) && !p.always_thinks() { out.completion_tokens = usage.completion_tokens }
         }

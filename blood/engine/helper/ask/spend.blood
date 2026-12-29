@@ -1,0 +1,384 @@
+/// "How much have we spent on AI today?", "token usage this week", "what do you cost me, by model?": from the file with what
+/// each request used (`onset.engine.usage_store`), by rules. No service is asked, so the question itself costs nothing.
+namespace onset.engine.helper.ask.spend
+
+@derive(Copy, Eq)
+enum By { Nothing, Model, Day }
+
+/// What the card is about. Without a time it has today, this week and all of it.
+@derive(Eq)
+struct Wanted {
+    from: u64 = 0
+    until: u64 = onset.engine.helper.ask.recall.FOREVER
+    /// "this week", or "" without a time.
+    when: str = ""
+    /// Since the first request.
+    is_all: bool = false
+    by: By = .Nothing
+}
+
+// What was said
+
+/// Says by itself that it is about the services.
+priv const NAMED: str = "ai|model|models|token|tokens|llm|llms|api|buddy|assistant|ai_model|ai_models|language_models|ai_assistant|ai_token|ai_tokens|openrouter|inference"
+priv const MONEY: str = "spend|spending|spendings|cost|costs|usage|use|bill|bills|expense|expenses|budget|price|stats|statistics|usage_stats|usage_statistics|usage_numbers|count|counts|consumption"
+priv const WE: str = "we|i|you|weve|ive|youve|it|he|buddy|onset|ai|the_ai|this_assistant|the_assistant|my_assistant|my_ai_assistant|the_ai_assistant|this_app"
+priv const ASKS: str = "whats|what_is|what_are|what_was|what_were|hows|how_is|show|show_me|show_us|give|give_me|tell_me|tell_me_about|check|check_on|get_me|pull_up|see|let_me_see|i_want_to_see|how_much_is|how_much_was|how_high_is"
+priv const START: [str; 9] = [
+    // "How much model spend have we done today?"
+    "how much|many NAMED MONEY? have|did|do|has|does|are|is|was WE? been? done|do|did|had|have|used|use|using|made|make|spent|spend|spending|burned|burn|burning|racked_up|gone_through?"
+    "how much money? have|did|do|does|has|are|is|am? WE spent|spend|spending|cost|costing|burned|burn|burning|been_spending|been_costing|charged|charge? me|us?"
+    "how much|many NAMED"
+    "what|how_much did|do|does|have|has WE? cost|spend|spent|costing? me|us?"
+    "ASKS my|our|your|the|all|all_the? total|overall|current|whole|entire? NAMED MONEY?"
+    "ASKS my|our|your total|overall|current|whole|entire? usage|spend|spending|usage_stats|usage_statistics|costs"
+    "my|our|your|the? total|overall|current? NAMED MONEY"
+    "how much does|do|did using? NAMED|you cost me|us?"
+    "usage|spend|spending stats|statistics|report|summary"
+]
+priv const LEAD: str = "can_you_tell_me|could_you_tell_me|tell_me|tell_us|show_me|let_me_know|do_you_know|i_want_to_know|i_wonder|im_wondering|any_idea|so_tell_me? exactly?"
+priv const OBJECT: [str; 3] = [
+    "on|with|for|in|of|from|using|to_run|to_use my|our|your|the|this|all_the? NAMED MONEY?"
+    "on|with|for|of|from|to_run|to_use you|him|blood_buddy|onset"
+    "on|for|in|worth_of NAMED MONEY"
+]
+priv const ALL: str = "since|from the_beginning|the_very_beginning|the_start|we_started|i_started|day_one|the_first_day|you_started|i_got_you"
+priv const ALL_TOGETHER: str = "all_time|of_all_time|ever|in_total|total|overall|altogether|all_together|in_all|lifetime|so_far_in_total|up_to_now|until_now|to_date"
+priv const BY_MODEL: str = "by|per|for|broken_down_by|split_by|and_by each|every? model|models|service|provider"
+priv const BY_DAY: str = "by|per|for|broken_down_by|split_by each|every? day|days"
+priv const RATE: str = "a|per|each|every day|week|month"
+priv const LINK: str = "and|or|so_far|now|right_now|already|then|also|plus|of|worth|again|usually|normally|roughly|about|just|please|its_stats|and_tokens|and_usage"
+
+/// Without the words that people say while they think.
+priv fn plain(text: str) -> str { std.text.join([it.written.to_owned() for it in onset.engine.helper.ask.words.words_of(text) if !(it.low is "like" | "actually" | "basically" | "yo" | "currently" | "really" | "even")], " ") }
+
+priv fn pattern(it: str) -> str { it.replace("NAMED", NAMED).replace("MONEY", MONEY).replace("ASKS", ASKS).replace("WE", WE) }
+
+/// What is wanted, when that is all that these words are about.
+fn understand(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let said = plain(text)
+    let all = onset.engine.helper.ask.words.words_of(said)
+    let range = onset.engine.helper.ask.wish.core(all)
+    // The polite words around it can also be a part of it.
+    for (from, to) in [(range.from, all.len()), (range.from, range.to), (0u64, all.len()), (0u64, range.to)] {
+        if from >= to { continue }
+        let words = all[from..to]
+        for start in [0u64, onset.engine.helper.ask.words.follows(words, 0, LEAD) ?? 0] {
+            for one in START {
+                if onset.engine.helper.ask.words.follows(words, start, pattern(one)) is .Some(at) && rest(words, at, zone, now) is .Some(it) { return .Some(it.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+/// The same for another time or by something else: "and this week?", "what about by model?"
+fn follow(last: Wanted, text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let said = plain(text)
+    let words = onset.engine.helper.ask.words.words_of(said)
+    let start = onset.engine.helper.ask.words.follows(words, 0, "and|ok|okay|so? what_about|how_about|show_me|show_it|show_that|break_it_down|break_that_down|split_it|and?") ?? 0
+    if start == words.len() { return .None }
+    let next = rest(words, start, zone, now)?
+    if next.when.is_empty() && !next.is_all { return .Some(Wanted { by: next.by, ..last.clone() }) }
+    .Some(Wanted { by: if next.by is .Nothing { last.by } else { next.by }, ..next })
+}
+
+/// Times, what it was for and how to part it, in any order. Two times are too many for one card, which then has them all.
+priv fn rest(words: [onset.engine.helper.ask.words.Word], from: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Wanted> {
+    let wanted = Wanted {}
+    let times: u64 = 0
+    let at = from
+    while at < words.len() {
+        if onset.engine.helper.ask.words.furthest(words, at, [ALL, ALL_TOGETHER]) is .Some(end) {
+            wanted = Wanted { is_all: true, by: wanted.by }
+            times += 1
+            at = end
+        } else if onset.engine.helper.ask.words.follows(words, at, BY_MODEL) is .Some(end) {
+            wanted.by = .Model
+            at = end
+        } else if onset.engine.helper.ask.words.follows(words, at, RATE) is .Some(end) {
+            let days: u64 = match words[end - 1].low { "day" => 1, "week" => 7, _ => 30 }
+            wanted = Wanted { from: zone.at(zone.day(now) - days.to_i64() + 1, 0), when: if days == 1 { "today" } else { "in the last $days days" }, by: wanted.by }
+            times += 1
+            at = end
+        } else if onset.engine.helper.ask.words.follows(words, at, BY_DAY) is .Some(end) {
+            wanted.by = .Day
+            at = end
+        } else if past(words, at, zone, now) is .Some(span) {
+            wanted = Wanted { from: span.from, until: span.until, when: span.name.clone(), by: wanted.by }
+            times += 1
+            at = span.end
+        } else if onset.engine.helper.ask.words.furthest(words, at, [pattern(it) for it in OBJECT]) is .Some(end) {
+            at = end
+        } else {
+            at = onset.engine.helper.ask.words.follows(words, at, LINK)?
+        }
+    }
+    if times > 1 { return .Some(Wanted { by: wanted.by }) }
+    .Some(wanted)
+}
+
+/// "This past week" and "the last week" are the seven days before now, and "last week" is the one before this.
+priv fn past(words: [onset.engine.helper.ask.words.Word], at: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<onset.engine.helper.ask.recall.Span> {
+    let count: i64 = 0
+    let place = at
+    if onset.engine.helper.ask.words.follows(words, at, "in|over|during|within|for|from? the|this|these? past|last") is .Some(after) && onset.engine.helper.ask.words.number(words, after) is .Some(it) {
+        count = it.value
+        place = it.end
+    } else if onset.engine.helper.ask.words.furthest(words, at, ["in|over|during|within|for|from? the|this past|last", "past"]) is .Some(after) {
+        count = 1
+        place = after
+    }
+    let days: i64 = match onset.engine.helper.ask.words.at(words, place) { "day" | "days" => 1, "week" | "weeks" => 7, "month" | "months" => 30, "year" => 365, _ => 0 }
+    if count * days > 1 {
+        let name = "in the last ${count * days} days"
+        return .Some(onset.engine.helper.ask.recall.Span { from: zone.at(zone.day(now) - count * days + 1, 0), until: onset.engine.helper.ask.recall.FOREVER, name, end: place + 1 })
+    }
+    onset.engine.helper.ask.recall.past(words, at, zone, now)
+}
+
+/// Whether the file may be needed for these words. Reading it is quick, and is not done for every word that is said.
+fn may_be_meant(text: str) -> bool {
+    let low = onset.core.chars.lowercase(text)
+    for part in ["spen", "cost", "usage", "token", "bill", "charg", "budget", "expense", "burn", "stat", "price"] { if low.contains(part) { return true } }
+    false
+}
+
+// What it comes to
+
+@derive(Copy, Eq)
+struct Sum {
+    requests: u64 = 0
+    buddy: u64 = 0
+    searches: u64 = 0
+    input: u64 = 0
+    output: u64 = 0
+    nanos: u64 = 0
+    /// Something of it is by a list.
+    is_listed: bool = false
+    planned: u64 = 0
+    not_priced: u64 = 0
+}
+
+fn Sum.add(mut s: Sum, it: onset.engine.usage_store.Entry) {
+    s.requests += 1
+    if it.reason is .Buddy { s.buddy += 1 }
+    if it.used is .Some(used) {
+        s.input = s.input.saturating_add(used.input)
+        s.output = s.output.saturating_add(used.output)
+        s.searches += used.searches
+    }
+    match it.cost {
+        .Told(nanos) => { s.nanos = s.nanos.saturating_add(nanos) }
+        .Listed(nanos) => {
+            s.nanos = s.nanos.saturating_add(nanos)
+            s.is_listed = true
+        }
+        .InPlan => { s.planned += 1 }
+        .Free => ()
+        .Unknown => { s.not_priced += 1 }
+    }
+}
+
+fn Sum.tokens(s: Sum) -> u64 { s.input.saturating_add(s.output) }
+
+/// Nothing is known to have cost anything, but for a plan or a price that nobody said.
+fn Sum.money(s: Sum) -> str {
+    if s.nanos == 0 && s.requests > 0 {
+        if s.not_priced > 0 { return onset.core.copy.SPEND_UNKNOWN }
+        return if s.planned > 0 { onset.core.copy.SPEND_IN_PLAN } else { onset.core.copy.SPEND_FREE }
+    }
+    money(s.nanos)
+}
+
+/// "$1,204.50", "$0.31", "$0.0042". A small sum has two digits that say something.
+fn money(nanos: u64) -> str {
+    if nanos == 0 { return "$$0" }
+    if nanos < 50_000 { return "< $$0.0001" }
+    // Of a hundredth of a cent.
+    let parts = (nanos + 50_000) / 100_000
+    if parts < 100 { return "$$0.${padded(parts, 4)}" }
+    let cents = (nanos + 5_000_000) / 10_000_000
+    "$$${grouped(cents / 100)}.${padded(cents % 100, 2)}"
+}
+
+/// "812", "12.3K", "1.2M".
+fn amount(count: u64) -> str {
+    if count < 1_000 { return "$count" }
+    for (size, sign) in [(1_000u64, "K"), (1_000_000u64, "M"), (1_000_000_000u64, "B")] {
+        let tenths = (count + size / 20) / (size / 10)
+        if tenths >= 9_995 && sign != "B" { continue }
+        return if tenths >= 1_000 || tenths % 10 == 0 { "${(tenths + if tenths >= 1_000 { 5u64 } else { 0u64 }) / 10}$sign" } else { "${tenths / 10}.${tenths % 10}$sign" }
+    }
+    "$count"
+}
+
+priv fn padded(number: u64, digits: u64) -> str {
+    let text = "$number"
+    while text.len() < digits { text = "0$text" }
+    text
+}
+
+priv fn grouped(number: u64) -> str { if number < 1_000 { "$number" } else { "${grouped(number / 1_000)},${padded(number % 1_000, 3)}" } }
+
+/// "deepseek/deepseek-v4.1-flash-1214" is "deepseek-v4.1-flash".
+fn model_name(it: onset.engine.usage_store.Entry) -> str {
+    if it.model.is_empty() { return it.service.clone() }
+    let slash = onset.core.strings.rfind(it.model, { c => c == '/' })
+    let name = if slash is .Some(at) { it.model[at + 1..].clone() } else { it.model.clone() }
+    let dash = onset.core.strings.rfind(name, { c => c == '-' }) ?? 0
+    if dash > 0 && name.len() - dash - 1 is 4 | 8 && onset.engine.helper.ask.words.are_digits(name[dash + 1..]) { name = name[..dash].clone() }
+    onset.engine.helper.tidy(name, 40)
+}
+
+// The card
+
+struct Told { alert: onset.engine.helper.Alert, show: Option<onset.engine.helper.ask.show.Show> }
+
+priv struct Part { name: str, sum: Sum }
+
+/// More of them make a line.
+priv const MOST_BARS: u64 = 8
+priv const MOST_MODELS: u64 = 6
+
+fn told(wanted: Wanted, all: [onset.engine.usage_store.Entry], zone: onset.engine.helper.agenda.Zone, now: u64) -> Told {
+    if all.is_empty() { return Told { alert: onset.engine.helper.ask.card(.Hint, onset.core.copy.SPEND_NOTHING, onset.core.copy.SPEND_NOTHING_ABOUT), show: .None } }
+    let today = zone.day(now)
+    let first = all[0].at
+    for it in all { first = std.num.min(first, it.at) }
+    let first_day = zone.day(first)
+    let since = day_name(first_day, today)
+    let is_overview = wanted.when.is_empty() && !wanted.is_all
+    let sum = Sum {}
+    let of_today = Sum {}
+    let of_week = Sum {}
+    let monday = zone.at(today - (onset.engine.helper.ask.when.weekday(today) + 6) % 7, 0)
+    let midnight = zone.at(today, 0)
+    let within: Vec<onset.engine.usage_store.Entry> = []
+    for it in all {
+        if it.at >= midnight { of_today.add(it) }
+        if it.at >= monday { of_week.add(it) }
+        if it.at < wanted.from || it.at >= wanted.until { continue }
+        sum.add(it)
+        within.push(it.clone())
+    }
+    let title = onset.core.copy.spend_title(if is_overview { "" } else if wanted.is_all { "since $since" } else { wanted.when })
+    let shown: Vec<onset.engine.helper.ask.board.Item> = if is_overview {
+        [figure(onset.core.copy.SPEND_TODAY, of_today.money(), tokens_of(of_today)), figure(onset.core.copy.SPEND_WEEK, of_week.money(), tokens_of(of_week)), figure(onset.core.copy.SPEND_ALL, sum.money(), tokens_of(sum))]
+    } else {
+        [
+            figure(onset.core.copy.SPEND_MONEY, sum.money(), "")
+            figure(onset.core.copy.SPEND_TOKENS, amount(sum.tokens()), if sum.tokens() > 0 { onset.core.copy.spend_in_out(amount(sum.input), amount(sum.output)) } else { "" })
+            figure(onset.core.copy.SPEND_REQUESTS, grouped(sum.requests), if sum.buddy > 0 && sum.buddy < sum.requests { onset.core.copy.spend_by(sum.buddy) } else { "" })
+        ]
+    }
+    let blocks: Vec<onset.engine.helper.ask.board.Block> = [onset.engine.helper.ask.board.Block { shape: .Numbers(shown.clone()), note: "" }]
+    let from_day = std.num.max(first_day, zone.day(wanted.from))
+    let last_day = if wanted.until > now { today } else { zone.day(wanted.until - 1) }
+    // What a day costs says more about a week than which model it was.
+    let wants_days = wanted.by is .Day || (wanted.by is .Nothing && !is_overview && last_day > from_day)
+    let found: Option<onset.engine.helper.ask.board.Shape> = if wanted.by is .Model { by_model(within, true) } else if wants_days { by_day(within, from_day, last_day, today, zone) } else { by_model(within, false) }
+    let notes: Vec<str> = []
+    if sum.not_priced > 0 && sum.nanos > 0 { notes.push(onset.core.copy.spend_not_priced(sum.not_priced)) }
+    if sum.planned > 0 && sum.nanos > 0 { notes.push(onset.core.copy.spend_planned(sum.planned)) }
+    if sum.is_listed && notes.len() < 2 { notes.push(onset.core.copy.SPEND_LISTED.clone()) }
+    // Nobody knows what was before the first line.
+    if notes.is_empty() && !wanted.is_all && (is_overview || wanted.from < zone.at(first_day, 0)) { notes.push(onset.core.copy.spend_since(since)) }
+    if found is .Some(shape) { blocks.push(onset.engine.helper.ask.board.Block { shape: shape.clone(), note: "" }) }
+    let rows = [onset.engine.helper.Row { when: it.label.clone(), title: it.value.clone() } for it in shown]
+    let label = onset.engine.helper.ask.board.said(title, blocks)
+    Told {
+        alert: onset.engine.helper.Alert { rows, ..onset.engine.helper.ask.card(.List, title, std.text.join(notes, ". ")) }
+        show: .Some(.Board(onset.engine.helper.ask.board.Board { title: "", blocks, label }))
+    }
+}
+
+priv fn day_name(day: i64, today: i64) -> str {
+    if day == today { return "today" }
+    let it = onset.engine.helper.ask.when.civil(day)
+    let name = "${onset.engine.helper.ask.when.MONTHS[(it.month - 1).to_u64()]} ${it.day}"
+    if it.year == onset.engine.helper.ask.when.civil(today).year { name } else { "$name, ${it.year}" }
+}
+
+priv fn figure(label: str, value: str, note: str) -> onset.engine.helper.ask.board.Item { onset.engine.helper.ask.board.Item { label: label.clone(), value: value.clone(), note: note.clone(), is_picked: false } }
+
+priv fn tokens_of(s: Sum) -> str { "${amount(s.tokens())} ${onset.core.chars.lowercase(onset.core.copy.SPEND_TOKENS)}" }
+
+/// The dearest first. As bars of what they cost, or of their tokens when they cost nothing.
+priv fn by_model(all: [onset.engine.usage_store.Entry], is_wanted: bool) -> Option<onset.engine.helper.ask.board.Shape> {
+    let parts: Vec<Part> = []
+    for it in all {
+        let name = model_name(it)
+        let at = parts.find_index({ part => part.name == name }) ?? parts.len()
+        if at == parts.len() { parts.push(Part { name, sum: Sum {} }) }
+        parts[at].sum.add(it)
+    }
+    if parts.is_empty() || (parts.len() < 2 && !is_wanted) { return .None }
+    parts.sort_by { a, b => if a.sum.nanos == b.sum.nanos { b.sum.tokens().cmp(a.sum.tokens()) } else { b.sum.nanos.cmp(a.sum.nanos) } }
+    if is_wanted {
+        let names = [onset.core.copy.SPEND_MODEL, onset.core.copy.SPEND_REQUESTS, onset.core.copy.SPEND_TOKENS, onset.core.copy.SPEND_MONEY]
+        let heads = [onset.engine.helper.ask.board.Head { name: names[i].clone(), is_amount: i > 0 } for i in 0..names.len()]
+        let rows = [onset.engine.helper.ask.board.Row { cells: [it.name.clone(), grouped(it.sum.requests), amount(it.sum.tokens()), it.sum.money()], is_picked: false } for it in parts[..std.num.min(parts.len(), MOST_BARS)]]
+        return .Some(.Table(onset.engine.helper.ask.board.Table { heads, rows }))
+    }
+    bars(parts[..std.num.min(parts.len(), MOST_MODELS)])
+}
+
+/// Also the days without any. One bar for each, and a line for many.
+priv fn by_day(all: [onset.engine.usage_store.Entry], from: i64, to: i64, today: i64, zone: onset.engine.helper.agenda.Zone) -> Option<onset.engine.helper.ask.board.Shape> {
+    if to < from { return .None }
+    let count = (to - from + 1).to_u64()
+    // Of a longer time, the weeks or months.
+    let step: u64 = std.num.max((count + onset.engine.helper.ask.board.MOST_POINTS - 1) / onset.engine.helper.ask.board.MOST_POINTS, 1)
+    let parts: Vec<Part> = []
+    for i in 0..(count + step - 1) / step {
+        let day = from + (i * step).to_i64()
+        let weekday: str = onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()]
+        let name: str = if count > MOST_BARS { short_day(day) } else if day == today { onset.core.copy.SPEND_TODAY } else { weekday.clone() }
+        parts.push(Part { name, sum: Sum {} })
+    }
+    for it in all { parts[(zone.day(it.at) - from).to_u64() / step].sum.add(it) }
+    if parts.len() <= MOST_BARS { return bars(parts) }
+    let has_money = parts.any({ it => it.sum.nanos > 0 })
+    let highest: u64 = 0
+    for it in parts { highest = std.num.max(highest, it.sum.size(has_money)) }
+    if highest == 0 { return .None }
+    .Some(.Line([onset.engine.helper.ask.board.Point { label: it.name.clone(), value: it.sum.value(has_money), height: it.sum.size(has_money).to_f64() / highest.to_f64() } for it in parts]))
+}
+
+priv fn short_day(day: i64) -> str {
+    let it = onset.engine.helper.ask.when.civil(day)
+    "${onset.engine.helper.ask.when.MONTHS[(it.month - 1).to_u64()][..3]} ${it.day}"
+}
+
+priv fn Sum.size(s: Sum, is_money: bool) -> u64 { if is_money { s.nanos } else { s.tokens() } }
+
+priv fn Sum.value(s: Sum, is_money: bool) -> str { if is_money { if s.requests == 0 { "$$0" } else { s.money() } } else { amount(s.tokens()) } }
+
+priv fn bars(parts: [Part]) -> Option<onset.engine.helper.ask.board.Shape> {
+    let has_money = false
+    let highest: u64 = 0
+    for it in parts { if it.sum.nanos > 0 { has_money = true } }
+    for it in parts { highest = std.num.max(highest, it.sum.size(has_money)) }
+    if highest == 0 || parts.len() < 2 { return .None }
+    .Some(.Bars([onset.engine.helper.ask.board.Bar { label: it.name.clone(), value: it.sum.value(has_money), share: it.sum.size(has_money).to_f64() / highest.to_f64(), is_picked: false } for it in parts]))
+}
+
+// The desk
+
+/// Whether `know_spending` has to come before `talked` with these words.
+pub fn onset.engine.helper.Desk.needs_spending(d: onset.engine.helper.Desk, words: str) -> bool { d.ask.earlier.subject is .Some(.Spending(_)) || may_be_meant(words) }
+
+/// What the file has, for the words that come now.
+pub fn onset.engine.helper.Desk.know_spending(mut d: onset.engine.helper.Desk, all: Vec<onset.engine.usage_store.Entry>) { d.ask.spending = all.clone() }
+
+/// Shows it, when these words are about it.
+fn onset.engine.helper.Desk.spending_card(mut d: onset.engine.helper.Desk, words: str, last: Option<onset.engine.helper.ask.look.Subject>, zone: onset.engine.helper.agenda.Zone, now: u64) -> bool {
+    let next: Option<Wanted> = if last is .Some(.Spending(before)) { follow(before, words, zone, now) } else { .None }
+    let wanted = if next is .Some(it) { it.clone() } else if understand(words, zone, now) is .Some(it) { it.clone() } else { return false }
+    let it = told(wanted, d.ask.spending, zone, now)
+    d.ask.spending = []
+    d.ask.show_picture(it.alert, it.show, now)
+    d.ask.earlier.subject = .Some(.Spending(wanted))
+    true
+}

@@ -471,6 +471,21 @@ const WORDS: &[(&str, &str)] = words![
     RECALL_HIDDEN_ABOUT
     MAC_NAME
     MAC_BATTERY
+    SPEND
+    SPEND_TODAY
+    SPEND_WEEK
+    SPEND_ALL
+    SPEND_MONEY
+    SPEND_TOKENS
+    SPEND_REQUESTS
+    SPEND_SEARCHES
+    SPEND_MODEL
+    SPEND_IN_PLAN
+    SPEND_FREE
+    SPEND_UNKNOWN
+    SPEND_NOTHING
+    SPEND_NOTHING_ABOUT
+    SPEND_LISTED
     MAC_STORAGE
     MAC_VOLUME
     MAC_MUTED
@@ -742,6 +757,12 @@ fn say(s: &Say) -> Option<String> {
         "rewrite_label" => copy::rewrite_label(&s.rewrite),
         "helper_count" => copy::helper_count(s.number % 4, (s.number >> 2) % 4, (s.number >> 4) % 4, (s.number >> 6) % 4),
         "helper_more" => copy::helper_more(s.number),
+        "spend_title" => copy::spend_title(text),
+        "spend_since" => copy::spend_since(text),
+        "spend_in_out" => copy::spend_in_out(text, other.unwrap_or("")),
+        "spend_by" => copy::spend_by(s.number),
+        "spend_not_priced" => copy::spend_not_priced(s.number),
+        "spend_planned" => copy::spend_planned(s.number),
         "helper_waiting_count" => copy::helper_waiting_count(s.number),
         "helper_connected" => copy::helper_connected(&s.text),
         "threads_span" => copy::threads_span(s.number % 200_000_000),

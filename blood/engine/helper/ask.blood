@@ -248,6 +248,8 @@ struct Ask {
     /// The talk under way, while the user has talks kept. See `kept`.
     keeping: Option<Keeping> = .None
     facts: onset.engine.helper.ask.facts.Facts = onset.engine.helper.ask.facts.Facts {}
+    /// What the services cost, only while words about it are heard.
+    spending: Vec<onset.engine.usage_store.Entry> = []
     past: onset.engine.helper.ask.past.Past = onset.engine.helper.ask.past.Past {}
     /// What the service wants done for the question it was asked. `next_words` hands it out.
     next: Option<Next> = .None
@@ -859,6 +861,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
             no_sources()
         }
         .Question => {
+            if d.spending_card(words, earlier.subject, zone, now) { return .Nothing }
             if onset.engine.helper.ask.look.subject(words, earlier.subject, zone, now) is .Some(subject) {
                 let name = service ?? ""
                 d.ask.go_on(earlier, name)

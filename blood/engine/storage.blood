@@ -51,6 +51,19 @@ pub fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.Io
 
 pub fn open_private(path: str, how: std.sys.OpenHow) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, onset.os.rights.PRIVATE_FILE)? }
 
+/// Adds a line to a file of lines, without waiting for the disk: a power cut may take the last ones.
+pub fn append_line(path: str, line: str) needs { Files } fails { onset.core.error.InflectError } {
+    let _ = make_parent(path)?
+    try {
+        let file = open_private(path, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move file)
+        let length = std.sys.Fs.size(file)?
+        // A line that was cut short stays alone on its line.
+        let is_cut = length > 0 && std.sys.Fs.read_exact_at(file, length - 1, 1)?[0] != '\n'
+        let _ = std.sys.Fs.write_at(file, length, "${if is_cut { "\n" } else { "" }}$line\n")?
+    } catch { why => fail failure("append to", path, why) }
+}
+
 pub fn remove_quiet(path: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove(path)).is_ok() }
 
 /// The folder `path` is in, which is there afterwards.

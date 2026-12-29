@@ -551,6 +551,15 @@ windows = { status = "not-started", note = "Buddy is not there", checked = "" }
 ios = { status = "not-applicable", note = "there is no Buddy", checked = "" }
 
 [[features]]
+id = "buddy-spending"
+group = "ui"
+title = "Count what the services cost, and tell it when Buddy is asked"
+settings = []
+mac = { status = "partial", note = "with the Blood engine only. Each request to a service is a line in `model-usage.jsonl`, with tokens and the price and no words. OpenRouter and Grok say the price, for the others it comes from their price lists. Asking for it uses no service. No bill was compared with it yet", checked = "Unit tests with made-up servers (`blood/llm/usage_tests.blood`, `blood/llm/prices.blood`, `blood/engine/usage_store_tests.blood`, `blood/engine/helper/ask/spend_tests.blood`) and the card in `apps/macos/Checks/ShowCheck.swift`" }
+windows = { status = "not-started", note = "Buddy is not there", checked = "" }
+ios = { status = "not-applicable", note = "there is no Buddy", checked = "" }
+
+[[features]]
 id = "app-menus"
 group = "ui"
 title = "The window as a normal app: menus, Dock or taskbar icon, focus"

@@ -682,7 +682,7 @@ priv fn word_at(text: str, at: u64) -> str {
 
 // In words
 
-priv fn said(title: str, blocks: [Block]) -> str {
+fn said(title: str, blocks: [Block]) -> str {
     let all: Vec<str> = []
     if !title.is_empty() { all.push(title.clone()) }
     for block in blocks {

@@ -1170,7 +1170,6 @@ pub const RECALL_HIDDEN: str = "Buddy doesn’t show your last dictation"
 pub const RECALL_HIDDEN_ABOUT: str = "You made it at a password field. It is on the History page."
 
 // The state of the Mac, and its switches
-
 pub const MAC_NAME: str = "This Mac"
 pub const MAC_BATTERY: str = "Battery"
 pub const MAC_STORAGE: str = "Storage"
@@ -1486,3 +1485,28 @@ pub const BRIEF_NO_REMINDERS: str = "Your reminders are not connected."
 pub fn brief_first(place: str, time: str) -> str { "First stop: $place at $time." }
 pub fn brief_leave_by(place: str, time: str) -> str { "Leave by $time for $place." }
 pub fn brief_leave_now(place: str) -> str { "Leave now for $place." }
+
+// What the services cost (docs/HELPER.md, What it costs).
+pub const SPEND: str = "AI spend"
+pub const SPEND_TODAY: str = "Today"
+pub const SPEND_WEEK: str = "This week"
+pub const SPEND_ALL: str = "All time"
+pub const SPEND_MONEY: str = "Spent"
+pub const SPEND_TOKENS: str = "Tokens"
+pub const SPEND_REQUESTS: str = "Requests"
+pub const SPEND_SEARCHES: str = "Web searches"
+pub const SPEND_MODEL: str = "Model"
+pub const SPEND_IN_PLAN: str = "In your plan"
+pub const SPEND_FREE: str = "Free"
+pub const SPEND_UNKNOWN: str = "No price"
+pub const SPEND_NOTHING: str = "Nothing counted yet"
+pub const SPEND_NOTHING_ABOUT: str = "From now on, Buddy counts every request to a service you connect. That uses no tokens."
+/// `when` is "today", "this week" or "since December 29".
+pub fn spend_title(when: str) -> str { if when.is_empty() { SPEND } else { "$SPEND $when" } }
+pub fn spend_since(day: str) -> str { "Counted since $day" }
+pub fn spend_in_out(input: str, output: str) -> str { "$input in, $output out" }
+pub fn spend_by(buddy: u64) -> str { "$buddy from Buddy" }
+/// Requests whose price nobody said.
+pub fn spend_not_priced(count: u64) -> str { "Without the price of $count ${if count == 1 { "request" } else { "requests" }}" }
+pub fn spend_planned(count: u64) -> str { "$count in your ChatGPT plan" }
+pub const SPEND_LISTED: str = "Estimated from list prices"

@@ -38,6 +38,8 @@ pub shareable service Writers {
     fn complete(writer: Writer, request: onset.core.ports.LlmRequest, is_cancelled: () -> bool, on_words: str -> ()) -> onset.core.ports.LlmResponse fails { onset.core.error.InflectError }
     /// Ends the request that runs or waits, without unloading the model. That one then fails.
     fn cancel(_writer: Writer) {}
+    /// The search with the user's own key found something, which counts beside the answers.
+    fn has_searched(_shelf: ShelfAt) {}
 }
 
 /// The sign-in to a ChatGPT plan, of which there is one.

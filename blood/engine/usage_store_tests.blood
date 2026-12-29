@@ -1,0 +1,29 @@
+namespace onset.engine.usage_store
+
+priv fn config(model: str) -> onset.core.provider.ProviderConfig {
+    onset.core.provider.ProviderConfig { id: onset.core.ids.ProviderId { text: "openai" }, name: "OpenAI", kind: .OpenAiCompatible { base_url: "https://api.openai.com/v1", model: model.clone(), key: .Some(onset.core.ids.SecretRef { text: "provider.openai" }) } }
+}
+
+test "each request is a line that can be read again" {
+    provide { std.sys.Host, onset.os.rights.Rights } {
+        let folder = std.r#test.TempDir.with_prefix("onset-usage-")?
+        defer folder.close_quiet()
+        let dir = folder.path()
+        let path = "$dir/new/model-usage.jsonl"
+        assert read(path)?.is_empty()
+        let first = of_answer(config("gpt-6-luna"), .Buddy, .Some(onset.core.usage.Usage { input: 1_000, output: 100 }), 5)
+        assert first.cost == .Listed(150_000) && first.service == "OpenAI"
+        append(path, first)?
+        append(path, of_answer(config("gpt-6-luna"), .Dictation, .None, 6))?
+        append(path, of_search(7))?
+        let text = std.sys.Fs.read_text(path)?
+        assert !text.contains("provider.openai") && text.split("\n").len() == 4
+        // One that was cut short takes no other with it.
+        let cut: [u8] = "$text{\"at\":8,\"rea"
+        std.sys.Fs.write(path, cut.to_vec())?
+        append(path, of_search(9))?
+        let all = read(path)?
+        assert [it.at for it in all] == [5, 6, 7, 9]
+        assert all[0] == first && all[1].cost is .Unknown && all[1].used is .None && all[2].cost == .Listed(1_000_000)
+    }
+}

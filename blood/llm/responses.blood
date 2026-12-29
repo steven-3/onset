@@ -44,6 +44,14 @@ priv struct Annotation {
 priv struct Item {
     @std.Json(rename: "type")
     kind: Option<str>
+    action: Option<Action>
+}
+
+/// A service that searches may also open a page that it found, which has no price.
+@derive(std.Json)
+priv struct Action {
+    @std.Json(rename: "type")
+    kind: Option<str>
 }
 
 @derive(std.Json)
@@ -56,7 +64,46 @@ priv struct Response { error: Option<Fault>, incomplete_details: Option<Incomple
 priv struct Incomplete { reason: Option<str> }
 
 @derive(std.Json, Copy)
-priv struct Usage { input_tokens: Option<u32>, output_tokens: Option<u32> }
+priv struct Usage {
+    input_tokens: Option<u32>
+    output_tokens: Option<u32>
+    total_tokens: Option<u32>
+    input_tokens_details: Option<Kept>
+    /// OpenRouter: in dollars. With a key of the user's own at the company behind it, that one takes `upstream_inference_cost` as well.
+    cost: Option<f64>
+    is_byok: Option<bool>
+    cost_details: Option<Upstream>
+    /// xAI: 10,000,000,000 of them are a dollar.
+    cost_in_usd_ticks: Option<u64>
+}
+
+@derive(std.Json, Copy)
+struct Upstream { upstream_inference_cost: Option<f64> }
+
+@derive(std.Json, Copy)
+priv struct Kept { cached_tokens: Option<u32> = .None, cache_write_tokens: Option<u32> = .None }
+
+priv fn Usage.counted(u: Usage, searches: u64) -> onset.core.usage.Usage {
+    let input = (u.input_tokens ?? 0).to_u64()
+    let kept = u.input_tokens_details ?? Kept {}
+    let total: Option<u64> = if u.total_tokens is .Some(it) { .Some(it.to_u64()) } else { .None }
+    onset.core.usage.Usage {
+        input
+        cached: (kept.cached_tokens ?? 0).to_u64()
+        stored: (kept.cache_write_tokens ?? 0).to_u64()
+        output: onset.core.usage.output_of(input, (u.output_tokens ?? 0).to_u64(), total)
+        searches
+        told_nanos: told_nanos(u.cost, u.is_byok ?? false, u.cost_details, u.cost_in_usd_ticks)
+    }
+}
+
+/// The price as OpenRouter or xAI says it.
+fn told_nanos(cost: Option<f64>, is_own_key: bool, behind: Option<Upstream>, ticks: Option<u64>) -> Option<u64> {
+    if ticks is .Some(it) { return .Some(it / 10) }
+    let own = cost?
+    let more = if is_own_key && behind is .Some(it) { it.upstream_inference_cost ?? 0.0 } else { 0.0 }
+    onset.core.usage.nanos_of(own + more)
+}
 
 /// The end of an answer once more, with all that was written.
 @derive(std.Json)
@@ -90,6 +137,8 @@ priv fn Pages.shown(p: Pages) -> Vec<str> {
     p.uncited[..std.num.min(p.uncited.len(), MOST_UNCITED)].to_vec()
 }
 
+priv fn Item.is_done_search(i: Item) -> bool { is_search(i.kind ?? "") && !(i.action is .Some(it) && it.kind is .Some(kind) && kind != "search") }
+
 priv fn is_search(kind: str) -> bool {
     match kind {
         "web_search_call" | "openrouter:web_search" => true
@@ -104,6 +153,7 @@ pub fn follow(mut events: onset.llm.http.Events, is_cancelled: () -> bool, on_to
     let pages = Pages {}
     // A search is told by up to two events.
     let is_searching = false
+    let searches_done: u64 = 0
     loop {
         let next = try { events.take(is_cancelled)? } catch { why => fail Stop.Lost(why) }
         let .Some(came) = next else { fail .BrokenOff }
@@ -123,6 +173,7 @@ pub fn follow(mut events: onset.llm.http.Events, is_cancelled: () -> bool, on_to
                 if !on_token("") { fail .Cancelled }
             }
         }
+        if event.kind == "response.output_item.done" && event.item is .Some(item) && item.is_done_search() { searches_done += 1 }
         match event.kind {
             "response.output_text.delta" => {
                 let .Some(.Str(delta)) = event.delta else { continue }
@@ -136,6 +187,7 @@ pub fn follow(mut events: onset.llm.http.Events, is_cancelled: () -> bool, on_to
                 if event.response is .Some(response) && response.usage is .Some(usage) {
                     out.prompt_tokens = usage.input_tokens
                     out.completion_tokens = usage.output_tokens
+                    out.usage = .Some(usage.counted(searches_done))
                 }
                 if pages.cited.is_empty() && pages.uncited.is_empty() && data.contains("url_citation") { pages.add_all(data) }
                 out.sources = pages.shown()

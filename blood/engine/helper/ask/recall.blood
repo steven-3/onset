@@ -199,12 +199,12 @@ priv fn is_small(word: str) -> bool {
 
 // When
 
-priv struct Span { from: u64, until: u64, name: str, end: u64 }
+struct Span { from: u64, until: u64, name: str, end: u64 }
 
 priv fn Span.wanted(s: Span) -> Wanted { Wanted { from: s.from, until: s.until, when: s.name.clone() } }
 
 /// A time that is over, or began before now.
-priv fn past(words: [onset.engine.helper.ask.words.Word], from: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Span> {
+fn past(words: [onset.engine.helper.ask.words.Word], from: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Span> {
     let today = zone.day(now)
     // From which hour to which, 28 being 4 in the next morning.
     for (pattern, day, start, stop) in [
